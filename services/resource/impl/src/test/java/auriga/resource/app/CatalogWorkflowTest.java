@@ -2018,6 +2018,93 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void skillEngagementCountsAndOrdersDesktopDownloadsSeparatelyFromInstalls() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var downloaded = upload(false, "skill");
+          var liked = upload(false, "skill");
+          approvePublish(downloaded);
+          approvePublish(liked);
+          var reader = actor(GENERAL);
+          var client = UUID.randomUUID();
+          var delivery = delivery(null);
+          var installed =
+              delivery.select(
+                  reader, memberSelection(downloaded, client, "install"), key(), "\"0\"");
+          var request =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("installationRevision", 1);
+          request.set("identity", identity(downloaded));
+          var ticket = delivery.ticket(reader, request, key(), "\"1\"");
+          var download =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("ticket", ticket.path("ticket").asString())
+                  .put("artifactId", "missing");
+          assertThrows(
+              AurigaException.class,
+              () -> delivery.download(reader, download, key(), "\"1\"", false));
+          assertEquals(
+              0,
+              catalog
+                  .packageDetail(reader, downloaded.pkg)
+                  .path("market")
+                  .path("downloadCount")
+                  .asLong(-1));
+          download.put("artifactId", "payload");
+          try (var stream = delivery.download(reader, download, key(), "\"1\"", false)) {
+            assertArrayEquals(downloaded.payload, stream.readAllBytes());
+          }
+          assertThrows(
+              AurigaException.class,
+              () -> delivery.download(reader, download, key(), "\"1\"", false));
+          delivery.report(reader, memberReport(installed, "applied"), key(), "\"1\"");
+          var removal =
+              delivery.select(
+                  reader, memberSelection(downloaded, client, "remove"), key(), "\"1\"");
+          delivery.report(reader, memberReport(removal, "removed"), key(), "\"2\"");
+          var market = catalog.packageDetail(reader, downloaded.pkg).path("market");
+          assertEquals(0, market.path("installationCount").asLong(-1));
+          assertEquals(1, market.path("downloadCount").asLong(-1));
+
+          var star = JSON.createObjectNode().put("starred", true);
+          assertEquals(1, catalog.star(reader, liked.pkg, star, key()).path("starCount").asLong());
+          assertTrue(
+              catalog.packageDetail(reader, liked.pkg).path("market").path("starred").asBoolean());
+          var defaultOrder = catalog.list(reader, null, "skill", 1, null, null, 1, null, null);
+          assertEquals(liked.pkg, uuid(defaultOrder.path("items").get(0), "id"));
+          assertEquals(
+              downloaded.pkg,
+              uuid(
+                  catalog
+                      .list(reader, null, "skill", 1, null, null, 1, null, "downloadCount")
+                      .path("items")
+                      .get(0),
+                  "id"));
+          catalog.star(reader, downloaded.pkg, star, key());
+          var firstPage = catalog.list(reader, null, "skill", 1, null, null, 1, null, null);
+          assertEquals(downloaded.pkg, uuid(firstPage.path("items").get(0), "id"));
+          assertEquals(
+              liked.pkg,
+              uuid(
+                  catalog
+                      .list(reader, null, "skill", 1, null, null, 2, null, null)
+                      .path("items")
+                      .get(0),
+                  "id"));
+          assertEquals(
+              0,
+              catalog
+                  .star(reader, liked.pkg, star.put("starred", false), key())
+                  .path("starCount")
+                  .asLong());
+          return null;
+        });
+  }
+
+  @Test
   void versionUploadsRequireBothBilingualFields() throws Exception {
     TenantContext.call(
         TENANT,

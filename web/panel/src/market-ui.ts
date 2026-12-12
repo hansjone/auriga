@@ -9,6 +9,29 @@ export function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+export function fitResourceTags(row: HTMLElement) {
+  const chips = Array.from(row.querySelectorAll<HTMLButtonElement>('button'));
+  const overflow = row.querySelector<HTMLElement>('.resource-tag-overflow')!;
+  const fits = () => row.scrollWidth <= row.clientWidth;
+
+  overflow.hidden = true;
+  for (const chip of chips) chip.hidden = false;
+  if (fits()) return;
+
+  overflow.hidden = false;
+  for (let visible = chips.length - 1; visible >= 0; visible--) {
+    chips[visible].hidden = true;
+    overflow.textContent = '+' + (chips.length - visible);
+    if (fits()) {
+      overflow.title = [
+        overflow.textContent,
+        ...chips.slice(visible).map((chip) => chip.textContent),
+      ].join(' · ');
+      return;
+    }
+  }
+}
+
 /** Lucide outline icons (ISC), inlined to avoid a package dependency in the panel. */
 type LucideNode =
   | { tag: 'path'; d: string }

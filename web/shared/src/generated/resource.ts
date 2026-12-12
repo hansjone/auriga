@@ -1086,7 +1086,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Set the current member’s star on a visible published plugin. Idempotency-Key is bound to the requested state. */
+    /** @description Set the current member’s star on a visible published plugin or skill. Idempotency-Key is bound to the requested state. */
     post: operations['UnifiedSetPluginStar'];
     delete?: never;
     options?: never;
@@ -1711,6 +1711,11 @@ export interface components {
         tags: string[];
         /** Format: int64 */
         installationCount: number;
+        /**
+         * Format: int64
+         * @description Number of desktop catalog artifact downloads started with a consumed ticket, including retained historical tickets. Independent of the current installation count.
+         */
+        downloadCount?: number;
         /** Format: int64 */
         starCount: number;
         starred: boolean;
@@ -7613,8 +7618,13 @@ export interface operations {
         tag?: string;
         /** @description Language of an exact tag filter. With no language, either translation may match. Legacy tags match in both languages. */
         tagLocale?: 'en' | 'zh-CN';
-        /** @description Market sort. Omit the parameter to keep default catalog order. Only with page. */
-        sort?: 'publishedAt' | 'installationCount' | 'starCount' | 'name';
+        /** @description Market sort in page mode. By default, more stars rank first, then more downloads, then descending package ID. */
+        sort?:
+          | 'publishedAt'
+          | 'installationCount'
+          | 'downloadCount'
+          | 'starCount'
+          | 'name';
         /** @description When true, include archived packages in catalog results. Defaults to false. */
         includeArchived?: boolean;
       };

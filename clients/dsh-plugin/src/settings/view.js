@@ -209,7 +209,7 @@ const messages = {
     proxyModeCustom: '自定义代理',
     proxyEnforce: '系统级强制执行',
     proxyEnforceUnavailable:
-      '当前版本尚未在此系统开放强制执行。自定义代理和分流规则仍可使用。',
+      '当前版本未提供强制执行所需的系统组件。仍可保存自定义代理和分流规则。',
     proxyEnforceOff: '关闭时，只有支持代理的工具会遵守分流规则。',
     proxyStrictHint:
       '全局代理必填。所有代理地址都须使用 HTTP 或 HTTPS 和 IP 地址。',
@@ -478,7 +478,7 @@ const messages = {
     proxyModeCustom: 'Custom proxy',
     proxyEnforce: 'Enforce at the OS level',
     proxyEnforceUnavailable:
-      'OS enforcement is unavailable on this platform in this version. Custom proxy and routing rules are still available.',
+      'This release does not include the system component required for enforcement on this platform. You can still save custom proxy and routing rules.',
     proxyEnforceOff: 'When off, only proxy-aware tools follow these rules.',
     proxyStrictHint:
       'A global proxy is required. Use HTTP or HTTPS and an IP address for each proxy.',

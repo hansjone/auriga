@@ -26,7 +26,12 @@ const market = {
 const older = {
   id: '1',
   name: '旧工具',
-  market: { ...market, publishedAt: '2026-08-01', installationCount: 5 },
+  market: {
+    ...market,
+    publishedAt: '2026-08-01',
+    installationCount: 5,
+    downloadCount: 10,
+  },
 };
 const newer = {
   id: '2',
@@ -703,9 +708,21 @@ describe('plugin market', () => {
     );
     expect(marketOptions(packages, 'zh-CN').departments).toEqual(['研发']);
     expect(filterPlugins(packages, { ...filters, search: '编辑' })).toEqual([
-      older,
       newer,
+      older,
     ]);
+    const tied = {
+      ...newer,
+      market: {
+        ...newer.market,
+        starCount: older.market.starCount,
+        downloadCount: 2,
+      },
+    };
+    expect(filterPlugins([tied, older], filters)).toEqual([older, tied]);
+    expect(
+      filterPlugins(packages, { ...filters, sort: 'downloadCount' }),
+    ).toEqual([older, newer, legacy]);
     expect(filterPlugins(packages, { ...filters, search: '研发' })).toEqual([
       newer,
     ]);

@@ -14126,7 +14126,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (typeof error === 'string') return error;
             if (typeof error === 'object') {
               const message =
-                typeof error.message === 'string' ? error.message.trim() : '';
+                (typeof error.message === 'string' && error.message.trim()) ||
+                (typeof error.diagnostic === 'string' &&
+                  error.diagnostic.trim()) ||
+                '';
               const code =
                 typeof error.code === 'string' ? error.code.trim() : '';
               if (message && code && message !== code)
@@ -14198,6 +14201,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   title:
                     live?.title ?? member?.title ?? live?.name ?? member?.name,
                   description: live?.description ?? member?.description,
+                  meta: member?.meta ?? live?.meta,
                   enabled: Boolean(live?.enabled ?? member?.enabled),
                   fiberPhase: live?.fiberPhase ?? member?.fiberPhase,
                   error: formatNativeError(live?.error ?? member?.error),
@@ -14207,6 +14211,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 name: row.name,
                 version: row.version,
                 description: row.description,
+                meta: row.meta,
                 enabled: Boolean(row.enabled),
                 installed: Boolean(row.installed),
                 removable: row.removable !== false,

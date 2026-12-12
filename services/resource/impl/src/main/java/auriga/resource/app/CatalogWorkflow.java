@@ -236,7 +236,7 @@ public final class CatalogWorkflow {
                    CASE WHEN jsonb_typeof(dv.envelope#>'{statement,issuedAt}') = 'string'
                      THEN dv.envelope#>>'{statement,issuedAt}' END AS release_issued_at,
                    s.account_id IS NOT NULL AS starred,
-                   mc.installation_count, mc.star_count,
+                   mc.installation_count, mc.star_count, mc.download_count,
                    latest.id AS latest_id, latest.version AS latest_version,
                    latest.state AS latest_state, latest.created_at AS latest_created_at,
                    latest.manifest AS latest_manifest, latest.author_id AS latest_author_id,
@@ -247,7 +247,7 @@ public final class CatalogWorkflow {
               ON p.enabled AND dv.tenant_id=p.tenant_id AND dv.package_id=p.id
               AND dv.id=p.default_version_id AND dv.state='published'
             LEFT JOIN resource.catalog_plugin_star s
-              ON p.kind='plugin' AND NOT p.archived AND dv.id IS NOT NULL
+              ON p.kind IN ('plugin','skill') AND NOT p.archived AND dv.id IS NOT NULL
               AND s.tenant_id=p.tenant_id AND s.package_id=p.id AND s.account_id=:account
             JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id
             LEFT JOIN latest ON latest.package_id=p.id
@@ -334,6 +334,7 @@ public final class CatalogWorkflow {
             .put("version", data.get("published_version").toString())
             .put("dshVersionRange", range)
             .put("installationCount", number(data, "installation_count"))
+            .put("downloadCount", number(data, "download_count"))
             .put("starCount", number(data, "star_count"))
             .put("starred", Boolean.TRUE.equals(data.get("starred")));
     String os = manifest.path("artifacts").path(0).path("os").asString();
@@ -356,7 +357,7 @@ public final class CatalogWorkflow {
   }
 
   private static boolean hasMarketRelease(Map<String, Object> pack, Map<String, Object> data) {
-    return "plugin".equals(pack.get("kind"))
+    return Set.of("plugin", "skill").contains(pack.get("kind"))
         && !Boolean.TRUE.equals(pack.get("archived"))
         && data.get("published_version") != null;
   }
@@ -643,8 +644,8 @@ public final class CatalogWorkflow {
           || (tag != null && (tag.isBlank() || tag.length() > 200))
           || (sort != null
               && !sort.isBlank()
-              && !Set.of("publishedAt", "installationCount", "starCount", "name").contains(sort)))
-        throw invalid();
+              && !Set.of("publishedAt", "installationCount", "downloadCount", "starCount", "name")
+                  .contains(sort))) throw invalid();
     } else if (hasMarketQuery) throw invalid();
     final Integer effectivePage = page;
     var r =
@@ -825,12 +826,13 @@ public final class CatalogWorkflow {
              WHERE jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') = :tag
            )
           """;
+    String sortKey = sort == null || sort.isBlank() ? "" : sort;
     String countJoin =
-        "installationCount".equals(sort) || "starCount".equals(sort)
+        Set.of("", "installationCount", "downloadCount", "starCount").contains(sortKey)
             ? " JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id"
             : "";
     String order =
-        switch (sort == null || sort.isBlank() ? "" : sort) {
+        switch (sortKey) {
           case "name" -> "p.name ASC, p.id ASC";
           case "publishedAt" ->
               """
@@ -844,8 +846,9 @@ public final class CatalogWorkflow {
               ) DESC NULLS LAST, p.id DESC
               """;
           case "installationCount" -> "mc.installation_count DESC, p.id DESC";
+          case "downloadCount" -> "mc.download_count DESC, p.id DESC";
           case "starCount" -> "mc.star_count DESC, p.id DESC";
-          default -> "p.id DESC";
+          default -> "mc.star_count DESC, mc.download_count DESC, p.id DESC";
         };
     var a =
         args(

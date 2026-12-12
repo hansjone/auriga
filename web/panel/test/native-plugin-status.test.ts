@@ -379,6 +379,10 @@ it('falls back to live native component errors in the top failure alert when per
         entryId: 'entry-1',
         moduleName: name,
         title: 'CNMS Helper',
+        meta: {
+          title: { en: 'CNMS Helper', 'zh-cn': '网管助手' },
+          description: { en: 'Network operations', zh: '网络运维组件' },
+        },
         enabled: true,
         fiberPhase: 'failed',
         error: 'JsonSchemaError: unsupported JSON schema',
@@ -438,8 +442,13 @@ it('falls back to live native component errors in the top failure alert when per
   const detailPre = wrapper.get('pre.native-plugin-error');
   expect(detailPre.text()).toContain('bundle activation error');
   expect(detailPre.text()).toContain(
-    'CNMS Helper: JsonSchemaError: unsupported JSON schema',
+    '网管助手: JsonSchemaError: unsupported JSON schema',
   );
+  expect(wrapper.get('.native-plugin-component-title').text()).toBe('网管助手');
+  expect(wrapper.get('.native-plugin-component-desc').text()).toBe(
+    '网络运维组件',
+  );
+  expect(wrapper.get('.native-plugin-state').text()).toBe('异常');
   // bundle.error is already surfaced inside the top failure alert, so do not duplicate it as a standalone <p> above.
   expect(
     wrapper.findAll('p.native-plugin-error').map((n) => n.text()),

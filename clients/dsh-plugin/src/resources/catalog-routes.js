@@ -351,6 +351,7 @@ export function catalogRoutes(options) {
               ![
                 'publishedAt',
                 'installationCount',
+                'downloadCount',
                 'starCount',
                 'name',
               ].includes(value)) ||

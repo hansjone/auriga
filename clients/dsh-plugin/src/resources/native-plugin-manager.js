@@ -11,10 +11,12 @@ export function formatNativeError(error) {
   if (error == null || error === '') return undefined;
   if (typeof error === 'string') return error;
   if (typeof error === 'object') {
+    const { message: rawMessage, diagnostic } =
+      /** @type {{ message?: unknown, diagnostic?: unknown }} */ (error);
     const message =
-      typeof (/** @type {{message?: unknown}} */ (error).message) === 'string'
-        ? /** @type {{message: string}} */ (error).message.trim()
-        : '';
+      (typeof rawMessage === 'string' && rawMessage.trim()) ||
+      (typeof diagnostic === 'string' && diagnostic.trim()) ||
+      '';
     const code =
       typeof (/** @type {{code?: unknown}} */ (error).code) === 'string'
         ? /** @type {{code: string}} */ (error).code.trim()
@@ -99,6 +101,7 @@ export function createNativePluginManager(getPluginManager) {
           moduleName: live?.moduleName ?? member?.moduleName ?? row.name,
           title: live?.title ?? member?.title ?? live?.name ?? member?.name,
           description: live?.description ?? member?.description,
+          meta: member?.meta ?? live?.meta,
           enabled: Boolean(live?.enabled ?? member?.enabled),
           fiberPhase: live?.fiberPhase ?? member?.fiberPhase,
           error: formatNativeError(live?.error ?? member?.error),
@@ -108,6 +111,7 @@ export function createNativePluginManager(getPluginManager) {
         name: row.name,
         version: row.version,
         description: row.description,
+        meta: row.meta,
         enabled: Boolean(row.enabled),
         installed: Boolean(row.installed),
         removable: row.removable !== false,

@@ -15,6 +15,7 @@ import {
 import {
   departmentDisplay,
   element,
+  fitResourceTags,
   fieldList,
   formatResourceTime,
   lucideIcon,
@@ -529,6 +530,17 @@ export class SkillPanel {
         ? 'Published'
         : value.replaceAll('_', ' ');
   }
+
+  #nativePluginText(
+    value: string | Readonly<Record<string, string>> | undefined,
+    fallback = '',
+  ) {
+    if (typeof value === 'string') return value.trim() || fallback;
+    const language = this.context.locale?.toLowerCase() ?? 'zh';
+    const localized =
+      this.zh && (value?.[language] ?? value?.zh ?? value?.['zh-cn']);
+    return localized || value?.en || fallback;
+  }
   #nativeBundleErrors(bundle?: NativePluginBundle | null): string | undefined {
     if (!bundle) return undefined;
     const parts: string[] = [];
@@ -540,7 +552,10 @@ export class SkillPanel {
     for (const comp of bundle.components ?? []) {
       const err = comp.error?.trim();
       if (!err) continue;
-      const label = comp.title?.trim() || comp.moduleName?.trim();
+      const label = this.#nativePluginText(
+        comp.meta?.title,
+        comp.title || comp.moduleName,
+      );
       pushUnique(label && !err.includes(label) ? `${label}: ${err}` : err);
     }
     return parts.length ? parts.join('\n') : undefined;
@@ -1106,16 +1121,18 @@ export class SkillPanel {
   }
 
   /**
-   * Stable card markup for remount checks. Strip plugin progress slots only —
-   * skill restart controls also use `.resource-install-progress` and must remount.
+   * Ignore in-place progress and tag layout when deciding whether to remount.
    */
-  #cardMarkupWithoutProgress(card: HTMLElement) {
+  #stableCardMarkup(card: HTMLElement) {
     const clone = card.cloneNode(true) as HTMLElement;
     for (const slot of clone.querySelectorAll(
       '.resource-install-progress[data-package-id]',
     )) {
       slot.remove();
     }
+    clone.querySelector('.resource-tag-overflow')?.remove();
+    for (const tag of clone.querySelectorAll('.resource-tags > button'))
+      tag.removeAttribute('hidden');
     return clone.outerHTML;
   }
 
@@ -1788,13 +1805,22 @@ export class SkillPanel {
   }
 
   private sortOptions(): [MarketSort, string][] {
-    return [
-      ['', this.text('默认排序', 'Default order')],
+    const options: [MarketSort, string][] = [
+      ['', this.text('热门（点赞、下载）', 'Popular (likes, downloads)')],
       ['publishedAt', this.text('最新发布', 'Newest')],
       ['installationCount', this.text('安装最多', 'Most installed')],
       ['starCount', this.text('点赞最多', 'Most liked')],
       ['name', this.text('名称排序', 'Name')],
     ];
+    if (
+      this.sort === 'downloadCount' ||
+      this.packages.some((pack) => pack.market?.downloadCount !== undefined)
+    )
+      options.splice(2, 0, [
+        'downloadCount',
+        this.text('下载最多', 'Most downloaded'),
+      ]);
+    return options;
   }
 
   private marketDropdown<T extends string>(
@@ -2801,11 +2827,15 @@ export class SkillPanel {
     if (typeof ResizeObserver === 'undefined') return;
     this.gridResize ??= new ResizeObserver((entries) => {
       for (const { target, contentRect } of entries) {
-        if (target instanceof HTMLElement && contentRect.width > 0)
-          sizeResourceGrid(target, contentRect.width);
+        if (!(target instanceof HTMLElement) || contentRect.width <= 0)
+          continue;
+        if (target.classList.contains('resource-tags')) fitResourceTags(target);
+        else sizeResourceGrid(target, contentRect.width);
       }
     });
     this.gridResize.observe(cards);
+    for (const row of cards.querySelectorAll<HTMLElement>('.resource-tags'))
+      this.gridResize.observe(row);
   }
 
   #appendResourceCardContent(
@@ -2836,11 +2866,16 @@ export class SkillPanel {
       for (const tag of tags.slice(0, 5)) {
         const button = element('button', tag, 'resource-tag');
         button.type = 'button';
+        button.title = tag;
         button.onclick = () =>
           this.changeTag(this.activeTag === tag ? '' : tag);
         button.setAttribute('aria-pressed', String(this.activeTag === tag));
         chips.append(button);
       }
+      const overflow = element('span', undefined, 'resource-tag-overflow');
+      overflow.setAttribute('role', 'img');
+      overflow.hidden = true;
+      chips.append(overflow);
       card.append(chips);
     }
     const feedback = element('div', undefined, 'resource-card-feedback');
@@ -2860,7 +2895,9 @@ export class SkillPanel {
       pack?.latestVersion?.authorDepartment ||
       version?.authorDepartment;
     const line = element('p', undefined, 'resource-attribution');
-    line.append(element('span', author, 'resource-author'));
+    const authorNode = element('span', author, 'resource-author');
+    authorNode.title = author;
+    line.append(authorNode);
     if (department)
       line.append(this.departmentNode(department, 'resource-department'));
     return line;
@@ -2874,15 +2911,8 @@ export class SkillPanel {
     const footer = element('div', undefined, 'resource-card-footer');
     footer.append(this.#marketAttribution(pack, version));
     const meta = element('div', undefined, 'resource-card-meta');
-    if (pack.market) {
-      const installs = element('span', undefined, 'resource-stat');
-      installs.title = this.text('安装数', 'Installations');
-      installs.append(
-        lucideIcon('download', 14),
-        document.createTextNode(String(pack.market.installationCount)),
-      );
-      meta.append(installs, this.starButton(pack));
-    }
+    if (pack.market)
+      meta.append(this.#marketDownloadStat(pack.market), this.starButton(pack));
     footer.append(meta);
     const actions = element('div', undefined, 'resource-card-actions');
     const details = document.createElement('button');
@@ -2903,6 +2933,21 @@ export class SkillPanel {
     }
     footer.append(actions);
     return footer;
+  }
+
+  #marketDownloadStat(market: NonNullable<Package['market']>) {
+    const stat = element('span', undefined, 'resource-stat');
+    stat.title =
+      market.downloadCount === undefined
+        ? this.text('安装数', 'Installations')
+        : this.text('下载数', 'Downloads');
+    stat.append(
+      lucideIcon('download', 14),
+      document.createTextNode(
+        String(market.downloadCount ?? market.installationCount),
+      ),
+    );
+    return stat;
   }
 
   private readNoticeKey?: string;
@@ -3167,13 +3212,7 @@ export class SkillPanel {
     copy.append(heading, meta);
     meta.append(element('span', this.packLabel(pack), 'resource-kind'));
     if (pack.market) {
-      const installs = element('span', undefined, 'resource-stat');
-      installs.title = this.text('安装数', 'Installations');
-      installs.append(
-        lucideIcon('download', 14),
-        document.createTextNode(String(pack.market.installationCount)),
-      );
-      meta.append(installs);
+      meta.append(this.#marketDownloadStat(pack.market));
       if (this.detailTab !== 'versions') meta.append(this.starButton(pack));
     }
     main.append(
@@ -3492,15 +3531,21 @@ export class SkillPanel {
     const header = element('div', undefined, 'native-plugin-header');
     const info = element('div', undefined, 'native-plugin-info');
     const titleRow = element('div', undefined, 'native-plugin-title-row');
-    titleRow.append(element('h3', bundle.name));
+    titleRow.append(
+      element('h3', this.#nativePluginText(bundle.meta?.title, bundle.name)),
+    );
     if (bundle.version) {
       titleRow.append(
         element('span', `v${bundle.version}`, 'native-plugin-version'),
       );
     }
     info.append(titleRow);
-    if (bundle.description) {
-      info.append(element('p', bundle.description, 'native-plugin-desc'));
+    const description = this.#nativePluginText(
+      bundle.meta?.description,
+      bundle.description,
+    );
+    if (description) {
+      info.append(element('p', description, 'native-plugin-desc'));
     }
     const controls = element('div', undefined, 'native-plugin-controls');
     if (bundle.removable !== false && api) {
@@ -3578,18 +3623,20 @@ export class SkillPanel {
     if (bundle.components.length) {
       const list = element('div', undefined, 'native-plugin-components');
       for (const comp of bundle.components) {
+        const title = this.#nativePluginText(
+          comp.meta?.title,
+          comp.title || comp.moduleName,
+        );
+        const description = this.#nativePluginText(
+          comp.meta?.description,
+          comp.description,
+        );
         const row = element('div', undefined, 'native-plugin-component');
         const meta = element('div', undefined, 'native-plugin-component-meta');
-        meta.append(
-          element(
-            'div',
-            comp.title || comp.moduleName,
-            'native-plugin-component-title',
-          ),
-        );
-        if (comp.description) {
+        meta.append(element('div', title, 'native-plugin-component-title'));
+        if (description) {
           meta.append(
-            element('p', comp.description, 'native-plugin-component-desc'),
+            element('p', description, 'native-plugin-component-desc'),
           );
         }
         meta.append(
@@ -3637,10 +3684,7 @@ export class SkillPanel {
             this.createSwitch(
               bundle.enabled && comp.enabled,
               this.#nativeBundleBusy || !bundle.enabled,
-              this.text(
-                `启用或停用组件 ${comp.title || comp.moduleName}`,
-                `Toggle component ${comp.title || comp.moduleName}`,
-              ),
+              this.text(`启用或停用组件 ${title}`, `Toggle component ${title}`),
               () =>
                 void this.#runNativePluginAction(pack, bundle.name, () =>
                   api.setPluginEnabled(comp.entryId!, !comp.enabled),
@@ -5564,8 +5608,7 @@ export class SkillPanel {
           const mounted =
             prevCard &&
             prevCard.dataset.cardKey === card.dataset.cardKey &&
-            this.#cardMarkupWithoutProgress(prevCard) ===
-              this.#cardMarkupWithoutProgress(card)
+            this.#stableCardMarkup(prevCard) === this.#stableCardMarkup(card)
               ? prevCard
               : card;
           cards.append(mounted);

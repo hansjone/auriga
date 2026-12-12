@@ -526,6 +526,12 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
                   "UPDATE resource.catalog_ticket SET consumed_at=:now WHERE tenant_id=:tenant AND id=:id AND consumed_at IS NULL AND expires_at>:now",
                   db.args("id", ticket.get("id"), "now", Timestamp.from(clock.instant())))
               != 1) throw conflict();
+          db.update(
+              """
+              UPDATE resource.catalog_market_total SET download_count=download_count+1
+              WHERE tenant_id=:tenant AND package_id=:p
+              """,
+              db.args("p", ticket.get("package_id")));
           return catalog.download(
               actor,
               (UUID) ticket.get("package_id"),

@@ -33,8 +33,10 @@ type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket struct {
 	Description       ShellAuthresourcePackageSchemaJsonDefsBilingualDescription        `json:"description"`
 	Tags              []string                                                          `json:"tags"`
 	InstallationCount int64                                                             `json:"installationCount"`
-	StarCount         int64                                                             `json:"starCount"`
-	Starred           bool                                                              `json:"starred"`
+	// Number of desktop catalog artifact downloads started with a consumed ticket, including retained historical tickets. Independent of the current installation count.
+	DownloadCount *int64 `json:"downloadCount,omitempty"`
+	StarCount     int64  `json:"starCount"`
+	Starred       bool   `json:"starred"`
 }
 
 type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket
@@ -361,6 +363,38 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetI
 	o.InstallationCount = v
 }
 
+// GetDownloadCount returns the DownloadCount field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDownloadCount() int64 {
+	if o == nil || IsNil(o.DownloadCount) {
+		var ret int64
+		return ret
+	}
+	return *o.DownloadCount
+}
+
+// GetDownloadCountOk returns a tuple with the DownloadCount field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDownloadCountOk() (*int64, bool) {
+	if o == nil || IsNil(o.DownloadCount) {
+		return nil, false
+	}
+	return o.DownloadCount, true
+}
+
+// HasDownloadCount returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) HasDownloadCount() bool {
+	if o != nil && !IsNil(o.DownloadCount) {
+		return true
+	}
+
+	return false
+}
+
+// SetDownloadCount gets a reference to the given int64 and assigns it to the DownloadCount field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetDownloadCount(v int64) {
+	o.DownloadCount = &v
+}
+
 // GetStarCount returns the StarCount field value
 func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetStarCount() int64 {
 	if o == nil {
@@ -438,6 +472,9 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) ToMap
 	toSerialize["description"] = o.Description
 	toSerialize["tags"] = o.Tags
 	toSerialize["installationCount"] = o.InstallationCount
+	if !IsNil(o.DownloadCount) {
+		toSerialize["downloadCount"] = o.DownloadCount
+	}
 	toSerialize["starCount"] = o.StarCount
 	toSerialize["starred"] = o.Starred
 	return toSerialize, nil

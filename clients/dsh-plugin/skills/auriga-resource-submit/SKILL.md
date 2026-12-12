@@ -50,9 +50,32 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 
 插件和 Skill 的首次上传及版本更新均使用资源根目录的 `auriga-resource.json`。以下字段写在同一个 JSON 对象中。
 
+### 市场标签词表
+
+先按资源实际解决的问题选 **1 个主分类**，放在两种语言的首位。只有另一个用途确实独立时才加第二分类。可再加能帮助检索的具体能力或工具，通常总共 2–3 个，每种语言最多 5 个。中英标签逐项对应且顺序一致。英文使用小写，以短横线连接多词，中文复用下表的简短称呼。
+
+| 中文        | English         | 适用资源                           |
+| ----------- | --------------- | ---------------------------------- |
+| 研发        | `development`   | 编码、架构、测试、代码审查、构建   |
+| 运维        | `operations`    | 部署、监控、日志、排障             |
+| 网络        | `networking`    | 网络设备、流量分析、连通性         |
+| 安全        | `security`      | 权限、合规检查、风险分析           |
+| 数据分析    | `data-analysis` | 查询、指标、表格计算、报表分析     |
+| 文档办公    | `documentation` | 文档、知识库、写作、会议材料       |
+| 设计可视化  | `visualization` | 图表、绘图、界面设计、视觉表达     |
+| 协作        | `collaboration` | 消息、任务、通讯录、团队沟通       |
+| 自动化      | `automation`    | 定时任务、批处理、跨系统工作流     |
+| 检索        | `search`        | 搜索、资料收集、信息聚合           |
+| AI 与智能体 | `ai-agents`     | 模型、提示词、Agent 编排与运行支撑 |
+
+能查看市场时，先参考同类资源的标签。已有同义标签时复用规范写法，例如统一用 `architecture`／架构、`diagram`／图示、`troubleshooting`／排障。确需增加细分标签时，给出简短、准确的中英文对应词。资源类型已有独立筛选，勿填 `agent-skill`、`skill`、`plugin`。勿将作者、部门、版本号、同义词或“效率”“必装”等描述当成标签。版本升级重新核对旧标签，按本词表统一整理。
+
 ```json
 {
-  "localizedTags": { "en": ["operations"], "zh-CN": ["运维"] },
+  "localizedTags": {
+    "en": ["operations", "troubleshooting"],
+    "zh-CN": ["运维", "排障"]
+  },
   "usage": {
     "en": "Ask the assistant to run the operations check.",
     "zh-CN": "请助手执行运维检查。"

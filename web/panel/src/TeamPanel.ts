@@ -1,5 +1,6 @@
-import { messages } from './messages';
+// Keep the inline styles first to reduce the single-file bundle's compressed size.
 import style from './panel.css?inline';
+import { messages } from './messages';
 import { SkillPanel } from './SkillPanel';
 import { catalogStatus, DesktopCatalog } from './desktop-catalog';
 import { element } from './market-ui';
