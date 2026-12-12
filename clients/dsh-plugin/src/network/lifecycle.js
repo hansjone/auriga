@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import { openNetworkRuntime, isRevocationError } from './runtime.js';
 import { networkIsolation } from './isolation.js';
 import { isDeviceRevocationError } from './device-provider.js';
@@ -8,9 +9,10 @@ import {
 
 /** Provider lifetime and login lifetime are independent. Late register/prepare
  * responses cannot resurrect an old login or a disposed native provider.
- * @param {{directory:string,ctx:any,installation?:import('./runtime-types.js').NetworkInstallation,offlineControl?:{importPackage(input:any):Promise<any>},defaultProvider?:import('./runtime-types.js').DeviceNetworkProvider,getAccess:()=>Promise<string>,authorizeLocal:(context:unknown)=>Promise<boolean>,acceptsNewConversations?:import('./runtime-types.js').FullRuntimeOptions['acceptsNewConversations'],networkPreferences?:import('./runtime-types.js').FullRuntimeOptions['networkPreferences'],open?:typeof openNetworkRuntime,onRevoked?:()=>void,backoff?:{baseMs:number,maxMs:number}}} options */
+ * @param {{directory:string,ctx:any,installation?:import('./runtime-types.js').NetworkInstallation,offlineControl?:{importPackage(input:any):Promise<any>},defaultProvider?:import('./runtime-types.js').DeviceNetworkProvider,getAccess:()=>Promise<string>,authorizeLocal:(context:unknown)=>Promise<boolean>,acceptsNewConversations?:import('./runtime-types.js').FullRuntimeOptions['acceptsNewConversations'],networkPreferences?:import('./runtime-types.js').FullRuntimeOptions['networkPreferences'],open?:typeof openNetworkRuntime,onRevoked?:()=>void,backoff?:{baseMs:number,maxMs:number},random?:()=>number}} options */
 export function createNetworkLifecycle(options) {
   const installation = options.installation;
+  const random = options.random ?? Math.random;
   let authenticated = false;
   let disposed = false;
   let generation = 0;
@@ -68,6 +70,9 @@ export function createNetworkLifecycle(options) {
         });
         let failure = diagnostics.scope('identity_prepare');
         let candidate;
+        // Provider resources belong to this one attempt, including failures
+        // after opening the shell stream but before a runtime is installed.
+        const attemptController = new AbortController();
         let ended = false;
         let closeReason = 'stopped';
         /** @type {()=>void} */
@@ -75,6 +80,7 @@ export function createNetworkLifecycle(options) {
         const endedPromise = new Promise((resolve) => {
           notifyClosed = () => {
             ended = true;
+            attemptController.abort();
             abort.signal.removeEventListener('abort', notifyClosed);
             resolve(undefined);
           };
@@ -85,7 +91,7 @@ export function createNetworkLifecycle(options) {
           if (!valid()) return;
           const prepared = await currentProvider.prepare({
             accessToken,
-            signal: abort.signal,
+            signal: attemptController.signal,
             installation,
             ...(currentProvider.kind === 'device-connection'
               ? { diagnostics }
@@ -124,7 +130,7 @@ export function createNetworkLifecycle(options) {
               ? {
                   ...input,
                   kind: 'device-connection',
-                  signal: abort.signal,
+                  signal: attemptController.signal,
                   transportFactory:
                     /** @type {import('./runtime-types.js').PreparedConnection} */ (
                       prepared
@@ -161,14 +167,19 @@ export function createNetworkLifecycle(options) {
             return;
           }
           if (!ended) phase = 'running';
+          // A healthy generation ending (including a planned ticket rotation)
+          // must not inherit old penalties. A flapping READY still backs off.
+          const readyAt = performance.now();
           await endedPromise;
           if (!valid()) return;
+          if (performance.now() - readyAt >= 10_000) attempt = 0;
           throw new Error('network runtime closed: ' + closeReason);
         } catch (error) {
           abort.signal.removeEventListener('abort', notifyClosed);
           if (!valid()) return;
           failure.fail(error);
           await candidate?.close();
+          attemptController.abort();
           if (!valid()) return;
           if (
             (currentProvider.kind === 'device-connection'
@@ -199,13 +210,12 @@ export function createNetworkLifecycle(options) {
               abort.signal.removeEventListener('abort', wake);
               resolve(undefined);
             };
-            const timer = setTimeout(
-              wake,
-              Math.min(
-                options.backoff?.maxMs ?? 30000,
-                (options.backoff?.baseMs ?? 500) * 2 ** Math.min(attempt++, 6),
-              ),
+            const limit = Math.min(
+              options.backoff?.maxMs ?? 30000,
+              (options.backoff?.baseMs ?? 500) * 2 ** Math.min(attempt++, 6),
             );
+            const delay = Math.max(1, Math.floor(limit * (0.5 + random() / 2)));
+            const timer = setTimeout(wake, delay);
             timer.unref?.();
             abort.signal.addEventListener('abort', wake, { once: true });
             if (abort.signal.aborted) wake();

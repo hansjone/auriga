@@ -37,6 +37,19 @@ export class Streams {
           performance.now() - stream.touched >= 30000 ||
           stream.until <= performance.now()
         ) {
+          // A subscribed network stream with a full frame of unused credit
+          // and a pending reader is legitimately idle between signed HEADs.
+          // Never exempt ordinary streams, blocked peers or absolute expiry.
+          if (
+            !stream.terminal &&
+            stream.until > performance.now() &&
+            stream.listener &&
+            stream.reply &&
+            stream.credit >= 65536 &&
+            !stream.queued.length &&
+            stream.networkAlive?.()
+          )
+            continue;
           if (stream.terminal) this.streams.delete(stream.id);
           else this.end(stream, 'error', 'common.unavailable');
         }
