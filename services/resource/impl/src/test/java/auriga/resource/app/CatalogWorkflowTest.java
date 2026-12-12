@@ -377,6 +377,54 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void cleanupIgnoresDedicatedChoicesOnlyAfterANewerEpochIsKnown() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false);
+          approvePublish(u);
+          nextSkillVersion(u, "1.1.0");
+          var admin = actor(PUBLISHER);
+          var args =
+              db.args(
+                  "placement",
+                  UUID.randomUUID(),
+                  "member",
+                  GENERAL,
+                  "id",
+                  u.pkg,
+                  "identity",
+                  identity(u).toString());
+          tx.write(
+              () ->
+                  db.update(
+                      """
+              INSERT INTO resource.catalog_placement_selection
+              (tenant_id,placement_id,package_id,owner_id,epoch,revision,release_sequence,desired_state,identity)
+              VALUES (:tenant,:placement,:id,:member,1,1,1,'ENABLED',CAST(:identity AS jsonb))
+              """,
+                      args));
+          assertEquals(
+              "blocked",
+              cleanupItem(catalog.cleanupPreview(admin, u.pkg), u).path("status").asString());
+          tx.write(
+              () ->
+                  db.update(
+                      """
+              INSERT INTO resource.catalog_shared_view
+              (tenant_id,placement_id,member_id,pool_id,mode,epoch,revision,view_id,authorization_digest,revocation_revision,expires_at,document)
+              VALUES (:tenant,:placement,:member,:placement,'shared',2,2,:placement,'sha256:'||repeat('a',64),1,1,'{}')
+              """,
+                      args));
+          var preview = catalog.cleanupPreview(admin, u.pkg);
+          assertEquals("available", cleanupItem(preview, u).path("status").asString());
+          assertEquals(
+              "cleaned", cleanupItem(clean(preview, key(), u), u).path("status").asString());
+          return null;
+        });
+  }
+
+  @Test
   void cleanupRechecksLiveAssignmentsInstallationsAndUnexpiredTickets() throws Exception {
     TenantContext.call(
         TENANT,

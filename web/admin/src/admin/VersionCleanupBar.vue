@@ -130,42 +130,48 @@ const { t } = useI18n({
     :locked="model.locked"
     @close="model.reset"
   >
-    <p>{{ t(desktop ? 'desktopWarning' : 'catalogWarning') }}</p>
-    <ul class="cleanup-summary">
-      <li v-for="item in model.reviewing" :key="item.id">
-        {{ item.label }} · {{ fileSize(item.sizeBytes) }} ·
-        {{
-          desktop
-            ? item.devices === undefined
-              ? t('unknown')
-              : t('devices', { n: item.devices })
-            : t('installs', { n: item.installationCount })
-        }}
-      </li>
-    </ul>
-    <p v-if="desktop && model.reviewing.some((i) => i.keep)">{{ t('keep') }}</p>
-    <p>
-      <strong>{{ t('estimate', { size: fileSize(model.reclaim) }) }}</strong>
-    </p>
-    <label
-      ><input
-        v-model="model.accepted"
-        type="checkbox"
-        data-testid="cleanup-accept"
-        :disabled="model.locked"
-      />{{ t('agree') }}</label
-    >
-    <template #footer>
-      <ElButton :disabled="model.locked" @click="model.reset">{{
-        t('cancel')
-      }}</ElButton>
-      <ElButton
-        type="danger"
-        data-testid="cleanup-confirm"
-        :disabled="model.locked || !model.accepted"
-        @click="model.submit"
-        >{{ t('confirm') }}</ElButton
+    <div class="cleanup-dialog-body">
+      <p>{{ t(desktop ? 'desktopWarning' : 'catalogWarning') }}</p>
+      <ul class="cleanup-summary">
+        <li v-for="item in model.reviewing" :key="item.id">
+          {{ item.label }} · {{ fileSize(item.sizeBytes) }} ·
+          {{
+            desktop
+              ? item.devices === undefined
+                ? t('unknown')
+                : t('devices', { n: item.devices })
+              : t('installs', { n: item.installationCount })
+          }}
+        </li>
+      </ul>
+      <p v-if="desktop && model.reviewing.some((i) => i.keep)">
+        {{ t('keep') }}
+      </p>
+      <p>
+        <strong>{{ t('estimate', { size: fileSize(model.reclaim) }) }}</strong>
+      </p>
+      <label
+        ><input
+          v-model="model.accepted"
+          type="checkbox"
+          data-testid="cleanup-accept"
+          :disabled="model.locked"
+        />{{ t('agree') }}</label
       >
+    </div>
+    <template #footer>
+      <div class="admin-form-dialog__footer">
+        <ElButton :disabled="model.locked" @click="model.reset">{{
+          t('cancel')
+        }}</ElButton>
+        <ElButton
+          type="danger"
+          data-testid="cleanup-confirm"
+          :disabled="model.locked || !model.accepted"
+          @click="model.submit"
+          >{{ t('confirm') }}</ElButton
+        >
+      </div>
     </template>
   </AdminDialog>
 </template>
@@ -185,6 +191,10 @@ const { t } = useI18n({
 }
 .cleanup-bar [role='alert'] {
   color: var(--auriga-danger);
+}
+.cleanup-dialog-body {
+  overflow: auto;
+  min-height: 0;
 }
 .cleanup-summary {
   overflow: auto;

@@ -50,9 +50,12 @@ record CatalogCleanup(
          WHERE tenant_id=:tenant AND package_id=:p
            AND (market_installed IS TRUE OR collected_generation IS NULL)
         UNION
-        SELECT (identity->>'versionId')::uuid, 'placement', placement_id
-          FROM resource.catalog_placement_selection
-         WHERE tenant_id=:tenant AND package_id=:p AND desired_state <> 'REMOVED'
+        SELECT (s.identity->>'versionId')::uuid, 'placement', s.placement_id
+          FROM resource.catalog_placement_selection s
+         WHERE s.tenant_id=:tenant AND s.package_id=:p AND s.desired_state <> 'REMOVED'
+           AND NOT EXISTS (SELECT 1 FROM resource.catalog_shared_view w
+                            WHERE w.tenant_id=s.tenant_id AND w.placement_id=s.placement_id
+                              AND w.epoch>s.epoch)
         UNION
         SELECT (s.selection#>>'{identity,versionId}')::uuid, 'placement', s.placement_id
           FROM resource.catalog_shared_installation s

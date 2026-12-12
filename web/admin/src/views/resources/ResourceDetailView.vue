@@ -437,7 +437,7 @@ const cleanup = useVersionCleanup(
     !!downloadingVersionId.value,
   () => {
     compareBaseId.value = '';
-    void loadVersions(cursor.value);
+    refreshDetail();
   },
 );
 const visibleVersions = computed(() =>

@@ -298,6 +298,10 @@ it('checks publication references, counts shared files once and submits the conf
     ),
   });
   const view = await setup(true, items);
+  vi.mocked(api.get).mockResolvedValue({
+    data: { ...pack, revision: 2 },
+    etag: '"2"',
+  });
   await view.findAll('[role="tab"]')[1]!.trigger('click');
   await flushPromises();
   expect(preview).toHaveBeenCalledWith(
@@ -337,4 +341,18 @@ it('checks publication references, counts shared files once and submits the conf
   const headers = new Headers(init!.headers);
   expect(headers.get('If-Match')).toBe('"revision"');
   expect(headers.get('Idempotency-Key')).toMatch(/^[a-f0-9-]{36}$/);
+  const update = vi
+    .spyOn(api, 'updatePackage')
+    .mockResolvedValue({ ...pack, enabled: false, revision: 3 });
+  await view.get('[data-testid="detail-edit-package"]').trigger('click');
+  await flushPromises();
+  await view.get('[data-testid="edit-pkg-enabled"]').setValue(false);
+  await view.get('[data-testid="edit-pkg-confirm"]').trigger('click');
+  await flushPromises();
+  expect(update).toHaveBeenCalledWith(
+    'p1',
+    { enabled: false },
+    '"2"',
+    expect.any(String),
+  );
 });

@@ -1,3 +1,4 @@
+-- auriga:destructive New CHECK constraints enforce valid cleanup states. Pre-existing rows keep null cleanup fields.
 -- Keep the release sequence, original manifest, signatures and review history.
 -- A pending/failed version owns its remaining artifacts until the worker finishes.
 ALTER TABLE catalog_version
