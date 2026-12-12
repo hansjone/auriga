@@ -1,4 +1,5 @@
 import React from 'react';
+import { mailPreview, PreviewMail } from './mail.js';
 import { createRoot } from 'react-dom/client';
 import { createSettingsView } from '../src/settings/view.js';
 import { createSettingsUI } from '../src/settings/ui.js';
@@ -1234,7 +1235,8 @@ function ActivityBar({ value, onChange, expanded, onToggle, badges }) {
 }
 
 function App() {
-  const [tab, setTab] = React.useState('overview');
+  const [tab, setTab] = React.useState(mailPreview ? 'inbox' : 'overview');
+  const [unread, setUnread] = React.useState(0);
   const [expanded, setExpanded] = React.useState(() =>
     readActivityBarExpanded(),
   );
@@ -1269,7 +1271,7 @@ function App() {
           writeActivityBarExpanded(next);
           return next;
         }),
-      badges: { inbox: pending.length || undefined },
+      badges: { inbox: (mailPreview ? unread : pending.length) || undefined },
     }),
     h(
       'div',
@@ -1303,16 +1305,18 @@ function App() {
         panel('team', h(TeamPanel)),
         panel(
           'inbox',
-          h(InboxPanel, {
-            pending,
-            onDecide: async (id) => {
-              await mockFetch('auriga/shell/consent/decide', {
-                method: 'POST',
-                body: JSON.stringify({ id }),
-              });
-              setPending([...consentState.pending]);
-            },
-          }),
+          mailPreview
+            ? h(PreviewMail, { active: tab === 'inbox', onBadge: setUnread })
+            : h(InboxPanel, {
+                pending,
+                onDecide: async (id) => {
+                  await mockFetch('auriga/shell/consent/decide', {
+                    method: 'POST',
+                    body: JSON.stringify({ id }),
+                  });
+                  setPending([...consentState.pending]);
+                },
+              }),
         ),
         panel(
           'settings',

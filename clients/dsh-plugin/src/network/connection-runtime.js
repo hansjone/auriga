@@ -1352,6 +1352,13 @@ export async function openConnectionRuntime(options) {
         return capability;
       };
       return {
+        // Synchronous invalidation fence for in-flight local grants. This
+        // does not authorize access: snapshot still checks the local context.
+        isCurrent: () =>
+          !closed &&
+          !signal.aborted &&
+          !!capability &&
+          capability === messagingCapability,
         snapshot: async () => (await authorized()).snapshot(),
         setReceive: async (
           /** @type {{local:string,enabled:boolean}} */ input,

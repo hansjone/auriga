@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -48,32 +50,44 @@ func (c Config) parseCollabUpstream() (*url.URL, error) {
 	return u, nil
 }
 
+const networkMail = "/api/collab/v2/network/mail"
+
+func networkMailPath(path string) bool {
+	return path == networkMail || path == networkMail+"/contacts" || path == networkMail+"/read"
+}
+
 func (g *Gateway) proxyNetworkKeys(w http.ResponseWriter, r *http.Request, audience, clientIP, rid string) {
 	fail := func(status int, code string) {
 		if g.Log != nil {
 			endpoint := "unknown"
+			if networkMailPath(r.URL.Path) {
+				endpoint = "mail"
+			}
 			if r.URL.Path == "/api/collab/v1/network/keys/announcement" {
 				endpoint = "keys_announcement"
 			}
 			if r.URL.Path == "/api/collab/v1/network/keys" {
 				endpoint = "keys"
 			}
-			g.Log.WarnContext(r.Context(), "Network keys request rejected", "endpoint", endpoint,
+			g.Log.WarnContext(r.Context(), "Network request rejected", "endpoint", endpoint,
 				"collab_configured", g.collabURL != nil, "http_status", status, "code", code)
 		}
-		writeProblem(w, problem(status, code, http.StatusText(status), "network keys request rejected", rid))
+		writeProblem(w, problem(status, code, http.StatusText(status), "network request rejected", rid))
 	}
 	path := r.URL.Path
-	if g.collabURL == nil || !networkKeysReadPath(path) || r.URL.EscapedPath() != path {
+	mail := networkMailPath(path)
+	if g.collabURL == nil || (!mail && !networkKeysReadPath(path)) || r.URL.EscapedPath() != path {
 		fail(404, "common.not_found")
 		return
 	}
-	if r.Method != http.MethodGet {
+	read := r.Method == http.MethodGet && path != networkMail+"/read"
+	write := r.Method == http.MethodPost && (path == networkMail || path == networkMail+"/read")
+	if !read && !write {
 		fail(405, "common.validation_failed")
 		return
 	}
 	// There are no caller-selected realms, roots or targets on these fixed URLs.
-	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+	if (!mail || write) && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
 		fail(400, "common.validation_failed")
 		return
 	}
@@ -84,11 +98,25 @@ func (g *Gateway) proxyNetworkKeys(w http.ResponseWriter, r *http.Request, audie
 	}
 	// Authentication remains the normal API chain. Reject ambiguous credential
 	// syntax before forwarding; validation of the principal/tenant stays upstream.
-	if values := r.Header.Values("Authorization"); len(values) != 0 {
+	if mail && len(r.Header.Values("Cookie")) != 0 {
+		fail(401, "common.unauthenticated")
+		return
+	}
+	if values := r.Header.Values("Authorization"); mail || len(values) != 0 {
 		if len(values) != 1 || !strings.HasPrefix(values[0], "Bearer ") || strings.TrimSpace(strings.TrimPrefix(values[0], "Bearer ")) == "" || strings.ContainsAny(strings.TrimPrefix(values[0], "Bearer "), " \t\r\n,") {
 			fail(401, "common.unauthenticated")
 			return
 		}
+	}
+	if write {
+		// Bound chunked bodies as well as declared lengths before proxying.
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 65536))
+		if err != nil {
+			fail(http.StatusRequestEntityTooLarge, "common.validation_failed")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(data))
+		r.ContentLength = int64(len(data))
 	}
 	g.proxyAPI(w, r, g.collabURL, audience, clientIP, rid)
 }

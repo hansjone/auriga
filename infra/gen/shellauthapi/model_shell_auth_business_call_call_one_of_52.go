@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf52{}
 
 // ShellAuthBusinessCallCallOneOf52 struct for ShellAuthBusinessCallCallOneOf52
 type ShellAuthBusinessCallCallOneOf52 struct {
-	Operation string                              `json:"operation"`
-	Input     ShellAuthInputConfirmNetworkControl `json:"input"`
+	Operation string                      `json:"operation"`
+	Input     ShellAuthInputNetworkSubmit `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf52 ShellAuthBusinessCallCallOneOf52
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf52 ShellAuthBusinessCallCallOneOf52
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf52(operation string, input ShellAuthInputConfirmNetworkControl) *ShellAuthBusinessCallCallOneOf52 {
+func NewShellAuthBusinessCallCallOneOf52(operation string, input ShellAuthInputNetworkSubmit) *ShellAuthBusinessCallCallOneOf52 {
 	this := ShellAuthBusinessCallCallOneOf52{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf52) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf52) GetInput() ShellAuthInputConfirmNetworkControl {
+func (o *ShellAuthBusinessCallCallOneOf52) GetInput() ShellAuthInputNetworkSubmit {
 	if o == nil {
-		var ret ShellAuthInputConfirmNetworkControl
+		var ret ShellAuthInputNetworkSubmit
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf52) GetInput() ShellAuthInputConfirmNetwo
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf52) GetInputOk() (*ShellAuthInputConfirmNetworkControl, bool) {
+func (o *ShellAuthBusinessCallCallOneOf52) GetInputOk() (*ShellAuthInputNetworkSubmit, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf52) GetInputOk() (*ShellAuthInputConfirmN
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf52) SetInput(v ShellAuthInputConfirmNetworkControl) {
+func (o *ShellAuthBusinessCallCallOneOf52) SetInput(v ShellAuthInputNetworkSubmit) {
 	o.Input = v
 }
 

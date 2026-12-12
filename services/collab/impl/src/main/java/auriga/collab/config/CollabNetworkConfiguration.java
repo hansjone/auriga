@@ -19,7 +19,15 @@ import org.springframework.core.env.Environment;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnExpression(
     "${auriga.services.collab.enabled:true} && ('${auriga.service.schema:}' == 'collab' || (${auriga.platform.combined:false} && ${auriga.collab.network.auto-renew.enabled:false}))")
+@Import(auriga.collab.app.NetworkMailController.class)
 public class CollabNetworkConfiguration {
+  @Bean
+  auriga.collab.app.NetworkMemberMail networkMemberMail(
+      org.springframework.context.ApplicationContext context, Environment env) {
+    return new auriga.collab.app.NetworkMemberMail(
+        auriga.collab.network.keys.MsgnetDatabase.manager(context, env));
+  }
+
   private static final String PREFIX = "auriga.collab.network.";
 
   @Bean(destroyMethod = "shutdownNow")

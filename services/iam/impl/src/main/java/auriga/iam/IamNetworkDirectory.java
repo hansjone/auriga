@@ -40,7 +40,7 @@ public final class IamNetworkDirectory implements NetworkDirectory {
       AND (s.data->>'expiresAt')::timestamptz>?
       AND (s.data->>'idleExpiresAt')::timestamptz>?
       """;
-  private static final String REGISTERED =
+  static final String REGISTERED =
       "FROM iam.network_node n " + JOINS + " WHERE n.tenant_id=? AND " + ELIGIBLE;
 
   public IamNetworkDirectory(

@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { createConsentRoutes } from './consent-routes.js';
+import { createMailRoutes } from './mail-service.js';
 import { createMessagingRoutes } from './messaging-routes.js';
 import { parseStrictJson } from '../network/trust/jcs.js';
 const BASE = '/auriga/shell';
@@ -35,6 +36,7 @@ export function createUnconfiguredLoginRoutes(connection) {
 /** @param {{runtime:any,admission:any,diagnostic?:(value:any)=>void}} options */
 export function createConnectRoutes({ runtime, admission }) {
   const consent = createConsentRoutes(runtime),
+    mail = createMailRoutes(runtime, json),
     messaging = createMessagingRoutes(runtime);
   return async (/** @type {any} */ req, /** @type {any} */ res) => {
     const rejected = admission.nativeAuth.requestRejection(req);
@@ -62,6 +64,7 @@ export function createConnectRoutes({ runtime, admission }) {
       );
     if (!runtime) return json(res, 503, { code: 'common.unavailable' });
     if (path.startsWith(BASE + '/consent/')) return consent(req, res);
+    if (path.startsWith(BASE + '/mail/')) return mail(req, res);
     if (path.startsWith(BASE + '/messaging/')) return messaging(req, res);
     if (req.method !== 'POST' || path !== BASE + '/command')
       return json(res, 404, { code: 'common.not_found' });

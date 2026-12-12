@@ -22,7 +22,7 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf42{}
 // ShellAuthBusinessCallCallOneOf42 struct for ShellAuthBusinessCallCallOneOf42
 type ShellAuthBusinessCallCallOneOf42 struct {
 	Operation string                 `json:"operation"`
-	Input     ShellAuthInputTeamPing `json:"input"`
+	Input     ShellAuthInputReadMail `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf42 ShellAuthBusinessCallCallOneOf42
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf42 ShellAuthBusinessCallCallOneOf42
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf42(operation string, input ShellAuthInputTeamPing) *ShellAuthBusinessCallCallOneOf42 {
+func NewShellAuthBusinessCallCallOneOf42(operation string, input ShellAuthInputReadMail) *ShellAuthBusinessCallCallOneOf42 {
 	this := ShellAuthBusinessCallCallOneOf42{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf42) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf42) GetInput() ShellAuthInputTeamPing {
+func (o *ShellAuthBusinessCallCallOneOf42) GetInput() ShellAuthInputReadMail {
 	if o == nil {
-		var ret ShellAuthInputTeamPing
+		var ret ShellAuthInputReadMail
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf42) GetInput() ShellAuthInputTeamPing {
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf42) GetInputOk() (*ShellAuthInputTeamPing, bool) {
+func (o *ShellAuthBusinessCallCallOneOf42) GetInputOk() (*ShellAuthInputReadMail, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf42) GetInputOk() (*ShellAuthInputTeamPing
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf42) SetInput(v ShellAuthInputTeamPing) {
+func (o *ShellAuthBusinessCallCallOneOf42) SetInput(v ShellAuthInputReadMail) {
 	o.Input = v
 }
 

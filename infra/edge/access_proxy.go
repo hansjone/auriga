@@ -413,10 +413,13 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 		proxy.ModifyResponse = func(resp *http.Response) error {
 			if g.Log != nil {
 				endpoint := "keys"
+				if networkMailPath(r.URL.Path) {
+					endpoint = "mail"
+				}
 				if r.URL.Path == "/api/collab/v1/network/keys/announcement" {
 					endpoint = "keys_announcement"
 				}
-				g.Log.InfoContext(r.Context(), "Network keys upstream completed", "endpoint", endpoint,
+				g.Log.InfoContext(r.Context(), "Network upstream completed", "endpoint", endpoint,
 					"collab_configured", true, "http_status", resp.StatusCode)
 			}
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
