@@ -71,7 +71,7 @@ function certificate({ subject, issuer, publicKey, signer, serial, ca }) {
         '2.5.29.17',
         false,
         seq(
-          tlv(0x82, Buffer.from('localhost')),
+          tlv(0x82, Buffer.from(subject)),
           tlv(0x87, Buffer.from([127, 0, 0, 1])),
         ),
       ),
@@ -98,10 +98,10 @@ const pem = (der) =>
     .join('\n')}\n-----END CERTIFICATE-----\n`;
 
 /**
- * Root CA -> intermediate CA -> localhost leaf, all ECDSA P-256.
+ * Root CA -> intermediate CA -> test leaf, all ECDSA P-256.
  * `rootPem` is the only thing a client needs to trust.
  */
-export function createTestPki() {
+export function createTestPki(dnsName = 'localhost') {
   const keys = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const root = keys();
   const inter = keys();
@@ -123,7 +123,7 @@ export function createTestPki() {
     ca: true,
   });
   const leafDer = certificate({
-    subject: 'localhost',
+    subject: dnsName,
     issuer: 'Auriga Test Intermediate',
     publicKey: leaf.publicKey,
     signer: inter.privateKey,
@@ -140,7 +140,7 @@ export function createTestPki() {
   if (
     !interCert.verify(rootCert.publicKey) ||
     !leafCert.verify(interCert.publicKey) ||
-    !leafCert.checkHost('localhost') ||
+    !leafCert.checkHost(dnsName) ||
     !leafCert.checkIP('127.0.0.1')
   ) {
     throw new Error('generated test PKI is invalid');
