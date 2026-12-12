@@ -196,13 +196,10 @@ export function createDeviceMessaging(options) {
     );
   }
   function acceptedWithoutAck() {
-    return inbox
-      ?.failures()
-      .some(
-        ({ scope, id }) =>
-          scope === 'recipient' &&
-          ledger.peek().durable?.inbound[id]?.stage === 'accepted',
-      );
+    // Diagnostics are bounded and may have evicted older delivery failures.
+    return Object.values(ledger.peek().durable?.inbound ?? {}).some(
+      (item) => item.stage === 'accepted',
+    );
   }
   let checkingPreference = false;
   function tick() {

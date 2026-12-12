@@ -78,7 +78,11 @@ async function fixture(t, options = {}) {
     async send(bytes) {
       const f = decodeJson(bytes);
       requests.push(f);
-      const context = { ...signer.context, requestId: f.request_id };
+      const context = {
+        ...signer.context,
+        epoch: ready.epoch,
+        requestId: f.request_id,
+      };
       let result;
       if (f.type === 'receive_set' && f.scope === 'node') {
         result = {
@@ -561,53 +565,97 @@ test('回执确认丢失复用原 operation_id，不再次 prompt', async (t) =>
   assert.equal(receipts[0].operation_id, receipts[1].operation_id);
   assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
 });
-test('推送模式下回执确认丢失，即使没有后续 HEAD 也自动对账一次', async (t) => {
-  const { performance } = await import('node:perf_hooks');
-  let time = 0;
-  t.mock.method(performance, 'now', () => time);
-  t.mock.timers.enable({ apis: ['setInterval'] });
-  const f = await fixture(t, { loseReceipt: true });
+test('换代后保持原接受凭据，同一新 epoch 只使用一组回执标识', async (t) => {
+  const options = { loseReceipt: true, receiptLost: false };
+  const f = await fixture(t, options);
   await f.inbox.setReceive('1', true);
-  f.deliveries.push(f.delivery());
-  const m = createDeviceMessaging({
-    ctx: f.n.ctx,
-    ledger: f.ledger,
-    prepared: {
-      submit: async () => {
-        throw new Error('unused');
-      },
-    },
-    source: {},
-    transport: f.transport,
-    ready: { ...f.ready, required_features: ['mailbox_head_repair_v1'] },
-    trust: f.trust,
-    signal: f.signal,
-    assertCurrent() {},
-    now: f.now,
-  });
-  t.after(async () => {
-    m.close();
-    await m.idle();
-  });
-  await m.start();
-  await m.idle();
+  await assert.rejects(f.inbox.deliver(f.delivery()), /receipt response lost/);
+  f.ready.epoch = '9';
+  options.receiptLost = false;
+  await f.inbox.recover();
   assert.equal(
     f.ledger.peek().durable.inbound['recipient-1'].stage,
     'accepted',
   );
-  f.deliveries.length = 0;
-  time = 1001;
-  t.mock.timers.tick(1000);
-  await m.idle();
+  await f.inbox.recover();
+  const receipts = f.requests.filter((v) => v.type === 'receipt');
+  assert.equal(receipts.length, 3);
+  const [original, retry, repeat] = receipts;
+  assert.equal(original.epoch, '7');
+  assert.equal(retry.epoch, '9');
+  assert.notEqual(original.operation_id, retry.operation_id);
+  assert.notEqual(original.request_id, retry.request_id);
+  assert.deepEqual(retry.results, original.results);
+  assert.deepEqual(retry, repeat);
+  assert.deepEqual(
+    JSON.parse(
+      JSON.stringify(f.ledger.peek().durable.inbound['recipient-1'].receipt),
+    ),
+    JSON.parse(JSON.stringify(original)),
+  );
   assert.equal(
     f.ledger.peek().durable.inbound['recipient-1'].stage,
     'committed',
   );
-  const receipts = f.requests.filter((v) => v.type === 'receipt');
-  assert.equal(receipts.length, 2);
-  assert.equal(receipts[0].operation_id, receipts[1].operation_id);
   assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
 });
+for (const extra of [0, 128])
+  test(`推送模式下回执确认丢失及另有${extra}条会话不可用，无后续 HEAD 也自动对账`, async (t) => {
+    const { performance } = await import('node:perf_hooks');
+    let time = 0;
+    t.mock.method(performance, 'now', () => time);
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const f = await fixture(t, { loseReceipt: true, pageSize: 16 });
+    await f.inbox.setReceive('1', true);
+    f.deliveries.push(f.delivery());
+    for (let i = 0; i < extra; i++)
+      f.deliveries.push(f.delivery(String(i + 2), '2'));
+    const m = createDeviceMessaging({
+      ctx: f.n.ctx,
+      ledger: f.ledger,
+      prepared: {
+        submit: async () => {
+          throw new Error('unused');
+        },
+      },
+      source: {},
+      transport: f.transport,
+      ready: { ...f.ready, required_features: ['mailbox_head_repair_v1'] },
+      trust: f.trust,
+      signal: f.signal,
+      assertCurrent() {},
+      now: f.now,
+    });
+    t.after(async () => {
+      m.close();
+      await m.idle();
+    });
+    await m.start();
+    await m.idle();
+    if (extra) {
+      assert.equal(m.status.failures.length, 128);
+      assert.equal(
+        m.status.failures.some((v) => v.id === 'recipient-1'),
+        false,
+      );
+    }
+    assert.equal(
+      f.ledger.peek().durable.inbound['recipient-1'].stage,
+      'accepted',
+    );
+    f.deliveries.length = 0;
+    time = 1001;
+    t.mock.timers.tick(1000);
+    await m.idle();
+    assert.equal(
+      f.ledger.peek().durable.inbound['recipient-1'].stage,
+      'committed',
+    );
+    const receipts = f.requests.filter((v) => v.type === 'receipt');
+    assert.equal(receipts.length, 2);
+    assert.equal(receipts[0].operation_id, receipts[1].operation_id);
+    assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
+  });
 test('already_admitted 不授予第二次宿主调用许可', async (t) => {
   const f = await fixture(t, { already: true });
   await f.inbox.setReceive('1', true);
