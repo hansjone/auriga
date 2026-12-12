@@ -43,6 +43,7 @@ it('shows only overflow entries, moves the selection into view, closes on outsid
     zh: id,
     en: id,
     icon: '',
+    count: 1,
   }));
   const strip = new CategoryStrip((id) => strip.update(options, id, 'zh-CN'));
   try {
@@ -57,8 +58,6 @@ it('shows only overflow entries, moves the selection into view, closes on outsid
     const values = () =>
       Array.from(menu.querySelectorAll('button'), (item) => item.value);
     expect(values()).toEqual(['ops', 'docs']);
-    expect(menu.textContent).toBe('opsdocs');
-    expect(strip.root.querySelector('small')).toBeNull();
     expect(more.getAttribute('aria-label')).toBe('更多');
     more.click();
     expect(menu.hidden).toBe(false);
@@ -75,7 +74,7 @@ it('shows only overflow entries, moves the selection into view, closes on outsid
     expect(values()).toEqual(['dev', 'ops']);
     expect(
       strip.root.querySelector(':scope > [aria-pressed="true"]')?.textContent,
-    ).toBe('docs');
+    ).toBe('docs 1');
     width = 360;
     resize();
     expect(more.hidden).toBe(true);

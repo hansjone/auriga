@@ -1718,6 +1718,14 @@ export interface components {
       en: string;
       icon: string;
     };
+    CatalogCategoryOption: {
+      id: string;
+      zh: string;
+      en: string;
+      icon: string;
+      /** Format: int64 */
+      count: number;
+    };
     CatalogManagedCategory: {
       id: string;
       zh: string;
@@ -1899,8 +1907,8 @@ export interface components {
       changeNotes?: string;
     };
     UnifiedPackagePage: {
-      /** @description Enabled categories ranked by summed downloads and then stars of visible packages of the requested kind, with ties broken by configured order and ID. */
-      categoryOptions?: components['schemas']['CatalogCategory'][];
+      /** @description Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID. */
+      categoryOptions?: components['schemas']['CatalogCategoryOption'][];
       items: components['schemas']['UnifiedPackage'][];
       nextCursor?: string;
       /** @description Total matching packages when page mode is used. */
@@ -7709,7 +7717,7 @@ export interface operations {
           | 'downloadCount'
           | 'starCount'
           | 'name';
-        /** @description Opt in to package categories and ordered category options. Filtering by category also opts in. Omit for clients that validate the older response shape. */
+        /** @description Opt in to package categories and visible category counts. Filtering by category also opts in. Omit for clients that validate the older response shape. */
         includeCategories?: boolean;
         /** @description Opt in to downloadCount in market summaries. Omit for clients that validate the older response shape. */
         includeDownloadCount?: boolean;

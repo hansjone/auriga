@@ -6,7 +6,7 @@ import {
 import {
   allPluginPackages,
   readCategoryOptions,
-  type MarketCategory,
+  type CategoryOption,
   validateStar,
   type MarketSort,
 } from '../../shared/src/plugin-market';
@@ -380,7 +380,7 @@ export type MarketPage = {
   total: number;
   query: MarketListQuery;
   requestedPage: number;
-  categoryOptions?: MarketCategory[];
+  categoryOptions?: CategoryOption[];
   tagOptions?: ResourceTagOptions;
 };
 

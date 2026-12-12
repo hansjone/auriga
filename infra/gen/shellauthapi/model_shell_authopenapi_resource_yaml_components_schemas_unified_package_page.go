@@ -20,10 +20,10 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPack
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage struct for ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage struct {
-	// Enabled categories ranked by summed downloads and then stars of visible packages of the requested kind, with ties broken by configured order and ID.
-	CategoryOptions []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory `json:"categoryOptions,omitempty"`
-	Items           []ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage  `json:"items"`
-	NextCursor      *string                                                        `json:"nextCursor,omitempty"`
+	// Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID.
+	CategoryOptions []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption `json:"categoryOptions,omitempty"`
+	Items           []ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage        `json:"items"`
+	NextCursor      *string                                                              `json:"nextCursor,omitempty"`
 	// Total matching packages when page mode is used.
 	Total                *int32                                                                     `json:"total,omitempty"`
 	TagOptions           *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions `json:"tagOptions,omitempty"`
@@ -51,9 +51,9 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageWithDefau
 }
 
 // GetCategoryOptions returns the CategoryOptions field value if set, zero value otherwise.
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetCategoryOptions() []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory {
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetCategoryOptions() []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption {
 	if o == nil || IsNil(o.CategoryOptions) {
-		var ret []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory
+		var ret []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption
 		return ret
 	}
 	return o.CategoryOptions
@@ -61,7 +61,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetCat
 
 // GetCategoryOptionsOk returns a tuple with the CategoryOptions field value if set, nil otherwise
 // and a boolean to check if the value has been set.
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetCategoryOptionsOk() ([]ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory, bool) {
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetCategoryOptionsOk() ([]ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption, bool) {
 	if o == nil || IsNil(o.CategoryOptions) {
 		return nil, false
 	}
@@ -77,8 +77,8 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) HasCat
 	return false
 }
 
-// SetCategoryOptions gets a reference to the given []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory and assigns it to the CategoryOptions field.
-func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) SetCategoryOptions(v []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategory) {
+// SetCategoryOptions gets a reference to the given []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption and assigns it to the CategoryOptions field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) SetCategoryOptions(v []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption) {
 	o.CategoryOptions = v
 }
 

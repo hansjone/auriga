@@ -2425,9 +2425,9 @@
         "categoryOptions": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory"
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption"
           },
-          "description": "Enabled categories ranked by summed downloads and then stars of visible packages of the requested kind, with ties broken by configured order and ID."
+          "description": "Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID."
         },
         "items": {
           "type": "array",
@@ -2478,7 +2478,7 @@
       ],
       "additionalProperties": false
     },
-    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory": {
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -2502,13 +2502,19 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 32
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "format": "int64"
         }
       },
       "required": [
         "id",
         "zh",
         "en",
-        "icon"
+        "icon",
+        "count"
       ]
     },
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage": {
@@ -2757,6 +2763,39 @@
       ],
       "additionalProperties": false,
       "description": "Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level."
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "zh": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "id",
+        "zh",
+        "en",
+        "icon"
+      ]
     },
     "ShellAuthresource_package_schema_json__defs_PluginArtifact_properties_os": {
       "type": "string",

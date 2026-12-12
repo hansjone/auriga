@@ -50,6 +50,7 @@ export type MarketCategory = {
   zh: string;
   en: string;
 };
+export type CategoryOption = MarketCategory & { count: number };
 
 function isCategory(value: unknown): value is MarketCategory {
   const item = value as Partial<MarketCategory> | null;
@@ -65,10 +66,13 @@ function isCategory(value: unknown): value is MarketCategory {
 
 export function readCategoryOptions(
   value: unknown,
-): MarketCategory[] | undefined {
+): CategoryOption[] | undefined {
   if (!Array.isArray(value) || !value.length) return;
   if (
-    !value.every(isCategory) ||
+    !value.every(
+      (item: CategoryOption) =>
+        isCategory(item) && Number.isSafeInteger(item.count) && item.count >= 0,
+    ) ||
     new Set(value.map((item) => item.id)).size !== value.length
   )
     throw new Error('invalid');
@@ -85,18 +89,20 @@ export function categoryLabel(item: MarketCategory, locale: string) {
   return locale.toLowerCase().startsWith('zh') ? item.zh : item.en;
 }
 
-export function rankCategories(packages: MarketPackage[]): MarketCategory[] {
+export function categoryCounts(packages: MarketPackage[]): CategoryOption[] {
   const options = new Map<
     string,
-    MarketCategory & { downloads: number; stars: number }
+    CategoryOption & { downloads: number; stars: number }
   >();
   for (const pack of packages) {
     for (const category of marketCategories(pack)) {
       const found = options.get(category.id) ?? {
         ...category,
+        count: 0,
         downloads: 0,
         stars: 0,
       };
+      found.count++;
       found.downloads += pack.market?.downloadCount ?? 0;
       found.stars += pack.market?.starCount ?? 0;
       options.set(category.id, found);

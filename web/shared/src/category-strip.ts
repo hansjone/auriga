@@ -1,4 +1,4 @@
-import { categoryLabel, type MarketCategory } from './plugin-market';
+import { categoryLabel, type CategoryOption } from './plugin-market';
 
 // Keep the selected category in the row even when it ranks below the fold.
 export function visibleCategories(
@@ -87,7 +87,7 @@ export class CategoryStrip {
   }
 
   update(
-    options: MarketCategory[],
+    options: CategoryOption[],
     active: string,
     locale: string,
     disabled = false,
@@ -99,7 +99,7 @@ export class CategoryStrip {
       const zh = locale.toLowerCase().startsWith('zh');
       this.root.ariaLabel = zh ? '功能分类' : 'Categories';
       this.#more.ariaLabel = zh ? '更多' : 'More';
-      const labels = new Map<string, MarketCategory | undefined>([
+      const labels = new Map<string, CategoryOption | undefined>([
         ['', undefined],
       ]);
       for (const row of options) labels.set(row.id, row);
@@ -112,6 +112,11 @@ export class CategoryStrip {
           : id || (zh ? '全部' : 'All categories');
         const item = button(name);
         item.title = name;
+        if (data) {
+          const number = document.createElement('small');
+          number.textContent = ' ' + data.count;
+          item.append(number);
+        }
         item.value = id;
         item.className = 'market-category-filter';
         item.ariaPressed = String(id === active);

@@ -221,12 +221,13 @@ final class CatalogTaxonomy {
   }
 
   void options(ObjectNode page, String where, Map<String, Object> args) {
+    var counts = new HashMap<String, Long>();
     var downloads = new HashMap<String, Long>();
     var stars = new HashMap<String, Long>();
     for (var row :
         db.rows(
             """
-        SELECT c.id, sum(mc.download_count) AS downloads, sum(mc.star_count) AS stars
+        SELECT c.id, count(*) AS total, sum(mc.download_count) AS downloads, sum(mc.star_count) AS stars
         FROM resource.catalog_package p
         JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id
         CROSS JOIN LATERAL jsonb_array_elements_text(p.category_ids) c(id)
@@ -235,6 +236,7 @@ final class CatalogTaxonomy {
                 + " GROUP BY c.id",
             args)) {
       var id = row.get("id").toString();
+      counts.put(id, number(row, "total"));
       downloads.put(id, number(row, "downloads"));
       stars.put(id, number(row, "stars"));
     }
@@ -251,6 +253,10 @@ final class CatalogTaxonomy {
                         .reversed())
                 .thenComparingInt(c -> c.path("sort").asInt())
                 .thenComparing(c -> c.path("id").asString()))
-        .forEach(c -> options.add(CatalogVocabulary.category(c)));
+        .forEach(
+            c ->
+                options.add(
+                    CatalogVocabulary.category(c)
+                        .put("count", counts.getOrDefault(c.path("id").asString(), 0L))));
   }
 }
