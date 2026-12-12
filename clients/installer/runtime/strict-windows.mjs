@@ -1,32 +1,13 @@
-import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
-import { unavailable, windowsLaunch } from './strict-windows-launch.mjs';
-
-// The probe only queries the installed system component. It never elevates,
-// installs a service, changes host firewall settings or accepts a provider path.
-export function probeWindowsGuard({ dir }) {
-  if (process.platform !== 'win32' || !dir) return false;
-  try {
-    const run = spawnSync(
-      join(dir, 'auriga/runtime/auriga-strict-guard.exe'),
-      ['probe-v1'],
-      {
-        windowsHide: true,
-        timeout: 3000,
-        maxBuffer: 128,
-        encoding: 'utf8',
-        env: { SystemRoot: process.env.SystemRoot },
-      },
-    );
-    return (
-      !run.error && run.status === 0 && run.stdout === 'AurigaStrictProxyV1'
-    );
-  } catch {
-    return false;
-  }
+// Production is fail-closed even if a preview driver is installed. The V2
+// prototype has not demonstrated uninterrupted enforcement during a BFE
+// transition or coverage of DNS requests submitted via shared services.
+// Only the separate, source-tree VM harness can exercise that candidate.
+export function probeWindowsGuard() {
+  return false;
 }
 
-export function prepareWindowsGuard({ dir, localProxy }) {
-  if (!probeWindowsGuard({ dir })) throw unavailable();
-  return windowsLaunch(localProxy);
+export function prepareWindowsGuard() {
+  throw Object.assign(new Error('desktop.strict_proxy_unavailable'), {
+    code: 'desktop.strict_proxy_unavailable',
+  });
 }

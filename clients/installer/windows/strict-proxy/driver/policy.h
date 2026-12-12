@@ -1,11 +1,11 @@
 #pragma once
 
-/* Four lower-case hex digits, hyphen, 128-bit nonce. No terminating NUL
+/* Proxy port, DSH host port, then 128-bit nonce. No terminating NUL
  * required: kernel paths and the creation callback use counted strings. */
-#define AG_TICKET_CHARS 37
+#define AG_TICKET_CHARS 42
 
 typedef struct _AG_TICKET {
-    unsigned short port;
+    unsigned short port, dsh;
     unsigned char nonce[16];
 } AG_TICKET;
 
@@ -13,20 +13,21 @@ static int AgParse(const unsigned short *s, unsigned int length, AG_TICKET *out)
 {
     AG_TICKET t = {0};
     unsigned int i;
-    if (length != AG_TICKET_CHARS || s[4] != '-') return 0;
+    if (length != AG_TICKET_CHARS || s[4] != '-' || s[9] != '-') return 0;
     for (i = 0; i < AG_TICKET_CHARS; i++) {
         unsigned int n;
-        if (i == 4) continue;
+        if (i == 4 || i == 9) continue;
         if (s[i] >= '0' && s[i] <= '9') n = s[i] - '0';
         else if (s[i] >= 'a' && s[i] <= 'f') n = s[i] - 'a' + 10;
         else return 0;
         if (i < 4) t.port = (unsigned short)(t.port * 16u + n);
+        else if (i < 9) t.dsh = (unsigned short)(t.dsh * 16u + n);
         else {
-            unsigned int idx = (i - 5) / 2;
+            unsigned int idx = (i - 10) / 2;
             t.nonce[idx] = (unsigned char)(t.nonce[idx] * 16u + n);
         }
     }
-    if (!t.port) return 0;
+    if (!t.port || !t.dsh || t.port == t.dsh) return 0;
     *out = t;
     return 1;
 }
@@ -59,7 +60,7 @@ static int AgCommand(const unsigned short *s, unsigned int length, const AG_TICK
     for (j = 0; j < n; ++j)
         if (s[i+j] != suffix[j]) return 0;
     if (!AgParse(s + i + n,AG_TICKET_CHARS,&actual)) return 0;
-    if (expected->port != actual.port) return 0;
+    if (expected->port != actual.port || expected->dsh != actual.dsh) return 0;
     for (j = 0; j < sizeof(actual.nonce); ++j)
         if (expected->nonce[j] != actual.nonce[j]) return 0;
     return 1;
@@ -76,8 +77,10 @@ static int AgV6Local(const unsigned char *addr)
 
 /* A closed lease is represented by a zero port. Never let a surviving
  * descendant regain network access when its owner or its DSH exits. */
-static int AgAllow(unsigned short port, unsigned char protocol, int local,
-                   unsigned short remotePort, int inbound)
+static int AgAllow(unsigned short port, unsigned short dsh, unsigned char protocol,
+                   int local, unsigned short servicePort, int inbound)
 {
-    return port && protocol == 6 && local && (inbound || (local == 1 && remotePort == port));
+    if (!port || !servicePort || protocol != 6 || !local) return 0;
+    if (inbound) return servicePort == dsh;
+    return local == 1 && (servicePort == port || servicePort == dsh);
 }

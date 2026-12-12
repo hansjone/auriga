@@ -18,17 +18,17 @@ internal static class Probe
 
     private static int Main(string[] args)
     {
-        if (args.Length != 1 || args[0] != "probe-v1") return 2;
-        using (var h = CreateFile(@"\\?\GLOBALROOT\Device\AurigaStrictProxyV1\probe",
+        if (args.Length != 1 || args[0] != "probe-v2") return 2;
+        using (var h = CreateFile(@"\\?\GLOBALROOT\Device\AurigaStrictProxyV2\probe",
             0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
         {
             uint version, returned;
             // CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_READ_ACCESS)
             if (h.IsInvalid || !DeviceIoControl(h, 0x00226000, IntPtr.Zero, 0,
                 out version, 4, out returned, IntPtr.Zero) ||
-                returned != 4 || version != 1) return 1;
+                returned != 4 || version != 2) return 1;
         }
-        Console.Write("AurigaStrictProxyV1");
+        Console.Write("AurigaStrictProxyV2");
         return 0;
     }
 }

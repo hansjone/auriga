@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 
-export const device = '\\\\?\\GLOBALROOT\\Device\\AurigaStrictProxyV1\\';
+export const device = '\\\\?\\GLOBALROOT\\Device\\AurigaStrictProxyV2\\';
 
 export function unavailable() {
   return Object.assign(new Error('desktop.strict_proxy_unavailable'), {
@@ -11,8 +11,12 @@ export function unavailable() {
 
 // The handle lives in the original launcher, not a process executable shared
 // with unrelated Node applications. The driver consumes each ticket once.
-export function windowsLaunch({ url, port }) {
+export function windowsLaunch({ url, port }, dshPort) {
   if (
+    !Number.isInteger(dshPort) ||
+    dshPort < 1 ||
+    dshPort > 65535 ||
+    dshPort === port ||
     !Number.isInteger(port) ||
     port < 1 ||
     port > 65535 ||
@@ -42,6 +46,8 @@ export function windowsLaunch({ url, port }) {
       release();
       const ticket =
         port.toString(16).padStart(4, '0') +
+        '-' +
+        dshPort.toString(16).padStart(4, '0') +
         '-' +
         randomBytes(16).toString('hex');
       const check = new URL('./strict-windows-bound.mjs', import.meta.url);

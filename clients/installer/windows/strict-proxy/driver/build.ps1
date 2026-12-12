@@ -41,7 +41,7 @@ Assert-BuildSuccess
 Assert-BuildSuccess
 & $linker /nologo /WX /kernel /machine:x64 /driver /subsystem:native /entry:GsDriverEntry `
   /nodefaultlib /nxcompat /dynamicbase /guard:cf /integritycheck /opt:ref /opt:icf `
-  "/out:$Output\AurigaStrictProxyV1.sys" "/LIBPATH:$kmLib" "$Output\guard.obj" `
+  "/out:$Output\AurigaStrictProxyV2.sys" "/LIBPATH:$kmLib" "$Output\guard.obj" `
   ntoskrnl.lib hal.lib fwpkclnt.lib wdmsec.lib bufferoverflowfastfailk.lib
 Assert-BuildSuccess
-Get-FileHash -LiteralPath "$Output\AurigaStrictProxyV1.sys" -Algorithm SHA256
+Get-FileHash -LiteralPath "$Output\AurigaStrictProxyV2.sys" -Algorithm SHA256
