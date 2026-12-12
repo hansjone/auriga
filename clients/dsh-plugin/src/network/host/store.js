@@ -10,6 +10,8 @@ const TMP = 'ledger.json.tmp';
 const LOCK = 'ledger.lock';
 /** Paths locked by this process: same-process double open is a conflict too. */
 const heldInProcess = new Set();
+// Test-only crash simulation identifies an abandoned owner by exact token.
+const abandoned = new Set();
 
 /**
  * @typedef {{
@@ -63,43 +65,86 @@ export function createFileLedgerStore({
   const tmpPath = join(dir, TMP);
   const lockPath = join(dir, LOCK);
 
+  const locked = () =>
+    diagnosticReason(
+      new HostSeamError(CODES.ledgerUnavailable, 'ledger locked'),
+      'ledger_locked',
+    );
+  // Never treat a partially written or unreadable lock as a dead owner.
   async function acquire(/** @type {string} */ token) {
-    for (let round = 0; round < 2; round++) {
+    // Publish an already synced owner record with exclusive create semantics.
+    const candidate = lockPath + '.' + token;
+    const out = await fs.open(candidate, 'wx', 0o600);
+    try {
       try {
-        const handle = await fs.open(lockPath, 'wx');
-        try {
-          await handle.writeFile(
-            JSON.stringify({ pid: process.pid, token }),
-            'utf8',
-          );
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
+        await out.writeFile(
+          JSON.stringify({ pid: process.pid, token }),
+          'utf8',
+        );
+        await out.sync();
+      } finally {
+        await out.close();
+      }
+      try {
+        await fs.link(candidate, lockPath);
         return;
       } catch (error) {
         if (errno(error) !== 'EEXIST') throw error;
       }
-      /** @type {{ pid?: unknown }} */
-      let holder = {};
+      let raw, holder;
       try {
-        holder = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+        raw = await fs.readFile(lockPath, 'utf8');
+        holder = JSON.parse(raw);
       } catch {
-        // Unreadable lock: a crash during lock creation. Treat as stale only
-        // when nobody in this process holds the path.
+        throw locked();
       }
-      const pid = typeof holder.pid === 'number' ? holder.pid : null;
-      // For our own pid, the in-process registry is authoritative (a
-      // leftover from an earlier process that had the same pid).
-      const stale =
-        !heldInProcess.has(lockPath) &&
-        (pid === null || pid === process.pid || !isAlive(pid));
-      if (!stale || round > 0)
-        throw diagnosticReason(
-          new HostSeamError(CODES.ledgerUnavailable, 'ledger locked'),
-          'ledger_locked',
-        );
-      await fs.rm(lockPath, { force: true });
+      if (
+        !Number.isSafeInteger(holder?.pid) ||
+        holder.pid <= 0 ||
+        typeof holder.token !== 'string' ||
+        !holder.token ||
+        (isAlive(holder.pid) && !abandoned.has(holder.token))
+      )
+        throw locked();
+      // Multiple processes may have seen the same stale owner. Revalidate
+      // under an exclusive reclamation guard before removing its record.
+      const guard = lockPath + '.reclaim';
+      try {
+        await fs.link(candidate, guard);
+      } catch (error) {
+        if (errno(error) === 'EEXIST') throw locked();
+        throw error;
+      }
+      try {
+        if (
+          (await fs.readFile(lockPath, 'utf8')) !== raw ||
+          (isAlive(holder.pid) && !abandoned.has(holder.token))
+        )
+          throw locked();
+        await fs.rm(lockPath);
+        abandoned.delete(holder.token);
+        try {
+          await fs.link(candidate, lockPath);
+        } catch (error) {
+          if (errno(error) === 'EEXIST') throw locked();
+          throw error;
+        }
+      } finally {
+        await fs.rm(guard, { force: true });
+      }
+    } finally {
+      await fs.rm(candidate, { force: true });
+    }
+  }
+
+  async function release(/** @type {string} */ token) {
+    try {
+      const holder = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+      if (holder?.token === token) await fs.rm(lockPath, { force: true });
+    } catch {
+      // Missing or unreadable locks do not authorize removing a replacement.
+    } finally {
+      heldInProcess.delete(lockPath);
     }
   }
 
@@ -107,16 +152,17 @@ export function createFileLedgerStore({
     /** @returns {Promise<LedgerStoreHandle>} */
     async open() {
       await fs.mkdir(dir, { recursive: true });
-      if (heldInProcess.has(lockPath))
-        throw diagnosticReason(
-          new HostSeamError(CODES.ledgerUnavailable, 'ledger locked'),
-          'ledger_locked',
-        );
+      if (heldInProcess.has(lockPath)) throw locked();
       const token = randomBytes(16).toString('hex');
-      await acquire(token);
       heldInProcess.add(lockPath);
+      try {
+        await acquire(token);
+        await fs.rm(tmpPath, { force: true });
+      } catch (error) {
+        await release(token);
+        throw error;
+      }
       let closed = false;
-      await fs.rm(tmpPath, { force: true });
 
       async function syncDir() {
         await beforeStep('sync_dir');
@@ -196,7 +242,14 @@ export function createFileLedgerStore({
         async commit(state, archive) {
           if (closed) throw new HostSeamError(CODES.ledgerUnavailable);
           const data = JSON.stringify(
-            archive ? { version: 4, refs: archive.refs, state } : state,
+            archive
+              ? {
+                  version: 4,
+                  refs: archive.refs,
+                  refsDigest: archive.refsDigest,
+                  state,
+                }
+              : state,
           );
           if (archive)
             for (const [ref, bytes] of archive.files)
@@ -206,17 +259,13 @@ export function createFileLedgerStore({
         async close() {
           if (closed) return;
           closed = true;
-          heldInProcess.delete(lockPath);
-          try {
-            const holder = JSON.parse(await fs.readFile(lockPath, 'utf8'));
-            if (holder?.token === token) await fs.rm(lockPath, { force: true });
-          } catch {
-            // Lock already gone; nothing to release.
-          }
+          await release(token);
         },
         /** Simulated process death for tests: drop the handle, keep the lock
          * file on disk exactly as a killed process would. */
         abandon() {
+          if (closed) return;
+          abandoned.add(token);
           closed = true;
           heldInProcess.delete(lockPath);
         },
@@ -262,7 +311,14 @@ export function createMemoryLedgerStore({ beforeCommit = () => {} } = {}) {
           await beforeCommit(state);
           if (!live()) throw new HostSeamError(CODES.ledgerUnavailable);
           persisted = JSON.stringify(
-            archive ? { version: 4, refs: archive.refs, state } : state,
+            archive
+              ? {
+                  version: 4,
+                  refs: archive.refs,
+                  refsDigest: archive.refsDigest,
+                  state,
+                }
+              : state,
           );
         },
         async close() {

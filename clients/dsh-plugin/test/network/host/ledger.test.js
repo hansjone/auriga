@@ -527,3 +527,47 @@ test('rolled-back ledger snapshot collides with the platform high-water → reco
   assert.equal(receipts[0].code, CODES.recoveryConflict);
   assert.equal(world.host.counts.prompt, 0);
 });
+
+test('only one simultaneous ledger opener owns the directory, including stale recovery', async (t) => {
+  const dir = await tempDir(t);
+  for (const stale of [false, true]) {
+    if (stale)
+      await writeFile(
+        join(dir, 'ledger.lock'),
+        JSON.stringify({ pid: 98765, token: 'old' }),
+      );
+    const results = await Promise.allSettled(
+      Array.from({ length: 8 }, () =>
+        openLedger({
+          store: createFileLedgerStore({
+            dir,
+            isAlive: (pid) => pid === process.pid,
+          }),
+          identity: IDENTITY,
+          initialize: true,
+        }),
+      ),
+    );
+    const owners = results.filter((item) => item.status === 'fulfilled');
+    assert.equal(owners.length, 1);
+    const ledger = owners[0].value;
+    await ledger.update(() => {});
+    await ledger.close();
+    assert.deepEqual(await readdir(dir), ['ledger.json']);
+  }
+});
+test('unreadable and live same-pid locks are never stolen', async (t) => {
+  const dir = await tempDir(t),
+    path = join(dir, 'ledger.lock');
+  for (const raw of [
+    '',
+    JSON.stringify({ pid: process.pid, token: 'worker' }),
+  ]) {
+    await writeFile(path, raw);
+    await assert.rejects(
+      createFileLedgerStore({ dir }).open(),
+      code(CODES.ledgerUnavailable),
+    );
+    assert.equal(await readFile(path, 'utf8'), raw);
+  }
+});

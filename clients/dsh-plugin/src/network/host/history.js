@@ -6,7 +6,7 @@ import { checkDurable } from '../durable/state.js';
 
 /** @typedef {import('../durable/types.js').Submission} Submission
  * @typedef {import('./ledger.js').LedgerState} LedgerState
- * @typedef {{refs:string[],files:Map<string,string>}} Archive
+ * @typedef {{refs:string[],refsDigest:string,files:Map<string,string>}} Archive
  */
 const size = 128;
 /** @param {string} data */
@@ -45,6 +45,7 @@ export async function readHistory(handle) {
       !state?.durable?.submissions ||
       !Array.isArray(raw.refs) ||
       !raw.refs.length ||
+      raw.refsDigest !== hash(JSON.stringify(raw.refs)) ||
       !handle.loadHistory
     )
       return corrupt();
@@ -112,7 +113,10 @@ export async function readHistory(handle) {
     },
     /** @param {LedgerState} draft */
     async commit(draft) {
-      if (!handle.loadHistory || !draft.durable) return handle.commit(draft);
+      if (!handle.loadHistory || !draft.durable) {
+        await handle.commit(draft);
+        return;
+      }
       validate(draft);
       const records = draft.durable.submissions;
       const done = Object.entries(records).filter(([, saved]) =>
@@ -140,11 +144,17 @@ export async function readHistory(handle) {
       const next = refs.concat([...files.keys()]);
       await handle.commit(
         draft,
-        next.length ? { refs: next, files } : undefined,
+        next.length
+          ? { refs: next, refsDigest: hash(JSON.stringify(next)), files }
+          : undefined,
       );
-      refs = next;
-      for (const [key, saved] of done.slice(0, end))
-        remember(key, structuredClone(saved));
+      // The outer writer publishes both indexes and the revision in the
+      // same turn, only after the caller's final fence has succeeded.
+      return () => {
+        refs = next;
+        for (const [key, saved] of done.slice(0, end))
+          remember(key, structuredClone(saved));
+      };
     },
   };
 }

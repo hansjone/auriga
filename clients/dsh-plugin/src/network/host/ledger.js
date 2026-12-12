@@ -482,8 +482,9 @@ function ledgerFromHandle(handle, state, history, now = () => new Date()) {
       draft.revision = state.revision + 1;
       try {
         fence();
-        await history.commit(draft);
+        const publish = await history.commit(draft);
         fence();
+        publish?.();
       } catch (error) {
         // Rename/fsync may have committed even when the call failed. Never
         // overwrite an uncertain durable snapshot with our old memory view.

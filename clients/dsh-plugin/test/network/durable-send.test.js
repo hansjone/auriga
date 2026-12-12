@@ -279,7 +279,7 @@ for (const denial of [false, true])
     },
   );
 
-const populate = (ledger, n) =>
+const populate = (ledger, n, fence) =>
   ledger.update((d) => {
     for (let i = 0; i < n; i++) {
       const r = request();
@@ -299,7 +299,35 @@ const populate = (ledger, n) =>
         }),
       };
     }
+  }, fence);
+test('post-commit fence failure keeps the old in-memory revision and archive together', async () => {
+  let writing = false;
+  const store = createMemoryLedgerStore({
+    beforeCommit: () => {
+      writing = true;
+    },
   });
+  const ledger = await openLedger({
+    store,
+    identity: IDENTITY,
+    initialize: true,
+  });
+  await saveProducerEpoch(ledger, '42');
+  const before = ledger.read();
+  writing = false;
+  await assert.rejects(
+    populate(ledger, 128, () => {
+      if (writing) throw new Error('session ended');
+    }),
+    /session ended/,
+  );
+  assert.deepEqual(ledger.read(), before);
+  assert.equal(ledger.archivedOperation('0'.repeat(64)), undefined);
+  await ledger.close();
+  const reopened = await openLedger({ store, identity: IDENTITY });
+  assert.equal(Object.keys(reopened.read().durable.submissions).length, 128);
+  await reopened.close();
+});
 test('immutable history responds to old native calls and original keys after restart', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'outbox-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -316,6 +344,14 @@ test('immutable history responds to old native calls and original keys after res
   const manifest = JSON.parse(await readFile(join(dir, 'ledger.json'), 'utf8'));
   assert.equal(manifest.version, 4);
   assert.equal(manifest.refs.length, 2);
+  for (const refs of [manifest.refs.slice(1), manifest.refs.toReversed()]) {
+    await writeFile(
+      join(dir, 'ledger.json'),
+      JSON.stringify({ ...manifest, refs }),
+    );
+    await assert.rejects(openLedger({ store, identity: IDENTITY }));
+  }
+  await writeFile(join(dir, 'ledger.json'), JSON.stringify(manifest));
   const ledger = await openLedger({ store, identity: IDENTITY });
   assert.equal(Object.keys(ledger.read().durable.submissions).length, 260);
   const saved = ledger.archivedOperation('0'.repeat(64));
