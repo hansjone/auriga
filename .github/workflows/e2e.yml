@@ -74,6 +74,19 @@ jobs:
           echo "AURIGA_WORKSPACE_ENCRYPTION_KEY=$AURIGA_WORKSPACE_ENCRYPTION_KEY" >> "$GITHUB_ENV"
           echo "AURIGA_AGENT_CA_SHA256=$AURIGA_AGENT_CA_SHA256" >> "$GITHUB_ENV"
 
+      # Warm the default Docker builder's cache before Compose resolves the platform bases.
+      # Retry only upstream image acquisition, never the build or the tests.
+      - name: Fetch platform Java base images
+        run: |
+          set -euo pipefail
+          for image in eclipse-temurin:25-jdk eclipse-temurin:25-jre; do
+            for attempt in 1 2 3; do
+              if docker pull "$image"; then break; fi
+              if [ "$attempt" = 3 ]; then exit 1; fi
+              sleep "$((attempt * 5))"
+            done
+          done
+
       - name: Build and start stack
         working-directory: deploy/compose
         run: |
