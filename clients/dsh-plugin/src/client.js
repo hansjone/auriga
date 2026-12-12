@@ -4598,7 +4598,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (!active || opened.current || uac.reason) return;
             opened.current = true;
             if (!signedIn && !challenge && (modal || !uac.lastOutcome))
-              run('auriga/uac/start');
+              run('auriga/uac/start', { automatic: true });
           }, [active, signedIn, challenge, uac.reason, modal, uac.lastOutcome]);
           React.useEffect(() => {
             if (!modal || !pending || !challenge?.expiresAt) return undefined;
@@ -5033,14 +5033,17 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             reloadUac();
             setRequest((n) => n + 1);
           };
-          const cancelUacIfPending = () => {
-            const pendingId =
-              uac?.challenge &&
-              ['waiting', 'scanned', 'verifying'].includes(uac.challenge.state)
-                ? uac.challenge.id
-                : null;
-            if (!pendingId || !uac?.csrf) return;
-            postLocal('auriga/uac/cancel', uac.csrf, { id: pendingId })
+          const cancelLocalLogin = () => {
+            if (!uac?.available || !uac.csrf || uac.state !== 'signed_out')
+              return;
+            // Even a failed or expired QR can coexist with a startup retry.
+            // Before the QR arrives, suppress only automatic recovery.
+            const id = uac.challenge?.id;
+            postLocal(
+              'auriga/uac/cancel',
+              uac.csrf,
+              id ? { id } : { automatic: true },
+            )
               .then((next) => {
                 if (!disposed) setUac(next);
               })
@@ -5072,13 +5075,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               /* The in-memory attempt also suppresses automatic reopening. */
             }
             cancelPlatformIfActive();
-            cancelUacIfPending();
+            cancelLocalLogin();
             setOpen(false);
             setSettled(true);
           };
           const switchMode = (next) => {
             if (next === 'platform') {
-              cancelUacIfPending();
+              cancelLocalLogin();
               attempted.current = false;
               manualPlatform.current = true;
               setLoginTab('platform');

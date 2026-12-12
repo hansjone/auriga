@@ -152,6 +152,27 @@ public class CatalogController {
         200);
   }
 
+  @GetMapping("/admin/catalog/packages/{p}/purge")
+  @RequiresPermission("resource.versions.publish")
+  public ResponseEntity<JsonNode> purgePreview(@PathVariable UUID p) {
+    return cleanupResponse(workflow.purgePreview(actor(), p));
+  }
+
+  @PostMapping("/admin/catalog/packages/{p}/purge")
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> purge(@PathVariable UUID p, HttpServletRequest request) {
+    var fields = Set.of("name", "token");
+    var body = read(request, fields, fields);
+    var result =
+        workflow.purge(
+            actor(), p, body, header(request, "Idempotency-Key"), header(request, "If-Match"));
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag(body.path("token").asString())
+        .body(result);
+  }
+
   @GetMapping("/admin/catalog/packages/{p}/cleanup")
   @RequiresPermission("resource.versions.publish")
   public ResponseEntity<JsonNode> cleanupPreview(@PathVariable UUID p) {
