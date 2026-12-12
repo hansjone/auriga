@@ -116,7 +116,7 @@ function windowsReparsePoint(path) {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      "$ErrorActionPreference='Stop'; $p=$env:AURIGA_GUARDIAN_PATH; if (-not $p) { throw 'missing path' }; $a=(Get-Item -LiteralPath $p -Force).Attributes; if ($a -band [IO.FileAttributes]::ReparsePoint) { 'reparse' } else { 'ok' }",
+      "$ErrorActionPreference='Stop'; $p=$env:AURIGA_GUARDIAN_PATH; if (-not $p) { throw 'missing path' }; try { $a=(Get-Item -LiteralPath $p -Force).Attributes } catch [System.Management.Automation.ItemNotFoundException] { 'missing'; exit 0 }; if ($a -band [IO.FileAttributes]::ReparsePoint) { 'reparse' } else { 'ok' }",
     ],
     {
       encoding: 'utf8',
@@ -125,6 +125,12 @@ function windowsReparsePoint(path) {
       env: { ...process.env, AURIGA_GUARDIAN_PATH: path },
     },
   ).trim();
+  if (result === 'missing') {
+    // A worker may release its lock during PowerShell startup. Only native
+    // ENOENT can enter the existing ancestor check. A replacement must fail.
+    lstatSync(path);
+    throw new Error('guardian path changed during reparse probe');
+  }
   if (result === 'reparse') return true;
   if (result === 'ok') return false;
   throw new Error('guardian path reparse probe failed');
