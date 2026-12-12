@@ -73,7 +73,9 @@ test(
       $ErrorActionPreference='Stop'
       $desktop=[Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY_TEST_EXE).GetType('Desktop')
       $method=$desktop.GetMethod('LaunchFailureCode')
+      $hint=$desktop.GetMethod('ProxyFailureHint')
       foreach ($code in $desktop.GetField('LaunchFailureCodes', 'Static, NonPublic').GetValue($null)) {
+          if ($code -match 'strict_proxy_' -and -not $hint.Invoke($null, @($code))) { throw 'Missing proxy failure hint' }
           $method.Invoke($null, @("Auriga DSH 启动失败。[$code]"))
       }
       $method.Invoke($null, @('[unsafe_path]'))

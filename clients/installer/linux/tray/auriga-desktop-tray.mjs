@@ -1182,12 +1182,25 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         input: currentLauncher.stderr,
         crlfDelay: Infinity,
       });
-      let migrationFailure;
+      let migrationFailure, proxyFailure;
       errors.on('line', (line) => {
         const safe = stripVTControlCharacters(line).replace(
           /token=\S+/gi,
           'token=[已隐藏]',
         );
+        const failure =
+          /^(?:Auriga DSH 启动失败。)?\[(?:desktop\.)?strict_proxy_(invalid|unavailable|port|restart)\]$/.exec(
+            safe,
+          );
+        if (failure)
+          proxyFailure = {
+            invalid:
+              '代理设置缺失或已更改，已阻止启动。请检查代理配置并完全退出后重新打开。',
+            unavailable:
+              '系统网络隔离不可用，已阻止启动。请检查 Linux 命名空间支持和用户权限。',
+            port: '本机端口配置无效，已阻止启动。请检查桌面服务端口。',
+            restart: '代理设置已更改。请完全退出后重新打开客户端。',
+          }[failure[1]];
         if (safe.endsWith('[desktop.https_migration_failed]'))
           migrationFailure =
             'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。';
@@ -1235,7 +1248,11 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         continue;
       }
       if (!stopping) {
-        notify(migrationFailure ?? `Desktop 已退出 (${code ?? 'signal'})`);
+        notify(
+          proxyFailure ??
+            migrationFailure ??
+            `Desktop 已退出 (${code ?? 'signal'})`,
+        );
         process.exitCode = code ?? 1;
       }
       break;
