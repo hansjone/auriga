@@ -4670,3 +4670,41 @@ it.each(['skill', 'plugin'] as const)(
     expect(w.find('.resource-version-install').exists()).toBe(false);
   },
 );
+
+it('distinguishes installed plugin builds with equal version precedence', async () => {
+  const f = fixture('plugin', { identity: desktopOwner });
+  const local = '1.0.0+build.2';
+  f.row.state = 'applied';
+  f.row.resource.identity.version = local;
+  f.version.version = local;
+  f.version.manifest.version = local;
+  Object.assign(f.row, {
+    pluginObservation: { state: 'installed', version: local, enabled: true },
+  });
+  const other = {
+    ...f.version,
+    id: id(91),
+    version: '1.0.0+build.1',
+    manifest: { ...f.version.manifest, version: '1.0.0+build.1' },
+  };
+  const fetch = async (path: string, init?: RequestInit) =>
+    path.includes('/versions?')
+      ? json({ items: [other, f.version] })
+      : f.fetch(path, init);
+  const w = await render('plugin', fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  w.element.showTab('mine');
+  await vi.waitFor(() =>
+    expect(w.find('.resource-card-detail-btn').exists()).toBe(true),
+  );
+  await w.get('.resource-card-detail-btn').trigger('click');
+  await flushPromises();
+  await click(w, 'Versions');
+  const rows = w.findAll('.resource-version-row');
+  expect(rows).toHaveLength(2);
+  const current = rows.filter((row) => row.text().includes('Current version'));
+  expect(current).toHaveLength(1);
+  expect(current[0].element.querySelector('strong')?.textContent).toBe(local);
+  expect(w.find('.resource-version-install').exists()).toBe(false);
+});

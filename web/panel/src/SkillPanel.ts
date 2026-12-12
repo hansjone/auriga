@@ -2515,10 +2515,13 @@ export class SkillPanel {
           'Installed · Version unconfirmed',
         ),
       };
+    // Equal SemVer precedence can still describe different installed builds.
     if (
       observed.version &&
       target &&
-      compareVersions(target, observed.version) !== 0
+      (this.mine
+        ? target !== observed.version
+        : compareVersions(target, observed.version) !== 0)
     )
       return {
         label:
