@@ -76,7 +76,7 @@ export async function requestPinnedEnterpriseHttps(url, address, options) {
   const tunnel =
     port === undefined
       ? undefined
-      : await enterpriseTunnel(port, url, address?.address, options.signal);
+      : await enterpriseTunnel(url, address?.address, options.signal);
   /** @type {Promise<{statusCode:number,headers:import('node:http').IncomingHttpHeaders,body:Buffer}>} */
   const result = new Promise((resolve, reject) => {
     if (tunnel) {

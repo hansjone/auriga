@@ -1,8 +1,3 @@
-import { once } from 'node:events';
-import { request } from 'node:http';
-import { BlockList, isIP } from 'node:net';
-import { connect as tlsConnect } from 'node:tls';
-
 // The shell starts a fresh managed process for each policy transition.
 // Never substitute an ambient HTTP(S)_PROXY or re-read a mutated environment.
 const endpoint = process.env.AURIGA_DESKTOP_STRICT_PROXY;
@@ -20,73 +15,29 @@ export function strictProxyPort() {
   return port;
 }
 
-const local = new BlockList();
-local.addSubnet('127.0.0.0', 8, 'ipv4');
-local.addAddress('0.0.0.0', 'ipv4');
-local.addAddress('::', 'ipv6');
-local.addAddress('::1', 'ipv6');
-local.addSubnet('::ffff:127.0.0.0', 104, 'ipv6');
+/**
+ * The verified desktop launcher binds its transport before any plugin runs.
+ * Only the launcher opens a CONNECT socket. Callers cannot select a relay.
+ * @typedef {(url: URL, pinned: string|undefined, signal: AbortSignal) => Promise<import('node:tls').TLSSocket>} Tunnel
+ */
+/** @type {Tunnel | undefined} */
+let tunnel;
 
-/** @param {string} host */
-function isLocal(host) {
-  const name = host.toLowerCase().replace(/\.+$/, '');
-  switch (isIP(name)) {
-    case 4:
-      return local.check(name, 'ipv4');
-    case 6:
-      return local.check(name, 'ipv6');
-    default:
-      return !name || name === 'localhost' || name.endsWith('.localhost');
-  }
+function unavailable() {
+  return Object.assign(new Error('Desktop enterprise transport unavailable'), {
+    code: 'strict_proxy_invalid',
+  });
 }
 
-/** Use the original URL identity for TLS even when CONNECT pins an IP.
- * No application headers or credentials go into the CONNECT exchange.
- * @param {number} port
- * @param {URL} url
- * @param {string|undefined} pinned
- * @param {AbortSignal} signal
- */
-export async function enterpriseTunnel(port, url, pinned, signal) {
-  const host = url.hostname.replace(/^\[|\]$/g, '');
-  const destination = pinned ?? host;
-  if (isLocal(host) || isLocal(destination) || url.port === '0') {
-    throw Object.assign(new Error('Enterprise destination rejected'), {
-      code: 'destination_not_allowed',
-    });
-  }
-  const authority =
-    (isIP(destination) === 6 ? '[' + destination + ']' : destination) +
-    ':' +
-    (url.port || '443');
-  const connect = request({
-    hostname: '127.0.0.1',
-    port,
-    method: 'CONNECT',
-    path: authority,
-    headers: { host: authority },
-    agent: false,
-    signal,
-  });
-  const ready = once(connect, 'connect');
-  connect.end();
-  const [response, socket, head] = await ready;
-  if (response.statusCode !== 200 || head.length) {
-    socket.destroy();
-    throw new Error('Desktop proxy refused the tunnel');
-  }
-  try {
-    signal.throwIfAborted();
-    const secure = tlsConnect({
-      socket,
-      host,
-      ...(isIP(host) ? {} : { servername: host }),
-      rejectUnauthorized: true,
-    });
-    await once(secure, 'secureConnect', { signal });
-    return secure;
-  } catch (error) {
-    socket.destroy();
-    throw error;
-  }
+/** @param {(port: number, ...args: Parameters<Tunnel>) => ReturnType<Tunnel>} open */
+export function bindEnterpriseTunnel(open) {
+  const port = strictProxyPort();
+  if (!port || tunnel || typeof open !== 'function') throw unavailable();
+  tunnel = open.bind(null, port);
+}
+
+/** @type {Tunnel} */
+export async function enterpriseTunnel(url, pinned, signal) {
+  if (!tunnel) throw unavailable();
+  return tunnel(url, pinned, signal);
 }

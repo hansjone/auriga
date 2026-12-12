@@ -43,11 +43,14 @@ if (desktopRoot && mode !== 'check' && mode !== 'plugin') {
     throw Object.assign(new Error('系统级强制执行需要受管启动器'), {
       code: 'desktop.strict_proxy_unavailable',
     });
-  // Capture the launcher's relay before loading any profile plugins.
-  if (process.env.AURIGA_DESKTOP_STRICT_PROXY !== undefined)
-    await import(
+  // Install the desktop-only transport before loading any profile plugins.
+  if (process.env.AURIGA_DESKTOP_STRICT_PROXY !== undefined) {
+    const { bindEnterpriseTunnel } = await import(
       pathToFileURL(join(core, 'src/local/enterprise-proxy.js')).href
     );
+    const { enterpriseTunnel } = await import('./enterprise-tunnel.mjs');
+    bindEnterpriseTunnel(enterpriseTunnel);
+  }
   const trust = boundSiteTrust(desktopRoot, dir);
   if (trust) {
     globalThis.fetch = createDesktopSiteFetch({

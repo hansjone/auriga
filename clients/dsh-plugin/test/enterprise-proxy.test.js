@@ -96,6 +96,24 @@ test('desktop strict proxy for local UAC and enterprise HTTPS', async (t) => {
   });
   syncBuiltinESMExports();
   process.env[key] = 'http://127.0.0.1:' + local;
+  const { bindEnterpriseTunnel, enterpriseTunnel: viaDesktop } =
+    await import('../src/local/enterprise-proxy.js');
+  const { enterpriseTunnel } =
+    await import('../../installer/runtime/enterprise-tunnel.mjs');
+  await t.test(
+    'a strict worker needs its launcher and cannot replace the bound transport',
+    async () => {
+      await assert.rejects(
+        viaDesktop(url, undefined, AbortSignal.timeout(1000)),
+        { code: 'strict_proxy_invalid' },
+      );
+      bindEnterpriseTunnel(enterpriseTunnel);
+      assert.throws(() => bindEnterpriseTunnel(enterpriseTunnel), {
+        code: 'strict_proxy_invalid',
+      });
+      assert.equal(connects.length, 0);
+    },
+  );
   const { createUacHttp, uacTransportReason } =
     await import('../src/local/uac/http.js');
   const { enterpriseRequest } = await import('../src/local/enterprise.js');
