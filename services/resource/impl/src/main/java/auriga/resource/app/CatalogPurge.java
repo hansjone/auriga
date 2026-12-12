@@ -178,7 +178,7 @@ record CatalogPurge(
     db.update(
         """
       INSERT INTO resource.catalog_purge_file(tenant_id,package_id,digest,due)
-      SELECT DISTINCT tenant_id,package_id,digest,:now FROM resource.catalog_artifact
+      SELECT DISTINCT tenant_id,package_id,digest,CAST(:now AS timestamptz) FROM resource.catalog_artifact
        WHERE tenant_id=:tenant AND package_id=:p
       """,
         args);
