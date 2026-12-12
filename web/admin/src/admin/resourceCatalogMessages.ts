@@ -426,6 +426,22 @@ export const catalogMessages = {
     packageEnabled: '市场启用状态',
     defaultVersion: '默认版本',
     noDefaultVersion: '无默认版本',
+    purgePackage: '永久删除资源包',
+    purgeWarning:
+      '此操作无法撤销。将删除全部版本、关联文件、资源历史记录和所有用户的收藏，释放包名供重新使用。独立审计记录仍会保留。',
+    purgeSummary:
+      '共 {versions} 个版本，文件总计 {total}，预计释放 {reclaimable}。有效安装 {installations} 个，有效分配 {assignments} 项。',
+    purgeConfirm: '请输入完整资源名“{name}”以确认删除',
+    purgeBlocked: '暂时无法删除，请处理以下事项后刷新预览。',
+    purge_published: '请下架所有已发布版本并清除默认版本。',
+    purge_review: '请先结束待审流程。',
+    purge_assignment: '请取消有效分配。',
+    purge_installation: '请卸载仍在使用的安装实例。',
+    purge_ticket: '请等待有效票据失效。',
+    purge_grant: '请解除有效授权或等待其失效。',
+    purge_cleanup: '文件正在清理，请稍后重试。',
+    purgeDone: '资源包已永久删除。',
+    purgePending: '资源包已永久删除，剩余 {count} 个文件待清理。',
     deletePackage: '删除资源包',
     deletePackageConfirm:
       '将永久删除此未发布资源包及其所有草稿/驳回版本，并释放包名。此操作不可恢复。',
@@ -927,6 +943,25 @@ export const catalogMessages = {
     packageEnabled: 'Market enabled',
     defaultVersion: 'Default version',
     noDefaultVersion: 'No default version',
+    purgePackage: 'Permanently delete package',
+    purgeWarning:
+      'This cannot be undone. All versions, associated files, package history and favorites for all users will be deleted. The package name will be available for reuse. Independent audit records will be retained.',
+    purgeSummary:
+      '{versions} versions, {total} in files, {reclaimable} reclaimable. Active installations: {installations}. Active assignments: {assignments}.',
+    purgeConfirm: 'Enter the exact resource name “{name}” to confirm deletion',
+    purgeBlocked:
+      'Resolve the following issues and refresh the preview before deleting.',
+    purge_published:
+      'Withdraw all published versions and clear the default version.',
+    purge_review: 'Resolve pending reviews.',
+    purge_assignment: 'Cancel active assignments.',
+    purge_installation: 'Remove active installations.',
+    purge_ticket: 'Wait for active tickets to expire.',
+    purge_grant: 'Revoke active grants or wait for them to expire.',
+    purge_cleanup: 'File cleanup is in progress. Try again later.',
+    purgeDone: 'Package permanently deleted.',
+    purgePending:
+      'Package permanently deleted. Files pending cleanup: {count}.',
     deletePackage: 'Delete package',
     deletePackageConfirm:
       'Permanently delete this unpublished package and its draft/rejected versions, releasing the package name.',

@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -143,5 +144,52 @@ func TestStageCollabV2InstallationChecksSealedV2Binding(t *testing.T) {
 	}
 	if err := stageCollabV2InstallationAs(src, cfgDir, uid); err == nil {
 		t.Fatal("expected sealed public key mismatch to fail")
+	}
+}
+
+func TestStageCollabV2PrivateSourcePermissions(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("protected NAS stage requires root")
+	}
+	for _, mode := range []string{"host", "container"} {
+		for _, leaf := range []string{"runtime-private.der", "kek.bin"} {
+			for _, tc := range []string{"valid", "readable", "hardlinked", "wrong-owner"} {
+				t.Run(mode+"/"+leaf+"/"+tc, func(t *testing.T) {
+					src, _ := makeStageFixture(t, []byte("root"), false)
+					path := filepath.Join(src, leaf)
+					data := t.TempDir()
+					cfg := filepath.Join(data, "config")
+					if err := os.Mkdir(cfg, 0700); err != nil {
+						t.Fatal(err)
+					}
+					var err error
+					switch tc {
+					case "readable":
+						err = os.Chmod(path, 0644)
+					case "hardlinked":
+						err = os.Link(path, filepath.Join(src, "linked"))
+					case "wrong-owner":
+						err = os.Chown(path, 12345, 12345)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+					if mode == "container" {
+						err = stageCollabV2Installation(src, cfg)
+					} else {
+						cmd := exec.Command("sh", "../scripts/stage-msgnet-installation.sh", src)
+						cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "AURIGA_INSTALL_MODE=host", "AURIGA_DATA_ROOT=" + data}
+						err = cmd.Run()
+					}
+					if (tc == "valid") != (err == nil) {
+						t.Fatalf("unexpected stage result %v", err)
+					}
+					_, err = os.Lstat(filepath.Join(cfg, "message-network", "installation"))
+					if tc == "valid" && err != nil || tc != "valid" && !os.IsNotExist(err) {
+						t.Fatalf("unexpected destination state %v", err)
+					}
+				})
+			}
+		}
 	}
 }
