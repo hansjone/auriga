@@ -92,6 +92,43 @@ test('message network settings show the system address and one receive switch fo
   assert.ok(paths.some((path) => path.endsWith('/messaging/snapshot')));
 });
 
+for (const [messagingState, expected] of [
+  ['starting', '已连接，正在准备收发'],
+  ['recovering', '已连接，正在恢复收发'],
+  ['unavailable', '已连接，收发异常'],
+  ['ready', '就绪'],
+]) {
+  test('消息网络设置区分传输连接与收发状态 ' + messagingState, async (t) => {
+    const f = harness(async (url) => {
+      if (url.endsWith('/auriga/shell/status'))
+        return Response.json({
+          ...signedIn,
+          network: { ...signedIn.network, messagingState },
+        });
+      if (url.endsWith('/network-preferences'))
+        return Response.json({ revision: '', preferences: {} });
+      if (url.endsWith('/messaging/snapshot'))
+        return Response.json({ sessions: [] });
+      return Response.json(settings);
+    }, 'zh');
+    t.after(() => f.dispose());
+    f.render();
+    await setImmediate();
+    nodes(f.render())
+      .find((n) => n.type === 'button' && n.props.key === 'network')
+      .props.onClick();
+    f.render();
+    await setImmediate();
+    const content = text(
+      nodes(f.render()).find(
+        (n) => n.type === 'section' && n.props['aria-label'] === '消息网络',
+      ),
+    );
+    assert.ok(content.includes(expected), content);
+    if (messagingState !== 'ready') assert.doesNotMatch(content, /就绪/);
+  });
+}
+
 test('专享客户端不会显示桌面节点收件开关', async (t) => {
   const f = harness(
     async (url) => {

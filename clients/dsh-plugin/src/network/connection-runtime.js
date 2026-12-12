@@ -306,6 +306,9 @@ export async function openConnectionRuntime(options) {
   /** @type {any} */
   let hostInjection;
   let registrationWork = Promise.resolve();
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let registrationRetry;
+  let messagingPhase = 'unavailable';
   /** Exact local stop snapshot alone may cross shutdown, never protocol writes. */
   let shutdownSnapshot = /** @type {unknown} */ (undefined);
   /** @type {ReturnType<typeof createSourceControl>|undefined} */
@@ -318,6 +321,9 @@ export async function openConnectionRuntime(options) {
   /** @type {Set<ReturnType<typeof createSourceControl>>} */ const sources =
     new Set();
   function retireRegistration(retireSource = true) {
+    clearTimeout(registrationRetry);
+    registrationRetry = undefined;
+    messagingPhase = 'unavailable';
     const messenger = messagingCapability;
     messenger?.close();
     if (messenger)
@@ -336,7 +342,7 @@ export async function openConnectionRuntime(options) {
     registrationCapability?.close();
     registrationCapability = undefined;
   }
-  function installRegistration() {
+  function installRegistration(failures = 0) {
     retireRegistration();
     const entry = currentConnection;
     const ledger = sessionLedger;
@@ -383,14 +389,16 @@ export async function openConnectionRuntime(options) {
     });
     sourceCapability = source;
     sources.add(source);
-    registrationWork = registrationWork.then(async () => {
-      try {
-        await source.start();
-      } catch {
-        /* Base connection stays available. */
-      }
-    });
-    if (!hostContext) return;
+    if (!hostContext) {
+      registrationWork = registrationWork.then(async () => {
+        try {
+          await source.start();
+        } catch {
+          /* Base connection stays available until host injection. */
+        }
+      });
+      return;
+    }
     const abort = new AbortController();
     registrationController = abort;
     const epoch = entry.transport.epoch;
@@ -429,39 +437,65 @@ export async function openConnectionRuntime(options) {
       registerLocal,
     });
     registrationCapability = capability;
+    const durable = !!prepared.submit && !!ledger.peek().durable;
+    messagingPhase = failures ? 'recovering' : 'starting';
     registrationWork = registrationWork.then(async () => {
       try {
+        assertCurrent();
+        await source.start();
         await capability.start();
-      } catch {
+        assertCurrent();
+        if (!capability.status.available)
+          throw new Error('network.host_incompatible');
+        if (!durable) {
+          messagingPhase = 'unavailable';
+          return;
+        }
+        const messenger = createDeviceMessaging({
+          ctx: hostContext,
+          ledger,
+          prepared,
+          source,
+          networkPreferences: options.networkPreferences,
+          registerLocal,
+          ensureSession: (execution) => capability.ensure(execution),
+          transport: entry.facade,
+          ready: proof,
+          trust,
+          signal: abort.signal,
+          assertCurrent,
+          now,
+        });
+        messagingCapability = messenger;
+        messengers.add(messenger);
+        await messenger.start();
+        assertCurrent();
+        if (!messenger.status.available)
+          throw new Error('network.host_incompatible');
+        messagingPhase = 'ready';
+      } catch (error) {
+        if (closed || abort.signal.aborted || registrationController !== abort)
+          return;
+        // Only retire host capabilities. A temporary host failure must not
+        // retire the node, duplicate the socket or reuse stale delegates.
+        abort.abort();
         capability.close();
+        messagingCapability?.close();
+        messagingPhase = failures >= 2 ? 'unavailable' : 'recovering';
+        if (!failures || failures === 2)
+          logEvent('WARN', 'Message capability startup paused', {}, error);
+        const delay = Math.min(30000, 1000 * 2 ** Math.min(failures, 5));
+        registrationRetry = setTimeout(
+          () => {
+            if (closed || registrationController !== abort || !connected)
+              return;
+            installRegistration(failures + 1);
+          },
+          delay * (0.5 + Math.random() / 2),
+        );
+        registrationRetry.unref?.();
       }
     });
-    if (prepared.submit && ledger.peek().durable) {
-      const messenger = createDeviceMessaging({
-        ctx: hostContext,
-        ledger,
-        prepared,
-        source,
-        networkPreferences: options.networkPreferences,
-        registerLocal,
-        ensureSession: (execution) => capability.ensure(execution),
-        transport: entry.facade,
-        ready: proof,
-        trust,
-        signal: abort.signal,
-        assertCurrent,
-        now,
-      });
-      messagingCapability = messenger;
-      messengers.add(messenger);
-      registrationWork = registrationWork.then(async () => {
-        try {
-          await messenger.start();
-        } catch {
-          messenger.close();
-        }
-      });
-    }
   }
   const active = () => {
     signal.throwIfAborted();
@@ -1249,9 +1283,27 @@ export async function openConnectionRuntime(options) {
           ready = false;
         }
       }
+      const messaging =
+        ready && messagingPhase === 'ready'
+          ? messagingCapability?.status
+          : undefined;
       return {
         available: !closed,
         connected: ready,
+        ...(ready && prepared.submit
+          ? {
+              messagingState:
+                messagingPhase !== 'ready'
+                  ? messagingPhase
+                  : !messaging?.available
+                    ? 'unavailable'
+                    : messaging.reason === 'not_ready'
+                      ? 'starting'
+                      : messaging.reason === 'ready'
+                        ? 'ready'
+                        : 'recovering',
+            }
+          : {}),
         ...(ready && sessionLedger
           ? {
               systemAddress: formatAddress({

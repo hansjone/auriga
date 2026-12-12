@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { performance } from 'node:perf_hooks';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers';
 import { createNetworkLifecycle } from '../../src/network/lifecycle.js';
@@ -348,6 +349,67 @@ async function until(predicate) {
   }
 }
 
+test('stable desktop generations reset penalties, short flaps back off with jitter and retire their provider', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  const calls = [],
+    signals = [];
+  const lifecycle = createNetworkLifecycle({
+    ctx: {},
+    directory: 'unused',
+    getAccess: async () => '',
+    authorizeLocal: async () => false,
+    random: () => 0.5,
+    defaultProvider: {
+      kind: 'device-connection',
+      async prepare({ signal }) {
+        signals.push(signal);
+        return {};
+      },
+    },
+    async open(options) {
+      calls.push(options);
+      return {
+        status: { connected: true },
+        async start() {},
+        async close() {},
+      };
+    },
+  });
+  t.after(() => lifecycle.close());
+  lifecycle.login();
+  await turn();
+  for (const [age, wait] of [
+    [200, 375],
+    [1500, 750],
+    [4000, 1500],
+    [600000, 375],
+    [600000, 375],
+    [100, 750],
+  ]) {
+    assert.equal(lifecycle.status.connected, true);
+    now += age;
+    const n = calls.length;
+    calls.at(-1).onClosed('unavailable');
+    await turn();
+    assert.equal(signals.at(-1).aborted, true);
+    assert.equal(lifecycle.status.connected, false);
+    t.mock.timers.tick(wait - 1);
+    await turn();
+    assert.equal(calls.length, n);
+    t.mock.timers.tick(1);
+    await turn();
+    assert.equal(calls.length, n + 1);
+  }
+  calls.at(-1).onClosed('unavailable');
+  await turn();
+  lifecycle.logout();
+  t.mock.timers.tick(600000);
+  await turn();
+  assert.equal(calls.length, 7);
+});
+
 test('a runtime storage failure becomes unavailable and is rebuilt with backoff without relogin', async () => {
   const opened = [];
   const lifecycle = createNetworkLifecycle({
@@ -502,6 +564,7 @@ for (const kind of ['device-connection', 'legacy'])
           getAccess: async () => 'native',
           authorizeLocal: async () => false,
           backoff: { baseMs: retryMs, maxMs: retryMs },
+          random: () => 1,
           defaultProvider: {
             ...(kind === 'device-connection' ? { kind } : {}),
             async prepare() {
