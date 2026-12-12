@@ -50,8 +50,11 @@ public class CatalogController {
       @RequestParam(required = false) String tagLocale,
       @RequestParam(defaultValue = "false") boolean includeArchived,
       @RequestParam(defaultValue = "false") boolean includeDownloadCount,
+      @RequestParam(defaultValue = "false") boolean includeCategories,
       HttpServletRequest request) {
     var current = actor();
+    var categories = request.getParameterValues("category");
+    if (categories != null && categories.length != 1) throw invalid();
     var body =
         workflow.list(
             current,
@@ -66,7 +69,9 @@ public class CatalogController {
             includeArchived,
             tag,
             tagLocale,
-            includeDownloadCount);
+            includeDownloadCount,
+            categories == null ? null : categories[0],
+            includeCategories);
     var validators = request.getHeaders(HttpHeaders.IF_NONE_MATCH);
     // Spring MVC handles the ordinary weak tag comparison. A lone wildcard matches any
     // authorized representation, including an empty list.
@@ -337,6 +342,40 @@ public class CatalogController {
         201);
   }
 
+  @GetMapping("/admin/catalog/taxonomy")
+  @AuthenticatedOnly
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> taxonomy() {
+    return response(workflow.taxonomy(actor()), 200);
+  }
+
+  @PostMapping("/admin/catalog/taxonomy")
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> updateTaxonomy(HttpServletRequest request) {
+    return response(
+        workflow.updateTaxonomy(
+            actor(),
+            read(
+                request,
+                Set.of(
+                    "action",
+                    "id",
+                    "targetId",
+                    "zh",
+                    "en",
+                    "icon",
+                    "sort",
+                    "enabled",
+                    "aliases",
+                    "packageIds",
+                    "categoryIds"),
+                Set.of("action")),
+            header(request, "Idempotency-Key"),
+            header(request, "If-Match")),
+        200);
+  }
+
   @GetMapping("/admin/catalog/review")
   @RequiresPermission("resource.versions.review")
   @RequiresRecentStepUp
@@ -376,7 +415,14 @@ public class CatalogController {
             id,
             read(
                 r,
-                Set.of("decision", "reason", "versionRevision", "digest", "role", "riskLevel"),
+                Set.of(
+                    "decision",
+                    "reason",
+                    "versionRevision",
+                    "digest",
+                    "role",
+                    "riskLevel",
+                    "categoryIds"),
                 Set.of("decision", "reason", "versionRevision", "digest", "role")),
             header(r, "Idempotency-Key"),
             header(r, "If-Match")),
