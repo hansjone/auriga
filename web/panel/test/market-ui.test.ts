@@ -6,14 +6,24 @@ import {
 } from '../src/market-ui';
 
 describe('market-ui helpers', () => {
-  it('keeps a short department path intact and shortens nested paths', () => {
+  it('keeps single departments and omits only the last level of nested paths', () => {
+    expect(departmentDisplay('  ')).toBeUndefined();
+    expect(departmentDisplay(' / / ')).toBeUndefined();
+    expect(departmentDisplay('研发 | 工具')).toEqual({
+      text: '研发',
+      title: '研发 | 工具',
+    });
+    expect(departmentDisplay('集团\\中心\\研发\\平台组')).toEqual({
+      text: '集团 / 中心 / 研发',
+      title: '集团\\中心\\研发\\平台组',
+    });
     expect(departmentDisplay('研发')).toEqual({ text: '研发' });
     expect(departmentDisplay('集团 / 研发中心 / 平台组')).toEqual({
-      text: '平台组',
+      text: '集团 / 研发中心',
       title: '集团 / 研发中心 / 平台组',
     });
     expect(departmentDisplay('A>B>C')).toEqual({
-      text: 'C',
+      text: 'A / B',
       title: 'A>B>C',
     });
   });

@@ -125,6 +125,9 @@ const messages = {
     controlReceipt: '下载确认回执',
     controlMissing: '安装身份未配置，请联系管理员。',
     networkReady: '就绪',
+    messagingStarting: '已连接，正在准备收发',
+    messagingRecovering: '已连接，正在恢复收发',
+    messagingUnavailable: '已连接，收发异常',
     networkPending: '未就绪',
     network: '总部不可达',
     recovering: '总部不可达，联网后自动恢复',
@@ -385,6 +388,9 @@ const messages = {
     controlMissing:
       'Installation identity is not configured. Contact your administrator.',
     networkReady: 'Ready',
+    messagingStarting: 'Connected, starting messaging',
+    messagingRecovering: 'Connected, restoring messaging',
+    messagingUnavailable: 'Connected, messaging unavailable',
     networkPending: 'Not ready',
     network: 'Platform unreachable',
     recovering: 'Platform unreachable; reconnects automatically',
@@ -1875,7 +1881,13 @@ export function createSettingsView(
     const platformConnection =
       statusError || describeConnection(cloud.label, locale);
     const network = account?.network;
-    const ready = network?.connected === true;
+    const linked = network?.connected === true;
+    const ready =
+      linked &&
+      (network.messagingState === undefined ||
+        network.messagingState === 'ready');
+    const starting =
+      linked && ['starting', 'recovering'].includes(network.messagingState);
     const name =
       account?.account?.displayName ??
       (managed ? t.memberLoading : t.notProvided);
@@ -1900,9 +1912,15 @@ export function createSettingsView(
                 : network?.reason
                   ? network.reason
                   : t.networkPending;
-    const networkText = ready
-      ? t.networkReady
-      : t.networkPending + ' · ' + reason;
+    const networkText = !linked
+      ? t.networkPending + ' · ' + reason
+      : ready
+        ? t.networkReady
+        : network.messagingState === 'starting'
+          ? t.messagingStarting
+          : network.messagingState === 'recovering'
+            ? t.messagingRecovering
+            : t.messagingUnavailable;
     const modelText = managed
       ? t.modelManual
       : account?.models?.available
@@ -2651,11 +2669,14 @@ export function createSettingsView(
                 : ready
                   ? 'success'
                   : recovering ||
+                      starting ||
                       ['connecting', 'registering', 'joining'].includes(
                         network?.state,
                       )
                     ? 'processing'
-                    : 'idle',
+                    : linked
+                      ? 'error'
+                      : 'idle',
               label: statusError || networkText,
             }),
           },

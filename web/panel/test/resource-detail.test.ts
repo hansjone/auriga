@@ -55,6 +55,8 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
       starred: false,
     },
   };
+  const usage =
+    '1. Open <example>\r\n2. Export the selection\n\n  example --format=text\n3.14';
   const version = {
     id: id(4),
     packageId: pack.id,
@@ -73,6 +75,7 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
         'zh-CN': '共享插件简介',
       },
       author: { displayName: 'Alice' },
+      usage: { en: usage },
       license: 'MIT',
       permissions: {
         tools: ['export'],
@@ -121,19 +124,33 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   const card = w.find('.resource-card');
   expect(card.exists()).toBe(true);
   w.get('.cards').element.scrollTop = 180;
+  const dept = w.get('.resource-card .resource-department');
+  expect(dept.text()).toBe('集团 / 研发中心');
+  expect(dept.element.title).toBe(pack.market.authorDepartment);
+  const icon = w.get('.resource-card .resource-icon').element.innerHTML;
   await card.trigger('click');
   await flushPromises();
 
   expect(w.find('.resource-detail').exists()).toBe(true);
   expect(w.text()).toContain('Detail Sample');
   expect(w.text()).toContain('Shared plugin summary');
+  expect(w.get('.resource-detail-icon').element.innerHTML).toBe(icon);
+  expect(w.findAll('.resource-detail-hero .resource-star')).toHaveLength(1);
+  expect(w.get('.resource-detail-version').text()).toBe('1.2.0');
+  expect(w.get('.resource-usage-text').text()).toBe(usage);
+  expect(w.findAll('.resource-usage-text > div')).toHaveLength(2);
+  expect(w.find('.resource-usage-text example').exists()).toBe(false);
+  expect(w.get('.resource-origin').text()).toContain(pack.market.authorId);
+  expect(w.get('.resource-detail-info').text()).not.toContain(
+    pack.market.authorId,
+  );
   expect(w.text()).toContain('Marketplace');
   expect(w.text()).not.toContain('Back to list');
   expect(w.text()).not.toContain('返回列表');
   expect(w.find('.resource-detail-tab[aria-selected="true"]').text()).toBe(
     'Overview',
   );
-  expect(w.text()).toContain('平台组');
+  expect(w.get('.resource-department-label').text()).toBe(dept.text());
   expect(
     w.find('.resource-department-label').element?.getAttribute('title'),
   ).toBe('集团 / 研发中心 / 平台组');
@@ -144,9 +161,15 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   expect(w.find('.resource-version-list').exists()).toBe(true);
   expect(w.text()).toContain('1.2.0');
   expect(w.text()).toContain('Latest');
-  expect(w.text()).toContain('Install this exact version');
+  expect(w.find('.resource-detail-actions').exists()).toBe(false);
+  expect(
+    w.findAll('.resource-version-list button').map((b) => b.text()),
+  ).toEqual(['Details']);
 
   await click(w, 'Details');
+  expect(
+    w.get('.resource-version-toggle').element.getAttribute('aria-expanded'),
+  ).toBe('true');
   expect(w.text()).toContain('Adds export helpers');
   expect(w.text()).toContain('@example/detail-sample');
 
