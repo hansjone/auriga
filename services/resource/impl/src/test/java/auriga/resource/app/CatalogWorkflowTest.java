@@ -3174,6 +3174,40 @@ class CatalogWorkflowTest {
     return published;
   }
 
+  private boolean catalogContains(
+      AurigaPrincipal reader,
+      String kind,
+      UUID id,
+      int limit,
+      boolean numbered,
+      boolean includeArchived) {
+    String cursor = null;
+    var seen = new HashSet<String>();
+    for (int page = 1; ; page++) {
+      var result =
+          catalog.list(
+              reader,
+              null,
+              kind,
+              limit,
+              cursor,
+              null,
+              numbered ? page : null,
+              null,
+              null,
+              includeArchived);
+      if (result.path("items").valueStream().anyMatch(item -> id.equals(uuid(item, "id"))))
+        return true;
+      if (numbered) {
+        if ((long) page * limit >= result.path("total").asLong()) return false;
+      } else {
+        if (!result.has("nextCursor")) return false;
+        cursor = result.path("nextCursor").asString();
+        assertTrue(seen.add(cursor), "Catalog cursor did not advance");
+      }
+    }
+  }
+
   @Test
   void unpublishedUploadsAreOwnerOnlyInBothCatalogListsAndDirectDetail() throws Exception {
     TenantContext.call(
@@ -3182,20 +3216,9 @@ class CatalogWorkflowTest {
           try {
             var u = upload(false);
             submit(u);
-            for (Integer page : Arrays.asList(null, 1)) {
-              var own =
-                  catalog.list(actor(AUTHOR), null, "skill", 200, null, null, page, null, null);
-              assertTrue(
-                  own.path("items")
-                      .valueStream()
-                      .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
-              var other =
-                  catalog.list(actor(GENERAL), null, "skill", 200, null, null, page, null, null);
-              assertFalse(
-                  other
-                      .path("items")
-                      .valueStream()
-                      .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
+            for (boolean numbered : List.of(false, true)) {
+              assertTrue(catalogContains(actor(AUTHOR), "skill", u.pkg, 200, numbered, false));
+              assertFalse(catalogContains(actor(GENERAL), "skill", u.pkg, 200, numbered, false));
             }
             assertThrows(AurigaException.class, () -> catalog.packageDetail(actor(GENERAL), u.pkg));
             assertThrows(
@@ -3510,14 +3533,7 @@ class CatalogWorkflowTest {
                     .get(0)
                     .path("resource")
                     .path("identity"));
-            assertTrue(
-                java.util.stream.StreamSupport.stream(
-                        catalog
-                            .list(actor(GENERAL), null, kind, 200, null, null)
-                            .path("items")
-                            .spliterator(),
-                        false)
-                    .anyMatch(item -> item.path("id").asString().equals(u.pkg.toString())));
+            assertTrue(catalogContains(actor(GENERAL), kind, u.pkg, 200, false, false));
             var ticketBody =
                 JSON.createObjectNode()
                     .put("clientId", client.toString())
@@ -4943,18 +4959,8 @@ class CatalogWorkflowTest {
           assertFalse(archived.path("enabled").asBoolean());
           assertTrue(archived.path("defaultVersionId").isNull());
 
-          var defaultList =
-              catalog.list(
-                  actor(PUBLISHER), null, "skill", 50, null, null, null, null, null, false);
-          assertTrue(
-              java.util.stream.StreamSupport.stream(defaultList.path("items").spliterator(), false)
-                  .noneMatch(n -> u.pkg.toString().equals(n.path("id").asString())));
-
-          var allList =
-              catalog.list(actor(PUBLISHER), null, "skill", 50, null, null, null, null, null, true);
-          assertTrue(
-              java.util.stream.StreamSupport.stream(allList.path("items").spliterator(), false)
-                  .anyMatch(n -> u.pkg.toString().equals(n.path("id").asString())));
+          assertFalse(catalogContains(actor(PUBLISHER), "skill", u.pkg, 50, false, false));
+          assertTrue(catalogContains(actor(PUBLISHER), "skill", u.pkg, 50, false, true));
 
           // Archived package cannot be patched.
           assertError(
