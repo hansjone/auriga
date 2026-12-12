@@ -110,7 +110,7 @@ test(
       lookup(host, options, callback) {
         lookups.push(host);
         const ip = host === 'wiki.intranet.test' ? address : '127.0.0.1';
-        queueMicrotask(() =>
+        globalThis.queueMicrotask(() =>
           options.all
             ? callback(null, [{ address: ip, family: 4 }])
             : callback(null, ip, 4),
