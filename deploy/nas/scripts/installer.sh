@@ -211,6 +211,7 @@ esac
     --env "NAS_COLLAB_ROTATION_INPUT=$rotation_input" \
     --env "NAS_MSGNET_STAGE_DIR=$stage_msgnet_input" \
     --env "NAS_MSGNET_INSTALLATION_DIR=$msgnet_inst" \
+    --env "NAS_MSGNET_PREFLIGHT=${NAS_MSGNET_PREFLIGHT:-}" \
     --env "NAS_MSGNET_ROOT_PUBLIC_FILE=$msgnet_root_pub" \
     --env "NAS_MSGNET_PROJECTOR_IDENTITY_KEY=$msgnet_id_key" \
     --env "NAS_MSGNET_PROJECTOR_SEALING_KEY=$msgnet_seal_key" \

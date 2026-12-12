@@ -58,6 +58,9 @@ func stageCollabV2InstallationAs(src, configDir string, requiredUID uint32) erro
 		return fmt.Errorf("installation manifest checksum")
 	}
 
+	if _, err := decodeV2Manifest(raw); err != nil {
+		return err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var spec map[string]any
@@ -118,7 +121,8 @@ func stageCollabV2InstallationAs(src, configDir string, requiredUID uint32) erro
 		if !okPath || !okHash || leafPath != leaf.name {
 			return fmt.Errorf("installation leaf: %s", leaf.key)
 		}
-		data, err := readStageFile(filepath.Join(src, leaf.name), leaf.limit, false, requiredUID)
+		data, err := readStageFile(filepath.Join(src, leaf.name), leaf.limit, leaf.key == "runtimePrivate" || leaf.key == "kek", requiredUID)
+		defer clear(data)
 		if err != nil {
 			return err
 		}

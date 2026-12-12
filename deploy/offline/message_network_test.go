@@ -641,7 +641,7 @@ echo msgnet_installation=staged
 	out = restoreMessageNetwork(s, messageNetworkIntent{
 		EnabledConfigured: true, Enabled: true, MaterialsDir: materials,
 	})
-	if out.CoreErr != nil || out.Status.Status != msgNetStatusPendingActivation || out.Status.Reason != "v2_installation_staged_pending_gateway_projection" {
+	if out.CoreErr != nil || out.Status.Status != msgNetStatusPendingActivation || out.Status.Reason != "v2_installation_staged_pending_legacy_migration" || !strings.Contains(out.Status.Recovery, "--after-migration") {
 		t.Fatalf("v2 must not use the legacy gateway as evidence: %+v", out)
 	}
 }

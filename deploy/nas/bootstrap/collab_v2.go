@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/hansjone/auriga/deploy/bootstrap/collab"
 	"github.com/hansjone/auriga/infra/gen/deploymentconfig"
@@ -44,18 +45,19 @@ type collabV2InstallationSpec struct {
 }
 
 type collabV2Input struct {
-	Spec            collabV2InstallationSpec
-	InstallationID  string
-	GatewayID       string
-	ControlTargetID string
-	ProjectorCN     string
-	RootPublicDER   []byte
-	IdentityKeyDER  []byte
-	SealingKeyDER   []byte
-	InstallationRaw []byte
-	InstallationSHA []byte
-	Files           map[string][]byte
-	HasNodePins     bool
+	legacyApp, legacyOwner, legacySeed string
+	Spec                               collabV2InstallationSpec
+	InstallationID                     string
+	GatewayID                          string
+	ControlTargetID                    string
+	ProjectorCN                        string
+	RootPublicDER                      []byte
+	IdentityKeyDER                     []byte
+	SealingKeyDER                      []byte
+	InstallationRaw                    []byte
+	InstallationSHA                    []byte
+	Files                              map[string][]byte
+	HasNodePins                        bool
 }
 
 func (v *collabV2Input) Clear() {
@@ -105,14 +107,9 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 	if strings.TrimSpace(string(shaRaw)) != expectedLine {
 		return nil, fmt.Errorf("msgnet v2 installation.sha256 mismatch")
 	}
-	var spec collabV2InstallationSpec
-	if err := json.Unmarshal(instRaw, &spec); err != nil {
-		return nil, fmt.Errorf("msgnet v2 installation.json invalid: %w", err)
-	}
-	if spec.Version != 1 || spec.TenantID == "" || spec.Realm == "" ||
-		!v2TokenIDRe.MatchString(spec.RootKid) || !v2FpRe.MatchString(spec.RootFingerprint) ||
-		!v2TokenIDRe.MatchString(spec.KekID) || !v2TokenIDRe.MatchString(spec.ProjectorIdentityID) {
-		return nil, fmt.Errorf("msgnet v2 installation.json fields invalid")
+	spec, err := decodeV2Manifest(instRaw)
+	if err != nil {
+		return nil, err
 	}
 	if expectedTenant != "" && spec.TenantID != expectedTenant {
 		return nil, fmt.Errorf("msgnet v2 tenant mismatch")
@@ -153,6 +150,9 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 		files[name] = data
 	}
 
+	if rel, err := filepath.Rel(installationDir, rootPublicFile); err == nil && filepath.IsLocal(rel) {
+		return nil, fmt.Errorf("msgnet v2 original root must be supplied independently of finalize")
+	}
 	rootPub, err := collab.ReadFile(rootPublicFile, 1024, false)
 	if err != nil {
 		return nil, fmt.Errorf("msgnet v2 root-public.der: %w", err)
@@ -167,6 +167,9 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 	}
 	if _, ok := parsedRoot.(ed25519.PublicKey); !ok {
 		return nil, fmt.Errorf("msgnet v2 root-public.der must be Ed25519")
+	}
+	if err := verifyCollabV2Trust(spec, files, parsedRoot.(ed25519.PublicKey), time.Now()); err != nil {
+		return nil, err
 	}
 
 	idKeyRaw, err := collab.ReadFile(identityKeyFile, 8192, true)
@@ -216,14 +219,17 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 			SealingSPKI string `json:"sealing_spki"`
 		} `json:"pins"`
 	}
-	if err := json.Unmarshal(files["identities.json"], &identitiesDoc); err != nil {
-		return nil, fmt.Errorf("msgnet v2 identities.json invalid: %w", err)
+	if sharedUniqueJSON(files["identities.json"]) != nil || json.Unmarshal(files["identities.json"], &identitiesDoc) != nil {
+		return nil, fmt.Errorf("msgnet v2 identities.json invalid")
 	}
 	var gatewayID, targetID, projectorCN string
 	matchedPin := false
 	for _, pin := range identitiesDoc.Pins {
 		if pin.IdentityID != spec.ProjectorIdentityID {
 			continue
+		}
+		if matchedPin {
+			return nil, fmt.Errorf("msgnet v2 multiple projector registrations")
 		}
 		if pin.Component != "network" {
 			return nil, fmt.Errorf("msgnet v2 projector pin component must be network")
@@ -252,7 +258,6 @@ func readCollabV2Input(installationDir, rootPublicFile, identityKeyFile, sealing
 			projectorCN = pin.Subject[3:]
 		}
 		matchedPin = true
-		break
 	}
 	if !matchedPin {
 		return nil, fmt.Errorf("msgnet v2 projectorIdentityId %q not found in identities.json", spec.ProjectorIdentityID)
@@ -342,6 +347,9 @@ func writeCollabV2From(out, base string, v *collabV2Input, cfg deploymentconfig.
 	appPass, err := secret()
 	if err != nil {
 		return err
+	}
+	if v.legacyOwner != "" {
+		ownerPass, appPass = v.legacyOwner, v.legacyApp
 	}
 
 	var p strings.Builder
@@ -447,6 +455,9 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 	}
 	defer clear(collabSecretRaw)
 	collabSecret := base64.RawURLEncoding.EncodeToString(collabSecretRaw)
+	if v.legacySeed != "" {
+		collabSecret = v.legacySeed
+	}
 	writeFile(filepath.Join(out, "network-platform", "gateway.secret"), gateway, 0600)
 	writeFile(filepath.Join(out, "network-platform", "collab.secret"), []byte(collabSecret), 0600)
 	platform, err := os.ReadFile(filepath.Join(base, "network-platform", "platform.properties"))

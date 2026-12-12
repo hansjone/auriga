@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	networkdeploy "github.com/hansjone/auriga/deploy/bootstrap/network"
 )
@@ -22,7 +23,7 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rootPub, _, err := ed25519.GenerateKey(rand.Reader)
+	rootPub, rootPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +95,44 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		sum := sha256.Sum256(body)
 		return collabV2LeafRef{Path: name, SHA256: hex.EncodeToString(sum[:])}
 	}
-	authRef := writeLeaf("authority.json", []byte(`{"payload":{"runtime_kid":"rt-1"}}`+"\n"))
-	ctrlRef := writeLeaf("control.json", []byte(`{"payload":{"control_revision":"1"}}`+"\n"))
-	rtRef := writeLeaf("runtime-private.der", []byte("runtime-private-key-bytes"))
+	runtimePub, runtimePriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeSPKI, err := x509.MarshalPKIXPublicKey(runtimePub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDER, err := x509.MarshalPKCS8PrivateKey(runtimePriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := func(domain string, payload map[string]any) []byte {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig := ed25519.Sign(rootPriv, append([]byte(domain+"\x00"), data...))
+		out, err := json.Marshal(map[string]any{"payload": payload, "root_auth": map[string]string{"alg": "Ed25519", "kid": "root-v2", "signature": base64.RawURLEncoding.EncodeToString(sig)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const timestamp = "2026-01-01T00:00:00Z"
+	authRef := writeLeaf("authority.json", sign("Auriga.NetworkRuntimeAuthority.v2", map[string]any{
+		"tenant_id": cfg.TenantID(), "realm": "1", "schema_version": 2, "authority_id": "auth-1", "authority_revision": "1",
+		"runtime_kid": "rt-1", "public_key_spki": base64.RawURLEncoding.EncodeToString(runtimeSPKI), "not_before": timestamp,
+		"expiry_policy": "no_hard_expiry", "review_period_days": 365,
+		"capabilities":    []string{"keyset", "announcement", "business_rotation", "restart_recovery", "history_archive", "network_transport"},
+		"limits":          map[string]int{"keyset_seconds": 86400, "business_key_seconds": 691200, "restart_key_seconds": 604800, "next_maturity_seconds": 86400, "overlap_seconds": 360, "archive_grace_seconds": 360},
+		"transport_scope": []any{map[string]any{"identity_id": "proj-nas-1", "component": "network", "sans": []string{"network"}, "ekus": []string{"serverAuth", "clientAuth"}}},
+	}))
+	control := map[string]any{"tenant_id": cfg.TenantID(), "realm": "1", "schema_version": 2, "control_revision": "1", "issued_at": timestamp,
+		"allowed_authorities":   []any{map[string]string{"authority_id": "auth-1", "authority_digest": "sha256:" + authRef.SHA256}},
+		"revoked_authority_ids": []string{}, "revoked_installation_ids": []string{}, "minimum_generation": "1", "minimum_keyset_version": "2"}
+	ctrlRef := writeLeaf("control.json", sign("Auriga.NetworkRootControl.v2", control))
+	rtRef := writeLeaf("runtime-private.der", runtimeDER)
 	kekRef := writeLeaf("kek.bin", make([]byte, 32))
 	identitiesBody, err := json.Marshal(map[string]any{
 		"pins": []map[string]any{{
@@ -145,6 +181,42 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 		t.Fatalf("readCollabV2Input failed: %v", err)
 	}
 	defer v2.Clear()
+	for _, tc := range []string{"wrong-scope", "runtime-mismatch", "invalid-kek", "future", "revoked", "changed-signature", "wrong-control-digest"} {
+		t.Run(tc, func(t *testing.T) {
+			files := map[string][]byte{}
+			for name, b := range v2.Files {
+				files[name] = append([]byte(nil), b...)
+			}
+			input := v2.Spec
+			now := time.Now()
+			switch tc {
+			case "wrong-scope":
+				input.Realm = "2"
+			case "runtime-mismatch":
+				files["runtime-private.der"] = idPrivDER
+			case "invalid-kek":
+				files["kek.bin"] = make([]byte, 31)
+			case "future":
+				now = time.Unix(123, 0)
+			case "revoked", "wrong-control-digest":
+				c := map[string]any{}
+				for k, v := range control {
+					c[k] = v
+				}
+				if tc == "revoked" {
+					c["revoked_installation_ids"] = []string{"proj-nas-1"}
+				} else {
+					c["allowed_authorities"] = []any{}
+				}
+				files["control.json"] = sign("Auriga.NetworkRootControl.v2", c)
+			case "changed-signature":
+				files["authority.json"][len(files["authority.json"])-6] ^= 1
+			}
+			if err := verifyCollabV2Trust(input, files, rootPub, now); err == nil {
+				t.Fatal("invalid v2 material accepted")
+			}
+		})
+	}
 
 	// Wrong tenant or mismatched projector key must fail closed.
 	if _, err := readCollabV2Input(instDir, rootPubPath, idKeyPath, sealKeyPath, "00000000-0000-0000-0000-000000000000"); err == nil {

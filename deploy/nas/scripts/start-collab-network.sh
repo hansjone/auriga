@@ -40,7 +40,7 @@ fi
 
 if [ "${AURIGA_MESSAGE_NETWORK_OFFLINE:-0}" = 1 ] || [ "$_site_mode" != enabled ]; then
   _stop_error=0
-  if [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
+  if [ "$_is_v2" = 0 ] && [ -d "$AURIGA_DATA_ROOT/config/collab-operations" ]; then
     sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" pause || _stop_error=1
   fi
   if [ "$_is_v2" = 1 ]; then
@@ -70,7 +70,12 @@ if [ "$_is_v2" = 1 ]; then
   if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --wait --wait-timeout 120 --no-build --pull never collab; then
     degraded startup_failed
   fi
-  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" run --rm --no-deps network-projector --network-projector-config /etc/auriga/projector/config.json --project-once; then
+  # A running projector owns the single-writer lock. Transfer it before the
+  # one-shot refresh, keeping gateway consumers and both high-water files.
+  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" stop network-projector; then
+    degraded projector_stop_failed
+  fi
+  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" run --pull never --rm --no-deps network-projector --network-projector-config /etc/auriga/projector/config.json --project-once; then
     degraded projector_bootstrap_failed
   fi
   if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --wait --wait-timeout 120 --no-build --pull never network-projector network edge; then
