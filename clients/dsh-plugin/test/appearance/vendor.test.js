@@ -93,6 +93,13 @@ test('package client entry is a classic ModuleLoader bundle without ESM import',
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   assert.equal(pkg.exports['./client'], './browser-entry.js');
   const browser = readFileSync(join(root, 'browser-entry.js'), 'utf8');
+  const source = readFileSync(join(root, 'src/client.js'), 'utf8');
+  assert.ok(
+    browser
+      .replaceAll('\r\n', '\n')
+      .endsWith(source.replaceAll('\r\n', '\n') + '\n'),
+    'Regenerate the packaged client with node scripts/build-browser.mjs',
+  );
   assert.doesNotMatch(browser, /^\s*import\s/m);
   assert.doesNotMatch(browser, /^\s*export\s/m);
   assert.match(browser, /id: "auriga-dsh\/appearance"/);

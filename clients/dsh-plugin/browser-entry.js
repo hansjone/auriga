@@ -12636,6 +12636,9 @@ window.__ModuleLoader__.load({
       overviewCloudOff: '未连接',
       overviewNetworkOn: '就绪',
       overviewNetworkOff: '未就绪',
+      overviewMessagingStarting: '正在准备收发',
+      overviewMessagingRecovering: '正在恢复收发',
+      overviewMessagingUnavailable: '收发异常',
       overviewLocalOnly: '本地功能仍可用，部分云平台功能暂不可用。',
       loginDetails: '错误详情',
       loginCompare: '请核对门户预填的确认码与此处一致，仅确认自己发起的登录：',
@@ -12928,6 +12931,9 @@ window.__ModuleLoader__.load({
       overviewCloudOff: 'Disconnected',
       overviewNetworkOn: 'Ready',
       overviewNetworkOff: 'Not ready',
+      overviewMessagingStarting: 'Starting messaging',
+      overviewMessagingRecovering: 'Restoring messaging',
+      overviewMessagingUnavailable: 'Messaging unavailable',
       overviewLocalOnly:
         'Local features remain available; some cloud features are temporarily unavailable.',
       loginDetails: 'Error details',
@@ -18449,8 +18455,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const localRechecking =
             localSignedIn &&
             (uac.statusStale || uac.revalidation === 'retrying');
-          const networkReady =
+          const networkLinked =
             !shell?.statusStale && shell?.network?.connected === true;
+          const messaging = shell?.network?.messagingState;
+          const networkReady =
+            networkLinked && (messaging === undefined || messaging === 'ready');
           const statusItems = [
             {
               id: 'local',
@@ -18485,11 +18494,17 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             },
             {
               id: 'network',
-              tone: networkReady ? 'success' : 'idle',
+              tone: networkReady ? 'success' : networkLinked ? 'warn' : 'idle',
               label: t('overviewNetwork'),
-              detail: networkReady
-                ? t('overviewNetworkOn')
-                : t('overviewNetworkOff'),
+              detail: !networkLinked
+                ? t('overviewNetworkOff')
+                : networkReady
+                  ? t('overviewNetworkOn')
+                  : messaging === 'starting'
+                    ? t('overviewMessagingStarting')
+                    : messaging === 'recovering'
+                      ? t('overviewMessagingRecovering')
+                      : t('overviewMessagingUnavailable'),
             },
           ];
           return h(View.OverviewPage, {
