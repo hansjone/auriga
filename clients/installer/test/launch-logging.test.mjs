@@ -12,10 +12,18 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { rootCertificates } from 'node:tls';
 import { BRAND_NAME } from '../runtime/brand.mjs';
-import { diagnoseStartup, install, readState } from '../runtime/core.mjs';
+import {
+  diagnoseStartup,
+  install,
+  readState,
+  rollback,
+} from '../runtime/core.mjs';
 import { launchLogPath } from '../runtime/launch-log.mjs';
+import { SITE_TRUST_TYPE } from '../runtime/platform-site-trust.mjs';
+import { canonical } from '../runtime/release.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
 
 const records = (text) =>
@@ -482,13 +490,49 @@ test('launch CLI keeps lock access diagnostics and probe stderr off the terminal
   }
 });
 
-test('launch stays quiet for unused and disabled shared skills', async (t) => {
+test('launch accepts upgraded signed site packages with large manifests and stays quiet for unused shared skills', async (t) => {
   const base = tempBase(t),
     root = join(base, 'app'),
     dataHome = join(base, 'home'),
     runtime = join(base, 'runtime');
-  const payload = buildPayload(base);
-  install({ payload: payload.dir, root, dataHome, smoke: () => {} });
+  const origin = 'https://example.com';
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const smoke = () => {};
+  const installSite = (version, size) => {
+    const policy = {
+      type: SITE_TRUST_TYPE,
+      version,
+      origin,
+      roots: [rootCertificates[0]],
+    };
+    const payload = buildPayload(base, {
+      name: version,
+      pluginVersion: version,
+      releasePublicKey: publicKey.export({ type: 'spki', format: 'pem' }),
+      siteTrust: {
+        ...policy,
+        signature: sign(
+          null,
+          Buffer.from(canonical(policy)),
+          privateKey,
+        ).toString('base64url'),
+      },
+    });
+    // Use the two field report sizes on top of otherwise valid package data.
+    writeFileSync(
+      join(payload.dir, 'manifest.json'),
+      JSON.stringify(payload.manifest, null, 2).padEnd(size, ' '),
+    );
+    return install({
+      payload: payload.dir,
+      root,
+      dataHome,
+      platformOrigin: origin,
+      smoke,
+    });
+  };
+  installSite('0.1.44', 2_095_469);
+  const upgraded = installSite('0.1.45', 2_098_082);
   cpSync(new URL('../runtime/', import.meta.url), runtime, { recursive: true });
   writeFileSync(
     join(runtime, 'process-tree.mjs'),
@@ -533,4 +577,6 @@ test('launch stays quiet for unused and disabled shared skills', async (t) => {
   supervisor.simulateDisable();
   assert.equal(await launch({ root }), 0);
   assert.equal(processTree.notices, 0);
+  installSite('0.1.46', 2_098_082);
+  assert.equal(rollback({ root, smoke }).current, upgraded.id);
 });

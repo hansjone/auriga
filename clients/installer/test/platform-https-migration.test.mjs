@@ -241,6 +241,10 @@ async function endpoint(t, root) {
 
 test('signed site trust lets migration succeed without system trust', async (t) => {
   const f = fixture(t);
+  writeFileSync(
+    join(f.dir, 'manifest.json'),
+    JSON.stringify({ bundleVersion: version }).padEnd(2_098_082, ' '),
+  );
   const { to, certificate, calls } = await endpoint(t, f.root);
   f.policy(to, certificate);
   const runtime = join(f.dir, 'auriga', 'runtime');

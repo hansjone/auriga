@@ -1,6 +1,7 @@
 import { createPublicKey, verify, X509Certificate } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { TextDecoder } from 'node:util';
 import { assertLocalPath } from './host-lock.mjs';
 import { parseStrictJson } from './json.mjs';
 import { updateOrigin } from './platform-origin.mjs';
@@ -95,20 +96,29 @@ export function desktopReleaseKey(dir) {
   );
 }
 
+function installedBundleVersion(dir) {
+  const bytes = optionalFile(join(dir, 'manifest.json'), 4 * 1024 * 1024);
+  if (!bytes) throw new Error('manifest.json missing');
+  // This is local package metadata. The signed policy below still uses the
+  // strict parser with its smaller resource-document limits.
+  const text = new TextDecoder('utf-8', {
+    fatal: true,
+    ignoreBOM: true,
+  }).decode(bytes);
+  return JSON.parse(text).bundleVersion;
+}
+
 export function loadSiteTrust(dir, { publicKey, version } = {}) {
   const signed = optionalFile(siteTrustPath(dir), SITE_TRUST_LIMIT);
   if (!signed) return undefined;
   return verifySiteTrust(parseStrictJson(signed), {
     publicKey: publicKey ?? desktopReleaseKey(dir),
-    version:
-      version ??
-      parseStrictJson(optionalFile(join(dir, 'manifest.json'), 4 * 1024 * 1024))
-        .bundleVersion,
+    version: version ?? installedBundleVersion(dir),
   });
 }
 
-export function boundSiteTrust(root, dir) {
-  const trust = loadSiteTrust(dir);
+export function boundSiteTrust(root, dir, version) {
+  const trust = loadSiteTrust(dir, { version });
   if (!trust) return undefined;
   const file = optionalFile(join(root, 'desktop-origin.json'), 32 * 1024);
   return file && parseStrictJson(file).origin === trust.origin

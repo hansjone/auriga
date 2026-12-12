@@ -137,7 +137,7 @@ test(
     const version = '2.0.0';
     writeFileSync(
       join(dir, 'manifest.json'),
-      JSON.stringify({ bundleVersion: version }),
+      JSON.stringify({ bundleVersion: version }).padEnd(2_098_082, ' '),
     );
     const certificatesA = certificates(base, 'first', 'IP:127.0.0.1');
     const certificatesB = certificates(base, 'next', 'IP:127.0.0.1');
