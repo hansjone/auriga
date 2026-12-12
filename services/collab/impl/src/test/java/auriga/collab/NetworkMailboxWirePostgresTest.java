@@ -346,9 +346,9 @@ class NetworkMailboxWirePostgresTest {
           for (String key : List.of("features", "adapter_capabilities"))
             ((tools.jackson.databind.node.ArrayNode) request.path(key))
                 .add("mailbox_head_repair_v1");
-          var result = NetworkJson.parse(wire.ready(c, bytes(request.toString()), true));
+          var readyResult = NetworkJson.parse(wire.ready(c, bytes(request.toString()), true));
           assertEquals(
-              "mailbox_head_repair_v1", result.path("required_features").get(3).asString());
+              "mailbox_head_repair_v1", readyResult.path("required_features").get(3).asString());
           assertEquals(List.of(), wire.pendingHeads(List.of(c)));
           UUID message = UUID.randomUUID(),
               delivery = UUID.randomUUID(),
@@ -380,6 +380,9 @@ class NetworkMailboxWirePostgresTest {
           String proof = "sha256:" + "a".repeat(64);
           var stale = c.toBuilder().setIngress("stale").build();
           assertEquals(List.of(1), wire.pendingHeads(List.of(stale, c)));
+          var fullBatch = new ArrayList<>(Collections.nCopies(255, stale));
+          fullBatch.add(c);
+          assertEquals(List.of(255), wire.pendingHeads(fullBatch));
           assertThrows(
               auriga.common.error.AurigaException.class,
               () -> wire.pendingHeads(Collections.nCopies(257, c)));
