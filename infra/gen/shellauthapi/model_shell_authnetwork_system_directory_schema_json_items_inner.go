@@ -11,7 +11,6 @@ API version: 1.0.0
 package shellauthapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -22,18 +21,19 @@ var _ MappedNullable = &ShellAuthnetworkSystemDirectorySchemaJsonItemsInner{}
 
 // ShellAuthnetworkSystemDirectorySchemaJsonItemsInner struct for ShellAuthnetworkSystemDirectorySchemaJsonItemsInner
 type ShellAuthnetworkSystemDirectorySchemaJsonItemsInner struct {
-	SystemAddress    string       `json:"systemAddress" validate:"regexp=^aur1:[1-9a-f][0-9a-f]{0\\,15}\\.[1-9a-f][0-9a-f]{0\\,15}\\.0$"`
-	DisplayName      string       `json:"displayName"`
-	OwnerUserId      string       `json:"ownerUserId"`
-	OwnerDisplayName string       `json:"ownerDisplayName"`
-	Role             *string      `json:"role,omitempty"`
-	OnlineState      *string      `json:"onlineState,omitempty"`
-	StatusObservedAt NullableTime `json:"statusObservedAt,omitempty"`
-	PublicId         *string      `json:"publicId,omitempty"`
-	Department       *string      `json:"department,omitempty"`
-	ClientLabel      *string      `json:"clientLabel,omitempty"`
-	Description      *string      `json:"description,omitempty"`
-	ProfileVersion   *string      `json:"profileVersion,omitempty" validate:"regexp=^[1-9][0-9]{0\\,18}$"`
+	SystemAddress        string       `json:"systemAddress" validate:"regexp=^aur1:[1-9a-f][0-9a-f]{0\\,15}\\.[1-9a-f][0-9a-f]{0\\,15}\\.0$"`
+	DisplayName          string       `json:"displayName"`
+	OwnerUserId          string       `json:"ownerUserId"`
+	OwnerDisplayName     string       `json:"ownerDisplayName"`
+	Role                 *string      `json:"role,omitempty"`
+	OnlineState          *string      `json:"onlineState,omitempty"`
+	StatusObservedAt     NullableTime `json:"statusObservedAt,omitempty"`
+	PublicId             *string      `json:"publicId,omitempty"`
+	Department           *string      `json:"department,omitempty"`
+	ClientLabel          *string      `json:"clientLabel,omitempty"`
+	Description          *string      `json:"description,omitempty"`
+	ProfileVersion       *string      `json:"profileVersion,omitempty" validate:"regexp=^[1-9][0-9]{0\\,18}$"`
+	AdditionalProperties map[string]interface{}
 }
 
 type _ShellAuthnetworkSystemDirectorySchemaJsonItemsInner ShellAuthnetworkSystemDirectorySchemaJsonItemsInner
@@ -460,6 +460,11 @@ func (o ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) ToMap() (map[string
 	if !IsNil(o.ProfileVersion) {
 		toSerialize["profileVersion"] = o.ProfileVersion
 	}
+
+	for key, value := range o.AdditionalProperties {
+		toSerialize[key] = value
+	}
+
 	return toSerialize, nil
 }
 
@@ -490,15 +495,31 @@ func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) UnmarshalJSON(data
 
 	varShellAuthnetworkSystemDirectorySchemaJsonItemsInner := _ShellAuthnetworkSystemDirectorySchemaJsonItemsInner{}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	err = decoder.Decode(&varShellAuthnetworkSystemDirectorySchemaJsonItemsInner)
+	err = json.Unmarshal(data, &varShellAuthnetworkSystemDirectorySchemaJsonItemsInner)
 
 	if err != nil {
 		return err
 	}
 
 	*o = ShellAuthnetworkSystemDirectorySchemaJsonItemsInner(varShellAuthnetworkSystemDirectorySchemaJsonItemsInner)
+
+	additionalProperties := make(map[string]interface{})
+
+	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "systemAddress")
+		delete(additionalProperties, "displayName")
+		delete(additionalProperties, "ownerUserId")
+		delete(additionalProperties, "ownerDisplayName")
+		delete(additionalProperties, "role")
+		delete(additionalProperties, "onlineState")
+		delete(additionalProperties, "statusObservedAt")
+		delete(additionalProperties, "publicId")
+		delete(additionalProperties, "department")
+		delete(additionalProperties, "clientLabel")
+		delete(additionalProperties, "description")
+		delete(additionalProperties, "profileVersion")
+		o.AdditionalProperties = additionalProperties
+	}
 
 	return err
 }
