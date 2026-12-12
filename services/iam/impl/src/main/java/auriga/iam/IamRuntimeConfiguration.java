@@ -565,6 +565,18 @@ public class IamRuntimeConfiguration {
   }
 
   @Bean
+  IamGrpcNetworkMail iamGrpcNetworkMail(
+      IamStore store,
+      SessionManager sessions,
+      TokenService tokens,
+      StandardDevices standard,
+      Clock clock,
+      IamGrpcSessions transportGuard) {
+    return new IamGrpcNetworkMail(
+        store, new DeviceAccessAuthority(store, sessions, tokens).standardDevices(standard), clock);
+  }
+
+  @Bean
   NetworkIngressCleanup networkIngressCleanup(IamStore store, Clock clock) {
     return new NetworkIngressCleanup(store, clock);
   }

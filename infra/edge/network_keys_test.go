@@ -488,3 +488,51 @@ func TestNetworkKeysUnconfigured(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkMemberMailDeviceOnly(t *testing.T) {
+	seen := make(chan *http.Request, 16)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Clone(context.Background())
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	g, addresses, _ := accessFixtureConfigured(t, true, http.NotFoundHandler(), func(c *Config, _ map[string]any) {
+		c.Upstreams["collab"] = server.URL
+		c.CollabHop.AllowLoopbackHTTP = true
+	})
+	closeAIAdminTransports(t, g)
+	for _, tc := range []struct {
+		method, suffix, auth, cookie string
+		status                       int
+	}{
+		{"GET", "?folder=inbox", "Bearer device", "", 200},
+		{"GET", "/contacts?query=a", "Bearer device", "", 200},
+		{"POST", "", "Bearer device", "", 200},
+		{"POST", "/read", "Bearer device", "", 200},
+		{"POST", "/read?x=1", "Bearer device", "", 400},
+		{"GET", "/read", "Bearer device", "", 405},
+		{"POST", "/contacts", "Bearer device", "", 405},
+		{"GET", "/other", "Bearer device", "", 404},
+		{"GET", "", "", "", 401},
+		{"GET", "", "Bearer device", "other=1", 401},
+		{"GET", "", "Bearer one,two", "", 401},
+	} {
+		headers := http.Header{"Authorization": {tc.auth}, "Content-Type": {"application/json"}}
+		if tc.cookie != "" {
+			headers.Set("Cookie", tc.cookie)
+		}
+		status, _, _ := aiAdminRequest(t, g, addresses, "portal", tc.method, networkMail+tc.suffix, headers)
+		if status != tc.status {
+			t.Fatalf("%s %s: %d, want %d", tc.method, tc.suffix, status, tc.status)
+		}
+		if status == 200 {
+			got := <-seen
+			if got.URL.RequestURI() != networkMail+tc.suffix || got.Header.Get("Authorization") != "Bearer device" || got.Method != tc.method {
+				t.Fatal("unexpected forwarded request")
+			}
+		}
+	}
+	if len(seen) != 0 {
+		t.Fatal("rejected mail request escaped")
+	}
+}
