@@ -4600,7 +4600,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (!active || opened.current || uac.reason) return;
             opened.current = true;
             if (!signedIn && !challenge && (modal || !uac.lastOutcome))
-              run('auriga/uac/start');
+              run('auriga/uac/start', { automatic: true });
           }, [active, signedIn, challenge, uac.reason, modal, uac.lastOutcome]);
           React.useEffect(() => {
             if (!modal || !pending || !challenge?.expiresAt) return undefined;

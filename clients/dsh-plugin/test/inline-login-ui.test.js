@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createLocalUacIdentity } from '../src/local/uac/session.js';
+import { createUacRoutes } from '../src/local/uac/routes.js';
 import vm from 'node:vm';
 import * as overviewModule from '../src/shell/overview.js';
 import { setImmediate } from 'node:timers';
@@ -1658,6 +1662,117 @@ test('conversation hero brand mark reuses the Auriga BrandMark', async () => {
   }
 });
 
+for (const source of ['saved', 'sso']) {
+  test(
+    'automatic login modal preserves startup retries via local routes: ' +
+      source,
+    async (t) => {
+      const directory = await mkdtemp(join(tmpdir(), 'auriga-modal-'));
+      let now = Date.now(),
+        offline = false,
+        timer,
+        status,
+        starts = 0;
+      const make = () =>
+        createLocalUacIdentity({
+          directory,
+          now: () => now,
+          setTimer(fn) {
+            timer = fn;
+          },
+          clearTimer() {
+            timer = undefined;
+          },
+          loadConfig: async () => ({
+            revalidation: { retryIntervalSeconds: 5, intervalSeconds: 7200 },
+          }),
+          readBrowserCookies: async () => new Map([['test', 'value']]),
+          createAdapter: () => ({
+            validate() {},
+            identityDomain: () => 'a'.repeat(64),
+            ssoCookieSpec: () => (source === 'sso' || !offline ? {} : null),
+            extractSsoCredentials: () => ({
+              empNo: '00123',
+              token: 'synthetic',
+            }),
+            async verify({ empNo, token }) {
+              return offline
+                ? { success: false, failureClass: 'upstream_fault' }
+                : { success: true, empNo, token };
+            },
+            department: async () => ({ available: false }),
+            qrContent: () => 'synthetic-login',
+          }),
+        });
+      t.after(async () => {
+        await identity.close();
+        await rm(directory, { recursive: true, force: true });
+      });
+      let identity;
+      if (source === 'saved') {
+        identity = make();
+        await new Promise((resolve) => identity.subscribe(resolve));
+        await identity.close();
+      }
+      offline = true;
+      identity = make();
+      const routes = createUacRoutes({
+        auth: { requestRejection: () => undefined },
+        sameOrigin: () => true,
+        identity: () => identity,
+      });
+      const f = await fixture(
+        async (url, init = {}) => {
+          const path = new URL(url).pathname;
+          if (!path.startsWith('/auriga/uac/'))
+            return {
+              ok: true,
+              json: async () => ({
+                configured: false,
+                loggedIn: false,
+                platform: 'signed_out',
+              }),
+            };
+          if (path.endsWith('/start')) starts++;
+          const req = Object.assign(init.body ? [Buffer.from(init.body)] : [], {
+            url: path,
+            method: init.method ?? 'GET',
+            headers: {
+              'content-type': init.headers?.['content-type'],
+              'x-auriga-csrf': init.headers?.['X-Auriga-CSRF'],
+            },
+          });
+          let code, payload;
+          await routes(req, {
+            writeHead(value) {
+              code = value;
+            },
+            end(data) {
+              status = payload = JSON.parse(data);
+            },
+          });
+          return { ok: code === 200, json: async () => payload };
+        },
+        { controlTimeouts: true },
+      );
+      t.after(() => f.close());
+      await identity.ready;
+      await f.renderLogin();
+      await f.renderLocalIdentity(status, { active: true });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(starts, 1);
+      assert.equal(status.challenge.state, 'waiting');
+      assert.equal(identity.credentials(), null);
+      assert.equal(typeof timer, 'function');
+      offline = false;
+      now += 5000;
+      await timer();
+      assert.equal(identity.credentials()?.empNo, '00123');
+      assert.equal(identity.status().challenge, undefined);
+    },
+  );
+}
+
 test('minimal login modal auto-starts company QR, toggles mutually exclusively, and cleans up in-flight auth and polling', async () => {
   const requests = [];
   let uacState = {
@@ -1680,7 +1795,7 @@ test('minimal login modal auto-starts company QR, toggles mutually exclusively, 
         return { ok: true, json: async () => uacState };
       }
       if (target.includes('/auriga/uac/start')) {
-        requests.push({ kind: 'uac_start' });
+        requests.push({ kind: 'uac_start', body: JSON.parse(init.body) });
         uacState = {
           ...uacState,
           challenge: {
@@ -1767,9 +1882,10 @@ test('minimal login modal auto-starts company QR, toggles mutually exclusively, 
     );
     let localTree = await f.renderLocalIdentity(uacState, { active: true });
     await new Promise((resolve) => setImmediate(resolve));
-    assert.ok(
-      requests.some((r) => r.kind === 'uac_start'),
-      'opening the modal auto-starts company QR',
+    assert.deepEqual(
+      requests.find((r) => r.kind === 'uac_start')?.body,
+      { automatic: true },
+      'opening the modal must request a passive challenge',
     );
     localTree = await f.renderLocalIdentity(uacState, { active: true });
     assert.ok(

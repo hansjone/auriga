@@ -261,6 +261,8 @@ export function createLocalUacIdentity(options) {
           : typeof saved.avatarUrl === 'string'
             ? saved.avatarUrl
             : undefined;
+      // A passive login card may still be polling the QR it displayed.
+      challenge = undefined;
       session = {
         generation: randomUUID(),
         empNo: owner.empNo,
@@ -736,14 +738,18 @@ export function createLocalUacIdentity(options) {
   const terminal = (/** @type {string} */ s) =>
     !['waiting', 'scanned', 'verifying'].includes(s);
 
-  async function start() {
+  async function start(automatic = false) {
     await ready;
-    return mutate(beginChallenge);
+    return mutate(() => beginChallenge(automatic));
   }
 
-  function beginChallenge() {
+  /** @param {boolean} automatic */
+  function beginChallenge(automatic) {
     if (closed || availability !== 'ready' || session)
       throw failure('unavailable');
+    // Merely displaying the startup modal is not a user decision to log in.
+    // An explicit request takes ownership even when it reuses a pending QR.
+    if (!automatic) stopStartupRetries();
     if (challenge && !terminal(challenge.state) && now() < challenge.expiresAt)
       return projectChallenge();
     const coordinates = {
@@ -758,7 +764,6 @@ export function createLocalUacIdentity(options) {
       emit('WARN', 'challenge', { result: 'invalid', correlationId });
       throw failure('unavailable');
     }
-    stopStartupRetries();
     challenge = {
       id: randomUUID(),
       coordinates,
@@ -808,6 +813,8 @@ export function createLocalUacIdentity(options) {
       parentCorrelationId: current.correlationId,
     });
     if (now() >= current.expiresAt) return settle(current, 'expired');
+    if (['scanned', 'verified', 'denied'].includes(result.state))
+      stopStartupRetries();
     if (result.state === 'waiting' || result.state === 'scanned') {
       current.faults = 0;
       current.state = result.state;
@@ -941,6 +948,8 @@ export function createLocalUacIdentity(options) {
     await ready;
     return mutate(() => {
       if (closed || challenge?.id !== id) throw failure('not_found');
+      stopStartupRetries();
+      startupSsoObsolete = true;
       if (!terminal(challenge.state)) settle(challenge, 'cancelled');
       challenge = undefined;
       return status();

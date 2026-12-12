@@ -6,71 +6,94 @@ import { Broker } from '../broker.mjs';
 import { fixture, command, OWNER, OTHER } from './fixtures.mjs';
 import { redact } from '../diagnostics.mjs';
 
-test('local proof lease renewal does not bypass keepalive or degraded and offline backoff', async (t) => {
-  const f = setup();
-  t.after(() => f.broker.close());
-  let elapsed = 0,
-    profiles = 0,
-    rotations = 0,
-    down = false;
-  const start = Date.now();
-  f.broker.now = () => start + elapsed;
-  f.broker.mono = () => elapsed;
-  await f.publish();
-  await f.broker.check();
-  const { profile, refresh } = f.platform;
-  const unavailable = () => {
-    throw Object.assign(new Error('offline'), { status: 503 });
-  };
-  f.platform.profile = async (...args) => {
-    profiles++;
-    return down ? unavailable() : profile(...args);
-  };
-  f.platform.refresh = async (...args) => {
-    rotations++;
-    return down ? unavailable() : refresh(...args);
-  };
-  const renew = async () => {
-    await f.publish();
-    await Promise.all([...f.broker.inflight]);
-    assert.equal(f.broker.liveLocalSource(OWNER), true);
-  };
-  for (elapsed = 5000; elapsed <= 180000; elapsed += 5000) {
-    if (elapsed % 20000 === 0) await renew();
-    if (elapsed % 15000 === 0) await f.broker.pollHealth();
-  }
-  assert.equal(profiles, 1);
-  down = true;
-  await f.broker.check();
-  await renew();
-  await f.broker.pollHealth();
-  assert.equal(profiles, 2);
-  elapsed += 120000;
-  await f.broker.pollHealth();
-  assert.equal(f.broker.state, 'unreachable');
-  await f.broker.pollHealth();
-  assert.equal(rotations, 1);
-  await renew();
-  await f.broker.pollHealth();
-  assert.equal(rotations, 1);
-  for (const cap of [15000, 30000, 60000, 120000, 120000]) {
-    const deadline = f.broker.linkHealth.retryAt;
-    assert.ok(deadline - elapsed >= cap / 2 && deadline - elapsed <= cap);
-    const before = rotations;
-    elapsed = deadline - 1;
-    await renew();
-    await f.broker.pollHealth();
-    assert.equal(rotations, before);
-    elapsed++;
-    await f.broker.pollHealth();
-    assert.equal(rotations, before + 1);
-  }
-  down = false;
-  await f.broker.pollHealth(true);
-  assert.equal(rotations, 7);
-  assert.equal(f.broker.state, 'authenticated');
-  assert.equal(f.broker.linkHealth.retryAt, undefined);
-});
+for (const jitter of [0, 0.999999])
+  test(
+    'local proof lease respects keepalive and outage backoff at jitter ' +
+      jitter,
+    async (t) => {
+      t.mock.method(Math, 'random', () => jitter);
+      const f = setup();
+      t.after(() => f.broker.close());
+      let elapsed = 0,
+        profiles = 0,
+        rotations = 0,
+        down = false;
+      const start = Date.now();
+      f.broker.now = () => start + elapsed;
+      f.broker.mono = () => elapsed;
+      await f.publish();
+      await f.broker.check();
+      const { profile, verifyDevice } = f.platform;
+      const successor = {
+        ...f.tokens,
+        access_token: randomUUID(),
+        refresh_token: randomUUID(),
+      };
+      f.platform.verifyDevice = async (token, ...args) => {
+        const claims = await verifyDevice(token, ...args);
+        return token === successor.access_token
+          ? { ...claims, exp: Math.floor(f.broker.now() / 1000) + 600 }
+          : claims;
+      };
+      const unavailable = () => {
+        throw Object.assign(new Error('offline'), { status: 503 });
+      };
+      f.platform.profile = async (...args) => {
+        profiles++;
+        return down ? unavailable() : profile(...args);
+      };
+      f.platform.refresh = async (grant) => {
+        rotations++;
+        assert.equal(grant, f.tokens.refresh_token);
+        return down ? unavailable() : successor;
+      };
+      const renew = async () => {
+        await f.publish();
+        await Promise.all([...f.broker.inflight]);
+        assert.equal(f.broker.liveLocalSource(OWNER), true);
+      };
+      for (elapsed = 5000; elapsed <= 180000; elapsed += 5000) {
+        if (elapsed % 20000 === 0) await renew();
+        if (elapsed % 15000 === 0) await f.broker.pollHealth();
+      }
+      assert.equal(profiles, 1);
+      down = true;
+      await f.broker.check();
+      await renew();
+      await f.broker.pollHealth();
+      assert.equal(profiles, 2);
+      elapsed += 120000;
+      await f.broker.pollHealth();
+      assert.equal(f.broker.state, 'unreachable');
+      await f.broker.pollHealth();
+      assert.equal(rotations, 1);
+      await renew();
+      await f.broker.pollHealth();
+      assert.equal(rotations, 1);
+      for (const cap of [15000, 30000, 60000, 120000, 120000]) {
+        const deadline = f.broker.linkHealth.retryAt;
+        assert.equal(deadline - elapsed, Math.floor(cap * (0.5 + jitter / 2)));
+        const before = rotations;
+        elapsed = deadline - 1;
+        await renew();
+        await f.broker.pollHealth();
+        assert.equal(rotations, before);
+        elapsed++;
+        await f.broker.pollHealth();
+        assert.equal(rotations, before + 1);
+      }
+      down = false;
+      await f.broker.pollHealth(true);
+      assert.equal(rotations, 7);
+      assert.equal(f.broker.state, 'authenticated');
+      assert.equal(
+        f.broker.record.tokens.refresh_token,
+        successor.refresh_token,
+      );
+      assert.ok(f.broker.tokenUntil > f.broker.now());
+      assert.equal(f.broker.linkHealth.retryAt, undefined);
+    },
+  );
 
 function setup() {
   const f = fixture();

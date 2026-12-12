@@ -99,18 +99,20 @@ export function createUacRoutes({
     }
     const keys = Object.keys(input ?? {}).join(',');
     const needsId = action === 'poll' || action === 'cancel';
+    const automatic =
+      action === 'start' && keys === 'automatic' && input.automatic === true;
     if (
       !input ||
       typeof input !== 'object' ||
       Array.isArray(input) ||
-      keys !== (needsId ? 'id' : '') ||
+      (!automatic && keys !== (needsId ? 'id' : '')) ||
       (needsId &&
         (typeof input.id !== 'string' || !/^[0-9a-f-]{36}$/.test(input.id)))
     )
       return json(res, 400, { code: 'common.validation_failed' });
     if (!current) return json(res, 503, { code: 'common.unavailable' });
     try {
-      if (action === 'start') await current.start();
+      if (action === 'start') await current.start(automatic);
       else if (action === 'poll') await current.poll(input.id);
       else if (action === 'cancel') await current.cancel(input.id);
       else await current.logout();

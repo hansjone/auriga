@@ -620,6 +620,76 @@ async function interruptedStartup(t) {
   return { ...env, identity };
 }
 
+for (const state of ['waiting', 'scanned', 'verified', 'manual', 'cancel']) {
+  test(
+    'local UAC: startup recovery with automatically displayed QR and ' + state,
+    async (t) => {
+      const env = await interruptedStartup(t);
+      const routes = createUacRoutes({
+        auth: { requestRejection: () => undefined },
+        sameOrigin: () => true,
+        identity: () => env.identity,
+      });
+      const call = async (action, body, csrf) => {
+        const req = Object.assign(
+          body ? [Buffer.from(JSON.stringify(body))] : [],
+          {
+            method: body ? 'POST' : 'GET',
+            url: '/auriga/uac/' + action,
+            headers: {
+              'x-auriga-csrf': csrf,
+              'content-type': 'application/json',
+            },
+          },
+        );
+        let status, payload;
+        await routes(req, {
+          writeHead(code) {
+            status = code;
+          },
+          end(data) {
+            payload = JSON.parse(data);
+          },
+        });
+        assert.equal(status, 200);
+        return payload;
+      };
+      const { csrf } = await call('status');
+      const { challenge } = await call('start', { automatic: true }, csrf);
+      assert.equal(challenge.state, 'waiting');
+      env.upstream.script.verify = [ok('A1001', 'online')];
+      if (state === 'manual') await call('start', {}, csrf);
+      else if (state === 'cancel')
+        await call('cancel', { id: challenge.id }, csrf);
+      else {
+        env.upstream.script.scan = [
+          { body: { state, employee: 'A1001', token: 'qr' } },
+        ];
+        await call('poll', { id: challenge.id }, csrf);
+      }
+      const calls = env.upstream.calls.length;
+      await env.time.advance(30000);
+      const status = await call('status');
+      if (state === 'waiting') {
+        assert.equal(status.state, 'authenticated');
+        assert.equal(status.challenge, undefined);
+        assert.equal(env.identity.credentials()?.token, 'online');
+      } else {
+        assert.equal(
+          env.upstream.calls.length,
+          calls,
+          'explicit action supersedes background restore',
+        );
+        assert.equal(
+          status.state,
+          state === 'verified' ? 'authenticated' : 'signed_out',
+        );
+      }
+      await env.identity.close();
+    },
+  );
+}
+
 test('local UAC: startup outage retries the sealed session without releasing unverified credentials', async (t) => {
   const env = await interruptedStartup(t);
   const calls = env.upstream.calls.length;
