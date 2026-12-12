@@ -127,9 +127,15 @@ func signedMailboxFrame(t *testing.T, cfg ProtocolSigningConfig, op string, b li
 	return raw
 }
 
+type repairMailbox struct{ fakeMailboxRPC }
+
+func (f *repairMailbox) PendingHeads(_ context.Context, q *collab.NetworkMailboxServicePendingHeadsRequest) (*collab.NetworkMailboxServicePendingHeadsResponse, error) {
+	return &collab.NetworkMailboxServicePendingHeadsResponse{PendingIndices: []uint32{0}}, nil
+}
+
 func TestProductionMailboxRoutesSignedFramesAndRejectsSpoofedIngress(t *testing.T) {
 	h, cfg, _ := runtimeFixture(t)
-	f := &fakeMailboxRPC{}
+	f := &repairMailbox{}
 	cfg.Collab = startMailboxRPC(t, f)
 	cfg.ProtocolSigning = signingFixture(t)
 	cfg.Data = NATSConfig{URL: h.tcpURL(), Username: h.adptUser, PasswordFile: filepath.Join(t.TempDir(), "data.password")}
@@ -184,6 +190,18 @@ func TestProductionMailboxRoutesSignedFramesAndRejectsSpoofedIngress(t *testing.
 		msg, e := down.NextMsg(time.Second)
 		if e != nil || string(msg.Data) != string(response) {
 			t.Fatalf("%s got=%v err=%v", op, msg, e)
+		}
+		runtime.mailbox.workers.Wait()
+	}
+	for _, mode := range []string{"contact_pending", "platform_stored", "repair"} {
+		if mode == "repair" {
+			runtime.mailbox.scanHeads(context.Background())
+		} else {
+			runtime.mailbox.submitted(b, []byte(fmt.Sprintf(`{"status":%q,"to":{"realm":%q,"node":%q}}`, mode, b.Realm, b.Node)))
+		}
+		msg, e := down.NextMsg(time.Second)
+		if e != nil || string(msg.Data) != string(f.response) {
+			t.Fatalf("no authenticated %s HEAD: %v", mode, e)
 		}
 		runtime.mailbox.workers.Wait()
 	}

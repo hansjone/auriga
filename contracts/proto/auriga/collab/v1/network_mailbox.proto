@@ -20,6 +20,10 @@ service NetworkMailboxService {
   rpc Ready(NetworkMailboxServiceReadyRequest) returns (NetworkMailboxServiceReadyResponse);
   // Gateway/internal hint, not a new upstream application frame type.
   rpc Head(NetworkMailboxServiceHeadRequest) returns (NetworkMailboxServiceHeadResponse);
+  // Internal repair scan, delegated to one tenant. Only exact persisted READY
+  // bindings may be returned. Indices are scheduling hints only. Head must
+  // independently authorize the current connection and sign every notification.
+  rpc PendingHeads(NetworkMailboxServicePendingHeadsRequest) returns (NetworkMailboxServicePendingHeadsResponse);
   rpc Fetch(NetworkMailboxServiceFetchRequest) returns (NetworkMailboxServiceFetchResponse);
   rpc Receipt(NetworkMailboxServiceReceiptRequest) returns (NetworkMailboxServiceReceiptResponse);
   // Transport the existing NATS up/down local_register/register_result frames.
@@ -82,6 +86,15 @@ message NetworkMailboxConnection {
 message NetworkMailboxServiceReadyRequest {
   NetworkMailboxConnection connection = 1;
   bytes frame_json = 2;
+  // Gateway can wake committed destinations and repair a missing hint.
+  bool head_repair = 3;
+}
+message NetworkMailboxServicePendingHeadsRequest {
+  // At most 256 currently active connections, all from the same tenant.
+  repeated NetworkMailboxConnection connections = 1;
+}
+message NetworkMailboxServicePendingHeadsResponse {
+  repeated uint32 pending_indices = 1;
 }
 message NetworkMailboxServiceReadyResponse {
   // Complete signed ready_result or error; never an unsigned success.

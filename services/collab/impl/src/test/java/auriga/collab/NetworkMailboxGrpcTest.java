@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 class NetworkMailboxGrpcTest {
   @Test
-  void realCommonInterceptorGuardsAllTwelveMethodsAndMapsErrors() throws Exception {
+  void realCommonInterceptorGuardsEveryMethodAndMapsErrors() throws Exception {
     var wire = mock(NetworkMailboxWireService.class);
     when(wire.submit(any(), any())).thenReturn("submit-result");
     when(wire.receiveSet(any(), any())).thenReturn("receive-result");
@@ -26,6 +26,7 @@ class NetworkMailboxGrpcTest {
     when(wire.executionAdmit(any(), any())).thenReturn("admit-result");
     when(wire.ready(any(), any())).thenReturn("ready-result");
     when(wire.head(any())).thenReturn("head-result");
+    when(wire.pendingHeads(anyList())).thenReturn(List.of(0));
     when(wire.fetch(any(), any())).thenReturn("fetch-result");
     when(wire.receipt(any(), any())).thenReturn("receipt-result");
     when(wire.localRegister(any(), any())).thenReturn("register-result");
@@ -76,6 +77,14 @@ class NetworkMailboxGrpcTest {
             () -> {
               List<Runnable> calls =
                   List.of(
+                      () ->
+                          assertEquals(
+                              List.of(0),
+                              rpc.pendingHeads(
+                                      NetworkMailboxServicePendingHeadsRequest.newBuilder()
+                                          .addConnections(connection)
+                                          .build())
+                                  .getPendingIndicesList()),
                       () ->
                           assertEquals(
                               "ready-result",
@@ -204,6 +213,20 @@ class NetworkMailboxGrpcTest {
               }
             });
         if (caller.equals("svc:ai-gateway")) {
+          TenantContext.run(
+              tenant,
+              () ->
+                  rejected(
+                      () ->
+                          rpc.pendingHeads(
+                              NetworkMailboxServicePendingHeadsRequest.newBuilder()
+                                  .addConnections(connection)
+                                  .addConnections(
+                                      connection.toBuilder()
+                                          .setTenantId(UUID.randomUUID().toString()))
+                                  .build()),
+                      Status.Code.PERMISSION_DENIED,
+                      "common.forbidden"));
           var registration =
               NetworkMailboxServiceLocalRegisterRequest.newBuilder()
                   .setConnection(connection)
@@ -287,6 +310,7 @@ class NetworkMailboxGrpcTest {
           "common.unauthenticated");
       verify(wire, times(1)).ready(any(), any());
       verify(wire, times(1)).fetch(any(), any());
+      verify(wire).pendingHeads(anyList());
       verify(wire, times(1)).receipt(any(), any());
       verify(wire)
           .localRegister(any(), org.mockito.AdditionalMatchers.aryEq(new byte[] {(byte) 0xff}));

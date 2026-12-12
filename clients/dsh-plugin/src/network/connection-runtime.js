@@ -99,6 +99,7 @@ async function normalReady(transport, trust, state, signal, now) {
   let abort = () => {};
   try {
     const payload = encodeReady({
+      headRepair: true,
       requestId,
       channelNonce,
       bootId,
@@ -174,7 +175,11 @@ async function normalReady(transport, trust, state, signal, now) {
             now,
           });
           current();
-          assertReadyResult(frame, { ...context, allowRecoveryConflict: true });
+          assertReadyResult(frame, {
+            ...context,
+            allowRecoveryConflict: true,
+            headRepair: true,
+          });
           const recoveringReceipt =
             frame.status === 'recovery_conflict' &&
             hasCursorEvidence(state, frame.committed_cursor);

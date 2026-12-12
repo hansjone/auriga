@@ -110,12 +110,31 @@ public class NetworkMailboxGrpcService
   public void ready(
       NetworkMailboxServiceReadyRequest request,
       StreamObserver<NetworkMailboxServiceReadyResponse> observer) {
+    var c = connection(request.getConnection());
+    var frame = request.getFrameJson().toByteArray();
     observer.onNext(
         NetworkMailboxServiceReadyResponse.newBuilder()
             .setFrameJson(
                 ByteString.copyFromUtf8(
-                    service.ready(
-                        connection(request.getConnection()), request.getFrameJson().toByteArray())))
+                    request.getHeadRepair()
+                        ? service.ready(c, frame, true)
+                        : service.ready(c, frame)))
+            .build());
+    observer.onCompleted();
+  }
+
+  @Override
+  @AuthenticatedOnly
+  public void pendingHeads(
+      NetworkMailboxServicePendingHeadsRequest request,
+      StreamObserver<NetworkMailboxServicePendingHeadsResponse> observer) {
+    if (request.getConnectionsCount() < 1 || request.getConnectionsCount() > 256)
+      throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+    var connections =
+        request.getConnectionsList().stream().map(NetworkMailboxGrpcService::connection).toList();
+    observer.onNext(
+        NetworkMailboxServicePendingHeadsResponse.newBuilder()
+            .addAllPendingIndices(service.pendingHeads(connections))
             .build());
     observer.onCompleted();
   }
