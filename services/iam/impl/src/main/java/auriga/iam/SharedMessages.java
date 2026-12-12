@@ -103,6 +103,13 @@ final class SharedMessages {
     var jdbc = store.networkJdbc();
     UUID partition = TenantContext.require();
     UUID subject = uuid(r.getCapability().getBinding().getMemberId());
+    // A system endpoint cannot fall back to the legacy per-session transport after migration.
+    if (Boolean.TRUE.equals(
+        jdbc.queryForObject(
+            "SELECT EXISTS(SELECT 1 FROM iam.platform_system_network_address WHERE tenant_id=? AND agent_id=? AND endpoint_id IS NOT NULL)",
+            Boolean.class,
+            partition,
+            subject))) denied();
     var current =
         jdbc.query(
             """

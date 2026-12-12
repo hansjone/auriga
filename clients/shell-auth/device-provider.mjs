@@ -72,9 +72,32 @@ const uuid = (value) =>
  * frame-provided URL is accepted. Raw bytes reach strict JSON/JCS validation.
  * @param {{config:any,getDevice:(signal:AbortSignal)=>Promise<{accessToken:string,claims:{tid:string,did:string,sub:string}}>,fetcher?:typeof globalThis.fetch,now?:()=>number,controlIdentity?:import('../dsh-plugin/src/network/runtime-types.js').ControlIdentity,migrationPermit?:import('../dsh-plugin/src/generated/network/auto-renewal-v2.js').SignedMigrationPermit,loadInstallation?:(scope:{tenant_id:string,realm:string,target_id:string})=>Promise<any>}} options
  * @returns {import('../dsh-plugin/src/network/runtime-types.js').DeviceNetworkProvider} */
-export function createDeviceProvider({
+export function createDeviceProvider(options) {
+  return endpointProvider({
+    ...options,
+    getEndpoint: async (signal) => {
+      const { accessToken, claims } = await options.getDevice(signal);
+      return {
+        accessToken,
+        tenant: claims.tid,
+        endpoint: claims.did,
+        owner: claims.sub,
+      };
+    },
+  });
+}
+
+/** Dedicated Host only. The node binding and endpoint are verified by IAM, without device claims.
+ * @param {{config:any,getEndpoint:(signal:AbortSignal)=>Promise<{accessToken:string,tenant:string,endpoint:string,owner:string}>}} options */
+export function createSystemProvider({ config, getEndpoint }) {
+  return endpointProvider({ config, getEndpoint });
+}
+
+/** @param {Omit<Parameters<typeof createDeviceProvider>[0],'getDevice'> & Pick<Parameters<typeof createSystemProvider>[0],'getEndpoint'>} options
+ * @returns {import('../dsh-plugin/src/network/runtime-types.js').DeviceNetworkProvider} */
+function endpointProvider({
   config: input,
-  getDevice,
+  getEndpoint,
   fetcher = globalThis.fetch,
   now = Date.now,
   controlIdentity,
@@ -87,7 +110,7 @@ export function createDeviceProvider({
   const config = platformConfig(networkConfig),
     installation = config.network;
   if (!installation) throw new Error('network installation required');
-  /** @param {any} value @param {{tid:string,did:string}} claims @param {boolean} created @returns {import('../dsh-plugin/src/network/runtime-types.js').DeviceRegistration} */
+  /** @param {any} value @param {{tenant:string,endpoint:string}} claims @param {boolean} created @returns {import('../dsh-plugin/src/network/runtime-types.js').DeviceRegistration} */
   function registration(value, claims, created) {
     if (
       !exact(value, [
@@ -100,8 +123,8 @@ export function createDeviceProvider({
       ]) ||
       !uuid(value.tenant) ||
       !uuid(value.device) ||
-      value.tenant !== claims.tid ||
-      value.device !== claims.did ||
+      value.tenant !== claims.tenant ||
+      value.device !== claims.endpoint ||
       value.realm !== installation?.realm ||
       !positiveVersion(value.realm) ||
       !positiveVersion(value.node) ||
@@ -119,13 +142,17 @@ export function createDeviceProvider({
     kind: 'device-connection',
     async prepare({ signal, diagnostics }) {
       signal.throwIfAborted();
-      const device = await getDevice(signal);
+      const device = await getEndpoint(signal);
       signal.throwIfAborted();
-      const expected = { ...device.claims };
+      const expected = {
+        tenant: device.tenant,
+        endpoint: device.endpoint,
+        owner: device.owner,
+      };
       const installed = await loadInstallation?.({
-        tenant_id: expected.tid,
+        tenant_id: expected.tenant,
         realm: installation.realm,
-        target_id: expected.did,
+        target_id: expected.endpoint,
       });
       signal.throwIfAborted();
       /** @template T @param {string} phase @param {()=>Promise<T>|T} operation @param {number} [budget] */
@@ -137,12 +164,12 @@ export function createDeviceProvider({
       async function request(path, body, active) {
         active.throwIfAborted();
         const publicControl = path === v2ControlPaths.control;
-        const current = publicControl ? device : await getDevice(active);
+        const current = publicControl ? device : await getEndpoint(active);
         active.throwIfAborted();
         if (
-          ['tid', 'did', 'sub'].some(
+          ['tenant', 'endpoint', 'owner'].some(
             (key) =>
-              /** @type {any} */ (current.claims)[key] !==
+              /** @type {any} */ (current)[key] !==
               /** @type {any} */ (expected)[key],
           )
         )
@@ -269,7 +296,9 @@ export function createDeviceProvider({
       return {
         kind: 'device-connection',
         storageKey: createHash('sha256')
-          .update(JSON.stringify([config.issuer, expected.tid, expected.did]))
+          .update(
+            JSON.stringify([config.issuer, expected.tenant, expected.endpoint]),
+          )
           .digest('hex'),
         async submit(body, active) {
           return request('/api/ai/v1/network/submit', body, active);

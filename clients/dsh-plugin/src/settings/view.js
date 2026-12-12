@@ -143,7 +143,7 @@ const messages = {
     endpoint: 'DSH 系统地址（URL）',
     directoryProfile: '网络名片',
     directoryProfileHint:
-      '这些资料保存在此 DSH。身份目录接通后可供有权限的成员查找。',
+      '总部名片会同步到组织目录供有权限的成员查找。其他客户端的资料保存在本机。',
     directoryId: '展示 ID',
     directoryName: '显示姓名',
     directoryDepartment: '部门标签',
@@ -385,7 +385,7 @@ const messages = {
     endpoint: 'DSH system URL',
     directoryProfile: 'Network profile',
     directoryProfileHint:
-      'Saved on this DSH. Authorized members can find it once directory publishing is connected.',
+      'The headquarters profile is published to authorized directory readers. Other clients keep these fields locally.',
     directoryId: 'Public ID',
     directoryName: 'Display name',
     directoryDepartment: 'Department label',
@@ -1586,7 +1586,9 @@ export function createSettingsView(
     const managed = [state?.mode, boot?.mode, account?.mode].includes(
       'managed',
     );
-    const receiveAtNode = !managed && !dedicatedClient;
+    const receiveAtNode = dedicatedClient
+      ? account?.network?.role === 'headquarters'
+      : !managed;
     const [sharedUac, refreshUac] = useStatus(
       'auriga/uac/status',
       15000,

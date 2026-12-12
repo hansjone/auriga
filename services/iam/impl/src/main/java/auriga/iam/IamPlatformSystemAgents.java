@@ -165,6 +165,84 @@ final class IamPlatformSystemAgents implements PlatformSystemAgents {
         });
   }
 
+  private TokenService tokens;
+  private IamDeviceNetworkInstallation networkInstallation;
+
+  IamPlatformSystemAgents withNetwork(
+      TokenService signer, IamDeviceNetworkInstallation projection) {
+    tokens = signer;
+    networkInstallation = projection;
+    return this;
+  }
+
+  @Override
+  public java.util.function.Supplier<NetworkLease> acquireNetworkLease(
+      SharedDshBinding binding, java.util.Map<String, String> profile) {
+    if (tokens == null
+        || networkInstallation == null
+        || binding.getEpoch() <= 0
+        || binding.getRevision() <= 0) throw new AurigaException(CommonErrors.UNAVAILABLE);
+    var subject = UUID.fromString(binding.getMemberId());
+    return store.tx(
+        () -> {
+          var card = SystemNetwork.profile(profile);
+          var address = reserveNetworkAddress(binding);
+          var agent = findInside(subject);
+          var until =
+              clock.instant().plusSeconds(300).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+          var endpoints =
+              store
+                  .networkJdbc()
+                  .queryForList(
+                      """
+        UPDATE iam.platform_system_network_address
+        SET endpoint_id=COALESCE(endpoint_id,?),placement_epoch=?,placement_revision=?,expires_at=?
+        WHERE tenant_id=? AND agent_id=? AND NOT revoked
+          AND (placement_epoch IS NULL OR (placement_epoch,placement_revision)<=(?,?))
+        RETURNING endpoint_id
+        """,
+                      UUID.class,
+                      UuidV7.next(),
+                      binding.getEpoch(),
+                      binding.getRevision(),
+                      Timestamp.from(until),
+                      TenantContext.require(),
+                      subject,
+                      binding.getEpoch(),
+                      binding.getRevision());
+          if (endpoints.size() != 1) denied();
+          var endpoint = endpoints.getFirst();
+          if (!card.isEmpty())
+            store
+                .networkJdbc()
+                .update(
+                    """
+              UPDATE iam.platform_system_network_address SET directory_profile=?::jsonb,profile_version=profile_version+1
+              WHERE tenant_id=? AND agent_id=? AND directory_profile IS DISTINCT FROM ?::jsonb
+              """,
+                    card.toString(),
+                    TenantContext.require(),
+                    subject,
+                    card.toString());
+          var origin =
+              networkInstallation
+                  .read(
+                      new IamNetworkAuthority.DeviceNetworkScope(
+                          TenantContext.require().toString(), endpoint.toString(), address.realm()))
+                  .path("platformOrigin")
+                  .asString();
+          // Deferred until NodeControl and Workspace have released their transaction locks.
+          UUID tenant = TenantContext.require();
+          return () -> {
+            String token =
+                tokens.systemNetwork(
+                    tenant, subject, endpoint, binding.getEpoch(), binding.getRevision(), until);
+            return new NetworkLease(
+                address, endpoint, agent.runtimeSession(), origin, token, until.getEpochSecond());
+          };
+        });
+  }
+
   @Override
   public UUID openHeadquarters(UUID subject) {
     admin.requireHeadquartersAccess();

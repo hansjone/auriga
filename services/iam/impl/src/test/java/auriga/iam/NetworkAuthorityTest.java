@@ -188,6 +188,13 @@ class NetworkAuthorityTest {
           @SuppressWarnings("unchecked")
           @Override
           public <T> T queryForObject(String sql, Class<T> type, Object... args) {
+            if (type == Boolean.class && sql.contains("platform_system_network_address"))
+              return (T)
+                  Boolean.valueOf(
+                      systemLease != null
+                          && systemLease.runtime().equals(args[5])
+                          && systemLease.node().account().equals(args[3].toString())
+                          && systemLease.node().device().equals(args[4].toString()));
             return (T)
                 Long.valueOf(
                     rows.entrySet().stream()
@@ -398,6 +405,68 @@ class NetworkAuthorityTest {
               network.redeem(
                   ticket.ticket(), "1", device.toString(), "server-a", binding(ticket.ticket()));
           assertEquals(ticket.connectionExpiresAt(), connection.expiresAt());
+        });
+  }
+
+  private SystemNetwork.Lease systemLease;
+
+  @Test
+  void dedicatedRegistrationAndRedeemUseSystemSessionAndRejectAnOldEpoch() {
+    business(
+        () -> {
+          var systems = mock(SystemNetwork.class);
+          org.springframework.test.util.ReflectionTestUtils.setField(network, "systems", systems);
+          var endpoint = UUID.randomUUID().toString();
+          var node = new Node("1", "42", UUID.randomUUID().toString(), endpoint, false, true);
+          systemLease =
+              new SystemNetwork.Lease(
+                  node,
+                  UUID.randomUUID(),
+                  UUID.randomUUID(),
+                  UUID.randomUUID(),
+                  1,
+                  1,
+                  clock.instant().plusSeconds(300),
+                  false);
+          when(systems.access(eq("service"), anyBoolean())).thenAnswer(i -> systemLease);
+          when(systems.find("42")).thenAnswer(i -> systemLease);
+          when(systems.usable(any()))
+              .thenAnswer(i -> systemLease.equals(i.getArgument(0)) && systemLease.registered());
+          when(systems.online(any())).thenReturn(true);
+          assertEquals(node, network.register("service"));
+          systemLease =
+              new SystemNetwork.Lease(
+                  node,
+                  systemLease.runtime(),
+                  systemLease.placement(),
+                  systemLease.instance(),
+                  1,
+                  1,
+                  systemLease.until(),
+                  true);
+          var ticket = network.prepare("service", "42", "server-a");
+          var old = network.prepare("service", "42", "server-a").ticket();
+          assertEquals(systemLease.until(), ticket.connectionExpiresAt());
+          service("svc:ai-gateway");
+          var b = binding(ticket.ticket());
+          assertEquals(
+              node, network.redeem(ticket.ticket(), "42", endpoint, "server-a", b).identity());
+          assertEquals(
+              systemLease.runtime().toString(),
+              rows.get(key("network_ingress", b.ingress())).path("sessionId").asString());
+          assertTrue(network.active("1", "42"));
+          systemLease =
+              new SystemNetwork.Lease(
+                  node,
+                  systemLease.runtime(),
+                  systemLease.placement(),
+                  systemLease.instance(),
+                  2,
+                  1,
+                  systemLease.until(),
+                  true);
+          forbidden(() -> network.redeem(old, "42", endpoint, "server-a", binding(old)));
+          verify(devices, never()).credential(anyString(), anyString(), eq(endpoint));
         });
   }
 

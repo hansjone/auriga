@@ -9,6 +9,22 @@ public interface PlatformSystemAgents {
 
   record NetworkAddress(String realm, String node, String role) {}
 
+  record NetworkLease(
+      NetworkAddress address,
+      UUID endpoint,
+      UUID session,
+      String origin,
+      String token,
+      long expiresAt) {
+    @Override
+    public String toString() {
+      return "SystemNetworkLease[redacted]";
+    }
+  }
+
+  java.util.function.Supplier<NetworkLease> acquireNetworkLease(
+      SharedDshBinding binding, java.util.Map<String, String> profile);
+
   Agent ensureHeadquarters();
 
   Agent find(UUID subject);

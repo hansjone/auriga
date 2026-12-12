@@ -17,6 +17,7 @@ import (
 	"github.com/hansjone/auriga/infra/agent/internal/sharednode"
 	"github.com/hansjone/auriga/infra/agent/internal/storage"
 	nodev1 "github.com/hansjone/auriga/infra/gen/auriga/node/v1"
+	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -200,6 +201,19 @@ func sharedRuntime(ctx context.Context, cfg config.Config, pools *runtime.Shared
 						return "", "", fmt.Errorf("common.unavailable")
 					}
 					return control.ReserveSystemNetworkAddress(call, requested)
+				}
+				relay.AcquireSystemNetworkLease = func(call context.Context, requested *nodev1.SharedDshBinding, profile map[string]string) (*workspacev1.ReserveSystemNetworkAddressResponse, error) {
+					hostMu.Lock()
+					matches := proto.Equal(requested, startedBindings[pool])
+					hostMu.Unlock()
+					if !matches {
+						return nil, fmt.Errorf("shared.binding_mismatch")
+					}
+					control, ok := admission.Control.(*conn.Session)
+					if !ok {
+						return nil, fmt.Errorf("common.unavailable")
+					}
+					return control.AcquireSystemNetworkLease(call, requested, profile)
 				}
 			}
 			relay.VerifyPeer = func(call context.Context, pid int, start string) (string, error) {

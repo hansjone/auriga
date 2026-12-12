@@ -235,6 +235,18 @@ final class IamNetworkConnectionAnchors {
 
   /** Shared lock order with source/refresh: session -> device -> account -> node/realm. */
   private void ownership(List<Anchor> anchors) {
+    anchors =
+        anchors.stream()
+            .filter(
+                a ->
+                    !SystemNetwork.owns(
+                        jdbc,
+                        a.connection().getRealm(),
+                        a.connection().getNode(),
+                        a.owner(),
+                        a.device(),
+                        a.session()))
+            .toList();
     var sessions = new TreeSet<UUID>();
     var devices = new TreeSet<UUID>();
     var owners = new TreeSet<UUID>();

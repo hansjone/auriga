@@ -10,6 +10,10 @@ import io.grpc.stub.StreamObserver;
 /** Separate exact-caller ACLs; deliberately does not widen edge's SessionService. */
 public class IamGrpcDevices extends DeviceAccessServiceGrpc.DeviceAccessServiceImplBase {
   private final DeviceAccessAuthority authority;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private SystemNetwork systems;
+
   private final DeviceAiAccessAuthority aiAuthority;
   private StandardDevices standard;
 
@@ -76,6 +80,10 @@ public class IamGrpcDevices extends DeviceAccessServiceGrpc.DeviceAccessServiceI
     caller("svc:ai-gateway");
     try {
       var identity = authority.access(request.getAccessToken());
+      if (identity == null && request.getNetworkSubmit() && systems != null) {
+        var lease = systems.access(request.getAccessToken(), true);
+        if (lease != null) identity = lease.transport();
+      }
       var response = VerifyDeviceAccessResponse.newBuilder();
       if (identity != null)
         response

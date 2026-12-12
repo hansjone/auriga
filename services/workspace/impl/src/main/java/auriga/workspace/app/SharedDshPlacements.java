@@ -355,12 +355,25 @@ public final class SharedDshPlacements implements SharedDshAuthority {
   PlatformSystemAgents.NetworkAddress reserveSystemNetworkAddress(SharedDshBinding requested) {
     return locked(
         () -> {
-          var row = member(UUID.fromString(requested.getMemberId()));
-          matched(binding(row).equals(requested));
-          var agent = requireRuntimeSubject(row);
-          if (agent == null) throw new AurigaException(CommonErrors.NOT_FOUND);
-          requireReadyPlacement(row, true);
+          requireSystemPlacement(requested);
           return systemAgents.reserveNetworkAddress(requested);
+        });
+  }
+
+  private void requireSystemPlacement(SharedDshBinding requested) {
+    var row = member(UUID.fromString(requested.getMemberId()));
+    matched(binding(row).equals(requested));
+    var agent = requireRuntimeSubject(row);
+    if (agent == null) throw new AurigaException(CommonErrors.NOT_FOUND);
+    requireReadyPlacement(row, true);
+  }
+
+  java.util.function.Supplier<PlatformSystemAgents.NetworkLease> acquireSystemNetworkLease(
+      SharedDshBinding requested, java.util.Map<String, String> profile) {
+    return locked(
+        () -> {
+          requireSystemPlacement(requested);
+          return systemAgents.acquireNetworkLease(requested, profile);
         });
   }
 

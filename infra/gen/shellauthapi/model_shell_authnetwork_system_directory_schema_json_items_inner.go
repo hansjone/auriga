@@ -26,8 +26,14 @@ type ShellAuthnetworkSystemDirectorySchemaJsonItemsInner struct {
 	DisplayName      string       `json:"displayName"`
 	OwnerUserId      string       `json:"ownerUserId"`
 	OwnerDisplayName string       `json:"ownerDisplayName"`
+	Role             *string      `json:"role,omitempty"`
 	OnlineState      *string      `json:"onlineState,omitempty"`
 	StatusObservedAt NullableTime `json:"statusObservedAt,omitempty"`
+	PublicId         *string      `json:"publicId,omitempty"`
+	Department       *string      `json:"department,omitempty"`
+	ClientLabel      *string      `json:"clientLabel,omitempty"`
+	Description      *string      `json:"description,omitempty"`
+	ProfileVersion   *string      `json:"profileVersion,omitempty" validate:"regexp=^[1-9][0-9]{0\\,18}$"`
 }
 
 type _ShellAuthnetworkSystemDirectorySchemaJsonItemsInner ShellAuthnetworkSystemDirectorySchemaJsonItemsInner
@@ -149,6 +155,38 @@ func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) SetOwnerDisplayNam
 	o.OwnerDisplayName = v
 }
 
+// GetRole returns the Role field value if set, zero value otherwise.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetRole() string {
+	if o == nil || IsNil(o.Role) {
+		var ret string
+		return ret
+	}
+	return *o.Role
+}
+
+// GetRoleOk returns a tuple with the Role field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetRoleOk() (*string, bool) {
+	if o == nil || IsNil(o.Role) {
+		return nil, false
+	}
+	return o.Role, true
+}
+
+// HasRole returns a boolean if a field has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) HasRole() bool {
+	if o != nil && !IsNil(o.Role) {
+		return true
+	}
+
+	return false
+}
+
+// SetRole gets a reference to the given string and assigns it to the Role field.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) SetRole(v string) {
+	o.Role = &v
+}
+
 // GetOnlineState returns the OnlineState field value if set, zero value otherwise.
 func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetOnlineState() string {
 	if o == nil || IsNil(o.OnlineState) {
@@ -224,6 +262,166 @@ func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) UnsetStatusObserve
 	o.StatusObservedAt.Unset()
 }
 
+// GetPublicId returns the PublicId field value if set, zero value otherwise.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetPublicId() string {
+	if o == nil || IsNil(o.PublicId) {
+		var ret string
+		return ret
+	}
+	return *o.PublicId
+}
+
+// GetPublicIdOk returns a tuple with the PublicId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetPublicIdOk() (*string, bool) {
+	if o == nil || IsNil(o.PublicId) {
+		return nil, false
+	}
+	return o.PublicId, true
+}
+
+// HasPublicId returns a boolean if a field has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) HasPublicId() bool {
+	if o != nil && !IsNil(o.PublicId) {
+		return true
+	}
+
+	return false
+}
+
+// SetPublicId gets a reference to the given string and assigns it to the PublicId field.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) SetPublicId(v string) {
+	o.PublicId = &v
+}
+
+// GetDepartment returns the Department field value if set, zero value otherwise.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetDepartment() string {
+	if o == nil || IsNil(o.Department) {
+		var ret string
+		return ret
+	}
+	return *o.Department
+}
+
+// GetDepartmentOk returns a tuple with the Department field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetDepartmentOk() (*string, bool) {
+	if o == nil || IsNil(o.Department) {
+		return nil, false
+	}
+	return o.Department, true
+}
+
+// HasDepartment returns a boolean if a field has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) HasDepartment() bool {
+	if o != nil && !IsNil(o.Department) {
+		return true
+	}
+
+	return false
+}
+
+// SetDepartment gets a reference to the given string and assigns it to the Department field.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) SetDepartment(v string) {
+	o.Department = &v
+}
+
+// GetClientLabel returns the ClientLabel field value if set, zero value otherwise.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetClientLabel() string {
+	if o == nil || IsNil(o.ClientLabel) {
+		var ret string
+		return ret
+	}
+	return *o.ClientLabel
+}
+
+// GetClientLabelOk returns a tuple with the ClientLabel field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetClientLabelOk() (*string, bool) {
+	if o == nil || IsNil(o.ClientLabel) {
+		return nil, false
+	}
+	return o.ClientLabel, true
+}
+
+// HasClientLabel returns a boolean if a field has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) HasClientLabel() bool {
+	if o != nil && !IsNil(o.ClientLabel) {
+		return true
+	}
+
+	return false
+}
+
+// SetClientLabel gets a reference to the given string and assigns it to the ClientLabel field.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) SetClientLabel(v string) {
+	o.ClientLabel = &v
+}
+
+// GetDescription returns the Description field value if set, zero value otherwise.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetDescription() string {
+	if o == nil || IsNil(o.Description) {
+		var ret string
+		return ret
+	}
+	return *o.Description
+}
+
+// GetDescriptionOk returns a tuple with the Description field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetDescriptionOk() (*string, bool) {
+	if o == nil || IsNil(o.Description) {
+		return nil, false
+	}
+	return o.Description, true
+}
+
+// HasDescription returns a boolean if a field has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) HasDescription() bool {
+	if o != nil && !IsNil(o.Description) {
+		return true
+	}
+
+	return false
+}
+
+// SetDescription gets a reference to the given string and assigns it to the Description field.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) SetDescription(v string) {
+	o.Description = &v
+}
+
+// GetProfileVersion returns the ProfileVersion field value if set, zero value otherwise.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetProfileVersion() string {
+	if o == nil || IsNil(o.ProfileVersion) {
+		var ret string
+		return ret
+	}
+	return *o.ProfileVersion
+}
+
+// GetProfileVersionOk returns a tuple with the ProfileVersion field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) GetProfileVersionOk() (*string, bool) {
+	if o == nil || IsNil(o.ProfileVersion) {
+		return nil, false
+	}
+	return o.ProfileVersion, true
+}
+
+// HasProfileVersion returns a boolean if a field has been set.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) HasProfileVersion() bool {
+	if o != nil && !IsNil(o.ProfileVersion) {
+		return true
+	}
+
+	return false
+}
+
+// SetProfileVersion gets a reference to the given string and assigns it to the ProfileVersion field.
+func (o *ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) SetProfileVersion(v string) {
+	o.ProfileVersion = &v
+}
+
 func (o ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -238,11 +436,29 @@ func (o ShellAuthnetworkSystemDirectorySchemaJsonItemsInner) ToMap() (map[string
 	toSerialize["displayName"] = o.DisplayName
 	toSerialize["ownerUserId"] = o.OwnerUserId
 	toSerialize["ownerDisplayName"] = o.OwnerDisplayName
+	if !IsNil(o.Role) {
+		toSerialize["role"] = o.Role
+	}
 	if !IsNil(o.OnlineState) {
 		toSerialize["onlineState"] = o.OnlineState
 	}
 	if o.StatusObservedAt.IsSet() {
 		toSerialize["statusObservedAt"] = o.StatusObservedAt.Get()
+	}
+	if !IsNil(o.PublicId) {
+		toSerialize["publicId"] = o.PublicId
+	}
+	if !IsNil(o.Department) {
+		toSerialize["department"] = o.Department
+	}
+	if !IsNil(o.ClientLabel) {
+		toSerialize["clientLabel"] = o.ClientLabel
+	}
+	if !IsNil(o.Description) {
+		toSerialize["description"] = o.Description
+	}
+	if !IsNil(o.ProfileVersion) {
+		toSerialize["profileVersion"] = o.ProfileVersion
 	}
 	return toSerialize, nil
 }

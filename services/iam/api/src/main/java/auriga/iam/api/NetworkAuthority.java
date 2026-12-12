@@ -11,7 +11,15 @@ import java.util.Map;
  * transactionally, and the plugins must authorize their own local sessions.
  */
 public interface NetworkAuthority {
-  record Node(String realm, String node, String account, String device, boolean revoked) {
+  /**
+   * For a system endpoint the wire owner and device slots contain system-agent and endpoint UUIDs.
+   */
+  record Node(
+      String realm, String node, String account, String device, boolean revoked, boolean system) {
+    public Node(String realm, String node, String account, String device, boolean revoked) {
+      this(realm, node, account, device, revoked, false);
+    }
+
     public String systemAddress() {
       return "aur1:"
           + new BigInteger(realm).toString(16)

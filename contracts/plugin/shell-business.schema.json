@@ -7408,6 +7408,12 @@
                 "type": "string",
                 "maxLength": 128
               },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "headquarters"
+                ]
+              },
               "onlineState": {
                 "type": "string",
                 "enum": [
@@ -7422,6 +7428,26 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "publicId": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "department": {
+                "type": "string",
+                "maxLength": 120
+              },
+              "clientLabel": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "description": {
+                "type": "string",
+                "maxLength": 480
+              },
+              "profileVersion": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$"
               }
             },
             "allOf": [

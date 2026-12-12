@@ -486,6 +486,11 @@ public final class SharedDshNodeRuntime {
   /** The caller holds the NodeControl lease and Workspace tenant lock. */
   public PlatformSystemAgents.NetworkAddress reserveSystemNetworkAddress(
       UUID node, SharedDshBinding binding) {
+    requireSystemOwner(node, binding);
+    return placements.reserveSystemNetworkAddress(binding);
+  }
+
+  private void requireSystemOwner(UUID node, SharedDshBinding binding) {
     auriga.workspace.domain.SharedDshPolicy.valid(
         binding.getUnknownFields().asMap().isEmpty()
             && binding.getMode() == DshInstanceMode.DSH_INSTANCE_MODE_DEDICATED
@@ -495,7 +500,12 @@ public final class SharedDshNodeRuntime {
     if (Boolean.TRUE.equals(owner.get("revoked")))
       throw new auriga.common.error.AurigaException(auriga.common.error.CommonErrors.FORBIDDEN);
     requireOwner(node, binding);
-    return placements.reserveSystemNetworkAddress(binding);
+  }
+
+  public java.util.function.Supplier<PlatformSystemAgents.NetworkLease> acquireSystemNetworkLease(
+      UUID node, SharedDshBinding binding, java.util.Map<String, String> profile) {
+    requireSystemOwner(node, binding);
+    return placements.acquireSystemNetworkLease(binding, profile);
   }
 
   /** Read-only authority check before a cold connection waits; Admit rechecks it atomically. */

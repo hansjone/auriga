@@ -16,6 +16,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 /** Bounded, tenant-scoped registration projection; never reads session local metadata. */
 public final class IamNetworkDirectory implements NetworkDirectory {
   private final IamStore store;
+
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private SystemNetwork systems;
+
   private final JdbcTemplate jdbc;
   private final SessionManager sessions;
   private final DeviceAccessAuthority devices;
@@ -153,6 +157,66 @@ public final class IamNetworkDirectory implements NetworkDirectory {
                                   .setOnlineState("unknown")
                                   .build()),
                   args.toArray());
+          // There is one reserved system role per installation. Merge it before applying
+          // the same scan/limit cursor; a caller-chosen device name never assigns this role.
+          var lease = systems == null ? null : systems.find(null);
+          if (lease != null
+              && systems.usable(lease)
+              && new BigInteger(lease.node().node()).compareTo(new BigInteger(after)) > 0) {
+            var system = lease.node();
+            var pairArgs = new ArrayList<Object>();
+            pairArgs.add(system.node());
+            pairArgs.add(TenantContext.require());
+            pairArgs.add(UUID.fromString(principal.subject()));
+            if (principal.type() == PrincipalType.DEVICE)
+              pairArgs.add(UUID.fromString(principal.deviceId()));
+            Boolean denied =
+                jdbc.queryForObject(
+                    """
+                SELECT EXISTS(SELECT 1 FROM iam.network_node source
+                  JOIN iam.network_policy p ON p.tenant_id=source.tenant_id
+                     AND p.lookup_key=source.node::text||':'||?
+                  WHERE source.tenant_id=? AND source.account_id=? AND NOT source.revoked
+                    AND NOT COALESCE((p.data->>'allowed')::boolean,false)
+                """
+                        + source
+                        + ")",
+                    Boolean.class,
+                    pairArgs.toArray());
+            if (Boolean.FALSE.equals(denied)) {
+              var entry =
+                  NetworkSystemEntry.newBuilder()
+                      .setSystemAddress(system.systemAddress())
+                      .setDisplayName("总部")
+                      .setOwnerUserId(system.account())
+                      .setOwnerDisplayName("总部")
+                      .setOnlineState("unknown")
+                      .setRole("headquarters");
+              var profiles =
+                  jdbc.query(
+                      """
+                SELECT directory_profile::text,profile_version::text FROM iam.platform_system_network_address
+                WHERE tenant_id=? AND agent_id=? AND directory_profile IS NOT NULL
+                """,
+                      (rs, i) -> {
+                        var card = Json.read(rs.getString(1));
+                        String display = Json.string(card, "displayName");
+                        if (!display.isBlank()) entry.setDisplayName(truncate(display, 64));
+                        return entry
+                            .setPublicId(Json.string(card, "publicId"))
+                            .setDepartment(Json.string(card, "department"))
+                            .setClientLabel(Json.string(card, "clientLabel"))
+                            .setDescription(Json.string(card, "description"))
+                            .setProfileVersion(rs.getString(2))
+                            .build();
+                      },
+                      TenantContext.require(),
+                      UUID.fromString(system.account()));
+              rows.add(
+                  new Row(system.node(), profiles.isEmpty() ? entry.build() : profiles.getFirst()));
+              rows.sort(Comparator.comparing(row -> new BigInteger(row.node())));
+            }
+          }
           var result = ListNetworkSystemsResponse.newBuilder();
           int scanned = 0;
           while (scanned < rows.size() && scanned < MAX_SCAN && result.getItemsCount() < limit) {
@@ -189,7 +253,9 @@ public final class IamNetworkDirectory implements NetworkDirectory {
                   staleBefore(),
                   new BigDecimal(realm),
                   new BigDecimal(node));
+          var lease = systems == null ? null : systems.find(node);
           return count != null && count == 1
+                  || lease != null && systems.usable(lease) && realm.equals(lease.node().realm())
               ? ResolveNetworkNodeResponse.newBuilder()
                   .setExists(true)
                   .setType(NetworkDirectoryNodeType.NETWORK_DIRECTORY_NODE_TYPE_DSH)

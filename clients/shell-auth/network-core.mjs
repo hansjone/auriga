@@ -5,6 +5,7 @@ export { networkInstallation } from '../dsh-plugin/src/network/installation.js';
 export { createWsSocketFactory } from '../dsh-plugin/src/network/transport/ws-socket.js';
 export {
   createDeviceProvider,
+  createSystemProvider,
   verifyControlReceiptRecord,
 } from './device-provider.mjs';
 export { openTrustStore } from '../dsh-plugin/src/network/trust/store.js';

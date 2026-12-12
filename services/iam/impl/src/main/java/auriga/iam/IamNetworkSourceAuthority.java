@@ -451,6 +451,10 @@ final class IamNetworkSourceAuthority {
       IamNetworkAuthority.SourceSnapshot before) {
     store.requireTransactionReleased();
     var node = before.target().node();
+    if (before.target().system() != null) {
+      require(network.online(before.target().system()), FORBIDDEN);
+      return before.target().system().snapshot();
+    }
     var credential =
         devices.credentialSnapshot(
             TenantContext.require().toString(), node.account(), node.device());
@@ -499,10 +503,12 @@ final class IamNetworkSourceAuthority {
     var current = snapshot(c);
     require(before.equals(current), FORBIDDEN);
     var now =
-        devices.credentialSnapshot(
-            TenantContext.require().toString(),
-            current.target().node().account(),
-            current.target().node().device());
+        current.target().system() != null
+            ? current.target().system().snapshot()
+            : devices.credentialSnapshot(
+                TenantContext.require().toString(),
+                current.target().node().account(),
+                current.target().node().device());
     require(credential.equals(now), FORBIDDEN);
     return current;
   }
@@ -529,7 +535,7 @@ final class IamNetworkSourceAuthority {
         r,
         UUID.fromString(s.target().node().account()),
         UUID.fromString(s.target().node().device()),
-        UUID.fromString(s.target().session().path("sessionId").asString()),
+        UUID.fromString(s.target().sessionId()),
         deadline);
   }
 

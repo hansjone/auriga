@@ -1680,6 +1680,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           }
           if ((options?.method ?? 'GET') !== 'GET')
             return fetch(input, options);
+          if (url === localURL('auriga/shell/messaging/snapshot').href) {
+            const state = await dedicatedHost.readStatus(options?.signal);
+            return Response.json({
+              receivePreferenceRevision: state.receivePreferenceRevision,
+            });
+          }
           const shell = url === localURL('auriga/shell/status').href;
           if (!shell && url !== localURL('auriga/settings/state').href)
             return fetch(input, options);
@@ -1694,7 +1700,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 subject: status.subject,
                 displayName: 'Auriga 托管身份',
               },
-              network: { connected: status.messagingReady === true },
+              network: {
+                connected: status.messagingReady === true,
+                role: status.role,
+                systemAddress: status.systemAddress,
+              },
               capabilities: { consent: false },
             });
           return Response.json({

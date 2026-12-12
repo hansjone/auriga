@@ -1,4 +1,5 @@
 /* global structuredClone */
+import { randomUUID } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { CODES, HostSeamError } from './errors.js';
 import {
@@ -1111,7 +1112,8 @@ export function createHostAdapter({
         await ledger.update((draft) => {
           const c = draft.contacts[contactId];
           // Explicit, durable host session ID and cwd before any create.
-          c.hostSessionId ??= newId('sess');
+          // Workspace registration requires a UUID. Keep the original id on retries.
+          c.hostSessionId ??= randomUUID();
           c.cwd ??= cwd;
           c.preset ??= preset;
         });
