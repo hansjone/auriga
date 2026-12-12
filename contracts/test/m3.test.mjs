@@ -255,6 +255,7 @@ function sensitiveAdminOperations(specs) {
         'previewDesktopCleanup',
         'UnifiedPreviewCatalogCleanup',
         'UnifiedPreviewPackagePurge',
+        'UnifiedExecutePackagePurge',
       ].includes(operation.operationId)
     );
   });
@@ -305,17 +306,17 @@ test('历史文件清理仅允许发布管理员预览，执行必须续验并�
   assert.equal(request.properties.ids.maxItems, 100);
   assert.equal(request.properties.ids.uniqueItems, true);
 });
-test('整包永久删除必须由发布管理员提交包名和快照并通过近期验证', () => {
+test('整包永久删除使用发布管理员会话、包名和快照', () => {
   const spec = apiSpecs.resource;
   const { get, post } =
     spec.paths['/api/resource/v1/admin/catalog/packages/{packageId}/purge'];
   for (const op of [get, post]) {
     assert.equal(op['x-permission'], 'resource.versions.publish');
     assert.equal(op['x-admin-only'], true);
+    assert.equal(op['x-step-up-max-age-seconds'], undefined);
+    assert(!op['x-error-codes'].includes('iam.step_up_required'));
     assert(op.responses[200].headers.ETag);
   }
-  assert.equal(get['x-step-up-max-age-seconds'], undefined);
-  assert.equal(post['x-step-up-max-age-seconds'], 600);
   assert(post.responses[409] && post.responses[412]);
   assert.equal(post.requestBody.required, true);
   assert.equal(
@@ -388,7 +389,7 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
   assert.equal(count, 114);
   assert(ids.has('UnifiedGetAssignment'));
   assert(ids.has('listRelayProviderModels'));
-  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 40);
+  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 39);
   for (const [key, p] of Object.entries(catalog.permissions)) {
     assert(p.description.en && p.description['zh-CN'], key);
     assert.equal(typeof p.adminOnly, 'boolean');
