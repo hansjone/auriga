@@ -76,12 +76,3 @@
   background: var(--resource-surface);
   margin-bottom: 4px;
 }
-.market-categories small {
-  opacity: 0.72;
-  margin-inline-start: 2px;
-  font-weight: 400;
-}
-.market-category-menu small {
-  float: right;
-  margin-inline-start: 14px;
-}

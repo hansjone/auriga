@@ -16,10 +16,10 @@ import { pickResourceText } from '../../../shared/src/locale';
 import {
   allPluginPackages,
   marketCategories,
-  categoryCounts,
+  rankCategories,
   categoryLabel,
   readCategoryOptions,
-  type CategoryOption,
+  type MarketCategory,
   filterPlugins,
   marketAuthor,
   marketDate,
@@ -78,9 +78,9 @@ const options = computed(() =>
   marketOptions(packages.value, locale.value, filters.value.category),
 );
 const categoryHost = ref<globalThis.HTMLElement>();
-const categoryOptions = ref<CategoryOption[]>();
+const categoryOptions = ref<MarketCategory[]>();
 const categories = computed(
-  () => categoryOptions.value ?? categoryCounts(packages.value),
+  () => categoryOptions.value ?? rankCategories(packages.value),
 );
 function changeCategory(id: string) {
   if (filters.value.category === id) return;
@@ -263,7 +263,7 @@ async function load(signal: globalThis.AbortSignal) {
 }
 async function catalog(signal: globalThis.AbortSignal) {
   const requestedKind = kind.value;
-  let firstOptions: CategoryOption[] | undefined;
+  let firstOptions: MarketCategory[] | undefined;
   const read = async (cursor?: string) => {
     const result = await api.packages(requestedKind, signal, cursor);
     if (

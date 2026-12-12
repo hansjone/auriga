@@ -6,7 +6,6 @@ import {
   marketAuthor,
   marketCategories,
   categoryLabel,
-  type CategoryOption,
   type MarketCategory,
   marketDepartment,
   marketSummary,
@@ -131,7 +130,7 @@ export class SkillPanel {
   #search = '';
   #activeTag = '';
   #activeCategory = '';
-  #categoryOptions?: CategoryOption[];
+  #categoryOptions?: MarketCategory[];
   #tagOptions?: ResourceTagOptions;
   #gridResize?: ResizeObserver;
   #kindFilter: 'all' | 'plugin' | 'skill' = 'all';
