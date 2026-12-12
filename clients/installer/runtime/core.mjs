@@ -1862,7 +1862,11 @@ function rollbackStopped({ root, smoke = defaultSmoke, fault = noFault }) {
   const rollbackManifest = verifyPackage(dir);
   assertProxyCompatible(rollbackManifest, state.dataHome);
   const currentTrust = boundSiteTrust(root, versionDir(root, state.current));
-  if (currentTrust && boundSiteTrust(root, dir)?.origin !== currentTrust.origin)
+  if (
+    currentTrust &&
+    boundSiteTrust(root, dir, rollbackManifest.bundleVersion)?.origin !==
+      currentTrust.origin
+  )
     throw new Error(
       'the rollback release lacks signed trust for the bound site',
     );
@@ -2387,7 +2391,13 @@ async function launchLocked({
     const preUpdateFetch = createControlledFetch(
       sessionProxyConfig(preUpdateProxyStore),
       {},
-      boundSiteTrust(root, currentDir),
+      boundSiteTrust(
+        root,
+        currentDir,
+        current.current === initial.current
+          ? initialManifest.bundleVersion
+          : undefined,
+      ),
     );
     const apply = async (verifiedCurrentManifest) => {
       const finish = log.start('pending_update');
@@ -2470,13 +2480,17 @@ async function launchLocked({
     const dir = versionDir(root, state.current);
     const switched = updatedBeforeLaunch || state.current !== initial.current;
     // Only re-verify if an update transaction actually switched versions.
-    if (switched)
-      await track('release_verify', async () => {
-        const manifest = await verifyPackageAsync(dir, { trees: false });
-        if (manifest.id !== state.current)
-          throw new Error('updated release does not match its version pointer');
-        log.setVersion(manifest.bundleVersion);
-      });
+    const activeManifest = switched
+      ? await track('release_verify', async () => {
+          const manifest = await verifyPackageAsync(dir, { trees: false });
+          if (manifest.id !== state.current)
+            throw new Error(
+              'updated release does not match its version pointer',
+            );
+          log.setVersion(manifest.bundleVersion);
+          return manifest;
+        })
+      : initialManifest;
     syncBundledUacConfig(profileDir(state.dataHome), dir);
     await track('guardian_prepare', async () => {
       if (switched) {
@@ -2537,7 +2551,7 @@ async function launchLocked({
     const controlledFetch = createControlledFetch(
       getProxyConfig,
       {},
-      boundSiteTrust(root, dir),
+      boundSiteTrust(root, dir, activeManifest.bundleVersion),
     );
     const resolveWsAgent = (url, tlsOpts) =>
       resolveWsProxyAgent(url, getProxyConfig, tlsOpts);

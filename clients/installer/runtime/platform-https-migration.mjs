@@ -112,10 +112,9 @@ function signedMigration(dir, previous, envelope, now) {
   const publicKey = desktopReleaseKey(previous);
   if (!publicKey)
     throw new Error('previous Desktop release has no signing key');
-  const { bundleVersion: version } = optionalJson(
-    join(dir, 'manifest.json'),
-    4 * profileLimit,
-  );
+  const manifest = optionalText(join(dir, 'manifest.json'), 4 * profileLimit);
+  if (manifest === undefined) throw new Error('manifest.json missing');
+  const { bundleVersion: version } = JSON.parse(manifest);
   return {
     policy: verifyMigrationPolicy(envelope, { publicKey, version, now }),
     publicKey,

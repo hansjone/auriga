@@ -108,6 +108,12 @@ export function buildPayload(base, options = {}) {
   put(dir, 'licenses/NOTICE.txt', 'notice');
   if (options.releasePublicKey)
     put(dir, 'auriga/runtime/release-public-key.txt', options.releasePublicKey);
+  if (options.siteTrust)
+    put(
+      dir,
+      'auriga/runtime/platform-site-trust.json',
+      JSON.stringify(options.siteTrust),
+    );
   if (options.resourceTrust)
     put(
       dir,
