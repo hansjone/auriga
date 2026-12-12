@@ -207,6 +207,20 @@
           "if": {
             "properties": {
               "kind": {
+                "const": "message"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "lookup_only": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
                 "const": "first_contact"
               }
             }

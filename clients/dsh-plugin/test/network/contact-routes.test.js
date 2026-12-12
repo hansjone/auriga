@@ -234,10 +234,16 @@ test('首联等待超时会明确返回正文未提交且可重试', async (t) =
 
 test('new conversation retries reuse only their own native operation', async () => {
   const records = {};
+  const durable = { submissions: records };
   let count = 0,
     first = true;
   const routes = createContactRoutes({
-    ledger: { peek: () => ({ durable: { submissions: records } }) },
+    ledger: {
+      peek: () => ({ durable }),
+      async update(mutate) {
+        mutate({ durable });
+      },
+    },
     bootId: 'b',
     current() {},
     client: {
@@ -261,7 +267,7 @@ test('new conversation retries reuse only their own native operation', async () 
       },
     },
   });
-  const run = (op) =>
+  const run = (op, fresh = true, digest = 'original') =>
     routes.resolve(
       {
         kind: 'first_contact',
@@ -269,7 +275,7 @@ test('new conversation retries reuse only their own native operation', async () 
         source: { source_binding: 'src' },
       },
       'local',
-      true,
+      fresh,
       undefined,
       async (request) => {
         const id = String(++count);
@@ -287,10 +293,17 @@ test('new conversation retries reuse only their own native operation', async () 
         return result;
       },
       op,
+      digest,
     );
   await assert.rejects(run('a'), /lost route/);
   assert.equal((await run('a')).thread, '1');
+  first = true;
+  await assert.rejects(run('continuation', false), /lost route/);
   assert.equal((await run('b')).thread, '2');
+  await assert.rejects(run('continuation', false, 'different'), {
+    code: 'network.conflict',
+  });
+  assert.equal((await run('continuation', false)).thread, '1');
   assert.equal((await run('a')).thread, '1');
   assert.equal(count, 2);
 });
@@ -357,3 +370,40 @@ for (const expired of ['message', 'signature', 'neither'])
       assert.equal(created, expired === 'neither' ? 1 : 0);
     },
   );
+
+test('interrupted first contact can only query a route', async () => {
+  const request = {
+    kind: 'first_contact',
+    to: { node: '4', realm: '1' },
+    source: { source_binding: 's' },
+    idempotency: { producer_epoch: '1', key: 'k' },
+  };
+  const saved = {
+    bindingId: 'b',
+    request,
+    result: null,
+    recovery: 'lookup',
+    expiresAt: Date.now() + 30000,
+  };
+  let queries = 0;
+  const routes = createContactRoutes({
+    ledger: { peek: () => ({ durable: { submissions: { k: saved } } }) },
+    current() {},
+    bootId: 'boot',
+    client: {
+      frame: (_t, f) => f,
+      async request(f) {
+        queries++;
+        assert.equal(f.producer_key, 'k');
+        throw new Error('checked');
+      },
+    },
+  });
+  await assert.rejects(
+    routes.resolve(request, 'b', false, undefined, () =>
+      assert.fail('resubmitted'),
+    ),
+    /checked/,
+  );
+  assert.equal(queries, 1);
+});

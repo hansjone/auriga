@@ -130,6 +130,8 @@ export function createDurableOutbox({
               retryable: true,
             });
           records[key] = saved;
+          if (intent && draft.durable.routes)
+            delete draft.durable.routes[intent.operation];
         }, current);
       }
       try {
@@ -146,6 +148,12 @@ export function createDurableOutbox({
           });
         throw error;
       }
+      if (
+        existing &&
+        original.kind === 'first_contact' &&
+        saved.recovery === 'lookup'
+      )
+        throw new Error('network.contact_pending');
       const remaining = saved.expiresAt - now();
       const lookup =
         !!existing &&
@@ -198,20 +206,19 @@ export function createDurableOutbox({
             'network.contact_denied',
             'network.quota_exceeded',
             'network.protocol_error',
+            'network.unauthorized',
           ].includes(code)
         ) {
           await ledger.update((draft) => {
             if (!draft.durable) throw new Error('producer epoch unavailable');
             draft.durable.submissions[key].failure = code;
           }, current);
-        } else if (!signal?.aborted) {
+        } else if (!execution && !signal?.aborted) {
           // An interrupted invocation may only look up an outcome. Transport
           // failures keep the original key for the bounded retry window.
           await ledger.update((draft) => {
             if (draft.durable)
-              draft.durable.submissions[key].recovery = execution?.aborted
-                ? 'lookup'
-                : 'retry';
+              draft.durable.submissions[key].recovery = 'retry';
           }, current);
         }
         throw error;

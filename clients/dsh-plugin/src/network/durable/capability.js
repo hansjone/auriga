@@ -426,6 +426,10 @@ export function createDeviceMessaging(options) {
                     )
                   : [];
                 if (
+                  (intent &&
+                    ledger.peek().durable?.routes?.[intent.operation] &&
+                    ledger.peek().durable?.routes?.[intent.operation]
+                      .inputDigest !== intent.inputDigest) ||
                   prior.some(
                     (entry) => entry.inputDigest !== intent?.inputDigest,
                   )
@@ -455,6 +459,7 @@ export function createDeviceMessaging(options) {
                           : undefined,
                       ),
                     intent?.operation,
+                    intent?.inputDigest,
                   );
                   request = await tool.prepare(
                     { ...message, ...route },

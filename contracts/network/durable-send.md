@@ -28,6 +28,10 @@ READY_RESULT 中返回；数据库随 node 保存，后续 READY/连接 takeover
 
 唯一键为 `(tenant, source_binding, producer_epoch, idempotency.key)`。
 同键请求必须与冻结原请求 JCS 完全相同；变更正文、目标或任一字段返回 `network.conflict`。
+仅 `kind=message` 可在原请求上附加 `lookup_only: true`。服务端剔除这个标记再比较全部原字段，
+只返回已有结果。缺行、尚在 pending 或原请求不匹配均返回 `network.conflict`，不创建或推进预约。
+客户端将未能确认的查询视作结果未知，不得换键补发。中断的首联只通过 contact_route 对账。
+
 同键重提同时承担查询：已提交时返回保存的**完整原 SendResult 字节**，不重新分配标识、
 刷新时间、修改状态或盖章；即使目标后来断线、来源后来停发，当前已验证的同 node 设备仍可对账。
 跨 node/tenant 不得读取原结果。幂等 pending、完整原结果及 continuation 至少保留 7 天；

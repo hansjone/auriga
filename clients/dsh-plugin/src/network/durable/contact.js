@@ -211,12 +211,31 @@ export function createContactRoutes({
     }
   }
   return {
-    /** @param {SubmitRequest} request @param {string} bindingId @param {boolean} newConversation @param {AbortSignal|undefined} signal @param {(request:SubmitRequest)=>Promise<any>} send @param {string} [operation] */
-    resolve(request, bindingId, newConversation, signal, send, operation) {
+    /** @param {SubmitRequest} request @param {string} bindingId @param {boolean} newConversation @param {AbortSignal|undefined} signal @param {(request:SubmitRequest)=>Promise<any>} send @param {string} [operation] @param {string} [inputDigest] */
+    resolve(
+      request,
+      bindingId,
+      newConversation,
+      signal,
+      send,
+      operation,
+      inputDigest,
+    ) {
       return locks.run(bindingId + '/' + request.to.node, async () => {
         current();
         signal?.throwIfAborted();
-        const records = Object.values(ledger.peek().durable?.submissions ?? {});
+        const durable = ledger.peek().durable;
+        const entries = durable?.submissions ?? {};
+        const records = Object.values(entries);
+        const pinned = operation ? durable?.routes?.[operation] : undefined;
+        if (
+          pinned &&
+          (pinned.inputDigest !== inputDigest ||
+            entries[pinned.key]?.bindingId !== bindingId)
+        )
+          throw Object.assign(new Error('network.conflict'), {
+            code: 'network.conflict',
+          });
         const own =
           operation &&
           records.find(
@@ -227,6 +246,7 @@ export function createContactRoutes({
           );
         const previous =
           own ||
+          (pinned && entries[pinned.key]) ||
           (newConversation
             ? undefined
             : records
@@ -241,9 +261,22 @@ export function createContactRoutes({
                     saved.request.to.realm === request.to.realm,
                 ));
         if (previous) {
+          if (!own && !pinned && operation && inputDigest) {
+            const key = Object.keys(entries).find(
+              (k) => entries[k] === previous,
+            );
+            if (!key) throw new Error('network.conflict');
+            await ledger.update((draft) => {
+              if (!draft.durable || draft.durable.routes?.[operation])
+                throw new Error('network.conflict');
+              (draft.durable.routes ??= {})[operation] = { key, inputDigest };
+            }, current);
+            current();
+            signal?.throwIfAborted();
+          }
           const submitted = previous.result
             ? parseStrictJson(Buffer.from(previous.result))
-            : now() < previous.expiresAt
+            : previous.recovery !== 'lookup' && now() < previous.expiresAt
               ? await send(previous.request)
               : null;
           try {

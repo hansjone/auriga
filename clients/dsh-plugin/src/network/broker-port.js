@@ -195,12 +195,15 @@ export function createBrokerNetworkPort({ broker, contexts }) {
     async submit(
       /** @type {string} */ hostSessionId,
       /** @type {Uint8Array} */ request,
+      /** @type {AbortSignal|undefined} */ signal = undefined,
     ) {
+      signal?.throwIfAborted();
       if (closed || request.byteLength > 65536) return fail();
       parseStrictJson(Buffer.from(request));
       const check = broker.state.fence(),
         context = await contexts.session(hostSessionId);
       const current = () => {
+        signal?.throwIfAborted();
         check();
         if (
           closed ||
@@ -209,10 +212,14 @@ export function createBrokerNetworkPort({ broker, contexts }) {
           fail();
       };
       current();
-      const result = await broker.call('network_submit', {
-        executionContextId: context.executionContextId,
-        requestWire: Buffer.from(request).toString('base64'),
-      });
+      const result = await broker.call(
+        'network_submit',
+        {
+          executionContextId: context.executionContextId,
+          requestWire: Buffer.from(request).toString('base64'),
+        },
+        { onDispatch: current },
+      );
       current();
       return result.body;
     },

@@ -237,3 +237,34 @@ test('expired and interrupted requests only query their original result', async 
     { ...cancelled, lookup_only: true },
   ]);
 });
+
+for (const denial of [false, true])
+  test(
+    'no background resubmission after ' +
+      (denial ? 'denial' : 'cancellable transport failure'),
+    async (t) => {
+      const { ledger } = await fixture(t);
+      const execution = new AbortController(),
+        sent = [];
+      const box = createDurableOutbox({
+        ledger,
+        assertCurrent() {},
+        async submit(r) {
+          sent.push(r);
+          if (denial)
+            throw Object.assign(new Error('denied'), {
+              code: 'network.unauthorized',
+              retryable: false,
+            });
+          throw new Error('transport');
+        },
+      });
+      await assert.rejects(box.send(request(), 'b', execution.signal));
+      execution.abort();
+      await box.recover();
+      assert.deepEqual(
+        sent,
+        denial ? [request()] : [request(), { ...request(), lookup_only: true }],
+      );
+    },
+  );
