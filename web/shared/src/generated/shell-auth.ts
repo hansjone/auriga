@@ -2930,14 +2930,6 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_MemberInstallation'];
     };
-    ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption: {
-      id: string;
-      zh: string;
-      en: string;
-      icon: string;
-      /** Format: int64 */
-      count: number;
-    };
     ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory: {
       id: string;
       zh: string;
@@ -3048,8 +3040,8 @@ export interface components {
       archivedAt?: string | null;
     };
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePage: {
-      /** @description Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID. */
-      categoryOptions?: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption'][];
+      /** @description Enabled categories ranked by summed downloads and then stars of visible packages of the requested kind, with ties broken by configured order and ID. */
+      categoryOptions?: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory'][];
       items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'][];
       nextCursor?: string;
       /** @description Total matching packages when page mode is used. */

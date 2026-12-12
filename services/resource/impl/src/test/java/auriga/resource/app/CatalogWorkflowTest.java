@@ -2104,6 +2104,7 @@ class CatalogWorkflowTest {
                   reader, null, "skill", 1, null, null, 1, term, null, false, null, null, false,
                   null, true);
           var options = defaultOrder.path("categoryOptions");
+          assertTrue(options.valueStream().noneMatch(option -> option.has("count")));
           assertEquals("personalization", options.get(0).path("id").asString());
           assertEquals("search", options.get(1).path("id").asString());
           assertEquals(downloaded.pkg, uuid(defaultOrder.path("items").get(0), "id"));

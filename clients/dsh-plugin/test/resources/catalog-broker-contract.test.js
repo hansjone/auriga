@@ -32,7 +32,7 @@ test('market pagination reaches the broker as a positive integer', async () => {
           items: [],
           total: 0,
           categoryOptions: [
-            { id: 'ops', zh: '运维', en: 'Operations', icon: '', count: 3 },
+            { id: 'ops', zh: '运维', en: 'Operations', icon: '' },
           ],
           tagOptions: { en: ['Audit'], 'zh-CN': ['审计'] },
         };

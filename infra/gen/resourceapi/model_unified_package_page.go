@@ -20,10 +20,10 @@ var _ MappedNullable = &UnifiedPackagePage{}
 
 // UnifiedPackagePage struct for UnifiedPackagePage
 type UnifiedPackagePage struct {
-	// Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID.
-	CategoryOptions []CatalogCategoryOption `json:"categoryOptions,omitempty"`
-	Items           []UnifiedPackage        `json:"items"`
-	NextCursor      *string                 `json:"nextCursor,omitempty"`
+	// Enabled categories ranked by summed downloads and then stars of visible packages of the requested kind, with ties broken by configured order and ID.
+	CategoryOptions []CatalogCategory `json:"categoryOptions,omitempty"`
+	Items           []UnifiedPackage  `json:"items"`
+	NextCursor      *string           `json:"nextCursor,omitempty"`
 	// Total matching packages when page mode is used.
 	Total                *int32                        `json:"total,omitempty"`
 	TagOptions           *UnifiedPackagePageTagOptions `json:"tagOptions,omitempty"`
@@ -51,9 +51,9 @@ func NewUnifiedPackagePageWithDefaults() *UnifiedPackagePage {
 }
 
 // GetCategoryOptions returns the CategoryOptions field value if set, zero value otherwise.
-func (o *UnifiedPackagePage) GetCategoryOptions() []CatalogCategoryOption {
+func (o *UnifiedPackagePage) GetCategoryOptions() []CatalogCategory {
 	if o == nil || IsNil(o.CategoryOptions) {
-		var ret []CatalogCategoryOption
+		var ret []CatalogCategory
 		return ret
 	}
 	return o.CategoryOptions
@@ -61,7 +61,7 @@ func (o *UnifiedPackagePage) GetCategoryOptions() []CatalogCategoryOption {
 
 // GetCategoryOptionsOk returns a tuple with the CategoryOptions field value if set, nil otherwise
 // and a boolean to check if the value has been set.
-func (o *UnifiedPackagePage) GetCategoryOptionsOk() ([]CatalogCategoryOption, bool) {
+func (o *UnifiedPackagePage) GetCategoryOptionsOk() ([]CatalogCategory, bool) {
 	if o == nil || IsNil(o.CategoryOptions) {
 		return nil, false
 	}
@@ -77,8 +77,8 @@ func (o *UnifiedPackagePage) HasCategoryOptions() bool {
 	return false
 }
 
-// SetCategoryOptions gets a reference to the given []CatalogCategoryOption and assigns it to the CategoryOptions field.
-func (o *UnifiedPackagePage) SetCategoryOptions(v []CatalogCategoryOption) {
+// SetCategoryOptions gets a reference to the given []CatalogCategory and assigns it to the CategoryOptions field.
+func (o *UnifiedPackagePage) SetCategoryOptions(v []CatalogCategory) {
 	o.CategoryOptions = v
 }
 
