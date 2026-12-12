@@ -70,7 +70,10 @@ export async function readDeviceLedger(directory, credential) {
     const stat = await file.stat();
     if (!stat.isFile() || stat.size > 33554432)
       throw new Error('local ledger unavailable');
-    const saved = JSON.parse(await file.readFile('utf8'));
+    // Offline tools only expose the working set. Never open archives or use
+    // this read-only snapshot to dispatch or reconcile a submission.
+    const root = JSON.parse(await file.readFile('utf8'));
+    const saved = root?.version === 4 ? root.state : root;
     if (saved.identity?.tenant !== c.tid)
       throw new Error('local ledger ownership changed');
     const ledger = await openLedger({

@@ -279,7 +279,11 @@ export function slim(modules, counter, target) {
         } else walk(full);
       } else if (
         /\.(map|d\.ts|d\.mts|d\.cts)$/.test(entry.name) ||
-        /^(README|CHANGELOG|HISTORY)(\..*)?$/i.test(entry.name)
+        // Names such as history.js are runtime imports. Only trim bare
+        // documentation names or known documentation file extensions.
+        /^(README|CHANGELOG|HISTORY)(?:\.(?:[\w.-]+\.)?(?:md|mdx|markdown|txt|rst|adoc))?$/i.test(
+          entry.name,
+        )
       ) {
         rmSync(full);
         counter.files += 1;
