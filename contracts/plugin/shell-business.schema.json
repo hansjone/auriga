@@ -7504,6 +7504,566 @@
         "body"
       ]
     },
+    "ShellAuthInput_listMailContacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "\\S"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": []
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_MailContacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "memberId",
+              "displayName"
+            ],
+            "properties": {
+              "memberId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "displayName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "ShellAuthOutput_listMailContacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_MailContacts"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_listMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "folder": {
+          "type": "string",
+          "enum": [
+            "inbox",
+            "sent"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 20
+        },
+        "cursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "folder"
+      ]
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_MailPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_MailSummary"
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "unreadCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_MailSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "senderId",
+        "senderName",
+        "recipientId",
+        "recipientName",
+        "subject",
+        "createdAt",
+        "viaAgent",
+        "autoReply"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "senderId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "recipientId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "subject": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_Subject"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "仅本人收件且已读时提供。"
+        },
+        "viaAgent": {
+          "type": "boolean"
+        },
+        "autoReply": {
+          "type": "boolean"
+        },
+        "autoReplied": {
+          "type": "boolean",
+          "description": "仅收件人可见的自动回复状态。"
+        },
+        "replyTo": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_Subject": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160,
+      "pattern": "\\S"
+    },
+    "ShellAuthOutput_listMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_MailPage"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_SendMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requestId",
+        "recipientId",
+        "subject",
+        "text"
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "recipientId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "subject": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_Subject"
+        },
+        "text": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_MailText"
+        },
+        "replyTo": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "viaAgent": {
+          "type": "boolean"
+        },
+        "autoReply": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "required": [
+          "autoReply"
+        ],
+        "properties": {
+          "autoReply": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "viaAgent",
+          "replyTo"
+        ],
+        "properties": {
+          "viaAgent": {
+            "const": true
+          },
+          "replyTo": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      }
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_MailText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 8000,
+      "pattern": "\\S"
+    },
+    "ShellAuthInput_sendMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_SendMail"
+        }
+      },
+      "required": [
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_MailReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "createdAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "ShellAuthOutput_sendMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_MailReceipt"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_ReadMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "markRead": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "ShellAuthInput_readMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_ReadMail"
+        }
+      },
+      "required": [
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_network_mail_yaml_components_schemas_MailDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "senderId",
+        "senderName",
+        "recipientId",
+        "recipientName",
+        "subject",
+        "createdAt",
+        "viaAgent",
+        "autoReply",
+        "text"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "senderId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "recipientId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "subject": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_Subject"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "仅本人收件且已读时提供。"
+        },
+        "viaAgent": {
+          "type": "boolean"
+        },
+        "autoReply": {
+          "type": "boolean"
+        },
+        "autoReplied": {
+          "type": "boolean",
+          "description": "仅收件人可见的自动回复状态。"
+        },
+        "replyTo": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "text": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_MailText"
+        }
+      }
+    },
+    "ShellAuthOutput_readMail": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_network_mail_yaml_components_schemas_MailDetail"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
     "ShellAuthChatStreamRequest": {
       "type": "object",
       "properties": {
@@ -10083,6 +10643,74 @@
               "additionalProperties": false,
               "properties": {
                 "operation": {
+                  "const": "listMailContacts",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_listMailContacts"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "listMail",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_listMail"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "sendMail",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_sendMail"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "readMail",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_readMail"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
                   "type": "string",
                   "const": "createAiChatCompletionStream"
                 },
@@ -11385,6 +12013,94 @@
             },
             "operation": {
               "type": "string",
+              "const": "listMailContacts"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_listMailContacts"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "listMail"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_listMail"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "sendMail"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_sendMail"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "readMail"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_readMail"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
               "const": "createAiChatCompletionStream"
             },
             "output": {
@@ -11975,6 +12691,10 @@
                 "listAiModels",
                 "createAiChatCompletion",
                 "listNetworkSystems",
+                "listMailContacts",
+                "listMail",
+                "sendMail",
+                "readMail",
                 "createAiChatCompletionStream",
                 "team_initialize",
                 "team_list_tools",
