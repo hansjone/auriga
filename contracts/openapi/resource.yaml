@@ -6691,15 +6691,26 @@
             "name": "sort",
             "in": "query",
             "required": false,
-            "description": "Market sort. Omit the parameter to keep default catalog order. Only with page.",
+            "description": "Market sort in page mode. By default, more stars rank first, then more downloads, then descending package ID.",
             "schema": {
               "type": "string",
               "enum": [
                 "publishedAt",
                 "installationCount",
+                "downloadCount",
                 "starCount",
                 "name"
               ]
+            }
+          },
+          {
+            "name": "includeDownloadCount",
+            "in": "query",
+            "required": false,
+            "description": "Opt in to downloadCount in market summaries. Omit for clients that validate the older response shape.",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           },
           {
@@ -7039,6 +7050,16 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "includeDownloadCount",
+            "in": "query",
+            "required": false,
+            "description": "Opt in to downloadCount in the market summary.",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -13094,7 +13115,7 @@
         "tags": [
           "Resource"
         ],
-        "description": "Set the current member’s star on a visible published plugin. Idempotency-Key is bound to the requested state.",
+        "description": "Set the current member’s star on a visible published plugin or skill. Idempotency-Key is bound to the requested state.",
         "x-permission": "resource.packages.read",
         "x-auth-context": [
           "portal",
@@ -15831,6 +15852,13 @@
                 "format": "int64",
                 "minimum": 0,
                 "maximum": 9007199254740991
+              },
+              "downloadCount": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Number of desktop catalog artifact downloads started with a consumed ticket, including retained historical tickets. Independent of the current installation count."
               },
               "starCount": {
                 "type": "integer",

@@ -47,6 +47,7 @@ test('market pagination reaches the broker as a positive integer', async () => {
     ['limit=12&page=1&kind=plugin', 200],
     ['page=1&tag=Audit&tagLocale=en', 200],
     ['limit=12&cursor=opaque', 200],
+    ['page=1&includeDownloadCount=true', 200],
     ['page=0', 400],
     ['page=1.5', 400],
     ['page=1e2', 400],
@@ -66,6 +67,7 @@ test('market pagination reaches the broker as a positive integer', async () => {
     { limit: 12, page: 1, kind: 'plugin' },
     { page: 1, tag: 'Audit', tagLocale: 'en' },
     { limit: 12, cursor: 'opaque' },
+    { page: 1, includeDownloadCount: true },
   ]);
 });
 

@@ -236,7 +236,7 @@ public final class CatalogWorkflow {
                    CASE WHEN jsonb_typeof(dv.envelope#>'{statement,issuedAt}') = 'string'
                      THEN dv.envelope#>>'{statement,issuedAt}' END AS release_issued_at,
                    s.account_id IS NOT NULL AS starred,
-                   mc.installation_count, mc.star_count,
+                   mc.installation_count, mc.star_count, mc.download_count,
                    latest.id AS latest_id, latest.version AS latest_version,
                    latest.state AS latest_state, latest.created_at AS latest_created_at,
                    latest.manifest AS latest_manifest, latest.author_id AS latest_author_id,
@@ -247,7 +247,7 @@ public final class CatalogWorkflow {
               ON p.enabled AND dv.tenant_id=p.tenant_id AND dv.package_id=p.id
               AND dv.id=p.default_version_id AND dv.state='published'
             LEFT JOIN resource.catalog_plugin_star s
-              ON p.kind='plugin' AND NOT p.archived AND dv.id IS NOT NULL
+              ON p.kind IN ('plugin','skill') AND NOT p.archived AND dv.id IS NOT NULL
               AND s.tenant_id=p.tenant_id AND s.package_id=p.id AND s.account_id=:account
             JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id
             LEFT JOIN latest ON latest.package_id=p.id
@@ -297,7 +297,10 @@ public final class CatalogWorkflow {
   }
 
   private ObjectNode marketPackage(
-      ResourceAccess.Reader reader, Map<String, Object> pack, Map<String, Object> data) {
+      ResourceAccess.Reader reader,
+      Map<String, Object> pack,
+      Map<String, Object> data,
+      boolean includeDownloadCount) {
     var result = packageJson(pack);
     if (data.get("latest_id") != null) {
       var manifest = json(data, "latest_manifest");
@@ -336,6 +339,7 @@ public final class CatalogWorkflow {
             .put("installationCount", number(data, "installation_count"))
             .put("starCount", number(data, "star_count"))
             .put("starred", Boolean.TRUE.equals(data.get("starred")));
+    if (includeDownloadCount) market.put("downloadCount", number(data, "download_count"));
     String os = manifest.path("artifacts").path(0).path("os").asString();
     if (os.equals("windows") || os.equals("linux")) market.put("os", os);
     putBilingual(
@@ -356,7 +360,7 @@ public final class CatalogWorkflow {
   }
 
   private static boolean hasMarketRelease(Map<String, Object> pack, Map<String, Object> data) {
-    return "plugin".equals(pack.get("kind"))
+    return Set.of("plugin", "skill").contains(pack.get("kind"))
         && !Boolean.TRUE.equals(pack.get("archived"))
         && data.get("published_version") != null;
   }
@@ -525,6 +529,10 @@ public final class CatalogWorkflow {
   }
 
   public JsonNode packageDetail(AurigaPrincipal actor, UUID id) {
+    return packageDetail(actor, id, false);
+  }
+
+  public JsonNode packageDetail(AurigaPrincipal actor, UUID id, boolean includeDownloadCount) {
     if (actor.type() == PrincipalType.DEVICE) {
       ResourceAccess.Reader reader;
       try {
@@ -534,21 +542,26 @@ public final class CatalogWorkflow {
         var contributor = access.desktopContributor(actor);
         return tx.write(() -> packageJson(ownedSubmissionPackage(contributor, id)));
       }
-      return tx.write(() -> visibleMarketPackage(reader, id));
+      return tx.write(() -> visibleMarketPackage(reader, id, includeDownloadCount));
     }
-    return detail(actor, id, null, false);
+    var reader = access.member(actor);
+    return tx.write(() -> visibleMarketPackage(reader, id, includeDownloadCount));
   }
 
   public JsonNode detail(AurigaPrincipal actor, UUID p, UUID v, boolean admin) {
     var r = admin ? access.administrator(actor, "resource.versions.review") : access.member(actor);
     return tx.write(
-        () -> v == null ? visibleMarketPackage(r, p) : versionJson(r, ver(r, p, v, admin), true));
+        () ->
+            v == null
+                ? visibleMarketPackage(r, p, false)
+                : versionJson(r, ver(r, p, v, admin), true));
   }
 
-  private ObjectNode visibleMarketPackage(ResourceAccess.Reader reader, UUID id) {
+  private ObjectNode visibleMarketPackage(
+      ResourceAccess.Reader reader, UUID id, boolean includeDownloadCount) {
     var pack = discoverablePackage(reader, id, true);
     var release = marketReleases(reader, List.of(pack), true).get(id);
-    var result = marketPackage(reader, pack, release);
+    var result = marketPackage(reader, pack, release, includeDownloadCount);
     var manifest = json(release, "shown_manifest");
     if (manifest.has("usage")) result.set("usage", manifest.path("usage"));
     return result;
@@ -626,6 +639,36 @@ public final class CatalogWorkflow {
       boolean includeArchived,
       String tag,
       String tagLocale) {
+    return list(
+        actor,
+        p,
+        kind,
+        limit,
+        cursor,
+        phase,
+        page,
+        search,
+        sort,
+        includeArchived,
+        tag,
+        tagLocale,
+        false);
+  }
+
+  public JsonNode list(
+      AurigaPrincipal actor,
+      UUID p,
+      String kind,
+      int limit,
+      String cursor,
+      String phase,
+      Integer page,
+      String search,
+      String sort,
+      boolean includeArchived,
+      String tag,
+      String tagLocale,
+      boolean includeDownloadCount) {
     if (tagLocale != null && (tag == null || !Set.of("en", "zh-CN").contains(tagLocale)))
       throw invalid();
     if (limit < 1
@@ -643,8 +686,8 @@ public final class CatalogWorkflow {
           || (tag != null && (tag.isBlank() || tag.length() > 200))
           || (sort != null
               && !sort.isBlank()
-              && !Set.of("publishedAt", "installationCount", "starCount", "name").contains(sort)))
-        throw invalid();
+              && !Set.of("publishedAt", "installationCount", "downloadCount", "starCount", "name")
+                  .contains(sort))) throw invalid();
     } else if (hasMarketQuery) throw invalid();
     final Integer effectivePage = page;
     var r =
@@ -657,7 +700,16 @@ public final class CatalogWorkflow {
       return tx.read(
           () ->
               listPage(
-                  r, kind, limit, effectivePage, search, sort, includeArchived, tag, tagLocale));
+                  r,
+                  kind,
+                  limit,
+                  effectivePage,
+                  search,
+                  sort,
+                  includeArchived,
+                  tag,
+                  tagLocale,
+                  includeDownloadCount));
     Supplier<JsonNode> keyset =
         () -> {
           if (p != null) pkg(r, p, false);
@@ -730,7 +782,7 @@ public final class CatalogWorkflow {
               packagePage ? marketReleases(r, window, true) : Map.of();
           for (var row : window) {
             if (packagePage) {
-              items.add(marketPackage(r, row, releases.get(row.get("id"))));
+              items.add(marketPackage(r, row, releases.get(row.get("id")), includeDownloadCount));
             } else if ("review".equals(phase)) {
               items.add(reviewJson(r, (UUID) row.get("review_id"), true));
             } else {
@@ -760,7 +812,8 @@ public final class CatalogWorkflow {
       String sort,
       boolean includeArchived,
       String tag,
-      String tagLocale) {
+      String tagLocale,
+      boolean includeDownloadCount) {
     String query = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
     String from = "resource.catalog_package p";
     String versionJoin =
@@ -825,12 +878,13 @@ public final class CatalogWorkflow {
              WHERE jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') = :tag
            )
           """;
+    String sortKey = sort == null || sort.isBlank() ? "" : sort;
     String countJoin =
-        "installationCount".equals(sort) || "starCount".equals(sort)
+        Set.of("", "installationCount", "downloadCount", "starCount").contains(sortKey)
             ? " JOIN resource.catalog_market_count mc ON mc.tenant_id=p.tenant_id AND mc.package_id=p.id"
             : "";
     String order =
-        switch (sort == null || sort.isBlank() ? "" : sort) {
+        switch (sortKey) {
           case "name" -> "p.name ASC, p.id ASC";
           case "publishedAt" ->
               """
@@ -844,8 +898,9 @@ public final class CatalogWorkflow {
               ) DESC NULLS LAST, p.id DESC
               """;
           case "installationCount" -> "mc.installation_count DESC, p.id DESC";
+          case "downloadCount" -> "mc.download_count DESC, p.id DESC";
           case "starCount" -> "mc.star_count DESC, p.id DESC";
-          default -> "p.id DESC";
+          default -> "mc.star_count DESC, mc.download_count DESC, p.id DESC";
         };
     var a =
         args(
@@ -910,7 +965,8 @@ public final class CatalogWorkflow {
       return result.put("total", total);
     }
     var releases = marketReleases(r, rows, true);
-    for (var row : rows) items.add(marketPackage(r, row, releases.get(row.get("id"))));
+    for (var row : rows)
+      items.add(marketPackage(r, row, releases.get(row.get("id")), includeDownloadCount));
     result.put("total", number(rows.getFirst(), "total"));
     return result;
   }

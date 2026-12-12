@@ -2032,6 +2032,101 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void skillEngagementCountsAndOrdersDesktopDownloadsSeparatelyFromInstalls() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var downloaded = upload(false, "skill");
+          var liked = upload(false, "skill");
+          approvePublish(downloaded);
+          approvePublish(liked);
+          var reader = actor(GENERAL);
+          var client = UUID.randomUUID();
+          var delivery = delivery(null);
+          var installed =
+              delivery.select(
+                  reader, memberSelection(downloaded, client, "install"), key(), "\"0\"");
+          var request =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("installationRevision", 1);
+          request.set("identity", identity(downloaded));
+          var ticket = delivery.ticket(reader, request, key(), "\"1\"");
+          var download =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("ticket", ticket.path("ticket").asString())
+                  .put("artifactId", "missing");
+          assertThrows(
+              AurigaException.class,
+              () -> delivery.download(reader, download, key(), "\"1\"", false));
+          assertEquals(
+              0,
+              catalog
+                  .packageDetail(reader, downloaded.pkg, true)
+                  .path("market")
+                  .path("downloadCount")
+                  .asLong(-1));
+          download.put("artifactId", "payload");
+          try (var stream = delivery.download(reader, download, key(), "\"1\"", false)) {
+            assertArrayEquals(downloaded.payload, stream.readAllBytes());
+          }
+          assertThrows(
+              AurigaException.class,
+              () -> delivery.download(reader, download, key(), "\"1\"", false));
+          delivery.report(reader, memberReport(installed, "applied"), key(), "\"1\"");
+          var removal =
+              delivery.select(
+                  reader, memberSelection(downloaded, client, "remove"), key(), "\"1\"");
+          delivery.report(reader, memberReport(removal, "removed"), key(), "\"2\"");
+          var market = catalog.packageDetail(reader, downloaded.pkg, true).path("market");
+          assertEquals(0, market.path("installationCount").asLong(-1));
+          assertEquals(1, market.path("downloadCount").asLong(-1));
+          assertFalse(
+              catalog.packageDetail(reader, downloaded.pkg).path("market").has("downloadCount"));
+
+          var star = JSON.createObjectNode().put("starred", true);
+          assertEquals(1, catalog.star(reader, liked.pkg, star, key()).path("starCount").asLong());
+          assertTrue(
+              catalog.packageDetail(reader, liked.pkg).path("market").path("starred").asBoolean());
+          var defaultOrder = catalog.list(reader, null, "skill", 1, null, null, 1, null, null);
+          assertEquals(liked.pkg, uuid(defaultOrder.path("items").get(0), "id"));
+          assertFalse(defaultOrder.path("items").get(0).path("market").has("downloadCount"));
+          assertEquals(
+              downloaded.pkg,
+              uuid(
+                  catalog
+                      .list(reader, null, "skill", 1, null, null, 1, null, "downloadCount")
+                      .path("items")
+                      .get(0),
+                  "id"));
+          catalog.star(reader, downloaded.pkg, star, key());
+          var firstPage = catalog.list(reader, null, "skill", 1, null, null, 1, null, null);
+          assertEquals(downloaded.pkg, uuid(firstPage.path("items").get(0), "id"));
+          assertEquals(
+              liked.pkg,
+              uuid(
+                  catalog
+                      .list(reader, null, "skill", 1, null, null, 2, null, null)
+                      .path("items")
+                      .get(0),
+                  "id"));
+          var countedPage =
+              catalog.list(
+                  reader, null, "skill", 1, null, null, 1, null, null, false, null, null, true);
+          assertEquals(
+              1, countedPage.path("items").get(0).path("market").path("downloadCount").asLong(-1));
+          assertEquals(
+              0,
+              catalog
+                  .star(reader, liked.pkg, star.put("starred", false), key())
+                  .path("starCount")
+                  .asLong());
+          return null;
+        });
+  }
+
+  @Test
   void versionUploadsRequireBothBilingualFields() throws Exception {
     TenantContext.call(
         TENANT,
@@ -2337,6 +2432,37 @@ class CatalogWorkflowTest {
             assertNotEquals(empty, visible);
             assertEquals(
                 visible, marketRequest(mvc, search, "\"unrelated\", " + visible.substring(2), 304));
+            for (String pageMode : List.of("", "1")) {
+              var request =
+                  get("/api/resource/v1/catalog/packages")
+                      .param("kind", "plugin")
+                      .param("limit", "200")
+                      .param("includeDownloadCount", "true");
+              if (!pageMode.isEmpty()) request.param("page", pageMode).param("search", search);
+              var counted = mvc.perform(request).andReturn().getResponse();
+              assertEquals(200, counted.getStatus());
+              assertTrue(
+                  JSON.readTree(counted.getContentAsByteArray())
+                      .path("items")
+                      .valueStream()
+                      .anyMatch(
+                          item ->
+                              item.path("id").asString().equals(u.pkg.toString())
+                                  && item.path("market").path("downloadCount").asLong(-1) == 0));
+            }
+            var countedDetail =
+                mvc.perform(
+                        get("/api/resource/v1/catalog/packages/" + u.pkg)
+                            .param("includeDownloadCount", "true"))
+                    .andReturn()
+                    .getResponse();
+            assertEquals(200, countedDetail.getStatus());
+            assertEquals(
+                0,
+                JSON.readTree(countedDetail.getContentAsByteArray())
+                    .path("market")
+                    .path("downloadCount")
+                    .asLong(-1));
 
             catalog.star(
                 actor(GENERAL), u.pkg, JSON.createObjectNode().put("starred", true), key());

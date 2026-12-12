@@ -2016,7 +2016,14 @@ export interface components {
       /** @enum {string} */
       tagLocale?: 'en' | 'zh-CN';
       /** @enum {string} */
-      sort?: 'publishedAt' | 'installationCount' | 'starCount' | 'name';
+      sort?:
+        | 'publishedAt'
+        | 'installationCount'
+        | 'downloadCount'
+        | 'starCount'
+        | 'name';
+      /** @default false */
+      includeDownloadCount: boolean;
       /** @default false */
       includeArchived: boolean;
     };
@@ -2039,6 +2046,8 @@ export interface components {
     ShellAuthInput_UnifiedGetResourcePackage: {
       /** Format: uuid */
       packageId: string;
+      /** @default false */
+      includeDownloadCount: boolean;
     };
     /** @description Partial update for unified catalog package metadata and availability. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePatch: {
@@ -2958,6 +2967,11 @@ export interface components {
         tags: string[];
         /** Format: int64 */
         installationCount: number;
+        /**
+         * Format: int64
+         * @description Number of desktop catalog artifact downloads started with a consumed ticket, including retained historical tickets. Independent of the current installation count.
+         */
+        downloadCount?: number;
         /** Format: int64 */
         starCount: number;
         starred: boolean;

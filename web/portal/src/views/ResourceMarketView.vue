@@ -48,9 +48,7 @@ const filters = ref({
 const hasMarket = computed(() => packages.value.some((pack) => pack.market));
 const options = computed(() => marketOptions(packages.value, locale.value));
 const displayed = computed(() =>
-  kind.value === 'plugin'
-    ? filterPlugins(packages.value, { ...filters.value, locale: locale.value })
-    : packages.value,
+  filterPlugins(packages.value, { ...filters.value, locale: locale.value }),
 );
 function facts(pack: ResourcePackage): [string, string | number][] {
   const market = pack.market;
@@ -72,6 +70,7 @@ function facts(pack: ResourcePackage): [string, string | number][] {
     ['dshRange', market.dshVersionRange],
     ['tags', marketTags(pack, locale.value).join(' · ') || '—'],
     ['installationCount', market.installationCount],
+    ['downloadCount', market.downloadCount ?? '—'],
     ['starCount', market.starCount],
   ];
 }
@@ -100,7 +99,6 @@ const pluginPermissions = computed(() => {
   ];
 });
 const kind = ref<'plugin' | 'skill'>('skill');
-const next = ref<string>();
 const busy = ref(false),
   expired = ref(false),
   error = ref(''),
@@ -163,7 +161,6 @@ async function run(action: (signal: globalThis.AbortSignal) => Promise<void>) {
 async function load(signal: globalThis.AbortSignal) {
   state.value = undefined;
   packages.value = [];
-  next.value = undefined;
   names.value = {};
   selected.value = undefined;
   latest.value = undefined;
@@ -202,7 +199,7 @@ async function load(signal: globalThis.AbortSignal) {
   }
   if (value.mode === 'dedicated') await catalog(signal);
 }
-async function catalog(signal: globalThis.AbortSignal, cursor?: string) {
+async function catalog(signal: globalThis.AbortSignal) {
   const requestedKind = kind.value;
   const read = async (cursor?: string) => {
     const result = await api.packages(requestedKind, signal, cursor);
@@ -215,24 +212,18 @@ async function catalog(signal: globalThis.AbortSignal, cursor?: string) {
       throw new Error('Invalid resource page');
     return { packages: result.items, cursor: result.nextCursor || undefined };
   };
-  const result =
-    requestedKind === 'plugin'
-      ? await allPluginPackages(read)
-      : await read(cursor);
+  const result = await allPluginPackages(read);
   if (signal.aborted) return;
-  packages.value = cursor
-    ? [...packages.value, ...result.packages]
-    : result.packages;
+  packages.value = result.packages;
   result.packages.forEach((pack) => {
     names.value[pack.id] = pack.name;
   });
-  next.value = result.cursor;
 }
 function filter(value: 'plugin' | 'skill') {
   if (busy.value || expired.value || value === kind.value) return;
   kind.value = value;
   packages.value = [];
-  next.value = undefined;
+  filters.value = { ...filters.value, author: '', department: '', tag: '' };
   selected.value = undefined;
   latest.value = undefined;
   run((signal) => catalog(signal));
@@ -372,7 +363,7 @@ onBeforeUnmount(() => {
             >{{ t(value) }}</ElButton
           >
         </div>
-        <div v-if="kind === 'plugin' && packages.length" class="market-filters">
+        <div v-if="packages.length" class="market-filters">
           <input
             v-model="filters.search"
             type="search"
@@ -414,10 +405,11 @@ onBeforeUnmount(() => {
             <label
               >{{ t('sort') }}
               <select v-model="filters.sort">
-                <option value="">{{ t('catalogOrder') }}</option>
+                <option value="">{{ t('popular') }}</option>
                 <option
                   v-for="value in [
                     'publishedAt',
+                    'downloadCount',
                     'installationCount',
                     'starCount',
                   ]"
@@ -457,12 +449,6 @@ onBeforeUnmount(() => {
             }}</ElButton>
           </li>
         </ul>
-        <ElButton
-          v-if="next"
-          :disabled="busy"
-          @click="run((signal) => catalog(signal, next))"
-          >{{ t('more') }}</ElButton
-        >
         <section v-if="selected" class="version" :aria-label="selected.name">
           <h3>{{ selected.name }}</h3>
           <p v-if="selected.market">

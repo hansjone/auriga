@@ -738,9 +738,9 @@ dd {
 }
 .resource-tags {
   display: flex;
-  flex-wrap: wrap;
   gap: 4px;
   min-width: 0;
+  overflow: hidden;
 }
 .card button.resource-tag,
 button.resource-tag {
@@ -767,10 +767,26 @@ button.resource-tag[aria-pressed='true'] {
 .resource-tags > button:focus-visible {
   outline-offset: -2px;
 }
+.card .resource-tags > button.resource-tag,
+.resource-tag-overflow {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resource-tags > [hidden] {
+  display: none !important;
+}
+.resource-tag-overflow {
+  align-self: center;
+  padding: 0 3px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 11px;
+  line-height: 18px;
+}
 .resource-attribution {
   margin: 0;
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   gap: 0 6px;
   min-width: 0;
@@ -778,12 +794,14 @@ button.resource-tag[aria-pressed='true'] {
   font-size: 12px;
   line-height: 1.4;
   color: var(--dsw-alias-label-secondary, inherit);
-  overflow-wrap: anywhere;
 }
 .resource-attribution > .resource-author,
 .resource-attribution > .resource-department {
   min-width: 0;
   max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .resource-attribution > .resource-author {
   color: var(--dsw-alias-label-primary, inherit);

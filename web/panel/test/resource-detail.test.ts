@@ -51,6 +51,7 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
       },
       tags: ['ops', 'network'],
       installationCount: 12,
+      downloadCount: 20,
       starCount: 4,
       starred: false,
     },
@@ -128,6 +129,9 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   expect(dept.text()).toBe('集团 / 研发中心');
   expect(dept.element.title).toBe(pack.market.authorDepartment);
   const icon = w.get('.resource-card .resource-icon').element.innerHTML;
+  expect(w.get('.resource-card .resource-stat[title="Downloads"]').text()).toBe(
+    '20',
+  );
   await card.trigger('click');
   await flushPromises();
 
@@ -136,6 +140,9 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   expect(w.text()).toContain('Shared plugin summary');
   expect(w.get('.resource-detail-icon').element.innerHTML).toBe(icon);
   expect(w.findAll('.resource-detail-hero .resource-star')).toHaveLength(1);
+  expect(
+    w.get('.resource-detail-hero .resource-stat[title="Downloads"]').text(),
+  ).toBe('20');
   expect(w.get('.resource-detail-version').text()).toBe('1.2.0');
   expect(w.get('.resource-usage-text').text()).toBe(usage);
   expect(w.findAll('.resource-usage-text > div')).toHaveLength(2);

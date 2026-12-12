@@ -38,7 +38,12 @@ export function marketSummary(
 
 export type StarResult = Pick<PluginMarket, 'starred' | 'starCount'>;
 export type MarketSort =
-  '' | 'publishedAt' | 'installationCount' | 'starCount' | 'name';
+  | ''
+  | 'publishedAt'
+  | 'installationCount'
+  | 'downloadCount'
+  | 'starCount'
+  | 'name';
 
 interface MarketPackage {
   id: string;
@@ -142,7 +147,8 @@ export function filterPlugins<T extends MarketPackage>(
   },
   legacyDescription: (pack: T) => string | undefined = () => undefined,
 ) {
-  const { author, department, tag, sort } = packages.some((pack) => pack.market)
+  const hasMarket = packages.some((pack) => pack.market);
+  const { author, department, tag, sort } = hasMarket
     ? filters
     : { author: '', department: '', tag: '', sort: '' as const };
   const query = filters.search.trim().toLowerCase();
@@ -173,7 +179,14 @@ export function filterPlugins<T extends MarketPackage>(
         ))
     );
   });
-  if (!sort) return result;
+  if (!hasMarket) return result;
+  if (!sort)
+    return result.sort(
+      (a, b) =>
+        (b.market?.starCount ?? 0) - (a.market?.starCount ?? 0) ||
+        (b.market?.downloadCount ?? 0) - (a.market?.downloadCount ?? 0) ||
+        b.id.localeCompare(a.id),
+    );
   if (sort === 'name')
     return result.sort((a, b) => a.name.localeCompare(b.name));
   const score = (pack: T) =>
@@ -181,7 +194,7 @@ export function filterPlugins<T extends MarketPackage>(
       ? -Infinity
       : sort === 'publishedAt'
         ? (marketDate(pack.market) ?? -Infinity)
-        : pack.market[sort];
+        : (pack.market[sort] ?? 0);
   return result.sort((a, b) => {
     const left = score(a);
     const right = score(b);

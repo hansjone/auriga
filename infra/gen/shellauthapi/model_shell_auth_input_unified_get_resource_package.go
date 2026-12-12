@@ -21,7 +21,8 @@ var _ MappedNullable = &ShellAuthInputUnifiedGetResourcePackage{}
 
 // ShellAuthInputUnifiedGetResourcePackage struct for ShellAuthInputUnifiedGetResourcePackage
 type ShellAuthInputUnifiedGetResourcePackage struct {
-	PackageId string `json:"packageId"`
+	PackageId            string `json:"packageId"`
+	IncludeDownloadCount *bool  `json:"includeDownloadCount,omitempty"`
 }
 
 type _ShellAuthInputUnifiedGetResourcePackage ShellAuthInputUnifiedGetResourcePackage
@@ -33,6 +34,8 @@ type _ShellAuthInputUnifiedGetResourcePackage ShellAuthInputUnifiedGetResourcePa
 func NewShellAuthInputUnifiedGetResourcePackage(packageId string) *ShellAuthInputUnifiedGetResourcePackage {
 	this := ShellAuthInputUnifiedGetResourcePackage{}
 	this.PackageId = packageId
+	var includeDownloadCount bool = false
+	this.IncludeDownloadCount = &includeDownloadCount
 	return &this
 }
 
@@ -41,6 +44,8 @@ func NewShellAuthInputUnifiedGetResourcePackage(packageId string) *ShellAuthInpu
 // but it doesn't guarantee that properties required by API are set
 func NewShellAuthInputUnifiedGetResourcePackageWithDefaults() *ShellAuthInputUnifiedGetResourcePackage {
 	this := ShellAuthInputUnifiedGetResourcePackage{}
+	var includeDownloadCount bool = false
+	this.IncludeDownloadCount = &includeDownloadCount
 	return &this
 }
 
@@ -68,6 +73,38 @@ func (o *ShellAuthInputUnifiedGetResourcePackage) SetPackageId(v string) {
 	o.PackageId = v
 }
 
+// GetIncludeDownloadCount returns the IncludeDownloadCount field value if set, zero value otherwise.
+func (o *ShellAuthInputUnifiedGetResourcePackage) GetIncludeDownloadCount() bool {
+	if o == nil || IsNil(o.IncludeDownloadCount) {
+		var ret bool
+		return ret
+	}
+	return *o.IncludeDownloadCount
+}
+
+// GetIncludeDownloadCountOk returns a tuple with the IncludeDownloadCount field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputUnifiedGetResourcePackage) GetIncludeDownloadCountOk() (*bool, bool) {
+	if o == nil || IsNil(o.IncludeDownloadCount) {
+		return nil, false
+	}
+	return o.IncludeDownloadCount, true
+}
+
+// HasIncludeDownloadCount returns a boolean if a field has been set.
+func (o *ShellAuthInputUnifiedGetResourcePackage) HasIncludeDownloadCount() bool {
+	if o != nil && !IsNil(o.IncludeDownloadCount) {
+		return true
+	}
+
+	return false
+}
+
+// SetIncludeDownloadCount gets a reference to the given bool and assigns it to the IncludeDownloadCount field.
+func (o *ShellAuthInputUnifiedGetResourcePackage) SetIncludeDownloadCount(v bool) {
+	o.IncludeDownloadCount = &v
+}
+
 func (o ShellAuthInputUnifiedGetResourcePackage) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -79,6 +116,9 @@ func (o ShellAuthInputUnifiedGetResourcePackage) MarshalJSON() ([]byte, error) {
 func (o ShellAuthInputUnifiedGetResourcePackage) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["packageId"] = o.PackageId
+	if !IsNil(o.IncludeDownloadCount) {
+		toSerialize["includeDownloadCount"] = o.IncludeDownloadCount
+	}
 	return toSerialize, nil
 }
 
