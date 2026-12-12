@@ -6,6 +6,7 @@ import { diagnosticReason } from '../diagnostics.js';
 import { isUint64String } from './address.js';
 import { createKeyedMutex } from './keyed-mutex.js';
 import { checkSources, fenceSourceChanges } from '../source-control/state.js';
+import { readHistory } from './history.js';
 import { checkDurable, fenceDurable } from '../durable/state.js';
 
 /** @type {WeakMap<Ledger, ReturnType<typeof createKeyedMutex>>} */
@@ -20,7 +21,6 @@ function registrationLocks(ledger) {
   return locks;
 }
 
-import { readHistory } from './history.js';
 const LEDGER_VERSION = 2;
 const UINT64_MAX = (1n << 64n) - 1n;
 const MAX_AUDIT = 256;
