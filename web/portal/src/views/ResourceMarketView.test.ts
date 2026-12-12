@@ -167,10 +167,7 @@ it('shows the selected published plugin version permissions, including empty dec
   });
   const view = setup();
   await flushPromises();
-  await view
-    .findAll('button')
-    .find((b) => b.text() === '插件')!
-    .trigger('click');
+  await view.get('.category-row > select').setValue('plugin');
   await flushPromises();
   await view
     .findAll('button')
@@ -239,7 +236,7 @@ it('uses server category order over cursor pages, narrows tag options and search
   await flushPromises();
   expect(
     view.findAll('.market-category-filter').map((item) => item.text()),
-  ).toEqual(['全部分类', '办公 2', '研发 1']);
+  ).toEqual(['全部', '办公 2', '研发 1']);
   expect(
     view
       .findAll('.resource-list strong')
@@ -254,5 +251,8 @@ it('uses server category order over cursor pages, narrows tag options and search
   expect(view.text()).toContain('Writer');
   expect(view.text()).not.toContain('Editor');
   expect(view.text()).not.toContain('PPT');
+  await view.get('.market-clear').trigger('click');
+  expect(view.text()).toContain('Editor');
+  expect(view.find('.market-clear').exists()).toBe(false);
   view.unmount();
 });

@@ -65,7 +65,7 @@ type MyResource = { name: string } & (
 );
 type MarketStatus = 'all' | 'installed' | 'upgradable' | 'failed';
 type MineStatus = 'all' | 'enabled' | 'disabled' | 'private';
-type MarketMenu = 'tag' | 'status' | 'sort';
+type MarketMenu = 'kind' | 'tag' | 'status' | 'sort';
 const marketPageSizes: readonly number[] = [24, defaultMarketPageSize, 100];
 
 function sizeResourceGrid(grid: HTMLElement, width: number) {
@@ -1795,7 +1795,7 @@ export class SkillPanel {
 
   #sortOptions(): [MarketSort, string][] {
     const options: [MarketSort, string][] = [
-      ['', this.#text('热门（下载、点赞）', 'Popular (downloads, likes)')],
+      ['', this.#text('热门排序', 'Popular')],
       ['publishedAt', this.#text('最新发布', 'Newest')],
       ['installationCount', this.#text('安装最多', 'Most installed')],
       ['starCount', this.#text('点赞最多', 'Most liked')],
@@ -1823,20 +1823,26 @@ export class SkillPanel {
     const open = this.#openMarketMenu === key;
     const root = element('div', undefined, 'market-dropdown');
     root.dataset.menu = key;
-    const trigger = document.createElement('button');
+    const trigger = element('button', undefined, 'market-dropdown-trigger');
     trigger.type = 'button';
-    trigger.className = 'market-dropdown-trigger';
     trigger.setAttribute('aria-haspopup', 'listbox');
     trigger.setAttribute('aria-expanded', String(open));
     trigger.disabled = disabled;
     const label =
-      options.find(([value]) => value === current)?.[1] ?? options[0][1];
+      key === 'kind' && current === 'all'
+        ? name
+        : (options.find(([value]) => value === current)?.[1] ?? options[0][1]);
     trigger.setAttribute(
       'aria-label',
-      (key === 'status' || key === 'tag') && label !== name
+      key !== 'sort' && label !== name
         ? this.#text(`${name}：${label}`, `${name}: ${label}`)
         : name,
     );
+    if (key === 'sort' && !current)
+      trigger.title = this.#text(
+        '按下载量、点赞数降序',
+        'Downloads, then likes',
+      );
     trigger.append(element('span', label), lucideIcon('chevron-down', 14));
     trigger.onclick = (event) => {
       if (open) {
@@ -1846,21 +1852,16 @@ export class SkillPanel {
       this.#closeMarketMenu(false);
       this.#openMarketMenu = key;
       this.#syncMarketMenus();
+      this.#categories?.close();
       const closer = (outside: Event) => {
-        const tools = this.#chromeEl?.querySelector('.market-toolbar-tools');
+        const path = outside.composedPath();
         if (
-          tools &&
-          outside
-            .composedPath()
-            .some(
-              (node) =>
-                node instanceof HTMLElement &&
-                node.parentElement === tools &&
-                node.matches('.market-dropdown'),
-            )
+          !this.#chromeEl ||
+          ![...this.#chromeEl.querySelectorAll('.market-dropdown')].some(
+            (menu) => path.includes(menu),
+          )
         )
-          return;
-        this.#closeMarketMenu();
+          this.#closeMarketMenu();
       };
       document.addEventListener('pointerdown', closer, true);
       this.#marketMenuCloser = () =>
@@ -1878,9 +1879,8 @@ export class SkillPanel {
       menu.setAttribute('role', 'listbox');
       menu.setAttribute('aria-label', name);
       for (const [value, text] of options) {
-        const option = document.createElement('button');
+        const option = element('button', undefined, 'market-dropdown-option');
         option.type = 'button';
-        option.className = 'market-dropdown-option';
         option.setAttribute('role', 'option');
         option.setAttribute('aria-selected', String(value === current));
         option.append(element('span', text));
@@ -1936,7 +1936,7 @@ export class SkillPanel {
       ];
     }
     const status = this.#text('安装状态', 'Installation status');
-    const tagFilter = this.#text('标签筛选', 'Filter by tag');
+    const tagFilter = this.#text('标签', 'Tags');
     const locale = this.#zh ? 'zh-CN' : 'en';
     const tags = new Set(
       this.#tagOptions?.[locale] ??
@@ -1946,6 +1946,30 @@ export class SkillPanel {
     );
     if (this.#activeTag) tags.add(this.#activeTag);
     return [
+      this.#marketDropdown<'all' | 'plugin' | 'skill'>(
+        'kind',
+        this.#text('资源类型', 'Resource kind'),
+        [
+          ['all', this.#text('全部类型', 'All types')],
+          ['plugin', this.#text('插件', 'Plugins')],
+          ['skill', this.#text('技能', 'Skills')],
+        ],
+        this.#kindFilter,
+        (value) => {
+          this.#kindFilter = value;
+          this.#tagOptions = undefined;
+          if (value !== 'all') this.kind = value;
+          this.onKind?.(value);
+          this.#changeTag('', false);
+          // A new query may be queued behind an uncancellable identity refresh.
+          if (
+            this.desktop &&
+            this.#renderedMarketKey !== marketQueryKey(this.#marketQuery())
+          )
+            this.#syncDesktop();
+        },
+        this.#kindNavigationBlocked,
+      ),
       this.#marketDropdown(
         'tag',
         tagFilter,
@@ -1989,15 +2013,20 @@ export class SkillPanel {
   }
 
   #syncMarketMenus() {
-    const tools = this.#chromeEl?.querySelector('.market-toolbar-tools');
-    const refresh = tools?.querySelector('button.resource-refresh');
-    if (!tools || !refresh) return;
-    const tree = tools.getRootNode() as Document | ShadowRoot;
-    const focused =
-      tree.activeElement?.closest<HTMLElement>('.market-dropdown');
+    const tools = this.#chromeEl;
+    if (!tools) return;
+    const focused = (
+      tools.getRootNode() as Document | ShadowRoot
+    ).activeElement?.closest<HTMLElement>('.market-dropdown');
     for (const menu of tools.querySelectorAll('.market-dropdown'))
       menu.remove();
-    refresh.before(...this.#resourceMenus());
+    const menus = this.#resourceMenus();
+    const refresh = tools.querySelector('.resource-refresh')!;
+    if (this.mine) refresh.before(...menus);
+    else {
+      refresh.before(menus.pop()!);
+      tools.querySelector('.market-toolbar-tools')!.append(...menus);
+    }
     if (focused && !focused.isConnected)
       tools
         .querySelector<HTMLButtonElement>(
@@ -2007,14 +2036,13 @@ export class SkillPanel {
   }
 
   #refreshButton() {
-    const button = document.createElement('button');
+    const button = element('button', undefined, 'resource-refresh');
     button.type = 'button';
-    button.onclick = () => {
-      void this.#load({ force: true });
-    };
-    button.classList.add('resource-refresh');
-    button.setAttribute('aria-label', this.#text('刷新', 'Refresh'));
-    button.title = this.#text('刷新', 'Refresh');
+    button.onclick = () => void this.#load({ force: true });
+    button.setAttribute(
+      'aria-label',
+      (button.title = this.#text('刷新', 'Refresh')),
+    );
     button.append(refreshCwIcon());
     this.#syncRefreshButton(button);
     return button;
@@ -2025,31 +2053,18 @@ export class SkillPanel {
     button.classList.toggle('is-loading', this.desktop?.loading ?? this.#busy);
   }
 
-  #mineActions(tools: HTMLElement) {
-    if (!this.desktop) return;
+  #doctorButton() {
     const doctor = this.#button(this.#text('诊断', 'Diagnostics'), () => {
       this.#doctorOpen = !this.#doctorOpen;
       if (this.#doctorOpen) void this.#loadDoctor();
       else this.render();
     });
-    doctor.className = 'secondary resource-doctor-btn';
     doctor.setAttribute('aria-expanded', String(this.#doctorOpen));
-    tools.append(doctor);
+    return doctor;
   }
 
   #syncResourceChrome() {
     if (!this.#chromeEl) return;
-    for (const button of this.#chromeEl.querySelectorAll<HTMLButtonElement>(
-      '.market-kind-filter',
-    )) {
-      button.setAttribute(
-        'aria-pressed',
-        String(
-          (this.mine ? this.kind : this.#kindFilter) === button.dataset.kind,
-        ),
-      );
-      button.disabled = !this.mine && this.#kindNavigationBlocked;
-    }
     const doctor = this.#chromeEl.querySelector<HTMLButtonElement>(
       '.resource-doctor-btn',
     );
@@ -2057,14 +2072,26 @@ export class SkillPanel {
       doctor.disabled = this.#pending;
       doctor.setAttribute('aria-expanded', String(this.#doctorOpen));
     }
-    if (!this.mine && this.#marketCountEl)
-      this.#marketCountEl.textContent = this.#text(
-        '共 ' + this.#total + ' 个资源',
-        this.#total + ' resources',
-      );
+
     this.#syncMarketMenus();
-    this.#syncCategories(this.#chromeEl);
-    this.#syncTagFilter(this.#chromeEl.querySelector('.market-summary')!);
+    if (!this.mine) {
+      this.#categories!.update(
+        this.#categoryOptions ?? [],
+        this.#activeCategory,
+        this.#zh ? 'zh-CN' : 'en',
+        this.#kindNavigationBlocked,
+      );
+      const clear =
+        this.#chromeEl.querySelector<HTMLButtonElement>('.market-clear')!;
+      clear.disabled = this.#kindNavigationBlocked;
+      clear.hidden =
+        !this.#search.trim() &&
+        !this.#activeCategory &&
+        !this.#activeTag &&
+        this.#kindFilter === 'all' &&
+        this.#statusFilter === 'all';
+    }
+    this.#syncTagFilter();
     this.#chromeEl.querySelector('.market-update-all')?.remove();
     const refresh = this.#chromeEl.querySelector<HTMLButtonElement>(
       'button.resource-refresh',
@@ -2079,77 +2106,73 @@ export class SkillPanel {
       this.mine ? 'mine-chrome' : 'market-chrome',
     );
     const toolbar = element('div', undefined, 'market-toolbar');
-    const kinds = element(
-      this.mine ? 'nav' : 'div',
-      undefined,
-      'market-kind-filters',
-    );
-    if (!this.mine) kinds.setAttribute('role', 'group');
-    kinds.setAttribute('aria-label', this.#text('资源类型', 'Resource kind'));
-    for (const value of ['all', 'plugin', 'skill'] as const) {
-      if (this.mine && (value === 'all' || !this.onKind)) continue;
-      const button = element(
-        'button',
-        value === 'all'
-          ? this.#text('全部', 'All')
-          : value === 'plugin'
-            ? this.#text('插件', 'Plugins')
-            : this.#text('技能', 'Skills'),
-      );
-      button.type = 'button';
-      button.className = 'market-kind-filter';
-      button.dataset.kind = value;
-      button.disabled = !this.mine && this.#kindNavigationBlocked;
-      button.setAttribute(
-        'aria-pressed',
-        String((this.mine ? this.kind : this.#kindFilter) === value),
-      );
-      button.onclick = () => {
-        if (this.mine) {
-          this.onKind?.(value);
-          return;
-        }
-        if (this.#kindFilter === value) return;
-        this.#kindFilter = value;
-        this.#categoryOptions = undefined;
-        this.#tagOptions = undefined;
-        this.#page = 1;
-        if (value !== 'all') this.kind = value;
-        this.onKind?.(value);
-        if (this.#searchTimer) clearTimeout(this.#searchTimer);
-        this.#searchTimer = undefined;
-        void this.#load();
-        // A new query may be queued behind an uncancellable identity refresh.
-        if (
-          this.desktop &&
-          this.#renderedMarketKey !== marketQueryKey(this.#marketQuery())
-        )
-          this.#syncDesktop();
-      };
-      kinds.append(button);
-    }
+    const refresh = this.#refreshButton();
     const tools = element('div', undefined, 'market-toolbar-tools');
-    if (this.mine) this.#mineActions(tools);
-    if (!this.#selected) tools.append(...this.#resourceMenus());
-    tools.append(this.#refreshButton());
-    toolbar.append(kinds, tools);
+    if (this.mine) {
+      const kinds = element('nav', undefined, 'market-kind-filters');
+      kinds.setAttribute('aria-label', this.#text('资源类型', 'Resource kind'));
+      if (this.onKind)
+        for (const kind of ['plugin', 'skill'] as const) {
+          const button = element(
+            'button',
+            kind === 'plugin'
+              ? this.#text('插件', 'Plugins')
+              : this.#text('技能', 'Skills'),
+            'market-kind-filter',
+          );
+          button.type = 'button';
+          button.dataset.kind = kind;
+          button.setAttribute('aria-pressed', String(this.kind === kind));
+          button.onclick = () => this.onKind!(kind);
+          kinds.append(button);
+        }
+      if (this.desktop) {
+        const doctor = this.#doctorButton();
+        doctor.className = 'secondary resource-doctor-btn';
+        tools.append(doctor);
+      }
+      tools.append(refresh);
+      toolbar.append(kinds, tools);
+    }
     if (this.#selected) {
       this.root.append(toolbar);
       return;
     }
-    const count = element(
-      'p',
-      this.#text('共 ' + this.#total + ' 个资源', this.#total + ' resources'),
-      'market-count',
-    );
     const summary = element('div', undefined, 'market-summary');
-    summary.append(count);
-    this.#syncTagFilter(summary);
-    chrome.append(this.#searchControl(), toolbar, summary);
-    this.#syncCategories(chrome);
+    this.#marketCountEl = element('p', undefined, 'market-count');
+    this.#tagClear = element(
+      'button',
+      undefined,
+      'resource-tag resource-tag-clear',
+    );
+    this.#tagClear.type = 'button';
+    this.#tagClear.onclick = () => this.#changeTag('');
+    summary.append(this.#marketCountEl, this.#tagClear);
+    const search = this.#searchControl();
+    if (this.mine) chrome.append(search, toolbar, summary);
+    else {
+      this.#categories = new CategoryStrip((id) => this.#changeCategory(id));
+      tools.append(this.#categories.root);
+      search.append(tools);
+      const clear = element(
+        'button',
+        this.#text('清空筛选', 'Clear filters'),
+        'market-clear',
+      );
+      clear.type = 'button';
+      clear.onclick = () => {
+        this.#search = this.#searchInput!.value = this.#activeCategory = '';
+        this.#kindFilter = this.#statusFilter = 'all';
+        this.#tagOptions = undefined;
+        this.onKind?.('all');
+        this.#changeTag('');
+      };
+      summary.append(clear, refresh);
+      chrome.append(search, summary);
+    }
     this.#chromeEl = chrome;
-    this.#marketCountEl = count;
     this.root.append(chrome);
+    this.#syncResourceChrome();
   }
 
   #changeCategory(id: string) {
@@ -2160,20 +2183,6 @@ export class SkillPanel {
   }
 
   #categories?: CategoryStrip;
-  #syncCategories(chrome: HTMLElement) {
-    if (this.mine) return;
-    if (!this.#categories) {
-      this.#categories = new CategoryStrip((id) => this.#changeCategory(id));
-      chrome.querySelector('.market-summary')!.before(this.#categories.root);
-    }
-    this.#categories.update(
-      this.#categoryOptions ?? [],
-      this.#activeCategory,
-      this.#zh ? 'zh-CN' : 'en',
-      this.#kindNavigationBlocked,
-    );
-  }
-
   #pageSizeControl() {
     const wrap = element('div', undefined, 'market-page-size');
     wrap.append(
@@ -2805,37 +2814,22 @@ export class SkillPanel {
       if (cards) cards.scrollTop = 0;
       this.render();
     } else {
-      if (this.#chromeEl)
-        this.#syncTagFilter(this.#chromeEl.querySelector('.market-summary')!);
+      this.#syncTagFilter();
       void this.#load();
     }
-    if (!focus) return;
-    if (tag)
-      this.root.querySelector<HTMLElement>('.resource-tag-clear')?.focus();
-    else this.#searchInput?.focus();
+    if (focus) (tag ? this.#tagClear : this.#searchInput)?.focus();
   }
 
-  #syncTagFilter(host: HTMLElement) {
-    const current = host.querySelector<HTMLButtonElement>(
-      '.resource-tag-clear',
-    );
-    if (current && current.dataset.tag === this.#activeTag) return;
-    current?.remove();
-    if (!this.#activeTag) return;
+  #tagClear?: HTMLButtonElement;
+  #syncTagFilter() {
     const tag = this.#activeTag;
-    const clear = element(
-      'button',
-      this.#text(`标签 · ${tag} ×`, `Tag · ${tag} ×`),
-      'resource-tag resource-tag-clear',
-    );
-    clear.type = 'button';
-    clear.onclick = () => this.#changeTag('');
-    clear.dataset.tag = tag;
+    const clear = this.#tagClear!;
+    clear.hidden = !tag;
+    clear.textContent = tag + ' ×';
     clear.setAttribute(
       'aria-label',
-      this.#text(`清除标签筛选 ${tag}`, `Clear tag filter ${tag}`),
+      this.#text('清除标签筛选 ', 'Clear tag filter ') + tag,
     );
-    host.append(clear);
   }
 
   #observeResourceGrid(cards: HTMLElement) {
@@ -2879,30 +2873,28 @@ export class SkillPanel {
       card.append(element('p', description, 'resource-description'));
     if (tags.length || categories.length) {
       const chips = element('div', undefined, 'resource-tags');
-      for (const item of categories) {
-        const name = categoryLabel(item, this.#zh ? 'zh-CN' : 'en');
+      for (const chip of [...categories, ...tags.slice(0, 5)]) {
+        const category = typeof chip !== 'string';
+        const name = category
+          ? categoryLabel(chip, this.#zh ? 'zh-CN' : 'en')
+          : chip;
         const button = element(
           'button',
           name,
-          'resource-tag resource-category',
+          category ? 'resource-tag resource-category' : 'resource-tag',
         );
+        const active = category
+          ? this.#activeCategory === chip.id
+          : this.#activeTag === chip;
         button.type = 'button';
-        button.title = this.#text('分类 · ', 'Category · ') + name;
+        button.title = category
+          ? this.#text('分类 · ', 'Category · ') + name
+          : name;
+        button.setAttribute('aria-pressed', String(active));
         button.onclick = () =>
-          this.#changeCategory(this.#activeCategory === item.id ? '' : item.id);
-        button.setAttribute(
-          'aria-pressed',
-          String(item.id === this.#activeCategory),
-        );
-        chips.append(button);
-      }
-      for (const tag of tags.slice(0, 5)) {
-        const button = element('button', tag, 'resource-tag');
-        button.type = 'button';
-        button.title = tag;
-        button.onclick = () =>
-          this.#changeTag(this.#activeTag === tag ? '' : tag);
-        button.setAttribute('aria-pressed', String(this.#activeTag === tag));
+          category
+            ? this.#changeCategory(active ? '' : chip.id)
+            : this.#changeTag(active ? '' : chip);
         chips.append(button);
       }
       const overflow = element('span', undefined, 'resource-tag-overflow');
@@ -3137,16 +3129,8 @@ export class SkillPanel {
       notice.append(retry);
     }
     if (compactLabel && showingStale && !cloudSessionUnavailable) {
-      const diagnostics = this.#button(
-        this.#text('诊断', 'Diagnostics'),
-        () => {
-          this.#doctorOpen = !this.#doctorOpen;
-          if (this.#doctorOpen) void this.#loadDoctor();
-          else this.render();
-        },
-      );
-      diagnostics.classList.add('resource-sync-diagnostics');
-      diagnostics.setAttribute('aria-expanded', String(this.#doctorOpen));
+      const diagnostics = this.#doctorButton();
+      diagnostics.className = 'resource-sync-diagnostics';
       notice.append(diagnostics);
     }
     if (compactLabel) this.#marketCountEl?.parentElement?.append(notice);
@@ -3825,20 +3809,12 @@ export class SkillPanel {
         ),
         element('p', summary, 'resource-detail-summary'),
       );
-    const categories = marketCategories(pack);
-    if (categories.length) {
-      const names = categories.map((item) =>
+    const labels = [
+      ...marketCategories(pack).map((item) =>
         categoryLabel(item, this.#zh ? 'zh-CN' : 'en'),
-      );
-      main.append(
-        element(
-          'p',
-          this.#text('功能分类 · ', 'Categories · ') + names.join(' · '),
-          'resource-detail-summary',
-        ),
-      );
-    }
-    const labels = this.#resourceTags(pack, defaultVersion);
+      ),
+      ...this.#resourceTags(pack, defaultVersion),
+    ];
     if (labels.length) {
       const tags = element('div', undefined, 'resource-detail-tags');
       for (const tag of labels)
@@ -5347,11 +5323,6 @@ export class SkillPanel {
             })
           : statusFilteredMine;
       if (this.mine) {
-        if (this.#marketCountEl)
-          this.#marketCountEl.textContent = this.#text(
-            '共 ' + myResources.length + ' 个资源',
-            myResources.length + ' resources',
-          );
         if (this.#privateEditor)
           this.root.append(this.#renderPrivateSkillEditor());
         if (this.privateSubmit)
@@ -5397,6 +5368,15 @@ export class SkillPanel {
             );
           })
         : displayed;
+      const total = this.mine ? myResources.length : this.#total;
+      if (this.#marketCountEl)
+        this.#marketCountEl.textContent =
+          this.#statusFilter === 'all'
+            ? this.#text('共 ' + total + ' 个资源', total + ' resources')
+            : this.#text(
+                '本页 ' + filteredDisplayed.length + ' 个资源',
+                filteredDisplayed.length + ' on this page',
+              );
       if (
         this.#batchUpdate &&
         (this.#batchUpdate.running || this.#batchUpdate.done > 0)

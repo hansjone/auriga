@@ -69,7 +69,10 @@ it('shows owner pending-review metadata and never offers an enabled installation
     },
   });
   await flushPromises();
-  const plugins = wrapper.findAll('button').find((b) => b.text() === 'Plugins');
+  await wrapper.get('[data-menu="kind"] > button').trigger('click');
+  const plugins = wrapper
+    .findAll('[data-menu="kind"] [role=option]')
+    .find((b) => b.text() === 'Plugins');
   await plugins!.trigger('click');
   await flushPromises();
   expect(wrapper.text()).toContain('Complete pending description');
@@ -181,8 +184,9 @@ it.each([
         ),
     });
     await flushPromises();
+    await wrapper.get('[data-menu="kind"] > button').trigger('click');
     const plugins = wrapper
-      .findAll('button')
+      .findAll('[data-menu="kind"] [role=option]')
       .find((b) => b.text() === 'Plugins');
     await plugins!.trigger('click');
     await flushPromises();

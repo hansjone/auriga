@@ -60,6 +60,19 @@ const filters = ref({
   category: '',
   sort: '' as MarketSort,
 });
+const filtered = computed(() =>
+  Object.entries(filters.value).some(([key, value]) => key !== 'sort' && value),
+);
+function clearFilters() {
+  filters.value = {
+    search: '',
+    author: '',
+    department: '',
+    tag: '',
+    category: '',
+    sort: filters.value.sort,
+  };
+}
 const hasMarket = computed(() => packages.value.some((pack) => pack.market));
 const options = computed(() =>
   marketOptions(packages.value, locale.value, filters.value.category),
@@ -268,11 +281,6 @@ async function catalog(signal: globalThis.AbortSignal) {
   if (signal.aborted) return;
   categoryOptions.value = firstOptions;
   packages.value = result.packages;
-  if (
-    filters.value.category &&
-    !categories.value.some((item) => item.id === filters.value.category)
-  )
-    changeCategory('');
   result.packages.forEach((pack) => {
     names.value[pack.id] = pack.name;
   });
@@ -286,7 +294,6 @@ function filter(value: 'plugin' | 'skill') {
     author: '',
     department: '',
     tag: '',
-    category: '',
   };
   selected.value = undefined;
   latest.value = undefined;
@@ -417,25 +424,46 @@ onBeforeUnmount(() => {
       </ul>
       <section v-if="dedicated" :aria-label="t('catalog')">
         <h2>{{ t('catalog') }}</h2>
-        <div class="actions">
-          <ElButton
-            v-for="value in ['skill', 'plugin'] as const"
-            :key="value"
-            :disabled="busy"
-            :aria-pressed="kind === value"
-            @click="filter(value)"
-            >{{ t(value) }}</ElButton
-          >
-        </div>
-        <div v-if="packages.length" ref="categoryHost"></div>
-        <div v-if="packages.length" class="market-filters">
+        <div class="market-filters market-search">
           <input
             v-model="filters.search"
             type="search"
             :aria-label="t('search')"
             :placeholder="t('search')"
           />
-          <template v-if="hasMarket">
+          <div class="category-row">
+            <div ref="categoryHost" />
+            <select
+              :value="kind"
+              :disabled="busy"
+              :aria-label="t('kind')"
+              @change="
+                filter(
+                  ($event.target as HTMLSelectElement).value as
+                    'plugin' | 'skill',
+                )
+              "
+            >
+              <option
+                v-for="value in ['skill', 'plugin'] as const"
+                :key="value"
+                :value="value"
+              >
+                {{ t(value) }}
+              </option>
+            </select>
+            <select
+              v-if="hasMarket"
+              v-model="filters.tag"
+              :aria-label="t('tags')"
+            >
+              <option value="">{{ t('tags') }}</option>
+              <option v-for="value in options.tags" :key="value">
+                {{ value }}
+              </option>
+            </select>
+          </div>
+          <div v-if="hasMarket" class="market-filters">
             <label
               >{{ t('author') }}
               <select v-model="filters.author">
@@ -458,34 +486,33 @@ onBeforeUnmount(() => {
                 </option>
               </select>
             </label>
-            <label
-              >{{ t('tags') }}
-              <select v-model="filters.tag">
-                <option value="">{{ t('all') }}</option>
-                <option v-for="value in options.tags" :key="value">
-                  {{ value }}
-                </option>
-              </select>
-            </label>
-            <label
-              >{{ t('sort') }}
-              <select v-model="filters.sort">
-                <option value="">{{ t('popular') }}</option>
-                <option
-                  v-for="value in [
-                    'publishedAt',
-                    'downloadCount',
-                    'installationCount',
-                    'starCount',
-                  ]"
-                  :key="value"
-                  :value="value"
-                >
-                  {{ t(value) }}
-                </option>
-              </select>
-            </label>
-          </template>
+          </div>
+        </div>
+        <div class="market-filters">
+          <ElButton
+            v-if="filtered"
+            class="market-clear"
+            @click="clearFilters"
+            >{{ t('clearFilters') }}</ElButton
+          >
+          <label v-if="hasMarket"
+            >{{ t('sort') }}
+            <select v-model="filters.sort">
+              <option value="">{{ t('popular') }}</option>
+              <option
+                v-for="value in [
+                  'publishedAt',
+                  'downloadCount',
+                  'installationCount',
+                  'starCount',
+                ]"
+                :key="value"
+                :value="value"
+              >
+                {{ t(value) }}
+              </option>
+            </select>
+          </label>
         </div>
         <p v-if="packages.length && !displayed.length" role="status">
           {{ t('noMatches') }}
@@ -588,6 +615,7 @@ onBeforeUnmount(() => {
   --resource-tint: color-mix(in srgb, currentColor 12%, transparent);
   --resource-tint-hover: color-mix(in srgb, currentColor 9%, transparent);
   --resource-accent-ink: var(--auriga-accent, inherit);
+  --resource-divider: var(--auriga-border);
   --resource-line: var(--auriga-border, currentColor);
   --dsw-alias-bg-layer-2: var(--auriga-surface, Canvas);
   width: min(760px, calc(100% - 2rem));
@@ -696,6 +724,38 @@ a {
   border: 1px solid var(--auriga-border);
   border-radius: 4px;
   padding: 0.35rem 0.5rem;
+}
+.market-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0.75rem;
+  border: 1px solid var(--auriga-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+.category-row,
+.market-search .market-filters {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.category-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.category-row div {
+  flex: 1;
+  min-width: 0;
+}
+.category-row select {
+  max-width: 32%;
+}
+.market-search label {
+  min-width: 0;
+}
+.market-filters input[type='search'] {
+  width: 100%;
+  max-width: none;
 }
 .market-facts {
   display: grid;

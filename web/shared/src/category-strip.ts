@@ -35,17 +35,18 @@ export class CategoryStrip {
   #items: HTMLButtonElement[] = [];
   #observer?: ResizeObserver;
   #key = '';
+  #active = 0;
 
   constructor(private choose: (value: string) => void) {
     this.root.className = 'market-categories';
-    this.root.setAttribute('role', 'group');
+    this.root.role = 'group';
     this.#more.className = 'market-category-more';
     this.#menu.className = 'market-category-menu';
     this.close();
     this.#more.onclick = (event) => {
       if (!this.#menu.hidden) return this.close();
       this.#menu.hidden = false;
-      this.#more.setAttribute('aria-expanded', 'true');
+      this.#more.ariaExpanded = 'true';
       if (!event.detail) this.#menu.querySelector('button')?.focus();
       document.addEventListener('pointerdown', this.#outside, true);
     };
@@ -76,7 +77,7 @@ export class CategoryStrip {
   close() {
     document.removeEventListener('pointerdown', this.#outside, true);
     this.#menu.hidden = true;
-    this.#more.setAttribute('aria-expanded', 'false');
+    this.#more.ariaExpanded = 'false';
   }
 
   dispose() {
@@ -96,24 +97,29 @@ export class CategoryStrip {
       this.#key = key;
       this.close();
       const zh = locale.toLowerCase().startsWith('zh');
-      this.root.setAttribute('aria-label', zh ? '功能分类' : 'Categories');
-      this.#more.setAttribute('aria-label', zh ? '更多' : 'More');
-      const labels = new Map([['', zh ? '全部分类' : 'All categories']]);
-      for (const item of options)
-        labels.set(
-          item.id,
-          [item.icon, categoryLabel(item, locale), String(item.count)]
-            .filter(Boolean)
-            .join(' '),
-        );
-      if (!labels.has(active)) labels.set(active, active);
+      this.root.ariaLabel = zh ? '功能分类' : 'Categories';
+      this.#more.ariaLabel = zh ? '更多' : 'More';
+      const labels = new Map<string, CategoryOption | undefined>([
+        ['', undefined],
+      ]);
+      for (const row of options) labels.set(row.id, row);
+      if (!labels.has(active)) labels.set(active, undefined);
       this.root.hidden = !active && !options.length;
-      this.#items = Array.from(labels, ([id, text]) => {
-        const item = button(text);
-        item.title = text;
+      this.#items = Array.from(labels, ([id, data], index) => {
+        if (id === active) this.#active = index;
+        const name = data
+          ? categoryLabel(data, locale)
+          : id || (zh ? '全部' : 'All categories');
+        const item = button(name);
+        item.title = name;
+        if (data) {
+          const number = document.createElement('small');
+          number.textContent = ' ' + data.count;
+          item.append(number);
+        }
         item.value = id;
         item.className = 'market-category-filter';
-        item.setAttribute('aria-pressed', String(id === active));
+        item.ariaPressed = String(id === active);
         item.onclick = () => {
           this.close();
           this.choose(id);
@@ -144,9 +150,7 @@ export class CategoryStrip {
       width(this.root),
       width(this.#more),
       parseFloat(getComputedStyle(this.root).columnGap) || 0,
-      this.#items.findIndex(
-        (item) => item.getAttribute('aria-pressed') === 'true',
-      ),
+      this.#active,
     );
     this.root.classList.remove('measuring');
     this.#items.forEach((item, index) => {

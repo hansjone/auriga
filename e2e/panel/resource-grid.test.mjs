@@ -645,7 +645,7 @@ test(
         ),
       );
       await page.getByRole('button', { name: 'Sort', exact: true }).click();
-      await page.getByRole('option', { name: 'Default order' }).click();
+      await page.getByRole('option', { name: 'Popular', exact: true }).click();
       await page
         .locator('.resource-card h3')
         .first()

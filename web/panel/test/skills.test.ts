@@ -229,6 +229,10 @@ it.each([false, true])(
   },
 );
 function click(panel: AurigaTeamPanel, label: string) {
+  if (label === 'Skills' || label === '技能')
+    panel
+      .shadowRoot!.querySelector<HTMLButtonElement>('[data-menu="kind"]>button')
+      ?.click();
   const button = [...panel.shadowRoot!.querySelectorAll('button')].find(
     (b) => b.textContent === label || b.getAttribute('aria-label') === label,
   );

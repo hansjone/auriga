@@ -49,7 +49,6 @@ export type MarketCategory = {
   id: string;
   zh: string;
   en: string;
-  icon: string;
 };
 export type CategoryOption = MarketCategory & { count: number };
 
@@ -61,8 +60,7 @@ function isCategory(value: unknown): value is MarketCategory {
     typeof item.zh === 'string' &&
     !!item.zh.trim() &&
     typeof item.en === 'string' &&
-    !!item.en.trim() &&
-    typeof item.icon === 'string'
+    !!item.en.trim()
   );
 }
 
