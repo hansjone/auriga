@@ -41,7 +41,7 @@ export function readyCandidate(result) {
 /** Call only after authenticating the complete original READY_RESULT object.
  * Unknown optional fields remain covered by its signature.
  * @param {any} result
- * @param {{realm:string,node:string,nodeIncarnation:string,epoch:string,requestId:string,allowRecoveryConflict?:boolean}} expected */
+ * @param {{realm:string,node:string,nodeIncarnation:string,epoch:string,requestId:string,allowRecoveryConflict?:boolean,headRepair?:boolean}} expected */
 export function assertReadyResult(result, expected) {
   readyCandidate(result);
   const identity = result.node_identity;
@@ -97,6 +97,7 @@ export function assertReadyResult(result, expected) {
     'source_attestation_v1',
     'inbox_only_v1',
     'broadcast_grants_v1',
+    ...(expected.headRepair ? ['mailbox_head_repair_v1'] : []),
   ];
   if (
     result.required_features.some(
@@ -221,6 +222,7 @@ export function decodeJson(bytes) {
  *   registrationRevision: string,
  *   receiptCheckpoint: {checkpoint_seq:string,checkpoint_revision:string,summary_digest:string},
  *   pendingRegistration?: {candidate_local:string,allocation_op_id:string,allocation_fingerprint:string,address_type:'session'|'subagent'}|null,
+ *   headRepair?: boolean,
  *   adapterCapabilities?: string[],
  *   bootId?: string,
  *   keysetVersion?: string,
@@ -240,7 +242,12 @@ export function encodeReady(input) {
     boot_id: input.bootId ?? 'boot-1',
     keyset_version: input.keysetVersion ?? '1',
     pending_registration: input.pendingRegistration ?? null,
-    features: ['server_auth_v1', 'source_attestation_v1', 'inbox_only_v1'],
+    features: [
+      'server_auth_v1',
+      'source_attestation_v1',
+      'inbox_only_v1',
+      ...(input.headRepair ? ['mailbox_head_repair_v1'] : []),
+    ],
     resume_cursor: input.resumeCursor,
     local_high_water: input.localHighWater,
     registration_revision: input.registrationRevision,
@@ -249,6 +256,7 @@ export function encodeReady(input) {
       'server_auth_v1',
       'source_attestation_v1',
       'inbox_only_v1',
+      ...(input.headRepair ? ['mailbox_head_repair_v1'] : []),
     ],
   });
 }

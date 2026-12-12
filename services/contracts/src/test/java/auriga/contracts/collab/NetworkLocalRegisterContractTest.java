@@ -15,7 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** Generated contract and byte transport only; no production authentication or persistence. */
 class NetworkLocalRegisterContractTest {
   @Test
-  void exactlyTwelveUnaryMethodsAndTwentyFiveMessages() {
+  void exactlyThirteenUnaryMethodsAndTwentySevenMessages() {
     var file = NetworkMailboxServiceLocalRegisterRequest.getDescriptor().getFile();
     var service = file.findServiceByName("NetworkMailboxService");
     var names =
@@ -26,6 +26,7 @@ class NetworkLocalRegisterContractTest {
             "ExecutionAdmit",
             "Ready",
             "Head",
+            "PendingHeads",
             "Fetch",
             "Receipt",
             "LocalRegister",
@@ -33,10 +34,10 @@ class NetworkLocalRegisterContractTest {
             "SourceGet",
             "SourceRevoke");
     assertEquals(1, file.getServices().size());
-    assertEquals(25, file.getMessageTypes().size());
+    assertEquals(27, file.getMessageTypes().size());
     assertEquals(
         names, service.getMethods().stream().map(Descriptors.MethodDescriptor::getName).toList());
-    assertEquals(12, NetworkMailboxServiceGrpc.getServiceDescriptor().getMethods().size());
+    assertEquals(13, NetworkMailboxServiceGrpc.getServiceDescriptor().getMethods().size());
     for (var method : NetworkMailboxServiceGrpc.getServiceDescriptor().getMethods()) {
       assertEquals(MethodDescriptor.MethodType.UNARY, method.getType());
     }
@@ -48,7 +49,30 @@ class NetworkLocalRegisterContractTest {
       assertEquals(
           "NetworkMailboxService" + method.getName() + "Response",
           method.getOutputType().getName());
-      assertEquals(method.getName().equals("Head") ? 1 : 2, input.getFields().size());
+      if (method.getName().equals("PendingHeads")) {
+        assertEquals(1, input.getFields().size());
+        var connections = input.findFieldByNumber(1);
+        assertEquals("connections", connections.getName());
+        assertTrue(connections.isRepeated());
+        assertEquals(NetworkMailboxConnection.getDescriptor(), connections.getMessageType());
+        assertEquals(1, method.getOutputType().getFields().size());
+        var indices = method.getOutputType().findFieldByNumber(1);
+        assertEquals("pending_indices", indices.getName());
+        assertTrue(indices.isRepeated());
+        assertEquals(Descriptors.FieldDescriptor.Type.UINT32, indices.getType());
+        continue;
+      }
+      if (method.getName().equals("Ready")) {
+        assertEquals(3, input.getFields().size());
+        var repair = input.findFieldByNumber(3);
+        assertEquals("head_repair", repair.getName());
+        assertEquals(Descriptors.FieldDescriptor.Type.BOOL, repair.getType());
+        assertFalse(repair.isRepeated());
+        assertNull(repair.getContainingOneof());
+        assertEquals(false, repair.getDefaultValue());
+      } else {
+        assertEquals(method.getName().equals("Head") ? 1 : 2, input.getFields().size());
+      }
       var connection = input.findFieldByNumber(1);
       assertEquals("connection", connection.getName());
       assertEquals(NetworkMailboxConnection.getDescriptor(), connection.getMessageType());

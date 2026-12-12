@@ -1,3 +1,4 @@
+import { performance } from 'node:perf_hooks';
 import {
   createNativeHostPort,
   registrationSession,
@@ -49,7 +50,13 @@ export function createDeviceMessaging(options) {
   /** @type {ReturnType<typeof createDurableInbox>|undefined} */ let inbox;
   /** @type {Set<Promise<unknown>>} */ const work = new Set();
   const attempts = createKeyedMutex();
-  let pulling = false;
+  let pulling = false,
+    pendingPull = false,
+    failedPulls = 0;
+  let retryAt = 0,
+    legacyAt = 0;
+  const pushed =
+    ready.required_features?.includes('mailbox_head_repair_v1') === true;
   const current = () => {
     if (closed) throw new Error('messaging retired');
     signal.throwIfAborted();
@@ -151,17 +158,76 @@ export function createDeviceMessaging(options) {
     signal,
     now,
   });
+  // Keep a single dirty bit while a signed page is in flight. A HEAD can
+  // arrive after that page's snapshot was taken, including its final page.
   function pull() {
-    if (closed || pulling || !inbox) return;
+    if (closed || !inbox) return;
+    pendingPull = true;
+    if (pulling || performance.now() < retryAt) return;
     pulling = true;
     track(
-      syncReceivePolicy()
-        .then(() => inbox?.pull())
-        .then(() => {
-          reason = 'ready';
+      (async () => {
+        try {
+          while (pendingPull && !closed) {
+            pendingPull = false;
+            await syncReceivePolicy();
+            current();
+            // An ACK may have been lost after the server advanced its cursor.
+            // Replay the retained receipt even if there will be no more HEADs.
+            if (failedPulls && acceptedWithoutAck()) await inbox?.recover();
+            await inbox?.pull();
+            current();
+            if (acceptedWithoutAck())
+              throw new Error('network.outcome_unknown');
+            reason = 'ready';
+            failedPulls = 0;
+            retryAt = 0;
+            legacyAt = performance.now() + 3000 + Math.random() * 2000;
+          }
+        } catch (error) {
+          pendingPull = true;
+          const backoff = Math.min(
+            30000,
+            1000 * 2 ** Math.min(5, failedPulls++),
+          );
+          retryAt = performance.now() + backoff * (0.5 + Math.random() / 2);
+          throw error;
+        } finally {
+          pulling = false;
+        }
+      })(),
+    );
+  }
+  function acceptedWithoutAck() {
+    // Diagnostics are bounded and may have evicted older delivery failures.
+    return Object.values(ledger.peek().durable?.inbound ?? {}).some(
+      (item) => item.stage === 'accepted',
+    );
+  }
+  let checkingPreference = false;
+  function tick() {
+    if (closed || pulling || performance.now() < retryAt) return;
+    // Old gateways cannot promise notifications. Preserve an idle fallback
+    // until the signed READY result confirms both ends support repair.
+    if (pendingPull || (!pushed && performance.now() >= legacyAt))
+      return pull();
+    if (!networkPreferences || checkingPreference) return;
+    checkingPreference = true;
+    track(
+      networkPreferences()
+        .then((settings) => {
+          if (
+            settings.receiveRevision !== receivePolicy?.preference_revision ||
+            settings.receiveMessages !== receivePolicy?.enabled
+          )
+            pull();
+        })
+        .catch((error) => {
+          pendingPull = true;
+          throw error;
         })
         .finally(() => {
-          pulling = false;
+          checkingPreference = false;
         }),
     );
   }
@@ -544,9 +610,8 @@ export function createDeviceMessaging(options) {
       await inbox.recover();
       current();
       track(outbox.recover());
-      timer = setInterval(pull, 1000);
+      timer = setInterval(tick, 1000);
       timer.unref?.();
-      reason = 'ready';
       pull();
     },
     async snapshot() {
