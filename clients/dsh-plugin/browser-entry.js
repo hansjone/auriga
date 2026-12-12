@@ -18429,14 +18429,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             };
           }, [active, !!View]);
           React.useEffect(() => () => onBadge(0), []);
-          if (!View)
-            return (
-              active &&
-              h(Blocked, {
-                title: t('inbox'),
-                detail: t(failed ? 'failed' : 'loading'),
-              })
-            );
           const request = async (action, input = {}, signal) => {
             if (disposed || shellSignOutFence)
               throw new Error('common.unauthenticated');
@@ -18459,6 +18451,51 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (!response.ok) throw new Error(value.code);
             return value;
           };
+          const available =
+            !shell.statusStale &&
+            !shell.recovering &&
+            shell.platform === 'authenticated';
+          React.useEffect(() => {
+            if (!available) {
+              onBadge(0);
+              return;
+            }
+            if (active) return;
+            const control = new AbortController();
+            let checking = false;
+            async function refresh() {
+              if (document.hidden || checking || control.signal.aborted) return;
+              checking = true;
+              try {
+                const value = await request('unread', {}, control.signal);
+                if (
+                  !control.signal.aborted &&
+                  Number.isInteger(value?.unreadCount)
+                )
+                  onBadge(value.unreadCount);
+              } catch {
+                if (!control.signal.aborted) onBadge(0);
+              } finally {
+                checking = false;
+              }
+            }
+            void refresh();
+            const timer = setInterval(refresh, 60000);
+            document.addEventListener('visibilitychange', refresh);
+            return () => {
+              control.abort();
+              clearInterval(timer);
+              document.removeEventListener('visibilitychange', refresh);
+            };
+          }, [active, available, generation, shell.csrf]);
+          if (!View)
+            return (
+              active &&
+              h(Blocked, {
+                title: t('inbox'),
+                detail: t(failed ? 'failed' : 'loading'),
+              })
+            );
           return h(View, {
             request,
             active,
@@ -18918,10 +18955,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             !!desktop?.required,
           ]);
           React.useEffect(() => {
-            if (local) {
-              setInboxBadge(0);
-              return;
-            }
+            if (local) return;
             let cancelled = false;
             const refreshBadge = () => {
               Promise.resolve()

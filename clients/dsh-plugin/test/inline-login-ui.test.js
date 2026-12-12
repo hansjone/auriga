@@ -332,6 +332,12 @@ async function fixture(http, options = {}) {
       const view = await renderSurface('mailHome', home.type, home.props);
       return renderSurface('mail', view.type, view.props);
     },
+    async grants() {
+      const node = all(await this.renderMail()).find(
+        (n) => n.type?.name === 'Grants',
+      );
+      return renderSurface('grants', node.type, node.props);
+    },
     disposePlugin: dispose,
     remountLauncher: () => clearSurface('settings-launcher'),
     renderLauncher: (props = { wide: true }) =>
@@ -2211,4 +2217,56 @@ test('home status distinguishes automatic recovery, local admission, and residen
   } finally {
     f.close();
   }
+});
+
+test('lost settings response after granting mail access exposes both revocations and never claims off', async (t) => {
+  let enabled = false;
+  const f = await fixture(async (url, init = {}) => {
+    const path = new URL(url).pathname;
+    const ok = (value) => ({ ok: true, json: async () => value });
+    if (path === '/auriga/shell/status')
+      return ok({
+        loggedIn: true,
+        configured: true,
+        connected: true,
+        platform: 'authenticated',
+        csrf: 'csrf',
+        account: {
+          catalogGeneration: 'd'.repeat(64),
+          displayName: '张三',
+          subject: 'me',
+        },
+      });
+    if (path.endsWith('/list')) return ok({ items: [] });
+    if (path.endsWith('/models')) return ok({ models: [] });
+    if (path.endsWith('/settings'))
+      return enabled
+        ? { ok: false, json: async () => ({ code: 'common.unavailable' }) }
+        : ok({ addresses: ['native'] });
+    if (path.endsWith('/authorize'))
+      enabled = !!JSON.parse(init.body).input.address;
+    return ok({});
+  });
+  t.after(() => f.close());
+  all(await f.renderMain())
+    .find((n) => n.type?.name === 'AurigaLayout')
+    .props.onTabChange('inbox');
+  const click = (tree, label) =>
+    all(tree)
+      .find((n) => n.type?.name === 'Action' && text(n) === label)
+      .props.onClick();
+  click(await f.renderMail(), 'Agent 授权');
+  const grants = await f.grants();
+  all(grants)
+    .find((n) => n.type === 'select')
+    .props.onChange({ target: { value: 'native' } });
+  await click(await f.grants(), '授权收发');
+  const lost = await f.grants();
+  assert.equal(enabled, true);
+  assert.doesNotMatch(text(lost), /未开启/);
+  assert.match(text(lost), /无法确认/);
+  assert.match(text(lost), /关闭自动回复/);
+  await click(lost, '撤销授权');
+  assert.equal(enabled, false);
+  assert.match(text(await f.grants()), /未开启/);
 });

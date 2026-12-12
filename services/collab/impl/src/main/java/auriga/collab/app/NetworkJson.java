@@ -36,6 +36,16 @@ public final class NetworkJson {
   private NetworkJson() {}
 
   public static JsonNode parse(byte[] input) {
+    return parseBytes(input, 16384);
+  }
+
+  // Mail allows 8,000 Unicode scalar values. Do not raise the envelope limit
+  // or the individual string limit of any existing message/network path.
+  static JsonNode parseMail(byte[] input) {
+    return parseBytes(input, 32000);
+  }
+
+  private static JsonNode parseBytes(byte[] input, int stringBytes) {
     if (input == null || input.length > MAX_BYTES) fail();
     try {
       return parse(
@@ -44,7 +54,9 @@ public final class NetworkJson {
               .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
               .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
               .decode(java.nio.ByteBuffer.wrap(input))
-              .toString());
+              .toString(),
+          MAX_BYTES,
+          stringBytes);
     } catch (java.nio.charset.CharacterCodingException e) {
       throw new AurigaException(NetworkErrors.PROTOCOL_ERROR);
     }
@@ -56,6 +68,10 @@ public final class NetworkJson {
 
   /** Bounded larger v2 publication containing a complete predecessor proof. */
   public static JsonNode parse(String input, int maximumBytes) {
+    return parse(input, maximumBytes, maximumBytes > MAX_BYTES ? maximumBytes : 16384);
+  }
+
+  private static JsonNode parse(String input, int maximumBytes, int stringBytes) {
     try {
       if (maximumBytes < 1
           || maximumBytes > 1048576
@@ -83,7 +99,7 @@ public final class NetworkJson {
       try (var parser = factory.createParser(input)) {
         JsonNode result = JSON.readTree(parser);
         if (result == null || parser.nextToken() != null) fail();
-        validate(result, 1, new int[] {0}, maximumBytes);
+        validate(result, 1, new int[] {0}, maximumBytes, stringBytes);
         return result;
       }
     } catch (AurigaException e) {
@@ -99,7 +115,8 @@ public final class NetworkJson {
 
   public static String canonical(JsonNode value, int maximumBytes) {
     if (maximumBytes < 1 || maximumBytes > 1048576) fail();
-    validate(value, 1, new int[] {0}, maximumBytes);
+    validate(
+        value, 1, new int[] {0}, maximumBytes, maximumBytes > MAX_BYTES ? maximumBytes : 16384);
     StringBuilder out = new StringBuilder();
     append(value, out);
     if (out.toString().getBytes(StandardCharsets.UTF_8).length > maximumBytes) fail();
@@ -126,7 +143,8 @@ public final class NetworkJson {
     return JSON.createObjectNode();
   }
 
-  private static void validate(JsonNode n, int depth, int[] values, int maximumBytes) {
+  private static void validate(
+      JsonNode n, int depth, int[] values, int maximumBytes, int stringBytes) {
     boolean large = maximumBytes > MAX_BYTES;
     if (n == null || depth > 16 || ++values[0] > (large ? 131072 : 8192)) fail();
     if (n.isObject()) {
@@ -134,14 +152,13 @@ public final class NetworkJson {
       for (var entry : n.properties()) {
         if (entry.getKey().getBytes(StandardCharsets.UTF_8).length > 16384) fail();
         unicode(entry.getKey());
-        validate(entry.getValue(), depth + 1, values, maximumBytes);
+        validate(entry.getValue(), depth + 1, values, maximumBytes, stringBytes);
       }
     } else if (n.isArray()) {
       if (n.size() > (large ? 65536 : 256)) fail();
-      for (var item : n) validate(item, depth + 1, values, maximumBytes);
+      for (var item : n) validate(item, depth + 1, values, maximumBytes, stringBytes);
     } else if (n.isString()) {
-      if (n.asString().getBytes(StandardCharsets.UTF_8).length > (large ? maximumBytes : 16384))
-        fail();
+      if (n.asString().getBytes(StandardCharsets.UTF_8).length > stringBytes) fail();
       unicode(n.asString());
     } else if (n.isNumber()) {
       if (!n.isIntegralNumber()

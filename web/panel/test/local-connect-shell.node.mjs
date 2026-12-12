@@ -756,9 +756,11 @@ test('local connection state drives the real shell entry and system address sett
               },
               capabilities: { consent: legacyConsent },
               csrf: 'local-csrf',
-              account: { subject: 'alice' },
+              account: { subject: 'alice', catalogGeneration: 'c'.repeat(64) },
             })
-          : response(200, localBoot(connected)),
+          : String(url).includes('/auriga/shell/mail/')
+            ? response(200, { items: [], unreadCount: 0 })
+            : response(200, localBoot(connected)),
       {
         url: 'http://127.0.0.1:12345/',
         async consentFetch(_url, init) {
@@ -862,7 +864,12 @@ test('local connection state drives the real shell entry and system address sett
       tabs[4].click();
       await flush();
       await flush();
-      assert.match(main.root.textContent, /邮件收发待接入消息网络/);
+      const mail = main.root.querySelector('.auriga-mail');
+      assert.ok(mail);
+      assert.match(mail.textContent, /收件箱/);
+      assert.match(mail.textContent, /写信/);
+      assert.match(mail.textContent, /收信默认不会启动模型/);
+      assert.match(mail.textContent, /Agent 授权/);
       assert.equal(main.root.querySelector('.auriga-consent'), null);
       assert.equal(consentReads, readsBeforeMail);
       tabs[3].click();

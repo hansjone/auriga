@@ -124,6 +124,7 @@ public class NetworkMailController {
             body.has("replyTo") ? uuid(text(body, "replyTo", 36)) : null,
             flag(body, "viaAgent", false),
             flag(body, "autoReply", false));
+    require(!letter.subject().contains("\r") && !letter.subject().contains("\n"));
     var page = authorize(letter.recipient().toString(), "", "", 1);
     if (page.getItemsCount() != 1) throw new AurigaException(CommonErrors.FORBIDDEN);
     return response(mail.send(page.getActor(), page.getItems(0), letter));
@@ -135,7 +136,7 @@ public class NetworkMailController {
 
   private static JsonNode parse(byte[] input, Set<String> allowed) {
     try {
-      var body = NetworkJson.parse(input);
+      var body = NetworkJson.parseMail(input);
       require(body.isObject() && allowed.containsAll(body.propertyNames()));
       return body;
     } catch (AurigaException error) {
@@ -158,7 +159,11 @@ public class NetworkMailController {
 
   private static void validateText(String value, int max) {
     require(
-        value.indexOf(0) < 0 && !value.isBlank() && value.codePointCount(0, value.length()) <= max);
+        value.indexOf(0) < 0
+            && value
+                .codePoints()
+                .anyMatch(c -> !(c >= 9 && c <= 13 || c == 0xfeff || Character.isSpaceChar(c)))
+            && value.codePointCount(0, value.length()) <= max);
   }
 
   private static UUID uuid(String value) {

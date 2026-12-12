@@ -94,6 +94,10 @@ const labels = {
     '自动回复已暂停。请检查收件箱和已发送，核对后可重新开启。',
     'Auto-reply stopped. Check your inbox and sent mail before enabling it again.',
   ],
+  unknownGrants: [
+    '授权状态暂时无法确认，之前的授权可能仍然生效。可刷新或直接撤销。',
+    'Authorization status is unknown. Previous grants may still be active. Refresh or revoke them now.',
+  ],
   off: ['未开启', 'Off'],
   enabled: ['已开启', 'Enabled'],
   modelsMissing: ['暂无可用模型', 'No model available'],
@@ -259,6 +263,7 @@ export function createMailUI(React, Action) {
         const settings = await request('settings');
         setState(settings);
       } catch (e) {
+        setState(null);
         setError(errorText(t, e));
       } finally {
         running.current = false;
@@ -279,12 +284,12 @@ export function createMailUI(React, Action) {
       return () => controller.abort();
     }, [active, refresh]);
     useEffect(() => {
-      if (!active || (!state?.authorized && !state?.automatic)) return;
+      if (!active || (state && !state.authorized && !state.automatic)) return;
       const id = setInterval(() => {
         if (!running.current) void load();
       }, 30000);
       return () => clearInterval(id);
-    }, [active, !!state?.authorized, !!state?.automatic]);
+    }, [active, !!state, !!state?.authorized, !!state?.automatic]);
     const selector = (label, items, value, update) =>
       h(
         'label',
@@ -305,6 +310,24 @@ export function createMailUI(React, Action) {
         button(t('refresh'), () => setRefresh((value) => value + 1), busy),
       ),
       notice(error, true),
+      !state &&
+        (busy
+          ? t('wait')
+          : stack(
+              notice(t('unknownGrants'), true),
+              flex(
+                button(
+                  t('stop'),
+                  () => load('authorize', { address: null }),
+                  busy,
+                ),
+                button(
+                  t('disable'),
+                  () => load('automatic', { senderId: null }),
+                  busy,
+                ),
+              ),
+            )),
       state &&
         h(
           'section',
@@ -454,6 +477,13 @@ export function createMailUI(React, Action) {
       if (active && mode === 'list' && !pending.current)
         void show(folder, history);
     }, [active]);
+    useEffect(() => {
+      if (!active || mode !== 'list' || !inbox || history.length) return;
+      const id = setInterval(() => {
+        if (!pending.current && !document.hidden) void show('inbox');
+      }, 60000);
+      return () => clearInterval(id);
+    }, [active, mode, inbox, history.length]);
     useEffect(
       () => () => {
         pending.current?.abort();

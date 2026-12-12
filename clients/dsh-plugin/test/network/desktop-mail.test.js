@@ -426,3 +426,12 @@ test('manual tool dispatch and isolated model generation recheck the owner after
   assert.equal(f.by('createAiChatCompletion').length, 0);
   assert.equal(f.by('sendMail').length, 0);
 });
+
+test('passive badge returns only a count and cannot fetch a body or run a model', async (t) => {
+  const f = fixture(t);
+  assert.deepEqual(await f.expect('unread', {}), { unreadCount: 1 });
+  assert.deepEqual(
+    f.calls.map((c) => c.op),
+    ['listMail'],
+  );
+});

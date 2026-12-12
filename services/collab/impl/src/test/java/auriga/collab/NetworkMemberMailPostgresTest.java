@@ -27,6 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 @ExtendWith(PostgresExtension.class)
 class NetworkMemberMailPostgresTest {
   static NetworkMemberMail mail;
+  static TenantTransactionManager manager;
   final UUID tenant = UUID.randomUUID(),
       a = UUID.randomUUID(),
       b = UUID.randomUUID(),
@@ -45,7 +46,8 @@ class NetworkMemberMailPostgresTest {
                 .locations("classpath:db/collab")
                 .load())
         .migrate();
-    mail = new NetworkMemberMail(new TenantTransactionManager(roles.runtime().dataSource()));
+    manager = new TenantTransactionManager(roles.runtime().dataSource());
+    mail = new NetworkMemberMail(manager);
   }
 
   NetworkMailMember person(UUID id) {
@@ -142,11 +144,45 @@ class NetworkMemberMailPostgresTest {
                         input
                             .replace(b.toString(), other.toString())
                             .getBytes(StandardCharsets.UTF_8)));
+            for (String blank : List.of("\u00A0", "\uFEFF", "\u202F")) {
+              assertThrows(
+                  AurigaException.class,
+                  () ->
+                      controller.send(
+                          input.replace("Topic", blank).getBytes(StandardCharsets.UTF_8)));
+              assertThrows(
+                  AurigaException.class,
+                  () ->
+                      controller.send(
+                          input.replace("private", blank).getBytes(StandardCharsets.UTF_8)));
+            }
+            for (String unit : List.of("文", "🌟")) {
+              var full =
+                  input
+                      .replace("private", unit.repeat(8000))
+                      .replace("Topic", unit.repeat(160))
+                      .replaceFirst("[a-f0-9-]{36}", UUID.randomUUID().toString());
+              assertThrows(
+                  AurigaException.class,
+                  () -> NetworkJson.parse(full.getBytes(StandardCharsets.UTF_8)));
+              assertThrows(
+                  AurigaException.class,
+                  () ->
+                      controller.send(
+                          full.replace(unit.repeat(8000), unit.repeat(8001))
+                              .getBytes(StandardCharsets.UTF_8)));
+              var receipt = controller.send(full.getBytes(StandardCharsets.UTF_8)).getBody();
+              assertEquals(
+                  unit.repeat(8000),
+                  mail.read(b, UUID.fromString(receipt.path("id").asString()), false)
+                      .path("text")
+                      .asString());
+            }
             var result = controller.send(bytes);
             assertEquals("no-store", result.getHeaders().getCacheControl());
             assertEquals(result.getBody(), controller.send(bytes).getBody());
-            assertEquals(1, controller.list("sent", null, 20).getBody().path("items").size());
-            assertEquals(1, mail.list(b, true, null, 20).path("unreadCount").asInt());
+            assertEquals(3, controller.list("sent", null, 20).getBody().path("items").size());
+            assertEquals(3, mail.list(b, true, null, 20).path("unreadCount").asInt());
           });
     } finally {
       SecurityContextHolder.clearContext();
@@ -201,6 +237,54 @@ class NetworkMemberMailPostgresTest {
           assertEquals(0, mail.list(b, true, null, 10).path("items").size());
           assertThrows(AurigaException.class, () -> mail.read(b, id, true));
         });
+  }
+
+  @Test
+  void inboxCheckpointCannotOvertakeUncommittedMailFromAnotherSender() throws Exception {
+    try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+      var inserted = new CountDownLatch(1);
+      var release = new CountDownLatch(1);
+      var first =
+          pool.submit(
+              () ->
+                  TenantContext.call(
+                      tenant,
+                      () ->
+                          new org.springframework.transaction.support.TransactionTemplate(manager)
+                              .execute(
+                                  s -> {
+                                    var row = send(a, letter(b, null, false, false));
+                                    inserted.countDown();
+                                    try {
+                                      assertTrue(release.await(15, TimeUnit.SECONDS));
+                                    } catch (InterruptedException e) {
+                                      throw new AssertionError(e);
+                                    }
+                                    return row.path("id").asString();
+                                  })));
+      assertTrue(inserted.await(10, TimeUnit.SECONDS));
+      var second =
+          pool.submit(
+              () ->
+                  TenantContext.call(
+                      tenant,
+                      () -> send(other, letter(b, null, false, false)).path("id").asString()));
+      try {
+        assertThrows(TimeoutException.class, () -> second.get(400, TimeUnit.MILLISECONDS));
+        TenantContext.run(
+            tenant, () -> assertEquals(0, mail.list(b, true, null, 20).path("items").size()));
+      } finally {
+        release.countDown();
+      }
+      String old = first.get(10, TimeUnit.SECONDS), recent = second.get(10, TimeUnit.SECONDS);
+      TenantContext.run(
+          tenant,
+          () -> {
+            var rows = mail.list(b, true, null, 20).path("items");
+            assertEquals(recent, rows.get(0).path("id").asString());
+            assertEquals(old, rows.get(1).path("id").asString());
+          });
+    }
   }
 
   @Test

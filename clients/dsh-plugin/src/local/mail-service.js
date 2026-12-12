@@ -79,6 +79,13 @@ export function mailbox(broker, ownerId, check) {
      * @param {{requestId:string,autoReply?:boolean}} [agent] */
     async perform(action, input, agent) {
       check();
+      if (action === 'unread') {
+        fields(input, []);
+        const result = await receive(
+          broker.call('listMail', { folder: 'inbox', limit: 1 }, options),
+        );
+        return { unreadCount: result.unreadCount };
+      }
       if (action === 'list' || action === 'contacts') {
         const contacts = action === 'contacts';
         fields(input, [contacts ? 'query' : 'folder', 'cursor']);

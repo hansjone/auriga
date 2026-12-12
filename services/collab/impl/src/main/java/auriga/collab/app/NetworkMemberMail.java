@@ -91,12 +91,21 @@ public final class NetworkMemberMail {
                   tenant,
                   sender);
           if (recent == null || recent >= 30) throw new AurigaException(CommonErrors.RATE_LIMITED);
+          // Publish incoming messages in commit order across different senders.
+          // A poller uses the first visible row as its checkpoint. Use a separate
+          // lock namespace from sender budgets, also for reciprocal messages.
+          jdbc.queryForList(
+              "SELECT pg_advisory_xact_lock(?,hashtext(?))",
+              0x4D41494C,
+              tenant + "/" + letter.recipient());
           var saved =
               jdbc.queryForList(
                   """
         INSERT INTO collab.network_member_mail(id,tenant_id,sender_id,recipient_id,request_id,sender_name,
-          recipient_name,subject,body_text,reply_to,via_agent,auto_reply)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id,created_at
+          recipient_name,subject,body_text,reply_to,via_agent,auto_reply,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,GREATEST(clock_timestamp(),
+            (SELECT max(created_at) + interval '1 microsecond' FROM collab.network_member_mail
+             WHERE tenant_id=? AND recipient_id=?))) ON CONFLICT DO NOTHING RETURNING id,created_at
         """,
                   UuidV7.next(),
                   tenant,
@@ -109,7 +118,9 @@ public final class NetworkMemberMail {
                   letter.text(),
                   letter.replyTo(),
                   letter.agent(),
-                  letter.automatic());
+                  letter.automatic(),
+                  tenant,
+                  letter.recipient());
           if (saved.size() != 1) throw new AurigaException(CommonErrors.CONFLICT);
           return receipt(saved.getFirst());
         });
