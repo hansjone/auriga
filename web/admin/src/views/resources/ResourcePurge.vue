@@ -167,7 +167,7 @@ async function confirm() {
           />
         </label>
       </template>
-      <div class="resource-workbench__actions">
+      <div class="purge-actions">
         <ElButton :disabled="busy" @click="close">{{ t('cancel') }}</ElButton>
         <ElButton
           v-if="!preview || preview.reasons.length"
@@ -195,5 +195,22 @@ async function confirm() {
   display: grid;
   gap: 12px;
   overflow-wrap: anywhere;
+}
+.purge-form p {
+  margin: 0;
+}
+.purge-form label {
+  display: grid;
+  gap: 6px;
+}
+.purge-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.purge-actions .el-button + .el-button {
+  margin-left: 0;
 }
 </style>
