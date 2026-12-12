@@ -150,7 +150,8 @@ const selectedFile = computed(
 
 const comparableVersions = computed(() =>
   versions.value.filter(
-    (v) => v.id !== selected.value?.id && !cleanup.removed(v.id),
+    (v) =>
+      v.id !== selected.value?.id && !v.filesRetired && !cleanup.removed(v.id),
   ),
 );
 
@@ -802,7 +803,7 @@ async function changePageSize(size: number) {
 async function loadFiles() {
   const v = selected.value;
   if (!v || !['skill', 'plugin'].includes(v.kind)) return;
-  if (cleanup.removed(v.id)) {
+  if (v.filesRetired || cleanup.removed(v.id)) {
     fileState.value = 'unavailable';
     previewError.value = t('filesUnavailable');
     return;
@@ -848,7 +849,14 @@ function openCompare() {
 async function runCompare() {
   const v = selected.value;
   const baseId = compareBaseId.value.trim();
-  if (!v || !baseId || cleanup.removed(v.id) || cleanup.removed(baseId)) return;
+  if (
+    !v ||
+    !baseId ||
+    v.filesRetired ||
+    cleanup.removed(v.id) ||
+    cleanup.removed(baseId)
+  )
+    return;
   const e = ++previewEpoch;
   previewLoading.value = true;
   previewError.value = '';
@@ -1072,6 +1080,7 @@ onBeforeUnmount(() => {
             </div>
             <ElButton
               v-if="
+                !selected.filesRetired &&
                 selected.manifest.artifacts.length > 0 &&
                 !cleanup.removed(selected.id)
               "
@@ -1305,7 +1314,9 @@ onBeforeUnmount(() => {
         <div class="resource-versions-toolbar">
           <ElButton
             :disabled="
-              comparableVersions.length < 1 || cleanup.removed(selected.id)
+              comparableVersions.length < 1 ||
+              selected.filesRetired ||
+              cleanup.removed(selected.id)
             "
             :title="
               comparableVersions.length < 1 ? t('noCompareVersions') : undefined
@@ -1369,6 +1380,7 @@ onBeforeUnmount(() => {
                 </ElButton>
                 <ElButton
                   v-if="
+                    !row.filesRetired &&
                     (row as CatalogVersion).manifest.artifacts.length > 0 &&
                     !cleanup.removed(row.id)
                   "

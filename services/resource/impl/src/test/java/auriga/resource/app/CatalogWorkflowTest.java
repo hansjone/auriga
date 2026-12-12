@@ -318,6 +318,7 @@ class CatalogWorkflowTest {
             var history = catalog.detail(admin, old.pkg, old.version, false);
             assertEquals("withdrawn", history.path("state").asString());
             assertTrue(history.has("resourceEnvelope"));
+            assertTrue(history.path("filesRetired").asBoolean());
           }
           assertEquals(
               1, cleanupItem(after, third).path("files").get(0).path("references").asInt());

@@ -1717,6 +1717,8 @@ export interface components {
     };
     /** @description Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable. */
     UnifiedVersion: {
+      /** @description Set once file cleanup has been accepted. The signed release metadata remains available for audit, but downloads are disabled. */
+      readonly filesRetired?: boolean;
       /**
        * Format: uuid
        * @description Latest review record for this version. Load authorized review evidence and verify exact version identity, revision and digest before publication.

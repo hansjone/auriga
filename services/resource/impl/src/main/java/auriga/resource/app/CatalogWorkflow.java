@@ -434,6 +434,7 @@ public final class CatalogWorkflow {
         n.put("changeNotes", changeNotes);
     }
     n.set("manifest", json(v, "manifest"));
+    if (extended && v.get("cleanup_state") != null) n.put("filesRetired", true);
     if (v.get("review_id") != null) n.put("reviewId", v.get("review_id").toString());
     n.set(
         "risk",
