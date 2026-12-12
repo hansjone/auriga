@@ -98,7 +98,7 @@ const pem = (der) =>
     .join('\n')}\n-----END CERTIFICATE-----\n`;
 
 /**
- * Root CA -> intermediate CA -> test DNS leaf, all ECDSA P-256.
+ * Root CA -> intermediate CA -> test leaf, all ECDSA P-256.
  * `rootPem` is the only thing a client needs to trust.
  */
 export function createTestPki(dnsName = 'localhost') {

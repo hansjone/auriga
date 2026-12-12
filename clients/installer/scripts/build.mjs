@@ -10,7 +10,7 @@ import {
 } from '../runtime/platform-site-trust.mjs';
 import {
   readBoundedJsonFile,
-  validateProxyConfig,
+  validateBundledProxyConfig,
 } from '../runtime/network-proxy.mjs';
 /**
  * Build the Desktop installer package.
@@ -700,10 +700,8 @@ export async function build(args, expectedTools) {
   }
   if (args['default-proxy-file']) {
     const proxyFile = resolve(String(args['default-proxy-file']));
-    defaultsPayload.networkProxy = validateProxyConfig(
+    defaultsPayload.networkProxy = validateBundledProxyConfig(
       readBoundedJsonFile(proxyFile),
-      null,
-      { allowCredentials: false },
     );
   }
   if (Object.keys(defaultsPayload).length > 0) {
@@ -832,6 +830,10 @@ export async function build(args, expectedTools) {
       const file = join(payload, 'auriga', 'tray', name);
       if (existsSync(file)) chmodSync(file, 0o755);
     }
+    cpSync(
+      join(installerDir, 'linux/strict-proxy/guard.py'),
+      join(payload, 'auriga/runtime/strict-linux-guard.py'),
+    );
     const png = resolve(installerDir, '../../assets/brand/auriga-dsh.png');
     if (existsSync(png)) {
       cpSync(png, join(payload, 'auriga', 'launcher', 'auriga.png'));
