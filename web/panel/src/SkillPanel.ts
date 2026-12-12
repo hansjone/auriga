@@ -550,7 +550,6 @@ export class SkillPanel {
     card: HTMLElement,
     row?: Installation,
     packageId?: string,
-    versionId?: string,
     compactPack?: Package,
     fallbackDetail?: string,
   ) {
@@ -606,11 +605,7 @@ export class SkillPanel {
     const id = packageId ?? row?.resource.identity.packageId;
     if (!id) return;
     const local = this.#pluginActionErrors.get(id);
-    if (
-      !local ||
-      (versionId && local.versionId && local.versionId !== versionId)
-    )
-      return;
+    if (!local) return;
     // Keep upgrade/action failures until retry, success for that version, or
     // the server itself reports failed — do not clear when the row stays applied.
     if (
@@ -3487,7 +3482,6 @@ export class SkillPanel {
       installedRow,
       pack.id,
       undefined,
-      undefined,
       bundleErrorDetail,
     );
 
@@ -4004,11 +3998,6 @@ export class SkillPanel {
       if (time) identity.append(element('span', time, 'resource-version-time'));
       head.append(identity, toggle);
       row.append(head);
-      if (
-        installed?.resource.identity.versionId === version.id ||
-        this.#pluginActionErrors.get(pack.id)?.versionId === version.id
-      )
-        this.pluginFailure(row, installed, pack.id, version.id);
       if (expanded) row.append(this.versionExpanded(pack, version));
       list.append(row);
     }
@@ -5532,7 +5521,7 @@ export class SkillPanel {
             ),
             tags,
           );
-          this.pluginFailure(feedback, row, pack.id, undefined, pack);
+          this.pluginFailure(feedback, row, pack.id, pack);
           if (
             this.resourceKind(pack) === 'skill' &&
             this.sharedAvailable === false &&

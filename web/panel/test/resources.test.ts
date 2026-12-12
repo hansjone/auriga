@@ -4714,3 +4714,39 @@ it('distinguishes installed plugin builds with equal version precedence', async 
   expect(current[0]?.element?.querySelector('strong')?.textContent).toBe(local);
   expect(w.find('.resource-version-install').exists()).toBe(false);
 });
+
+it.each([
+  ['plugin', 'plugin_install_disk_full', 'Clean orphan cache'],
+  ['skill', 'apply_failed', 'Clear stale failures'],
+] as const)(
+  'keeps %s repair controls in the overview and out of history',
+  async (kind, reason, repair) => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn() } });
+    const f = fixture(kind, { identity: desktopOwner });
+    f.row.state = 'failed';
+    Object.assign(f.row, {
+      [kind + 'Failure']: { reason, trace_id: 'a'.repeat(32) },
+    });
+    const w = await render(kind, f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    expect(w.get('.resource-detail-main').text()).toContain(repair);
+    await click(w, 'Versions');
+    expect(
+      w.findAll('.resource-version-row button').map((b) => b.text()),
+    ).toEqual(['Details']);
+    await w.get('.resource-version-toggle').trigger('click');
+    expect(
+      w.findAll('.resource-version-row button').map((b) => b.text()),
+    ).toEqual(['Hide']);
+    expect(
+      f.requests.some(
+        ({ path }) => path === 'catalog/repair' || path === 'catalog/actions',
+      ),
+    ).toBe(false);
+    await click(w, 'Overview');
+    expect(w.get('.resource-detail-main').text()).toContain(repair);
+  },
+);
