@@ -329,26 +329,40 @@ class CatalogWorkflowTest {
           assertEquals(kind.equals("skill") ? 2 : 1, preview.path("versionCount").asInt());
           assertEquals(u.payload.length, preview.path("reclaimableBytes").asLong());
           assertTrue(preview.path("reasons").isEmpty());
+          var withoutPublish =
+              new AurigaPrincipal(
+                  GENERAL.toString(),
+                  TENANT,
+                  PrincipalType.USER,
+                  TokenContext.ADMIN,
+                  "test",
+                  null,
+                  "member",
+                  List.of(),
+                  Set.of(ResourceAccess.READ),
+                  clock.instant(),
+                  null,
+                  "test");
+          assertError(CommonErrors.FORBIDDEN, () -> purge(withoutPublish, u.pkg, preview, key()));
           assertError(
               CommonErrors.PRECONDITION_FAILED, () -> purge(actor(AUTHOR), u.pkg, preview, key()));
           var wrong = (ObjectNode) preview.deepCopy();
           wrong.put("name", "incorrect");
           assertError(CommonErrors.VALIDATION_FAILED, () -> purge(admin, u.pkg, wrong, key()));
           advance(601);
-          assertError(CommonErrors.STEP_UP_REQUIRED, () -> purge(admin, u.pkg, preview, key()));
+          assertFalse(admin.steppedUpWithin(Duration.ofMinutes(10), clock.instant()));
           var request = key();
-          var fresh = actor(PUBLISHER);
           var real = store;
           try {
             store = null;
-            assertEquals(1, purge(fresh, u.pkg, preview, request).path("pendingFiles").asInt());
+            assertEquals(1, purge(admin, u.pkg, preview, request).path("pendingFiles").asInt());
           } finally {
             store = real;
           }
-          assertError(CommonErrors.NOT_FOUND, () -> catalog.detail(fresh, u.pkg, null, false));
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.detail(admin, u.pkg, null, false));
           assertError(
               CommonErrors.NOT_FOUND,
-              () -> catalog.download(fresh, u.pkg, u.version, "payload", false));
+              () -> catalog.download(admin, u.pkg, u.version, "payload", false));
           var newPack =
               catalog.create(
                   actor(AUTHOR),
@@ -359,7 +373,7 @@ class CatalogWorkflowTest {
                   key(),
                   "\"0\"");
           assertNotEquals(u.pkg, uuid(newPack, "id"));
-          assertEquals(u.pkg, uuid(purge(fresh, u.pkg, preview, request), "packageId"));
+          assertEquals(u.pkg, uuid(purge(admin, u.pkg, preview, request), "packageId"));
           assertEquals(
               newPack.path("id"),
               catalog.detail(actor(AUTHOR), uuid(newPack, "id"), null, false).path("id"));

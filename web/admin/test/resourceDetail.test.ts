@@ -377,7 +377,7 @@ const confirmPurge = '[data-testid="purge-confirm"]';
 const input = 'input[data-testid="purge-name"]';
 const refresh = '[data-testid="purge-refresh"]';
 
-it('requires an exact name and replays the archived Skill purge with the same preconditions after step-up', async () => {
+it('submits a single archived Skill purge after exact-name confirmation', async () => {
   vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'purgePreview').mockResolvedValue(snapshot);
   const view = await setup(true, [{ ...version, state: 'withdrawn' }], {
@@ -394,14 +394,7 @@ it('requires an exact name and replays the archived Skill purge with the same pr
   expect(view.text()).toContain('独立审计记录仍会保留');
   expect(view.text()).toContain('预计释放 1 KiB');
   const execute = vi
-    .spyOn(apiClient, 'request')
-    .mockRejectedValueOnce(
-      new ApiError({
-        status: 403,
-        code: 'iam.step_up_required',
-        title: 'Verify',
-      }),
-    )
+    .spyOn(apiClient, 'post')
     .mockResolvedValue({ packageId: pack.id, pendingFiles: 2 });
   for (const value of [pack.name + ' ', pack.name.toUpperCase()]) {
     await view.get(input).setValue(value);
@@ -414,19 +407,17 @@ it('requires an exact name and replays the archived Skill purge with the same pr
     await view.get(input).setValue(pack.name);
     await view.get(confirmPurge).trigger('click');
     await flushPromises();
-    expect(verify).toHaveBeenCalledTimes(1);
-    expect(execute).toHaveBeenCalledTimes(2);
-    const [path, init] = execute.mock.calls[0]!;
+    expect(verify).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
+    const [path, body, init] = execute.mock.calls[0]!;
     expect(path).toBe('/api/resource/v1/admin/catalog/packages/p1/purge');
-    expect(init!.method).toBe('POST');
-    expect(JSON.parse(String(init!.body))).toEqual({
+    expect(body).toEqual({
       name: pack.name,
       token: purgeSnapshot.token,
     });
     const headers = new Headers(init!.headers);
     expect(headers.get('If-Match')).toBe(snapshot.etag);
     expect(headers.get('Idempotency-Key')).toMatch(/^[a-f0-9-]{36}$/);
-    expect(execute.mock.calls[1]![1]).toBe(init);
     expect(view.vm.$route.path).toBe('/resources/skills');
   } finally {
     unbind();

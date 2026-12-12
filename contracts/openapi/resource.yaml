@@ -157,7 +157,7 @@
         "tags": [
           "Resource"
         ],
-        "description": "Permanently remove the package, all versions and inactive references, freeing its name. Requires the exact current name, snapshot and recent verification. Independent audit and revocation records survive. Unreferenced objects are reclaimed after commit with persistent retries.",
+        "description": "Permanently remove the package, all versions and inactive references, freeing its name. Requires the exact current name and snapshot. Independent audit and revocation records survive. Unreferenced objects are reclaimed after commit with persistent retries.",
         "x-permission": "resource.versions.publish",
         "x-error-codes": [
           "common.unauthenticated",
@@ -169,12 +169,10 @@
           "common.rate_limited",
           "common.unavailable",
           "common.internal",
-          "resource.state_conflict",
-          "iam.step_up_required"
+          "resource.state_conflict"
         ],
         "x-events": [],
         "x-admin-only": true,
-        "x-step-up-max-age-seconds": 600,
         "parameters": [
           {
             "name": "packageId",
