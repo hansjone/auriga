@@ -1,5 +1,4 @@
 import type { components } from '../../../shared/src/generated/resource';
-import { requestStepUp, withStepUp } from './stepUp';
 import { ApiError } from '@auriga/shared';
 import { apiClient, readResource } from '../api';
 import type { CatalogKind } from './resourceCatalogUpload';
@@ -85,7 +84,7 @@ export const resourceCatalogApi = {
     key: string,
     signal: AbortSignal,
   ) =>
-    withStepUp(apiClient, requestStepUp).post<S['ResourcePurgeResult']>(
+    apiClient.post<S['ResourcePurgeResult']>(
       `${admin}/packages/${id(p)}/purge`,
       body,
       { headers: headers(`"${body.token}"`, key), signal },

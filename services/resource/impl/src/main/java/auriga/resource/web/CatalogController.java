@@ -160,7 +160,6 @@ public class CatalogController {
 
   @PostMapping("/admin/catalog/packages/{p}/purge")
   @RequiresPermission("resource.versions.publish")
-  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> purge(@PathVariable UUID p, HttpServletRequest request) {
     var fields = Set.of("name", "token");
     var body = read(request, fields, fields);

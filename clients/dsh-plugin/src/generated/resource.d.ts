@@ -9,7 +9,7 @@ export interface paths {
     /** @description Preview permanent deletion of one visible plugin or skill, including archived packages and every version. A non-empty reasons list prevents deletion. Counts and storage estimates are package-wide. */
     get: operations['UnifiedPreviewPackagePurge'];
     put?: never;
-    /** @description Permanently remove the package, all versions and inactive references, freeing its name. Requires the exact current name, snapshot and recent verification. Independent audit and revocation records survive. Unreferenced objects are reclaimed after commit with persistent retries. */
+    /** @description Permanently remove the package, all versions and inactive references, freeing its name. Requires the exact current name and snapshot. Independent audit and revocation records survive. Unreferenced objects are reclaimed after commit with persistent retries. */
     post: operations['UnifiedExecutePackagePurge'];
     delete?: never;
     options?: never;
