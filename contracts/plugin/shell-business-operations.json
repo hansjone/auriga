@@ -903,6 +903,90 @@
       "scope": "auriga.connect"
     },
     {
+      "operation": "listMailContacts",
+      "method": "get",
+      "route": "/api/collab/v2/network/mail/contacts",
+      "source": "openapi/network-mail.yaml",
+      "permission": "auriga.connect.collab.use",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_listMailContacts",
+      "output": "ShellAuthOutput_listMailContacts",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "listMail",
+      "method": "get",
+      "route": "/api/collab/v2/network/mail",
+      "source": "openapi/network-mail.yaml",
+      "permission": "auriga.connect.collab.use",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_listMail",
+      "output": "ShellAuthOutput_listMail",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "sendMail",
+      "method": "post",
+      "route": "/api/collab/v2/network/mail",
+      "source": "openapi/network-mail.yaml",
+      "permission": "auriga.connect.collab.use",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_sendMail",
+      "output": "ShellAuthOutput_sendMail",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "readMail",
+      "method": "post",
+      "route": "/api/collab/v2/network/mail/read",
+      "source": "openapi/network-mail.yaml",
+      "permission": "auriga.connect.collab.use",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_readMail",
+      "output": "ShellAuthOutput_readMail",
+      "scope": "auriga.connect"
+    },
+    {
       "operation": "createAiChatCompletionStream",
       "method": "post",
       "route": "/ai/v1/chat/completions",

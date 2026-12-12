@@ -618,6 +618,26 @@ export interface components {
           }
         | {
             /** @constant */
+            operation: 'listMailContacts';
+            input: components['schemas']['ShellAuthInput_listMailContacts'];
+          }
+        | {
+            /** @constant */
+            operation: 'listMail';
+            input: components['schemas']['ShellAuthInput_listMail'];
+          }
+        | {
+            /** @constant */
+            operation: 'sendMail';
+            input: components['schemas']['ShellAuthInput_sendMail'];
+          }
+        | {
+            /** @constant */
+            operation: 'readMail';
+            input: components['schemas']['ShellAuthInput_readMail'];
+          }
+        | {
+            /** @constant */
             operation: 'createAiChatCompletionStream';
             input: components['schemas']['ShellAuthInput_createAiChatCompletionStream'];
           }
@@ -1020,6 +1040,34 @@ export interface components {
           /** Format: uuid */
           requestId: string;
           /** @constant */
+          operation: 'listMailContacts';
+          output: components['schemas']['ShellAuthOutput_listMailContacts'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'listMail';
+          output: components['schemas']['ShellAuthOutput_listMail'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'sendMail';
+          output: components['schemas']['ShellAuthOutput_sendMail'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'readMail';
+          output: components['schemas']['ShellAuthOutput_readMail'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
           operation: 'createAiChatCompletionStream';
           output: components['schemas']['ShellAuthOutput_createAiChatCompletionStream'];
         }
@@ -1235,6 +1283,10 @@ export interface components {
             | 'listAiModels'
             | 'createAiChatCompletion'
             | 'listNetworkSystems'
+            | 'listMailContacts'
+            | 'listMail'
+            | 'sendMail'
+            | 'readMail'
             | 'createAiChatCompletionStream'
             | 'team_initialize'
             | 'team_list_tools'
@@ -2265,6 +2317,45 @@ export interface components {
       /** @default 50 */
       limit: number;
       cursor?: string;
+    };
+    ShellAuthInput_listMailContacts: {
+      query?: string;
+      /** @default 20 */
+      limit: number;
+      cursor?: string;
+    };
+    ShellAuthInput_listMail: {
+      /** @enum {string} */
+      folder: 'inbox' | 'sent';
+      /** @default 20 */
+      limit: number;
+      cursor?: string;
+    };
+    ShellAuthopenapi_network_mail_yaml_components_schemas_Subject: string;
+    ShellAuthopenapi_network_mail_yaml_components_schemas_MailText: string;
+    ShellAuthopenapi_network_mail_yaml_components_schemas_SendMail: {
+      /** Format: uuid */
+      requestId: string;
+      /** Format: uuid */
+      recipientId: string;
+      subject: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_Subject'];
+      text: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_MailText'];
+      /** Format: uuid */
+      replyTo?: string;
+      viaAgent?: boolean;
+      autoReply?: boolean;
+    };
+    ShellAuthInput_sendMail: {
+      body: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_SendMail'];
+    };
+    ShellAuthopenapi_network_mail_yaml_components_schemas_ReadMail: {
+      /** Format: uuid */
+      id: string;
+      /** @default true */
+      markRead: boolean;
+    };
+    ShellAuthInput_readMail: {
+      body: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_ReadMail'];
     };
     ShellAuthChatStreamRequest: {
       model: string;
@@ -3791,6 +3882,118 @@ export interface components {
         'retry-after'?: string;
       };
       body: components['schemas']['ShellAuthnetwork_system_directory_schema_json'];
+    };
+    ShellAuthopenapi_network_mail_yaml_components_schemas_MailContacts: {
+      items: {
+        /** Format: uuid */
+        memberId: string;
+        displayName: string;
+      }[];
+      nextCursor?: string;
+    };
+    ShellAuthOutput_listMailContacts: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_MailContacts'];
+    };
+    ShellAuthopenapi_network_mail_yaml_components_schemas_MailSummary: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      senderId: string;
+      senderName: string;
+      /** Format: uuid */
+      recipientId: string;
+      recipientName: string;
+      subject: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_Subject'];
+      /** Format: date-time */
+      createdAt: string;
+      /**
+       * Format: date-time
+       * @description 仅本人收件且已读时提供。
+       */
+      readAt?: string;
+      viaAgent: boolean;
+      autoReply: boolean;
+      /** @description 仅收件人可见的自动回复状态。 */
+      autoReplied?: boolean;
+      /** Format: uuid */
+      replyTo?: string;
+    };
+    ShellAuthopenapi_network_mail_yaml_components_schemas_MailPage: {
+      items: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_MailSummary'][];
+      nextCursor?: string;
+      unreadCount?: number;
+    };
+    ShellAuthOutput_listMail: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_MailPage'];
+    };
+    ShellAuthopenapi_network_mail_yaml_components_schemas_MailReceipt: {
+      /** Format: uuid */
+      id: string;
+      /** Format: date-time */
+      createdAt: string;
+    };
+    ShellAuthOutput_sendMail: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_MailReceipt'];
+    };
+    ShellAuthopenapi_network_mail_yaml_components_schemas_MailDetail: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      senderId: string;
+      senderName: string;
+      /** Format: uuid */
+      recipientId: string;
+      recipientName: string;
+      subject: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_Subject'];
+      /** Format: date-time */
+      createdAt: string;
+      /**
+       * Format: date-time
+       * @description 仅本人收件且已读时提供。
+       */
+      readAt?: string;
+      viaAgent: boolean;
+      autoReply: boolean;
+      /** @description 仅收件人可见的自动回复状态。 */
+      autoReplied?: boolean;
+      /** Format: uuid */
+      replyTo?: string;
+      text: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_MailText'];
+    };
+    ShellAuthOutput_readMail: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_network_mail_yaml_components_schemas_MailDetail'];
     };
     ShellAuthOutput_createAiChatCompletionStream: {
       statusCode: number;

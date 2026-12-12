@@ -3,6 +3,7 @@ import { validateBrowserOrigin } from '../managed/host-auth.js';
 
 const ASSETS = new Map([
   ['/auriga/shell-ui/overview.js', './overview.js'],
+  ['/auriga/shell-ui/mail.js', './mail.js'],
   ['/auriga/shell-ui/icons.js', './icons.js'],
 ]);
 /** @type {Map<string, Buffer>} */

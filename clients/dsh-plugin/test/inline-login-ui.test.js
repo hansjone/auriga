@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as overviewModule from '../src/shell/overview.js';
+import * as mailModule from '../src/shell/mail.js';
 import { setImmediate } from 'node:timers';
 import { JSDOM } from 'jsdom';
 
@@ -77,12 +78,18 @@ async function fixture(http, options = {}) {
     (
       options.source ??
       (await readFile(new URL('../src/client.js', import.meta.url), 'utf8'))
-    ).replaceAll(
-      "import(localURL('auriga/shell-ui/overview.js?view=home'))",
-      'Promise.resolve(overviewModule)',
-    ),
+    )
+      .replaceAll(
+        "import(localURL('auriga/shell-ui/overview.js?view=home'))",
+        'Promise.resolve(overviewModule)',
+      )
+      .replaceAll(
+        "import(localURL('auriga/shell-ui/mail.js?view=mail'))",
+        'Promise.resolve(mailModule)',
+      ),
     {
       overviewModule,
+      mailModule,
       window: dom.window,
       document: dom.window.document,
       URL,
@@ -317,6 +324,14 @@ async function fixture(http, options = {}) {
     hasAccountLauncher: () => slots.has('settings.launcher'),
     hasSettingsSection: () => slots.has('settings.section'),
     renderMain: () => renderSurface('main', slots.get('main')),
+    async renderMail() {
+      const home = all(await this.renderMain()).find(
+        (node) => node.type?.name === 'MailHome',
+      );
+      assert.ok(home);
+      const view = await renderSurface('mailHome', home.type, home.props);
+      return renderSurface('mail', view.type, view.props);
+    },
     disposePlugin: dispose,
     remountLauncher: () => clearSurface('settings-launcher'),
     renderLauncher: (props = { wide: true }) =>
@@ -337,6 +352,100 @@ async function fixture(http, options = {}) {
     },
   };
 }
+test('desktop mail tab reads untrusted text, replies as the signed-in owner and reuses a draft id on retry', async (t) => {
+  const calls = [];
+  const generation = 'c'.repeat(64);
+  const row = {
+    id: 'incoming',
+    senderName: '李四',
+    senderId: 'peer',
+    subject: 'Hi',
+    createdAt: '2026-12-12T00:00:00Z',
+  };
+  const f = await fixture(async (url, init = {}) => {
+    const path = new URL(url).pathname;
+    const ok = (value) => ({ ok: true, json: async () => value });
+    if (path === '/auriga/shell/status')
+      return ok({
+        loggedIn: true,
+        configured: true,
+        connected: true,
+        platform: 'authenticated',
+        csrf: 'csrf',
+        account: {
+          catalogGeneration: generation,
+          displayName: '张三',
+          subject: 'me',
+        },
+      });
+    if (!path.startsWith('/auriga/shell/mail/')) return ok({});
+    const action = path.split('/').at(-1);
+    calls.push({
+      action,
+      ...JSON.parse(init.body),
+      csrf: init.headers['X-Auriga-CSRF'],
+    });
+    if (action === 'list') return ok({ items: [row], unreadCount: 1 });
+    if (action === 'read')
+      return ok({
+        ...row,
+        text: '<script>bad()</script>',
+        readAt: row.createdAt,
+      });
+    if (
+      action === 'send' &&
+      calls.filter((c) => c.action === 'send').length === 1
+    )
+      return { ok: false, json: async () => ({ code: 'common.unavailable' }) };
+    return ok({ id: 'out' });
+  });
+  t.after(() => f.close());
+  const layout = all(await f.renderMain()).find(
+    (node) => node.type?.name === 'AurigaLayout',
+  );
+  layout.props.onTabChange('inbox');
+  const list = await f.renderMail();
+  assert.match(text(list), /李四/);
+  await all(list)
+    .find((n) => n.props.className === 'am-row')
+    .props.onClick();
+  const detail = await f.renderMail();
+  assert.match(text(detail), /<script>bad/);
+  assert.ok(
+    !all(detail).some(
+      (n) => n.type === 'script' || n.props.dangerouslySetInnerHTML,
+    ),
+  );
+  const click = (view, label) =>
+    all(view)
+      .find((n) => n.type?.name === 'Action' && text(n) === label)
+      .props.onClick();
+  click(detail, '回复');
+  const draft = await f.renderMail();
+  all(draft)
+    .find((n) => n.type === 'textarea')
+    .props.onChange({ target: { value: '回复内容' } });
+  click(await f.renderMail(), '发送');
+  const failed = await f.renderMail();
+  assert.match(text(failed), /未能确认投递/);
+  click(failed, '重试发送');
+  assert.match(text(await f.renderMail()), /已投递至对方收件箱/);
+  const sent = calls.filter((c) => c.action === 'send');
+  assert.equal(sent.length, 2);
+  assert.ok(sent[0].input.requestId);
+  assert.deepEqual(sent[0].input, sent[1].input);
+  assert.deepEqual(sent[0].input, {
+    requestId: sent[0].input.requestId,
+    recipientId: 'peer',
+    subject: 'Re: Hi',
+    text: '回复内容',
+    replyTo: 'incoming',
+  });
+  assert.ok(
+    calls.every((c) => c.csrf === 'csrf' && c.generation === generation),
+  );
+});
+
 function all(tree) {
   if (!tree || typeof tree !== 'object') return [];
   return [tree, ...(tree.children ?? []).flatMap(all)];
