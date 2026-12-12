@@ -37,7 +37,7 @@ record CatalogCleanup(
 
   // Count both applied and in-flight intent. A removed desktop report or a collected cloud
   // tombstone is history. A dedicated choice and its materialization denote one installation.
-  private static final String VERSIONS =
+  static final String REFERENCES =
       """
       WITH installations AS (
         SELECT version_id AS id, 'desktop' AS kind, client_id AS target
@@ -68,6 +68,11 @@ record CatalogCleanup(
            AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.resolution->'resources') r
                         WHERE r#>>'{identity,versionId}'=g.version_id::text)
       )
+      """;
+
+  private static final String VERSIONS =
+      REFERENCES
+          + """
       SELECT v.id, v.state, v.revision, v.release_sequence, v.cleanup_state,
              COALESCE(i.n,0) AS installs, g.version_id IS NOT NULL AS granted,
              EXISTS (SELECT 1 FROM resource.catalog_review rev
@@ -87,7 +92,7 @@ record CatalogCleanup(
        ORDER BY v.id
       """;
 
-  private static final String FILES =
+  static final String FILES =
       """
       WITH files AS (
         SELECT DISTINCT version_id, digest, size_bytes
@@ -300,7 +305,7 @@ record CatalogCleanup(
                   "DELETE FROM resource.catalog_artifact WHERE tenant_id=:tenant AND version_id=:id AND digest=:digest",
                   file);
               if (ResourceGarbageCollector.unreferenced(db, digest))
-                remove(store, new ObjectStore.GarbageCandidate(tenant, digest));
+                remove(db, store, new ObjectStore.GarbageCandidate(tenant, digest));
             }
             return db.update(
                     "UPDATE resource.catalog_version SET cleanup_state='cleaned',cleanup_due=NULL WHERE tenant_id=:tenant AND id=:id",
@@ -322,7 +327,8 @@ record CatalogCleanup(
   }
 
   // A crash after unlink but before commit leaves a retryable DB reference to an absent file.
-  private void remove(ObjectStore store, ObjectStore.GarbageCandidate file) {
+  static void remove(
+      ResourceWorkflowStore db, ObjectStore store, ObjectStore.GarbageCandidate file) {
     if (store.deleteExpired(
         file, Instant.MAX, () -> ResourceGarbageCollector.unreferenced(db, file.digest()))) return;
     try {

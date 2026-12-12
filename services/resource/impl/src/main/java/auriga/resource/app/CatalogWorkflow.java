@@ -544,18 +544,23 @@ public final class CatalogWorkflow {
   }
 
   private ObjectNode visibleMarketPackage(ResourceAccess.Reader reader, UUID id) {
-    var pack = pkg(reader, id, false);
+    var pack = discoverablePackage(reader, id, true);
+    var release = marketReleases(reader, List.of(pack), true).get(id);
+    var result = marketPackage(reader, pack, release);
+    var manifest = json(release, "shown_manifest");
+    if (manifest.has("usage")) result.set("usage", manifest.path("usage"));
+    return result;
+  }
+
+  Map<String, Object> discoverablePackage(ResourceAccess.Reader reader, UUID id, boolean lock) {
+    var pack = pkg(reader, id, false, lock);
     if (!reader.account().equals(pack.get("owner_id"))
         && db.rows(
                 "SELECT p.id FROM resource.catalog_package p WHERE p.tenant_id=:tenant AND p.id=:p"
                     + discoverable(),
                 args(reader, "p", id, "account", reader.account()))
             .isEmpty()) throw missing();
-    var release = marketReleases(reader, List.of(pack), true).get(id);
-    var result = marketPackage(reader, pack, release);
-    var manifest = json(release, "shown_manifest");
-    if (manifest.has("usage")) result.set("usage", manifest.path("usage"));
-    return result;
+    return pack;
   }
 
   public JsonNode list(
@@ -1936,8 +1941,22 @@ public final class CatalogWorkflow {
     return cleanupService().execute(actor, p, body, key, etag);
   }
 
+  private CatalogPurge purgeService() {
+    return new CatalogPurge(this, tx, db, access, operations, objects, clock);
+  }
+
+  public JsonNode purgePreview(AurigaPrincipal actor, UUID p) {
+    return purgeService().preview(actor, p);
+  }
+
+  public JsonNode purge(AurigaPrincipal actor, UUID p, ObjectNode body, String key, String etag) {
+    return purgeService().execute(actor, p, body, key, etag);
+  }
+
   void retryCleanup() {
-    if (writes.getAsBoolean()) cleanupService().retry();
+    if (!writes.getAsBoolean()) return;
+    cleanupService().retry();
+    purgeService().drain(null);
   }
 
   public JsonNode impact(AurigaPrincipal actor, UUID p, UUID v) {

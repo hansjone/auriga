@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { atomicWriteJson } from '../src/local/utils/atomic-write.js';
 import {
   loadOrCreateSecretKey,
@@ -574,6 +575,188 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   );
   await afterLogout.close();
 });
+
+test('local UAC: logout during the first live restore never exposes a temporary identity', async (t) => {
+  const env = await setup(t);
+  await loginFlow(env);
+  await env.identity.close();
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  env.upstream.script.verify = [
+    async () => {
+      entered.resolve();
+      await release.promise;
+      return ok('A1001');
+    },
+  ];
+  const identity = env.make();
+  let published = false;
+  identity.subscribe(() => {
+    if (identity.proofCredentials()) published = true;
+  });
+  await entered.promise;
+  const logout = identity.logout();
+  release.resolve();
+  await logout;
+  assert.equal(published, false);
+  assert.equal(identity.status().state, 'signed_out');
+  assert.equal(env.time.pending(), 0);
+  await identity.close();
+});
+
+async function interruptedStartup(t) {
+  const env = await setup(t);
+  await loginFlow(env);
+  await env.identity.close();
+  env.upstream.script.verify = [{ status: 502, body: {} }];
+  const identity = env.make();
+  t.after(() => identity.close());
+  await identity.ready;
+  await nextTurn();
+  assert.equal(identity.status().state, 'signed_out');
+  assert.equal(identity.credentials(), null);
+  assert.equal(identity.proofCredentials(), null);
+  assert.equal(env.time.pending(), 1);
+  return { ...env, identity };
+}
+
+for (const state of ['waiting', 'scanned', 'verified', 'manual', 'cancel']) {
+  test(
+    'local UAC: startup recovery with automatically displayed QR and ' + state,
+    async (t) => {
+      const env = await interruptedStartup(t);
+      const routes = createUacRoutes({
+        auth: { requestRejection: () => undefined },
+        sameOrigin: () => true,
+        identity: () => env.identity,
+      });
+      const call = async (action, body, csrf) => {
+        const req = Object.assign(
+          body ? [Buffer.from(JSON.stringify(body))] : [],
+          {
+            method: body ? 'POST' : 'GET',
+            url: '/auriga/uac/' + action,
+            headers: {
+              'x-auriga-csrf': csrf,
+              'content-type': 'application/json',
+            },
+          },
+        );
+        let status, payload;
+        await routes(req, {
+          writeHead(code) {
+            status = code;
+          },
+          end(data) {
+            payload = JSON.parse(data);
+          },
+        });
+        assert.equal(status, 200);
+        return payload;
+      };
+      const { csrf } = await call('status');
+      const { challenge } = await call('start', { automatic: true }, csrf);
+      assert.equal(challenge.state, 'waiting');
+      env.upstream.script.verify = [ok('A1001', 'online')];
+      if (state === 'manual') await call('start', {}, csrf);
+      else if (state === 'cancel')
+        await call('cancel', { id: challenge.id }, csrf);
+      else {
+        env.upstream.script.scan = [
+          { body: { state, employee: 'A1001', token: 'qr' } },
+        ];
+        await call('poll', { id: challenge.id }, csrf);
+      }
+      const calls = env.upstream.calls.length;
+      await env.time.advance(30000);
+      const status = await call('status');
+      if (state === 'waiting') {
+        assert.equal(status.state, 'authenticated');
+        assert.equal(status.challenge, undefined);
+        assert.equal(env.identity.credentials()?.token, 'online');
+      } else {
+        assert.equal(
+          env.upstream.calls.length,
+          calls,
+          'explicit action supersedes background restore',
+        );
+        assert.equal(
+          status.state,
+          state === 'verified' ? 'authenticated' : 'signed_out',
+        );
+      }
+      await env.identity.close();
+    },
+  );
+}
+
+test('local UAC: startup outage retries the sealed session without releasing unverified credentials', async (t) => {
+  const env = await interruptedStartup(t);
+  const calls = env.upstream.calls.length;
+  await env.time.advance(1000);
+  assert.equal(env.upstream.calls.length, calls);
+  await env.time.advance(29000);
+  assert.equal(env.upstream.calls.length, calls + 1);
+  assert.equal(env.identity.proofCredentials(), null);
+  env.upstream.script.verify = [ok('A1001', 'fresh-after-outage')];
+  for (let i = 0; i < 6 && !env.identity.credentials(); ++i)
+    await env.time.advance(10000);
+  assert.equal(env.identity.credentials()?.token, 'fresh-after-outage');
+  assert.equal(env.time.pending(), 1, 'keep only normal revalidation');
+  await env.identity.close();
+  assert.equal(env.time.pending(), 0);
+});
+
+test('local UAC: resume from suspend staggers recovery without waiting for the full retry period', async (t) => {
+  const env = await interruptedStartup(t);
+  env.upstream.script.verify = [ok('A1001', 'after-wake')];
+  await env.time.advance(3600000);
+  assert.equal(env.identity.credentials(), null);
+  await env.time.advance(4000);
+  assert.equal(env.identity.credentials()?.token, 'after-wake');
+  await env.identity.close();
+});
+
+test('local UAC: a definitive rejection on startup retry retires the saved credential', async (t) => {
+  const env = await interruptedStartup(t);
+  env.upstream.script.verify = [ok('B2002')];
+  await env.time.advance(30000);
+  assert.equal(env.time.pending(), 0);
+  assert.equal(env.identity.proofCredentials(), null);
+  await env.identity.close();
+  env.upstream.script.verify = [ok('A1001')];
+  const next = env.make();
+  await next.ready;
+  assert.equal(next.status().state, 'signed_out');
+  await next.close();
+});
+
+for (const action of ['logout', 'start', 'close'])
+  test(
+    'local UAC: delayed startup retry cannot override ' + action,
+    async (t) => {
+      const env = await interruptedStartup(t);
+      const entered = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      env.upstream.script.verify = [
+        async () => {
+          entered.resolve();
+          await release.promise;
+          return ok('A1001');
+        },
+      ];
+      const checking = env.time.advance(30000);
+      await entered.promise;
+      const command = env.identity[action]();
+      if (action !== 'close') await command;
+      release.resolve();
+      await Promise.all([command, checking]);
+      assert.equal(env.time.pending(), 0);
+      assert.equal(env.identity.proofCredentials(), null);
+      if (action === 'start')
+        assert.equal(env.identity.status().challenge.state, 'waiting');
+    },
+  );
 
 test('local UAC: logout clears a retained session after restore upstream fault', async (t) => {
   const env = await setup(t);
@@ -1377,6 +1560,37 @@ test('local UAC routes: native auth, same-origin, CSRF and platform association'
     ).status,
     400,
   );
+  const ownerHeaders = { ...write, 'x-auriga-csrf': first.csrf };
+  const { payload: pending } = await call(
+    'POST',
+    '/auriga/uac/start',
+    { automatic: true },
+    ownerHeaders,
+  );
+  assert.equal(pending.challenge.state, 'waiting');
+  for (const bad of [
+    {},
+    { automatic: false },
+    { automatic: true, id: pending.challenge.id },
+  ]) {
+    assert.equal(
+      (await call('POST', '/auriga/uac/cancel', bad, ownerHeaders)).status,
+      400,
+    );
+  }
+  assert.equal(
+    (await call('POST', '/auriga/uac/cancel', { automatic: true }, write))
+      .status,
+    403,
+  );
+  const suppression = await call(
+    'POST',
+    '/auriga/uac/cancel',
+    { automatic: true },
+    ownerHeaders,
+  );
+  assert.equal(suppression.status, 200);
+  assert.equal(suppression.payload.challenge.id, pending.challenge.id);
   await loginFlow(env);
   platform = 'a1001';
   assert.equal(

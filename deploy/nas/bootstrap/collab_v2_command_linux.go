@@ -35,6 +35,7 @@ func nasCollabV2Command(args []string) error {
 	check := f.Bool("check", false, "verify existing v2 activation without writing")
 	stopped := f.Bool("stopped-confirmed", false, "operator stopped platform, edge, network and collab")
 	verifyInput := f.Bool("verify-input", false, "validate v2 materials against sealed base without stopping services or writing")
+	expected := f.String("expected-input", "", "preflight fingerprint from the activation controller")
 	stageOnly := f.Bool("stage", false, "stage finalized v2 installation into config/message-network/installation")
 	configDir := f.String("config", "", "NAS config directory (for -stage)")
 	recoverSeedFrom := f.String("recover-unused-seed-from", "", "verified failed first-install source; write an independent recovered seal to -out")
@@ -62,14 +63,32 @@ func nasCollabV2Command(args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := nasCollabOrigin(access, *origin, os.Getenv("AURIGA_LINKS_ALLOWED_ORIGINS")); err != nil {
+		presentation, err := nasCollabOrigin(access, *origin, os.Getenv("AURIGA_LINKS_ALLOWED_ORIGINS"))
+		if err != nil {
 			return err
 		}
 		v, err := readCollabV2Input(*installation, *rootPublic, *identityKey, *sealingKey, access.TenantID())
 		if err != nil {
 			return err
 		}
-		v.Clear()
+		defer v.Clear()
+		baseHash, err := verifyNASCollabBase(*base)
+		if err != nil {
+			return err
+		}
+		fingerprint, err := v.preflight(filepath.Join(filepath.Dir(*base), "collab-source"), baseHash, presentation)
+		if err != nil {
+			return err
+		}
+		if *expected != "" {
+			if fingerprint != *expected || !strings.HasPrefix(fingerprint, "migration:") {
+				return fmt.Errorf("msgnet v2 migration changed after preflight")
+			}
+			if err := v.verifyMigrationProof(os.Stdin); err != nil {
+				return err
+			}
+		}
+		fmt.Println(fingerprint)
 		return nil
 	}
 	if f.NArg() != 0 || *base == "" || *out == "" || os.Geteuid() != 0 {
@@ -100,7 +119,16 @@ func nasCollabV2Command(args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(*out); err == nil {
+	var prior *nasCollabReceipt
+	if strings.HasPrefix(*expected, "migration:") {
+		if *check || !*stopped || *recoverSeedFrom != "" || *out != filepath.Join(filepath.Dir(*base), "collab-source") {
+			return fmt.Errorf("msgnet v2 migration requires stopped original deployment")
+		}
+		prior, err = checkNASCollabSource(*out, baseHash)
+		if err != nil {
+			return err
+		}
+	} else if _, err := os.Lstat(*out); err == nil {
 		if *recoverSeedFrom != "" {
 			return fmt.Errorf("unused seed recovery requires a new output directory")
 		}
@@ -141,6 +169,20 @@ func nasCollabV2Command(args []string) error {
 	}
 	defer v.Clear()
 	inputHash := v.Digest()
+	if *recoverSeedFrom == "" {
+		fingerprint, err := v.preflight(*out, baseHash, presentation)
+		if err != nil {
+			return err
+		}
+		if fingerprint != *expected {
+			return fmt.Errorf("msgnet v2 activation changed after preflight")
+		}
+	}
+	if prior != nil {
+		if err := v.verifyMigrationProof(os.Stdin); err != nil {
+			return err
+		}
+	}
 	stage := *out + ".pending"
 	if err := os.Mkdir(stage, 0700); err != nil {
 		return fmt.Errorf("NAS collab-v2 activation lock refused")
@@ -179,7 +221,13 @@ func nasCollabV2Command(args []string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(stage, *out)
+	if prior != nil {
+		return promoteMigratedV2(stage, *out, baseHash, prior)
+	}
+	if err := os.Rename(stage, *out); err != nil {
+		return err
+	}
+	return nasRotationSync(filepath.Dir(*out))
 }
 
 func nasCollabV2Files(hasNodePins bool) []string {

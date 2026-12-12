@@ -246,12 +246,17 @@ export async function startDesktopAuth({
       },
     });
     let lastWall = Date.now();
-    const timer = setInterval(() => {
-      const nowWall = Date.now();
-      const wakeJump = Math.abs(nowWall - lastWall) > 30000;
-      lastWall = nowWall;
-      broker.pollHealth(wakeJump).catch(() => {});
-    }, 15000);
+    // Per-shell phase drift avoids a shared 15-second retry wave after mass
+    // startup. Keep the maximum interval within the existing probe cadence.
+    const timer = setInterval(
+      () => {
+        const nowWall = Date.now();
+        const wakeJump = Math.abs(nowWall - lastWall) > 30000;
+        lastWall = nowWall;
+        broker.pollHealth(wakeJump).catch(() => {});
+      },
+      12000 + Math.floor(Math.random() * 3001),
+    );
     timer.unref();
     return {
       broker,
