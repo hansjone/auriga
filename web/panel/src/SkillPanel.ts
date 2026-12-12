@@ -2460,51 +2460,30 @@ export class SkillPanel {
     pack: Package,
     row?: Installation,
     version?: Version,
-  ): { label: string; help?: true } | undefined {
+  ): { label: string; help?: true; current?: true } | undefined {
     const nativeObserved = this.#nativeObservation(pack, version);
     const observed =
       nativeObserved && nativeObserved.state !== 'unknown'
         ? nativeObserved
         : (row?.pluginObservation ?? nativeObserved);
-    if (observed?.state !== 'installed') {
-      // Failed installs that were not installed keep Retry free; cleared failures
-      // or uninstalled plugins fall back to Install.
-      if (
-        row?.state === 'failed' &&
-        this.#retryPluginInstall(
-          row,
-          version?.id ??
-            pack.defaultVersionId ??
-            row.resource.identity.versionId,
-          'plugin',
-        )
-      )
-        return undefined;
-      if (row?.state === 'pending_restart') {
-        const desired =
-          row.resource.desiredState ??
-          (row.resource.enabled ? 'ENABLED' : 'DISABLED');
-        return {
-          label:
-            desired === 'ENABLED'
-              ? this.text(
-                  '已安装，待重启 DSH',
-                  'Installed · restart DSH required',
-                )
-              : this.text('待重启 DSH 生效', 'Restart DSH required'),
-        };
-      }
-      return undefined;
+    if (row?.state === 'pending_restart') {
+      const enabled =
+        observed?.state === 'installed' ||
+        (row.resource.desiredState ??
+          (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED';
+      return {
+        label:
+          enabled && !this.mine
+            ? this.text(
+                '已安装，待重启 DSH',
+                'Installed · restart DSH required',
+              )
+            : this.text('待重启 DSH 生效', 'Restart DSH required'),
+      };
     }
+    if (observed?.state !== 'installed') return undefined;
     const target = version?.version ?? pack.market?.version;
     const lifecycle = version?.state ?? pack.latestVersion?.state;
-    if (row?.state === 'pending_restart')
-      return {
-        label: this.text(
-          '已安装，待重启 DSH',
-          'Installed · restart DSH required',
-        ),
-      };
     if (
       pack.enabled === true &&
       !pack.archived &&
@@ -2527,6 +2506,8 @@ export class SkillPanel {
           ? this.text('已停用', 'Disabled')
           : this.text('已安装 · 已停用', 'Installed · Disabled'),
       };
+    if (!observed.version && this.mine)
+      return { label: this.text('版本待确认', 'Version unconfirmed') };
     if (!observed.version && !row)
       return {
         label: this.text(
@@ -2541,10 +2522,12 @@ export class SkillPanel {
     )
       return {
         label:
-          this.text('已安装 · 本地版本 ', 'Installed · Local version ') +
+          (this.mine
+            ? this.text('本地版本 ', 'Local version ')
+            : this.text('已安装 · 本地版本 ', 'Installed · Local version ')) +
           observed.version,
       };
-    return { label: this.text('已安装', 'Installed') };
+    return { label: this.text('已安装', 'Installed'), current: true };
   }
 
   #pluginUpdateHelp(label: string) {
@@ -2607,6 +2590,7 @@ export class SkillPanel {
       kind === 'plugin'
         ? this.#pluginMarketStatus(pack, row, version)
         : undefined;
+    if (this.mine && blocked?.current) return;
     if (blocked?.help) return this.#pluginUpdateHelp(blocked.label);
     if (blocked) {
       const button = this.button(blocked.label, () => undefined, true);
@@ -2663,6 +2647,8 @@ export class SkillPanel {
     const inProgress =
       this.#skillInstallRequest === pack.id || row?.state === 'applying';
     const awaitingRefresh = row?.state === 'pending_restart';
+    if (this.mine && sameVersion && row.state === 'applied' && !inProgress)
+      return;
     const label = inProgress
       ? row?.activationRestart
         ? this.#installationStatus(row)
@@ -3977,10 +3963,7 @@ export class SkillPanel {
       }
       if (version.state !== 'published')
         identity.append(this.badge(this.status(version.state)));
-      if (installed?.resource.identity.versionId === version.id)
-        identity.append(this.badge(this.#installationStatus(installed)));
-      const time = this.formatTime(version.createdAt);
-      if (time) identity.append(element('span', time, 'resource-version-time'));
+      const selected = installed?.resource.identity.versionId === version.id;
       const actions = element('div', undefined, 'resource-version-row-actions');
       const toggle = this.button(
         expanded ? this.text('收起', 'Hide') : this.text('详情', 'Details'),
@@ -4004,7 +3987,26 @@ export class SkillPanel {
       const upgrade =
         kind === 'plugin' &&
         this.pluginUpgrade(pack, installed, version.id, version);
-      if (upgrade) {
+      const current =
+        this.mine &&
+        !upgrade &&
+        (kind === 'plugin'
+          ? blocked && blocked.current
+          : selected && installed?.state === 'applied');
+      if (current)
+        identity.append(this.badge(this.text('当前版本', 'Current version')));
+      if (
+        selected &&
+        installed &&
+        (!current ||
+          installed.state !== 'applied' ||
+          installed.activationRestart)
+      )
+        identity.append(this.badge(this.#installationStatus(installed)));
+      const time = this.formatTime(version.createdAt);
+      if (time) identity.append(element('span', time, 'resource-version-time'));
+      if (current) actions.append(toggle);
+      else if (upgrade) {
         actions.append(
           this.#pluginUpdateButton(
             pack,
@@ -4023,17 +4025,13 @@ export class SkillPanel {
           toggle,
         );
       } else {
-        const currentVersion =
-          kind !== 'plugin' &&
-          installed?.resource.identity.versionId === version.id;
+        const currentVersion = kind !== 'plugin' && selected;
         const install = this.button(
           retry
             ? this.text('重试', 'Retry')
-            : currentVersion && installed?.state === 'applied'
-              ? this.text('已安装', 'Installed')
-              : currentVersion && installed
-                ? this.#installationStatus(installed)
-                : this.text('安装此精确版本', 'Install this exact version'),
+            : currentVersion && installed
+              ? this.#installationStatus(installed)
+              : this.text('安装此精确版本', 'Install this exact version'),
           () =>
             this.action(
               pack.id,

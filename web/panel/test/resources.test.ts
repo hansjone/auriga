@@ -4636,14 +4636,37 @@ it('shares search and type controls while filtering my resources locally', async
   expect(w.find('.resource-doctor-btn').exists()).toBe(false);
 });
 
-it('keeps the market installation label but omits it on installed skill cards', async () => {
-  const f = fixture('skill');
-  f.row.state = 'applied';
-  const w = await render('skill', f.fetch, { locale: 'zh-CN' });
-  expect(w.get('.resource-card-action').text()).toBe('已安装');
-  w.element.showTab('mine');
-  await vi.waitFor(() => expect(w.findAll('.resource-card')).toHaveLength(1));
-  expect(w.get('.resource-card-version').text()).toBe('1.0.0');
-  expect(w.find('.resource-card-status').exists()).toBe(false);
-  expect(w.get('.resource-card').text()).not.toContain('已安装');
-});
+it.each(['skill', 'plugin'] as const)(
+  'keeps ordinary %s installation labels only in the market',
+  async (kind) => {
+    const f = fixture(kind, { identity: desktopOwner });
+    if (kind === 'plugin')
+      Object.assign(f.row, {
+        pluginObservation: {
+          state: 'installed',
+          version: '1.0.0',
+          enabled: true,
+        },
+      });
+    f.row.state = 'applied';
+    const w = await render(kind, f.fetch, {
+      locale: 'zh-CN',
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    expect(w.get('.resource-card-action').text()).toBe('已安装');
+    w.element.showTab('mine');
+    await vi.waitFor(() => expect(w.findAll('.resource-card')).toHaveLength(1));
+    expect(w.get('.resource-card-version').text()).toBe('1.0.0');
+    expect(w.find('.resource-card-status').exists()).toBe(false);
+    expect(w.get('.resource-card').text()).not.toContain('已安装');
+    await w.get('.resource-card-detail-btn').trigger('click');
+    await vi.waitFor(() =>
+      expect(w.find('.resource-detail-hero').exists()).toBe(true),
+    );
+    expect(w.get('.resource-detail-hero').text()).not.toContain('已安装');
+    await click(w, '版本记录');
+    expect(w.get('.resource-version-row').text()).not.toContain('已安装');
+    expect(w.get('.resource-version-row').text()).toContain('当前版本');
+    expect(w.find('.resource-version-install').exists()).toBe(false);
+  },
+);

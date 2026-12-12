@@ -313,11 +313,7 @@ export function resourceHeading(
     labels.append(status);
   }
   meta.append(labels);
-  if (version) {
-    const value = element('span', version, 'resource-card-version');
-    if (version.length > 12) value.classList.add('is-long');
-    meta.append(value);
-  }
+  if (version) meta.append(element('span', version, 'resource-card-version'));
   header.append(
     resourceIcon(kind, 'resource-icon', { ...options, name }),
     element('h3', name),

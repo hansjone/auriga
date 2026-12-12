@@ -59,7 +59,12 @@ async function openPanel(page, count, tab = 'market', privateSkill = false) {
         defaultVersionId: id(300 + i),
         revision: 1,
         market: {
-          version: i === 0 ? longVersion : '1.2.3',
+          version:
+            i === 0
+              ? longVersion
+              : privateSkill && i === 2
+                ? '1.0.0-beta.10'
+                : '1.2.3',
           authorName: i === 0 ? author : 'Auriga',
           authorDepartment: i === 0 ? department : 'Resource team',
           description: 'Catalog information for this resource. '.repeat(
@@ -721,35 +726,51 @@ test('narrow resource panels keep menus readable and private skill actions reach
         },
         [width, height],
       );
-    const version = page.locator('.resource-card-top').nth(1);
-    assert.ok(
-      await version.evaluate((header) => {
-        const name = header.querySelector('h3').getBoundingClientRect();
-        const number = header
-          .querySelector('.resource-card-version')
-          .getBoundingClientRect();
-        return (
-          number.left >= name.right - 1 &&
-          Math.abs(number.top - name.top) < 2 &&
-          number.right >= header.getBoundingClientRect().right - 1
-        );
-      }),
-    );
-    await resize(300, 740);
-    await page.locator('[data-menu=tag] > button').click();
-    const menu = page.getByRole('listbox');
-    assert.ok(
-      await menu.evaluate((el) => {
-        const parent = el.closest('section').getBoundingClientRect();
-        const box = el.getBoundingClientRect();
-        return (
-          box.left >= parent.left - 1 &&
-          box.right <= parent.right + 1 &&
-          el.scrollWidth <= el.clientWidth + 1
-        );
-      }),
-    );
-    await page.keyboard.press('Escape');
+    const headers = page.locator('.resource-card-top');
+    assert.equal(await headers.count(), 3);
+    for (const version of await headers.all())
+      assert.ok(
+        await version.evaluate((header) => {
+          const name = header.querySelector('h3').getBoundingClientRect();
+          const number = header
+            .querySelector('.resource-card-version')
+            .getBoundingClientRect();
+          return (
+            number.left >= name.right - 1 &&
+            Math.abs(number.top - name.top) < 2 &&
+            number.right >= header.getBoundingClientRect().right - 1
+          );
+        }),
+      );
+    for (const width of [300, 420]) {
+      await resize(width, 470);
+      await page.locator('[data-menu=tag] > button').click();
+      const menu = page.getByRole('listbox');
+      assert.ok(
+        await menu.evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+          const last = el.lastElementChild;
+          const target = last.getBoundingClientRect();
+          const parent = el.closest('section').getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return (
+            target.bottom <= parent.bottom + 1 &&
+            last.contains(
+              el
+                .getRootNode()
+                .elementFromPoint(
+                  target.x + target.width / 2,
+                  target.y + target.height / 2,
+                ),
+            ) &&
+            box.left >= parent.left - 1 &&
+            box.right <= parent.right + 1 &&
+            el.scrollWidth <= el.clientWidth + 1
+          );
+        }),
+      );
+      await page.keyboard.press('Escape');
+    }
     await page.locator('.resource-card-detail-btn').first().click();
     const detail = page.locator('.resource-detail');
     await page.getByRole('tab', { name: 'Overview' }).click({ timeout: 5000 });

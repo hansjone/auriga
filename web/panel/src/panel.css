@@ -79,6 +79,7 @@
   flex: none;
 }
 .resources > section {
+  container-type: size;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -88,6 +89,7 @@
   overflow: hidden;
 }
 /* Expanded tools must remain reachable even when the toolbar wraps. */
+.resources > section:has(.market-dropdown-menu),
 .resources
   > section:has(
     > :is(
@@ -244,6 +246,8 @@ nav {
   color: var(--dsw-alias-label-secondary, inherit);
 }
 .market-dropdown-menu {
+  max-height: min(38cqh, 24rem);
+  overflow-y: auto;
   position: absolute;
   inset-inline-end: 0;
   top: calc(100% + 6px);
@@ -262,8 +266,6 @@ nav {
 }
 .market-dropdown[data-menu='tag'] .market-dropdown-menu {
   inset-inline: 0 auto;
-  max-height: min(45vh, 24rem);
-  overflow-y: auto;
   max-width: 100%;
   min-width: min(120px, 100%);
   overflow-wrap: anywhere;
@@ -652,7 +654,7 @@ dd {
 }
 .resource-card-top {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) fit-content(35%);
+  grid-template-columns: auto minmax(0, 1fr) fit-content(40%);
   grid-template-areas:
     'icon name version'
     'icon meta meta';
@@ -692,9 +694,6 @@ dd {
   font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-secondary, inherit);
   overflow-wrap: anywhere;
-}
-.resource-card-top:has(.resource-card-version.is-long) {
-  grid-template-areas: 'icon name name' 'icon meta meta' 'version version version';
 }
 @container (max-width: 220px) {
   .resource-card-top:has(.resource-card-version) {
