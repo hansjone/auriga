@@ -47,6 +47,7 @@ export class CategoryStrip {
       if (!this.#menu.hidden) return this.close();
       this.#menu.hidden = false;
       this.#more.ariaExpanded = 'true';
+      this.#layout();
       if (!event.detail) this.#menu.querySelector('button')?.focus();
       document.addEventListener('pointerdown', this.#outside, true);
     };
@@ -76,8 +77,10 @@ export class CategoryStrip {
 
   close() {
     document.removeEventListener('pointerdown', this.#outside, true);
+    if (this.#menu.hidden) return;
     this.#menu.hidden = true;
     this.#more.ariaExpanded = 'false';
+    this.#layout();
   }
 
   dispose() {
@@ -112,11 +115,7 @@ export class CategoryStrip {
           : id || (zh ? '全部' : 'All categories');
         const item = button(name);
         item.title = name;
-        if (data) {
-          const number = document.createElement('small');
-          number.textContent = ' ' + data.count;
-          item.append(number);
-        }
+        if (data) item.dataset.count = String(data.count);
         item.value = id;
         item.className = 'market-category-filter';
         item.ariaPressed = String(id === active);

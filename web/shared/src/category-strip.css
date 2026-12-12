@@ -76,12 +76,13 @@
   background: var(--resource-surface);
   margin-bottom: 4px;
 }
-.market-categories small {
+.market-categories:has([aria-expanded='true']) [data-count]::after {
+  content: ' ' attr(data-count);
+  font-size: smaller;
   opacity: 0.72;
-  margin-inline-start: 2px;
   font-weight: 400;
 }
-.market-category-menu small {
+.market-category-menu [data-count]::after {
   float: right;
   margin-inline-start: 14px;
 }

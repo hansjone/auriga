@@ -4822,7 +4822,7 @@ it.each([false, true])(
       expect(w.findAll('.resource-category')).toHaveLength(2),
     );
     expect(w.get('.market-category-filter[value="dev"]').text()).toBe(
-      'Development 2',
+      'Development',
     );
     await w.findAll('.resource-category')[1].trigger('click');
     await flushPromises();
@@ -4844,13 +4844,13 @@ it.each([false, true])(
     w.element.context = { ...w.element.context, locale: 'zh-CN' };
     await flushPromises();
     expect(w.get('.market-category-filter[aria-pressed="true"]').text()).toBe(
-      '办公 1',
+      '办公',
     );
     kindButton(w, '技能').click();
     await flushPromises();
     expect(queries.at(-1)?.get('category')).toBe('office');
     expect(w.get('.market-category-filter[aria-pressed="true"]').text()).toBe(
-      '办公 0',
+      '办公',
     );
     expect(w.text()).toContain('没有符合条件的资源');
     await w.get('.market-clear').trigger('click');

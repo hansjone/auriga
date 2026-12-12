@@ -12,7 +12,7 @@ it('accounts for natural widths, gaps, the More button and a distant selection',
   expect([...visibleCategories(widths, 143, 30, 4, 3)]).toEqual([3]);
 });
 it('shows only overflow entries, moves the selection into view, closes on outside click or Escape and repacks on resize', () => {
-  let width = 200;
+  let width = 220;
   const rect = vi
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockImplementation(function (this: HTMLElement) {
@@ -23,7 +23,10 @@ it('shows only overflow entries, moves the selection into view, closes on outsid
           ? width
           : this.classList.contains('market-category-more')
             ? 30
-            : 80,
+            : this.dataset.count &&
+                this.parentElement?.querySelector('[aria-expanded="true"]')
+              ? 97
+              : 80,
         30,
       );
     });
@@ -59,22 +62,44 @@ it('shows only overflow entries, moves the selection into view, closes on outsid
       Array.from(menu.querySelectorAll('button'), (item) => item.value);
     expect(values()).toEqual(['ops', 'docs']);
     expect(more.getAttribute('aria-label')).toBe('更多');
+    const counts = () =>
+      Array.from(
+        strip.root.querySelectorAll<HTMLButtonElement>(
+          '.market-category-filter',
+        ),
+        (item) => item.dataset.count,
+      );
+    expect(counts()).toEqual([undefined, '1', '1', '1']);
+    width = 194;
+    resize();
+    expect(values()).toEqual(['ops', 'docs']);
+    more.click();
+    expect(more.ariaExpanded).toBe('true');
+    expect(values()).toEqual(['dev', 'ops', 'docs']);
+    more.click();
+    expect(more.ariaExpanded).toBe('false');
+    expect(values()).toEqual(['ops', 'docs']);
+    width = 220;
+    resize();
     more.click();
     expect(menu.hidden).toBe(false);
     menu.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
     );
     expect(menu.hidden).toBe(true);
+    expect(more.ariaExpanded).toBe('false');
     more.click();
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     expect(menu.hidden).toBe(true);
+    expect(more.ariaExpanded).toBe('false');
     more.click();
     menu.querySelector<HTMLButtonElement>('[value="docs"]')!.click();
     expect(menu.hidden).toBe(true);
+    expect(more.ariaExpanded).toBe('false');
     expect(values()).toEqual(['dev', 'ops']);
     expect(
       strip.root.querySelector(':scope > [aria-pressed="true"]')?.textContent,
-    ).toBe('docs 1');
+    ).toBe('docs');
     width = 360;
     resize();
     expect(more.hidden).toBe(true);

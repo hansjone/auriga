@@ -236,7 +236,7 @@ it('uses server category order over cursor pages, narrows tag options and search
   await flushPromises();
   expect(
     view.findAll('.market-category-filter').map((item) => item.text()),
-  ).toEqual(['全部', '办公 2', '研发 1']);
+  ).toEqual(['全部', '办公', '研发']);
   expect(
     view
       .findAll('.resource-list strong')
