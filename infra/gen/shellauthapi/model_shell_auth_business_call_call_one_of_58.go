@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf58{}
 
 // ShellAuthBusinessCallCallOneOf58 struct for ShellAuthBusinessCallCallOneOf58
 type ShellAuthBusinessCallCallOneOf58 struct {
-	Operation string                       `json:"operation"`
-	Input     ShellAuthInputTeamReadThread `json:"input"`
+	Operation string                 `json:"operation"`
+	Input     map[string]interface{} `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf58 ShellAuthBusinessCallCallOneOf58
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf58 ShellAuthBusinessCallCallOneOf58
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf58(operation string, input ShellAuthInputTeamReadThread) *ShellAuthBusinessCallCallOneOf58 {
+func NewShellAuthBusinessCallCallOneOf58(operation string, input map[string]interface{}) *ShellAuthBusinessCallCallOneOf58 {
 	this := ShellAuthBusinessCallCallOneOf58{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf58) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf58) GetInput() ShellAuthInputTeamReadThread {
+func (o *ShellAuthBusinessCallCallOneOf58) GetInput() map[string]interface{} {
 	if o == nil {
-		var ret ShellAuthInputTeamReadThread
+		var ret map[string]interface{}
 		return ret
 	}
 
@@ -82,15 +82,15 @@ func (o *ShellAuthBusinessCallCallOneOf58) GetInput() ShellAuthInputTeamReadThre
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf58) GetInputOk() (*ShellAuthInputTeamReadThread, bool) {
+func (o *ShellAuthBusinessCallCallOneOf58) GetInputOk() (map[string]interface{}, bool) {
 	if o == nil {
-		return nil, false
+		return map[string]interface{}{}, false
 	}
-	return &o.Input, true
+	return o.Input, true
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf58) SetInput(v ShellAuthInputTeamReadThread) {
+func (o *ShellAuthBusinessCallCallOneOf58) SetInput(v map[string]interface{}) {
 	o.Input = v
 }
 

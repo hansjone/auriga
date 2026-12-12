@@ -150,6 +150,7 @@ for (const file of [
   'openapi/resource.yaml',
   'openapi/ai.yaml',
   'openapi/iam-network.yaml',
+  'openapi/network-mail.yaml',
 ]) {
   const spec = read(file);
   for (const [route, item] of Object.entries(spec.paths)) {
@@ -273,7 +274,10 @@ for (const file of [
       operations.push({
         operation,
         method,
-        route,
+        route:
+          file === 'openapi/network-mail.yaml'
+            ? spec.servers[0].url + route
+            : route,
         source: file,
         ...(boundParams.length ? { boundParams } : {}),
         permission: op['x-permission'] ?? 'auriga.connect',

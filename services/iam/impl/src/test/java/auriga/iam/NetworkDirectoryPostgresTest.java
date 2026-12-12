@@ -63,6 +63,41 @@ class NetworkDirectoryPostgresTest {
     user(PrincipalType.USER, TokenContext.PORTAL, tenant);
   }
 
+  @Test
+  void memberMailUsesRegisteredDevicesAndCurrentNodePolicy() {
+    UUID peer = UUID.randomUUID();
+    node(tenant, "2", peer, UUID.randomUUID(), false);
+    var api = new IamGrpcNetworkMail(store, devices, Clock.systemUTC());
+    var q =
+        ListNetworkMailMembersRequest.newBuilder()
+            .setActorId(account.toString())
+            .setDeviceId(device.toString())
+            .setLimit(10)
+            .build();
+    TenantContext.run(
+        tenant,
+        () -> {
+          assertThrows(AurigaException.class, () -> api.members(q));
+          service("svc:collab");
+          var result = api.members(q);
+          assertEquals(account.toString(), result.getActor().getMemberId());
+          assertEquals(
+              List.of(peer.toString()),
+              result.getItemsList().stream().map(NetworkMailMember::getMemberId).toList());
+          assertEquals(
+              0, api.members(q.toBuilder().setQuery("not present").build()).getItemsCount());
+          assertThrows(
+              AurigaException.class,
+              () -> api.members(q.toBuilder().setActorId(peer.toString()).build()));
+          policy("1", "2", false);
+          assertEquals(
+              0,
+              api.members(q.toBuilder().setRecipientId(peer.toString()).build()).getItemsCount());
+          config(false);
+          assertThrows(AurigaException.class, () -> api.members(q));
+        });
+  }
+
   @AfterEach
   void clear() {
     SecurityContextHolder.clearContext();

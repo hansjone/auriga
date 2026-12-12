@@ -4,6 +4,7 @@ import { networkInstallation } from '../network/installation.js';
 import { createNetworkLifecycle } from '../network/lifecycle.js';
 import { createBrokerNetworkProvider } from '../network/broker-provider.js';
 import { createControlInstallation } from '../network/trust/installation-control.js';
+import { createMailAgents } from './mail-agents.js';
 import { createHostContexts } from './host-contexts.js';
 import { createTeam } from './team.js';
 import { createNativeModelLifecycle } from '../ai/native-credentials.js';
@@ -145,6 +146,7 @@ export async function createConnectRuntime({
   /** @type {ReturnType<typeof createEnterpriseEnvironment>|undefined} */ let environment;
   /** @type {ReturnType<typeof createNativeModelLifecycle>|undefined} */ let models;
   /** @type {ReturnType<typeof createNetworkLifecycle>|undefined} */ let network;
+  /** @type {ReturnType<typeof createMailAgents>|undefined} */ let mailAgents;
   const startup = performance.now();
   const installed =
     connection ??
@@ -357,6 +359,7 @@ export async function createConnectRuntime({
     });
   /** @param {{keepModels:boolean}} opts */
   function retireBoundSessions({ keepModels }) {
+    mailAgents?.revoke();
     if (!keepModels) models?.logout();
     // Model-key continuity does not extend network/operation authority.
     network?.logout();
@@ -1158,6 +1161,18 @@ export async function createConnectRuntime({
     },
     consentUI: network.consentUI,
     messagingUI: network.messagingUI,
+    get mailAgents() {
+      return mailAgents;
+    },
+    get mailAvailable() {
+      return (
+        !closed &&
+        !!desktop &&
+        !desktopStarting?.() &&
+        !desktop()?.status().required &&
+        !!identity()
+      );
+    },
     networkControl: {
       get available() {
         return controlInstallation.available;
@@ -1329,6 +1344,7 @@ export async function createConnectRuntime({
     close() {
       if (closed) return closing;
       closed = true;
+      mailAgents?.revoke();
       stopLocalProof();
       resetTeamRetry();
       clearInterval(profileRetry);
@@ -1356,10 +1372,31 @@ export async function createConnectRuntime({
         modelsClosed,
         Promise.resolve().then(() => environmentBinding?.dispose?.()),
         Promise.resolve().then(() => executionBinding?.dispose?.()),
+        Promise.resolve().then(() => mailBinding?.dispose?.()),
       ]);
       return closing;
     },
   };
+  const mailBinding = (() => {
+    if (!desktop) return;
+    const agents = createMailAgents({ runtime, identity });
+    mailAgents = agents;
+    if (typeof ctx.inject !== 'function') return;
+    return ctx.inject(
+      [
+        'tools',
+        'agents',
+        'sessions',
+        'sessionPersistence',
+        'workspaceRegistry',
+        'sessionController',
+      ],
+      (/** @type {any} */ native) => {
+        if (typeof native.effect === 'function' && native.tools?.register)
+          native.effect(() => agents.attach(native), 'auriga: local mail');
+      },
+    );
+  })();
   const executionBinding =
     typeof ctx.inject === 'function'
       ? ctx.inject(
