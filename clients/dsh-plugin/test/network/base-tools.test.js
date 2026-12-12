@@ -241,7 +241,32 @@ test('offline ledger reads preserve the active writer and reject a foreign tenan
     initialize: true,
   });
   try {
+    await ledger.update((draft) => {
+      const submissions = {};
+      for (let i = 0; i < 128; i++) {
+        const key = String(i);
+        submissions[JSON.stringify(['src', '1', key])] = {
+          request: {
+            kind: 'message',
+            source: { source_binding: 'src' },
+            idempotency: { producer_epoch: '1', key },
+          },
+          bindingId: 'b',
+          sourceSnapshot: null,
+          expiresAt: 1,
+          result: '{}',
+        };
+      }
+      draft.durable = {
+        producerEpoch: '1',
+        submissions,
+        receive: {},
+        inbound: {},
+        resumeCursor: '0',
+      };
+    });
     const before = await readFile(join(dir, 'ledger.json'), 'utf8');
+    assert.equal(JSON.parse(before).version, 4);
     const lock = await readFile(join(dir, 'ledger.lock'), 'utf8');
     assert.equal(
       (await readDeviceLedger(directory, { claims })).identity.node,

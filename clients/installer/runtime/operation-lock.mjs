@@ -34,6 +34,9 @@ export function processAlive(pid) {
   }
 }
 
+// Track only this JS instance's published claims. A PID alone may have
+// been reused, and another worker in this process can release its own lock.
+const publishedOwners = new Map();
 const ownerName = /^(\d+)-[0-9a-f-]{36}$/;
 const sleep = new Int32Array(new SharedArrayBuffer(4));
 const lockReleased = (cause) =>
@@ -246,6 +249,18 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
   const mkdirDelays =
     ops.mkdirRetryDelays ?? (bestEffort ? [] : [50, 150, 300, 600]);
   assertLocalPath(path);
+  const localOwner = !bestEffort && publishedOwners.get(path);
+  if (localOwner) {
+    // A synchronous second acquisition cannot release our own lock. Avoid
+    // another slow Windows identity probe (including after a failed probe).
+    // This hint can only delay/refuse, never authorize or retire a claim.
+    const deadline = performance.now() + waitMs;
+    while (existsSync(join(path, localOwner))) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw lockTimeoutError(path, readDir);
+      Atomics.wait(sleep, 0, 0, Math.min(15, remaining));
+    }
+  }
   const lockDir = dirname(path);
   const parent = bestEffort && checkedLocalStat(lockDir, ops.expectedParent);
   if (bestEffort && !parent?.isDirectory())
@@ -364,9 +379,15 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
       try {
         renameDir(claim, path);
         published = true;
+        if (!bestEffort) publishedOwners.set(path, owner);
         return () => {
-          removeOwner(path, owner, claimInfo, ownerInfo);
-          removeDirectory(path, claimInfo);
+          try {
+            removeOwner(path, owner, claimInfo, ownerInfo);
+            removeDirectory(path, claimInfo);
+          } finally {
+            if (!bestEffort && publishedOwners.get(path) === owner)
+              publishedOwners.delete(path);
+          }
         };
       } catch (error) {
         if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(error.code))

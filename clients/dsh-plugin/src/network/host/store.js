@@ -1,5 +1,5 @@
 import * as nodeFs from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { CODES, HostSeamError } from './errors.js';
@@ -10,11 +10,14 @@ const TMP = 'ledger.json.tmp';
 const LOCK = 'ledger.lock';
 /** Paths locked by this process: same-process double open is a conflict too. */
 const heldInProcess = new Set();
+// Test-only crash simulation identifies an abandoned owner by exact token.
+const abandoned = new Set();
 
 /**
  * @typedef {{
  *   load(): Promise<unknown>,
- *   commit(state: unknown): Promise<void>,
+ *   loadHistory?(ref:string):Promise<string>,
+ *   commit(state: unknown, archive?:import('./history.js').Archive): Promise<void>,
  *   close(): Promise<void>,
  *   abandon?(): void,
  * }} LedgerStoreHandle
@@ -62,43 +65,111 @@ export function createFileLedgerStore({
   const tmpPath = join(dir, TMP);
   const lockPath = join(dir, LOCK);
 
+  const locked = () =>
+    diagnosticReason(
+      new HostSeamError(CODES.ledgerUnavailable, 'ledger locked'),
+      'ledger_locked',
+    );
+  // Never treat a partially written or unreadable lock as a dead owner.
   async function acquire(/** @type {string} */ token) {
-    for (let round = 0; round < 2; round++) {
+    // Publish an already synced owner record with exclusive create semantics.
+    const candidate = lockPath + '.' + token;
+    const out = await fs.open(candidate, 'wx', 0o600);
+    try {
       try {
-        const handle = await fs.open(lockPath, 'wx');
-        try {
-          await handle.writeFile(
-            JSON.stringify({ pid: process.pid, token }),
-            'utf8',
-          );
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
+        await out.writeFile(
+          JSON.stringify({ pid: process.pid, token }),
+          'utf8',
+        );
+        await out.sync();
+      } finally {
+        await out.close();
+      }
+      try {
+        await fs.link(candidate, lockPath);
         return;
       } catch (error) {
         if (errno(error) !== 'EEXIST') throw error;
       }
-      /** @type {{ pid?: unknown }} */
-      let holder = {};
+      let raw, holder;
       try {
-        holder = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+        raw = await fs.readFile(lockPath, 'utf8');
+        holder = JSON.parse(raw);
       } catch {
-        // Unreadable lock: a crash during lock creation. Treat as stale only
-        // when nobody in this process holds the path.
+        throw locked();
       }
-      const pid = typeof holder.pid === 'number' ? holder.pid : null;
-      // For our own pid, the in-process registry is authoritative (a
-      // leftover from an earlier process that had the same pid).
-      const stale =
-        !heldInProcess.has(lockPath) &&
-        (pid === null || pid === process.pid || !isAlive(pid));
-      if (!stale || round > 0)
-        throw diagnosticReason(
-          new HostSeamError(CODES.ledgerUnavailable, 'ledger locked'),
-          'ledger_locked',
-        );
-      await fs.rm(lockPath, { force: true });
+      if (
+        !Number.isSafeInteger(holder?.pid) ||
+        holder.pid <= 0 ||
+        typeof holder.token !== 'string' ||
+        !holder.token ||
+        (isAlive(holder.pid) && !abandoned.has(holder.token))
+      )
+        throw locked();
+      // Claim a slot specific to this exact stale owner. A crashed reclaimer
+      // leaves its slot in place. Contenders skip only dead slots and compete
+      // atomically for the next one. Never unlink a guard to take ownership.
+      const prefix =
+        lockPath +
+        '.reclaim.' +
+        createHash('sha256').update(raw).digest('hex') +
+        '.';
+      let index = 0;
+      for (; ; index++) {
+        try {
+          await fs.link(candidate, prefix + index);
+          break;
+        } catch (error) {
+          if (errno(error) !== 'EEXIST') throw error;
+        }
+        let previous;
+        try {
+          previous = JSON.parse(await fs.readFile(prefix + index, 'utf8'));
+        } catch {
+          throw locked();
+        }
+        if (
+          !Number.isSafeInteger(previous?.pid) ||
+          previous.pid <= 0 ||
+          isAlive(previous.pid)
+        )
+          throw locked();
+      }
+      let removed = false;
+      try {
+        if (
+          (await fs.readFile(lockPath, 'utf8')) !== raw ||
+          (isAlive(holder.pid) && !abandoned.has(holder.token))
+        )
+          throw locked();
+        await fs.rm(lockPath);
+        removed = true;
+        abandoned.delete(holder.token);
+        try {
+          await fs.link(candidate, lockPath);
+        } catch (error) {
+          if (errno(error) === 'EEXIST') throw locked();
+          throw error;
+        }
+      } finally {
+        // Only after unlinking this generation may we retire its dead slots.
+        await fs.rm(prefix + index, { force: true });
+        if (removed)
+          while (index > 0) await fs.rm(prefix + --index, { force: true });
+      }
+    } finally {
+      await fs.rm(candidate, { force: true });
+    }
+  }
+
+  async function release(/** @type {string} */ token) {
+    try {
+      const holder = JSON.parse(await fs.readFile(lockPath, 'utf8'));
+      if (holder?.token === token) await fs.rm(lockPath, { force: true });
+    } catch {
+      // Missing or unreadable locks do not authorize removing a replacement.
+    } finally {
+      heldInProcess.delete(lockPath);
     }
   }
 
@@ -106,16 +177,17 @@ export function createFileLedgerStore({
     /** @returns {Promise<LedgerStoreHandle>} */
     async open() {
       await fs.mkdir(dir, { recursive: true });
-      if (heldInProcess.has(lockPath))
-        throw diagnosticReason(
-          new HostSeamError(CODES.ledgerUnavailable, 'ledger locked'),
-          'ledger_locked',
-        );
+      if (heldInProcess.has(lockPath)) throw locked();
       const token = randomBytes(16).toString('hex');
-      await acquire(token);
       heldInProcess.add(lockPath);
+      try {
+        await acquire(token);
+        await fs.rm(tmpPath, { force: true });
+      } catch (error) {
+        await release(token);
+        throw error;
+      }
       let closed = false;
-      await fs.rm(tmpPath, { force: true });
 
       async function syncDir() {
         await beforeStep('sync_dir');
@@ -130,7 +202,49 @@ export function createFileLedgerStore({
         }
       }
 
+      const path = (/** @type {string} */ ref) => {
+        if (!/^[a-f0-9]{64}$/.test(ref))
+          throw new HostSeamError(CODES.ledgerUnavailable);
+        return join(dir, 'history-' + ref + '.json');
+      };
+      /** @param {string} data @param {string} destination */
+      async function write(data, destination) {
+        await beforeStep('write_tmp');
+        const handle = await fs.open(tmpPath, 'wx', 0o600);
+        try {
+          await handle.writeFile(data, 'utf8');
+          await beforeStep('sync_tmp');
+          await handle.sync();
+        } finally {
+          await handle.close();
+        }
+        await beforeStep('rename');
+        // Windows readers/scanners can briefly deny replacement. Retry only
+        // this atomic rename of the already synced bytes; never delete the
+        // destination or rewrite from an uncertain in-memory snapshot.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await fs.rename(tmpPath, destination);
+            break;
+          } catch (error) {
+            const failure = errno(error);
+            if (
+              platform !== 'win32' ||
+              typeof failure !== 'string' ||
+              !['EPERM', 'EACCES', 'EBUSY'].includes(failure) ||
+              attempt === 4
+            )
+              throw error;
+            await delay(10 * 2 ** attempt);
+          }
+        }
+        await syncDir();
+      }
       return {
+        async loadHistory(ref) {
+          if (closed) throw new HostSeamError(CODES.ledgerUnavailable);
+          return fs.readFile(path(ref), 'utf8');
+        },
         async load() {
           if (closed) throw new HostSeamError(CODES.ledgerUnavailable);
           let raw;
@@ -149,55 +263,34 @@ export function createFileLedgerStore({
             throw new HostSeamError(CODES.ledgerUnavailable, 'ledger corrupt');
           }
         },
-        /** @param {unknown} state */
-        async commit(state) {
+        /** @param {unknown} state @param {import('./history.js').Archive} [archive] */
+        async commit(state, archive) {
           if (closed) throw new HostSeamError(CODES.ledgerUnavailable);
-          const data = JSON.stringify(state);
-          await beforeStep('write_tmp');
-          const handle = await fs.open(tmpPath, 'w');
-          try {
-            await handle.writeFile(data, 'utf8');
-            await beforeStep('sync_tmp');
-            await handle.sync();
-          } finally {
-            await handle.close();
-          }
-          await beforeStep('rename');
-          // Windows readers/scanners can briefly deny replacement. Retry only
-          // this atomic rename of the already synced bytes; never delete the
-          // destination or rewrite from an uncertain in-memory snapshot.
-          for (let attempt = 0; ; attempt++) {
-            try {
-              await fs.rename(tmpPath, mainPath);
-              break;
-            } catch (error) {
-              const failure = errno(error);
-              if (
-                platform !== 'win32' ||
-                typeof failure !== 'string' ||
-                !['EPERM', 'EACCES', 'EBUSY'].includes(failure) ||
-                attempt === 4
-              )
-                throw error;
-              await delay(10 * 2 ** attempt);
-            }
-          }
-          await syncDir();
+          const data = JSON.stringify(
+            archive
+              ? {
+                  version: 4,
+                  refs: archive.refs,
+                  refsDigest: archive.refsDigest,
+                  state,
+                }
+              : state,
+          );
+          if (archive)
+            for (const [ref, bytes] of archive.files)
+              await write(bytes, path(ref));
+          await write(data, mainPath);
         },
         async close() {
           if (closed) return;
           closed = true;
-          heldInProcess.delete(lockPath);
-          try {
-            const holder = JSON.parse(await fs.readFile(lockPath, 'utf8'));
-            if (holder?.token === token) await fs.rm(lockPath, { force: true });
-          } catch {
-            // Lock already gone; nothing to release.
-          }
+          await release(token);
         },
         /** Simulated process death for tests: drop the handle, keep the lock
          * file on disk exactly as a killed process would. */
         abandon() {
+          if (closed) return;
+          abandoned.add(token);
           closed = true;
           heldInProcess.delete(lockPath);
         },
@@ -214,6 +307,7 @@ export function createFileLedgerStore({
 export function createMemoryLedgerStore({ beforeCommit = () => {} } = {}) {
   /** @type {string|undefined} */
   let persisted;
+  const blocks = /** @type {Map<string,string>} */ (new Map());
   let locked = false;
   let generation = 0;
   return {
@@ -224,16 +318,33 @@ export function createMemoryLedgerStore({ beforeCommit = () => {} } = {}) {
       const mine = ++generation;
       const live = () => locked && generation === mine;
       return {
+        async loadHistory(/** @type {string} */ ref) {
+          const data = blocks.get(ref);
+          if (!live() || !data)
+            throw new HostSeamError(CODES.ledgerUnavailable);
+          return data;
+        },
         async load() {
           if (!live()) throw new HostSeamError(CODES.ledgerUnavailable);
           return persisted === undefined ? undefined : JSON.parse(persisted);
         },
-        /** @param {unknown} state */
-        async commit(state) {
+        /** @param {unknown} state @param {import('./history.js').Archive} [archive] */
+        async commit(state, archive) {
           if (!live()) throw new HostSeamError(CODES.ledgerUnavailable);
+          if (archive)
+            for (const [ref, data] of archive.files) blocks.set(ref, data);
           await beforeCommit(state);
           if (!live()) throw new HostSeamError(CODES.ledgerUnavailable);
-          persisted = JSON.stringify(state);
+          persisted = JSON.stringify(
+            archive
+              ? {
+                  version: 4,
+                  refs: archive.refs,
+                  refsDigest: archive.refsDigest,
+                  state,
+                }
+              : state,
+          );
         },
         async close() {
           if (live()) locked = false;

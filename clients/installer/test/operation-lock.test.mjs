@@ -68,3 +68,26 @@ test('pathOperationLock timeout on active legacy dot-prefixed lock includes lega
     },
   );
 });
+
+test('a local holder blocks re-entry before preparing another claim, then releases normally', (t) => {
+  const lock = join(tempBase(t), 'self.lock');
+  const release = acquireOperationLock(lock, 0);
+  let prepares = 0;
+  try {
+    assert.throws(
+      () =>
+        acquireOperationLock(lock, 30, {
+          mkdirSync(...args) {
+            prepares++;
+            return mkdirSync(...args);
+          },
+        }),
+      { code: 'desktop.in_use', holderPid: process.pid },
+    );
+    assert.equal(prepares, 0);
+  } finally {
+    release();
+  }
+  const next = acquireOperationLock(lock, 0);
+  next();
+});
