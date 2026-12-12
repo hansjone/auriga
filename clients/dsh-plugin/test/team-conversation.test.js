@@ -313,7 +313,7 @@ async function conversation() {
       agent: { session: ctx.sessions.get(sessionId) },
       callId: proof(),
       rootCallId: proof(),
-      signal: new AbortController().signal,
+      signal: new globalThis.AbortController().signal,
     });
     const result = {
       team,
@@ -422,7 +422,19 @@ test('A open → B receive/reply → A receive reuses the original source sessio
   }
 });
 
-test('new receiver without durable native session cannot publish a binding or ACK', async () => {
+// Explicit pulls must own delivery. A scheduled pull can finish before a test
+// injects a failure or make poll() return early while delivery is in flight.
+function controlPolling(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.timers.reset();
+    syncBuiltinESMExports();
+  });
+}
+
+test('new receiver without durable native session cannot publish a binding or ACK', async (t) => {
+  controlPolling(t);
   const run = await conversation();
   try {
     const a = await run.node('A'),
@@ -453,14 +465,7 @@ test('new receiver without durable native session cannot publish a binding or AC
 });
 
 test('fast reply before open response defers unknown mapping, then reaches the original source on retry', async (t) => {
-  // Each pull below is an awaited delivery/ACK barrier, so do not race it
-  // against the production timer's in-flight pull.
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.timers.reset();
-    syncBuiltinESMExports();
-  });
+  controlPolling(t);
   const run = await conversation(),
     entered = Promise.withResolvers(),
     release = Promise.withResolvers();
@@ -577,14 +582,7 @@ test('lost open response persists source intent across restart and same-key retr
 });
 
 test('aborted or abandoned open and a new-key retry do not block first messages from the same peer or a third peer', async (t) => {
-  // This case pulls explicitly; a concurrent scheduled pull makes poll() return
-  // before that in-flight delivery/ACK finishes. Keep its scheduler controlled.
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  syncBuiltinESMExports();
-  t.after(() => {
-    t.mock.timers.reset();
-    syncBuiltinESMExports();
-  });
+  controlPolling(t);
   const run = await conversation();
   try {
     const a = await run.node('A'),
