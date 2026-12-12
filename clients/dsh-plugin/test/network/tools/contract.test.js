@@ -112,6 +112,7 @@ test('prepared request validates against the original SubmitRequest contract wit
       true,
       JSON.stringify(originalRequest.errors),
     );
+    assert.equal(originalRequest({ ...request, lookup_only: true }), true);
     for (const [key, value] of Object.entries({
       from: self('1'),
       sender_kind: 'agent',
@@ -125,6 +126,7 @@ test('prepared request validates against the original SubmitRequest contract wit
     { target: 'aur1:3f.0', body: { subtype: 'text', text: 'hello' } },
     { agent: { session: { id: 'native' } } },
   );
+  assert.equal(originalRequest({ ...firstContact, lookup_only: true }), false);
   assert.equal(firstContact.kind, 'first_contact');
   assert.equal(firstContact.contact_scope, 'conversation');
   assert.equal(

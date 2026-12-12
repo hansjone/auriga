@@ -1,6 +1,7 @@
 /* global structuredClone */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { formatAddress } from '../../src/network/host/address.js';
 import { createDurableInbox } from '../../src/network/durable/inbox.js';
 import { createMailboxClient } from '../../src/network/durable/client.js';
 import { saveProducerEpoch } from '../../src/network/durable/outbox.js';
@@ -1056,4 +1057,94 @@ test('同连接重复pull与continuation共用FETCH锁，服务端单并发槽�
     [null, 'opaque-next', null, 'opaque-next'],
   );
   assert.equal(f.store.snapshot().durable.resumeCursor, '2');
+});
+
+test('消息结果丢失，超过一天后发送相同正文', async (t) => {
+  const f = await fixture(t);
+  const seen = [];
+  let time = f.now(),
+    submissions = 0;
+  const ledger = {
+    ...f.ledger,
+    peek() {
+      const observed_at = new Date(time).toISOString().replace('.000Z', 'Z'),
+        valid_until = new Date(time + 30000)
+          .toISOString()
+          .replace('.000Z', 'Z');
+      return {
+        ...f.ledger.peek(),
+        sourceControl: {
+          entries: {
+            1: {
+              head: 'source-1',
+              observation: {
+                observed_at,
+                valid_until,
+                witness_id: 'wit',
+                source: {
+                  state: 'active',
+                  source_binding: 'source-1',
+                  expires_at: valid_until,
+                },
+                server_auth: {
+                  audience: { epoch: f.ready.epoch },
+                  channel_nonce: f.ready.channelNonce,
+                },
+              },
+            },
+          },
+          witnesses: {
+            wit: {
+              request: {
+                native_witness: { witness_id: 'wit', observed_at, valid_until },
+              },
+            },
+          },
+        },
+      };
+    },
+  };
+  const m = createDeviceMessaging({
+    ctx: f.n.ctx,
+    ledger,
+    prepared: {
+      async submit(r) {
+        seen.push(r);
+        if (++submissions === 1) throw new Error('reply lost');
+        return Buffer.from(
+          JSON.stringify({ status: 'platform_stored', message_id: 'stored' }),
+        );
+      },
+    },
+    source: { async refresh() {} },
+    transport: f.transport,
+    ready: f.ready,
+    trust: f.trust,
+    signal: f.signal,
+    assertCurrent() {},
+    now: () => time,
+  });
+  await m.start();
+  await m.idle();
+  try {
+    const send = (text, callId) =>
+      f.tools
+        .get('auriga_send_message')
+        .execute(
+          { target: formatAddress(peer('1')), body: { subtype: 'text', text } },
+          { agent: f.n.agents.get('session-a'), callId },
+        );
+    assert.equal((await send('hello', 'a')).code, 'network.outcome_unknown');
+    time += 86401000;
+    assert.equal((await send('hello', 'b')).status, 'request_submitted');
+    assert.notEqual(seen[0].idempotency.key, seen[1].idempotency.key);
+    assert.equal((await send('hello', 'a')).status, 'request_submitted');
+    assert.deepEqual(seen[2], { ...seen[0], lookup_only: true });
+    assert.equal((await send('hello', 'b')).status, 'request_submitted');
+    assert.equal((await send('world', 'b')).code, 'network.conflict');
+    assert.equal(submissions, 3);
+  } finally {
+    m.close();
+    await m.idle();
+  }
 });

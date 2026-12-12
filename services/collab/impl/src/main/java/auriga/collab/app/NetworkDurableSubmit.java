@@ -60,6 +60,7 @@ final class NetworkDurableSubmit {
             "origin",
             "correlation_id",
             "causation_id")) check(!request.has(forbidden));
+    check(!request.has("lookup_only") || "message".equals(request.path("kind").asString()));
     boolean contact = "first_contact".equals(request.path("kind").asString());
     check(
         (contact
@@ -95,7 +96,15 @@ final class NetworkDurableSubmit {
           var gate =
               wire.sourceGate(
                   connection, NetworkJson.object().put("request_id", UuidV7.next().toString()));
-          var pending = tx.execute(s -> freeze(gate, request, contactCeilings));
+          if (request.has("lookup_only")) {
+            var original = ((ObjectNode) request).deepCopy();
+            original.remove("lookup_only");
+            return tx.execute(status -> lookup(gate, original));
+          }
+          var frozen = tx.execute(s -> freeze(gate, request, contactCeilings));
+          // Surface quota errors only after the cooldown/freeze has committed.
+          if (frozen.error() != null) throw new AurigaException(frozen.error());
+          var pending = frozen.row();
           var saved = outcome(pending);
           if (saved.terminal()) return saved.replay();
           SourceGate targetGate;
@@ -147,7 +156,35 @@ final class NetworkDurableSubmit {
         });
   }
 
-  private Map<String, Object> freeze(
+  // Missing and pending rows are never permission to submit. Do not even
+  // close expired reservations here. Only the original send path may do that.
+  private String lookup(SourceGate gate, JsonNode request) {
+    wire.lockSourceGate(gate, false);
+    String binding = request.path("source").path("source_binding").asString();
+    var source = source(binding, false);
+    check(
+        gate.connection().getNode().equals(source.get("node_id"))
+            && gate.connection().getRealm().equals(source.get("realm")));
+    var id = request.path("idempotency");
+    var rows =
+        jdbc.queryForList(
+            """
+        SELECT result_json FROM collab.network_submit
+        WHERE tenant_id=? AND source_binding=? AND producer_epoch=? AND producer_key=?
+          AND request_json=? AND result_json IS NOT NULL
+        """,
+            tenant(),
+            binding,
+            id.path("producer_epoch").asString(),
+            id.path("key").asString(),
+            NetworkJson.canonical(request));
+    if (rows.size() != 1) throw new AurigaException(NetworkErrors.CONFLICT);
+    return (String) rows.getFirst().get("result_json");
+  }
+
+  private record Frozen(Map<String, Object> row, auriga.common.error.ErrorCode error) {}
+
+  private Frozen freeze(
       SourceGate gate, JsonNode request, auriga.iam.api.NetworkAuthority.Decision contactCeilings) {
     lockNodes(
         gate.connection().getRealm(),
@@ -173,7 +210,7 @@ final class NetworkDurableSubmit {
       // Lookup precedes fresh source/epoch checks: committed results survive source expiry,
       // stop and connection takeover, while current authenticated node ownership is required.
       if (!outcome(original).terminal() && reservationExpired(original)) reject(original);
-      return original;
+      return new Frozen(original, null);
     }
     var node = node(gate.connection().getRealm(), gate.connection().getNode());
     check(
@@ -249,16 +286,19 @@ final class NetworkDurableSubmit {
     message.put("thread_sequence", nextSequence(thread));
     var context = NetworkSourceStamp.context(verified, message);
     mailbox.preflightSubmit(message, context);
-    if (contactCeilings != null)
-      mailbox.reserveAutomaticContact(
-          tenant(),
-          verified,
-          store.targets().getFirst().nodeId(),
-          idempotency.path("producer_epoch").asString(),
-          idempotency.path("key").asString(),
-          NetworkJson.digest(request),
-          Instant.parse(message.path("expires_at").asString()),
-          contactCeilings);
+    if (contactCeilings != null) {
+      var reservation =
+          mailbox.reserveAutomaticContact(
+              tenant(),
+              verified,
+              store.targets().getFirst().nodeId(),
+              idempotency.path("producer_epoch").asString(),
+              idempotency.path("key").asString(),
+              NetworkJson.digest(request),
+              Instant.parse(message.path("expires_at").asString()),
+              contactCeilings);
+      if (reservation.error() != null) return new Frozen(null, reservation.error());
+    }
     UUID id = UuidV7.next();
     jdbc.update(
         """
@@ -286,8 +326,10 @@ final class NetworkDurableSubmit {
                     Instant.parse(message.path("expires_at").asString())))),
         Timestamp.from(
             Instant.parse(message.path("expires_at").asString()).plus(Duration.ofDays(7))));
-    return jdbc.queryForMap(
-        "SELECT * FROM collab.network_submit WHERE tenant_id=? AND id=?", tenant(), id);
+    return new Frozen(
+        jdbc.queryForMap(
+            "SELECT * FROM collab.network_submit WHERE tenant_id=? AND id=?", tenant(), id),
+        null);
   }
 
   private SubmitOutcome commit(
@@ -369,7 +411,7 @@ final class NetworkDurableSubmit {
             ? null
             : Long.valueOf(receivePolicy.path("receive_policy_version").asString()));
     boolean contact = "first_contact".equals(message.path("kind").asString());
-    if (contact)
+    if (contact) {
       jdbc.update(
           """
           INSERT INTO collab.network_contact(id,tenant_id,message_id,scope,status,
@@ -387,6 +429,23 @@ final class NetworkDurableSubmit {
           targetGate.connection().getNode(),
           Timestamp.from(Instant.parse(message.path("expires_at").asString())),
           Long.valueOf(receivePolicy.path("receive_policy_version").asString()));
+      check(
+          jdbc.update(
+                  """
+          UPDATE collab.network_contact_submission SET message_id=?
+          WHERE tenant_id=? AND realm=? AND source_node=? AND source_local=?
+            AND producer_epoch=? AND idempotency_key=? AND fingerprint=? AND message_id IS NULL
+          """,
+                  pending.get("message_id"),
+                  tenant(),
+                  gate.connection().getRealm(),
+                  gate.connection().getNode(),
+                  message.path("from").path("local").asString(),
+                  request.path("idempotency").path("producer_epoch").asString(),
+                  request.path("idempotency").path("key").asString(),
+                  NetworkJson.digest(request))
+              == 1);
+    }
     var result =
         NetworkJson.object()
             .put("status", contact ? "contact_pending" : "platform_stored")

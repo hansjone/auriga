@@ -1,7 +1,11 @@
 /* global AbortSignal */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createContactRoutes } from '../../src/network/durable/contact.js';
+import { createWorld, peer } from './host/fixtures.js';
+import {
+  createContactReceiver,
+  createContactRoutes,
+} from '../../src/network/durable/contact.js';
 import { MailboxError } from '../../src/network/durable/client.js';
 import { createDurableOutbox } from '../../src/network/durable/outbox.js';
 
@@ -226,4 +230,180 @@ test('首联等待超时会明确返回正文未提交且可重试', async (t) =
   );
   assert.equal(sent.length, 1);
   assert.equal(sent[0].body.text, '');
+});
+
+test('new conversation retries reuse only their own native operation', async () => {
+  const records = {};
+  const durable = { submissions: records };
+  let count = 0,
+    first = true;
+  const routes = createContactRoutes({
+    ledger: {
+      peek: () => ({ durable }),
+      async update(mutate) {
+        mutate({ durable });
+      },
+    },
+    bootId: 'b',
+    current() {},
+    client: {
+      frame: (_type, f) => f,
+      async request(f) {
+        if (first) {
+          first = false;
+          throw new Error('lost route');
+        }
+        return {
+          contact_id: f.contact_id,
+          thread_id: f.contact_id,
+          assigned_address: {
+            version: 1,
+            realm: '1',
+            node: '4',
+            local: '3',
+            type: 'session',
+          },
+        };
+      },
+    },
+  });
+  const run = (op, fresh = true, digest = 'original') =>
+    routes.resolve(
+      {
+        kind: 'first_contact',
+        to: { node: '4', realm: '1' },
+        source: { source_binding: 'src' },
+      },
+      'local',
+      fresh,
+      undefined,
+      async (request) => {
+        const id = String(++count);
+        const result = {
+          status: 'contact_pending',
+          message_id: id,
+          thread_id: id,
+        };
+        records[id] = {
+          bindingId: 'local',
+          request,
+          operation: op,
+          result: JSON.stringify(result),
+        };
+        return result;
+      },
+      op,
+      digest,
+    );
+  await assert.rejects(run('a'), /lost route/);
+  assert.equal((await run('a')).thread, '1');
+  first = true;
+  await assert.rejects(run('continuation', false), /lost route/);
+  assert.equal((await run('b')).thread, '2');
+  await assert.rejects(run('continuation', false, 'different'), {
+    code: 'network.conflict',
+  });
+  assert.equal((await run('continuation', false)).thread, '1');
+  assert.equal((await run('a')).thread, '1');
+  assert.equal(count, 2);
+});
+
+for (const expired of ['message', 'signature', 'neither'])
+  test(
+    'recheck ' + expired + ' deadline immediately before native creation',
+    async (t) => {
+      const world = await createWorld();
+      t.after(() => world.ledger.close());
+      let time = 1000,
+        created = 0,
+        checked = 0;
+      const receiver = createContactReceiver({
+        ctx: { workspaceRegistry: { list: () => [{ path: 'C:/work' }] } },
+        ledger: world.ledger,
+        host: {
+          ...world.host,
+          async createSession(input) {
+            time = 4000;
+            checked++;
+            await input.beforeCreate();
+            created++;
+            return world.host.createSession(input);
+          },
+        },
+        preferences: async () => ({}),
+        canReceive: async () => true,
+        current() {},
+        now: () => time,
+        bootId: 'b',
+        registerLocal: (r) => world.platform.network.registerLocal(r),
+        client: {
+          frame: (_type, f) => f,
+          async request(f) {
+            return {
+              ...f,
+              result: 'assigned',
+              creation_permit: true,
+              server_auth: {
+                not_after: new Date(
+                  expired === 'signature' ? 3000 : 6000,
+                ).toISOString(),
+              },
+            };
+          },
+        },
+      });
+      const opening = receiver({
+        message: {
+          message_id: 'contact-1',
+          from: peer('1'),
+          thread_id: 't',
+          expires_at: new Date(
+            expired === 'message' ? 3000 : 6000,
+          ).toISOString(),
+        },
+        contact: { request_version: '1' },
+        recipients: [{ recipient_id: 'r' }],
+      });
+      if (expired === 'neither') await opening;
+      else await assert.rejects(opening);
+      assert.equal(checked, 1);
+      assert.equal(created, expired === 'neither' ? 1 : 0);
+    },
+  );
+
+test('interrupted first contact can only query a route', async () => {
+  const request = {
+    kind: 'first_contact',
+    to: { node: '4', realm: '1' },
+    source: { source_binding: 's' },
+    idempotency: { producer_epoch: '1', key: 'k' },
+  };
+  const saved = {
+    bindingId: 'b',
+    request,
+    result: null,
+    recovery: 'lookup',
+    expiresAt: Date.now() + 30000,
+  };
+  let queries = 0;
+  const routes = createContactRoutes({
+    ledger: { peek: () => ({ durable: { submissions: { k: saved } } }) },
+    current() {},
+    bootId: 'boot',
+    client: {
+      frame: (_t, f) => f,
+      async request(f) {
+        queries++;
+        assert.equal(f.producer_key, 'k');
+        throw new Error('checked');
+      },
+    },
+  });
+  await assert.rejects(
+    routes.resolve(request, 'b', false, undefined, () =>
+      assert.fail('resubmitted'),
+    ),
+    /checked/,
+  );
+  assert.equal(queries, 1);
 });
