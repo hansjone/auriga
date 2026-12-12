@@ -72,8 +72,8 @@ const labels = {
   allow: ['授权收发', 'Allow mail access'],
   stop: ['撤销授权', 'Revoke'],
   toolHint: [
-    '授权后，所选会话可以用 auriga_mail 查找同事、阅读你的邮件，并以你的名义发信或回复。请仅选择可信会话。',
-    'The selected session can use auriga_mail to find colleagues, read your mail, send and reply as you. Only authorize a trusted session.',
+    '授权后，所选会话可以用 auriga_mail 查找同事、阅读你的邮件，并以你的名义发信或回复。请仅选择可信会话。消息网络重连后需重新授权。',
+    'The selected session can use auriga_mail to find colleagues, read your mail, send and reply as you. Only authorize a trusted session. Authorize again after the message network reconnects.',
   ],
   temporary: [
     '仅在本次桌面登录期间生效。退出或平台授权失效后需重新开启。',

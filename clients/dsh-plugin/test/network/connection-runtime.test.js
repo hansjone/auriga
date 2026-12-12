@@ -803,9 +803,9 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
     () => f.runtime.diagnostics.messaging.available,
     'messaging installed',
   );
-  await f.runtime
-    .messagingUI(localControl)
-    .setReceive({ local: '1', enabled: true });
+  const priorUI = f.runtime.messagingUI(localControl);
+  assert.equal(priorUI.isCurrent(), true);
+  await priorUI.setReceive({ local: '1', enabled: true });
   stage = 1;
   await waitFor(
     async () =>
@@ -851,6 +851,11 @@ test('正常生产收件与终态重连共用文件账本，回执及重连后�
   assert.equal(connection.state, 'stopped');
   assert.equal((await saved()).durable.resumeCursor, '2');
   await waitFor(() => sources.length > 1, 'original source resumed');
+  assert.equal(priorUI.isCurrent(), false);
+  await waitFor(
+    () => f.runtime.messagingUI(localControl).isCurrent(),
+    'new messaging capability',
+  );
   assert.deepEqual(
     (await saved()).sourceControl.operations,
     before.sourceControl.operations,

@@ -76,6 +76,7 @@ export function createMailAgents({ runtime, identity, intervalMs = 30000 }) {
       const { user, session, agent, source, address } = grant;
       function check() {
         assertOwner(user);
+        if (manual === grant && !source.isCurrent()) manual = undefined;
         if (
           manual !== grant ||
           !runtime.networkStatus.connected ||
@@ -265,6 +266,7 @@ export function createMailAgents({ runtime, identity, intervalMs = 30000 }) {
         if (
           manual &&
           (manual.user !== user ||
+            !manual.source.isCurrent() ||
             !rows.some(
               (/** @type {any} */ row) =>
                 row.agent === manual.agent && row.address === manual.address,
@@ -299,6 +301,7 @@ export function createMailAgents({ runtime, identity, intervalMs = 30000 }) {
         if (!row) forbidden();
         await row.session.verify();
         current();
+        if (!source.isCurrent()) forbidden();
         manual = { ...row, user, source };
         return {};
       }

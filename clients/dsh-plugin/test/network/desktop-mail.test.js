@@ -81,6 +81,7 @@ function fixture(t) {
     catalogGeneration: () => generation,
     networkStatus: { connected: true },
     messagingUI: () => ({
+      isCurrent: () => true,
       snapshot: async () => ({
         reason: 'ready',
         sessions: [{ address, sessionId: 'local' }],
@@ -402,6 +403,37 @@ test('automatic scanning reaches a later boundary, deduplicates repeats, and nev
   assert.deepEqual(f.by('readMail'), [
     { body: { id: selected.id, markRead: false } },
   ]);
+});
+
+test('reconnecting retires the manual grant even with the same agent and address', async (t) => {
+  const f = fixture(t);
+  let epoch = 1;
+  const initial = f.runtime.messagingUI;
+  f.runtime.messagingUI = () => {
+    const granted = epoch;
+    return { ...initial(), isCurrent: () => granted === epoch };
+  };
+  const send = () =>
+    f.tool.execute({ action: 'send', ...outgoing }, f.execution);
+  await f.expect('authorize', { address });
+  assert.equal((await f.expect('settings')).authorized, address);
+  epoch++;
+  assert.deepEqual(await f.expect('settings'), {
+    addresses: [address],
+    failed: false,
+  });
+  assert.equal((await send()).status, 'error');
+  await f.expect('authorize', { address });
+  f.before = () => {
+    epoch++;
+  };
+  assert.equal((await send()).status, 'error');
+  assert.equal(f.by('sendMail').length, 0);
+  f.before = undefined;
+  assert.equal((await f.expect('settings')).authorized, undefined);
+  await f.expect('authorize', { address });
+  assert.equal((await send()).status, 'ok');
+  assert.equal(f.by('sendMail').length, 1);
 });
 
 test('manual tool dispatch and isolated model generation recheck the owner after authorization', async (t) => {
