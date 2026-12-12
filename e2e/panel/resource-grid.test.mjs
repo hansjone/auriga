@@ -294,9 +294,25 @@ async function measure(page) {
       const actions = card.querySelector('.resource-card-actions');
       const actionsBottom = actions?.getBoundingClientRect().bottom;
       const footer = actions?.closest('.resource-card-footer');
+      const hidden = [...card.querySelectorAll('.resource-tag[hidden]')];
+      const marker = card.querySelector('.resource-tag-overflow:not([hidden])');
+      if (hidden.length || marker) {
+        const count = '+' + hidden.length;
+        const title = [count, ...hidden.map((tag) => tag.textContent)].join(
+          ' · ',
+        );
+        if (
+          !hidden.length ||
+          hidden.some((tag) => getComputedStyle(tag).display !== 'none') ||
+          !marker?.getClientRects().length ||
+          marker.textContent !== count ||
+          marker.title !== title
+        )
+          throw new Error('Incorrect tag overflow: ' + title);
+      }
       const contents = [
         ...card.querySelectorAll(
-          'h3, .resource-card-version, .resource-author, .resource-department, .resource-tag, .resource-card-actions button',
+          'h3, .resource-card-version, .resource-author, .resource-department, .resource-tag:not([hidden]), .resource-tag-overflow:not([hidden]), .resource-card-actions button',
         ),
       ];
       return {
@@ -645,7 +661,7 @@ test(
         ),
       );
       await page.getByRole('button', { name: 'Sort', exact: true }).click();
-      await page.getByRole('option', { name: 'Default order' }).click();
+      await page.getByRole('option', { name: 'Popular', exact: true }).click();
       await page
         .locator('.resource-card h3')
         .first()

@@ -19,7 +19,7 @@ import (
 // checks if the UnifiedPackagePageTagOptions type satisfies the MappedNullable interface at compile time
 var _ MappedNullable = &UnifiedPackagePageTagOptions{}
 
-// UnifiedPackagePageTagOptions Distinct selectable tags across all visible pages of the selected kind in page mode, independent of search and the active tag.
+// UnifiedPackagePageTagOptions Distinct selectable tags across all visible pages of the selected kind and category in page mode, independent of search and the active tag.
 type UnifiedPackagePageTagOptions struct {
 	En   []string `json:"en"`
 	ZhCN []string `json:"zh-CN"`

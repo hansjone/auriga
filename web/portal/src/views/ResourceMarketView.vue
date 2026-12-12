@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+  watchEffect,
+} from 'vue';
+import { CategoryStrip } from '../../../shared/src/category-strip';
+import '../../../shared/src/category-strip.css';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
 import { isApiError } from '@auriga/shared';
 import { pickResourceText } from '../../../shared/src/locale';
 import {
   allPluginPackages,
+  marketCategories,
+  categoryCounts,
+  categoryLabel,
+  readCategoryOptions,
+  type CategoryOption,
   filterPlugins,
   marketAuthor,
   marketDate,
@@ -43,10 +57,58 @@ const filters = ref({
   author: '',
   department: '',
   tag: '',
+  category: '',
   sort: '' as MarketSort,
 });
+const filtered = computed(() =>
+  Object.entries(filters.value).some(([key, value]) => key !== 'sort' && value),
+);
+function clearFilters() {
+  filters.value = {
+    search: '',
+    author: '',
+    department: '',
+    tag: '',
+    category: '',
+    sort: filters.value.sort,
+  };
+}
 const hasMarket = computed(() => packages.value.some((pack) => pack.market));
-const options = computed(() => marketOptions(packages.value, locale.value));
+const options = computed(() =>
+  marketOptions(packages.value, locale.value, filters.value.category),
+);
+const categoryHost = ref<globalThis.HTMLElement>();
+const categoryOptions = ref<CategoryOption[]>();
+const categories = computed(
+  () => categoryOptions.value ?? categoryCounts(packages.value),
+);
+function changeCategory(id: string) {
+  if (filters.value.category === id) return;
+  filters.value.category = id;
+  filters.value.tag = '';
+  selected.value = undefined;
+  latest.value = undefined;
+}
+watch(locale, () => {
+  filters.value.tag = '';
+});
+watch(categoryHost, (host, _, onCleanup) => {
+  if (!host) return;
+  const strip = new CategoryStrip(changeCategory);
+  host.append(strip.root);
+  const stop = watchEffect(() =>
+    strip.update(
+      categories.value,
+      filters.value.category,
+      locale.value,
+      busy.value,
+    ),
+  );
+  onCleanup(() => {
+    stop();
+    strip.dispose();
+  });
+});
 const displayed = computed(() =>
   filterPlugins(packages.value, { ...filters.value, locale: locale.value }),
 );
@@ -201,6 +263,7 @@ async function load(signal: globalThis.AbortSignal) {
 }
 async function catalog(signal: globalThis.AbortSignal) {
   const requestedKind = kind.value;
+  let firstOptions: CategoryOption[] | undefined;
   const read = async (cursor?: string) => {
     const result = await api.packages(requestedKind, signal, cursor);
     if (
@@ -210,10 +273,13 @@ async function catalog(signal: globalThis.AbortSignal) {
       (result.nextCursor !== undefined && typeof result.nextCursor !== 'string')
     )
       throw new Error('Invalid resource page');
+    if (!cursor && 'categoryOptions' in result)
+      firstOptions = readCategoryOptions(result.categoryOptions);
     return { packages: result.items, cursor: result.nextCursor || undefined };
   };
   const result = await allPluginPackages(read);
   if (signal.aborted) return;
+  categoryOptions.value = firstOptions;
   packages.value = result.packages;
   result.packages.forEach((pack) => {
     names.value[pack.id] = pack.name;
@@ -223,7 +289,12 @@ function filter(value: 'plugin' | 'skill') {
   if (busy.value || expired.value || value === kind.value) return;
   kind.value = value;
   packages.value = [];
-  filters.value = { ...filters.value, author: '', department: '', tag: '' };
+  filters.value = {
+    ...filters.value,
+    author: '',
+    department: '',
+    tag: '',
+  };
   selected.value = undefined;
   latest.value = undefined;
   run((signal) => catalog(signal));
@@ -353,24 +424,46 @@ onBeforeUnmount(() => {
       </ul>
       <section v-if="dedicated" :aria-label="t('catalog')">
         <h2>{{ t('catalog') }}</h2>
-        <div class="actions">
-          <ElButton
-            v-for="value in ['skill', 'plugin'] as const"
-            :key="value"
-            :disabled="busy"
-            :aria-pressed="kind === value"
-            @click="filter(value)"
-            >{{ t(value) }}</ElButton
-          >
-        </div>
-        <div v-if="packages.length" class="market-filters">
+        <div class="market-filters market-search">
           <input
             v-model="filters.search"
             type="search"
             :aria-label="t('search')"
             :placeholder="t('search')"
           />
-          <template v-if="hasMarket">
+          <div class="category-row">
+            <div ref="categoryHost" />
+            <select
+              :value="kind"
+              :disabled="busy"
+              :aria-label="t('kind')"
+              @change="
+                filter(
+                  ($event.target as HTMLSelectElement).value as
+                    'plugin' | 'skill',
+                )
+              "
+            >
+              <option
+                v-for="value in ['skill', 'plugin'] as const"
+                :key="value"
+                :value="value"
+              >
+                {{ t(value) }}
+              </option>
+            </select>
+            <select
+              v-if="hasMarket"
+              v-model="filters.tag"
+              :aria-label="t('tags')"
+            >
+              <option value="">{{ t('tags') }}</option>
+              <option v-for="value in options.tags" :key="value">
+                {{ value }}
+              </option>
+            </select>
+          </div>
+          <div v-if="hasMarket" class="market-filters">
             <label
               >{{ t('author') }}
               <select v-model="filters.author">
@@ -393,34 +486,33 @@ onBeforeUnmount(() => {
                 </option>
               </select>
             </label>
-            <label
-              >{{ t('tags') }}
-              <select v-model="filters.tag">
-                <option value="">{{ t('all') }}</option>
-                <option v-for="value in options.tags" :key="value">
-                  {{ value }}
-                </option>
-              </select>
-            </label>
-            <label
-              >{{ t('sort') }}
-              <select v-model="filters.sort">
-                <option value="">{{ t('popular') }}</option>
-                <option
-                  v-for="value in [
-                    'publishedAt',
-                    'downloadCount',
-                    'installationCount',
-                    'starCount',
-                  ]"
-                  :key="value"
-                  :value="value"
-                >
-                  {{ t(value) }}
-                </option>
-              </select>
-            </label>
-          </template>
+          </div>
+        </div>
+        <div class="market-filters">
+          <ElButton
+            v-if="filtered"
+            class="market-clear"
+            @click="clearFilters"
+            >{{ t('clearFilters') }}</ElButton
+          >
+          <label v-if="hasMarket"
+            >{{ t('sort') }}
+            <select v-model="filters.sort">
+              <option value="">{{ t('popular') }}</option>
+              <option
+                v-for="value in [
+                  'publishedAt',
+                  'downloadCount',
+                  'installationCount',
+                  'starCount',
+                ]"
+                :key="value"
+                :value="value"
+              >
+                {{ t(value) }}
+              </option>
+            </select>
+          </label>
         </div>
         <p v-if="packages.length && !displayed.length" role="status">
           {{ t('noMatches') }}
@@ -428,12 +520,39 @@ onBeforeUnmount(() => {
         <ul class="resource-list">
           <li v-for="pack in displayed" :key="pack.id">
             <strong>{{ marketTitle(pack, locale) }}</strong>
+            <button
+              v-for="item in marketCategories(pack)"
+              :key="item.id"
+              type="button"
+              class="resource-category"
+              :disabled="busy"
+              :aria-pressed="filters.category === item.id"
+              @click="
+                changeCategory(filters.category === item.id ? '' : item.id)
+              "
+            >
+              {{ categoryLabel(item, locale) }}
+            </button>
             <template v-if="pack.market">
               <p>{{ marketSummary(pack, locale) }}</p>
               <dl class="market-facts">
                 <template v-for="[label, value] in facts(pack)" :key="label">
                   <dt>{{ t(label) }}</dt>
-                  <dd>{{ value }}</dd>
+                  <dd
+                    v-if="label === 'tags' && marketTags(pack, locale).length"
+                  >
+                    <button
+                      v-for="tag in marketTags(pack, locale)"
+                      :key="tag"
+                      type="button"
+                      class="resource-tag"
+                      :aria-pressed="filters.tag === tag"
+                      @click="filters.tag = filters.tag === tag ? '' : tag"
+                    >
+                      {{ tag }}
+                    </button>
+                  </dd>
+                  <dd v-else>{{ value }}</dd>
                 </template>
               </dl>
               <ElButton
@@ -493,6 +612,12 @@ onBeforeUnmount(() => {
 </template>
 <style scoped>
 .resources {
+  --resource-tint: color-mix(in srgb, currentColor 12%, transparent);
+  --resource-tint-hover: color-mix(in srgb, currentColor 9%, transparent);
+  --resource-accent-ink: var(--auriga-accent, inherit);
+  --resource-divider: var(--auriga-border);
+  --resource-line: var(--auriga-border, currentColor);
+  --dsw-alias-bg-layer-2: var(--auriga-surface, Canvas);
   width: min(760px, calc(100% - 2rem));
   margin: 1.75rem auto 2.5rem;
 }
@@ -558,6 +683,27 @@ a {
 .actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
+.resource-category,
+.resource-tag {
+  margin-inline-start: 0.4rem;
+  padding: 0.15rem 0.4rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border: 0;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.resource-category,
+.resource-tag[aria-pressed='true'] {
+  color: var(--auriga-accent, inherit);
+}
+.resource-category[aria-pressed='true'],
+.resource-tag[aria-pressed='true'] {
+  outline: 1px solid currentColor;
+}
 .market-filters {
   display: flex;
   align-items: end;
@@ -578,6 +724,38 @@ a {
   border: 1px solid var(--auriga-border);
   border-radius: 4px;
   padding: 0.35rem 0.5rem;
+}
+.market-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0.75rem;
+  border: 1px solid var(--auriga-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+.category-row,
+.market-search .market-filters {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.category-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.category-row div {
+  flex: 1;
+  min-width: 0;
+}
+.category-row select {
+  max-width: 32%;
+}
+.market-search label {
+  min-width: 0;
+}
+.market-filters input[type='search'] {
+  width: 100%;
+  max-width: none;
 }
 .market-facts {
   display: grid;

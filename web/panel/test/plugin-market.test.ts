@@ -708,15 +708,15 @@ describe('plugin market', () => {
     );
     expect(marketOptions(packages, 'zh-CN').departments).toEqual(['研发']);
     expect(filterPlugins(packages, { ...filters, search: '编辑' })).toEqual([
-      newer,
       older,
+      newer,
     ]);
     const tied = {
       ...newer,
       market: {
         ...newer.market,
-        starCount: older.market.starCount,
-        downloadCount: 2,
+        starCount: older.market.starCount - 1,
+        downloadCount: older.market.downloadCount,
       },
     };
     expect(filterPlugins([tied, older], filters)).toEqual([older, tied]);

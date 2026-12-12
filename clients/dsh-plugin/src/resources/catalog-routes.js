@@ -330,6 +330,7 @@ export function catalogRoutes(options) {
               'sort',
               'tag',
               'tagLocale',
+              'category',
             ].includes(key) ||
             (key === 'kind' && !['plugin', 'skill'].includes(value)) ||
             params.getAll(key).length !== 1 ||
@@ -338,6 +339,8 @@ export function catalogRoutes(options) {
             (key === 'cursor' && (!value || value.length > 2048)) ||
             (key === 'page' && !/^[1-9][0-9]*$/.test(value)) ||
             (key === 'search' && value.length > 200) ||
+            (key === 'category' &&
+              (pathname !== 'packages' || !/^[a-z0-9-]{1,64}$/.test(value))) ||
             (key === 'tag' &&
               (pathname !== 'packages' ||
                 !value.trim() ||
@@ -363,6 +366,7 @@ export function catalogRoutes(options) {
         const hasMarketQuery =
           (params.get('search')?.trim().length ?? 0) > 0 ||
           params.has('sort') ||
+          params.has('category') ||
           params.has('tag');
         if (hasMarketQuery && params.has('cursor'))
           refuse('common.validation_failed');
@@ -378,22 +382,36 @@ export function catalogRoutes(options) {
           /^packages\/[a-f0-9-]{36}$/.test(pathname)
         )
           params.set('includeDownloadCount', 'true');
+        if (pathname === 'packages' && params.has('page'))
+          params.set('includeCategories', 'true');
         const read = () =>
           api.request(
             '/api/resource/v1/catalog/' +
               pathname +
               (params.size ? '?' + params : ''),
           );
-        const { value } = await read().catch((error) => {
-          if (
-            error?.code !== 'common.validation_failed' ||
-            !params.has('includeDownloadCount')
-          )
-            throw error;
-          // A pre-upgrade local broker can reject the new query field.
-          params.delete('includeDownloadCount');
-          return read();
-        });
+        const { value } = await read()
+          .catch((error) => {
+            if (
+              error?.code !== 'common.validation_failed' ||
+              !params.has('includeCategories') ||
+              params.has('category')
+            )
+              throw error;
+            params.delete('includeCategories');
+            return read();
+          })
+          .catch((error) => {
+            if (
+              error?.code !== 'common.validation_failed' ||
+              params.has('category') ||
+              !params.has('includeDownloadCount')
+            )
+              throw error;
+            // A pre-upgrade local broker can reject the new query field.
+            params.delete('includeDownloadCount');
+            return read();
+          });
         if (
           value.items &&
           value.items.some(

@@ -386,10 +386,10 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
       }
     }
   }
-  assert.equal(count, 114);
+  assert.equal(count, 116);
   assert(ids.has('UnifiedGetAssignment'));
   assert(ids.has('listRelayProviderModels'));
-  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 39);
+  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 41);
   for (const [key, p] of Object.entries(catalog.permissions)) {
     assert(p.description.en && p.description['zh-CN'], key);
     assert.equal(typeof p.adminOnly, 'boolean');
@@ -950,7 +950,29 @@ test('通用路径替换本轮Skill路径，查询按kind筛选且上传保留�
   const paths = Object.entries(spec.paths).filter(([p]) =>
     p.includes('/catalog/'),
   );
-  assert.equal(paths.length, 32);
+  assert.equal(paths.length, 33);
+  const taxonomy = spec.paths['/api/resource/v1/admin/catalog/taxonomy'];
+  assert.deepEqual(taxonomy.get['x-permission-any'], [
+    'resource.versions.review',
+    'resource.versions.publish',
+  ]);
+  assert.equal(taxonomy.post['x-permission'], 'resource.versions.publish');
+  const schemas = spec.components.schemas;
+  assert.equal(
+    schemas.UnifiedReviewDecision.properties.categoryIds.maxItems,
+    2,
+  );
+  assert.equal(
+    schemas.UnifiedTaxonomyInput.properties.packageIds.maxItems,
+    500,
+  );
+  for (const type of [
+    'UnifiedUploadMetadata',
+    'UnifiedManifest',
+    'UnifiedPackageInput',
+  ]) {
+    assert.equal(schemas[type].properties?.categoryIds, undefined);
+  }
   assert.equal(
     spec.paths['/api/resource/v1/catalog/packages/{packageId}/star'].post
       .operationId,
@@ -963,7 +985,8 @@ test('通用路径替换本轮Skill路径，查询按kind筛选且上传保留�
       if (
         method === 'get' &&
         !path.includes('{') &&
-        !path.endsWith('/assignments')
+        !path.endsWith('/assignments') &&
+        !path.endsWith('/taxonomy')
       ) {
         const kind = operation.parameters.find((p) => p.name === 'kind');
         assert.deepEqual(kind.schema.enum, ['plugin', 'skill', 'tool']);

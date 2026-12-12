@@ -20,8 +20,10 @@ var _ MappedNullable = &UnifiedPackagePage{}
 
 // UnifiedPackagePage struct for UnifiedPackagePage
 type UnifiedPackagePage struct {
-	Items      []UnifiedPackage `json:"items"`
-	NextCursor *string          `json:"nextCursor,omitempty"`
+	// Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID.
+	CategoryOptions []CatalogCategoryOption `json:"categoryOptions,omitempty"`
+	Items           []UnifiedPackage        `json:"items"`
+	NextCursor      *string                 `json:"nextCursor,omitempty"`
 	// Total matching packages when page mode is used.
 	Total                *int32                        `json:"total,omitempty"`
 	TagOptions           *UnifiedPackagePageTagOptions `json:"tagOptions,omitempty"`
@@ -46,6 +48,38 @@ func NewUnifiedPackagePage(items []UnifiedPackage) *UnifiedPackagePage {
 func NewUnifiedPackagePageWithDefaults() *UnifiedPackagePage {
 	this := UnifiedPackagePage{}
 	return &this
+}
+
+// GetCategoryOptions returns the CategoryOptions field value if set, zero value otherwise.
+func (o *UnifiedPackagePage) GetCategoryOptions() []CatalogCategoryOption {
+	if o == nil || IsNil(o.CategoryOptions) {
+		var ret []CatalogCategoryOption
+		return ret
+	}
+	return o.CategoryOptions
+}
+
+// GetCategoryOptionsOk returns a tuple with the CategoryOptions field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedPackagePage) GetCategoryOptionsOk() ([]CatalogCategoryOption, bool) {
+	if o == nil || IsNil(o.CategoryOptions) {
+		return nil, false
+	}
+	return o.CategoryOptions, true
+}
+
+// HasCategoryOptions returns a boolean if a field has been set.
+func (o *UnifiedPackagePage) HasCategoryOptions() bool {
+	if o != nil && !IsNil(o.CategoryOptions) {
+		return true
+	}
+
+	return false
+}
+
+// SetCategoryOptions gets a reference to the given []CatalogCategoryOption and assigns it to the CategoryOptions field.
+func (o *UnifiedPackagePage) SetCategoryOptions(v []CatalogCategoryOption) {
+	o.CategoryOptions = v
 }
 
 // GetItems returns the Items field value
@@ -178,6 +212,9 @@ func (o UnifiedPackagePage) MarshalJSON() ([]byte, error) {
 
 func (o UnifiedPackagePage) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.CategoryOptions) {
+		toSerialize["categoryOptions"] = o.CategoryOptions
+	}
 	toSerialize["items"] = o.Items
 	if !IsNil(o.NextCursor) {
 		toSerialize["nextCursor"] = o.NextCursor
@@ -231,6 +268,7 @@ func (o *UnifiedPackagePage) UnmarshalJSON(data []byte) (err error) {
 	additionalProperties := make(map[string]interface{})
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "categoryOptions")
 		delete(additionalProperties, "items")
 		delete(additionalProperties, "nextCursor")
 		delete(additionalProperties, "total")

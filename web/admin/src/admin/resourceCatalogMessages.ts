@@ -1,5 +1,7 @@
+import { taxonomyMessages } from './resourceTaxonomyMessages';
 export const catalogMessages = {
   'zh-CN': {
+    ...taxonomyMessages['zh-CN'],
     preview_nameInvalid:
       '读取到的目录名称需要调整：请使用不超过 64 个字符的小写字母、数字和连字符。',
     preview_versionInvalid:
@@ -486,6 +488,7 @@ export const catalogMessages = {
     impactUnavailable: '暂无法读取影响面统计，请谨慎确认。',
   },
   en: {
+    ...taxonomyMessages.en,
     preview_nameInvalid:
       'Adjust the catalog name below: use lowercase letters, numbers and hyphens, up to 64 characters.',
     preview_versionInvalid:

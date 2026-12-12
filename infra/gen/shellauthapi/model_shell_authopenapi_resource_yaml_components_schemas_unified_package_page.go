@@ -20,8 +20,10 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPack
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage struct for ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage struct {
-	Items      []ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage `json:"items"`
-	NextCursor *string                                                       `json:"nextCursor,omitempty"`
+	// Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID.
+	CategoryOptions []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption `json:"categoryOptions,omitempty"`
+	Items           []ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage        `json:"items"`
+	NextCursor      *string                                                              `json:"nextCursor,omitempty"`
 	// Total matching packages when page mode is used.
 	Total                *int32                                                                     `json:"total,omitempty"`
 	TagOptions           *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions `json:"tagOptions,omitempty"`
@@ -46,6 +48,38 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage(items []
 func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageWithDefaults() *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage{}
 	return &this
+}
+
+// GetCategoryOptions returns the CategoryOptions field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetCategoryOptions() []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption {
+	if o == nil || IsNil(o.CategoryOptions) {
+		var ret []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption
+		return ret
+	}
+	return o.CategoryOptions
+}
+
+// GetCategoryOptionsOk returns a tuple with the CategoryOptions field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) GetCategoryOptionsOk() ([]ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption, bool) {
+	if o == nil || IsNil(o.CategoryOptions) {
+		return nil, false
+	}
+	return o.CategoryOptions, true
+}
+
+// HasCategoryOptions returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) HasCategoryOptions() bool {
+	if o != nil && !IsNil(o.CategoryOptions) {
+		return true
+	}
+
+	return false
+}
+
+// SetCategoryOptions gets a reference to the given []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption and assigns it to the CategoryOptions field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) SetCategoryOptions(v []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption) {
+	o.CategoryOptions = v
 }
 
 // GetItems returns the Items field value
@@ -178,6 +212,9 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) Marshal
 
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.CategoryOptions) {
+		toSerialize["categoryOptions"] = o.CategoryOptions
+	}
 	toSerialize["items"] = o.Items
 	if !IsNil(o.NextCursor) {
 		toSerialize["nextCursor"] = o.NextCursor
@@ -231,6 +268,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage) Unmars
 	additionalProperties := make(map[string]interface{})
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "categoryOptions")
 		delete(additionalProperties, "items")
 		delete(additionalProperties, "nextCursor")
 		delete(additionalProperties, "total")

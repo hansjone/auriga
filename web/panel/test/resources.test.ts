@@ -25,6 +25,14 @@ afterEach(() => {
 });
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 async function click(w: NativeWrapper, label: string) {
+  if (
+    w.find('[data-menu="kind"]').exists() &&
+    ['All', 'Plugins', 'Skills', '插件', '技能'].includes(label)
+  ) {
+    kindButton(w, label === 'All' ? 'All types' : label).click();
+    await flushPromises();
+    return;
+  }
   const b = w
     .findAll('button')
     .find(
@@ -1011,10 +1019,16 @@ it('filters by installation status beside sort without changing the market query
   expect(
     w
       .findAll(
-        '.market-toolbar-tools > div > button, .market-toolbar-tools > button',
+        '.market-toolbar-tools .market-dropdown-trigger, .market-summary .market-dropdown-trigger, .market-summary > .resource-refresh',
       )
       .map((node) => node.element?.getAttribute('aria-label')),
-  ).toEqual(['Filter by tag', 'Installation status', 'Sort', 'Refresh']);
+  ).toEqual([
+    'Resource kind: Plugins',
+    'Tags',
+    'Installation status',
+    'Sort',
+    'Refresh',
+  ]);
   expect(w.find('select[aria-label="Status filter"]').exists()).toBe(false);
   const status = '[data-menu="status"] > button';
   const sort = '[data-menu="sort"] > button';
@@ -1045,7 +1059,7 @@ it('filters by installation status beside sort without changing the market query
   expect(w.get(status).element.getAttribute('aria-label')).toBe(
     'Installation status: Installed',
   );
-  expect(w.get('.market-count').text()).toBe('2 resources');
+  expect(w.get('.market-count').text()).toBe('1 on this page');
   expect(
     w
       .findAll('.resource-card')
@@ -1861,9 +1875,14 @@ it('filters single-page catalogs locally across kinds and keeps version details 
   expect(fetch.mock.calls).toHaveLength(afterInitial);
 });
 
-const kindButton = (w: NativeWrapper, label: string) =>
-  w.findAll('.market-kind-filter').find((b) => b.text() === label)!
+function kindButton(w: NativeWrapper, label: string) {
+  const trigger = w.get('[data-menu="kind"] > button')
     .element as HTMLButtonElement;
+  if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
+  return w
+    .findAll('[data-menu="kind"] [role="option"]')
+    .find((b) => b.text() === label)!.element as HTMLButtonElement;
+}
 
 it('reuses the cached All page immediately during a slow kind read', async () => {
   const f = desktopFixture();
@@ -1900,11 +1919,13 @@ it('reuses the cached All page immediately during a slow kind read', async () =>
     ).toHaveLength(1);
     const reads = fetch.mock.calls.length;
     expect(w.get('button.resource-refresh').element.disabled).toBe(true);
-    expect(kindButton(w, 'All').disabled).toBe(false);
-    kindButton(w, 'All').click();
-    expect(kindButton(w, 'All').getAttribute('aria-pressed')).toBe('true');
+    expect(kindButton(w, 'All types').disabled).toBe(false);
+    kindButton(w, 'All types').click();
+    expect(kindButton(w, 'All types').getAttribute('aria-selected')).toBe(
+      'true',
+    );
     expect(w.text()).toContain(packs[0].name);
-    kindButton(w, 'All').click();
+    kindButton(w, 'All types').click();
     finish(json({}, 503));
     await flushPromises();
     expect(fetch.mock.calls).toHaveLength(reads);
@@ -1961,7 +1982,7 @@ it.each([false, true])(
       if (desktop) {
         // All three clicks share one turn: the queued first Skills must not
         // deduplicate away the final Skills, nor should cached All be fetched.
-        button('All').click();
+        button('All types').click();
         button('Skills').click();
       }
       await flushPromises();
@@ -1970,7 +1991,7 @@ it.each([false, true])(
           ([p]) => p.startsWith('catalog/packages?') && !p.includes('kind='),
         ),
       ).toHaveLength(1);
-      expect(button('Skills').getAttribute('aria-pressed')).toBe('true');
+      expect(button('Skills').getAttribute('aria-selected')).toBe('true');
       expect(w.text()).toContain(skill.name);
       expect(
         fetch.mock.calls.filter(([p]) => p.includes('kind=skill')),
@@ -2439,7 +2460,7 @@ it('keeps filters enabled during the desktop read after a successful like', asyn
     expect(w.find('.resource-refresh.is-loading').exists()).toBe(true);
     expect(w.get('.resource-star').element.disabled).toBe(false);
     expect(w.get('[data-menu="sort"] > button').element.disabled).toBe(false);
-    expect(w.get('.market-kind-filter').element.disabled).toBe(false);
+    expect(w.get('[data-menu="kind"] > button').element.disabled).toBe(false);
   } finally {
     release();
     await flushPromises();
@@ -4634,11 +4655,11 @@ it('shares search and type controls while filtering my resources locally', async
   await vi.waitFor(() =>
     expect(w.find('.market-chrome .market-search input').exists()).toBe(true),
   );
-  expect(w.findAll('.market-kind-filter').map((n) => n.text())).toEqual([
-    '全部',
-    '插件',
-    '技能',
-  ]);
+  expect(w.find('.market-kind-filter').exists()).toBe(false);
+  await w.get('[data-menu="kind"] > button').trigger('click');
+  expect(
+    w.findAll('[data-menu="kind"] [role="option"]').map((n) => n.text()),
+  ).toEqual(['所有', '插件', '技能']);
   expect(w.find('.resource-doctor-btn').exists()).toBe(false);
 });
 
@@ -4748,5 +4769,100 @@ it.each([
     ).toBe(false);
     await click(w, 'Overview');
     expect(w.get('.resource-detail-main').text()).toContain(repair);
+  },
+);
+
+it.each([false, true])(
+  'filters market by primary/secondary category and tag, desktop=%s',
+  async (desktop) => {
+    const f = desktopFixture();
+    const categories = [
+      { id: 'office', zh: '办公', en: 'Office', icon: '📄' },
+      { id: 'dev', zh: '研发', en: 'Development', icon: '' },
+    ];
+    const categoryOptions = categories.map((item, index) => ({
+      ...item,
+      count: index + 1,
+    }));
+    const queries: URLSearchParams[] = [];
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('catalog/packages?') && path.includes('page=')) {
+        const params = new URLSearchParams(path.split('?')[1]);
+        queries.push(params);
+        if (params.get('kind') === 'skill')
+          return json({
+            items: [],
+            total: 0,
+            categoryOptions: categoryOptions.map((row) => ({
+              ...row,
+              count: 0,
+            })),
+          });
+        const item = {
+          ...f.pack,
+          categories,
+          localizedTags: { en: ['Code'], 'zh-CN': ['代码'] },
+        };
+        const tags = params.has('category') ? ['Code'] : ['Code', 'Sheets'];
+        return json({
+          items: [item],
+          total: 1,
+          categoryOptions,
+          tagOptions: { en: tags, 'zh-CN': ['代码'] },
+        });
+      }
+      return f.fetch(path, init);
+    });
+    const w = await render(
+      'plugin',
+      fetch,
+      desktop ? { catalogSession: { ownerId: desktopOwner.ownerId } } : {},
+    );
+    await vi.waitFor(() =>
+      expect(w.findAll('.resource-category')).toHaveLength(2),
+    );
+    expect(w.get('.market-category-filter[value="dev"]').text()).toBe(
+      'Development',
+    );
+    await w.findAll('.resource-category')[1].trigger('click');
+    await flushPromises();
+    expect(queries.at(-1)?.get('category')).toBe('dev');
+    expect(queries.at(-1)?.get('page')).toBe('1');
+    await w.get('[data-menu="tag"] > button').trigger('click');
+    expect(w.get('[data-menu="tag"]').text()).not.toContain('Sheets');
+    await w.get('[data-menu="tag"] > button').trigger('click');
+    await w
+      .get('.resource-tags button:not(.resource-category)')
+      .trigger('click');
+    await flushPromises();
+    expect(queries.at(-1)?.get('tag')).toBe('Code');
+    expect(queries.at(-1)?.get('category')).toBe('dev');
+    await w.get('.market-category-filter[value="office"]').trigger('click');
+    await flushPromises();
+    expect(queries.at(-1)?.get('category')).toBe('office');
+    expect(queries.at(-1)?.has('tag')).toBe(false);
+    w.element.context = { ...w.element.context, locale: 'zh-CN' };
+    await flushPromises();
+    expect(w.get('.market-category-filter[aria-pressed="true"]').text()).toBe(
+      '办公',
+    );
+    kindButton(w, '技能').click();
+    await flushPromises();
+    expect(queries.at(-1)?.get('category')).toBe('office');
+    expect(w.get('.market-category-filter[aria-pressed="true"]').text()).toBe(
+      '办公',
+    );
+    expect(w.text()).toContain('没有符合条件的资源');
+    await w.get('.market-clear').trigger('click');
+    await flushPromises();
+    expect(w.get('.market-clear').element.hidden).toBe(true);
+    const typeButton = w.get('[data-menu="kind"] > button');
+    expect(typeButton.text()).toBe('所有');
+    expect(typeButton.element.getAttribute('aria-label')).toBe(
+      '资源类型：所有',
+    );
+    expect(w.get('.market-category-filter[aria-pressed="true"]').text()).toBe(
+      '全部',
+    );
   },
 );

@@ -1,3 +1,4 @@
+@import '../../shared/src/category-strip.css';
 :host {
   display: flex;
   flex-direction: column;
@@ -89,6 +90,7 @@
   overflow: hidden;
 }
 /* Expanded tools must remain reachable even when the toolbar wraps. */
+.resources > section:has(.market-category-menu:not([hidden])),
 .resources > section:has(.market-dropdown-menu),
 .resources
   > section:has(
@@ -118,13 +120,6 @@ nav {
   gap: 8px;
   flex-wrap: wrap;
 }
-.resource-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-bottom: 12px;
-}
 .mine-chrome,
 .market-chrome {
   container-type: inline-size;
@@ -132,9 +127,8 @@ nav {
   z-index: 5;
   grid-template-columns: minmax(0, 1fr);
   display: grid;
-  gap: 12px;
+  gap: 8px;
   flex: none;
-  margin-bottom: 4px;
 }
 .market-search {
   position: relative;
@@ -143,15 +137,31 @@ nav {
 .market-search-icon {
   position: absolute;
   inset-inline-start: 12px;
-  top: 50%;
+  top: 20px;
   transform: translateY(-50%);
   display: inline-flex;
   color: var(--dsw-alias-label-secondary, inherit);
   pointer-events: none;
 }
+.market-chrome .market-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.market-search .market-toolbar-tools {
+  flex-wrap: nowrap;
+}
+.market-categories ~ .market-dropdown {
+  flex: none;
+  max-width: calc(26% - 8px);
+}
+.market-chrome .market-search-icon {
+  inset-inline-start: 22px;
+  top: 30px;
+}
 .market-search input[type='search'] {
   width: 100%;
-  max-width: none;
+  min-width: 0;
   height: 40px;
   box-sizing: border-box;
   padding: 0 14px 0 36px;
@@ -170,7 +180,10 @@ nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 12px;
+  gap: 6px 8px;
+}
+.market-kind-filters {
+  margin-inline-end: auto;
 }
 .market-kind-filters,
 .resource-detail-tabs {
@@ -180,9 +193,9 @@ nav {
 }
 .market-kind-filter,
 .resource-detail-tab {
-  min-height: 34px;
+  min-height: 32px;
   border-radius: 999px;
-  padding: 6px 14px;
+  padding: 4px 11px;
   border-color: transparent;
   color: var(--dsw-alias-label-secondary, inherit);
   background: transparent;
@@ -210,14 +223,12 @@ nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px 8px;
-  margin-inline-start: auto;
+  gap: 4px;
+  font-size: 13px;
 }
 .market-dropdown {
   min-width: 0;
   max-width: 100%;
-  position: relative;
 }
 .market-dropdown-trigger {
   max-width: 100%;
@@ -228,8 +239,8 @@ nav {
   border: none;
   border-radius: 8px;
   background: transparent;
-  padding: 6px 8px;
-  color: var(--dsw-alias-label-primary, inherit);
+  padding: 5px 4px;
+  color: var(--dsw-alias-label-secondary, inherit);
   font: inherit;
 }
 .market-dropdown-trigger:hover:not(:disabled),
@@ -245,39 +256,35 @@ nav {
   flex: none;
   color: var(--dsw-alias-label-secondary, inherit);
 }
+.mine-chrome .market-dropdown {
+  position: relative;
+}
+
 .market-dropdown-menu {
-  max-height: min(38cqh, 24rem);
-  overflow-y: auto;
-  position: absolute;
-  inset-inline-end: 0;
-  top: calc(100% + 6px);
   z-index: 5;
-  min-width: 120px;
-  width: max-content;
-  padding: 6px;
-  border: 1px solid var(--resource-line, currentColor);
-  border-radius: 10px;
-  background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, Canvas));
-}
-/* Anchor long tag lists to the tool group, and do the same for
-   other menus when the toolbar wraps in a narrow host panel. */
-.market-dropdown[data-menu='tag'] {
-  position: static;
-}
-.market-dropdown[data-menu='tag'] .market-dropdown-menu {
-  inset-inline: 0 auto;
-  max-width: 100%;
   min-width: min(120px, 100%);
   overflow-wrap: anywhere;
 }
-@container (max-width: 390px) {
-  .market-dropdown {
+@container (max-width:390px) {
+  .market-categories {
     position: static;
   }
-  .market-dropdown-menu {
-    max-width: 100%;
-    min-width: min(120px, 100%);
-    overflow-wrap: anywhere;
+  .market-category-menu {
+    left: 0;
+    right: auto;
+    z-index: 5;
+  }
+  .market-search .market-dropdown-trigger {
+    padding: 2px;
+    gap: 0;
+  }
+}
+@container (max-width: 310px) {
+  .market-search .market-dropdown-trigger svg {
+    display: none;
+  }
+  .market-search .market-dropdown-trigger span {
+    text-overflow: clip;
   }
 }
 .market-dropdown-option {
@@ -299,19 +306,15 @@ nav {
 }
 .market-dropdown-option svg {
   flex: none;
-  color: var(--dsw-alias-label-secondary, inherit);
-}
-.market-dropdown-option[aria-selected='true'] svg {
-  color: inherit;
 }
 .resource-refresh {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 36px;
-  min-height: 36px;
-  padding: 8px;
-  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border-color: transparent;
 }
 .resource-refresh svg {
   display: block;
@@ -340,8 +343,19 @@ nav {
   font-size: 13px;
 }
 .market-summary {
-  min-height: 28px;
+  position: relative;
+  flex-wrap: wrap;
 }
+.market-summary [data-menu='sort'] {
+  margin-inline-start: auto;
+}
+.market-clear {
+  border: 0;
+  padding: 4px;
+  color: var(--resource-accent);
+  font-size: 12px;
+}
+
 .market-count,
 .market-status button {
   flex: none;
@@ -464,16 +478,6 @@ input:focus-visible {
     );
   outline-offset: 3px;
 }
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
-  margin-bottom: 14px;
-}
-.kind {
-  font-weight: 600;
-}
 .cards {
   container-type: inline-size;
   --resource-card-width: 300px;
@@ -501,7 +505,7 @@ input:focus-visible {
 .card {
   padding: 16px 18px;
   border: 1px solid var(--resource-line, currentColor);
-  border-radius: 12px;
+  border-radius: var(--auriga-radius-lg, 12px);
   background: var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1, Canvas));
   transition:
     border-color 0.15s ease,
@@ -516,6 +520,7 @@ input:focus-visible {
   gap: 14px;
   min-height: 148px;
   pointer-events: none;
+  box-shadow: var(--auriga-shadow-card, 0 2px 10px rgba(0, 0, 0, 0.04));
 }
 .market-placeholder-card span {
   width: 65%;
@@ -749,12 +754,19 @@ button.resource-tag {
   border: 1px solid transparent;
   border-radius: 4px;
   padding: 1px 5px;
-  background: var(--dsw-alias-interactive-bg-hover, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
   color: var(--dsw-alias-label-secondary, inherit);
   font-size: 11px;
   line-height: 14px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.card button.resource-tag.resource-category {
+  padding-inline: 0 4px;
+  background: transparent;
+  color: var(--resource-accent-ink);
+  font-weight: 600;
+  border: 0;
 }
 button.resource-tag:hover {
   border-color: var(--resource-line, currentColor);
@@ -769,6 +781,7 @@ button.resource-tag[aria-pressed='true'] {
 }
 .card .resource-tags > button.resource-tag,
 .resource-tag-overflow {
+  max-width: none;
   flex: none;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -787,6 +800,7 @@ button.resource-tag[aria-pressed='true'] {
 .resource-attribution {
   margin: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0 6px;
   min-width: 0;
@@ -799,15 +813,13 @@ button.resource-tag[aria-pressed='true'] {
 .resource-attribution > .resource-department {
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .resource-attribution > .resource-author {
   color: var(--dsw-alias-label-primary, inherit);
 }
 .resource-attribution > .resource-department {
-  flex: 1 1 8ch;
+  flex: 1 1 auto;
 }
 .resource-setup-hint {
   margin: 0;
@@ -1381,19 +1393,7 @@ button.resource-version-toggle:hover {
   }
 }
 
-/* Global design token alignment with Auriga host shell */
-:host {
-  --auriga-radius-md: 8px;
-  --auriga-radius-lg: 12px;
-  --auriga-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.04);
-}
-.card {
-  border-radius: var(--auriga-radius-lg, 12px);
-  box-shadow: var(--auriga-shadow-card, 0 2px 10px rgba(0, 0, 0, 0.04));
-}
-.card button,
-.toolbar input[type='search'],
-.toolbar select {
+.card button {
   border-radius: var(--auriga-radius-md, 8px);
 }
 
@@ -1405,14 +1405,12 @@ button.resource-version-toggle:hover {
 
 .card.resource-card {
   position: relative;
-  border-radius: var(--auriga-radius-lg, 12px);
   padding: calc(12 * var(--resource-card-unit, 1px))
     calc(14 * var(--resource-card-unit, 1px));
   background: var(--resource-surface);
   border: 1px solid var(--resource-divider);
   backdrop-filter: var(--dsw-menu-backdrop-filter, none);
   -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter, none);
-  box-shadow: none;
 }
 .card.resource-card[data-package-id][tabindex='0']:not(
     [aria-disabled='true']

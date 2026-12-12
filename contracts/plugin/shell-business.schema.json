@@ -2376,6 +2376,12 @@
           "type": "string",
           "maxLength": 200
         },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
         "tag": {
           "type": "string",
           "minLength": 1,
@@ -2398,6 +2404,10 @@
             "name"
           ]
         },
+        "includeCategories": {
+          "type": "boolean",
+          "default": false
+        },
         "includeDownloadCount": {
           "type": "boolean",
           "default": false
@@ -2412,6 +2422,13 @@
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePage": {
       "type": "object",
       "properties": {
+        "categoryOptions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption"
+          },
+          "description": "Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID."
+        },
         "items": {
           "type": "array",
           "items": {
@@ -2432,7 +2449,7 @@
         },
         "tagOptions": {
           "type": "object",
-          "description": "Distinct selectable tags across all visible pages of the selected kind in page mode, independent of search and the active tag.",
+          "description": "Distinct selectable tags across all visible pages of the selected kind and category in page mode, independent of search and the active tag.",
           "properties": {
             "en": {
               "type": "array",
@@ -2461,9 +2478,64 @@
       ],
       "additionalProperties": false
     },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "zh": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "format": "int64"
+        }
+      },
+      "required": [
+        "id",
+        "zh",
+        "en",
+        "icon",
+        "count"
+      ]
+    },
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage": {
       "type": "object",
       "properties": {
+        "tagAliases": {
+          "type": "array",
+          "description": "Search-only aliases of the package's visible tags for cursor clients opting in to categories.",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory"
+          },
+          "maxItems": 2,
+          "description": "Primary category first. Catalog metadata independent of signed versions."
+        },
         "market": {
           "type": "object",
           "properties": {
@@ -2691,6 +2763,39 @@
       ],
       "additionalProperties": false,
       "description": "Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level."
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "zh": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        }
+      },
+      "required": [
+        "id",
+        "zh",
+        "en",
+        "icon"
+      ]
     },
     "ShellAuthresource_package_schema_json__defs_PluginArtifact_properties_os": {
       "type": "string",
@@ -4791,6 +4896,17 @@
     "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview": {
       "type": "object",
       "properties": {
+        "categoryIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "maxItems": 2,
+          "uniqueItems": true
+        },
         "reviewId": {
           "type": "string",
           "format": "uuid"

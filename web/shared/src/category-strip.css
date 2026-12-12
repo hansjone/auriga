@@ -1,0 +1,88 @@
+.market-categories {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  z-index: 2;
+}
+.market-categories[hidden],
+.market-categories [hidden] {
+  display: none;
+}
+.market-categories button {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: none;
+  font: inherit;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary, inherit);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  min-height: 30px;
+  padding: 4px 5px;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.market-categories .market-category-more {
+  margin-inline-start: auto;
+  font-size: 18px;
+}
+.market-categories:not(.measuring) > button[aria-pressed='true'] {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.market-categories button:hover,
+.market-categories button[aria-expanded='true'] {
+  background: var(--resource-tint-hover);
+}
+.market-categories button[aria-pressed='true'] {
+  background: var(--resource-tint);
+  color: var(--resource-accent-ink);
+  font-weight: 600;
+}
+.market-category-menu,
+.market-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline-end: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 6px;
+  width: max-content;
+  box-sizing: border-box;
+  max-width: min(100%, 20rem);
+  max-height: min(38cqh, 22rem);
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--resource-divider, var(--resource-line));
+  box-shadow: 0 5px 18px var(--resource-divider);
+  background: var(--dsw-alias-bg-base, Canvas);
+}
+.market-category-menu button {
+  height: 30px;
+  text-align: start;
+  border-radius: 6px;
+}
+
+.market-chrome .market-search {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--resource-divider);
+  background: var(--resource-surface);
+  margin-bottom: 4px;
+}
+.market-categories:has([aria-expanded='true']) [data-count]::after {
+  content: ' ' attr(data-count);
+  font-size: smaller;
+  opacity: 0.72;
+  font-weight: 400;
+}
+.market-category-menu [data-count]::after {
+  float: right;
+  margin-inline-start: 14px;
+}

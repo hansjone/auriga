@@ -39,6 +39,7 @@ import { resourceOperationError } from '../../admin/resourceOperationError';
 import { strongEtag } from '../../admin/etag';
 import { requestStepUp } from '../../admin/stepUp';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
+import ReviewCategorySelector from './ReviewCategorySelector.vue';
 import AdminDialog from '../../admin/AdminDialog.vue';
 import AdminPagination from '../../admin/ui/AdminPagination.vue';
 import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
@@ -73,6 +74,7 @@ const phaseBase = () =>
 function phaseTo(phase: (typeof phases)[number]) {
   return phase === 'directory' ? phaseBase() : `${phaseBase()}/${phase}`;
 }
+const categoryIds = ref<string[]>([]);
 const decisionDialog = ref<
   'approve' | 'reject' | 'publish' | 'submit' | 'withdraw' | 'revoke' | null
 >(null);
@@ -253,6 +255,7 @@ function openDecisionDialog(
     if (options.length && !options.includes(risk.value))
       risk.value = options[0];
   }
+  categoryIds.value = [];
   decisionDialog.value = kind;
 }
 function closeDecisionDialog() {
@@ -261,7 +264,7 @@ function closeDecisionDialog() {
 }
 function confirmDecisionDialog() {
   const kind = decisionDialog.value;
-  if (!kind) return;
+  if (!kind || (kind === 'approve' && !categoryIds.value.length)) return;
   if (kind === 'approve' || kind === 'reject') decide(kind);
   else if (kind === 'publish') versionAction('publish');
   else if (kind === 'submit') versionAction('submit');
@@ -436,6 +439,8 @@ function failure(e: unknown) {
   return resourceOperationError(e, t);
 }
 function clearDetail() {
+  decisionDialog.value = null;
+  categoryIds.value = [];
   ++detailEpoch;
   ++previewEpoch;
   ++compareEpoch;
@@ -659,6 +664,9 @@ function decide(decision: 'approve' | 'reject') {
       reason: why,
       role: role.value,
       riskLevel: risk.value,
+      ...(decision === 'approve'
+        ? { categoryIds: [...categoryIds.value] }
+        : {}),
       versionRevision: r.version.revision,
       digest: r.version.digest,
     },
@@ -1706,6 +1714,13 @@ onBeforeUnmount(() => {
             {{ t('reason') }}
             <input v-model="reason" data-testid="catalog-reason" required />
           </label>
+          <ReviewCategorySelector
+            v-if="decisionDialog === 'approve' && review"
+            :key="review.reviewId"
+            v-model="categoryIds"
+            :package-id="review.version.packageId"
+            :inherited="review.categoryIds"
+          />
           <template
             v-if="
               (decisionDialog === 'approve' || decisionDialog === 'reject') &&
@@ -1730,19 +1745,24 @@ onBeforeUnmount(() => {
           </template>
           <div class="resource-workbench__actions">
             <ElButton @click="closeDecisionDialog">{{ t('cancel') }}</ElButton>
-            <ElButton type="primary" native-type="submit">{{
-              decisionDialog === 'approve'
-                ? t('approve')
-                : decisionDialog === 'reject'
-                  ? t('reject')
-                  : decisionDialog === 'publish'
-                    ? t('publish')
-                    : decisionDialog === 'submit'
-                      ? t('submit')
-                      : decisionDialog === 'withdraw'
-                        ? t('withdraw')
-                        : t('revoke')
-            }}</ElButton>
+            <ElButton
+              type="primary"
+              native-type="submit"
+              :disabled="decisionDialog === 'approve' && !categoryIds.length"
+              >{{
+                decisionDialog === 'approve'
+                  ? t('approve')
+                  : decisionDialog === 'reject'
+                    ? t('reject')
+                    : decisionDialog === 'publish'
+                      ? t('publish')
+                      : decisionDialog === 'submit'
+                        ? t('submit')
+                        : decisionDialog === 'withdraw'
+                          ? t('withdraw')
+                          : t('revoke')
+              }}</ElButton
+            >
           </div>
         </form>
       </AdminDialog>

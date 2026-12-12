@@ -255,6 +255,12 @@ class CatalogWorkflowTest {
   }
 
   Upload nextSkillVersion(Upload first, String version) {
+    var next = draftSkillVersion(first, version);
+    approvePublish(next);
+    return next;
+  }
+
+  Upload draftSkillVersion(Upload first, String version) {
     var manifest = (ObjectNode) first.value.path("manifest").deepCopy();
     manifest.put("version", version);
     byte[] raw = manifest.toString().getBytes(StandardCharsets.UTF_8);
@@ -267,9 +273,7 @@ class CatalogWorkflowTest {
             List.of(new ByteArrayInputStream(first.payload)),
             key(),
             etag(catalog.detail(actor(AUTHOR), first.pkg, null, false)));
-    var next = new Upload(first.pkg, uuid(value, "id"), value, raw, first.payload);
-    approvePublish(next);
-    return next;
+    return new Upload(first.pkg, uuid(value, "id"), value, raw, first.payload);
   }
 
   private JsonNode purge(AurigaPrincipal admin, UUID p, JsonNode preview, String request) {
@@ -2036,8 +2040,9 @@ class CatalogWorkflowTest {
     TenantContext.call(
         TENANT,
         () -> {
-          var downloaded = upload(false, "skill");
-          var liked = upload(false, "skill");
+          String term = "market-" + key().substring(0, 10);
+          var downloaded = upload(false, "skill", term);
+          var liked = upload(false, "skill", term);
           approvePublish(downloaded);
           approvePublish(liked);
           var reader = actor(GENERAL);
@@ -2089,31 +2094,42 @@ class CatalogWorkflowTest {
           assertEquals(1, catalog.star(reader, liked.pkg, star, key()).path("starCount").asLong());
           assertTrue(
               catalog.packageDetail(reader, liked.pkg).path("market").path("starred").asBoolean());
-          var defaultOrder = catalog.list(reader, null, "skill", 1, null, null, 1, null, null);
-          assertEquals(liked.pkg, uuid(defaultOrder.path("items").get(0), "id"));
+          assignCategories(List.of(downloaded.pkg), "personalization");
+          assignCategories(List.of(liked.pkg), "search");
+          var legacy = catalog.list(reader, null, "skill", 1, null, null, 1, term, null);
+          assertFalse(legacy.has("categoryOptions"));
+          assertFalse(legacy.path("items").get(0).has("categories"));
+          var defaultOrder =
+              catalog.list(
+                  reader, null, "skill", 1, null, null, 1, term, null, false, null, null, false,
+                  null, true);
+          var options = defaultOrder.path("categoryOptions");
+          assertEquals("personalization", options.get(0).path("id").asString());
+          assertEquals("search", options.get(1).path("id").asString());
+          assertEquals(downloaded.pkg, uuid(defaultOrder.path("items").get(0), "id"));
           assertFalse(defaultOrder.path("items").get(0).path("market").has("downloadCount"));
           assertEquals(
               downloaded.pkg,
               uuid(
                   catalog
-                      .list(reader, null, "skill", 1, null, null, 1, null, "downloadCount")
+                      .list(reader, null, "skill", 1, null, null, 1, term, "downloadCount")
                       .path("items")
                       .get(0),
                   "id"));
           catalog.star(reader, downloaded.pkg, star, key());
-          var firstPage = catalog.list(reader, null, "skill", 1, null, null, 1, null, null);
+          var firstPage = catalog.list(reader, null, "skill", 1, null, null, 1, term, null);
           assertEquals(downloaded.pkg, uuid(firstPage.path("items").get(0), "id"));
           assertEquals(
               liked.pkg,
               uuid(
                   catalog
-                      .list(reader, null, "skill", 1, null, null, 2, null, null)
+                      .list(reader, null, "skill", 1, null, null, 2, term, null)
                       .path("items")
                       .get(0),
                   "id"));
           var countedPage =
               catalog.list(
-                  reader, null, "skill", 1, null, null, 1, null, null, false, null, null, true);
+                  reader, null, "skill", 1, null, null, 1, term, null, false, null, null, true);
           assertEquals(
               1, countedPage.path("items").get(0).path("market").path("downloadCount").asLong(-1));
           assertEquals(
@@ -2166,6 +2182,211 @@ class CatalogWorkflowTest {
               assertEquals("common.validation_failed", error.errorCode().code());
             }
           }
+          return null;
+        });
+  }
+
+  private ObjectNode assignment(List<UUID> packages, String... categories) {
+    var body = JSON.createObjectNode().put("action", "assign");
+    body.set("packageIds", JSON.valueToTree(packages));
+    body.set("categoryIds", JSON.valueToTree(categories));
+    return body;
+  }
+
+  private JsonNode assignCategories(List<UUID> packages, String... categories) {
+    var actor = actor(PUBLISHER);
+    return catalog.updateTaxonomy(
+        actor, assignment(packages, categories), key(), etag(catalog.taxonomy(actor)));
+  }
+
+  @Test
+  void taxonomyApprovesAtQuorumAndBulkEditsDoNotRewriteSignedVersions() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var one = upload(false, "plugin", "pptx");
+          var two = upload(false, "skill", "PowerPoint");
+          var pending = submit(one);
+          var version = pending.path("version");
+          var body =
+              JSON.createObjectNode()
+                  .put("decision", "approve")
+                  .put("reason", "checked")
+                  .put("role", "general")
+                  .put("versionRevision", version.path("revision").asLong())
+                  .put("digest", version.path("digest").asString());
+          body.putArray("categoryIds").add("documentation").add("visualization");
+          var review =
+              catalog.decide(actor(GENERAL), uuid(pending, "reviewId"), body, key(), etag(pending));
+          assertEquals(body.path("categoryIds"), review.path("categoryIds"));
+          assertFalse(pending.has("categoryIds"));
+          assertFalse(catalog.packageDetail(actor(AUTHOR), one.pkg).has("categories"));
+          var approved = decide(review, SECURITY, "security");
+          publish(one, approved);
+          approvePublish(two);
+          var reader = actor(GENERAL);
+          var admin = actor(PUBLISHER);
+          var detail = catalog.packageDetail(reader, one.pkg);
+          assertFalse(detail.has("categories"));
+          assertEquals("documentation", approved.path("categoryIds").get(0).asString());
+          assertEquals("presentation", detail.path("localizedTags").path("en").get(0).asString());
+          var before = catalog.taxonomy(admin);
+          var create =
+              JSON.createObjectNode()
+                  .put("action", "saveCategory")
+                  .put("zh", "Example" + key())
+                  .put("en", "Example" + key())
+                  .put("icon", "")
+                  .put("sort", 0)
+                  .put("enabled", true);
+          var created = catalog.updateTaxonomy(admin, create, key(), etag(before));
+          String id = created.path("categories").get(0).path("id").asString();
+          var batch = assignment(List.of(one.pkg, two.pkg), id, "documentation");
+          assertThrows(
+              AurigaException.class,
+              () -> catalog.updateTaxonomy(admin, batch, key(), etag(before)));
+          String idem = key();
+          var assigned = catalog.updateTaxonomy(admin, batch, idem, etag(created));
+          assertEquals(assigned, catalog.updateTaxonomy(admin, batch, idem, etag(created)));
+          var disable = create.put("id", id).put("enabled", false);
+          assertThrows(
+              AurigaException.class,
+              () -> catalog.updateTaxonomy(admin, disable, key(), etag(assigned)));
+          assertThrows(
+              AurigaException.class,
+              () -> assignCategories(List.of(one.pkg, UUID.randomUUID()), "documentation"));
+          var page =
+              catalog.list(
+                  reader,
+                  null,
+                  null,
+                  1,
+                  null,
+                  null,
+                  1,
+                  "presentation",
+                  "name",
+                  false,
+                  "presentation",
+                  "en",
+                  false,
+                  id,
+                  false);
+          assertEquals(
+              id, page.path("items").get(0).path("categories").get(0).path("id").asString());
+          assertEquals(2, page.path("total").asInt());
+          assertEquals(
+              JSON.valueToTree(List.of("presentation")), page.path("tagOptions").path("en"));
+          var merge =
+              JSON.createObjectNode()
+                  .put("action", "mergeCategory")
+                  .put("id", id)
+                  .put("targetId", "documentation");
+          catalog.updateTaxonomy(admin, merge, key(), etag(assigned));
+          var result = catalog.packageDetail(reader, one.pkg);
+          var after = catalog.reviewDetail(reader, uuid(approved, "reviewId"));
+          assertEquals(1, after.path("categoryIds").size());
+          assertEquals("documentation", after.path("categoryIds").get(0).asString());
+          assertEquals(detail.path("revision"), result.path("revision"));
+          assertEquals(
+              version.path("manifest"),
+              catalog.detail(reader, one.pkg, one.version, false).path("manifest"));
+          return null;
+        });
+  }
+
+  private JsonNode approveCategory(JsonNode review, UUID reviewer, String role, String category) {
+    var version = review.path("version");
+    var body =
+        JSON.createObjectNode()
+            .put("decision", "approve")
+            .put("reason", "checked")
+            .put("role", role)
+            .put("versionRevision", version.path("revision").asLong())
+            .put("digest", version.path("digest").asString());
+    body.putArray("categoryIds").add(category);
+    return catalog.decide(actor(reviewer), uuid(review, "reviewId"), body, key(), etag(review));
+  }
+
+  @Test
+  void categoryDecisionInvalidatesOtherReviewsWithoutChangingPublishVersion() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var first = upload(false, "skill");
+          var second = draftSkillVersion(first, "1.0.1");
+          var a = submit(first);
+          var b = submit(second);
+          var approved = approveCategory(a, GENERAL, "general", "documentation");
+          assertError(
+              CommonErrors.PRECONDITION_FAILED,
+              () -> approveCategory(b, GENERAL, "general", "search"));
+          var refreshed = catalog.reviewDetail(actor(GENERAL), uuid(b, "reviewId"));
+          assertEquals("documentation", refreshed.path("categoryIds").get(0).asString());
+          approveCategory(refreshed, GENERAL, "general", "knowledge");
+          assertError(
+              CommonErrors.PRECONDITION_FAILED,
+              () -> approveCategory(approved, GENERAL, "general", "documentation"));
+          publish(first, approved);
+          assertEquals(
+              "knowledge",
+              catalog
+                  .reviewDetail(actor(GENERAL), uuid(approved, "reviewId"))
+                  .path("categoryIds")
+                  .get(0)
+                  .asString());
+          return null;
+        });
+  }
+
+  @Test
+  void legacyDecisionDoesNotRestoreSupersededProposal() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var plugin = upload(false, "plugin");
+          var pending = submit(plugin);
+          var version = pending.path("version");
+          var raise =
+              JSON.createObjectNode()
+                  .put("decision", "approve")
+                  .put("reason", "two reviewers")
+                  .put("role", "general")
+                  .put("riskLevel", "r2")
+                  .put("versionRevision", version.path("revision").asLong())
+                  .put("digest", version.path("digest").asString());
+          var raised =
+              catalog.decide(
+                  actor(GENERAL), uuid(pending, "reviewId"), raise, key(), etag(pending));
+          var proposed = approveCategory(raised, GENERAL, "general", "search");
+          assertEquals("pending", proposed.path("status").asString());
+          var approved = approveCategory(proposed, SECURITY, "security", "documentation");
+          var again = decide(approved, GENERAL, "general");
+          assertEquals("documentation", again.path("categoryIds").get(0).asString());
+          assignCategories(List.of(plugin.pkg), "development");
+          assertError(CommonErrors.PRECONDITION_FAILED, () -> decide(again, GENERAL, "general"));
+          var fresh = catalog.reviewDetail(actor(GENERAL), uuid(again, "reviewId"));
+          assertEquals(
+              "development",
+              decide(fresh, GENERAL, "general").path("categoryIds").get(0).asString());
+          publish(plugin, again);
+          return null;
+        });
+  }
+
+  @Test
+  void pendingReviewCannotOverwriteNewerTaxonomyAssignment() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var upload = upload(false, "skill");
+          assertThrows(
+              AurigaException.class, () -> assignCategories(List.of(upload.pkg), "search"));
+          var pending = submit(upload);
+          assignCategories(List.of(upload.pkg), "knowledge");
+          assertThrows(AurigaException.class, () -> decide(pending, GENERAL, "general"));
+          var fresh = catalog.reviewDetail(actor(GENERAL), uuid(pending, "reviewId"));
+          assertEquals("knowledge", fresh.path("categoryIds").get(0).asString());
           return null;
         });
   }
@@ -2953,6 +3174,40 @@ class CatalogWorkflowTest {
     return published;
   }
 
+  private boolean catalogContains(
+      AurigaPrincipal reader,
+      String kind,
+      UUID id,
+      int limit,
+      boolean numbered,
+      boolean includeArchived) {
+    String cursor = null;
+    var seen = new HashSet<String>();
+    for (int page = 1; ; page++) {
+      var result =
+          catalog.list(
+              reader,
+              null,
+              kind,
+              limit,
+              cursor,
+              null,
+              numbered ? page : null,
+              null,
+              null,
+              includeArchived);
+      if (result.path("items").valueStream().anyMatch(item -> id.equals(uuid(item, "id"))))
+        return true;
+      if (numbered) {
+        if ((long) page * limit >= result.path("total").asLong()) return false;
+      } else {
+        if (!result.has("nextCursor")) return false;
+        cursor = result.path("nextCursor").asString();
+        assertTrue(seen.add(cursor), "Catalog cursor did not advance");
+      }
+    }
+  }
+
   @Test
   void unpublishedUploadsAreOwnerOnlyInBothCatalogListsAndDirectDetail() throws Exception {
     TenantContext.call(
@@ -2961,20 +3216,9 @@ class CatalogWorkflowTest {
           try {
             var u = upload(false);
             submit(u);
-            for (Integer page : Arrays.asList(null, 1)) {
-              var own =
-                  catalog.list(actor(AUTHOR), null, "skill", 200, null, null, page, null, null);
-              assertTrue(
-                  own.path("items")
-                      .valueStream()
-                      .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
-              var other =
-                  catalog.list(actor(GENERAL), null, "skill", 200, null, null, page, null, null);
-              assertFalse(
-                  other
-                      .path("items")
-                      .valueStream()
-                      .anyMatch(n -> n.path("id").asString().equals(u.pkg.toString())));
+            for (boolean numbered : List.of(false, true)) {
+              assertTrue(catalogContains(actor(AUTHOR), "skill", u.pkg, 200, numbered, false));
+              assertFalse(catalogContains(actor(GENERAL), "skill", u.pkg, 200, numbered, false));
             }
             assertThrows(AurigaException.class, () -> catalog.packageDetail(actor(GENERAL), u.pkg));
             assertThrows(
@@ -3289,14 +3533,7 @@ class CatalogWorkflowTest {
                     .get(0)
                     .path("resource")
                     .path("identity"));
-            assertTrue(
-                java.util.stream.StreamSupport.stream(
-                        catalog
-                            .list(actor(GENERAL), null, kind, 200, null, null)
-                            .path("items")
-                            .spliterator(),
-                        false)
-                    .anyMatch(item -> item.path("id").asString().equals(u.pkg.toString())));
+            assertTrue(catalogContains(actor(GENERAL), kind, u.pkg, 200, false, false));
             var ticketBody =
                 JSON.createObjectNode()
                     .put("clientId", client.toString())
@@ -4722,18 +4959,8 @@ class CatalogWorkflowTest {
           assertFalse(archived.path("enabled").asBoolean());
           assertTrue(archived.path("defaultVersionId").isNull());
 
-          var defaultList =
-              catalog.list(
-                  actor(PUBLISHER), null, "skill", 50, null, null, null, null, null, false);
-          assertTrue(
-              java.util.stream.StreamSupport.stream(defaultList.path("items").spliterator(), false)
-                  .noneMatch(n -> u.pkg.toString().equals(n.path("id").asString())));
-
-          var allList =
-              catalog.list(actor(PUBLISHER), null, "skill", 50, null, null, null, null, null, true);
-          assertTrue(
-              java.util.stream.StreamSupport.stream(allList.path("items").spliterator(), false)
-                  .anyMatch(n -> u.pkg.toString().equals(n.path("id").asString())));
+          assertFalse(catalogContains(actor(PUBLISHER), "skill", u.pkg, 50, false, false));
+          assertTrue(catalogContains(actor(PUBLISHER), "skill", u.pkg, 50, false, true));
 
           // Archived package cannot be patched.
           assertError(

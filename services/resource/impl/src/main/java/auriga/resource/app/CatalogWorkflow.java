@@ -296,11 +296,46 @@ public final class CatalogWorkflow {
     out.put("zh-CN", text);
   }
 
+  private CatalogTaxonomy taxonomy() {
+    return new CatalogTaxonomy(db, this, operations);
+  }
+
+  public JsonNode taxonomy(AurigaPrincipal actor) {
+    var reader =
+        access.administrator(
+            actor,
+            actor != null && actor.hasPermission("resource.versions.publish")
+                ? "resource.versions.publish"
+                : "resource.versions.review");
+    return tx.read(() -> taxonomy().snapshot(reader));
+  }
+
+  public JsonNode updateTaxonomy(AurigaPrincipal actor, ObjectNode body, String key, String etag) {
+    // Store a small idempotency receipt only. Always rebuild the visible snapshot under current
+    // ACLs.
+    mutate(
+        actor,
+        "resource.versions.publish",
+        true,
+        "taxonomy",
+        key,
+        etag,
+        body,
+        r -> CatalogTaxonomy.lock(db),
+        r -> {
+          taxonomy().update(r, body, etag);
+          return JSON.createObjectNode().put("completed", true);
+        });
+    return taxonomy(actor);
+  }
+
   private ObjectNode marketPackage(
       ResourceAccess.Reader reader,
       Map<String, Object> pack,
       Map<String, Object> data,
-      boolean includeDownloadCount) {
+      boolean includeDownloadCount,
+      CatalogVocabulary vocabulary,
+      boolean includeCategories) {
     var result = packageJson(pack);
     if (data.get("latest_id") != null) {
       var manifest = json(data, "latest_manifest");
@@ -324,7 +359,7 @@ public final class CatalogWorkflow {
         summary.put("publishedVersion", version);
     }
     var manifest = json(data, "shown_manifest");
-    if (manifest.has("localizedTags")) result.set("localizedTags", manifest.path("localizedTags"));
+    vocabulary.decorate(result, json(pack, "category_ids"), manifest, includeCategories);
     if (!hasMarketRelease(pack, data)) return result;
     String range =
         manifest.path("kind").asString().equals("plugin")
@@ -561,7 +596,8 @@ public final class CatalogWorkflow {
       ResourceAccess.Reader reader, UUID id, boolean includeDownloadCount) {
     var pack = discoverablePackage(reader, id, true);
     var release = marketReleases(reader, List.of(pack), true).get(id);
-    var result = marketPackage(reader, pack, release, includeDownloadCount);
+    var result =
+        marketPackage(reader, pack, release, includeDownloadCount, taxonomy().vocabulary, false);
     var manifest = json(release, "shown_manifest");
     if (manifest.has("usage")) result.set("usage", manifest.path("usage"));
     return result;
@@ -669,13 +705,51 @@ public final class CatalogWorkflow {
       String tag,
       String tagLocale,
       boolean includeDownloadCount) {
+    return list(
+        actor,
+        p,
+        kind,
+        limit,
+        cursor,
+        phase,
+        page,
+        search,
+        sort,
+        includeArchived,
+        tag,
+        tagLocale,
+        includeDownloadCount,
+        null,
+        false);
+  }
+
+  public JsonNode list(
+      AurigaPrincipal actor,
+      UUID p,
+      String kind,
+      int limit,
+      String cursor,
+      String phase,
+      Integer page,
+      String search,
+      String sort,
+      boolean includeArchived,
+      String tag,
+      String tagLocale,
+      boolean includeDownloadCount,
+      String category,
+      boolean includeCategories) {
+    if (category != null && !CatalogVocabulary.validId(category)) throw invalid();
     if (tagLocale != null && (tag == null || !Set.of("en", "zh-CN").contains(tagLocale)))
       throw invalid();
     if (limit < 1
         || limit > 200
         || kind != null && !Set.of("plugin", "skill", "tool").contains(kind)) throw invalid();
     boolean hasMarketQuery =
-        (search != null && !search.isBlank()) || (sort != null && !sort.isBlank()) || tag != null;
+        (search != null && !search.isBlank())
+            || (sort != null && !sort.isBlank())
+            || tag != null
+            || category != null;
     if (page == null && hasMarketQuery && cursor == null && p == null && phase == null) {
       page = 1;
     }
@@ -709,7 +783,9 @@ public final class CatalogWorkflow {
                   includeArchived,
                   tag,
                   tagLocale,
-                  includeDownloadCount));
+                  includeDownloadCount,
+                  category,
+                  includeCategories || category != null));
     Supplier<JsonNode> keyset =
         () -> {
           if (p != null) pkg(r, p, false);
@@ -780,9 +856,19 @@ public final class CatalogWorkflow {
           boolean packagePage = p == null && phase == null;
           Map<Object, Map<String, Object>> releases =
               packagePage ? marketReleases(r, window, true) : Map.of();
+          var taxonomy = packagePage ? taxonomy() : null;
+          if (includeCategories && packagePage && cursor == null)
+            taxonomy.options(result, where, a);
           for (var row : window) {
             if (packagePage) {
-              items.add(marketPackage(r, row, releases.get(row.get("id")), includeDownloadCount));
+              items.add(
+                  marketPackage(
+                      r,
+                      row,
+                      releases.get(row.get("id")),
+                      includeDownloadCount,
+                      taxonomy.vocabulary,
+                      includeCategories));
             } else if ("review".equals(phase)) {
               items.add(reviewJson(r, (UUID) row.get("review_id"), true));
             } else {
@@ -813,7 +899,10 @@ public final class CatalogWorkflow {
       boolean includeArchived,
       String tag,
       String tagLocale,
-      boolean includeDownloadCount) {
+      boolean includeDownloadCount,
+      String category,
+      boolean includeCategories) {
+    var taxonomy = taxonomy();
     String query = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
     String from = "resource.catalog_package p";
     String versionJoin =
@@ -857,7 +946,12 @@ public final class CatalogWorkflow {
             + discoverable()
             + (includeArchived ? "" : " AND NOT p.archived")
             + (kind == null ? "" : " AND p.kind=:kind");
+    String categoryScope = where;
+    if (category != null)
+      where += " AND p.category_ids @> jsonb_build_array(CAST(:category AS text))";
     String visibleWhere = where;
+    var terms = query.isEmpty() ? Set.<String>of() : taxonomy.vocabulary.matches(query, true);
+    var aliases = tag == null ? Set.<String>of() : taxonomy.vocabulary.matches(tag, false);
     if (!query.isEmpty())
       where +=
           """
@@ -866,7 +960,8 @@ public final class CatalogWorkflow {
                         WHERE field LIKE :q ESCAPE '\\')
              OR EXISTS (SELECT 1 FROM jsonb_array_elements(metadata.en || metadata.zh) AS tags(value)
                         WHERE jsonb_typeof(value) = 'string'
-                          AND lower(value #>> '{}') LIKE :q ESCAPE '\\'))
+                          AND (lower(value #>> '{}') LIKE :q ESCAPE '\\'
+                            OR lower(btrim(value #>> '{}')) IN (:terms))))
           """;
     if (tag != null)
       where +=
@@ -875,7 +970,7 @@ public final class CatalogWorkflow {
              SELECT 1 FROM jsonb_array_elements(CASE CAST(:tagLocale AS text)
                WHEN 'en' THEN metadata.en WHEN 'zh-CN' THEN metadata.zh
                ELSE metadata.en || metadata.zh END) AS tags(value)
-             WHERE jsonb_typeof(value) = 'string' AND btrim(value #>> '{}') = :tag
+             WHERE jsonb_typeof(value) = 'string' AND (btrim(value #>> '{}') = :tag OR lower(btrim(value #>> '{}')) IN (:aliases))
            )
           """;
     String sortKey = sort == null || sort.isBlank() ? "" : sort;
@@ -900,7 +995,7 @@ public final class CatalogWorkflow {
           case "installationCount" -> "mc.installation_count DESC, p.id DESC";
           case "downloadCount" -> "mc.download_count DESC, p.id DESC";
           case "starCount" -> "mc.star_count DESC, p.id DESC";
-          default -> "mc.star_count DESC, mc.download_count DESC, p.id DESC";
+          default -> "mc.download_count DESC, mc.star_count DESC, p.id DESC";
         };
     var a =
         args(
@@ -915,7 +1010,10 @@ public final class CatalogWorkflow {
             (long) (page - 1) * limit);
     if (!query.isEmpty())
       a.put("q", "%" + query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%");
+    if (category != null) a.put("category", category);
+    a.put("terms", terms.isEmpty() ? Collections.singleton(null) : terms);
     if (tag != null) {
+      a.put("aliases", aliases.isEmpty() ? Collections.singleton(null) : aliases);
       a.put("tag", tag.strip());
       a.put("tagLocale", tagLocale);
     }
@@ -931,6 +1029,7 @@ public final class CatalogWorkflow {
             a);
     var result = JSON.createObjectNode();
     var items = result.putArray("items");
+    if (includeCategories) taxonomy.options(result, categoryScope, a);
     var labels =
         db.rows(
             """
@@ -949,10 +1048,12 @@ public final class CatalogWorkflow {
             a);
     if (!labels.isEmpty()) {
       var options = result.putObject("tagOptions");
-      var english = options.putArray("en");
-      var chinese = options.putArray("zh-CN");
-      for (var label : labels) {
-        ("en".equals(label.get("language")) ? english : chinese).add((String) label.get("label"));
+      for (var locale : List.of("en", "zh-CN")) {
+        var entries = new TreeSet<String>();
+        for (var label : labels)
+          if (locale.equals(label.get("language")))
+            entries.add(taxonomy.vocabulary.label((String) label.get("label"), locale));
+        options.set(locale, JSON.valueToTree(entries));
       }
     }
     if (rows.isEmpty()) {
@@ -966,7 +1067,14 @@ public final class CatalogWorkflow {
     }
     var releases = marketReleases(r, rows, true);
     for (var row : rows)
-      items.add(marketPackage(r, row, releases.get(row.get("id")), includeDownloadCount));
+      items.add(
+          marketPackage(
+              r,
+              row,
+              releases.get(row.get("id")),
+              includeDownloadCount,
+              taxonomy.vocabulary,
+              includeCategories));
     result.put("total", number(rows.getFirst(), "total"));
     return result;
   }
@@ -1191,16 +1299,24 @@ public final class CatalogWorkflow {
                   "previousPublishedId",
                   previousPublishedId));
           operations.recorded(r, "resource.version.submit", v);
-          return reviewJson(r, review, true);
+          var receipt = reviewJson(r, review, true);
+          receipt.remove("categoryIds");
+          return receipt;
         });
   }
 
   private Map<String, Object> review(ResourceAccess.Reader r, UUID id) {
+    var args = db.args("id", id);
+    var pointer =
+        db.row(
+            "SELECT package_id FROM resource.catalog_review WHERE tenant_id=:tenant AND id=:id",
+            args);
+    var pack = pkg(r, (UUID) pointer.get("package_id"), false);
     var row =
         db.row(
             "SELECT * FROM resource.catalog_review WHERE tenant_id=:tenant AND id=:id FOR UPDATE",
-            db.args("id", id));
-    pkg(r, (UUID) row.get("package_id"), false);
+            args);
+    row.put("category_ids", pack.get("category_ids"));
     return row;
   }
 
@@ -1217,6 +1333,13 @@ public final class CatalogWorkflow {
             .put("authorId", v.get("author_id").toString())
             .put("revision", number(row, "revision"))
             .put("status", row.get("status").toString());
+    n.set(
+        "categoryIds",
+        json(
+            row,
+            "pending".equals(row.get("status")) && row.get("proposed_categories") != null
+                ? "proposed_categories"
+                : "category_ids"));
     if (extended) {
       String authorName = resolveDisplayName(r, v.get("market_author_name"), v.get("author_id"));
       if (authorName != null) n.put("authorName", authorName);
@@ -1333,6 +1456,7 @@ public final class CatalogWorkflow {
         r -> {
           if (role.equals("security"))
             access.target(r.tenant(), r.account(), CatalogReviewPolicy.permission());
+          CatalogTaxonomy.lock(db);
           review(r, id);
         },
         r -> {
@@ -1345,6 +1469,17 @@ public final class CatalogWorkflow {
           if (counter(body, "versionRevision") != number(v, "revision")
               || !text(body, "digest", 71).equals(v.get("digest")))
             throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
+          var proposed =
+              body.has("categoryIds")
+                  ? body.path("categoryIds")
+                  : json(review, "proposed_categories");
+          var taxonomy = proposed.isNull() ? null : taxonomy();
+          if (body.has("categoryIds")) {
+            if (!decision.equals("approve")
+                || !Set.of("skill", "plugin").contains(json(v, "manifest").path("kind").asString()))
+              throw invalid();
+            taxonomy.vocabulary.validateCategories(proposed);
+          }
           if (body.has("riskLevel")) {
             String risk = text(body, "riskLevel", 2);
             if (!Set.of("r1", "r2", "r3").contains(risk)
@@ -1360,7 +1495,14 @@ public final class CatalogWorkflow {
               return reviewJson(r, id);
             }
           }
-          if (number(review, "revision") >= 200) throw conflict();
+          // Classification edits invalidate stale forms without consuming the decision budget.
+          if (number(review, "revision") >= 200
+              && number(
+                      db.row(
+                          "SELECT count(*) AS decisions FROM resource.catalog_decision WHERE tenant_id=:tenant AND review_id=:id",
+                          db.args("id", id)),
+                      "decisions")
+                  >= 199) throw conflict();
           var reviewer = access.authorSnapshot(actor, r);
           db.update(
               "INSERT INTO resource.catalog_decision(id,tenant_id,review_id,reviewer_id,reviewer_name,reviewer_department,role,decision,reason,version_revision,digest,created_at) VALUES(:id,:tenant,:review,:reviewer,:reviewerName,:reviewerDepartment,:role,:decision,:reason,:rev,:digest,:now)",
@@ -1390,7 +1532,7 @@ public final class CatalogWorkflow {
           String status =
               decision.equals("reject") ? "rejected" : quorum(r, v, id) ? "approved" : "pending";
           db.update(
-              "UPDATE resource.catalog_review SET status=:status,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+              "UPDATE resource.catalog_review SET status=:status,revision=revision+1,proposed_categories=NULL WHERE tenant_id=:tenant AND id=:id",
               db.args("id", id, "status", status));
           db.update(
               "UPDATE resource.catalog_version SET state=:state WHERE tenant_id=:tenant AND id=:id",
@@ -1399,6 +1541,7 @@ public final class CatalogWorkflow {
                   v.get("id"),
                   "state",
                   status.equals("pending") ? "pending_review" : status));
+          if (taxonomy != null) taxonomy.classifyReview(r, review, proposed, status);
           operations.recorded(r, "resource.review.decide", id);
           return reviewJson(r, id);
         });
@@ -1860,7 +2003,7 @@ public final class CatalogWorkflow {
           var rev = review(r, reviewId);
           if (!"pending".equals(rev.get("status"))) throw conflict();
           db.update(
-              "UPDATE resource.catalog_review SET status='cancelled',revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+              "UPDATE resource.catalog_review SET status='cancelled',revision=revision+1,proposed_categories=NULL WHERE tenant_id=:tenant AND id=:id",
               db.args("id", reviewId));
           db.update(
               "UPDATE resource.catalog_version SET state='draft',review_id=NULL,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",

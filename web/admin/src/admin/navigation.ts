@@ -13,6 +13,7 @@ export const navigation = [
       ['/resources/plugins', 'resourcePlugins'],
       ['/resources/skills', 'resourceSkills'],
       ['/resources/tools', 'resourceTools'],
+      ['/resources/taxonomy', 'resourceTaxonomy'],
     ],
   },
   {

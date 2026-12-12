@@ -8,6 +8,19 @@ import { installBundledSkill } from '../../src/resources/bundled-skill.js';
 const name = 'auriga-resource-submit';
 const assertSkill = (skill) => {
   assert.equal(skill.name, name);
+  assert.doesNotMatch(skill.content, /分类|categoryIds|taxonomy/iu);
+  const pairs = [
+    ...skill.content.matchAll(/^\| ([^| ]+) +\| `([a-z0-9-]+)` +\|$/gmu),
+  ];
+  assert.ok(pairs.length >= 50);
+  for (const column of [1, 2]) {
+    const labels = pairs.map((pair) => pair[column]);
+    assert.equal(new Set(labels).size, labels.length);
+    assert.ok(labels.every((label) => label.length <= 32));
+  }
+  assert.ok(
+    pairs.some(([, zh, en]) => zh === '演示文稿' && en === 'presentation'),
+  );
   assert.match(skill.description, /发布到 Auriga/);
   assert.deepEqual(skill.invocation, {
     modelInvocable: true,

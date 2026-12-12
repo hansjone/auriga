@@ -33,36 +33,17 @@ export function fitResourceTags(row: HTMLElement) {
 }
 
 /** Lucide outline icons (ISC), inlined to avoid a package dependency in the panel. */
-type LucideNode =
-  | { tag: 'path'; d: string }
-  | { tag: 'circle'; cx: number; cy: number; r: number };
-
-const lucideNodes: Record<string, LucideNode[]> = {
-  'refresh-cw': [
-    { tag: 'path', d: 'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8' },
-    { tag: 'path', d: 'M21 3v5h-5' },
-    { tag: 'path', d: 'M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16' },
-    { tag: 'path', d: 'M8 16H3v5' },
-  ],
-  search: [
-    { tag: 'circle', cx: 11, cy: 11, r: 8 },
-    { tag: 'path', d: 'm21 21-4.3-4.3' },
-  ],
-  download: [
-    { tag: 'path', d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' },
-    { tag: 'path', d: 'M7 10l5 5 5-5' },
-    { tag: 'path', d: 'M12 15V3' },
-  ],
-  heart: [
-    {
-      tag: 'path',
-      d: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z',
-    },
-  ],
-  'chevron-down': [{ tag: 'path', d: 'm6 9 6 6 6-6' }],
-  'chevron-left': [{ tag: 'path', d: 'm15 18-6-6 6-6' }],
-  'chevron-right': [{ tag: 'path', d: 'm9 18 6-6-6-6' }],
-  check: [{ tag: 'path', d: 'M20 6 9 17l-5-5' }],
+const lucideNodes = {
+  'refresh-cw':
+    'M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5',
+  search: 'M19 11a8 8 0 1 0-16 0 8 8 0 1 0 16 0M21 21l-4.3-4.3',
+  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
+  heart:
+    'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z',
+  'chevron-down': 'm6 9 6 6 6-6',
+  'chevron-left': 'm15 18-6-6 6-6',
+  'chevron-right': 'm9 18 6-6-6-6',
+  check: 'M20 6 9 17l-5-5',
 };
 
 /** Compact page list with ellipsis, e.g. [1, '…', 4, 5, 6, '…', 12]. */
@@ -101,19 +82,9 @@ export function lucideIcon(
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
-  for (const node of lucideNodes[name]) {
-    if (node.tag === 'circle') {
-      const circle = document.createElementNS(svg.namespaceURI, 'circle');
-      circle.setAttribute('cx', String(node.cx));
-      circle.setAttribute('cy', String(node.cy));
-      circle.setAttribute('r', String(node.r));
-      svg.append(circle);
-      continue;
-    }
-    const path = document.createElementNS(svg.namespaceURI, 'path');
-    path.setAttribute('d', node.d);
-    svg.append(path);
-  }
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  path.setAttribute('d', lucideNodes[name]);
+  svg.append(path);
   return svg;
 }
 

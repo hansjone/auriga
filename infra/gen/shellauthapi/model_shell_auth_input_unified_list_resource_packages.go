@@ -24,9 +24,11 @@ type ShellAuthInputUnifiedListResourcePackages struct {
 	Kind                 *string `json:"kind,omitempty"`
 	Page                 *int32  `json:"page,omitempty"`
 	Search               *string `json:"search,omitempty"`
+	Category             *string `json:"category,omitempty" validate:"regexp=^[a-z0-9-]+$"`
 	Tag                  *string `json:"tag,omitempty"`
 	TagLocale            *string `json:"tagLocale,omitempty"`
 	Sort                 *string `json:"sort,omitempty"`
+	IncludeCategories    *bool   `json:"includeCategories,omitempty"`
 	IncludeDownloadCount *bool   `json:"includeDownloadCount,omitempty"`
 	IncludeArchived      *bool   `json:"includeArchived,omitempty"`
 }
@@ -39,6 +41,8 @@ func NewShellAuthInputUnifiedListResourcePackages() *ShellAuthInputUnifiedListRe
 	this := ShellAuthInputUnifiedListResourcePackages{}
 	var limit int32 = 50
 	this.Limit = &limit
+	var includeCategories bool = false
+	this.IncludeCategories = &includeCategories
 	var includeDownloadCount bool = false
 	this.IncludeDownloadCount = &includeDownloadCount
 	var includeArchived bool = false
@@ -53,6 +57,8 @@ func NewShellAuthInputUnifiedListResourcePackagesWithDefaults() *ShellAuthInputU
 	this := ShellAuthInputUnifiedListResourcePackages{}
 	var limit int32 = 50
 	this.Limit = &limit
+	var includeCategories bool = false
+	this.IncludeCategories = &includeCategories
 	var includeDownloadCount bool = false
 	this.IncludeDownloadCount = &includeDownloadCount
 	var includeArchived bool = false
@@ -220,6 +226,38 @@ func (o *ShellAuthInputUnifiedListResourcePackages) SetSearch(v string) {
 	o.Search = &v
 }
 
+// GetCategory returns the Category field value if set, zero value otherwise.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetCategory() string {
+	if o == nil || IsNil(o.Category) {
+		var ret string
+		return ret
+	}
+	return *o.Category
+}
+
+// GetCategoryOk returns a tuple with the Category field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetCategoryOk() (*string, bool) {
+	if o == nil || IsNil(o.Category) {
+		return nil, false
+	}
+	return o.Category, true
+}
+
+// HasCategory returns a boolean if a field has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) HasCategory() bool {
+	if o != nil && !IsNil(o.Category) {
+		return true
+	}
+
+	return false
+}
+
+// SetCategory gets a reference to the given string and assigns it to the Category field.
+func (o *ShellAuthInputUnifiedListResourcePackages) SetCategory(v string) {
+	o.Category = &v
+}
+
 // GetTag returns the Tag field value if set, zero value otherwise.
 func (o *ShellAuthInputUnifiedListResourcePackages) GetTag() string {
 	if o == nil || IsNil(o.Tag) {
@@ -316,6 +354,38 @@ func (o *ShellAuthInputUnifiedListResourcePackages) SetSort(v string) {
 	o.Sort = &v
 }
 
+// GetIncludeCategories returns the IncludeCategories field value if set, zero value otherwise.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeCategories() bool {
+	if o == nil || IsNil(o.IncludeCategories) {
+		var ret bool
+		return ret
+	}
+	return *o.IncludeCategories
+}
+
+// GetIncludeCategoriesOk returns a tuple with the IncludeCategories field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeCategoriesOk() (*bool, bool) {
+	if o == nil || IsNil(o.IncludeCategories) {
+		return nil, false
+	}
+	return o.IncludeCategories, true
+}
+
+// HasIncludeCategories returns a boolean if a field has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) HasIncludeCategories() bool {
+	if o != nil && !IsNil(o.IncludeCategories) {
+		return true
+	}
+
+	return false
+}
+
+// SetIncludeCategories gets a reference to the given bool and assigns it to the IncludeCategories field.
+func (o *ShellAuthInputUnifiedListResourcePackages) SetIncludeCategories(v bool) {
+	o.IncludeCategories = &v
+}
+
 // GetIncludeDownloadCount returns the IncludeDownloadCount field value if set, zero value otherwise.
 func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeDownloadCount() bool {
 	if o == nil || IsNil(o.IncludeDownloadCount) {
@@ -405,6 +475,9 @@ func (o ShellAuthInputUnifiedListResourcePackages) ToMap() (map[string]interface
 	if !IsNil(o.Search) {
 		toSerialize["search"] = o.Search
 	}
+	if !IsNil(o.Category) {
+		toSerialize["category"] = o.Category
+	}
 	if !IsNil(o.Tag) {
 		toSerialize["tag"] = o.Tag
 	}
@@ -413,6 +486,9 @@ func (o ShellAuthInputUnifiedListResourcePackages) ToMap() (map[string]interface
 	}
 	if !IsNil(o.Sort) {
 		toSerialize["sort"] = o.Sort
+	}
+	if !IsNil(o.IncludeCategories) {
+		toSerialize["includeCategories"] = o.IncludeCategories
 	}
 	if !IsNil(o.IncludeDownloadCount) {
 		toSerialize["includeDownloadCount"] = o.IncludeDownloadCount

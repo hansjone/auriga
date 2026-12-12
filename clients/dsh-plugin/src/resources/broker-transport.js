@@ -82,10 +82,12 @@ export async function resourceRequest(runtime, path, options = {}) {
   for (const [key, value] of url.searchParams) {
     if (Object.hasOwn(input, key)) fail();
     if (
-      key === 'includeDownloadCount' &&
-      ['UnifiedListResourcePackages', 'UnifiedGetResourcePackage'].includes(
-        operation.operation,
-      )
+      (key === 'includeCategories' &&
+        operation.operation === 'UnifiedListResourcePackages') ||
+      (key === 'includeDownloadCount' &&
+        ['UnifiedListResourcePackages', 'UnifiedGetResourcePackage'].includes(
+          operation.operation,
+        ))
     ) {
       if (value !== 'true' && value !== 'false') fail();
       input[key] = value === 'true';
