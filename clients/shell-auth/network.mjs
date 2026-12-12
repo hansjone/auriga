@@ -719,7 +719,10 @@ export class NetworkProxy {
         ? frame.page.request_id
         : (frame.request_id ?? null);
     const pending = requestId && record.pending.get(requestId);
-    if (requestId && (!pending || pending.until <= performance.now()))
+    if (
+      requestId &&
+      (!pending || pending.settled || pending.until <= performance.now())
+    )
       throw fail();
     if (frame.type === 'ready_result') {
       if (
@@ -783,6 +786,7 @@ export class NetworkProxy {
     if (
       requestId &&
       (pending !== record.pending.get(requestId) ||
+        pending.settled ||
         pending.until <= performance.now())
     )
       throw fail();

@@ -37,7 +37,7 @@ export class Streams {
           performance.now() - stream.touched >= 30000 ||
           stream.until <= performance.now()
         ) {
-          // A subscribed network stream with a full frame of unused credit
+          // A subscribed network stream with unused credit
           // and a pending reader is legitimately idle between signed HEADs.
           // Never exempt ordinary streams, blocked peers or absolute expiry.
           if (
@@ -45,7 +45,7 @@ export class Streams {
             stream.until > performance.now() &&
             stream.listener &&
             stream.reply &&
-            stream.credit >= 65536 &&
+            stream.credit > 0 &&
             !stream.queued.length &&
             stream.networkAlive?.()
           )
@@ -111,6 +111,7 @@ export class Streams {
     if (
       stream.listener &&
       !stream.queued.length &&
+      (!stream.networkAlive || stream.reply || stream.credit >= 65536) &&
       (bytes === 0 || stream.credit >= bytes)
     ) {
       this.sendEvent(stream, event, bytes);
@@ -138,6 +139,9 @@ export class Streams {
   }
   flush(stream) {
     while (stream.listener && stream.queued.length) {
+      // A network reader with a single-frame window replenishes one event
+      // per reply. Preserve multi-frame grants while a full frame fits.
+      if (stream.networkAlive && !stream.reply && stream.credit < 65536) break;
       const head = stream.queued[0];
       if (head.bytes > stream.credit) break;
       stream.queued.shift();

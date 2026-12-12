@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
 import { NetworkProxy } from '../network.mjs';
+import { createBrokerNetworkPort } from '../../dsh-plugin/src/network/broker-port.js';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { encodeReady } from '../../dsh-plugin/src/network/session/frames.js';
 import { Streams } from '../streams.mjs';
 import { fixture, login, OWNER } from './fixtures.mjs';
@@ -95,6 +97,43 @@ async function desktop(t) {
     args,
     send,
     sent,
+    broker: {
+      state: {
+        subscribeInvalidation: () => () => {},
+        fence: () => () => {},
+        current: () => ({
+          shellEpoch: context.epoch,
+          revision: context.revision,
+          identity: context.identity,
+        }),
+      },
+      async call(operation, input) {
+        if (operation === 'network_open')
+          return {
+            body: {
+              streamId,
+              registration: record.registration,
+              binding: {
+                shellEpoch: context.epoch,
+                revision: context.revision,
+              },
+            },
+          };
+        return proxy.execute({ operation }, input, context, OWNER, signal);
+      },
+      async subscribeStream(id, listener) {
+        assert.equal(id, streamId);
+        streams.subscribe(
+          args,
+          OWNER,
+          (event) => void nextTurn().then(() => listener(event)),
+        );
+      },
+      async streamCommand(input) {
+        await nextTurn();
+        return streams.command({ ...args, ...input }, OWNER);
+      },
+    },
     disconnect: () => {
       peer = false;
     },
@@ -106,6 +145,10 @@ for (const mode of [
   'ordinary',
   'no subscription',
   'no credit',
+  'no reader',
+  'blocked',
+  'partial credit',
+  'zero credit',
   'no READY',
   'lost peer',
   'expired',
@@ -125,9 +168,24 @@ for (const mode of [
       streams.subscribe(input, OWNER, (event) => events.push(event));
     if (mode !== 'no credit')
       void streams.command(
-        { ...input, action: 'credit', creditBytes: 65536 },
+        {
+          ...input,
+          action: 'credit',
+          creditBytes:
+            mode === 'zero credit'
+              ? 0
+              : ['blocked', 'partial credit'].includes(mode)
+                ? 1024
+                : 65536,
+        },
         OWNER,
       );
+    if (mode === 'blocked') streams.push(stream, Buffer.alloc(1025));
+    if (mode === 'no reader') {
+      streams.push(stream, Buffer.from('read once'));
+      assert.equal(events.shift().type, 'data');
+      assert.equal(stream.reply, undefined);
+    }
     if (mode === 'lost peer') disconnect();
     if (mode === 'no READY') delete record.epoch;
     if (mode === 'expired') stream.until = 30000;
@@ -136,7 +194,7 @@ for (const mode of [
     assert.equal(events.length, 0);
     mono = 30000;
     t.mock.timers.tick(1000);
-    if (mode === 'ready') {
+    if (mode === 'ready' || mode === 'partial credit') {
       mono = 180000;
       t.mock.timers.tick(150000);
       assert.equal(events.length, 0);
@@ -243,8 +301,9 @@ test('READY overload cannot open the epoch and only the original READY may retry
   assert.deepEqual(sent[0], sent[4]);
 });
 
-test('only a verified overload enables an identical FETCH retry under its original deadline', async (t) => {
-  const { record, proxy, send, sent } = await desktop(t);
+async function fetchFixture(t) {
+  const f = await desktop(t);
+  const { record } = f;
   const signer = await signingFixture();
   record.incarnation = signer.context.nodeIncarnation;
   record.trust = signer.trust;
@@ -275,6 +334,80 @@ test('only a verified overload enables an identical FETCH retry under its origin
     retryable: true,
     retry_after: null,
   });
+  function response(id, overloaded = false) {
+    const base = { ...refusal };
+    delete base.server_auth;
+    return Buffer.from(
+      JSON.stringify(
+        signer.seal(
+          {
+            ...base,
+            request_id: id,
+            code: overloaded ? 'network.overloaded' : 'network.protocol_error',
+            retryable: overloaded,
+          },
+          { ...signer.context, requestId: id },
+        ),
+      ),
+    );
+  }
+  return { ...f, request, refusal, response };
+}
+
+test('an old signed overload cannot reopen a settled FETCH after a terminal reply', async (t) => {
+  const { record, proxy, send, sent, request, response } =
+    await fetchFixture(t);
+  const overload = response(request.request_id, true);
+  await send(request);
+  await proxy.receive(record, overload);
+  await send(request);
+  await proxy.receive(record, response(request.request_id));
+  await assert.rejects(() => send(request), { code: 'common.forbidden' });
+  await assert.rejects(() => proxy.receive(record, overload), {
+    code: 'common.forbidden',
+  });
+  await assert.rejects(() => send(request), { code: 'common.forbidden' });
+  assert.equal(sent.length, 2);
+});
+
+test('signed bursts over asynchronous broker IPC stay readable across long idle gaps', async (t) => {
+  let mono = 0;
+  t.mock.method(performance, 'now', () => mono);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { record, proxy, broker, streams, args, request, response } =
+    await fetchFixture(t);
+  const client = createBrokerNetworkPort({ broker });
+  t.after(() => client.close());
+  const received = [];
+  const port = await client.open((bytes) =>
+    received.push(JSON.parse(bytes).request_id),
+  );
+  const stream = streams.get(args.streamId, OWNER);
+  const ids = ['req-one', 'req-two', 'req-three'];
+  for (const request_id of ids.slice(0, 2))
+    await port.send(Buffer.from(JSON.stringify({ ...request, request_id })));
+  await nextTurn();
+  await proxy.receive(record, response(ids[0]));
+  await proxy.receive(record, response(ids[1]));
+  for (let i = 0; i < 5; i++) await nextTurn();
+  assert.deepEqual(received, ids.slice(0, 2));
+  assert.equal(stream.queued.length, 0);
+  assert.ok(stream.reply);
+  mono = 180000;
+  t.mock.timers.tick(180000);
+  assert.ok(!record.closed);
+  await port.send(
+    Buffer.from(JSON.stringify({ ...request, request_id: ids[2] })),
+  );
+  await proxy.receive(record, response(ids[2]));
+  await nextTurn();
+  assert.deepEqual(received, ids);
+  await port.close();
+  assert.ok(record.closed);
+});
+
+test('only a verified overload enables an identical FETCH retry under its original deadline', async (t) => {
+  const { record, proxy, send, sent, request, refusal } = await fetchFixture(t);
   await send(request);
   const until = record.pending.get(request.request_id).until;
   await assert.rejects(() => send(request), { code: 'common.forbidden' });
