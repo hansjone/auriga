@@ -2342,7 +2342,7 @@ async function launchLocked({
       defaultsFile: bundledDefaultsPath(currentDir),
     });
     const preUpdateFetch = createControlledFetch(
-      () => preUpdateProxyStore.get().config,
+      sessionProxyConfig(preUpdateProxyStore),
       {},
       boundSiteTrust(root, currentDir),
     );

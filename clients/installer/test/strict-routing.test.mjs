@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
@@ -24,7 +25,7 @@ const special = {
 };
 
 function fixture(t) {
-  const dataHome = mkdtempSync(join(import.meta.dirname, '.strict-routing-'));
+  const dataHome = mkdtempSync(join(tmpdir(), 'auriga-strict-routing-'));
   t.after(() => rmSync(dataHome, { recursive: true, force: true }));
   return { dataHome, store: createProxyConfigStore({ dataHome }) };
 }
@@ -178,7 +179,7 @@ async function upstream(t, label) {
 }
 
 test('strict relay never retries a failed rule through global or direct routes', async (t) => {
-  const { store } = fixture(t);
+  const { store, dataHome } = fixture(t);
   const fallback = await upstream(t, 'global');
   const selected = await upstream(t, 'rule');
   store.save({
@@ -206,6 +207,9 @@ test('strict relay never retries a failed rule through global or direct routes',
 
   await selected.close();
   assert.equal((await request(target)).status, 502);
+  const probe = await activeRuntime(dataHome, relay.url).test(target);
+  assert.equal(probe.reachable, false);
+  assert.equal(probe.matchedBy, 'rule:' + special.pattern);
   assert.deepEqual(selected.seen, [target]);
   assert.deepEqual(fallback.seen, [other]);
   assert.deepEqual(lookups, []);

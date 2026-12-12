@@ -26,21 +26,21 @@ import {
 // The isolated process sees only the loopback endpoint, never the upstream
 // address. Native fetch exercises Node's actual CONNECT and TCP plumbing.
 const client = `
-const run = async () => {
-  const response = await fetch('http://guard.example.test/hello',
+const run = async (msg) => {
+  const response = await fetch(msg === 'fetch' ? 'http://guard.example.test/hello' : msg,
     { signal: AbortSignal.timeout(4000) });
   return [response.status, await response.text()];
 };
 process.on('message', async msg => {
   if (msg === 'stop') process.exit(0);
-  try { process.send(await run()); }
+  try { process.send(await run(msg)); }
   catch { process.send('blocked'); }
 });
 process.send(process.env.AURIGA_DESKTOP_STRICT_PROXY);
 `;
 
-async function listen(server) {
-  server.listen(0, '127.0.0.1');
+async function listen(server, host = '127.0.0.1') {
+  server.listen(0, host);
   await once(server, 'listening');
   return server.address().port;
 }
@@ -84,9 +84,38 @@ test(
     });
     const port = await listen(upstream);
     const store = createProxyConfigStore({ dataHome: dir });
-    store.save({ mode: 'strict', globalProxy: 'http://127.0.0.1:' + port });
+    // The optional outer, networkless test namespace assigns a documentation
+    // IP only to its own loopback. Never bind a wildcard or a real LAN port.
+    const address = '192.0.2.62';
+    const withDirect = process.env.AURIGA_TEST_NETNS_DIRECT === '1';
+    let directPort;
+    if (withDirect) {
+      const direct = http.createServer((req, res) => {
+        assert.equal(req.headers['proxy-authorization'], undefined);
+        assert.equal(req.url, '/inside');
+        res.end('direct');
+      });
+      t.after(() => direct.close());
+      directPort = await listen(direct, address);
+    }
+    const lookups = [];
+    store.save({
+      mode: 'strict',
+      globalProxy: 'http://127.0.0.1:' + port,
+      rules: [{ pattern: '*.intranet.test', action: 'direct' }],
+      noProxy: [address],
+    });
     const localProxy = await startLocalProxyServer({
       getConfig: sessionProxyConfig(store),
+      lookup(host, options, callback) {
+        lookups.push(host);
+        const ip = host === 'wiki.intranet.test' ? address : '127.0.0.1';
+        queueMicrotask(() =>
+          options.all
+            ? callback(null, [{ address: ip, family: 4 }])
+            : callback(null, ip, 4),
+        );
+      },
     });
     let guard, child;
     try {
@@ -125,6 +154,20 @@ test(
       const offline = await outcome();
       assert.ok(offline === 'blocked' || offline[0] === 502);
       assert.equal(hits, 1);
+      assert.deepEqual(lookups, []);
+      if (withDirect) {
+        for (const host of ['wiki.intranet.test', address]) {
+          child.send('http://' + host + ':' + directPort + '/inside');
+          assert.deepEqual(await outcome(), [200, 'direct']);
+        }
+        child.send('http://alias.intranet.test:' + port + '/inside');
+        const blocked = await outcome();
+        assert.ok(blocked === 'blocked' || blocked[0] === 502);
+        assert.deepEqual(lookups, [
+          'wiki.intranet.test',
+          'alias.intranet.test',
+        ]);
+      }
       child.send('stop');
       assert.equal((await once(child, 'exit'))[0], 0);
     } finally {

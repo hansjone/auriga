@@ -798,12 +798,20 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-settings-card-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px}
 .auriga-settings-card-footer-left{min-width:0;flex:1;font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-settings-card-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;margin-inline-start:auto}
-.auriga-proxy-rules{display:flex;flex-direction:column;gap:0;min-width:0}
+.auriga-proxy-rules{display:flex;flex-direction:column;gap:0;min-width:0;container-type:inline-size}
 .auriga-proxy-rule{display:grid;grid-template-columns:auto minmax(0,1.2fr) minmax(100px,0.8fr) minmax(0,1fr) auto auto auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--auriga-line)}
 .auriga-proxy-rule:last-child{border-bottom:0}
 .auriga-proxy-rule .auriga-setting-input{min-width:0;height:32px}
 .auriga-proxy-rule .auriga-setting-select{min-width:100px}
 .auriga-proxy-rule .auriga-setting-select-trigger{height:32px;min-width:100px}
+@container (max-width:640px){
+  .auriga-proxy-rule{display:flex;flex-wrap:wrap;row-gap:8px;padding:12px 0}
+  .auriga-proxy-rule .auriga-setting-input:first-of-type{flex:1 0 calc(100% - 46px)}
+  .auriga-proxy-rule .auriga-setting-select{flex:0 0 100px}
+  .auriga-proxy-rule .auriga-setting-input:last-of-type{flex:1 0 calc(100% - 106px)}
+  .auriga-proxy-rule .auriga-setting-action{white-space:nowrap}
+  .auriga-proxy-rule .auriga-setting-action:nth-last-child(3){margin-inline-start:auto}
+}
 .auriga-proxy-test-row{display:flex;align-items:center;gap:8px;min-width:0}
 .auriga-proxy-test-row .auriga-setting-input{flex:1;min-width:0}
 .auriga-proxy-test-row .auriga-setting-action{flex:none;min-width:96px}

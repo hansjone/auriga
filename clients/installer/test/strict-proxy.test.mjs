@@ -32,12 +32,12 @@ function fixture(t) {
   return { dataHome, store: createProxyConfigStore({ dataHome }) };
 }
 
-test('strict routes require an IP upstream and never permit a direct rule or a forwarded loopback', () => {
+test('strict routes require an IP upstream and never forward to loopback or unspecified IPs', () => {
   for (const input of [
     { globalProxy: '' },
     { globalProxy: 'http://proxy.invalid:80' },
-    { noProxy: ['*.corp.test'] },
-    { rules: [{ action: 'direct', pattern: 'example.test' }] },
+    { globalProxy: 'http://0.0.0.0:7890' },
+    { globalProxy: 'http://[::]:7890' },
     {
       rules: [
         { action: 'proxy', pattern: '*', proxy: 'http://127.0.0.1:8800' },
@@ -59,6 +59,8 @@ test('strict routes require an IP upstream and never permit a direct rule or a f
     assert.throws(() => resolveProxy(host, 80, cfg, { selfPort: 8123 }));
   }
   assert.throws(() => resolveProxy('anything.localhost', 443, cfg));
+  for (const host of ['0.0.0.0', '::', '::ffff:0:0'])
+    assert.throws(() => resolveProxy(host, 443, cfg, { selfPort: 8123 }));
 });
 
 test('missing, damaged and partially replaced strict policy cannot downgrade on restart', (t) => {

@@ -12,6 +12,7 @@ import {
   bundledDefaultsPath,
   createControlledFetch,
   createProxyConfigStore,
+  sessionProxyConfig,
 } from './network-proxy.mjs';
 import { boundSiteTrust } from './platform-site-trust.mjs';
 
@@ -99,7 +100,7 @@ export function desktopUpdater(
         defaultsFile: bundledDefaultsPath(dir),
       });
       controlledFetcher = createControlledFetch(
-        () => store.get().config,
+        sessionProxyConfig(store),
         {},
         boundSiteTrust(root, dir),
       );

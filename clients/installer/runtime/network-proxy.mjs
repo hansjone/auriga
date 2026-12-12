@@ -4,7 +4,7 @@
  *
  * Design invariants:
  * - Default mode is `direct` (ignores OS / inherited environment proxies).
- * - Loopback targets (localhost, localhost., 127.0.0.0/8, ::1, ::ffff:127.0.0.0/104) are ALWAYS direct.
+ * - Loopback is local to the caller. Strict relays refuse host loopback.
  * - Layered config resolution:
  *     1) User override: <dataHome>/auriga/network-proxy.json (mode 0600)
  *     2) Bundled site defaults: <versionDir>/auriga/defaults.json -> networkProxy (no credentials)
@@ -87,6 +87,23 @@ const LOOPBACK_BLOCKLIST = new BlockList();
 LOOPBACK_BLOCKLIST.addSubnet('127.0.0.0', 8, 'ipv4');
 LOOPBACK_BLOCKLIST.addAddress('::1', 'ipv6');
 LOOPBACK_BLOCKLIST.addSubnet('::ffff:127.0.0.0', 104, 'ipv6');
+const UNSPECIFIED = new BlockList();
+UNSPECIFIED.addAddress('0.0.0.0', 'ipv4');
+UNSPECIFIED.addAddress('::', 'ipv6');
+
+function unspecified(host) {
+  const family = isIP(host);
+  return !!family && UNSPECIFIED.check(host, family === 6 ? 'ipv6' : 'ipv4');
+}
+
+function strictEndpoint(raw) {
+  const host = raw && bareHost(new URL(raw).hostname);
+  if (!host || !isIP(host) || unspecified(host))
+    throw proxyError(
+      'strictProxyAddress',
+      '系统级强制执行要求代理使用有效 IP 地址',
+    );
+}
 
 function proxyError(code, message) {
   return Object.assign(new Error(message ?? code), { code });
@@ -582,12 +599,18 @@ export function validateProxyConfig(
   }
 
   if (obj.mode === 'strict') {
-    // No implicit DNS, direct exception or alternative egress in this mode.
-    // Proxy credentials stay in the shell. The isolated worker uses a relay.
-    if (!globalProxy || !isIP(bareHost(new URL(globalProxy).hostname)))
-      throw proxyError('strictProxyAddress', '强制代理需要使用 IP 地址');
-    if (noProxySet.size || rules.length)
-      throw proxyError('invalidSettings', '强制代理不能同时使用分流规则');
+    // Only the host resolves explicit direct destinations. Proxy endpoints
+    // never need a bootstrap DNS lookup and a default route is mandatory.
+    strictEndpoint(globalProxy);
+    const validateException = (pattern) => {
+      if (/\/0+$/.test(pattern))
+        throw proxyError('invalidPattern', '系统级强制执行不允许全网直连');
+    };
+    for (const entry of noProxySet) validateException(entry);
+    for (const rule of rules) {
+      if (rule.action === 'direct') validateException(rule.pattern);
+      else strictEndpoint(rule.proxy);
+    }
   }
 
   return {
@@ -909,7 +932,7 @@ function getCachedSystemProxy() {
 
 /**
  * Deterministic proxy resolution:
- *  1) Strict sessions use a single upstream and reject relay-to-host traffic.
+ *  1) Strict sessions reject relay-to-host traffic and require a default proxy.
  *     Other modes keep built-in loopback direct.
  *  2) mode === 'direct' -> direct
  *  3) rules (ordered, enabled only, first match wins)
@@ -935,7 +958,8 @@ export function resolveProxy(
     throw proxyError('proxy_loop', '目标地址不能指向客户端本地分流端口');
   }
 
-  if (config?.mode === 'strict') {
+  const strict = config?.mode === 'strict';
+  if (strict) {
     // A request sent *through* the router must never use it as a bridge to
     // arbitrary host services. Local UI traffic stays in its own namespace.
     if (isLoopbackHost(host)) {
@@ -943,26 +967,19 @@ export function resolveProxy(
         throw proxyError('strictProxyBlocked', '禁止代理转发到本机');
       return { action: 'direct', proxy: '', matchedBy: 'builtin_loopback' };
     }
-    const endpoint = normalizeProxyUrl(config.globalProxy);
-    const upstream = new URL(endpoint);
-    if (
-      !isIP(bareHost(upstream.hostname)) ||
-      (selfPort &&
-        isLoopbackHost(upstream.hostname) &&
-        Number(upstream.port || (upstream.protocol === 'https:' ? 443 : 80)) ===
-          selfPort)
-    )
-      throw proxyError('strictProxyBlocked', '强制代理地址无效');
-    return { action: 'proxy', proxy: endpoint, matchedBy: 'globalProxy' };
+    if (unspecified(host) || (!isIP(host) && !isValidHostname(host)))
+      throw proxyError('strictProxyBlocked', '目标地址无效');
+    strictEndpoint(config.globalProxy);
   }
   if (isLoopbackHost(host)) {
     return { action: 'direct', proxy: '', matchedBy: 'builtin_loopback' };
   }
-  if (!config || (config.mode !== 'proxy' && config.mode !== 'system')) {
+  if (!strict && config?.mode !== 'proxy' && config?.mode !== 'system') {
     return { action: 'direct', proxy: '', matchedBy: 'mode_direct' };
   }
 
   const checkLoop = (proxyStr) => {
+    if (strict) strictEndpoint(proxyStr);
     if (!selfPort || !proxyStr) return;
     try {
       const u = new URL(proxyStr);
@@ -1409,6 +1426,7 @@ function createLoopGuardLookup(
   targetPort,
   getSelfPort,
   baseLookup = dns.lookup,
+  strict = false,
 ) {
   return (hostname, options, callback) => {
     const cb = typeof options === 'function' ? options : callback;
@@ -1419,11 +1437,17 @@ function createLoopGuardLookup(
         return;
       }
       const selfPort = getSelfPort();
-      if (selfPort && Number(targetPort) === selfPort) {
+      if (strict || (selfPort && Number(targetPort) === selfPort)) {
         const list = Array.isArray(address)
           ? address.map((item) => item.address)
           : [address];
-        if (list.some((addr) => isLoopbackHost(addr))) {
+        if (
+          list.some(
+            (addr) =>
+              isLoopbackHost(addr) ||
+              (strict && (!isIP(addr) || unspecified(addr))),
+          )
+        ) {
           cb(proxyError('proxy_loop', '目标地址解析到客户端本地分流端口'));
           return;
         }
@@ -1438,7 +1462,7 @@ function createLoopGuardLookup(
  * All DSH & child processes point HTTP_PROXY/HTTPS_PROXY here so:
  * - System/OS proxy is completely bypassed.
  * - Per-domain routing works transparently for Python, pip, curl, git, Node, etc.
- * - Config updates apply live without restarting DSH.
+ * - Ordinary config updates apply live. Enforcement changes need a restart.
  * - Upstream proxy credentials never enter child process environments.
  *
  * @param {{ getConfig: () => ReturnType<typeof validateProxyConfig>, connectTimeoutMs?: number, idleTimeoutMs?: number, lookup?: typeof dns.lookup }} options
@@ -1477,9 +1501,11 @@ export async function startLocalProxyServer({
           ? 443
           : 80;
 
-      let decision;
+      let decision, strict;
       try {
-        decision = resolveProxy(targetHost, targetPort, getConfig(), {
+        const config = getConfig();
+        strict = config.mode === 'strict';
+        decision = resolveProxy(targetHost, targetPort, config, {
           selfPort,
           protocol: target.protocol,
         });
@@ -1502,7 +1528,12 @@ export async function startLocalProxyServer({
           method: clientReq.method,
           path: `${target.pathname}${target.search}`,
           headers: { ...headers, host: target.host },
-          lookup: createLoopGuardLookup(targetPort, () => selfPort, lookup),
+          lookup: createLoopGuardLookup(
+            targetPort,
+            () => selfPort,
+            lookup,
+            strict,
+          ),
           agent:
             target.protocol === 'https:' ? directHttpsAgent : directHttpAgent,
           timeout: idleTimeoutMs,
@@ -1609,9 +1640,11 @@ export async function startLocalProxyServer({
         return;
       }
 
-      let decision;
+      let decision, strict;
       try {
-        decision = resolveProxy(targetHost, targetPort, getConfig(), {
+        const config = getConfig();
+        strict = config.mode === 'strict';
+        decision = resolveProxy(targetHost, targetPort, config, {
           selfPort,
           protocol: 'https:',
         });
@@ -1654,7 +1687,12 @@ export async function startLocalProxyServer({
         const upstream = net.connect({
           host: targetHost,
           port: targetPort,
-          lookup: createLoopGuardLookup(targetPort, () => selfPort, lookup),
+          lookup: createLoopGuardLookup(
+            targetPort,
+            () => selfPort,
+            lookup,
+            strict,
+          ),
         });
         const timer = setTimeout(() => {
           upstream.destroy(proxyError('timeout', 'connect timeout'));
@@ -1809,19 +1847,25 @@ export function resolveWsProxyAgent(urlStr, getConfig, tlsOpts = {}) {
   const parsed = new URL(urlStr);
   const isTls = parsed.protocol === 'wss:' || parsed.protocol === 'https:';
   const port = parsed.port ? Number(parsed.port) : isTls ? 443 : 80;
-  const decision = resolveProxy(bareHost(parsed.hostname), port, getConfig(), {
+  const config = getConfig();
+  const decision = resolveProxy(bareHost(parsed.hostname), port, config, {
     protocol: parsed.protocol,
   });
   if (decision.action === 'direct') {
+    const lookup =
+      config.mode === 'strict'
+        ? createLoopGuardLookup(port, () => 0, dns.lookup, true)
+        : undefined;
     return isTls
       ? createDirectHttpsAgent({
+          lookup,
           keepAlive: false,
           ...(tlsOpts.ca !== undefined ? { ca: tlsOpts.ca } : {}),
           ...(tlsOpts.rejectUnauthorized !== undefined
             ? { rejectUnauthorized: tlsOpts.rejectUnauthorized }
             : {}),
         })
-      : createDirectHttpAgent({ keepAlive: false });
+      : createDirectHttpAgent({ keepAlive: false, lookup });
   }
   return createProxyTunnelAgent(decision.proxy, {
     isTls,
@@ -1966,7 +2010,8 @@ export function createControlledFetch(getConfig, tlsOptions = {}, siteTrust) {
       headers['content-length'] = String(bodyBuf.length);
     }
 
-    const decision = resolveProxy(targetHost, port, getConfig(), {
+    const config = getConfig();
+    const decision = resolveProxy(targetHost, port, config, {
       protocol: url.protocol,
     });
 
@@ -1991,6 +2036,16 @@ export function createControlledFetch(getConfig, tlsOptions = {}, siteTrust) {
             method,
             path: `${url.pathname}${url.search}`,
             headers,
+            ...(config.mode === 'strict'
+              ? {
+                  lookup: createLoopGuardLookup(
+                    port,
+                    () => 0,
+                    dns.lookup,
+                    true,
+                  ),
+                }
+              : {}),
             agent: isHttps
               ? siteCa
                 ? siteHttpsAgent
@@ -2196,15 +2251,21 @@ export async function testProxyTarget(
       signal: controller.signal,
     });
     await response.body?.cancel().catch(() => {});
-    if (decision.action === 'proxy' && response.status === 407) {
+    const authRequired = decision.action === 'proxy' && response.status === 407;
+    // An isolated HTTP probe reaches the local router even when its upstream
+    // connection fails. A gateway error is not a successful destination probe.
+    if (
+      authRequired ||
+      (config.mode === 'strict' && [502, 504].includes(response.status))
+    ) {
       return {
         url: url.href,
         action: decision.action,
         proxy: redactedProxy,
         matchedBy: decision.matchedBy,
         reachable: false,
-        status: 407,
-        reason: 'proxy_auth_required',
+        status: response.status,
+        reason: authRequired ? 'proxy_auth_required' : 'network',
         latencyMs: Date.now() - startedAt,
       };
     }
@@ -2234,6 +2295,12 @@ export async function testProxyTarget(
   }
 }
 
+// Both values come from the same canonicalizing validator. Include every
+// ordered rule and its unredacted upstream, not just the default proxy.
+function samePolicy(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /** Pin a strict session's egress until the isolated worker and its tunnels
  * have exited. An edited configuration can never turn this relay into a
  * direct connector. Ordinary proxy edits continue to apply immediately. */
@@ -2251,11 +2318,7 @@ export function sessionProxyConfig(store, relay) {
   if (initial.mode !== 'strict') return () => store.get().config;
   return () => {
     const current = store.get().config;
-    if (
-      current.mode !== 'strict' ||
-      current.globalProxy !== initial.globalProxy
-    )
-      throw strictProxyFailure();
+    if (!samePolicy(current, initial)) throw strictProxyFailure();
     return initial;
   };
 }
@@ -2281,7 +2344,7 @@ export function createProxyRuntime({ dataHome, defaultsFile = null, root }) {
       strictActive: active,
       restartRequired:
         (state.mode === 'strict') !== active ||
-        (active && store.get().config.globalProxy !== initial.globalProxy),
+        (active && !samePolicy(store.get().config, initial)),
     };
   };
   const createFetch = () => createControlledFetch(getConfig, {}, siteTrust);

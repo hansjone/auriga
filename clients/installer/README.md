@@ -4,6 +4,8 @@
 
 设计见 `docs/design/dsh-installer.zh.md`。包一层不 fork，上游 `@deepseek-ai/dsh`、自带 Node 与 pnpm 是可替换组件，我们的插件、首启配置与安装核心单独存放。
 
+网络出口、系统级强制执行的支持条件和离线恢复见[桌面代理说明](STRICT-PROXY.md)。
+
 ```powershell
 cd clients/installer
 node scripts/build.mjs --exe                 # 默认上游版本见 upstream.json，同时出单文件安装器
