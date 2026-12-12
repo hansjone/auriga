@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createShellUiHandler, installShellUi } from '../../src/shell/host.js';
 
-test('installShellUi serves overview and icons modules when admitted', async () => {
+test('installShellUi serves overview, mail and icons modules when admitted', async () => {
   const registrations = [];
   const ctx = {
     inject(_deps, fn) {
@@ -55,6 +55,9 @@ test('installShellUi serves overview and icons modules when admitted', async () 
   assert.equal(overview.status, 200);
   assert.match(String(overview.headers['content-type']), /javascript/);
   assert.match(String(overview.body), /createOverviewUI/);
+  const mail = await capture('/auriga/shell-ui/mail.js?view=mail');
+  assert.equal(mail.status, 200);
+  assert.match(String(mail.body), /createMailUI/);
   const icons = await capture('/auriga/shell-ui/icons.js');
   assert.equal(icons.status, 200);
   assert.match(String(icons.body), /createAurigaIcons/);

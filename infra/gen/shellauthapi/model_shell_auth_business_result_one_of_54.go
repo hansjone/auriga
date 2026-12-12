@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf54{}
 
 // ShellAuthBusinessResultOneOf54 struct for ShellAuthBusinessResultOneOf54
 type ShellAuthBusinessResultOneOf54 struct {
-	RequestId string                            `json:"requestId"`
-	Operation string                            `json:"operation"`
-	Output    ShellAuthOutputProviderDiagnostic `json:"output"`
+	RequestId string                                   `json:"requestId"`
+	Operation string                                   `json:"operation"`
+	Output    ShellAuthOutputGetNetworkKeyAnnouncement `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf54 ShellAuthBusinessResultOneOf54
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf54 ShellAuthBusinessResultOneOf54
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf54(requestId string, operation string, output ShellAuthOutputProviderDiagnostic) *ShellAuthBusinessResultOneOf54 {
+func NewShellAuthBusinessResultOneOf54(requestId string, operation string, output ShellAuthOutputGetNetworkKeyAnnouncement) *ShellAuthBusinessResultOneOf54 {
 	this := ShellAuthBusinessResultOneOf54{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf54) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf54) GetOutput() ShellAuthOutputProviderDiagnostic {
+func (o *ShellAuthBusinessResultOneOf54) GetOutput() ShellAuthOutputGetNetworkKeyAnnouncement {
 	if o == nil {
-		var ret ShellAuthOutputProviderDiagnostic
+		var ret ShellAuthOutputGetNetworkKeyAnnouncement
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf54) GetOutput() ShellAuthOutputProviderDiag
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf54) GetOutputOk() (*ShellAuthOutputProviderDiagnostic, bool) {
+func (o *ShellAuthBusinessResultOneOf54) GetOutputOk() (*ShellAuthOutputGetNetworkKeyAnnouncement, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf54) GetOutputOk() (*ShellAuthOutputProvider
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf54) SetOutput(v ShellAuthOutputProviderDiagnostic) {
+func (o *ShellAuthBusinessResultOneOf54) SetOutput(v ShellAuthOutputGetNetworkKeyAnnouncement) {
 	o.Output = v
 }
 

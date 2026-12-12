@@ -12445,7 +12445,6 @@ window.__ModuleLoader__.load({
       verification: '界面清单验证未通过，请检查受信发行配置。',
       unavailable: '暂时无法加载，请稍后重试。',
       inbox: '邮件',
-      mailPending: '邮件收发待接入消息网络。',
       consent: '首联授权',
       consentMissing: '首联授权尚未接入当前宿主。',
       external: '外部消息',
@@ -12721,7 +12720,6 @@ window.__ModuleLoader__.load({
         'UI manifest verification failed. Check the trusted release configuration.',
       unavailable: 'Temporarily unavailable. Try again later.',
       inbox: 'Mail',
-      mailPending: 'Mail sending and receiving will use the messaging network.',
       consent: 'First-contact authorization',
       consentMissing:
         'First-contact authorization is not connected to this host.',
@@ -18428,6 +18426,102 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         }
 
+        function MailHome({ shell, active, onBadge, generation }) {
+          const [View, setView] = React.useState(null);
+          const [failed, setFailed] = React.useState(false);
+          React.useEffect(() => {
+            if (!active || View) return;
+            let live = true;
+            setFailed(false);
+            import(localURL('auriga/shell-ui/mail.js?view=mail'))
+              .then((module) => {
+                if (live && !disposed)
+                  setView(() => module.createMailUI(React, Action));
+              })
+              .catch(() => {
+                if (live && !disposed) setFailed(true);
+              });
+            return () => {
+              live = false;
+            };
+          }, [active, !!View]);
+          React.useEffect(() => () => onBadge(0), []);
+          const request = async (action, input = {}, signal) => {
+            if (disposed || shellSignOutFence)
+              throw new Error('common.unauthenticated');
+            const response = await fetch(
+              localURL('auriga/shell/mail/' + action),
+              {
+                method: 'POST',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                redirect: 'error',
+                signal,
+                headers: {
+                  'content-type': 'application/json',
+                  'X-Auriga-CSRF': shell.csrf,
+                },
+                body: JSON.stringify({ generation, input }),
+              },
+            );
+            const value = await response.json();
+            if (!response.ok) throw new Error(value.code);
+            return value;
+          };
+          const available =
+            !shell.statusStale &&
+            !shell.recovering &&
+            shell.platform === 'authenticated';
+          React.useEffect(() => {
+            if (!available) {
+              onBadge(0);
+              return;
+            }
+            if (active) return;
+            const control = new AbortController();
+            let checking = false;
+            async function refresh() {
+              if (document.hidden || checking || control.signal.aborted) return;
+              checking = true;
+              try {
+                const value = await request('unread', {}, control.signal);
+                if (
+                  !control.signal.aborted &&
+                  Number.isInteger(value?.unreadCount)
+                )
+                  onBadge(value.unreadCount);
+              } catch {
+                if (!control.signal.aborted) onBadge(0);
+              } finally {
+                checking = false;
+              }
+            }
+            void refresh();
+            const timer = setInterval(refresh, 60000);
+            document.addEventListener('visibilitychange', refresh);
+            return () => {
+              control.abort();
+              clearInterval(timer);
+              document.removeEventListener('visibilitychange', refresh);
+            };
+          }, [active, available, generation, shell.csrf]);
+          if (!View)
+            return (
+              active &&
+              h(Blocked, {
+                title: t('inbox'),
+                detail: t(failed ? 'failed' : 'loading'),
+              })
+            );
+          return h(View, {
+            request,
+            active,
+            onBadge,
+            account: shell.account,
+            locale: ctx.locale.getLocale().active,
+          });
+        }
+
         function OverviewHome({ shell, uac, version, active }) {
           const [View, setView] = React.useState(null);
           const [loadFailed, setLoadFailed] = React.useState(false);
@@ -18887,10 +18981,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             !!desktop?.required,
           ]);
           React.useEffect(() => {
-            if (local) {
-              setInboxBadge(0);
-              return;
-            }
+            if (local) return;
             let cancelled = false;
             const refreshBadge = () => {
               Promise.resolve()
@@ -19154,7 +19245,40 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel(
               'inbox',
               local
-                ? h(Blocked, { title: t('inbox'), detail: t('mailPending') })
+                ? shell?.loggedIn &&
+                  shell.csrf &&
+                  !shellSignOutFence &&
+                  !desktop?.required &&
+                  catalogGenerationOf(shell.account)
+                  ? h(
+                      'div',
+                      { className: 'auriga-mail-host' },
+                      (shell.statusStale ||
+                        shell.recovering ||
+                        shell.platform !== 'authenticated') &&
+                        platformBlocked(),
+                      h(
+                        'div',
+                        {
+                          hidden:
+                            !!shell.statusStale ||
+                            !!shell.recovering ||
+                            shell.platform !== 'authenticated',
+                        },
+                        h(MailHome, {
+                          key: catalogGenerationOf(shell.account),
+                          generation: catalogGenerationOf(shell.account),
+                          shell,
+                          active:
+                            tab === 'inbox' &&
+                            !shell.statusStale &&
+                            !shell.recovering &&
+                            shell.platform === 'authenticated',
+                          onBadge: setInboxBadge,
+                        }),
+                      ),
+                    )
+                  : platformBlocked()
                 : DedicatedInbox
                   ? h(DedicatedInbox)
                   : h(ConsentSection),

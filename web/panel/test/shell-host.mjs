@@ -661,6 +661,10 @@ export function surfaceHost(
             import.meta.url,
           );
           const shellContext = vm.createContext({
+            AbortController: globalThis.AbortController,
+            crypto: globalThis.crypto,
+            setInterval: window.setInterval.bind(window),
+            clearInterval: window.clearInterval.bind(window),
             document,
             window,
             setTimeout,

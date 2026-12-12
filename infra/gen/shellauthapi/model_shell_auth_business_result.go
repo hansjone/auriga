@@ -80,6 +80,10 @@ type ShellAuthBusinessResult struct {
 	ShellAuthBusinessResultOneOf62 *ShellAuthBusinessResultOneOf62
 	ShellAuthBusinessResultOneOf63 *ShellAuthBusinessResultOneOf63
 	ShellAuthBusinessResultOneOf64 *ShellAuthBusinessResultOneOf64
+	ShellAuthBusinessResultOneOf65 *ShellAuthBusinessResultOneOf65
+	ShellAuthBusinessResultOneOf66 *ShellAuthBusinessResultOneOf66
+	ShellAuthBusinessResultOneOf67 *ShellAuthBusinessResultOneOf67
+	ShellAuthBusinessResultOneOf68 *ShellAuthBusinessResultOneOf68
 	ShellAuthBusinessResultOneOf7  *ShellAuthBusinessResultOneOf7
 	ShellAuthBusinessResultOneOf8  *ShellAuthBusinessResultOneOf8
 	ShellAuthBusinessResultOneOf9  *ShellAuthBusinessResultOneOf9
@@ -516,6 +520,34 @@ func ShellAuthBusinessResultOneOf63AsShellAuthBusinessResult(v *ShellAuthBusines
 func ShellAuthBusinessResultOneOf64AsShellAuthBusinessResult(v *ShellAuthBusinessResultOneOf64) ShellAuthBusinessResult {
 	return ShellAuthBusinessResult{
 		ShellAuthBusinessResultOneOf64: v,
+	}
+}
+
+// ShellAuthBusinessResultOneOf65AsShellAuthBusinessResult is a convenience function that returns ShellAuthBusinessResultOneOf65 wrapped in ShellAuthBusinessResult
+func ShellAuthBusinessResultOneOf65AsShellAuthBusinessResult(v *ShellAuthBusinessResultOneOf65) ShellAuthBusinessResult {
+	return ShellAuthBusinessResult{
+		ShellAuthBusinessResultOneOf65: v,
+	}
+}
+
+// ShellAuthBusinessResultOneOf66AsShellAuthBusinessResult is a convenience function that returns ShellAuthBusinessResultOneOf66 wrapped in ShellAuthBusinessResult
+func ShellAuthBusinessResultOneOf66AsShellAuthBusinessResult(v *ShellAuthBusinessResultOneOf66) ShellAuthBusinessResult {
+	return ShellAuthBusinessResult{
+		ShellAuthBusinessResultOneOf66: v,
+	}
+}
+
+// ShellAuthBusinessResultOneOf67AsShellAuthBusinessResult is a convenience function that returns ShellAuthBusinessResultOneOf67 wrapped in ShellAuthBusinessResult
+func ShellAuthBusinessResultOneOf67AsShellAuthBusinessResult(v *ShellAuthBusinessResultOneOf67) ShellAuthBusinessResult {
+	return ShellAuthBusinessResult{
+		ShellAuthBusinessResultOneOf67: v,
+	}
+}
+
+// ShellAuthBusinessResultOneOf68AsShellAuthBusinessResult is a convenience function that returns ShellAuthBusinessResultOneOf68 wrapped in ShellAuthBusinessResult
+func ShellAuthBusinessResultOneOf68AsShellAuthBusinessResult(v *ShellAuthBusinessResultOneOf68) ShellAuthBusinessResult {
+	return ShellAuthBusinessResult{
+		ShellAuthBusinessResultOneOf68: v,
 	}
 }
 
@@ -1598,6 +1630,74 @@ func (dst *ShellAuthBusinessResult) UnmarshalJSON(data []byte) error {
 		dst.ShellAuthBusinessResultOneOf64 = nil
 	}
 
+	// try to unmarshal data into ShellAuthBusinessResultOneOf65
+	err = newStrictDecoder(data).Decode(&dst.ShellAuthBusinessResultOneOf65)
+	if err == nil {
+		jsonShellAuthBusinessResultOneOf65, _ := json.Marshal(dst.ShellAuthBusinessResultOneOf65)
+		if string(jsonShellAuthBusinessResultOneOf65) == "{}" { // empty struct
+			dst.ShellAuthBusinessResultOneOf65 = nil
+		} else {
+			if err = validator.Validate(dst.ShellAuthBusinessResultOneOf65); err != nil {
+				dst.ShellAuthBusinessResultOneOf65 = nil
+			} else {
+				match++
+			}
+		}
+	} else {
+		dst.ShellAuthBusinessResultOneOf65 = nil
+	}
+
+	// try to unmarshal data into ShellAuthBusinessResultOneOf66
+	err = newStrictDecoder(data).Decode(&dst.ShellAuthBusinessResultOneOf66)
+	if err == nil {
+		jsonShellAuthBusinessResultOneOf66, _ := json.Marshal(dst.ShellAuthBusinessResultOneOf66)
+		if string(jsonShellAuthBusinessResultOneOf66) == "{}" { // empty struct
+			dst.ShellAuthBusinessResultOneOf66 = nil
+		} else {
+			if err = validator.Validate(dst.ShellAuthBusinessResultOneOf66); err != nil {
+				dst.ShellAuthBusinessResultOneOf66 = nil
+			} else {
+				match++
+			}
+		}
+	} else {
+		dst.ShellAuthBusinessResultOneOf66 = nil
+	}
+
+	// try to unmarshal data into ShellAuthBusinessResultOneOf67
+	err = newStrictDecoder(data).Decode(&dst.ShellAuthBusinessResultOneOf67)
+	if err == nil {
+		jsonShellAuthBusinessResultOneOf67, _ := json.Marshal(dst.ShellAuthBusinessResultOneOf67)
+		if string(jsonShellAuthBusinessResultOneOf67) == "{}" { // empty struct
+			dst.ShellAuthBusinessResultOneOf67 = nil
+		} else {
+			if err = validator.Validate(dst.ShellAuthBusinessResultOneOf67); err != nil {
+				dst.ShellAuthBusinessResultOneOf67 = nil
+			} else {
+				match++
+			}
+		}
+	} else {
+		dst.ShellAuthBusinessResultOneOf67 = nil
+	}
+
+	// try to unmarshal data into ShellAuthBusinessResultOneOf68
+	err = newStrictDecoder(data).Decode(&dst.ShellAuthBusinessResultOneOf68)
+	if err == nil {
+		jsonShellAuthBusinessResultOneOf68, _ := json.Marshal(dst.ShellAuthBusinessResultOneOf68)
+		if string(jsonShellAuthBusinessResultOneOf68) == "{}" { // empty struct
+			dst.ShellAuthBusinessResultOneOf68 = nil
+		} else {
+			if err = validator.Validate(dst.ShellAuthBusinessResultOneOf68); err != nil {
+				dst.ShellAuthBusinessResultOneOf68 = nil
+			} else {
+				match++
+			}
+		}
+	} else {
+		dst.ShellAuthBusinessResultOneOf68 = nil
+	}
+
 	// try to unmarshal data into ShellAuthBusinessResultOneOf7
 	err = newStrictDecoder(data).Decode(&dst.ShellAuthBusinessResultOneOf7)
 	if err == nil {
@@ -1713,6 +1813,10 @@ func (dst *ShellAuthBusinessResult) UnmarshalJSON(data []byte) error {
 		dst.ShellAuthBusinessResultOneOf62 = nil
 		dst.ShellAuthBusinessResultOneOf63 = nil
 		dst.ShellAuthBusinessResultOneOf64 = nil
+		dst.ShellAuthBusinessResultOneOf65 = nil
+		dst.ShellAuthBusinessResultOneOf66 = nil
+		dst.ShellAuthBusinessResultOneOf67 = nil
+		dst.ShellAuthBusinessResultOneOf68 = nil
 		dst.ShellAuthBusinessResultOneOf7 = nil
 		dst.ShellAuthBusinessResultOneOf8 = nil
 		dst.ShellAuthBusinessResultOneOf9 = nil
@@ -1977,6 +2081,22 @@ func (src ShellAuthBusinessResult) MarshalJSON() ([]byte, error) {
 
 	if src.ShellAuthBusinessResultOneOf64 != nil {
 		return json.Marshal(&src.ShellAuthBusinessResultOneOf64)
+	}
+
+	if src.ShellAuthBusinessResultOneOf65 != nil {
+		return json.Marshal(&src.ShellAuthBusinessResultOneOf65)
+	}
+
+	if src.ShellAuthBusinessResultOneOf66 != nil {
+		return json.Marshal(&src.ShellAuthBusinessResultOneOf66)
+	}
+
+	if src.ShellAuthBusinessResultOneOf67 != nil {
+		return json.Marshal(&src.ShellAuthBusinessResultOneOf67)
+	}
+
+	if src.ShellAuthBusinessResultOneOf68 != nil {
+		return json.Marshal(&src.ShellAuthBusinessResultOneOf68)
 	}
 
 	if src.ShellAuthBusinessResultOneOf7 != nil {
@@ -2247,6 +2367,22 @@ func (obj *ShellAuthBusinessResult) GetActualInstance() interface{} {
 		return obj.ShellAuthBusinessResultOneOf64
 	}
 
+	if obj.ShellAuthBusinessResultOneOf65 != nil {
+		return obj.ShellAuthBusinessResultOneOf65
+	}
+
+	if obj.ShellAuthBusinessResultOneOf66 != nil {
+		return obj.ShellAuthBusinessResultOneOf66
+	}
+
+	if obj.ShellAuthBusinessResultOneOf67 != nil {
+		return obj.ShellAuthBusinessResultOneOf67
+	}
+
+	if obj.ShellAuthBusinessResultOneOf68 != nil {
+		return obj.ShellAuthBusinessResultOneOf68
+	}
+
 	if obj.ShellAuthBusinessResultOneOf7 != nil {
 		return obj.ShellAuthBusinessResultOneOf7
 	}
@@ -2511,6 +2647,22 @@ func (obj ShellAuthBusinessResult) GetActualInstanceValue() interface{} {
 
 	if obj.ShellAuthBusinessResultOneOf64 != nil {
 		return *obj.ShellAuthBusinessResultOneOf64
+	}
+
+	if obj.ShellAuthBusinessResultOneOf65 != nil {
+		return *obj.ShellAuthBusinessResultOneOf65
+	}
+
+	if obj.ShellAuthBusinessResultOneOf66 != nil {
+		return *obj.ShellAuthBusinessResultOneOf66
+	}
+
+	if obj.ShellAuthBusinessResultOneOf67 != nil {
+		return *obj.ShellAuthBusinessResultOneOf67
+	}
+
+	if obj.ShellAuthBusinessResultOneOf68 != nil {
+		return *obj.ShellAuthBusinessResultOneOf68
 	}
 
 	if obj.ShellAuthBusinessResultOneOf7 != nil {

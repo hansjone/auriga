@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf55{}
 
 // ShellAuthBusinessResultOneOf55 struct for ShellAuthBusinessResultOneOf55
 type ShellAuthBusinessResultOneOf55 struct {
-	RequestId string                           `json:"requestId"`
-	Operation string                           `json:"operation"`
-	Output    ShellAuthOutputTeamListEndpoints `json:"output"`
+	RequestId string                                 `json:"requestId"`
+	Operation string                                 `json:"operation"`
+	Output    ShellAuthOutputGetPublicNetworkControl `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf55 ShellAuthBusinessResultOneOf55
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf55 ShellAuthBusinessResultOneOf55
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf55(requestId string, operation string, output ShellAuthOutputTeamListEndpoints) *ShellAuthBusinessResultOneOf55 {
+func NewShellAuthBusinessResultOneOf55(requestId string, operation string, output ShellAuthOutputGetPublicNetworkControl) *ShellAuthBusinessResultOneOf55 {
 	this := ShellAuthBusinessResultOneOf55{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf55) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf55) GetOutput() ShellAuthOutputTeamListEndpoints {
+func (o *ShellAuthBusinessResultOneOf55) GetOutput() ShellAuthOutputGetPublicNetworkControl {
 	if o == nil {
-		var ret ShellAuthOutputTeamListEndpoints
+		var ret ShellAuthOutputGetPublicNetworkControl
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf55) GetOutput() ShellAuthOutputTeamListEndp
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf55) GetOutputOk() (*ShellAuthOutputTeamListEndpoints, bool) {
+func (o *ShellAuthBusinessResultOneOf55) GetOutputOk() (*ShellAuthOutputGetPublicNetworkControl, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf55) GetOutputOk() (*ShellAuthOutputTeamList
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf55) SetOutput(v ShellAuthOutputTeamListEndpoints) {
+func (o *ShellAuthBusinessResultOneOf55) SetOutput(v ShellAuthOutputGetPublicNetworkControl) {
 	o.Output = v
 }
 

@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf60{}
 
 // ShellAuthBusinessCallCallOneOf60 struct for ShellAuthBusinessCallCallOneOf60
 type ShellAuthBusinessCallCallOneOf60 struct {
-	Operation string                     `json:"operation"`
-	Input     ShellAuthInputTeamNodeBind `json:"input"`
+	Operation string                       `json:"operation"`
+	Input     ShellAuthInputTeamOpenThread `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf60 ShellAuthBusinessCallCallOneOf60
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf60 ShellAuthBusinessCallCallOneOf60
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf60(operation string, input ShellAuthInputTeamNodeBind) *ShellAuthBusinessCallCallOneOf60 {
+func NewShellAuthBusinessCallCallOneOf60(operation string, input ShellAuthInputTeamOpenThread) *ShellAuthBusinessCallCallOneOf60 {
 	this := ShellAuthBusinessCallCallOneOf60{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf60) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf60) GetInput() ShellAuthInputTeamNodeBind {
+func (o *ShellAuthBusinessCallCallOneOf60) GetInput() ShellAuthInputTeamOpenThread {
 	if o == nil {
-		var ret ShellAuthInputTeamNodeBind
+		var ret ShellAuthInputTeamOpenThread
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf60) GetInput() ShellAuthInputTeamNodeBind
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf60) GetInputOk() (*ShellAuthInputTeamNodeBind, bool) {
+func (o *ShellAuthBusinessCallCallOneOf60) GetInputOk() (*ShellAuthInputTeamOpenThread, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf60) GetInputOk() (*ShellAuthInputTeamNode
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf60) SetInput(v ShellAuthInputTeamNodeBind) {
+func (o *ShellAuthBusinessCallCallOneOf60) SetInput(v ShellAuthInputTeamOpenThread) {
 	o.Input = v
 }
 
