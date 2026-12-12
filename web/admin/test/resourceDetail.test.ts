@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createAurigaI18n } from '@auriga/shared';
+import { apiClient } from '../src/api';
 import { adminApi } from '../src/admin/api';
 import {
   resourceCatalogApi as api,
@@ -90,14 +91,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function setup() {
+async function setup(publisher = false, versions = [version]) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id: 'reviewer' },
     tenant: { id: 'tenant' },
-    permissions: ['resource.packages.read', 'resource.versions.review'],
+    permissions: [
+      'resource.packages.read',
+      'resource.versions.review',
+      ...(publisher ? ['resource.versions.publish'] : []),
+    ],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
   vi.spyOn(api, 'get').mockResolvedValue({ data: pack, etag: '"1"' });
-  vi.spyOn(api, 'versions').mockResolvedValue({ items: [version] });
+  vi.spyOn(api, 'versions').mockResolvedValue({ items: versions });
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -125,7 +130,9 @@ async function setup() {
 }
 
 it('loads independent resource detail with structured permissions and version select', async () => {
+  const read = vi.spyOn(apiClient, 'get');
   const view = await setup();
+  expect(read).not.toHaveBeenCalled();
   expect(view.text()).toContain('sample-skill');
   expect(view.text()).toContain('Example skill');
   expect(view.find('[data-testid="resource-version-select"]').exists()).toBe(
@@ -261,4 +268,73 @@ it('allows author to delete unpublished draft package', async () => {
   await flushPromises();
   expect(deletePkgSpy).toHaveBeenCalledWith('p1', '"1"', expect.any(String));
   expect(router.currentRoute.value.path).toBe('/resources/skills');
+});
+
+it('checks publication references, counts shared files once and submits the confirmed page selection', async () => {
+  const archived = { ...version, state: 'withdrawn' as const };
+  const items = [
+    archived,
+    { ...archived, id: 'v2', version: '1.1.0' },
+    { ...archived, id: 'v3', version: '1.2.0' },
+  ];
+  const snapshot = {
+    token: 'revision',
+    totalBytes: 2048,
+    reclaimableBytes: 1024,
+    items: items.map(({ id }) => ({
+      id,
+      status: id === 'v1' ? 'blocked' : 'available',
+      reasons: id === 'v1' ? ['assignment', 'installation'] : [],
+      installationCount: id === 'v1' ? 2 : 0,
+      sizeBytes: 1024,
+      files: [{ digest: 'shared', references: 2, sizeBytes: 1024 }],
+    })),
+  };
+  const preview = vi.spyOn(apiClient, 'get').mockResolvedValue(snapshot);
+  const execute = vi.spyOn(apiClient, 'request').mockResolvedValue({
+    ...snapshot,
+    items: snapshot.items.map((i) =>
+      i.id === 'v1' ? i : { ...i, status: 'cleaned', files: [] },
+    ),
+  });
+  const view = await setup(true, items);
+  await view.findAll('[role="tab"]')[1]!.trigger('click');
+  await flushPromises();
+  expect(preview).toHaveBeenCalledWith(
+    '/api/resource/v1/admin/catalog/packages/p1/cleanup',
+    expect.anything(),
+  );
+  expect(view.text()).toContain('分配策略仍在引用');
+  expect(view.text()).toContain('安装数 2');
+  const checks = view.findAll('[data-testid="cleanup-select"]');
+  expect(checks).toHaveLength(2);
+  await view.get('[data-testid="cleanup-delete"]').trigger('click');
+  await flushPromises();
+  expect(view.text()).toContain('预计释放 0 B');
+  await view
+    .findAll('button')
+    .find((b) => b.text() === '取消')!
+    .trigger('click');
+  await flushPromises();
+  for (const check of checks) await check.setValue(true);
+  await view.get('[data-testid="cleanup-batch"]').trigger('click');
+  await flushPromises();
+  expect(view.text()).toContain('预计释放 1 KiB');
+  expect(
+    view.get('[data-testid="cleanup-confirm"]').attributes('disabled'),
+  ).toBeDefined();
+  expect(execute).not.toHaveBeenCalled();
+  await view.get('[data-testid="cleanup-accept"]').setValue(true);
+  await view.get('[data-testid="cleanup-confirm"]').trigger('click');
+  await flushPromises();
+  expect(execute).toHaveBeenCalledTimes(1);
+  const [path, init] = execute.mock.calls[0]!;
+  expect(path).toBe('/api/resource/v1/admin/catalog/packages/p1/cleanup');
+  expect(JSON.parse(String(init!.body))).toEqual({
+    ids: ['v2', 'v3'],
+    token: 'revision',
+  });
+  const headers = new Headers(init!.headers);
+  expect(headers.get('If-Match')).toBe('"revision"');
+  expect(headers.get('Idempotency-Key')).toMatch(/^[a-f0-9-]{36}$/);
 });
