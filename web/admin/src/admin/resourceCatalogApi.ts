@@ -5,9 +5,7 @@ import type { CatalogKind } from './resourceCatalogUpload';
 export { browserUuid as catalogKey } from './browserUuid';
 
 export type CatalogVersion = components['schemas']['UnifiedVersion'];
-export type CatalogReview = components['schemas']['UnifiedReview'] & {
-  categoryIds?: string[];
-};
+export type CatalogReview = components['schemas']['UnifiedReview'];
 export type CatalogDistribution = components['schemas']['UnifiedDistribution'];
 export type CatalogPackage = components['schemas']['UnifiedPackage'];
 export type CatalogAssignment = components['schemas']['UnifiedAssignment'];

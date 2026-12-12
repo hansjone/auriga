@@ -1,26 +1,13 @@
+import type { components } from '../../../shared/src/generated/resource';
 import { apiClient } from '../api';
-import { catalogKey } from './resourceCatalogApi';
+import { catalogKey, catalogRevisionEtag } from './resourceCatalogApi';
 
-export type TaxTerm = { id: string; zh: string; en: string };
-export type Category = TaxTerm & {
-  icon: string;
-  sort: number;
-  enabled: boolean;
-};
-export type StandardTag = TaxTerm & { aliases: string[] };
-export type TaxPackage = {
-  id: string;
-  name: string;
-  kind: 'plugin' | 'skill';
-  categoryIds: string[];
-  localizedTags: { en: string[]; 'zh-CN': string[] };
-};
-export type Taxonomy = {
-  revision: number;
-  categories: Category[];
-  tags: StandardTag[];
-  packages: TaxPackage[];
-};
+type S = components['schemas'];
+export type Category = S['CatalogManagedCategory'];
+export type StandardTag = S['CatalogManagedTag'];
+export type TaxPackage = S['CatalogManagedPackage'];
+export type Taxonomy = S['UnifiedTaxonomy'];
+export type TaxTerm = Pick<Category, 'id' | 'zh' | 'en'>;
 type Draft<T> = Omit<T, 'id'> & { id?: string };
 export type TaxChange =
   | ({ action: 'saveCategory' } & Draft<Category>)
@@ -32,11 +19,11 @@ const url = '/api/resource/v1/admin/catalog/taxonomy';
 export const taxonomyApi = {
   read: () => apiClient.get<Taxonomy>(url, { cache: 'no-store' }),
   change: (body: TaxChange, revision: number) => {
-    if (!Number.isSafeInteger(revision) || revision < 0)
-      throw new Error('revision');
+    const etag = catalogRevisionEtag(revision);
+    if (!etag) throw new Error('revision');
     return apiClient.post<Taxonomy>(url, body, {
       headers: {
-        'If-Match': '"' + revision + '"',
+        'If-Match': etag,
         'Idempotency-Key': catalogKey(),
       },
     });
