@@ -277,6 +277,7 @@ export function resourceHeading(
   label: string,
   options?: ResourceIconOptions,
   version?: string,
+  badges: HTMLElement[] = [],
 ) {
   const header = element(
     'header',
@@ -284,9 +285,19 @@ export function resourceHeading(
     'resource-card-top resource-heading',
   );
   const meta = element('div', undefined, 'resource-kind-version');
-  meta.append(element('span', version ? label + ' ·' : label, 'resource-kind'));
-  if (version)
-    meta.append(' ', element('span', version, 'resource-card-version'));
+  const labels = element('div', undefined, 'resource-card-labels');
+  labels.append(element('span', label, 'resource-kind'));
+  if (badges.length) {
+    const status = element('div', undefined, 'resource-card-status');
+    status.append(...badges);
+    labels.append(status);
+  }
+  meta.append(labels);
+  if (version) {
+    const value = element('span', version, 'resource-card-version');
+    if (version.length > 12) value.classList.add('is-long');
+    meta.append(value);
+  }
   header.append(
     resourceIcon(kind, 'resource-icon', { ...options, name }),
     element('h3', name),

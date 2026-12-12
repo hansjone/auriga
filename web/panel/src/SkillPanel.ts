@@ -197,7 +197,6 @@ export class SkillPanel {
   #confirmDeletePrivateSkill?: string;
   #confirmUninstallPlugin?: string;
   private privateEditor?: {
-    mode: 'create' | 'edit';
     name: string;
     enabled: boolean;
     revision?: string;
@@ -1670,10 +1669,10 @@ export class SkillPanel {
       return this.text('未安装', 'Not installed');
     if (observation?.state === 'installed')
       return row?.state === 'pending_restart'
-        ? this.text('已安装，待重启 DSH', 'Installed · restart DSH required')
+        ? this.text('待重启 DSH', 'Restart DSH required')
         : observation.enabled === false
           ? this.text('已停用', 'Disabled')
-          : this.text('已安装', 'Installed');
+          : undefined;
     return this.text('状态待确认', 'Status unconfirmed');
   }
   private installation(packageId: string) {
@@ -2017,25 +2016,6 @@ export class SkillPanel {
 
   private mineActions(tools: HTMLElement) {
     if (!this.desktop) return;
-    if (!this.selected && this.kind === 'skill') {
-      const createBtn = this.button(
-        this.text('新建私有技能', 'New private skill'),
-        () => {
-          this.privateSubmit = undefined;
-          this.privateEditor = {
-            mode: 'create',
-            name: '',
-            enabled: true,
-            source:
-              '---\nname: my-skill\ndescription: 简短描述该技能用途\n---\n\n# 技能说明\n',
-          };
-          this.render();
-        },
-      );
-      createBtn.className = 'resource-create';
-      tools.append(createBtn);
-    }
-
     const doctor = this.button(this.text('诊断', 'Diagnostics'), () => {
       this.doctorOpen = !this.doctorOpen;
       if (this.doctorOpen) void this.loadDoctor();
@@ -2059,13 +2039,13 @@ export class SkillPanel {
       );
       button.disabled = !this.mine && this.#kindNavigationBlocked;
     }
-    for (const action of this.chromeEl.querySelectorAll<HTMLButtonElement>(
-      '.resource-create, .resource-doctor-btn',
-    ))
-      action.disabled = this.pending;
-    this.chromeEl
-      .querySelector('.resource-doctor-btn')
-      ?.setAttribute('aria-expanded', String(this.doctorOpen));
+    const doctor = this.chromeEl.querySelector<HTMLButtonElement>(
+      '.resource-doctor-btn',
+    );
+    if (doctor) {
+      doctor.disabled = this.pending;
+      doctor.setAttribute('aria-expanded', String(this.doctorOpen));
+    }
     if (!this.mine && this.marketCountEl)
       this.marketCountEl.textContent = this.text(
         '共 ' + this.total + ' 个资源',
@@ -2830,13 +2810,16 @@ export class SkillPanel {
     description: string,
     tags: string[],
   ) {
-    const top = resourceHeading(title, kind, label, icon, version);
-    if (statuses.length) {
-      const status = element('div', undefined, 'resource-card-status');
-      status.append(...statuses.map((text) => this.badge(text)));
-      top.append(status);
-    }
-    card.append(top);
+    card.append(
+      resourceHeading(
+        title,
+        kind,
+        label,
+        icon,
+        version,
+        statuses.map((text) => this.badge(text)),
+      ),
+    );
     if (description)
       card.append(element('p', description, 'resource-description'));
     if (tags.length) {
@@ -4200,14 +4183,13 @@ export class SkillPanel {
       return this.text('本地自建', 'Private');
     if (entry.source === 'local' && entry.item.lastKnown)
       return this.text('状态待确认', 'Status unconfirmed');
-    // Platform-linked rows keep lifecycle/restart wording from existing helpers.
     if (entry.row) {
-      return this.kind === 'plugin'
-        ? this.pluginStatus(entry.row)
-        : this.#installationStatus(entry.row);
+      if (this.kind === 'plugin') return this.pluginStatus(entry.row);
+      if (entry.row.state !== 'applied')
+        return this.#installationStatus(entry.row);
     }
     return this.#myResourceIsEnabled(entry)
-      ? this.text('已安装', 'Installed')
+      ? undefined
       : this.text('已停用', 'Disabled');
   }
 
@@ -4350,13 +4332,14 @@ export class SkillPanel {
           pack?.market?.version ??
           '—')
         : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
+    const badge = this.myResourceBadge(entry);
     const feedback = this.#appendResourceCardContent(
       card,
       title,
       this.kind,
       this.label,
       versionLabel,
-      [this.myResourceBadge(entry)],
+      badge ? [badge] : [],
       {
         id: row?.resource.identity.packageId ?? local?.id ?? entry.name,
         tags,
@@ -4533,7 +4516,6 @@ export class SkillPanel {
           });
           this.privateSubmit = undefined;
           this.privateEditor = {
-            mode: 'edit',
             name: item.name,
             enabled,
             revision: data.revision,
@@ -4682,12 +4664,7 @@ export class SkillPanel {
     box.append(
       element(
         'strong',
-        ed.mode === 'create'
-          ? this.text('新建私有技能', 'New private skill')
-          : this.text(
-              `编辑私有技能：${ed.name}`,
-              `Edit private skill: ${ed.name}`,
-            ),
+        this.text(`编辑私有技能：${ed.name}`, `Edit private skill: ${ed.name}`),
       ),
     );
     if (ed.error) box.append(element('p', ed.error, 'notice'));
@@ -4708,28 +4685,17 @@ export class SkillPanel {
           ed.error = undefined;
           this.render();
           try {
-            if (ed.mode === 'create') {
-              await this.#settingsSkillsRequest({
-                action: 'create',
-                source: ed.source,
-              });
-              this.notice = this.text(
-                '私有技能已创建。',
-                'Private skill created.',
-              );
-            } else {
-              await this.#settingsSkillsRequest({
-                action: 'edit',
-                name: ed.name,
-                enabled: ed.enabled,
-                revision: ed.revision,
-                source: ed.source,
-              });
-              this.notice = this.text(
-                '私有技能已更新。',
-                'Private skill updated.',
-              );
-            }
+            await this.#settingsSkillsRequest({
+              action: 'edit',
+              name: ed.name,
+              enabled: ed.enabled,
+              revision: ed.revision,
+              source: ed.source,
+            });
+            this.notice = this.text(
+              '私有技能已更新。',
+              'Private skill updated.',
+            );
             this.privateEditor = undefined;
             await this.desktop?.refresh(undefined, undefined, true, {
               installationsOnly: true,

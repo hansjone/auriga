@@ -4180,13 +4180,14 @@ it.each(['installed', 'not_installed', 'unknown'] as const)(
     ).toBe(state !== 'installed');
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
     await click(w, 'My resources');
-    expect(w.text()).toContain(
-      state === 'installed'
-        ? 'Installed'
-        : state === 'not_installed'
-          ? 'Not installed'
-          : 'Status unconfirmed',
-    );
+    if (state === 'installed') {
+      expect(w.findAll('.resource-card')).toHaveLength(1);
+      expect(w.find('.resource-card-status').exists()).toBe(false);
+    } else {
+      expect(w.get('.resource-card-status').text()).toBe(
+        state === 'not_installed' ? 'Not installed' : 'Status unconfirmed',
+      );
+    }
     expect(
       w
         .findAll('button')
@@ -4241,6 +4242,9 @@ it.each([
       expect(
         w.get('.resource-kind-version .resource-card-version').text(),
       ).toBe(observation?.version ?? '—');
+      expect(w.get('.resource-card-status').text()).toBe(
+        state === 'pending_restart' ? 'Restart DSH required' : 'Disabled',
+      );
     }
     expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
   },
@@ -4577,6 +4581,9 @@ it('shares search and type controls while filtering my resources locally', async
   const titles = () => w.findAll('.resource-card h3').map((n) => n.text());
   await vi.waitFor(() => expect(titles()).toEqual(['alpha', 'beta']));
   expect(w.find('.resource-kind-tab').exists()).toBe(false);
+  expect(w.findAll('.resource-card-status').map((n) => n.text())).toEqual([
+    '已停用',
+  ]);
   expect(
     w.findAll('.market-toolbar .market-kind-filter').map((n) => n.text()),
   ).toEqual(['插件', '技能']);
@@ -4607,7 +4614,10 @@ it('shares search and type controls while filtering my resources locally', async
   expect(titles()).toEqual(['alpha']);
   await w.get('[data-kind="skill"].market-kind-filter').trigger('click');
   await vi.waitFor(() => expect(titles()).toEqual(['delta', 'gamma']));
-  expect(w.get('.resource-create').text()).toBe('新建私有技能');
+  expect(w.text()).not.toContain('新建私有技能');
+  expect(w.findAll('button').some((button) => button.text() === '编辑')).toBe(
+    true,
+  );
   expect(w.find('.resource-doctor-btn').exists()).toBe(true);
   await filter('本地自建');
   expect(titles()).toEqual(['gamma']);
@@ -4623,5 +4633,17 @@ it('shares search and type controls while filtering my resources locally', async
     '插件',
     '技能',
   ]);
-  expect(w.find('.resource-create').exists()).toBe(false);
+  expect(w.find('.resource-doctor-btn').exists()).toBe(false);
+});
+
+it('keeps the market installation label but omits it on installed skill cards', async () => {
+  const f = fixture('skill');
+  f.row.state = 'applied';
+  const w = await render('skill', f.fetch, { locale: 'zh-CN' });
+  expect(w.get('.resource-card-action').text()).toBe('已安装');
+  w.element.showTab('mine');
+  await vi.waitFor(() => expect(w.findAll('.resource-card')).toHaveLength(1));
+  expect(w.get('.resource-card-version').text()).toBe('1.0.0');
+  expect(w.find('.resource-card-status').exists()).toBe(false);
+  expect(w.get('.resource-card').text()).not.toContain('已安装');
 });

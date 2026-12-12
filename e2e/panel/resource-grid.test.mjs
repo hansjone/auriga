@@ -31,10 +31,19 @@ const html =
   '#content{display:flex;flex:1;min-width:0}' +
   '</style><aside id="sidebar"></aside><main id="content"></main>';
 
-async function openPanel(page, count, tab = 'market') {
+async function openPanel(page, count, tab = 'market', privateSkill = false) {
   await page.goto(origin + '/');
   await page.evaluate(
-    async ({ count, tab, longName, longVersion, tags, author, department }) => {
+    async ({
+      count,
+      tab,
+      privateSkill,
+      longName,
+      longVersion,
+      tags,
+      author,
+      department,
+    }) => {
       const { registerPanel } = await import('/panel.js');
       registerPanel();
       const id = (n) =>
@@ -82,6 +91,16 @@ async function openPanel(page, count, tab = 'market') {
         localResources.length > 0
           ? packs.filter((_, index) => index !== 1)
           : packs;
+      if (privateSkill)
+        localResources.push({
+          id: 'skill:local-example',
+          kind: 'skill',
+          provider: 'private',
+          name: 'local-example',
+          state: 'installed',
+          enabled: true,
+          version: '1.2.3',
+        });
       const allTags = [...tags, 'Tools', 'Last page only'];
       const digest = 'sha256:' + 'a'.repeat(64);
       const requests = [];
@@ -184,7 +203,16 @@ async function openPanel(page, count, tab = 'market') {
       document.querySelector('#content').append(panel);
       panel.showTab(tab);
     },
-    { count, tab, longName, longVersion, tags, author, department },
+    {
+      count,
+      tab,
+      privateSkill,
+      longName,
+      longVersion,
+      tags,
+      author,
+      department,
+    },
   );
   await waitForCards(page, tab === 'mine' ? count : Math.min(48, count));
   if (tab === 'mine')
@@ -650,3 +678,113 @@ test(
     }
   },
 );
+
+test('narrow resource panels keep menus readable and private skill actions reachable', async () => {
+  const browser = await chromium.launch({
+    channel: process.env.AURIGA_GRID_BROWSER || 'chromium',
+  });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1060, height: 780 },
+    });
+    await page.route(origin + '/', (route) =>
+      route.fulfill({ contentType: 'text/html', body: html }),
+    );
+    await page.route(origin + '/panel.js', (route) =>
+      route.fulfill({ contentType: 'application/javascript', path: bundle }),
+    );
+    await page.route(origin + '/auriga/settings/skills', (route) => {
+      assert.equal(route.request().postDataJSON().action, 'read');
+      return route.fulfill({
+        json: { revision: 'r1', source: '# local-example' },
+      });
+    });
+    await openPanel(page, 3, 'market', true);
+    const panel = page.locator('auriga-team-panel');
+    const resize = (width, height) =>
+      page.locator('#content').evaluate(
+        (el, [w, h]) => {
+          el.style.flex = 'none';
+          el.style.width = w + 'px';
+          el.style.height = h + 'px';
+        },
+        [width, height],
+      );
+    const version = page.locator('.resource-card-top').nth(1);
+    assert.ok(
+      await version.evaluate((header) => {
+        const name = header.querySelector('h3').getBoundingClientRect();
+        const number = header
+          .querySelector('.resource-card-version')
+          .getBoundingClientRect();
+        return (
+          number.left >= name.right - 1 &&
+          Math.abs(number.top - name.top) < 2 &&
+          number.right >= header.getBoundingClientRect().right - 1
+        );
+      }),
+    );
+    await resize(300, 740);
+    await page.locator('[data-menu=tag] > button').click();
+    const menu = page.getByRole('listbox');
+    assert.ok(
+      await menu.evaluate((el) => {
+        const parent = el.closest('section').getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return (
+          box.left >= parent.left - 1 &&
+          box.right <= parent.right + 1 &&
+          el.scrollWidth <= el.clientWidth + 1
+        );
+      }),
+    );
+    await page.keyboard.press('Escape');
+    await panel.evaluate((el) => {
+      el.context = { ...el.context, locale: 'zh-CN' };
+      el.showTab('mine');
+    });
+    await page.locator('.market-kind-filter[data-kind=skill]').click();
+    const edit = page.getByRole('button', { name: '编辑', exact: true });
+    await edit.waitFor();
+    assert.equal(
+      await page
+        .getByRole('button', { name: '新建私有技能', exact: true })
+        .count(),
+      0,
+    );
+    for (const [width, height] of [
+      [420, 400],
+      [800, 360],
+    ]) {
+      await resize(width, height);
+      await edit.click();
+      const editor = page.locator('.resource-private-editor');
+      await editor.waitFor();
+      const visible = await editor.evaluate((el) => {
+        const pane = el.parentElement;
+        if (!['auto', 'scroll'].includes(getComputedStyle(pane).overflowY))
+          return false;
+        pane.scrollTop = el.offsetTop;
+        const rect = pane.getBoundingClientRect();
+        return [...el.querySelectorAll('button')].every((b) => {
+          const r = b.getBoundingClientRect();
+          return (
+            r.top >= rect.top &&
+            r.bottom <= rect.bottom &&
+            el
+              .getRootNode()
+              .elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b
+          );
+        });
+      });
+      assert.ok(visible, 'editor actions at ' + width + 'x' + height);
+      await editor
+        .getByRole('button', { name: '保存', exact: true })
+        .click({ trial: true });
+      await editor.getByRole('button', { name: '取消', exact: true }).click();
+      assert.equal(await editor.count(), 0);
+    }
+  } finally {
+    await browser.close();
+  }
+});
