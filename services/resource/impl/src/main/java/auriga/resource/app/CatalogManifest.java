@@ -2,7 +2,10 @@ package auriga.resource.app;
 
 import static auriga.resource.web.ResourceBody.*;
 
+import auriga.common.error.AurigaException;
+import auriga.common.error.ErrorCode;
 import com.networknt.schema.*;
+import io.grpc.Status;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.*;
@@ -50,7 +53,6 @@ public final class CatalogManifest {
     for (var runtime : m.path("runtimes")) range(text(runtime, "versionRange", 128));
     for (var a : m.path("artifacts"))
       if (!a.path("role").asString().equals("payload")
-          || !a.path("os").asString().equals("any")
           || !a.path("arch").asString().equals("any")
           || !a.path("mediaType").asString().equals("application/gzip")
           || a.path("sizeBytes").asLong() > (plugin ? 536870912 : 5242880)) throw invalid();
@@ -71,6 +73,18 @@ public final class CatalogManifest {
         if (tag.asString().isBlank() || !utf8.canEncode(tag.asString())) throw invalid();
       }
     }
+  }
+
+  static boolean supportsLinux(JsonNode manifest) {
+    if (!manifest.path("kind").asString().equals("plugin")) return true;
+    String os = manifest.path("artifacts").path(0).path("os").asString();
+    return os.equals("any") || os.equals("linux");
+  }
+
+  static void requireLinux(JsonNode manifest) {
+    if (!supportsLinux(manifest))
+      throw new AurigaException(
+          ErrorCode.of("resource.platform_incompatible", 400, Status.Code.INVALID_ARGUMENT));
   }
 
   public static void range(String value) {

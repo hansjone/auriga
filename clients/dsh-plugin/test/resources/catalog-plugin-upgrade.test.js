@@ -175,6 +175,45 @@ function setup(t, opts = {}) {
   };
 }
 
+test('refuses an upgrade for another operating system before selection or native writes', async (t) => {
+  const os = process.platform === 'win32' ? 'linux' : 'windows';
+  const f = setup(t, { os });
+  Object.assign(f.pack, {
+    market: {
+      version: f.manifest.version,
+      packageName: f.manifest.plugin.packageName,
+      os,
+    },
+  });
+  await f.service.annotatePluginUpgrades({ items: [f.pack] }, 'packages');
+  assert.equal(f.pack.localObservation.installed, true);
+  assert.equal(f.pack.upgradeAvailable, undefined);
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.upgradeAvailable, undefined);
+  await assert.rejects(f.service.apply(f.input), {
+    reason: 'plugin_platform_incompatible',
+  });
+  assert.equal(
+    f.requests.some((r) => r.options.method === 'POST'),
+    false,
+  );
+  assert.deepEqual(f.calls, []);
+});
+
+test(
+  'installs a signed upgrade for the current operating system',
+  {
+    skip: !['linux', 'win32'].includes(process.platform),
+  },
+  async (t) => {
+    const os = process.platform === 'win32' ? 'windows' : 'linux';
+    const f = setup(t, { os });
+    const result = await f.service.apply(f.input);
+    assert.equal(result.installation.pluginObservation.version, '1.3.0');
+    assert.equal(f.calls.length, 1);
+  },
+);
+
 test('same-version native install stays visible without update eligibility', async (t) => {
   const f = setup(t, { liveVersion: '1.3.0' });
   await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);

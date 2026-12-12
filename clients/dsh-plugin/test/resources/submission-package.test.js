@@ -61,6 +61,26 @@ async function fixture(t) {
   return { cwd, put, plugin, prepare };
 }
 
+test('plugin preparation stamps the declared operating system in its artifact', async (t) => {
+  const { plugin, prepare } = await fixture(t);
+  await plugin();
+  for (const os of ['any', 'windows', 'linux']) {
+    const { manifest } = await prepare('plugin', {
+      metadata: { ...metadata, os },
+    });
+    assert.equal(manifest.artifacts[0].os, os);
+    assert.equal(manifest.artifacts[0].arch, 'any');
+  }
+  await assert.rejects(
+    prepare('plugin', { metadata: { ...metadata, os: 'win32' } }),
+    /metadata\.os/,
+  );
+  await assert.rejects(
+    prepare('skill', { metadata: { ...metadata, os: 'linux' } }),
+    /metadata\.os/,
+  );
+});
+
 test('scoped plugin uses explicit payload, a different catalog slug and frozen bytes', async (t) => {
   const { cwd, put, plugin, prepare } = await fixture(t);
   await plugin({

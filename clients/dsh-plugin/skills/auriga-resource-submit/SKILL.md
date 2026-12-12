@@ -33,12 +33,14 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
    - 用户已经提供资料或能从资源中确认用法时，直接准备清单，无需请用户在管理台重填。只有必要用法确实无法从已有资料确认时，才确认缺失的事实。
    - 预检会从这份清单读取双语内容，并将它们与实际制品摘要一起放入送审的 `auriga-resource.json`。归档只包含运行制品。
    - 如实声明实际所需权限 `permissions`（`tools`、`outboundHosts`、`dataAccess`），插件如 `package.json` 已有 `license` 可省略 `metadata.license`。
+   - 插件填写 `metadata.os`。仅 Windows 写 `windows`，仅 Linux 写 `linux`，同一份制品可在两边运行时用 `any`（默认）。以插件实际能力为准，无需跟随当前执行预检的系统。npm `package.json` 的 Windows 值仍写 `win32`。技能省略此参数。
+   - Windows 和 Linux 需要不同归档时，分别用不同的目录技术名创建资源包，例如 `example-windows` 与 `example-linux`。各包独立升级。
    - **不要把 npm 带 `@scope/` 的包名填进 `metadata.name`**；留空 `metadata.name` 即可自动派生合法的目录名（小写字母、数字和短横线）。
 3. **预检（`auriga_resource_prepare`）**：
    - 调用 `auriga_resource_prepare`，工具会在本地打包 `.tar.gz` 归档并计算 `digest`（`sha256:...`），同时自动检测是 `create`（首次发布）还是 `upgrade`（命中当前用户同名资源，返回 `existingPackage`）。
    - 若返回的 `warnings` 提示版本号冲突，请先递增版本号再重新预检。
    - 若目录中存在不支持的文件类型或目录，预检会直接报错并指明路径，不会静默丢弃文件。
-   - 若用户只要求预检，或资料尚待确认，向用户展示预检摘要（技术名、中英别名、版本、模式、中英简介、权限、变更说明、文件数、归档大小、`digest`、预估风险等级）后再决定是否送审。目录文件有改动时须重新预检。
+   - 若用户只要求预检，或资料尚待确认，向用户展示预检摘要（技术名、中英别名、版本、模式、中英简介、权限、变更说明、文件数、归档大小、`digest`、预估风险等级，插件再列出返回的 `os`）后再决定是否送审。目录文件有改动时须重新预检。
 4. **提交送审（`auriga_resource_submit`）**：
    - 用户明确要求提交/升级且资料齐全时，用同一会话的句柄调用 `auriga_resource_submit`，填写清晰的 `reason`（送审理由）与 `changeNotes`（变更说明，升级强烈建议提供）。
    - 升级已有资源时，可显式传入 `packageId`（预检命中同名已有资源时也会自动关联该 `packageId`）。
@@ -138,6 +140,7 @@ Auriga Desktop 已为 DSH 会话内置只读 CPython 3.12 与办公/数据包；
       "en": "Adds export helpers for operations workflows.",
       "zh-CN": "为运维流程提供导出辅助能力。"
     },
+    "os": "windows",
     "changeNotes": "v1.1.0：新增导出能力，无新增外连域名或文件权限",
     "permissions": { "tools": [], "outboundHosts": [], "dataAccess": [] }
   }

@@ -7,6 +7,7 @@ import type { components } from '../../../shared/src/generated/resource';
 import { sha256 } from './resourceHash';
 
 type Manifest = components['schemas']['UnifiedManifest'];
+export type PluginPlatform = components['schemas']['PluginArtifact']['os'];
 export type CatalogKind = 'plugin' | 'skill';
 export type PreparedUpload = {
   manifest: Manifest;
@@ -16,6 +17,9 @@ export type PreparedUpload = {
 };
 const encoder = new TextEncoder();
 const invalid = () => new Error('Invalid resource upload');
+export function validPluginPlatform(value: unknown): value is PluginPlatform {
+  return value === 'any' || value === 'linux' || value === 'windows';
+}
 export async function prepareFolderUpload(template: File, payload: File) {
   if (!template.size || template.size > 262144) throw invalid();
   const manifest: Manifest = JSON.parse(
@@ -76,7 +80,9 @@ export async function prepareUpload(
   if (
     artifact.role !== 'payload' ||
     artifact.mediaType !== 'application/gzip' ||
-    artifact.os !== 'any' ||
+    (kind === 'plugin'
+      ? !validPluginPlatform(artifact.os)
+      : artifact.os !== 'any') ||
     artifact.arch !== 'any' ||
     !payload.size ||
     payload.size > (kind === 'plugin' ? 512 : 5) * 1024 * 1024 ||

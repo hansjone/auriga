@@ -2704,9 +2704,12 @@ export class SkillPanel {
   }
 
   private packLabel(pack: Package) {
-    return this.resourceKind(pack) === 'plugin'
-      ? this.text('插件', 'Plugin')
-      : this.text('技能', 'Skill');
+    if (this.resourceKind(pack) === 'skill') return this.text('技能', 'Skill');
+    const label = this.text('插件', 'Plugin');
+    const os = pack.market?.os;
+    if (os === 'windows') return label + ' · Windows';
+    if (os === 'linux') return label + ' · Linux';
+    return label;
   }
 
   private marketIcon(

@@ -2482,6 +2482,9 @@
             "dshVersionRange": {
               "type": "string"
             },
+            "os": {
+              "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_PluginArtifact_properties_os"
+            },
             "displayName": {
               "$ref": "#/$defs/ShellAuthresource_package_schema_json__defs_BilingualName"
             },
@@ -2676,6 +2679,14 @@
       ],
       "additionalProperties": false,
       "description": "Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level."
+    },
+    "ShellAuthresource_package_schema_json__defs_PluginArtifact_properties_os": {
+      "type": "string",
+      "enum": [
+        "any",
+        "linux",
+        "windows"
+      ]
     },
     "ShellAuthresource_package_schema_json__defs_BilingualName": {
       "description": "Market display aliases. Technical catalog name stays kebab-case Name. Both en and zh-CN are required.",
@@ -3612,7 +3623,11 @@
         },
         "os": {
           "type": "string",
-          "const": "any"
+          "enum": [
+            "any",
+            "linux",
+            "windows"
+          ]
         },
         "arch": {
           "type": "string",

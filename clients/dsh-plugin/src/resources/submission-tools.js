@@ -57,6 +57,12 @@ const metadataFields = {
     description:
       '许可证（如 MIT、Apache-2.0、Proprietary）。技能必填；插件留空时自动读取 package.json 的 license。/ License identifier; plugins fall back to package.json license.',
   },
+  os: {
+    type: 'string',
+    enum: documents.package.$defs.PluginArtifact.properties.os.enum,
+    description:
+      '仅限插件。填写 windows（仅 Windows）、linux（仅 Linux）或 any（通用，默认）。/ Plugin target OS only.',
+  },
   dshVersionRange: {
     ...str,
     maxLength: 128,
@@ -172,6 +178,10 @@ function checkPrepare(args) {
     Object.entries(fields).some(([key, value]) => {
       if (!Object.hasOwn(metadataFields, key)) return true;
       if (key === 'displayName' || key === 'description') return false;
+      if (key === 'os')
+        return (
+          args.kind !== 'plugin' || !metadataFields.os.enum.includes(value)
+        );
       return !text(value, key === 'changeNotes' ? maxChangeNotes : 1024);
     }) ||
     (args.kind === 'skill' &&
@@ -456,6 +466,7 @@ export function installSubmissionTools(
               : undefined,
             license: manifest.license ?? '',
             ...(dshVersionRange ? { dshVersionRange } : {}),
+            ...(kind === 'plugin' ? { os: manifest.artifacts[0].os } : {}),
             permissions: manifest.permissions
               ? globalThis.structuredClone(manifest.permissions)
               : { tools: [], outboundHosts: [], dataAccess: [] },

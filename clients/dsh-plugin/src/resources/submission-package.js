@@ -231,13 +231,19 @@ function bilingual(value, field, max) {
  *    description:{en:string,'zh-CN':string},
  *    author?:string, license?:string,
  *    permissions:{tools:string[],outboundHosts:string[],dataAccess:string[]},
- *    dshVersionRange?:string, changeNotes?:string
+ *    dshVersionRange?:string, changeNotes?:string, os?:'any'|'windows'|'linux'
  *  }
  * }} input
  */
 export async function prepareDirectory({ cwd, directory, kind, metadata }) {
   if (!metadata || (kind !== 'plugin' && kind !== 'skill'))
     invalid('metadata', 'expected plugin or skill submission metadata');
+  const os = metadata.os === undefined ? 'any' : metadata.os;
+  if (
+    metadata.os !== undefined &&
+    (kind !== 'plugin' || !['any', 'windows', 'linux'].includes(os))
+  )
+    invalid('metadata.os', 'expected any, windows or linux for a plugin');
 
   const source = submissionFiles(await openSubmissionDirectory(cwd, directory));
   const info = await source.stat(submissionManifestName);
@@ -400,7 +406,7 @@ export async function prepareDirectory({ cwd, directory, kind, metadata }) {
         digest: 'sha256:' + createHash('sha256').update(archive).digest('hex'),
         sizeBytes: archive.length,
         mediaType: 'application/gzip',
-        os: 'any',
+        os,
         arch: 'any',
       },
     ],

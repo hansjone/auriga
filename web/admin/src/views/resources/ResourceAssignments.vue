@@ -150,6 +150,8 @@ function fail(e: unknown) {
       verifyNeeded.value = true;
       return t('stepup');
     }
+    if (e.problem.code === 'resource.platform_assignment_unsupported')
+      return t('pluginPlatformManualInstall');
     return t(
       e.status === 409 || e.status === 412
         ? 'conflict'

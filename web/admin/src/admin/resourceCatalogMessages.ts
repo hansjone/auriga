@@ -200,6 +200,14 @@ export const catalogMessages = {
     modeOptionalHint: '成员自行安装、更新、关闭或卸载',
     license: '许可证',
     dshRange: '兼容的 DSH 版本',
+    pluginPlatform: '适用系统',
+    pluginPlatformSeparatePackages:
+      'Windows 和 Linux 使用不同制品时，请分别创建资源包。',
+    pluginPlatformManualInstall:
+      '平台专用插件可由成员在兼容系统上手动安装。请改用可选分配。',
+    platform_any: '通用',
+    platform_windows: 'Windows',
+    platform_linux: 'Linux',
     functionalTagsZh: '中文标签',
     functionalTagsEn: '英文标签',
     uploadTagsHint: '用逗号分隔，每种语言最多 5 个标签。',
@@ -696,6 +704,14 @@ export const catalogMessages = {
       'Members install, update, disable, or uninstall themselves',
     license: 'License',
     dshRange: 'Compatible DSH versions',
+    pluginPlatform: 'Operating system',
+    pluginPlatformSeparatePackages:
+      'Create separate resource packages if Windows and Linux need different archives.',
+    pluginPlatformManualInstall:
+      'Members can install platform-specific plugins on compatible systems. Choose an optional assignment.',
+    platform_any: 'Any',
+    platform_windows: 'Windows',
+    platform_linux: 'Linux',
     functionalTagsZh: 'Chinese tags',
     functionalTagsEn: 'English tags',
     uploadTagsHint: 'Separate tags with commas. Use up to 5 tags per language.',

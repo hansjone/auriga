@@ -22,18 +22,19 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPack
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket struct for ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket struct {
-	AuthorId          string                                                     `json:"authorId"`
-	AuthorName        *string                                                    `json:"authorName,omitempty"`
-	AuthorDepartment  *string                                                    `json:"authorDepartment,omitempty"`
-	PublishedAt       *time.Time                                                 `json:"publishedAt,omitempty"`
-	Version           string                                                     `json:"version"`
-	DshVersionRange   string                                                     `json:"dshVersionRange"`
-	DisplayName       ShellAuthresourcePackageSchemaJsonDefsBilingualName        `json:"displayName"`
-	Description       ShellAuthresourcePackageSchemaJsonDefsBilingualDescription `json:"description"`
-	Tags              []string                                                   `json:"tags"`
-	InstallationCount int64                                                      `json:"installationCount"`
-	StarCount         int64                                                      `json:"starCount"`
-	Starred           bool                                                       `json:"starred"`
+	AuthorId          string                                                            `json:"authorId"`
+	AuthorName        *string                                                           `json:"authorName,omitempty"`
+	AuthorDepartment  *string                                                           `json:"authorDepartment,omitempty"`
+	PublishedAt       *time.Time                                                        `json:"publishedAt,omitempty"`
+	Version           string                                                            `json:"version"`
+	DshVersionRange   string                                                            `json:"dshVersionRange"`
+	Os                *ShellAuthresourcePackageSchemaJsonDefsPluginArtifactPropertiesOs `json:"os,omitempty"`
+	DisplayName       ShellAuthresourcePackageSchemaJsonDefsBilingualName               `json:"displayName"`
+	Description       ShellAuthresourcePackageSchemaJsonDefsBilingualDescription        `json:"description"`
+	Tags              []string                                                          `json:"tags"`
+	InstallationCount int64                                                             `json:"installationCount"`
+	StarCount         int64                                                             `json:"starCount"`
+	Starred           bool                                                              `json:"starred"`
 }
 
 type _ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket
@@ -232,6 +233,38 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetD
 	o.DshVersionRange = v
 }
 
+// GetOs returns the Os field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetOs() ShellAuthresourcePackageSchemaJsonDefsPluginArtifactPropertiesOs {
+	if o == nil || IsNil(o.Os) {
+		var ret ShellAuthresourcePackageSchemaJsonDefsPluginArtifactPropertiesOs
+		return ret
+	}
+	return *o.Os
+}
+
+// GetOsOk returns a tuple with the Os field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetOsOk() (*ShellAuthresourcePackageSchemaJsonDefsPluginArtifactPropertiesOs, bool) {
+	if o == nil || IsNil(o.Os) {
+		return nil, false
+	}
+	return o.Os, true
+}
+
+// HasOs returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) HasOs() bool {
+	if o != nil && !IsNil(o.Os) {
+		return true
+	}
+
+	return false
+}
+
+// SetOs gets a reference to the given ShellAuthresourcePackageSchemaJsonDefsPluginArtifactPropertiesOs and assigns it to the Os field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) SetOs(v ShellAuthresourcePackageSchemaJsonDefsPluginArtifactPropertiesOs) {
+	o.Os = &v
+}
+
 // GetDisplayName returns the DisplayName field value
 func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) GetDisplayName() ShellAuthresourcePackageSchemaJsonDefsBilingualName {
 	if o == nil {
@@ -398,6 +431,9 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackageMarket) ToMap
 	}
 	toSerialize["version"] = o.Version
 	toSerialize["dshVersionRange"] = o.DshVersionRange
+	if !IsNil(o.Os) {
+		toSerialize["os"] = o.Os
+	}
 	toSerialize["displayName"] = o.DisplayName
 	toSerialize["description"] = o.Description
 	toSerialize["tags"] = o.Tags

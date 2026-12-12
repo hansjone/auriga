@@ -55,6 +55,20 @@ import {
 } from './diagnostics.js';
 import { validateArchive } from './archive.js';
 
+const localPluginPlatform =
+  process.platform === 'win32' ? 'windows' : process.platform;
+
+/** @param {unknown} os @param {string} platform */
+function requirePluginPlatform(os, platform) {
+  if (os === 'any' || ((os === 'windows' || os === 'linux') && os === platform))
+    return;
+  throw resourceFailure(
+    'resource.platform_incompatible',
+    'plugin_platform_incompatible',
+    'plugin',
+  );
+}
+
 export const desktopSkillRestartAvailable = () =>
   process.env.AURIGA_DESKTOP_SKILL_RESTART === '1' &&
   process.connected === true &&
@@ -1127,6 +1141,7 @@ export function catalogService(options) {
       if (row.pluginFailure || !downloads?.length) return;
       const download = downloads[0];
       const manifest = parseStrictJson(download.manifest);
+      requirePluginPlatform(manifest.artifacts[0]?.os, localPluginPlatform);
       const name = manifest.plugin.packageName;
       if (!marketPluginName(name)) refuse('resource.state_conflict');
       if (
@@ -1592,6 +1607,12 @@ export function catalogService(options) {
               active,
             };
           }
+          requirePluginPlatform(
+            detail
+              ? detail.manifest.artifacts?.[0]?.os
+              : (row.market?.os ?? 'any'),
+            localPluginPlatform,
+          );
           const version =
             detail?.version ??
             (marketPluginName(declaredName) ? row.market?.version : undefined);
@@ -1944,6 +1965,11 @@ export function catalogService(options) {
           )
             refuse('common.validation_failed');
           targetVersion = version;
+          if (version.kind === 'plugin')
+            requirePluginPlatform(
+              version.manifest?.artifacts?.[0]?.os,
+              cloud ? 'linux' : localPluginPlatform,
+            );
           const name = version.manifest?.name;
           if (typeof name !== 'string') refuse('common.validation_failed');
           const conflicts = [];

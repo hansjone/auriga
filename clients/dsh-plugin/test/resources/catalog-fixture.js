@@ -94,7 +94,7 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
         digest: sha(archive),
         sizeBytes: archive.length,
         mediaType: 'application/gzip',
-        os: 'any',
+        os: config.os ?? 'any',
         arch: 'any',
       },
     ],
