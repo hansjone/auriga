@@ -333,10 +333,11 @@ public final class CatalogWorkflow {
             .put("authorId", data.get("release_author_id").toString())
             .put("version", data.get("published_version").toString())
             .put("dshVersionRange", range)
-            .put("os", manifest.path("artifacts").path(0).path("os").asString("any"))
             .put("installationCount", number(data, "installation_count"))
             .put("starCount", number(data, "star_count"))
             .put("starred", Boolean.TRUE.equals(data.get("starred")));
+    String os = manifest.path("artifacts").path(0).path("os").asString();
+    if (os.equals("windows") || os.equals("linux")) market.put("os", os);
     putBilingual(
         market, "displayName", manifest.path("displayName"), manifest.path("name").asString());
     putBilingual(
