@@ -2229,11 +2229,14 @@ export class SkillPanel {
     return formatResourceTime(value, this.zh ? 'zh-CN' : 'en');
   }
 
-  private departmentNode(path: string | undefined) {
+  private departmentNode(
+    path: string,
+    className = 'resource-department-label',
+  ) {
     const display = departmentDisplay(path);
     if (!display) return document.createTextNode(this.text('未知', 'Unknown'));
-    const node = element('span', display.text, 'resource-department-label');
-    if (display.title) node.title = display.title;
+    const node = element('span', display.text, className);
+    node.title = display.title ?? display.text;
     return node;
   }
 
@@ -2858,11 +2861,8 @@ export class SkillPanel {
       version?.authorDepartment;
     const line = element('p', undefined, 'resource-attribution');
     line.append(element('span', author, 'resource-author'));
-    if (department) {
-      const label = element('span', department, 'resource-department');
-      label.title = department;
-      line.append(label);
-    }
+    if (department)
+      line.append(this.departmentNode(department, 'resource-department'));
     return line;
   }
 

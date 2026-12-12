@@ -509,6 +509,10 @@ test(
         );
         assert.equal(
           await card.locator('.resource-department').textContent(),
+          '技术研发中心 / 平台基础设施',
+        );
+        assert.equal(
+          await card.locator('.resource-department').getAttribute('title'),
           department,
         );
         assert.equal(await card.locator('.resource-tag').count(), 5);

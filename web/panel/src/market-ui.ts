@@ -329,17 +329,18 @@ export function fieldList(fields: [string, string][]) {
   return list;
 }
 
-/** Prefer the leaf department label; keep the full path in title for hover. */
+/** Omit the last level of a nested path, keeping the original for hover. */
 export function departmentDisplay(path: string | undefined) {
   const full = path?.trim();
   if (!full) return undefined;
-  const leaf = full
+  const parts = full
     .split(/[/\\|>]+/)
     .map((part) => part.trim())
-    .filter(Boolean)
-    .at(-1);
-  if (!leaf || leaf === full) return { text: full };
-  return { text: leaf, title: full };
+    .filter(Boolean);
+  if (!parts.length) return undefined;
+  if (parts.length === 1 && parts[0] === full) return { text: full };
+  if (parts.length > 1) parts.pop();
+  return { text: parts.join(' / '), title: full };
 }
 
 export function formatResourceTime(

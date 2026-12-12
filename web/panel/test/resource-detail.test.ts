@@ -124,6 +124,9 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   const card = w.find('.resource-card');
   expect(card.exists()).toBe(true);
   w.get('.cards').element.scrollTop = 180;
+  const dept = w.get('.resource-card .resource-department');
+  expect(dept.text()).toBe('集团 / 研发中心');
+  expect(dept.element.title).toBe(pack.market.authorDepartment);
   const icon = w.get('.resource-card .resource-icon').element.innerHTML;
   await card.trigger('click');
   await flushPromises();
@@ -147,7 +150,7 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   expect(w.find('.resource-detail-tab[aria-selected="true"]').text()).toBe(
     'Overview',
   );
-  expect(w.text()).toContain('平台组');
+  expect(w.get('.resource-department-label').text()).toBe(dept.text());
   expect(
     w.find('.resource-department-label').element?.getAttribute('title'),
   ).toBe('集团 / 研发中心 / 平台组');
