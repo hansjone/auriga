@@ -272,6 +272,145 @@ class CatalogWorkflowTest {
     return next;
   }
 
+  private JsonNode clean(JsonNode preview, String request, Upload... uploads) {
+    var token = preview.path("token").asString();
+    var body = JSON.createObjectNode().put("token", token);
+    var ids = body.putArray("ids");
+    for (var u : uploads) ids.add(u.version.toString());
+    return catalog.cleanup(actor(PUBLISHER), uploads[0].pkg, body, request, "\"" + token + "\"");
+  }
+
+  private JsonNode cleanupItem(JsonNode preview, Upload u) {
+    for (var item : preview.path("items")) if (uuid(item, "id").equals(u.version)) return item;
+    throw new AssertionError("Missing version");
+  }
+
+  @Test
+  void cleanupRejectsCurrentAndStaleBatchAndPreservesSharedBytes() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var first = upload(false);
+          approvePublish(first);
+          var second = nextSkillVersion(first, "1.1.0");
+          var admin = actor(PUBLISHER);
+          var before = catalog.cleanupPreview(admin, first.pkg);
+          assertEquals(first.payload.length, before.path("totalBytes").asLong());
+          assertEquals(0, before.path("reclaimableBytes").asLong());
+          assertEquals(
+              2, cleanupItem(before, first).path("files").get(0).path("references").asInt());
+          assertEquals("current", cleanupItem(before, second).path("reasons").get(0).asString());
+          assertError(
+              CatalogStatePolicy.conflict().errorCode(), () -> clean(before, key(), first, second));
+          assertError(CommonErrors.VALIDATION_FAILED, () -> clean(before, key(), first, first));
+          var third = nextSkillVersion(first, "1.2.0");
+          assertError(CommonErrors.PRECONDITION_FAILED, () -> clean(before, key(), first));
+          var preview = catalog.cleanupPreview(admin, first.pkg);
+          var request = key();
+          var after = clean(preview, request, first, second);
+          assertEquals(after, clean(preview, request, first, second));
+          assertError(CommonErrors.CONFLICT, () -> clean(preview, request, third));
+          for (var old : List.of(first, second)) {
+            assertEquals("cleaned", cleanupItem(after, old).path("status").asString());
+            assertError(
+                CommonErrors.NOT_FOUND,
+                () -> catalog.download(admin, old.pkg, old.version, "payload", false));
+            var history = catalog.detail(admin, old.pkg, old.version, false);
+            assertEquals("withdrawn", history.path("state").asString());
+            assertTrue(history.has("resourceEnvelope"));
+          }
+          assertEquals(
+              1, cleanupItem(after, third).path("files").get(0).path("references").asInt());
+          try (var stream = catalog.download(admin, third.pkg, third.version, "payload", false)) {
+            assertArrayEquals(first.payload, stream.readAllBytes());
+          }
+          var other = UUID.randomUUID();
+          TenantContext.run(
+              other,
+              () ->
+                  assertError(
+                      CommonErrors.NOT_FOUND,
+                      () -> catalog.cleanupPreview(actor(PUBLISHER, other), first.pkg)));
+          return null;
+        });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"skill", "plugin"})
+  void cleanupArchivedReleasesRetriesOnlyExplicitlyRequestedBytes(String kind) throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, kind);
+          approvePublish(u);
+          var admin = actor(PUBLISHER);
+          catalog.archivePackage(
+              admin,
+              u.pkg,
+              reason().put("cascade", true),
+              key(),
+              etag(catalog.detail(admin, u.pkg, null, false)));
+          String digest = CatalogManifest.digest(u.payload);
+          var preview = catalog.cleanupPreview(admin, u.pkg);
+          assertEquals(u.payload.length, preview.path("reclaimableBytes").asLong());
+          var real = store;
+          try {
+            store = null;
+            var after = clean(preview, key(), u);
+            assertEquals("failed", cleanupItem(after, u).path("status").asString());
+            assertError(
+                CommonErrors.NOT_FOUND,
+                () -> catalog.download(admin, u.pkg, u.version, "payload", false));
+          } finally {
+            store = real;
+          }
+          assertEquals(u.payload.length, store.stat(TENANT, digest).sizeBytes());
+          advance(61);
+          delivery(null).retryCleanup();
+          var after = catalog.cleanupPreview(admin, u.pkg);
+          assertEquals("cleaned", cleanupItem(after, u).path("status").asString());
+          assertEquals(0, after.path("totalBytes").asLong());
+          assertError(CommonErrors.NOT_FOUND, () -> store.stat(TENANT, digest));
+          return null;
+        });
+  }
+
+  @Test
+  void cleanupRechecksLiveAssignmentsInstallationsAndUnexpiredTickets() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false);
+          approvePublish(u);
+          var d = delivery(null);
+          UUID client = UUID.randomUUID();
+          d.select(actor(GENERAL), choose(client, u, "install"), key(), "\"0\"");
+          var ticket =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("installationRevision", 1);
+          ticket.set("identity", identity(u));
+          d.ticket(actor(GENERAL), ticket, key(), "\"1\"");
+          nextSkillVersion(u, "1.1.0");
+          var admin = actor(PUBLISHER);
+          var before = catalog.cleanupPreview(admin, u.pkg);
+          var rule = assign(d, u, "member", GENERAL, "required");
+          assertError(CommonErrors.PRECONDITION_FAILED, () -> clean(before, key(), u));
+          var preview = catalog.cleanupPreview(admin, u.pkg);
+          var item = cleanupItem(preview, u);
+          assertEquals(1, item.path("installationCount").asInt());
+          assertEquals(
+              "[\"assignment\",\"installation\",\"ticket\"]", item.path("reasons").toString());
+          assertError(CatalogStatePolicy.conflict().errorCode(), () -> clean(preview, key(), u));
+          d.removeAssignment(admin, uuid(rule, "id"), key(), "\"1\"");
+          advance(86401);
+          assertEquals(
+              "[\"installation\"]",
+              cleanupItem(catalog.cleanupPreview(admin, u.pkg), u).path("reasons").toString());
+          return null;
+        });
+  }
+
   @Test
   void removingInactiveAssignmentDoesNotAdvanceRevisionOrEmitAnotherEvent() throws Exception {
     TenantContext.call(

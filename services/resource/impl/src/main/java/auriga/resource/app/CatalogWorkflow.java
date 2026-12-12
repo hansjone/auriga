@@ -1922,6 +1922,23 @@ public final class CatalogWorkflow {
         });
   }
 
+  private CatalogCleanup cleanupService() {
+    return new CatalogCleanup(this, tx, db, access, operations, events, objects, clock);
+  }
+
+  public JsonNode cleanupPreview(AurigaPrincipal actor, UUID p) {
+    return cleanupService().preview(actor, p);
+  }
+
+  public JsonNode cleanup(AurigaPrincipal actor, UUID p, ObjectNode body, String key, String etag) {
+    if (!writes.getAsBoolean()) throw new AurigaException(CommonErrors.UNAVAILABLE);
+    return cleanupService().execute(actor, p, body, key, etag);
+  }
+
+  void retryCleanup() {
+    if (writes.getAsBoolean()) cleanupService().retry();
+  }
+
   public JsonNode impact(AurigaPrincipal actor, UUID p, UUID v) {
     var r = access.administrator(actor, ResourceAccess.READ);
     return tx.write(
@@ -2035,7 +2052,7 @@ public final class CatalogWorkflow {
           if (reviewer) access.administrator(actor, "resource.versions.review");
           else if (publisher) access.administrator(actor, "resource.versions.publish");
           var v = ver(r, p, id, adminAccess);
-          if (revoked(v)) throw missing();
+          if (v.get("cleanup_state") != null || revoked(v)) throw missing();
           boolean author = r.account().equals(v.get("author_id"));
           if (!author
               && !adminAccess
@@ -2066,6 +2083,7 @@ public final class CatalogWorkflow {
       String artifact,
       String digest,
       long size) {
+    if (version.get("cleanup_state") != null) throw missing();
     var a =
         db.row(
             "SELECT * FROM resource.catalog_artifact WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v AND artifact_id=:a",

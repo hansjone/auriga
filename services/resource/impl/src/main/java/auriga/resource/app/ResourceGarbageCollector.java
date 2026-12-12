@@ -26,6 +26,13 @@ public final class ResourceGarbageCollector {
     this.clock = clock;
   }
 
+  static boolean unreferenced(ResourceWorkflowStore db, String digest) {
+    return db.rows(
+            "SELECT id FROM resource.resource_version WHERE tenant_id=:tenant AND digest=:digest UNION ALL SELECT id FROM resource.catalog_artifact WHERE tenant_id=:tenant AND digest=:digest LIMIT 1",
+            db.args("digest", digest))
+        .isEmpty();
+  }
+
   @Scheduled(fixedDelayString = "${auriga.resource.gc-ms:3600000}")
   public void collect() {
     var store = objects.get();
@@ -40,13 +47,7 @@ public final class ResourceGarbageCollector {
                     () -> {
                       db.lock("object/" + candidate.digest());
                       return store.deleteExpired(
-                          candidate,
-                          cutoff,
-                          () ->
-                              db.rows(
-                                      "SELECT id FROM resource.resource_version WHERE tenant_id=:tenant AND digest=:digest UNION ALL SELECT id FROM resource.catalog_artifact WHERE tenant_id=:tenant AND digest=:digest LIMIT 1",
-                                      db.args("digest", candidate.digest()))
-                                  .isEmpty());
+                          candidate, cutoff, () -> unreferenced(db, candidate.digest()));
                     }));
       } catch (RuntimeException e) {
         org.slf4j.LoggerFactory.getLogger(getClass()).warn("Resource object collection will retry");

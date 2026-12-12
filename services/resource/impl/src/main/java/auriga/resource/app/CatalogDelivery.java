@@ -411,7 +411,10 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
       ResourceAccess.Reader r, UUID c, JsonNode body, String etag, boolean active) {
     var id = body.path("identity");
     // Match the package-before-installation lock order used by selection updates.
-    admit(r, id, active);
+    var version = admit(r, id, active);
+    // Preserve removal acknowledgements without allowing a retired plug-in to be reactivated.
+    if (version.get("cleanup_state") != null && !"removed".equals(body.path("state").asString("")))
+      throw missing();
     var row = installation(r, c, uuid(id, "packageId"));
     match(etag, number(row, "revision"));
     var doc = (ObjectNode) json(row, "document");
@@ -2294,6 +2297,19 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
                   // impersonation.
                   return catalog.nodeArtifact(owner, v, artifact);
                 }));
+  }
+
+  @org.springframework.scheduling.annotation.Scheduled(
+      fixedDelayString = "${auriga.resource.catalog-cleanup-ms:60000}")
+  public void retryCleanup() {
+    var directory = tenants.get();
+    if (directory == null) return;
+    for (UUID tenant : directory.tenants())
+      try {
+        TenantContext.run(tenant, catalog::retryCleanup);
+      } catch (RuntimeException failure) {
+        retry();
+      }
   }
 
   @org.springframework.scheduling.annotation.Scheduled(
