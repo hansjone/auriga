@@ -102,6 +102,20 @@ const plugin = (p: Record<string, unknown> = pkg, extra = {}) =>
     'package/index.js': 'export default {}',
     ...extra,
   });
+it('accepts 19- and 24-segment plugin paths and names a 25-segment path', async () => {
+  const path = (depth: number) =>
+    'package/' + 'd/'.repeat(depth - 2) + 'file.js';
+  await expect(
+    parseResourceSource(
+      [plugin(pkg, { [path(19)]: '', [path(24)]: '' })],
+      'plugin',
+      'Current',
+    ),
+  ).resolves.toMatchObject({ manifest: { kind: 'plugin' } });
+  await expect(
+    parseResourceSource([plugin(pkg, { [path(25)]: '' })], 'plugin', 'Current'),
+  ).rejects.toMatchObject({ code: 'pluginArchivePathDepth', path: path(25) });
+});
 it.each(['windows', 'linux'] as const)(
   'preserves an imported %s platform and writes a platform edit without changing the tarball',
   async (os) => {

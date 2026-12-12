@@ -343,16 +343,75 @@ it('allows correcting a definite upload rejection with a fresh operation', async
       status: 400,
       code: 'common.validation_failed',
       title: 'Invalid',
+      detail: '清单中的运行时版本范围无效',
+      errors: [
+        {
+          field: '/runtimes/0/versionRange',
+          code: 'invalid_range',
+          message: '请使用有效的版本范围',
+        },
+      ],
+      traceId: '708bac8228f44f699bc77cca44877ed4',
     }),
   );
   await select(w);
   await w.get('[data-testid="permissions-confirm"]').setValue(true);
   await w.get('[data-testid="catalog-upload"]').trigger('submit');
   await flushPromises();
+  const alert = w.get('[role="alert"]').text();
+  expect(alert).toContain('清单中的运行时版本范围无效');
+  expect(alert).toContain('/runtimes/0/versionRange');
+  expect(alert).toContain('请使用有效的版本范围');
+  expect(alert).toContain('HTTP 400');
+  expect(alert).toContain('common.validation_failed');
+  expect(alert).toContain('708bac8228f44f699bc77cca44877ed4');
   expect(w.find('[data-testid="upload-retry"]').exists()).toBe(false);
   expect(
     w.get('[data-testid="upload-name"]').attributes('disabled'),
   ).toBeUndefined();
+});
+
+it('shows the server path and limit when plugin archive validation rejects the depth', async () => {
+  const w = setup();
+  const path = 'package/node_modules/a/too-deep.js';
+  vi.mocked(api.upload).mockRejectedValueOnce(
+    new ApiError({
+      status: 400,
+      code: 'common.validation_failed',
+      title: 'Invalid',
+      params: { rule: 'plugin_archive_path_depth', path, maxDepth: 16 },
+    }),
+  );
+  await select(w);
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="catalog-upload"]').trigger('submit');
+  await flushPromises();
+  expect(w.text()).toContain('超过 16 段');
+  expect(w.text()).toContain(path);
+  expect(w.text()).toContain('plugin_archive_path_depth');
+});
+it('shows the archive format diagnostics returned by the server', async () => {
+  const w = setup();
+  vi.mocked(api.upload).mockRejectedValueOnce(
+    new ApiError({
+      status: 400,
+      code: 'common.validation_failed',
+      title: 'Bad Request',
+      detail: '请求无效。',
+      params: {
+        archiveFormat: 'POSIX ustar',
+        unsupportedExtensions: ['PAX', 'GNU', 'sparse'],
+      },
+    }),
+  );
+  await select(w);
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="catalog-upload"]').trigger('submit');
+  await flushPromises();
+  const alert = w.get('[role="alert"]').text();
+  expect(alert).toContain('POSIX ustar');
+  expect(alert).toContain('PAX, GNU, sparse');
+  expect(alert).toContain('HTTP 400');
 });
 it.each([400, 403, 409, 412])(
   'opens the saved draft after definite submission rejection %s instead of uploading the version again',

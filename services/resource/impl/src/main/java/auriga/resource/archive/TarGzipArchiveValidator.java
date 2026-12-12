@@ -17,6 +17,7 @@ public final class TarGzipArchiveValidator {
   static final int MAX_ENTRIES = 4096;
   static final int MAX_GZIP_HEADER = 65536;
   static final int MAX_PACKAGE_MANIFESTS = 512;
+  static final int MAX_PLUGIN_PATH_DEPTH = 24;
   static final long MAX_PACKAGE_METADATA = 16L * 1024 * 1024;
   private static final ErrorCode DIGEST =
       ErrorCode.of("resource.digest_mismatch", 422, Status.Code.INVALID_ARGUMENT);
@@ -101,8 +102,18 @@ public final class TarGzipArchiveValidator {
                   name = name.substring(0, name.length() - 1);
                 auriga.resource.app.CatalogManifest.path(name);
                 if ((!name.equals("package") && !name.startsWith("package/"))
-                    || name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 240
-                    || name.split("/").length > 16) throw StrictUstarInputStream.bad();
+                    || name.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 240)
+                  throw StrictUstarInputStream.bad();
+                if (name.split("/").length > MAX_PLUGIN_PATH_DEPTH)
+                  throw new AurigaException(
+                      CommonErrors.VALIDATION_FAILED,
+                      Map.of(
+                          "rule",
+                          "plugin_archive_path_depth",
+                          "path",
+                          name,
+                          "maxDepth",
+                          MAX_PLUGIN_PATH_DEPTH));
               }
               long size = 0;
               MessageDigest fileDigest;

@@ -73,6 +73,7 @@ export function useVersionCleanup(
   const showCleaned = ref(false);
   const working = ref(false);
   const message = ref('');
+  const failure = shallowRef<unknown>();
   const locked = computed(() => disabled() || working.value);
   const hasCleaned = computed(() =>
     Array.from(rows.value.values()).some((item) => item.status === 'cleaned'),
@@ -103,6 +104,7 @@ export function useVersionCleanup(
     request = new AbortController();
     working.value = true;
     message.value = '';
+    failure.value = undefined;
     return request.signal;
   }
   function reset() {
@@ -122,8 +124,11 @@ export function useVersionCleanup(
       });
       if (!result?.token || !Array.isArray(result.items)) throw new Error();
       if (!signal.aborted) preview.value = result;
-    } catch {
-      if (!signal.aborted) message.value = 'unavailable';
+    } catch (e) {
+      if (!signal.aborted) {
+        failure.value = e;
+        message.value = 'unavailable';
+      }
     } finally {
       if (!signal.aborted) working.value = false;
     }
@@ -175,6 +180,7 @@ export function useVersionCleanup(
       if (signal.aborted) return;
       preview.value = undefined;
       reset();
+      failure.value = e;
       message.value =
         isApiError(e) && [409, 412].includes(e.status)
           ? 'conflict'
@@ -192,6 +198,7 @@ export function useVersionCleanup(
     showCleaned,
     locked,
     message,
+    failure,
     hasCleaned,
     eligible,
     removed,

@@ -35,6 +35,7 @@ import type { CatalogKind } from '../../admin/resourceCatalogUpload';
 import ResourceUploadPanel from './ResourceUploadPanel.vue';
 import ResourceDistributionView from './ResourceDistributionView.vue';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { resourceOperationError } from '../../admin/resourceOperationError';
 import { strongEtag } from '../../admin/etag';
 import { requestStepUp } from '../../admin/stepUp';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
@@ -428,22 +429,11 @@ const changes = computed(() =>
   }),
 );
 function failure(e: unknown) {
-  if (isApiError(e)) {
-    if (e.problem.code === 'iam.step_up_required') {
-      verifyNeeded.value = true;
-      return t('stepup');
-    }
-    return t(
-      e.status === 409 || e.status === 412
-        ? 'conflict'
-        : e.status === 403
-          ? 'forbidden'
-          : e.status === 503
-            ? 'unavailable'
-            : 'failed',
-    );
+  if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
+    verifyNeeded.value = true;
+    return resourceOperationError(e, t, t('stepup'));
   }
-  return t('failed');
+  return resourceOperationError(e, t);
 }
 function clearDetail() {
   ++detailEpoch;
@@ -764,8 +754,9 @@ async function preview(compare = false, targetVersionId?: string) {
         currentTruncated.value = truncated;
       }
     }
-  } catch {
-    if (isCurrent()) previewError.value = t('previewFailed');
+  } catch (err) {
+    if (isCurrent())
+      previewError.value = resourceOperationError(err, t, t('previewFailed'));
   }
 }
 async function verify() {

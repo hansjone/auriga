@@ -39,6 +39,8 @@
 
 管理台：创建包、multipart 上传、送审、审核队列/详情、general/security 决定、发布、已发布列表、下架/恶意撤销、分发及结果追踪共用一个来源。当前共享 plugin/skill 固定起步 R1；若审核上调到 R2/R3，仍须两名不同非作者且含安全审核，发布者不得是作者；治理 level 与风险 risk 分别展示。
 
+插件 `.tgz` 的归档相对路径最多 24 段（计入 `package`）且最多 240 个 UTF-8 字节。管理台预览会为超深条目显示文件路径和上限，上传接口返回 `common.validation_failed`，参数 `rule` 为 `plugin_archive_path_depth`，并提供 `path` 和 `maxDepth`。
+
 客户端：先选择精确 identity，再按安装修订取得票据、下载原始清单和 payload，核对 v2 签名、原始字节摘要、撤销及租约。清单 plugin.packageName 是 npm 原名，目录 name 只是资源名，不能互换。下载票据不进 URL/事件，locator 不授予权限。调用 DSH 公开 PluginManager / dsh plugin add <tgz>；不要把插件按 SKILL.md 解包或扫描。保持安装 CAS、selectionRevision、generation、报告来源，202/applying 只表示意图，真实宿主观察后才能报 applied。
 
 云端：resource 产生 UnifiedResourceRef 与 resource.catalog_distribution_requested，workspace 规格规则接受 plugin；现有 kind 为 string，无需增加 proto 字段。本期不实现节点/DSH 的插件执行分支，第二期必须接好公开安装执行、观察、撤销停用和 guardian，并经正常页面验收后再开放用户入口。

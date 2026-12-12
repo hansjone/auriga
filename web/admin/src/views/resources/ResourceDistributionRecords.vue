@@ -22,6 +22,7 @@ import {
 import { distributionApplied } from '../../admin/resourceCatalogPolicy';
 import type { CatalogKind } from '../../admin/resourceCatalogUpload';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { resourceOperationError } from '../../admin/resourceOperationError';
 import { strongEtag } from '../../admin/etag';
 import { requestStepUp } from '../../admin/stepUp';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
@@ -119,20 +120,11 @@ watch(
 );
 
 function fail(e: unknown) {
-  if (isApiError(e)) {
-    if (e.problem.code === 'iam.step_up_required') {
-      verifyNeeded.value = true;
-      return t('stepup');
-    }
-    return t(
-      e.status === 409 || e.status === 412
-        ? 'conflict'
-        : e.status === 403
-          ? 'forbidden'
-          : 'failed',
-    );
+  if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
+    verifyNeeded.value = true;
+    return resourceOperationError(e, t, t('stepup'));
   }
-  return t('failed');
+  return resourceOperationError(e, t);
 }
 
 function statusLabel(row: CatalogDistribution) {
@@ -252,9 +244,13 @@ async function loadInstanceOptions() {
       id: i.id,
       name: i.name || i.id,
     }));
-  } catch {
+  } catch (err) {
     if (alive && e === optionsEpoch) {
-      optionsError.value = t('pickerLoadFailed');
+      optionsError.value = resourceOperationError(
+        err,
+        t,
+        t('pickerLoadFailed'),
+      );
       advancedOpen.value = true;
     }
   } finally {

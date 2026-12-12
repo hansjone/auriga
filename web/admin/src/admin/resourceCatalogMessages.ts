@@ -258,6 +258,8 @@ export const catalogMessages = {
     parse_frontmatterInvalid:
       'SKILL.md 顶部说明格式无效或包含不支持的字段：{path}。名称和介绍支持普通、引号或多行文字。',
     parse_pathUnsafe: '文件路径不安全或包含系统文件：{path}',
+    parse_pluginArchivePathDepth:
+      '插件压缩包路径超过 {maxDepth} 段（含 package）。“{path}”过深，请缩短路径后重新打包。',
     parse_pathCollision: '存在重名文件或文件与目录冲突：{path}',
     parse_systemFile: '请移除系统文件后重新选择：{path}',
     parse_skillFileInvalid:
@@ -771,6 +773,8 @@ export const catalogMessages = {
     parse_frontmatterInvalid:
       'Unsupported SKILL.md frontmatter: {path}. Name and description support plain, quoted or block text.',
     parse_pathUnsafe: 'Unsafe path or system file: {path}',
+    parse_pluginArchivePathDepth:
+      'Plugin archive paths may have at most {maxDepth} segments, including package. Shorten this path and repack: {path}',
     parse_pathCollision: 'Duplicate or conflicting path: {path}',
     parse_systemFile: 'Remove this system file: {path}',
     parse_skillFileInvalid:
