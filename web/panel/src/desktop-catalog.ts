@@ -474,30 +474,30 @@ export class DesktopCatalog {
   readonly listeners = new Set<() => void>();
   readonly versions = new Map<string, VersionPage>();
   versionFailure?: { packageId: string; error: unknown };
-  private versionCachedAt = new Map<string, number>();
-  private rememberVersion(id: string, page: VersionPage) {
+  #versionCachedAt = new Map<string, number>();
+  #rememberVersion(id: string, page: VersionPage) {
     this.versions.delete(id);
     this.versions.set(id, page);
-    this.versionCachedAt.delete(id);
-    this.versionCachedAt.set(id, Date.now());
+    this.#versionCachedAt.delete(id);
+    this.#versionCachedAt.set(id, Date.now());
     if (this.versions.size > versionCacheLimit) {
       const oldest = this.versions.keys().next().value;
       if (oldest !== undefined) {
         this.versions.delete(oldest);
-        this.versionCachedAt.delete(oldest);
+        this.#versionCachedAt.delete(oldest);
       }
     }
   }
-  private clearVersions() {
+  #clearVersions() {
     this.versions.clear();
-    this.versionCachedAt.clear();
+    this.#versionCachedAt.clear();
     this.versionFailure = undefined;
   }
   snapshot?: Snapshot;
-  private busyNative = false;
-  private observedNative?: NativeInventory;
+  #busyNative = false;
+  #observedNative?: NativeInventory;
   get nativeInventory() {
-    return this.observedNative ?? this.snapshot?.installations;
+    return this.#observedNative ?? this.snapshot?.installations;
   }
   error?: unknown;
   // Keep a successful same-session snapshot visible, but do not use it to
@@ -508,14 +508,14 @@ export class DesktopCatalog {
   pluginOperation?: PluginOperation;
   syncState: 'idle' | 'waiting' | 'syncing' | 'paused' = 'idle';
   syncReason?: 'host_busy';
-  private syncTimer?: ReturnType<typeof setTimeout>;
+  #syncTimer?: ReturnType<typeof setTimeout>;
   private syncAttempt = 0;
-  private syncWork?: (signal: AbortSignal) => Promise<void>;
+  #syncWork?: (signal: AbortSignal) => Promise<void>;
 
-  private stopSync() {
-    clearTimeout(this.syncTimer);
-    this.syncTimer = undefined;
-    this.syncWork = undefined;
+  #stopSync() {
+    clearTimeout(this.#syncTimer);
+    this.#syncTimer = undefined;
+    this.#syncWork = undefined;
     this.syncAttempt = 0;
     this.syncState = 'idle';
     this.syncReason = undefined;
@@ -523,10 +523,10 @@ export class DesktopCatalog {
 
   private scheduleSync() {
     if (
-      !this.syncWork ||
-      this.suspended ||
-      this.syncTimer ||
-      this.lifetime.signal.aborted ||
+      !this.#syncWork ||
+      this.#suspended ||
+      this.#syncTimer ||
+      this.#lifetime.signal.aborted ||
       this.readOperation ||
       this.mutating
     )
@@ -537,26 +537,26 @@ export class DesktopCatalog {
       return;
     }
     this.syncState = 'waiting';
-    this.syncTimer = setTimeout(() => {
-      this.syncTimer = undefined;
-      const work = this.syncWork;
-      if (!work || this.lifetime.signal.aborted) return;
+    this.#syncTimer = setTimeout(() => {
+      this.#syncTimer = undefined;
+      const work = this.#syncWork;
+      if (!work || this.#lifetime.signal.aborted) return;
       if (this.readOperation || this.mutating) return;
       this.syncAttempt++;
       void this.run(work, true);
     }, delays[this.syncAttempt]);
   }
 
-  private busy(work?: (signal: AbortSignal) => Promise<void>) {
+  #busy(work?: (signal: AbortSignal) => Promise<void>) {
     this.stale = true; // Still a write fence; the visible snapshot is not replaced.
     this.error = undefined;
     this.syncReason = 'host_busy';
-    this.syncWork =
+    this.#syncWork =
       work ??
-      this.syncWork ??
+      this.#syncWork ??
       (async (signal) => {
         const before = this.snapshot;
-        const installations = await this.readInstallations(signal);
+        const installations = await this.#readInstallations(signal);
         if (
           signal.aborted ||
           this.mutating ||
@@ -564,27 +564,27 @@ export class DesktopCatalog {
           !before
         )
           return;
-        this.readPluginSelection(installations);
+        this.#readPluginSelection(installations);
         this.snapshot = { ...before, installations };
         this.stale = false;
       });
     this.scheduleSync();
   }
 
-  private started = false;
-  private lastQuery?: MarketListQuery;
-  private marketPages = new Map<string, { page: MarketPage; at: number }>();
+  #started = false;
+  #lastQuery?: MarketListQuery;
+  #marketPages = new Map<string, { page: MarketPage; at: number }>();
 
-  private cachedPage(query: MarketListQuery, allowExpired = false) {
+  #cachedPage(query: MarketListQuery, allowExpired = false) {
     const now = Date.now();
-    const entry = this.marketPages.get(marketQueryKey(query));
+    const entry = this.#marketPages.get(marketQueryKey(query));
     if (entry && (allowExpired || now - entry.at < marketCacheMaxAge))
       return entry.page;
     // When the unfiltered catalog already fits on a single page (e.g. a few
     // skills/plugins), derive kind-filtered views locally with zero network round-trips.
     if (query.kind && query.page === 1) {
       const allKey = marketQueryKey({ ...query, kind: undefined });
-      const allEntry = this.marketPages.get(allKey);
+      const allEntry = this.#marketPages.get(allKey);
       if (
         allEntry &&
         !allEntry.page.tagOptions &&
@@ -606,7 +606,7 @@ export class DesktopCatalog {
           query,
           requestedPage: query.page,
         };
-        this.rememberPage(derived, allEntry.at);
+        this.#rememberPage(derived, allEntry.at);
         return derived;
       }
     }
@@ -614,28 +614,28 @@ export class DesktopCatalog {
 
   // A scoped list response is safe to display, but never an installation or
   // authorization snapshot. Discard it on suspension, denial or scope change.
-  private preview?: MarketPage;
-  private previewNavigation?: {
+  #preview?: MarketPage;
+  #previewNavigation?: {
     base: MarketPage;
     key: string;
     controller: AbortController;
     page?: MarketPage;
   };
 
-  private navigatePreview(query: MarketListQuery) {
-    const base = this.preview;
+  #navigatePreview(query: MarketListQuery) {
+    const base = this.#preview;
     if (!base || this.snapshot || !this.readOperation) return;
     const key = marketQueryKey(query);
     if (
-      this.previewNavigation?.base === base &&
-      this.previewNavigation.key === key
+      this.#previewNavigation?.base === base &&
+      this.#previewNavigation.key === key
     )
       return;
-    this.previewNavigation?.controller.abort();
-    this.previewNavigation = undefined;
+    this.#previewNavigation?.controller.abort();
+    this.#previewNavigation = undefined;
     if (key === marketQueryKey(base.query)) return;
     const controller = new AbortController();
-    const nav = (this.previewNavigation = {
+    const nav = (this.#previewNavigation = {
       base,
       key,
       controller,
@@ -662,41 +662,41 @@ export class DesktopCatalog {
     const signal = AbortSignal.any([
       controller.signal,
       this.readOperation.signal,
-      this.session.signal,
-      this.lifetime.signal,
+      this.#session.signal,
+      this.#lifetime.signal,
     ]);
-    void this.packagesPage(query, signal)
+    void this.#packagesPage(query, signal)
       .then((page) => {
-        if (signal.aborted || this.preview !== base) return;
+        if (signal.aborted || this.#preview !== base) return;
         nav.page = page;
-        this.emit();
+        this.#emit();
       })
       .catch((error: unknown) => {
         if (
           !signal.aborted &&
-          this.preview === base &&
+          this.#preview === base &&
           isCatalogAccessError(error)
         )
           this.rejectAccess(error);
       });
   }
 
-  private withdrawDeniedPreview(signal: AbortSignal, error: unknown) {
-    if (!signal.aborted && this.preview && isCatalogAccessError(error)) {
-      this.clearPreview();
-      this.queuedWork = undefined;
-      this.emit();
+  #withdrawDeniedPreview(signal: AbortSignal, error: unknown) {
+    if (!signal.aborted && this.#preview && isCatalogAccessError(error)) {
+      this.#clearPreview();
+      this.#queuedWork = undefined;
+      this.#emit();
     }
   }
 
-  private clearPreview() {
-    this.previewNavigation?.controller.abort();
-    this.previewNavigation = undefined;
-    this.preview = undefined;
+  #clearPreview() {
+    this.#previewNavigation?.controller.abort();
+    this.#previewNavigation = undefined;
+    this.#preview = undefined;
   }
 
   pageFor(query: MarketListQuery) {
-    const page = this.snapshot?.marketPage ?? this.preview;
+    const page = this.snapshot?.marketPage ?? this.#preview;
     const key = marketQueryKey(query);
     if (
       page &&
@@ -705,52 +705,52 @@ export class DesktopCatalog {
     )
       return page;
     if (
-      this.preview &&
-      this.previewNavigation?.base === this.preview &&
-      this.previewNavigation.key === key
+      this.#preview &&
+      this.#previewNavigation?.base === this.#preview &&
+      this.#previewNavigation.key === key
     )
-      return this.previewNavigation.page;
-    if (this.stale) return this.marketPages.get(key)?.page;
-    return this.cachedPage(query, true);
+      return this.#previewNavigation.page;
+    if (this.stale) return this.#marketPages.get(key)?.page;
+    return this.#cachedPage(query, true);
   }
 
-  private rememberPage(page: MarketPage, at = Date.now()) {
+  #rememberPage(page: MarketPage, at = Date.now()) {
     const key = marketQueryKey(page.query);
-    this.marketPages.delete(key);
-    this.marketPages.set(key, { page, at });
-    if (this.marketPages.size > marketCacheLimit) {
-      const oldest = this.marketPages.keys().next().value;
-      if (oldest !== undefined) this.marketPages.delete(oldest);
+    this.#marketPages.delete(key);
+    this.#marketPages.set(key, { page, at });
+    if (this.#marketPages.size > marketCacheLimit) {
+      const oldest = this.#marketPages.keys().next().value;
+      if (oldest !== undefined) this.#marketPages.delete(oldest);
     }
   }
-  private lifetime = new AbortController();
-  private suspended = false;
-  private session = new AbortController();
-  private progressTimer?: ReturnType<typeof setTimeout>;
-  private installationPoll = false;
-  private pollUntil = 0;
-  private reconciliationRemaining?: number;
+  #lifetime = new AbortController();
+  #suspended = false;
+  #session = new AbortController();
+  #progressTimer?: ReturnType<typeof setTimeout>;
+  #installationPoll = false;
+  #pollUntil = 0;
+  #reconciliationRemaining?: number;
 
-  private observePlugin(milliseconds = 300000) {
-    this.pollUntil = Date.now() + milliseconds;
-    this.reconciliationRemaining = undefined;
+  #observePlugin(milliseconds = 300000) {
+    this.#pollUntil = Date.now() + milliseconds;
+    this.#reconciliationRemaining = undefined;
   }
   /** Track in-flight plugin installations per packageId so installing B never
    * drops A's progress tracking or button lock. */
-  private pendingPlugins = new Map<string, Action>();
-  private get pendingPlugin(): Action | undefined {
-    return this.pendingPlugins.values().next().value;
+  #pendingPlugins = new Map<string, Action>();
+  get #pendingPlugin(): Action | undefined {
+    return this.#pendingPlugins.values().next().value;
   }
-  private mutationVersion = 0;
+  #mutationVersion = 0;
   /** Retained after write-fence release so a manual retry can reuse the original key. */
-  private releasedPluginRequest?: Action;
+  #releasedPluginRequest?: Action;
   constructor(
     private fetch: HostFetch,
     private scope: CatalogScope,
   ) {}
 
   prefetch(mine = false) {
-    if (!this.started)
+    if (!this.#started)
       return mine
         ? this.refreshMine()
         : this.refresh(
@@ -766,132 +766,132 @@ export class DesktopCatalog {
   }
 
   dispose() {
-    this.clear();
-    this.emit();
+    this.#clear();
+    this.#emit();
     this.listeners.clear();
   }
 
   suspend() {
-    this.busyNative = false;
-    clearTimeout(this.nativeCheckTimer);
-    this.clearPreview();
-    this.suspended = true;
-    this.session.abort();
-    this.queuedWork = undefined;
-    this.refreshes.clear();
-    this.stopSync();
+    this.#busyNative = false;
+    clearTimeout(this.#nativeCheckTimer);
+    this.#clearPreview();
+    this.#suspended = true;
+    this.#session.abort();
+    this.#queuedWork = undefined;
+    this.#refreshes.clear();
+    this.#stopSync();
     this.readOperation?.abort();
-    this.stopSkillPoll();
-    const pending = [...this.pendingPlugins.entries()];
-    this.stopPluginPoll();
-    for (const [id, action] of pending) this.pendingPlugins.set(id, action);
+    this.#stopSkillPoll();
+    const pending = [...this.#pendingPlugins.entries()];
+    this.#stopPluginPoll();
+    for (const [id, action] of pending) this.#pendingPlugins.set(id, action);
     this.stale = !!this.snapshot;
-    this.emit();
+    this.#emit();
   }
 
   resume() {
-    if (this.lifetime.signal.aborted) return Promise.resolve();
-    if (this.suspended) {
-      this.suspended = false;
-      this.session = new AbortController();
-      if (this.waitingForSkill) this.startSkillPoll();
+    if (this.#lifetime.signal.aborted) return Promise.resolve();
+    if (this.#suspended) {
+      this.#suspended = false;
+      this.#session = new AbortController();
+      if (this.#waitingForSkill) this.#startSkillPoll();
     }
     return this.refreshMine();
   }
 
   rejectAccess(error: unknown) {
-    this.stopSync();
+    this.#stopSync();
     this.readOperation?.abort();
-    this.recordFailure(error);
-    this.emit();
+    this.#recordFailure(error);
+    this.#emit();
   }
 
-  private stopSkillPoll() {
-    clearTimeout(this.skillPollTimer);
-    this.skillPollTimer = undefined;
-    this.skillPollUntil = 0;
-    this.slowSkillPolls = 0;
+  #stopSkillPoll() {
+    clearTimeout(this.#skillPollTimer);
+    this.#skillPollTimer = undefined;
+    this.#skillPollUntil = 0;
+    this.#slowSkillPolls = 0;
   }
 
-  private stopPluginPoll() {
-    clearTimeout(this.progressTimer);
-    this.progressTimer = undefined;
-    this.pollUntil = 0;
-    this.reconciliationRemaining = undefined;
+  #stopPluginPoll() {
+    clearTimeout(this.#progressTimer);
+    this.#progressTimer = undefined;
+    this.#pollUntil = 0;
+    this.#reconciliationRemaining = undefined;
     this.pluginOperation = undefined;
-    this.pendingPlugins.clear();
-    this.releasedPluginRequest = undefined;
+    this.#pendingPlugins.clear();
+    this.#releasedPluginRequest = undefined;
   }
 
-  private recordFailure(error: unknown) {
+  #recordFailure(error: unknown) {
     if (isHostBusy(error)) {
-      this.busy();
+      this.#busy();
       return;
     }
     if (isHardCatalogFailure(error)) {
-      this.clearPreview();
+      this.#clearPreview();
     }
-    this.stopSync();
+    this.#stopSync();
     this.error = error;
     // Failed reads (including sign-out/denial) are not resource deletions.
     // Retain the last successful presentation, with all mutations fenced until
     // a successful refresh. A contradictory owner is the isolation boundary.
     if (error instanceof CatalogIdentityMismatch) {
-      this.dropSnapshot();
+      this.#dropSnapshot();
       return;
     }
     this.stale = !!this.snapshot;
     if (isCatalogAccessError(error)) {
-      this.stopSkillPoll();
-      const pending = [...this.pendingPlugins.entries()];
-      this.stopPluginPoll();
+      this.#stopSkillPoll();
+      const pending = [...this.#pendingPlugins.entries()];
+      this.#stopPluginPoll();
       // A lost write response remains unresolved, even across an auth failure.
-      for (const [id, action] of pending) this.pendingPlugins.set(id, action);
+      for (const [id, action] of pending) this.#pendingPlugins.set(id, action);
     }
   }
 
-  private dropSnapshot() {
-    this.nativeFloor = ++this.nativeRead;
-    this.busyNative = false;
-    this.observedNative = undefined;
-    this.inventoryRevision = undefined;
-    this.inventoryScan = 0;
-    this.inventoryEpoch = undefined;
-    this.nativeChangesPending = false;
-    clearTimeout(this.nativeCheckTimer);
-    this.stopSkillPoll();
-    this.stopPluginPoll();
+  #dropSnapshot() {
+    this.#nativeFloor = ++this.#nativeRead;
+    this.#busyNative = false;
+    this.#observedNative = undefined;
+    this.#inventoryRevision = undefined;
+    this.#inventoryScan = 0;
+    this.#inventoryEpoch = undefined;
+    this.#nativeChangesPending = false;
+    clearTimeout(this.#nativeCheckTimer);
+    this.#stopSkillPoll();
+    this.#stopPluginPoll();
     this.snapshot = undefined;
-    this.clearPreview();
+    this.#clearPreview();
     this.stale = false;
-    this.marketPages.clear();
-    this.clearVersions();
+    this.#marketPages.clear();
+    this.#clearVersions();
   }
 
-  private clear() {
-    this.stopSync();
-    this.lifetime.abort();
-    this.dropSnapshot();
-    this.queuedWork = undefined;
+  #clear() {
+    this.#stopSync();
+    this.#lifetime.abort();
+    this.#dropSnapshot();
+    this.#queuedWork = undefined;
     this.error = undefined;
   }
 
-  private emit() {
+  #emit() {
     for (const listener of this.listeners) listener();
   }
 
-  private get waitingForPlugin() {
+  get #waitingForPlugin() {
     return this.snapshot?.installations.items.some((row) => {
       if (row.resource.identity.kind !== 'plugin' || row.state !== 'applying')
         return false;
-      const pending = this.pendingPlugins.get(row.resource.identity.packageId);
+      const pending = this.#pendingPlugins.get(row.resource.identity.packageId);
       return !!pending && pending.versionId === row.resource.identity.versionId;
     });
   }
 
   isTrackingPlugin(packageId: string) {
     return (
-      this.pendingPlugins.has(packageId) ||
+      this.#pendingPlugins.has(packageId) ||
       this.pluginOperation?.packageId === packageId ||
       this.pluginOperation?.queued?.includes(packageId) === true
     );
@@ -904,7 +904,7 @@ export class DesktopCatalog {
   get pluginTrackingKey() {
     const op = this.pluginOperation;
     return [
-      [...this.pendingPlugins.keys()].sort().join(','),
+      [...this.#pendingPlugins.keys()].sort().join(','),
       op?.packageId ?? '',
       [...(op?.queued ?? [])].sort().join(','),
     ].join('|');
@@ -921,18 +921,18 @@ export class DesktopCatalog {
   }
 
   get pendingPluginResult() {
-    return this.pendingPlugin;
+    return this.#pendingPlugin;
   }
 
-  private get trackingPlugin() {
+  get #trackingPlugin() {
     return (
-      this.pendingPlugins.size > 0 ||
-      this.waitingForPlugin ||
+      this.#pendingPlugins.size > 0 ||
+      this.#waitingForPlugin ||
       this.pluginOperation
     );
   }
 
-  private readPluginSelection(installations: InstallationSnapshot) {
+  #readPluginSelection(installations: InstallationSnapshot) {
     const matches = (selection?: Action) =>
       !!selection &&
       installations.items.some(
@@ -944,18 +944,18 @@ export class DesktopCatalog {
       );
     // Clear only the request that the authoritative row settles. A success for
     // a later plugin must not drop an earlier uncertain install's idempotency key.
-    for (const [id, selection] of [...this.pendingPlugins.entries()]) {
-      if (matches(selection)) this.pendingPlugins.delete(id);
+    for (const [id, selection] of [...this.#pendingPlugins.entries()]) {
+      if (matches(selection)) this.#pendingPlugins.delete(id);
     }
-    if (matches(this.releasedPluginRequest))
-      this.releasedPluginRequest = undefined;
+    if (matches(this.#releasedPluginRequest))
+      this.#releasedPluginRequest = undefined;
   }
 
-  private skillPollUntil = 0;
-  private slowSkillPolls = 0;
-  private skillPollTimer?: ReturnType<typeof setTimeout>;
+  #skillPollUntil = 0;
+  #slowSkillPolls = 0;
+  #skillPollTimer?: ReturnType<typeof setTimeout>;
 
-  private get waitingForSkill() {
+  get #waitingForSkill() {
     return this.snapshot?.installations.items.some(
       (row) =>
         row.resource.identity.kind === 'skill' &&
@@ -964,29 +964,32 @@ export class DesktopCatalog {
     );
   }
 
-  private startSkillPoll() {
-    this.stopSkillPoll();
-    this.skillPollUntil = Date.now() + skillPollBudgetMs;
+  #startSkillPoll() {
+    this.#stopSkillPoll();
+    this.#skillPollUntil = Date.now() + skillPollBudgetMs;
   }
 
-  private scheduleSkillPoll() {
-    if (!this.skillPollUntil) return;
-    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    const remaining = this.skillPollUntil - Date.now();
-    if (signal.aborted || !this.waitingForSkill || remaining <= 0) {
-      this.stopSkillPoll();
+  #scheduleSkillPoll() {
+    if (!this.#skillPollUntil) return;
+    const signal = AbortSignal.any([
+      this.#lifetime.signal,
+      this.#session.signal,
+    ]);
+    const remaining = this.#skillPollUntil - Date.now();
+    if (signal.aborted || !this.#waitingForSkill || remaining <= 0) {
+      this.#stopSkillPoll();
       return;
     }
-    if (this.skillPollTimer) return;
+    if (this.#skillPollTimer) return;
     const fastRemaining = remaining - (skillPollBudgetMs - skillFastPollMs);
     const interval =
       fastRemaining > 0
         ? Math.min(1000, fastRemaining)
-        : Math.min(15000, 5000 * (this.slowSkillPolls + 1));
+        : Math.min(15000, 5000 * (this.#slowSkillPolls + 1));
     const timer = setTimeout(
       async () => {
-        if (Date.now() >= this.skillPollUntil) {
-          this.stopSkillPoll();
+        if (Date.now() >= this.#skillPollUntil) {
+          this.#stopSkillPoll();
           if (
             !this.error &&
             !this.syncReason &&
@@ -998,55 +1001,58 @@ export class DesktopCatalog {
             )
           ) {
             this.error = new ResourceDiagnosticError('local_apply_timeout');
-            this.emit();
+            this.#emit();
           }
           return;
         }
-        if (interval >= 5000) this.slowSkillPolls++;
-        await this.reconcileInstallations(signal);
-        if (!signal.aborted && this.skillPollTimer === timer) {
-          this.skillPollTimer = undefined;
-          this.scheduleSkillPoll();
+        if (interval >= 5000) this.#slowSkillPolls++;
+        await this.#reconcileInstallations(signal);
+        if (!signal.aborted && this.#skillPollTimer === timer) {
+          this.#skillPollTimer = undefined;
+          this.#scheduleSkillPoll();
         }
       },
       Math.min(interval, remaining),
     );
-    this.skillPollTimer = timer;
+    this.#skillPollTimer = timer;
   }
 
-  private schedulePluginPoll() {
-    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
+  #schedulePluginPoll() {
+    const signal = AbortSignal.any([
+      this.#lifetime.signal,
+      this.#session.signal,
+    ]);
     if (
-      this.progressTimer ||
+      this.#progressTimer ||
       signal.aborted ||
-      !this.pollUntil ||
-      !this.trackingPlugin
+      !this.#pollUntil ||
+      !this.#trackingPlugin
     )
       return;
-    this.progressTimer = setTimeout(
+    this.#progressTimer = setTimeout(
       async () => {
-        await this.pollPlugins(signal);
+        await this.#pollPlugins(signal);
         if (!signal.aborted) {
-          this.progressTimer = undefined;
-          this.schedulePluginPoll();
+          this.#progressTimer = undefined;
+          this.#schedulePluginPoll();
         }
       },
-      this.reconciliationRemaining === undefined ? 1000 : 10000,
+      this.#reconciliationRemaining === undefined ? 1000 : 10000,
     );
   }
 
-  private async reconcileInstallations(signal: AbortSignal) {
+  async #reconcileInstallations(signal: AbortSignal) {
     if (
       this.mutating ||
       this.readOperation ||
-      this.installationPoll ||
+      this.#installationPoll ||
       this.syncReason
     )
       return;
     const before = this.snapshot;
-    this.installationPoll = true;
+    this.#installationPoll = true;
     try {
-      const installations = await this.readInstallations(signal);
+      const installations = await this.#readInstallations(signal);
       if (
         !signal.aborted &&
         before &&
@@ -1055,56 +1061,56 @@ export class DesktopCatalog {
         !this.readOperation &&
         !this.mutating
       ) {
-        const wasChecking = !!this.pendingPlugin;
-        this.readPluginSelection(installations);
+        const wasChecking = !!this.#pendingPlugin;
+        this.#readPluginSelection(installations);
         if (
-          wasChecking !== !!this.pendingPlugin ||
+          wasChecking !== !!this.#pendingPlugin ||
           JSON.stringify(before.installations) !== JSON.stringify(installations)
         ) {
           this.snapshot = { ...before, installations };
-          if (!this.waitingForSkill) this.stopSkillPoll();
-          this.emit();
+          if (!this.#waitingForSkill) this.#stopSkillPoll();
+          this.#emit();
         }
       }
     } catch (error) {
-      if (!signal.aborted && (this.pollUntil || this.skillPollUntil)) {
+      if (!signal.aborted && (this.#pollUntil || this.#skillPollUntil)) {
         if (
           isCatalogAccessError(error) ||
           error instanceof CatalogIdentityMismatch
         )
           this.rejectAccess(error);
         else if (isHostBusy(error) && !this.syncReason) {
-          this.busy();
-          this.emit();
+          this.#busy();
+          this.#emit();
         }
       }
     } finally {
-      this.installationPoll = false;
+      this.#installationPoll = false;
     }
   }
 
-  private async pollPlugins(signal: AbortSignal) {
-    if (signal.aborted || !this.trackingPlugin) return;
-    if (Date.now() >= this.pollUntil) {
+  async #pollPlugins(signal: AbortSignal) {
+    if (signal.aborted || !this.#trackingPlugin) return;
+    if (Date.now() >= this.#pollUntil) {
       // The guardian has the same deadline and publishes its result later.
       // Bypass even stuck/unreachable progress and read the authoritative snapshot
       // immediately, then at most six more times, ten seconds apart. Each GET
       // also has its own 15s timeout. Neither unchanged data nor network failure
       // can renew this budget, and no write is retried.
-      this.reconciliationRemaining ??= 7;
-      this.reconciliationRemaining--;
+      this.#reconciliationRemaining ??= 7;
+      this.#reconciliationRemaining--;
       if (this.pluginOperation) {
         this.pluginOperation = undefined;
-        this.emit();
+        this.#emit();
       }
-      await this.reconcileInstallations(signal);
-      if (!this.reconciliationRemaining || !this.trackingPlugin) {
-        this.pollUntil = 0;
+      await this.#reconcileInstallations(signal);
+      if (!this.#reconciliationRemaining || !this.#trackingPlugin) {
+        this.#pollUntil = 0;
         // Budget exhausted without an authoritative newer revision: release the
         // write fence so other plugin actions can proceed. A lost POST may still
         // commit later; the next successful installations read / higher revision
         // remains the only proof of completion, and we never retry the write.
-        if (this.trackingPlugin) {
+        if (this.#trackingPlugin) {
           if (!this.error && !this.syncReason) {
             this.error = new ResourceDiagnosticError('platform_unreachable');
           }
@@ -1113,13 +1119,13 @@ export class DesktopCatalog {
           // but drop the write fence so other plugin actions can proceed.
           // Do not replace an earlier retained identity with a different
           // selection that later also exhausted its observation budget.
-          if (this.pendingPlugin) {
-            const released = this.releasedPluginRequest;
-            if (!released || samePluginSelection(released, this.pendingPlugin))
-              this.releasedPluginRequest = this.pendingPlugin;
+          if (this.#pendingPlugin) {
+            const released = this.#releasedPluginRequest;
+            if (!released || samePluginSelection(released, this.#pendingPlugin))
+              this.#releasedPluginRequest = this.#pendingPlugin;
           }
-          this.pendingPlugins.clear();
-          this.emit();
+          this.#pendingPlugins.clear();
+          this.#emit();
         }
       }
       return;
@@ -1133,28 +1139,28 @@ export class DesktopCatalog {
       ) {
         // Only real progress extends the observation window. An unchanged
         // stuck operation must not keep polling and refreshing indefinitely.
-        if (operation) this.observePlugin();
+        if (operation) this.#observePlugin();
         this.pluginOperation = operation ?? undefined;
-        this.emit();
+        this.#emit();
       }
       if (
         !operation &&
         !this.mutating &&
-        (this.pendingPlugin || this.waitingForPlugin) &&
-        !this.installationPoll
+        (this.#pendingPlugin || this.#waitingForPlugin) &&
+        !this.#installationPoll
       ) {
-        await this.reconcileInstallations(signal);
+        await this.#reconcileInstallations(signal);
       }
     } catch (error) {
-      if (!signal.aborted && this.pollUntil) {
+      if (!signal.aborted && this.#pollUntil) {
         if (
           isCatalogAccessError(error) ||
           error instanceof CatalogIdentityMismatch
         )
           this.rejectAccess(error);
         else if (isHostBusy(error) && !this.syncReason) {
-          this.busy();
-          this.emit();
+          this.#busy();
+          this.#emit();
         }
       }
     }
@@ -1165,8 +1171,8 @@ export class DesktopCatalog {
     signal?: AbortSignal,
   ): Promise<{ items: Array<{ id: string; name: string }> }> {
     const merged = signal
-      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
-      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
+      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
     return (await catalogRequest(
       this.fetch,
       'submission-targets',
@@ -1190,8 +1196,8 @@ export class DesktopCatalog {
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const merged = signal
-      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
-      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
+      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
     const result = (await catalogRequest(
       this.fetch,
       'submissions',
@@ -1199,15 +1205,15 @@ export class DesktopCatalog {
       input,
       this.scope,
     )) as Record<string, unknown>;
-    this.marketPages.clear();
-    void this.refresh(undefined, this.lastQuery, true).catch(() => {});
+    this.#marketPages.clear();
+    void this.refresh(undefined, this.#lastQuery, true).catch(() => {});
     return result;
   }
 
   async fetchDoctor(signal?: AbortSignal): Promise<Record<string, unknown>> {
     const merged = signal
-      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
-      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
+      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
     return (await this.get('doctor', merged)) as Record<string, unknown>;
   }
 
@@ -1220,8 +1226,8 @@ export class DesktopCatalog {
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const merged = signal
-      ? AbortSignal.any([this.lifetime.signal, this.session.signal, signal])
-      : AbortSignal.any([this.lifetime.signal, this.session.signal]);
+      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
+      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
     const result = (await catalogRequest(
       this.fetch,
       'repair',
@@ -1231,26 +1237,26 @@ export class DesktopCatalog {
     )) as Record<string, unknown>;
     this.error = undefined;
     this.syncReason = undefined;
-    this.marketPages.clear();
-    void this.refresh(undefined, this.lastQuery, true).catch(() => {});
+    this.#marketPages.clear();
+    void this.refresh(undefined, this.#lastQuery, true).catch(() => {});
     return result;
   }
 
-  private get(path: string, signal: AbortSignal = this.lifetime.signal) {
+  private get(path: string, signal: AbortSignal = this.#lifetime.signal) {
     return catalogRequest(this.fetch, path, signal, undefined, this.scope);
   }
 
-  private tenantId?: string;
+  #tenantId?: string;
 
-  private inventoryRevision?: number;
-  private inventoryEpoch?: string;
-  private inventoryScan = 0;
-  private nativeAcceptedAt = 0;
-  private nativeFloor = 0;
-  private nativeChangesPending = false;
-  private nativeCheckedAt = -Infinity;
-  private nativeCheckTimer?: ReturnType<typeof setTimeout>;
-  private nativeRead = 0;
+  #inventoryRevision?: number;
+  #inventoryEpoch?: string;
+  #inventoryScan = 0;
+  #nativeAcceptedAt = 0;
+  #nativeFloor = 0;
+  #nativeChangesPending = false;
+  #nativeCheckedAt = -Infinity;
+  #nativeCheckTimer?: ReturnType<typeof setTimeout>;
+  #nativeRead = 0;
 
   async checkNativeChanges(
     selected?: SkillPackage,
@@ -1259,44 +1265,47 @@ export class DesktopCatalog {
   ) {
     if (
       !this.snapshot ||
-      this.suspended ||
-      this.lifetime.signal.aborted ||
+      this.#suspended ||
+      this.#lifetime.signal.aborted ||
       view?.aborted
     )
       return;
-    clearTimeout(this.nativeCheckTimer);
-    const delay = this.nativeCheckedAt + 1500 - Date.now();
+    clearTimeout(this.#nativeCheckTimer);
+    const delay = this.#nativeCheckedAt + 1500 - Date.now();
     if (delay > 0) {
-      this.nativeCheckTimer = setTimeout(
+      this.#nativeCheckTimer = setTimeout(
         () => void this.checkNativeChanges(selected, mine, view),
         delay,
       );
       return;
     }
-    this.nativeCheckedAt = Date.now();
-    const signal = this.session.signal;
-    await this.readNativeInventory(true);
+    this.#nativeCheckedAt = Date.now();
+    const signal = this.#session.signal;
+    await this.#readNativeInventory(true);
     if (
       signal.aborted ||
-      this.lifetime.signal.aborted ||
+      this.#lifetime.signal.aborted ||
       view?.aborted ||
-      !this.nativeChangesPending
+      !this.#nativeChangesPending
     )
       return;
-    this.nativeChangesPending = false;
-    this.marketPages.clear();
+    this.#nativeChangesPending = false;
+    this.#marketPages.clear();
     await this.refresh(selected, undefined, true, {
-      installationsOnly: mine || !this.lastQuery,
+      installationsOnly: mine || !this.#lastQuery,
       nativeChecked: true,
       view,
     });
   }
 
-  private async readNativeInventory(force = false) {
+  async #readNativeInventory(force = false) {
     // Native discovery outlives an individual cloud read, but never its session.
-    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    const read = ++this.nativeRead;
-    const epoch = this.inventoryEpoch;
+    const signal = AbortSignal.any([
+      this.#lifetime.signal,
+      this.#session.signal,
+    ]);
+    const read = ++this.#nativeRead;
+    const epoch = this.#inventoryEpoch;
     try {
       const value = await catalogRequest(
         this.fetch,
@@ -1308,7 +1317,7 @@ export class DesktopCatalog {
         force,
       );
       if (!signal.aborted)
-        this.mergeNative(
+        this.#mergeNative(
           validateInstallations({ ...value, items: [] }),
           read,
           epoch,
@@ -1318,11 +1327,7 @@ export class DesktopCatalog {
     }
   }
 
-  private mergeNative(
-    value: InstallationSnapshot,
-    read: number,
-    epoch?: string,
-  ) {
+  #mergeNative(value: InstallationSnapshot, read: number, epoch?: string) {
     const {
       localInventory,
       localResources,
@@ -1332,16 +1337,16 @@ export class DesktopCatalog {
     } = value;
     if (!localInventory || !localResources) return;
     const scan = value.inventoryScan ?? value.inventoryRevision ?? 0;
-    const sameEpoch = inventoryEpoch === this.inventoryEpoch;
+    const sameEpoch = inventoryEpoch === this.#inventoryEpoch;
     // Both routes can return an older scan after an independent native read.
     if (
-      read < this.nativeFloor ||
+      read < this.#nativeFloor ||
       (sameEpoch
-        ? scan < this.inventoryScan ||
-          (scan === this.inventoryScan && read < this.nativeAcceptedAt)
-        : epoch !== this.inventoryEpoch)
+        ? scan < this.#inventoryScan ||
+          (scan === this.#inventoryScan && read < this.#nativeAcceptedAt)
+        : epoch !== this.#inventoryEpoch)
     )
-      return this.observedNative;
+      return this.#observedNative;
     const rows = new Map(localResources.map((row) => [row.id, row]));
     for (const row of this.nativeInventory?.localResources ?? []) {
       if (
@@ -1356,27 +1361,27 @@ export class DesktopCatalog {
       localResources: [...rows.values()],
       unknownPlugins,
     };
-    const changed = !sameCatalogValue(this.observedNative, native);
+    const changed = !sameCatalogValue(this.#observedNative, native);
     if (
       this.snapshot &&
-      (changed || inventoryRevision !== this.inventoryRevision || !sameEpoch)
+      (changed || inventoryRevision !== this.#inventoryRevision || !sameEpoch)
     )
-      this.nativeChangesPending = true;
-    this.inventoryRevision = inventoryRevision;
-    this.inventoryEpoch = inventoryEpoch;
-    this.inventoryScan = scan;
-    this.nativeAcceptedAt = read;
-    this.busyNative = value.hostBusy === true;
+      this.#nativeChangesPending = true;
+    this.#inventoryRevision = inventoryRevision;
+    this.#inventoryEpoch = inventoryEpoch;
+    this.#inventoryScan = scan;
+    this.#nativeAcceptedAt = read;
+    this.#busyNative = value.hostBusy === true;
     if (changed) {
-      this.observedNative = native;
-      this.emit();
+      this.#observedNative = native;
+      this.#emit();
     }
-    return this.observedNative;
+    return this.#observedNative;
   }
 
-  private async readInstallations(signal: AbortSignal) {
-    const read = ++this.nativeRead;
-    const epoch = this.inventoryEpoch;
+  async #readInstallations(signal: AbortSignal) {
+    const read = ++this.#nativeRead;
+    const epoch = this.#inventoryEpoch;
     const installations = validateInstallations(
       await this.get('installations', signal),
     );
@@ -1384,10 +1389,10 @@ export class DesktopCatalog {
     if (installations.identity) {
       if (
         installations.identity.ownerId !== this.scope.ownerId ||
-        (this.tenantId && installations.identity.tenantId !== this.tenantId)
+        (this.#tenantId && installations.identity.tenantId !== this.#tenantId)
       )
         throw new CatalogIdentityMismatch();
-      this.tenantId ??= installations.identity.tenantId;
+      this.#tenantId ??= installations.identity.tenantId;
     } else if (!installations.cloudUnavailable) {
       throw new CatalogIdentityMismatch();
     }
@@ -1396,12 +1401,12 @@ export class DesktopCatalog {
     const previous = this.snapshot?.installations;
     if (installations.cloudUnavailable && previous)
       installations.items = previous.items;
-    Object.assign(installations, this.mergeNative(installations, read, epoch));
+    Object.assign(installations, this.#mergeNative(installations, read, epoch));
     if (installations.hostBusy) throw new ResourceDiagnosticError('host_busy');
     return installations;
   }
 
-  private queuedWork?: {
+  #queuedWork?: {
     work: (signal: AbortSignal) => Promise<void>;
     silent: boolean;
     view?: AbortSignal;
@@ -1415,58 +1420,59 @@ export class DesktopCatalog {
     silent = false,
     view?: AbortSignal,
   ) {
-    if (this.lifetime.signal.aborted || this.suspended || view?.aborted) return;
+    if (this.#lifetime.signal.aborted || this.#suspended || view?.aborted)
+      return;
     if (this.readOperation || this.loading || this.mutating) {
-      this.queuedWork = { work, silent, view };
+      this.#queuedWork = { work, silent, view };
       return;
     }
     if (!background) {
-      this.stopSync();
+      this.#stopSync();
       this.loading = !silent;
     } else this.syncState = 'syncing';
-    const lifetime = this.lifetime.signal;
+    const lifetime = this.#lifetime.signal;
     const operation = new AbortController();
     this.readOperation = operation;
     const signal = AbortSignal.any([
       lifetime,
-      this.session.signal,
+      this.#session.signal,
       operation.signal,
     ]);
-    const wasWaitingForSkill = this.waitingForSkill;
-    this.emit();
+    const wasWaitingForSkill = this.#waitingForSkill;
+    this.#emit();
     try {
       await work(signal);
       if (!signal.aborted && !this.stale) {
-        this.busyNative = false;
+        this.#busyNative = false;
         this.error = undefined;
-        this.stopSync();
+        this.#stopSync();
       }
     } catch (error) {
       if (!signal.aborted) {
         if (isHostBusy(error)) {
-          this.busy(work);
-        } else this.recordFailure(error);
+          this.#busy(work);
+        } else this.#recordFailure(error);
       }
     } finally {
       operation.abort();
       this.readOperation = undefined;
-      this.listRead = undefined;
+      this.#listRead = undefined;
       this.loading = false;
       this.scheduleSync();
-      this.schedulePluginPoll();
+      this.#schedulePluginPoll();
       // A fresh page after DSH restarts has no in-memory install request.
       // An in-flight snapshot still needs the same bounded follow-up.
-      if (!wasWaitingForSkill && this.waitingForSkill && !this.skillPollUntil)
-        this.startSkillPoll();
-      this.scheduleSkillPoll();
-      const next = this.queuedWork;
-      this.queuedWork = undefined;
-      if (!next || next.view?.aborted || this.error) this.emit();
+      if (!wasWaitingForSkill && this.#waitingForSkill && !this.#skillPollUntil)
+        this.#startSkillPoll();
+      this.#scheduleSkillPoll();
+      const next = this.#queuedWork;
+      this.#queuedWork = undefined;
+      if (!next || next.view?.aborted || this.error) this.#emit();
       if (next) void this.run(next.work, false, next.silent, next.view);
     }
   }
 
-  private async packages(kind: Kind, signal: AbortSignal, cursor?: string) {
+  async #packages(kind: Kind, signal: AbortSignal, cursor?: string) {
     const { items, nextCursor } = await this.get(
       'packages?' +
         new URLSearchParams({
@@ -1490,7 +1496,7 @@ export class DesktopCatalog {
     };
   }
 
-  private async packagesPage(
+  async #packagesPage(
     query: MarketListQuery,
     signal: AbortSignal,
   ): Promise<MarketPage> {
@@ -1528,7 +1534,7 @@ export class DesktopCatalog {
     const total = value.total as number;
     const totalPages = Math.max(1, Math.ceil(total / query.pageSize));
     if (query.page > totalPages) {
-      const result = await this.packagesPage(
+      const result = await this.#packagesPage(
         { ...query, page: totalPages },
         signal,
       );
@@ -1545,7 +1551,7 @@ export class DesktopCatalog {
     } satisfies MarketPage;
   }
 
-  private async summaries(
+  async #summaries(
     packages: SkillPackage[],
     signal: AbortSignal,
     resolveIdentity = false,
@@ -1577,7 +1583,7 @@ export class DesktopCatalog {
               throw new Error('invalid');
             result.set(pack.id, version);
           } catch (error) {
-            this.withdrawDeniedPreview(signal, error);
+            this.#withdrawDeniedPreview(signal, error);
             // The default can be withdrawn between the catalog and version reads.
             if (catalogStatus(error) !== 404) throw error;
           }
@@ -1587,11 +1593,11 @@ export class DesktopCatalog {
     return result;
   }
 
-  private refreshes = new Map<string, Promise<void>>();
+  #refreshes = new Map<string, Promise<void>>();
   // Only a list-only navigation can be superseded, never an authorization,
   // installation, mutation-recovery or explicit refresh read.
-  private navigationKey?: string;
-  private listRead?: AbortSignal;
+  #navigationKey?: string;
+  #listRead?: AbortSignal;
 
   refreshMine(selected?: SkillPackage) {
     return this.refresh(selected, undefined, true, { installationsOnly: true });
@@ -1610,33 +1616,34 @@ export class DesktopCatalog {
       options.installationsOnly,
       options.nativeChecked,
     ]);
-    if (!force && query && !selected) this.navigatePreview(query);
-    if (!force && query && !selected && this.navigationKey !== key) {
+    if (!force && query && !selected) this.#navigatePreview(query);
+    if (!force && query && !selected && this.#navigationKey !== key) {
       // Invalidate even a queued navigation: A → B → A in one turn must not
       // share A's obsolete promise and accidentally leave B in the queue.
-      if (this.navigationKey) this.refreshes.delete(this.navigationKey);
-      this.navigationKey = key;
-      if (this.listRead && !this.listRead.aborted) this.readOperation?.abort();
+      if (this.#navigationKey) this.#refreshes.delete(this.#navigationKey);
+      this.#navigationKey = key;
+      if (this.#listRead && !this.#listRead.aborted)
+        this.readOperation?.abort();
     }
-    const existing = this.refreshes.get(key);
+    const existing = this.#refreshes.get(key);
     if (existing) return existing;
-    const task = this.performRefresh(selected, query, force, options).finally(
+    const task = this.#performRefresh(selected, query, force, options).finally(
       () => {
-        if (this.refreshes.get(key) === task) this.refreshes.delete(key);
+        if (this.#refreshes.get(key) === task) this.#refreshes.delete(key);
       },
     );
-    this.refreshes.set(key, task);
+    this.#refreshes.set(key, task);
     return task;
   }
 
-  private async performRefresh(
+  async #performRefresh(
     selected: SkillPackage | undefined,
     query: MarketListQuery | undefined,
     force: boolean,
     options: RefreshOptions,
   ) {
-    if (this.lifetime.signal.aborted || this.suspended) return;
-    this.started = true;
+    if (this.#lifetime.signal.aborted || this.#suspended) return;
+    this.#started = true;
     let silent = options.nativeChecked ?? false;
     // A list navigation does not change installed resources. Initial and
     // explicit refreshes still load both snapshots atomically.
@@ -1649,14 +1656,14 @@ export class DesktopCatalog {
       !this.error &&
       !this.stale
     ) {
-      const cached = this.cachedPage(query, true);
+      const cached = this.#cachedPage(query, true);
       if (cached && this.snapshot) {
-        this.lastQuery = query;
+        this.#lastQuery = query;
         if (cached !== this.snapshot.marketPage) {
           this.snapshot = { ...this.snapshot, marketPage: cached };
-          this.emit();
+          this.#emit();
         }
-        if (this.cachedPage(query)) return;
+        if (this.#cachedPage(query)) return;
         silent = true;
       }
     }
@@ -1664,62 +1671,66 @@ export class DesktopCatalog {
     // an explicit refresh starts a new read and revalidates both halves.
     let completedPage: MarketPage | undefined;
     const navigationPreview =
-      !force && query && this.previewNavigation?.key === marketQueryKey(query)
-        ? this.previewNavigation
+      !force && query && this.#previewNavigation?.key === marketQueryKey(query)
+        ? this.#previewNavigation
         : undefined;
     const work = async (signal: AbortSignal) => {
       // Independent host route: neither market nor cloud ledger can block native facts.
       if (!options.nativeChecked && (force || this.stale || !this.snapshot))
-        void this.readNativeInventory();
-      const startMutationVersion = this.mutationVersion;
-      if (query) this.lastQuery = query;
+        void this.#readNativeInventory();
+      const startMutationVersion = this.#mutationVersion;
+      if (query) this.#lastQuery = query;
       const marketQuery =
         !options.installationsOnly &&
         (query ??
           (this.stale ? this.snapshot?.marketPage?.query : undefined) ??
-          this.lastQuery);
+          this.#lastQuery);
       if (marketQuery) {
-        this.nativeChangesPending = false;
+        this.#nativeChangesPending = false;
         const recheckInstallations = force || this.stale || !this.snapshot;
-        if (!recheckInstallations && !selected && query) this.listRead = signal;
+        if (!recheckInstallations && !selected && query)
+          this.#listRead = signal;
         const cached =
-          !recheckInstallations && !selected && this.cachedPage(marketQuery);
+          !recheckInstallations && !selected && this.#cachedPage(marketQuery);
         // Validate current identity when recovering, even if the list request
         // would independently fail. Do not mask an account mismatch with a 503.
         const list = Promise.resolve(
           cached ||
             completedPage ||
             (!recheckInstallations && navigationPreview?.page) ||
-            this.packagesPage(marketQuery, signal),
+            this.#packagesPage(marketQuery, signal),
         );
         const market = list.then(async (page) => {
           if (cached || completedPage || signal.aborted) return page;
-          if (!this.snapshot && startMutationVersion === this.mutationVersion) {
-            this.preview = page;
-            this.emit();
+          if (
+            !this.snapshot &&
+            startMutationVersion === this.#mutationVersion
+          ) {
+            this.#preview = page;
+            this.#emit();
           }
           completedPage = {
             ...page,
-            summaries: await this.summaries(page.packages, signal),
+            summaries: await this.#summaries(page.packages, signal),
           };
           return completedPage;
         });
         // Let the list response reach the UI before cold native inventory can
         // occupy the host. Still attempt inventory if the list was denied/down.
         const inventory = () =>
-          this.readInstallations(signal).catch((error: unknown) => {
-            this.withdrawDeniedPreview(signal, error);
+          this.#readInstallations(signal).catch((error: unknown) => {
+            this.#withdrawDeniedPreview(signal, error);
             throw error;
           });
         const pair = await readInstallationsWithMarket(
           !recheckInstallations ? this.snapshot!.installations : inventory(),
           market,
         );
-        if (signal.aborted || this.mutationVersion !== startMutationVersion)
+        if (signal.aborted || this.#mutationVersion !== startMutationVersion)
           return;
-        this.clearPreview();
+        this.#clearPreview();
         if ('marketError' in pair) {
-          this.commitInstallationsDespiteMarket(
+          this.#commitInstallationsDespiteMarket(
             pair.installations,
             marketQuery,
             pair.marketError,
@@ -1737,7 +1748,7 @@ export class DesktopCatalog {
         );
         if (ambiguous.length) {
           try {
-            const resolved = await this.summaries(ambiguous, signal, true);
+            const resolved = await this.#summaries(ambiguous, signal, true);
             marketPage = {
               ...marketPage,
               summaries: new Map([...marketPage.summaries, ...resolved]),
@@ -1746,7 +1757,7 @@ export class DesktopCatalog {
             if (isHardCatalogFailure(error)) throw error;
             // Unresolved candidate remains unconfirmed, never installable by guess.
           }
-          if (signal.aborted || this.mutationVersion !== startMutationVersion)
+          if (signal.aborted || this.#mutationVersion !== startMutationVersion)
             return;
         }
         const current =
@@ -1758,13 +1769,13 @@ export class DesktopCatalog {
         let versionError: unknown;
         if (current) {
           try {
-            details = await this.readVersions(current, signal);
+            details = await this.#readVersions(current, signal);
           } catch (error) {
             if (isHardCatalogFailure(error)) throw error;
             versionError = error;
           }
         }
-        if (signal.aborted || this.mutationVersion !== startMutationVersion)
+        if (signal.aborted || this.#mutationVersion !== startMutationVersion)
           return;
         if (
           current &&
@@ -1783,8 +1794,8 @@ export class DesktopCatalog {
           ),
         });
         const shouldClearVersions = force || this.stale;
-        if (force || this.stale) this.marketPages.clear();
-        if (!cached) this.rememberPage(marketPage);
+        if (force || this.stale) this.#marketPages.clear();
+        if (!cached) this.#rememberPage(marketPage);
         this.stale = false;
         const next = {
           market: { plugin: byKind('plugin'), skill: byKind('skill') },
@@ -1792,12 +1803,12 @@ export class DesktopCatalog {
           installations,
         };
         if (!sameCatalogValue(this.snapshot, next)) {
-          if (shouldClearVersions) this.clearVersions();
-          if (current && details) this.rememberVersion(current.id, details);
+          if (shouldClearVersions) this.#clearVersions();
+          if (current && details) this.#rememberVersion(current.id, details);
           this.snapshot = next;
         }
-        this.readPluginSelection(installations);
-        if (this.waitingForPlugin) this.observePlugin();
+        this.#readPluginSelection(installations);
+        if (this.#waitingForPlugin) this.#observePlugin();
         if (current)
           this.versionFailure =
             versionError === undefined
@@ -1806,8 +1817,8 @@ export class DesktopCatalog {
         return;
       }
       if (options.installationsOnly) {
-        const installations = await this.readInstallations(signal);
-        if (signal.aborted || this.mutationVersion !== startMutationVersion)
+        const installations = await this.#readInstallations(signal);
+        if (signal.aborted || this.#mutationVersion !== startMutationVersion)
           return;
         const next = {
           ...(this.snapshot ?? {
@@ -1820,14 +1831,14 @@ export class DesktopCatalog {
         };
         this.stale = false;
         if (!sameCatalogValue(this.snapshot, next)) this.snapshot = next;
-        this.readPluginSelection(installations);
-        if (this.waitingForPlugin) this.observePlugin();
+        this.#readPluginSelection(installations);
+        if (this.#waitingForPlugin) this.#observePlugin();
         return;
       }
       const marketReads = await Promise.allSettled([
-        allPluginPackages((cursor) => this.packages('plugin', signal, cursor)),
-        this.packages('skill', signal),
-        this.readInstallations(signal),
+        allPluginPackages((cursor) => this.#packages('plugin', signal, cursor)),
+        this.#packages('skill', signal),
+        this.#readInstallations(signal),
       ]);
       const [pluginResult, skillResult, installationsResult] = marketReads;
       if (installationsResult.status === 'rejected') {
@@ -1844,7 +1855,7 @@ export class DesktopCatalog {
         if (marketFailures.some(isHardCatalogFailure))
           throw preferredCatalogFailure(marketFailures);
         if (signal.aborted) return;
-        this.commitInstallationsDespiteMarket(
+        this.#commitInstallationsDespiteMarket(
           installationsResult.value,
           undefined,
           preferredCatalogFailure(marketFailures),
@@ -1873,18 +1884,18 @@ export class DesktopCatalog {
       let details: VersionPage | undefined;
       try {
         [summaries, details] = await readTogether([
-          this.summaries(packages, signal),
-          current && this.readVersions(current, signal),
+          this.#summaries(packages, signal),
+          current && this.#readVersions(current, signal),
         ] as const);
       } catch (error) {
         // Packages + identity-checked installations already succeeded. Transient
         // summary/version failures must not discard inventory; hard auth still fails.
         if (isHardCatalogFailure(error)) throw error;
         if (signal.aborted) return;
-        this.commitInstallationsDespiteMarket(installations, undefined, error);
+        this.#commitInstallationsDespiteMarket(installations, undefined, error);
         return;
       }
-      if (signal.aborted || this.mutationVersion !== startMutationVersion)
+      if (signal.aborted || this.#mutationVersion !== startMutationVersion)
         return;
       this.stale = false;
       const next = {
@@ -1905,14 +1916,14 @@ export class DesktopCatalog {
         !sameCatalogValue(this.versions.get(current.id), details)
       )
         this.versions.set(current.id, details);
-      this.readPluginSelection(installations);
-      if (this.waitingForPlugin) this.observePlugin();
+      this.#readPluginSelection(installations);
+      if (this.#waitingForPlugin) this.#observePlugin();
     };
     await this.run(work, false, silent, options.view);
   }
 
   /** Keep identity-checked local inventory when only the market side is down. */
-  private commitInstallationsDespiteMarket(
+  #commitInstallationsDespiteMarket(
     installations: InstallationSnapshot,
     marketQuery?: MarketListQuery,
     marketError?: unknown,
@@ -1925,7 +1936,7 @@ export class DesktopCatalog {
     if (before) {
       // Keep the previous market page identity so query-scoped stale display and
       // alerts still work; pageFor() will not reuse it for a different query.
-      this.readPluginSelection(nextInstallations);
+      this.#readPluginSelection(nextInstallations);
       this.snapshot = { ...before, installations: nextInstallations };
     } else {
       const empty = (): Listing => ({ packages: [], summaries: new Map() });
@@ -1940,11 +1951,11 @@ export class DesktopCatalog {
         },
         installations: nextInstallations,
       };
-      this.readPluginSelection(nextInstallations);
+      this.#readPluginSelection(nextInstallations);
     }
-    if (this.waitingForPlugin) this.observePlugin();
+    if (this.#waitingForPlugin) this.#observePlugin();
     // Soft-fail the market read: retain presentation, fence writes, show alert.
-    if (marketError !== undefined) this.recordFailure(marketError);
+    if (marketError !== undefined) this.#recordFailure(marketError);
   }
 
   async more(kind: Kind) {
@@ -1952,11 +1963,11 @@ export class DesktopCatalog {
     const listing = before?.market[kind];
     if (!before || !listing?.cursor) return;
     await this.run(async (signal) => {
-      const next = await this.packages(kind, signal, listing.cursor);
+      const next = await this.#packages(kind, signal, listing.cursor);
       const packages = [...listing.packages, ...next.packages];
       if (new Set(packages.map((pack) => pack.id)).size !== packages.length)
         throw new Error('invalid');
-      const summaries = await this.summaries(next.packages, signal);
+      const summaries = await this.#summaries(next.packages, signal);
       if (signal.aborted || !this.snapshot) return;
       this.snapshot = {
         ...this.snapshot,
@@ -1972,7 +1983,7 @@ export class DesktopCatalog {
     });
   }
 
-  private async readVersions(
+  async #readVersions(
     pack: SkillPackage,
     signal: AbortSignal,
     cursor?: string,
@@ -1995,29 +2006,31 @@ export class DesktopCatalog {
   }
 
   async versionsFor(pack: SkillPackage, signal: AbortSignal, cursor?: string) {
-    if (this.lifetime.signal.aborted || !this.snapshot)
+    if (this.#lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     const existing = this.versions.get(pack.id);
-    const cachedAt = this.versionCachedAt.get(pack.id);
+    const cachedAt = this.#versionCachedAt.get(pack.id);
     const fresh =
       cachedAt === undefined || Date.now() - cachedAt < versionCacheMaxAge;
     const failed = this.versionFailure?.packageId === pack.id;
     if (
       !cursor &&
       existing &&
-      ((fresh && !failed) || this.stale || this.suspended)
+      ((fresh && !failed) || this.stale || this.#suspended)
     )
       return existing;
-    if (this.stale || this.suspended) throw new Error('unavailable');
+    if (this.stale || this.#suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
     const active = AbortSignal.any([
       signal,
-      this.lifetime.signal,
-      this.session.signal,
+      this.#lifetime.signal,
+      this.#session.signal,
     ]);
-    const result = await this.readVersions(pack, active, cursor).finally(() => {
-      active.throwIfAborted();
-    });
+    const result = await this.#readVersions(pack, active, cursor).finally(
+      () => {
+        active.throwIfAborted();
+      },
+    );
     if (cursor) {
       if (current !== this.snapshot?.market)
         throw new DOMException(
@@ -2025,7 +2038,7 @@ export class DesktopCatalog {
           'AbortError',
         );
     } else if (current === this.snapshot?.market) {
-      this.rememberVersion(pack.id, result);
+      this.#rememberVersion(pack.id, result);
       if (this.versionFailure?.packageId === pack.id)
         this.versionFailure = undefined;
     }
@@ -2052,8 +2065,8 @@ export class DesktopCatalog {
           : item;
       const listing = this.snapshot.market.plugin;
       const marketPage = this.snapshot.marketPage;
-      this.marketPages.clear();
-      this.refreshes.clear();
+      this.#marketPages.clear();
+      this.#refreshes.clear();
       this.snapshot = {
         ...this.snapshot,
         market: {
@@ -2072,17 +2085,17 @@ export class DesktopCatalog {
       };
       return true;
     });
-    if (changed && this.lastQuery) await this.refresh(selected);
+    if (changed && this.#lastQuery) await this.refresh(selected);
   }
 
   async act<T extends Action>(body: T, kind: Kind) {
-    if (kind === 'plugin' && this.pendingPlugins.has(body.packageId))
+    if (kind === 'plugin' && this.#pendingPlugins.has(body.packageId))
       throw new Error('unavailable');
     return this.mutate(async (signal) => {
       const request =
         kind === 'plugin'
           ? (() => {
-              const released = this.releasedPluginRequest;
+              const released = this.#releasedPluginRequest;
               const sameSelection =
                 !!released?.key && samePluginSelection(released, body);
               const next = sameSelection
@@ -2091,11 +2104,11 @@ export class DesktopCatalog {
               // Consuming the same selection clears the retained identity.
               // A different plugin action must not drop it: a later retry of
               // the uncertain install still needs the original idempotency key.
-              if (sameSelection) this.releasedPluginRequest = undefined;
-              this.pendingPlugins.set(body.packageId, next);
-              this.observePlugin();
-              this.schedulePluginPoll();
-              this.emit();
+              if (sameSelection) this.#releasedPluginRequest = undefined;
+              this.#pendingPlugins.set(body.packageId, next);
+              this.#observePlugin();
+              this.#schedulePluginPoll();
+              this.#emit();
               return next;
             })()
           : body;
@@ -2108,7 +2121,7 @@ export class DesktopCatalog {
           this.scope,
         );
         if (!signal.aborted) {
-          this.marketPages.clear();
+          this.#marketPages.clear();
           if (result.installation) {
             validateInstallations({ items: [result.installation] });
             if (
@@ -2120,8 +2133,8 @@ export class DesktopCatalog {
             )
               throw new Error('invalid');
             this.updateInstallation(result.installation);
-            this.readPluginSelection({ items: [result.installation] });
-            if (kind === 'skill') void this.readNativeInventory(true);
+            this.#readPluginSelection({ items: [result.installation] });
+            if (kind === 'skill') void this.#readNativeInventory(true);
             if (
               kind === 'skill' &&
               (result.installation.state === 'pending_restart' ||
@@ -2129,15 +2142,15 @@ export class DesktopCatalog {
                   ['install', 'enable'].includes(body.action ?? ''))) &&
               !result.installation.activationRestart
             )
-              this.startSkillPoll();
+              this.#startSkillPoll();
           }
           if (kind === 'plugin' && result.confirmationRequired) {
-            this.pendingPlugins.delete(body.packageId);
+            this.#pendingPlugins.delete(body.packageId);
             if (
-              this.releasedPluginRequest &&
-              samePluginSelection(this.releasedPluginRequest, request)
+              this.#releasedPluginRequest &&
+              samePluginSelection(this.#releasedPluginRequest, request)
             )
-              this.releasedPluginRequest = undefined;
+              this.#releasedPluginRequest = undefined;
           }
         }
         return result;
@@ -2152,15 +2165,15 @@ export class DesktopCatalog {
             (status === undefined || status === 408 || status >= 500)
           ) {
             // A lost response can still commit the selection. Keep polling by exact version.
-            this.observePlugin(this.pluginOperation ? 300000 : 30000);
+            this.#observePlugin(this.pluginOperation ? 300000 : 30000);
             return { awaitingResult: true };
           }
-          this.pendingPlugins.delete(body.packageId);
+          this.#pendingPlugins.delete(body.packageId);
           if (
-            this.releasedPluginRequest &&
-            samePluginSelection(this.releasedPluginRequest, request)
+            this.#releasedPluginRequest &&
+            samePluginSelection(this.#releasedPluginRequest, request)
           )
-            this.releasedPluginRequest = undefined;
+            this.#releasedPluginRequest = undefined;
         }
         throw error;
       }
@@ -2168,40 +2181,43 @@ export class DesktopCatalog {
   }
 
   private async mutate<T>(work: (signal: AbortSignal) => Promise<T>) {
-    const signal = AbortSignal.any([this.lifetime.signal, this.session.signal]);
-    if (this.suspended || this.mutating || signal.aborted)
+    const signal = AbortSignal.any([
+      this.#lifetime.signal,
+      this.#session.signal,
+    ]);
+    if (this.#suspended || this.mutating || signal.aborted)
       throw new Error('unavailable');
-    if (this.syncReason === 'host_busy' || (this.stale && this.busyNative))
+    if (this.syncReason === 'host_busy' || (this.stale && this.#busyNative))
       throw new ResourceDiagnosticError('host_busy');
-    this.mutationVersion++;
+    this.#mutationVersion++;
     this.readOperation?.abort();
     this.mutating = true;
     this.error = undefined;
-    this.emit();
+    this.#emit();
     try {
       return await work(signal);
     } catch (error) {
       if (!signal.aborted) {
         if (isCatalogAccessError(error)) this.rejectAccess(error);
-        else if (isHostBusy(error)) this.busy();
+        else if (isHostBusy(error)) this.#busy();
       }
       throw error;
     } finally {
       this.mutating = false;
       this.scheduleSync();
-      this.scheduleSkillPoll();
-      if (!this.pendingPlugin && !this.waitingForPlugin)
+      this.#scheduleSkillPoll();
+      if (!this.#pendingPlugin && !this.#waitingForPlugin)
         this.pluginOperation = undefined;
-      this.schedulePluginPoll();
-      const next = this.queuedWork;
-      this.queuedWork = undefined;
-      this.emit();
+      this.#schedulePluginPoll();
+      const next = this.#queuedWork;
+      this.#queuedWork = undefined;
+      this.#emit();
       if (next) void this.run(next.work, false, next.silent, next.view);
     }
   }
 
   updateInstallation(row: SkillInstallation) {
-    if (!this.snapshot || this.lifetime.signal.aborted) return;
+    if (!this.snapshot || this.#lifetime.signal.aborted) return;
     const { installations } = this.snapshot;
     this.snapshot = {
       ...this.snapshot,
@@ -2217,6 +2233,6 @@ export class DesktopCatalog {
         ],
       },
     };
-    this.emit();
+    this.#emit();
   }
 }
