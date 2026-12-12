@@ -78,6 +78,14 @@ export function createLocalUacIdentity(options) {
   /** @type {string|undefined} */ let ssoDiagnostic;
   /** @type {string|undefined} */ let configurationDiagnostic;
   /** @type {Promise<boolean>|undefined} */ let ssoInflight;
+  // Startup probes never grant access from the sealed file alone. Retry only
+  // sources which returned a transient failure, in their original priority.
+  let retrySaved = false,
+    retriesStopped = false;
+  /** @type {string|undefined} */ let retrySsoEmployee;
+  let startupAttempts = 0;
+  /** @type {any} */ let startupTimer;
+  /** @type {Promise<void>|undefined} */ let startupWork;
   let closed = false;
   let operations = Promise.resolve();
   /** Serializes session file writes and clears so logout cannot race a late persist. */
@@ -165,16 +173,19 @@ export function createLocalUacIdentity(options) {
   }
 
   async function restorePersistedSession() {
-    if (closed || !key || !adapter || !owner || session) return false;
+    if (!canRetryStartup() || !key || !adapter || !owner) return false;
     let raw;
     try {
       const stat = await lstat(sessionPath);
+      if (!canRetryStartup()) return false;
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) {
         await clearPersistedSession();
         return false;
       }
       raw = await readFile(sessionPath, 'utf8');
+      if (!canRetryStartup()) return false;
     } catch (error) {
+      if (!canRetryStartup()) return false;
       if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT')
         await clearPersistedSession();
       return false;
@@ -205,12 +216,12 @@ export function createLocalUacIdentity(options) {
         token: saved.token,
         clientIP: typeof saved.clientIP === 'string' ? saved.clientIP : '',
       });
-      if (closed || session) return Boolean(session);
+      if (!canRetryStartup()) return Boolean(session);
       if (!verified.success) {
-        if (verified.failureClass !== 'upstream_fault')
-          await clearPersistedSession();
+        retrySaved = verified.failureClass === 'upstream_fault';
+        if (!retrySaved) await clearPersistedSession();
         emit('INFO', 'session', {
-          result: 'restore_rejected',
+          result: retrySaved ? 'restore_deferred' : 'restore_rejected',
           reason: verified.failureClass ?? 'token_rejected',
           correlationId,
         });
@@ -230,7 +241,7 @@ export function createLocalUacIdentity(options) {
           'login_info',
         )
         .catch(() => ({ available: false }));
-      if (closed || session) return Boolean(session);
+      if (!canRetryStartup()) return Boolean(session);
       const at = now();
       const department =
         deptResult?.available && deptResult.department
@@ -338,13 +349,75 @@ export function createLocalUacIdentity(options) {
       emit('ERROR', 'storage', { result: 'unavailable' });
     }
   })();
-  void ready.then(trySsoInternal).catch(() => {});
+  void ready
+    .then(() => trySsoInternal())
+    .finally(scheduleStartup)
+    .catch(() => {});
+
+  function canRetryStartup() {
+    return !retriesStopped && canUseStartupSso();
+  }
+
+  function stopStartupRetries() {
+    retriesStopped = true;
+    clearTimer(startupTimer);
+    // Preserve the initial browser SSO / QR race, but a later background
+    // retry cannot supersede a new explicit login even after QR cancellation.
+    if (startupAttempts) startupSsoObsolete = true;
+  }
+
+  function scheduleStartup() {
+    if (!canRetryStartup() || !(retrySaved || retrySsoEmployee)) return;
+    const base = Math.min(
+      30000,
+      (config.revalidation.retryIntervalSeconds ?? 30) * 1000,
+    );
+    let remaining = Math.ceil(
+      Math.min(120000, base * 2 ** Math.min(startupAttempts, 6)) *
+        (0.5 + Math.random() / 2),
+    );
+    // Short local checkpoints detect suspend even on clocks whose timers
+    // pause while asleep. No HTTP on these checkpoints. Stagger resumed peers.
+    let settling = false;
+    function arm() {
+      const delay = Math.min(10000, remaining);
+      const planned = now() + delay;
+      startupTimer = setTimer(() => {
+        if (!canRetryStartup()) return;
+        const late = now() - planned;
+        if (!settling && late > 30000) {
+          settling = true;
+          remaining = 1000 + Math.floor(Math.random() * 3000);
+        } else remaining -= delay + Math.max(0, late);
+        if (remaining > 0) return arm();
+        startupAttempts++;
+        startupWork = retryStartup()
+          .catch(() => {})
+          .finally(scheduleStartup);
+        return startupWork;
+      }, delay);
+    }
+    arm();
+  }
+
+  async function retryStartup() {
+    if (retrySaved) {
+      retrySaved = false;
+      await restorePersistedSession();
+    }
+    if (retrySsoEmployee && canRetryStartup()) {
+      const expected = retrySsoEmployee;
+      retrySsoEmployee = undefined;
+      await trySsoInternal(expected);
+    }
+  }
 
   function canUseStartupSso() {
     return !closed && !session && !ssoSuppressed && !startupSsoObsolete;
   }
-  /** Local browser SSO never blocks QR login; only fixed diagnostic reasons leave it. */
-  async function trySsoInternal() {
+  /** Local browser SSO never blocks QR login; only fixed diagnostic reasons leave it.
+   * @param {string} [expectedEmployee] */
+  async function trySsoInternal(expectedEmployee) {
     if (availability !== 'ready' || !canUseStartupSso()) return !!session;
     const spec = adapter?.ssoCookieSpec?.();
     if (!spec) {
@@ -401,6 +474,8 @@ export function createLocalUacIdentity(options) {
           return false;
         }
         if (owner && fold(owner.empNo) !== fold(cred.empNo)) return false;
+        if (expectedEmployee && expectedEmployee !== fold(cred.empNo))
+          return false;
         emit('INFO', 'sso', {
           phase: 'start',
           source: cred.source,
@@ -413,6 +488,8 @@ export function createLocalUacIdentity(options) {
         });
         if (!canUseStartupSso()) return !!session;
         if (!verified.success) {
+          if (verified.failureClass === 'upstream_fault')
+            retrySsoEmployee = fold(cred.empNo);
           ssoDiagnostic =
             verified.failureClass === 'upstream_fault'
               ? uacTransportReason({ code: verified.faultReason })
@@ -681,6 +758,7 @@ export function createLocalUacIdentity(options) {
       emit('WARN', 'challenge', { result: 'invalid', correlationId });
       throw failure('unavailable');
     }
+    stopStartupRetries();
     challenge = {
       id: randomUUID(),
       coordinates,
@@ -870,11 +948,13 @@ export function createLocalUacIdentity(options) {
   }
 
   async function logout() {
+    // Fence even an initial restore that is still awaiting the provider.
+    ssoSuppressed = true;
+    stopStartupRetries();
     await ready;
     return mutate(async () => {
       if (closed || availability !== 'ready') throw failure('unavailable');
       challenge = undefined;
-      ssoSuppressed = true;
       try {
         if (session) await signOut('user_logout', randomUUID());
         else {
@@ -923,11 +1003,13 @@ export function createLocalUacIdentity(options) {
     logout,
     async close() {
       closed = true;
+      stopStartupRetries();
       notifyIdentity();
       identityListeners.clear();
       challenge = undefined;
       clearTimer(timer);
       await ready;
+      await startupWork;
       await ssoInflight?.catch(() => {});
       await operations;
       await sessionDisk;

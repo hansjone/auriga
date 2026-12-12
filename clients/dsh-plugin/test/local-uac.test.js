@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { atomicWriteJson } from '../src/local/utils/atomic-write.js';
 import {
   loadOrCreateSecretKey,
@@ -574,6 +575,118 @@ test('local UAC: revalidation survives an outage beyond the fast retry budget, b
   );
   await afterLogout.close();
 });
+
+test('local UAC: logout during the first live restore never exposes a temporary identity', async (t) => {
+  const env = await setup(t);
+  await loginFlow(env);
+  await env.identity.close();
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  env.upstream.script.verify = [
+    async () => {
+      entered.resolve();
+      await release.promise;
+      return ok('A1001');
+    },
+  ];
+  const identity = env.make();
+  let published = false;
+  identity.subscribe(() => {
+    if (identity.proofCredentials()) published = true;
+  });
+  await entered.promise;
+  const logout = identity.logout();
+  release.resolve();
+  await logout;
+  assert.equal(published, false);
+  assert.equal(identity.status().state, 'signed_out');
+  assert.equal(env.time.pending(), 0);
+  await identity.close();
+});
+
+async function interruptedStartup(t) {
+  const env = await setup(t);
+  await loginFlow(env);
+  await env.identity.close();
+  env.upstream.script.verify = [{ status: 502, body: {} }];
+  const identity = env.make();
+  t.after(() => identity.close());
+  await identity.ready;
+  await nextTurn();
+  assert.equal(identity.status().state, 'signed_out');
+  assert.equal(identity.credentials(), null);
+  assert.equal(identity.proofCredentials(), null);
+  assert.equal(env.time.pending(), 1);
+  return { ...env, identity };
+}
+
+test('local UAC: startup outage retries the sealed session without releasing unverified credentials', async (t) => {
+  const env = await interruptedStartup(t);
+  const calls = env.upstream.calls.length;
+  await env.time.advance(1000);
+  assert.equal(env.upstream.calls.length, calls);
+  await env.time.advance(29000);
+  assert.equal(env.upstream.calls.length, calls + 1);
+  assert.equal(env.identity.proofCredentials(), null);
+  env.upstream.script.verify = [ok('A1001', 'fresh-after-outage')];
+  for (let i = 0; i < 6 && !env.identity.credentials(); ++i)
+    await env.time.advance(10000);
+  assert.equal(env.identity.credentials()?.token, 'fresh-after-outage');
+  assert.equal(env.time.pending(), 1, 'keep only normal revalidation');
+  await env.identity.close();
+  assert.equal(env.time.pending(), 0);
+});
+
+test('local UAC: resume from suspend staggers recovery without waiting for the full retry period', async (t) => {
+  const env = await interruptedStartup(t);
+  env.upstream.script.verify = [ok('A1001', 'after-wake')];
+  await env.time.advance(3600000);
+  assert.equal(env.identity.credentials(), null);
+  await env.time.advance(4000);
+  assert.equal(env.identity.credentials()?.token, 'after-wake');
+  await env.identity.close();
+});
+
+test('local UAC: a definitive rejection on startup retry retires the saved credential', async (t) => {
+  const env = await interruptedStartup(t);
+  env.upstream.script.verify = [ok('B2002')];
+  await env.time.advance(30000);
+  assert.equal(env.time.pending(), 0);
+  assert.equal(env.identity.proofCredentials(), null);
+  await env.identity.close();
+  env.upstream.script.verify = [ok('A1001')];
+  const next = env.make();
+  await next.ready;
+  assert.equal(next.status().state, 'signed_out');
+  await next.close();
+});
+
+for (const action of ['logout', 'start', 'close'])
+  test(
+    'local UAC: delayed startup retry cannot override ' + action,
+    async (t) => {
+      const env = await interruptedStartup(t);
+      const entered = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      env.upstream.script.verify = [
+        async () => {
+          entered.resolve();
+          await release.promise;
+          return ok('A1001');
+        },
+      ];
+      const checking = env.time.advance(30000);
+      await entered.promise;
+      const command = env.identity[action]();
+      if (action !== 'close') await command;
+      release.resolve();
+      await Promise.all([command, checking]);
+      assert.equal(env.time.pending(), 0);
+      assert.equal(env.identity.proofCredentials(), null);
+      if (action === 'start')
+        assert.equal(env.identity.status().challenge.state, 'waiting');
+    },
+  );
 
 test('local UAC: logout clears a retained session after restore upstream fault', async (t) => {
   const env = await setup(t);
