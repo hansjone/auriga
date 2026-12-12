@@ -89,6 +89,10 @@ const codeReasons = new Map([
   ['desktop.smoke_failed', 'update_smoke_failed'],
   ['desktop.https_migration_failed', 'https_migration_failed'],
   ['desktop.https_identity_mismatch', 'https_identity_mismatch'],
+  ['desktop.strict_proxy_invalid', 'strict_proxy_invalid'],
+  ['desktop.strict_proxy_unavailable', 'strict_proxy_unavailable'],
+  ['desktop.strict_proxy_port', 'strict_proxy_port'],
+  ['desktop.strict_proxy_restart', 'strict_proxy_restart'],
 ]);
 // Exact literals from the runtime and older installed Supervisors. The input
 // text selects a constant; none of the text itself goes to the sink.

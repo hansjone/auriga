@@ -2,6 +2,7 @@
 import { Buffer } from 'node:buffer';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { requestPinnedEnterpriseHttps } from '../enterprise.js';
+import { strictProxyPort } from '../enterprise-proxy.js';
 
 export { MAX_ENTERPRISE_BODY as MAX_BODY } from '../enterprise.js';
 
@@ -69,7 +70,7 @@ function literalAddress(value) {
 
 /**
  * Private destinations are checked against both the configured origin and the
- * actually resolved socket address. No redirect, retry, cookie jar or proxy.
+ * actually resolved socket address. No redirect, retry or cookie jar.
  * @param {any} settings private adapter settings
  * @param {{lookup?:(host:string)=>Promise<{address:string,family:number}[]>}} [options]
  */
@@ -130,16 +131,24 @@ export function createUacHttp(settings, options = {}) {
     const allowed = destinations.get(originKey(url));
     const host = url.hostname.replace(/^\[|\]$/g, '');
     const literal = parseIpAddress(host);
+    // Only unpinned destinations may delegate name resolution to the proxy.
+    // Without a trusted resolver for an allowlisted name, refuse the request.
+    const strict = strictProxyPort() !== undefined;
+    if (strict && allowed && !literal && !options.lookup)
+      throw rejected('dns_unavailable');
+    const remote = strict && !allowed && !literal;
     /** @type {{address:string,family:number}[]} */
-    const resolved = literal
-      ? [literal]
-      : await new Promise((done, fail) => {
-          const cancelled = () => fail(rejected('dns_unavailable'));
-          signal.addEventListener('abort', cancelled, { once: true });
-          void resolve(host)
-            .then(done, () => fail(rejected('dns_unavailable')))
-            .finally(() => signal.removeEventListener('abort', cancelled));
-        });
+    const resolved = remote
+      ? []
+      : literal
+        ? [literal]
+        : await new Promise((done, fail) => {
+            const cancelled = () => fail(rejected('dns_unavailable'));
+            signal.addEventListener('abort', cancelled, { once: true });
+            void resolve(host)
+              .then(done, () => fail(rejected('dns_unavailable')))
+              .finally(() => signal.removeEventListener('abort', cancelled));
+          });
     const checked = resolved.map(({ address, family }) => {
       const ip = parseIpAddress(address);
       if (!ip || ip.family !== family || (allowed && !allowed.has(ip.address)))
@@ -147,7 +156,7 @@ export function createUacHttp(settings, options = {}) {
       return ip;
     });
     const pinned = checked[0];
-    if (!pinned) throw rejected('dns_unavailable');
+    if (!pinned && !remote) throw rejected('dns_unavailable');
     const payload = Buffer.from(JSON.stringify(body), 'utf8');
     const response = await requestPinnedEnterpriseHttps(url, pinned, {
       method: 'POST',

@@ -96,6 +96,26 @@ test('settings proxy endpoints save, redact, reset, and reject invalid inputs', 
     assert.equal(bad.status, 400);
     assert.equal((await bad.json()).reason, 'invalidProxyUrl');
 
+    // A UI-only controller cannot install an OS boundary. Reject activation
+    // without changing the previous proxy or implying a protected session.
+    for (const [globalProxy, reason] of [
+      ['http://proxy.example.test:8080', 'strictProxyAddress'],
+      ['http://127.0.0.1:7890', 'strictProxyUnavailable'],
+    ]) {
+      const strict = await globalThis.fetch(
+        srv.baseUrl + '/auriga/settings/proxy',
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ mode: 'strict', globalProxy }),
+        },
+      );
+      assert.equal(strict.status, 400);
+      assert.equal((await strict.json()).reason, reason);
+      assert.equal(proxyCtrl.snapshot().mode, 'proxy');
+      assert.equal(proxyCtrl.snapshot().strictActive, false);
+    }
+
     // 4. Save valid user override with per-domain rule and masked credentials
     const savedRes = await globalThis.fetch(
       `${srv.baseUrl}/auriga/settings/proxy`,

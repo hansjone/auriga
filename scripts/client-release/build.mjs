@@ -31,7 +31,7 @@ import { sign, generateKeyPairSync } from 'node:crypto';
 import { parse as parseVersion } from '../../clients/installer/runtime/semver-lite.mjs';
 import {
   readBoundedJsonFile,
-  validateProxyConfig,
+  validateBundledProxyConfig,
 } from '../../clients/installer/runtime/network-proxy.mjs';
 import {
   validateResourceRoots,
@@ -204,9 +204,7 @@ export function validateBuildOptions(o) {
   }
   if (o['default-proxy-file']) {
     physical(o['default-proxy-file']);
-    validateProxyConfig(readBoundedJsonFile(o['default-proxy-file']), null, {
-      allowCredentials: false,
-    });
+    validateBundledProxyConfig(readBoundedJsonFile(o['default-proxy-file']));
   }
   return unsigned;
 }

@@ -196,7 +196,7 @@ const messages = {
     retry: '重试',
     proxyTitle: '网络代理',
     proxyHint:
-      '默认忽略操作系统代理，所有网络请求、自动升级与工具子进程均受此处控制。',
+      '配置客户端和更新服务的网络出口。系统浏览器和其他应用沿用自己的网络设置。',
     proxySourceBundled: '当前使用安装包内置默认配置',
     proxySourceUser: '当前使用自定义配置',
     proxySourceBuiltin: '当前使用默认直连配置',
@@ -204,6 +204,24 @@ const messages = {
     proxyMode: '代理模式',
     proxyModeDirect: '直连（不使用系统代理）',
     proxyModeCustom: '自定义代理',
+    proxyEnforce: '系统级强制执行',
+    proxyEnforceUnavailable:
+      '当前版本尚未在此系统开放强制执行。自定义代理和分流规则仍可使用。',
+    proxyEnforceOff: '关闭时，只有支持代理的工具会遵守分流规则。',
+    proxyStrictHint:
+      '全局代理必填。所有代理地址都须使用 HTTP 或 HTTPS 和 IP 地址。',
+    proxyStrictScope:
+      '重启后，DSH 和它启动的工具只能通过客户端分流。无法使用代理的工具可能无法联网。',
+    proxyStrictOrder:
+      '按顺序使用首条匹配的规则，再检查直连例外，其余走全局代理。直连域名由本机解析，代理故障不会自动改为直连。',
+    proxyStrictExceptions: '直连例外',
+    proxyStrictOn: '系统级强制执行已生效，仅允许规则和例外指定的直连。',
+    strictProxyRestart:
+      '代理设置已更改，请完全退出并重新打开客户端后再测试。新设置尚未生效。',
+    strictProxyUnavailable:
+      '系统隔离组件不可用，未保存更改。请检查客户端组件和系统权限。',
+    strictProxyAddress:
+      '请用 IP 地址填写全局代理和规则中的代理，例如 http://127.0.0.1:7890。',
     proxyGlobal: '全局代理地址',
     proxyGlobalPlaceholder: 'http://127.0.0.1:7890',
     proxyGlobalHint: '留空则仅按域名规则代理',
@@ -442,7 +460,7 @@ const messages = {
     retry: 'Retry',
     proxyTitle: 'Network proxy',
     proxyHint:
-      'System proxy is ignored by default. All requests, auto-updates, and tool subprocesses follow this configuration.',
+      'Configure network access for the client and updates. Your browser and other apps keep their own settings.',
     proxySourceBundled: 'Using installer bundled default',
     proxySourceUser: 'Using custom configuration',
     proxySourceBuiltin: 'Using built-in direct mode',
@@ -451,6 +469,25 @@ const messages = {
     proxyMode: 'Mode',
     proxyModeDirect: 'Direct (ignore system proxy)',
     proxyModeCustom: 'Custom proxy',
+    proxyEnforce: 'Enforce at the OS level',
+    proxyEnforceUnavailable:
+      'OS enforcement is unavailable on this platform in this version. Custom proxy and routing rules are still available.',
+    proxyEnforceOff: 'When off, only proxy-aware tools follow these rules.',
+    proxyStrictHint:
+      'A global proxy is required. Use HTTP or HTTPS and an IP address for each proxy.',
+    proxyStrictScope:
+      'After restart, DSH and its tools must use the desktop router. Tools without proxy support may lose network access.',
+    proxyStrictOrder:
+      'The first matching rule wins, then direct exceptions, then the global proxy. Direct domains are resolved locally. Proxy failures never trigger direct access.',
+    proxyStrictExceptions: 'Direct exceptions',
+    proxyStrictOn:
+      'OS enforcement is active. Only explicit rules and exceptions allow direct access.',
+    strictProxyRestart:
+      'Changes are pending. Quit and reopen the desktop app before testing.',
+    strictProxyUnavailable:
+      'Network isolation is unavailable. No changes were saved. Check the desktop components and permissions.',
+    strictProxyAddress:
+      'Use an IP address for the global and per-rule proxies, for example http://127.0.0.1:7890.',
     proxyGlobal: 'Global proxy URL',
     proxyGlobalPlaceholder: 'http://127.0.0.1:7890',
     proxyGlobalHint: 'Leave empty to use domain rules only',
@@ -803,7 +840,11 @@ export function createSettingsView(
       onTest,
     },
   ) {
-    const [mode, setMode] = React.useState(proxy.mode ?? 'direct');
+    const [mode, setMode] = React.useState(
+      proxy.mode === 'strict' ? 'proxy' : (proxy.mode ?? 'direct'),
+    );
+    const [enforced, setEnforced] = React.useState(proxy.mode === 'strict');
+    const strict = mode === 'proxy' && enforced;
     const [globalProxy, setGlobalProxy] = React.useState(
       proxy.globalProxy ?? '',
     );
@@ -828,7 +869,8 @@ export function createSettingsView(
     React.useEffect(() => {
       if (dirty || proxyFingerprint === lastSyncedRef.current) return;
       lastSyncedRef.current = proxyFingerprint;
-      setMode(proxy.mode ?? 'direct');
+      setMode(proxy.mode === 'strict' ? 'proxy' : (proxy.mode ?? 'direct'));
+      setEnforced(proxy.mode === 'strict');
       setGlobalProxy(proxy.globalProxy ?? '');
       setNoProxyText((proxy.noProxy ?? []).join(', '));
       setRules((proxy.rules ?? []).map((/** @type {any} */ r) => ({ ...r })));
@@ -876,7 +918,7 @@ export function createSettingsView(
 
     const buildPayload = () => ({
       schemaVersion: 1,
-      mode,
+      mode: strict ? 'strict' : mode,
       globalProxy: globalProxy.trim(),
       noProxy: noProxyText
         .split(/[\n,]/)
@@ -959,14 +1001,16 @@ export function createSettingsView(
           icon: 'Globe',
           title: t.proxyTitle,
           description: t.proxyHint,
-          status: h(StatusIndicator, {
-            tone: proxy.degraded ? 'warn' : 'idle',
-            label: sourceLabel,
-          }),
-          notice: proxy.degraded
-            ? h(SettingStatus, { tone: 'warn' }, t.proxyDegraded)
-            : null,
-          footer: dirty ? h('span', { role: 'status' }, t.proxyUnsaved) : null,
+          notice: proxy.restartRequired
+            ? h(SettingStatus, { tone: 'warn' }, t.strictProxyRestart)
+            : proxy.strictActive
+              ? h(SettingStatus, { tone: 'default' }, t.proxyStrictOn)
+              : proxy.degraded
+                ? h(SettingStatus, { tone: 'warn' }, t.proxyDegraded)
+                : null,
+          footer: dirty
+            ? h('span', { role: 'status' }, t.proxyUnsaved)
+            : h('span', null, sourceLabel),
           actions: [
             canReset
               ? h(
@@ -990,7 +1034,7 @@ export function createSettingsView(
               {
                 key: 'save',
                 primary: true,
-                disabled: busy || !dirty,
+                disabled: busy || !dirty || (strict && !globalProxy.trim()),
                 onClick: async () => {
                   const saved = await onSave(buildPayload());
                   if (saved) {
@@ -1015,6 +1059,7 @@ export function createSettingsView(
             ],
             onChange: (/** @type {string} */ next) => {
               setDirty(true);
+              setTestResult(null);
               setMode(next);
             },
           }),
@@ -1023,6 +1068,26 @@ export function createSettingsView(
           h(
             React.Fragment,
             null,
+            h(SettingRow, {
+              label: t.proxyEnforce,
+              description:
+                proxy.strictPlatformSupported === false
+                  ? t.proxyEnforceUnavailable
+                  : strict
+                    ? t.proxyStrictScope
+                    : t.proxyEnforceOff,
+              control: h(SettingSwitch, {
+                'aria-label': t.proxyEnforce,
+                checked: strict,
+                disabled:
+                  busy || (!strict && proxy.strictPlatformSupported === false),
+                onChange: (/** @type {boolean} */ enabled) => {
+                  setDirty(true);
+                  setTestResult(null);
+                  setEnforced(enabled);
+                },
+              }),
+            }),
             h(
               'div',
               { className: 'auriga-settings-card-group' },
@@ -1044,7 +1109,7 @@ export function createSettingsView(
               h(
                 'div',
                 { className: 'auriga-settings-card-group-hint' },
-                t.proxyGlobalHint,
+                strict ? t.proxyStrictHint : t.proxyGlobalHint,
               ),
             ),
             h(
@@ -1053,12 +1118,12 @@ export function createSettingsView(
               h(
                 'div',
                 { className: 'auriga-settings-card-group-label' },
-                t.proxyNoProxy,
+                strict ? t.proxyStrictExceptions : t.proxyNoProxy,
               ),
               h(SettingInput, {
                 multiline: true,
                 rows: 2,
-                'aria-label': t.proxyNoProxy,
+                'aria-label': strict ? t.proxyStrictExceptions : t.proxyNoProxy,
                 value: noProxyText,
                 placeholder: t.proxyNoProxyPlaceholder,
                 disabled: busy,
@@ -1070,10 +1135,16 @@ export function createSettingsView(
               h(
                 'div',
                 { className: 'auriga-settings-card-group-hint' },
-                t.proxyBuiltinNoProxy +
-                  (
-                    proxy.builtinNoProxy ?? ['localhost', '127.0.0.1', '::1']
-                  ).join(', '),
+                strict
+                  ? t.proxyStrictOrder
+                  : t.proxyBuiltinNoProxy +
+                      (
+                        proxy.builtinNoProxy ?? [
+                          'localhost',
+                          '127.0.0.1',
+                          '::1',
+                        ]
+                      ).join(', '),
               ),
             ),
             h(
@@ -1209,7 +1280,8 @@ export function createSettingsView(
             SettingAction,
             {
               primary: true,
-              disabled: busy || testing || !testUrl.trim(),
+              disabled:
+                busy || testing || proxy.restartRequired || !testUrl.trim(),
               onClick: async () => {
                 setTesting(true);
                 setTestResult(null);
@@ -2489,7 +2561,7 @@ export function createSettingsView(
                   const next = await call('auriga/settings/proxy', payload);
                   stateSeqRef.current += 1;
                   setState(next);
-                  setNotice(t.saved);
+                  setNotice(next.proxy?.restartRequired ? '' : t.saved);
                   ok = true;
                 });
               } finally {
@@ -2505,7 +2577,9 @@ export function createSettingsView(
                   const next = await call('auriga/settings/proxy/reset', {});
                   stateSeqRef.current += 1;
                   setState(next);
-                  setNotice(t.proxyResetDone);
+                  setNotice(
+                    next.proxy?.restartRequired ? '' : t.proxyResetDone,
+                  );
                   ok = true;
                 });
               } finally {

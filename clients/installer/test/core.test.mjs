@@ -12,6 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, parse, resolve } from 'node:path';
 import {
@@ -31,6 +33,7 @@ import {
 import { buildPayload, tempBase } from './helpers.mjs';
 import { DESKTOP_CORE_DIR, verifyPackage } from '../runtime/verify.mjs';
 import { classifyLaunchError } from '../runtime/launch-log.mjs';
+import { createProxyConfigStore } from '../runtime/network-proxy.mjs';
 
 const noSmoke = () => {};
 
@@ -576,6 +579,108 @@ test('first install failing leaves no pointers, profile or version behind', (t) 
 });
 
 // ---------------------------------------------------------------- rollback
+
+test('system enforcement prevents rollback or install of a same-layout legacy launcher until disabled', (t) => {
+  const f = fixture(t);
+  const older = { name: 'old', pluginVersion: '1.0.0', isolated: true };
+  const a = put(f, older);
+  const b = put(f, {
+    name: 'guarded',
+    pluginVersion: '2.0.0',
+    isolated: true,
+    strictGuard: true,
+  });
+  const store = createProxyConfigStore({ dataHome: f.dataHome });
+  const custom = {
+    mode: 'proxy',
+    globalProxy: 'http://127.0.0.1:7890',
+    rules: [{ pattern: '*.corp.example', action: 'direct' }],
+    noProxy: ['192.0.2.0/24'],
+  };
+  const previousProxy = store.save(custom);
+  store.save({ ...previousProxy, mode: 'strict' });
+  const previousState = readState(f.root);
+  const separate = fixture(t);
+  const separateA = put(separate, older);
+  put(separate, {
+    name: 'other-client',
+    pluginVersion: '1.2.0',
+    isolated: true,
+  });
+  assert.equal(
+    rollback({ root: separate.root, smoke: noSmoke }).current,
+    separateA.id,
+  );
+  assert.equal(
+    createProxyConfigStore({ dataHome: separate.dataHome }).snapshot().mode,
+    'direct',
+  );
+  const legacy = () =>
+    install({
+      payload: a.payload.dir,
+      root: f.root,
+      dataHome: f.dataHome,
+      smoke: noSmoke,
+      preverifiedManifest: verifyPackage(a.payload.dir),
+    });
+  for (const apply of [
+    () => rollback({ root: f.root, smoke: noSmoke }),
+    legacy,
+    () => put(f, { ...older, name: 'replacement' }),
+  ]) {
+    assert.throws(apply, { code: 'desktop.strict_proxy_unavailable' });
+    assert.deepEqual(readState(f.root), previousState);
+    assert.equal(store.snapshot().mode, 'strict');
+  }
+  const saved = text(store.userFile);
+  writeFileSync(store.userFile, '{');
+  assert.throws(() => rollback({ root: f.root, smoke: noSmoke }), {
+    code: 'desktop.strict_proxy_invalid',
+  });
+  assert.deepEqual(readState(f.root), previousState);
+  writeFileSync(store.userFile, saved);
+  const c = put(f, {
+    name: 'compatible',
+    pluginVersion: '2.1.0',
+    isolated: true,
+    strictGuard: true,
+  });
+  assert.equal(readState(f.root).current, c.id);
+  assert.equal(rollback({ root: f.root, smoke: noSmoke }).current, b.id);
+  store.save({ ...store.snapshot(), mode: 'proxy' });
+  assert.equal(legacy().id, a.id);
+  assert.deepEqual(
+    createProxyConfigStore({ dataHome: f.dataHome }).snapshot(),
+    previousProxy,
+  );
+});
+
+test('explicit offline proxy reset restores defaults only in the selected installation', (t) => {
+  const f = fixture(t);
+  put(f, { name: 'guarded', isolated: true, strictGuard: true });
+  const store = createProxyConfigStore({ dataHome: f.dataHome });
+  store.save({ mode: 'strict', globalProxy: 'http://127.0.0.1:7890' });
+  writeFileSync(store.userFile, '{');
+  const reset = (args) =>
+    spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../runtime/cli.mjs', import.meta.url)),
+        'proxy',
+        'reset',
+        ...args,
+        '--root',
+        f.root,
+      ],
+      { encoding: 'utf8', windowsHide: true, timeout: 15000 },
+    );
+  assert.notEqual(reset([]).status, 0);
+  assert.throws(() => store.get(), { code: 'desktop.strict_proxy_invalid' });
+  const run = reset(['--confirm-reset']);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).mode, 'direct');
+  assert.equal(store.snapshot().source, 'builtin');
+});
 
 test('rollback restores previous version, plugin files and launchers', (t) => {
   const f = fixture(t);

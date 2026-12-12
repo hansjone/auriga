@@ -588,7 +588,7 @@ export function createSettingsHandler({
             sanitizeProxyTestResult(await controller.test(input.url)),
           );
         }
-        controller.save(input);
+        await controller.save(input);
         return json(200, snapshot());
       }
       if (path === '/auriga/settings/desktop') {
@@ -647,6 +647,9 @@ export function createSettingsHandler({
         'httpsRequired',
         'invalidSettings',
         'invalidProxyUrl',
+        'strictProxyAddress',
+        'strictProxyUnavailable',
+        'strictProxyRestart',
         'invalidPattern',
         'invalidTarget',
         'proxy_loop',
