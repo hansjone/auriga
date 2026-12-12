@@ -12,6 +12,7 @@ import { boundSiteTrust } from './platform-site-trust.mjs';
 import {
   bundledDefaultsPath,
   createProxyConfigStore,
+  sessionProxyConfig,
 } from './network-proxy.mjs';
 import { createDesktopSiteFetch } from './desktop-site-fetch.mjs';
 
@@ -31,15 +32,33 @@ const home = resolve(process.env.DSH_HOME);
 const desktopRoot = process.env.AURIGA_DESKTOP_ROOT;
 const [mode, ...args] = process.argv.slice(2);
 if (desktopRoot && mode !== 'check' && mode !== 'plugin') {
+  const proxy = createProxyConfigStore({
+    dataHome: home,
+    defaultsFile: bundledDefaultsPath(dir),
+  });
+  if (
+    proxy.get().config.mode === 'strict' &&
+    process.env.AURIGA_DESKTOP_STRICT_PROXY === undefined
+  )
+    throw Object.assign(new Error('系统级强制执行需要受管启动器'), {
+      code: 'desktop.strict_proxy_unavailable',
+    });
+  // Install the desktop-only transport before loading any profile plugins.
+  if (process.env.AURIGA_DESKTOP_STRICT_PROXY !== undefined) {
+    const { bindEnterpriseTunnel } = await import(
+      pathToFileURL(join(core, 'src/local/enterprise-proxy.js')).href
+    );
+    const { enterpriseTunnel } = await import('./enterprise-tunnel.mjs');
+    bindEnterpriseTunnel(enterpriseTunnel);
+  }
   const trust = boundSiteTrust(desktopRoot, dir);
   if (trust) {
-    const proxy = createProxyConfigStore({
-      dataHome: home,
-      defaultsFile: bundledDefaultsPath(dir),
-    });
     globalThis.fetch = createDesktopSiteFetch({
       trust,
-      getProxyConfig: () => proxy.get().config,
+      getProxyConfig: sessionProxyConfig(
+        proxy,
+        process.env.AURIGA_DESKTOP_STRICT_PROXY,
+      ),
       undici: createRequire(entry)('undici'),
     });
   }

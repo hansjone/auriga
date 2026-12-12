@@ -19,6 +19,7 @@ import {
   bundledDefaultsPath,
   createControlledFetch,
   createProxyConfigStore,
+  sessionProxyConfig,
 } from './network-proxy.mjs';
 import { updateOrigin } from './platform-origin.mjs';
 import {
@@ -301,7 +302,7 @@ async function preflight(policy, dir, dataHome, siteTrust) {
     defaultsFile: bundledDefaultsPath(dir),
   });
   const request = createControlledFetch(
-    () => store.get().config,
+    sessionProxyConfig(store),
     {
       checkServerIdentity(host, certificate) {
         const hostnameError = tls.checkServerIdentity(host, certificate);

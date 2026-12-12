@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { request as httpsRequest } from 'node:https';
 import { lookup } from 'node:dns/promises';
+import { enterpriseTunnel, strictProxyPort } from './enterprise-proxy.js';
 
 export const MAX_ENTERPRISE_BODY = 2 * 1024 * 1024;
 
@@ -54,12 +55,12 @@ const json = (
 const failure = (/** @type {number} */ status, /** @type {string} */ error) =>
   Object.assign(new Error(error), { status, code: error });
 
-/** The shared enterprise transport sends one HTTPS request to a pinned address.
- * Callers supply their admission check. URL authority owns Host, SNI and
- * certificate identity. No pooling or redirect can change the pinned target.
- * @param {URL} url @param {{address:string,family:number}} address
+/** The shared enterprise transport sends one HTTPS request. Only a strict
+ * proxy can resolve an unpinned hostname. URL authority owns Host, SNI and
+ * certificate identity. No pooling or redirect can change the target.
+ * @param {URL} url @param {{address:string,family:number}|undefined} address
  * @param {{method:string,headers:import('node:http').OutgoingHttpHeaders,body?:string|Buffer,signal:AbortSignal,check:()=>void}} options */
-export function requestPinnedEnterpriseHttps(url, address, options) {
+export async function requestPinnedEnterpriseHttps(url, address, options) {
   if (
     url.protocol !== 'https:' ||
     url.username ||
@@ -70,16 +71,28 @@ export function requestPinnedEnterpriseHttps(url, address, options) {
     throw new Error('invalid enterprise HTTPS target');
   options.signal.throwIfAborted();
   options.check();
-  /** @type {Promise<{statusCode:number|undefined,headers:import('node:http').IncomingHttpHeaders,body:Buffer}>} */
-  return new Promise((resolve, reject) => {
+  const port = strictProxyPort();
+  if (port === undefined && !address) throw new Error('Missing pinned address');
+  const tunnel =
+    port === undefined
+      ? undefined
+      : await enterpriseTunnel(url, address?.address, options.signal);
+  /** @type {Promise<{statusCode:number,headers:import('node:http').IncomingHttpHeaders,body:Buffer}>} */
+  const result = new Promise((resolve, reject) => {
+    if (tunnel) {
+      options.signal.throwIfAborted();
+      options.check();
+    }
     const req = httpsRequest(
       url,
       {
         method: options.method,
         headers: options.headers,
-        agent: false,
+        ...(tunnel ? { createConnection: () => tunnel } : { agent: false }),
         rejectUnauthorized: true,
         lookup: (_hostname, lookupOptions, callback) => {
+          if (!address || tunnel)
+            throw new Error('Unexpected enterprise lookup');
           if (/** @type {any} */ (lookupOptions).all)
             callback(null, [
               { address: address.address, family: address.family },
@@ -89,6 +102,12 @@ export function requestPinnedEnterpriseHttps(url, address, options) {
         signal: options.signal,
       },
       (res) => {
+        const { statusCode } = res;
+        if (statusCode === undefined) {
+          res.destroy();
+          reject(new Error('Missing enterprise HTTP status'));
+          return;
+        }
         const chunks = /** @type {Buffer[]} */ ([]);
         let size = 0;
         res.on('data', (chunk) => {
@@ -100,7 +119,7 @@ export function requestPinnedEnterpriseHttps(url, address, options) {
         res.on('error', reject);
         res.on('end', () =>
           resolve({
-            statusCode: res.statusCode,
+            statusCode,
             headers: res.headers,
             body: Buffer.concat(chunks),
           }),
@@ -110,20 +129,25 @@ export function requestPinnedEnterpriseHttps(url, address, options) {
     req.on('error', reject);
     req.end(options.body);
   });
+  return result.finally(() => tunnel?.destroy());
 }
 
-/** Resolve once after the skill's private host/scope checks, then pin HTTPS.
+/** After the skill's host/scope checks, pin a direct address or ask the
+ * strict proxy to resolve the host remotely.
  * @param {URL} url @param {any} options */
 export async function enterpriseRequest(url, options) {
   options.signal.throwIfAborted();
-  /** @type {Awaited<ReturnType<typeof lookup>>} */
-  const address = await new Promise((resolve, reject) => {
-    const abort = () => reject(new Error('request cancelled'));
-    options.signal.addEventListener('abort', abort, { once: true });
-    lookup(url.hostname, { family: 0 })
-      .then(resolve, reject)
-      .finally(() => options.signal.removeEventListener('abort', abort));
-  });
+  /** @type {Awaited<ReturnType<typeof lookup>>|undefined} */
+  const address =
+    strictProxyPort() === undefined
+      ? await new Promise((resolve, reject) => {
+          const abort = () => reject(new Error('request cancelled'));
+          options.signal.addEventListener('abort', abort, { once: true });
+          lookup(url.hostname, { family: 0 })
+            .then(resolve, reject)
+            .finally(() => options.signal.removeEventListener('abort', abort));
+        })
+      : undefined;
   const response = await requestPinnedEnterpriseHttps(url, address, options);
   const body = response.body.toString('utf8');
   let value = null;

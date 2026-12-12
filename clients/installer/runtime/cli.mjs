@@ -15,7 +15,12 @@ import {
   readState,
   versionDir,
   launchEnv,
+  openVersionSession,
 } from './core.mjs';
+import {
+  bundledDefaultsPath,
+  createProxyConfigStore,
+} from './network-proxy.mjs';
 import { DESKTOP_MEMWIKI_DIR, verifyPackage } from './verify.mjs';
 import { legacyMemwikiEnv } from './desktop-memwiki-profile.mjs';
 import { desktopInfo, updateCommand } from './desktop-control.mjs';
@@ -147,11 +152,39 @@ try {
       // DSH may also end on its own; an open control pipe must not keep us alive.
       if (tray) process.stdin.destroy();
     }
+  } else if (
+    command === 'proxy' &&
+    positional[0] === 'reset' &&
+    values['confirm-reset'] === true
+  ) {
+    const session = openVersionSession(values.root);
+    try {
+      const state = readState(values.root);
+      const dir = versionDir(values.root, state.current);
+      verifyPackage(dir, { trees: false });
+      const store = createProxyConfigStore({
+        dataHome: state.dataHome,
+        defaultsFile: bundledDefaultsPath(dir),
+      });
+      const { mode, source } = store.reset();
+      console.log(JSON.stringify({ mode, source }));
+    } finally {
+      session.close();
+    }
   } else if (command === 'memwiki') {
     const state = readState(values.root);
     if (!state) throw new Error('desktop installation missing');
     const dir = versionDir(values.root, state.current);
     verifyPackage(dir, { trees: false });
+    if (
+      createProxyConfigStore({
+        dataHome: state.dataHome,
+        defaultsFile: bundledDefaultsPath(dir),
+      }).get().config.mode === 'strict'
+    )
+      throw new Error(
+        '强制代理模式下请从桌面使用记忆功能，独立命令行未启用网络隔离',
+      );
     const anchor = join(dir, 'upstream/app/package.json');
     const bootEntry = createRequire(anchor).resolve(
       '@deepseek-ai/dsh-app-boot',
@@ -215,7 +248,7 @@ try {
     });
   } else {
     console.error(
-      'usage: cli.mjs install|rollback|uninstall|launch|status|update check|download|approve|configure|python reset|configure --index <url|none>|diagnostics export --root <dir> ...',
+      'usage: cli.mjs install|rollback|uninstall|launch|status|update check|download|approve|configure|python reset|configure --index <url|none>|proxy reset --confirm-reset|diagnostics export --root <dir> ...',
     );
     process.exitCode = 2;
   }
@@ -227,7 +260,11 @@ try {
         : undefined;
     const { code, reason } = classifyLaunchError(error, stage);
     console.error(`${BRAND_NAME} 启动失败。[${code ?? reason}]`);
-    if (error?.code === 'desktop.https_migration_failed')
+    if (error?.code?.startsWith?.('desktop.strict_proxy_'))
+      console.error(
+        '强制代理未就绪，已阻止启动。请检查代理地址、系统隔离组件和本机端口。',
+      );
+    else if (error?.code === 'desktop.https_migration_failed')
       console.error(
         'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。',
       );
