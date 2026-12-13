@@ -76,8 +76,8 @@ it('shows owner pending-review metadata and never offers an enabled installation
   await plugins!.trigger('click');
   await flushPromises();
   expect(wrapper.text()).toContain('Complete pending description');
-  expect(wrapper.text()).toContain('Uploader');
-  expect(wrapper.text()).toContain('Research');
+  expect(wrapper.get('.resource-card').text()).not.toContain('Uploader');
+  expect(wrapper.get('.resource-card').text()).not.toContain('Research');
   expect(wrapper.text()).toContain('pending review');
   const blocked = wrapper
     .findAll('button')

@@ -105,9 +105,12 @@ export class CategoryStrip {
       const labels = new Map<string, CategoryOption | undefined>([
         ['', undefined],
       ]);
-      for (const row of options) labels.set(row.id, row);
-      if (!labels.has(active)) labels.set(active, undefined);
-      this.root.hidden = !active && !options.length;
+      for (const row of options) {
+        if (row.count > 0) labels.set(row.id, row);
+      }
+      // A type change can empty the active category. Keep All available to clear it.
+      this.#active = 0;
+      this.root.hidden = !active && labels.size === 1;
       this.#items = Array.from(labels, ([id, data], index) => {
         if (id === active) this.#active = index;
         const name = data

@@ -2275,10 +2275,10 @@ export class SkillPanel {
     return formatResourceTime(value, this.#zh ? 'zh-CN' : 'en');
   }
 
-  #departmentNode(path: string, className = 'resource-department-label') {
+  #departmentNode(path: string) {
     const display = departmentDisplay(path);
     if (!display) return document.createTextNode(this.#text('未知', 'Unknown'));
-    const node = element('span', display.text, className);
+    const node = element('span', display.text, 'resource-department-label');
     node.title = display.title ?? display.text;
     return node;
   }
@@ -2870,6 +2870,7 @@ export class SkillPanel {
     );
     if (description)
       card.append(element('p', description, 'resource-description'));
+    const feedback = element('div', undefined, 'resource-card-feedback');
     if (tags.length || categories.length) {
       const chips = element('div', undefined, 'resource-tags');
       for (const chip of [...categories, ...tags.slice(0, 5)]) {
@@ -2900,31 +2901,10 @@ export class SkillPanel {
       overflow.setAttribute('role', 'img');
       overflow.hidden = true;
       chips.append(overflow);
-      card.append(chips);
+      feedback.append(chips);
     }
-    const feedback = element('div', undefined, 'resource-card-feedback');
     card.append(feedback);
     return feedback;
-  }
-
-  #marketAttribution(pack: Package | undefined, version: Version | undefined) {
-    const author =
-      (pack?.market && marketAuthor(pack.market)) ||
-      pack?.latestVersion?.authorName ||
-      version?.authorName ||
-      version?.manifest.author?.displayName ||
-      this.#text('未提供', 'Not provided');
-    const department =
-      (pack?.market && marketDepartment(pack.market)) ||
-      pack?.latestVersion?.authorDepartment ||
-      version?.authorDepartment;
-    const line = element('p', undefined, 'resource-attribution');
-    const authorNode = element('span', author, 'resource-author');
-    authorNode.title = author;
-    line.append(authorNode);
-    if (department)
-      line.append(this.#departmentNode(department, 'resource-department'));
-    return line;
   }
 
   #marketCardFooter(
@@ -2933,7 +2913,6 @@ export class SkillPanel {
     version: Version | undefined,
   ) {
     const footer = element('div', undefined, 'resource-card-footer');
-    footer.append(this.#marketAttribution(pack, version));
     const meta = element('div', undefined, 'resource-card-meta');
     if (pack.market)
       meta.append(
@@ -4281,7 +4260,6 @@ export class SkillPanel {
         ? marketTitle({ ...pack, name: entry.name || pack.name }, locale)
         : entry.name,
       description: marketSummary(display, locale, local?.description),
-      version,
       tags: this.#resourceTags(undefined, version),
     };
   }
@@ -4368,10 +4346,7 @@ export class SkillPanel {
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
     const pack = this.#marketPackForMine(entry);
-    const { title, description, version, tags } = this.#myResourceDisplay(
-      entry,
-      pack,
-    );
+    const { title, description, tags } = this.#myResourceDisplay(entry, pack);
     const versionLabel = local
       ? (local.version ?? this.#text('未提供版本', 'Version not provided'))
       : this.kind === 'plugin'
@@ -4406,7 +4381,7 @@ export class SkillPanel {
       this.#pluginFailure(feedback, row, row.resource.identity.packageId);
     if (this.kind === 'plugin' && row)
       feedback.append(this.#progressSlot(row.resource.identity.packageId));
-    this.#appendMyResourceFooter(card, entry, pack, version);
+    this.#appendMyResourceFooter(card, entry, pack);
     return card;
   }
 
@@ -4414,12 +4389,8 @@ export class SkillPanel {
     card: HTMLElement,
     entry: MyResource,
     pack?: Package,
-    version?: Version,
   ) {
     const footer = element('div', undefined, 'resource-card-footer');
-    const attributionPack = entry.row ? undefined : pack;
-    if (attributionPack || version)
-      footer.append(this.#marketAttribution(attributionPack, version));
     const actions = element('div', undefined, 'resource-card-actions');
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;

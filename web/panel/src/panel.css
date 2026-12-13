@@ -737,8 +737,8 @@ dd {
   );
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
 }
 .resource-tags {
@@ -797,30 +797,6 @@ button.resource-tag[aria-pressed='true'] {
   font-size: 11px;
   line-height: 18px;
 }
-.resource-attribution {
-  margin: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 6px;
-  min-width: 0;
-  min-height: 1.4em;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--dsw-alias-label-secondary, inherit);
-}
-.resource-attribution > .resource-author,
-.resource-attribution > .resource-department {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.resource-attribution > .resource-author {
-  color: var(--dsw-alias-label-primary, inherit);
-}
-.resource-attribution > .resource-department {
-  flex: 1 1 auto;
-}
 .resource-setup-hint {
   margin: 0;
   font-size: 12px;
@@ -847,11 +823,8 @@ button.resource-tag[aria-pressed='true'] {
 }
 .resource-card > .resource-card-footer {
   gap: 5px 8px;
-  padding-top: 7px;
+  padding-top: 4px;
   border-color: var(--resource-divider);
-}
-.resource-card > .resource-card-footer > .resource-attribution {
-  flex-basis: 100%;
 }
 .resource-card-feedback {
   display: flex;
@@ -866,7 +839,7 @@ button.resource-tag[aria-pressed='true'] {
 @supports (grid-template-rows: subgrid) {
   .resource-card {
     display: grid;
-    grid-row: span 5;
+    grid-row: span 4;
     grid-template: subgrid / minmax(0, 1fr);
     row-gap: 6px;
   }
@@ -877,20 +850,14 @@ button.resource-tag[aria-pressed='true'] {
     grid-row: 2;
     align-self: start;
   }
-  .resource-tags {
+  .resource-card-feedback {
     grid-row: 3;
     align-self: start;
   }
-  .resource-card-feedback {
-    grid-row: 4;
-  }
   .resource-card > .resource-card-footer {
-    grid-row: 5;
-    margin-top: 0;
-    align-content: end;
-  }
-  .resource-card > .resource-card-footer:has(> .resource-attribution) {
-    align-content: space-between;
+    grid-row: 4;
+    margin-top: 2px;
+    align-self: end;
   }
 }
 .resource-card-meta {
@@ -1411,6 +1378,9 @@ button.resource-version-toggle:hover {
   border: 1px solid var(--resource-divider);
   backdrop-filter: var(--dsw-menu-backdrop-filter, none);
   -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter, none);
+}
+.card.resource-card:has(> .resource-card-footer) {
+  padding-bottom: 5px;
 }
 .card.resource-card[data-package-id][tabindex='0']:not(
     [aria-disabled='true']

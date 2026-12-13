@@ -48,6 +48,7 @@ it('shows only overflow entries, moves the selection into view, closes on outsid
     icon: '',
     count: 1,
   }));
+  options.push({ id: 'empty', zh: '空', en: 'Empty', icon: '', count: 0 });
   const strip = new CategoryStrip((id) => strip.update(options, id, 'zh-CN'));
   try {
     document.body.append(strip.root);
@@ -111,5 +112,25 @@ it('shows only overflow entries, moves the selection into view, closes on outsid
     strip.dispose();
     rect.mockRestore();
     vi.unstubAllGlobals();
+  }
+});
+
+it('hides an empty strip and restores it when resources return', () => {
+  const strip = new CategoryStrip(vi.fn());
+  const empty = {
+    id: 'dev',
+    zh: '研发',
+    en: 'Development',
+    icon: '',
+    count: 0,
+  };
+  try {
+    strip.update([empty], '', 'en');
+    expect(strip.root.hidden).toBe(true);
+    strip.update([{ ...empty, count: 1 }], '', 'en');
+    expect(strip.root.hidden).toBe(false);
+    expect(strip.root.textContent).toContain('Development');
+  } finally {
+    strip.dispose();
   }
 });
