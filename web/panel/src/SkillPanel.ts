@@ -2870,6 +2870,7 @@ export class SkillPanel {
     );
     if (description)
       card.append(element('p', description, 'resource-description'));
+    const feedback = element('div', undefined, 'resource-card-feedback');
     if (tags.length || categories.length) {
       const chips = element('div', undefined, 'resource-tags');
       for (const chip of [...categories, ...tags.slice(0, 5)]) {
@@ -2900,9 +2901,8 @@ export class SkillPanel {
       overflow.setAttribute('role', 'img');
       overflow.hidden = true;
       chips.append(overflow);
-      card.append(chips);
+      feedback.append(chips);
     }
-    const feedback = element('div', undefined, 'resource-card-feedback');
     card.append(feedback);
     return feedback;
   }

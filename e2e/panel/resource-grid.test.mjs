@@ -461,6 +461,19 @@ test(
 
       await openPanel(page, 1);
       await measure(page);
+      const tagGap = await page
+        .locator('.resource-card')
+        .first()
+        .evaluate((card) => {
+          const tags = card
+            .querySelector('.resource-tags')
+            .getBoundingClientRect();
+          const footer = card
+            .querySelector('.resource-card-footer')
+            .getBoundingClientRect();
+          return footer.top - tags.bottom;
+        });
+      assert.ok(Math.abs(tagGap - 8) < 0.75, 'tag to divider gap: ' + tagGap);
       const sweep = await scanWidths(page);
       let last;
       for (const [

@@ -839,7 +839,7 @@ button.resource-tag[aria-pressed='true'] {
 @supports (grid-template-rows: subgrid) {
   .resource-card {
     display: grid;
-    grid-row: span 5;
+    grid-row: span 4;
     grid-template: subgrid / minmax(0, 1fr);
     row-gap: 6px;
   }
@@ -850,16 +850,13 @@ button.resource-tag[aria-pressed='true'] {
     grid-row: 2;
     align-self: start;
   }
-  .resource-tags {
+  .resource-card-feedback {
     grid-row: 3;
     align-self: start;
   }
-  .resource-card-feedback {
-    grid-row: 4;
-  }
   .resource-card > .resource-card-footer {
-    grid-row: 5;
-    margin-top: 0;
+    grid-row: 4;
+    margin-top: 2px;
     align-self: end;
   }
 }
