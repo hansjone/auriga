@@ -125,9 +125,8 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   const card = w.find('.resource-card');
   expect(card.exists()).toBe(true);
   w.get('.cards').element.scrollTop = 180;
-  const dept = w.get('.resource-card .resource-department');
-  expect(dept.text()).toBe('集团 / 研发中心');
-  expect(dept.element.title).toBe(pack.market.authorDepartment);
+  expect(card.text()).not.toContain(pack.market.authorName);
+  expect(card.text()).not.toContain('研发中心');
   const icon = w.get('.resource-card .resource-icon').element.innerHTML;
   expect(w.get('.resource-card .resource-stat[title="Downloads"]').text()).toBe(
     '20',
@@ -157,7 +156,10 @@ it('opens a shared plugin/skill detail page with market chrome and compact versi
   expect(w.find('.resource-detail-tab[aria-selected="true"]').text()).toBe(
     'Overview',
   );
-  expect(w.get('.resource-department-label').text()).toBe(dept.text());
+  expect(w.get('.resource-detail-info').text()).toContain(
+    pack.market.authorName,
+  );
+  expect(w.get('.resource-department-label').text()).toBe('集团 / 研发中心');
   expect(
     w.find('.resource-department-label').element?.getAttribute('title'),
   ).toBe('集团 / 研发中心 / 平台组');

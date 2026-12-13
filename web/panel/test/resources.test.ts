@@ -770,12 +770,8 @@ it('combines a card tag with market search without opening the detail', async ()
     'automation',
     'development',
   ]);
-  expect(w.get('.resource-card-footer .resource-author').text()).toBe(
-    'Example author 000123',
-  );
-  expect(
-    w.get('.resource-card-footer .resource-department').element.title,
-  ).toBe('Network / Operations');
+  expect(w.get('.resource-card').text()).not.toContain('Example author');
+  expect(w.get('.resource-card').text()).not.toContain('Network');
   const search = w.get('.market-search input');
   search.element.value = 'example';
   await search.trigger('input');
@@ -1130,7 +1126,7 @@ it('loads plugin market metadata from later pages and scopes likes to the native
   await flushSearch();
   expect(w.text()).toContain(projected.name);
   expect(w.text()).toContain('2.0.0');
-  expect(w.text()).toContain('Not provided');
+  expect(w.get('.resource-card').text()).not.toContain('Not provided');
   expect(w.get('.resource-card').text()).not.toContain('Published');
   expect(w.text()).not.toContain(f.pack.name);
   const like = w
@@ -3910,7 +3906,7 @@ for (const kind of ['plugin', 'skill'] as const)
     it('shows list metadata without old levels or version picker', async () => {
       const f = fixture(kind);
       const w = await render(kind, f.fetch);
-      expect(w.text()).toContain('Example author');
+      expect(w.text()).not.toContain('Example author');
       expect(w.text()).not.toMatch(/\bL[0-4]\b/);
       expect(w.text()).not.toContain('Select version');
       expect(w.text()).not.toContain('Not installed');
@@ -4849,9 +4845,12 @@ it.each([false, true])(
     kindButton(w, '技能').click();
     await flushPromises();
     expect(queries.at(-1)?.get('category')).toBe('office');
-    expect(w.get('.market-category-filter[aria-pressed="true"]').text()).toBe(
-      '办公',
-    );
+    expect(
+      w.findAll('.market-category-filter').map((item) => item.text()),
+    ).toEqual(['全部']);
+    expect(
+      w.find('.market-category-filter[aria-pressed="true"]').exists(),
+    ).toBe(false);
     expect(w.text()).toContain('没有符合条件的资源');
     await w.get('.market-clear').trigger('click');
     await flushPromises();

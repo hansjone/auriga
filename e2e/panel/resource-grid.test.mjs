@@ -312,7 +312,7 @@ async function measure(page) {
       }
       const contents = [
         ...card.querySelectorAll(
-          'h3, .resource-card-version, .resource-author, .resource-department, .resource-tag:not([hidden]), .resource-tag-overflow:not([hidden]), .resource-card-actions button',
+          'h3, .resource-card-version, .resource-tag:not([hidden]), .resource-tag-overflow:not([hidden]), .resource-card-actions button',
         ),
       ];
       return {
@@ -519,18 +519,9 @@ test(
           await card.locator('.resource-card-version').textContent(),
           longVersion,
         );
-        assert.equal(
-          await card.locator('.resource-author').textContent(),
-          author,
-        );
-        assert.equal(
-          await card.locator('.resource-department').textContent(),
-          '技术研发中心 / 平台基础设施',
-        );
-        assert.equal(
-          await card.locator('.resource-department').getAttribute('title'),
-          department,
-        );
+        const text = await card.textContent();
+        assert.ok(!text.includes(author));
+        assert.ok(!text.includes('技术研发中心'));
         assert.equal(await card.locator('.resource-tag').count(), 5);
         assert.equal(
           await card
@@ -543,7 +534,7 @@ test(
           await card
             .locator('.resource-description')
             .evaluate((el) => getComputedStyle(el).webkitLineClamp),
-          '2',
+          '3',
         );
 
         await page
