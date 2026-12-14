@@ -390,7 +390,7 @@ schema 正负矩阵 `node --test contracts/network/fixtures/source-control.test.
 
 ## 7. 发送入口
 
-- `AgentSendToolInput`：只有 `target`（文本地址）、`body`（text/progress/status/artifact_ref，不得带 provenance）、可选 `thread`。`AgentReplyToolInput` 只有 body，in_reply_to 与原 recipient 由可信当前消息上下文绑定。`AgentFirstContactToolInput`：sys 目标 + text，另需独立 first_contact 能力。from/sender_kind/message_class/reply_to/server_auth/source_context/授权引用等额外字段 schema 直接拒绝。
+- `AgentSendToolInput`：只有 `target`（文本地址）、`body`（text/progress/status/artifact_ref，不得带 provenance）、可选 `thread`。`AgentReplyToolInput` 只有 body，in_reply_to 与原 recipient 由可信当前消息上下文绑定。`AgentFirstContactToolInput`：sys 目标 + text，另需独立 first_contact 能力。桌面短时空正文自动首联走 [双端收件策略](durable-send.md)，不使用该工具。from/sender_kind/message_class/reply_to/server_auth/source_context/授权引用等额外字段 schema 直接拒绝。
 - `SubmitRequest`（插件经 HTTPS 私有接口）：`source` 二选一 source_binding / human_intent_id，`idempotency` = producer_epoch + key；同样不接受任何总部盖章字段。
 - `SendResult`：platform_stored / contact_pending 带实际完整 from/to、message_id 等；`request_submitted` 只带 submission_id 与 wait_until，不返回真实 message/delivery/mail_seq。
 
@@ -402,7 +402,7 @@ schema 正负矩阵 `node --test contracts/network/fixtures/source-control.test.
 只供 `svc:collab` + 非平台业务 tenant + 既有可信内部传输，不给用户/模型或旧网关增加入口。
 IAM 从现行兑换/设备权威推导 owner/device/backing-session，保存最小 opaque 来源事实；collab 在真实 native
 resolver、健康/epoch、typed-local lookup/lock 后见证登记，并保留 local type 与线程/recipient/关系最终权威。
-只覆盖普通 agent/session 的已有关系 durable 单播 send；human、subagent 发送、组播/广播、控制、首联等继续拒绝。
+覆盖普通 agent/session 的 durable 单播 send 和双端收件策略下的自动首联。human、subagent 发送、组播/广播及其他控制消息继续拒绝。
 源许可不等于任何消息、收件或执行许可，也不新增人工批准/挑战/登录。
 
 不可变元组、永久不重绑、同 op 同体原回执/异体冲突、revision CAS、期限最小值、撤销锁序、

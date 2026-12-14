@@ -985,7 +985,11 @@ public class NetworkMailboxService {
             } catch (AurigaException e) {
               String code = e.errorCode().code();
               String reason =
-                  Set.of("network.unauthorized", "common.forbidden", "common.unavailable")
+                  Set.of(
+                              "network.unauthorized",
+                              "network.overloaded",
+                              "common.forbidden",
+                              "common.unavailable")
                           .contains(code)
                       ? "awaiting_authorization"
                       : "quarantined";
@@ -1083,12 +1087,24 @@ public class NetworkMailboxService {
         (ObjectNode) NetworkJson.parse(stored.get("source_context_json").toString());
     ObjectNode contact = null;
     Instant expires = Instant.parse(message.path("expires_at").asString());
+    boolean contactEnabled = true;
     if ("first_contact".equals(item.kind())) {
+      // This read is in the final FETCH transaction, after the remote authorization.
       var row =
           one(
-              "SELECT status, decision_version, expires_at FROM collab.network_contact WHERE tenant_id=? AND message_id=?",
+              """
+              SELECT q.status, q.decision_version, q.expires_at,
+                q.source_receive_policy_version IS NULL OR (
+                  s.receive_policy_enabled AND s.receive_policy_version=q.source_receive_policy_version
+                  AND t.receive_policy_enabled AND t.receive_policy_version=q.receive_policy_version) AS enabled
+              FROM collab.network_contact q
+              LEFT JOIN collab.network_node s ON s.tenant_id=q.tenant_id AND s.realm=q.source_realm AND s.node_id=q.source_node
+              LEFT JOIN collab.network_node t ON t.tenant_id=q.tenant_id AND t.realm=q.target_realm AND t.node_id=q.target_node
+              WHERE q.tenant_id=? AND q.message_id=?
+              """,
               tenantId,
               item.messageId());
+      contactEnabled = Boolean.TRUE.equals(row.get("enabled"));
       Instant contactExpiry =
           ((java.sql.Timestamp) row.get("expires_at"))
               .toInstant()
@@ -1121,6 +1137,7 @@ public class NetworkMailboxService {
     }
     if (item.recipients().stream().anyMatch(r -> "quarantined".equals(r.transportStatus())))
       return envelopes.gap(item.mailSeq(), "quarantined", context, deadline);
+    require(contactEnabled, NetworkErrors.UNAUTHORIZED);
     require(authorization != null, CommonErrors.UNAVAILABLE);
     if (authorization.failure() != null) throw authorization.failure();
     var checkedDispatch =

@@ -175,7 +175,9 @@ public final class LocalRegistry {
         observed.get("source_node").toString(),
         target.node(),
         observed.get("source_local").toString(),
-        Operation.FIRST_CONTACT,
+        observed.get("source_receive_policy_version") == null
+            ? Operation.FIRST_CONTACT
+            : Operation.SEND,
         sourceAuthorization.sender());
     return run(
         tenant,
@@ -185,7 +187,7 @@ public final class LocalRegistry {
           require(
               Objects.equals(observed.get("message_id"), contact.get("message_id")),
               NetworkErrors.CONFLICT);
-          var node = lockNode(tenant, target);
+          var node = lockAssignmentNodes(tenant, target, contact);
           fence(tenant, target, node, frame);
           ErrorCode health = health(node);
           if (health != null) return failed(health);
@@ -543,6 +545,35 @@ public final class LocalRegistry {
           tenant,
           target.realm(),
           target.node());
+  }
+
+  private Map<String, Object> lockAssignmentNodes(
+      UUID tenant, Target target, Map<String, Object> contact) {
+    var sourceVersion = contact.get("source_receive_policy_version");
+    if (sourceVersion == null) return lockNode(tenant, target);
+    // Match durable submit's lock order even for simultaneous A -> B and B -> A.
+    var rows =
+        jdbc.queryForList(
+            """
+        SELECT * FROM collab.network_node
+        WHERE tenant_id=? AND realm=? AND node_id IN (?,?) ORDER BY node_id FOR UPDATE
+        """,
+            tenant,
+            target.realm(),
+            contact.get("source_node"),
+            target.node());
+    require(
+        rows.stream()
+            .anyMatch(
+                row ->
+                    contact.get("source_node").equals(row.get("node_id"))
+                        && Boolean.TRUE.equals(row.get("receive_policy_enabled"))
+                        && sourceVersion.equals(row.get("receive_policy_version"))),
+        NetworkErrors.CONTACT_DENIED);
+    return rows.stream()
+        .filter(row -> target.node().equals(row.get("node_id")))
+        .findFirst()
+        .orElseThrow(() -> new AurigaException(NetworkErrors.UNAUTHORIZED));
   }
 
   private Map<String, Object> lockNode(UUID tenant, Target target) {

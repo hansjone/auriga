@@ -366,13 +366,19 @@ export class NetworkProxy {
             [
               'network.target_unavailable',
               'network.contact_denied',
+              'network.conflict',
+              'network.overloaded',
               'network.quota_exceeded',
               'network.unauthorized',
               'network.protocol_error',
             ].includes(code)
           )
             throw Object.assign(new Error('network submit rejected'), {
-              businessError: { code, retryable: false },
+              businessError: {
+                code,
+                upstreamStatus: response.status,
+                retryable: code === 'network.overloaded',
+              },
             });
           throw new Error('network submit unavailable');
         }

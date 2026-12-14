@@ -935,6 +935,10 @@ class NetworkSourceControlPostgresTest {
     NetworkAuthorityGrpcTest.denied(
         () -> call(() -> wire.submit(from.c(), bytes(late))), "network.contact_denied");
     assertEquals(0, sentCount(from, "network_message"));
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(first))), "network.contact_denied");
+    assertEquals(0, sentCount(from, "network_message"));
+    enableContactSource(from);
     var submitted = NetworkJson.parse(call(() -> wire.submit(from.c(), bytes(first))));
     assertEquals(1, sentCount(from, "network_contact_submission"));
     var found = NetworkJson.parse(call(() -> wire.receiveSet(from.c(), bytes(lookup))));
@@ -1011,6 +1015,70 @@ class NetworkSourceControlPostgresTest {
     }
   }
 
+  static void enableContactSource(Fixture from) {
+    var policy =
+        receive(from, true, "1").put("scope", "node").put("preference_revision", "sender-on");
+    policy.remove("registration");
+    call(() -> wire.receiveSet(from.c(), bytes(policy)));
+  }
+
+  @Test
+  void senderReopeningDoesNotRestorePendingContactRoute() {
+    var from = fresh();
+    var to = fresh();
+    var first =
+        sendRequest(from, to)
+            .put("kind", "first_contact")
+            .put("intent", "request")
+            .put("contact_scope", "conversation")
+            .put("ttl", 120)
+            .put("response_deadline", now().plusSeconds(100).toString());
+    ((ObjectNode) first.path("to")).put("local", "0").put("type", "system");
+    ((ObjectNode) first.path("body")).put("text", "");
+    enableContactSource(from);
+    enableContactSource(to);
+    var submitted = NetworkJson.parse(call(() -> wire.submit(from.c(), bytes(first))));
+    var lookup = frame(from, "contact_route");
+    lookup.remove(List.of("registration", "native_witness"));
+    lookup.put("source_binding", first.path("source").path("source_binding").asString());
+    lookup.put("contact_id", submitted.path("message_id").asString());
+    call(() -> wire.receiveSet(from.c(), bytes(lookup)));
+    var fetch =
+        ((ObjectNode) NetworkJson.parse("{}"))
+            .put("app_version", "1.0")
+            .put("type", "fetch")
+            .put("request_id", "contact-fetch")
+            .put("epoch", "1")
+            .put("resume_cursor", "0")
+            .putNull("continuation")
+            .put("max_items", 1)
+            .put("max_bytes", 65536);
+    authority.deliveryFailure = Status.RESOURCE_EXHAUSTED;
+    var busy = NetworkJson.parse(call(() -> wire.fetch(to.c(), bytes(fetch))));
+    assertEquals("awaiting_authorization", busy.path("items").get(0).path("reason").asString());
+    authority.deliveryFailure = null;
+    authority.afterDelivery =
+        () -> {
+          var policy =
+              receive(from, false, "2")
+                  .put("scope", "node")
+                  .put("preference_revision", "sender-off");
+          policy.remove("registration");
+          call(() -> wire.receiveSet(from.c(), bytes(policy)));
+          policy
+              .put("enabled", true)
+              .put("expected_version", "3")
+              .put("preference_revision", "sender-back");
+          call(() -> wire.receiveSet(from.c(), bytes(policy)));
+        };
+    var switched = NetworkJson.parse(call(() -> wire.fetch(to.c(), bytes(fetch))));
+    authority.afterDelivery = () -> {};
+    assertEquals("awaiting_authorization", switched.path("items").get(0).path("reason").asString());
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.receiveSet(from.c(), bytes(lookup))), "network.contact_denied");
+    assertEquals(1, sentCount(from, "network_message"));
+  }
+
   @Test
   void automaticContactCooldownSurvivesRejectionAndAllowsOriginalReplay() {
     var from = fresh();
@@ -1027,6 +1095,7 @@ class NetworkSourceControlPostgresTest {
     var policy = receive(to, true, "1").put("scope", "node").put("preference_revision", "on");
     policy.remove("registration");
     call(() -> wire.receiveSet(to.c(), bytes(policy)));
+    enableContactSource(from);
     String original = call(() -> wire.submit(from.c(), bytes(first)));
     var second = first.deepCopy();
     ((ObjectNode) second.path("idempotency")).put("key", "new-" + UuidV7.next());
@@ -1375,6 +1444,13 @@ class NetworkSourceControlPostgresTest {
     var from = fresh();
     var to = fresh();
     var request = sendRequest(from, to);
+    authority.deliveryFailure = Status.RESOURCE_EXHAUSTED;
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(request))), "network.overloaded");
+    authority.deliveryFailure = Status.PERMISSION_DENIED;
+    NetworkAuthorityGrpcTest.denied(
+        () -> call(() -> wire.submit(from.c(), bytes(request))), "network.unauthorized");
+    authority.deliveryFailure = null;
     authority.deliveryAllowed = false;
     NetworkAuthorityGrpcTest.denied(
         () -> call(() -> wire.submit(from.c(), bytes(request))), "network.unauthorized");

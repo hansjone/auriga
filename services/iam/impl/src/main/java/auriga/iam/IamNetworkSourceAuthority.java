@@ -347,6 +347,13 @@ final class IamNetworkSourceAuthority {
               require(
                   !sharedTarget || !operations.contains(NetworkAuthority.Operation.FIRST_CONTACT),
                   FORBIDDEN);
+              // Only the verified, short-lived empty handshake between two device identities.
+              // Collab pins both node receive policies before storing or assigning it.
+              boolean desktopPair =
+                  operations.contains(NetworkAuthority.Operation.FIRST_CONTACT)
+                      && target != null
+                      && source.target().system() == null
+                      && target.target().system() == null;
               for (var operation : operations) {
                 require(
                     sharedTarget
@@ -360,7 +367,8 @@ final class IamNetworkSourceAuthority {
                                 operation,
                                 bodyBytes,
                                 1,
-                                1)),
+                                1),
+                            desktopPair),
                     FORBIDDEN);
               }
               // Get's kernel checks original identity/registration and locks the NAMED generation

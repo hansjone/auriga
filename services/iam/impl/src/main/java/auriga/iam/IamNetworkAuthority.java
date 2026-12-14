@@ -508,8 +508,8 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     return limits();
   }
 
-  boolean permitsDelivery(Check request) {
-    return permitted(request, limits());
+  boolean permitsDelivery(Check request, boolean desktopPair) {
+    return permitted(request, limits(), desktopPair);
   }
 
   /** Shared HTTP identities are checked by SharedMessages, never disguised as device nodes. */
@@ -803,6 +803,10 @@ public final class IamNetworkAuthority implements NetworkAuthority {
   }
 
   private boolean permitted(Check r, Map<Limit, Long> limits) {
+    return permitted(r, limits, false);
+  }
+
+  private boolean permitted(Check r, Map<Limit, Long> limits, boolean desktopPair) {
     if (r == null
         || r.operation() == null
         || r.sender() == null
@@ -833,6 +837,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     return r.operation() != Operation.FIRST_CONTACT
         || config().path("firstContact").asBoolean(true)
             && (r.sender() == Sender.HUMAN
+                || desktopPair
                 || granted(r.sourceNode(), r.sender(), r.local(), Operation.FIRST_CONTACT));
   }
 

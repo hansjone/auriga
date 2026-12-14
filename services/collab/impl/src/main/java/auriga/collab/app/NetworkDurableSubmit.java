@@ -134,7 +134,7 @@ final class NetworkDurableSubmit {
             until = Collections.min(List.of(until, refreshed, targetUntil));
           } catch (RuntimeException error) {
             // A remote failure is before local storage. End transport-failed/cancelled attempts;
-            // an explicit IAM denial can retry only while the original local facts remain valid.
+            // a denial or overload can retry only while the original local facts remain valid.
             boolean interrupted = Thread.interrupted();
             SubmitOutcome ended;
             try {
@@ -142,7 +142,8 @@ final class NetworkDurableSubmit {
                   interrupted
                       || cancelled()
                       || !(error instanceof AurigaException a
-                          && NetworkErrors.UNAUTHORIZED.code().equals(a.errorCode().code()));
+                          && (NetworkErrors.UNAUTHORIZED.code().equals(a.errorCode().code())
+                              || NetworkErrors.OVERLOADED.code().equals(a.errorCode().code())));
               ended = tx.execute(s -> reconcile(gate, pending, close));
             } finally {
               if (interrupted) Thread.currentThread().interrupt();
@@ -317,7 +318,7 @@ final class NetworkDurableSubmit {
         UuidV7.next(),
         NetworkJson.canonical(message),
         NetworkJson.canonical(context),
-        fence(source, local),
+        fence(source, local, contactCeilings == null ? null : node),
         NetworkJson.canonical(target),
         Timestamp.from(
             Collections.min(
@@ -416,8 +417,8 @@ final class NetworkDurableSubmit {
           """
           INSERT INTO collab.network_contact(id,tenant_id,message_id,scope,status,
             source_realm,source_node,source_local,target_realm,target_node,expires_at,status_viewer,decided_at,
-            receive_policy_version)
-          VALUES (?,?,?,'conversation','allowed',?,?,?,?,?,?,true,now(),?)
+            receive_policy_version,source_receive_policy_version)
+          VALUES (?,?,?,'conversation','allowed',?,?,?,?,?,?,true,now(),?,?)
           """,
           pending.get("message_id"),
           tenant(),
@@ -428,7 +429,11 @@ final class NetworkDurableSubmit {
           targetGate.connection().getRealm(),
           targetGate.connection().getNode(),
           Timestamp.from(Instant.parse(message.path("expires_at").asString())),
-          Long.valueOf(receivePolicy.path("receive_policy_version").asString()));
+          Long.valueOf(receivePolicy.path("receive_policy_version").asString()),
+          Long.valueOf(
+              NetworkJson.parse(current.get("source_fence_json").toString())
+                  .path("receive_policy_version")
+                  .asString()));
       check(
           jdbc.update(
                   """
@@ -478,7 +483,20 @@ final class NetworkDurableSubmit {
             gate.connection().getNode(),
             observation.getSource().getRegistration().getLocal());
     checkRegistration(local, observation.getSource().getRegistration());
-    check(pending.get("source_fence_json").equals(fence(source, local)));
+    boolean contact =
+        "first_contact"
+            .equals(
+                NetworkJson.parse(pending.get("request_json").toString()).path("kind").asString());
+    check(
+        pending
+            .get("source_fence_json")
+            .equals(
+                fence(
+                    source,
+                    local,
+                    contact
+                        ? node(gate.connection().getRealm(), gate.connection().getNode())
+                        : null)));
     check(
         pending
             .get("target_fence_json")
@@ -681,8 +699,16 @@ final class NetworkDurableSubmit {
     return NetworkMailboxWireService.recordedConnection(node.path("wire_binding_json").asString());
   }
 
-  private static String fence(Map<String, Object> source, Map<String, Object> registration) {
+  private static String fence(
+      Map<String, Object> source,
+      Map<String, Object> registration,
+      Map<String, Object> contactNode) {
     var result = NetworkJson.object();
+    if (contactNode != null) {
+      if (!Boolean.TRUE.equals(contactNode.get("receive_policy_enabled")))
+        throw new AurigaException(NetworkErrors.CONTACT_DENIED);
+      result.put("receive_policy_version", contactNode.get("receive_policy_version").toString());
+    }
     result.set("source", snapshot(source));
     result.set("registration", snapshot(registration));
     return NetworkJson.canonical(result);

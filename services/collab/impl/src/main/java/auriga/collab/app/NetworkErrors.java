@@ -18,6 +18,8 @@ public final class NetworkErrors {
       ErrorCode.of("network.conflict", 409, Status.Code.ABORTED);
   public static final ErrorCode UNAUTHORIZED =
       ErrorCode.of("network.unauthorized", 403, Status.Code.PERMISSION_DENIED);
+  public static final ErrorCode OVERLOADED =
+      ErrorCode.of("network.overloaded", 503, Status.Code.UNAVAILABLE);
   public static final ErrorCode QUOTA_EXCEEDED =
       ErrorCode.of("network.quota_exceeded", 429, Status.Code.RESOURCE_EXHAUSTED);
   public static final ErrorCode CONTACT_EXPIRED =

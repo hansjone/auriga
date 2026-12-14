@@ -216,6 +216,7 @@ export function createDurableOutbox({
           [
             'network.target_unavailable',
             'network.contact_denied',
+            'network.conflict',
             'network.quota_exceeded',
             'network.protocol_error',
             'network.unauthorized',

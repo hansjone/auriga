@@ -176,6 +176,7 @@ export async function apply(ctx, config) {
         'auriga: enterprise skill compatibility',
       );
       installBundledSkill(ctx, 'skill-creator');
+      installBundledSkill(ctx, 'auriga-messaging');
       installResourceChannel(ctx, {
         desktopSubmission: true,
         auth: admission.nativeAuth,

@@ -160,7 +160,7 @@ test(
       systemAddress: 'aur1:2.40.0',
     };
     const { keyPem: key, certPem: cert, rootPem } = createTestPki();
-    let origin, advertised, controlFailure;
+    let origin, advertised, controlFailure, rejection;
     const keyWire = JSON.stringify(
         signedV2Keyset(publication.payload, f.claims.tid),
       ),
@@ -222,6 +222,11 @@ test(
         });
       if (path.endsWith('/submit')) {
         submitted++;
+        if (rejection)
+          return Response.json(
+            { code: rejection.code, detail: 'private server diagnostic' },
+            { status: rejection.status },
+          );
         return Response.json({
           status: 'platform_stored',
           from: {
@@ -585,6 +590,23 @@ test(
     });
     assert.ok(sent.output, JSON.stringify(sent.error));
     assert.equal(submitted, 1);
+    for (const [status, code, retryable] of [
+      [401, 'network.unauthorized', false],
+      [409, 'network.conflict', false],
+      [429, 'network.overloaded', true],
+    ]) {
+      rejection = { status, code };
+      const result = await call('network_submit', {
+        executionContextId,
+        requestWire,
+      });
+      assert.deepEqual(result.error, {
+        code,
+        upstreamStatus: status,
+        retryable,
+      });
+    }
+    rejection = undefined;
     const other = await register('other-session');
     assert.equal(
       (await call('network_submit', { executionContextId: other, requestWire }))
