@@ -430,7 +430,24 @@ test('desktop mail tab reads untrusted text, replies as the signed-in owner and 
     all(view)
       .find((n) => n.type?.name === 'Action' && text(n) === label)
       .props.onClick();
-  click(detail, '回复');
+  await click(detail, '已完成');
+  assert.deepEqual(calls.at(-1).input, { id: 'incoming', handling: 'done' });
+  assert.equal(calls.at(-1).action, 'mark');
+  const done = await f.renderMail();
+  assert.match(text(all(done).find((n) => n.props.className === 'am-row')), /已完成/);
+  click(done, '仅看本页待处理');
+  const filtered = await f.renderMail();
+  assert.match(text(filtered), /本页没有待处理邮件/);
+  assert.equal(all(filtered).some((n) => n.props.className === 'am-row'), false);
+  click(filtered, '仅看本页待处理');
+  await all(await f.renderMail())
+    .find((n) => n.props.className === 'am-row')
+    .props.onClick();
+  await click(await f.renderMail(), '无需处理');
+  assert.equal(calls.at(-1).input.handling, 'ignored');
+  await click(await f.renderMail(), '待处理');
+  assert.equal(calls.at(-1).input.handling, 'pending');
+  click(await f.renderMail(), '回复');
   const draft = await f.renderMail();
   all(draft)
     .find((n) => n.type === 'textarea')
@@ -2381,7 +2398,7 @@ test('home status distinguishes automatic recovery, local admission, and residen
   }
 });
 
-test('lost settings response after granting mail access exposes both revocations and never claims off', async (t) => {
+test('mail access uses a single switch and allows revocation even if the settings response is lost', async (t) => {
   let enabled = false;
   const f = await fixture(async (url, init = {}) => {
     const path = new URL(url).pathname;
@@ -2400,13 +2417,15 @@ test('lost settings response after granting mail access exposes both revocations
         },
       });
     if (path.endsWith('/list')) return ok({ items: [] });
-    if (path.endsWith('/models')) return ok({ models: [] });
     if (path.endsWith('/settings'))
       return enabled
         ? { ok: false, json: async () => ({ code: 'common.unavailable' }) }
-        : ok({ addresses: ['native'] });
-    if (path.endsWith('/authorize'))
-      enabled = !!JSON.parse(init.body).input.address;
+        : ok({ enabled });
+    if (path.endsWith('/authorize')) {
+      const { input } = JSON.parse(init.body);
+      assert.deepEqual(input, { enabled: !enabled });
+      enabled = input.enabled;
+    }
     return ok({});
   });
   t.after(() => f.close());
@@ -2417,18 +2436,18 @@ test('lost settings response after granting mail access exposes both revocations
     all(tree)
       .find((n) => n.type?.name === 'Action' && text(n) === label)
       .props.onClick();
-  click(await f.renderMail(), 'Agent 授权');
+  click(await f.renderMail(), 'Agent 设置');
   const grants = await f.grants();
-  all(grants)
-    .find((n) => n.type === 'select')
-    .props.onChange({ target: { value: 'native' } });
-  await click(await f.grants(), '授权收发');
+  assert.doesNotMatch(text(grants), /自动回复|会话地址/);
+  assert.equal(all(grants).some((n) => n.type === 'select'), false);
+  const toggle = all(grants).find((n) => n.props.role === 'switch');
+  assert.equal(toggle.props['aria-checked'], false);
+  await toggle.props.onClick();
   const lost = await f.grants();
   assert.equal(enabled, true);
   assert.doesNotMatch(text(lost), /未开启/);
   assert.match(text(lost), /无法确认/);
-  assert.match(text(lost), /关闭自动回复/);
-  await click(lost, '撤销授权');
+  await click(lost, '关闭邮件助手');
   assert.equal(enabled, false);
   assert.match(text(await f.grants()), /未开启/);
 });

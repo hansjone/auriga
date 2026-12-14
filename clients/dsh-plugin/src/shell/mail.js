@@ -27,6 +27,8 @@ const style = `
 .auriga-mail .am-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .auriga-mail .am-dot{display:inline-block;background:var(--accent);width:7px;height:7px;border-radius:50%;margin-inline-end:6px}
 .auriga-mail .am-tools{margin-top:20px;max-width:680px}
+.auriga-mail [role=switch]::before{content:"";display:inline-block;margin-inline-end:6px;vertical-align:middle;width:30px;height:18px;border-radius:12px;background:radial-gradient(circle at 9px 50%,Canvas 6px,transparent 7px),var(--muted)}
+.auriga-mail [role=switch][aria-checked=true]::before{background:radial-gradient(circle at 21px 50%,Canvas 6px,transparent 7px),var(--accent)}
 .auriga-mail .am-tools section{border-top:1px solid var(--auriga-line);padding-block:20px}
 .auriga-mail .am-search{max-height:220px;overflow:auto;background:var(--tint)}
 .auriga-mail :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
@@ -39,7 +41,7 @@ const labels = {
   sent: ['已发送', 'Sent'],
   write: ['写信', 'Compose'],
   refresh: ['刷新', 'Refresh'],
-  settings: ['Agent 授权', 'Agent access'],
+  settings: ['Agent 设置', 'Agent settings'],
   back: ['返回邮箱', 'Back to mail'],
   more: ['下一页', 'Next'],
   previous: ['上一页', 'Previous'],
@@ -62,45 +64,37 @@ const labels = {
   none: ['没有匹配的同事', 'No matching colleagues'],
   from: ['发件账号', 'Sending as'],
   about: [
-    '发给同一组织的同事。收信默认不会启动模型。',
-    'Mail stays within your organization. Receiving mail does not start a model by default.',
+    '仅限组织内邮件。收信不会启动模型。',
+    'Mail stays within your organization. Incoming mail never starts a model.',
   ],
-  auto: ['自动回复', 'Auto-reply'],
+  auto: ['历史自动回复', 'Past auto-reply'],
   byAgent: ['Agent 代发', 'Sent by Agent'],
-  replied: ['已自动回复', 'Auto-replied'],
-  tool: ['会话收发权限', 'Mailbox tool'],
-  allow: ['授权收发', 'Allow mail access'],
-  stop: ['撤销授权', 'Revoke'],
+  replied: ['已回复', 'Replied'],
+  pending: ['待处理', 'Pending'],
+  done: ['已完成', 'Done'],
+  ignored: ['无需处理', 'No action needed'],
+  filter: ['仅看本页待处理', 'Pending on this page'],
+  noPending: ['本页没有待处理邮件', 'No pending mail on this page'],
+  handlingHint: [
+    '处理状态保存在本机，打开邮件不会将它标为已完成。',
+    'Handling status is saved on this device. Opening a message does not complete it.',
+  ],
+  tool: ['允许 Agent 收发邮件', 'Allow Agent mail access'],
+  stop: ['关闭邮件助手', 'Turn off mail assistant'],
   toolHint: [
-    '授权后，所选会话可以用 auriga_mail 查找同事、阅读你的邮件，并以你的名义发信或回复。请仅选择可信会话。消息网络重连后需重新授权。',
-    'The selected session can use auriga_mail to find colleagues, read your mail, send and reply as you. Only authorize a trusted session. Authorize again after the message network reconnects.',
+    '开启后，本机各交互会话中的 Agent 均可查找同事、阅读邮件、更新处理状态，并按你的明确指令代发或回复。Agent 查信不会标为已读。',
+    'Agents in interactive sessions on this device can find colleagues, read mail, update handling status, and send or reply on your explicit request. Agent reads leave unread mail unread.',
   ],
-  temporary: [
-    '仅在本次桌面登录期间生效。退出或平台授权失效后需重新开启。',
-    'Access lasts for this desktop login. Sign-out or loss of authorization resets it.',
-  ],
-  noSession: ['没有已联网的本机会话。', 'No connected local sessions.'],
-  choose: ['请选择', 'Select…'],
-  session: ['本机会话地址', 'Local session address'],
-  model: ['平台模型', 'Platform model'],
-  sender: ['仅回复此发件人', 'Only reply to this sender'],
-  autoHint: [
-    '开启后，只处理这位同事新发来的人工邮件。每封邮件的主题和正文会交给所选平台模型，可能产生用量。回复直接发回原发件人一次，不带会话历史或工具，也不会把邮件标为已读。',
-    'Only new human mail from this colleague is processed. The platform model receives the subject and body and may incur usage. It replies once to the sender without tools or chat history. The original stays unread.',
-  ],
-  enable: ['开启自动回复', 'Enable auto-reply'],
-  disable: ['关闭自动回复', 'Disable auto-reply'],
-  stopped: [
-    '自动回复已暂停。请检查收件箱和已发送，核对后可重新开启。',
-    'Auto-reply stopped. Check your inbox and sent mail before enabling it again.',
+  scope: [
+    '此设置仅对本机当前账号生效，重新登录后保留。关闭不影响手动收发。',
+    'This setting persists for this account on this device. You can still send and read mail manually when it is off.',
   ],
   unknownGrants: [
-    '授权状态暂时无法确认，之前的授权可能仍然生效。可刷新或直接撤销。',
-    'Authorization status is unknown. Previous grants may still be active. Refresh or revoke them now.',
+    '暂时无法确认开关状态，之前的授权可能仍然生效。可刷新或直接关闭。',
+    'Access status is unknown. Previous access may still be active. Refresh or turn it off now.',
   ],
   off: ['未开启', 'Off'],
-  enabled: ['已开启', 'Enabled'],
-  modelsMissing: ['暂无可用模型', 'No model available'],
+  enabled: ['已开启', 'On'],
   failed: [
     '操作失败，请检查连接后重试。',
     'Check your connection and try again.',
@@ -245,11 +239,6 @@ export function createMailUI(React, Action) {
 
   function Grants({ request, t, active }) {
     const [state, setState] = useState(null);
-    const [person, setPerson] = useState(null);
-    const [address, setAddress] = useState('');
-    const [models, setModels] = useState([]);
-    const [refresh, setRefresh] = useState(0);
-    const [model, setModel] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const running = useRef(false);
@@ -261,6 +250,7 @@ export function createMailUI(React, Action) {
       try {
         if (action) await request(action, input);
         const settings = await request('settings');
+        if (typeof settings?.enabled !== 'boolean') throw new Error('common.unavailable');
         setState(settings);
       } catch (e) {
         setState(null);
@@ -273,143 +263,48 @@ export function createMailUI(React, Action) {
     useEffect(() => {
       if (!active) return;
       void load();
-      const controller = new AbortController();
-      request('models', {}, controller.signal)
-        .then((result) => {
-          if (!controller.signal.aborted) setModels(result.models);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setModels([]);
-        });
-      return () => controller.abort();
-    }, [active, refresh]);
-    useEffect(() => {
-      if (!active || (state && !state.authorized && !state.automatic)) return;
       const id = setInterval(() => {
-        if (!running.current) void load();
+        if (!globalThis.document?.hidden) void load();
       }, 30000);
       return () => clearInterval(id);
-    }, [active, !!state, !!state?.authorized, !!state?.automatic]);
-    const selector = (label, items, value, update) =>
-      h(
-        'label',
-        null,
-        label,
-        h(
-          'select',
-          { value, disabled: busy, onChange: (e) => update(e.target.value) },
-          h('option', { value: '' }, t('choose')),
-          items.map((item) => h('option', { key: item, value: item }, item)),
-        ),
-      );
+    }, [active]);
     return h(
       'div',
       { className: 'am-tools' },
-      flex(
-        t('temporary'),
-        button(t('refresh'), () => setRefresh((value) => value + 1), busy),
-      ),
-      notice(error, true),
-      !state &&
-        (busy
-          ? t('wait')
-          : stack(
-              notice(t('unknownGrants'), true),
-              flex(
-                button(
-                  t('stop'),
-                  () => load('authorize', { address: null }),
-                  busy,
-                ),
-                button(
-                  t('disable'),
-                  () => load('automatic', { senderId: null }),
-                  busy,
-                ),
+      h(
+        'section',
+        { className: 'am-stack' },
+        h(
+          'div',
+          { className: 'am-flex am-between' },
+          h('h3', null, t('tool')),
+          flex(
+            state &&
+              button(
+                t(state.enabled ? 'enabled' : 'off'),
+                () => load('authorize', { enabled: !state.enabled }),
+                busy,
+                false,
+                {
+                  role: 'switch',
+                  'aria-label': t('tool'),
+                  'aria-checked': state.enabled,
+                },
               ),
-            )),
-      state &&
-        h(
-          'section',
-          { className: 'am-stack' },
-          h(
-            'h3',
-            null,
-            t('tool'),
-            ' · ',
-            state.authorized ? t('enabled') : t('off'),
+            button(t('refresh'), () => load(), busy),
           ),
-          h('p', null, t('toolHint')),
-          state.authorized
-            ? flex(
-                state.authorized,
-                button(
-                  t('stop'),
-                  () => load('authorize', { address: null }),
-                  busy,
-                ),
-              )
-            : state.addresses.length
-              ? stack(
-                  selector(t('session'), state.addresses, address, setAddress),
-                  flex(
-                    button(
-                      t('allow'),
-                      () => load('authorize', { address }),
-                      busy || !state.addresses.includes(address),
-                    ),
-                  ),
-                )
-              : h('small', null, t('noSession')),
         ),
-      state &&
-        h(
-          'section',
-          { className: 'am-stack' },
-          h(
-            'h3',
-            null,
-            t('auto'),
-            ' · ',
-            state.automatic ? t('enabled') : t('off'),
-          ),
-          h('p', null, t('autoHint')),
-          state.failed && notice(t('stopped'), true),
-          state.automatic
-            ? stack(
-                h('p', null, t('sender'), ' · ', state.automatic.senderId),
-                flex(
-                  state.automatic.model,
-                  button(
-                    t('disable'),
-                    () => load('automatic', { senderId: null }),
-                    busy,
-                  ),
-                ),
-              )
-            : !models.length
-              ? h('small', null, busy ? t('wait') : t('modelsMissing'))
-              : stack(
-                  selector(t('model'), models, model, setModel),
-                  h(Contacts, {
-                    request,
-                    t,
-                    person,
-                    onSelect: setPerson,
-                    label: t('sender'),
-                    disabled: busy,
-                  }),
-                  flex(
-                    button(
-                      t('enable'),
-                      () =>
-                        load('automatic', { senderId: person.memberId, model }),
-                      busy || !person || !models.includes(model),
-                      true,
-                    ),
-                  ),
-                ),
-        ),
+        notice(error, true),
+        !state &&
+          (busy
+            ? t('wait')
+            : stack(
+                notice(t('unknownGrants'), true),
+                flex(button(t('stop'), () => load('authorize', { enabled: false }))),
+              )),
+        h('p', null, t('toolHint')),
+        h('small', null, t('scope')),
+      ),
     );
   }
 
@@ -424,6 +319,7 @@ export function createMailUI(React, Action) {
         minute: '2-digit',
       });
     const [folder, setFolder] = useState('inbox');
+    const [pendingOnly, setPendingOnly] = useState(false);
     const [page, setPage] = useState(null);
     const [history, setHistory] = useState([]);
     const [detail, setDetail] = useState(null);
@@ -512,6 +408,18 @@ export function createMailUI(React, Action) {
         if (Number.isInteger(unreadCount)) onBadge(unreadCount);
       });
     }
+    function mark(handling) {
+      return run(async (signal) => {
+        await request('mark', { id: detail.id, handling }, signal);
+        if (signal.aborted) return;
+        const updated = { ...detail, handling };
+        setDetail(updated);
+        setPage({
+          ...page,
+          items: page.items.map((item) => item.id === updated.id ? updated : item),
+        });
+      });
+    }
     function switchMode(next) {
       setMode(next);
       setSent(false);
@@ -562,14 +470,13 @@ export function createMailUI(React, Action) {
         }
       }, 'uncertain');
     }
+    const status = (row) => row.handling ?? 'pending';
     const tag = (row) =>
-      row.autoReply
-        ? t('auto')
-        : row.viaAgent
-          ? t('byAgent')
-          : row.autoReplied
-            ? t('replied')
-            : null;
+      row.autoReply ? t('auto') : row.viaAgent ? t('byAgent') : null;
+    const filtering = inbox && pendingOnly;
+    const rows = filtering
+      ? page?.items.filter((row) => status(row) === 'pending')
+      : page?.items;
     const write = mode === 'compose';
     const grants = mode === 'grants';
     const from = account.displayName || account.empNo;
@@ -695,16 +602,24 @@ export function createMailUI(React, Action) {
                   }),
                   button(t('refresh'), () => show(folder), busy),
                 ),
-                !page?.items.length &&
+                inbox &&
+                  flex(
+                    button(t('filter'), () => {
+                      setPendingOnly(!pendingOnly);
+                      setDetail(null);
+                      switchMode('list');
+                    }, busy, false, { 'aria-pressed': pendingOnly }),
+                  ),
+                !rows?.length &&
                   h(
                     'div',
                     { className: 'am-empty' },
-                    busy ? t('wait') : t('empty'),
+                    busy ? t('wait') : t(filtering && page ? 'noPending' : 'empty'),
                   ),
                 h(
                   'div',
                   null,
-                  page?.items.map((row) =>
+                  rows?.map((row) =>
                     h(
                       'button',
                       {
@@ -740,6 +655,7 @@ export function createMailUI(React, Action) {
                         'small',
                         null,
                         date(row.createdAt),
+                        inbox && ' · ' + t(status(row)),
                         tag(row) && ' · ' + tag(row),
                       ),
                     ),
@@ -788,6 +704,7 @@ export function createMailUI(React, Action) {
                           date(read.createdAt),
                         ),
                         tag(read),
+                        inbox && t(status(read)),
                         !inbox && t('delivered'),
                       ),
                       h(
@@ -795,6 +712,16 @@ export function createMailUI(React, Action) {
                         { className: 'am-text', dir: 'auto' },
                         read.text,
                       ),
+                      inbox &&
+                        flex(
+                          ...['pending', 'done', 'ignored'].map((value) =>
+                            button(t(value), () => mark(value), busy || status(read) === value, false, {
+                              key: value,
+                              'aria-pressed': status(read) === value,
+                            }),
+                          ),
+                        ),
+                      inbox && h('small', null, t('handlingHint')),
                       inbox &&
                         flex(
                           button(
