@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf44{}
 
 // ShellAuthBusinessCallCallOneOf44 struct for ShellAuthBusinessCallCallOneOf44
 type ShellAuthBusinessCallCallOneOf44 struct {
-	Operation string                       `json:"operation"`
-	Input     ShellAuthInputTeamInitialize `json:"input"`
+	Operation string                                        `json:"operation"`
+	Input     ShellAuthInputUnifiedGovernancePublishVersion `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf44 ShellAuthBusinessCallCallOneOf44
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf44 ShellAuthBusinessCallCallOneOf44
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf44(operation string, input ShellAuthInputTeamInitialize) *ShellAuthBusinessCallCallOneOf44 {
+func NewShellAuthBusinessCallCallOneOf44(operation string, input ShellAuthInputUnifiedGovernancePublishVersion) *ShellAuthBusinessCallCallOneOf44 {
 	this := ShellAuthBusinessCallCallOneOf44{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf44) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf44) GetInput() ShellAuthInputTeamInitialize {
+func (o *ShellAuthBusinessCallCallOneOf44) GetInput() ShellAuthInputUnifiedGovernancePublishVersion {
 	if o == nil {
-		var ret ShellAuthInputTeamInitialize
+		var ret ShellAuthInputUnifiedGovernancePublishVersion
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf44) GetInput() ShellAuthInputTeamInitiali
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf44) GetInputOk() (*ShellAuthInputTeamInitialize, bool) {
+func (o *ShellAuthBusinessCallCallOneOf44) GetInputOk() (*ShellAuthInputUnifiedGovernancePublishVersion, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf44) GetInputOk() (*ShellAuthInputTeamInit
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf44) SetInput(v ShellAuthInputTeamInitialize) {
+func (o *ShellAuthBusinessCallCallOneOf44) SetInput(v ShellAuthInputUnifiedGovernancePublishVersion) {
 	o.Input = v
 }
 

@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf21{}
 
 // ShellAuthBusinessResultOneOf21 struct for ShellAuthBusinessResultOneOf21
 type ShellAuthBusinessResultOneOf21 struct {
-	RequestId string                                     `json:"requestId"`
-	Operation string                                     `json:"operation"`
-	Output    ShellAuthOutputUnifiedListResourceVersions `json:"output"`
+	RequestId string                                      `json:"requestId"`
+	Operation string                                      `json:"operation"`
+	Output    ShellAuthOutputUnifiedDeleteResourcePackage `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf21 ShellAuthBusinessResultOneOf21
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf21 ShellAuthBusinessResultOneOf21
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf21(requestId string, operation string, output ShellAuthOutputUnifiedListResourceVersions) *ShellAuthBusinessResultOneOf21 {
+func NewShellAuthBusinessResultOneOf21(requestId string, operation string, output ShellAuthOutputUnifiedDeleteResourcePackage) *ShellAuthBusinessResultOneOf21 {
 	this := ShellAuthBusinessResultOneOf21{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf21) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf21) GetOutput() ShellAuthOutputUnifiedListResourceVersions {
+func (o *ShellAuthBusinessResultOneOf21) GetOutput() ShellAuthOutputUnifiedDeleteResourcePackage {
 	if o == nil {
-		var ret ShellAuthOutputUnifiedListResourceVersions
+		var ret ShellAuthOutputUnifiedDeleteResourcePackage
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf21) GetOutput() ShellAuthOutputUnifiedListR
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf21) GetOutputOk() (*ShellAuthOutputUnifiedListResourceVersions, bool) {
+func (o *ShellAuthBusinessResultOneOf21) GetOutputOk() (*ShellAuthOutputUnifiedDeleteResourcePackage, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf21) GetOutputOk() (*ShellAuthOutputUnifiedL
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf21) SetOutput(v ShellAuthOutputUnifiedListResourceVersions) {
+func (o *ShellAuthBusinessResultOneOf21) SetOutput(v ShellAuthOutputUnifiedDeleteResourcePackage) {
 	o.Output = v
 }
 

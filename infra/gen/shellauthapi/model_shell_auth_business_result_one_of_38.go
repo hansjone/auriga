@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf38{}
 
 // ShellAuthBusinessResultOneOf38 struct for ShellAuthBusinessResultOneOf38
 type ShellAuthBusinessResultOneOf38 struct {
-	RequestId string                            `json:"requestId"`
-	Operation string                            `json:"operation"`
-	Output    ShellAuthOutputListNetworkSystems `json:"output"`
+	RequestId string                                        `json:"requestId"`
+	Operation string                                        `json:"operation"`
+	Output    ShellAuthOutputUnifiedGovernanceListPublished `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf38 ShellAuthBusinessResultOneOf38
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf38 ShellAuthBusinessResultOneOf38
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf38(requestId string, operation string, output ShellAuthOutputListNetworkSystems) *ShellAuthBusinessResultOneOf38 {
+func NewShellAuthBusinessResultOneOf38(requestId string, operation string, output ShellAuthOutputUnifiedGovernanceListPublished) *ShellAuthBusinessResultOneOf38 {
 	this := ShellAuthBusinessResultOneOf38{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf38) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf38) GetOutput() ShellAuthOutputListNetworkSystems {
+func (o *ShellAuthBusinessResultOneOf38) GetOutput() ShellAuthOutputUnifiedGovernanceListPublished {
 	if o == nil {
-		var ret ShellAuthOutputListNetworkSystems
+		var ret ShellAuthOutputUnifiedGovernanceListPublished
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf38) GetOutput() ShellAuthOutputListNetworkS
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf38) GetOutputOk() (*ShellAuthOutputListNetworkSystems, bool) {
+func (o *ShellAuthBusinessResultOneOf38) GetOutputOk() (*ShellAuthOutputUnifiedGovernanceListPublished, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf38) GetOutputOk() (*ShellAuthOutputListNetw
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf38) SetOutput(v ShellAuthOutputListNetworkSystems) {
+func (o *ShellAuthBusinessResultOneOf38) SetOutput(v ShellAuthOutputUnifiedGovernanceListPublished) {
 	o.Output = v
 }
 

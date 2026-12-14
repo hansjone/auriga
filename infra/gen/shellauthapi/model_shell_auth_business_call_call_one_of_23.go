@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf23{}
 
 // ShellAuthBusinessCallCallOneOf23 struct for ShellAuthBusinessCallCallOneOf23
 type ShellAuthBusinessCallCallOneOf23 struct {
-	Operation string                                  `json:"operation"`
-	Input     ShellAuthInputUnifiedGetResourceVersion `json:"input"`
+	Operation string                                     `json:"operation"`
+	Input     ShellAuthInputUnifiedUploadResourceVersion `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf23 ShellAuthBusinessCallCallOneOf23
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf23 ShellAuthBusinessCallCallOneOf23
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf23(operation string, input ShellAuthInputUnifiedGetResourceVersion) *ShellAuthBusinessCallCallOneOf23 {
+func NewShellAuthBusinessCallCallOneOf23(operation string, input ShellAuthInputUnifiedUploadResourceVersion) *ShellAuthBusinessCallCallOneOf23 {
 	this := ShellAuthBusinessCallCallOneOf23{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf23) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf23) GetInput() ShellAuthInputUnifiedGetResourceVersion {
+func (o *ShellAuthBusinessCallCallOneOf23) GetInput() ShellAuthInputUnifiedUploadResourceVersion {
 	if o == nil {
-		var ret ShellAuthInputUnifiedGetResourceVersion
+		var ret ShellAuthInputUnifiedUploadResourceVersion
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf23) GetInput() ShellAuthInputUnifiedGetRe
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf23) GetInputOk() (*ShellAuthInputUnifiedGetResourceVersion, bool) {
+func (o *ShellAuthBusinessCallCallOneOf23) GetInputOk() (*ShellAuthInputUnifiedUploadResourceVersion, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf23) GetInputOk() (*ShellAuthInputUnifiedG
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf23) SetInput(v ShellAuthInputUnifiedGetResourceVersion) {
+func (o *ShellAuthBusinessCallCallOneOf23) SetInput(v ShellAuthInputUnifiedUploadResourceVersion) {
 	o.Input = v
 }
 

@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf50{}
 
 // ShellAuthBusinessCallCallOneOf50 struct for ShellAuthBusinessCallCallOneOf50
 type ShellAuthBusinessCallCallOneOf50 struct {
-	Operation string                     `json:"operation"`
-	Input     ShellAuthInputUploadFinish `json:"input"`
+	Operation string                                        `json:"operation"`
+	Input     ShellAuthInputUnifiedGovernanceExecuteCleanup `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf50 ShellAuthBusinessCallCallOneOf50
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf50 ShellAuthBusinessCallCallOneOf50
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf50(operation string, input ShellAuthInputUploadFinish) *ShellAuthBusinessCallCallOneOf50 {
+func NewShellAuthBusinessCallCallOneOf50(operation string, input ShellAuthInputUnifiedGovernanceExecuteCleanup) *ShellAuthBusinessCallCallOneOf50 {
 	this := ShellAuthBusinessCallCallOneOf50{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf50) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf50) GetInput() ShellAuthInputUploadFinish {
+func (o *ShellAuthBusinessCallCallOneOf50) GetInput() ShellAuthInputUnifiedGovernanceExecuteCleanup {
 	if o == nil {
-		var ret ShellAuthInputUploadFinish
+		var ret ShellAuthInputUnifiedGovernanceExecuteCleanup
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf50) GetInput() ShellAuthInputUploadFinish
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf50) GetInputOk() (*ShellAuthInputUploadFinish, bool) {
+func (o *ShellAuthBusinessCallCallOneOf50) GetInputOk() (*ShellAuthInputUnifiedGovernanceExecuteCleanup, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf50) GetInputOk() (*ShellAuthInputUploadFi
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf50) SetInput(v ShellAuthInputUploadFinish) {
+func (o *ShellAuthBusinessCallCallOneOf50) SetInput(v ShellAuthInputUnifiedGovernanceExecuteCleanup) {
 	o.Input = v
 }
 
