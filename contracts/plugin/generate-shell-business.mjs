@@ -148,6 +148,26 @@ defs.ShellAuthBusinessError = obj(
   },
   ['code', 'retryable'],
 );
+const adminCatalogOps = new Set([
+  'UnifiedListMarketAdminReview',
+  'UnifiedListMarketAdminPublished',
+  'UnifiedGetResourceReview',
+  'UnifiedGetTaxonomy',
+  'UnifiedDecideResourceReview',
+  'UnifiedPublishResourceVersion',
+  'UnifiedWithdrawResourceVersion',
+  'UnifiedDeprecateResourceVersion',
+  'UnifiedArchiveResourcePackage',
+  'UnifiedGetResourcePackageImpact',
+  'UnifiedPreviewCatalogCleanup',
+  'UnifiedExecuteCatalogCleanup',
+  'UnifiedPreviewPackagePurge',
+  'UnifiedExecutePackagePurge',
+]);
+const deleteCatalogOps = new Set([
+  'UnifiedDeleteResourcePackage',
+  'UnifiedDeleteResourceVersion',
+]);
 for (const file of [
   'openapi/resource.yaml',
   'openapi/ai.yaml',
@@ -156,17 +176,24 @@ for (const file of [
 ]) {
   const spec = read(file);
   for (const [route, item] of Object.entries(spec.paths)) {
+    const isAllowedAdminCatalog =
+      file === 'openapi/resource.yaml' &&
+      route.startsWith('/api/resource/v1/admin/catalog/');
     if (
-      route.includes('/admin') ||
+      (route.includes('/admin') && !isAllowedAdminCatalog) ||
       route.startsWith('/internal') ||
       route.includes('/desktop/') ||
       route.includes('/drafts') ||
       route.includes('/personal-signatures')
     )
       continue;
-    for (const method of ['get', 'post', 'patch']) {
+    for (const method of ['get', 'post', 'patch', 'delete']) {
       const op = item[method];
       if (!op) continue;
+      if (isAllowedAdminCatalog && !adminCatalogOps.has(op.operationId))
+        continue;
+      if (method === 'delete' && !deleteCatalogOps.has(op.operationId))
+        continue;
       if (Object.hasOwn(op, 'x-auth-context')) {
         const contexts = op['x-auth-context'];
         if (
@@ -249,14 +276,18 @@ for (const file of [
       }
       const inputName = 'ShellAuthInput_' + operation;
       defs[inputName] = obj(properties, required);
-      const result = Object.entries(op.responses).find(([s]) =>
+      const successEntry = Object.entries(op.responses).find(([s]) =>
         /^2/.test(s),
-      )?.[1];
+      );
+      const isNoContent = successEntry?.[0] === '204';
+      const result = successEntry?.[1];
       const output = result?.content?.['application/json']?.schema;
       const outputName = 'ShellAuthOutput_' + operation;
       defs[outputName] = output
         ? expand(output, file)
-        : obj({ streamId: uuid });
+        : isNoContent
+          ? obj({}, [])
+          : obj({ streamId: uuid });
       if (operation === 'createAiChatCompletion') {
         const bodyName = properties.body.$ref.split('/').at(-1);
         const baseBody = structuredClone(defs[bodyName]);
@@ -284,7 +315,7 @@ for (const file of [
         ...(boundParams.length ? { boundParams } : {}),
         permission: op['x-permission'] ?? 'auriga.connect',
         audience: file.includes('/ai.') ? 'auriga.ai-gateway' : 'auriga',
-        stream: !output,
+        stream: !output && !isNoContent,
         requestHeaders: Object.keys(headerProperties),
         responseHeaders: [
           'etag',

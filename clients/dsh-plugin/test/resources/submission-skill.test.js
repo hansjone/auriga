@@ -29,6 +29,12 @@ const assertSkill = (skill) => {
   for (const item of [
     'auriga_resource_prepare',
     'auriga_resource_submit',
+    'auriga_resource_versions',
+    'auriga_resource_manage',
+    'cancel_submission',
+    'delete_version',
+    'delete_package',
+    'auriga-resource-admin',
     'skills/example/SKILL.md',
     'plugins/example/package.json',
     'pending_review',
@@ -76,6 +82,47 @@ test('desktop skill-creator documents managed Python for scripted skills', () =>
   assert.equal(registered.name, 'skill-creator');
   assert.match(registered.description, /创建|编辑或验证/);
   for (const item of ['python -m pip', '个人环境', '开箱可'])
+    assert.ok(registered.content.includes(item), item);
+});
+
+test('desktop admin governance skill loads through the injected registry', () => {
+  /** @type {any} */
+  let registered;
+  installBundledSkill(
+    {
+      inject(services, callback) {
+        assert.deepEqual(services, ['skills']);
+        callback({
+          skills: {
+            register(skill) {
+              registered = skill;
+            },
+          },
+        });
+      },
+    },
+    'auriga-resource-admin',
+  );
+  assert.equal(registered.name, 'auriga-resource-admin');
+  assert.match(registered.description, /审批|发布|下架|永久删除/);
+  assert.deepEqual(registered.invocation, {
+    modelInvocable: true,
+    userInvocable: true,
+  });
+  for (const item of [
+    'auriga_resource_admin_query',
+    'auriga_resource_admin_action',
+    'review_queue',
+    'review_detail',
+    'decide_review',
+    'publish',
+    'withdraw',
+    'deprecate',
+    'archive',
+    'cleanup_preview',
+    'purge_preview',
+    '禁止自审自发',
+  ])
     assert.ok(registered.content.includes(item), item);
 });
 

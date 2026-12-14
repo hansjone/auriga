@@ -114,6 +114,62 @@ public final class ResourceAccess {
     return resolve(principal, permission);
   }
 
+  public Reader catalogAdministrator(AurigaPrincipal principal, String permission) {
+    if (principal != null && principal.type() == PrincipalType.DEVICE)
+      return desktopAdministrator(principal, Set.of(permission));
+    return administrator(principal, permission);
+  }
+
+  public Reader catalogAdministratorAny(AurigaPrincipal principal, String... permissions) {
+    if (principal == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+    if (principal.type() == PrincipalType.DEVICE)
+      return desktopAdministrator(principal, Set.of(permissions));
+    for (String permission : permissions) {
+      if (principal.hasPermission(permission)) return administrator(principal, permission);
+    }
+    return administrator(principal, permissions[0]);
+  }
+
+  boolean isCatalogPublisher(AurigaPrincipal principal) {
+    return hasCatalogAdminPermission(principal, "resource.versions.publish");
+  }
+
+  boolean hasCatalogAdminPermission(AurigaPrincipal principal, String... permissions) {
+    if (principal == null) return false;
+    if (principal.type() == PrincipalType.DEVICE) {
+      try {
+        desktopAdministrator(principal, Set.of(permissions));
+        return true;
+      } catch (AurigaException e) {
+        if (e.errorCode().equals(CommonErrors.FORBIDDEN)) return false;
+        throw e;
+      }
+    }
+    if (!principal.isAdminContext()) return false;
+    for (String permission : permissions) {
+      if (principal.hasPermission(permission)) return true;
+    }
+    return false;
+  }
+
+  private Reader desktopAdministrator(AurigaPrincipal principal, Set<String> anyPermission) {
+    var contributor = desktopContributor(principal);
+    try {
+      var permissions = inputs.permissions(contributor.tenant(), contributor.account());
+      if (permissions.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+          || permissions.getMemberType() != MemberType.MEMBER_TYPE_MEMBER
+          || anyPermission.stream().noneMatch(permissions.getPermissionsList()::contains))
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      return contributor;
+    } catch (AurigaException e) {
+      if (e.errorCode().equals(CommonErrors.NOT_FOUND))
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      throw e;
+    } catch (RuntimeException e) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
+  }
+
   public Reader memberWriter(AurigaPrincipal principal, String permission) {
     if (principal == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
     if (principal.type() != PrincipalType.USER

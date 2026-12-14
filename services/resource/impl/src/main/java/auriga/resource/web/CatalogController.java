@@ -139,7 +139,6 @@ public class CatalogController {
   }
 
   @DeleteMapping("/catalog/packages/{p}")
-  @RequiresRecentStepUp
   @AuthenticatedOnly
   public ResponseEntity<Void> deletePackage(@PathVariable UUID p, HttpServletRequest r) {
     workflow.deletePackage(actor(), p, header(r, "Idempotency-Key"), header(r, "If-Match"));
@@ -147,12 +146,13 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/archive")
-  @RequiresPermission("resource.versions.publish")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> archivePackage(@PathVariable UUID p, HttpServletRequest r) {
+    var current = actor();
+    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.archivePackage(
-            actor(),
+            current,
             p,
             read(r, Set.of("reason", "cascade"), Set.of("reason")),
             header(r, "Idempotency-Key"),
@@ -161,19 +161,21 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/packages/{p}/purge")
-  @RequiresPermission("resource.versions.publish")
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> purgePreview(@PathVariable UUID p) {
     return cleanupResponse(workflow.purgePreview(actor(), p));
   }
 
   @PostMapping("/admin/catalog/packages/{p}/purge")
-  @RequiresPermission("resource.versions.publish")
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> purge(@PathVariable UUID p, HttpServletRequest request) {
+    var current = actor();
+    workflow.requireAdminAccess(current, "resource.versions.publish");
     var fields = Set.of("name", "token");
     var body = read(request, fields, fields);
     var result =
         workflow.purge(
-            actor(), p, body, header(request, "Idempotency-Key"), header(request, "If-Match"));
+            current, p, body, header(request, "Idempotency-Key"), header(request, "If-Match"));
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
         .eTag(body.path("token").asString())
@@ -181,19 +183,20 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/packages/{p}/cleanup")
-  @RequiresPermission("resource.versions.publish")
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> cleanupPreview(@PathVariable UUID p) {
     return cleanupResponse(workflow.cleanupPreview(actor(), p));
   }
 
   @PostMapping("/admin/catalog/packages/{p}/cleanup")
-  @RequiresPermission("resource.versions.publish")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> cleanup(@PathVariable UUID p, HttpServletRequest request) {
+    var current = actor();
+    workflow.requireAdminAccess(current, "resource.versions.publish");
     var fields = Set.of("ids", "token");
     return cleanupResponse(
         workflow.cleanup(
-            actor(),
+            current,
             p,
             read(request, fields, fields),
             header(request, "Idempotency-Key"),
@@ -208,7 +211,7 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/packages/{p}/impact")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> impact(
       @PathVariable UUID p, @RequestParam(required = false) UUID versionId) {
     return response(workflow.impact(actor(), p, versionId), 200);
@@ -237,7 +240,6 @@ public class CatalogController {
   }
 
   @DeleteMapping("/catalog/packages/{p}/versions/{v}")
-  @RequiresRecentStepUp
   @AuthenticatedOnly
   public ResponseEntity<Void> deleteVersion(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
@@ -263,13 +265,14 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/versions/{v}/deprecations")
-  @RequiresPermission("resource.versions.publish")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> deprecate(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    var current = actor();
+    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.deprecate(
-            actor(),
+            current,
             p,
             v,
             read(r, Set.of("reason"), Set.of("reason")),
@@ -344,7 +347,6 @@ public class CatalogController {
 
   @GetMapping("/admin/catalog/taxonomy")
   @AuthenticatedOnly
-  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> taxonomy() {
     return response(workflow.taxonomy(actor()), 200);
   }
@@ -377,8 +379,7 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/review")
-  @RequiresPermission("resource.versions.review")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> reviews(
       @RequestParam(required = false) String kind,
       @RequestParam(defaultValue = "50") int limit,
@@ -388,8 +389,7 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/published")
-  @RequiresPermission("resource.versions.publish")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> published(
       @RequestParam(required = false) String kind,
       @RequestParam(defaultValue = "50") int limit,
@@ -399,19 +399,19 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/reviews/{id}")
-  @RequiresPermission("resource.versions.review")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> review(@PathVariable UUID id) {
     return response(workflow.reviewDetail(actor(), id), 200);
   }
 
   @PostMapping("/admin/catalog/reviews/{id}/decisions")
-  @RequiresPermission("resource.versions.review")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> decide(@PathVariable UUID id, HttpServletRequest r) {
+    var current = actor();
+    workflow.requireAdminAccess(current, "resource.versions.review");
     return response(
         workflow.decide(
-            actor(),
+            current,
             id,
             read(
                 r,
@@ -430,13 +430,14 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/versions/{v}/publications")
-  @RequiresPermission("resource.versions.publish")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> publish(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    var current = actor();
+    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.publish(
-            actor(),
+            current,
             p,
             v,
             read(r, Set.of("reason"), Set.of("reason")),
@@ -446,13 +447,14 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/versions/{v}/withdrawals")
-  @RequiresPermission("resource.versions.publish")
-  @RequiresRecentStepUp
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> withdraw(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    var current = actor();
+    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.withdraw(
-            actor(),
+            current,
             p,
             v,
             read(r, Set.of("mode", "reason", "fallbackVersionId"), Set.of("mode", "reason")),

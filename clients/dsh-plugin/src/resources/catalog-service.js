@@ -2520,6 +2520,383 @@ export function catalogService(options) {
       }
       return { items, complete: false };
     },
+    /** List versions and package detail for a catalog package visible to the current user.
+     * @param {string} packageId @param {()=>Promise<void>} [assertCurrent] */
+    async packageVersions(packageId, assertCurrent) {
+      if (assertCurrent) await assertCurrent();
+      api.check();
+      const pkgRes = await api.request(
+        `/api/resource/v1/catalog/packages/${packageId}`,
+        { assertCurrent },
+      );
+      const versions = [];
+      let cursor;
+      const seen = new Set();
+      let complete = false;
+      for (let page = 0; page < 20; page++) {
+        const res = await api.request(
+          `/api/resource/v1/catalog/packages/${packageId}/versions?` +
+            new URLSearchParams({
+              limit: '50',
+              ...(cursor ? { cursor } : {}),
+            }),
+          { assertCurrent },
+        );
+        const batch = Array.isArray(res.value?.items) ? res.value.items : [];
+        for (const v of batch) {
+          versions.push({
+            versionId: v.id,
+            version: v.version,
+            state: v.state,
+            revision: v.revision,
+            digest: v.digest ?? null,
+            reviewId: v.reviewId ?? null,
+            changeNotes: v.changeNotes ?? null,
+            createdAt: v.createdAt ?? null,
+            publishedAt: v.publishedAt ?? null,
+            decisions: Array.isArray(v.decisions) ? v.decisions : undefined,
+          });
+        }
+        const next = res.value?.nextCursor;
+        if (!next) {
+          complete = true;
+          break;
+        }
+        if (seen.has(next)) break;
+        seen.add(next);
+        cursor = next;
+      }
+      const p = pkgRes.value ?? {};
+      return {
+        packageId: p.id ?? packageId,
+        name: p.name ?? '',
+        kind: p.kind ?? '',
+        ownerId: p.ownerId ?? '',
+        visibility: p.visibility ?? '',
+        enabled: !!p.enabled,
+        archived: !!p.archived,
+        revision: p.revision,
+        defaultVersionId: p.defaultVersionId ?? null,
+        versions,
+        complete,
+      };
+    },
+    /** Cancel a pending_review submission owned by the current user (returns to draft).
+     * @param {{packageId:string,versionId:string,reason:string,key:string}} input @param {()=>Promise<void>} [assertCurrent] */
+    cancelSubmission(input, assertCurrent) {
+      return serial(async () => {
+        if (assertCurrent) await assertCurrent();
+        api.check();
+        const verRes = await api.request(
+          `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+          { assertCurrent },
+        );
+        const revision = verRes.value?.revision;
+        if (!Number.isInteger(revision)) refuse('common.unavailable');
+        const res = await api.request(
+          `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}/submissions/cancel`,
+          {
+            method: 'POST',
+            key: input.key,
+            etag: `"${revision}"`,
+            body: { reason: input.reason },
+            assertCurrent,
+          },
+        );
+        return res.value;
+      });
+    },
+    /** Delete an unpublished draft/rejected version (owner or publisher).
+     * @param {{packageId:string,versionId:string,key:string}} input @param {()=>Promise<void>} [assertCurrent] */
+    deleteVersion(input, assertCurrent) {
+      return serial(async () => {
+        if (assertCurrent) await assertCurrent();
+        api.check();
+        const verRes = await api.request(
+          `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+          { assertCurrent },
+        );
+        const revision = verRes.value?.revision;
+        if (!Number.isInteger(revision)) refuse('common.unavailable');
+        await api.request(
+          `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+          {
+            method: 'DELETE',
+            key: input.key,
+            etag: `"${revision}"`,
+            assertCurrent,
+          },
+        );
+        return {
+          deleted: true,
+          packageId: input.packageId,
+          versionId: input.versionId,
+        };
+      });
+    },
+    /** Delete an unpublished package with no live releases or references (owner or publisher).
+     * @param {{packageId:string,key:string}} input @param {()=>Promise<void>} [assertCurrent] */
+    deletePackage(input, assertCurrent) {
+      return serial(async () => {
+        if (assertCurrent) await assertCurrent();
+        api.check();
+        const pkgRes = await api.request(
+          `/api/resource/v1/catalog/packages/${input.packageId}`,
+          { assertCurrent },
+        );
+        const revision = pkgRes.value?.revision;
+        if (!Number.isInteger(revision)) refuse('common.unavailable');
+        await api.request(`/api/resource/v1/catalog/packages/${input.packageId}`, {
+          method: 'DELETE',
+          key: input.key,
+          etag: `"${revision}"`,
+          assertCurrent,
+        });
+        return { deleted: true, packageId: input.packageId };
+      });
+    },
+    /** Admin: query review queue, review detail, published list, taxonomy, impact, or cleanup/purge previews.
+     * @param {any} input @param {()=>Promise<void>} [assertCurrent] */
+    async adminQuery(input, assertCurrent) {
+      if (assertCurrent) await assertCurrent();
+      api.check();
+      switch (input.action) {
+        case 'review_queue': {
+          const query = new URLSearchParams({
+            limit: String(input.limit ?? 50),
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.cursor ? { cursor: input.cursor } : {}),
+          });
+          const res = await api.request(
+            `/api/resource/v1/admin/catalog/review?${query}`,
+            { assertCurrent },
+          );
+          return res.value;
+        }
+        case 'published_list': {
+          const query = new URLSearchParams({
+            limit: String(input.limit ?? 50),
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.cursor ? { cursor: input.cursor } : {}),
+          });
+          const res = await api.request(
+            `/api/resource/v1/admin/catalog/published?${query}`,
+            { assertCurrent },
+          );
+          return res.value;
+        }
+        case 'review_detail': {
+          const res = await api.request(
+            `/api/resource/v1/admin/catalog/reviews/${input.reviewId}`,
+            { assertCurrent },
+          );
+          return res.value;
+        }
+        case 'taxonomy': {
+          const res = await api.request('/api/resource/v1/admin/catalog/taxonomy', {
+            assertCurrent,
+          });
+          return res.value;
+        }
+        case 'impact': {
+          const query = input.versionId
+            ? '?' + new URLSearchParams({ versionId: input.versionId })
+            : '';
+          const res = await api.request(
+            `/api/resource/v1/admin/catalog/packages/${input.packageId}/impact${query}`,
+            { assertCurrent },
+          );
+          return res.value;
+        }
+        case 'cleanup_preview': {
+          const res = await api.request(
+            `/api/resource/v1/admin/catalog/packages/${input.packageId}/cleanup`,
+            { assertCurrent },
+          );
+          return res.value;
+        }
+        case 'purge_preview': {
+          const res = await api.request(
+            `/api/resource/v1/admin/catalog/packages/${input.packageId}/purge`,
+            { assertCurrent },
+          );
+          return res.value;
+        }
+        default:
+          refuse('common.validation_failed');
+      }
+    },
+    /** Admin: decide review, publish, deprecate, withdraw, archive, cleanup, or purge.
+     * @param {any} input @param {()=>Promise<void>} [assertCurrent] */
+    adminAction(input, assertCurrent) {
+      return serial(async () => {
+        if (assertCurrent) await assertCurrent();
+        api.check();
+        switch (input.action) {
+          case 'decide_review': {
+            const detail = await api.request(
+              `/api/resource/v1/admin/catalog/reviews/${input.reviewId}`,
+              { assertCurrent },
+            );
+            const rev = detail.value;
+            const reviewRevision = rev?.revision;
+            const versionRevision = rev?.version?.revision;
+            const digest = rev?.version?.digest;
+            if (
+              !Number.isInteger(reviewRevision) ||
+              !Number.isInteger(versionRevision) ||
+              typeof digest !== 'string' ||
+              !digest
+            )
+              refuse('common.unavailable');
+            const body = {
+              decision: input.decision,
+              reason: input.reason,
+              role: input.role ?? 'general',
+              versionRevision,
+              digest,
+              ...(input.riskLevel ? { riskLevel: input.riskLevel } : {}),
+              ...(Array.isArray(input.categoryIds)
+                ? { categoryIds: input.categoryIds }
+                : {}),
+            };
+            const res = await api.request(
+              `/api/resource/v1/admin/catalog/reviews/${input.reviewId}/decisions`,
+              {
+                method: 'POST',
+                key: input.key,
+                etag: `"${reviewRevision}"`,
+                body,
+                assertCurrent,
+              },
+            );
+            return res.value;
+          }
+          case 'publish': {
+            const verRes = await api.request(
+              `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+              { assertCurrent },
+            );
+            const revision = verRes.value?.revision;
+            if (!Number.isInteger(revision)) refuse('common.unavailable');
+            const res = await api.request(
+              `/api/resource/v1/admin/catalog/packages/${input.packageId}/versions/${input.versionId}/publications`,
+              {
+                method: 'POST',
+                key: input.key,
+                etag: `"${revision}"`,
+                body: { reason: input.reason },
+                assertCurrent,
+              },
+            );
+            return res.value;
+          }
+          case 'deprecate': {
+            const verRes = await api.request(
+              `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+              { assertCurrent },
+            );
+            const revision = verRes.value?.revision;
+            if (!Number.isInteger(revision)) refuse('common.unavailable');
+            const res = await api.request(
+              `/api/resource/v1/admin/catalog/packages/${input.packageId}/versions/${input.versionId}/deprecations`,
+              {
+                method: 'POST',
+                key: input.key,
+                etag: `"${revision}"`,
+                body: { reason: input.reason },
+                assertCurrent,
+              },
+            );
+            return res.value;
+          }
+          case 'withdraw': {
+            const verRes = await api.request(
+              `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+              { assertCurrent },
+            );
+            const revision = verRes.value?.revision;
+            if (!Number.isInteger(revision)) refuse('common.unavailable');
+            const body = {
+              mode: input.mode ?? 'withdrawn',
+              reason: input.reason,
+              ...(input.fallbackVersionId
+                ? { fallbackVersionId: input.fallbackVersionId }
+                : {}),
+            };
+            const res = await api.request(
+              `/api/resource/v1/admin/catalog/packages/${input.packageId}/versions/${input.versionId}/withdrawals`,
+              {
+                method: 'POST',
+                key: input.key,
+                etag: `"${revision}"`,
+                body,
+                assertCurrent,
+              },
+            );
+            return res.value;
+          }
+          case 'archive': {
+            const pkgRes = await api.request(
+              `/api/resource/v1/catalog/packages/${input.packageId}`,
+              { assertCurrent },
+            );
+            const revision = pkgRes.value?.revision;
+            if (!Number.isInteger(revision)) refuse('common.unavailable');
+            const res = await api.request(
+              `/api/resource/v1/admin/catalog/packages/${input.packageId}/archive`,
+              {
+                method: 'POST',
+                key: input.key,
+                etag: `"${revision}"`,
+                body: {
+                  reason: input.reason,
+                  ...(typeof input.cascade === 'boolean'
+                    ? { cascade: input.cascade }
+                    : {}),
+                },
+                assertCurrent,
+              },
+            );
+            return res.value;
+          }
+          case 'cleanup': {
+            const res = await api.request(
+              `/api/resource/v1/admin/catalog/packages/${input.packageId}/cleanup`,
+              {
+                method: 'POST',
+                key: input.key,
+                etag: `"${input.token}"`,
+                body: {
+                  ids: input.ids,
+                  token: input.token,
+                },
+                assertCurrent,
+              },
+            );
+            return res.value;
+          }
+          case 'purge': {
+            const res = await api.request(
+              `/api/resource/v1/admin/catalog/packages/${input.packageId}/purge`,
+              {
+                method: 'POST',
+                key: input.key,
+                etag: `"${input.token}"`,
+                body: {
+                  name: input.name,
+                  token: input.token,
+                },
+                assertCurrent,
+              },
+            );
+            return res.value;
+          }
+          default:
+            refuse('common.validation_failed');
+        }
+      });
+    },
     /** Sanitized local environment, trust, guardian lease, lock and reconciliation doctor. */
     async doctor() {
       const checkedAt = new Date().toISOString();

@@ -123,7 +123,7 @@ function diagnosticText(value, size) {
 }
 
 /** The SDK displays Error.message. Use local preflight context and fixed platform replies.
- * @param {any} error @param {'prepare'|'submit'|'list'} action */
+ * @param {any} error @param {'prepare'|'submit'|'list'|'versions'|'manage'|'admin_query'|'admin_action'} action */
 function toolFailure(error, action) {
   const { code } = diagnoseResource(error, 'catalog').body;
   const stage =
@@ -589,7 +589,273 @@ export function installSubmissionTools(
         }
       }
 
-      /** @param {any} tool @param {'prepare'|'submit'|'list'} action */
+      /** @param {any} args @param {any} execution */
+      async function versionsTool(args, execution) {
+        if (
+          !args ||
+          typeof args !== 'object' ||
+          Array.isArray(args) ||
+          !exact(args, ['packageId']) ||
+          !uuid(args.packageId)
+        )
+          return validationFailed();
+        const { source, check, verify } = await admitted(execution);
+        check();
+        const svc = service(source.runtime);
+        if (typeof svc?.packageVersions !== 'function')
+          return refuse('common.unavailable');
+        const result = await svc.packageVersions(args.packageId, verify);
+        check();
+        return result;
+      }
+
+      /** @param {any} args @param {any} execution */
+      async function manageTool(args, execution) {
+        if (!args || typeof args !== 'object' || Array.isArray(args))
+          return validationFailed();
+        const { action } = args;
+        if (
+          !['cancel_submission', 'delete_version', 'delete_package'].includes(
+            action,
+          )
+        )
+          return validationFailed();
+        if (action === 'cancel_submission') {
+          if (
+            !exact(args, ['action', 'packageId', 'versionId', 'reason']) ||
+            !uuid(args.packageId) ||
+            !uuid(args.versionId) ||
+            !text(args.reason, maxReviewReason)
+          )
+            return validationFailed();
+        } else if (action === 'delete_version') {
+          if (
+            !exact(args, ['action', 'packageId', 'versionId']) ||
+            !uuid(args.packageId) ||
+            !uuid(args.versionId)
+          )
+            return validationFailed();
+        } else if (action === 'delete_package') {
+          if (!exact(args, ['action', 'packageId']) || !uuid(args.packageId))
+            return validationFailed();
+        }
+        const { source, check, verify } = await admitted(execution);
+        check();
+        const svc = service(source.runtime);
+        const key = randomUUID();
+        if (action === 'cancel_submission') {
+          if (typeof svc?.cancelSubmission !== 'function')
+            return refuse('common.unavailable');
+          const res = await svc.cancelSubmission(
+            {
+              packageId: args.packageId,
+              versionId: args.versionId,
+              reason: args.reason.trim(),
+              key,
+            },
+            verify,
+          );
+          check();
+          return res;
+        }
+        if (action === 'delete_version') {
+          if (typeof svc?.deleteVersion !== 'function')
+            return refuse('common.unavailable');
+          const res = await svc.deleteVersion(
+            {
+              packageId: args.packageId,
+              versionId: args.versionId,
+              key,
+            },
+            verify,
+          );
+          check();
+          return res;
+        }
+        if (typeof svc?.deletePackage !== 'function')
+          return refuse('common.unavailable');
+        const res = await svc.deletePackage(
+          { packageId: args.packageId, key },
+          verify,
+        );
+        check();
+        return res;
+      }
+
+      /** @param {any} args @param {any} execution */
+      async function adminQueryTool(args, execution) {
+        if (!args || typeof args !== 'object' || Array.isArray(args))
+          return validationFailed();
+        const { action } = args;
+        const allowedKeys = new Set([
+          'action',
+          'kind',
+          'limit',
+          'cursor',
+          'reviewId',
+          'packageId',
+          'versionId',
+        ]);
+        if (Object.keys(args).some((k) => !allowedKeys.has(k)))
+          return validationFailed();
+        if (
+          ![
+            'review_queue',
+            'published_list',
+            'review_detail',
+            'taxonomy',
+            'impact',
+            'cleanup_preview',
+            'purge_preview',
+          ].includes(action)
+        )
+          return validationFailed();
+        if (
+          args.kind !== undefined &&
+          !['plugin', 'skill'].includes(args.kind)
+        )
+          return validationFailed();
+        if (
+          args.limit !== undefined &&
+          (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 200)
+        )
+          return validationFailed();
+        if (args.cursor !== undefined && !text(args.cursor, 512))
+          return validationFailed();
+        if (action === 'review_detail' && !uuid(args.reviewId))
+          return validationFailed();
+        if (
+          ['impact', 'cleanup_preview', 'purge_preview'].includes(action) &&
+          !uuid(args.packageId)
+        )
+          return validationFailed();
+        if (args.versionId !== undefined && !uuid(args.versionId))
+          return validationFailed();
+        const { source, check, verify } = await admitted(execution);
+        check();
+        const svc = service(source.runtime);
+        if (typeof svc?.adminQuery !== 'function')
+          return refuse('common.unavailable');
+        const res = await svc.adminQuery(args, verify);
+        check();
+        return res;
+      }
+
+      /** @param {any} args @param {any} execution */
+      async function adminActionTool(args, execution) {
+        if (!args || typeof args !== 'object' || Array.isArray(args))
+          return validationFailed();
+        const { action } = args;
+        const allowedKeys = new Set([
+          'action',
+          'reviewId',
+          'decision',
+          'role',
+          'reason',
+          'riskLevel',
+          'categoryIds',
+          'packageId',
+          'versionId',
+          'mode',
+          'fallbackVersionId',
+          'cascade',
+          'ids',
+          'token',
+          'name',
+        ]);
+        if (Object.keys(args).some((k) => !allowedKeys.has(k)))
+          return validationFailed();
+        if (
+          ![
+            'decide_review',
+            'publish',
+            'deprecate',
+            'withdraw',
+            'archive',
+            'cleanup',
+            'purge',
+          ].includes(action)
+        )
+          return validationFailed();
+        if (action === 'decide_review') {
+          if (
+            !uuid(args.reviewId) ||
+            !['approve', 'reject'].includes(args.decision) ||
+            !text(args.reason, maxReviewReason) ||
+            (args.role !== undefined &&
+              !['general', 'security'].includes(args.role)) ||
+            (args.riskLevel !== undefined &&
+              !['r1', 'r2', 'r3'].includes(args.riskLevel)) ||
+            (args.categoryIds !== undefined &&
+              (!Array.isArray(args.categoryIds) ||
+                args.categoryIds.some((/** @type {unknown} */ id) => !text(id, 64))))
+          )
+            return validationFailed();
+        } else if (action === 'publish' || action === 'deprecate') {
+          if (
+            !uuid(args.packageId) ||
+            !uuid(args.versionId) ||
+            !text(args.reason, maxReviewReason)
+          )
+            return validationFailed();
+        } else if (action === 'withdraw') {
+          if (
+            !uuid(args.packageId) ||
+            !uuid(args.versionId) ||
+            !text(args.reason, maxReviewReason) ||
+            (args.mode !== undefined &&
+              !['withdrawn', 'malicious'].includes(args.mode)) ||
+            (args.fallbackVersionId !== undefined &&
+              !uuid(args.fallbackVersionId))
+          )
+            return validationFailed();
+        } else if (action === 'archive') {
+          if (
+            !uuid(args.packageId) ||
+            !text(args.reason, maxReviewReason) ||
+            (args.cascade !== undefined && typeof args.cascade !== 'boolean')
+          )
+            return validationFailed();
+        } else if (action === 'cleanup') {
+          if (
+            !uuid(args.packageId) ||
+            !Array.isArray(args.ids) ||
+            args.ids.length === 0 ||
+            args.ids.length > 100 ||
+            args.ids.some((/** @type {unknown} */ id) => !uuid(id)) ||
+            typeof args.token !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(args.token)
+          )
+            return validationFailed();
+        } else if (action === 'purge') {
+          if (
+            !uuid(args.packageId) ||
+            !text(args.name, 64) ||
+            typeof args.token !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(args.token)
+          )
+            return validationFailed();
+        }
+        const { source, check, verify } = await admitted(execution);
+        check();
+        const svc = service(source.runtime);
+        if (typeof svc?.adminAction !== 'function')
+          return refuse('common.unavailable');
+        const res = await svc.adminAction(
+          {
+            ...args,
+            ...(typeof args.reason === 'string'
+              ? { reason: args.reason.trim() }
+              : {}),
+            key: randomUUID(),
+          },
+          verify,
+        );
+        check();
+        return res;
+      }
+
+      /** @param {any} tool @param {'prepare'|'submit'|'list'|'versions'|'manage'|'admin_query'|'admin_action'} action */
       function register(tool, action) {
         return host.tools.register({
           ...tool,
@@ -718,6 +984,231 @@ export function installSubmissionTools(
                 execute: submitTool,
               },
               'submit',
+            ),
+          );
+          disposers.push(
+            register(
+              {
+                name: 'auriga_resource_versions',
+                description:
+                  '查询指定资源的包详情及所有版本记录（含 versionId、版本号、审核状态、revision、变更说明与审核意见/驳回原因），用于追踪审核进度或准备撤回/删除未发布版本。/ List versions and review status for a catalog package.',
+                parameters: {
+                  type: 'object',
+                  properties: {
+                    packageId: {
+                      ...str,
+                      description: '目标资源 packageId（UUID）。',
+                    },
+                  },
+                  required: ['packageId'],
+                  additionalProperties: false,
+                },
+                execute: versionsTool,
+              },
+              'versions',
+            ),
+          );
+          disposers.push(
+            register(
+              {
+                name: 'auriga_resource_manage',
+                description:
+                  '作者管理自己权限内的未发布资源：cancel_submission（撤回待审核投稿为草稿）、delete_version（删除自己的草稿/被拒版本）、delete_package（删除从未发布且无引用的空包/草稿包）。/ Manage the current user\'s own unpublished submissions, drafts, or packages.',
+                parameters: {
+                  type: 'object',
+                  properties: {
+                    action: {
+                      type: 'string',
+                      enum: [
+                        'cancel_submission',
+                        'delete_version',
+                        'delete_package',
+                      ],
+                      description: '操作类型。',
+                    },
+                    packageId: {
+                      ...str,
+                      description: '目标资源 packageId（UUID）。',
+                    },
+                    versionId: {
+                      ...str,
+                      description:
+                        'cancel_submission 和 delete_version 必填：目标版本 versionId（UUID）。',
+                    },
+                    reason: {
+                      ...str,
+                      maxLength: maxReviewReason,
+                      description: 'cancel_submission 必填：撤回理由。',
+                    },
+                  },
+                  required: ['action', 'packageId'],
+                  additionalProperties: false,
+                },
+                execute: manageTool,
+              },
+              'manage',
+            ),
+          );
+          disposers.push(
+            register(
+              {
+                name: 'auriga_resource_admin_query',
+                description:
+                  '管理员只读查询资源治理信息（服务端实时校验管理员权限，无权限返回 common.forbidden）：review_queue（待审核队列）、review_detail（单条审核详情）、published_list（已发布列表）、taxonomy（分类词库）、impact（下架/归档影响面）、cleanup_preview（清理历史版本预览及 token）、purge_preview（整包永久删除预览及 token）。/ Admin read-only resource governance queries.',
+                parameters: {
+                  type: 'object',
+                  properties: {
+                    action: {
+                      type: 'string',
+                      enum: [
+                        'review_queue',
+                        'published_list',
+                        'review_detail',
+                        'taxonomy',
+                        'impact',
+                        'cleanup_preview',
+                        'purge_preview',
+                      ],
+                      description: '查询类型。',
+                    },
+                    kind: {
+                      type: 'string',
+                      enum: ['plugin', 'skill'],
+                      description: '可选，用于 review_queue / published_list 过滤类型。',
+                    },
+                    limit: {
+                      type: 'integer',
+                      minimum: 1,
+                      maximum: 200,
+                      description: '可选，分页条数（默认 50）。',
+                    },
+                    cursor: {
+                      ...str,
+                      description: '可选，下一页游标。',
+                    },
+                    reviewId: {
+                      ...str,
+                      description: 'review_detail 必填：审核单 ID（UUID）。',
+                    },
+                    packageId: {
+                      ...str,
+                      description:
+                        'impact / cleanup_preview / purge_preview 必填：资源 packageId（UUID）。',
+                    },
+                    versionId: {
+                      ...str,
+                      description: 'impact 可选：按具体版本查询影响面。',
+                    },
+                  },
+                  required: ['action'],
+                  additionalProperties: false,
+                },
+                execute: adminQueryTool,
+              },
+              'admin_query',
+            ),
+          );
+          disposers.push(
+            register(
+              {
+                name: 'auriga_resource_admin_action',
+                description:
+                  '管理员执行资源审批与治理写操作（服务端实时校验管理员权限并禁止作者自审自发）：decide_review（审批通过/驳回）、publish（正式发布）、deprecate（弃用版本）、withdraw（下架或恶意撤销）、archive（归档整包）、cleanup（按 preview token 清理历史版本）、purge（按 preview token 和完整包名永久删除整包）。高危操作前须先 preview/impact 并获用户确认。/ Admin resource review, publish, withdraw, archive, cleanup, and purge actions.',
+                parameters: {
+                  type: 'object',
+                  properties: {
+                    action: {
+                      type: 'string',
+                      enum: [
+                        'decide_review',
+                        'publish',
+                        'deprecate',
+                        'withdraw',
+                        'archive',
+                        'cleanup',
+                        'purge',
+                      ],
+                      description: '治理动作。',
+                    },
+                    reviewId: {
+                      ...str,
+                      description: 'decide_review 必填：审核单 ID（UUID）。',
+                    },
+                    decision: {
+                      type: 'string',
+                      enum: ['approve', 'reject'],
+                      description: 'decide_review 必填：approve 或 reject。',
+                    },
+                    role: {
+                      type: 'string',
+                      enum: ['general', 'security'],
+                      description: 'decide_review 可选：审核角色，默认 general。',
+                    },
+                    riskLevel: {
+                      type: 'string',
+                      enum: ['r1', 'r2', 'r3'],
+                      description: 'decide_review 可选：调整风险等级。',
+                    },
+                    categoryIds: {
+                      type: 'array',
+                      items: { ...str, maxLength: 64 },
+                      description: 'decide_review 可选：指定分类 ID 列表。',
+                    },
+                    packageId: {
+                      ...str,
+                      description:
+                        'publish/deprecate/withdraw/archive/cleanup/purge 必填：资源 packageId（UUID）。',
+                    },
+                    versionId: {
+                      ...str,
+                      description:
+                        'publish/deprecate/withdraw 必填：版本 versionId（UUID）。',
+                    },
+                    reason: {
+                      ...str,
+                      maxLength: maxReviewReason,
+                      description:
+                        'decide_review/publish/deprecate/withdraw/archive 必填：操作理由。',
+                    },
+                    mode: {
+                      type: 'string',
+                      enum: ['withdrawn', 'malicious'],
+                      description:
+                        'withdraw 可选：withdrawn（普通下架，默认）或 malicious（恶意撤销并封禁摘要）。',
+                    },
+                    fallbackVersionId: {
+                      ...str,
+                      description:
+                        'withdraw(mode=withdrawn) 可选：下架当前默认版本时回退到的已发布版本 ID。',
+                    },
+                    cascade: {
+                      type: 'boolean',
+                      description:
+                        'archive 可选：是否级联下架在用版本并停用分发。',
+                    },
+                    ids: {
+                      type: 'array',
+                      items: { ...str },
+                      description: 'cleanup 必填：待清理历史版本 ID 列表。',
+                    },
+                    token: {
+                      ...str,
+                      description:
+                        'cleanup/purge 必填：来自 cleanup_preview 或 purge_preview 的 64 位十六进制确认令牌。',
+                    },
+                    name: {
+                      ...str,
+                      maxLength: 64,
+                      description:
+                        'purge 必填：与目标资源完全一致的技术名（二次确认）。',
+                    },
+                  },
+                  required: ['action'],
+                  additionalProperties: false,
+                },
+                execute: adminActionTool,
+              },
+              'admin_action',
             ),
           );
         } catch (error) {

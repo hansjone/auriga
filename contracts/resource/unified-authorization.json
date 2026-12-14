@@ -73,7 +73,10 @@
       "UnifiedCreateResourcePackage",
       "UnifiedGetResourcePackage",
       "UnifiedUploadResourceVersion",
-      "UnifiedSubmitResourceVersion"
+      "UnifiedSubmitResourceVersion",
+      "UnifiedCancelResourceSubmission",
+      "UnifiedDeleteResourceVersion",
+      "UnifiedDeleteResourcePackage"
     ]
   },
   "securityReviewRoleRequiresQualification": true,

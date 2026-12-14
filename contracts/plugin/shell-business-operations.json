@@ -2,6 +2,96 @@
   "version": 1,
   "operations": [
     {
+      "operation": "UnifiedPreviewPackagePurge",
+      "method": "get",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/purge",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_UnifiedPreviewPackagePurge",
+      "output": "ShellAuthOutput_UnifiedPreviewPackagePurge",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedExecutePackagePurge",
+      "method": "post",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/purge",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedExecutePackagePurge",
+      "output": "ShellAuthOutput_UnifiedExecutePackagePurge",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedPreviewCatalogCleanup",
+      "method": "get",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/cleanup",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_UnifiedPreviewCatalogCleanup",
+      "output": "ShellAuthOutput_UnifiedPreviewCatalogCleanup",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedExecuteCatalogCleanup",
+      "method": "post",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/cleanup",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedExecuteCatalogCleanup",
+      "output": "ShellAuthOutput_UnifiedExecuteCatalogCleanup",
+      "scope": "auriga.connect"
+    },
+    {
       "operation": "listResourcePackages",
       "method": "get",
       "route": "/api/resource/v1/packages",
@@ -485,6 +575,30 @@
       "scope": "auriga.connect"
     },
     {
+      "operation": "UnifiedDeleteResourcePackage",
+      "method": "delete",
+      "route": "/api/resource/v1/catalog/packages/{packageId}",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.packages.upload",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedDeleteResourcePackage",
+      "output": "ShellAuthOutput_UnifiedDeleteResourcePackage",
+      "scope": "auriga.connect"
+    },
+    {
       "operation": "UnifiedListResourceVersions",
       "method": "get",
       "route": "/api/resource/v1/catalog/packages/{packageId}/versions",
@@ -551,6 +665,30 @@
       "scope": "auriga.connect"
     },
     {
+      "operation": "UnifiedDeleteResourceVersion",
+      "method": "delete",
+      "route": "/api/resource/v1/catalog/packages/{packageId}/versions/{versionId}",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.packages.upload",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedDeleteResourceVersion",
+      "output": "ShellAuthOutput_UnifiedDeleteResourceVersion",
+      "scope": "auriga.connect"
+    },
+    {
       "operation": "UnifiedSubmitResourceVersion",
       "method": "post",
       "route": "/api/resource/v1/catalog/packages/{packageId}/versions/{versionId}/submissions",
@@ -575,6 +713,141 @@
       "scope": "auriga.connect"
     },
     {
+      "operation": "UnifiedListMarketAdminReview",
+      "method": "get",
+      "route": "/api/resource/v1/admin/catalog/review",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.review",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_UnifiedListMarketAdminReview",
+      "output": "ShellAuthOutput_UnifiedListMarketAdminReview",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedGetTaxonomy",
+      "method": "get",
+      "route": "/api/resource/v1/admin/catalog/taxonomy",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.review",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_UnifiedGetTaxonomy",
+      "output": "ShellAuthOutput_UnifiedGetTaxonomy",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedListMarketAdminPublished",
+      "method": "get",
+      "route": "/api/resource/v1/admin/catalog/published",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_UnifiedListMarketAdminPublished",
+      "output": "ShellAuthOutput_UnifiedListMarketAdminPublished",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedDecideResourceReview",
+      "method": "post",
+      "route": "/api/resource/v1/admin/catalog/reviews/{reviewId}/decisions",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.review",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedDecideResourceReview",
+      "output": "ShellAuthOutput_UnifiedDecideResourceReview",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedPublishResourceVersion",
+      "method": "post",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/versions/{versionId}/publications",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedPublishResourceVersion",
+      "output": "ShellAuthOutput_UnifiedPublishResourceVersion",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedWithdrawResourceVersion",
+      "method": "post",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/versions/{versionId}/withdrawals",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedWithdrawResourceVersion",
+      "output": "ShellAuthOutput_UnifiedWithdrawResourceVersion",
+      "scope": "auriga.connect"
+    },
+    {
       "operation": "UnifiedDownloadResourceManifest",
       "method": "get",
       "route": "/api/resource/v1/catalog/packages/{packageId}/versions/{versionId}/manifest",
@@ -593,6 +866,27 @@
       "retry": "read_only",
       "input": "ShellAuthInput_UnifiedDownloadResourceManifest",
       "output": "ShellAuthOutput_UnifiedDownloadResourceManifest",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedGetResourceReview",
+      "method": "get",
+      "route": "/api/resource/v1/admin/catalog/reviews/{reviewId}",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.review",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_UnifiedGetResourceReview",
+      "output": "ShellAuthOutput_UnifiedGetResourceReview",
       "scope": "auriga.connect"
     },
     {
@@ -812,6 +1106,75 @@
       "retry": "explicit_idempotency_only",
       "input": "ShellAuthInput_UnifiedCancelResourceSubmission",
       "output": "ShellAuthOutput_UnifiedCancelResourceSubmission",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedDeprecateResourceVersion",
+      "method": "post",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/versions/{versionId}/deprecations",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedDeprecateResourceVersion",
+      "output": "ShellAuthOutput_UnifiedDeprecateResourceVersion",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedArchiveResourcePackage",
+      "method": "post",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/archive",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.versions.publish",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedArchiveResourcePackage",
+      "output": "ShellAuthOutput_UnifiedArchiveResourcePackage",
+      "scope": "auriga.connect"
+    },
+    {
+      "operation": "UnifiedGetResourcePackageImpact",
+      "method": "get",
+      "route": "/api/resource/v1/admin/catalog/packages/{packageId}/impact",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.packages.read",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "read_only",
+      "input": "ShellAuthInput_UnifiedGetResourcePackageImpact",
+      "output": "ShellAuthOutput_UnifiedGetResourcePackageImpact",
       "scope": "auriga.connect"
     },
     {

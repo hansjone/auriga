@@ -55,6 +55,7 @@ export function catalogApi({
   async function request(
     path,
     {
+      method,
       body,
       etag,
       key,
@@ -74,7 +75,8 @@ export function catalogApi({
     )
       refuse('common.validation_failed');
     check();
-    const isGet = body === undefined && !form;
+    const httpMethod = method ?? (body === undefined && !form ? 'GET' : 'POST');
+    const isGet = httpMethod === 'GET';
     const timeoutMs = binary ? 180000 : 30000;
     const maxAttempts = isGet && binary ? 3 : 1;
     let response;
@@ -89,7 +91,7 @@ export function catalogApi({
               }
             : check,
           assertCurrent,
-          method: isGet ? 'GET' : 'POST',
+          method: httpMethod,
           credentials: 'omit',
           redirect: 'error',
           signal: AbortSignal.timeout(timeoutMs),
@@ -136,6 +138,15 @@ export function catalogApi({
           429: 'common.rate_limited',
         }[/** @type {400} */ (response.status)] ?? 'common.unavailable',
       );
+    }
+    if (response.status === 204) {
+      await response.body?.cancel();
+      check();
+      return {
+        value: null,
+        etag: response.headers.get('etag'),
+        status: 204,
+      };
     }
     if (
       !binary &&

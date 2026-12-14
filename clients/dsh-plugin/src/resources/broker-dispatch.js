@@ -52,6 +52,40 @@ export function dispatchResource(broker, operation, input) {
       return broker.call('UnifiedGetResourceVersion', input);
     case 'UnifiedSubmitResourceVersion':
       return broker.call('UnifiedSubmitResourceVersion', input);
+    case 'UnifiedCancelResourceSubmission':
+      return broker.call('UnifiedCancelResourceSubmission', input);
+    case 'UnifiedDeleteResourceVersion':
+      return broker.call('UnifiedDeleteResourceVersion', input);
+    case 'UnifiedDeleteResourcePackage':
+      return broker.call('UnifiedDeleteResourcePackage', input);
+    case 'UnifiedListMarketAdminReview':
+      return broker.call('UnifiedListMarketAdminReview', input);
+    case 'UnifiedListMarketAdminPublished':
+      return broker.call('UnifiedListMarketAdminPublished', input);
+    case 'UnifiedGetResourceReview':
+      return broker.call('UnifiedGetResourceReview', input);
+    case 'UnifiedGetTaxonomy':
+      return broker.call('UnifiedGetTaxonomy', input);
+    case 'UnifiedDecideResourceReview':
+      return broker.call('UnifiedDecideResourceReview', input);
+    case 'UnifiedPublishResourceVersion':
+      return broker.call('UnifiedPublishResourceVersion', input);
+    case 'UnifiedWithdrawResourceVersion':
+      return broker.call('UnifiedWithdrawResourceVersion', input);
+    case 'UnifiedDeprecateResourceVersion':
+      return broker.call('UnifiedDeprecateResourceVersion', input);
+    case 'UnifiedArchiveResourcePackage':
+      return broker.call('UnifiedArchiveResourcePackage', input);
+    case 'UnifiedGetResourcePackageImpact':
+      return broker.call('UnifiedGetResourcePackageImpact', input);
+    case 'UnifiedPreviewCatalogCleanup':
+      return broker.call('UnifiedPreviewCatalogCleanup', input);
+    case 'UnifiedExecuteCatalogCleanup':
+      return broker.call('UnifiedExecuteCatalogCleanup', input);
+    case 'UnifiedPreviewPackagePurge':
+      return broker.call('UnifiedPreviewPackagePurge', input);
+    case 'UnifiedExecutePackagePurge':
+      return broker.call('UnifiedExecutePackagePurge', input);
     case 'UnifiedDownloadResourceManifest':
       return broker.call('UnifiedDownloadResourceManifest', input);
     case 'UnifiedCreateDownloadTicket':
