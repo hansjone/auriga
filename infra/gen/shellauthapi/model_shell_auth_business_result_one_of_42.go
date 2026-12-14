@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf42{}
 
 // ShellAuthBusinessResultOneOf42 struct for ShellAuthBusinessResultOneOf42
 type ShellAuthBusinessResultOneOf42 struct {
-	RequestId string                  `json:"requestId"`
-	Operation string                  `json:"operation"`
-	Output    ShellAuthOutputReadMail `json:"output"`
+	RequestId string                                     `json:"requestId"`
+	Operation string                                     `json:"operation"`
+	Output    ShellAuthOutputUnifiedGovernanceGetPackage `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf42 ShellAuthBusinessResultOneOf42
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf42 ShellAuthBusinessResultOneOf42
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf42(requestId string, operation string, output ShellAuthOutputReadMail) *ShellAuthBusinessResultOneOf42 {
+func NewShellAuthBusinessResultOneOf42(requestId string, operation string, output ShellAuthOutputUnifiedGovernanceGetPackage) *ShellAuthBusinessResultOneOf42 {
 	this := ShellAuthBusinessResultOneOf42{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf42) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf42) GetOutput() ShellAuthOutputReadMail {
+func (o *ShellAuthBusinessResultOneOf42) GetOutput() ShellAuthOutputUnifiedGovernanceGetPackage {
 	if o == nil {
-		var ret ShellAuthOutputReadMail
+		var ret ShellAuthOutputUnifiedGovernanceGetPackage
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf42) GetOutput() ShellAuthOutputReadMail {
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf42) GetOutputOk() (*ShellAuthOutputReadMail, bool) {
+func (o *ShellAuthBusinessResultOneOf42) GetOutputOk() (*ShellAuthOutputUnifiedGovernanceGetPackage, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf42) GetOutputOk() (*ShellAuthOutputReadMail
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf42) SetOutput(v ShellAuthOutputReadMail) {
+func (o *ShellAuthBusinessResultOneOf42) SetOutput(v ShellAuthOutputUnifiedGovernanceGetPackage) {
 	o.Output = v
 }
 

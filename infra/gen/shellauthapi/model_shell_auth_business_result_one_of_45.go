@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf45{}
 
 // ShellAuthBusinessResultOneOf45 struct for ShellAuthBusinessResultOneOf45
 type ShellAuthBusinessResultOneOf45 struct {
-	RequestId string                       `json:"requestId"`
-	Operation string                       `json:"operation"`
-	Output    ShellAuthOutputTeamListTools `json:"output"`
+	RequestId string                                           `json:"requestId"`
+	Operation string                                           `json:"operation"`
+	Output    ShellAuthOutputUnifiedGovernanceDeprecateVersion `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf45 ShellAuthBusinessResultOneOf45
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf45 ShellAuthBusinessResultOneOf45
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf45(requestId string, operation string, output ShellAuthOutputTeamListTools) *ShellAuthBusinessResultOneOf45 {
+func NewShellAuthBusinessResultOneOf45(requestId string, operation string, output ShellAuthOutputUnifiedGovernanceDeprecateVersion) *ShellAuthBusinessResultOneOf45 {
 	this := ShellAuthBusinessResultOneOf45{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf45) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf45) GetOutput() ShellAuthOutputTeamListTools {
+func (o *ShellAuthBusinessResultOneOf45) GetOutput() ShellAuthOutputUnifiedGovernanceDeprecateVersion {
 	if o == nil {
-		var ret ShellAuthOutputTeamListTools
+		var ret ShellAuthOutputUnifiedGovernanceDeprecateVersion
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf45) GetOutput() ShellAuthOutputTeamListTool
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf45) GetOutputOk() (*ShellAuthOutputTeamListTools, bool) {
+func (o *ShellAuthBusinessResultOneOf45) GetOutputOk() (*ShellAuthOutputUnifiedGovernanceDeprecateVersion, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf45) GetOutputOk() (*ShellAuthOutputTeamList
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf45) SetOutput(v ShellAuthOutputTeamListTools) {
+func (o *ShellAuthBusinessResultOneOf45) SetOutput(v ShellAuthOutputUnifiedGovernanceDeprecateVersion) {
 	o.Output = v
 }
 

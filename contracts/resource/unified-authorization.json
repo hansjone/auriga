@@ -73,7 +73,34 @@
       "UnifiedCreateResourcePackage",
       "UnifiedGetResourcePackage",
       "UnifiedUploadResourceVersion",
-      "UnifiedSubmitResourceVersion"
+      "UnifiedSubmitResourceVersion",
+      "UnifiedCancelResourceSubmission",
+      "UnifiedDeleteResourceVersion",
+      "UnifiedDeleteResourcePackage"
+    ]
+  },
+  "desktopGovernance": {
+    "principal": "device",
+    "audience": "auriga",
+    "requiresLiveBoundPortalSession": true,
+    "requiresLiveOrgPermission": true,
+    "authorMayReviewOrPublish": false,
+    "excludesPackagePurge": true,
+    "operations": [
+      "UnifiedGovernanceListReview",
+      "UnifiedGovernanceListPublished",
+      "UnifiedGovernanceGetReview",
+      "UnifiedGovernanceDecideReview",
+      "UnifiedGovernanceGetTaxonomy",
+      "UnifiedGovernanceGetPackage",
+      "UnifiedGovernanceGetVersion",
+      "UnifiedGovernancePublishVersion",
+      "UnifiedGovernanceDeprecateVersion",
+      "UnifiedGovernanceWithdrawVersion",
+      "UnifiedGovernanceArchivePackage",
+      "UnifiedGovernanceGetImpact",
+      "UnifiedGovernancePreviewCleanup",
+      "UnifiedGovernanceExecuteCleanup"
     ]
   },
   "securityReviewRoleRequiresQualification": true,

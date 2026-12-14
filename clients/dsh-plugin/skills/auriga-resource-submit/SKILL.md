@@ -1,6 +1,6 @@
 ---
 name: auriga-resource-submit
-description: 用户说“发布到 Auriga”“帮我把这个技能送审”“把这版 DSH 插件提交到 Auriga”“帮我升级这个插件/技能”时使用。支持首次发布与已有资源版本升级，预检桌面会话工作目录中的 DSH 插件或技能并提交审核。Use when the user asks to publish, submit, or upgrade a local DSH plugin or skill on Auriga.
+description: 用户说“发布到 Auriga”“帮我把这个技能送审”“把这版 DSH 插件提交到 Auriga”“帮我升级这个插件/技能”“查一下我提交的审核进度”“撤回刚才提交的审核”“删掉我的草稿版本/未发布包”时使用。支持首次发布、版本升级、查看版本与驳回原因、撤回待审核投稿以及删除本人未发布的草稿版本或空包。Use when the user asks to publish, submit, upgrade, check review status, cancel a pending submission, or delete their own unpublished draft/rejected versions or packages on Auriga.
 ---
 
 # 桌面 DSH 资源发布与升级
@@ -45,6 +45,24 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
    - 用户明确要求提交/升级且资料齐全时，用同一会话的句柄调用 `auriga_resource_submit`，填写清晰的 `reason`（送审理由）与 `changeNotes`（变更说明，升级强烈建议提供）。
    - 升级已有资源时，可显式传入 `packageId`（预检命中同名已有资源时也会自动关联该 `packageId`）。
    - 平台校验归档通过后返回 `state: "pending_review"` 与平台确认的 `digest`（与预检 `digest` 一致）。告知用户已进入审核队列，并提供 `packageId`、`versionId` 与 `digest` 供跟踪。
+
+## 二、追踪审核、撤回投稿与删除草稿（本人权限内）
+
+1. **查看版本明细与审核状态（`auriga_resource_versions`）**：
+   - 先用 `auriga_resource_list` 找到 `packageId`，再调用 `auriga_resource_versions({ packageId })` 查看该包所有版本的 `versionId`、版本号、`state`（`draft` / `pending_review` / `approved` / `rejected` / `published` / `deprecated` / `withdrawn`）、`reviewId` 及变更说明。
+   - 若版本状态为 `rejected`，向用户说明该版本已被审核驳回；修正代码或清单后递增版本号重新预检送审，或先删除被拒版本再重提。
+2. **撤回待审核投稿（`auriga_resource_manage`，`action: "cancel_submission"`）**：
+   - 仅当版本处于 `pending_review` 且属于当前用户时可撤回。
+   - 调用 `auriga_resource_manage({ action: "cancel_submission", packageId, versionId, reason })`，撤回后版本退回 `draft` 状态并取消待审单。
+3. **删除本人草稿/被拒版本（`auriga_resource_manage`，`action: "delete_version"`，高危不可逆）**：
+   - 仅限本人拥有、状态为 `draft` 或 `rejected`、从未发布且无引用的版本。若版本仍在 `pending_review`，需先撤回为 `draft` 再删除。
+   - **强制两段式用户授权**：严禁在同一轮对话中直接删除！必须先向用户明确列出目标包名、版本号、`versionId` 和当前状态，说明删除不可逆，**暂停并结束当前轮次，等用户在下一轮明确回复授权后**，才能调用 `auriga_resource_manage({ action: "delete_version", packageId, versionId })`。
+4. **删除本人未发布过的包（`auriga_resource_manage`，`action: "delete_package"`，高危不可逆）**：
+   - 仅限本人拥有、从未正式发布（无历史发布记录）、未归档、所有版本均为 `draft`/`rejected` 且无任何引用（安装/分配/收藏等）的包。
+   - **强制两段式用户授权**：严禁未经用户逐项确认直接删除！必须先向用户明确列出包名、`packageId` 以及将一并删除的所有草稿/被拒版本，说明删除不可逆，**暂停并结束当前轮次，等用户在下一轮明确回复授权后**，才能调用 `auriga_resource_manage({ action: "delete_package", packageId })`。
+5. **权限边界说明**：
+   - 普通成员只能管理自己的未发布资源，**不能**自行审批、正式发布、下架、弃用、归档或永久删除已发布的插件/技能；平台强制禁止作者自审自发。
+   - 若当前用户具备管理员权限，需要进行审批、发布、下架、归档、历史清理或整包永久删除，请改用 `auriga-resource-admin` 技能流程。
 
 ## 双语发布字段
 

@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf34{}
 
 // ShellAuthBusinessCallCallOneOf34 struct for ShellAuthBusinessCallCallOneOf34
 type ShellAuthBusinessCallCallOneOf34 struct {
-	Operation string                                        `json:"operation"`
-	Input     ShellAuthInputUnifiedCancelResourceSubmission `json:"input"`
+	Operation string                                       `json:"operation"`
+	Input     ShellAuthInputUnifiedDownloadVersionArtifact `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf34 ShellAuthBusinessCallCallOneOf34
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf34 ShellAuthBusinessCallCallOneOf34
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf34(operation string, input ShellAuthInputUnifiedCancelResourceSubmission) *ShellAuthBusinessCallCallOneOf34 {
+func NewShellAuthBusinessCallCallOneOf34(operation string, input ShellAuthInputUnifiedDownloadVersionArtifact) *ShellAuthBusinessCallCallOneOf34 {
 	this := ShellAuthBusinessCallCallOneOf34{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf34) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf34) GetInput() ShellAuthInputUnifiedCancelResourceSubmission {
+func (o *ShellAuthBusinessCallCallOneOf34) GetInput() ShellAuthInputUnifiedDownloadVersionArtifact {
 	if o == nil {
-		var ret ShellAuthInputUnifiedCancelResourceSubmission
+		var ret ShellAuthInputUnifiedDownloadVersionArtifact
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf34) GetInput() ShellAuthInputUnifiedCance
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf34) GetInputOk() (*ShellAuthInputUnifiedCancelResourceSubmission, bool) {
+func (o *ShellAuthBusinessCallCallOneOf34) GetInputOk() (*ShellAuthInputUnifiedDownloadVersionArtifact, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf34) GetInputOk() (*ShellAuthInputUnifiedC
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf34) SetInput(v ShellAuthInputUnifiedCancelResourceSubmission) {
+func (o *ShellAuthBusinessCallCallOneOf34) SetInput(v ShellAuthInputUnifiedDownloadVersionArtifact) {
 	o.Input = v
 }
 

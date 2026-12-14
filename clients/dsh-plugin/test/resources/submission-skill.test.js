@@ -29,6 +29,12 @@ const assertSkill = (skill) => {
   for (const item of [
     'auriga_resource_prepare',
     'auriga_resource_submit',
+    'auriga_resource_versions',
+    'auriga_resource_manage',
+    'cancel_submission',
+    'delete_version',
+    'delete_package',
+    'auriga-resource-admin',
     'skills/example/SKILL.md',
     'plugins/example/package.json',
     'pending_review',
@@ -79,6 +85,50 @@ test('desktop skill-creator documents managed Python for scripted skills', () =>
     assert.ok(registered.content.includes(item), item);
 });
 
+test('desktop admin governance skill loads through the injected registry', () => {
+  /** @type {any} */
+  let registered;
+  installBundledSkill(
+    {
+      inject(services, callback) {
+        assert.deepEqual(services, ['skills']);
+        callback({
+          skills: {
+            register(skill) {
+              registered = skill;
+            },
+          },
+        });
+      },
+    },
+    'auriga-resource-admin',
+  );
+  assert.equal(registered.name, 'auriga-resource-admin');
+  assert.match(registered.description, /审批|发布|重新上架|下架/);
+  assert.deepEqual(registered.invocation, {
+    modelInvocable: true,
+    userInvocable: true,
+  });
+  for (const item of [
+    'auriga_resource_admin_query',
+    'auriga_resource_admin_action',
+    'review_queue',
+    'review_detail',
+    'decide_review',
+    'publish',
+    'withdraw',
+    'deprecate',
+    'archive',
+    'cleanup_preview',
+    '禁止自审自发',
+    '整包永久删除禁止由 Agent 执行',
+    '严禁在同一轮对话中自动连调',
+    '重新上架',
+  ])
+    assert.ok(registered.content.includes(item), item);
+  assert.doesNotMatch(registered.content, /purge_preview/);
+});
+
 const assertMailSkill = (skill) => {
   assert.equal(skill.name, 'auriga-mail');
   assert.equal(skill.provider, 'auriga-dsh');
@@ -109,6 +159,7 @@ const assertMailSkill = (skill) => {
 };
 
 test('desktop mail skill loads with read, handling and explicit send instructions', () => {
+  /** @type {any} */
   let registered;
   installBundledSkill(
     {

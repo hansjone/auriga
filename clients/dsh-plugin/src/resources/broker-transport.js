@@ -199,7 +199,11 @@ export async function resourceRequest(runtime, path, options = {}) {
       options.signal,
     );
   return new Response(
-    value instanceof Uint8Array ? new Uint8Array(value) : JSON.stringify(value),
+    output.statusCode === 204
+      ? null
+      : value instanceof Uint8Array
+        ? new Uint8Array(value)
+        : JSON.stringify(value),
     {
       status: output.statusCode,
       headers: output.headers,

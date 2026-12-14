@@ -76,7 +76,14 @@ function phaseTo(phase: (typeof phases)[number]) {
 }
 const categoryIds = ref<string[]>([]);
 const decisionDialog = ref<
-  'approve' | 'reject' | 'publish' | 'submit' | 'withdraw' | 'revoke' | null
+  | 'approve'
+  | 'reject'
+  | 'publish'
+  | 'republish'
+  | 'submit'
+  | 'withdraw'
+  | 'revoke'
+  | null
 >(null);
 const member = shallowRef<Awaited<ReturnType<typeof adminApi.membership>>>();
 const packages = shallowRef<CatalogPackage[]>([]),
@@ -247,7 +254,14 @@ function goReviewWorkbench(r: CatalogReview) {
   });
 }
 function openDecisionDialog(
-  kind: 'approve' | 'reject' | 'publish' | 'submit' | 'withdraw' | 'revoke',
+  kind:
+    | 'approve'
+    | 'reject'
+    | 'publish'
+    | 'republish'
+    | 'submit'
+    | 'withdraw'
+    | 'revoke',
 ) {
   if (locked.value) return;
   if (review.value) {
@@ -267,6 +281,7 @@ function confirmDecisionDialog() {
   if (!kind || (kind === 'approve' && !categoryIds.value.length)) return;
   if (kind === 'approve' || kind === 'reject') decide(kind);
   else if (kind === 'publish') versionAction('publish');
+  else if (kind === 'republish') versionAction('republish');
   else if (kind === 'submit') versionAction('submit');
   else if (kind === 'withdraw') versionAction('withdrawn');
   else if (kind === 'revoke') versionAction('malicious');
@@ -676,12 +691,20 @@ function decide(decision: 'approve' | 'reject') {
     () => api.decide(r.reviewId, body, etag, key),
   );
 }
-function versionAction(mode: 'submit' | 'publish' | 'withdrawn' | 'malicious') {
+function versionAction(
+  mode: 'submit' | 'publish' | 'republish' | 'withdrawn' | 'malicious',
+) {
   const v = selected.value,
     etag = versionEtag.value,
     why = reason.value.trim();
   if (!v || !why || !strongEtag(etag)) return;
   if (mode === 'publish' && (!ready.value || !can('resource.versions.publish')))
+    return;
+  if (
+    mode === 'republish' &&
+    (!['deprecated', 'withdrawn'].includes(v.state) ||
+      !can('resource.versions.publish'))
+  )
     return;
   if (
     mode === 'submit' &&
@@ -697,7 +720,7 @@ function versionAction(mode: 'submit' | 'publish' | 'withdrawn' | 'malicious') {
   prepare(
     `${t(mode === 'withdrawn' ? 'withdraw' : mode === 'malicious' ? 'revoke' : mode)} · ${v.manifest.name} ${v.version} · ${why}`,
     () =>
-      mode === 'publish'
+      mode === 'publish' || mode === 'republish'
         ? api.publish(v.packageId, v.id, why, etag, key)
         : mode === 'submit'
           ? api.submit(v.packageId, v.id, why, etag, key)
@@ -1666,6 +1689,24 @@ onBeforeUnmount(() => {
                 ) && can('resource.versions.publish')
               "
             >
+              <template
+                v-if="
+                  ['deprecated', 'withdrawn'].includes(selected.state) &&
+                  !author &&
+                  selected.authorId !== member?.member.id &&
+                  !selected.filesRetired
+                "
+              >
+                <p class="resource-attr">{{ t('republishNote') }}</p>
+                <ElButton
+                  type="primary"
+                  data-testid="catalog-republish"
+                  :disabled="locked || !strongEtag(versionEtag)"
+                  @click="openDecisionDialog('republish')"
+                >
+                  {{ t('republish') }}
+                </ElButton>
+              </template>
               <p class="resource-attr">{{ t('withdrawNote') }}</p>
               <ElButton
                 v-if="selected.state !== 'withdrawn'"
@@ -1696,11 +1737,13 @@ onBeforeUnmount(() => {
               ? t('reject')
               : decisionDialog === 'publish'
                 ? t('publish')
-                : decisionDialog === 'submit'
-                  ? t('submit')
-                  : decisionDialog === 'withdraw'
-                    ? t('withdraw')
-                    : t('revoke')
+                : decisionDialog === 'republish'
+                  ? t('republish')
+                  : decisionDialog === 'submit'
+                    ? t('submit')
+                    : decisionDialog === 'withdraw'
+                      ? t('withdraw')
+                      : t('revoke')
         "
         :locked="locked"
         width="min(480px, 94vw)"
@@ -1756,11 +1799,13 @@ onBeforeUnmount(() => {
                     ? t('reject')
                     : decisionDialog === 'publish'
                       ? t('publish')
-                      : decisionDialog === 'submit'
-                        ? t('submit')
-                        : decisionDialog === 'withdraw'
-                          ? t('withdraw')
-                          : t('revoke')
+                      : decisionDialog === 'republish'
+                        ? t('republish')
+                        : decisionDialog === 'submit'
+                          ? t('submit')
+                          : decisionDialog === 'withdraw'
+                            ? t('withdraw')
+                            : t('revoke')
               }}</ElButton
             >
           </div>

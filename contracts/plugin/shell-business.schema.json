@@ -3259,6 +3259,88 @@
         "body"
       ]
     },
+    "ShellAuthInput_UnifiedDeleteResourcePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        }
+      },
+      "required": [
+        "packageId",
+        "headers"
+      ]
+    },
+    "ShellAuthOutput_UnifiedDeleteResourcePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
     "ShellAuthInput_UnifiedListResourceVersions": {
       "type": "object",
       "additionalProperties": false,
@@ -4845,6 +4927,93 @@
         },
         "body": {
           "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedDeleteResourceVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        }
+      },
+      "required": [
+        "packageId",
+        "versionId",
+        "headers"
+      ]
+    },
+    "ShellAuthOutput_UnifiedDeleteResourceVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {},
+          "required": []
         }
       },
       "required": [
@@ -6744,6 +6913,1523 @@
         },
         "body": {
           "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceListReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "plugin",
+            "skill",
+            "tool"
+          ]
+        }
+      },
+      "required": []
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthOutput_UnifiedGovernanceListReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewPage"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceListPublished": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "cursor": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "plugin",
+            "skill",
+            "tool"
+          ]
+        }
+      },
+      "required": []
+    },
+    "ShellAuthOutput_UnifiedGovernanceListPublished": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersionPage"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceGetReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reviewId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "reviewId"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceGetReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewDecision": {
+      "type": "object",
+      "properties": {
+        "categoryIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "maxItems": 2,
+          "uniqueItems": true,
+          "minItems": 1,
+          "description": "On approval only. Omission keeps existing assignments."
+        },
+        "decision": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "reject"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "versionRevision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/ShellAuthresource_signatures_schema_json__defs_Digest"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "general",
+            "security"
+          ],
+          "description": "Claimed review duty; server must verify the authenticated reviewer qualification. Identity is never supplied by this body."
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": [
+            "r1",
+            "r2",
+            "r3"
+          ],
+          "description": "Optional raise-only risk proposal. Server rejects lower than current/floor; an accepted change invalidates prior decisions and requires review of the new revision."
+        }
+      },
+      "required": [
+        "decision",
+        "reason",
+        "versionRevision",
+        "digest",
+        "role"
+      ],
+      "additionalProperties": false,
+      "description": "Decision binds exact versionRevision and raw manifest digest. Author cannot review/publish. Required role is server-authorized; publication counts distinct qualified non-author identities."
+    },
+    "ShellAuthInput_UnifiedGovernanceDecideReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reviewId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewDecision"
+        }
+      },
+      "required": [
+        "reviewId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceDecideReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceGetTaxonomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {},
+      "required": []
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedTaxonomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "format": "int64"
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedCategory"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedTag"
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedPackage"
+          }
+        }
+      },
+      "required": [
+        "revision",
+        "categories",
+        "tags",
+        "packages"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedCategory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "zh": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "icon": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 32
+        },
+        "sort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "zh",
+        "en",
+        "icon",
+        "sort",
+        "enabled"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedTag": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "zh": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "maxItems": 32,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "id",
+        "zh",
+        "en",
+        "aliases"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "plugin",
+            "skill"
+          ]
+        },
+        "categoryIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "localizedTags": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "en": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "zh-CN": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "en",
+            "zh-CN"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "categoryIds",
+        "localizedTags"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceGetTaxonomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedTaxonomy"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceGetPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "includeDownloadCount": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "packageId"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceGetPackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceGetVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "packageId",
+        "versionId"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceGetVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernancePublishVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_Reason"
+        }
+      },
+      "required": [
+        "packageId",
+        "versionId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernancePublishVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceDeprecateVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReasonInput"
+        }
+      },
+      "required": [
+        "packageId",
+        "versionId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceDeprecateVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedWithdrawal": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "withdrawn",
+            "malicious"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "fallbackVersionId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid",
+          "description": "Optional published version ID to promote as defaultVersionId when withdrawing the current default version."
+        }
+      },
+      "required": [
+        "mode",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthInput_UnifiedGovernanceWithdrawVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedWithdrawal"
+        }
+      },
+      "required": [
+        "packageId",
+        "versionId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceWithdrawVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedArchiveInput": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "cascade": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, withdraws remaining published/deprecated versions and removes active assignments before archiving."
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthInput_UnifiedGovernanceArchivePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedArchiveInput"
+        }
+      },
+      "required": [
+        "packageId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceArchivePackage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernanceGetImpact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "packageId"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedLifecycleImpact": {
+      "type": "object",
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "versionId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "publishedVersionCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "assignmentCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requiredAssignmentCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "defaultAssignmentCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "optionalAssignmentCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "installationCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "packageId",
+        "publishedVersionCount",
+        "assignmentCount",
+        "requiredAssignmentCount",
+        "defaultAssignmentCount",
+        "optionalAssignmentCount",
+        "installationCount"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthOutput_UnifiedGovernanceGetImpact": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedLifecycleImpact"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthInput_UnifiedGovernancePreviewCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "packageId"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "token",
+        "totalBytes",
+        "reclaimableBytes",
+        "items"
+      ],
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "Snapshot digest for concurrency control, never an authorization credential.",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "totalBytes": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "reclaimableBytes": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupItem"
+          }
+        }
+      }
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "reasons",
+        "installationCount",
+        "sizeBytes",
+        "files"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 36,
+          "description": "Catalog version UUID or decimal desktop sequence, scoped to the requested ledger."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "available",
+            "blocked",
+            "pending",
+            "cleaned",
+            "failed"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "installationCount": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "Catalog installation references. Desktop returns zero and device observations are shown separately."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupFile"
+          }
+        }
+      }
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "digest",
+        "sizeBytes",
+        "references"
+      ],
+      "properties": {
+        "digest": {
+          "type": "string"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
+        "references": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "description": "Remaining references to the stored object, including those outside this selection."
+        }
+      }
+    },
+    "ShellAuthOutput_UnifiedGovernancePreviewCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ids",
+        "token"
+      ],
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36,
+            "description": "Catalog version UUID or decimal desktop sequence, scoped to the requested ledger."
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true
+        },
+        "token": {
+          "type": "string",
+          "description": "Snapshot digest for concurrency control, never an authorization credential.",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "ShellAuthInput_UnifiedGovernanceExecuteCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupRequest"
+        }
+      },
+      "required": [
+        "packageId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthOutput_UnifiedGovernanceExecuteCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview"
         }
       },
       "required": [
@@ -10537,6 +12223,23 @@
               "additionalProperties": false,
               "properties": {
                 "operation": {
+                  "const": "UnifiedDeleteResourcePackage",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedDeleteResourcePackage"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
                   "const": "UnifiedListResourceVersions",
                   "type": "string"
                 },
@@ -10576,6 +12279,23 @@
                 },
                 "input": {
                   "$ref": "#/$defs/ShellAuthInput_UnifiedGetResourceVersion"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedDeleteResourceVersion",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedDeleteResourceVersion"
                 }
               },
               "required": [
@@ -10763,6 +12483,244 @@
                 },
                 "input": {
                   "$ref": "#/$defs/ShellAuthInput_UnifiedCancelResourceSubmission"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceListReview",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceListReview"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceListPublished",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceListPublished"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceGetReview",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceGetReview"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceDecideReview",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceDecideReview"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceGetTaxonomy",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceGetTaxonomy"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceGetPackage",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceGetPackage"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceGetVersion",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceGetVersion"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernancePublishVersion",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernancePublishVersion"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceDeprecateVersion",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceDeprecateVersion"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceWithdrawVersion",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceWithdrawVersion"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceArchivePackage",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceArchivePackage"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceGetImpact",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceGetImpact"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernancePreviewCleanup",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernancePreviewCleanup"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedGovernanceExecuteCleanup",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedGovernanceExecuteCleanup"
                 }
               },
               "required": [
@@ -11817,6 +13775,28 @@
             },
             "operation": {
               "type": "string",
+              "const": "UnifiedDeleteResourcePackage"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedDeleteResourcePackage"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
               "const": "UnifiedListResourceVersions"
             },
             "output": {
@@ -11865,6 +13845,28 @@
             },
             "output": {
               "$ref": "#/$defs/ShellAuthOutput_UnifiedGetResourceVersion"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedDeleteResourceVersion"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedDeleteResourceVersion"
             }
           },
           "required": [
@@ -12107,6 +14109,314 @@
             },
             "output": {
               "$ref": "#/$defs/ShellAuthOutput_UnifiedCancelResourceSubmission"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceListReview"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceListReview"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceListPublished"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceListPublished"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceGetReview"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceGetReview"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceDecideReview"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceDecideReview"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceGetTaxonomy"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceGetTaxonomy"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceGetPackage"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceGetPackage"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceGetVersion"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceGetVersion"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernancePublishVersion"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernancePublishVersion"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceDeprecateVersion"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceDeprecateVersion"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceWithdrawVersion"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceWithdrawVersion"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceArchivePackage"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceArchivePackage"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceGetImpact"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceGetImpact"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernancePreviewCleanup"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernancePreviewCleanup"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedGovernanceExecuteCleanup"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedGovernanceExecuteCleanup"
             }
           },
           "required": [
@@ -12873,9 +15183,11 @@
                 "UnifiedCreateResourcePackage",
                 "UnifiedGetResourcePackage",
                 "UnifiedUpdateResourcePackage",
+                "UnifiedDeleteResourcePackage",
                 "UnifiedListResourceVersions",
                 "UnifiedUploadResourceVersion",
                 "UnifiedGetResourceVersion",
+                "UnifiedDeleteResourceVersion",
                 "UnifiedSubmitResourceVersion",
                 "UnifiedDownloadResourceManifest",
                 "UnifiedCreateDownloadTicket",
@@ -12887,6 +15199,20 @@
                 "UnifiedDownloadVersionArtifact",
                 "UnifiedSetPluginStar",
                 "UnifiedCancelResourceSubmission",
+                "UnifiedGovernanceListReview",
+                "UnifiedGovernanceListPublished",
+                "UnifiedGovernanceGetReview",
+                "UnifiedGovernanceDecideReview",
+                "UnifiedGovernanceGetTaxonomy",
+                "UnifiedGovernanceGetPackage",
+                "UnifiedGovernanceGetVersion",
+                "UnifiedGovernancePublishVersion",
+                "UnifiedGovernanceDeprecateVersion",
+                "UnifiedGovernanceWithdrawVersion",
+                "UnifiedGovernanceArchivePackage",
+                "UnifiedGovernanceGetImpact",
+                "UnifiedGovernancePreviewCleanup",
+                "UnifiedGovernanceExecuteCleanup",
                 "listOwnAiUsage",
                 "listAiModels",
                 "createAiChatCompletion",

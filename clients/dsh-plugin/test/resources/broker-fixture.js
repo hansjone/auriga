@@ -171,7 +171,9 @@ export function resourceBroker(runtime, fetcher) {
           'createMemberResourceDownloadTicket',
         ].includes(operation)
           ? { wire: bytes.toString('base64') }
-          : parseStrictJson(bytes, true),
+          : bytes.length
+            ? parseStrictJson(bytes, true)
+            : {},
       };
     },
   };

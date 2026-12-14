@@ -270,6 +270,7 @@ export function installResourceChannel(ctx, options) {
   const handler = createResourceHandler({ ...options, ctx });
   if (options.desktopSubmission) {
     installBundledSkill(ctx, 'auriga-resource-submit');
+    installBundledSkill(ctx, 'auriga-resource-admin');
     // Desktop only. Pre-warm local inventory, host clock/drive checks and trust roots
     // in the background at startup so interactive views and first install open immediately.
     void handler.warmInventory().catch(() => {});

@@ -83,8 +83,28 @@ public final class CatalogWorkflow {
       boolean replayResponse) {
     if (!writes.getAsBoolean()) throw new AurigaException(CommonErrors.UNAVAILABLE);
     if (etag == null || key == null) throw invalid();
+    if (admin) {
+      return operations.operation(
+          a,
+          "catalog/" + op,
+          key,
+          body,
+          etag,
+          guard,
+          action,
+          replayResponse,
+          () -> access.catalogAdministrator(a, permission));
+    }
     return operations.operation(
-        a, permission, admin, "catalog/" + op, key, body, etag, guard, action, replayResponse);
+        a, permission, false, "catalog/" + op, key, body, etag, guard, action, replayResponse);
+  }
+
+  public void requireAdminAccess(AurigaPrincipal actor, String permission) {
+    access.catalogAdministrator(actor, permission);
+  }
+
+  public void requireAdminAnyAccess(AurigaPrincipal actor, String... permissions) {
+    access.catalogAdministratorAny(actor, permissions);
   }
 
   public void requireSubmissionAccess(AurigaPrincipal actor, String permission, boolean stepUp) {
@@ -302,11 +322,8 @@ public final class CatalogWorkflow {
 
   public JsonNode taxonomy(AurigaPrincipal actor) {
     var reader =
-        access.administrator(
-            actor,
-            actor != null && actor.hasPermission("resource.versions.publish")
-                ? "resource.versions.publish"
-                : "resource.versions.review");
+        access.catalogAdministratorAny(
+            actor, "resource.versions.publish", "resource.versions.review");
     return tx.read(() -> taxonomy().snapshot(reader));
   }
 
@@ -583,8 +600,25 @@ public final class CatalogWorkflow {
     return tx.write(() -> visibleMarketPackage(reader, id, includeDownloadCount));
   }
 
+  public JsonNode governancePackage(AurigaPrincipal actor, UUID p) {
+    var r =
+        access.catalogAdministratorAny(
+            actor, "resource.versions.publish", "resource.versions.review");
+    return tx.read(() -> packageJson(pkg(r, p, false, false)));
+  }
+
+  public JsonNode governanceVersion(AurigaPrincipal actor, UUID p, UUID v) {
+    var r =
+        access.catalogAdministratorAny(
+            actor, "resource.versions.publish", "resource.versions.review");
+    return tx.read(() -> versionJson(r, ver(r, p, v, true, false), true));
+  }
+
   public JsonNode detail(AurigaPrincipal actor, UUID p, UUID v, boolean admin) {
-    var r = admin ? access.administrator(actor, "resource.versions.review") : access.member(actor);
+    var r =
+        admin
+            ? access.catalogAdministrator(actor, "resource.versions.review")
+            : access.member(actor);
     return tx.write(
         () ->
             v == null
@@ -767,7 +801,7 @@ public final class CatalogWorkflow {
     var r =
         phase == null
             ? access.member(actor)
-            : access.administrator(
+            : access.catalogAdministrator(
                 actor,
                 phase.equals("review") ? "resource.versions.review" : "resource.versions.publish");
     if (effectivePage != null)
@@ -1252,6 +1286,8 @@ public final class CatalogWorkflow {
         r -> {
           var pack = pkg(r, p, false);
           if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          if (actor.type() == auriga.common.security.PrincipalType.DEVICE
+              && !Set.of("plugin", "skill").contains(pack.get("kind"))) throw forbidden();
           var row = ver(r, p, v, false);
           match(etag, number(row, "revision"));
           if (!List.of("draft", "rejected").contains(row.get("state"))) throw conflict();
@@ -1387,7 +1423,7 @@ public final class CatalogWorkflow {
   }
 
   public JsonNode reviewDetail(AurigaPrincipal actor, UUID id) {
-    var r = access.administrator(actor, "resource.versions.review");
+    var r = access.catalogAdministrator(actor, "resource.versions.review");
     return tx.write(() -> reviewJson(r, id, true));
   }
 
@@ -1401,11 +1437,16 @@ public final class CatalogWorkflow {
   }
 
   private boolean quorum(ResourceAccess.Reader r, Map<String, Object> v, UUID review) {
+    return quorum(r, v, review, number(v, "revision"));
+  }
+
+  private boolean quorum(
+      ResourceAccess.Reader r, Map<String, Object> v, UUID review, long expectedVersionRevision) {
     var input =
         JSON.createObjectNode()
             .put("tenantId", r.tenant().toString())
             .put("authorId", v.get("author_id").toString())
-            .put("versionRevision", number(v, "revision"))
+            .put("versionRevision", expectedVersionRevision)
             .put("digest", v.get("digest").toString());
     var reviews = input.putArray("reviews");
     var principals = input.putArray("currentPrincipals");
@@ -1594,7 +1635,25 @@ public final class CatalogWorkflow {
           var v = ver(r, p, id, true);
           match(etag, number(v, "revision"));
           if (r.account().equals(v.get("author_id"))) throw forbidden();
-          if (!v.get("state").equals("approved") || !quorum(r, v, (UUID) v.get("review_id")))
+          if (v.get("cleanup_state") != null) throw conflict();
+          boolean republish =
+              Set.of("withdrawn", "deprecated").contains(v.get("state"))
+                  && v.get("release_sequence") != null;
+          boolean reviewSatisfied = false;
+          UUID reviewId = (UUID) v.get("review_id");
+          if (reviewId != null) {
+            if (v.get("state").equals("approved")) {
+              reviewSatisfied = quorum(r, v, reviewId);
+            } else if (republish) {
+              var rev = review(r, reviewId);
+              if (id.equals(rev.get("version_id"))
+                  && "approved".equals(rev.get("status"))
+                  && v.get("digest").equals(rev.get("digest"))) {
+                reviewSatisfied = quorum(r, v, reviewId, number(rev, "version_revision"));
+              }
+            }
+          }
+          if (!reviewSatisfied)
             throw new AurigaException(
                 ErrorCode.of(
                     "resource.review_required", 409, io.grpc.Status.Code.FAILED_PRECONDITION));
@@ -1858,24 +1917,22 @@ public final class CatalogWorkflow {
   }
 
   public void deletePackage(AurigaPrincipal actor, UUID p, String key, String etag) {
-    boolean isPublisher =
-        actor.isAdminContext() && actor.hasPermission("resource.versions.publish");
-    String perm = isPublisher ? "resource.versions.publish" : ResourceAccess.UPLOAD;
-    mutate(
+    boolean isPublisher = access.isCatalogPublisher(actor);
+    if (!writes.getAsBoolean()) throw new AurigaException(CommonErrors.UNAVAILABLE);
+    if (etag == null || key == null) throw invalid();
+    operations.operation(
         actor,
-        perm,
-        isPublisher,
-        "delete-package/" + p,
+        "catalog/delete-package/" + p,
         key,
-        etag,
         JSON.createObjectNode().put("packageId", p.toString()),
+        etag,
+        r -> {},
         r -> {
           var pack = pkg(r, p, false);
           if (!isPublisher && !r.account().equals(pack.get("owner_id"))) throw forbidden();
-        },
-        r -> {
-          var pack = pkg(r, p, false);
-          if (!isPublisher && !r.account().equals(pack.get("owner_id"))) throw forbidden();
+          if (!isPublisher
+              && actor.type() == auriga.common.security.PrincipalType.DEVICE
+              && !Set.of("plugin", "skill").contains(pack.get("kind"))) throw forbidden();
           match(etag, number(pack, "revision"));
           if (Boolean.TRUE.equals(pack.get("archived"))
               || number(pack, "release_high_water") > 0
@@ -1917,28 +1974,31 @@ public final class CatalogWorkflow {
               db.args("p", p));
           operations.recorded(r, "resource.package.delete", p);
           return JSON.createObjectNode().put("deleted", true);
-        });
+        },
+        true,
+        () ->
+            isPublisher
+                ? access.catalogAdministrator(actor, "resource.versions.publish")
+                : access.catalogWriter(actor, ResourceAccess.UPLOAD, clock.instant(), true));
   }
 
   public void deleteVersion(AurigaPrincipal actor, UUID p, UUID v, String key, String etag) {
-    boolean isPublisher =
-        actor.isAdminContext() && actor.hasPermission("resource.versions.publish");
-    String perm = isPublisher ? "resource.versions.publish" : ResourceAccess.UPLOAD;
-    mutate(
+    boolean isPublisher = access.isCatalogPublisher(actor);
+    if (!writes.getAsBoolean()) throw new AurigaException(CommonErrors.UNAVAILABLE);
+    if (etag == null || key == null) throw invalid();
+    operations.operation(
         actor,
-        perm,
-        isPublisher,
-        "delete-version/" + p + "/" + v,
+        "catalog/delete-version/" + p + "/" + v,
         key,
-        etag,
         JSON.createObjectNode().put("packageId", p.toString()).put("versionId", v.toString()),
-        r -> {
-          var row = ver(r, p, v, isPublisher);
-          if (!isPublisher && !r.account().equals(row.get("author_id"))) throw forbidden();
-        },
+        etag,
+        r -> {},
         r -> {
           var pack = pkg(r, p, false);
           if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          if (!isPublisher
+              && actor.type() == auriga.common.security.PrincipalType.DEVICE
+              && !Set.of("plugin", "skill").contains(pack.get("kind"))) throw forbidden();
           var row = ver(r, p, v, isPublisher);
           if (!isPublisher && !r.account().equals(row.get("author_id"))) throw forbidden();
           match(etag, number(row, "revision"));
@@ -1973,7 +2033,12 @@ public final class CatalogWorkflow {
               db.args("p", p));
           operations.recorded(r, "resource.version.delete", v);
           return JSON.createObjectNode().put("deleted", true);
-        });
+        },
+        true,
+        () ->
+            isPublisher
+                ? access.catalogAdministrator(actor, "resource.versions.publish")
+                : access.catalogWriter(actor, ResourceAccess.UPLOAD, clock.instant(), true));
   }
 
   public JsonNode cancelSubmission(
@@ -1994,6 +2059,8 @@ public final class CatalogWorkflow {
         r -> {
           var pack = pkg(r, p, false);
           if (Boolean.TRUE.equals(pack.get("archived"))) throw conflict();
+          if (actor.type() == auriga.common.security.PrincipalType.DEVICE
+              && !Set.of("plugin", "skill").contains(pack.get("kind"))) throw forbidden();
           var row = ver(r, p, v, false);
           if (!r.account().equals(row.get("author_id"))) throw forbidden();
           match(etag, number(row, "revision"));
@@ -2161,7 +2228,9 @@ public final class CatalogWorkflow {
   }
 
   public JsonNode impact(AurigaPrincipal actor, UUID p, UUID v) {
-    var r = access.administrator(actor, ResourceAccess.READ);
+    var r =
+        access.catalogAdministratorAny(
+            actor, "resource.versions.publish", "resource.versions.review");
     return tx.write(
         () -> {
           pkg(r, p, false, false);

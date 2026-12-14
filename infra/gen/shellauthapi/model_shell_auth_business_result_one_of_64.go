@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf64{}
 
 // ShellAuthBusinessResultOneOf64 struct for ShellAuthBusinessResultOneOf64
 type ShellAuthBusinessResultOneOf64 struct {
-	RequestId string                      `json:"requestId"`
-	Operation string                      `json:"operation"`
-	Output    ShellAuthOutputTeamNodeBind `json:"output"`
+	RequestId string                     `json:"requestId"`
+	Operation string                     `json:"operation"`
+	Output    ShellAuthOutputNetworkOpen `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf64 ShellAuthBusinessResultOneOf64
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf64 ShellAuthBusinessResultOneOf64
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf64(requestId string, operation string, output ShellAuthOutputTeamNodeBind) *ShellAuthBusinessResultOneOf64 {
+func NewShellAuthBusinessResultOneOf64(requestId string, operation string, output ShellAuthOutputNetworkOpen) *ShellAuthBusinessResultOneOf64 {
 	this := ShellAuthBusinessResultOneOf64{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf64) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf64) GetOutput() ShellAuthOutputTeamNodeBind {
+func (o *ShellAuthBusinessResultOneOf64) GetOutput() ShellAuthOutputNetworkOpen {
 	if o == nil {
-		var ret ShellAuthOutputTeamNodeBind
+		var ret ShellAuthOutputNetworkOpen
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf64) GetOutput() ShellAuthOutputTeamNodeBind
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf64) GetOutputOk() (*ShellAuthOutputTeamNodeBind, bool) {
+func (o *ShellAuthBusinessResultOneOf64) GetOutputOk() (*ShellAuthOutputNetworkOpen, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf64) GetOutputOk() (*ShellAuthOutputTeamNode
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf64) SetOutput(v ShellAuthOutputTeamNodeBind) {
+func (o *ShellAuthBusinessResultOneOf64) SetOutput(v ShellAuthOutputNetworkOpen) {
 	o.Output = v
 }
 

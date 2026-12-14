@@ -114,6 +114,91 @@ public final class ResourceAccess {
     return resolve(principal, permission);
   }
 
+  public Reader catalogAdministrator(AurigaPrincipal principal, String permission) {
+    if (principal != null && principal.type() == PrincipalType.DEVICE)
+      return desktopAdministrator(principal, Set.of(permission));
+    return administrator(principal, permission);
+  }
+
+  public Reader catalogAdministratorAny(AurigaPrincipal principal, String... permissions) {
+    if (principal == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+    if (principal.type() == PrincipalType.DEVICE)
+      return desktopAdministrator(principal, Set.of(permissions));
+    if (principal.type() != PrincipalType.USER
+        || principal.context() != auriga.common.security.TokenContext.ADMIN)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    UUID tenant = principal.tenantId();
+    if (!tenant.equals(TenantContext.require())) throw new AurigaException(CommonErrors.FORBIDDEN);
+    UUID account;
+    try {
+      account = UUID.fromString(principal.subject());
+    } catch (IllegalArgumentException e) {
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    }
+    try {
+      var member = member(tenant, account);
+      var effective = inputs.permissions(tenant, account);
+      if (!member.getTenantId().equals(tenant.toString())
+          || !member.getAccountId().equals(account.toString())
+          || member.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+          || effective.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+          || member.getMemberType() != effective.getMemberType())
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      var livePerms = Set.copyOf(effective.getPermissionsList());
+      boolean allowed =
+          java.util.Arrays.stream(permissions)
+              .anyMatch(p -> principal.hasPermission(p) && livePerms.contains(p));
+      if (!allowed) throw new AurigaException(CommonErrors.FORBIDDEN);
+      return new Reader(
+          tenant,
+          account,
+          member.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL,
+          member.getGroupIdsList().stream()
+              .map(UUID::fromString)
+              .collect(Collectors.toUnmodifiableSet()),
+          inputs.allowPersonalPlugins(tenant));
+    } catch (AurigaException e) {
+      if (e.errorCode().equals(CommonErrors.NOT_FOUND))
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      throw e;
+    } catch (RuntimeException e) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
+  }
+
+  boolean isCatalogPublisher(AurigaPrincipal principal) {
+    return hasCatalogAdminPermission(principal, "resource.versions.publish");
+  }
+
+  boolean hasCatalogAdminPermission(AurigaPrincipal principal, String... permissions) {
+    if (principal == null) return false;
+    try {
+      catalogAdministratorAny(principal, permissions);
+      return true;
+    } catch (AurigaException e) {
+      if (e.errorCode().equals(CommonErrors.FORBIDDEN)) return false;
+      throw e;
+    }
+  }
+
+  private Reader desktopAdministrator(AurigaPrincipal principal, Set<String> anyPermission) {
+    var contributor = desktopContributor(principal);
+    try {
+      var permissions = inputs.permissions(contributor.tenant(), contributor.account());
+      if (permissions.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+          || permissions.getMemberType() != MemberType.MEMBER_TYPE_MEMBER
+          || anyPermission.stream().noneMatch(permissions.getPermissionsList()::contains))
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      return contributor;
+    } catch (AurigaException e) {
+      if (e.errorCode().equals(CommonErrors.NOT_FOUND))
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      throw e;
+    } catch (RuntimeException e) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
+  }
+
   public Reader memberWriter(AurigaPrincipal principal, String permission) {
     if (principal == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
     if (principal.type() != PrincipalType.USER

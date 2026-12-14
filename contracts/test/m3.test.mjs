@@ -360,7 +360,8 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
           assert(p, o.operationId);
           assert.equal(
             Boolean(o['x-admin-only']),
-            p.adminOnly || (service === 'resource' && url.includes('/admin/')),
+            (p.adminOnly && !o['x-auth-context']?.includes('device')) ||
+              (service === 'resource' && url.includes('/admin/')),
             o.operationId,
           );
         }
@@ -386,10 +387,10 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
       }
     }
   }
-  assert.equal(count, 116);
+  assert.equal(count, 130);
   assert(ids.has('UnifiedGetAssignment'));
   assert(ids.has('listRelayProviderModels'));
-  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 41);
+  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 55);
   for (const [key, p] of Object.entries(catalog.permissions)) {
     assert(p.description.en && p.description['zh-CN'], key);
     assert.equal(typeof p.adminOnly, 'boolean');
@@ -950,7 +951,7 @@ test('通用路径替换本轮Skill路径，查询按kind筛选且上传保留�
   const paths = Object.entries(spec.paths).filter(([p]) =>
     p.includes('/catalog/'),
   );
-  assert.equal(paths.length, 33);
+  assert.equal(paths.length, 46);
   const taxonomy = spec.paths['/api/resource/v1/admin/catalog/taxonomy'];
   assert.deepEqual(taxonomy.get['x-permission-any'], [
     'resource.versions.review',

@@ -145,6 +145,10 @@ test('uses the exact native session cwd, advertises three tools, rejects author 
       'auriga_resource_list',
       'auriga_resource_prepare',
       'auriga_resource_submit',
+      'auriga_resource_versions',
+      'auriga_resource_manage',
+      'auriga_resource_admin_query',
+      'auriga_resource_admin_action',
     ],
   );
   await assert.rejects(

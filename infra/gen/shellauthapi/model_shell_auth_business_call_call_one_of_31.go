@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf31{}
 
 // ShellAuthBusinessCallCallOneOf31 struct for ShellAuthBusinessCallCallOneOf31
 type ShellAuthBusinessCallCallOneOf31 struct {
-	Operation string                                 `json:"operation"`
-	Input     ShellAuthInputUnifiedRenewInstallation `json:"input"`
+	Operation string                                  `json:"operation"`
+	Input     ShellAuthInputUnifiedSelectInstallation `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf31 ShellAuthBusinessCallCallOneOf31
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf31 ShellAuthBusinessCallCallOneOf31
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf31(operation string, input ShellAuthInputUnifiedRenewInstallation) *ShellAuthBusinessCallCallOneOf31 {
+func NewShellAuthBusinessCallCallOneOf31(operation string, input ShellAuthInputUnifiedSelectInstallation) *ShellAuthBusinessCallCallOneOf31 {
 	this := ShellAuthBusinessCallCallOneOf31{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf31) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf31) GetInput() ShellAuthInputUnifiedRenewInstallation {
+func (o *ShellAuthBusinessCallCallOneOf31) GetInput() ShellAuthInputUnifiedSelectInstallation {
 	if o == nil {
-		var ret ShellAuthInputUnifiedRenewInstallation
+		var ret ShellAuthInputUnifiedSelectInstallation
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf31) GetInput() ShellAuthInputUnifiedRenew
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf31) GetInputOk() (*ShellAuthInputUnifiedRenewInstallation, bool) {
+func (o *ShellAuthBusinessCallCallOneOf31) GetInputOk() (*ShellAuthInputUnifiedSelectInstallation, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf31) GetInputOk() (*ShellAuthInputUnifiedR
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf31) SetInput(v ShellAuthInputUnifiedRenewInstallation) {
+func (o *ShellAuthBusinessCallCallOneOf31) SetInput(v ShellAuthInputUnifiedSelectInstallation) {
 	o.Input = v
 }
 
