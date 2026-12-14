@@ -34,7 +34,10 @@ export function mailCommand(session) {
 function instruction(text) {
   const command = text
     .replace(/[“「"][^”」"]*[”」"]/gu, '')
-    .split(/(?:正文|内容)(?:写|是|为)?[：:]/, 1)[0]
+    .split(
+      /[：:]|[，,]\s*(?:正文|内容|说|就说|告诉他|告诉她|问|询问|请问|主题|写道)/u,
+      1,
+    )[0]
     .trim();
   if (
     /(?:不要|不用(?!处理)|不必|不能|不可|别|暂缓|禁止|无需(?!处理)|勿|先不|不许|不想|不准|取消|停止|仅供|只做|仅做)|不(?!用处理).{0,5}(?:发|回|寄|标|改|设)|\b(?:do not|don’t|don't|never|avoid|without)\b/iu.test(
@@ -43,7 +46,7 @@ function instruction(text) {
   )
     return '';
   if (
-    /(?:有没有|查看|查询|查一下|看看|总结|汇总|列出|哪些|哪封|统计|分析|整理|检查|怎么|如何|是否|要不要|建议|能否|需要回复的|发给我的|已发送|未回复|被标|之前|说过|告诉我|了吗|[？?])|\b(?:how|should|check|read|list|which|what|summarize|show|when|why)\b/iu.test(
+    /(?:找出|找一下|搜一下|搜索|调出|有没有|查看|查询|查一下|看看|总结|汇总|列出|哪些|哪封|统计|分析|整理|检查|怎么|如何|是否|要不要|建议|能否|需要回复的|发给[^，。！？]{1,30}的(?:信|邮)|已发送|未回复|被标|之前|说过|告诉我|了吗|[？?])|\b(?:how|should|check|read|list|which|what|summarize|show|when|why)\b/iu.test(
       command,
     )
   )
@@ -69,19 +72,19 @@ export function requestsSend(text) {
 /** @param {string} text @param {string} handling */
 export function requestsMark(text, handling) {
   const command = instruction(text);
-  if (
-    !/(标记|标为|设为|标成|改成|改为|归为|重新待办|mark|set.*status|reopen)/iu.test(
+  const action =
+    /(标记|标为|设为|标成|改成|改为|归为|重新待办|mark|set.*status|reopen)/iu.exec(
       command,
-    )
-  )
-    return false;
+    );
+  if (!action) return false;
+  const target = command.slice(action.index);
   const states = [
     [/待办|待处理|重新处理|pending|reopen/iu, 'pending'],
     [/无需处理|不用处理|忽略|ignore|no action/iu, 'ignored'],
     [/完成|处理完|done|complete/iu, 'done'],
   ];
   const targets = states.filter(([pattern]) =>
-    /** @type {RegExp} */ (pattern).test(command),
+    /** @type {RegExp} */ (pattern).test(target),
   );
   return targets.length === 1 && targets[0][1] === handling;
 }

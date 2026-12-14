@@ -440,6 +440,7 @@ test('only interactive commands can send, never scheduled, external, ended, draf
     'Read my email',
     '总结一下张三发给我的邮件',
     '请列出需要回复的邮件',
+    '请把我发给张三的邮件找出来',
     '张三发给我的邮件',
     '帮我总结已回复邮件',
     '这封邮件怎么回',
@@ -455,6 +456,8 @@ test('only interactive commands can send, never scheduled, external, ended, draf
   assert.equal(f.calls.length, 0);
   for (const text of [
     '请帮我发邮件给张三',
+    '请回复张三：明天可以吗？',
+    '请发邮件给张三，问他明天几点开会？',
     '帮我把刚才的发出去',
     '请帮我回复一下李四',
     'Send the draft',
@@ -521,6 +524,7 @@ test('mail marking requires an affirmative instruction for that specific status'
   for (const text of [
     '不要标记为已完成，只做汇总',
     '哪些邮件被标为已完成',
+    '请标记为已完成或待处理',
     '汇总标记为已完成的邮件',
     '请标记为无需处理',
     '看看待处理',
@@ -530,6 +534,8 @@ test('mail marking requires an affirmative instruction for that specific status'
   assert.equal(f.calls.length, 0);
   for (const [text, status] of [
     ['请标记为已完成', 'done'],
+    ['把这封待处理的邮件标记为已完成', 'done'],
+    ['把已完成的邮件改为待处理', 'pending'],
     ['标记为无需处理', 'ignored'],
     ['改为待处理', 'pending'],
     ['重新待办', 'pending'],
