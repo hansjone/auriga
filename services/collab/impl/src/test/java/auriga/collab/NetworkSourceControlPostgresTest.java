@@ -1043,15 +1043,37 @@ class NetworkSourceControlPostgresTest {
     lookup.put("source_binding", first.path("source").path("source_binding").asString());
     lookup.put("contact_id", submitted.path("message_id").asString());
     call(() -> wire.receiveSet(from.c(), bytes(lookup)));
-    var policy =
-        receive(from, false, "2").put("scope", "node").put("preference_revision", "sender-off");
-    policy.remove("registration");
-    call(() -> wire.receiveSet(from.c(), bytes(policy)));
-    policy
-        .put("enabled", true)
-        .put("expected_version", "3")
-        .put("preference_revision", "sender-back");
-    call(() -> wire.receiveSet(from.c(), bytes(policy)));
+    var fetch =
+        ((ObjectNode) NetworkJson.parse("{}"))
+            .put("app_version", "1.0")
+            .put("type", "fetch")
+            .put("request_id", "contact-fetch")
+            .put("epoch", "1")
+            .put("resume_cursor", "0")
+            .putNull("continuation")
+            .put("max_items", 1)
+            .put("max_bytes", 65536);
+    authority.deliveryFailure = Status.RESOURCE_EXHAUSTED;
+    var busy = NetworkJson.parse(call(() -> wire.fetch(to.c(), bytes(fetch))));
+    assertEquals("awaiting_authorization", busy.path("items").get(0).path("reason").asString());
+    authority.deliveryFailure = null;
+    authority.afterDelivery =
+        () -> {
+          var policy =
+              receive(from, false, "2")
+                  .put("scope", "node")
+                  .put("preference_revision", "sender-off");
+          policy.remove("registration");
+          call(() -> wire.receiveSet(from.c(), bytes(policy)));
+          policy
+              .put("enabled", true)
+              .put("expected_version", "3")
+              .put("preference_revision", "sender-back");
+          call(() -> wire.receiveSet(from.c(), bytes(policy)));
+        };
+    var switched = NetworkJson.parse(call(() -> wire.fetch(to.c(), bytes(fetch))));
+    authority.afterDelivery = () -> {};
+    assertEquals("awaiting_authorization", switched.path("items").get(0).path("reason").asString());
     NetworkAuthorityGrpcTest.denied(
         () -> call(() -> wire.receiveSet(from.c(), bytes(lookup))), "network.contact_denied");
     assertEquals(1, sentCount(from, "network_message"));
