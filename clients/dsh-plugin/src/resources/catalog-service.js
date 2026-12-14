@@ -2644,12 +2644,15 @@ export function catalogService(options) {
         );
         const revision = pkgRes.value?.revision;
         if (!Number.isInteger(revision)) refuse('common.unavailable');
-        await api.request(`/api/resource/v1/catalog/packages/${input.packageId}`, {
-          method: 'DELETE',
-          key: input.key,
-          etag: `"${revision}"`,
-          assertCurrent,
-        });
+        await api.request(
+          `/api/resource/v1/catalog/packages/${input.packageId}`,
+          {
+            method: 'DELETE',
+            key: input.key,
+            etag: `"${revision}"`,
+            assertCurrent,
+          },
+        );
         return { deleted: true, packageId: input.packageId };
       });
     },

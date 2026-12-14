@@ -1740,10 +1740,10 @@ onBeforeUnmount(() => {
                 : decisionDialog === 'republish'
                   ? t('republish')
                   : decisionDialog === 'submit'
-                  ? t('submit')
-                  : decisionDialog === 'withdraw'
-                    ? t('withdraw')
-                    : t('revoke')
+                    ? t('submit')
+                    : decisionDialog === 'withdraw'
+                      ? t('withdraw')
+                      : t('revoke')
         "
         :locked="locked"
         width="min(480px, 94vw)"
@@ -1802,10 +1802,10 @@ onBeforeUnmount(() => {
                       : decisionDialog === 'republish'
                         ? t('republish')
                         : decisionDialog === 'submit'
-                        ? t('submit')
-                        : decisionDialog === 'withdraw'
-                          ? t('withdraw')
-                          : t('revoke')
+                          ? t('submit')
+                          : decisionDialog === 'withdraw'
+                            ? t('withdraw')
+                            : t('revoke')
               }}</ElButton
             >
           </div>

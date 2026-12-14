@@ -103,7 +103,8 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
     )
       return Response.json({ id: f.packageId, name: 'example', revision: 3 });
     if (
-      url.pathname === `${govBase}/packages/${f.packageId}/versions/${f.versionId}` &&
+      url.pathname ===
+        `${govBase}/packages/${f.packageId}/versions/${f.versionId}` &&
       method === 'GET'
     )
       return Response.json({
@@ -114,19 +115,29 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
         revision: 5,
       });
     if (
-      url.pathname === `${govBase}/packages/${f.packageId}/versions/${f.versionId}/publications` &&
+      url.pathname ===
+        `${govBase}/packages/${f.packageId}/versions/${f.versionId}/publications` &&
       method === 'POST'
     ) {
       assert.equal(headers['if-match'], '"5"');
-      return Response.json({ id: f.versionId, state: 'published', revision: 6 });
+      return Response.json({
+        id: f.versionId,
+        state: 'published',
+        revision: 6,
+      });
     }
     if (
-      url.pathname === `${govBase}/packages/${f.packageId}/versions/${f.versionId}/withdrawals` &&
+      url.pathname ===
+        `${govBase}/packages/${f.packageId}/versions/${f.versionId}/withdrawals` &&
       method === 'POST'
     ) {
       assert.equal(body.mode, 'withdrawn');
       assert.equal(body.fallbackVersionId, fallbackVersionId);
-      return Response.json({ id: f.versionId, state: 'withdrawn', revision: 7 });
+      return Response.json({
+        id: f.versionId,
+        state: 'withdrawn',
+        revision: 7,
+      });
     }
     if (
       url.pathname === `${govBase}/packages/${f.packageId}/cleanup` &&
@@ -141,7 +152,10 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
       assert.deepEqual(body, { ids: [f.versionId], token: hexToken });
       return Response.json({ cleaned: [f.versionId] });
     }
-    return Response.json({ error: 'unexpected ' + url.pathname }, { status: 404 });
+    return Response.json(
+      { error: 'unexpected ' + url.pathname },
+      { status: 404 },
+    );
   };
 
   const svc = catalogService({
@@ -350,29 +364,42 @@ test('installSubmissionTools registers all 7 author and admin lifecycle tools wi
   const execution = { sessionId };
   await assert.rejects(
     () =>
-      tools.get('auriga_resource_versions').execute({ packageId: 'bad-id' }, execution),
+      tools
+        .get('auriga_resource_versions')
+        .execute({ packageId: 'bad-id' }, execution),
     (err) => err.code === 'common.validation_failed',
   );
   await assert.rejects(
     () =>
       tools.get('auriga_resource_manage').execute(
-        { action: 'cancel_submission', packageId: f.packageId, versionId: f.versionId },
+        {
+          action: 'cancel_submission',
+          packageId: f.packageId,
+          versionId: f.versionId,
+        },
         execution,
       ),
     (err) => err.code === 'common.validation_failed',
   );
   await assert.rejects(
     () =>
-      tools.get('auriga_resource_admin_query').execute(
-        { action: 'purge_preview', packageId: f.packageId },
-        execution,
-      ),
+      tools
+        .get('auriga_resource_admin_query')
+        .execute(
+          { action: 'purge_preview', packageId: f.packageId },
+          execution,
+        ),
     (err) => err.code === 'common.validation_failed',
   );
   await assert.rejects(
     () =>
       tools.get('auriga_resource_admin_action').execute(
-        { action: 'purge', packageId: f.packageId, name: 'example', token: hexToken },
+        {
+          action: 'purge',
+          packageId: f.packageId,
+          name: 'example',
+          token: hexToken,
+        },
         execution,
       ),
     (err) => err.code === 'common.validation_failed',

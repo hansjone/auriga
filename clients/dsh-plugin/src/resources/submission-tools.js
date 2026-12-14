@@ -1013,7 +1013,7 @@ export function installSubmissionTools(
               {
                 name: 'auriga_resource_manage',
                 description:
-                  '作者管理自己权限内的未发布资源：cancel_submission（撤回待审核投稿为草稿）、delete_version（删除自己的草稿/被拒版本）、delete_package（删除从未发布且无引用的空包/草稿包）。/ Manage the current user\'s own unpublished submissions, drafts, or packages.',
+                  "作者管理自己权限内的未发布资源：cancel_submission（撤回待审核投稿为草稿）、delete_version（删除自己的草稿/被拒版本）、delete_package（删除从未发布且无引用的空包/草稿包）。/ Manage the current user's own unpublished submissions, drafts, or packages.",
                 parameters: {
                   type: 'object',
                   properties: {
@@ -1073,7 +1073,8 @@ export function installSubmissionTools(
                     kind: {
                       type: 'string',
                       enum: ['plugin', 'skill'],
-                      description: '可选，用于 review_queue / published_list 过滤类型。',
+                      description:
+                        '可选，用于 review_queue / published_list 过滤类型。',
                     },
                     limit: {
                       type: 'integer',
@@ -1140,7 +1141,8 @@ export function installSubmissionTools(
                     role: {
                       type: 'string',
                       enum: ['general', 'security'],
-                      description: 'decide_review 可选：审核角色，默认 general。',
+                      description:
+                        'decide_review 可选：审核角色，默认 general。',
                     },
                     riskLevel: {
                       type: 'string',
