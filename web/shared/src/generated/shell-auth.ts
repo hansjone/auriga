@@ -528,6 +528,11 @@ export interface components {
           }
         | {
             /** @constant */
+            operation: 'UnifiedDeleteResourcePackage';
+            input: components['schemas']['ShellAuthInput_UnifiedDeleteResourcePackage'];
+          }
+        | {
+            /** @constant */
             operation: 'UnifiedListResourceVersions';
             input: components['schemas']['ShellAuthInput_UnifiedListResourceVersions'];
           }
@@ -540,6 +545,11 @@ export interface components {
             /** @constant */
             operation: 'UnifiedGetResourceVersion';
             input: components['schemas']['ShellAuthInput_UnifiedGetResourceVersion'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedDeleteResourceVersion';
+            input: components['schemas']['ShellAuthInput_UnifiedDeleteResourceVersion'];
           }
         | {
             /** @constant */
@@ -595,6 +605,76 @@ export interface components {
             /** @constant */
             operation: 'UnifiedCancelResourceSubmission';
             input: components['schemas']['ShellAuthInput_UnifiedCancelResourceSubmission'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceListReview';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceListReview'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceListPublished';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceListPublished'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceGetReview';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceGetReview'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceDecideReview';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceDecideReview'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceGetTaxonomy';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceGetTaxonomy'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceGetPackage';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceGetPackage'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceGetVersion';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceGetVersion'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernancePublishVersion';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernancePublishVersion'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceDeprecateVersion';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceDeprecateVersion'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceWithdrawVersion';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceWithdrawVersion'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceArchivePackage';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceArchivePackage'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceGetImpact';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceGetImpact'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernancePreviewCleanup';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernancePreviewCleanup'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedGovernanceExecuteCleanup';
+            input: components['schemas']['ShellAuthInput_UnifiedGovernanceExecuteCleanup'];
           }
         | {
             /** @constant */
@@ -914,6 +994,13 @@ export interface components {
           /** Format: uuid */
           requestId: string;
           /** @constant */
+          operation: 'UnifiedDeleteResourcePackage';
+          output: components['schemas']['ShellAuthOutput_UnifiedDeleteResourcePackage'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
           operation: 'UnifiedListResourceVersions';
           output: components['schemas']['ShellAuthOutput_UnifiedListResourceVersions'];
         }
@@ -930,6 +1017,13 @@ export interface components {
           /** @constant */
           operation: 'UnifiedGetResourceVersion';
           output: components['schemas']['ShellAuthOutput_UnifiedGetResourceVersion'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedDeleteResourceVersion';
+          output: components['schemas']['ShellAuthOutput_UnifiedDeleteResourceVersion'];
         }
       | {
           /** Format: uuid */
@@ -1007,6 +1101,104 @@ export interface components {
           /** @constant */
           operation: 'UnifiedCancelResourceSubmission';
           output: components['schemas']['ShellAuthOutput_UnifiedCancelResourceSubmission'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceListReview';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceListReview'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceListPublished';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceListPublished'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceGetReview';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceGetReview'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceDecideReview';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceDecideReview'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceGetTaxonomy';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceGetTaxonomy'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceGetPackage';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceGetPackage'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceGetVersion';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceGetVersion'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernancePublishVersion';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernancePublishVersion'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceDeprecateVersion';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceDeprecateVersion'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceWithdrawVersion';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceWithdrawVersion'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceArchivePackage';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceArchivePackage'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceGetImpact';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceGetImpact'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernancePreviewCleanup';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernancePreviewCleanup'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedGovernanceExecuteCleanup';
+          output: components['schemas']['ShellAuthOutput_UnifiedGovernanceExecuteCleanup'];
         }
       | {
           /** Format: uuid */
@@ -1265,9 +1457,11 @@ export interface components {
             | 'UnifiedCreateResourcePackage'
             | 'UnifiedGetResourcePackage'
             | 'UnifiedUpdateResourcePackage'
+            | 'UnifiedDeleteResourcePackage'
             | 'UnifiedListResourceVersions'
             | 'UnifiedUploadResourceVersion'
             | 'UnifiedGetResourceVersion'
+            | 'UnifiedDeleteResourceVersion'
             | 'UnifiedSubmitResourceVersion'
             | 'UnifiedDownloadResourceManifest'
             | 'UnifiedCreateDownloadTicket'
@@ -1279,6 +1473,20 @@ export interface components {
             | 'UnifiedDownloadVersionArtifact'
             | 'UnifiedSetPluginStar'
             | 'UnifiedCancelResourceSubmission'
+            | 'UnifiedGovernanceListReview'
+            | 'UnifiedGovernanceListPublished'
+            | 'UnifiedGovernanceGetReview'
+            | 'UnifiedGovernanceDecideReview'
+            | 'UnifiedGovernanceGetTaxonomy'
+            | 'UnifiedGovernanceGetPackage'
+            | 'UnifiedGovernanceGetVersion'
+            | 'UnifiedGovernancePublishVersion'
+            | 'UnifiedGovernanceDeprecateVersion'
+            | 'UnifiedGovernanceWithdrawVersion'
+            | 'UnifiedGovernanceArchivePackage'
+            | 'UnifiedGovernanceGetImpact'
+            | 'UnifiedGovernancePreviewCleanup'
+            | 'UnifiedGovernanceExecuteCleanup'
             | 'listOwnAiUsage'
             | 'listAiModels'
             | 'createAiChatCompletion'
@@ -2074,6 +2282,14 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePatch'];
     };
+    ShellAuthInput_UnifiedDeleteResourcePackage: {
+      /** Format: uuid */
+      packageId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+    };
     ShellAuthInput_UnifiedListResourceVersions: {
       /** Format: uuid */
       packageId: string;
@@ -2106,6 +2322,16 @@ export interface components {
       packageId: string;
       /** Format: uuid */
       versionId: string;
+    };
+    ShellAuthInput_UnifiedDeleteResourceVersion: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
     };
     ShellAuthInput_UnifiedSubmitResourceVersion: {
       /** Format: uuid */
@@ -2274,6 +2500,151 @@ export interface components {
         'if-match': string;
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReasonInput'];
+    };
+    ShellAuthInput_UnifiedGovernanceListReview: {
+      /** @default 50 */
+      limit: number;
+      cursor?: string;
+      /** @enum {string} */
+      kind?: 'plugin' | 'skill' | 'tool';
+    };
+    ShellAuthInput_UnifiedGovernanceListPublished: {
+      /** @default 50 */
+      limit: number;
+      cursor?: string;
+      /** @enum {string} */
+      kind?: 'plugin' | 'skill' | 'tool';
+    };
+    ShellAuthInput_UnifiedGovernanceGetReview: {
+      /** Format: uuid */
+      reviewId: string;
+    };
+    /** @description Decision binds exact versionRevision and raw manifest digest. Author cannot review/publish. Required role is server-authorized; publication counts distinct qualified non-author identities. */
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewDecision: {
+      /** @description On approval only. Omission keeps existing assignments. */
+      categoryIds?: string[];
+      /** @enum {string} */
+      decision: 'approve' | 'reject';
+      reason: string;
+      /** Format: int64 */
+      versionRevision: number;
+      digest: components['schemas']['ShellAuthresource_signatures_schema_json__defs_Digest'];
+      /**
+       * @description Claimed review duty; server must verify the authenticated reviewer qualification. Identity is never supplied by this body.
+       * @enum {string}
+       */
+      role: 'general' | 'security';
+      /**
+       * @description Optional raise-only risk proposal. Server rejects lower than current/floor; an accepted change invalidates prior decisions and requires review of the new revision.
+       * @enum {string}
+       */
+      riskLevel?: 'r1' | 'r2' | 'r3';
+    };
+    ShellAuthInput_UnifiedGovernanceDecideReview: {
+      /** Format: uuid */
+      reviewId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewDecision'];
+    };
+    ShellAuthInput_UnifiedGovernanceGetTaxonomy: Record<string, never>;
+    ShellAuthInput_UnifiedGovernanceGetPackage: {
+      /** Format: uuid */
+      packageId: string;
+      /** @default false */
+      includeDownloadCount: boolean;
+    };
+    ShellAuthInput_UnifiedGovernanceGetVersion: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId: string;
+    };
+    ShellAuthInput_UnifiedGovernancePublishVersion: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_Reason'];
+    };
+    ShellAuthInput_UnifiedGovernanceDeprecateVersion: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReasonInput'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedWithdrawal: {
+      /** @enum {string} */
+      mode: 'withdrawn' | 'malicious';
+      reason: string;
+      /**
+       * Format: uuid
+       * @description Optional published version ID to promote as defaultVersionId when withdrawing the current default version.
+       */
+      fallbackVersionId?: string | null;
+    };
+    ShellAuthInput_UnifiedGovernanceWithdrawVersion: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedWithdrawal'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedArchiveInput: {
+      reason: string;
+      /**
+       * @description When true, withdraws remaining published/deprecated versions and removes active assignments before archiving.
+       * @default false
+       */
+      cascade: boolean;
+    };
+    ShellAuthInput_UnifiedGovernanceArchivePackage: {
+      /** Format: uuid */
+      packageId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedArchiveInput'];
+    };
+    ShellAuthInput_UnifiedGovernanceGetImpact: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId?: string;
+    };
+    ShellAuthInput_UnifiedGovernancePreviewCleanup: {
+      /** Format: uuid */
+      packageId: string;
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupRequest: {
+      ids: string[];
+      /** @description Snapshot digest for concurrency control, never an authorization credential. */
+      token: string;
+    };
+    ShellAuthInput_UnifiedGovernanceExecuteCleanup: {
+      /** Format: uuid */
+      packageId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupRequest'];
     };
     ShellAuthInput_listOwnAiUsage: {
       /** @default 50 */
@@ -3108,6 +3479,17 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'];
     };
+    ShellAuthOutput_UnifiedDeleteResourcePackage: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: Record<string, never>;
+    };
     ShellAuthresource_package_schema_json__defs_Name: string;
     ShellAuthresource_package_schema_json__defs_Statement: {
       /** @constant */
@@ -3463,6 +3845,17 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'];
     };
+    ShellAuthOutput_UnifiedDeleteResourceVersion: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: Record<string, never>;
+    };
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewRecord: {
       /** Format: uuid */
       reviewerId: string;
@@ -3776,6 +4169,249 @@ export interface components {
         'retry-after'?: string;
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewPage: {
+      items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview'][];
+      nextCursor?: string;
+    };
+    ShellAuthOutput_UnifiedGovernanceListReview: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewPage'];
+    };
+    ShellAuthOutput_UnifiedGovernanceListPublished: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersionPage'];
+    };
+    ShellAuthOutput_UnifiedGovernanceGetReview: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview'];
+    };
+    ShellAuthOutput_UnifiedGovernanceDecideReview: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedCategory: {
+      id: string;
+      zh: string;
+      en: string;
+      icon: string;
+      sort: number;
+      enabled: boolean;
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedTag: {
+      id: string;
+      zh: string;
+      en: string;
+      aliases: string[];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedPackage: {
+      /** Format: uuid */
+      id: string;
+      name: string;
+      /** @enum {string} */
+      kind: 'plugin' | 'skill';
+      categoryIds: string[];
+      localizedTags: {
+        en: string[];
+        'zh-CN': string[];
+      };
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedTaxonomy: {
+      /** Format: int64 */
+      revision: number;
+      categories: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedCategory'][];
+      tags: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedTag'][];
+      packages: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogManagedPackage'][];
+    };
+    ShellAuthOutput_UnifiedGovernanceGetTaxonomy: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedTaxonomy'];
+    };
+    ShellAuthOutput_UnifiedGovernanceGetPackage: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'];
+    };
+    ShellAuthOutput_UnifiedGovernanceGetVersion: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'];
+    };
+    ShellAuthOutput_UnifiedGovernancePublishVersion: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'];
+    };
+    ShellAuthOutput_UnifiedGovernanceDeprecateVersion: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'];
+    };
+    ShellAuthOutput_UnifiedGovernanceWithdrawVersion: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'];
+    };
+    ShellAuthOutput_UnifiedGovernanceArchivePackage: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_UnifiedLifecycleImpact: {
+      /** Format: uuid */
+      packageId: string;
+      /** Format: uuid */
+      versionId?: string | null;
+      /** Format: int64 */
+      publishedVersionCount: number;
+      /** Format: int64 */
+      assignmentCount: number;
+      /** Format: int64 */
+      requiredAssignmentCount: number;
+      /** Format: int64 */
+      defaultAssignmentCount: number;
+      /** Format: int64 */
+      optionalAssignmentCount: number;
+      /** Format: int64 */
+      installationCount: number;
+    };
+    ShellAuthOutput_UnifiedGovernanceGetImpact: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedLifecycleImpact'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupFile: {
+      digest: string;
+      /** Format: int64 */
+      sizeBytes: number;
+      /**
+       * Format: int64
+       * @description Remaining references to the stored object, including those outside this selection.
+       */
+      references: number;
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupItem: {
+      /** @description Catalog version UUID or decimal desktop sequence, scoped to the requested ledger. */
+      id: string;
+      /** @enum {string} */
+      status: 'available' | 'blocked' | 'pending' | 'cleaned' | 'failed';
+      reasons: string[];
+      /**
+       * Format: int64
+       * @description Catalog installation references. Desktop returns zero and device observations are shown separately.
+       */
+      installationCount: number;
+      /** Format: int64 */
+      sizeBytes: number;
+      files: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupFile'][];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview: {
+      /** @description Snapshot digest for concurrency control, never an authorization credential. */
+      token: string;
+      /** Format: int64 */
+      totalBytes: number;
+      /** Format: int64 */
+      reclaimableBytes: number;
+      items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupItem'][];
+    };
+    ShellAuthOutput_UnifiedGovernancePreviewCleanup: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview'];
+    };
+    ShellAuthOutput_UnifiedGovernanceExecuteCleanup: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview'];
     };
     ShellAuthopenapi_ai_yaml_components_schemas_Usage: {
       /** Format: uuid */

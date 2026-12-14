@@ -1692,7 +1692,9 @@ onBeforeUnmount(() => {
               <template
                 v-if="
                   ['deprecated', 'withdrawn'].includes(selected.state) &&
-                  !author
+                  !author &&
+                  selected.authorId !== member?.accountId &&
+                  !selected.filesRetired
                 "
               >
                 <p class="resource-attr">{{ t('republishNote') }}</p>

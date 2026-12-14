@@ -4825,6 +4825,106 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void republishWithdrawnAndDeprecatedVersionsEnforcesSafetyRules() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "skill");
+          var rev = submit(u);
+          decide(rev, GENERAL, "general");
+          var approved = catalog.detail(actor(PUBLISHER), u.pkg, u.version, true);
+          var firstPub =
+              catalog.publish(
+                  actor(PUBLISHER),
+                  u.pkg,
+                  u.version,
+                  JSON.createObjectNode().put("reason", "initial release"),
+                  key(),
+                  etag(approved));
+          long firstSeq = firstPub.path("releaseSequence").asLong();
+          assertEquals("published", firstPub.path("state").asString());
+
+          // Ordinary withdraw -> republish succeeds with strictly higher release sequence.
+          var withdrawn =
+              catalog.withdraw(
+                  actor(PUBLISHER),
+                  u.pkg,
+                  u.version,
+                  JSON.createObjectNode().put("mode", "withdrawn").put("reason", "pause"),
+                  key(),
+                  etag(firstPub));
+          assertEquals("withdrawn", withdrawn.path("state").asString());
+
+          // Author cannot republish own withdrawn version.
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () ->
+                  catalog.publish(
+                      actor(AUTHOR),
+                      u.pkg,
+                      u.version,
+                      JSON.createObjectNode().put("reason", "self republish"),
+                      key(),
+                      etag(withdrawn)));
+
+          var republished =
+              catalog.publish(
+                  actor(PUBLISHER),
+                  u.pkg,
+                  u.version,
+                  JSON.createObjectNode().put("reason", "restore after fix"),
+                  key(),
+                  etag(withdrawn));
+          assertEquals("published", republished.path("state").asString());
+          assertTrue(republished.path("releaseSequence").asLong() > firstSeq);
+
+          // Deprecate -> republish succeeds again.
+          var deprecated =
+              catalog.deprecate(
+                  actor(PUBLISHER),
+                  u.pkg,
+                  u.version,
+                  JSON.createObjectNode().put("reason", "soft deprecate"),
+                  key(),
+                  etag(republished));
+          assertEquals("deprecated", deprecated.path("state").asString());
+          var restoredFromDep =
+              catalog.publish(
+                  actor(PUBLISHER),
+                  u.pkg,
+                  u.version,
+                  JSON.createObjectNode().put("reason", "restore deprecated"),
+                  key(),
+                  etag(deprecated));
+          assertEquals("published", restoredFromDep.path("state").asString());
+          assertTrue(
+              restoredFromDep.path("releaseSequence").asLong()
+                  > republished.path("releaseSequence").asLong());
+
+          // Malicious revocation permanently blocks republish.
+          var revoked =
+              catalog.withdraw(
+                  actor(PUBLISHER),
+                  u.pkg,
+                  u.version,
+                  JSON.createObjectNode().put("mode", "malicious").put("reason", "compromised"),
+                  key(),
+                  etag(restoredFromDep));
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () ->
+                  catalog.publish(
+                      actor(PUBLISHER),
+                      u.pkg,
+                      u.version,
+                      JSON.createObjectNode().put("reason", "cannot restore malicious"),
+                      key(),
+                      etag(revoked)));
+          return null;
+        });
+  }
+
+  @Test
   void lifecyclePatchMetadataDeprecateAndWithdrawWithFallback() throws Exception {
     TenantContext.call(
         TENANT,

@@ -1441,11 +1441,16 @@ public final class CatalogWorkflow {
   }
 
   private boolean quorum(ResourceAccess.Reader r, Map<String, Object> v, UUID review) {
+    return quorum(r, v, review, number(v, "revision"));
+  }
+
+  private boolean quorum(
+      ResourceAccess.Reader r, Map<String, Object> v, UUID review, long expectedVersionRevision) {
     var input =
         JSON.createObjectNode()
             .put("tenantId", r.tenant().toString())
             .put("authorId", v.get("author_id").toString())
-            .put("versionRevision", number(v, "revision"))
+            .put("versionRevision", expectedVersionRevision)
             .put("digest", v.get("digest").toString());
     var reviews = input.putArray("reviews");
     var principals = input.putArray("currentPrincipals");
@@ -1638,8 +1643,21 @@ public final class CatalogWorkflow {
           boolean republish =
               Set.of("withdrawn", "deprecated").contains(v.get("state"))
                   && v.get("release_sequence") != null;
-          if ((!v.get("state").equals("approved") && !republish)
-              || !quorum(r, v, (UUID) v.get("review_id")))
+          boolean reviewSatisfied = false;
+          UUID reviewId = (UUID) v.get("review_id");
+          if (reviewId != null) {
+            if (v.get("state").equals("approved")) {
+              reviewSatisfied = quorum(r, v, reviewId);
+            } else if (republish) {
+              var rev = review(r, reviewId);
+              if (id.equals(rev.get("version_id"))
+                  && "approved".equals(rev.get("status"))
+                  && v.get("digest").equals(rev.get("digest"))) {
+                reviewSatisfied = quorum(r, v, reviewId, number(rev, "version_revision"));
+              }
+            }
+          }
+          if (!reviewSatisfied)
             throw new AurigaException(
                 ErrorCode.of(
                     "resource.review_required", 409, io.grpc.Status.Code.FAILED_PRECONDITION));
