@@ -619,15 +619,11 @@ public final class CatalogWorkflow {
         admin
             ? access.catalogAdministrator(actor, "resource.versions.review")
             : access.member(actor);
-    boolean adminView =
-        admin
-            || access.hasCatalogAdminPermission(
-                actor, "resource.versions.review", "resource.versions.publish");
     return tx.write(
         () ->
             v == null
                 ? visibleMarketPackage(r, p, false)
-                : versionJson(r, ver(r, p, v, adminView), true));
+                : versionJson(r, ver(r, p, v, admin), true));
   }
 
   private ObjectNode visibleMarketPackage(
