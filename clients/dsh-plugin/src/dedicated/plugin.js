@@ -2,6 +2,7 @@
 import { createPublicKey } from 'node:crypto';
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
+import { networkSettingsForm } from '../settings/network-options.js';
 import { createNetworkPreferences } from '../settings/network-preferences.js';
 import { canonical, fail } from '../shared/protocol.js';
 import { createSharedRuntime, placementBinding } from '../shared/runtime.js';
@@ -164,7 +165,7 @@ export async function apply(ctx, config) {
     networkAddressPending = false,
     reserveNetworkAddress,
     timer;
-  const preferences =
+  const networkStore =
     typeof ctx.profileContext?.dir === 'string'
       ? createNetworkPreferences(
           join(ctx.profileContext.dir, 'auriga-settings'),
@@ -209,7 +210,7 @@ export async function apply(ctx, config) {
           if (
             !healthy.operations.includes('acquireSystemNetworkLease') ||
             !initial.messageTrust ||
-            !preferences
+            !networkStore
           ) {
             ctx.logger?.warn?.(
               'Auriga dedicated system network installation unavailable',
@@ -221,7 +222,7 @@ export async function apply(ctx, config) {
             address,
             bridge,
             trust: initial.messageTrust,
-            preferences,
+            preferences: networkStore,
             ports,
             runtime,
             resources,
@@ -393,6 +394,13 @@ export async function apply(ctx, config) {
         );
     };
     if (!reserveNetworkAddress) startMemberMessaging();
+    const preferences =
+      networkStore &&
+      networkSettingsForm(
+        networkStore,
+        ctx,
+        () => system?.role === 'headquarters',
+      );
     host = createDedicatedHost(ctx, {
       runtime,
       ports,

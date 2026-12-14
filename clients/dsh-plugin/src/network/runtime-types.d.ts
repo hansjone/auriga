@@ -128,6 +128,7 @@ export interface FullRuntimeOptions {
     receiveRevision: string;
     workspace: string;
     preset: string;
+    model?: string;
   }>;
   now?: () => number;
   onRevoked?: () => void;

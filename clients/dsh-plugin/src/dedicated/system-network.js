@@ -248,6 +248,7 @@ export function systemNetwork(
         check();
         return {
           ...settings,
+          model: '',
           receiveRevision,
           workspace: settings.receiveMessages ? await workspace() : '',
         };

@@ -4,6 +4,7 @@ import { createHostAdapter } from '../host/adapter.js';
 import { createKeyedMutex } from '../host/keyed-mutex.js';
 import { formatAddress, parseAddress } from '../host/address.js';
 import { parseStrictJson } from '../trust/jcs.js';
+import { applyContactModel } from './contact-model.js';
 import { MailboxError } from './client.js';
 
 /** @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,registerLocal:Parameters<typeof createHostAdapter>[0]['network']['registerLocal'],preferences:NonNullable<import('../runtime-types.js').FullRuntimeOptions['networkPreferences']>,canReceive:()=>Promise<boolean>,bootId:string,current:()=>void,now?:()=>number}} options */
@@ -123,6 +124,7 @@ export function createContactReceiver({
         cwd: null,
         preset: null,
         creationAttemptId: null,
+        ...(settings.model?.startsWith('[') ? { model: settings.model } : {}),
       };
     }, current);
     version.set(id, item.contact.request_version);
@@ -136,7 +138,13 @@ export function createContactReceiver({
       if (opened.state !== 'session_ready' || !opened.local)
         throw new Error('contact session not ready');
       current();
-      return ledger.peek().bindings[opened.local];
+      const binding = ledger.peek().bindings[opened.local];
+      const model = ledger.peek().contacts[id].model;
+      if (model) {
+        await applyContactModel(ctx, host, binding, model, current);
+        current();
+      }
+      return binding;
     } finally {
       version.delete(id);
       deadlines.delete(id);
