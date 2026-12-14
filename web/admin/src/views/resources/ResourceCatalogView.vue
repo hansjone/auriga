@@ -1693,7 +1693,7 @@ onBeforeUnmount(() => {
                 v-if="
                   ['deprecated', 'withdrawn'].includes(selected.state) &&
                   !author &&
-                  selected.authorId !== member?.accountId &&
+                  selected.authorId !== member?.member.id &&
                   !selected.filesRetired
                 "
               >

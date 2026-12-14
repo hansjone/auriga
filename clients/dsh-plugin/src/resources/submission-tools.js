@@ -157,14 +157,14 @@ function toolFailure(error, action) {
       error.rule +
       ' ' +
       uploadRules[/** @type {keyof typeof uploadRules} */ (error.rule)];
+  /** @type {Record<string, string>} */
   const hintTable = ['prepare', 'submit', 'list'].includes(action)
     ? hints
     : lifecycleHints;
   const hint =
     detail && stage === 'upload'
       ? ''
-      : (hintTable[/** @type {keyof typeof hints} */ (code)] ??
-        hintTable['common.unavailable']);
+      : (hintTable[code] ?? hintTable['common.unavailable']);
   return Object.assign(new Error(`${code} [${stage}] ${detail}${hint}`), {
     code,
   });

@@ -51,7 +51,7 @@ export function catalogApi({
     )
       refuse('common.unauthenticated');
   }
-  /** @param {string} path @param {{body?:any,etag?:string,key?:string,binary?:boolean,max?:number,form?:FormData,assertCurrent?:()=>Promise<void>,checkCurrent?:()=>void}} [options] */
+  /** @param {string} path @param {{method?:string,body?:any,etag?:string,key?:string,binary?:boolean,max?:number,form?:FormData,assertCurrent?:()=>Promise<void>,checkCurrent?:()=>void}} [options] */
   async function request(
     path,
     {
