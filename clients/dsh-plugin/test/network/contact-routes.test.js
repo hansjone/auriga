@@ -308,7 +308,14 @@ test('new conversation retries reuse only their own native operation', async () 
   assert.equal(count, 2);
 });
 
-for (const expired of ['message', 'signature', 'neither'])
+for (const expired of [
+  'message',
+  'signature',
+  'neither',
+  'legacy',
+  'removed',
+  'selected',
+])
   test(
     'recheck ' + expired + ' deadline immediately before native creation',
     async (t) => {
@@ -317,8 +324,35 @@ for (const expired of ['message', 'signature', 'neither'])
       let time = 1000,
         created = 0,
         checked = 0;
+      let agent,
+        pending,
+        selected = 0;
       const receiver = createContactReceiver({
-        ctx: { workspaceRegistry: { list: () => [{ path: 'C:/work' }] } },
+        ctx: {
+          workspaceRegistry: {
+            list: () => [{ path: 'C:/work' }],
+            resolveByPath: async (path) => ({ path }),
+            archivedSessionIds: [],
+          },
+          sessionController: {
+            agents: {
+              selectForNextRequest: (_agent, selection) => {
+                pending = selection;
+                selected++;
+              },
+            },
+            modelCatalog: async () => {
+              assert.equal(created, 0);
+              return {
+                groups: [{ id: 'provider', models: [{ id: 'model' }] }],
+              };
+            },
+            resolveAgent: async () => ({ agent }),
+          },
+          agents: { get: () => agent },
+          sessions: { get: () => agent.session },
+          sessionProjections: { stateOf: () => ({ pending }) },
+        },
         ledger: world.ledger,
         host: {
           ...world.host,
@@ -327,10 +361,20 @@ for (const expired of ['message', 'signature', 'neither'])
             checked++;
             await input.beforeCreate();
             created++;
+            agent = { id: input.id, session: { header: { cwd: input.cwd } } };
             return world.host.createSession(input);
           },
         },
-        preferences: async () => ({}),
+        preferences: async () => ({
+          model:
+            expired === 'legacy'
+              ? '[old]'
+              : expired === 'removed'
+                ? '["provider","gone"]'
+                : expired === 'selected'
+                  ? '["provider","model"]'
+                  : '',
+        }),
         canReceive: async () => true,
         current() {},
         now: () => time,
@@ -352,7 +396,7 @@ for (const expired of ['message', 'signature', 'neither'])
           },
         },
       });
-      const opening = receiver({
+      const item = {
         message: {
           message_id: 'contact-1',
           from: peer('1'),
@@ -363,11 +407,21 @@ for (const expired of ['message', 'signature', 'neither'])
         },
         contact: { request_version: '1' },
         recipients: [{ recipient_id: 'r' }],
-      });
-      if (expired === 'neither') await opening;
-      else await assert.rejects(opening);
+      };
+      const opening = receiver(item);
+      const denied = ['message', 'signature'].includes(expired);
+      if (denied) await assert.rejects(opening);
+      else {
+        const first = await opening;
+        if (['legacy', 'removed'].includes(expired))
+          assert.equal(
+            (await receiver(item)).hostSessionId,
+            first.hostSessionId,
+          );
+      }
+      assert.equal(selected, expired === 'selected' ? 1 : 0);
       assert.equal(checked, 1);
-      assert.equal(created, expired === 'neither' ? 1 : 0);
+      assert.equal(created, denied ? 0 : 1);
     },
   );
 

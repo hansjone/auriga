@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { networkSettingsForm } from '../../src/settings/network-options.js';
-import { applyContactModel } from '../../src/network/durable/contact-model.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createNetworkPreferences } from '../../src/settings/network-preferences.js';
+import {
+  applyContactModel,
+  resolveContactModel,
+} from '../../src/network/durable/contact-model.js';
 
 const model = '["provider","model"]';
 const ctx = {
@@ -91,7 +98,8 @@ test('first contact chooses a session model once, never the global default or a 
       value,
       () => {},
     );
-  await assert.rejects(apply('missing'), /unavailable/);
+  assert.equal(await resolveContactModel(local, 'missing'), undefined);
+  assert.equal(await resolveContactModel(local, model), model);
   await apply(model);
   assert.deepEqual(pending, { provider: 'provider', model: 'model' });
   pending = { provider: 'other', model: 'manual' };
@@ -127,4 +135,31 @@ test('only the host system role grants editing and dedicated choices omit local 
   operator = false;
   assert.equal((await form.load()).preferences.displayName, '');
   await assert.rejects(form.save(write), /invalidSettings/);
+});
+
+test('personal receive toggle keeps stored card while suppressing it in both responses', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'netcard-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const store = createNetworkPreferences(directory);
+  const original = await store.load();
+  await store.save({
+    revision: '',
+    preferences: {
+      ...original.preferences,
+      displayName: '旧名片',
+      description: '用途',
+    },
+  });
+  const form = networkSettingsForm(store, ctx);
+  const { revision, preferences } = await form.load();
+  assert.equal(preferences.displayName, '');
+  const saved = await form.save({
+    revision,
+    preferences: { ...preferences, receiveMessages: true },
+  });
+  assert.equal(saved.preferences.description, '');
+  const actual = await store.load();
+  assert.equal(actual.preferences.displayName, '旧名片');
+  assert.equal(actual.preferences.description, '用途');
+  assert.equal(actual.preferences.receiveMessages, true);
 });

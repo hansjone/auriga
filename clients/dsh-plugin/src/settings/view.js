@@ -157,7 +157,8 @@ const messages = {
     directoryClient: '客户端标签',
     directoryDescription: '用途描述',
     networkDefaults: '新对话默认设置',
-    networkDefaultsHint: '仅用于首次联系时自动创建的新对话，不影响已有对话。',
+    networkDefaultsHint:
+      '仅用于首次联系时自动创建的新对话。所选模型不可用时，使用客户端默认模型。',
     networkPreset: '预设',
     networkPinned: '首联使用下方预设。工作区和模型由独享宿主固定。',
     pinnedWorkspace: '当前独享工作区',
@@ -429,7 +430,7 @@ const messages = {
     directoryDescription: 'Description',
     networkDefaults: 'New conversation defaults',
     networkDefaultsHint:
-      'Applies only to new conversations created on first contact.',
+      'Applies only to first-contact conversations. If the selected model is unavailable, the client default is used.',
     networkPreset: 'Preset',
     networkPinned:
       'First contact uses the preset below. The dedicated host selects the workspace and model.',
@@ -2839,7 +2840,9 @@ export function createSettingsView(
             key: JSON.stringify([memberSubject, receiveAtNode]),
             showReceive: receiveAtNode,
             profile: {
-              displayName: account?.account?.displayName || memberSubject,
+              displayName: dedicatedClient
+                ? memberSubject
+                : account?.account?.displayName || memberSubject,
               publicId:
                 account?.account?.empNo ||
                 (account?.uacLoginInfo?.status === 'available' &&
@@ -2849,14 +2852,7 @@ export function createSettingsView(
                 (account?.uacLoginInfo?.status === 'available' &&
                   account.uacLoginInfo.department) ||
                 account?.account?.department,
-              clientLabel:
-                account?.deviceName ||
-                state?.deviceName ||
-                (dedicatedClient
-                  ? t.networkDedicated
-                  : managed
-                    ? t.networkManaged
-                    : t.networkLocal),
+              clientLabel: account?.deviceName || state?.deviceName,
             },
           }),
       ),

@@ -101,8 +101,8 @@ async function networkForm(store, ctx, input, pinned, canEdit) {
       }
     }
     if (editable !== canEdit()) throw new Error('networkPreferencesConflict');
-    if (pinned && !editable) {
-      // Preserve a system card during a temporary loss of its operator role.
+    if (!editable) {
+      // A read-only form never replaces stored card data with its blank fields.
       const preferences = { ...input.preferences };
       for (const key of Object.keys(personal))
         preferences[key] = saved.preferences[key];
