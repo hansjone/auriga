@@ -13070,6 +13070,7 @@ window.__ModuleLoader__.load({
 .auriga-setting-switch[aria-checked=true]::after{transform:translateX(18px)}
 .auriga-setting-select{position:relative;min-width:140px}
 .auriga-setting-select-trigger{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-width:140px;height:36px;padding:0 10px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-1,transparent);color:inherit;font:inherit;cursor:pointer}
+.auriga-network-choice{max-width:min(360px,48vw);text-overflow:ellipsis;color-scheme:inherit}
 .auriga-setting-select-menu{position:absolute;z-index:5;inset-inline-end:0;top:calc(100% + 4px);min-width:100%;padding:4px;border:1px solid var(--auriga-line);border-radius:8px;background:var(--dsw-alias-bg-layer-2,var(--dsw-alias-bg-layer-1,Canvas))}
 .auriga-setting-select-option{display:block;width:100%;padding:8px 10px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;text-align:start;cursor:pointer}
 .auriga-setting-select-option:hover,.auriga-setting-select-option[aria-selected=true],.auriga-setting-select-option.is-selected{background:var(--dsw-alias-interactive-bg-hover,transparent)}

@@ -328,11 +328,44 @@ function pathOf(url) {
   return String(url).replace(/^https?:\/\/[^/]+\/?/, '');
 }
 
+const networkPreferences = {
+  revision: 'preview',
+  preferences: {
+    displayName: '',
+    publicId: '',
+    department: '',
+    clientLabel: '',
+    description: '',
+    preset: '',
+    workspace: '',
+    model: '',
+    receiveMessages: true,
+  },
+  options: {
+    preset: [
+      { value: 'standard', label: '标准' },
+      { value: 'minimal', label: '精简' },
+    ],
+    workspace: [
+      { value: 'project', label: '项目工作区' },
+      { value: 'docs', label: '文档工作区' },
+    ],
+    model: [
+      { value: '["preview","chat"]', label: '预览 / 对话模型' },
+      { value: '["preview","code"]', label: '预览 / 编程模型' },
+    ],
+  },
+};
+
 async function mockFetch(url, init = {}) {
   const path = pathOf(url);
   const method = (init.method || 'GET').toUpperCase();
   const body = init.body ? JSON.parse(String(init.body)) : undefined;
 
+  if (path === 'auriga/settings/network-preferences') {
+    if (method === 'POST') networkPreferences.preferences = body.preferences;
+    return Response.json(networkPreferences);
+  }
   if (path === 'auriga/settings/state') return Response.json(settingsState);
   if (path === 'auriga/shell/status') return Response.json(account);
   if (path === 'auriga/uac/status') return Response.json(localUac);
