@@ -1379,7 +1379,11 @@ export async function createConnectRuntime({
   };
   const mailBinding = (() => {
     if (!desktop) return;
-    const agents = createMailAgents({ runtime, identity });
+    const agents = createMailAgents({
+      runtime,
+      identity,
+      directory: join(dirname(directory), 'auriga-settings', 'mail'),
+    });
     mailAgents = agents;
     if (typeof ctx.inject !== 'function') return;
     return ctx.inject(

@@ -434,11 +434,17 @@ test('desktop mail tab reads untrusted text, replies as the signed-in owner and 
   assert.deepEqual(calls.at(-1).input, { id: 'incoming', handling: 'done' });
   assert.equal(calls.at(-1).action, 'mark');
   const done = await f.renderMail();
-  assert.match(text(all(done).find((n) => n.props.className === 'am-row')), /已完成/);
+  assert.match(
+    text(all(done).find((n) => n.props.className === 'am-row')),
+    /已完成/,
+  );
   click(done, '仅看本页待处理');
   const filtered = await f.renderMail();
   assert.match(text(filtered), /本页没有待处理邮件/);
-  assert.equal(all(filtered).some((n) => n.props.className === 'am-row'), false);
+  assert.equal(
+    all(filtered).some((n) => n.props.className === 'am-row'),
+    false,
+  );
   click(filtered, '仅看本页待处理');
   await all(await f.renderMail())
     .find((n) => n.props.className === 'am-row')
@@ -2439,7 +2445,10 @@ test('mail access uses a single switch and allows revocation even if the setting
   click(await f.renderMail(), 'Agent 设置');
   const grants = await f.grants();
   assert.doesNotMatch(text(grants), /自动回复|会话地址/);
-  assert.equal(all(grants).some((n) => n.type === 'select'), false);
+  assert.equal(
+    all(grants).some((n) => n.type === 'select'),
+    false,
+  );
   const toggle = all(grants).find((n) => n.props.role === 'switch');
   assert.equal(toggle.props['aria-checked'], false);
   await toggle.props.onClick();

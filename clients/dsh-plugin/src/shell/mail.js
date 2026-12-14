@@ -68,6 +68,7 @@ const labels = {
     'Mail stays within your organization. Incoming mail never starts a model.',
   ],
   auto: ['历史自动回复', 'Past auto-reply'],
+  session: ['代发会话', 'Sending session'],
   byAgent: ['Agent 代发', 'Sent by Agent'],
   replied: ['已回复', 'Replied'],
   pending: ['待处理', 'Pending'],
@@ -250,7 +251,8 @@ export function createMailUI(React, Action) {
       try {
         if (action) await request(action, input);
         const settings = await request('settings');
-        if (typeof settings?.enabled !== 'boolean') throw new Error('common.unavailable');
+        if (typeof settings?.enabled !== 'boolean')
+          throw new Error('common.unavailable');
         setState(settings);
       } catch (e) {
         setState(null);
@@ -300,7 +302,11 @@ export function createMailUI(React, Action) {
             ? t('wait')
             : stack(
                 notice(t('unknownGrants'), true),
-                flex(button(t('stop'), () => load('authorize', { enabled: false }))),
+                flex(
+                  button(t('stop'), () =>
+                    load('authorize', { enabled: false }),
+                  ),
+                ),
               )),
         h('p', null, t('toolHint')),
         h('small', null, t('scope')),
@@ -416,7 +422,9 @@ export function createMailUI(React, Action) {
         setDetail(updated);
         setPage({
           ...page,
-          items: page.items.map((item) => item.id === updated.id ? updated : item),
+          items: page.items.map((item) =>
+            item.id === updated.id ? updated : item,
+          ),
         });
       });
     }
@@ -604,17 +612,25 @@ export function createMailUI(React, Action) {
                 ),
                 inbox &&
                   flex(
-                    button(t('filter'), () => {
-                      setPendingOnly(!pendingOnly);
-                      setDetail(null);
-                      switchMode('list');
-                    }, busy, false, { 'aria-pressed': pendingOnly }),
+                    button(
+                      t('filter'),
+                      () => {
+                        setPendingOnly(!pendingOnly);
+                        setDetail(null);
+                        switchMode('list');
+                      },
+                      busy,
+                      false,
+                      { 'aria-pressed': pendingOnly },
+                    ),
                   ),
                 !rows?.length &&
                   h(
                     'div',
                     { className: 'am-empty' },
-                    busy ? t('wait') : t(filtering && page ? 'noPending' : 'empty'),
+                    busy
+                      ? t('wait')
+                      : t(filtering && page ? 'noPending' : 'empty'),
                   ),
                 h(
                   'div',
@@ -704,6 +720,13 @@ export function createMailUI(React, Action) {
                           date(read.createdAt),
                         ),
                         tag(read),
+                        !inbox &&
+                          read.agentSession &&
+                          h(
+                            'small',
+                            { dir: 'auto' },
+                            t('session') + ' · ' + read.agentSession,
+                          ),
                         inbox && t(status(read)),
                         !inbox && t('delivered'),
                       ),
@@ -715,10 +738,16 @@ export function createMailUI(React, Action) {
                       inbox &&
                         flex(
                           ...['pending', 'done', 'ignored'].map((value) =>
-                            button(t(value), () => mark(value), busy || status(read) === value, false, {
-                              key: value,
-                              'aria-pressed': status(read) === value,
-                            }),
+                            button(
+                              t(value),
+                              () => mark(value),
+                              busy || status(read) === value,
+                              false,
+                              {
+                                key: value,
+                                'aria-pressed': status(read) === value,
+                              },
+                            ),
                           ),
                         ),
                       inbox && h('small', null, t('handlingHint')),

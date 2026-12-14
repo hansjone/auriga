@@ -114,7 +114,13 @@ test('desktop mail skill loads with read, handling and explicit send instruction
     {
       inject(services, callback) {
         assert.deepEqual(services, ['skills']);
-        callback({ skills: { register: (skill) => { registered = skill; } } });
+        callback({
+          skills: {
+            register: (skill) => {
+              registered = skill;
+            },
+          },
+        });
       },
     },
     'auriga-mail',
@@ -185,7 +191,9 @@ test(
     await fiber.dispose();
     assert.ok(
       !(await ctx.skills.list()).some((skill) =>
-        [name, 'skill-creator', 'auriga-messaging', 'auriga-mail'].includes(skill.name),
+        [name, 'skill-creator', 'auriga-messaging', 'auriga-mail'].includes(
+          skill.name,
+        ),
       ),
     );
   },

@@ -67,7 +67,8 @@ async function request(action, input = {}) {
           .displayName,
         createdAt: new Date().toISOString(),
       });
-    if (input.replyTo) inbox.find((row) => row.id === input.replyTo).handling = 'replied';
+    if (input.replyTo)
+      inbox.find((row) => row.id === input.replyTo).handling = 'replied';
     if (loseReceipt) {
       loseReceipt = false;
       throw new Error('common.unavailable');
@@ -76,7 +77,8 @@ async function request(action, input = {}) {
   }
   if (action === 'settings') return { enabled };
   if (action === 'authorize') enabled = input.enabled;
-  if (action === 'mark') inbox.find((row) => row.id === input.id).handling = input.handling;
+  if (action === 'mark')
+    inbox.find((row) => row.id === input.id).handling = input.handling;
   return {};
 }
 const Mail = createMailUI(React, ({ primary, ...props }) =>
