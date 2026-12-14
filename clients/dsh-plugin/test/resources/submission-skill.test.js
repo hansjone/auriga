@@ -84,7 +84,7 @@ if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
 
 test(
-  'pinned DSH skill registry discovers, loads and removes both Auriga bundled skills',
+  'pinned DSH skill registry discovers, loads and removes Auriga bundled skills',
   {
     skip: !root && 'Plugin workflow supplies the public rc.3 SDK',
   },
@@ -104,6 +104,7 @@ test(
       apply: (ctx) => {
         installBundledSkill(ctx, name);
         installBundledSkill(ctx, 'skill-creator');
+        installBundledSkill(ctx, 'auriga-messaging');
       },
     });
     assert.ok(
@@ -122,10 +123,24 @@ test(
     assert.ok(creator.content.trim());
     for (const item of ['python -m pip', '个人环境', '开箱可'])
       assert.ok(creator.content.includes(item), item);
+    const messaging = await ctx.skills.get('auriga-messaging');
+    assert.equal(messaging.source, 'bundled');
+    assert.equal(messaging.provider, 'auriga-dsh');
+    assert.deepEqual(messaging.invocation, {
+      modelInvocable: true,
+      userInvocable: true,
+    });
+    const example = JSON.parse(
+      messaging.content.split('```json')[1].split('```')[0],
+    );
+    assert.deepEqual(example, {
+      target: 'aur1:1.2a.0',
+      body: { subtype: 'text', text: '下午三点开会' },
+    });
     await fiber.dispose();
     assert.ok(
       !(await ctx.skills.list()).some((skill) =>
-        [name, 'skill-creator'].includes(skill.name),
+        [name, 'skill-creator', 'auriga-messaging'].includes(skill.name),
       ),
     );
   },
