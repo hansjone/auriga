@@ -1,5 +1,5 @@
 import { mailState } from './mail-state.js';
-import { mailCommand, requestsSend } from './mail-commands.js';
+import { mailCommand, requestsSend, requestsMark } from './mail-commands.js';
 import { createHash } from 'node:crypto';
 import { registrationSession } from '../network/host/native/host-port.js';
 import {
@@ -116,12 +116,7 @@ export function createMailAgents({ runtime, identity, directory }) {
         forbidden();
       if (action === 'send' && !requestsSend(command.text))
         return { status: 'error', code: 'mail.send_instruction_required' };
-      if (
-        action === 'mark' &&
-        !/(标记|标为|设为|标成|改成|改为|归为|重新待办|mark|set.*status|reopen)/iu.test(
-          command.text,
-        )
-      )
+      if (action === 'mark' && !requestsMark(command.text, params.handling))
         return { status: 'error', code: 'mail.mark_instruction_required' };
       function check() {
         if (

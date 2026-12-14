@@ -438,6 +438,10 @@ test('only interactive commands can send, never scheduled, external, ended, draf
     '帮我写一封回复邮件',
     'Draft a reply',
     'Read my email',
+    '总结一下张三发给我的邮件',
+    '请列出需要回复的邮件',
+    '张三发给我的邮件',
+    '帮我总结已回复邮件',
     '这封邮件怎么回',
     '帮我写一封邮件',
   ]) {
@@ -454,6 +458,10 @@ test('only interactive commands can send, never scheduled, external, ended, draf
     '帮我把刚才的发出去',
     '请帮我回复一下李四',
     'Send the draft',
+    '请帮我写好并发送邮件给张三',
+    '请帮我回复李四',
+    '请发一封邮件给张三',
+    '给张三发邮件说明天开会',
   ]) {
     msg.content[0].text = text;
     assert.equal((await f.tool.execute(send, f.execution)).status, 'ok', text);
@@ -472,4 +480,60 @@ test('revocation or account change before dispatch fences the call', async (t) =
   f.before = () => f.runtime.mailAgents.revoke();
   assert.equal((await f.tool.execute(send, f.execution)).status, 'error');
   assert.equal(f.calls.length, 0);
+});
+
+test('only owner submissions can access mail, including mixed turns', async (t) => {
+  const f = fixture(t);
+  await f.expect('authorize', enabled);
+  const msg = f.events[1];
+  msg.data.source.principal = { id: 'guest' };
+  for (const op of [
+    send,
+    { action: 'read', ...inbox },
+    { action: 'list', folder: 'inbox' },
+    { action: 'contacts' },
+    { action: 'mark', id: original.id, handling: 'done' },
+  ]) {
+    assert.equal((await f.tool.execute(op, f.execution)).status, 'error');
+  }
+  f.events.push({
+    type: 'user/message',
+    data: {
+      source: { kind: 'user', rpcId: 'owner' },
+      content: msg.data.content,
+    },
+  });
+  assert.equal((await f.tool.execute(send, f.execution)).status, 'error');
+  assert.equal(f.calls.length, 0);
+  f.events.splice(1, 1);
+  assert.equal((await f.tool.execute(send, f.execution)).status, 'ok');
+});
+test('mail marking requires an affirmative instruction for that specific status', async (t) => {
+  const f = fixture(t);
+  await f.expect('authorize', enabled);
+  const mark = (text, handling) => {
+    f.events[1].data.content[0].text = text;
+    return f.tool.execute(
+      { action: 'mark', id: original.id, handling },
+      f.execution,
+    );
+  };
+  for (const text of [
+    '不要标记为已完成，只做汇总',
+    '哪些邮件被标为已完成',
+    '汇总标记为已完成的邮件',
+    '请标记为无需处理',
+    '看看待处理',
+  ]) {
+    assert.equal((await mark(text, 'done')).status, 'error', text);
+  }
+  assert.equal(f.calls.length, 0);
+  for (const [text, status] of [
+    ['请标记为已完成', 'done'],
+    ['标记为无需处理', 'ignored'],
+    ['改为待处理', 'pending'],
+    ['重新待办', 'pending'],
+  ]) {
+    assert.equal((await mark(text, status)).status, 'ok', text);
+  }
 });
