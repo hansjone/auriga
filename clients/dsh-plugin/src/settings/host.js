@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { createRequire } from 'node:module';
 import { createSettingsStore, probe } from './store.js';
+import { networkSettingsForm } from './network-options.js';
 import { createNetworkPreferences } from './network-preferences.js';
 import { validateBrowserOrigin } from '../managed/host-auth.js';
 import { createPrivateSkills } from '../resources/private-skills.js';
@@ -109,8 +110,11 @@ export function installSettings(
           path: '/auriga/settings',
           handler: createSettingsHandler({
             store,
-            networkPreferences: createNetworkPreferences(
-              join(scoped.profileContext.dir, 'auriga-settings'),
+            networkPreferences: networkSettingsForm(
+              createNetworkPreferences(
+                join(scoped.profileContext.dir, 'auriga-settings'),
+              ),
+              scoped,
             ),
             desktop,
             proxy,
@@ -138,7 +142,7 @@ export function installSettings(
   return { getStore };
 }
 
-/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,networkPreferences?:ReturnType<typeof createNetworkPreferences>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void,diagnosticRuntime?:()=>DiagnosticRuntime|undefined,diagnosticPaths?:Parameters<typeof diagnosticDirectories>[0]}} options */
+/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,networkPreferences?:ReturnType<typeof networkSettingsForm>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void,diagnosticRuntime?:()=>DiagnosticRuntime|undefined,diagnosticPaths?:Parameters<typeof diagnosticDirectories>[0]}} options */
 export function createSettingsHandler({
   store,
   networkPreferences,

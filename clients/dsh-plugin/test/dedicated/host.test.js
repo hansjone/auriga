@@ -9,6 +9,7 @@ import { memberWorkspace } from '../../src/shared/member-files.js';
 import { createSharedMessageNative } from '../../src/shared/message-native.js';
 import { canonical } from '../../src/shared/protocol.js';
 import { createDedicatedHost } from '../../src/dedicated/host.js';
+import { networkSettingsForm } from '../../src/settings/network-options.js';
 import { createNetworkPreferences } from '../../src/settings/network-preferences.js';
 import { test, load } from './public.js';
 
@@ -222,7 +223,11 @@ test('dedicated settings persist through authorized RPC and reject a revoked ope
     join(tmpdir(), 'auriga-dedicated-net-settings-'),
   );
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const f = await setup(t, undefined, createNetworkPreferences(directory));
+  const f = await setup(
+    t,
+    undefined,
+    networkSettingsForm(createNetworkPreferences(directory), {}, () => false),
+  );
   const row = await f.admit();
   const call = (args) =>
     f.host.call(
@@ -235,10 +240,17 @@ test('dedicated settings persist through authorized RPC and reject a revoked ope
     revision: before.revision,
     preferences: {
       ...before.preferences,
-      displayName: '总部',
+      displayName: '',
       receiveMessages: false,
     },
   };
+  await assert.rejects(
+    call({
+      ...write,
+      preferences: { ...write.preferences, displayName: '总部' },
+    }),
+    { code: 'common.validation_failed' },
+  );
   const { value: saved } = await call(write);
   assert.deepEqual(saved.preferences, write.preferences);
   assert.deepEqual(await createNetworkPreferences(directory).load(), saved);

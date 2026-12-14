@@ -50,8 +50,13 @@ test('message network settings show the system address and one receive switch fo
       return Response.json({
         revision: '',
         receiveRevision: 'pref-1',
+        options: {
+          preset: [{ value: 'std', label: '标准预设' }],
+          workspace: [{ value: 'work', label: '项目工作区' }],
+          model: [{ value: 'pair', label: '服务 / 模型' }],
+        },
         preferences: {
-          displayName: '',
+          displayName: '伪造姓名',
           publicId: '',
           department: '',
           clientLabel: '',
@@ -65,6 +70,8 @@ test('message network settings show the system address and one receive switch fo
     if (url.endsWith('/auriga/shell/status'))
       return Response.json({
         ...signedIn,
+        account: { ...signedIn.account, empNo: '0012' },
+        uacLoginInfo: { status: 'available', department: '研发部' },
         network: { ...signedIn.network, systemAddress: 'aur1:1.4.0' },
       });
     if (url.endsWith('/messaging/snapshot'))
@@ -80,6 +87,36 @@ test('message network settings show the system address and one receive switch fo
   f.render();
   await setImmediate();
   const tree = f.render();
+  for (const label of [
+    'Alice',
+    '0012',
+    '研发部',
+    'Desk',
+    '标准预设',
+    '项目工作区',
+    '服务 / 模型',
+  ])
+    assert.ok(text(tree).includes(label), label);
+  assert.doesNotMatch(text(tree), /伪造姓名/);
+  const selects = nodes(tree).filter((n) => n.type === 'select');
+  assert.deepEqual(
+    selects.map((n) => n.props['aria-label']),
+    ['预设', '工作区', '模型'],
+  );
+  assert.ok(
+    !nodes(tree).some(
+      (n) =>
+        n.type === 'input' &&
+        ['显示姓名', '展示 ID', '部门标签', '客户端标签', '用途描述'].includes(
+          n.props['aria-label'],
+        ),
+    ),
+  );
+  selects[0].props.onChange({ target: { value: 'std' } });
+  assert.equal(
+    nodes(f.render()).find((n) => n.type === 'select').props.value,
+    'std',
+  );
   assert.match(text(tree), /DSH 系统地址（URL）/);
   assert.match(text(tree), /aur1:1\.4\.0/);
   assert.deepEqual(
@@ -99,7 +136,14 @@ test('总部专享客户端在消息网络设置收件，并明确工作区和�
         return Response.json({
           revision: '',
           receiveRevision: 'pref-1',
-          preferences: { workspace: '', model: '', receiveMessages: true },
+          editable: true,
+          options: { preset: [] },
+          preferences: {
+            displayName: '总部助手',
+            workspace: '',
+            model: '',
+            receiveMessages: true,
+          },
         });
       if (url.endsWith('/auriga/shell/status'))
         return Response.json({
@@ -134,6 +178,9 @@ test('总部专享客户端在消息网络设置收件，并明确工作区和�
   await setImmediate();
   const tree = f.render();
   assert.ok(nodes(tree).some((n) => n.props['aria-label'] === '接收网络消息'));
+  assert.ok(
+    nodes(tree).some((n) => n.type === 'input' && n.props.value === '总部助手'),
+  );
   assert.match(text(tree), /当前独享工作区/);
   assert.match(text(tree), /宿主默认模型/);
   assert.ok(

@@ -145,22 +145,26 @@ const messages = {
     source: '界面来源',
     endpoint: 'DSH 系统地址（URL）',
     directoryProfile: '网络名片',
-    directoryProfileHint:
-      '总部名片会同步到组织目录供有权限的成员查找。其他客户端的资料保存在本机。',
+    directoryProfileHint: '总部名片会同步到组织目录，供有权限的成员查找。',
+    personalCard: '名片使用当前登录账号和设备的信息，个人资料不可在此修改。',
+    defaultChoice: '使用客户端默认值',
+    missingChoice: '已不可用，请重新选择',
+    listFailed: '暂时无法加载选项',
     directoryId: '展示 ID',
+    deviceLabel: '设备名称',
     directoryName: '显示姓名',
     directoryDepartment: '部门标签',
     directoryClient: '客户端标签',
     directoryDescription: '用途描述',
     networkDefaults: '新对话默认设置',
     networkDefaultsHint:
-      '首联自动新建会话时使用下方的预设和工作区。留空使用客户端默认值。',
-    networkPreset: '预设 ID',
+      '仅用于首次联系时自动创建的新对话。所选模型不可用时，使用客户端默认模型。',
+    networkPreset: '预设',
     networkPinned: '首联使用下方预设。工作区和模型由独享宿主固定。',
     pinnedWorkspace: '当前独享工作区',
     pinnedModel: '宿主默认模型',
-    networkWorkspace: '工作区 ID',
-    networkModel: '模型 ID',
+    networkWorkspace: '工作区',
+    networkModel: '模型',
     networkSave: '保存消息网络设置',
     networkSaved: '已保存到此 DSH',
     networkPreferencesLoadFailed: '暂时无法读取设置，请重试。',
@@ -412,22 +416,28 @@ const messages = {
     endpoint: 'DSH system URL',
     directoryProfile: 'Network profile',
     directoryProfileHint:
-      'The headquarters profile is published to authorized directory readers. Other clients keep these fields locally.',
+      'The headquarters profile is published to authorized directory readers.',
+    personalCard:
+      'Your profile follows the signed-in account and device. Personal details are read-only.',
+    defaultChoice: 'Use client default',
+    missingChoice: 'Unavailable — choose again',
+    listFailed: 'Options unavailable',
     directoryId: 'Public ID',
+    deviceLabel: 'Device name',
     directoryName: 'Display name',
     directoryDepartment: 'Department label',
     directoryClient: 'Client label',
     directoryDescription: 'Description',
     networkDefaults: 'New conversation defaults',
     networkDefaultsHint:
-      'New first-contact conversations use the preset and workspace below. Leave them blank to use client defaults.',
-    networkPreset: 'Preset ID',
+      'Applies only to first-contact conversations. If the selected model is unavailable, the client default is used.',
+    networkPreset: 'Preset',
     networkPinned:
       'First contact uses the preset below. The dedicated host selects the workspace and model.',
     pinnedWorkspace: 'Current dedicated workspace',
     pinnedModel: 'Host default model',
-    networkWorkspace: 'Workspace ID',
-    networkModel: 'Model ID',
+    networkWorkspace: 'Workspace',
+    networkModel: 'Model',
     networkSave: 'Save network settings',
     networkSaved: 'Saved on this DSH',
     networkPreferencesLoadFailed: 'Could not read settings. Try again.',
@@ -583,9 +593,10 @@ export function createSettingsView(
       ? React.useRef(initial)
       : React.useState({ current: initial })[0];
   function NetworkPreferencesView(
-    /** @type {{t:typeof messages.zh,showReceive:boolean}} */ {
+    /** @type {{t:typeof messages.zh,showReceive:boolean,profile:Record<string,string>}} */ {
       t,
       showReceive,
+      profile,
     },
   ) {
     const path = 'auriga/settings/network-preferences';
@@ -664,6 +675,57 @@ export function createSettingsView(
           },
         }),
       });
+    const editable = dedicatedClient && showReceive && saved?.editable === true;
+    const card = (
+      /** @type {string} */ key,
+      /** @type {string} */ label,
+      /** @type {number} */ limit,
+    ) =>
+      editable
+        ? field(key, label, limit)
+        : h(SettingReadonly, {
+            key,
+            label,
+            value: profile[key] || t.notProvided,
+          });
+    const choice = (/** @type {string} */ key, /** @type {string} */ label) => {
+      const options = saved.options?.[key];
+      const value = draft[key] || '';
+      const missing =
+        value &&
+        !options?.some((/** @type {any} */ item) => item.value === value);
+      return h(SettingRow, {
+        key,
+        label,
+        control: h(
+          'select',
+          {
+            className: 'auriga-setting-select-trigger auriga-network-choice',
+            'aria-label': label,
+            value,
+            disabled: busy || (!options && !value),
+            onChange: (/** @type {any} */ event) => {
+              setDraft({ ...draft, [key]: event.target.value });
+              setMessage('');
+            },
+          },
+          h(
+            'option',
+            { value: '' },
+            !options && !value ? t.listFailed : t.defaultChoice,
+          ),
+          missing &&
+            h(
+              'option',
+              { value, disabled: true },
+              options ? t.missingChoice : t.listFailed,
+            ),
+          ...(options || []).map((/** @type {any} */ item) =>
+            h('option', { key: item.value, value: item.value }, item.label),
+          ),
+        ),
+      });
+    };
     const save = async (
       /** @type {boolean|undefined} */ receiveMessages = undefined,
     ) => {
@@ -678,7 +740,7 @@ export function createSettingsView(
           revision: saved.revision,
           preferences,
         });
-        setSaved(value);
+        setSaved({ ...saved, ...value });
         setDraft(
           receiveMessages === undefined || draft === saved.preferences
             ? value.preferences
@@ -726,13 +788,17 @@ export function createSettingsView(
         {
           icon: 'User',
           title: t.directoryProfile,
-          description: t.directoryProfileHint,
+          description: editable ? t.directoryProfileHint : t.personalCard,
         },
-        field('displayName', t.directoryName, 120),
-        field('publicId', t.directoryId, 80),
-        field('department', t.directoryDepartment, 120),
-        field('clientLabel', t.directoryClient, 80),
-        field('description', t.directoryDescription, 480),
+        card('displayName', t.directoryName, 120),
+        card('publicId', t.directoryId, 80),
+        card(
+          'department',
+          editable ? t.directoryDepartment : t.department,
+          120,
+        ),
+        card('clientLabel', editable ? t.directoryClient : t.deviceLabel, 80),
+        editable && field('description', t.directoryDescription, 480),
       ),
       h(
         SettingsCard,
@@ -752,7 +818,11 @@ export function createSettingsView(
           actions: h(
             React.Fragment,
             null,
-            message === t.networkPreferencesConflict &&
+            (message === t.networkPreferencesConflict ||
+              message === t.networkPreferencesSaveFailed ||
+              !saved.options?.preset ||
+              (!dedicatedClient &&
+                (!saved.options.workspace || !saved.options.model))) &&
               h(
                 SettingAction,
                 { disabled: busy, onClick: reload },
@@ -769,16 +839,16 @@ export function createSettingsView(
             ),
           ),
         },
-        field('preset', t.networkPreset, 160, 'standard'),
+        choice('preset', t.networkPreset),
         dedicatedClient
           ? h(SettingReadonly, {
               label: t.networkWorkspace,
               value: t.pinnedWorkspace,
             })
-          : field('workspace', t.networkWorkspace, 160),
+          : choice('workspace', t.networkWorkspace),
         dedicatedClient
           ? h(SettingReadonly, { label: t.networkModel, value: t.pinnedModel })
-          : field('model', t.networkModel, 240, 'auriga'),
+          : choice('model', t.networkModel),
       ),
     );
   }
@@ -2767,7 +2837,23 @@ export function createSettingsView(
           loggedIn &&
           h(NetworkPreferencesView, {
             t,
+            key: JSON.stringify([memberSubject, receiveAtNode]),
             showReceive: receiveAtNode,
+            profile: {
+              displayName: dedicatedClient
+                ? memberSubject
+                : account?.account?.displayName || memberSubject,
+              publicId:
+                account?.account?.empNo ||
+                (account?.uacLoginInfo?.status === 'available' &&
+                  account.uacLoginInfo.empNo) ||
+                memberSubject,
+              department:
+                (account?.uacLoginInfo?.status === 'available' &&
+                  account.uacLoginInfo.department) ||
+                account?.account?.department,
+              clientLabel: account?.deviceName || state?.deviceName,
+            },
           }),
       ),
       h(

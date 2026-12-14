@@ -86,7 +86,7 @@ const RECEIPT_FIELDS = /** @type {const} */ ([
  *   contactId: string, recipientId: string, from: import('./address.js').Address,
  *   threadId: string, state: 'awaiting_session'|'reserved'|'assign_requested'|'creation_started'|'session_ready'|'unknown'|'denied',
  *   local: string|null, hostSessionId: string|null, cwd: string|null, preset: string|null,
- *   creationAttemptId: string|null,
+ *   creationAttemptId: string|null, model?: string,
  * }} ContactRecord
  *
  * @typedef {{
