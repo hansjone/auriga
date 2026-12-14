@@ -30,11 +30,12 @@ const inbox = [
   text,
   createdAt: new Date(Date.now() - i * 7200000).toISOString(),
   viaAgent: i === 1,
-  autoReply: i === 1,
+  autoReply: false,
+  handling: ['pending', 'done', 'ignored'][i],
   ...(i ? { readAt: new Date().toISOString() } : {}),
 }));
 const sent = new Map();
-let authorized, automatic;
+let enabled = false;
 async function request(action, input = {}) {
   if (action === 'list')
     return {
@@ -66,17 +67,18 @@ async function request(action, input = {}) {
           .displayName,
         createdAt: new Date().toISOString(),
       });
+    if (input.replyTo)
+      inbox.find((row) => row.id === input.replyTo).handling = 'replied';
     if (loseReceipt) {
       loseReceipt = false;
       throw new Error('common.unavailable');
     }
     return sent.get(input.requestId);
   }
-  if (action === 'settings')
-    return { addresses: ['preview@local/1'], authorized, automatic };
-  if (action === 'models') return { models: ['preview-model'] };
-  if (action === 'authorize') authorized = input.address;
-  if (action === 'automatic') automatic = input.senderId ? input : undefined;
+  if (action === 'settings') return { enabled };
+  if (action === 'authorize') enabled = input.enabled;
+  if (action === 'mark')
+    inbox.find((row) => row.id === input.id).handling = input.handling;
   return {};
 }
 const Mail = createMailUI(React, ({ primary, ...props }) =>

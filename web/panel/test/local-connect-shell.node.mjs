@@ -868,8 +868,9 @@ test('local connection state drives the real shell entry and system address sett
       assert.ok(mail);
       assert.match(mail.textContent, /收件箱/);
       assert.match(mail.textContent, /写信/);
-      assert.match(mail.textContent, /收信默认不会启动模型/);
-      assert.match(mail.textContent, /Agent 授权/);
+      assert.match(mail.textContent, /收信不会启动模型/);
+      assert.match(mail.textContent, /Agent 设置/);
+      assert.match(mail.textContent, /仅看本页待处理/);
       assert.equal(main.root.querySelector('.auriga-consent'), null);
       assert.equal(consentReads, readsBeforeMail);
       tabs[3].click();
