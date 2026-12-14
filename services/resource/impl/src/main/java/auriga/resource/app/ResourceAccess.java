@@ -124,10 +124,46 @@ public final class ResourceAccess {
     if (principal == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
     if (principal.type() == PrincipalType.DEVICE)
       return desktopAdministrator(principal, Set.of(permissions));
-    for (String permission : permissions) {
-      if (principal.hasPermission(permission)) return administrator(principal, permission);
+    if (principal.type() != PrincipalType.USER
+        || principal.context() != auriga.common.security.TokenContext.ADMIN)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    UUID tenant = principal.tenantId();
+    if (!tenant.equals(TenantContext.require())) throw new AurigaException(CommonErrors.FORBIDDEN);
+    UUID account;
+    try {
+      account = UUID.fromString(principal.subject());
+    } catch (IllegalArgumentException e) {
+      throw new AurigaException(CommonErrors.FORBIDDEN);
     }
-    return administrator(principal, permissions[0]);
+    try {
+      var member = member(tenant, account);
+      var effective = inputs.permissions(tenant, account);
+      if (!member.getTenantId().equals(tenant.toString())
+          || !member.getAccountId().equals(account.toString())
+          || member.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+          || effective.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+          || member.getMemberType() != effective.getMemberType())
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      var livePerms = Set.copyOf(effective.getPermissionsList());
+      boolean allowed =
+          java.util.Arrays.stream(permissions)
+              .anyMatch(p -> principal.hasPermission(p) && livePerms.contains(p));
+      if (!allowed) throw new AurigaException(CommonErrors.FORBIDDEN);
+      return new Reader(
+          tenant,
+          account,
+          member.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL,
+          member.getGroupIdsList().stream()
+              .map(UUID::fromString)
+              .collect(Collectors.toUnmodifiableSet()),
+          inputs.allowPersonalPlugins(tenant));
+    } catch (AurigaException e) {
+      if (e.errorCode().equals(CommonErrors.NOT_FOUND))
+        throw new AurigaException(CommonErrors.FORBIDDEN);
+      throw e;
+    } catch (RuntimeException e) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
   }
 
   boolean isCatalogPublisher(AurigaPrincipal principal) {
@@ -136,20 +172,13 @@ public final class ResourceAccess {
 
   boolean hasCatalogAdminPermission(AurigaPrincipal principal, String... permissions) {
     if (principal == null) return false;
-    if (principal.type() == PrincipalType.DEVICE) {
-      try {
-        desktopAdministrator(principal, Set.of(permissions));
-        return true;
-      } catch (AurigaException e) {
-        if (e.errorCode().equals(CommonErrors.FORBIDDEN)) return false;
-        throw e;
-      }
+    try {
+      catalogAdministratorAny(principal, permissions);
+      return true;
+    } catch (AurigaException e) {
+      if (e.errorCode().equals(CommonErrors.FORBIDDEN)) return false;
+      throw e;
     }
-    if (!principal.isAdminContext()) return false;
-    for (String permission : permissions) {
-      if (principal.hasPermission(permission)) return true;
-    }
-    return false;
   }
 
   private Reader desktopAdministrator(AurigaPrincipal principal, Set<String> anyPermission) {

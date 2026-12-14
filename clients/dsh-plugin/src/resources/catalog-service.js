@@ -2553,8 +2553,6 @@ export function catalogService(options) {
             reviewId: v.reviewId ?? null,
             changeNotes: v.changeNotes ?? null,
             createdAt: v.createdAt ?? null,
-            publishedAt: v.publishedAt ?? null,
-            decisions: Array.isArray(v.decisions) ? v.decisions : undefined,
           });
         }
         const next = res.value?.nextCursor;
@@ -2668,7 +2666,7 @@ export function catalogService(options) {
             ...(input.cursor ? { cursor: input.cursor } : {}),
           });
           const res = await api.request(
-            `/api/resource/v1/admin/catalog/review?${query}`,
+            `/api/resource/v1/catalog/governance/review?${query}`,
             { assertCurrent },
           );
           return res.value;
@@ -2680,22 +2678,25 @@ export function catalogService(options) {
             ...(input.cursor ? { cursor: input.cursor } : {}),
           });
           const res = await api.request(
-            `/api/resource/v1/admin/catalog/published?${query}`,
+            `/api/resource/v1/catalog/governance/published?${query}`,
             { assertCurrent },
           );
           return res.value;
         }
         case 'review_detail': {
           const res = await api.request(
-            `/api/resource/v1/admin/catalog/reviews/${input.reviewId}`,
+            `/api/resource/v1/catalog/governance/reviews/${input.reviewId}`,
             { assertCurrent },
           );
           return res.value;
         }
         case 'taxonomy': {
-          const res = await api.request('/api/resource/v1/admin/catalog/taxonomy', {
-            assertCurrent,
-          });
+          const res = await api.request(
+            '/api/resource/v1/catalog/governance/taxonomy',
+            {
+              assertCurrent,
+            },
+          );
           return res.value;
         }
         case 'impact': {
@@ -2703,21 +2704,14 @@ export function catalogService(options) {
             ? '?' + new URLSearchParams({ versionId: input.versionId })
             : '';
           const res = await api.request(
-            `/api/resource/v1/admin/catalog/packages/${input.packageId}/impact${query}`,
+            `/api/resource/v1/catalog/governance/packages/${input.packageId}/impact${query}`,
             { assertCurrent },
           );
           return res.value;
         }
         case 'cleanup_preview': {
           const res = await api.request(
-            `/api/resource/v1/admin/catalog/packages/${input.packageId}/cleanup`,
-            { assertCurrent },
-          );
-          return res.value;
-        }
-        case 'purge_preview': {
-          const res = await api.request(
-            `/api/resource/v1/admin/catalog/packages/${input.packageId}/purge`,
+            `/api/resource/v1/catalog/governance/packages/${input.packageId}/cleanup`,
             { assertCurrent },
           );
           return res.value;
@@ -2726,7 +2720,7 @@ export function catalogService(options) {
           refuse('common.validation_failed');
       }
     },
-    /** Admin: decide review, publish, deprecate, withdraw, archive, cleanup, or purge.
+    /** Admin: decide review, publish, deprecate, withdraw, archive, or cleanup.
      * @param {any} input @param {()=>Promise<void>} [assertCurrent] */
     adminAction(input, assertCurrent) {
       return serial(async () => {
@@ -2735,7 +2729,7 @@ export function catalogService(options) {
         switch (input.action) {
           case 'decide_review': {
             const detail = await api.request(
-              `/api/resource/v1/admin/catalog/reviews/${input.reviewId}`,
+              `/api/resource/v1/catalog/governance/reviews/${input.reviewId}`,
               { assertCurrent },
             );
             const rev = detail.value;
@@ -2761,7 +2755,7 @@ export function catalogService(options) {
                 : {}),
             };
             const res = await api.request(
-              `/api/resource/v1/admin/catalog/reviews/${input.reviewId}/decisions`,
+              `/api/resource/v1/catalog/governance/reviews/${input.reviewId}/decisions`,
               {
                 method: 'POST',
                 key: input.key,
@@ -2774,13 +2768,13 @@ export function catalogService(options) {
           }
           case 'publish': {
             const verRes = await api.request(
-              `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/versions/${input.versionId}`,
               { assertCurrent },
             );
             const revision = verRes.value?.revision;
             if (!Number.isInteger(revision)) refuse('common.unavailable');
             const res = await api.request(
-              `/api/resource/v1/admin/catalog/packages/${input.packageId}/versions/${input.versionId}/publications`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/versions/${input.versionId}/publications`,
               {
                 method: 'POST',
                 key: input.key,
@@ -2793,13 +2787,13 @@ export function catalogService(options) {
           }
           case 'deprecate': {
             const verRes = await api.request(
-              `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/versions/${input.versionId}`,
               { assertCurrent },
             );
             const revision = verRes.value?.revision;
             if (!Number.isInteger(revision)) refuse('common.unavailable');
             const res = await api.request(
-              `/api/resource/v1/admin/catalog/packages/${input.packageId}/versions/${input.versionId}/deprecations`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/versions/${input.versionId}/deprecations`,
               {
                 method: 'POST',
                 key: input.key,
@@ -2812,7 +2806,7 @@ export function catalogService(options) {
           }
           case 'withdraw': {
             const verRes = await api.request(
-              `/api/resource/v1/catalog/packages/${input.packageId}/versions/${input.versionId}`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/versions/${input.versionId}`,
               { assertCurrent },
             );
             const revision = verRes.value?.revision;
@@ -2825,7 +2819,7 @@ export function catalogService(options) {
                 : {}),
             };
             const res = await api.request(
-              `/api/resource/v1/admin/catalog/packages/${input.packageId}/versions/${input.versionId}/withdrawals`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/versions/${input.versionId}/withdrawals`,
               {
                 method: 'POST',
                 key: input.key,
@@ -2838,13 +2832,13 @@ export function catalogService(options) {
           }
           case 'archive': {
             const pkgRes = await api.request(
-              `/api/resource/v1/catalog/packages/${input.packageId}`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}`,
               { assertCurrent },
             );
             const revision = pkgRes.value?.revision;
             if (!Number.isInteger(revision)) refuse('common.unavailable');
             const res = await api.request(
-              `/api/resource/v1/admin/catalog/packages/${input.packageId}/archive`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/archive`,
               {
                 method: 'POST',
                 key: input.key,
@@ -2862,29 +2856,13 @@ export function catalogService(options) {
           }
           case 'cleanup': {
             const res = await api.request(
-              `/api/resource/v1/admin/catalog/packages/${input.packageId}/cleanup`,
+              `/api/resource/v1/catalog/governance/packages/${input.packageId}/cleanup`,
               {
                 method: 'POST',
                 key: input.key,
                 etag: `"${input.token}"`,
                 body: {
                   ids: input.ids,
-                  token: input.token,
-                },
-                assertCurrent,
-              },
-            );
-            return res.value;
-          }
-          case 'purge': {
-            const res = await api.request(
-              `/api/resource/v1/admin/catalog/packages/${input.packageId}/purge`,
-              {
-                method: 'POST',
-                key: input.key,
-                etag: `"${input.token}"`,
-                body: {
-                  name: input.name,
                   token: input.token,
                 },
                 assertCurrent,

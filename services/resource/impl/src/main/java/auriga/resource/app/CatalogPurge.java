@@ -28,7 +28,7 @@ record CatalogPurge(
   private static final String PUBLISH = "resource.versions.publish";
 
   JsonNode preview(AurigaPrincipal actor, UUID p) {
-    var reader = access.catalogAdministrator(actor, PUBLISH);
+    var reader = access.administrator(actor, PUBLISH);
     return tx.read(() -> snapshot(reader, catalog.discoverablePackage(reader, p, false)));
   }
 
@@ -124,7 +124,7 @@ record CatalogPurge(
   }
 
   JsonNode execute(AurigaPrincipal actor, UUID p, ObjectNode body, String key, String etag) {
-    access.catalogAdministrator(actor, PUBLISH);
+    access.administrator(actor, PUBLISH);
     String name = text(body, "name", 64), token = text(body, "token", 64);
     if (!token.matches("[0-9a-f]{64}")) throw invalid();
     tx.writeIndependent(

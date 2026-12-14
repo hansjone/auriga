@@ -385,6 +385,8 @@ export const catalogMessages = {
     approve: '通过审核',
     reject: '驳回',
     publish: '签名并发布',
+    republish: '重新上架',
+    republishNote: '重新签名并恢复上架（已紧急撤销或已清理文件的版本不可重新上架）。',
     withdraw: '下架',
     revoke: '紧急撤销',
     withdrawNote: '下架阻止新安装；紧急撤销将停止受影响 DSH，可能中断任务。',
@@ -909,6 +911,9 @@ export const catalogMessages = {
     approve: 'Approve',
     reject: 'Reject',
     publish: 'Sign and publish',
+    republish: 'Republish',
+    republishNote:
+      'Re-sign and republish this version (revoked or cleaned versions cannot be republished).',
     withdraw: 'Withdraw',
     revoke: 'Emergency revocation',
     withdrawNote:

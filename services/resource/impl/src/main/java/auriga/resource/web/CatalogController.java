@@ -146,13 +146,12 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/archive")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> archivePackage(@PathVariable UUID p, HttpServletRequest r) {
-    var current = actor();
-    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.archivePackage(
-            current,
+            actor(),
             p,
             read(r, Set.of("reason", "cascade"), Set.of("reason")),
             header(r, "Idempotency-Key"),
@@ -161,21 +160,19 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/packages/{p}/purge")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
   public ResponseEntity<JsonNode> purgePreview(@PathVariable UUID p) {
     return cleanupResponse(workflow.purgePreview(actor(), p));
   }
 
   @PostMapping("/admin/catalog/packages/{p}/purge")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
   public ResponseEntity<JsonNode> purge(@PathVariable UUID p, HttpServletRequest request) {
-    var current = actor();
-    workflow.requireAdminAccess(current, "resource.versions.publish");
     var fields = Set.of("name", "token");
     var body = read(request, fields, fields);
     var result =
         workflow.purge(
-            current, p, body, header(request, "Idempotency-Key"), header(request, "If-Match"));
+            actor(), p, body, header(request, "Idempotency-Key"), header(request, "If-Match"));
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
         .eTag(body.path("token").asString())
@@ -183,20 +180,19 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/packages/{p}/cleanup")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
   public ResponseEntity<JsonNode> cleanupPreview(@PathVariable UUID p) {
     return cleanupResponse(workflow.cleanupPreview(actor(), p));
   }
 
   @PostMapping("/admin/catalog/packages/{p}/cleanup")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> cleanup(@PathVariable UUID p, HttpServletRequest request) {
-    var current = actor();
-    workflow.requireAdminAccess(current, "resource.versions.publish");
     var fields = Set.of("ids", "token");
     return cleanupResponse(
         workflow.cleanup(
-            current,
+            actor(),
             p,
             read(request, fields, fields),
             header(request, "Idempotency-Key"),
@@ -211,7 +207,7 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/packages/{p}/impact")
-  @AuthenticatedOnly
+  @RequiresPermission(ResourceAccess.READ)
   public ResponseEntity<JsonNode> impact(
       @PathVariable UUID p, @RequestParam(required = false) UUID versionId) {
     return response(workflow.impact(actor(), p, versionId), 200);
@@ -265,14 +261,13 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/versions/{v}/deprecations")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> deprecate(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
-    var current = actor();
-    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.deprecate(
-            current,
+            actor(),
             p,
             v,
             read(r, Set.of("reason"), Set.of("reason")),
@@ -347,6 +342,7 @@ public class CatalogController {
 
   @GetMapping("/admin/catalog/taxonomy")
   @AuthenticatedOnly
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> taxonomy() {
     return response(workflow.taxonomy(actor()), 200);
   }
@@ -379,7 +375,8 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/review")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.review")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> reviews(
       @RequestParam(required = false) String kind,
       @RequestParam(defaultValue = "50") int limit,
@@ -389,7 +386,8 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/published")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> published(
       @RequestParam(required = false) String kind,
       @RequestParam(defaultValue = "50") int limit,
@@ -399,19 +397,19 @@ public class CatalogController {
   }
 
   @GetMapping("/admin/catalog/reviews/{id}")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.review")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> review(@PathVariable UUID id) {
     return response(workflow.reviewDetail(actor(), id), 200);
   }
 
   @PostMapping("/admin/catalog/reviews/{id}/decisions")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.review")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> decide(@PathVariable UUID id, HttpServletRequest r) {
-    var current = actor();
-    workflow.requireAdminAccess(current, "resource.versions.review");
     return response(
         workflow.decide(
-            current,
+            actor(),
             id,
             read(
                 r,
@@ -430,14 +428,13 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/versions/{v}/publications")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> publish(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
-    var current = actor();
-    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.publish(
-            current,
+            actor(),
             p,
             v,
             read(r, Set.of("reason"), Set.of("reason")),
@@ -447,20 +444,173 @@ public class CatalogController {
   }
 
   @PostMapping("/admin/catalog/packages/{p}/versions/{v}/withdrawals")
-  @AuthenticatedOnly
+  @RequiresPermission("resource.versions.publish")
+  @RequiresRecentStepUp
   public ResponseEntity<JsonNode> withdraw(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
-    var current = actor();
-    workflow.requireAdminAccess(current, "resource.versions.publish");
     return response(
         workflow.withdraw(
-            current,
+            actor(),
             p,
             v,
             read(r, Set.of("mode", "reason", "fallbackVersionId"), Set.of("mode", "reason")),
             header(r, "Idempotency-Key"),
             header(r, "If-Match")),
         200);
+  }
+
+  // Desktop governance routes: reachable through portal/device edge without relaxing /admin/**
+  // isolation. Every endpoint enforces live desktop session + live Org review/publish permissions.
+  @GetMapping("/catalog/governance/review")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceReviews(
+      @RequestParam(required = false) String kind,
+      @RequestParam(defaultValue = "50") int limit,
+      @RequestParam(required = false) String cursor) {
+    return response(
+        workflow.list(actor(), null, kind, limit, cursor, "review", null, null, null), 200);
+  }
+
+  @GetMapping("/catalog/governance/published")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governancePublished(
+      @RequestParam(required = false) String kind,
+      @RequestParam(defaultValue = "50") int limit,
+      @RequestParam(required = false) String cursor) {
+    return response(
+        workflow.list(actor(), null, kind, limit, cursor, "published", null, null, null), 200);
+  }
+
+  @GetMapping("/catalog/governance/reviews/{id}")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceReview(@PathVariable UUID id) {
+    return response(workflow.reviewDetail(actor(), id), 200);
+  }
+
+  @PostMapping("/catalog/governance/reviews/{id}/decisions")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceDecide(@PathVariable UUID id, HttpServletRequest r) {
+    return response(
+        workflow.decide(
+            actor(),
+            id,
+            read(
+                r,
+                Set.of(
+                    "decision",
+                    "reason",
+                    "versionRevision",
+                    "digest",
+                    "role",
+                    "riskLevel",
+                    "categoryIds"),
+                Set.of("decision", "reason", "versionRevision", "digest", "role")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
+  }
+
+  @GetMapping("/catalog/governance/taxonomy")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceTaxonomy() {
+    return response(workflow.taxonomy(actor()), 200);
+  }
+
+  @GetMapping("/catalog/governance/packages/{p}")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governancePackage(@PathVariable UUID p) {
+    return response(workflow.governancePackage(actor(), p), 200);
+  }
+
+  @GetMapping("/catalog/governance/packages/{p}/versions/{v}")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceVersion(@PathVariable UUID p, @PathVariable UUID v) {
+    return response(workflow.governanceVersion(actor(), p, v), 200);
+  }
+
+  @PostMapping("/catalog/governance/packages/{p}/versions/{v}/publications")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governancePublish(
+      @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    return response(
+        workflow.publish(
+            actor(),
+            p,
+            v,
+            read(r, Set.of("reason"), Set.of("reason")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        201);
+  }
+
+  @PostMapping("/catalog/governance/packages/{p}/versions/{v}/deprecations")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceDeprecate(
+      @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    return response(
+        workflow.deprecate(
+            actor(),
+            p,
+            v,
+            read(r, Set.of("reason"), Set.of("reason")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
+  }
+
+  @PostMapping("/catalog/governance/packages/{p}/versions/{v}/withdrawals")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceWithdraw(
+      @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
+    return response(
+        workflow.withdraw(
+            actor(),
+            p,
+            v,
+            read(r, Set.of("mode", "reason", "fallbackVersionId"), Set.of("mode", "reason")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
+  }
+
+  @PostMapping("/catalog/governance/packages/{p}/archive")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceArchive(@PathVariable UUID p, HttpServletRequest r) {
+    return response(
+        workflow.archivePackage(
+            actor(),
+            p,
+            read(r, Set.of("reason", "cascade"), Set.of("reason")),
+            header(r, "Idempotency-Key"),
+            header(r, "If-Match")),
+        200);
+  }
+
+  @GetMapping("/catalog/governance/packages/{p}/impact")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceImpact(
+      @PathVariable UUID p, @RequestParam(required = false) UUID versionId) {
+    return response(workflow.impact(actor(), p, versionId), 200);
+  }
+
+  @GetMapping("/catalog/governance/packages/{p}/cleanup")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceCleanupPreview(@PathVariable UUID p) {
+    return cleanupResponse(workflow.cleanupPreview(actor(), p));
+  }
+
+  @PostMapping("/catalog/governance/packages/{p}/cleanup")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> governanceCleanup(
+      @PathVariable UUID p, HttpServletRequest request) {
+    var fields = Set.of("ids", "token");
+    return cleanupResponse(
+        workflow.cleanup(
+            actor(),
+            p,
+            read(request, fields, fields),
+            header(request, "Idempotency-Key"),
+            header(request, "If-Match")));
   }
 
   @GetMapping("/catalog/packages/{p}/versions/{v}/manifest")

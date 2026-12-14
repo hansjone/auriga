@@ -48,18 +48,18 @@ description: 用户说“发布到 Auriga”“帮我把这个技能送审”“
 
 ## 二、追踪审核、撤回投稿与删除草稿（本人权限内）
 
-1. **查看版本明细与审核意见（`auriga_resource_versions`）**：
-   - 先用 `auriga_resource_list` 找到 `packageId`，再调用 `auriga_resource_versions({ packageId })` 查看该包所有版本的 `versionId`、版本号、`state`（`draft` / `pending_review` / `approved` / `rejected` / `published` / `deprecated` / `withdrawn`）、变更说明及审核驳回理由。
-   - 若版本被驳回（`rejected`），向用户转述审核意见；修改代码或清单后递增版本号重新预检送审，或先删除被拒版本再重提。
+1. **查看版本明细与审核状态（`auriga_resource_versions`）**：
+   - 先用 `auriga_resource_list` 找到 `packageId`，再调用 `auriga_resource_versions({ packageId })` 查看该包所有版本的 `versionId`、版本号、`state`（`draft` / `pending_review` / `approved` / `rejected` / `published` / `deprecated` / `withdrawn`）、`reviewId` 及变更说明。
+   - 若版本状态为 `rejected`，向用户说明该版本已被审核驳回；修正代码或清单后递增版本号重新预检送审，或先删除被拒版本再重提。
 2. **撤回待审核投稿（`auriga_resource_manage`，`action: "cancel_submission"`）**：
    - 仅当版本处于 `pending_review` 且属于当前用户时可撤回。
    - 调用 `auriga_resource_manage({ action: "cancel_submission", packageId, versionId, reason })`，撤回后版本退回 `draft` 状态并取消待审单。
-3. **删除本人草稿/被拒版本（`auriga_resource_manage`，`action: "delete_version"`）**：
+3. **删除本人草稿/被拒版本（`auriga_resource_manage`，`action: "delete_version"`，高危不可逆）**：
    - 仅限本人拥有、状态为 `draft` 或 `rejected`、从未发布且无引用的版本。若版本仍在 `pending_review`，需先撤回为 `draft` 再删除。
-   - 删除不可逆，执行前先确认目标版本号与 `versionId`，再调用 `auriga_resource_manage({ action: "delete_version", packageId, versionId })`。
-4. **删除本人未发布过的包（`auriga_resource_manage`，`action: "delete_package"`）**：
+   - **强制两段式用户授权**：严禁在同一轮对话中直接删除！必须先向用户明确列出目标包名、版本号、`versionId` 和当前状态，说明删除不可逆，**暂停并结束当前轮次，等用户在下一轮明确回复授权后**，才能调用 `auriga_resource_manage({ action: "delete_version", packageId, versionId })`。
+4. **删除本人未发布过的包（`auriga_resource_manage`，`action: "delete_package"`，高危不可逆）**：
    - 仅限本人拥有、从未正式发布（无历史发布记录）、未归档、所有版本均为 `draft`/`rejected` 且无任何引用（安装/分配/收藏等）的包。
-   - 删除不可逆，执行前先向用户确认包名与 `packageId`，再调用 `auriga_resource_manage({ action: "delete_package", packageId })`。
+   - **强制两段式用户授权**：严禁未经用户逐项确认直接删除！必须先向用户明确列出包名、`packageId` 以及将一并删除的所有草稿/被拒版本，说明删除不可逆，**暂停并结束当前轮次，等用户在下一轮明确回复授权后**，才能调用 `auriga_resource_manage({ action: "delete_package", packageId })`。
 5. **权限边界说明**：
    - 普通成员只能管理自己的未发布资源，**不能**自行审批、正式发布、下架、弃用、归档或永久删除已发布的插件/技能；平台强制禁止作者自审自发。
    - 若当前用户具备管理员权限，需要进行审批、发布、下架、归档、历史清理或整包永久删除，请改用 `auriga-resource-admin` 技能流程。

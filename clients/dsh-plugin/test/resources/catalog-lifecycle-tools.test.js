@@ -8,7 +8,7 @@ const reviewId = '019a0000-0000-7000-8000-000000000777';
 const fallbackVersionId = '019a0000-0000-7000-8000-000000000888';
 const hexToken = 'a'.repeat(64);
 
-test('catalog service supports author cancel/delete (204) and admin review/publish/withdraw/cleanup/purge', async (t) => {
+test('catalog service supports author cancel/delete (204) and admin review/publish/withdraw/cleanup without purge', async (t) => {
   const f = catalogFixture(t);
   /** @type {Array<{method:string,path:string,headers:Record<string,string>,body:any}>} */
   const calls = [];
@@ -21,7 +21,7 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
 
     const pkgBase = `/api/resource/v1/catalog/packages/${f.packageId}`;
     const verBase = `${pkgBase}/versions/${f.versionId}`;
-    const adminBase = '/api/resource/v1/admin/catalog';
+    const govBase = '/api/resource/v1/catalog/governance';
 
     if (url.pathname === pkgBase && method === 'GET')
       return Response.json({
@@ -73,9 +73,9 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
       assert.ok(headers['idempotency-key']);
       return new Response(null, { status: 204 });
     }
-    if (url.pathname === `${adminBase}/review` && method === 'GET')
+    if (url.pathname === `${govBase}/review` && method === 'GET')
       return Response.json({ items: [{ reviewId, packageId: f.packageId }] });
-    if (url.pathname === `${adminBase}/reviews/${reviewId}` && method === 'GET')
+    if (url.pathname === `${govBase}/reviews/${reviewId}` && method === 'GET')
       return Response.json({
         id: reviewId,
         revision: 2,
@@ -87,7 +87,7 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
         },
       });
     if (
-      url.pathname === `${adminBase}/reviews/${reviewId}/decisions` &&
+      url.pathname === `${govBase}/reviews/${reviewId}/decisions` &&
       method === 'POST'
     ) {
       assert.equal(headers['if-match'], '"2"');
@@ -98,14 +98,30 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
       return Response.json({ id: reviewId, status: 'approved', revision: 3 });
     }
     if (
-      url.pathname === `${adminBase}/packages/${f.packageId}/versions/${f.versionId}/publications` &&
+      url.pathname === `${govBase}/packages/${f.packageId}` &&
+      method === 'GET'
+    )
+      return Response.json({ id: f.packageId, name: 'example', revision: 3 });
+    if (
+      url.pathname === `${govBase}/packages/${f.packageId}/versions/${f.versionId}` &&
+      method === 'GET'
+    )
+      return Response.json({
+        id: f.versionId,
+        packageId: f.packageId,
+        version: '1.0.0',
+        state: 'approved',
+        revision: 5,
+      });
+    if (
+      url.pathname === `${govBase}/packages/${f.packageId}/versions/${f.versionId}/publications` &&
       method === 'POST'
     ) {
       assert.equal(headers['if-match'], '"5"');
       return Response.json({ id: f.versionId, state: 'published', revision: 6 });
     }
     if (
-      url.pathname === `${adminBase}/packages/${f.packageId}/versions/${f.versionId}/withdrawals` &&
+      url.pathname === `${govBase}/packages/${f.packageId}/versions/${f.versionId}/withdrawals` &&
       method === 'POST'
     ) {
       assert.equal(body.mode, 'withdrawn');
@@ -113,25 +129,17 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
       return Response.json({ id: f.versionId, state: 'withdrawn', revision: 7 });
     }
     if (
-      url.pathname === `${adminBase}/packages/${f.packageId}/cleanup` &&
+      url.pathname === `${govBase}/packages/${f.packageId}/cleanup` &&
       method === 'GET'
     )
       return Response.json({ token: hexToken, items: [] });
     if (
-      url.pathname === `${adminBase}/packages/${f.packageId}/cleanup` &&
+      url.pathname === `${govBase}/packages/${f.packageId}/cleanup` &&
       method === 'POST'
     ) {
       assert.equal(headers['if-match'], `"${hexToken}"`);
       assert.deepEqual(body, { ids: [f.versionId], token: hexToken });
       return Response.json({ cleaned: [f.versionId] });
-    }
-    if (
-      url.pathname === `${adminBase}/packages/${f.packageId}/purge` &&
-      method === 'POST'
-    ) {
-      assert.equal(headers['if-match'], `"${hexToken}"`);
-      assert.deepEqual(body, { name: 'example', token: hexToken });
-      return Response.json({ deleted: true });
     }
     return Response.json({ error: 'unexpected ' + url.pathname }, { status: 404 });
   };
@@ -215,14 +223,25 @@ test('catalog service supports author cancel/delete (204) and admin review/publi
   });
   assert.deepEqual(cleaned.cleaned, [f.versionId]);
 
-  const purged = await svc.adminAction({
-    action: 'purge',
-    packageId: f.packageId,
-    name: 'example',
-    token: hexToken,
-    key: '019a0000-0000-7000-8000-000000000108',
-  });
-  assert.equal(purged.deleted, true);
+  await assert.rejects(
+    () =>
+      svc.adminQuery({
+        action: 'purge_preview',
+        packageId: f.packageId,
+      }),
+    (err) => err.code === 'common.validation_failed',
+  );
+  await assert.rejects(
+    () =>
+      svc.adminAction({
+        action: 'purge',
+        packageId: f.packageId,
+        name: 'example',
+        token: hexToken,
+        key: '019a0000-0000-7000-8000-000000000108',
+      }),
+    (err) => err.code === 'common.validation_failed',
+  );
   assert.ok(calls.length >= 10);
 });
 
@@ -344,8 +363,16 @@ test('installSubmissionTools registers all 7 author and admin lifecycle tools wi
   );
   await assert.rejects(
     () =>
+      tools.get('auriga_resource_admin_query').execute(
+        { action: 'purge_preview', packageId: f.packageId },
+        execution,
+      ),
+    (err) => err.code === 'common.validation_failed',
+  );
+  await assert.rejects(
+    () =>
       tools.get('auriga_resource_admin_action').execute(
-        { action: 'purge', packageId: f.packageId, name: 'example', token: 'short' },
+        { action: 'purge', packageId: f.packageId, name: 'example', token: hexToken },
         execution,
       ),
     (err) => err.code === 'common.validation_failed',

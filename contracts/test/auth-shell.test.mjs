@@ -249,14 +249,9 @@ test('AUTH-K fixed operation projection stays current and covers all platform fa
       assert.equal(op.route, '/api/collab/v2/network/bootstrap/controls');
     } else assert.ok(op.permission);
     assert.ok(op.audience && op.retry);
-    const isAllowedAdminCatalog =
-      op.source === 'openapi/resource.yaml' &&
-      op.route.startsWith('/api/resource/v1/admin/catalog/');
     assert.doesNotMatch(
       op.route,
-      isAllowedAdminCatalog
-        ? /\/internal\/|\/oauth2\/|\/network\/tickets/
-        : /\/internal\/|\/admin\/|\/oauth2\/|\/network\/tickets/,
+      /\/internal\/|\/admin\/|\/oauth2\/|\/network\/tickets/,
     );
   }
 });

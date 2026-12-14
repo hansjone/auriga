@@ -104,7 +104,7 @@ test('desktop admin governance skill loads through the injected registry', () =>
     'auriga-resource-admin',
   );
   assert.equal(registered.name, 'auriga-resource-admin');
-  assert.match(registered.description, /审批|发布|下架|永久删除/);
+  assert.match(registered.description, /审批|发布|重新上架|下架/);
   assert.deepEqual(registered.invocation, {
     modelInvocable: true,
     userInvocable: true,
@@ -120,10 +120,13 @@ test('desktop admin governance skill loads through the injected registry', () =>
     'deprecate',
     'archive',
     'cleanup_preview',
-    'purge_preview',
     '禁止自审自发',
+    '整包永久删除禁止由 Agent 执行',
+    '严禁在同一轮对话中自动连调',
+    '重新上架',
   ])
     assert.ok(registered.content.includes(item), item);
+  assert.doesNotMatch(registered.content, /purge_preview/);
 });
 
 const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;

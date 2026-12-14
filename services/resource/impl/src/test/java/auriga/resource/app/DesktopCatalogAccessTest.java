@@ -211,4 +211,26 @@ class DesktopCatalogAccessTest {
           return null;
         });
   }
+
+  @Test
+  void revokedOrgPermissionImmediatelyDeniesWebAdminDespiteStaleJwtClaims() {
+    var access = createAccess(Map.of(ADMIN, Set.of(ResourceAccess.READ)), true);
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var staleAdmin = webAdminPrincipal(ADMIN, Set.of("resource.versions.publish"));
+          assertFalse(access.isCatalogPublisher(staleAdmin));
+          assertFalse(
+              access.hasCatalogAdminPermission(
+                  staleAdmin, "resource.versions.review", "resource.versions.publish"));
+          var ex =
+              assertThrows(
+                  AurigaException.class,
+                  () ->
+                      access.catalogAdministratorAny(
+                          staleAdmin, "resource.versions.publish", "resource.versions.review"));
+          assertEquals(CommonErrors.FORBIDDEN, ex.errorCode());
+          return null;
+        });
+  }
 }
