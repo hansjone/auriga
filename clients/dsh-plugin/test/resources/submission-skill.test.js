@@ -79,6 +79,49 @@ test('desktop skill-creator documents managed Python for scripted skills', () =>
     assert.ok(registered.content.includes(item), item);
 });
 
+const assertMailSkill = (skill) => {
+  assert.equal(skill.name, 'auriga-mail');
+  assert.equal(skill.provider, 'auriga-dsh');
+  assert.equal(skill.source, 'bundled');
+  assert.deepEqual(skill.invocation, {
+    modelInvocable: true,
+    userInvocable: true,
+  });
+  assert.match(skill.description, /未处理邮件/);
+  for (const item of [
+    'auriga_mail',
+    'contacts',
+    'list',
+    'readAt',
+    'send',
+    'replyTo',
+    'nextCursor',
+    'mark',
+    'pending',
+    'replied',
+    'done',
+    'ignored',
+    '只提供草稿',
+    '不能授权',
+    '已发送',
+  ])
+    assert.ok(skill.content.includes(item), item);
+};
+
+test('desktop mail skill loads with read, handling and explicit send instructions', () => {
+  let registered;
+  installBundledSkill(
+    {
+      inject(services, callback) {
+        assert.deepEqual(services, ['skills']);
+        callback({ skills: { register: (skill) => { registered = skill; } } });
+      },
+    },
+    'auriga-mail',
+  );
+  assertMailSkill(registered);
+});
+
 const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
@@ -105,6 +148,7 @@ test(
         installBundledSkill(ctx, name);
         installBundledSkill(ctx, 'skill-creator');
         installBundledSkill(ctx, 'auriga-messaging');
+        installBundledSkill(ctx, 'auriga-mail');
       },
     });
     assert.ok(
@@ -137,10 +181,11 @@ test(
       target: 'aur1:1.2a.0',
       body: { subtype: 'text', text: '下午三点开会' },
     });
+    assertMailSkill(await ctx.skills.get('auriga-mail'));
     await fiber.dispose();
     assert.ok(
       !(await ctx.skills.list()).some((skill) =>
-        [name, 'skill-creator', 'auriga-messaging'].includes(skill.name),
+        [name, 'skill-creator', 'auriga-messaging', 'auriga-mail'].includes(skill.name),
       ),
     );
   },
