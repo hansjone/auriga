@@ -81,8 +81,8 @@ final class NetworkDispatchAuthorization {
                 s.receive_policy_enabled AND s.receive_policy_version=q.source_receive_policy_version
                 AND t.receive_policy_enabled AND t.receive_policy_version=q.receive_policy_version AS enabled
               FROM collab.network_contact q
-              JOIN collab.network_node s ON s.tenant_id=q.tenant_id AND s.realm=q.source_realm AND s.node_id=q.source_node
-              JOIN collab.network_node t ON t.tenant_id=q.tenant_id AND t.realm=q.target_realm AND t.node_id=q.target_node
+              LEFT JOIN collab.network_node s ON s.tenant_id=q.tenant_id AND s.realm=q.source_realm AND s.node_id=q.source_node
+              LEFT JOIN collab.network_node t ON t.tenant_id=q.tenant_id AND t.realm=q.target_realm AND t.node_id=q.target_node
               WHERE q.tenant_id=? AND q.message_id=?
               """,
                   tenant,
