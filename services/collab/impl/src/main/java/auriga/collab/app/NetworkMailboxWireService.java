@@ -232,12 +232,15 @@ public class NetworkMailboxWireService {
             """
             SELECT a.local_id, q.target_node,
               COALESCE(r.transport_status='host_accepted', false) AS accepted,
-              COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version, false) AS enabled,
+              COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version
+                AND (q.source_receive_policy_version IS NULL OR (src.receive_policy_enabled
+                  AND src.receive_policy_version=q.source_receive_policy_version)), false) AS enabled,
               q.expires_at,m.thread_id
             FROM collab.network_contact q
             JOIN collab.network_message m ON m.tenant_id=q.tenant_id AND m.id=q.message_id
             JOIN collab.network_submit s ON s.tenant_id=q.tenant_id AND s.message_id=q.message_id
             JOIN collab.network_node n ON n.tenant_id=q.tenant_id AND n.realm=q.target_realm AND n.node_id=q.target_node
+            LEFT JOIN collab.network_node src ON src.tenant_id=q.tenant_id AND src.realm=q.source_realm AND src.node_id=q.source_node
             LEFT JOIN collab.network_contact_assignment a ON a.tenant_id=q.tenant_id AND a.contact_id=q.id
             LEFT JOIN collab.network_recipient r ON r.tenant_id=q.tenant_id AND r.id=s.recipient_id
             WHERE q.tenant_id=? AND q.id=? AND q.source_realm=? AND q.source_node=?
@@ -1376,9 +1379,12 @@ public class NetworkMailboxWireService {
             """
             SELECT q.receive_policy_version,
               COALESCE(n.receive_policy_enabled AND q.receive_policy_version=n.receive_policy_version
+                AND (q.source_receive_policy_version IS NULL OR (src.receive_policy_enabled
+                  AND src.receive_policy_version=q.source_receive_policy_version))
                 AND a.registration_id IS NOT NULL AND q.expires_at>?, false) AS assigned
             FROM collab.network_contact q
             JOIN collab.network_node n ON n.tenant_id=q.tenant_id AND n.realm=q.target_realm AND n.node_id=q.target_node
+            LEFT JOIN collab.network_node src ON src.tenant_id=q.tenant_id AND src.realm=q.source_realm AND src.node_id=q.source_node
             LEFT JOIN collab.network_contact_assignment a ON a.tenant_id=q.tenant_id AND a.contact_id=q.id
             WHERE q.tenant_id=? AND q.message_id=? AND q.target_realm=? AND q.target_node=?
             """,

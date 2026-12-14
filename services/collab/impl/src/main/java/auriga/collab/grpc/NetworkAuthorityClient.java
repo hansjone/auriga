@@ -23,6 +23,7 @@ public class NetworkAuthorityClient implements NetworkAuthority {
 
   private enum Phase {
     RESOLVE,
+    DELIVERY,
     ACTIVE,
     CHECK,
     LIMITS,
@@ -81,7 +82,19 @@ public class NetworkAuthorityClient implements NetworkAuthority {
     try {
       return action.get();
     } catch (StatusRuntimeException e) {
-      classifyFailure(phase, e.getStatus().getCode(), started, inbound);
+      var code = e.getStatus().getCode();
+      classifyFailure(phase, code, started, inbound);
+      // The delivery RPC can deny via allowed=false or gRPC status. Both must leave
+      // an otherwise valid reservation intact. Never expose status details or trailers.
+      if (phase == Phase.DELIVERY) {
+        throw new AurigaException(
+            switch (code) {
+              case PERMISSION_DENIED, UNAUTHENTICATED -> NetworkErrors.UNAUTHORIZED;
+              case ABORTED, ALREADY_EXISTS -> NetworkErrors.CONFLICT;
+              case RESOURCE_EXHAUSTED -> NetworkErrors.OVERLOADED;
+              default -> CommonErrors.UNAVAILABLE;
+            });
+      }
       throw new AurigaException(CommonErrors.UNAVAILABLE);
     }
   }
@@ -352,7 +365,7 @@ public class NetworkAuthorityClient implements NetworkAuthority {
     binding(connection);
     var result =
         call(
-            Phase.OTHER,
+            Phase.DELIVERY,
             () ->
                 rpc()
                     .authorizeNetworkDelivery(

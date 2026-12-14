@@ -1359,6 +1359,8 @@ export interface components {
         | 'resource.storage_unavailable'
         | 'network.target_unavailable'
         | 'network.contact_denied'
+        | 'network.conflict'
+        | 'network.overloaded'
         | 'network.quota_exceeded'
         | 'network.unauthorized'
         | 'network.protocol_error';
@@ -1396,6 +1398,8 @@ export interface components {
         | 'resource.storage_unavailable'
         | 'network.target_unavailable'
         | 'network.contact_denied'
+        | 'network.conflict'
+        | 'network.overloaded'
         | 'network.quota_exceeded'
         | 'network.unauthorized'
         | 'network.protocol_error';

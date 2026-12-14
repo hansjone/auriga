@@ -248,10 +248,10 @@ test('expired and interrupted requests only query their original result', async 
   ]);
 });
 
-for (const denial of [false, true])
+for (const denial of [null, 'network.unauthorized', 'network.conflict'])
   test(
     'no background resubmission after ' +
-      (denial ? 'denial' : 'cancellable transport failure'),
+      (denial ?? 'cancellable transport failure'),
     async (t) => {
       const { ledger } = await fixture(t);
       const execution = new AbortController(),
@@ -263,7 +263,7 @@ for (const denial of [false, true])
           sent.push(r);
           if (denial)
             throw Object.assign(new Error('denied'), {
-              code: 'network.unauthorized',
+              code: denial,
               retryable: false,
             });
           throw new Error('transport');

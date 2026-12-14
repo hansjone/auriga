@@ -45,9 +45,11 @@ class NetworkAuthorityDiagnosticsTest {
                   new Check("2", "20", "20", "0", Sender.HUMAN, Operation.RECEIVE, 0, 1, 1)));
       phases.put("LIMITS", () -> f.client.limits());
       phases.put("RESOLVE", () -> f.client.resolve(f.connection(), "0"));
-      phases.put("OTHER", () -> f.client.authorize(f.connection(), SECRET, SECRET));
+      phases.put("DELIVERY", () -> f.client.authorize(f.connection(), SECRET, SECRET));
       for (Status.Code code :
           List.of(
+              Status.Code.ABORTED,
+              Status.Code.ALREADY_EXISTS,
               Status.Code.UNAVAILABLE,
               Status.Code.DEADLINE_EXCEEDED,
               Status.Code.CANCELLED,
@@ -65,7 +67,22 @@ class NetworkAuthorityDiagnosticsTest {
           f.events.list.clear();
           Map<String, String> ambient = Map.of("tenant", f.tenant.toString(), "credential", SECRET);
           MDC.setContextMap(ambient);
-          TenantContext.run(f.tenant, () -> failed(phase.getValue()));
+          String expected =
+              "DELIVERY".equals(phase.getKey())
+                  ? switch (code) {
+                    case PERMISSION_DENIED, UNAUTHENTICATED -> "network.unauthorized";
+                    case ABORTED, ALREADY_EXISTS -> "network.conflict";
+                    case RESOURCE_EXHAUSTED -> "network.overloaded";
+                    default -> "common.unavailable";
+                  }
+                  : "common.unavailable";
+          TenantContext.run(
+              f.tenant,
+              () -> {
+                var error = assertThrows(AurigaException.class, phase.getValue()::run);
+                assertEquals(expected, error.errorCode().code());
+                assertNull(error.getCause());
+              });
           assertEquals(ambient, MDC.getCopyOfContextMap(), "logging must restore ambient context");
           var fields = event(f);
           assertEquals(phase.getKey(), fields.get("phase"));
@@ -187,7 +204,8 @@ class NetworkAuthorityDiagnosticsTest {
         Set.of("phase", "grpc_code", "elapsed_ms", "inbound_remaining", "cancelled"),
         fields.keySet());
     assertTrue(
-        Set.of("RESOLVE", "ACTIVE", "CHECK", "LIMITS", "OTHER").contains(fields.get("phase")));
+        Set.of("RESOLVE", "ACTIVE", "CHECK", "LIMITS", "OTHER", "DELIVERY")
+            .contains(fields.get("phase")));
     assertTrue(BUCKETS.contains(fields.get("inbound_remaining")));
     assertTrue(fields.get("cancelled") instanceof Boolean);
     assertTrue(fields.get("elapsed_ms") instanceof Long);

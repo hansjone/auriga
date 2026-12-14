@@ -1,6 +1,6 @@
 # N1 agent 发送工具
 
-入口为 `createAgentSendTool`，不注册 MCP、不创建连接。支持普通单播信息；系统目标默认拒绝，只有可信宿主核实独立 first_contact 授权后才生成首联请求。
+入口为 `createAgentSendTool`，不注册 MCP、不创建连接。支持普通单播信息；系统目标默认拒绝，只有可信宿主确认可发起首联后才生成请求。同租户普通桌面双方开启节点收件后可自动首联，无需逐会话授权。系统节点仍须独立授权。
 控制、回复、human、组和广播均不经此入口。
 
 - `inputSchema`：从 `contracts/network/send.schema.json` 生成的完整内联 schema，只有 `target/body/thread`；任务文字中的 `to` 不作为别名接受。

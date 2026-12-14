@@ -71,6 +71,27 @@ final class NetworkDispatchAuthorization {
         String sender = message.path("sender_kind").asString();
         if (!Set.of("agent", "human").contains(sender))
           throw new AurigaException(NetworkErrors.SENDER_MISMATCH);
+        boolean contact = "first_contact".equals(item.kind());
+        boolean mutual = false;
+        if (contact) {
+          var policy =
+              jdbc.queryForMap(
+                  """
+              SELECT q.source_receive_policy_version,
+                s.receive_policy_enabled AND s.receive_policy_version=q.source_receive_policy_version
+                AND t.receive_policy_enabled AND t.receive_policy_version=q.receive_policy_version AS enabled
+              FROM collab.network_contact q
+              JOIN collab.network_node s ON s.tenant_id=q.tenant_id AND s.realm=q.source_realm AND s.node_id=q.source_node
+              JOIN collab.network_node t ON t.tenant_id=q.tenant_id AND t.realm=q.target_realm AND t.node_id=q.target_node
+              WHERE q.tenant_id=? AND q.message_id=?
+              """,
+                  tenant,
+                  item.messageId());
+          mutual = policy.get("source_receive_policy_version") != null;
+          if (mutual && !Boolean.TRUE.equals(policy.get("enabled")))
+            throw new AurigaException(NetworkErrors.UNAUTHORIZED);
+        }
+        // authorizeDelivery below checks the exact envelope and both IAM identities.
         var check =
             new Check(
                 realm,
@@ -78,7 +99,7 @@ final class NetworkDispatchAuthorization {
                 target,
                 message.path("from").path("local").asString(),
                 "human".equals(sender) ? Sender.HUMAN : Sender.AGENT,
-                "first_contact".equals(item.kind())
+                contact && !mutual
                     ? Operation.FIRST_CONTACT
                     : broadcast ? Operation.BROADCAST : Operation.SEND,
                 NetworkJson.canonical(message.path("body")).getBytes(StandardCharsets.UTF_8).length,

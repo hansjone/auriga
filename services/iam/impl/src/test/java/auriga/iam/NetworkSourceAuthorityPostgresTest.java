@@ -2151,7 +2151,7 @@ class NetworkSourceAuthorityPostgresTest {
     }
 
     @Test
-    void automaticFirstContactRequiresItsOwnCurrentSourceGrant() {
+    void desktopAutomaticFirstContactChecksOrganizationAndNodePolicyWithoutGrant() {
       message
           .put("kind", "first_contact")
           .put("contact_scope", "conversation")
@@ -2166,16 +2166,6 @@ class NetworkSourceAuthorityPostgresTest {
           };
       rpc(
           stub -> {
-            denied(stub, io.grpc.Status.Code.PERMISSION_DENIED);
-            admin(
-                () ->
-                    authority.grant(
-                        node.node(),
-                        Sender.AGENT,
-                        "1",
-                        Operation.FIRST_CONTACT,
-                        clock.instant().plusSeconds(30)));
-            observe.run();
             assertTrue(stub.authorizeNetworkDelivery(deliveryRequest()).getAllowed());
             admin(() -> authority.configure(new Configuration(true, false, true, Map.of())));
             observe.run();
@@ -2183,8 +2173,7 @@ class NetworkSourceAuthorityPostgresTest {
             admin(() -> authority.configure(new Configuration(true, true, true, Map.of())));
             observe.run();
             assertTrue(stub.authorizeNetworkDelivery(deliveryRequest()).getAllowed());
-            admin(
-                () -> authority.withdraw(node.node(), Sender.AGENT, "1", Operation.FIRST_CONTACT));
+            admin(() -> authority.nodePolicy(node.node(), target.getNode(), false));
             observe.run();
             denied(stub, io.grpc.Status.Code.PERMISSION_DENIED);
           });
