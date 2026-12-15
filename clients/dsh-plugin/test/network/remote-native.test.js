@@ -706,3 +706,83 @@ test('hosted wake queues its own isolated followup, never mixing in a busy worke
     errorCode: 'mixed_input',
   });
 });
+
+function hostContext() {
+  const entry = { name: 'fixture', description: 'private catalog' };
+  const reading = { name: 'time-context', text: 'private clock' };
+  return [
+    { source: { kind: 'runtime-context' } },
+    {
+      source: { kind: 'skill-catalog', form: 'catalog', entries: [entry] },
+      content: [text('private catalog')],
+    },
+    {
+      source: { kind: 'time-context', form: 'snapshot', sections: [reading] },
+      content: [text(reading.text)],
+    },
+  ];
+}
+test('RC3 skill and time pre-step context preserve a single worker request and steering', async () => {
+  const h = steeringHost();
+  h.queue([input('target')]);
+  h.append('turn/start', { turn: 1 });
+  h.queue([], 1);
+  h.append('step/start', { turn: 1, step: 1 });
+  h.append('user/message', input('target'));
+  for (const context of hostContext()) h.append('user/message', context);
+  assert.equal(await h.native.isCurrent(request), true);
+  assert.equal(await h.native.steer({ ...request, text: 'adjust' }), true);
+  const contexts = hostContext();
+  contexts[1].source.update = true;
+  contexts[1].source.entries = [];
+  h.agent.ctx.on('agent/pre-step', async (_input, next) => {
+    const decision = await next();
+    return { ...decision, messages: [...decision.messages, ...contexts] };
+  });
+  const messages = await h.claim(1);
+  assert.match(messages[0].content[0].text, /adjust/);
+  h.append('step/start', { turn: 1, step: 2 });
+  for (const msg of messages) h.append('user/message', msg);
+  assert.equal(await h.native.isCurrent(request), true);
+  h.answer(1, [text('ok')], 2);
+  h.end(1);
+  assert.deepEqual(await h.native.watch(request), {
+    status: 'completed',
+    text: 'ok',
+  });
+});
+test('context allowlist never admits other inputs, malformed producer metadata or a queued catalog', async () => {
+  const [, catalog, clock] = hostContext();
+  for (const source of [
+    { kind: 'user', rpcId: 'other' },
+    { kind: 'other', form: 'snapshot' },
+    { kind: 'agent-message', form: 'relay' },
+    { ...catalog.source, form: 'notice' },
+    { ...catalog.source, rpcId: 'other' },
+    { ...catalog.source, entries: [{ name: 'invalid' }] },
+    { ...clock.source, sections: [{ name: 'other', text: 'private clock' }] },
+    { ...clock.source, form: 'relay' },
+    { ...clock.source, senderSessionId: 'other' },
+    {
+      ...clock.source,
+      sections: [{ name: 'time-context', text: 'mismatched' }],
+    },
+  ]) {
+    const h = steeringHost();
+    h.begin(1);
+    h.append('user/message', { source, content: clock.content });
+    assert.equal(await h.native.isCurrent(request), false);
+    assert.equal(await h.native.steer({ ...request, text: 'adjust' }), false);
+    h.answer(1, [text('private')]);
+    h.end(1);
+    assert.deepEqual(await h.native.watch(request), {
+      status: 'failed',
+      errorCode: 'mixed_input',
+    });
+  }
+  const h = steeringHost();
+  h.begin(1);
+  h.agent.inject(catalog);
+  await h.claim(1);
+  assert.equal(await h.native.isCurrent(request), false);
+});

@@ -8,6 +8,52 @@ function matches(data, id) {
   return data?.source?.kind === 'user' && data.source.rpcId === id;
 }
 
+/**
+ * RC3 adds these messages during step preparation, after inbox admission.
+ * Never exempt claimed inbox items based on this metadata.
+ * @param {any} message
+ */
+function isHostContext(message) {
+  const source = message?.source;
+  if (source?.kind === 'runtime-context') return true;
+  if (source?.kind !== 'skill-catalog' && source?.kind !== 'time-context')
+    return false;
+  const blocks = message.content;
+  if (
+    !Array.isArray(blocks) ||
+    blocks.length !== 1 ||
+    blocks[0]?.type !== 'text' ||
+    typeof blocks[0].text !== 'string'
+  )
+    return false;
+  const keys = Object.keys(source).sort().join(',');
+  if (source.kind === 'skill-catalog') {
+    return (
+      source.form === 'catalog' &&
+      (keys === 'entries,form,kind' ||
+        (keys === 'entries,form,kind,update' && source.update === true)) &&
+      Array.isArray(source.entries) &&
+      source.entries.every(
+        (/** @type {any} */ entry) =>
+          typeof entry?.name === 'string' &&
+          entry.name.length > 0 &&
+          typeof entry.description === 'string' &&
+          Object.keys(entry).sort().join(',') === 'description,name',
+      )
+    );
+  }
+  const sections = source.sections;
+  return (
+    keys === 'form,kind,sections' &&
+    source.form === 'snapshot' &&
+    Array.isArray(sections) &&
+    sections.length === 1 &&
+    sections[0]?.name === 'time-context' &&
+    sections[0].text === blocks[0].text &&
+    Object.keys(sections[0]).sort().join(',') === 'name,text'
+  );
+}
+
 /** Never relay exception strings, model identifiers, tool names or HTTP bodies.
  * @param {any} reason @returns {RemoteOutcome} */
 function failure(reason) {
@@ -116,8 +162,7 @@ function locate(events, requestId) {
         break;
       }
       case 'user/message':
-        if (open === undefined || data.source?.kind === 'runtime-context')
-          break;
+        if (open === undefined || isHostContext(data)) break;
         if (matches(data, requestId)) admitted = true;
         else if (!ownSteer(data)) foreign = true;
         break;
@@ -410,9 +455,15 @@ export function nativeTurns(ctx, lifetime) {
                   sessionFor(sessionId) === session &&
                   ctx.agents.get(sessionId) === agent &&
                   agent.status === 'running' &&
+                  input.messages.every(
+                    (/** @type {any} */ m) =>
+                      m.source?.kind === source.kind &&
+                      m.source.requestId === requestId &&
+                      m.source.turn === turn,
+                  ) &&
                   decision.messages.every(
                     (/** @type {any} */ m) =>
-                      m.source?.kind === 'runtime-context' ||
+                      isHostContext(m) ||
                       (m.source?.kind === source.kind &&
                         m.source.requestId === requestId &&
                         m.source.turn === turn),
