@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { nativeControls } from './native-controls.js';
 import { nativeTurns } from './native-turns.js';
 
 /** @typedef {import('./native-turns.js').RemoteOutcome} RemoteOutcome */
-/** @typedef {{parentId:string, taskId:string, roundId:string, run:()=>Promise<RemoteOutcome>, onInterrupt?:()=>unknown, announce?:boolean}} Activation */
+/** @typedef {{parentId:string, taskId:string, roundId:string, run:()=>Promise<RemoteOutcome|{status:'unknown'}>, onInterrupt?:()=>unknown, announce?:boolean}} Activation */
 /** @typedef {{childId:string,result:Promise<unknown>,dispose:()=>Promise<void>}} Receipt */
 /** @typedef {{stopReason:'completed'|'aborted'|'error',output:Array<{type:'text',text:string}>}} Settlement */
 
@@ -143,7 +144,7 @@ export function createRemoteNative(ctx) {
           finish?.(
             result.status === 'completed'
               ? 'completed'
-              : result.status === 'cancelled'
+              : result.status === 'cancelled' || result.status === 'unknown'
                 ? 'aborted'
                 : 'error',
           );
@@ -161,6 +162,7 @@ export function createRemoteNative(ctx) {
   return {
     start,
     ...nativeTurns(ctx, lifetime.signal),
+    ...nativeControls(ctx, lifetime.signal, isHandle),
     dispose() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
