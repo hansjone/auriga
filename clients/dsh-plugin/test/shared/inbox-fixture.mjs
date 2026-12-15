@@ -130,6 +130,9 @@ export function inboxFixture(options = {}) {
   };
   const delivery = () => {
     const connection = f.latest().connection;
+    // Consent is granted after setup in milliseconds. Model a fresh wire
+    // delivery at the first whole second on or after the actual send.
+    const created = Math.ceil(Date.now() / 1000) * 1000;
     const message = {
       message_id: randomUUID(),
       kind: 'message',
@@ -156,8 +159,8 @@ export function inboxFixture(options = {}) {
         text: '真实持久接收测试正文',
       }),
       thread_id: randomUUID(),
-      created_at: iso(f.state.now + 1000),
-      expires_at: iso(f.state.now + 120_000),
+      created_at: iso(created),
+      expires_at: iso(created + 120_000),
     };
     const seq = String(deliveries.length + 1);
     return {
