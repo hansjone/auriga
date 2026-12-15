@@ -237,6 +237,7 @@ export function systemNetwork(
     };
     connection = await openConnectionRuntime({
       kind: 'device-connection',
+      hostedSystem: true,
       prepared,
       signal,
       ctx: systemHost(ctx, { binding, ports, runtime, check, resources }),

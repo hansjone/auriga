@@ -199,6 +199,8 @@ export type ConnectionRuntimeOptions = Omit<
 > & {
   kind: 'device-connection';
   prepared: PreparedConnection;
+  /** The hosted system profile intentionally omits DSH's subagent service. */
+  hostedSystem?: boolean;
   signal?: AbortSignal;
 };
 export type RuntimeOptions = FullRuntimeOptions | ConnectionRuntimeOptions;

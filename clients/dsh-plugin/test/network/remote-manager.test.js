@@ -99,6 +99,107 @@ test('远程信封符合既有协议，拒绝伪装正文、未知版本、超�
   assert.throws(() => encodeRemote({ ...e, text: '字'.repeat(6000) }));
 });
 
+test('同一连接仅对入箱前失败重试终态，使用同一操作号，结果不明时不重发', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const beforeOutbox of [true, false]) {
+    const ids = [];
+    const f = fixture(t, {
+      async send({ target, callId, body }) {
+        if (decodeRemote(body).kind === 'completed') {
+          ids.push(callId);
+          if (ids.length === 1)
+            throw Object.assign(Error('临时故障'), { beforeOutbox });
+        }
+        return { target };
+      },
+    });
+    const request = {
+      sessionId: 'p',
+      requestId: 'r',
+      from: 'aur1:1.2.3',
+      event: {
+        kind: 'request',
+        taskId: randomUUID(),
+        roundId: randomUUID(),
+        text: '查版本',
+      },
+    };
+    await f.manager.accept(request);
+    await f.manager.started(request);
+    await setImmediate();
+    f.watches[0].resolve({ status: 'completed', text: '报告' });
+    await setImmediate();
+    t.mock.timers.tick(2000);
+    await setImmediate();
+    assert.equal(ids.length, beforeOutbox ? 2 : 1);
+    assert.equal(new Set(ids).size, 1);
+    assert.equal(f.watches.length, 1);
+    assert.equal(!!f.db.rows[0].reported, beforeOutbox);
+  }
+});
+test('首次授权在入队前撤销，旧轮次不会锁死重开后的本机会话', async (t) => {
+  let grant = '1';
+  const f = fixture(t, { version: () => grant });
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: 'r',
+    receiving: grant,
+    from: 'aur1:1.2.3',
+    event: {
+      kind: 'request',
+      taskId: randomUUID(),
+      roundId: randomUUID(),
+      text: '查版本',
+    },
+  });
+  await f.manager.revoke();
+  grant = '2';
+  await f.manager.resume();
+  assert.equal((await f.invoke({ action: 'list' })).tasks.length, 0);
+  assert.ok((await f.invoke({ target, ...msg() })).taskId);
+  assert.equal(f.watches.length, 0);
+});
+test('独立接收通道在失联时进入未知状态，重启后仍能对账且无需模型唤醒', async (t) => {
+  const f = fixture(t, { standalone: true, timeoutMs: 10 });
+  const task = await f.invoke({ target: 'aur1:1.2.3', ...msg() });
+  assert.equal(task.status, 'waiting');
+  await new Promise((r) => setTimeout(r, 35));
+  assert.equal(f.db.rows[0].status, 'unknown');
+  assert.equal(f.activations.length, 0);
+  f.db.rows[0].status = 'waiting';
+  const next = fixture(t, { db: f.db, standalone: true, timeoutMs: 10 });
+  await next.manager.resume();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(f.db.rows[0].status, 'unknown');
+  await next.manager.accept(delivery(f.calls[0]));
+  assert.equal(f.db.rows[0].status, 'completed');
+  assert.equal(next.calls.length, 0);
+});
+test('输入地址有误时不落盘，不影响已有任务或批量队列', async (t) => {
+  const f = fixture(t, { realm: '1' });
+  await f.invoke({ target, ...msg() });
+  for (const invalid of [
+    'wrong target',
+    'aur1:2.1.0',
+    'aur1:1.0.1',
+    'aur1:1.01.1',
+  ]) {
+    await assert.rejects(
+      f.invoke({
+        tasks: [
+          { target, ...msg() },
+          { target: invalid, ...msg() },
+        ],
+      }),
+    );
+  }
+  assert.equal(f.db.rows.length, 1);
+  assert.equal(
+    (await f.manager.panel('p', { sessionId: 'p', action: 'list' })).tasks
+      .length,
+    1,
+  );
+});
 test('重连重新登记父等待，不重发请求；关闭重开不能读取旧结果或跨代追问', async (t) => {
   let grant = '1';
   const first = fixture(t, { version: () => grant });

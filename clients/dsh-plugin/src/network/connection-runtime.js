@@ -463,6 +463,7 @@ export async function openConnectionRuntime(options) {
           prepared,
           source,
           networkPreferences: options.networkPreferences,
+          hostedSystem: options.hostedSystem,
           registerLocal,
           ensureSession: (execution) => capability.ensure(execution),
           transport: entry.facade,
@@ -1074,7 +1075,11 @@ export async function openConnectionRuntime(options) {
               'sessionPersistence',
               'workspaceRegistry',
               ...(options.networkPreferences
-                ? ['agentPresets', 'sessionProjections', 'subagents']
+                ? [
+                    'agentPresets',
+                    'sessionProjections',
+                    ...(options.hostedSystem ? [] : ['subagents']),
+                  ]
                 : []),
             ],
             (/** @type {any} */ ctx) => {

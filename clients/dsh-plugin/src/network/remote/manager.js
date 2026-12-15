@@ -2,6 +2,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { encodeRemote } from './protocol.js';
 import { canonicalize } from '../trust/jcs.js';
+import { parseAddressText } from '../host/address.js';
 import { snapshotInput } from '../tools/json-input.js';
 
 const id = { type: 'string' };
@@ -61,7 +62,7 @@ function summary(r) {
 
 /** One controller per authorized mailbox. All state changes are serialized;
  * never hold this lock across a network call, a model turn or an interrupt.
- * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,timeoutMs?:number}} options */
+ * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,realm?:string,timeoutMs?:number}} options */
 export function createRemoteManager({
   read,
   write,
@@ -71,6 +72,7 @@ export function createRemoteManager({
   native,
   standalone = false,
   version,
+  realm,
   timeoutMs = 1800000,
 }) {
   const stop = new AbortController();
@@ -175,14 +177,38 @@ export function createRemoteManager({
       execution,
     });
   }
-  /** @param {Row} row */
-  async function report(row) {
+  /** Only a known failure before outbox handoff can be retried live. Keep
+   * the stable operation id and let the durable layer own uncertain sends.
+   * @param {Row} row @param {number} [attempt] */
+  async function report(row, attempt = 0) {
     if (returning.has(row.requestId ?? '') || row.reported || !done(row))
       return;
     returning.add(row.requestId ?? '');
     try {
       if (!(await enabled(row.sessionId, row.receiving))) return;
-      await post(row, row.status);
+      if (attempt && (await change((rows) => find(row, rows).reported, false)))
+        return;
+      try {
+        await post(row, row.status);
+      } catch (error) {
+        if (
+          /** @type {any} */ (error)?.beforeOutbox &&
+          !stop.signal.aborted &&
+          attempt < 5
+        ) {
+          const timer = setTimeout(
+            () => {
+              stop.signal.removeEventListener('abort', clear);
+              void report(row, attempt + 1).catch(() => {});
+            },
+            2000 * 2 ** attempt,
+          );
+          timer.unref?.();
+          const clear = () => clearTimeout(timer);
+          stop.signal.addEventListener('abort', clear, { once: true });
+        }
+        return;
+      }
       await change((rows) => update(find(row, rows), { reported: true }));
     } finally {
       returning.delete(row.requestId ?? '');
@@ -394,17 +420,15 @@ export function createRemoteManager({
     check();
     if (!sessionId || !input || typeof input !== 'object')
       fail('protocol_error');
-    if (
-      await change(
-        (rows) =>
-          rows.some(
-            (r) => r.sessionId === sessionId && r.side === 'worker' && !done(r),
-          ),
-        false,
-      )
-    )
-      fail('unauthorized');
     const grant = version?.();
+    /** @param {Row} r */
+    const activeWorker = (r) =>
+      r.sessionId === sessionId &&
+      r.side === 'worker' &&
+      !done(r) &&
+      (!version || r.receiving === grant);
+    if (await change((rows) => rows.some(activeWorker), false))
+      fail('unauthorized');
     if (version && !grant) fail('unauthorized');
     const action = input.action ?? 'delegate';
     if (action !== 'delegate') {
@@ -491,12 +515,7 @@ export function createRemoteManager({
       }
       // A remotely initiated turn may answer only through the host. Do not
       // recursively fan it out to another organization member or its ancestors.
-      if (
-        rows.some(
-          (r) => r.side === 'worker' && r.sessionId === sessionId && !done(r),
-        )
-      )
-        fail('unauthorized');
+      if (rows.some(activeWorker)) fail('unauthorized');
       const list = messages.map((m) => {
         if (
           !m ||
@@ -545,6 +564,12 @@ export function createRemoteManager({
           (thread !== undefined && typeof thread !== 'string')
         )
           fail('protocol_error');
+        const address = parseAddressText(target, realm);
+        if (
+          address.node === '0' ||
+          (address.local === '0' && thread !== undefined)
+        )
+          fail('protocol_error');
         /** @type {Row} */
         const row = {
           side: 'parent',
@@ -580,7 +605,12 @@ export function createRemoteManager({
         const sent = await Promise.all(
           list.map((r, i) => dispatch(r, execution, messages[i].body.text)),
         );
-        if (standalone) return;
+        if (standalone) {
+          for (const row of sent)
+            if (!done(row) && row.status !== 'unknown')
+              void wait(row).catch(() => {});
+          return;
+        }
         const results = await Promise.all(
           sent.map((r) => (done(r) || r.status === 'unknown' ? r : wait(r))),
         );
@@ -676,13 +706,12 @@ export function createRemoteManager({
       // A new transport lifetime reattaches only waiting parents. Do not
       // replay a prompt or submission when its delivery outcome is unclear.
       const key = row.batch ?? row.roundId;
-      if (
-        standalone ||
-        done(row) ||
-        attached.has(key) ||
-        row.status === 'unknown'
-      )
+      if (standalone) {
+        if (!done(row) && row.status !== 'unknown' && !waiters.has(row.roundId))
+          void wait(row).catch(() => {});
         continue;
+      }
+      if (done(row) || attached.has(key) || row.status === 'unknown') continue;
       const members = rows.filter(
         (v) =>
           v.side === 'parent' &&
