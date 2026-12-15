@@ -181,9 +181,30 @@ export function createNativeBrowser({
       exact(args, []);
       return { endpoint, messages: true, check: () => host.refresh(peer) };
     }
+    if (!stream && endpoint === 'aurigaShared/remoteTasks') {
+      exact(args, ['request']);
+      exact(args.request, ['sessionId', 'action', 'taskId', 'roundId']);
+      if (
+        typeof args.request.sessionId !== 'string' ||
+        !['list', 'cancel'].includes(args.request.action)
+      )
+        fail('common.validation_failed');
+      return {
+        endpoint,
+        remote: args.request,
+        check: () =>
+          host.authorize(
+            peer,
+            args.request.action === 'cancel'
+              ? 'session/cancel'
+              : 'session/page',
+            args.request.sessionId,
+          ),
+      };
+    }
     if (!stream && endpoint === 'aurigaShared/messagingSettings') {
       exact(args, ['request']);
-      exact(args.request, ['sessionId', 'enabled']);
+      exact(args.request, ['sessionId', 'enabled', 'receiveConsent']);
       return {
         endpoint,
         settings: args.request,
@@ -216,6 +237,11 @@ export function createNativeBrowser({
         }
       } else if (selected.messages) {
         result = { ok: true, value: await host.messagingSessions(peer) };
+      } else if (selected.remote) {
+        result = {
+          ok: true,
+          value: await host.remoteTasks(peer, selected.remote),
+        };
       } else if (selected.settings) {
         result = {
           ok: true,

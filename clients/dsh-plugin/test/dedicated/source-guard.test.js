@@ -24,6 +24,41 @@ const bridge = 'dedicated/node-bridge.js';
 const profile = 'dedicated/profile.js';
 const check = (sources) => checkPlatformMigration(broker, operations, sources);
 
+test('AUTH-K 独享任务须绑定当前成员、指定轮次与已装配的消息管理器', () => {
+  assert.doesNotThrow(() => check(files));
+  for (const [file, before, after] of [
+    [host, "['list', 'cancel']", "['list', 'cancel', 'delegate']"],
+    [
+      host,
+      "args.action === 'cancel' ? 'session/cancel'",
+      "args.action === 'cancel' ? 'session/page'",
+    ],
+    [
+      host,
+      'await remoteTasks(messaging, args.sessionId, args)',
+      'await remoteTasks(messaging, args.target, args)',
+    ],
+    [
+      host,
+      'await owns(row.member, args.sessionId);\n      result = { ok: true, value };',
+      'result = { ok: true, value };',
+    ],
+    [host, "args.receiveConsent !== 'remote-agent-v1'", 'false'],
+    [
+      provider,
+      'send: downstream.send,\n          messaging,',
+      'send: downstream.send,\n          messaging: config.messaging,',
+    ],
+  ]) {
+    assert.ok(files[file].includes(before), before);
+    assert.throws(
+      () => check({ ...files, [file]: files[file].replace(before, after) }),
+      /dedicated browser/,
+      before,
+    );
+  }
+});
+
 test('AUTH-K accepts only the frozen dedicated carrier with the real unique-binding owner derivation', () => {
   assert.doesNotThrow(() => check(files));
   assert.doesNotThrow(() =>

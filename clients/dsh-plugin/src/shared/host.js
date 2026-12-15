@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { remoteTasks } from './message-remote.js';
 import { fail, SHARED_RISK } from './protocol.js';
 import { executionSession, openSharedTask } from './task-context.js';
 import { memberFilePath, memberWorkspace } from './member-files.js';
@@ -168,6 +169,7 @@ export function installSharedHost(
     }
     disposers.push(
       installSharedMessageTool(ctx, {
+        messaging,
         settings: () => ({ messageTrust: ports.messageTrustConfig?.() }),
       }),
     );
@@ -194,6 +196,14 @@ export function installSharedHost(
     async refresh(peer) {
       return memberSessionIds(peer);
     },
+    async remoteTasks(peer, input) {
+      const action =
+        input?.action === 'cancel' ? 'session/cancel' : 'session/page';
+      await runtime.authorize(peer, action, input.sessionId);
+      const result = await remoteTasks(messaging, input.sessionId, input);
+      await runtime.authorize(peer, action, input.sessionId);
+      return result;
+    },
     async messagingSettings(peer, input) {
       if (!messaging) fail('common.unavailable');
       if (
@@ -201,9 +211,12 @@ export function installSharedHost(
         typeof input !== 'object' ||
         Array.isArray(input) ||
         Object.keys(input).some(
-          (key) => !['sessionId', 'enabled'].includes(key),
+          (key) => !['sessionId', 'enabled', 'receiveConsent'].includes(key),
         ) ||
         typeof input.sessionId !== 'string' ||
+        (input.enabled === true
+          ? input.receiveConsent !== 'remote-agent-v1'
+          : Object.hasOwn(input, 'receiveConsent')) ||
         (Object.hasOwn(input, 'enabled') && typeof input.enabled !== 'boolean')
       )
         fail('common.validation_failed');

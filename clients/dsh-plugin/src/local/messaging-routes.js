@@ -23,7 +23,7 @@ export function createMessagingRoutes(runtime) {
     try {
       if (req.method === 'GET' && action === 'snapshot')
         return send(200, await runtime.messagingUI(req).snapshot());
-      if (req.method !== 'POST' || action !== 'receive')
+      if (req.method !== 'POST' || !['remote', 'receive'].includes(action))
         return send(405, { code: 'common.validation_failed' });
       if (!runtime.checkCsrf(req))
         return send(403, { code: 'common.forbidden' });
@@ -44,6 +44,8 @@ export function createMessagingRoutes(runtime) {
       } catch {
         return send(400, { code: 'common.validation_failed' });
       }
+      if (action === 'remote')
+        return send(200, await runtime.messagingUI(req).remoteTasks(value));
       if (
         !value ||
         typeof value !== 'object' ||

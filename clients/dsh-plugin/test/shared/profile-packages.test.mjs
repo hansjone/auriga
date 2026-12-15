@@ -332,7 +332,8 @@ test(
       assert.equal(registry.resolveMeta(bare, base), null);
     const actual = registry.resolveMeta(module, base);
     assert.equal(actual.packageName, 'auriga-dsh');
-    assert.equal(actual.meta.clientPath, join(aurigaRoot, 'src/client.js'));
+    assert.equal(manifest.exports['./client'], './browser-entry.js');
+    assert.equal(actual.meta.clientPath, join(aurigaRoot, 'browser-entry.js'));
     assert.ok((await stat(actual.meta.clientPath)).isFile());
     assert.equal(
       registry.locatePkgJson(module, base).path,

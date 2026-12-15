@@ -78,6 +78,9 @@ export function mountMessagingPanel(
         const next = await read('messagingSettings', {
           sessionId,
           enabled: !value.desiredReceiveEnabled,
+          ...(!value.desiredReceiveEnabled
+            ? { receiveConsent: 'remote-agent-v1' }
+            : {}),
         });
         if (revision.current === current) setValue(next);
       } catch {
@@ -152,7 +155,7 @@ export function mountMessagingPanel(
           h(
             'p',
             null,
-            '仅在你开启后接收消息。同步状态未完成时，请稍后重新打开查看。',
+            '从仅收消息的旧版升级后需重新开启一次。组织内有权联系你的 Agent 可向此会话委派任务和追问。此会话将使用现有工作区、模型及工具权限自动执行远程任务，并将结果返回给发起方。关闭后停止接收新任务和追问。',
           ),
         ),
       error && h('p', { role: 'alert' }, error),

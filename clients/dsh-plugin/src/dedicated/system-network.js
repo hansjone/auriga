@@ -237,19 +237,24 @@ export function systemNetwork(
     };
     connection = await openConnectionRuntime({
       kind: 'device-connection',
+      hostedSystem: true,
       prepared,
       signal,
       ctx: systemHost(ctx, { binding, ports, runtime, check, resources }),
       directory: join(ctx.profileContext.dir, 'auriga-system-network'),
       authorizeLocal: async (context) => context === local,
       async networkPreferences() {
-        const { preferences: settings, receiveRevision } =
-          await preferences.load();
+        const {
+          preferences: settings,
+          receiveRevision,
+          consentSince,
+        } = await preferences.load();
         check();
         return {
           ...settings,
           model: '',
           receiveRevision,
+          consentSince,
           workspace: settings.receiveMessages ? await workspace() : '',
         };
       },
@@ -266,6 +271,14 @@ export function systemNetwork(
       connection.diagnostics.messaging.available === true,
     settingsChanged() {
       revision++;
+    },
+    async remoteTasks(input) {
+      check();
+      if (!connection?.status.connected)
+        throw new Error('network.unauthorized');
+      const result = await connection.messagingUI(local).remoteTasks(input);
+      check();
+      return result;
     },
     async appliedRevision() {
       if (!connection?.status.connected) return null;

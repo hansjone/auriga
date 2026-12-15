@@ -666,3 +666,34 @@ test(
     }
   },
 );
+
+test(
+  '共享浏览器转发新版授权时仍限制本人会话且拒绝额外参数',
+  { skip },
+  async (t) => {
+    const f = await fixture(t);
+    const a = await f.peer(0),
+      b = await f.peer(1);
+    const own = await f.host.create(a),
+      other = await f.host.create(b);
+    const settings = (sessionId, fields = {}) =>
+      f.browser.call(
+        a,
+        request('aurigaShared/messagingSettings', {
+          request: {
+            sessionId,
+            enabled: true,
+            receiveConsent: 'remote-agent-v1',
+            ...fields,
+          },
+        }),
+        new AbortController().signal,
+      );
+    assert.equal(
+      (await settings(own.sessionId)).value.desiredReceiveEnabled,
+      true,
+    );
+    await assert.rejects(settings(other.sessionId));
+    await assert.rejects(settings(own.sessionId, { owner: 'other' }));
+  },
+);

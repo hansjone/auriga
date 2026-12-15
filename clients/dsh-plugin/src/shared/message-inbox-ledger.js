@@ -86,6 +86,14 @@ export async function openSharedInboxLedger({
     if (
       !value ||
       value.version !== 1 ||
+      (value.remote !== undefined &&
+        (!value.remote ||
+          typeof value.remote.revision !== 'string' ||
+          !value.remote.revision ||
+          (value.remote.worker !== undefined &&
+            (typeof value.remote.worker?.taskId !== 'string' ||
+              typeof value.remote.worker?.target !== 'string')) ||
+          !Array.isArray(value.remote.rows))) ||
       canonical(value.authority) !== canonical(authority) ||
       !Number.isSafeInteger(value.state?.revision) ||
       value.state.revision < 0
@@ -136,9 +144,9 @@ export async function openSharedInboxLedger({
     checkDurable(body);
     return immutable(value);
   };
-  const current = (reducing = false) => {
+  const current = (localOnly = false) => {
     if (closed || failed) fail('common.unavailable');
-    if (!reducing) assertCurrent();
+    if (!localOnly) assertCurrent();
   };
   const unusedMailbox =
     mailbox.receiveEnabled === false &&
@@ -254,12 +262,12 @@ export async function openSharedInboxLedger({
     await handle.close();
     throw error;
   }
-  function update(mutate, fence = () => {}, reducing = false) {
+  function update(mutate, fence = () => {}, localOnly = false) {
     const work = tail.then(async () => {
-      current(reducing);
+      current(localOnly);
       fence();
       const draft = copy(state);
-      const result = mutate(draft.state);
+      const result = mutate(localOnly ? draft : draft.state);
       if (result && typeof result.then === 'function')
         fail('common.validation_failed');
       if (draft.state.revision !== state.state.revision)
@@ -268,10 +276,10 @@ export async function openSharedInboxLedger({
       draft.state.revision++;
       check(draft);
       try {
-        current(reducing);
+        current(localOnly);
         fence();
         await handle.commit(draft);
-        current(reducing);
+        current(localOnly);
         fence();
       } catch (error) {
         failed = true;
@@ -289,12 +297,50 @@ export async function openSharedInboxLedger({
     read: () => copy(state.state),
     assertAvailable: () => current(),
     update: (mutate, fence) => update(mutate, fence),
+    // The task projection shares the same atomic, identity-bound storage.
+    // Result watchers outlive a short-lived receive lease. They can only
+    // replace their own projection, never advance a cursor or grant receipt.
+    readRemote(revision, guard) {
+      current(true);
+      guard();
+      return state.remote?.revision === revision ? copy(state.remote.rows) : [];
+    },
+    writeRemote(revision, rows, guard) {
+      return update(
+        (draft) => {
+          // A new grant can hide old results, but cannot erase who owns
+          // this native session's prior remote context.
+          const owner = draft.remote?.worker;
+          const workers = rows.filter((row) => row.side === 'worker');
+          const worker =
+            owner ??
+            (workers.length
+              ? { taskId: workers[0].taskId, target: workers[0].target }
+              : undefined);
+          if (
+            rows.some((row) => row.sessionId !== binding.sessionId) ||
+            workers.some(
+              (row) =>
+                row.taskId !== worker.taskId || row.target !== worker.target,
+            )
+          )
+            fail('shared.binding_mismatch');
+          draft.remote = {
+            revision,
+            rows: copy(rows),
+            ...(worker ? { worker } : {}),
+          };
+        },
+        guard,
+        true,
+      );
+    },
     // Denial alone is safe even when the latest network observation expired.
     // Callers cannot supply a mutation or bypass authorization for other writes.
     fenceReceive: () =>
       update(
         (draft) => {
-          draft.bindings[registration.local].receiveMode = 'receive_none';
+          draft.state.bindings[registration.local].receiveMode = 'receive_none';
         },
         () => {},
         true,

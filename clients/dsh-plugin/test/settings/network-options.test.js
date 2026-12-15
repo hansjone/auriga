@@ -140,7 +140,7 @@ test('only the host system role grants editing and dedicated choices omit local 
 test('personal receive toggle keeps stored card while suppressing it in both responses', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'netcard-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const store = createNetworkPreferences(directory);
+  const store = createNetworkPreferences(directory, () => 'member');
   const original = await store.load();
   await store.save({
     revision: '',
@@ -151,10 +151,11 @@ test('personal receive toggle keeps stored card while suppressing it in both res
     },
   });
   const form = networkSettingsForm(store, ctx);
-  const { revision, preferences } = await form.load();
+  const { revision, preferences, receiveConsent } = await form.load();
   assert.equal(preferences.displayName, '');
   const saved = await form.save({
     revision,
+    receiveConsent,
     preferences: { ...preferences, receiveMessages: true },
   });
   assert.equal(saved.preferences.description, '');

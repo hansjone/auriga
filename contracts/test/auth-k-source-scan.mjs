@@ -163,6 +163,9 @@ function checkMessagingPanel(files, reject) {
     !code.includes(
       "constresult=awaitrpc.call('/api',scope+'/'+endpoint,{args:request===undefined?{}:scope==='aurigaDedicated'?request:{request},},signal,);",
     ) ||
+    !code.includes(
+      "enabled:!value.desiredReceiveEnabled,...(!value.desiredReceiveEnabled?{receiveConsent:'remote-agent-v1'}:{}),",
+    ) ||
     (source.match(/\brpc\b/g) ?? []).length !== 2 ||
     (source.match(/\bread\s*\(/g) ?? []).length !== 3 ||
     [...source.matchAll(/\bread\s*\(\s*(['"])([^'"]+)\1/g)]
@@ -174,6 +177,21 @@ function checkMessagingPanel(files, reject) {
     )
   )
     reject();
+
+  // 成员面板仅查询本会话或中止其中一轮。调用后仍需核实是同一个授权实例。
+  const member = withoutComments(files['shared/message-remote.js'] ?? '')
+    .replace(/\s+/g, '')
+    .replaceAll('"', "'");
+  for (const shape of [
+    "asyncpanel(input){if(input?.sessionId!==sessionId)fail('shared.binding_mismatch');",
+    "constresult=awaitmanager.panel(sessionId,input);if(manager!==get())fail('shared.binding_mismatch');",
+    "if(!messaging?.remoteFor||input?.sessionId!==sessionId)fail('shared.binding_mismatch');",
+    "!(input.action==='list'&&keys==='action,sessionId')",
+    "!(input.action==='cancel'&&keys==='action,roundId,sessionId,taskId'",
+    'constremote=awaitmessaging.remoteFor(sessionId);constresult=awaitremote.panel(input);',
+    "if((awaitmessaging.remoteFor(sessionId))!==remote)fail('shared.binding_mismatch');returnresult;",
+  ])
+    if (!member.includes(shape)) reject();
 }
 
 // This is a native browser carrier, not another platform credential client.
@@ -261,8 +279,20 @@ function checkSharedBrowserCarrier(files) {
     'constselected=awaitprepare(peer,envelope,false);',
     'constselected=awaitprepare(peer,envelope,true);',
     'constbinding=awaithost.create(peer,{});',
+    "if(!stream&&endpoint==='aurigaShared/remoteTasks'){exact(args,['request']);exact(args.request,['sessionId','action','taskId','roundId']);",
+    "!['list','cancel'].includes(args.request.action)",
+    "host.authorize(peer,args.request.action==='cancel'?'session/cancel':'session/page',args.request.sessionId,)",
+    'awaithost.remoteTasks(peer,selected.remote)',
+    "exact(args.request,['sessionId','enabled','receiveConsent']);",
   ])
     if (!native.includes(shape)) reject();
+  const host = compact(files['shared/host.js']);
+  for (const shape of [
+    "asyncremoteTasks(peer,input){constaction=input?.action==='cancel'?'session/cancel':'session/page';",
+    'awaitruntime.authorize(peer,action,input.sessionId);constresult=awaitremoteTasks(messaging,input.sessionId,input);awaitruntime.authorize(peer,action,input.sessionId);returnresult;',
+    "input.enabled===true?input.receiveConsent!=='remote-agent-v1':Object.hasOwn(input,'receiveConsent')",
+  ])
+    if (!host.includes(shape)) reject();
   for (const shape of [
     "constprefix='/auriga/shared/browser';",
     "[prefix+'/rpc',prefix+'/stream'].includes(path)",
@@ -294,9 +324,11 @@ function checkSharedBrowserCarrier(files) {
   // 2026-11-21 review (SHARED-AUTO-PRESET): agentPresets/list now forwards the
   // already-validated empty {args} envelope (Gateway rejects a missing one);
   // same endpoint, no new URL/header/transport/identity source.
+  // 远程任务沿用同源成员入口。新增的非流式查询和中止按会话核权，
+  // 原接收设置只有主动开启时可携带新授权版本。
   if (
     createHash('sha256').update(native).digest('hex') !==
-    '844744b3433eba894b47ce147190b9e0f7bbdd63718c88cf327104c16a39d4b0'
+    '78731ae8807698af2d6b9cc088b2953a268d58d6f485c51a2e946c899be87d6b'
   )
     reject();
   return true;
@@ -400,6 +432,11 @@ function checkDedicatedBrowserCarrier(files) {
     'awaitprepare(row,input,false);signal.throwIfAborted();',
     "constcurrent=awaitruntime.authorize(row.member,'session/page',sessionId,);",
     'awaitowns(row.member,sessionId);result={ok:true,value};',
+    "if(endpoint==='aurigaDedicated/remoteTasks'){if(stream||(!options.messaging&&!options.system))fail('common.unavailable');",
+    "!['list','cancel'].includes(args.action)",
+    "awaitowns(row.member,args.sessionId);awaitruntime.authorize(row.member,args.action==='cancel'?'session/cancel':'session/page',args.sessionId,);",
+    'constvalue=system?awaitsystem.remoteTasks(args):awaitremoteTasks(messaging,args.sessionId,args);awaitowns(row.member,args.sessionId);result={ok:true,value};',
+    "args.enabled===true?args.receiveConsent!=='remote-agent-v1':Object.hasOwn(args,'receiveConsent')",
     "awaitprepare(row,input,true);constworkspace=input.endpoint==='workspace/follow'?awaitrestoreWorkspace(row,signal):undefined;signal.throwIfAborted();",
     'constcreated=awaitruntime.create(row.member,ports.sessions,{agentPreset:preset.id,});',
     'forawait(letframeofsource){awaitcheck(row.member);signal.throwIfAborted();',
@@ -426,7 +463,7 @@ function checkDedicatedBrowserCarrier(files) {
     "runtime=createSharedRuntime({...options,ports,expectedMode:'dedicated',});",
     'resources=createDedicatedResources(ctx,{binding,',
     'host=createDedicatedHost(ctx,{runtime,ports,binding,resources,getmessaging(){returnmessaging;},getsystem(){returnsystem;},networkPreferences:preferences,',
-    'installSharedMessageTool(ctx,{settings,send:downstream.send})',
+    'messaging=createSharedMessageManager(ctx,{runtime,ports});disposers.push(installSharedMessageTool(ctx,{settings,send:downstream.send,messaging,}),',
     "ctx.on('connection/request',(_req,res)=>{res.writeHead(403,{'cache-control':'no-store'});res.end();})",
   ])
     if (!provider.includes(shape)) reject();
@@ -467,7 +504,7 @@ function checkDedicatedBrowserCarrier(files) {
     createHash('sha256').update(browser).digest('hex') !==
       '32dfe5b75152384b6851048f7a9ae92004c6147fa297226896c0efdee94a4185' ||
     createHash('sha256').update(host).digest('hex') !==
-      'cae0ffc724b649deaab532e544bee747752efdec9ef5798f8a92baf597f0490b'
+      '33d90cb1380099fc4a02faa7ac71f8effd42dc2be28414a5684cb823c0eaa3cd'
   )
     reject();
   return true;

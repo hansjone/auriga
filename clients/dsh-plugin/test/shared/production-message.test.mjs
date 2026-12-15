@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, generateKeyPairSync, sign } from 'node:crypto';
-import { setup, iso } from './message-fixture.mjs';
+import { iso } from './message-fixture.mjs';
 import { signingInput } from '../../src/network/trust/verifier.js';
 import { installSharedMessageTool } from '../../src/shared/message-tool.js';
+import { inboxFixture } from './inbox-fixture.mjs';
+import {
+  decodeRemote,
+  encodeRemote,
+} from '../../src/network/remote/protocol.js';
 import { fixture } from './production-message-fixture.mjs';
 test('manual join retries the signed message context without submitting a message', async (t) => {
   const f = fixture();
@@ -234,8 +239,11 @@ test('receive verifies original request id, real signature and page manifest, wi
   }
 });
 
-test('shared message tool uses the live Host call id and never exposes private submit details', async () => {
-  const f = setup();
+test('shared message tool uses the live Host call id and never exposes private submit details', async (t) => {
+  const f = inboxFixture();
+  t.after(() => f.close());
+  const receiver = await f.openReceiver();
+  await receiver.reconcile(true);
   let tool;
   const sent = [];
   f.ctx.tools = {
@@ -245,6 +253,12 @@ test('shared message tool uses the live Host call id and never exposes private s
     },
   };
   f.ctx.aurigaShared = {
+    messaging: {
+      remoteFor: async (id) => {
+        assert.equal(id, f.binding.sessionId);
+        return receiver.remote;
+      },
+    },
     downstream: {
       async send(...args) {
         sent.push(args);
@@ -255,11 +269,21 @@ test('shared message tool uses the live Host call id and never exposes private s
   installSharedMessageTool(f.ctx, { settings: () => f.settings });
   const execution = { ...f.task.execution, callId: 'actual-host-call' };
   const input = { to: 'aur1:2.41.9', body: { subtype: 'text', text: 'hello' } };
-  assert.deepEqual(await tool.execute(input, execution), {
-    status: 'request_submitted',
-  });
-  await tool.execute(input, execution);
-  assert.equal(sent[0][1].messageId, sent[1][1].messageId);
+  const sentTask = await tool.execute(input, execution);
+  assert.equal(sentTask.status, 'waiting');
+  assert.equal(sentTask.message_id, undefined);
+  assert.ok(sentTask.taskId && sentTask.roundId);
+  assert.deepEqual(await tool.execute(input, execution), sentTask);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(
+    { ...decodeRemote(sent[0][1].body) },
+    {
+      kind: 'request',
+      text: 'hello',
+      taskId: sentTask.taskId,
+      roundId: sentTask.roundId,
+    },
+  );
   assert.equal(sent[0][0], f.binding.sessionId);
   assert.deepEqual(sent[0][1].target, { realm: '2', node: '65', local: '9' });
   for (const args of [
@@ -272,7 +296,37 @@ test('shared message tool uses the live Host call id and never exposes private s
   await assert.rejects(
     tool.execute(input, { ...execution, agent: { ...f.agent } }),
   );
-  await f.contexts.close();
+  const follow = await tool.execute(
+    { taskId: sentTask.taskId, body: { subtype: 'text', text: '继续' } },
+    { ...execution, callId: 'follow' },
+  );
+  assert.equal(follow.taskId, sentTask.taskId);
+  assert.notEqual(follow.roundId, sentTask.roundId);
+  assert.notEqual(sent[0][1].messageId, sent[1][1].messageId);
+  const body = encodeRemote({
+    kind: 'completed',
+    taskId: follow.taskId,
+    roundId: follow.roundId,
+    text: '受托端答复',
+  });
+  const item = f.delivery();
+  item.message.body = body;
+  item.message.from.node = '65';
+  item.message.from.local = '9';
+  item.source_context.node = '65';
+  f.deliveries.push(item);
+  await receiver.pull();
+  const result = await tool.execute(
+    { action: 'get', taskId: follow.taskId },
+    execution,
+  );
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, '受托端答复');
+  assert.equal(
+    f.calls.some(([name]) => name === 'prompt'),
+    false,
+  );
+  assert.equal(sent.length, 2);
 });
 
 test('concurrent consumers join the same pending Begin ACK before issuing message capabilities', async () => {

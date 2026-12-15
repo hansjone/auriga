@@ -27,6 +27,33 @@ window.__ModuleLoader__.load({
     const ELEMENT = 'auriga-team-panel';
     const loadedPanels = new WeakMap();
     const zh = {
+      remoteAgents: '远程子 Agent',
+      remoteTask: '远程任务',
+      remoteRequest: '委派远程任务',
+      remoteList: '查看远程任务',
+      remoteGet: '读取远程结果',
+      remoteStop: '请求中止',
+      remoteIncoming: '受托执行',
+      remoteRound: '轮次',
+      remoteError: '暂时无法读取远程任务，请重试。',
+      remoteStopError: '未能确认中止请求，请先刷新状态。',
+      remoteResult: '远端答复',
+      remoteInspect: '查看调用详情',
+      remoteEmpty: '本会话没有远程任务',
+      remoteSending: '正在委派',
+      remoteWaiting: '等待接收',
+      remoteAccepted: '已接收',
+      remoteRunning: '执行中',
+      remoteStopping: '正在停止',
+      remoteCancelled: '已停止',
+      remoteCompleted: '已完成',
+      remoteFailed: '执行失败',
+      remoteUnknown: '结果待确认',
+      remoteErrorCall: '调用失败',
+      remoteRecorded: '已提交',
+      remoteAtCall: '调用时状态',
+      remoteTotal: '任务数',
+      remoteElapsed: '用时',
       updateAvailable: '新版本',
       updateRequired: '需要更新',
       updateDownloading: '下载中',
@@ -315,6 +342,33 @@ window.__ModuleLoader__.load({
       platformNeeded: '此功能需要平台身份。请先在“设置”登录平台或检查连接。',
     };
     const en = {
+      remoteAgents: 'Remote agents',
+      remoteTask: 'Remote task',
+      remoteRequest: 'Delegate a remote task',
+      remoteList: 'List remote tasks',
+      remoteGet: 'Read remote result',
+      remoteStop: 'Request stop',
+      remoteIncoming: 'Incoming task',
+      remoteRound: 'Round',
+      remoteError: 'Remote tasks are unavailable. Try again.',
+      remoteStopError: 'Stop request unconfirmed. Refresh the status first.',
+      remoteResult: 'Remote reply',
+      remoteInspect: 'Inspect call',
+      remoteEmpty: 'No remote tasks in this session',
+      remoteSending: 'Sending',
+      remoteWaiting: 'Awaiting receipt',
+      remoteAccepted: 'Received',
+      remoteRunning: 'Running',
+      remoteStopping: 'Stopping',
+      remoteCancelled: 'Stopped',
+      remoteCompleted: 'Completed',
+      remoteFailed: 'Failed',
+      remoteUnknown: 'Outcome unknown',
+      remoteErrorCall: 'Call failed',
+      remoteRecorded: 'Submitted',
+      remoteAtCall: 'Status at invocation',
+      remoteTotal: 'Tasks',
+      remoteElapsed: 'Elapsed',
       updateAvailable: 'New version',
       updateRequired: 'Update required',
       updateDownloading: 'Downloading',
@@ -796,6 +850,21 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-sidebar-update[data-ready]{--auriga-update-color:var(--dsw-alias-state-success-primary,#5f8f6a);border-color:color-mix(in srgb,var(--auriga-update-color) 48%,transparent);background:color-mix(in srgb,var(--auriga-update-color) 14%,transparent);font-weight:500}
 .auriga-sidebar-update[data-error]{--auriga-update-color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-secondary,CanvasText))}
 .auriga-sidebar-update[data-collapsed]{width:36px;max-width:none;padding:0}
+.auriga-remote-trigger,.auriga-remote-summary{font:inherit;background:transparent;color:var(--dsw-alias-label-secondary,inherit);border:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;border-radius:var(--dsw-radius-md,6px);font-size:13px;padding:3px 6px}
+.auriga-remote-trigger:hover,.auriga-remote-list summary:hover,.auriga-remote-summary:hover{background:var(--dsw-alias-interactive-bg-hover,transparent);color:var(--dsw-alias-label-primary,inherit)}
+.auriga-remote-list{min-width:0;max-height:min(64vh,560px);overflow:auto;overscroll-behavior:contain;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary,inherit)}
+.auriga-remote-list details+details{border-top:1px solid var(--dsw-alias-border-l4,currentColor)}
+.auriga-remote-list summary{cursor:pointer;padding:9px 4px}
+.auriga-remote-list small,.auriga-remote-call small{font-size:12px;color:var(--dsw-alias-label-tertiary,inherit);font-variant-numeric:tabular-nums}
+.auriga-remote-list section{padding:6px 8px 10px 16px;overflow-wrap:anywhere}
+.auriga-remote-line{display:flex;align-items:center;gap:9px;flex-wrap:wrap;overflow-wrap:anywhere}
+.auriga-remote-line>strong{font-weight:510;margin-inline-end:auto}
+.auriga-remote-list [role=alert],.auriga-remote-call [role=alert]{color:var(--dsw-alias-state-danger-primary,inherit)}
+.auriga-remote-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0 0;max-height:16em;overflow:auto;unicode-bidi:plaintext;user-select:text}
+.auriga-remote-call{font:inherit;font-size:13px;color:var(--dsw-alias-label-secondary,inherit);min-width:0;overflow-wrap:anywhere}
+.auriga-remote-call summary{cursor:pointer;padding:4px 0;user-select:none}
+.auriga-remote-call>div{padding:6px 12px;border-inline-start:2px solid var(--dsw-alias-border-l4,currentColor)}
+.auriga-remote-trigger:focus-visible,.auriga-remote-summary:focus-visible,.auriga-remote-call summary:focus-visible,.auriga-remote-list summary:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,currentColor);outline-offset:2px}
 .auriga-sidebar-update-label{overflow:hidden;text-overflow:ellipsis}
 .auriga-sidebar-update-spinner{box-sizing:border-box;width:12px;height:12px;flex:none;border:1px solid currentColor;border-right-color:transparent;border-radius:50%;animation:auriga-sidebar-update-spin 1s linear infinite}
 @keyframes auriga-sidebar-update-spin{to{transform:rotate(360deg)}}
@@ -7245,6 +7314,457 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               ),
             ),
           'auriga-shell: sidebar',
+        );
+        // The native external catalog is per activation. This session-scoped
+        // view folds follow-ups by the stable handle, never by target address.
+        const remoteStates = new Map([
+          ['sending', 'remoteSending'],
+          ['waiting', 'remoteWaiting'],
+          ['accepted', 'remoteAccepted'],
+          ['running', 'remoteRunning'],
+          ['stopping', 'remoteStopping'],
+          ['cancelled', 'remoteCancelled'],
+          ['completed', 'remoteCompleted'],
+          ['failed', 'remoteFailed'],
+          ['unknown', 'remoteUnknown'],
+          ['submitted', 'remoteRecorded'],
+          ['request_submitted', 'remoteRecorded'],
+          ['error', 'remoteErrorCall'],
+        ]);
+        const remoteActive = (row) =>
+          ['sending', 'waiting', 'accepted', 'running', 'stopping'].includes(
+            row.status,
+          );
+        const remoteStatus = (row) =>
+          t(remoteStates.get(row.status) ?? 'remoteUnknown');
+        const remoteResult = (row) =>
+          row.side !== 'worker' &&
+          ['completed', 'failed'].includes(row.status) &&
+          typeof row.text === 'string' &&
+          row.text &&
+          h(
+            'div',
+            { className: 'auriga-remote-text', dir: 'auto' },
+            h('small', null, t('remoteResult')),
+            h('br'),
+            row.text,
+          );
+        const remoteId = (value) =>
+          typeof value === 'string' &&
+          /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
+        const remoteAddress = (value) =>
+          typeof value === 'string' &&
+          /^aur1:(?:[1-9a-f][0-9a-f]{0,15}\.){1,2}(?:0|[1-9a-f][0-9a-f]{0,15})$/.test(
+            value,
+          );
+        function groupRemote(tasks) {
+          if (!Array.isArray(tasks)) throw failure();
+          const groups = new Map();
+          for (const row of tasks) {
+            if (
+              !remoteId(row?.taskId) ||
+              !remoteId(row.roundId) ||
+              !remoteAddress(row.target) ||
+              (row.side !== undefined &&
+                row.side !== 'parent' &&
+                row.side !== 'worker') ||
+              !remoteStates.has(row.status) ||
+              !Number.isFinite(row.created) ||
+              !Number.isFinite(row.updated)
+            )
+              continue;
+            const key =
+              (row.side === 'worker' ? 'worker' : 'parent') + row.taskId;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(row);
+          }
+          return [...groups.values()].sort(
+            (a, b) => b.at(-1).updated - a.at(-1).updated,
+          );
+        }
+        function remoteTime(row) {
+          const seconds = Math.max(
+            0,
+            Math.floor(
+              ((remoteActive(row) ? Date.now() : row.updated) - row.created) /
+                1000,
+            ),
+          );
+          return [
+            Math.floor(seconds / 60),
+            String(seconds % 60).padStart(2, '0'),
+          ].join(':');
+        }
+        const sharedHost = globalThis.__AURIGA_SHARED_BROWSER__;
+        async function remoteRead(input, signal, owner) {
+          if (dedicatedHost || sharedHost) {
+            const rpc = dedicatedHost
+              ? globalThis.__DSH_TRANSPORT__?.rpc
+              : sharedHost.rpc;
+            const result = await rpc.call(
+              '/api',
+              dedicatedHost
+                ? 'aurigaDedicated/remoteTasks'
+                : 'aurigaShared/remoteTasks',
+              { args: dedicatedHost ? input : { request: input } },
+              signal,
+            );
+            if (!result.ok) throw failure();
+            return groupRemote(result.value.tasks);
+          }
+          const state = statusChannels[shellStatusPath].get().value;
+          if (
+            !state?.loggedIn ||
+            !state.csrf ||
+            state.statusStale ||
+            state.account?.subject !== owner
+          )
+            throw failure();
+          const response = await fetch(
+            localURL('auriga/shell/messaging/remote'),
+            {
+              method: 'POST',
+              credentials: 'same-origin',
+              cache: 'no-store',
+              redirect: 'error',
+              signal,
+              headers: {
+                'content-type': 'application/json',
+                'X-Auriga-CSRF': state.csrf,
+              },
+              body: JSON.stringify(input),
+            },
+          );
+          if (!response.ok) throw failure();
+          return groupRemote((await response.json()).tasks);
+        }
+        function RemoteList({ sessionId, owner, revision, running }) {
+          const [groups, setGroups] = React.useState([]);
+          const [open, setOpen] = React.useState(false);
+          const [busy, setBusy] = React.useState('');
+          const [error, setError] = React.useState('');
+          const [refresh, bump] = React.useReducer((n) => n + 1, 0);
+          const pending = React.useRef();
+          const list = async (row) => {
+            if (pending.current?.write || disposed) return;
+            pending.current?.abort();
+            const request = new AbortController();
+            request.write = !!row;
+            pending.current = request;
+            controllers.add(request);
+            const timer = later(() => request.abort(), 6000);
+            if (row) setBusy(row.roundId);
+            try {
+              const result = await remoteRead(
+                {
+                  sessionId,
+                  ...(row
+                    ? {
+                        action: 'cancel',
+                        taskId: row.taskId,
+                        roundId: row.roundId,
+                      }
+                    : { action: 'list' }),
+                },
+                request.signal,
+                owner,
+              );
+              if (request.signal.aborted) throw failure();
+              if (!disposed && pending.current === request) {
+                setGroups(result);
+                setError('');
+              }
+            } catch {
+              if (!disposed && pending.current === request) {
+                setGroups([]);
+                setError(row ? 'remoteStopError' : 'remoteError');
+              }
+            } finally {
+              clearTimer(timer);
+              controllers.delete(request);
+              if (pending.current === request) {
+                pending.current = undefined;
+                if (!disposed) setBusy('');
+              }
+            }
+          };
+          React.useEffect(
+            () => () => {
+              const request = pending.current;
+              pending.current = undefined;
+              request?.abort();
+            },
+            [],
+          );
+          React.useEffect(() => {
+            void list();
+          }, [revision, running, open, refresh]);
+          const active = groups.some((rounds) => rounds.some(remoteActive));
+          React.useEffect(() => {
+            if (busy || !active) return;
+            const wake = () => {
+              if (!document.hidden && !pending.current) bump();
+            };
+            const timer = later(wake, open ? 2000 : 15000);
+            document.addEventListener('visibilitychange', wake);
+            return () => {
+              clearTimer(timer);
+              document.removeEventListener('visibilitychange', wake);
+            };
+          }, [open, busy, groups, active]);
+          if (!open && !groups.length && !revision) return null;
+          const close = () => setOpen(false);
+          return h(
+            React.Fragment,
+            null,
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'auriga-remote-trigger',
+                'aria-haspopup': 'dialog',
+                'aria-expanded': open,
+                onClick: () => setOpen(true),
+              },
+              active && HostStateDot && h(HostStateDot, { state: 'ongoing' }),
+              t('remoteAgents'),
+              groups.length ? String(groups.length) : null,
+            ),
+            open &&
+              h(
+                HostModal,
+                {
+                  open: true,
+                  onClose: close,
+                  title: t('remoteAgents'),
+                  closeLabel: t('dismiss'),
+                },
+                h(
+                  'div',
+                  { className: 'auriga-remote-list' },
+                  h(
+                    'div',
+                    { className: 'auriga-remote-line' },
+                    h(
+                      'strong',
+                      null,
+                      t('remoteTotal'),
+                      ' ',
+                      String(groups.length),
+                    ),
+                    h(
+                      Action,
+                      { disabled: !!busy, onClick: bump },
+                      t('refresh'),
+                    ),
+                  ),
+                  error && h('p', { role: 'alert' }, t(error)),
+                  !error && !groups.length && h('p', null, t('remoteEmpty')),
+                  groups.map((rounds) => {
+                    const latest = rounds.at(-1);
+                    const progress = rounds.find(remoteActive) ?? latest;
+                    return h(
+                      'details',
+                      { key: latest.taskId + latest.side },
+                      h(
+                        'summary',
+                        null,
+                        progress.side === 'worker' &&
+                          t('remoteIncoming') + ' · ',
+                        latest.target,
+                        ' · ',
+                        remoteStatus(progress),
+                        ' ',
+                        h(
+                          'small',
+                          null,
+                          '#' + latest.taskId.slice(0, 8),
+                          ' · ',
+                          t('remoteRound'),
+                          ' ',
+                          String(rounds.length),
+                        ),
+                      ),
+                      rounds.map((row, index) =>
+                        h(
+                          'section',
+                          { key: row.roundId },
+                          h(
+                            'div',
+                            { className: 'auriga-remote-line' },
+                            h(
+                              'strong',
+                              null,
+                              t('remoteRound'),
+                              ' ',
+                              String(index + 1),
+                              ' · ',
+                              remoteStatus(row),
+                            ),
+                            h(
+                              'small',
+                              null,
+                              t('remoteElapsed'),
+                              ' ',
+                              remoteTime(row),
+                            ),
+                            remoteActive(row) &&
+                              row.status !== 'stopping' &&
+                              h(
+                                Action,
+                                { disabled: !!busy, onClick: () => list(row) },
+                                t('remoteStop'),
+                              ),
+                          ),
+                          remoteResult(row),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+              ),
+          );
+        }
+        function RemoteHeader({ sessionId, useSessions, useSessionStatus }) {
+          const [shell] = useLocalStatus(
+            shellStatusPath,
+            15000,
+            !sharedHost && !dedicatedHost,
+          );
+          const revision = useSessions(
+            (state) =>
+              state.projectionsBySession[
+                sessionId
+              ]?.values?.subagentCatalog?.filter(
+                (entry) =>
+                  entry.mode === 'external' &&
+                  entry.label?.startsWith('Auriga '),
+              ).length ?? 0,
+          );
+          const running = useSessionStatus(
+            (status) => !!status.get(sessionId)?.running,
+          );
+          if (
+            !sessionId ||
+            (!sharedHost &&
+              !dedicatedHost &&
+              (!shell?.loggedIn || !shell.csrf || shell.statusStale))
+          )
+            return null;
+          const owner = shell?.account?.subject;
+          return h(RemoteList, {
+            key: JSON.stringify([
+              owner,
+              catalogGenerationOf(shell?.account),
+              sessionId,
+            ]),
+            sessionId,
+            owner,
+            revision,
+            running,
+          });
+        }
+        // Tool history is a snapshot only. Stopping a task always uses the
+        // authenticated live session view, never IDs from model output.
+        function RemoteCall({ phase, block, inspect }) {
+          const action = block.args?.action;
+          const title = t(
+            action === 'get'
+              ? 'remoteGet'
+              : action === 'list'
+                ? 'remoteList'
+                : action === 'cancel'
+                  ? 'remoteStop'
+                  : 'remoteRequest',
+          );
+          let data;
+          if (phase === 'result' && !block.isError) {
+            try {
+              data = JSON.parse(
+                block.content.find((b) => b.type === 'text')?.text,
+              );
+            } catch {
+              /* keep the native inspector */
+            }
+          }
+          const rows = (
+            Array.isArray(data?.tasks) ? data.tasks : [data]
+          ).filter(
+            (row) => row && remoteId(row.taskId) && remoteAddress(row.target),
+          );
+          const label =
+            phase !== 'result'
+              ? t('remoteRunning')
+              : rows.length === 1
+                ? remoteStatus(rows[0])
+                : rows.length || data?.status === 'ok'
+                  ? t('remoteTotal') + ' ' + rows.length
+                  : block.isError
+                    ? t('remoteErrorCall')
+                    : remoteStatus(data ?? {});
+          return h(
+            'details',
+            { className: 'auriga-remote-call' },
+            h(
+              'summary',
+              null,
+              title,
+              ' · ',
+              label,
+              rows.length === 1 ? ' · ' + rows[0].target : null,
+            ),
+            h(
+              'div',
+              null,
+              h('small', null, t('remoteAtCall')),
+              rows.map((row) =>
+                h(
+                  'div',
+                  { key: row.taskId + row.roundId },
+                  row.target,
+                  ' · ',
+                  remoteStatus(row),
+                  ' · #',
+                  row.taskId.slice(0, 8),
+                  remoteResult(row),
+                ),
+              ),
+              inspect &&
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'auriga-remote-summary',
+                    onClick: inspect,
+                  },
+                  t('remoteInspect'),
+                ),
+            ),
+          );
+        }
+        function registerRemote(options, component) {
+          effect(() => {
+            try {
+              return ctx.slots.inject(options.name, () =>
+                ctx.slots.register({ ...options, locale: NS }, component),
+              );
+            } catch {
+              /* Hosts without this optional seat keep native rendering. */
+            }
+          }, 'auriga-shell: ' + options.name);
+        }
+        if (HostModal)
+          registerRemote(
+            {
+              name: 'conversation.session.header.actions',
+              id: 'auriga-remote-agents',
+              order: 11,
+            },
+            RemoteHeader,
+          );
+        registerRemote(
+          { name: 'tool.call.toolview', key: 'auriga_send_message' },
+          RemoteCall,
         );
         // Public sidebar brand slots (single, root scope). A dynamically
         // registered occupant shadows the shipped brand; disposal restores it.

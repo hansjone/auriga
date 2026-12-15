@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { randomUUID } from 'node:crypto';
 import { createSharedMessageStore } from './message-storage.js';
 import { openSharedMessageReceiver } from './message-receiver.js';
 import { canonical, fail, validate } from './protocol.js';
@@ -36,9 +37,10 @@ export function createSharedMessageManager(
     (pending ??= (async () => {
       handle = await store.open();
       const saved = await handle.load();
-      state = saved ?? { version: 1, entries: {} };
+      state = saved ?? { version: 2, entries: {} };
+      const legacy = state.version === 1;
       if (
-        state.version !== 1 ||
+        (!legacy && state.version !== 2) ||
         !state.entries ||
         typeof state.entries !== 'object' ||
         Array.isArray(state.entries) ||
@@ -48,7 +50,17 @@ export function createSharedMessageManager(
       for (const [id, entry] of Object.entries(state.entries)) {
         validate('SessionBinding', entry.binding);
         if (
-          Object.keys(entry).sort().join(',') !== 'binding,enabled' ||
+          Object.keys(entry).sort().join(',') !==
+            (legacy
+              ? 'binding,enabled'
+              : 'binding,enabled,reset,revision,since') ||
+          (!legacy &&
+            (typeof entry.reset !== 'boolean' ||
+              typeof entry.revision !== 'string' ||
+              !/^[0-9a-f-]{36}$/.test(entry.revision) ||
+              (entry.enabled
+                ? !Number.isSafeInteger(entry.since) || entry.since < 1
+                : entry.since !== null))) ||
           id !== entry.binding.sessionId ||
           entry.binding.tenantId !== ports.options.tenantId ||
           entry.binding.physicalInstanceId !==
@@ -56,8 +68,21 @@ export function createSharedMessageManager(
           typeof entry.enabled !== 'boolean'
         )
           fail('common.unavailable');
+        // A v1 grant only covered messages. Persist a denial even if the
+        // original session is cold. Reset its mailbox before any new grant.
+        if (legacy)
+          state.entries[id] = {
+            binding: entry.binding,
+            enabled: false,
+            reset: true,
+            revision: randomUUID(),
+            since: null,
+          };
       }
-      if (saved === undefined) await handle.commit(state);
+      if (legacy || saved === undefined) {
+        state.version = 2;
+        await handle.commit(state);
+      }
       if (closed) fail('common.unavailable');
     })().catch(async (error) => {
       failed = true;
@@ -65,15 +90,33 @@ export function createSharedMessageManager(
       handle = undefined;
       throw error;
     }));
-  const change = (binding, enabled) => {
+  const change = (binding, enabled, resetRevision) => {
     const work = writes.then(async () => {
       await open();
       if (closed || failed) fail('common.unavailable');
+      // Keep validation inside the write queue. A slow enable must not
+      // overtake a later disable issued on the same session.
+      if (
+        enabled &&
+        !resetRevision &&
+        (canonical(await runtime.session(binding.sessionId)) !==
+          canonical(binding) ||
+          fenced(binding))
+      )
+        fail('shared.binding_mismatch');
+      const previous = intent(binding);
+      if (resetRevision && previous?.revision !== resetRevision) return;
+      if (!resetRevision && enabled && previous?.enabled) return;
       const draft = JSON.parse(JSON.stringify(state));
-      draft.entries[binding.sessionId] = {
-        binding: JSON.parse(canonical(binding)),
-        enabled,
-      };
+      draft.entries[binding.sessionId] = resetRevision
+        ? { ...previous, reset: false }
+        : {
+            binding: JSON.parse(canonical(binding)),
+            enabled,
+            reset: !enabled || (previous?.reset ?? true),
+            revision: randomUUID(),
+            since: enabled ? Date.now() : null,
+          };
       try {
         await handle.commit(draft);
         state = draft;
@@ -85,11 +128,24 @@ export function createSharedMessageManager(
     writes = work.catch(() => {});
     return work;
   };
-  const desired = (binding) => {
+  const intent = (binding) => {
     const found = state?.entries[binding.sessionId];
     return found && canonical(found.binding) === canonical(binding)
-      ? found.enabled
-      : false;
+      ? found
+      : undefined;
+  };
+  const desired = (binding) => intent(binding)?.enabled === true;
+  const granted = (entry) => {
+    const value = intent(entry.binding);
+    return value?.enabled &&
+      !value.reset &&
+      !entry.paused &&
+      !fenced(entry.binding) &&
+      !entry.controller.signal.aborted &&
+      !closed &&
+      !failed
+      ? value
+      : undefined;
   };
   const serial = (entry, operation) => {
     const work = entry.tail.then(operation);
@@ -150,6 +206,9 @@ export function createSharedMessageManager(
             scope,
             store: inboxStore?.(scope.context),
             assertCurrent: () => assert(entry),
+            isEnabled: () => !!granted(entry),
+            getRevision: () => granted(entry)?.revision,
+            consentSince: () => granted(entry)?.since,
           });
           assert(entry);
           entry.receiver = receiver;
@@ -186,9 +245,10 @@ export function createSharedMessageManager(
             local: entry.receiver.context.registration.local,
           })
         : null,
-      receiveEnabled: !entry?.paused && observed?.enabled === true,
+      receiveEnabled: !!entry && !!granted(entry) && observed?.enabled === true,
       desiredReceiveEnabled: want,
       pending:
+        !!intent(binding)?.reset ||
         !!observed?.pending ||
         want !== (observed?.enabled === true) ||
         !!entry?.paused,
@@ -197,12 +257,24 @@ export function createSharedMessageManager(
     };
   };
   const reconcile = async (entry) => {
-    const want = desired(entry.binding);
-    // Normal enabled polling must not rewrite receive_mode or increase the
-    // platform permission version. Only an explicit disable fences intake.
-    if (!want) await entry.receiver.fence();
-    entry.paused = false;
-    entry.last = await entry.receiver.reconcile(want, entry.controller.signal);
+    const value = intent(entry.binding);
+    if (!value?.enabled || value.reset) {
+      await entry.receiver.fence();
+      entry.paused = false;
+      entry.last = await entry.receiver.reconcile(
+        false,
+        entry.controller.signal,
+      );
+      if (entry.last?.enabled || entry.last?.pending)
+        fail('common.unavailable');
+      if (value?.reset)
+        await change(entry.binding, value.enabled, value.revision);
+    }
+    if (value?.enabled && granted(entry)?.revision === value.revision)
+      entry.last = await entry.receiver.reconcile(
+        true,
+        entry.controller.signal,
+      );
     entry.error = null;
     return view(entry.binding, entry);
   };
@@ -220,6 +292,7 @@ export function createSharedMessageManager(
           existing = entries.get(id);
         if (
           !preference?.enabled &&
+          !preference?.reset &&
           !existing?.last?.enabled &&
           !existing?.last?.pending &&
           !existing?.paused
@@ -231,7 +304,8 @@ export function createSharedMessageManager(
           const entry = await ensure(binding);
           await serial(entry, async () => {
             await reconcile(entry);
-            if (desired(binding)) await entry.receiver.pull();
+            if (granted(entry) && entry.last?.enabled && !entry.last.pending)
+              await entry.receiver.pull();
             entry.last = entry.receiver.snapshot();
             if (entry.receiver.failures().length)
               entry.error = 'common.unavailable';
@@ -279,12 +353,10 @@ export function createSharedMessageManager(
         !failed &&
         [...entries.values()].some(
           (entry) =>
+            !!granted(entry) &&
             entry.last?.enabled === true &&
             !entry.last.pending &&
-            !entry.error &&
-            !entry.paused &&
-            !entry.controller.signal.aborted &&
-            !fenced(entry.binding),
+            !entry.error,
         )
       );
     },
@@ -299,6 +371,22 @@ export function createSharedMessageManager(
     async register(binding) {
       const entry = await ensure(binding);
       return view(binding, entry).address;
+    },
+    // A model may call this during a turn held by the inbox. Never wait
+    // for that same inbox's serialized pump.
+    async remoteFor(sessionId) {
+      const binding = await runtime.session(sessionId);
+      const entry = entries.get(sessionId);
+      if (
+        !entry?.receiver?.remote ||
+        canonical(entry.binding) !== canonical(binding) ||
+        ctx.agents.get(sessionId) !== entry.agent ||
+        !granted(entry) ||
+        entry.receiver.snapshot()?.enabled !== true
+      )
+        fail('common.unavailable');
+      assert(entry);
+      return entry.receiver.remote;
     },
     async status(binding) {
       const entry = await ensure(binding);

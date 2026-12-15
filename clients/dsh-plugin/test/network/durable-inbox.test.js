@@ -1,5 +1,10 @@
 /* global structuredClone */
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
+import {
+  encodeRemote,
+  decodeRemote,
+} from '../../src/network/remote/protocol.js';
 import assert from 'node:assert/strict';
 import { formatAddress } from '../../src/network/host/address.js';
 import { createDurableInbox } from '../../src/network/durable/inbox.js';
@@ -238,6 +243,8 @@ async function fixture(t, options = {}) {
     assertCurrent() {},
     canReceive: options.canReceive,
     receiveVersion: options.receiveVersion,
+    remote: options.remote,
+    consentSince: options.consentSince,
     now: signer.now,
   });
   function delivery(seq = '1', local = '1') {
@@ -352,6 +359,161 @@ test('经验签的expired终态保存原证据并推进游标，不调用宿主�
   assert.equal(reopened.peek().durable.resumeCursor, '1');
   await reopened.close();
 });
+
+for (const hostedSystem of [false, true])
+  test(
+    (hostedSystem ? '托管总部' : '正式桌面') +
+      '入口把工具调用变为远程任务，签名结果只结算对应父任务',
+    async (t) => {
+      const policy = { enabled: true, revision: 'r1' };
+      const f = await fixture(t, { policy });
+      const time = f.now();
+      const ledger = {
+        ...f.ledger,
+        peek() {
+          const observed_at = new Date(time)
+              .toISOString()
+              .replace('.000Z', 'Z'),
+            valid_until = new Date(time + 30000)
+              .toISOString()
+              .replace('.000Z', 'Z');
+          return {
+            ...f.ledger.peek(),
+            sourceControl: {
+              entries: {
+                1: {
+                  head: 'source-1',
+                  observation: {
+                    observed_at,
+                    valid_until,
+                    witness_id: 'wit',
+                    source: {
+                      state: 'active',
+                      source_binding: 'source-1',
+                      expires_at: valid_until,
+                    },
+                    server_auth: {
+                      audience: { epoch: f.ready.epoch },
+                      channel_nonce: f.ready.channelNonce,
+                    },
+                  },
+                },
+              },
+              witnesses: {
+                wit: {
+                  request: {
+                    native_witness: {
+                      witness_id: 'wit',
+                      observed_at,
+                      valid_until,
+                    },
+                  },
+                },
+              },
+            },
+          };
+        },
+      };
+
+      let provider, receipt;
+      const seen = [];
+      if (!hostedSystem)
+        f.n.ctx.subagents = {
+          registerProvider(value) {
+            provider = value;
+            return () => {};
+          },
+          async startActivation({ request, signal }) {
+            receipt = await provider.start({ ...request, signal });
+            return receipt;
+          },
+        };
+      const m = createDeviceMessaging({
+        ctx: f.n.ctx,
+        hostedSystem,
+        ledger,
+        prepared: {
+          async submit(request) {
+            seen.push(request);
+            return Buffer.from(
+              JSON.stringify({
+                status: 'platform_stored',
+                message_id: 'stored',
+                thread_id: 'thread-1',
+              }),
+            );
+          },
+        },
+        networkPreferences: async () => ({
+          receiveMessages: policy.enabled,
+          receiveRevision: policy.revision,
+          consentSince: time - 10000,
+        }),
+        source: { async refresh() {} },
+        transport: f.transport,
+        ready: f.ready,
+        trust: f.trust,
+        signal: f.signal,
+        assertCurrent() {},
+        now: () => time,
+      });
+      t.after(async () => {
+        m.close();
+        await m.idle();
+      });
+      await m.start();
+      await m.idle();
+      const invoke = (input, callId) =>
+        f.tools
+          .get('auriga_send_message')
+          .execute(input, { agent: f.n.agents.get('session-a'), callId });
+      const out = await invoke(
+        {
+          target: formatAddress(peer('1')),
+          body: { subtype: 'text', text: '查版本' },
+        },
+        'first',
+      );
+      for (let i = 0; i < 30 && !seen.length; i++) await setImmediate();
+      assert.equal(seen.length, 1, JSON.stringify(out));
+      assert.equal(seen[0].intent, 'request');
+      const e = decodeRemote(seen[0].body);
+      assert.equal(e.taskId, out.taskId);
+      assert.equal(e.kind, 'request');
+      assert.equal(e.text, '查版本');
+      await setImmediate();
+      const item = f.delivery();
+      item.message.body = encodeRemote({
+        ...e,
+        kind: 'completed',
+        text: '版本 123',
+      });
+      item.message.thread_id = 'thread-1';
+      item.source_context.message_digest = digest(item.message);
+      f.deliveries.push(item);
+      f.head();
+      await m.idle();
+      const snapshot = await m.remoteTasks({
+        sessionId: 'session-a',
+        action: 'list',
+      });
+      assert.equal(
+        snapshot.tasks[0].status,
+        'completed',
+        JSON.stringify((await m.snapshot()).failures),
+      );
+      if (hostedSystem) assert.equal(receipt, undefined);
+      else {
+        assert.equal((await receipt.result).stopReason, 'completed');
+        assert.ok(!JSON.stringify(await receipt.result).includes('版本 123'));
+      }
+      assert.equal(
+        (await invoke({ action: 'get', taskId: out.taskId }, 'second')).text,
+        '版本 123',
+      );
+      assert.equal(f.n.calls.filter((x) => x[0] === 'prompt').length, 0);
+    },
+  );
 
 test('终态分页保留原resume且连续证据完成后才推进，不采用scan_after', async (t) => {
   const f = await fixture(t, { committedCursor: '2' });
@@ -1327,4 +1489,54 @@ test('消息结果丢失，超过一天后发送相同正文', async (t) => {
     m.close();
     await m.idle();
   }
+});
+
+test('签名委派只进一次原生请求，结果与中止走独立处理，不接受旧版正文或旧授权请求', async (t) => {
+  const seen = [];
+  const f = await fixture(t, {
+    remote: {
+      async accept(x) {
+        seen.push(x.event.kind);
+      },
+      async started(x) {
+        seen.push('started:' + x.requestId);
+      },
+    },
+    canReceive: async () => true,
+    receiveVersion: () => '2',
+    consentSince: async () => Date.parse('2026-10-24T23:50:00Z'),
+  });
+  const ids = { taskId: randomUUID(), roundId: randomUUID() };
+  async function submit(seq, kind, old = false) {
+    const d = f.delivery(String(seq));
+    d.message.created_at = old
+      ? '2026-10-20T00:00:00Z'
+      : '2026-10-24T23:55:00Z';
+    if (kind)
+      d.message.body = encodeRemote({
+        ...ids,
+        kind,
+        ...(['request', 'completed'].includes(kind)
+          ? { text: '仅共享最终答复' }
+          : {}),
+      });
+    d.source_context.message_digest = digest(d.message);
+    f.deliveries.push(d);
+    await f.inbox.pull();
+  }
+  await submit(1, 'request');
+  await submit(1, 'request');
+  await submit(2, 'completed');
+  await submit(3, 'cancel');
+  assert.deepEqual(seen, [
+    'request',
+    'started:recipient-1',
+    'completed',
+    'cancel',
+  ]);
+  await submit(4, null);
+  await submit(5, 'request', true);
+  assert.equal(f.n.calls.filter((v) => v[0] === 'prompt').length, 1);
+  assert.equal(f.requests.filter((v) => v.type === 'receipt').length, 3);
+  assert.equal(seen.length, 4);
 });

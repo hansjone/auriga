@@ -388,7 +388,8 @@ test(
       'file:///run/auriga/dedicated-profile.yml',
     );
     assert.equal(meta.packageName, 'auriga-dsh');
-    assert.equal(meta.meta.clientPath, join(aurigaRoot, 'src/client.js'));
+    assert.equal(manifest.exports['./client'], './browser-entry.js');
+    assert.equal(meta.meta.clientPath, join(aurigaRoot, 'browser-entry.js'));
   },
 );
 

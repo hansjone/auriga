@@ -1,26 +1,9 @@
 // @ts-nocheck
-import { Buffer } from 'node:buffer';
-import { createHash } from 'node:crypto';
-import { inputSchema, encoding } from '../generated/network/contract.js';
-import validateInput from '../generated/network/validate-input.js';
+import { remoteParameters } from '../network/remote/manager.js';
 import { formatAddress, parseAddressText } from '../network/host/address.js';
 import { snapshotInput } from '../network/tools/json-input.js';
-import { mapSendReceipt } from '../network/tools/send.js';
 import { executionSession } from './task-context.js';
 import { fail } from './protocol.js';
-
-/** A stable original v2 idempotency key from the public Host call identity. */
-function messageId(sessionId, callId) {
-  if (typeof callId !== 'string' || !callId || callId.length > 512) fail();
-  const bytes = createHash('sha256')
-    .update('Auriga.SharedMessage.Tool.v1\0' + sessionId + '\0' + callId)
-    .digest()
-    .subarray(0, 16);
-  bytes[6] = (bytes[6] & 15) | 128;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = bytes.toString('hex');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 
 /** Retry with the current native session and the same signed v2 context as send. */
 export function installSharedMessageJoinTool(ctx, join) {
@@ -50,71 +33,101 @@ export function installSharedMessageJoinTool(ctx, join) {
   });
 }
 
-/** Receive remains a trusted, durable background path. */
+/** Remote actions are bound to a real current member session. The historical
+ * "to" field is an alias for an explicit session target on this transport. */
 export function installSharedMessageTool(
   ctx,
   {
     settings,
+    messaging,
     send = (...args) => {
       if (!ctx.aurigaShared?.downstream?.send) fail('common.unavailable');
       return ctx.aurigaShared.downstream.send(...args);
     },
   },
 ) {
+  const parameters = JSON.parse(JSON.stringify(remoteParameters));
+  parameters.properties.to = parameters.properties.target;
+  delete parameters.properties.thread;
+  function normalize(raw) {
+    const input = snapshotInput(raw);
+    if (
+      !input ||
+      typeof input !== 'object' ||
+      Array.isArray(input) ||
+      Object.keys(input).some(
+        (key) => !Object.hasOwn(parameters.properties, key),
+      ) ||
+      (Object.hasOwn(input, 'target') && Object.hasOwn(input, 'to')) ||
+      Object.hasOwn(input, 'tasks')
+    )
+      fail('common.validation_failed');
+    const { to, ...request } = input;
+    if (Object.hasOwn(input, 'to') || Object.hasOwn(input, 'target')) {
+      const address = parseAddressText(
+        Object.hasOwn(input, 'to') ? to : input.target,
+        settings().messageTrust?.realm ?? null,
+      );
+      if (address.local === '0' || address.node === '0')
+        fail('common.validation_failed');
+      request.target = formatAddress(address);
+    }
+    return request;
+  }
+  function detach(args) {
+    const group =
+      args &&
+      typeof args === 'object' &&
+      Object.getOwnPropertyDescriptor(args, 'tasks');
+    if (!group) return normalize(args);
+    const values = group.value;
+    if (
+      !group.enumerable ||
+      !Array.isArray(values) ||
+      values.length < 1 ||
+      values.length > 8 ||
+      Reflect.ownKeys(values).length !== values.length + 1 ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(args)) ||
+      Reflect.ownKeys(args).some((k) => !['action', 'tasks'].includes(k))
+    )
+      fail('common.validation_failed');
+    const action = Object.getOwnPropertyDescriptor(args, 'action');
+    if (action && action.value !== 'delegate') fail('common.validation_failed');
+    return {
+      tasks: Array.from({ length: values.length }, (_, i) => {
+        const item = Object.getOwnPropertyDescriptor(values, i);
+        if (!item?.enumerable || item.value === undefined)
+          fail('common.validation_failed');
+        return normalize(item.value);
+      }),
+    };
+  }
   return ctx.tools.register({
     name: 'auriga_send_message',
-    description: '从当前已授权会话向 Auriga 会话地址发送消息',
-    parameters: {
-      type: 'object',
-      properties: {
-        to: JSON.parse(JSON.stringify(inputSchema.properties.target)),
-        body: JSON.parse(JSON.stringify(inputSchema.properties.body)),
-      },
-      required: ['to', 'body'],
-      additionalProperties: false,
-    },
+    description:
+      '向已开启接收的 Auriga 成员会话委派任务。使用完整会话地址，双方须开启接收网络消息。使用同一 taskId 追问、查询结果或取消。共享会话请主动查询结果，宿主自动回传，无需回信。',
+    parameters,
     output: {
       schema: { type: 'object', additionalProperties: true },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, execution) {
-      const input = snapshotInput(args);
+      const request = detach(args);
+      const id = executionSession(ctx, execution);
+      execution.signal?.throwIfAborted();
+      const owner = messaging ?? ctx.aurigaShared?.messaging;
+      if (!owner?.remoteFor) fail('common.unavailable');
+      const remote = await owner.remoteFor(id);
+      if (executionSession(ctx, execution) !== id || execution.signal?.aborted)
+        fail();
+      const result = await remote.execute(request, execution, send);
       if (
-        !input ||
-        typeof input !== 'object' ||
-        Object.keys(input).sort().join(',') !== 'body,to' ||
-        !validateInput({ target: input.to, body: input.body }) ||
-        Buffer.byteLength(JSON.stringify(input.body)) > encoding.maxBodyBytes
-      )
-        fail('common.validation_failed');
-      const sessionId = executionSession(ctx, execution);
-      const target = parseAddressText(
-        input.to,
-        settings().messageTrust?.realm ?? null,
-      );
-      if (target.node === '0' || target.local === '0')
-        fail('common.validation_failed');
-      if (execution.signal?.aborted) fail('common.unavailable');
-      const result = await send(
-        sessionId,
-        {
-          messageId: messageId(sessionId, execution.callId),
-          target: {
-            realm: target.realm,
-            node: target.node,
-            local: target.local,
-          },
-          body: input.body,
-        },
-        execution.signal,
-        execution,
-      );
-      if (
+        executionSession(ctx, execution) !== id ||
         execution.signal?.aborted ||
-        executionSession(ctx, execution) !== sessionId
+        (await owner.remoteFor(id)) !== remote
       )
         fail();
-      return mapSendReceipt(result);
+      return result;
     },
   });
 }

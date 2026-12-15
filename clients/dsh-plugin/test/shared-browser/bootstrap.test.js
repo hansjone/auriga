@@ -285,6 +285,11 @@ test(
       );
     });
     assert.equal(calls.at(-1).enabled, true);
+    assert.equal(calls.at(-1).receiveConsent, 'remote-agent-v1');
+    assert.match(
+      dom.window.document.body.textContent,
+      /重新开启一次.*自动执行远程任务/,
+    );
     assert.equal(button().textContent, '关闭接收');
     assert.equal(button().disabled, false);
     await act(async () => {
@@ -293,6 +298,7 @@ test(
       );
     });
     assert.equal(calls.at(-1).enabled, false);
+    assert.equal(Object.hasOwn(calls.at(-1), 'receiveConsent'), false);
     assert.ok(dom.window.document.body.textContent.includes('dsh:2/3/4'));
     await act(async () => {
       render.unmount();

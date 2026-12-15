@@ -12,6 +12,7 @@ import { u64 } from '../network/source-control/frames.js';
 import { registrationSession } from '../network/host/native/host-port.js';
 import { MailboxError } from '../network/durable/client.js';
 import { canonical, fail, same, validate, verifyToken } from './protocol.js';
+import { decodeRemote } from '../network/remote/protocol.js';
 import { createTurnAdmission } from './turn-admission.js';
 
 /** Compose the documented DSH Host APIs with the node-owned W/IAM/N relay. */
@@ -569,6 +570,56 @@ export function createProductionSharedPorts(
           assertCurrent() {
             guard();
             latest.check();
+          },
+          // Each automatic response is owned by a finite background operation.
+          // A completed turn or receive-only token cannot authorize a send.
+          sendEvent({ messageId, target, body }, check) {
+            const event = decodeRemote(body);
+            if (
+              !event ||
+              ![
+                'running',
+                'completed',
+                'failed',
+                'cancelled',
+                'cancel',
+              ].includes(event.kind)
+            )
+              fail('common.validation_failed');
+            return run(async () => {
+              check();
+              guard();
+              const execution = { agent, signal: active.parent.signal };
+              const capability = await begin(
+                binding,
+                execution,
+                ['message.send'],
+                'auriga.shared.message',
+                active.parent,
+              );
+              try {
+                check();
+                return await message(
+                  'send',
+                  {
+                    tenantId: binding.tenantId,
+                    sessionId: binding.sessionId,
+                    taskId: tasks.get(execution).id,
+                    capability,
+                    messageId,
+                    target,
+                    body,
+                    signal: execution.signal,
+                  },
+                  (context) => {
+                    accept(context);
+                    check();
+                  },
+                );
+              } finally {
+                await finish(binding, execution);
+              }
+            });
           },
           async request(frame, expectedType, callerSignal) {
             guard();

@@ -99,6 +99,7 @@ async function fixture(http, options = {}) {
         'Promise.resolve(mailModule)',
       ),
     {
+      ...options.runtime,
       overviewModule,
       settingsModule,
       mailModule,
@@ -165,6 +166,7 @@ async function fixture(http, options = {}) {
     throw new Error(name);
   });
   const slots = new Map();
+  let remoteKey;
   let dictionaries;
   const ctx = {
     locale: {
@@ -178,6 +180,7 @@ async function fixture(http, options = {}) {
     slots: {
       inject: (_name, fn) => fn(),
       register: (options, component) => {
+        if (options.name === 'tool.call.toolview') remoteKey = options.key;
         slots.set(options.name, component);
         return () => {
           if (slots.get(options.name) === component) {
@@ -336,6 +339,22 @@ async function fixture(http, options = {}) {
     hasAccountLauncher: () => slots.has('settings.launcher'),
     hasSettingsSection: () => slots.has('settings.section'),
     renderMain: () => renderSurface('main', slots.get('main')),
+    remoteKey,
+    remoteTool: (props) => shallow(slots.get('tool.call.toolview'), props),
+    async renderRemote() {
+      const header = await renderSurface(
+        'remote-header',
+        slots.get('conversation.session.header.actions'),
+        {
+          sessionId: 'parent',
+          useSessions: (select) => select({ projectionsBySession: {} }),
+          useSessionStatus: (select) => select(new Map()),
+        },
+      );
+      return header
+        ? renderSurface(header.props.key, header.type, header.props)
+        : null;
+    },
     async renderMail() {
       const home = all(await this.renderMain()).find(
         (node) => node.type?.name === 'MailHome',
@@ -370,6 +389,221 @@ async function fixture(http, options = {}) {
     },
   };
 }
+const remoteTask = (n, status, overrides = {}) => ({
+  taskId: '10000000-0000-4000-8000-000000000000',
+  roundId: String(n).padStart(8, '0') + '-0000-4000-8000-000000000000',
+  target: 'aur1:1.2.a',
+  side: 'parent',
+  created: 1,
+  updated: 61001,
+  status,
+  ...overrides,
+});
+test('remote header folds follow-ups per handle, stops one round and isolates foreign output', async (t) => {
+  const requests = [];
+  const tasks = [
+    remoteTask(1, 'completed', { text: '<b>结果</b>' }),
+    remoteTask(2, 'running'),
+    remoteTask(3, 'completed', {
+      side: 'worker',
+      taskId: '20000000-0000-4000-8000-000000000000',
+      text: 'hidden-local-answer',
+    }),
+  ];
+  const f = await fixture(
+    async (url, init) => {
+      if (String(url).endsWith('/status'))
+        return {
+          ok: true,
+          json: async () => ({
+            loggedIn: true,
+            csrf: 'test-token',
+            account: { subject: 'owner' },
+          }),
+        };
+      assert.equal(new URL(url).pathname, '/auriga/shell/messaging/remote');
+      assert.equal(init.method, 'POST');
+      assert.equal(init.headers['X-Auriga-CSRF'], 'test-token');
+      const input = JSON.parse(init.body);
+      requests.push(input);
+      if (input.action === 'cancel')
+        tasks[1] = { ...tasks[1], status: 'stopping' };
+      return {
+        ok: true,
+        json: async () => ({ tasks: JSON.parse(JSON.stringify(tasks)) }),
+      };
+    },
+    { visible: true, controlTimeouts: true },
+  );
+  t.after(f.close);
+  const trigger = await f.renderRemote();
+  assert.match(text(trigger), /远程子 Agent 2/);
+  all(trigger)
+    .find((n) => n.props?.className === 'auriga-remote-trigger')
+    .props.onClick();
+  const open = await f.renderRemote();
+  assert.equal(all(open).filter((n) => n.type === 'details').length, 2);
+  assert.equal(all(open).filter((n) => n.type === 'section').length, 3);
+  assert.match(text(open), /1:01/);
+  assert.match(text(open), /<b>结果<\/b>/);
+  assert.ok(
+    !all(open).some((n) => n.type === 'b' || n.props?.dangerouslySetInnerHTML),
+  );
+  assert.doesNotMatch(text(open), /hidden-local-answer/);
+  const stop = all(open).find(
+    (n) => n.type?.name === 'Action' && text(n) === '请求中止',
+  );
+  await stop.props.onClick();
+  const next = await f.renderRemote();
+  assert.match(text(next), /正在停止/);
+  assert.doesNotMatch(text(next), /已停止/);
+  assert.deepEqual(requests.at(-1), {
+    sessionId: 'parent',
+    action: 'cancel',
+    taskId: tasks[1].taskId,
+    roundId: tasks[1].roundId,
+  });
+  assert.equal(requests.filter((v) => v.action === 'cancel').length, 1);
+  assert.deepEqual(requests[0], { sessionId: 'parent', action: 'list' });
+});
+test('malformed historical rows cannot hide a healthy task or offer stop actions', async (t) => {
+  const calls = [];
+  const live = remoteTask(4, 'running', { target: 'aur1:2.0' });
+  const tasks = [
+    remoteTask(1, 'running', { target: 'invalid-address' }),
+    remoteTask(2, 'running', { target: 'aur1:1.00.a' }),
+    remoteTask(3, 'running', { target: 'aur1:0.1.a' }),
+    live,
+    remoteTask(5, 'running', { side: 'other' }),
+    remoteTask(6, 'running', { taskId: 'broken' }),
+    null,
+    remoteTask(7, 'completed', { target: 'aur1:0.0', text: 'broken-output' }),
+  ];
+  const f = await fixture(
+    async (url, init) => {
+      if (String(url).endsWith('/status'))
+        return {
+          ok: true,
+          json: async () => ({
+            loggedIn: true,
+            csrf: 'test',
+            account: { subject: 'owner' },
+          }),
+        };
+      calls.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ tasks }) };
+    },
+    { visible: true, controlTimeouts: true },
+  );
+  t.after(f.close);
+  const trigger = await f.renderRemote();
+  assert.match(text(trigger), /远程子 Agent 1/);
+  all(trigger)
+    .find((n) => n.props?.className === 'auriga-remote-trigger')
+    .props.onClick();
+  const open = await f.renderRemote();
+  assert.equal(all(open).filter((n) => n.type === 'section').length, 1);
+  assert.match(text(open), /aur1:2\.0/);
+  assert.doesNotMatch(text(open), /broken-output/);
+  const stop = all(open).filter(
+    (n) => n.type?.name === 'Action' && text(n) === '请求中止',
+  );
+  assert.equal(stop.length, 1);
+  await stop[0].props.onClick();
+  assert.deepEqual(calls.at(-1), {
+    sessionId: 'parent',
+    action: 'cancel',
+    taskId: live.taskId,
+    roundId: live.roundId,
+  });
+});
+test('remote tool history is read only and scoped to auriga_send_message', async (t) => {
+  const f = await fixture(undefined, { locale: 'en' });
+  t.after(f.close);
+  assert.equal(f.remoteKey, 'auriga_send_message');
+  const result = f.remoteTool({
+    phase: 'result',
+    block: {
+      args: { action: 'get' },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(
+            remoteTask(1, 'completed', { text: '<em>Done</em>' }),
+          ),
+        },
+      ],
+    },
+  });
+  assert.match(text(result), /Read remote result/);
+  assert.match(text(result), /Completed/);
+  assert.match(text(result), /<em>Done<\/em>/);
+  assert.ok(
+    !all(result).some(
+      (n) => n.type === 'button' || n.props?.dangerouslySetInnerHTML,
+    ),
+  );
+  const failed = f.remoteTool({
+    phase: 'result',
+    block: {
+      isError: true,
+      content: [{ type: 'text', text: 'private detail' }],
+    },
+  });
+  assert.match(text(failed), /Call failed/);
+  assert.doesNotMatch(text(failed), /private detail/);
+});
+test('remote session unavailable after sign-out does not request a list', async (t) => {
+  const calls = [];
+  const f = await fixture(async (url) => {
+    calls.push(String(url));
+    return { ok: true, json: async () => ({ loggedIn: false }) };
+  });
+  t.after(f.close);
+  assert.equal(await f.renderRemote(), null);
+  assert.ok(!calls.some((p) => p.endsWith('/messaging/remote')));
+});
+for (const scope of ['aurigaShared', 'aurigaDedicated']) {
+  test(
+    'remote session uses ' +
+      scope +
+      ' RPC without falling through to desktop HTTP',
+    async (t) => {
+      const calls = [];
+      const rpc = {
+        call: async (channel, name, input) => {
+          calls.push([channel, name, JSON.parse(JSON.stringify(input))]);
+          return { ok: true, value: { tasks: [remoteTask(1, 'completed')] } };
+        },
+      };
+      const f = await fixture(
+        async () => {
+          throw new Error('unexpected desktop request');
+        },
+        {
+          runtime:
+            scope === 'aurigaDedicated'
+              ? {
+                  __DSH_TRANSPORT__: { rpc },
+                  __AURIGA_DEDICATED_BROWSER__: { inbox() {} },
+                }
+              : { __AURIGA_SHARED_BROWSER__: { rpc, installMessaging() {} } },
+        },
+      );
+      t.after(f.close);
+      assert.match(text(await f.renderRemote()), /远程子 Agent 1/);
+      const request = { sessionId: 'parent', action: 'list' };
+      assert.deepEqual(calls, [
+        [
+          '/api',
+          scope + '/remoteTasks',
+          { args: scope === 'aurigaDedicated' ? request : { request } },
+        ],
+      ]);
+    },
+  );
+}
+
 test('a missing Home module does not block Team reconnect', async (t) => {
   const calls = [];
   const f = await fixture(
