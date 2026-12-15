@@ -876,15 +876,17 @@ test('local connection state drives the real shell entry and system address sett
       tabs[3].click();
       await flush();
       await flush();
-      const start = [...main.root.querySelectorAll('button')].find(
-        (b) => b.textContent === '在会话中使用 Team 工具',
+      const team = main.root.querySelector('#auriga-panel-team');
+      assert.match(team.textContent, /Team 群聊暂未开放/);
+      assert.doesNotMatch(
+        team.textContent,
+        /在会话中使用 Team 工具|auriga_list_endpoints/,
       );
-      // Team tools render only with a connected platform; otherwise the tab
-      // shows the platform state and the next step instead of a dead button.
-      assert.equal(!!start, connected, main.root.textContent);
       assert.match(
-        main.root.textContent,
-        connected ? /平台已连接/ : /已登录，平台连接不可用.*前往设置/,
+        team.textContent,
+        connected
+          ? /云平台已连接.*前往邮件/
+          : /云平台未连接.*重新连接.*前往设置/,
       );
       main.close();
       settings.close();
@@ -1563,14 +1565,12 @@ test('Team availability follows the live authenticated shell without reloading b
     const overview = main.root.querySelector('#auriga-panel-overview');
     const assertState = (connected, state, overviewState = state) => {
       assert.equal(team.hidden, false);
-      assert.equal(
-        [...team.querySelectorAll('button')].some(
-          (button) =>
-            button.textContent === '在会话中使用 Team 工具' && !button.disabled,
-        ),
-        connected,
+      assert.match(team.textContent, /Team 群聊暂未开放/);
+      assert.doesNotMatch(
+        team.textContent,
+        /在会话中使用 Team 工具|auriga_list_endpoints/,
       );
-      // Overview uses status chips; Team keeps the platformBlocked copy.
+      assert.equal(team.textContent.includes('云平台已连接'), connected);
       assert.match(overview.textContent, overviewState);
       assert.match(team.textContent, state);
     };
@@ -1589,13 +1589,13 @@ test('Team availability follows the live authenticated shell without reloading b
       },
     };
     const connected = { ...signedIn, connected: true, communication: 'ready' };
-    assertState(false, /未登录平台/, /云平台.*未连接/);
+    assertState(false, /云平台未连接.*重新连接/, /云平台.*未连接/);
     await update(response(200, signedIn));
     assert.equal(overview.querySelector('img'), null);
     assert.doesNotMatch(overview.textContent, /Alice/);
     assertState(
       false,
-      /已登录，平台连接不可用/,
+      /云平台未连接.*重新连接/,
       /云平台.*已保留平台身份，连接未就绪/,
     );
     await update(response(200, connected));
@@ -1604,17 +1604,17 @@ test('Team availability follows the live authenticated shell without reloading b
     assert.match(overview.textContent, /消息网络未就绪/);
     for (const communication of ['idle', 'connecting', undefined]) {
       await update(response(200, { ...connected, communication }));
-      assertState(false, /Team暂未开放/, /云平台.*已连接/);
+      assertState(true, /Team 群聊暂未开放/, /云平台.*已连接/);
       assert.doesNotMatch(overview.textContent, /已认证，Team 通信未就绪/);
     }
     await update(response(200, { ...connected, communication: 'unavailable' }));
-    assertState(false, /Team暂未开放/, /云平台.*已连接/);
+    assertState(true, /Team 群聊暂未开放/, /云平台.*已连接/);
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
     await update(
       response(200, { ...status, platform: 'revoked', connected: true }),
     );
-    assertState(false, /平台登录已过期/, /云平台.*需要重新验证平台身份/);
+    assertState(false, /需要重新验证平台身份/, /云平台.*需要重新验证平台身份/);
     assert.equal(overview.querySelector('img'), null);
     await update(response(200, connected));
     assertState(true, /平台已连接/, /云平台.*已连接/);
@@ -1623,7 +1623,7 @@ test('Team availability follows the live authenticated shell without reloading b
     await update(response(503, {}));
     assertState(true, /平台已连接/, /云平台.*已连接/);
     await update(response(503, {}));
-    assertState(false, /平台不可达/, /云平台/);
+    assertState(false, /云平台状态未知/, /云平台/);
     assert.equal(bootstraps, 1);
   } finally {
     main.close();

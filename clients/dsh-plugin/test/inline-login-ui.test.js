@@ -371,17 +371,22 @@ async function fixture(http, options = {}) {
   };
 }
 test('a missing Home module does not block Team reconnect', async (t) => {
+  const calls = [];
   const f = await fixture(
-    async () => ({
-      ok: true,
-      json: async () => ({
-        configured: true,
-        brokerAvailable: true,
-        loggedIn: true,
-        connected: false,
-        csrf: 'test-csrf',
-      }),
-    }),
+    async (url, init) => {
+      if (new URL(url).pathname === '/auriga/shell/command')
+        calls.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        json: async () => ({
+          configured: true,
+          brokerAvailable: true,
+          loggedIn: true,
+          connected: false,
+          csrf: 'test-csrf',
+        }),
+      };
+    },
     { homeFailure: true },
   );
   t.after(() => f.close());
@@ -391,6 +396,10 @@ test('a missing Home module does not block Team reconnect', async (t) => {
   );
   assert.match(text(team), /重新连接/);
   assert.doesNotMatch(text(team), /状态未知/);
+  await all(team)
+    .find((n) => n.type?.name === 'Action' && text(n) === '重新连接')
+    .props.onClick();
+  assert.deepEqual(calls, [{ action: 'reconnect' }]);
 });
 for (const action of ['reconnect', 'retry_local_uac']) {
   test(

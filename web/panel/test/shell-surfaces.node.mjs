@@ -1336,14 +1336,14 @@ test('shared status polling debounces timeouts and fences explicit denial', asyn
     await flush();
     const team = () =>
       main.root.querySelector('#auriga-panel-team').textContent;
-    assert.match(team(), /auriga_list_endpoints/);
+    assert.match(team(), /云平台已连接/);
     outcome = 'timeout';
     for (let failure = 1; failure <= 3; failure++) {
       host.expire(4000);
       host.expire(5000);
       await flush();
       assert.equal(reads, failure + 1);
-      assert.equal(team().includes('auriga_list_endpoints'), failure < 3);
+      assert.equal(team().includes('云平台已连接'), failure < 3);
       assert.equal(suspensions, 0);
     }
     outcome = 'denied';
@@ -1353,7 +1353,7 @@ test('shared status polling debounces timeouts and fences explicit denial', asyn
     outcome = 'ok';
     host.expire(4000);
     await flush();
-    assert.match(team(), /auriga_list_endpoints/);
+    assert.match(team(), /云平台已连接/);
     outcome = 'forbidden';
     host.expire(4000);
     await flush();
