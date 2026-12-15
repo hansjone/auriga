@@ -277,6 +277,7 @@ window.__ModuleLoader__.load({
       teamIntro: '未来可在同一个会话中与多位团队成员协作。',
       teamMail: '前往邮件',
       cloudOff: '云平台未连接',
+      cloudUnknown: '云平台状态未知',
       cloudOn: '云平台已连接',
       cloudBusy: '正在重新连接…',
       cloudFailed: '未能重新连接，请检查平台设置或稍后重试。',
@@ -587,6 +588,7 @@ window.__ModuleLoader__.load({
         'Collaborate with multiple team members in one conversation when this feature becomes available.',
       teamMail: 'Open mail',
       cloudOff: 'Cloud disconnected',
+      cloudUnknown: 'Cloud status unknown',
       cloudOn: 'Cloud connected',
       cloudBusy: 'Reconnecting…',
       cloudFailed: 'Could not reconnect. Check platform settings or try again.',
@@ -1118,6 +1120,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-cloud-body p{max-width:380px;margin:9px auto 0;line-height:1.8;font-size:14px;color:var(--dsw-alias-label-secondary,inherit);text-wrap:balance}
 .auriga-cloud-body .auriga-cloud-foot{justify-content:center;margin-top:22px}
 .auriga-cloud-foot button{min-height:34px;min-width:96px}
+.auriga-shell .auriga-cloud-foot button.auriga-primary{background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-state-business-primary,#2563eb));border-color:transparent;color:var(--dsw-alias-label-primary-foreground,white)}
+.auriga-shell .auriga-cloud-foot button.auriga-primary:hover{filter:brightness(.94)}
 @media(max-height:540px),(max-width:540px){.auriga-cloud-body svg.auriga-cloud-art{width:min(164px,100%)}.auriga-cloud-body{padding:14px 0}.auriga-cloud-body h2{font-size:19px}}
 .auriga-blocked{max-width:520px;margin:32px auto;padding:24px 26px;border:1px solid var(--auriga-line);border-radius:var(--auriga-radius-lg);background:var(--dsw-alias-bg-layer-2,transparent);box-shadow:var(--auriga-shadow-card);display:flex;flex-direction:column;gap:12px}
 .auriga-blocked p{margin:0;color:var(--dsw-alias-label-secondary,inherit);font-size:13px}
@@ -6258,6 +6262,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         function useCloudView() {
           const [View, setView] = React.useState(null);
           const [loadFailed, setLoadFailed] = React.useState(false);
+          const [fallback, setFallback] = React.useState(null);
           React.useEffect(() => {
             let live = true;
             import(localURL('auriga/shell-ui/overview.js?view=home'))
@@ -6266,13 +6271,20 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   setView(() => module.createOverviewUI(React));
               })
               .catch(() => {
-                if (live && !disposed) setLoadFailed(true);
+                if (!live || disposed) return;
+                setLoadFailed(true);
+                // Cloud actions must still work if only the Home module failed.
+                import(localURL('auriga/settings/ui.js'))
+                  .then((module) => {
+                    if (live && !disposed) setFallback(module);
+                  })
+                  .catch(() => {});
               });
             return () => {
               live = false;
             };
           }, []);
-          return { View, loadFailed };
+          return { View, loadFailed, connectionUI: View ?? fallback };
         }
         function OverviewHome({
           shell,
@@ -6689,7 +6701,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (nativeDesktop && !desktop?.required) void readNativeInventory();
           }, [nativeDesktop, !!desktop?.required, nativeMine]);
           const platform = platformView(phase.boot, local ? shell : undefined);
-          const { View, loadFailed } = useCloudView();
+          const { View, loadFailed, connectionUI } = useCloudView();
           const [connecting, setConnecting] = React.useState(false);
           const inFlight = React.useRef(false);
           const catalogSession =
@@ -6876,8 +6888,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           };
 
           const cloud =
-            local && View
-              ? View.platformConnectionView(shell, !!localProfile(uac, shell))
+            local && connectionUI
+              ? connectionUI.platformConnectionView(
+                  shell,
+                  !!localProfile(uac, shell),
+                )
               : null;
           const configured = platform.kind !== 'unconfigured';
           const cloudAction = local && configured ? cloud?.action : null;
@@ -6966,7 +6981,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     'platformAwaiting',
                     'platformDisconnected',
                   ].includes(cloud.label)
-                ? View.platformConnectionLabel(
+                ? connectionUI.platformConnectionLabel(
                     cloud.label,
                     ctx.locale.getLocale().active,
                   )
@@ -6989,7 +7004,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       ? 'cloudOn'
                       : connecting
                         ? 'cloudBusy'
-                        : 'cloudOff',
+                        : local &&
+                            (!cloud || cloud.label === 'connectionUnknown')
+                          ? 'cloudUnknown'
+                          : 'cloudOff',
                   ),
                 ),
               ),

@@ -7,6 +7,7 @@ import { createLocalUacIdentity } from '../src/local/uac/session.js';
 import { createUacRoutes } from '../src/local/uac/routes.js';
 import vm from 'node:vm';
 import * as overviewModule from '../src/shell/overview.js';
+import * as settingsModule from '../src/settings/ui.js';
 import * as mailModule from '../src/shell/mail.js';
 import { setImmediate } from 'node:timers';
 import { JSDOM } from 'jsdom';
@@ -85,7 +86,13 @@ async function fixture(http, options = {}) {
     )
       .replaceAll(
         "import(localURL('auriga/shell-ui/overview.js?view=home'))",
-        'Promise.resolve(overviewModule)',
+        options.homeFailure
+          ? 'Promise.reject(new Error())'
+          : 'Promise.resolve(overviewModule)',
+      )
+      .replaceAll(
+        "import(localURL('auriga/settings/ui.js'))",
+        'Promise.resolve(settingsModule)',
       )
       .replaceAll(
         "import(localURL('auriga/shell-ui/mail.js?view=mail'))",
@@ -93,6 +100,7 @@ async function fixture(http, options = {}) {
       ),
     {
       overviewModule,
+      settingsModule,
       mailModule,
       window: dom.window,
       document: dom.window.document,
@@ -362,6 +370,28 @@ async function fixture(http, options = {}) {
     },
   };
 }
+test('a missing Home module does not block Team reconnect', async (t) => {
+  const f = await fixture(
+    async () => ({
+      ok: true,
+      json: async () => ({
+        configured: true,
+        brokerAvailable: true,
+        loggedIn: true,
+        connected: false,
+        csrf: 'test-csrf',
+      }),
+    }),
+    { homeFailure: true },
+  );
+  t.after(() => f.close());
+  (await f.renderMain()).props.onTabChange('team');
+  const team = all(await f.renderMain()).find(
+    (n) => n.props.id === 'auriga-panel-team',
+  );
+  assert.match(text(team), /重新连接/);
+  assert.doesNotMatch(text(team), /状态未知/);
+});
 for (const action of ['reconnect', 'retry_local_uac']) {
   test(
     'cloud pages use Settings action once and keep the active page: ' + action,
