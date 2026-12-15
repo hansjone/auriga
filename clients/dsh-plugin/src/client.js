@@ -42,6 +42,9 @@ window.__ModuleLoader__.load({
       agentLocalHint: '向本地子 Agent 发送指令',
       remoteSteered: '补充指令已提交',
       remoteAnswered: '回答已提交',
+      remoteAskAnswered: '已回答',
+      remoteAskUnanswered: '未获回答',
+      remoteDownloaded: '已下载',
       remoteTextLimit: '内容过长，请缩短后再发送。',
       remoteSendError: '未能确认送达，请核对任务进度后再决定是否重发。',
       remoteReason: '原因',
@@ -396,6 +399,9 @@ window.__ModuleLoader__.load({
       agentLocalHint: 'Send instructions to the local subagent',
       remoteSteered: 'Instructions submitted',
       remoteAnswered: 'Reply submitted',
+      remoteAskAnswered: 'Answered',
+      remoteAskUnanswered: 'No answer received',
+      remoteDownloaded: 'Downloaded',
       remoteTextLimit: 'Shorten your message before sending.',
       remoteSendError:
         'Delivery unconfirmed. Check progress before sending again.',
@@ -8196,6 +8202,26 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         // Tool history is a snapshot only. Stopping a task always uses the
         // authenticated live session view, never IDs from model output.
+        function remoteCallStatus(action, data) {
+          if (action === 'ask') {
+            if (data?.status === 'answered') return t('remoteAskAnswered');
+            if (data?.status === 'unanswered') return t('remoteAskUnanswered');
+          }
+          if (data && !Object.hasOwn(data, 'status')) {
+            if (action === 'attach' && isFile(data)) return t('remoteRecorded');
+            if (
+              action === 'download' &&
+              typeof data.name === 'string' &&
+              data.name &&
+              typeof data.data === 'string' &&
+              data.data.length > 0 &&
+              data.data.length % 4 === 0 &&
+              /^[A-Za-z0-9+/]+={0,2}$/.test(data.data)
+            )
+              return t('remoteDownloaded');
+          }
+          return remoteStatus(data ?? {});
+        }
         function RemoteCall({ phase, block, inspect }) {
           const action = block.args?.action;
           const title = t(callTitles.get(action) ?? 'remoteRequest');
@@ -8223,7 +8249,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   ? t('remoteTotal') + ' ' + rows.length
                   : block.isError
                     ? t('remoteErrorCall')
-                    : remoteStatus(data ?? {});
+                    : remoteCallStatus(action, data);
           return h(
             'details',
             { className: 'auriga-remote-call' },

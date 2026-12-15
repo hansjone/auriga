@@ -925,6 +925,58 @@ test('remote tool history is read only and scoped to auriga_send_message', async
   assert.match(text(failed), /Call failed/);
   assert.doesNotMatch(text(failed), /private detail/);
 });
+test('remote tool history distinguishes questions and file operations without rendering their payload', async (t) => {
+  const meta = {
+    name: 'private-report.txt',
+    size: 3,
+    id: 'a'.repeat(64),
+    sha256: 'c'.repeat(64),
+  };
+  const payload = { name: meta.name, data: 'YWJj' };
+  for (const locale of ['zh', 'en']) {
+    const f = await fixture(undefined, { locale });
+    t.after(f.close);
+    const label = (action, data, isError = false) => {
+      const result = f.remoteTool({
+        phase: 'result',
+        block: {
+          args: { action },
+          isError,
+          content: [{ type: 'text', text: JSON.stringify(data) }],
+        },
+      });
+      assert.doesNotMatch(text(result), /private|YWJj/);
+      assert.ok(
+        !all(result).some((n) => n.type === 'button' || n.type === 'a'),
+      );
+      return text(result);
+    };
+    const zh = locale === 'zh';
+    assert.match(
+      label('ask', { status: 'answered', text: 'private reply' }),
+      zh ? /已回答/ : /Answered/,
+    );
+    assert.match(
+      label('ask', { status: 'unanswered' }),
+      zh ? /未获回答/ : /No answer received/,
+    );
+    assert.match(label('attach', meta), zh ? /已提交/ : /Submitted/);
+    assert.match(label('download', payload), zh ? /已下载/ : /Downloaded/);
+    assert.match(
+      label('download', { ...payload, status: 'error' }),
+      zh ? /调用失败/ : /Call failed/,
+    );
+    assert.match(label('attach', meta, true), zh ? /调用失败/ : /Call failed/);
+    for (const [action, data] of [
+      ['attach', payload],
+      ['download', meta],
+      ['download', { ...payload, data: '!' }],
+      ['get', { status: 'answered' }],
+    ]) {
+      assert.match(label(action, data), zh ? /结果待确认/ : /Outcome unknown/);
+    }
+  }
+});
 test('remote session unavailable after sign-out does not request a list', async (t) => {
   const calls = [];
   const f = await fixture(async (url) => {
