@@ -32,6 +32,52 @@ const native = 'shared-browser/native.js';
 const handler = 'shared-browser/plugin.js';
 const check = (sources) => checkPlatformMigration(broker, operations, sources);
 
+test('AUTH-K 共享任务只允许当前成员查询和中止自己的轮次，开启须重授', () => {
+  const member = 'shared/message-remote.js';
+  const host = 'shared/host.js';
+  assert.doesNotThrow(() => check(files));
+  for (const [file, before, after] of [
+    [native, "['list', 'cancel']", "['list', 'cancel', 'execute']"],
+    [
+      native,
+      'host.remoteTasks(peer, selected.remote)',
+      'host.remoteTasks(peer, args)',
+    ],
+    [
+      host,
+      "input?.action === 'cancel' ? 'session/cancel'",
+      "input?.action === 'cancel' ? 'session/page'",
+    ],
+    [host, 'await runtime.authorize(peer, action, input.sessionId);', ''],
+    [
+      host,
+      'await runtime.authorize(peer, action, input.sessionId);\n      return result;',
+      'return result;',
+    ],
+    [member, 'input?.sessionId !== sessionId', 'false'],
+    [
+      member,
+      '!messaging?.remoteFor || input?.sessionId !== sessionId',
+      '!messaging?.remoteFor',
+    ],
+    [member, "'action,roundId,sessionId,taskId'", "'action,sessionId,taskId'"],
+    [
+      member,
+      'if ((await messaging.remoteFor(sessionId)) !== remote)',
+      'if (false)',
+    ],
+    [panel, "receiveConsent: 'remote-agent-v1'", 'receiveConsent: true'],
+    [host, "input.receiveConsent !== 'remote-agent-v1'", 'false'],
+  ]) {
+    assert.ok(files[file].includes(before), before);
+    assert.throws(
+      () => check({ ...files, [file]: files[file].replace(before, after) }),
+      /shared browser/,
+      before,
+    );
+  }
+});
+
 test('AUTH-K recognizes only the actual fixed native browser composition while allowing unrelated UI edits', () => {
   assert.doesNotThrow(() => check(files));
   assert.doesNotThrow(() =>
