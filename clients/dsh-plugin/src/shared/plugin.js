@@ -21,6 +21,8 @@ export const inject = [
   'shellEnv',
   'sessions',
   'sessionPersistence',
+  'sessionController',
+  'workspaceRegistry',
   'agents',
   'llm',
   'aurigaSharedPorts',

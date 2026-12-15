@@ -5,6 +5,7 @@ import { fixture } from './production-message-fixture.mjs';
 import { iso } from './message-fixture.mjs';
 import { createMemoryLedgerStore } from '../../src/network/host/store.js';
 import { openSharedMessageReceiver } from '../../src/shared/message-receiver.js';
+import { encodeRemote } from '../../src/network/remote/protocol.js';
 import { digest } from '../../src/network/trust/verifier.js';
 
 /** Real production ports + formal v2 signatures + original DurableInbox and
@@ -70,7 +71,8 @@ export function inboxFixture(options = {}) {
         'accepted',
         'persisted acceptance must precede wire receipt',
       );
-      assert.ok(f.calls.some(([name]) => name === 'persistence-flush'));
+      if (JSON.parse(record.delivery.message.body.text).kind === 'request')
+        assert.ok(f.calls.some(([name]) => name === 'persistence-flush'));
       await options.receipt?.(frame);
       committed = frame.mail_seq;
       mailbox.committedCursor = committed;
@@ -92,7 +94,11 @@ export function inboxFixture(options = {}) {
     } else if (frame.type === 'fetch') {
       const items = deliveries
         .filter((item) => BigInt(item.mail_seq) > BigInt(frame.resume_cursor))
-        .map((item) => f.seal(structuredClone(item), frame.request_id));
+        .map((item) => {
+          const copy = structuredClone(item);
+          copy.source_context.message_digest = digest(copy.message);
+          return f.seal(copy, frame.request_id);
+        });
       await options.items?.(items);
       const head = deliveries.at(-1)?.mail_seq ?? '0';
       mailbox.headSeq = head;
@@ -143,7 +149,14 @@ export function inboxFixture(options = {}) {
         local: f.registration.local,
         type: 'session',
       },
-      body: { subtype: 'text', text: '真实持久接收测试正文' },
+      body: encodeRemote({
+        kind: 'request',
+        taskId: randomUUID(),
+        roundId: randomUUID(),
+        text: '真实持久接收测试正文',
+      }),
+      thread_id: randomUUID(),
+      created_at: iso(f.state.now + 1000),
       expires_at: iso(f.state.now + 120_000),
     };
     const seq = String(deliveries.length + 1);
@@ -172,12 +185,16 @@ export function inboxFixture(options = {}) {
     };
   };
   const receivers = new Set();
+  const revision = randomUUID();
   const open = async (assertCurrent) => {
     const scope = await f.ports.openMessageInbox(f.binding);
     const receiver = await openSharedMessageReceiver(f.ctx, {
       scope,
       store,
       assertCurrent,
+      isEnabled: () => true,
+      getRevision: () => revision,
+      consentSince: () => f.state.now - 1000,
     });
     receivers.add(receiver);
     return receiver;

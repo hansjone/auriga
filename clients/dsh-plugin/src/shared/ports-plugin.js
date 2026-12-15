@@ -13,6 +13,9 @@ export const provide = 'aurigaSharedPorts';
 export const inject = [
   'webServer',
   'sessions',
+  'sessionPersistence',
+  'workspaceRegistry',
+  'sessionController',
   'agents',
   'tools',
   'typertGateway',

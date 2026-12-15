@@ -3,13 +3,21 @@ import { randomUUID } from 'node:crypto';
 import { createNativeHostPort } from '../network/host/native/host-port.js';
 import { createDurableInbox } from '../network/durable/inbox.js';
 import { openSharedInboxLedger } from './message-inbox-ledger.js';
+import { createMemberRemote } from './message-remote.js';
 import { fail } from './protocol.js';
 
 /** Compose the existing durable inbox with current K authorization and the
  * public native HostPort. Pulling never manufactures a prompt/receipt result. */
 export async function openSharedMessageReceiver(
   ctx,
-  { scope, store, assertCurrent = () => {} },
+  {
+    scope,
+    store,
+    assertCurrent = () => {},
+    isEnabled = () => false,
+    getRevision = () => undefined,
+    consentSince = () => undefined,
+  },
 ) {
   const run = scope.run
     ? (operation) => scope.run(operation)
@@ -50,7 +58,17 @@ export async function openSharedMessageReceiver(
         request: (frame, expected, signal) =>
           scope.request(frame, expected, signal),
       };
+      const remote = createMemberRemote(ctx, {
+        scope,
+        ledger,
+        assertCurrent,
+        isEnabled,
+        getRevision,
+      });
       const inbox = createDurableInbox({
+        remote,
+        receiveVersion: remote.version,
+        consentSince: async () => consentSince(),
         ctx,
         ledger,
         host,
@@ -76,6 +94,7 @@ export async function openSharedMessageReceiver(
       return {
         context,
         ledger,
+        remote,
         snapshot: () => {
           assertCurrent();
           return scope.run ? { ...last } : (inbox.snapshot()[0] ?? { ...last });
@@ -113,15 +132,21 @@ export async function openSharedMessageReceiver(
             current();
             await inbox.recover();
             current();
+            await remote.resume();
             await inbox.pull();
             current();
           });
         },
         async fence() {
-          await ledger.fenceReceive();
+          try {
+            await remote.revoke();
+          } finally {
+            await ledger.fenceReceive();
+          }
         },
         async close() {
           try {
+            remote.dispose();
             await ledger.close();
           } finally {
             await scope.close();
