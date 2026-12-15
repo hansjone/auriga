@@ -151,6 +151,36 @@ function checkSharedNodeRelay(files, dedicatedBrowser = false) {
       );
 }
 
+// Both hosted callers share the same finite argument and permission table.
+// Local child controls and submission are never browser carrier operations.
+function checkRemoteAction(files, reject) {
+  const source = files['shared/remote-action.js'] ?? '';
+  const policy = withoutComments(source)
+    .replace(/\s+/g, '')
+    .replaceAll('"', "'");
+  for (const shape of [
+    "import{fail}from'./protocol.js';exportfunctionremoteAction(input){",
+    "const{sessionId,action,taskId,roundId}=input??{};constkeys=Object.keys(input??{}).sort().join(',');",
+    "if(typeofsessionId!=='string'||!sessionId)fail('common.validation_failed');",
+    "if(action==='list'&&keys==='action,sessionId')return'session/page';",
+    "if(typeoftaskId!=='string'||!taskId||typeofroundId!=='string'||!roundId)fail('common.validation_failed');",
+    "if(action==='cancel'&&keys==='action,roundId,sessionId,taskId')return'session/cancel';",
+    "if(action==='download'&&keys==='action,artifactId,roundId,sessionId,taskId'&&typeofinput.artifactId==='string'&&/^[a-f0-9]{64}$/.test(input.artifactId))return'session/page';",
+    "if(typeofinput.text==='string'&&input.text.trim()&&input.text.length<=2048&&((action==='steer'&&keys==='action,roundId,sessionId,taskId,text')||(action==='answer'&&keys==='action,questionId,roundId,sessionId,taskId,text'&&typeofinput.questionId==='string'&&input.questionId)))return'session/prompt';",
+    "returnfail('common.validation_failed');}",
+  ])
+    if (!policy.includes(shape)) reject();
+  // Keep the literal field names intact and reject extra branches even when
+  // all the approved fragments remain. Only Git line endings may differ.
+  if (
+    createHash('sha256')
+      .update(source.replaceAll('\r\n', '\n'))
+      .digest('hex') !==
+    '28be7840b303a1eaa5961d012422fc34823e3330de8edc83506dd6a8a3b6b594'
+  )
+    reject();
+}
+
 function checkMessagingPanel(files, reject) {
   const source = withoutComments(
     files['shared-browser/message-panel.js'] ?? '',
@@ -178,20 +208,22 @@ function checkMessagingPanel(files, reject) {
   )
     reject();
 
-  // 成员面板仅查询本会话或中止其中一轮。调用后仍需核实是同一个授权实例。
+  checkRemoteAction(files, reject);
+  // 查询、下载、中止和问答均绑定原会话。调用后仍需核实同一个授权实例。
   const member = withoutComments(files['shared/message-remote.js'] ?? '')
     .replace(/\s+/g, '')
     .replaceAll('"', "'");
   for (const shape of [
     "asyncpanel(input){if(input?.sessionId!==sessionId)fail('shared.binding_mismatch');",
     "constresult=awaitmanager.panel(sessionId,input);if(manager!==get())fail('shared.binding_mismatch');",
-    "if(!messaging?.remoteFor||input?.sessionId!==sessionId)fail('shared.binding_mismatch');",
-    "!(input.action==='list'&&keys==='action,sessionId')",
-    "!(input.action==='cancel'&&keys==='action,roundId,sessionId,taskId'",
-    'constremote=awaitmessaging.remoteFor(sessionId);constresult=awaitremote.panel(input);',
-    "if((awaitmessaging.remoteFor(sessionId))!==remote)fail('shared.binding_mismatch');returnresult;",
+    "import{remoteAction}from'./remote-action.js';",
+    'exportasyncfunctionremoteTasks(messaging,sessionId,input){' +
+      "if(!messaging?.remoteFor||input?.sessionId!==sessionId)fail('shared.binding_mismatch');" +
+      'remoteAction(input);constremote=awaitmessaging.remoteFor(sessionId);constresult=awaitremote.panel(input);' +
+      "if((awaitmessaging.remoteFor(sessionId))!==remote)fail('shared.binding_mismatch');returnresult;}",
   ])
     if (!member.includes(shape)) reject();
+  if ((member.match(/remoteAction/g) ?? []).length !== 2) reject();
 }
 
 // This is a native browser carrier, not another platform credential client.
@@ -279,20 +311,24 @@ function checkSharedBrowserCarrier(files) {
     'constselected=awaitprepare(peer,envelope,false);',
     'constselected=awaitprepare(peer,envelope,true);',
     'constbinding=awaithost.create(peer,{});',
-    "if(!stream&&endpoint==='aurigaShared/remoteTasks'){exact(args,['request']);exact(args.request,['sessionId','action','taskId','roundId']);",
-    "!['list','cancel'].includes(args.request.action)",
-    "host.authorize(peer,args.request.action==='cancel'?'session/cancel':'session/page',args.request.sessionId,)",
+    "import{remoteAction}from'../shared/remote-action.js';",
+    "if(!stream&&endpoint==='aurigaShared/remoteTasks'){exact(args,['request']);constpermission=remoteAction(args.request);" +
+      'return{endpoint,remote:args.request,check:()=>host.authorize(peer,permission,args.request.sessionId),};}',
     'awaithost.remoteTasks(peer,selected.remote)',
     "exact(args.request,['sessionId','enabled','receiveConsent']);",
   ])
     if (!native.includes(shape)) reject();
   const host = compact(files['shared/host.js']);
   for (const shape of [
-    "asyncremoteTasks(peer,input){constaction=input?.action==='cancel'?'session/cancel':'session/page';",
-    'awaitruntime.authorize(peer,action,input.sessionId);constresult=awaitremoteTasks(messaging,input.sessionId,input);awaitruntime.authorize(peer,action,input.sessionId);returnresult;',
+    "import{remoteAction}from'./remote-action.js';",
+    "import{remoteTasks}from'./message-remote.js';",
+    'asyncremoteTasks(peer,input){constaction=remoteAction(input);' +
+      'awaitruntime.authorize(peer,action,input.sessionId);constresult=awaitremoteTasks(messaging,input.sessionId,input);awaitruntime.authorize(peer,action,input.sessionId);returnresult;}',
     "input.enabled===true?input.receiveConsent!=='remote-agent-v1':Object.hasOwn(input,'receiveConsent')",
   ])
     if (!host.includes(shape)) reject();
+  if (count(host, /remoteAction/g) !== 2 || count(host, /remoteTasks/g) !== 3)
+    reject();
   for (const shape of [
     "constprefix='/auriga/shared/browser';",
     "[prefix+'/rpc',prefix+'/stream'].includes(path)",
@@ -324,11 +360,11 @@ function checkSharedBrowserCarrier(files) {
   // 2026-11-21 review (SHARED-AUTO-PRESET): agentPresets/list now forwards the
   // already-validated empty {args} envelope (Gateway rejects a missing one);
   // same endpoint, no new URL/header/transport/identity source.
-  // 远程任务沿用同源成员入口。新增的非流式查询和中止按会话核权，
+  // 远程任务沿用同源成员入口。非流式查询、下载、中止和问答按会话核权，
   // 原接收设置只有主动开启时可携带新授权版本。
   if (
     createHash('sha256').update(native).digest('hex') !==
-    '78731ae8807698af2d6b9cc088b2953a268d58d6f485c51a2e946c899be87d6b'
+    '823e5a1cf0af348c714cb9f04d2a4310fa3d19eb3a2335c23bba787af7841b46'
   )
     reject();
   return true;
@@ -432,9 +468,9 @@ function checkDedicatedBrowserCarrier(files) {
     'awaitprepare(row,input,false);signal.throwIfAborted();',
     "constcurrent=awaitruntime.authorize(row.member,'session/page',sessionId,);",
     'awaitowns(row.member,sessionId);result={ok:true,value};',
-    "if(endpoint==='aurigaDedicated/remoteTasks'){if(stream||(!options.messaging&&!options.system))fail('common.unavailable');",
-    "!['list','cancel'].includes(args.action)",
-    "awaitowns(row.member,args.sessionId);awaitruntime.authorize(row.member,args.action==='cancel'?'session/cancel':'session/page',args.sessionId,);",
+    "import{remoteAction}from'../shared/remote-action.js';",
+    "if(endpoint==='aurigaDedicated/remoteTasks'){if(stream||(!options.messaging&&!options.system))fail('common.unavailable');" +
+      'constargs=input.payload.args;constpermission=remoteAction(args);awaitowns(row.member,args.sessionId);awaitruntime.authorize(row.member,permission,args.sessionId);return;}',
     'constvalue=system?awaitsystem.remoteTasks(args):awaitremoteTasks(messaging,args.sessionId,args);awaitowns(row.member,args.sessionId);result={ok:true,value};',
     "args.enabled===true?args.receiveConsent!=='remote-agent-v1':Object.hasOwn(args,'receiveConsent')",
     "awaitprepare(row,input,true);constworkspace=input.endpoint==='workspace/follow'?awaitrestoreWorkspace(row,signal):undefined;signal.throwIfAborted();",
@@ -504,7 +540,7 @@ function checkDedicatedBrowserCarrier(files) {
     createHash('sha256').update(browser).digest('hex') !==
       '32dfe5b75152384b6851048f7a9ae92004c6147fa297226896c0efdee94a4185' ||
     createHash('sha256').update(host).digest('hex') !==
-      '33d90cb1380099fc4a02faa7ac71f8effd42dc2be28414a5684cb823c0eaa3cd'
+      'c188d3b31f6274b73ae0317094df413ce5269f4014d5f1772df8ff0b93544657'
   )
     reject();
   return true;
