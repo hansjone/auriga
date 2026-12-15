@@ -460,9 +460,16 @@ export function createDeviceMessaging(options) {
                   (v) => v.hostSessionId === n.id,
                 );
                 if (!b) throw new Error('network.local_registration_required');
+                const sourceGrant = receivePolicy?.state_version;
                 const checkSource = () => {
                   current();
                   n.check();
+                  if (
+                    remote &&
+                    (!receivePolicy?.enabled ||
+                      receivePolicy.state_version !== sourceGrant)
+                  )
+                    throw new Error('network.unauthorized');
                   const latest = ledger.peek();
                   if (
                     latest.bindings[b.local]?.bindingId !== b.bindingId ||

@@ -1,4 +1,5 @@
 /* global structuredClone */
+import { setTimeout as delay } from 'node:timers/promises';
 import { BeforeNetworkDispatch } from '../broker-port.js';
 import { canonicalize, parseStrictJson } from '../trust/jcs.js';
 import { isUint64String } from '../host/address.js';
@@ -184,13 +185,48 @@ export function createDurableOutbox({
       try {
         current();
         execution?.throwIfAborted();
-        const bytes = await submit(
-          structuredClone(
-            lookup ? { ...saved.request, lookup_only: true } : saved.request,
-          ),
-          abort.signal,
-          binding?.hostSessionId,
-        );
+        // The other endpoint may hold a short-lived reservation on this
+        // thread. Only a confirmed rejection of a fresh, non-task frame
+        // allows another attempt, with exactly the original producer key.
+        const control =
+          !existing &&
+          !background &&
+          !lookup &&
+          original.kind === 'message' &&
+          original.intent === 'information' &&
+          original.thread_id &&
+          original.body.state === 'auriga_remote_v1';
+        let bytes;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            bytes = await submit(
+              structuredClone(
+                lookup
+                  ? { ...saved.request, lookup_only: true }
+                  : saved.request,
+              ),
+              abort.signal,
+              binding?.hostSessionId,
+            );
+            break;
+          } catch (error) {
+            if (
+              !control ||
+              attempt >= 2 ||
+              /** @type {{code?:string}|null} */ (error)?.code !==
+                'network.conflict'
+            )
+              throw error;
+            await delay(attempt ? 650 : 250, undefined, {
+              signal: abort.signal,
+            });
+            current();
+            execution?.throwIfAborted();
+            abort.signal.throwIfAborted();
+            if (now() >= saved.expiresAt) throw error;
+            beforeSend();
+          }
+        }
         current();
         execution?.throwIfAborted();
         abort.signal.throwIfAborted();
