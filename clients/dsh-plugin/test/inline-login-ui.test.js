@@ -1,3 +1,4 @@
+/* global structuredClone */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
@@ -6,6 +7,7 @@ import { join } from 'node:path';
 import { createLocalUacIdentity } from '../src/local/uac/session.js';
 import { createUacRoutes } from '../src/local/uac/routes.js';
 import vm from 'node:vm';
+import { webcrypto, createHash } from 'node:crypto';
 import * as overviewModule from '../src/shell/overview.js';
 import * as settingsModule from '../src/settings/ui.js';
 import * as mailModule from '../src/shell/mail.js';
@@ -22,6 +24,12 @@ async function fixture(http, options = {}) {
     pretendToBeVisual: options.visible ?? false,
   });
   if (options.hash) dom.window.history.replaceState(null, '', options.hash);
+  if (options.downloads) {
+    Object.defineProperty(dom.window, 'crypto', { value: webcrypto });
+    dom.window.HTMLAnchorElement.prototype.click = function () {
+      options.downloads.push({ name: this.download, href: this.href });
+    };
+  }
   if (options.skipped)
     dom.window.sessionStorage.setItem('auriga.login.skipped', '1');
   Object.defineProperty(dom.window.navigator, 'locks', {
@@ -105,7 +113,18 @@ async function fixture(http, options = {}) {
       mailModule,
       window: dom.window,
       document: dom.window.document,
-      URL,
+      TextEncoder,
+      URL: options.downloads
+        ? class TestURL extends URL {
+            static createObjectURL(blob) {
+              options.downloads.push({ type: blob.type, size: blob.size });
+              return 'blob:https://localhost/test';
+            }
+            static revokeObjectURL(href) {
+              options.downloads.push({ revoked: href });
+            }
+          }
+        : URL,
       AbortController,
       customElements: dom.window.customElements,
       setTimeout(fn, ms) {
@@ -517,6 +536,351 @@ test('malformed historical rows cannot hide a healthy task or offer stop actions
     roundId: live.roundId,
   });
 });
+const panelButton = (tree, label) =>
+  all(tree).find((n) => n.type?.name === 'Action' && text(n).trim() === label);
+const panelTextareas = (tree) => all(tree).filter((n) => n.type === 'textarea');
+async function openAgentPanel(t, data, options = {}) {
+  const requests = [];
+  const f = await fixture(
+    async (url, init) => {
+      if (String(url).endsWith('/status'))
+        return {
+          ok: true,
+          json: async () => ({
+            loggedIn: true,
+            csrf: 'panel-test',
+            account: { subject: 'owner' },
+          }),
+        };
+      const input = JSON.parse(init.body);
+      requests.push(input);
+      const result = await options.onRequest?.(input);
+      return {
+        ok: !data.failed,
+        json: async () => structuredClone(result ?? data),
+      };
+    },
+    { visible: true, controlTimeouts: true, ...options },
+  );
+  t.after(f.close);
+  const trigger = await f.renderRemote();
+  all(trigger)
+    .find((n) => n.props?.className === 'auriga-remote-trigger')
+    .props.onClick();
+  const open = await f.renderRemote();
+  const refresh = async () => {
+    panelButton(
+      await f.renderRemote(),
+      options.locale === 'en' ? 'Refresh status' : '刷新状态',
+    ).props.onClick();
+    return f.renderRemote();
+  };
+  return { f, requests, open, refresh };
+}
+test('remote and local agents share a session panel with distinct control targets', async (t) => {
+  const task = remoteTask(21, 'running', {
+    title: '现场检查',
+    progress: ['读取版本', '<img src=x>'],
+  });
+  const data = {
+    tasks: [task],
+    localAgents: [
+      {
+        id: 'alpha',
+        name: 'reviewer',
+        description: '检查构建报告',
+        status: 'running',
+        canSteer: true,
+        canCancel: true,
+      },
+      { id: 'beta', name: 'tester', status: 'inactive' },
+      { id: 'gamma', name: 'offline', status: 'unavailable', canSteer: 'yes' },
+      null,
+    ],
+  };
+  const { open, f, requests } = await openAgentPanel(t, data);
+  assert.match(text(open), /本地子 Agent/);
+  assert.match(text(open), /远程子 Agent/);
+  assert.match(text(open), /检查构建报告/);
+  assert.match(text(open), /空闲/);
+  assert.match(text(open), /暂不可用/);
+  assert.match(text(open), /现场检查/);
+  assert.match(text(open), /读取版本/);
+  assert.match(text(open), /<img src=x>/);
+  assert.ok(
+    !all(open).some(
+      (n) => n.type === 'img' || n.props?.dangerouslySetInnerHTML,
+    ),
+  );
+  const [local, remote] = panelTextareas(open);
+  assert.equal(panelTextareas(open).length, 2);
+  assert.equal(
+    all(open).filter((n) => n.type?.name === 'Action' && text(n) === '请求中止')
+      .length,
+    2,
+  );
+  assert.ok(panelButton(open, '补充指令').props.disabled);
+  local.props.onChange({ target: { value: '检查测试' } });
+  remote.props.onChange({ target: { value: '  补充版本号  ' } });
+  const send = panelButton(await f.renderRemote(), '补充指令');
+  await Promise.all([send.props.onClick(), send.props.onClick()]);
+  assert.equal(requests.filter((r) => r.action === 'localSteer').length, 1);
+  assert.deepEqual(requests.at(-1), {
+    sessionId: 'parent',
+    action: 'localSteer',
+    agentId: 'alpha',
+    text: '检查测试',
+  });
+  const next = await f.renderRemote();
+  assert.equal(panelTextareas(next)[0].props.value, '');
+  assert.equal(panelTextareas(next)[1].props.value, '  补充版本号  ');
+  await panelButton(next, '请求中止').props.onClick();
+  assert.deepEqual(requests.at(-1), {
+    sessionId: 'parent',
+    action: 'localCancel',
+    agentId: 'alpha',
+  });
+  const last = all(await f.renderRemote())
+    .filter((n) => n.type?.name === 'Action' && text(n) === '补充指令')
+    .at(-1);
+  await last.props.onClick();
+  assert.deepEqual(requests.at(-1), {
+    sessionId: 'parent',
+    action: 'steer',
+    taskId: task.taskId,
+    roundId: task.roundId,
+    text: '补充版本号',
+  });
+  assert.equal(panelTextareas(await f.renderRemote())[1].props.value, '');
+});
+test('remote question drafts stay bound to the exact turn and question after refresh', async (t) => {
+  const task = remoteTask(22, 'unknown', {
+    question: '哪个版本？',
+    questionId: 'q1',
+  });
+  const { open, refresh, requests, f } = await openAgentPanel(t, {
+    tasks: [task],
+  });
+  assert.match(text(open), /等待回答/);
+  assert.match(text(open), /哪个版本/);
+  assert.ok(panelButton(open, '发送回答').props.disabled);
+  panelTextareas(open)[0].props.onChange({ target: { value: '旧草稿' } });
+  assert.equal(panelTextareas(await refresh())[0].props.value, '旧草稿');
+  task.questionId = 'q2';
+  task.question = '哪个环境？';
+  const fresh = await refresh();
+  assert.equal(panelTextareas(fresh)[0].props.value, '');
+  for (const value of ['试'.repeat(700), 'a'.repeat(1001)]) {
+    panelTextareas(fresh)[0].props.onChange({ target: { value } });
+    const tooLong = await f.renderRemote();
+    assert.match(text(tooLong), /内容过长/);
+    assert.equal(panelButton(tooLong, '发送回答').props.disabled, true);
+  }
+  panelTextareas(fresh)[0].props.onChange({ target: { value: ' 测试环境 ' } });
+  const send = panelButton(await f.renderRemote(), '发送回答');
+  delete task.questionId;
+  delete task.question;
+  await send.props.onClick();
+  assert.deepEqual(requests.at(-1), {
+    sessionId: 'parent',
+    action: 'answer',
+    taskId: task.taskId,
+    roundId: task.roundId,
+    text: '测试环境',
+    questionId: 'q2',
+  });
+  assert.equal(panelTextareas(await f.renderRemote()).length, 0);
+});
+test('remote unknown stays cancellable and refreshes through to a late result', async (t) => {
+  const task = remoteTask(23, 'unknown');
+  const { open, requests, f } = await openAgentPanel(t, { tasks: [task] });
+  assert.match(text(open), /请勿重复委派/);
+  assert.ok(panelButton(open, '请求中止'));
+  assert.ok(!panelButton(open, '补充指令'));
+  task.status = 'completed';
+  task.text = '迟到的完成结果';
+  const timer = [...f.timeouts].find(([, v]) => v.ms === 2000);
+  assert.ok(timer);
+  f.fireTimeout(timer[0]);
+  const done = await f.renderRemote();
+  assert.match(text(done), /迟到的完成结果/);
+  assert.ok(!panelButton(done, '请求中止'));
+  assert.ok(requests.every((r) => r.action === 'list'));
+});
+test('remote malformed history never creates control actions or exposes raw errors', async (t) => {
+  const tasks = [
+    remoteTask(31, 'failed', { errorCode: 'model_route_not_found' }),
+    remoteTask(32, 'failed', { errorCode: 'network.contact_denied' }),
+    remoteTask(33, 'failed', { errorCode: 'private-error' }),
+    remoteTask(34, 'running', {
+      side: 'worker',
+      question: 'worker question',
+      questionId: 'worker q',
+      artifacts: [{ name: 'private file' }],
+    }),
+    remoteTask(35, 'running', {
+      question: 'incomplete question',
+      progress: [{}, null, 9],
+    }),
+  ];
+  const { open } = await openAgentPanel(t, { tasks }, { locale: 'en' });
+  assert.match(text(open), /Model request returned 404/);
+  assert.match(text(open), /Contact declined/);
+  assert.doesNotMatch(text(open), /private-error|private file/);
+  assert.equal(panelTextareas(open).length, 0);
+  assert.ok(!panelButton(open, 'Send reply'));
+});
+test('remote artifacts download only verified, explicitly selected bytes with safe filenames', async (t) => {
+  const file = {
+    id: 'a'.repeat(64),
+    name: '报告.txt',
+    size: 3,
+    sha256: createHash('sha256').update('abc').digest('hex'),
+  };
+  const bad = ['../bad', 'LPT3.txt', 'evil\u202Etxt', 'bad.', ''].map(
+    (name) => ({ ...file, name }),
+  );
+  const task = remoteTask(41, 'completed', {
+    artifacts: [file, ...bad, { ...file, id: 5 }, { ...file, size: 600000 }],
+  });
+  const downloads = [];
+  let response = { name: file.name, data: 'YWJj' };
+  const { open, refresh, requests, f } = await openAgentPanel(
+    t,
+    { tasks: [task] },
+    {
+      downloads,
+      onRequest: (input) =>
+        input.action === 'download' ? response : undefined,
+    },
+  );
+  assert.match(text(open), /报告.txt/);
+  assert.equal(
+    all(open).filter((n) => n.props?.['aria-label']?.startsWith('下载 '))
+      .length,
+    1,
+  );
+  assert.deepEqual(downloads, []);
+  await panelButton(open, '下载').props.onClick();
+  assert.deepEqual(requests.at(-1), {
+    sessionId: 'parent',
+    action: 'download',
+    taskId: task.taskId,
+    roundId: task.roundId,
+    artifactId: file.id,
+  });
+  assert.deepEqual(downloads, [
+    { type: 'application/octet-stream', size: 3 },
+    { name: file.name, href: 'blob:https://localhost/test' },
+  ]);
+  const [timer] = [...f.timeouts].find(([, v]) => v.ms === 1000);
+  f.fireTimeout(timer);
+  assert.deepEqual(downloads.at(-1), {
+    revoked: 'blob:https://localhost/test',
+  });
+  for (response of [
+    { name: file.name, data: 'YWJk' },
+    { name: 'renamed', data: 'YWJj' },
+    { name: file.name, data: 'QQ==' },
+  ]) {
+    await panelButton(await refresh(), '下载').props.onClick();
+    assert.match(text(await f.renderRemote()), /无法下载附件/);
+    assert.equal(downloads.length, 3);
+  }
+});
+test('remote uncertain control failure refreshes without reissuing a write', async (t) => {
+  const data = { tasks: [remoteTask(51, 'running')] };
+  const { open, requests, f } = await openAgentPanel(t, data);
+  data.failed = true;
+  await panelButton(open, '请求中止').props.onClick();
+  assert.match(text(await f.renderRemote()), /未能确认中止/);
+  data.failed = false;
+  const [timer] = [...f.timeouts].find(([, v]) => v.ms === 5000);
+  f.fireTimeout(timer);
+  assert.match(text(await f.renderRemote()), /执行中/);
+  assert.equal(requests.filter((r) => r.action === 'cancel').length, 1);
+});
+test('remote panel discards delayed download responses after disposal', async (t) => {
+  const file = {
+    id: 'f'.repeat(64),
+    name: 'result.log',
+    size: 3,
+    sha256: createHash('sha256').update('abc').digest('hex'),
+  };
+  const task = remoteTask(44, 'completed', { artifacts: [file] });
+  const downloads = [];
+  const reply = Promise.withResolvers();
+  const { f, open } = await openAgentPanel(
+    t,
+    { tasks: [task] },
+    {
+      downloads,
+      onRequest: (input) =>
+        input.action === 'download' ? reply.promise : undefined,
+    },
+  );
+  const download = panelButton(open, '下载').props.onClick();
+  f.disposePlugin();
+  reply.resolve({ name: file.name, data: 'YWJj' });
+  await download;
+  assert.deepEqual(downloads, []);
+});
+for (const scope of ['aurigaDedicated', 'aurigaShared']) {
+  test(
+    'remote answer remains bound to ' + scope + ' and the displayed question',
+    async (t) => {
+      const calls = [];
+      const task = remoteTask(42, 'running', {
+        question: 'Which build?',
+        questionId: 'build',
+      });
+      const rpc = {
+        async call(channel, name, { args }) {
+          calls.push({ channel, name, args: structuredClone(args) });
+          return { ok: true, value: { tasks: [task] } };
+        },
+      };
+      const f = await fixture(
+        async () => {
+          throw new Error('desktop route not permitted');
+        },
+        {
+          locale: 'en',
+          visible: true,
+          controlTimeouts: true,
+          runtime:
+            scope === 'aurigaDedicated'
+              ? {
+                  __DSH_TRANSPORT__: { rpc },
+                  __AURIGA_DEDICATED_BROWSER__: { inbox() {} },
+                }
+              : { __AURIGA_SHARED_BROWSER__: { rpc, installMessaging() {} } },
+        },
+      );
+      t.after(f.close);
+      all(await f.renderRemote())
+        .find((n) => n.props?.className === 'auriga-remote-trigger')
+        .props.onClick();
+      const open = await f.renderRemote();
+      assert.match(text(open), /Awaiting reply/);
+      panelTextareas(open)[0].props.onChange({ target: { value: 'Build 3' } });
+      await panelButton(await f.renderRemote(), 'Send reply').props.onClick();
+      const request = {
+        action: 'answer',
+        sessionId: 'parent',
+        taskId: task.taskId,
+        roundId: task.roundId,
+        questionId: 'build',
+        text: 'Build 3',
+      };
+      assert.deepEqual(calls.at(-1), {
+        channel: '/api',
+        name: scope + '/remoteTasks',
+        args: scope === 'aurigaDedicated' ? request : { request },
+      });
+    },
+  );
+}
 test('remote tool history is read only and scoped to auriga_send_message', async (t) => {
   const f = await fixture(undefined, { locale: 'en' });
   t.after(f.close);
