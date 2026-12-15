@@ -27,11 +27,17 @@ const check = (sources) => checkPlatformMigration(broker, operations, sources);
 test('AUTH-K 独享任务须绑定当前成员、指定轮次与已装配的消息管理器', () => {
   assert.doesNotThrow(() => check(files));
   for (const [file, before, after] of [
-    [host, "['list', 'cancel']", "['list', 'cancel', 'delegate']"],
+    [host, "from '../shared/remote-action.js'", "from './other.js'"],
+    [host, 'remoteAction(args)', 'remoteAction(args.request)'],
     [
       host,
-      "args.action === 'cancel' ? 'session/cancel'",
-      "args.action === 'cancel' ? 'session/page'",
+      'runtime.authorize(row.member, permission, args.sessionId)',
+      "runtime.authorize(row.member, 'session/page', args.sessionId)",
+    ],
+    [
+      host,
+      'const permission = remoteAction(args);',
+      "if (args.action === 'delegate') return;\n      const permission = remoteAction(args);",
     ],
     [
       host,
