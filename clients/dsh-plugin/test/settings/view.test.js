@@ -98,6 +98,7 @@ test('message network settings show the system address and one receive switch fo
   ])
     assert.ok(text(tree).includes(label), label);
   assert.doesNotMatch(text(tree), /伪造姓名/);
+  assert.match(text(tree), /重新开启一次.*自动执行远程任务.*返回给发起方/);
   const selects = nodes(tree).filter((n) => n.type === 'select');
   assert.deepEqual(
     selects.map((n) => n.props['aria-label']),
@@ -127,6 +128,70 @@ test('message network settings show the system address and one receive switch fo
   );
   assert.doesNotMatch(text(tree), /暂无已登记会话|此会话可接收成员消息/);
   assert.ok(paths.some((path) => path.endsWith('/messaging/snapshot')));
+});
+
+test('只在明确点击接收开关打开时提交远程执行授权，保留未保存的预设选择', async (t) => {
+  const posts = [];
+  let current = {
+    revision: 'r1',
+    receiveConsent: 'opt-in-v1',
+    preferences: {
+      preset: '',
+      model: '',
+      workspace: '',
+      receiveMessages: false,
+    },
+    options: {
+      preset: [{ value: 'new', label: '场景' }],
+      model: [],
+      workspace: [],
+    },
+  };
+  const f = harness(async (url, options) => {
+    if (url.endsWith('/network-preferences')) {
+      if (options.body) {
+        const body = JSON.parse(options.body);
+        posts.push(body);
+        current = {
+          ...current,
+          preferences: body.preferences,
+          revision: 'r' + (posts.length + 1),
+          receiveConsent: 'opt-in-v' + (posts.length + 1),
+        };
+      }
+      return Response.json(current);
+    }
+    if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
+    return Response.json(settings);
+  });
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  nodes(f.render())
+    .find((n) => n.type === 'button' && n.props.key === 'network')
+    .props.onClick();
+  f.render();
+  await setImmediate();
+  const toggle = () => nodes(f.render()).find((n) => n.props.role === 'switch');
+  assert.equal(toggle().props['aria-checked'], 'false');
+  nodes(f.render())
+    .find((n) => n.type === 'select')
+    .props.onChange({ target: { value: 'new' } });
+  toggle().props.onClick();
+  await setImmediate();
+  assert.equal(posts[0].receiveConsent, 'opt-in-v1');
+  assert.equal(posts[0].preferences.receiveMessages, true);
+  assert.equal(posts[0].preferences.preset, '');
+  assert.equal(toggle().props['aria-checked'], 'true');
+  button(f.render(), '保存消息网络设置').props.onClick();
+  await setImmediate();
+  assert.equal(posts[1].preferences.preset, 'new');
+  assert.equal(posts[1].preferences.receiveMessages, true);
+  assert.equal(Object.hasOwn(posts[1], 'receiveConsent'), false);
+  toggle().props.onClick();
+  await setImmediate();
+  assert.equal(posts[2].preferences.receiveMessages, false);
+  assert.equal(Object.hasOwn(posts[2], 'receiveConsent'), false);
 });
 
 test('总部专享客户端在消息网络设置收件，并明确工作区和模型只读', async (t) => {

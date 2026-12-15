@@ -243,13 +243,17 @@ export function systemNetwork(
       directory: join(ctx.profileContext.dir, 'auriga-system-network'),
       authorizeLocal: async (context) => context === local,
       async networkPreferences() {
-        const { preferences: settings, receiveRevision } =
-          await preferences.load();
+        const {
+          preferences: settings,
+          receiveRevision,
+          consentSince,
+        } = await preferences.load();
         check();
         return {
           ...settings,
           model: '',
           receiveRevision,
+          consentSince,
           workspace: settings.receiveMessages ? await workspace() : '',
         };
       },

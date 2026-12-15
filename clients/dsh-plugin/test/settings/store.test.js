@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -15,7 +15,7 @@ test('network profile updates persist separately and reject stale saves or syste
     join(tmpdir(), 'auriga-network-preferences-'),
   );
   try {
-    const store = createNetworkPreferences(directory);
+    const store = createNetworkPreferences(directory, () => 'owner');
     const original = await store.load();
     const { receiveMessages, ...old } = original.preferences;
     assert.equal(receiveMessages, false);
@@ -30,6 +30,7 @@ test('network profile updates persist separately and reject stale saves or syste
     assert.equal(restored.preferences.receiveMessages, false);
     const first = await store.save({
       revision: restored.revision,
+      receiveConsent: restored.receiveConsent,
       preferences: {
         ...restored.preferences,
         receiveMessages: true,
@@ -53,7 +54,10 @@ test('network profile updates persist separately and reject stale saves or syste
       }),
       /invalidSettings/,
     );
-    assert.deepEqual(await createNetworkPreferences(directory).load(), first);
+    assert.deepEqual(
+      await createNetworkPreferences(directory, () => 'owner').load(),
+      first,
+    );
     const metadata = await store.save({
       revision: first.revision,
       preferences: { ...first.preferences, description: '简介' },
@@ -65,6 +69,7 @@ test('network profile updates persist separately and reject stale saves or syste
     });
     const reopened = await store.save({
       revision: closed.revision,
+      receiveConsent: closed.receiveConsent,
       preferences: { ...closed.preferences, receiveMessages: true },
     });
     assert.notEqual(closed.receiveRevision, first.receiveRevision);
@@ -244,4 +249,70 @@ test('settings persist address and deployment across reopen, rejecting invalid w
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('旧版开启记录升级后须主动重开，授权绑定当前账号设备且不会被旧前端继承', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auriga-remote-opt-in-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let owner = 'member-1-device-1';
+  const store = createNetworkPreferences(dir, () => owner);
+  const original = await store.load();
+  const path = join(dir, 'network-preferences.json');
+  const old = {
+    revision: 'old',
+    receiveRevision: 'was-enabled',
+    preferences: {
+      ...original.preferences,
+      receiveMessages: true,
+      workspace: 'project',
+    },
+  };
+  await writeFile(path, JSON.stringify(old));
+  const migrated = await store.load();
+  assert.equal(migrated.preferences.receiveMessages, false);
+  assert.equal(migrated.preferences.workspace, 'project');
+  assert.notEqual(migrated.receiveRevision, 'was-enabled');
+  await assert.rejects(
+    store.save({ revision: old.revision, preferences: old.preferences }),
+    /networkPreferencesConflict/,
+  );
+  const metadata = await store.save({
+    revision: old.revision,
+    preferences: { ...migrated.preferences, preset: 'preset' },
+  });
+  assert.equal(metadata.preferences.receiveMessages, false);
+  const grant = {
+    revision: metadata.revision,
+    preferences: { ...metadata.preferences, receiveMessages: true },
+    receiveConsent: metadata.receiveConsent,
+  };
+  owner = 'member-2-device-1';
+  await assert.rejects(store.save(grant), /networkPreferencesConflict/);
+  owner = undefined;
+  await assert.rejects(store.save(grant), /networkPreferencesConflict/);
+  owner = 'member-1-device-1';
+  const saved = await store.save(grant);
+  assert.ok(saved.consentSince > 0);
+  assert.equal(saved.preferences.receiveMessages, true);
+  assert.notEqual(saved.receiveRevision, old.receiveRevision);
+  assert.deepEqual(await store.load(), saved);
+  const stored = JSON.parse(await readFile(path, 'utf8'));
+  assert.equal(stored.preferences.receiveMessages, false);
+  assert.equal(JSON.stringify(stored).includes(owner), false);
+  await writeFile(
+    path,
+    JSON.stringify({ ...stored, receiveRevision: 'replayed' }),
+  );
+  assert.equal((await store.load()).preferences.receiveMessages, false);
+  await writeFile(path, JSON.stringify(stored));
+  for (owner of ['member-2-device-1', 'member-1-device-2', undefined]) {
+    const other = await store.load();
+    assert.equal(other.preferences.receiveMessages, false);
+    assert.equal(other.consentSince, undefined);
+  }
+  owner = 'member-1-device-1';
+  assert.equal((await store.load()).preferences.receiveMessages, true);
+  stored.remoteAgent.version = 2;
+  await writeFile(path, JSON.stringify(stored));
+  assert.equal((await store.load()).preferences.receiveMessages, false);
 });

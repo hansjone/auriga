@@ -168,6 +168,7 @@ export function installSharedHost(
     }
     disposers.push(
       installSharedMessageTool(ctx, {
+        messaging,
         settings: () => ({ messageTrust: ports.messageTrustConfig?.() }),
       }),
     );
@@ -201,9 +202,12 @@ export function installSharedHost(
         typeof input !== 'object' ||
         Array.isArray(input) ||
         Object.keys(input).some(
-          (key) => !['sessionId', 'enabled'].includes(key),
+          (key) => !['sessionId', 'enabled', 'receiveConsent'].includes(key),
         ) ||
         typeof input.sessionId !== 'string' ||
+        (input.enabled === true
+          ? input.receiveConsent !== 'remote-agent-v1'
+          : Object.hasOwn(input, 'receiveConsent')) ||
         (Object.hasOwn(input, 'enabled') && typeof input.enabled !== 'boolean')
       )
         fail('common.validation_failed');

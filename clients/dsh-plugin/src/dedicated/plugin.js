@@ -169,6 +169,17 @@ export async function apply(ctx, config) {
     typeof ctx.profileContext?.dir === 'string'
       ? createNetworkPreferences(
           join(ctx.profileContext.dir, 'auriga-settings'),
+          () =>
+            !closed && system?.role === 'headquarters'
+              ? JSON.stringify([
+                  'headquarters',
+                  binding.tenantId,
+                  binding.physicalInstanceId,
+                  binding.placementId,
+                  binding.memberId,
+                  system.systemAddress,
+                ])
+              : undefined,
         )
       : undefined;
   const close = async () => {
@@ -381,7 +392,11 @@ export async function apply(ctx, config) {
         return;
       messaging = createSharedMessageManager(ctx, { runtime, ports });
       disposers.push(
-        installSharedMessageTool(ctx, { settings, send: downstream.send }),
+        installSharedMessageTool(ctx, {
+          settings,
+          send: downstream.send,
+          messaging,
+        }),
         installSharedMessageJoinTool(ctx, downstream.join),
         ctx.on('agent/disposed', ({ agent }) => messaging.retire(agent)),
       );

@@ -54,7 +54,11 @@ async function fixture(t) {
   const plugin = app.plugin({
     inject,
     apply(ctx) {
-      installSettings(ctx, {});
+      installSettings(
+        ctx,
+        {},
+        { networkControl: () => ({ remoteAgentOwner: 'member-1' }) },
+      );
     },
   });
   await ready.promise;
@@ -123,7 +127,12 @@ test(
     await models.dispose();
     assert.deepEqual((await call()).options, { ...choices, model: null });
     const toggled = { ...preferences, receiveMessages: true };
-    await call({ revision: reopened.revision, preferences: toggled });
+    await call({ revision: reopened.revision, preferences: toggled }, 409);
+    await call({
+      revision: reopened.revision,
+      preferences: toggled,
+      receiveConsent: reopened.receiveConsent,
+    });
     assert.deepEqual((await call()).preferences, toggled);
     await supply('sessionController', controller);
     assert.deepEqual((await call()).options, choices);

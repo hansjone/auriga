@@ -259,6 +259,46 @@ test('dedicated settings persist through authorized RPC and reject a revoked ope
   await assert.rejects(call({}), { code: 'shared.revoked' });
 });
 
+test('总部系统节点仅接受当前节点新版开关的明确授权', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'auriga-headquarters-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let owner = 'node-1';
+  const prefs = createNetworkPreferences(directory, () => owner);
+  const f = await setup(
+    t,
+    undefined,
+    networkSettingsForm(prefs, {}, () => true),
+  );
+  const row = await f.admit();
+  const call = (args) =>
+    f.host.call(
+      row,
+      request('aurigaDedicated/messagePreferences', args),
+      new AbortController().signal,
+    );
+  const { value: before } = await call({});
+  const write = {
+    revision: before.revision,
+    preferences: { ...before.preferences, receiveMessages: true },
+  };
+  await assert.rejects(call(write), { code: 'common.conflict' });
+  await assert.rejects(
+    call({
+      ...write,
+      receiveConsent: before.receiveConsent,
+      preferences: { ...write.preferences, workspace: 'other' },
+    }),
+    { code: 'common.validation_failed' },
+  );
+  const { value: saved } = await call({
+    ...write,
+    receiveConsent: before.receiveConsent,
+  });
+  assert.equal(saved.preferences.receiveMessages, true);
+  owner = 'node-2';
+  assert.equal((await call({})).value.preferences.receiveMessages, false);
+});
+
 test('dedicated message settings use only the current native session binding', async (t) => {
   const received = [];
   const registered = [];
@@ -292,16 +332,34 @@ test('dedicated message settings use only the current native session binding', a
     value: { sessionId },
   });
   await assert.rejects(
-    messageSettings({ sessionId: randomUUID(), enabled: true }),
+    messageSettings({
+      sessionId: randomUUID(),
+      enabled: true,
+      receiveConsent: 'remote-agent-v1',
+    }),
     { code: 'common.not_found' },
   );
   await assert.rejects(messageSettings({ sessionId, memberId: randomUUID() }), {
     code: 'common.validation_failed',
   });
-  assert.deepEqual(await messageSettings({ sessionId, enabled: true }), {
-    ok: true,
-    value: { sessionId, enabled: true },
+  await assert.rejects(messageSettings({ sessionId, enabled: true }), {
+    code: 'common.validation_failed',
   });
+  await assert.rejects(
+    messageSettings({ sessionId, enabled: true, receiveConsent: 'messages' }),
+    { code: 'common.validation_failed' },
+  );
+  assert.deepEqual(
+    await messageSettings({
+      sessionId,
+      enabled: true,
+      receiveConsent: 'remote-agent-v1',
+    }),
+    {
+      ok: true,
+      value: { sessionId, enabled: true },
+    },
+  );
   assert.deepEqual(received, [f.rows.get(sessionId)]);
 });
 

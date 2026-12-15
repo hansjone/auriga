@@ -183,7 +183,7 @@ export function createNativeBrowser({
     }
     if (!stream && endpoint === 'aurigaShared/messagingSettings') {
       exact(args, ['request']);
-      exact(args.request, ['sessionId', 'enabled']);
+      exact(args.request, ['sessionId', 'enabled', 'receiveConsent']);
       return {
         endpoint,
         settings: args.request,

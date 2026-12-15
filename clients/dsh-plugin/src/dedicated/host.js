@@ -280,8 +280,11 @@ export function createDedicatedHost(ctx, options) {
         Array.isArray(args) ||
         typeof args !== 'object' ||
         Object.keys(args).some(
-          (key) => !['sessionId', 'enabled'].includes(key),
+          (key) => !['sessionId', 'enabled', 'receiveConsent'].includes(key),
         ) ||
+        (args.enabled === true
+          ? args.receiveConsent !== 'remote-agent-v1'
+          : Object.hasOwn(args, 'receiveConsent')) ||
         (Object.hasOwn(args, 'enabled') && typeof args.enabled !== 'boolean')
       )
         fail('common.validation_failed');
@@ -298,7 +301,11 @@ export function createDedicatedHost(ctx, options) {
         !args ||
         typeof args !== 'object' ||
         Array.isArray(args) ||
-        !['', 'preferences,revision'].includes(keys)
+        ![
+          '',
+          'preferences,revision',
+          'preferences,receiveConsent,revision',
+        ].includes(keys)
       )
         fail('common.validation_failed');
       return;

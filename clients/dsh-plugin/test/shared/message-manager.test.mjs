@@ -259,6 +259,82 @@ test('the finite background ordinary parent stays live through native durable pr
     release();
   }
   await pending;
+  await f.manager.status(f.binding);
   assert.equal(f.active.size, 0);
   assert.equal(f.store.snapshot().state.durable.resumeCursor, '1');
+});
+
+test('旧会话的接收授权先关闭并同步，手动重开后产生独立新代次', async (t) => {
+  const f = setup(t);
+  const old = await f.openReceiver();
+  await old.reconcile(true);
+  await old.close();
+  const store = await f.preferenceStore.open();
+  await store.commit({
+    version: 1,
+    entries: { [f.binding.sessionId]: { binding: f.binding, enabled: true } },
+  });
+  await store.close();
+  await f.manager.start();
+  const read = () => f.preferenceStore.snapshot().entries[f.binding.sessionId];
+  assert.equal(f.preferenceStore.snapshot().version, 2);
+  assert.equal(read().enabled, false);
+  assert.equal(read().reset, true);
+  assert.equal((await f.manager.status(f.binding)).receiveEnabled, false);
+  assert.equal(f.manager.isReceiveReady(), false);
+  await f.manager.pump();
+  assert.equal(
+    f.requests.some((x) => x.type === 'fetch'),
+    false,
+  );
+  assert.equal(f.requests.at(-1).enabled, false);
+  assert.equal(read().reset, false);
+  await f.manager.setReceive(f.binding, true);
+  assert.equal(f.requests.at(-1).enabled, true);
+  const enabled = read();
+  assert.ok(enabled.since > 0);
+  await f.manager.setReceive(f.binding, false);
+  await f.manager.setReceive(f.binding, true);
+  assert.notEqual(read().revision, enabled.revision);
+  assert.ok(read().since >= enabled.since);
+});
+
+test('立即重开也须先确认旧版收件已关闭，再以新代次接收', async (t) => {
+  const f = setup(t);
+  const old = await f.openReceiver();
+  await old.reconcile(true);
+  await old.close();
+  const store = await f.preferenceStore.open();
+  await store.commit({
+    version: 1,
+    entries: { [f.binding.sessionId]: { binding: f.binding, enabled: true } },
+  });
+  await store.close();
+  const current = await f.manager.setReceive(f.binding, true);
+  assert.equal(current.receiveEnabled, true);
+  assert.deepEqual(
+    f.requests.filter((x) => x.type === 'receive_set').map((x) => x.enabled),
+    [true, false, true],
+  );
+  assert.equal(
+    f.requests.some((x) => x.type === 'fetch'),
+    false,
+  );
+  const before =
+    f.preferenceStore.snapshot().entries[f.binding.sessionId].revision;
+  await Promise.all([
+    f.manager.setReceive(f.binding, false),
+    f.manager.setReceive(f.binding, true),
+  ]);
+  const result = await f.manager.status(f.binding);
+  assert.equal(result.receiveEnabled, true);
+  assert.equal(result.pending, false);
+  assert.notEqual(
+    f.preferenceStore.snapshot().entries[f.binding.sessionId].revision,
+    before,
+  );
+  assert.deepEqual(
+    f.requests.filter((x) => x.type === 'receive_set').map((x) => x.enabled),
+    [true, false, true, false, true],
+  );
 });

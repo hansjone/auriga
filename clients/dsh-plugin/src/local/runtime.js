@@ -473,17 +473,25 @@ export async function createConnectRuntime({
                 }).prepare(scope),
         })
       : undefined;
+  const remoteAgentOwner = () => {
+    const member =
+      desktop && identity() && !closed && !isolationPending
+        ? catalogGeneration()
+        : undefined;
+    return member && JSON.stringify(['desktop', config.platformOrigin, member]);
+  };
   const networkSettings = createNetworkPreferences(
     join(dirname(directory), 'auriga-settings'),
+    remoteAgentOwner,
   );
   network = createNetworkLifecycle({
     directory: join(directory, 'network'),
     ...(desktop
       ? {
           async networkPreferences() {
-            const { preferences, receiveRevision } =
+            const { preferences, receiveRevision, consentSince } =
               await networkSettings.load();
-            return { ...preferences, receiveRevision };
+            return { ...preferences, receiveRevision, consentSince };
           },
         }
       : {
@@ -1174,6 +1182,9 @@ export async function createConnectRuntime({
       );
     },
     networkControl: {
+      get remoteAgentOwner() {
+        return remoteAgentOwner();
+      },
       get available() {
         return controlInstallation.available;
       },

@@ -178,7 +178,7 @@ const messages = {
     networkManaged: '平台托管',
     networkReceive: '接收网络消息',
     networkReceiveHint:
-      '开启后自动接收首联和已有对话的新消息，适用于所有会话。',
+      '从仅收消息的旧版升级后需重新开启一次。组织内有权联系你的 Agent 可委派任务和追问。本机将按预设、工作区、模型及现有工具权限自动执行远程任务，并将结果返回给发起方。关闭后停止接收新任务和追问。',
     networkReceiveSync: '正在等待平台确认。',
     received: '已收消息',
     reason: '原因',
@@ -452,7 +452,7 @@ const messages = {
     networkManaged: 'Platform managed',
     networkReceive: 'Receive network messages',
     networkReceiveHint:
-      'Automatically receive first contacts and new messages in all conversations.',
+      'If upgrading from a messaging-only version, turn this on again to accept remote tasks. Authorized agents in your organization can delegate tasks and follow up. This host runs them automatically using its preset, workspace, model and existing tool permissions, then returns results to the sender. Turn off to stop receiving new tasks and follow-ups.',
     networkReceiveSync: 'Waiting for platform confirmation.',
     received: 'Received messages',
     reason: 'Reason',
@@ -739,6 +739,9 @@ export function createSettingsView(
         const value = await call(path, {
           revision: saved.revision,
           preferences,
+          ...(receiveMessages === true
+            ? { receiveConsent: saved.receiveConsent }
+            : {}),
         });
         setSaved({ ...saved, ...value });
         setDraft(
@@ -779,7 +782,9 @@ export function createSettingsView(
           actions: h(SettingSwitch, {
             'aria-label': t.networkReceive,
             checked: saved.preferences.receiveMessages === true,
-            disabled: busy,
+            disabled:
+              busy ||
+              (!saved.preferences.receiveMessages && !saved.receiveConsent),
             onChange: (/** @type {boolean} */ enabled) => void save(enabled),
           }),
         }),
@@ -818,7 +823,8 @@ export function createSettingsView(
           actions: h(
             React.Fragment,
             null,
-            (message === t.networkPreferencesConflict ||
+            ((showReceive && !saved.receiveConsent) ||
+              message === t.networkPreferencesConflict ||
               message === t.networkPreferencesSaveFailed ||
               !saved.options?.preset ||
               (!dedicatedClient &&
@@ -2837,7 +2843,11 @@ export function createSettingsView(
           loggedIn &&
           h(NetworkPreferencesView, {
             t,
-            key: JSON.stringify([memberSubject, receiveAtNode]),
+            key: JSON.stringify([
+              memberSubject,
+              receiveAtNode,
+              account?.account?.catalogGeneration,
+            ]),
             showReceive: receiveAtNode,
             profile: {
               displayName: dedicatedClient

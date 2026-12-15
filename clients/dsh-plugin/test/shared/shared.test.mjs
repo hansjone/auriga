@@ -811,10 +811,21 @@ test('message settings are exact, member-owned and reauthorize after mutations; 
     await host.authorize(a, 'session/projections', own.sessionId);
     await assert.rejects(host.authorize(a, 'session/follow', other.sessionId));
     await assert.rejects(
-      host.messagingSettings(a, { sessionId: other.sessionId, enabled: true }),
+      host.messagingSettings(a, {
+        sessionId: other.sessionId,
+        enabled: true,
+        receiveConsent: 'remote-agent-v1',
+      }),
     );
     for (const input of [
       { sessionId: own.sessionId, enabled: 1 },
+      { sessionId: own.sessionId, enabled: true },
+      { sessionId: own.sessionId, enabled: true, receiveConsent: 'messages' },
+      {
+        sessionId: own.sessionId,
+        enabled: false,
+        receiveConsent: 'remote-agent-v1',
+      },
       { sessionId: own.sessionId, ownerId: 'arbitrary' },
       { sessionId: own.sessionId, enabled: undefined },
     ])
@@ -829,6 +840,7 @@ test('message settings are exact, member-owned and reauthorize after mutations; 
       (
         await host.messagingSettings(a, {
           sessionId: own.sessionId,
+          receiveConsent: 'remote-agent-v1',
           enabled: true,
         })
       ).receiveEnabled,

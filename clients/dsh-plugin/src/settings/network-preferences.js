@@ -1,5 +1,5 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 const limits = {
@@ -59,9 +59,17 @@ function validate(input) {
   return result;
 }
 
-/** Settings use their own revision and file, independent of platform login.
- * @param {string} directory */
-export function createNetworkPreferences(directory) {
+/** The host supplies the verified device/member or system-node identity.
+ * A cached settings page cannot transfer an opt-in across identity changes.
+ * @param {string} directory @param {()=>string|undefined} [owner] */
+export function createNetworkPreferences(directory, owner = () => undefined) {
+  /** @param {string|undefined} who @param {string} revision */
+  const consent = (who, revision) =>
+    who
+      ? createHash('sha256')
+          .update(JSON.stringify(['remote-agent-v1', who, revision]))
+          .digest('hex')
+      : null;
   const file = join(directory, 'network-preferences.json');
   let tail = Promise.resolve();
   const load = async () => {
@@ -81,13 +89,27 @@ export function createNetworkPreferences(directory) {
         (saved.legacyAcceptNewConversations ??
           preferences.acceptNewConversations) !== false;
       delete preferences.acceptNewConversations;
+      const who = owner();
+      const grant = saved.remoteAgent;
+      const enabled =
+        !!who &&
+        grant?.version === 1 &&
+        grant.scope === consent(who, receiveRevision) &&
+        receiveRevision !== initialReceiveRevision &&
+        Number.isSafeInteger(grant.since) &&
+        grant.since > 0;
       return {
         revision: saved.revision,
-        receiveRevision,
+        receiveConsent: consent(who, saved.revision),
+        ...(enabled ? { consentSince: grant.since } : {}),
+        receiveRevision:
+          enabled || (!grant && !preferences.receiveMessages)
+            ? receiveRevision
+            : initialReceiveRevision,
         legacyAcceptNewConversations,
         preferences: validate({
-          receiveMessages: false,
           ...preferences,
+          receiveMessages: enabled,
         }),
       };
     } catch (error) {
@@ -95,6 +117,7 @@ export function createNetworkPreferences(directory) {
         throw error;
       return {
         revision: '',
+        receiveConsent: consent(owner(), ''),
         receiveRevision: initialReceiveRevision,
         legacyAcceptNewConversations: true,
         preferences: { ...defaults },
@@ -106,13 +129,19 @@ export function createNetworkPreferences(directory) {
     /** @param {unknown} input */
     save(input) {
       const operation = tail.then(async () => {
-        const write = /** @type {{revision:string,preferences:unknown}} */ (
-          input
-        );
+        const write =
+          /** @type {{revision:string,preferences:unknown,receiveConsent?:string}} */ (
+            input
+          );
         if (
-          Object.keys(write ?? {})
-            .sort()
-            .join(',') !== 'preferences,revision' ||
+          ![
+            'preferences,revision',
+            'preferences,receiveConsent,revision',
+          ].includes(
+            Object.keys(write ?? {})
+              .sort()
+              .join(','),
+          ) ||
           typeof write.revision !== 'string'
         )
           throw new Error('invalidSettings');
@@ -120,29 +149,63 @@ export function createNetworkPreferences(directory) {
         const before = await load();
         if (write.revision !== before.revision)
           throw new Error('networkPreferencesConflict');
+        const who = owner();
+        const enabling =
+          preferences.receiveMessages && !before.preferences.receiveMessages;
+        if (
+          enabling &&
+          (!who ||
+            !before.receiveConsent ||
+            write.receiveConsent !== before.receiveConsent)
+        )
+          throw new Error('networkPreferencesConflict');
+        if (!enabling && Object.hasOwn(write, 'receiveConsent'))
+          throw new Error('invalidSettings');
+        if (before.receiveConsent !== consent(who, before.revision))
+          throw new Error('networkPreferencesConflict');
         const revision = randomUUID();
         const receiveRevision =
           before.preferences.receiveMessages === preferences.receiveMessages
             ? before.receiveRevision
             : revision;
+        const since = enabling ? Date.now() : before.consentSince;
         const result = {
           revision,
           receiveRevision,
           legacyAcceptNewConversations: before.legacyAcceptNewConversations,
           preferences,
         };
+        // Keep the legacy flag off on disk, including on downgrade.
+        const saved = {
+          ...result,
+          preferences: { ...preferences, receiveMessages: false },
+          ...(preferences.receiveMessages
+            ? {
+                remoteAgent: {
+                  version: 1,
+                  scope: consent(who, receiveRevision),
+                  since,
+                },
+              }
+            : {}),
+        };
         await mkdir(directory, { recursive: true });
         const temp = file + '.' + result.revision;
         try {
-          await writeFile(temp, JSON.stringify(result), {
+          await writeFile(temp, JSON.stringify(saved), {
             mode: 0o600,
             flag: 'wx',
           });
+          if (owner() !== who) throw new Error('networkPreferencesConflict');
           await rename(temp, file);
         } finally {
           await rm(temp, { force: true });
         }
-        return result;
+        return {
+          ...result,
+          receiveConsent: consent(who, revision),
+          ...(preferences.receiveMessages ? { consentSince: since } : {}),
+        };
       });
       tail = operation.then(
         () => {},
