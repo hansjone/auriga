@@ -134,6 +134,55 @@ test('撤权时中断未成功，旧任务仍在运行就不能借新授权再�
   assert.equal(f.calls.length, 1);
   assert.ok((await f.invoke({ target, ...msg() })).taskId);
 });
+test('撤权后重连只观察已调用的旧轮次，不回传、不重发，确认终态才释放会话', async (t) => {
+  for (const started of [true, false]) {
+    let grant = '1';
+    const options = {
+      version: () => grant,
+      enabled: async (_, v) => v === grant,
+      invoked: () => !started,
+    };
+    const f = fixture(t, options);
+    const req = {
+      sessionId: 'p',
+      requestId: 'r',
+      from: 'aur1:1.3.1',
+      receiving: grant,
+      event: {
+        kind: 'request',
+        taskId: randomUUID(),
+        roundId: randomUUID(),
+        text: '旧任务',
+      },
+    };
+    await f.manager.accept(req);
+    if (started) await f.manager.started(req);
+    await setImmediate();
+    grant = undefined;
+    await f.manager.revoke();
+    f.manager.dispose();
+    grant = '2';
+    const g = fixture(t, { ...options, db: f.db });
+    await g.manager.resume();
+    await g.manager.resume();
+    await assert.rejects(g.invoke({ target, ...msg() }), /unauthorized/);
+    assert.equal(g.watches.length, 1);
+    assert.equal(g.watches[0].args.requestId, 'r');
+    g.watches[0].resolve(
+      started ? { status: 'cancelled' } : { status: 'completed', text: '保密' },
+    );
+    await setImmediate();
+    assert.equal(g.db.rows[0].status, started ? 'cancelled' : 'completed');
+    assert.equal(g.db.rows[0].text, undefined);
+    assert.equal(g.db.rows[0].reported, true);
+    await g.manager.resume();
+    assert.deepEqual(g.calls, []);
+    assert.deepEqual(g.interrupts, []);
+    assert.deepEqual(g.activations, []);
+    assert.deepEqual((await g.invoke({ action: 'list' })).tasks, []);
+    assert.ok((await g.invoke({ target, ...msg() })).taskId);
+  }
+});
 test('已进入原生调度、尚未写入 started 的窗口同样阻止转派', async (t) => {
   let grant = '1',
     invoked = true;

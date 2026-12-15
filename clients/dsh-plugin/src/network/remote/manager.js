@@ -216,18 +216,27 @@ export function createRemoteManager({
     }
   }
   /** @param {Row} row */
+  function claimed(row) {
+    return row.started === true || !!invoked?.(row.requestId ?? '');
+  }
+  /** @param {Row} row */
   async function watch(row) {
     if (!row.requestId || watches.has(row.requestId)) return;
     watches.add(row.requestId);
     try {
-      if (!(await enabled(row.sessionId, row.receiving))) return;
+      const stale = () => version && row.receiving !== version();
+      const allowed = !stale() && (await enabled(row.sessionId, row.receiving));
       check();
-      if (row.status === 'stopping')
+      const localOnly = stale();
+      if (!allowed && !localOnly) return;
+      // A revoked worker can outlive its connection. Only inspect its own
+      // native outcome, never interrupt again or return data on a new grant.
+      if (!localOnly && row.status === 'stopping')
         await native.interrupt({
           sessionId: row.sessionId,
           requestId: row.requestId,
         });
-      else if (!row.dispatched)
+      else if (!localOnly && !row.dispatched)
         void post(row, 'running')
           .then(() =>
             change((rows) => update(find(row, rows), { dispatched: true })),
@@ -239,9 +248,18 @@ export function createRemoteManager({
         signal: stop.signal,
       });
       check();
-      let status = ['completed', 'failed', 'cancelled'].includes(result?.status)
-        ? result.status
-        : 'failed';
+      const terminal = ['completed', 'failed', 'cancelled'].includes(
+        result?.status,
+      );
+      if (localOnly || stale()) {
+        if (terminal)
+          await change((rows) => {
+            const r = find(row, rows);
+            if (!done(r)) update(r, { status: result.status, reported: true });
+          });
+        return;
+      }
+      let status = terminal ? result.status : 'failed';
       let text =
         status === 'completed'
           ? result.text
@@ -429,10 +447,7 @@ export function createRemoteManager({
       r.sessionId === sessionId &&
       r.side === 'worker' &&
       !done(r) &&
-      (!version ||
-        r.receiving === grant ||
-        r.started === true ||
-        !!invoked?.(r.requestId ?? ''));
+      (!version || r.receiving === grant || claimed(r));
     if (await change((rows) => rows.some(activeWorker), false))
       fail('unauthorized');
     if (version && !grant) fail('unauthorized');
@@ -700,11 +715,21 @@ export function createRemoteManager({
   }
   async function resume() {
     const rows = await change(
-      (rows) => rows.filter((r) => !version || r.receiving === version()),
+      (rows) =>
+        rows.filter(
+          (r) =>
+            !version ||
+            r.receiving === version() ||
+            (r.side === 'worker' && !done(r) && claimed(r)),
+        ),
       false,
     );
     for (const row of rows) {
       if (row.side === 'worker') {
+        if (version && row.receiving !== version()) {
+          if (!done(row) && claimed(row)) void watch(row).catch(() => {});
+          continue;
+        }
         if (!row.reported && row.status !== 'accepted')
           void (done(row) ? report(row) : watch(row)).catch(() => {});
         continue;
@@ -755,11 +780,7 @@ export function createRemoteManager({
     const rows = await change((rows) =>
       rows.filter((r) => {
         if (r.side !== 'worker' || done(r)) return false;
-        if (
-          !r.started &&
-          r.status === 'accepted' &&
-          !invoked?.(r.requestId ?? '')
-        ) {
+        if (r.status === 'accepted' && !claimed(r)) {
           update(r, { status: 'cancelled', reported: true });
           return false;
         }
