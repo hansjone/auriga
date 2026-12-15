@@ -271,6 +271,14 @@ export function systemNetwork(
     settingsChanged() {
       revision++;
     },
+    async remoteTasks(input) {
+      check();
+      if (!connection?.status.connected)
+        throw new Error('network.unauthorized');
+      const result = await connection.messagingUI(local).remoteTasks(input);
+      check();
+      return result;
+    },
     async appliedRevision() {
       if (!connection?.status.connected) return null;
       const view = await connection

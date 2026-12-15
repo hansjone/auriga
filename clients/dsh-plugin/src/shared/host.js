@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { remoteTasks } from './message-remote.js';
 import { fail, SHARED_RISK } from './protocol.js';
 import { executionSession, openSharedTask } from './task-context.js';
 import { memberFilePath, memberWorkspace } from './member-files.js';
@@ -194,6 +195,14 @@ export function installSharedHost(
       runtime.authorize(peer, action, sessionId),
     async refresh(peer) {
       return memberSessionIds(peer);
+    },
+    async remoteTasks(peer, input) {
+      const action =
+        input?.action === 'cancel' ? 'session/cancel' : 'session/page';
+      await runtime.authorize(peer, action, input.sessionId);
+      const result = await remoteTasks(messaging, input.sessionId, input);
+      await runtime.authorize(peer, action, input.sessionId);
+      return result;
     },
     async messagingSettings(peer, input) {
       if (!messaging) fail('common.unavailable');

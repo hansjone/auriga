@@ -1074,7 +1074,7 @@ export async function openConnectionRuntime(options) {
               'sessionPersistence',
               'workspaceRegistry',
               ...(options.networkPreferences
-                ? ['agentPresets', 'sessionProjections']
+                ? ['agentPresets', 'sessionProjections', 'subagents']
                 : []),
             ],
             (/** @type {any} */ ctx) => {
@@ -1363,6 +1363,11 @@ export async function openConnectionRuntime(options) {
           !!capability &&
           capability === messagingCapability,
         snapshot: async () => (await authorized()).snapshot(),
+        remoteTasks: async (/** @type {any} */ input) => {
+          const result = await (await authorized()).remoteTasks(input);
+          await authorized();
+          return result;
+        },
         setReceive: async (
           /** @type {{local:string,enabled:boolean}} */ input,
         ) => (await authorized()).setReceive(input),

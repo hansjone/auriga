@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { remoteTasks } from '../shared/message-remote.js';
 import { canonical, fail } from '../shared/protocol.js';
 import { placementBinding } from '../shared/runtime.js';
 import { memberWorkspace } from '../shared/member-files.js';
@@ -272,6 +273,24 @@ export function createDedicatedHost(ctx, options) {
         fail('common.validation_failed');
       return;
     }
+    if (endpoint === 'aurigaDedicated/remoteTasks') {
+      if (stream || (!options.messaging && !options.system))
+        fail('common.unavailable');
+      const args = input.payload.args;
+      if (
+        !args ||
+        typeof args.sessionId !== 'string' ||
+        !['list', 'cancel'].includes(args.action)
+      )
+        fail('common.validation_failed');
+      await owns(row.member, args.sessionId);
+      await runtime.authorize(
+        row.member,
+        args.action === 'cancel' ? 'session/cancel' : 'session/page',
+        args.sessionId,
+      );
+      return;
+    }
     if (endpoint === messageSettingsEndpoint) {
       if (stream || !options.messaging) fail('common.unavailable');
       const args = input.payload.args;
@@ -416,6 +435,13 @@ export function createDedicatedHost(ctx, options) {
           label: title?.trim() || `会话 ${index + 1}`,
         })),
       };
+    } else if (input.endpoint === 'aurigaDedicated/remoteTasks') {
+      const args = input.payload.args;
+      const value = system
+        ? await system.remoteTasks(args)
+        : await remoteTasks(messaging, args.sessionId, args);
+      await owns(row.member, args.sessionId);
+      result = { ok: true, value };
     } else if (input.endpoint === messageSettingsEndpoint) {
       const { sessionId, enabled } = input.payload.args;
       const current = await runtime.authorize(

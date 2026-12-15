@@ -126,6 +126,7 @@ export interface FullRuntimeOptions {
   networkPreferences?(): Promise<{
     receiveMessages: boolean;
     receiveRevision: string;
+    consentSince?: number;
     workspace: string;
     preset: string;
     model?: string;

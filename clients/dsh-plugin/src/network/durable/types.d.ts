@@ -37,6 +37,7 @@ export interface Intake {
   receipt: any;
 }
 export interface DurableState {
+  remote?: import('../remote/manager.js').Row[];
   producerEpoch: string;
   submissions: Record<string, Submission>;
   /** Native continuation waiting for its first durable submission. */

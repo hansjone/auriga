@@ -1,3 +1,4 @@
+import { decodeRemote } from '../remote/protocol.js';
 /* global structuredClone */
 import { randomUUID } from 'node:crypto';
 import { createKeyedMutex } from '../host/keyed-mutex.js';
@@ -12,7 +13,7 @@ import { logEvent } from '../../observability/index.js';
 
 /** Explicit, same-tenant ordinary-session intake. HostPort is the public native
  * adapter; it proves provider acceptance before any host_accepted receipt.
- * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,ready:{epoch:string,channelNonce:string,bootId:string},trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,assertCurrent:()=>void,canReceive?:()=>Promise<boolean>,receiveVersion?:()=>string|undefined,openContact?:ReturnType<typeof import('./contact.js').createContactReceiver>,now?:()=>number}} options */
+ * @param {{ctx:any,ledger:import('../host/ledger.js').Ledger,host:import('../host/adapter.js').HostPort,client:ReturnType<typeof import('./client.js').createMailboxClient>,ready:{epoch:string,channelNonce:string,bootId:string},trust:Awaited<ReturnType<typeof import('../trust/store.js').openTrustStore>>,assertCurrent:()=>void,remote?:Pick<ReturnType<typeof import('../remote/manager.js').createRemoteManager>,'accept'|'started'>,consentSince?:()=>Promise<number|undefined>,canReceive?:()=>Promise<boolean>,receiveVersion?:()=>string|undefined,openContact?:ReturnType<typeof import('./contact.js').createContactReceiver>,now?:()=>number}} options */
 export function createDurableInbox({
   ctx,
   ledger,
@@ -23,6 +24,8 @@ export function createDurableInbox({
   assertCurrent,
   canReceive,
   receiveVersion,
+  remote,
+  consentSince,
   openContact,
   now = Date.now,
 }) {
@@ -181,6 +184,7 @@ export function createDurableInbox({
     const m = item.message;
     if (item.type === 'delivery' && m?.kind === 'first_contact')
       return deliverContact(item);
+    const event = remote ? decodeRemote(m?.body) : null;
     if (
       item.type !== 'delivery' ||
       m?.kind !== 'message' ||
@@ -189,7 +193,12 @@ export function createDurableInbox({
       m.to.realm !== ledger.identity.realm ||
       m.to.node !== ledger.identity.node ||
       typeof m.body?.text !== 'string' ||
-      m.body.subtype !== 'text' ||
+      (remote
+        ? !event ||
+          m.sender_kind !== 'agent' ||
+          m.from?.type !== 'session' ||
+          m.from.realm !== ledger.identity.realm
+        : m.body.subtype !== 'text') ||
       !Array.isArray(item.recipients) ||
       item.recipients.length !== 1
     )
@@ -216,6 +225,11 @@ export function createDurableInbox({
         // Reconcile an already durable acceptance even after receiving is
         // disabled or the native session closes. This path never invokes it.
         return commitReceipt(id, accepted.delivery);
+      }
+      if (remote && event?.kind === 'request' && consentSince) {
+        const since = await consentSince();
+        if (!since || !(Date.parse(m.created_at) >= since))
+          throw new Error('receive_none');
       }
       const previous = accepted;
       const reconciling = previous?.stage === 'invoking';
@@ -342,6 +356,27 @@ export function createDurableInbox({
       }
       r = ledger.peek().durable?.inbound[id];
       if (r?.stage === 'admitted' || r?.stage === 'invoking') {
+        const delivery =
+          event && remote
+            ? {
+                sessionId: n.b.hostSessionId,
+                requestId: id,
+                from: formatAddress(m.from),
+                thread: m.thread_id,
+                event,
+                receiving: policyVersion,
+              }
+            : null;
+        if (delivery && remote) {
+          await remote.accept(delivery);
+          check();
+          if (delivery.event.kind !== 'request') {
+            await change(id, (v) => {
+              v.stage = 'accepted';
+            });
+            return commitReceipt(id, item);
+          }
+        }
         const exists = await host.hasPromptRequest(n.b.hostSessionId, id);
         check();
         if (!exists) {
@@ -387,9 +422,12 @@ export function createDurableInbox({
           try {
             await host.prompt(n.b.hostSessionId, {
               requestId: id,
-              text: canReceive
-                ? `[Auriga DSH external message ${m.message_id}; reply to ${formatAddress(m.from)} in thread ${m.thread_id}]\n${m.body.text}`
-                : `[Auriga DSH external message ${m.message_id}]\n${m.body.text}`,
+              text: delivery
+                ? '[Auriga 远程委派。请在本机授权范围内完成任务，直接给出可共享的最终答复，宿主将自动回传。不要调用消息工具回信。]\n' +
+                  delivery.event.text
+                : canReceive
+                  ? `[Auriga DSH external message ${m.message_id}; reply to ${formatAddress(m.from)} in thread ${m.thread_id}]\n${m.body.text}`
+                  : `[Auriga DSH external message ${m.message_id}]\n${m.body.text}`,
               mode: 'queue',
               ...(beforePrompt ? { beforePrompt } : {}),
             });
@@ -413,6 +451,8 @@ export function createDurableInbox({
             await workspace.attachSession(n.b.hostSessionId);
           check();
         }
+        if (delivery && remote) await remote.started(delivery);
+        check();
         // Evidence is durable before the receipt can leave the plugin.
         await change(id, (v) => {
           v.stage = 'accepted';

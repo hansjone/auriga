@@ -1,0 +1,243 @@
+/* global structuredClone */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
+import validate from '../../src/generated/network/validate-input.js';
+import { createRemoteManager } from '../../src/network/remote/manager.js';
+import {
+  decodeRemote,
+  encodeRemote,
+} from '../../src/network/remote/protocol.js';
+
+const target = 'aur1:1.2.0';
+const msg = (text = '查版本') => ({ body: { subtype: 'text', text } });
+function fixture(t, opts = {}) {
+  let nextId = 0;
+  const calls = [],
+    activations = [],
+    watches = [],
+    interrupts = [];
+  const db = opts.db ?? { rows: [] };
+  const manager = createRemoteManager({
+    read: async () => db.rows,
+    write: async (rows) => {
+      db.rows = structuredClone(rows);
+    },
+    current() {},
+    enabled: async () => true,
+    native: {
+      async start(input) {
+        const result = input.run();
+        activations.push({ ...input, result });
+        return { result };
+      },
+      async watch(args) {
+        const p = Promise.withResolvers();
+        watches.push({ ...p, args });
+        return p.promise;
+      },
+      async interrupt(args) {
+        interrupts.push(args);
+        return true;
+      },
+    },
+    async send(input) {
+      const event = decodeRemote(input.body);
+      assert.ok(event);
+      const address =
+        input.target === target ? 'aur1:1.2.' + ++nextId : input.target;
+      await input.pin?.(address, 't');
+      calls.push({ ...input, event, address });
+      return { target: address, thread: 't' };
+    },
+    ...opts,
+  });
+  t.after(() => manager.dispose());
+  return {
+    manager,
+    db,
+    calls,
+    activations,
+    watches,
+    interrupts,
+    invoke: (input, callId = randomUUID(), sessionId = 'p') =>
+      manager.execute(input, { callId }, sessionId),
+  };
+}
+function delivery(call, kind = 'completed', text = '版本 1') {
+  return {
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: call.address,
+    event: {
+      kind,
+      taskId: call.event.taskId,
+      roundId: call.event.roundId,
+      ...(kind === 'completed' ? { text } : {}),
+    },
+  };
+}
+test('远程信封符合既有协议，拒绝伪装正文、未知版本、超限及多余字段', () => {
+  const e = {
+    kind: 'request',
+    taskId: randomUUID(),
+    roundId: randomUUID(),
+    text: '查询',
+  };
+  const body = encodeRemote(e);
+  assert.equal(validate({ target, body }), true);
+  assert.deepEqual({ ...decodeRemote(body) }, e);
+  for (const value of [
+    { subtype: 'text', text: body.text },
+    { ...body, revision: '0' },
+    { ...body, state: 'future' },
+    { ...body, text: JSON.stringify({ ...e, target }) },
+    { ...body, text: '{"kind":"request","kind":"cancel"}' },
+  ])
+    assert.equal(decodeRemote(value), null);
+  assert.throws(() => encodeRemote({ ...e, text: '字'.repeat(6000) }));
+});
+test('同一设备并行两项只结算一次，逆序返回不串线，完成后的追问固定会话和独立轮次', async (t) => {
+  const { invoke, manager, calls, activations } = fixture(t);
+  const tasks = [
+    { target, ...msg() },
+    { target, ...msg('查配置') },
+  ];
+  const {
+    tasks: [a, b],
+  } = await invoke({ tasks }, 'same');
+  await setImmediate();
+  assert.equal(activations.length, 1);
+  assert.notEqual(a.taskId, b.taskId);
+  assert.notEqual(calls[0].address, calls[1].address);
+  await invoke({ tasks }, 'same');
+  assert.equal(calls.length, 2);
+  await assert.rejects(invoke({ target, ...msg() }, 'same'), /conflict/);
+  await assert.rejects(
+    manager.accept({ ...delivery(calls[0]), from: calls[1].address }),
+    /unauthorized/,
+  );
+  await manager.accept(delivery(calls[1], 'completed', 'B'));
+  await manager.accept(delivery(calls[1], 'completed', '错误的重复结果'));
+  await manager.accept(delivery(calls[0], 'completed', 'A'));
+  assert.equal((await activations[0].result).status, 'completed');
+  assert.equal((await invoke({ action: 'get', taskId: b.taskId })).text, 'B');
+  await assert.rejects(
+    invoke({ action: 'get', taskId: a.taskId }, 'other', 'x'),
+    /unauthorized/,
+  );
+  const next = await invoke({ taskId: a.taskId, ...msg('再查') });
+  await setImmediate();
+  assert.equal(next.taskId, a.taskId);
+  assert.notEqual(next.roundId, a.roundId);
+  assert.equal(calls[2].target, calls[0].address);
+  await manager.accept(delivery(calls[2]));
+  assert.equal((await invoke({ action: 'list' })).tasks.length, 2);
+  assert.equal(
+    (await manager.panel('p', { sessionId: 'p', action: 'list' })).tasks.length,
+    3,
+  );
+});
+test('中断等待确认，收到进度不会产生新委派，终态不能覆盖', async (t) => {
+  const { invoke, calls, manager } = fixture(t);
+  const a = await invoke({ target, ...msg() });
+  await setImmediate();
+  await manager.accept(delivery(calls[0], 'running'));
+  const request = {
+    action: 'cancel',
+    sessionId: 'p',
+    taskId: a.taskId,
+    roundId: a.roundId,
+  };
+  await assert.rejects(manager.panel('other', request));
+  assert.equal((await manager.panel('p', request)).tasks[0].status, 'stopping');
+  assert.equal(calls[1].event.kind, 'cancel');
+  await manager.accept(delivery(calls[0], 'cancelled'));
+  await manager.accept(delivery(calls[0]));
+  assert.equal(
+    (await invoke({ action: 'get', taskId: a.taskId })).status,
+    'cancelled',
+  );
+  assert.equal(calls.length, 2);
+});
+test('受托端仅回传本轮最终答复，重复投递与恢复不再调用模型，拒绝跨会话复用', async (t) => {
+  const { manager, db, calls, watches, invoke } = fixture(t);
+  const request = {
+    sessionId: 'p',
+    requestId: 'r',
+    from: 'aur1:1.3.1',
+    receiving: '1',
+    event: {
+      kind: 'request',
+      taskId: randomUUID(),
+      roundId: randomUUID(),
+      text: '任务',
+    },
+  };
+  await manager.accept(request);
+  await manager.accept(request);
+  await manager.started(request);
+  await manager.started(request);
+  await setImmediate();
+  assert.equal(watches.length, 1);
+  await assert.rejects(invoke({ action: 'list' }), /unauthorized/);
+  await assert.rejects(
+    manager.accept({ ...request, requestId: 'other' }),
+    /conflict/,
+  );
+  await assert.rejects(
+    manager.accept({ ...request, from: target }),
+    /unauthorized/,
+  );
+  watches[0].resolve({ status: 'completed', text: '唯一答复' });
+  await setImmediate();
+  assert.deepEqual(
+    calls.map((c) => c.event.kind),
+    ['running', 'completed'],
+  );
+  assert.equal(calls[1].event.text, '唯一答复');
+  assert.ok(db.rows[0].reported);
+  const next = fixture(t, { db });
+  await next.manager.resume();
+  assert.equal(next.calls.length, 0);
+  assert.equal(next.watches.length, 0);
+});
+test('关停与撤权后不回传结果，未知传输结果不得自动重发', async (t) => {
+  let allowed = true;
+  const f = fixture(t, { enabled: async () => allowed });
+  const request = {
+    sessionId: 'p',
+    requestId: 'worker-id',
+    from: 'aur1:1.3.1',
+    event: {
+      kind: 'request',
+      taskId: randomUUID(),
+      roundId: randomUUID(),
+      text: '任务',
+    },
+  };
+  await f.manager.accept(request);
+  await f.manager.started(request);
+  await setImmediate();
+  allowed = false;
+  await f.manager.revoke();
+  assert.equal(f.interrupts[0].requestId, 'worker-id');
+  f.watches[0].resolve({ status: 'completed', text: '撤权后不得共享' });
+  await setImmediate();
+  assert.equal(f.calls.length, 1);
+  let sends = 0;
+  const g = fixture(t, {
+    send: async () => {
+      sends++;
+      throw Error('offline');
+    },
+  });
+  await g.invoke({ target, ...msg() }, 'once');
+  await setImmediate();
+  assert.equal(
+    (await g.invoke({ target, ...msg() }, 'once')).status,
+    'unknown',
+  );
+  assert.equal(sends, 1);
+});
