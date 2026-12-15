@@ -58,6 +58,30 @@ function sanitizeProxyTestResult(result) {
   return out;
 }
 
+/** Keep the route alive when individual catalog services come and go. Each
+ * activation gets a distinct identity even if Cordis reuses its context.
+ * @param {any} scope */
+function watchCatalogs(scope) {
+  const active = new Map();
+  for (const name of [
+    'agentPresets',
+    'workspaceRegistry',
+    'sessionController',
+  ]) {
+    scope.inject([name], (/** @type {any} */ child) => {
+      const entry = { [name]: child[name] };
+      active.set(name, entry);
+      child.effect(
+        () => () => {
+          if (active.get(name) === entry) active.delete(name);
+        },
+        'auriga-dsh: settings ' + name,
+      );
+    });
+  }
+  return (/** @type {string} */ name) => active.get(name);
+}
+
 /** Public host service adapter. Business preferences do not modify loader config
  * or reuse credentials when an origin changes.
  * @param {any} ctx @param {any} config
@@ -114,7 +138,7 @@ export function installSettings(
               createNetworkPreferences(
                 join(scoped.profileContext.dir, 'auriga-settings'),
               ),
-              scoped,
+              watchCatalogs(scoped),
             ),
             desktop,
             proxy,

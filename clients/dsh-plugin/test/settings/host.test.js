@@ -763,6 +763,13 @@ test('public host adapter owns a profile-scoped route and disposal', async () =>
         this.dispose = fn();
       },
       inject(keys, callback) {
+        if (
+          keys.length === 1 &&
+          ['agentPresets', 'workspaceRegistry', 'sessionController'].includes(
+            keys[0],
+          )
+        )
+          return;
         assert.deepEqual(keys, ['profileContext']);
         this.ready = callback(this);
       },
