@@ -340,6 +340,10 @@ export function createRemoteManager({
   // A persisted 'sending' row alone is ambiguous after a restart.
   /** @type {Set<string>} */
   const queuedRequests = new Set();
+  // A request that left the queue can still fail before pin() or outbox
+  // handoff. Its settlement includes the ledger write, not just send().
+  /** @type {Map<string,Promise<Row>>} */
+  const dispatches = new Map();
   /** @param {Row} row @param {string} kind @param {Parameters<typeof send>[0]} frame
    * @param {string} [eventId] */
   async function transmit(row, kind, frame, eventId) {
@@ -356,17 +360,11 @@ export function createRemoteManager({
       const previous = outbound.get(thread);
       outbound.set(thread, turn);
       if (!previous) return;
-      if (kind === 'request') queuedRequests.add(row.roundId);
       await previous;
       await authorize(row);
       frame.execution?.signal?.throwIfAborted();
-      if (kind === 'request' || eventId) {
-        // Leave the queue and check cancellation in the same ledger turn
-        // as cancel(). Once claimed, a stop must follow the request.
-        const active = await change((rows) => {
-          if (kind === 'request') queuedRequests.delete(row.roundId);
-          return find(row, rows);
-        }, false);
+      if (eventId) {
+        const active = await change((rows) => find(row, rows), false);
         if (
           done(active) ||
           active.status === 'stopping' ||
@@ -379,6 +377,18 @@ export function createRemoteManager({
     }
     try {
       if (row.thread) await acquire(row.thread);
+      if (kind === 'request') {
+        // Dequeue and check cancellation in one ledger turn. During send
+        // preparation cancel() must wait for the actual handoff outcome.
+        const active = await change((rows) => {
+          queuedRequests.delete(row.roundId);
+          return find(row, rows);
+        }, false);
+        if (done(active) || active.status === 'stopping')
+          throw Object.assign(new Error('network.conflict'), {
+            beforeOutbox: true,
+          });
+      }
       const pin = frame.pin;
       if (pin)
         frame.pin = async (target, thread) => {
@@ -867,7 +877,7 @@ export function createRemoteManager({
   }
   /** @param {Row} r @param {any} [execution] */
   async function cancel(r, execution) {
-    const row = await change((rows) => {
+    let row = await change((rows) => {
       const v = find(r, rows);
       if (done(v)) return v;
       if (v.side === 'parent') {
@@ -875,12 +885,12 @@ export function createRemoteManager({
         if (
           v.status === 'sending' &&
           !v.dispatched &&
-          queuedRequests.has(v.roundId)
+          queuedRequests.delete(v.roundId)
         )
           return update(v, { status: 'cancelled' });
         // An inconclusive first contact has no authenticated session to
         // cancel. Do not lock the row into a permanent stopping state.
-        if (v.status === 'unknown' && v.target.endsWith('.0'))
+        if (!dispatches.has(v.roundId) && v.target.endsWith('.0'))
           fail('outcome_unknown');
       } else endQuestion(v);
       return update(v, { status: 'stopping' });
@@ -891,7 +901,14 @@ export function createRemoteManager({
           sessionId: row.sessionId,
           requestId: row.requestId,
         });
-      else if (!row.target.endsWith('.0')) {
+      else {
+        // Never wait for dispatch inside change() or a thread queue: pin()
+        // needs the ledger and the request may still own the thread.
+        const pending = dispatches.get(row.roundId);
+        if (pending) await pending;
+        row = await change((rows) => find(r, rows), false);
+        if (done(row) || row.target.endsWith('.0')) return summary(row);
+        guard(row);
         try {
           await post(row, 'cancel', execution);
         } catch (error) {
@@ -912,7 +929,18 @@ export function createRemoteManager({
     return summary(row);
   }
   /** @param {Row} row @param {any} execution @param {string} text */
+  async function submit(row, execution, text) {
+    const pending = dispatch(row, execution, text);
+    dispatches.set(row.roundId, pending);
+    try {
+      return await pending;
+    } finally {
+      dispatches.delete(row.roundId);
+    }
+  }
+  /** @param {Row} row @param {any} execution @param {string} text */
   async function dispatch(row, execution, text) {
+    let pinRefused = false;
     const pin = async (
       /** @type {string} */ target,
       /** @type {string|undefined} */ thread,
@@ -920,7 +948,10 @@ export function createRemoteManager({
       await change((rows) => {
         const r = find(row, rows);
         if (version && version() !== r.receiving) fail('unauthorized');
-        if (r.status === 'stopping' || done(r)) fail('conflict');
+        if (r.status === 'stopping' || done(r)) {
+          pinRefused = true;
+          fail('conflict');
+        }
         update(r, { target, ...(thread ? { thread } : {}) });
       });
     };
@@ -952,13 +983,15 @@ export function createRemoteManager({
     } catch (error) {
       return change((rows) => {
         const r = find(row, rows);
-        if (r.status === 'stopping' && r.target.endsWith('.0'))
-          return update(r, { status: 'cancelled' });
-        if (
-          r.status === 'stopping' &&
-          /** @type {any} */ (error)?.beforeOutbox === true
-        )
-          return update(r, { status: 'cancelled' });
+        if (r.status === 'stopping' && !r.dispatched) {
+          if (pinRefused || /** @type {any} */ (error)?.beforeOutbox === true)
+            return update(r, { status: 'cancelled' });
+          if (r.target.endsWith('.0'))
+            return update(r, {
+              status: 'unknown',
+              errorCode: 'network.outcome_unknown',
+            });
+        }
         return r.status === 'sending' ? update(r, deliveryError(error)) : r;
       });
     }
@@ -1171,10 +1204,11 @@ export function createRemoteManager({
     const list = prepared.list;
     if (!prepared.replay) {
       const first = list[0];
+      for (const row of list) queuedRequests.add(row.roundId);
       if (!standalone) attached.add(first.batch ?? first.roundId);
       const start = async () => {
         const sent = await Promise.all(
-          list.map((r, i) => dispatch(r, execution, messages[i].body.text)),
+          list.map((r, i) => submit(r, execution, messages[i].body.text)),
         );
         if (standalone) {
           for (const row of sent)
@@ -1198,6 +1232,7 @@ export function createRemoteManager({
           void receipt?.result?.catch(() => {});
         } catch {
           attached.delete(first.batch ?? first.roundId);
+          for (const row of list) queuedRequests.delete(row.roundId);
           await change((rows) => {
             for (const row of list) {
               const r = find(row, rows);

@@ -1381,3 +1381,171 @@ test('追问已离开队列且请求仍在交接，取消线帧必须在该轮�
   assert.deepEqual(roundEvents(), ['request', 'cancel']);
   assert.deepEqual(wire.conflicts, []);
 });
+
+test('追问出队后在 pin 前取消，拒绝绑定的该轮完整零帧，重连不发孤立取消', async (t) => {
+  const wire = controlledWire(),
+    ready = Promise.withResolvers(),
+    gate = Promise.withResolvers();
+  const address = 'aur1:1.2.3',
+    thread = 'bound-' + address;
+  let pause = false;
+  const f = fixture(t, {
+    async send(input) {
+      if (pause && decodeRemote(input.body).kind === 'request') {
+        ready.resolve();
+        await gate.promise;
+      }
+      return wire.send(input);
+    },
+  });
+  const { taskId, roundId } = await f.invoke({ target: address, ...msg() });
+  await setImmediate();
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: address,
+    thread,
+    event: { kind: 'running', taskId, roundId },
+  });
+  const blocked = wire.hold('steer', thread);
+  const steer = f.invoke({ action: 'steer', taskId, roundId, text: '继续' });
+  await setImmediate();
+  pause = true;
+  const next = await f.invoke({ taskId, ...msg('未交接') });
+  await setImmediate();
+  blocked.resolve();
+  await steer;
+  await ready.promise;
+  const cancel = f.invoke({ action: 'cancel', taskId, roundId: next.roundId });
+  await setImmediate();
+  gate.resolve();
+  const result = await cancel;
+  await setImmediate();
+  assert.deepEqual(
+    wire.events.filter((e) => e.roundId === next.roundId),
+    [],
+  );
+  assert.equal(result.status, 'cancelled');
+  f.manager.dispose();
+  const restored = fixture(t, { db: f.db, send: wire.send });
+  await restored.manager.resume();
+  const again = await restored.invoke({
+    action: 'cancel',
+    taskId,
+    roundId: next.roundId,
+  });
+  assert.equal(again.status, 'cancelled');
+  assert.deepEqual(
+    wire.events.filter((e) => e.roundId === next.roundId),
+    [],
+  );
+});
+
+test('首次委派准备中取消，未取得绑定时不发孤立取消，未知结果不冒充已停止', async (t) => {
+  for (const target of ['aur1:1.2.0', 'aur1:1.2.3']) {
+    for (const outcome of ['denied', 'rejected', 'unknown']) {
+      const gate = Promise.withResolvers(),
+        entered = Promise.withResolvers(),
+        frames = [];
+      const f = fixture(t, {
+        async send({ pin, body }) {
+          const { kind } = decodeRemote(body);
+          if (kind === 'request') {
+            entered.resolve();
+            await gate.promise;
+            if (outcome === 'denied') await pin('aur1:1.2.3', 't');
+            if (outcome === 'rejected')
+              throw Object.assign(Error('network.contact_denied'), {
+                beforeOutbox: true,
+              });
+            throw Error('network.outcome_unknown');
+          }
+          frames.push(kind);
+          return { target };
+        },
+      });
+      const { taskId } = await f.invoke({ target, ...msg() });
+      await entered.promise;
+      const cancel = f.invoke({ action: 'cancel', taskId });
+      await setImmediate();
+      gate.resolve();
+      await cancel;
+      await setImmediate();
+      const known = outcome !== 'unknown',
+        routed = target.endsWith('.3');
+      assert.deepEqual(frames, known || !routed ? [] : ['cancel']);
+      assert.equal(
+        (await f.invoke({ action: 'get', taskId })).status,
+        known ? 'cancelled' : routed ? 'stopping' : 'unknown',
+      );
+    }
+  }
+});
+
+test('已绑定请求回执不明及重连后的历史 sending 只能发取消，不能本地推断已停或重放委派', async (t) => {
+  for (const restarted of [false, true]) {
+    const gate = Promise.withResolvers();
+    const wire = controlledWire(),
+      target = 'aur1:1.2.3';
+    const f = fixture(t, {
+      async send(input) {
+        const receipt = await wire.send(input);
+        if (input.pin) {
+          await gate.promise;
+          throw Error('network.outcome_unknown');
+        }
+        return receipt;
+      },
+    });
+    const { taskId } = await f.invoke({ target, ...msg() });
+    await setImmediate();
+    let next = f;
+    if (restarted) {
+      const db = structuredClone(f.db);
+      f.manager.dispose();
+      next = fixture(t, { db, send: wire.send });
+      await next.manager.resume();
+    }
+    const cancel = next.invoke({ action: 'cancel', taskId });
+    await setImmediate();
+    gate.resolve();
+    assert.equal((await cancel).status, 'stopping');
+    await setImmediate();
+    assert.deepEqual(
+      wire.events.map((e) => e.kind),
+      ['request', 'cancel'],
+    );
+    assert.equal(
+      (await next.invoke({ action: 'get', taskId })).status,
+      'stopping',
+    );
+  }
+});
+test('本机等待原生激活时取消整轮零帧，历史未绑定 sending 不伪装为已停', async (t) => {
+  for (const target of ['aur1:1.2.0', 'aur1:1.2.3']) {
+    const wire = controlledWire();
+    const f = fixture(t, { send: wire.send });
+    let activate;
+    f.native.start = async ({ run }) => {
+      activate = run;
+      return {};
+    };
+    const { taskId } = await f.invoke({ target, ...msg() });
+    const db = structuredClone(f.db);
+    assert.equal(
+      (await f.invoke({ action: 'cancel', taskId })).status,
+      'cancelled',
+    );
+    assert.equal((await activate()).status, 'cancelled');
+    assert.deepEqual(wire.events, []);
+    if (target.endsWith('.0')) {
+      const restored = fixture(t, { db, send: wire.send });
+      await restored.manager.resume();
+      await assert.rejects(
+        restored.invoke({ action: 'cancel', taskId }),
+        /outcome_unknown/,
+      );
+      assert.deepEqual(wire.events, []);
+    }
+  }
+});
