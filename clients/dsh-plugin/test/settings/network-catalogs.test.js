@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { inject } from '../../src/plugin.js';
 import { installSettings } from '../../src/settings/host.js';
@@ -165,6 +166,8 @@ test(
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const pending = call();
     await entered.promise;
+    // Let the other two asynchronous lookups settle before advancing time.
+    await setImmediate();
     t.mock.timers.tick(4000);
     assert.deepEqual((await pending).options, { ...choices, preset: null });
   },

@@ -1,3 +1,5 @@
+import { logEvent } from '../observability/index.js';
+
 /** @typedef {{value:string,label:string}} Choice */
 /** @param {any} row */
 function valid(row) {
@@ -9,37 +11,54 @@ function valid(row) {
   );
 }
 
-/** @param {any} ctx @param {boolean} pinned */
+/** Dedicated hosts already inject the catalogs on their own context. Desktop
+ * settings resolve a separate active binding for each optional dependency.
+ * @param {any} ctx @param {boolean} pinned */
 export async function networkOptions(ctx, pinned) {
-  /** @param {()=>Promise<Choice[]>} read */
-  async function list(read) {
+  const current = typeof ctx === 'function' ? ctx : () => ctx;
+  const timeout = Symbol();
+  /** @param {string} name @param {(service:any)=>Promise<Choice[]>} read */
+  async function list(name, read) {
+    const start = Date.now();
+    const unavailable = (/** @type {string} */ reason) => {
+      logEvent('WARN', 'Network settings catalog unavailable', {
+        catalog: name,
+        reason,
+        duration_ms: Date.now() - start,
+      });
+      return null;
+    };
     let timer;
     try {
-      return await Promise.race([
-        read(),
+      const binding = current(name);
+      const service = binding?.[name];
+      if (!service) return unavailable('missing');
+      const choices = await Promise.race([
+        read(service),
         new Promise((_, reject) => {
-          timer = setTimeout(reject, 4000);
+          timer = setTimeout(() => reject(timeout), 4000);
         }),
       ]);
-    } catch {
-      return null;
+      // A sibling read may still be pending when this service unloads.
+      return () =>
+        current(name) === binding ? choices : unavailable('reloaded');
+    } catch (error) {
+      return unavailable(error === timeout ? 'timeout' : 'error');
     } finally {
       clearTimeout(timer);
     }
   }
   const [preset, workspace, model] = await Promise.all([
-    list(async () =>
-      (await ctx.agentPresets.list())
-        .filter(valid)
-        .map((/** @type {any} */ row) => ({
-          value: row.id,
-          label: row.name || row.id,
-        })),
+    list('agentPresets', async (service) =>
+      (await service.list()).filter(valid).map((/** @type {any} */ row) => ({
+        value: row.id,
+        label: row.name || row.id,
+      })),
     ),
     pinned
-      ? []
-      : list(async () =>
-          ctx.workspaceRegistry
+      ? () => []
+      : list('workspaceRegistry', async (service) =>
+          service
             .list()
             .filter(valid)
             .map((/** @type {any} */ row) => ({
@@ -48,9 +67,9 @@ export async function networkOptions(ctx, pinned) {
             })),
         ),
     pinned
-      ? []
-      : list(async () => {
-          const { groups } = await ctx.sessionController.modelCatalog();
+      ? () => []
+      : list('sessionController', async (service) => {
+          const { groups } = await service.modelCatalog();
           return groups.filter(valid).flatMap((/** @type {any} */ group) =>
             group.models.filter(valid).map((/** @type {any} */ row) => ({
               value: JSON.stringify([group.id, row.id]),
@@ -59,7 +78,11 @@ export async function networkOptions(ctx, pinned) {
           );
         }),
   ]);
-  return { preset, workspace, model };
+  return {
+    preset: preset?.() ?? null,
+    workspace: workspace?.() ?? null,
+    model: model?.() ?? null,
+  };
 }
 
 const personal = {
