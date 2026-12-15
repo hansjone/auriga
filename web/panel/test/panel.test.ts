@@ -124,6 +124,10 @@ it('has no product palette, font stack or standalone theme controls', () => {
   expect(css).toContain('--dsw-focus-ring-color');
   expect(css).toContain('.resource-install-progress-track');
   expect(css).toContain('animation: auriga-progress-indeterminate');
+  // Installation activity stays visible even with reduced motion enabled.
+  expect(css).not.toMatch(
+    /\.resource-install-progress-bar\s*\{[^}]*animation(?:-name)?\s*:\s*none\b/,
+  );
   expect(wrapper.attributes('data-theme')).toBe(null);
   expect(wrapper.findAll('select,[data-theme-toggle]')).toHaveLength(0);
 });

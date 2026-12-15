@@ -1335,13 +1335,6 @@ button.resource-version-toggle:hover {
   background: var(--dsw-alias-state-business-primary, currentColor);
   animation: auriga-progress-indeterminate 1.4s ease-in-out infinite;
 }
-@media (prefers-reduced-motion: reduce) {
-  .resource-install-progress-bar {
-    animation: none;
-    left: 30%;
-    width: 40%;
-  }
-}
 @keyframes auriga-skeleton-pulse {
   0%,
   100% {
