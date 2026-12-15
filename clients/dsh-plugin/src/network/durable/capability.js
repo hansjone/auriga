@@ -611,6 +611,10 @@ export function createDeviceMessaging(options) {
           native: createRemoteNative(ctx),
           standalone: options.hostedSystem === true,
           realm: ledger.identity.realm,
+          invoked: (id) =>
+            ['invoking', 'accepted', 'committed'].includes(
+              ledger.peek().durable?.inbound[id]?.stage ?? '',
+            ),
           version: () =>
             receivePolicy?.enabled ? receivePolicy.state_version : undefined,
           read: async () => ledger.peek().durable?.remote ?? [],

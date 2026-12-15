@@ -39,7 +39,7 @@ export const remoteParameters = {
   additionalProperties: false,
 };
 
-/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,batch?:string,reported?:boolean,dispatched?:boolean}} Row */
+/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,batch?:string,reported?:boolean,dispatched?:boolean,started?:boolean}} Row */
 /** @typedef {{sessionId:string,requestId:string,from:string,thread?:string,event:import('./protocol.js').RemoteEvent,receiving?:string}} Delivery */
 /** @param {Row} row */
 const done = (row) => ['completed', 'cancelled', 'failed'].includes(row.status);
@@ -62,7 +62,7 @@ function summary(r) {
 
 /** One controller per authorized mailbox. All state changes are serialized;
  * never hold this lock across a network call, a model turn or an interrupt.
- * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,realm?:string,timeoutMs?:number}} options */
+ * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,invoked?:(id:string)=>boolean,realm?:string,timeoutMs?:number}} options */
 export function createRemoteManager({
   read,
   write,
@@ -72,6 +72,7 @@ export function createRemoteManager({
   native,
   standalone = false,
   version,
+  invoked,
   realm,
   timeoutMs = 1800000,
 }) {
@@ -331,7 +332,8 @@ export function createRemoteManager({
         return fail('unauthorized');
       if (done(r)) return r;
       if (worker) return update(r, { status: 'stopping' });
-      if (e.kind === 'running' && r.status === 'stopping') return r;
+      if (e.kind === 'running' && ['stopping', 'unknown'].includes(r.status))
+        return r;
       return update(r, { status: e.kind, ...(e.text ? { text: e.text } : {}) });
     });
     if (!worker && done(row)) settle(row);
@@ -348,6 +350,7 @@ export function createRemoteManager({
             v.sessionId === sessionId &&
             v.requestId === requestId,
         ) ?? fail('conflict');
+      r.started = true;
       return r.status === 'accepted' ? update(r, { status: 'running' }) : r;
     });
     if (!done(row)) void watch(row).catch(() => {});
@@ -426,7 +429,10 @@ export function createRemoteManager({
       r.sessionId === sessionId &&
       r.side === 'worker' &&
       !done(r) &&
-      (!version || r.receiving === grant);
+      (!version ||
+        r.receiving === grant ||
+        r.started === true ||
+        !!invoked?.(r.requestId ?? ''));
     if (await change((rows) => rows.some(activeWorker), false))
       fail('unauthorized');
     if (version && !grant) fail('unauthorized');
@@ -743,9 +749,22 @@ export function createRemoteManager({
     }
   }
   async function revoke() {
-    const rows = await change(
-      (rows) => rows.filter((r) => r.side === 'worker' && !done(r)),
-      false,
+    // An accept record precedes the last receive fence. Only an unclaimed
+    // request with no durable invocation witness can be retired immediately.
+    // A failed interrupt never proves a running worker has stopped.
+    const rows = await change((rows) =>
+      rows.filter((r) => {
+        if (r.side !== 'worker' || done(r)) return false;
+        if (
+          !r.started &&
+          r.status === 'accepted' &&
+          !invoked?.(r.requestId ?? '')
+        ) {
+          update(r, { status: 'cancelled', reported: true });
+          return false;
+        }
+        return true;
+      }),
     );
     await Promise.allSettled(rows.map((r) => cancel(r)));
   }

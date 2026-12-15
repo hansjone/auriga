@@ -99,6 +99,66 @@ test('远程信封符合既有协议，拒绝伪装正文、未知版本、超�
   assert.throws(() => encodeRemote({ ...e, text: '字'.repeat(6000) }));
 });
 
+test('撤权时中断未成功，旧任务仍在运行就不能借新授权再次委派', async (t) => {
+  let grant = '1',
+    allowed = true;
+  const f = fixture(t, {
+    version: () => grant,
+    enabled: async (_, v) => allowed && v === grant,
+  });
+  const req = {
+    sessionId: 'p',
+    requestId: 'r',
+    from: 'aur1:1.3.1',
+    receiving: grant,
+    event: {
+      kind: 'request',
+      taskId: randomUUID(),
+      roundId: randomUUID(),
+      text: '旧任务',
+    },
+  };
+  await f.manager.accept(req);
+  await f.manager.started(req);
+  await setImmediate();
+  allowed = false;
+  await f.manager.revoke();
+  grant = '2';
+  allowed = true;
+  await f.manager.resume();
+  await assert.rejects(f.invoke({ target, ...msg() }), /unauthorized/);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.db.rows[0].status, 'stopping');
+  f.watches[0].resolve({ status: 'completed', text: '不可转发' });
+  await setImmediate();
+  assert.equal(f.calls.length, 1);
+  assert.ok((await f.invoke({ target, ...msg() })).taskId);
+});
+test('已进入原生调度、尚未写入 started 的窗口同样阻止转派', async (t) => {
+  let grant = '1',
+    invoked = true;
+  const f = fixture(t, {
+    version: () => grant,
+    invoked: (id) => id === 'r' && invoked,
+  });
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: 'r',
+    from: 'aur1:1.3.1',
+    receiving: grant,
+    event: {
+      kind: 'request',
+      taskId: randomUUID(),
+      roundId: randomUUID(),
+      text: '旧任务',
+    },
+  });
+  await f.manager.revoke();
+  grant = '2';
+  await assert.rejects(f.invoke({ target, ...msg() }), /unauthorized/);
+  invoked = false;
+  assert.equal((await f.invoke({ action: 'list' })).tasks.length, 0);
+});
 test('同一连接仅对入箱前失败重试终态，使用同一操作号，结果不明时不重发', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const beforeOutbox of [true, false]) {
@@ -170,6 +230,8 @@ test('独立接收通道在失联时进入未知状态，重启后仍能对账�
   const next = fixture(t, { db: f.db, standalone: true, timeoutMs: 10 });
   await next.manager.resume();
   await new Promise((r) => setTimeout(r, 20));
+  assert.equal(f.db.rows[0].status, 'unknown');
+  await next.manager.accept(delivery(f.calls[0], 'running'));
   assert.equal(f.db.rows[0].status, 'unknown');
   await next.manager.accept(delivery(f.calls[0]));
   assert.equal(f.db.rows[0].status, 'completed');
@@ -385,4 +447,21 @@ test('关停与撤权后不回传结果，未知传输结果不得自动重发',
     'unknown',
   );
   assert.equal(sends, 1);
+});
+
+test('发送结果不明时，迟到进度不能重新开启等待，最终答复可以完成同一轮', async (t) => {
+  let sent;
+  const f = fixture(t, {
+    standalone: true,
+    async send(input) {
+      sent = { address: input.target, event: decodeRemote(input.body) };
+      throw Error('投递状态未知');
+    },
+  });
+  const row = await f.invoke({ target: 'aur1:1.2.3', ...msg() });
+  assert.equal(row.status, 'unknown');
+  await f.manager.accept(delivery(sent, 'running'));
+  assert.equal(f.db.rows[0].status, 'unknown');
+  await f.manager.accept(delivery(sent));
+  assert.equal(f.db.rows[0].status, 'completed');
 });
