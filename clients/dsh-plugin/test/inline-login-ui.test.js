@@ -662,6 +662,14 @@ test('remote question drafts stay bound to the exact turn and question after ref
     tasks: [task],
   });
   assert.match(text(open), /等待回答/);
+  // React joins adjacent text nodes in a flex child with no extra spacing.
+  const trigger = all(open).find(
+    (node) => node.props?.className === 'auriga-remote-trigger',
+  );
+  assert.equal(
+    trigger.children.filter((child) => typeof child === 'string').join(''),
+    '远程子 Agent 1 · 等待回答',
+  );
   assert.match(text(open), /哪个版本/);
   assert.ok(panelButton(open, '发送回答').props.disabled);
   panelTextareas(open)[0].props.onChange({ target: { value: '旧草稿' } });
