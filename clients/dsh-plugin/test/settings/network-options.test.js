@@ -164,3 +164,138 @@ test('personal receive toggle keeps stored card while suppressing it in both res
   assert.equal(actual.preferences.description, '用途');
   assert.equal(actual.preferences.receiveMessages, true);
 });
+
+test('remote capability summaries follow only the current owner and never grant receipt', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aur-capabilities-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let owner = 'owner-one-device';
+  const store = createNetworkPreferences(directory, () => owner);
+  const form = networkSettingsForm(store, ctx);
+  const blank = await form.load();
+  assert.equal(blank.preferences.capabilities, '');
+  const preferences = { ...blank.preferences, capabilities: '  软件测试  ' };
+  const saved = await form.save({ revision: blank.revision, preferences });
+  assert.equal(saved.preferences.capabilities, '软件测试');
+  assert.equal(saved.preferences.receiveMessages, false);
+  assert.equal((await store.load()).preferences.capabilities, '软件测试');
+  assert.equal((await form.load()).revision, saved.revision);
+  await assert.rejects(
+    form.save({
+      revision: saved.revision,
+      preferences: { ...preferences, displayName: '伪造姓名' },
+    }),
+    /invalidSettings/,
+  );
+  for (const capabilities of [
+    'x'.repeat(161),
+    'x\ny',
+    'x\u2028y',
+    'x\u202Ey',
+    null,
+  ]) {
+    await assert.rejects(
+      form.save({
+        revision: saved.revision,
+        preferences: { ...preferences, capabilities },
+      }),
+      /invalidSettings/,
+    );
+  }
+  for (owner of ['owner-two-device', 'owner-one-other-device', undefined]) {
+    assert.equal((await store.load()).preferences.capabilities, '');
+    assert.equal((await form.load()).preferences.capabilities, '');
+    await assert.rejects(
+      form.save({ revision: saved.revision, preferences }),
+      /networkPreferencesConflict/,
+    );
+  }
+  owner = 'owner-one-device';
+  const { capabilities, ...legacy } = saved.preferences;
+  const enabled = await form.save({
+    revision: saved.revision,
+    receiveConsent: saved.receiveConsent,
+    preferences: { ...legacy, receiveMessages: true },
+  });
+  assert.equal(enabled.preferences.capabilities, capabilities);
+  assert.equal(enabled.preferences.receiveMessages, true);
+  const cleared = await form.save({
+    revision: enabled.revision,
+    preferences: { ...enabled.preferences, capabilities: '' },
+  });
+  assert.equal(cleared.receiveRevision, enabled.receiveRevision);
+  assert.equal((await store.load()).preferences.capabilities, '');
+});
+test('network card load and save reject identity switches during catalog reads', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aur-card-identity-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let owner = 'A';
+  const store = createNetworkPreferences(directory, () => owner);
+  const form = networkSettingsForm(store, ctx);
+  const first = await form.load();
+  const saved = await form.save({
+    revision: first.revision,
+    preferences: { ...first.preferences, capabilities: 'private' },
+  });
+  const switching = networkSettingsForm(store, {
+    ...ctx,
+    agentPresets: {
+      async list() {
+        owner = 'B';
+        return ctx.agentPresets.list();
+      },
+    },
+  });
+  await assert.rejects(switching.load(), /networkPreferencesConflict/);
+  owner = 'A';
+  await assert.rejects(
+    switching.save({
+      revision: saved.revision,
+      preferences: { ...saved.preferences, preset: 'valid' },
+    }),
+    /networkPreferencesConflict/,
+  );
+  assert.equal((await store.load()).preferences.capabilities, '');
+  owner = 'A';
+  assert.equal((await form.load()).revision, saved.revision);
+});
+
+test('first opt-in after login requires a current form and explicit consent, with separate card scope', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'aur-first-card-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let owner;
+  const store = createNetworkPreferences(directory, () => owner);
+  const form = networkSettingsForm(store, ctx);
+  const signedOut = await form.load();
+  assert.equal(signedOut.receiveConsent, null);
+  owner = 'member';
+  const first = await form.load();
+  assert.notEqual(first.revision, first.receiveConsent);
+  assert.notEqual(first.revision, signedOut.revision);
+  const preferences = {
+    ...first.preferences,
+    capabilities: '检查报告',
+    receiveMessages: true,
+  };
+  await assert.rejects(
+    form.save({ revision: first.revision, preferences }),
+    /networkPreferencesConflict/,
+  );
+  const enabled = await form.save({
+    revision: first.revision,
+    preferences,
+    receiveConsent: first.receiveConsent,
+  });
+  assert.equal(enabled.receiveRevision, (await store.load()).receiveRevision);
+  assert.equal(enabled.preferences.receiveMessages, true);
+  const { revision } = await store.load();
+  owner = 'second';
+  await assert.rejects(
+    store.save({
+      revision,
+      preferences: { ...preferences, receiveMessages: false },
+    }),
+    /networkPreferencesConflict/,
+  );
+  assert.equal((await form.load()).preferences.capabilities, '');
+  assert.equal((await form.load()).preferences.receiveMessages, false);
+});

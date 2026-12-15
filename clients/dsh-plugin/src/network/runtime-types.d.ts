@@ -127,6 +127,7 @@ export interface FullRuntimeOptions {
     receiveMessages: boolean;
     receiveRevision: string;
     consentSince?: number;
+    capabilities?: string;
     workspace: string;
     preset: string;
     model?: string;
