@@ -579,6 +579,10 @@ export function createProductionSharedPorts(
               !event ||
               ![
                 'running',
+                'progress',
+                'profile',
+                'steer',
+                'answer',
                 'completed',
                 'failed',
                 'cancelled',

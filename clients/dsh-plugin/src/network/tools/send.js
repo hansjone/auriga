@@ -355,6 +355,26 @@ export function createAgentSendTool({
   }
 
   return {
+    // Leave room for cancellation and outcomes. This is only a scheduling
+    // hint for bulk traffic; prepare() still enforces the full shared policy.
+    bulkDelay(/** @type {string} */ local) {
+      const time = clock();
+      const live = budget.times.filter((t) => time - t.at < policy.windowMs);
+      const next = (
+        /** @type {typeof live} */ values,
+        /** @type {number} */ max,
+      ) => {
+        const first = values[values.length - Math.max(1, max - 4)];
+        return first ? first.at + policy.windowMs - time : 0;
+      };
+      return Math.max(
+        next(live, policy.messages),
+        next(
+          live.filter((t) => t.local === local),
+          policy.localMessages,
+        ),
+      );
+    },
     // Detached schema: registration cannot mutate the compiled validator.
     inputSchema: /** @type {typeof inputSchema} */ (
       JSON.parse(JSON.stringify(inputSchema))

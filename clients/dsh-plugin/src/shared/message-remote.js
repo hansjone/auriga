@@ -5,6 +5,7 @@ import { createRemoteNative } from '../network/remote/native.js';
 import { decodeRemote } from '../network/remote/protocol.js';
 import { executionSession } from './task-context.js';
 import { fail } from './protocol.js';
+import { remoteAction } from './remote-action.js';
 
 /** A stable original v2 idempotency key from the public Host call identity.
  * @param {string} sessionId @param {string} callId */
@@ -170,19 +171,7 @@ export function createMemberRemote(
 export async function remoteTasks(messaging, sessionId, input) {
   if (!messaging?.remoteFor || input?.sessionId !== sessionId)
     fail('shared.binding_mismatch');
-  const keys = Object.keys(input).sort().join(',');
-  if (
-    !(input.action === 'list' && keys === 'action,sessionId') &&
-    !(
-      input.action === 'cancel' &&
-      keys === 'action,roundId,sessionId,taskId' &&
-      typeof input.roundId === 'string' &&
-      !!input.roundId &&
-      typeof input.taskId === 'string' &&
-      !!input.taskId
-    )
-  )
-    fail('common.validation_failed');
+  remoteAction(input);
   const remote = await messaging.remoteFor(sessionId);
   const result = await remote.panel(input);
   if ((await messaging.remoteFor(sessionId)) !== remote)

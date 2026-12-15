@@ -73,6 +73,24 @@ async function setup(t, options = {}) {
   };
 }
 
+test('批量附件按共享预算等候，预留回执，时钟回拨不释放配额', async (t) => {
+  const { tool, setClock } = await setup(t, {
+    rateLimit: { messages: 8, localMessages: 6, windowMs: 1000 },
+  });
+  assert.equal(tool.bulkDelay('1'), 0);
+  for (let i = 0; i < 2; i++) await tool.prepare(input(), exec());
+  assert.equal(tool.bulkDelay('1'), 1000);
+  assert.equal(tool.bulkDelay('2'), 0);
+  setClock(500);
+  assert.equal(tool.bulkDelay('1'), 1000);
+  for (let i = 0; i < 4; i++) await tool.prepare(input(), exec());
+  assert.equal(tool.bulkDelay('2'), 1000);
+  await assert.rejects(tool.prepare(input(), exec()), {
+    code: 'network.quota_exceeded',
+  });
+  setClock(2000);
+  assert.equal(tool.bulkDelay('1'), 0);
+});
 test('tool schema exposes only contract target/body/thread', async (t) => {
   const { tool } = await setup(t);
   assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), [
