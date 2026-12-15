@@ -1140,11 +1140,13 @@ test('桌面混合失联批次重连后逐项恢复超时，不重发，迟到�
 
 function controlledWire() {
   const frames = [],
+    events = [],
     active = new Set(),
     conflicts = [];
   const locks = new Map();
   return {
     frames,
+    events,
     conflicts,
     hold(kind, thread) {
       const gate = Promise.withResolvers();
@@ -1152,11 +1154,13 @@ function controlledWire() {
       return gate;
     },
     async send(input) {
-      const { kind } = decodeRemote(input.body);
+      const event = decodeRemote(input.body);
+      const { kind } = event;
       const thread = input.thread ?? 'bound-' + input.target;
       await input.pin?.(input.target, thread);
       if (active.has(thread)) conflicts.push(kind);
       active.add(thread);
+      events.push(event);
       frames.push([kind, thread]);
       try {
         const gate = locks.get(kind + ':' + thread);
@@ -1259,7 +1263,7 @@ test('首联绑定后，取消必须等原请求交接，同一线程追问与�
   const thread = 'bound-' + target;
   const gate = wire.hold('request', thread);
   const f = fixture(t, { send: wire.send });
-  const { taskId } = await f.invoke({ target, ...msg() });
+  const { taskId, roundId } = await f.invoke({ target, ...msg() });
   await setImmediate();
   const cancel = f.invoke({ action: 'cancel', taskId });
   await setImmediate();
@@ -1271,9 +1275,16 @@ test('首联绑定后，取消必须等原请求交接，同一线程追问与�
     ['request', thread],
     ['cancel', thread],
   ]);
+  assert.deepEqual(
+    wire.events.map((e) => [e.roundId, e.kind]),
+    [
+      [roundId, 'request'],
+      [roundId, 'cancel'],
+    ],
+  );
   assert.deepEqual(wire.conflicts, []);
 });
-test('父端补充、答案和追问按同一线程串行，排队追问中止后不发正文', async (t) => {
+test('父端补充、答案和追问按同一线程串行，取消排队追问后该轮零帧', async (t) => {
   const wire = controlledWire();
   const f = fixture(t, { send: wire.send });
   const address = 'aur1:1.2.3',
@@ -1322,7 +1333,11 @@ test('父端补充、答案和追问按同一线程串行，排队追问中止�
     ['request', 'steer'],
   );
   assert.deepEqual(
-    wire.frames.filter(([kind]) => kind !== 'cancel').map(([kind]) => kind),
+    wire.events.filter((event) => event.roundId === next.roundId),
+    [],
+  );
+  assert.deepEqual(
+    wire.frames.map(([kind]) => kind),
     ['request', 'steer', 'answer'],
   );
   assert.deepEqual(wire.conflicts, []);
@@ -1330,4 +1345,39 @@ test('父端补充、答案和追问按同一线程串行，排队追问中止�
     (await f.invoke({ action: 'get', taskId, roundId: next.roundId })).status,
     'cancelled',
   );
+});
+test('追问已离开队列且请求仍在交接，取消线帧必须在该轮请求之后', async (t) => {
+  const wire = controlledWire();
+  const f = fixture(t, { send: wire.send });
+  const address = 'aur1:1.2.3',
+    thread = 'bound-' + address;
+  const { taskId, roundId } = await f.invoke({ target: address, ...msg() });
+  await setImmediate();
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: address,
+    thread,
+    event: { kind: 'running', taskId, roundId },
+  });
+  const steerGate = wire.hold('steer', thread);
+  const steer = f.invoke({ action: 'steer', taskId, roundId, text: '继续' });
+  await setImmediate();
+  const requestGate = wire.hold('request', thread);
+  const next = await f.invoke({ taskId, ...msg('追问') });
+  const roundEvents = () =>
+    wire.events.filter((e) => e.roundId === next.roundId).map((e) => e.kind);
+  await setImmediate();
+  assert.deepEqual(roundEvents(), []);
+  steerGate.resolve();
+  await steer;
+  await setImmediate();
+  assert.deepEqual(roundEvents(), ['request']);
+  const cancel = f.invoke({ action: 'cancel', taskId, roundId: next.roundId });
+  await setImmediate();
+  assert.deepEqual(roundEvents(), ['request']);
+  requestGate.resolve();
+  assert.equal((await cancel).status, 'stopping');
+  assert.deepEqual(roundEvents(), ['request', 'cancel']);
+  assert.deepEqual(wire.conflicts, []);
 });
