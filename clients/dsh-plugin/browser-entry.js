@@ -20473,9 +20473,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 onClick: () => setOpen(true),
               },
               active && h(Dot, { tone: attention ? 'warning' : 'ongoing' }),
-              t(locals.length ? 'agentsTitle' : 'remoteAgents'),
-              total ? String(total) : null,
-              attention && t('remoteQuestion'),
+              t(locals.length ? 'agentsTitle' : 'remoteAgents') +
+                (total ? ' ' + total : '') +
+                (attention ? ' · ' + t('remoteQuestion') : ''),
             ),
             open &&
               h(
