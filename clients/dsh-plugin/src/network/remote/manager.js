@@ -331,6 +331,58 @@ export function createRemoteManager({
       );
     });
   }
+  // The mailbox allocates sequence numbers per thread. A first contact has
+  // no such key until pin(), so acquire its turn before exposing the binding.
+  // Release in finally, independently of the receipt; never replay a send.
+  /** @type {Map<string,Promise<void>>} */
+  const outbound = new Map();
+  /** @param {Row} row @param {string} kind @param {Parameters<typeof send>[0]} frame
+   * @param {string} [eventId] */
+  async function transmit(row, kind, frame, eventId) {
+    /** @type {string|undefined} */
+    let held;
+    /** @type {()=>void} */
+    let release = () => {};
+    const turn = new Promise((resolve) => {
+      release = () => resolve(undefined);
+    });
+    /** @param {string} thread */
+    async function acquire(thread) {
+      held = thread;
+      const previous = outbound.get(thread);
+      outbound.set(thread, turn);
+      if (!previous) return;
+      await previous;
+      await authorize(row);
+      frame.execution?.signal?.throwIfAborted();
+      if (kind === 'request' || eventId) {
+        const active = await change((rows) => find(row, rows), false);
+        if (
+          done(active) ||
+          active.status === 'stopping' ||
+          (kind === 'answer' && active.questionId !== eventId)
+        )
+          throw Object.assign(new Error('network.conflict'), {
+            beforeOutbox: true,
+          });
+      }
+    }
+    try {
+      if (row.thread) await acquire(row.thread);
+      const pin = frame.pin;
+      if (pin)
+        frame.pin = async (target, thread) => {
+          if (thread && !held) await acquire(thread);
+          guard(row);
+          await pin(target, thread);
+        };
+      guard(row);
+      return await send(frame);
+    } finally {
+      if (held && outbound.get(held) === turn) outbound.delete(held);
+      release();
+    }
+  }
   /** @param {Row} row @param {string} kind @param {any} [execution] */
   async function post(row, kind, execution) {
     check();
@@ -340,7 +392,7 @@ export function createRemoteManager({
       roundId: row.roundId,
       ...(kind === 'completed' || kind === 'failed' ? { text: row.text } : {}),
     };
-    return send({
+    return transmit(row, kind, {
       sessionId: row.sessionId,
       target: row.target,
       thread: row.thread,
@@ -358,20 +410,25 @@ export function createRemoteManager({
     if (done(active) || active.status === 'stopping') fail('conflict');
     if (kind === 'answer' && active.questionId !== eventId) fail('conflict');
     await authorize(active);
-    return send({
-      sessionId: row.sessionId,
-      target: row.target,
-      thread: row.thread,
-      execution,
-      callId: 'remote:' + row.roundId + ':' + kind + ':' + eventId,
-      body: encodeRemote({
-        taskId: row.taskId,
-        roundId: row.roundId,
-        kind,
-        eventId,
-        text,
-      }),
-    });
+    return transmit(
+      row,
+      kind,
+      {
+        sessionId: row.sessionId,
+        target: row.target,
+        thread: row.thread,
+        execution,
+        callId: 'remote:' + row.roundId + ':' + kind + ':' + eventId,
+        body: encodeRemote({
+          taskId: row.taskId,
+          roundId: row.roundId,
+          kind,
+          eventId,
+          text,
+        }),
+      },
+      eventId,
+    );
   }
   /** @param {Row} row @param {any} input @param {any} [execution] */
   async function direct(row, input, execution) {
@@ -852,7 +909,7 @@ export function createRemoteManager({
     };
     try {
       if (version && version() !== row.receiving) fail('unauthorized');
-      const route = await send({
+      const route = await transmit(row, 'request', {
         sessionId: row.sessionId,
         target: row.target,
         thread: row.thread,

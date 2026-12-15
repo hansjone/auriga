@@ -1137,3 +1137,197 @@ test('桌面混合失联批次重连后逐项恢复超时，不重发，迟到�
   assert.equal(f.activations.length, 0);
   assert.equal(f.calls.length, 0);
 });
+
+function controlledWire() {
+  const frames = [],
+    active = new Set(),
+    conflicts = [];
+  const locks = new Map();
+  return {
+    frames,
+    conflicts,
+    hold(kind, thread) {
+      const gate = Promise.withResolvers();
+      locks.set(kind + ':' + thread, gate);
+      return gate;
+    },
+    async send(input) {
+      const { kind } = decodeRemote(input.body);
+      const thread = input.thread ?? 'bound-' + input.target;
+      await input.pin?.(input.target, thread);
+      if (active.has(thread)) conflicts.push(kind);
+      active.add(thread);
+      frames.push([kind, thread]);
+      try {
+        const gate = locks.get(kind + ':' + thread);
+        if (gate) await gate.promise;
+        return { thread, target: input.target };
+      } finally {
+        active.delete(thread);
+      }
+    },
+  };
+}
+async function startWorker(f, thread, sessionId = 'p', receiving) {
+  const req = {
+    sessionId,
+    thread,
+    receiving,
+    requestId: randomUUID(),
+    from: 'aur1:1.2.3',
+    event: {
+      kind: 'request',
+      text: 'check',
+      taskId: randomUUID(),
+      roundId: randomUUID(),
+    },
+  };
+  await f.manager.accept(req);
+  await f.manager.started(req);
+  await setImmediate();
+}
+test('同线程 running、进度、附件、名片、终态逐帧串行，另一线程和首联不受阻', async (t) => {
+  const wire = controlledWire();
+  const blocked = wire.hold('running', 'a');
+  const f = fixture(t, { send: wire.send, profile: async () => 'CI' });
+  f.native.isCurrent = async () => true;
+  await startWorker(f, 'a');
+  const progress = f.invoke({ action: 'progress', text: '检查中' });
+  const file = f.invoke({ action: 'attach', name: 'one.txt', text: 'a' });
+  await startWorker(f, 'b', 'other');
+  await f.invoke({ target: 'aur1:1.9.1', ...msg() }, randomUUID(), 'parent');
+  await setImmediate();
+  const before = wire.frames.slice();
+  blocked.resolve();
+  await Promise.all([progress, file]);
+  await setImmediate();
+  f.watches[0].resolve({ status: 'completed', text: 'done' });
+  await setImmediate();
+  assert.deepEqual(
+    before.filter(([, thread]) => thread === 'a'),
+    [['running', 'a']],
+  );
+  assert.ok(
+    before.some(([kind, thread]) => kind === 'running' && thread === 'b'),
+  );
+  assert.ok(before.some(([kind]) => kind === 'request'));
+  assert.deepEqual(
+    wire.frames
+      .filter(([, thread]) => thread === 'a')
+      .map(([kind]) => kind)
+      .sort(),
+    ['artifact', 'completed', 'profile', 'progress', 'running'],
+  );
+  assert.deepEqual(wire.conflicts, []);
+});
+test('同一绑定线程上失败不阻塞后续终态，不重试未知发送', async (t) => {
+  const wire = controlledWire();
+  const f = fixture(t, { send: wire.send });
+  const gate = wire.hold('running', 'a');
+  await startWorker(f, 'a');
+  f.watches[0].resolve({ status: 'completed', text: 'result' });
+  await setImmediate();
+  gate.reject(Error('network.outcome_unknown'));
+  await setImmediate();
+  assert.deepEqual(wire.frames, [
+    ['running', 'a'],
+    ['completed', 'a'],
+  ]);
+  assert.deepEqual(wire.conflicts, []);
+  assert.equal(f.db.rows[0].reported, true);
+});
+test('等待同线程发送时授权到期或被中止，排队控制帧不越过关停', async (t) => {
+  for (const revoke of [false, true]) {
+    let grant = '1';
+    const wire = controlledWire();
+    const f = fixture(t, { send: wire.send, version: () => grant });
+    f.native.isCurrent = async () => true;
+    const gate = wire.hold('running', 'a');
+    await startWorker(f, 'a', 'p', grant);
+    const progress = f.invoke({ action: 'progress', text: '禁止发出' });
+    await setImmediate();
+    if (revoke) grant = '2';
+    else await f.manager.revoke();
+    gate.resolve();
+    await assert.rejects(progress, /unauthorized|conflict/);
+    assert.deepEqual(wire.frames, [['running', 'a']]);
+  }
+});
+test('首联绑定后，取消必须等原请求交接，同一线程追问与控制帧不并发', async (t) => {
+  const wire = controlledWire();
+  const target = 'aur1:1.2.3';
+  const thread = 'bound-' + target;
+  const gate = wire.hold('request', thread);
+  const f = fixture(t, { send: wire.send });
+  const { taskId } = await f.invoke({ target, ...msg() });
+  await setImmediate();
+  const cancel = f.invoke({ action: 'cancel', taskId });
+  await setImmediate();
+  const before = wire.frames.slice();
+  gate.resolve();
+  await cancel;
+  assert.deepEqual(before, [['request', thread]]);
+  assert.deepEqual(wire.frames, [
+    ['request', thread],
+    ['cancel', thread],
+  ]);
+  assert.deepEqual(wire.conflicts, []);
+});
+test('父端补充、答案和追问按同一线程串行，排队追问中止后不发正文', async (t) => {
+  const wire = controlledWire();
+  const f = fixture(t, { send: wire.send });
+  const address = 'aur1:1.2.3',
+    thread = 'bound-' + address;
+  const { taskId, roundId } = await f.invoke({ target: address, ...msg() });
+  await setImmediate();
+  const questionId = randomUUID();
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: address,
+    thread,
+    event: {
+      kind: 'question',
+      eventId: questionId,
+      taskId,
+      roundId,
+      text: '选哪项',
+    },
+  });
+  const gate = wire.hold('steer', thread);
+  const steering = f.invoke({
+    action: 'steer',
+    text: '按原范围',
+    taskId,
+    roundId,
+  });
+  await setImmediate();
+  const answer = f.invoke({
+    action: 'answer',
+    text: '第二项',
+    questionId,
+    taskId,
+    roundId,
+  });
+  const next = await f.invoke({ taskId, ...msg('排队追问') });
+  await setImmediate();
+  const cancel = f.invoke({ action: 'cancel', taskId, roundId: next.roundId });
+  await setImmediate();
+  const before = wire.frames.slice();
+  gate.resolve();
+  await Promise.all([steering, answer, cancel]);
+  await setImmediate();
+  assert.deepEqual(
+    before.map(([kind]) => kind),
+    ['request', 'steer'],
+  );
+  assert.deepEqual(
+    wire.frames.filter(([kind]) => kind !== 'cancel').map(([kind]) => kind),
+    ['request', 'steer', 'answer'],
+  );
+  assert.deepEqual(wire.conflicts, []);
+  assert.equal(
+    (await f.invoke({ action: 'get', taskId, roundId: next.roundId })).status,
+    'cancelled',
+  );
+});
