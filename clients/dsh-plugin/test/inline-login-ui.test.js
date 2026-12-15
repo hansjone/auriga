@@ -362,6 +362,68 @@ async function fixture(http, options = {}) {
     },
   };
 }
+for (const action of ['reconnect', 'retry_local_uac']) {
+  test(
+    'cloud pages use Settings action once and keep the active page: ' + action,
+    async (t) => {
+      const calls = [];
+      let connected = false;
+      const f = await fixture(async (url, init = {}) => {
+        const path = new URL(url).pathname;
+        const ok = (value) => ({ ok: true, json: async () => value });
+        if (path === '/auriga/shell/status')
+          return ok({
+            configured: true,
+            loggedIn: connected || action === 'reconnect',
+            connected,
+            brokerAvailable: true,
+            platform: connected
+              ? 'authenticated'
+              : action === 'reconnect'
+                ? 'unreachable'
+                : 'signed_out',
+            communication: 'ready',
+            csrf: 'test-csrf',
+            account: { catalogGeneration: 'c'.repeat(64), subject: 'me' },
+          });
+        if (path === '/auriga/uac/status')
+          return ok({ available: true, state: 'authenticated' });
+        if (path === '/auriga/shell/command') {
+          calls.push([JSON.parse(init.body), init.headers['X-Auriga-CSRF']]);
+          connected = true;
+        }
+        return ok({});
+      });
+      t.after(() => f.close());
+      const main = await f.renderMain();
+      main.props.onTabChange('inbox');
+      const panel = (tree, id) =>
+        all(tree).find((n) => n.props.id === 'auriga-panel-' + id);
+      const offline = panel(await f.renderMain(), 'inbox');
+      assert.match(text(offline), /收发团队邮件/);
+      const retry = all(offline).find(
+        (n) => n.type?.name === 'Action' && text(n) === '重新连接',
+      );
+      assert.equal(retry.props.disabled, false);
+      await Promise.all([retry.props.onClick(), retry.props.onClick()]);
+      assert.deepEqual(calls, [[{ action }, 'test-csrf']]);
+      const after = await f.renderMain();
+      assert.equal(after.props.tab, 'inbox');
+      assert.ok(
+        all(panel(after, 'inbox')).some((n) => n.type?.name === 'MailHome'),
+      );
+      after.props.onTabChange('team');
+      const team = panel(await f.renderMain(), 'team');
+      assert.match(text(team), /云平台已连接.*Team 群聊暂未开放/);
+      assert.doesNotMatch(text(team), /auriga_open_thread|重新连接|登录平台/);
+      all(team)
+        .find((n) => n.type?.name === 'Action' && text(n) === '前往邮件')
+        .props.onClick();
+      assert.equal((await f.renderMain()).props.tab, 'inbox');
+    },
+  );
+}
+
 test('desktop mail tab reads untrusted text, replies as the signed-in owner and reuses a draft id on retry', async (t) => {
   const calls = [];
   const generation = 'c'.repeat(64);

@@ -12626,6 +12626,20 @@ window.__ModuleLoader__.load({
       homeTagline: '连接智能，拓展无限可能。',
       overviewLocal: '本地登录',
       overviewCloud: '云平台',
+      marketWelcome: '发现团队共享资源',
+      marketIntro: '连接云平台后即可安装插件和技能。本机资源仍可使用。',
+      mailWelcome: '收发团队邮件',
+      mailIntro: '连接云平台，查看来信、回复邮件和处理待办。',
+      teamWelcome: 'Team 群聊暂未开放',
+      teamIntro: '未来可在同一个会话中与多位团队成员协作。',
+      teamMail: '前往邮件',
+      cloudOff: '云平台未连接',
+      cloudOn: '云平台已连接',
+      cloudBusy: '正在重新连接…',
+      cloudFailed: '未能重新连接，请检查平台设置或稍后重试。',
+      cloudVerify: '验证身份',
+      cloudConfigure: '请先在设置中填写平台地址。',
+
       completePlatformStep: '完成平台验证',
       overviewTeam: 'Team',
       overviewTeamPlaceholder: '暂未开放',
@@ -12920,6 +12934,22 @@ window.__ModuleLoader__.load({
       homeTagline: 'Connect intelligence. Expand what’s possible.',
       overviewLocal: 'Local sign-in',
       overviewCloud: 'Cloud platform',
+      marketWelcome: 'Discover shared resources',
+      marketIntro:
+        'Connect to install plugins and skills. Local resources remain available.',
+      mailWelcome: 'Team mail',
+      mailIntro: 'Connect to read messages, reply and manage to-dos.',
+      teamWelcome: 'Team chat is not available yet',
+      teamIntro:
+        'Collaborate with multiple team members in one conversation when this feature becomes available.',
+      teamMail: 'Open mail',
+      cloudOff: 'Cloud disconnected',
+      cloudOn: 'Cloud connected',
+      cloudBusy: 'Reconnecting…',
+      cloudFailed: 'Could not reconnect. Check platform settings or try again.',
+      cloudVerify: 'Verify identity',
+      cloudConfigure: 'Enter your platform address in Settings first.',
+
       completePlatformStep: 'Complete platform verification',
       overviewTeam: 'Team',
       overviewTeamPlaceholder: 'Not available yet',
@@ -13430,6 +13460,22 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-warn{color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary,inherit))!important}
 .auriga-muted{color:var(--dsw-alias-label-tertiary,inherit)!important}
 .auriga-ref{font-size:11px;color:var(--dsw-alias-label-tertiary,inherit)}
+
+.auriga-tabpanel:has(.auriga-cloud-page):not([hidden]){overflow:auto}
+.auriga-tabpanel>.auriga-mail-host:has(>.auriga-cloud-page){height:100%}
+.auriga-cloud-page{box-sizing:border-box;min-height:100%;display:flex;flex-direction:column;padding-bottom:16px}
+.auriga-cloud-head,.auriga-cloud-foot,.auriga-cloud-strip,.auriga-cloud-state{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.auriga-cloud-head,.auriga-cloud-strip{justify-content:space-between}
+.auriga-cloud-head strong{font-size:16px;font-weight:600}
+.auriga-cloud-state,.auriga-cloud-strip{font-size:13px;color:var(--dsw-alias-label-secondary,inherit);gap:7px}
+.auriga-cloud-strip{margin:12px 0;padding:10px 14px;border-radius:9px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#2563eb) 7%,transparent)}
+.auriga-cloud-body{margin:auto;text-align:center;padding:24px 0 clamp(32px,9vh,110px);max-width:100%;overflow-wrap:anywhere}
+.auriga-cloud-body svg.auriga-cloud-art{display:block;width:min(244px,100%);height:auto;margin:0 auto 14px;color:var(--dsw-alias-state-business-primary,#2563eb);--paper:color-mix(in srgb,currentColor 10%,var(--dsw-alias-bg-layer-1,Canvas))}
+.auriga-cloud-body h2{font-size:22px;font-weight:600;line-height:1.4;margin:0}
+.auriga-cloud-body p{max-width:380px;margin:9px auto 0;line-height:1.8;font-size:14px;color:var(--dsw-alias-label-secondary,inherit);text-wrap:balance}
+.auriga-cloud-body .auriga-cloud-foot{justify-content:center;margin-top:22px}
+.auriga-cloud-foot button{min-height:34px;min-width:96px}
+@media(max-height:540px),(max-width:540px){.auriga-cloud-body svg.auriga-cloud-art{width:min(164px,100%)}.auriga-cloud-body{padding:14px 0}.auriga-cloud-body h2{font-size:19px}}
 .auriga-blocked{max-width:520px;margin:32px auto;padding:24px 26px;border:1px solid var(--auriga-line);border-radius:var(--auriga-radius-lg);background:var(--dsw-alias-bg-layer-2,transparent);box-shadow:var(--auriga-shadow-card);display:flex;flex-direction:column;gap:12px}
 .auriga-blocked p{margin:0;color:var(--dsw-alias-label-secondary,inherit);font-size:13px}
 .auriga-blocked button{align-self:flex-start}
@@ -18566,11 +18612,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           });
         }
 
-        function OverviewHome({ shell, uac, version, active }) {
+        function useCloudView() {
           const [View, setView] = React.useState(null);
           const [loadFailed, setLoadFailed] = React.useState(false);
-          const locale = ctx.locale.getLocale().active;
-          const local = localProfile(uac, shell);
           React.useEffect(() => {
             let live = true;
             import(localURL('auriga/shell-ui/overview.js?view=home'))
@@ -18585,6 +18629,18 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               live = false;
             };
           }, []);
+          return { View, loadFailed };
+        }
+        function OverviewHome({
+          shell,
+          uac,
+          version,
+          active,
+          View,
+          loadFailed,
+        }) {
+          const locale = ctx.locale.getLocale().active;
+          const local = localProfile(uac, shell);
           if (!View)
             return h(
               'div',
@@ -18852,6 +18908,99 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         const PanelMount = ({ mountRef }) =>
           h('div', { ref: mountRef, className: 'auriga-panel-mount' });
+        function CloudArt({ page }) {
+          const path = (d, props) => h('path', { d, ...props });
+          const paper = { fill: 'var(--paper)' },
+            face = { fill: 'currentColor' },
+            white = { stroke: 'white' };
+          return h(
+            'svg',
+            {
+              className: 'auriga-cloud-art',
+              'aria-hidden': true,
+              viewBox: '0 0 240 140',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.8,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+            },
+            h('ellipse', {
+              cx: 120,
+              cy: 119,
+              rx: 46,
+              ry: 4,
+              ...face,
+              opacity: 0.09,
+              stroke: 'none',
+            }),
+            h(
+              'g',
+              { opacity: 0.45, strokeWidth: 1.2 },
+              path('M29 86Q7 34 90 56T202 90Q236 70 179 36', {
+                strokeDasharray: '3 5',
+              }),
+              h('circle', { cx: 34, cy: 92, r: 3 }),
+              h('circle', { cx: 176, cy: 35, r: 3 }),
+              path('M63 91l-12 17m129-10 21-15'),
+            ),
+            path(
+              'M62 23q1 11 11 12-10 1-11 12-1-11-11-12 10-1 11-12M190 55q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9',
+              { ...face, stroke: 'none' },
+            ),
+            path('M51 108h.1M201 83h.1M180 98h.1M63 91h.1', { strokeWidth: 3 }),
+            page === 'team'
+              ? h(
+                  'g',
+                  null,
+                  path(
+                    'M105 74V45q0-10 10-10h39q10 0 10 10v26q0 10-10 10h-1v13l-16-13h-22q-10 0-10-7Z',
+                    paper,
+                  ),
+                  path(
+                    'M78 66q0-10 10-10h42q10 0 10 10v23q0 10-10 10h-22l-18 13V99h-2q-10 0-10-10Z',
+                    face,
+                  ),
+                  path('M98 78h24', {
+                    ...white,
+                    strokeWidth: 5,
+                    strokeDasharray: '.1 11',
+                  }),
+                )
+              : page === 'inbox'
+                ? h(
+                    'g',
+                    null,
+                    path('M78 61l42-32 42 32v43H78z', paper),
+                    h('rect', {
+                      x: 90,
+                      y: 40,
+                      width: 60,
+                      height: 55,
+                      rx: 5,
+                      fill: 'var(--dsw-alias-bg-layer-1,Canvas)',
+                    }),
+                    path('M102 53h35m-35 9h24'),
+                    path('M78 61l42 27 42-27v39q0 5-6 5H84q-6 0-6-5Z', face),
+                    path('M81 102l29-20m49 20-29-20', {
+                      ...white,
+                      opacity: 0.7,
+                    }),
+                  )
+                : h(
+                    'g',
+                    null,
+                    path('M82 50l38-19 38 19v43l-38 20-38-20z', paper),
+                    path('M120 70l38-20v43l-38 20z', {
+                      ...face,
+                      fillOpacity: 0.65,
+                    }),
+                    path(
+                      'M82 50l38 20 38-20M120 70v43M101 41l38 19v14l7-4V56l-38-19M92 79l12 6m-12 1 8 4',
+                    ),
+                  ),
+          );
+        }
         function Main({ renderSlot } = {}) {
           const desktop = useDesktopUpdate();
           const host = useHostState();
@@ -18897,11 +19046,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (nativeDesktop && !desktop?.required) void readNativeInventory();
           }, [nativeDesktop, !!desktop?.required, nativeMine]);
           const platform = platformView(phase.boot, local ? shell : undefined);
-          const teamReady = local
-            ? shell?.loggedIn === true &&
-              shell.connected === true &&
-              shell.communication === 'ready'
-            : boot?.mode === 'managed' && boot.connection?.connected === true;
+          const { View, loadFailed } = useCloudView();
+          const [connecting, setConnecting] = React.useState(false);
+          const inFlight = React.useRef(false);
           const catalogSession =
             boot?.mode === 'connect' &&
             desktopCatalog &&
@@ -19084,65 +19231,172 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               return next;
             });
           };
-          const triggerDirectLogin = (mode) => {
-            if (!openPlatformLogin(mode))
-              notify({
-                level: 'warning',
-                message: t('loginEntryUnavailable'),
-              });
-          };
-          const gotoSettings = h(
-            Action,
-            { onClick: () => setTab('settings') },
-            t('gotoSettings'),
+
+          const cloud =
+            local && View
+              ? View.platformConnectionView(shell, !!localProfile(uac, shell))
+              : null;
+          const configured = platform.kind !== 'unconfigured';
+          const cloudAction = local && configured ? cloud?.action : null;
+          const command = ['reconnect', 'retry_local_uac'].includes(
+            cloudAction,
           );
-          const directLoginActions =
-            local && platform.kind !== 'unconfigured'
-              ? h(
-                  'div',
-                  { className: 'auriga-actions' },
-                  h(
-                    Action,
-                    {
-                      primary: true,
-                      onClick: () => triggerDirectLogin(),
-                    },
-                    t('platformLogin'),
-                  ),
-                  gotoSettings,
+          const busy =
+            connecting ||
+            !!desktop?.required ||
+            !!shellSignOutFence ||
+            (command && !shell?.csrf);
+          const reconnect = async () => {
+            if (busy || inFlight.current || !cloudAction) return;
+            if (cloudAction === 'refresh') return reloadShell();
+            if (!command) {
+              if (
+                !openPlatformLogin(
+                  cloudAction === 'verify' ? 'platform' : undefined,
                 )
-              : gotoSettings;
-          const platformBlocked = () => {
-            if (local && shell?.automaticPlatformLink)
-              return h(Blocked, {
-                tone: 'ongoing',
-                title: t('automaticPlatformLink'),
-              });
-            if (
-              local &&
-              localProfile(uac, shell) &&
-              platform.kind !== 'unconfigured'
-            )
-              return h(Blocked, {
-                tone: platform.tone,
-                title: t('overviewCloudOff'),
-                detail: t(
-                  [
-                    'source_disabled',
-                    'admin_disabled',
-                    'member_disabled',
-                  ].includes(shell?.reason)
-                    ? 'platformHint_accessDisabled'
-                    : 'overviewLocalOnly',
+              )
+                notify({
+                  level: 'warning',
+                  message: t('loginEntryUnavailable'),
+                });
+              return;
+            }
+            inFlight.current = true;
+            setConnecting(true);
+            const controller = new AbortController();
+            const timeout = later(() => controller.abort(), 35000);
+            try {
+              await postLocal(
+                'auriga/shell/command',
+                shell.csrf,
+                { action: cloudAction },
+                controller.signal,
+              );
+            } catch {
+              if (!disposed)
+                notify({ level: 'warning', message: t('cloudFailed') });
+            } finally {
+              clearTimer(timeout);
+              if (!disposed) await reloadShell();
+              inFlight.current = false;
+              if (!disposed) setConnecting(false);
+            }
+          };
+          const cloudActions = () =>
+            h(
+              'div',
+              { className: 'auriga-cloud-foot' },
+              cloudAction &&
+                cloudAction !== 'configure' &&
+                h(
+                  Action,
+                  { primary: true, disabled: busy, onClick: reconnect },
+                  t(
+                    connecting
+                      ? 'cloudBusy'
+                      : cloudAction === 'refresh'
+                        ? 'refresh'
+                        : cloudAction === 'verify'
+                          ? 'cloudVerify'
+                          : 'reconnect',
+                  ),
                 ),
-                action: directLoginActions,
-              });
-            return h(Blocked, {
-              tone: platform.tone,
-              title: t('platform_' + platform.kind),
-              detail: t('platformNeeded'),
-              action: directLoginActions,
-            });
+              h(
+                Action,
+                { primary: !configured, onClick: () => setTab('settings') },
+                t('gotoSettings'),
+              ),
+            );
+          const cloudPage = (page) => {
+            const team = page === 'team';
+            const connected =
+              platform.kind === 'managed'
+                ? boot?.connection?.connected === true
+                : cloud?.label === 'platformConnected';
+            const ready = team && connected;
+            const hint = !configured
+              ? t('cloudConfigure')
+              : cloud &&
+                  ![
+                    'platformConnected',
+                    'platformSignedIn',
+                    'platformAwaiting',
+                    'platformDisconnected',
+                  ].includes(cloud.label)
+                ? View.platformConnectionLabel(
+                    cloud.label,
+                    ctx.locale.getLocale().active,
+                  )
+                : null;
+            return h(
+              'div',
+              { className: 'auriga-cloud-page' },
+              h(
+                'div',
+                { className: 'auriga-cloud-head' },
+                h('strong', null, t('tab_' + page)),
+                h(
+                  'span',
+                  { className: 'auriga-cloud-state', role: 'status' },
+                  h(Dot, {
+                    tone: connected ? 'done' : connecting ? 'ongoing' : 'idle',
+                  }),
+                  t(
+                    connected
+                      ? 'cloudOn'
+                      : connecting
+                        ? 'cloudBusy'
+                        : 'cloudOff',
+                  ),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'auriga-cloud-body' },
+                h(CloudArt, { page }),
+                h(
+                  'h2',
+                  null,
+                  t(
+                    team
+                      ? 'teamWelcome'
+                      : page === 'market'
+                        ? 'marketWelcome'
+                        : 'mailWelcome',
+                  ),
+                ),
+                h(
+                  'p',
+                  null,
+                  hint ||
+                    t(
+                      team
+                        ? 'teamIntro'
+                        : page === 'market'
+                          ? 'marketIntro'
+                          : 'mailIntro',
+                    ),
+                ),
+                ready
+                  ? local &&
+                      showInbox &&
+                      shell?.platform === 'authenticated' &&
+                      shell?.csrf &&
+                      catalogGenerationOf(shell.account) &&
+                      !desktop?.required &&
+                      !shellSignOutFence &&
+                      h(
+                        'div',
+                        { className: 'auriga-cloud-foot' },
+                        h(
+                          Action,
+                          { onClick: () => setTab('inbox') },
+                          t('teamMail'),
+                        ),
+                      )
+                  : cloudActions(),
+              ),
+            );
           };
           const panel = (id, ...children) =>
             h(
@@ -19184,6 +19438,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel(
               'overview',
               h(OverviewHome, {
+                View,
+                loadFailed,
                 shell,
                 uac: local ? uac : undefined,
                 version: desktop?.runningVersion,
@@ -19204,29 +19460,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 phase.status === 'ready' &&
                 h(
                   'div',
-                  {
-                    className: 'auriga-row',
-                    style: {
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      marginTop: '8px',
-                    },
-                  },
-                  h(
-                    'p',
-                    { className: 'auriga-muted', style: { margin: 0 } },
-                    t('platformManagementOffline'),
-                  ),
-                  local &&
-                    platform.kind !== 'unconfigured' &&
-                    h(
-                      Action,
-                      {
-                        primary: true,
-                        onClick: () => triggerDirectLogin(),
-                      },
-                      t('platformLogin'),
-                    ),
+                  { className: 'auriga-cloud-strip' },
+                  h('span', null, t('platformManagementOffline')),
+                  cloudActions(),
                 ),
               phase.status !== 'ready'
                 ? resourceTab &&
@@ -19235,7 +19471,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 : !nativeMine &&
                     !resourcesReady &&
                     resourceTab &&
-                    platformBlocked(),
+                    cloudPage(tab),
               authRequired &&
                 h(
                   'div',
@@ -19248,52 +19484,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   ),
                 ),
             ),
-            panel(
-              'team',
-              teamReady
-                ? h(
-                    'div',
-                    { className: 'auriga-card' },
-                    h(
-                      'div',
-                      { className: 'auriga-row' },
-                      h(Dot, { tone: 'done' }),
-                      h('strong', null, t('connected')),
-                    ),
-                    h('p', null, t('connectHint')),
-                    h(
-                      'ul',
-                      { className: 'auriga-tools' },
-                      ...[
-                        'auriga_list_endpoints',
-                        'auriga_open_thread',
-                        'auriga_reply_thread',
-                        'auriga_read_thread',
-                      ].map((name) =>
-                        h('li', { key: name }, h('code', null, name)),
-                      ),
-                    ),
-                    h(
-                      'div',
-                      { className: 'auriga-actions' },
-                      h(
-                        Action,
-                        {
-                          primary: true,
-                          disabled: desktop?.required,
-                          onClick: () => navigate('session:new'),
-                        },
-                        t('conversation'),
-                      ),
-                    ),
-                  )
-                : platform.kind === 'connected'
-                  ? h(Blocked, {
-                      title: t('overviewTeam'),
-                      detail: t('overviewTeamPlaceholder'),
-                    })
-                  : platformBlocked(),
-            ),
+            panel('team', cloudPage('team')),
             showInbox &&
               panel(
                 'inbox',
@@ -19309,7 +19500,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                         (shell.statusStale ||
                           shell.recovering ||
                           shell.platform !== 'authenticated') &&
-                          platformBlocked(),
+                          cloudPage('inbox'),
                         h(
                           'div',
                           {
@@ -19331,7 +19522,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                           }),
                         ),
                       )
-                    : platformBlocked()
+                    : cloudPage('inbox')
                   : DedicatedInbox
                     ? h(DedicatedInbox)
                     : h(ConsentSection),
