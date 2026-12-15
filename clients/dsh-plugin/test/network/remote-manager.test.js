@@ -1,4 +1,5 @@
 /* global structuredClone */
+import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,7 @@ function fixture(t, opts = {}) {
     watches = [],
     interrupts = [];
   const db = opts.db ?? { rows: [] };
-  const manager = createRemoteManager({
+  const options = {
     read: async () => db.rows,
     write: async (rows) => {
       db.rows = structuredClone(rows);
@@ -52,10 +53,12 @@ function fixture(t, opts = {}) {
       return { target: address, thread: 't' };
     },
     ...opts,
-  });
+  };
+  const manager = createRemoteManager(options);
   t.after(() => manager.dispose());
   return {
     manager,
+    native: options.native,
     db,
     calls,
     activations,
@@ -513,4 +516,448 @@ test('发送结果不明时，迟到进度不能重新开启等待，最终答�
   assert.equal(f.db.rows[0].status, 'unknown');
   await f.manager.accept(delivery(sent));
   assert.equal(f.db.rows[0].status, 'completed');
+});
+
+test('已确认未入发件箱的拒绝属于提交失败，不泄露原始错误', async (t) => {
+  for (const code of [
+    'network.contact_denied',
+    'network.target_unavailable',
+    'untrusted message',
+  ]) {
+    const f = fixture(t, {
+      async send() {
+        throw Object.assign(Error(code), { beforeOutbox: true });
+      },
+    });
+    const { taskId } = await f.invoke({ target, ...msg() });
+    assert.equal((await f.activations[0].result).status, 'failed');
+    const result = await f.invoke({ action: 'get', taskId });
+    assert.equal(result.status, 'failed');
+    assert.equal(
+      result.errorCode,
+      code.startsWith('network.') ? code : 'submission_failed',
+    );
+    assert.ok(!JSON.stringify(result).includes('untrusted message'));
+  }
+});
+test('丢确认后收到原轮结果，允许向原会话继续追问，只补通知一次', async (t) => {
+  const calls = [],
+    notices = [];
+  const f = fixture(t, {
+    async send(input) {
+      const address = 'aur1:1.2.3';
+      await input.pin?.(address, 't');
+      calls.push({ ...input, address, event: decodeRemote(input.body) });
+      if (calls.length === 1) throw Error('unknown');
+      return { target: address, thread: 't' };
+    },
+  });
+  // Supply a real notify capability without changing the fixture activation.
+  f.native.notify = async (r) => {
+    notices.push(r);
+    return true;
+  };
+  const { taskId } = await f.invoke({ target, ...msg() });
+  assert.equal((await f.activations[0].result).status, 'unknown');
+  await f.manager.accept(delivery(calls[0]));
+  await f.manager.accept(delivery(calls[0]));
+  await setImmediate();
+  await f.manager.resume();
+  await setImmediate();
+  assert.deepEqual(
+    notices.map((n) => [n.kind, n.taskId]),
+    [['completed', taskId]],
+  );
+  assert.equal((await f.invoke({ action: 'get', taskId })).status, 'completed');
+  await f.invoke({ taskId, ...msg('再问一次') });
+  await setImmediate();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].target, 'aur1:1.2.3');
+  assert.equal(calls[1].event.taskId, taskId);
+  assert.notEqual(calls[1].event.roundId, calls[0].event.roundId);
+  await f.manager.accept(delivery(calls[1]));
+  assert.equal((await f.activations[1].result).status, 'completed');
+  await setImmediate();
+  assert.equal(notices.length, 1);
+});
+test('批量超时重启只汇报一次，无委派重放；托管端正常完成也自动通知', async (t) => {
+  for (const standalone of [false, true]) {
+    const notices = [],
+      settings = { standalone, timeoutMs: 20 };
+    const f = fixture(t, settings);
+    const { tasks } = await f.invoke({
+      tasks: [
+        { target, ...msg() },
+        { target, ...msg('独立') },
+      ],
+    });
+    await setImmediate();
+    const g = standalone ? f : fixture(t, { ...settings, db: f.db });
+    g.native.notify = async (r) => {
+      r.current();
+      notices.push(r);
+      return true;
+    };
+    if (!standalone) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal((await f.activations[0].result).status, 'unknown');
+      f.manager.dispose();
+      await g.manager.resume();
+      assert.equal(g.activations.length, 0);
+    }
+    await g.manager.accept(delivery(f.calls[1]));
+    await setImmediate();
+    assert.equal(notices.length, 0);
+    await Promise.all([
+      g.manager.accept(delivery(f.calls[0])),
+      g.manager.accept(delivery(f.calls[1])),
+    ]);
+    await setImmediate();
+    await g.manager.resume();
+    await setImmediate();
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].taskId, tasks[0].taskId);
+    assert.equal(notices[0].kind, 'completed');
+    assert.equal(g.calls.length, standalone ? 2 : 0);
+    assert.equal(
+      (await g.invoke({ action: 'get', taskId: tasks[0].taskId })).tasks.length,
+      2,
+    );
+  }
+});
+test('托管端通知拒绝时保留待汇报标记，恢复后重试，不复用新授权', async (t) => {
+  let version = 'v1',
+    wake = 0;
+  const f = fixture(t, { standalone: true, version: () => version });
+  f.native.notify = async () => ++wake > 1;
+  await f.invoke({ target, ...msg() });
+  await f.manager.accept({ ...delivery(f.calls[0]), receiving: version });
+  await setImmediate();
+  assert.equal(wake, 1);
+  version = 'v2';
+  await f.manager.resume();
+  await setImmediate();
+  assert.equal(wake, 1);
+  version = 'v1';
+  await f.manager.resume();
+  await setImmediate();
+  await f.manager.resume();
+  await setImmediate();
+  assert.equal(wake, 2);
+});
+function linked(t, workerOptions = {}) {
+  const parent = fixture(t),
+    worker = fixture(t, workerOptions),
+    requests = [],
+    notices = [];
+  const workerAddress = 'aur1:1.2.1',
+    parentAddress = 'aur1:1.3.1';
+  parent.native.notify = async (input) => {
+    notices.push(input);
+    return true;
+  };
+  worker.native.isCurrent = async ({ requestId }) =>
+    requestId === 'worker-turn';
+  worker.native.steer = async ({ text, current }) => {
+    current();
+    requests.push(text);
+    return true;
+  };
+  const incoming = (event) => ({
+    event,
+    sessionId: 'p',
+    requestId: 'worker-turn',
+    from: parentAddress,
+  });
+  const outgoing = (event) => ({
+    event,
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: workerAddress,
+  });
+  return {
+    parent,
+    worker,
+    notices,
+    requests,
+    incoming,
+    outgoing,
+    async run() {
+      const task = await parent.invoke({ target, ...msg() });
+      await setImmediate();
+      const req = incoming(parent.calls[0].event);
+      await worker.manager.accept(req);
+      await worker.manager.started(req);
+      await setImmediate();
+      await parent.manager.accept(outgoing(worker.calls[0].event));
+      return { taskId: task.taskId, roundId: task.roundId };
+    },
+  };
+}
+test('实际编解码双向进度、问题、回答与运行中补充。重复进度不唤醒，跨轮与伪关联拒绝', async (t) => {
+  const f = linked(t);
+  const { worker, parent, notices, incoming, outgoing } = f;
+  const ids = await f.run();
+  worker.watches[0].args.onProgress('工具调用 1');
+  await setImmediate();
+  await worker.invoke({ action: 'progress', text: '开始检查' });
+  for (const c of worker.calls.slice(1)) {
+    await parent.manager.accept(outgoing(c.event));
+    await parent.manager.accept(outgoing(c.event));
+  }
+  const get = () => parent.invoke({ ...ids, action: 'get' });
+  assert.deepEqual((await get()).progress, ['工具调用 1', '开始检查']);
+  assert.equal((await get()).title, '查版本');
+  assert.equal(notices.length, 0);
+  const reply = worker.invoke({ action: 'ask', text: '选择哪个版本？' });
+  await setImmediate();
+  const question = worker.calls.at(-1).event;
+  assert.equal(question.kind, 'question');
+  await parent.manager.accept(outgoing(question));
+  await parent.manager.accept(outgoing(question));
+  await setImmediate();
+  assert.equal((await get()).question, question.text);
+  assert.equal(notices.length, 1);
+  assert.ok(!JSON.stringify(notices).includes(question.text));
+  const panel = {
+    sessionId: 'p',
+    ...ids,
+    action: 'answer',
+    text: '开发版',
+    questionId: question.eventId,
+  };
+  await assert.rejects(
+    parent.manager.panel('p', { ...panel, questionId: randomUUID() }),
+  );
+  await assert.rejects(
+    parent.manager.panel('p', { ...panel, roundId: randomUUID() }),
+  );
+  await parent.manager.panel('p', panel);
+  const answer = parent.calls.at(-1).event;
+  assert.equal(answer.kind, 'answer');
+  assert.equal(answer.eventId, question.eventId);
+  await worker.manager.accept(incoming(answer));
+  assert.deepEqual(await reply, { status: 'answered', text: '开发版' });
+  await parent.manager.accept(outgoing(question));
+  assert.equal((await get()).question, undefined);
+  await parent.invoke({ ...ids, action: 'steer', text: '改查稳定版' });
+  const steer = parent.calls.at(-1).event;
+  await assert.rejects(
+    worker.manager.accept({ ...incoming(steer), from: 'aur1:1.7.7' }),
+  );
+  await worker.manager.accept(incoming(steer));
+  await worker.manager.accept(incoming(steer));
+  assert.deepEqual(f.requests, ['改查稳定版']);
+  assert.equal(worker.watches.length, 1);
+  assert.equal(parent.activations.length, 1);
+  worker.watches[0].resolve({
+    status: 'failed',
+    errorCode: 'model_route_not_found',
+    text: 'sensitive',
+  });
+  await setImmediate();
+  const final = worker.calls.at(-1).event;
+  assert.equal(final.kind, 'failed');
+  assert.equal(final.text.includes('sensitive'), false);
+  await parent.manager.accept(outgoing(final));
+  assert.equal((await get()).errorCode, 'model_route_not_found');
+  assert.equal((await parent.activations[0].result).status, 'failed');
+  await worker.manager.accept(incoming({ ...steer, eventId: randomUUID() }));
+  assert.equal(f.requests.length, 1);
+});
+test('模型工具只允许唯一匹配的受托轮发起交互，面板不能冒充受托工作，停止任务释放问答等待', async (t) => {
+  const f = linked(t);
+  const ids = await f.run();
+  const ask = { action: 'ask', text: '需要版本' };
+  await assert.rejects(f.parent.invoke(ask));
+  await assert.rejects(
+    f.worker.manager.panel('p', { ...ask, ...ids, sessionId: 'p' }),
+  );
+  f.worker.native.isCurrent = async () => false;
+  await assert.rejects(f.worker.invoke(ask));
+  f.worker.native.isCurrent = async () => true;
+  const result = f.worker.invoke(ask);
+  await setImmediate();
+  await assert.rejects(f.worker.invoke(ask));
+  await f.parent.invoke({ ...ids, action: 'cancel' });
+  await f.worker.manager.accept(f.incoming(f.parent.calls.at(-1).event));
+  assert.equal((await result).status, 'unanswered');
+  await assert.rejects(f.worker.invoke(ask));
+});
+test('附件乱序到达，终态后补齐，原会话才能下载，不新增通知或委派', async (t) => {
+  const f = linked(t);
+  const ids = await f.run();
+  const text = '中文结果'.repeat(1200);
+  const artifact = await f.worker.invoke({
+    action: 'attach',
+    name: 'report.txt',
+    text,
+  });
+  const parts = f.worker.calls.slice(1);
+  assert.ok(parts.length >= 2);
+  await f.parent.manager.accept(f.outgoing(parts.at(-1).event));
+  await f.parent.manager.accept(delivery(f.parent.calls[0]));
+  await f.parent.activations[0].result;
+  const request = {
+    ...ids,
+    action: 'download',
+    sessionId: 'p',
+    artifactId: artifact.id,
+  };
+  await assert.rejects(f.parent.manager.panel('p', request));
+  for (const p of parts) await f.parent.manager.accept(f.outgoing(p.event));
+  const file = await f.parent.manager.panel('p', request);
+  assert.equal(file.name, 'report.txt');
+  assert.equal(Buffer.from(file.data, 'base64').toString(), text);
+  await assert.rejects(
+    f.parent.manager.panel('x', { ...request, sessionId: 'x' }),
+  );
+  const task = await f.parent.invoke({ action: 'get', ...ids });
+  assert.equal(task.status, 'completed');
+  assert.deepEqual(task.artifacts, [artifact]);
+  assert.equal(f.notices.length, 0);
+});
+test('本地列表和控制只由本地面板发起，托管端和工具拒绝', async (t) => {
+  for (const standalone of [false, true]) {
+    const f = fixture(t, { standalone });
+    let calls = 0;
+    f.native.localAgents = async () => [
+      { id: 'child', name: '测试', status: 'running' },
+    ];
+    f.native.localControl = async ({ current }) => {
+      current();
+      calls++;
+      return true;
+    };
+    const data = await f.manager.panel('p', { action: 'list', sessionId: 'p' });
+    assert.equal(data.localAgents?.length, standalone ? undefined : 1);
+    const request = {
+      action: 'localSteer',
+      agentId: 'child',
+      text: '暂停',
+      sessionId: 'p',
+    };
+    await assert.rejects(f.invoke(request));
+    await assert.rejects(f.manager.panel('p', { ...request, extra: 1 }));
+    if (standalone) await assert.rejects(f.manager.panel('p', request));
+    else await f.manager.panel('p', request);
+    assert.equal(calls, standalone ? 0 : 1);
+    assert.equal(f.calls.length, 0);
+  }
+});
+test('控制事件必须有强关联，限制文本且拒绝附加参数', () => {
+  const event = {
+    taskId: randomUUID(),
+    roundId: randomUUID(),
+    kind: 'steer',
+    eventId: randomUUID(),
+    text: '新约束',
+  };
+  assert.ok(validate({ target, body: encodeRemote(event) }));
+  for (const change of [
+    { eventId: undefined },
+    { kind: 'running' },
+    { payload: {} },
+    { text: '文'.repeat(700) },
+    { text: 'a'.repeat(1001) },
+  ])
+    assert.throws(() => encodeRemote({ ...event, ...change }));
+});
+
+test('工作端名片是独立快照，严格验证、精确关联、只接受首份，不影响任务结算或通知', async (t) => {
+  const f = linked(t, { profile: async () => '构建、测试' });
+  await f.run();
+  const e = f.worker.calls.find((c) => c.event.kind === 'profile').event;
+  assert.deepEqual(JSON.parse(e.text), {
+    capabilities: '构建、测试',
+    activeTasks: 1,
+  });
+  for (const invalid of [
+    { capabilities: '非法\\n控制'.replace('\\n', '\n'), activeTasks: 0 },
+    { capabilities: 123, activeTasks: 0 },
+    { capabilities: 'A'.repeat(161), activeTasks: 0 },
+    { capabilities: '测试', activeTasks: 1.5 },
+    { capabilities: '测试', activeTasks: -1 },
+    { capabilities: '测试', activeTasks: 1, time: 0 },
+  ])
+    assert.throws(() => encodeRemote({ ...e, text: JSON.stringify(invalid) }));
+  await assert.rejects(
+    f.parent.manager.accept({ ...f.outgoing(e), from: 'aur1:1.6.1' }),
+  );
+  await f.parent.manager.accept(delivery(f.parent.calls[0]));
+  assert.equal((await f.parent.activations[0].result).status, 'completed');
+  const updated = f.parent.db.rows[0].updated;
+  const earliest = Date.now();
+  await f.parent.manager.accept(f.outgoing(e));
+  await f.parent.manager.accept(
+    f.outgoing({
+      ...e,
+      eventId: randomUUID(),
+      text: JSON.stringify({ capabilities: '其他', activeTasks: 0 }),
+    }),
+  );
+  const row = f.parent.db.rows[0];
+  assert.equal(row.updated, updated);
+  assert.equal(row.status, 'completed');
+  assert.equal(row.profile.capabilities, '构建、测试');
+  assert.equal(row.profile.activeTasks, 1);
+  assert.ok(row.profile.observedAt >= earliest);
+  assert.equal(f.notices.length, 0);
+  const g = linked(t, {
+    profile: async () => {
+      throw Error('目录不可用');
+    },
+  });
+  await g.run();
+  g.worker.watches[0].resolve({ status: 'completed', text: '正常' });
+  await setImmediate();
+  assert.deepEqual(
+    g.worker.calls.map((c) => c.event.kind),
+    ['running', 'completed'],
+  );
+});
+test('前一轮等待被中断，取消回执按原任务汇报一次', async (t) => {
+  const f = fixture(t);
+  const notices = [];
+  f.native.notify = async (r) => {
+    notices.push(r);
+    return true;
+  };
+  await f.invoke({ target, ...msg() });
+  await setImmediate();
+  await f.activations[0].onInterrupt();
+  assert.equal(f.calls[1].event.kind, 'cancel');
+  await f.manager.resume();
+  await f.manager.accept(delivery(f.calls[0], 'cancelled'));
+  await setImmediate();
+  assert.equal(f.activations.length, 1);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].kind, 'settled');
+});
+test('中止未确认不永久卡在正在停止，迟到的真实结果仍能结算', async (t) => {
+  const f = fixture(t, {
+    async send(input) {
+      if (decodeRemote(input.body).kind === 'cancel')
+        throw Error('network.outcome_unknown');
+      return { target: input.target };
+    },
+  });
+  const { taskId, roundId } = await f.invoke({
+    target: 'aur1:1.2.3',
+    ...msg(),
+  });
+  await setImmediate();
+  await assert.rejects(
+    f.invoke({ action: 'cancel', taskId }),
+    /outcome_unknown/,
+  );
+  assert.equal((await f.invoke({ action: 'get', taskId })).status, 'unknown');
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: 'aur1:1.2.3',
+    event: { taskId, roundId, kind: 'completed', text: '已执行' },
+  });
+  assert.equal((await f.activations[0].result).status, 'completed');
+  assert.equal((await f.invoke({ action: 'get', taskId })).text, '已执行');
 });
