@@ -360,6 +360,145 @@ test('经验签的expired终态保存原证据并推进游标，不调用宿主�
   await reopened.close();
 });
 
+test('正式桌面入口把工具调用变为原生远程任务，签名结果只结算对应父任务', async (t) => {
+  const policy = { enabled: true, revision: 'r1' };
+  const f = await fixture(t, { policy });
+  const time = f.now();
+  const ledger = {
+    ...f.ledger,
+    peek() {
+      const observed_at = new Date(time).toISOString().replace('.000Z', 'Z'),
+        valid_until = new Date(time + 30000)
+          .toISOString()
+          .replace('.000Z', 'Z');
+      return {
+        ...f.ledger.peek(),
+        sourceControl: {
+          entries: {
+            1: {
+              head: 'source-1',
+              observation: {
+                observed_at,
+                valid_until,
+                witness_id: 'wit',
+                source: {
+                  state: 'active',
+                  source_binding: 'source-1',
+                  expires_at: valid_until,
+                },
+                server_auth: {
+                  audience: { epoch: f.ready.epoch },
+                  channel_nonce: f.ready.channelNonce,
+                },
+              },
+            },
+          },
+          witnesses: {
+            wit: {
+              request: {
+                native_witness: { witness_id: 'wit', observed_at, valid_until },
+              },
+            },
+          },
+        },
+      };
+    },
+  };
+
+  let provider, receipt;
+  const seen = [];
+  f.n.ctx.subagents = {
+    registerProvider(value) {
+      provider = value;
+      return () => {};
+    },
+    async startActivation({ request, signal }) {
+      receipt = await provider.start({ ...request, signal });
+      return receipt;
+    },
+  };
+  const m = createDeviceMessaging({
+    ctx: f.n.ctx,
+    ledger,
+    prepared: {
+      async submit(request) {
+        seen.push(request);
+        return Buffer.from(
+          JSON.stringify({
+            status: 'platform_stored',
+            message_id: 'stored',
+            thread_id: 'thread-1',
+          }),
+        );
+      },
+    },
+    networkPreferences: async () => ({
+      receiveMessages: policy.enabled,
+      receiveRevision: policy.revision,
+      consentSince: time - 10000,
+    }),
+    source: { async refresh() {} },
+    transport: f.transport,
+    ready: f.ready,
+    trust: f.trust,
+    signal: f.signal,
+    assertCurrent() {},
+    now: () => time,
+  });
+  t.after(async () => {
+    m.close();
+    await m.idle();
+  });
+  await m.start();
+  await m.idle();
+  const invoke = (input, callId) =>
+    f.tools
+      .get('auriga_send_message')
+      .execute(input, { agent: f.n.agents.get('session-a'), callId });
+  const out = await invoke(
+    {
+      target: formatAddress(peer('1')),
+      body: { subtype: 'text', text: '查版本' },
+    },
+    'first',
+  );
+  for (let i = 0; i < 30 && !seen.length; i++) await setImmediate();
+  assert.equal(seen.length, 1, JSON.stringify(out));
+  assert.equal(seen[0].intent, 'request');
+  const e = decodeRemote(seen[0].body);
+  assert.equal(e.taskId, out.taskId);
+  assert.equal(e.kind, 'request');
+  assert.equal(e.text, '查版本');
+  await setImmediate();
+  const item = f.delivery();
+  item.message.body = encodeRemote({
+    ...e,
+    kind: 'completed',
+    text: '版本 123',
+  });
+  item.message.thread_id = 'thread-1';
+  item.source_context.message_digest = digest(item.message);
+  f.deliveries.push(item);
+  f.head();
+  await m.idle();
+  const snapshot = await m.remoteTasks({
+    sessionId: 'session-a',
+    action: 'list',
+  });
+  assert.equal(
+    snapshot.tasks[0].status,
+    'completed',
+    JSON.stringify((await m.snapshot()).failures),
+  );
+  assert.equal((await receipt.result).stopReason, 'completed');
+  assert.ok(!JSON.stringify(await receipt.result).includes('版本 123'));
+  assert.equal(
+    (await invoke({ action: 'get', taskId: out.taskId }, 'second')).text,
+    '版本 123',
+  );
+  assert.equal(f.n.calls.filter((x) => x[0] === 'prompt').length, 0);
+});
+
 test('终态分页保留原resume且连续证据完成后才推进，不采用scan_after', async (t) => {
   const f = await fixture(t, { committedCursor: '2' });
   f.deliveries.push(f.terminal('1'), f.terminal('2'));

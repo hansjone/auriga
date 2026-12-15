@@ -98,6 +98,50 @@ test('远程信封符合既有协议，拒绝伪装正文、未知版本、超�
     assert.equal(decodeRemote(value), null);
   assert.throws(() => encodeRemote({ ...e, text: '字'.repeat(6000) }));
 });
+
+test('重连重新登记父等待，不重发请求；关闭重开不能读取旧结果或跨代追问', async (t) => {
+  let grant = '1';
+  const first = fixture(t, { version: () => grant });
+  const task = await first.invoke({ target, ...msg() });
+  await setImmediate();
+  first.manager.dispose();
+  const restored = fixture(t, { version: () => grant, db: first.db });
+  await restored.manager.resume();
+  await restored.manager.resume();
+  assert.equal(restored.activations.length, 1);
+  assert.equal(restored.calls.length, 0);
+  await restored.manager.accept({
+    ...delivery(first.calls[0]),
+    receiving: grant,
+  });
+  assert.equal((await restored.activations[0].result).status, 'completed');
+  grant = '2';
+  assert.deepEqual((await restored.invoke({ action: 'list' })).tasks, []);
+  await assert.rejects(
+    restored.invoke({ taskId: task.taskId, ...msg() }),
+    /unauthorized/,
+  );
+  assert.deepEqual(
+    (await restored.manager.panel('p', { sessionId: 'p', action: 'list' }))
+      .tasks,
+    [],
+  );
+});
+test('失联只显示结果未知，晚到终态按原轮次落盘', async (t) => {
+  const f = fixture(t, { timeoutMs: 5 });
+  const task = await f.invoke({ target, ...msg() });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(
+    (await f.invoke({ action: 'get', taskId: task.taskId })).status,
+    'unknown',
+  );
+  await f.manager.accept(delivery(f.calls[0]));
+  assert.equal(
+    (await f.invoke({ action: 'get', taskId: task.taskId })).status,
+    'completed',
+  );
+  assert.equal(f.calls.length, 1);
+});
 test('同一设备并行两项只结算一次，逆序返回不串线，完成后的追问固定会话和独立轮次', async (t) => {
   const { invoke, manager, calls, activations } = fixture(t);
   const tasks = [

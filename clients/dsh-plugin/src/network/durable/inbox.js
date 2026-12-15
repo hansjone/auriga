@@ -194,7 +194,15 @@ export function createDurableInbox({
       m.to.node !== ledger.identity.node ||
       typeof m.body?.text !== 'string' ||
       (remote
-        ? !event ||
+        ? (!event &&
+            !(
+              m.body.subtype === 'text' &&
+              ['accepted', 'committed'].includes(
+                ledger.peek().durable?.inbound[
+                  item.recipients?.[0]?.recipient_id
+                ]?.stage ?? '',
+              )
+            )) ||
           m.sender_kind !== 'agent' ||
           m.from?.type !== 'session' ||
           m.from.realm !== ledger.identity.realm
@@ -236,6 +244,16 @@ export function createDurableInbox({
       if (!reconciling && canReceive && !(await canReceive()))
         throw new Error('receive_none');
       const n = native(wire.local);
+      if (remote && event?.kind === 'request' && n.b.contactId) {
+        const contact = ledger.peek().contacts[n.b.contactId];
+        if (
+          !contact ||
+          contact.hostSessionId !== n.b.hostSessionId ||
+          formatAddress(contact.from) !== formatAddress(m.from) ||
+          contact.threadId !== m.thread_id
+        )
+          throw new Error('recipient conflict');
+      }
       const checkIdentity = () => {
         current();
         n.token.check();

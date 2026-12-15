@@ -608,6 +608,8 @@ export function createDeviceMessaging(options) {
       if (networkPreferences) {
         const manager = createRemoteManager({
           native: createRemoteNative(ctx),
+          version: () =>
+            receivePolicy?.enabled ? receivePolicy.state_version : undefined,
           read: async () => ledger.peek().durable?.remote ?? [],
           write: async (rows) => {
             await ledger.update((draft) => {
@@ -629,6 +631,7 @@ export function createDeviceMessaging(options) {
             pin,
           }) {
             current();
+            if (!(await canReceive())) throw new Error('network.unauthorized');
             const agent = ctx.agents.get(sessionId);
             if (!agent || (execution && agent !== execution.agent))
               throw new Error('network.unauthorized');
@@ -668,9 +671,17 @@ export function createDeviceMessaging(options) {
             try {
               current();
               const n = registrationSession(ctx, execution);
+              const grant = receivePolicy?.state_version;
+              if (!(await canReceive()))
+                throw new Error('network.unauthorized');
               const result = await manager.execute(input, execution, n.id);
               current();
               n.check();
+              if (
+                !(await canReceive()) ||
+                grant !== receivePolicy?.state_version
+              )
+                throw new Error('network.unauthorized');
               return result;
             } catch (error) {
               return {
@@ -732,7 +743,11 @@ export function createDeviceMessaging(options) {
       if (!remote || typeof sessionId !== 'string' || !sessionId)
         throw new Error('network.unauthorized');
       const n = registrationSession(ctx, { agent: ctx.agents.get(sessionId) });
+      const grant = receivePolicy?.state_version;
+      if (!(await canReceive())) return { tasks: [] };
       const result = await remote.panel(n.id, input);
+      if (!(await canReceive()) || grant !== receivePolicy?.state_version)
+        throw new Error('network.unauthorized');
       current();
       n.check();
       return result;
