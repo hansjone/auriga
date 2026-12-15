@@ -961,3 +961,179 @@ test('中止未确认不永久卡在正在停止，迟到的真实结果仍能�
   assert.equal((await f.activations[0].result).status, 'completed');
   assert.equal((await f.invoke({ action: 'get', taskId })).text, '已执行');
 });
+
+test('已排队追问不会抢占当前原生轮的进度、问答和附件，歧义与跨代均关闭', async (t) => {
+  let grant = '1';
+  const { worker, run, incoming } = linked(t);
+  const first = await run();
+  const second = {
+    ...incoming({
+      kind: 'request',
+      taskId: first.taskId,
+      roundId: randomUUID(),
+      text: '排队追问',
+    }),
+    requestId: 'queued',
+  };
+  await worker.manager.accept(second);
+  await worker.manager.started(second);
+  await setImmediate();
+  assert.deepEqual(
+    worker.db.rows.map((r) => r.status),
+    ['running', 'running'],
+  );
+  const start = worker.calls.length;
+  const progress = { action: 'progress', text: '仅当前轮' };
+  await worker.invoke(progress);
+  await worker.invoke({ action: 'attach', name: 'first.txt', text: '答复' });
+  const reply = worker.invoke({ action: 'ask', text: '需要哪份？' });
+  await setImmediate();
+  const events = worker.calls.slice(start).map((c) => c.event);
+  assert.deepEqual(
+    events.map((e) => e.kind),
+    ['progress', 'artifact', 'question'],
+  );
+  assert.ok(events.every((e) => e.roundId === first.roundId));
+  await worker.manager.accept(
+    incoming({ ...events.at(-1), kind: 'answer', text: '第一份' }),
+  );
+  assert.deepEqual(await reply, { status: 'answered', text: '第一份' });
+  worker.native.isCurrent = async () => true;
+  await assert.rejects(worker.invoke(progress), /unauthorized/);
+  worker.native.isCurrent = async () => false;
+  await assert.rejects(worker.invoke(progress), /unauthorized/);
+  worker.native.isCurrent = async ({ requestId }) => requestId === 'queued';
+  await worker.invoke(progress);
+  assert.equal(worker.calls.at(-1).event.roundId, second.event.roundId);
+  const f = fixture(t, { version: () => grant });
+  const request = { ...second, receiving: grant };
+  await f.manager.accept(request);
+  await f.manager.started(request);
+  await setImmediate();
+  f.native.isCurrent = async () => true;
+  grant = '2';
+  await assert.rejects(f.invoke(progress), /unauthorized/);
+  assert.equal(f.calls.length, 1);
+});
+
+test('每轮只预留八个不同附件，并行争抢剩余名额时超额项零发帧，重连不重置', async (t) => {
+  const { worker, run } = linked(t);
+  await run();
+  const file = (i) => ({
+    action: 'attach',
+    name: i + '.txt',
+    text: '重复内容',
+  });
+  const first = await worker.invoke(file(0));
+  assert.deepEqual(await worker.invoke(file(0)), first);
+  for (let i = 1; i < 7; i++) await worker.invoke(file(i));
+  const old = worker.calls.length;
+  const race = await Promise.allSettled([
+    worker.invoke(file(7)),
+    worker.invoke(file(8)),
+  ]);
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(
+    race.find((r) => r.status === 'rejected').reason.message,
+    'network.quota_exceeded',
+  );
+  assert.equal(worker.calls.length, old + 1);
+  worker.manager.dispose();
+  const rest = fixture(t, { db: worker.db });
+  rest.native.isCurrent = async () => true;
+  await rest.manager.resume();
+  await setImmediate();
+  await assert.rejects(rest.invoke(file(9)), /network.quota_exceeded/);
+  assert.equal(rest.calls.length, 0);
+});
+
+test('累计二进制与 UTF8 文本按原始字节预留，同一 ID 不重复计量，换轮独立', async (t) => {
+  const { worker, run, incoming } = linked(t);
+  const first = await run();
+  const file = { action: 'attach', name: 'site.txt', text: '中' };
+  const meta = await worker.invoke(file);
+  assert.deepEqual(
+    await worker.invoke({
+      action: 'attach',
+      name: file.name,
+      data: Buffer.from(file.text).toString('base64'),
+    }),
+    meta,
+  );
+  await worker.invoke({
+    action: 'attach',
+    name: 'bytes.bin',
+    data: Buffer.alloc(512 * 1024 - 3).toString('base64'),
+  });
+  const count = worker.calls.length;
+  await assert.rejects(
+    worker.invoke({ ...file, text: 'a' }),
+    /network.quota_exceeded/,
+  );
+  assert.equal(worker.calls.length, count);
+  worker.watches[0].resolve({ status: 'completed', text: '交付完毕' });
+  await setImmediate();
+  const second = {
+    ...incoming({
+      kind: 'request',
+      taskId: first.taskId,
+      roundId: randomUUID(),
+      text: '另一轮',
+    }),
+    requestId: 'second',
+  };
+  await worker.manager.accept(second);
+  await worker.manager.started(second);
+  await setImmediate();
+  worker.native.isCurrent = async ({ requestId }) => requestId === 'second';
+  await worker.invoke({ ...file, text: 'a' });
+  assert.equal(worker.calls.at(-1).event.roundId, second.event.roundId);
+});
+test('桌面混合失联批次重连后逐项恢复超时，不重发，迟到终态只汇总通知一次', async (t) => {
+  const initial = fixture(t);
+  const { tasks } = await initial.invoke({
+    tasks: [
+      { target, ...msg() },
+      { target, ...msg('另一个') },
+      { target, ...msg('执行中') },
+    ],
+  });
+  await setImmediate();
+  initial.manager.dispose();
+  const db = structuredClone(initial.db);
+  db.rows[0].status = 'unknown';
+  db.rows[2].status = 'running';
+  for (const row of db.rows) row.created -= 20000;
+  const f = fixture(t, { db, timeoutMs: 1 });
+  const notices = [];
+  f.native.notify = async (input) => {
+    notices.push(input);
+    return true;
+  };
+  await f.manager.resume();
+  await f.manager.resume();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(
+    db.rows.map((row) => row.status),
+    ['unknown', 'unknown', 'unknown'],
+  );
+  await f.manager.accept(delivery(initial.calls[0]));
+  await f.manager.resume();
+  assert.deepEqual(
+    db.rows.map((row) => row.status),
+    ['completed', 'unknown', 'unknown'],
+  );
+  await f.manager.accept(delivery(initial.calls[2]));
+  await setImmediate();
+  assert.equal(notices.length, 0);
+  await f.manager.accept(delivery(initial.calls[1]));
+  await f.manager.accept(delivery(initial.calls[2]));
+  await setImmediate();
+  await f.manager.resume();
+  await setImmediate();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].taskId, tasks[0].taskId);
+  assert.equal(notices[0].kind, 'completed');
+  assert.equal(f.activations.length, 0);
+  assert.equal(f.calls.length, 0);
+});

@@ -22,6 +22,7 @@ import {
   artifactList,
   downloadArtifact,
   publishArtifact,
+  reserveArtifact,
 } from './artifacts.js';
 import { canonicalize } from '../trust/jcs.js';
 import { parseAddressText } from '../host/address.js';
@@ -80,7 +81,7 @@ export const remoteParameters = {
   additionalProperties: false,
 };
 
-/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,batch?:string,reported?:boolean,dispatched?:boolean,started?:boolean, title?:string, progress?:string[], question?:string, questionId?:string, questionNotified?:boolean, errorCode?:string, controls?:string[], wake?:boolean,profile?:{capabilities:string,activeTasks:number,observedAt:number}}} Row */
+/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,batch?:string,reported?:boolean,dispatched?:boolean,started?:boolean, title?:string, progress?:string[], question?:string, questionId?:string, questionNotified?:boolean, errorCode?:string, controls?:string[], wake?:boolean,reservedArtifacts?:{id:string,size:number}[],profile?:{capabilities:string,activeTasks:number,observedAt:number}}} Row */
 /** @typedef {{sessionId:string,requestId:string,from:string,thread?:string,event:import('./protocol.js').RemoteEvent,receiving?:string}} Delivery */
 /** @param {Row} row */
 const done = (row) => ['completed', 'cancelled', 'failed'].includes(row.status);
@@ -457,18 +458,29 @@ export function createRemoteManager({
   }
   /** @param {Row[]} workers @param {any} input @param {any} execution */
   async function share(workers, input, execution) {
-    const row = workers[0];
-    if (
-      workers.length !== 1 ||
-      row.status !== 'running' ||
-      !row.started ||
-      !row.requestId ||
-      !(await native.isCurrent?.({
-        sessionId: row.sessionId,
-        requestId: row.requestId,
-      }))
-    )
-      fail('unauthorized');
+    // A queued follow-up also has a running transport row. Only the native
+    // session can identify which request owns the current model input.
+    let matched;
+    for (const candidate of workers) {
+      guard(candidate);
+      if (
+        candidate.status !== 'running' ||
+        !candidate.started ||
+        !candidate.requestId
+      )
+        continue;
+      if (
+        await native.isCurrent?.({
+          sessionId: candidate.sessionId,
+          requestId: candidate.requestId,
+        })
+      ) {
+        if (matched) fail('unauthorized');
+        matched = candidate;
+      }
+    }
+    const row = matched;
+    if (!row) fail('unauthorized');
     await authorize(row);
     if (input.action === 'attach') {
       if (
@@ -481,6 +493,13 @@ export function createRemoteManager({
         async (/** @type {string} */ eventId, /** @type {string} */ text) => {
           await control(row, 'artifact', eventId, text, execution);
         },
+        (file) =>
+          change((rows) => {
+            const current = find(row, rows);
+            guard(current);
+            if (current.status !== 'running') fail('conflict');
+            reserveArtifact(current, file);
+          }),
       );
     }
     if (!exact(input, 'action,text') || !validControl(input.text))
@@ -1208,14 +1227,24 @@ export function createRemoteManager({
       if (row.questionId && !row.questionNotified)
         void notify(row, true).catch(() => {});
       if (done(row) && row.wake) void notify(row).catch(() => {});
-      if (standalone) {
-        if (!done(row) && row.status !== 'unknown' && !waiters.has(row.roundId))
-          void wait(row).catch(() => {});
+      if (
+        done(row) ||
+        attached.has(key) ||
+        row.status === 'unknown' ||
+        waiters.has(row.roundId)
+      )
+        continue;
+      const members = standalone ? [] : groupOf(row, rows);
+      // An unknown sibling precludes an aggregate native activation. Keep
+      // independent deadlines for all remaining rows, even after a sibling's
+      // late completion and another resume. notify() still owns one batch.
+      if (
+        standalone ||
+        members.some((r) => r.status === 'unknown' || waiters.has(r.roundId))
+      ) {
+        void wait(row).catch(() => {});
         continue;
       }
-      if (done(row) || attached.has(key) || row.status === 'unknown') continue;
-      const members = groupOf(row, rows);
-      if (members.some((r) => r.status === 'unknown')) continue;
       attached.add(key);
       try {
         const receipt = await native.start({

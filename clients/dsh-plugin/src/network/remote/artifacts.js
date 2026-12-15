@@ -68,8 +68,32 @@ export function attachmentInput(input) {
     return { action: 'attach', name, data };
   return invalid('invalid_attachment');
 }
-/** @param {unknown} input @param {(eventId:string,text:string)=>Promise<unknown>} emit */
-export async function publishArtifact(input, emit) {
+/** @typedef {{id:string,size:number}} Reservation */
+/** @param {Reservation[]} items @param {number} size */
+function checkQuota(items, size) {
+  if (
+    items.length >= entries ||
+    items.reduce((n, x) => n + x.size, size) > limit
+  )
+    invalid('quota_exceeded');
+}
+/** Called in the sending ledger transaction, before any frame is sent.
+ * A failed send may have delivered some frames. Keep its reservation so a
+ * retry of that content is free but a different file cannot oversubscribe.
+ * @param {{reservedArtifacts?:Reservation[]}} row @param {Reservation} file */
+export function reserveArtifact(row, { id, size }) {
+  const items = (row.reservedArtifacts ??= []);
+  const previous = items.find((x) => x.id === id);
+  if (previous) {
+    if (previous.size !== size) invalid();
+    return;
+  }
+  checkQuota(items, size);
+  items.push({ id, size });
+}
+/** @param {unknown} input @param {(eventId:string,text:string)=>Promise<unknown>} emit
+ * @param {(file:Reservation)=>Promise<void>} [reserve] */
+export async function publishArtifact(input, emit, reserve) {
   const { name, text, data } = attachmentInput(input);
   const bytes =
     text === undefined
@@ -77,6 +101,7 @@ export async function publishArtifact(input, emit) {
       : Buffer.from(text);
   const sha256 = hash(bytes);
   const meta = { id: key(name, sha256), name, size: bytes.length, sha256 };
+  await reserve?.(meta);
   const encoded = bytes.toString('base64');
   for (let offset = 0; offset < encoded.length; offset += block) {
     await emit(
@@ -140,11 +165,7 @@ export function receiveArtifact(row, event) {
   const items = files(row);
   let item = items.find((x) => x.id === id);
   if (!item) {
-    if (
-      items.length >= entries ||
-      items.reduce((n, x) => n + x.size, size) > limit
-    )
-      invalid('quota_exceeded');
+    checkQuota(items, size);
     item = { id, name, size, sha256, parts: {} };
     items.push(item);
     row.attachments = items;
