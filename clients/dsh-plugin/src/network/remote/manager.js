@@ -336,6 +336,10 @@ export function createRemoteManager({
   // Release in finally, independently of the receipt; never replay a send.
   /** @type {Map<string,Promise<void>>} */
   const outbound = new Map();
+  // Only this live queue proves a request has not reached its mailbox.
+  // A persisted 'sending' row alone is ambiguous after a restart.
+  /** @type {Set<string>} */
+  const queuedRequests = new Set();
   /** @param {Row} row @param {string} kind @param {Parameters<typeof send>[0]} frame
    * @param {string} [eventId] */
   async function transmit(row, kind, frame, eventId) {
@@ -352,11 +356,17 @@ export function createRemoteManager({
       const previous = outbound.get(thread);
       outbound.set(thread, turn);
       if (!previous) return;
+      if (kind === 'request') queuedRequests.add(row.roundId);
       await previous;
       await authorize(row);
       frame.execution?.signal?.throwIfAborted();
       if (kind === 'request' || eventId) {
-        const active = await change((rows) => find(row, rows), false);
+        // Leave the queue and check cancellation in the same ledger turn
+        // as cancel(). Once claimed, a stop must follow the request.
+        const active = await change((rows) => {
+          if (kind === 'request') queuedRequests.delete(row.roundId);
+          return find(row, rows);
+        }, false);
         if (
           done(active) ||
           active.status === 'stopping' ||
@@ -379,6 +389,7 @@ export function createRemoteManager({
       guard(row);
       return await send(frame);
     } finally {
+      if (kind === 'request') queuedRequests.delete(row.roundId);
       if (held && outbound.get(held) === turn) outbound.delete(held);
       release();
     }
@@ -861,6 +872,12 @@ export function createRemoteManager({
       if (done(v)) return v;
       if (v.side === 'parent') {
         guard(v);
+        if (
+          v.status === 'sending' &&
+          !v.dispatched &&
+          queuedRequests.has(v.roundId)
+        )
+          return update(v, { status: 'cancelled' });
         // An inconclusive first contact has no authenticated session to
         // cancel. Do not lock the row into a permanent stopping state.
         if (v.status === 'unknown' && v.target.endsWith('.0'))
