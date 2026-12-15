@@ -146,6 +146,8 @@ export function createAurigaAdapter(options) {
         [401, 403].includes(value.status ?? 0)
       )
         throw new AdapterError('AUTH');
+      if (path === 'chat/completions' && value.status === 404)
+        throw new AdapterError('MODEL_ROUTE_NOT_FOUND');
       throw error;
     }
     const response = new Response(
@@ -163,6 +165,8 @@ export function createAurigaAdapter(options) {
       },
     );
     op.adopt(response);
+    if (path === 'chat/completions' && response.status === 404)
+      throw new AdapterError('MODEL_ROUTE_NOT_FOUND');
     check(
       response.ok,
       [401, 403].includes(response.status)

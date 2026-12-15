@@ -177,3 +177,26 @@ test('broker authentication errors remain sanitized AUTH failures', async (t) =>
   assert.equal(chunks.at(-1).reason.failure.code, 'AUTH');
   assert.doesNotMatch(JSON.stringify(chunks), /private upstream secret/);
 });
+
+test('a broker upstream 404 on inference preserves only the model route diagnostic', async (t) => {
+  const f = await fixture(t, () => assert.fail('unexpected call'), 'sse');
+  const call = f.connection.ipc.call.bind(f.connection.ipc);
+  f.connection.ipc.call = async (message) => {
+    if (message.call?.operation !== 'createAiChatCompletionStream')
+      return call(message);
+    return {
+      requestId: message.requestId,
+      operation: message.call.operation,
+      error: {
+        code: 'common.unavailable',
+        retryable: false,
+        upstreamStatus: 404,
+      },
+    };
+  };
+  const chunks = await Array.fromAsync(f.adapter.stream(input()));
+  assert.deepEqual(chunks.at(-1).reason.failure, {
+    code: 'MODEL_ROUTE_NOT_FOUND',
+    message: 'Auriga DSH AI: MODEL_ROUTE_NOT_FOUND',
+  });
+});

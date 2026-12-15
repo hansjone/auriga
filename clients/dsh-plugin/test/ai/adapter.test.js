@@ -1000,3 +1000,25 @@ for (const mode of ['json', 'sse'])
       adapter.dispose();
     }
   });
+
+test('only inference 404 becomes MODEL_ROUTE_NOT_FOUND and no service details are shared', async () => {
+  for (const responseMode of ['json', 'sse']) {
+    for (const direct of [true, false]) {
+      const { adapter } = setup(
+        () => {
+          if (direct) return new Response('private upstream', { status: 404 });
+          throw Object.assign(Error('private upstream'), { status: 404 });
+        },
+        { responseMode },
+      );
+      const chunks = await collect(adapter);
+      assert.equal(chunks.at(-1).reason.failure.code, 'MODEL_ROUTE_NOT_FOUND');
+      assert.doesNotMatch(JSON.stringify(chunks), /private/);
+      await assert.rejects(
+        adapter.listModels('auriga'),
+        (error) => error.code !== 'MODEL_ROUTE_NOT_FOUND',
+      );
+      adapter.dispose();
+    }
+  }
+});

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setImmediate as tick } from 'node:timers/promises';
 import { EventEmitter } from 'node:events';
 import { createRemoteNative } from '../../src/network/remote/native.js';
 
@@ -247,7 +248,10 @@ test('a claimed prompt whose model fails before user/message ends in failure', a
   h.append('turn/start', { turn: 1 });
   h.queue([], 1);
   h.end(1, 'error');
-  assert.deepEqual(await h.native.watch(request), { status: 'failed' });
+  assert.deepEqual(await h.native.watch(request), {
+    status: 'failed',
+    errorCode: 'execution_failed',
+  });
 });
 
 test('mixed, partial or unsuccessful turns never share output', async () => {
@@ -270,7 +274,16 @@ test('mixed, partial or unsuccessful turns never share output', async () => {
     h.end(1, ['mixed', 'tools', 'empty'].includes(kind) ? 'completed' : kind);
     assert.deepEqual(
       await h.native.watch(request),
-      { status: kind === 'aborted' ? 'cancelled' : 'failed' },
+      {
+        status: kind === 'aborted' ? 'cancelled' : 'failed',
+        ...({
+          error: { errorCode: 'execution_failed' },
+          interrupted: { errorCode: 'execution_failed' },
+          'max-tokens': { errorCode: 'model_limit' },
+          blocked: { errorCode: 'model_blocked' },
+          mixed: { errorCode: 'mixed_input' },
+        }[kind] ?? {}),
+      },
       kind,
     );
   }
@@ -330,4 +343,366 @@ test('watch leaves no listeners on abortion, disposal, archival or session repla
     assert.deepEqual(h.emitter.eventNames(), []);
     assert.deepEqual(h.cancellations, []);
   }
+});
+
+test('timeout settles only the parent wait and does not interrupt the worker', async () => {
+  const h = host();
+  const receipt = await h.native.start({
+    ...activation,
+    run: async () => ({ status: 'unknown' }),
+    onInterrupt: () => assert.fail(),
+  });
+  const result = await receipt.result;
+  assert.equal(result.stopReason, 'aborted');
+  assert.match(result.output[0].text, /中断本地等待/);
+});
+
+test('hosted notice wakes the original live parent with local handles and no remote text', async () => {
+  const h = host();
+  delete h.ctx.subagents;
+  const calls = [];
+  h.agent.followup = (msg) => calls.push(['queued', msg]);
+  h.agent.steer = (msg) => calls.push(['next-step', msg]);
+  const notice = { ...activation, kind: 'question', text: 'REMOTE_BODY' };
+  assert.equal(await h.native.notify(notice), true);
+  h.agent.status = 'idle';
+  assert.equal(await h.native.notify({ ...notice, kind: 'settled' }), true);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ['next-step', 'queued'],
+  );
+  for (const [, msg] of calls) {
+    assert.equal(msg.source.kind, 'auriga-remote-notice');
+    assert.equal(msg.source.form, 'notice');
+    assert.doesNotMatch(JSON.stringify(msg), /REMOTE_BODY/);
+    assert.match(msg.content[0].text, /task-1.*round-1/);
+  }
+  assert.match(calls[0][1].content[0].text, /answer/);
+  assert.equal(
+    await h.native.notify({ ...notice, taskId: 'bad:handle' }),
+    false,
+  );
+  await assert.rejects(
+    h.native.notify({
+      ...notice,
+      current() {
+        throw Error('revoked');
+      },
+    }),
+    /revoked/,
+  );
+  assert.equal(
+    await h.native.notify({
+      ...notice,
+      current() {
+        h.ctx.workspaceRegistry.archivedSessionIds.push('parent');
+      },
+    }),
+    false,
+  );
+  assert.equal(calls.length, 2);
+});
+
+test('catalog hides external children and revalidates direct continuable targets on control', async () => {
+  const h = host();
+  const calls = [];
+  const child = {
+    kind: 'child',
+    id: 'local',
+    label: '名称',
+    parentId: 'parent',
+    depth: 1,
+    activity: 'running',
+    mode: 'continuable',
+  };
+  let rows = [
+    child,
+    { ...child, id: 'one', mode: 'one-shot' },
+    { ...child, id: 'sub', parentId: 'local', depth: 2 },
+    { ...child, id: 'ex', mode: 'external' },
+    { ...child, id: 'outside', parentId: 'other' },
+    {
+      id: 'invalid',
+      kind: 'diagnostic',
+      parentId: 'parent',
+      reason: 'corrupt',
+    },
+  ];
+  const api = h.ctx.subagents;
+  Object.defineProperty(h.ctx, 'subagents', {
+    configurable: true,
+    get: () => new Proxy(api, {}),
+  });
+  api.listDescendants = async (id, signal) => {
+    assert.equal(id, 'parent');
+    signal.throwIfAborted();
+    return rows;
+  };
+  api.prompt = async (input) => {
+    calls.push(input);
+    return { messageId: 'ok' };
+  };
+  api.interruptByParent = (...args) => {
+    calls.push(args);
+    return { accepted: true };
+  };
+  const { native } = h;
+  const list = await native.localAgents('parent');
+  assert.deepEqual(
+    list.map((r) => r.id),
+    ['local', 'one', 'sub', 'invalid'],
+  );
+  assert.deepEqual(list[0], {
+    id: 'local',
+    name: '名称',
+    status: 'running',
+    canSteer: true,
+    canCancel: true,
+  });
+  assert.equal(list[3].status, 'corrupt');
+  const action = {
+    sessionId: 'parent',
+    agentId: 'local',
+    action: 'localCancel',
+  };
+  for (const id of ['one', 'sub', 'ex', 'outside', 'invalid', 'parent']) {
+    assert.equal(await native.localControl({ ...action, agentId: id }), false);
+  }
+  assert.equal(await native.localControl(action), true);
+  assert.deepEqual(calls[0], ['local', 'parent', 'continuable']);
+  const send = { ...action, action: 'localSteer', text: '继续' };
+  assert.equal(await native.localControl(send), true);
+  assert.deepEqual(
+    { ...calls[1], requestId: undefined },
+    {
+      parentSessionId: 'parent',
+      childSessionId: 'local',
+      mode: 'continuable',
+      requestId: undefined,
+      delivery: 'steer',
+      content: [text('继续')],
+    },
+  );
+  rows = [{ ...child, activity: 'inactive' }];
+  assert.equal(await native.localControl(action), false);
+  assert.equal(
+    await native.localControl({
+      ...send,
+      current() {
+        h.ctx.agents.get = () => ({ ...h.agent });
+      },
+    }),
+    false,
+  );
+  h.ctx.agents.get = () => h.agent;
+  rows = [];
+  assert.equal(await native.localControl(send), false);
+  assert.equal(calls.length, 2);
+  delete h.ctx.subagents;
+  assert.deepEqual(await native.localAgents('parent'), []);
+});
+
+test('progress emits only owned step numbers and fixed activity labels', async () => {
+  const h = host();
+  const progress = [];
+  const result = h.native.watch({
+    ...request,
+    onProgress: (value) => {
+      progress.push(value);
+      throw Error('offline');
+    },
+  });
+  h.begin(1, 'other');
+  await tick();
+  assert.equal(progress.length, 0);
+  h.end(1);
+  h.begin(2);
+  await tick();
+  h.answer(2, [
+    text('private'),
+    { type: 'tool-call', name: 'private tool', arguments: 'private' },
+  ]);
+  await tick();
+  h.append('step/start', { turn: 2, step: 2 });
+  await tick();
+  h.answer(2, [text('ok')], 2);
+  h.end(2);
+  assert.deepEqual(await result, { status: 'completed', text: 'ok' });
+  assert.deepEqual(progress, [
+    '第 1 步 · 正在处理',
+    '第 1 步 · 正在调用工具',
+    '第 2 步 · 正在处理',
+  ]);
+  assert.deepEqual(h.emitter.eventNames(), []);
+});
+
+test('machine error codes are classified without exposing exception detail or guessing the cause of 404', async () => {
+  for (const [code, status, errorCode] of [
+    ['MODEL_ROUTE_NOT_FOUND', undefined, 'model_route_not_found'],
+    ['MODEL_NOT_FOUND', undefined, 'model_unavailable'],
+    ['SERVER', undefined, 'model_request_failed'],
+    ['UNKNOWN', 404, 'model_request_failed'],
+    ['QUOTA', undefined, 'model_limit'],
+    ['EMPTY_RESPONSE', undefined, 'empty_result'],
+    ['UNKNOWN', undefined, 'execution_failed'],
+  ]) {
+    const h = host();
+    h.begin(1);
+    h.append('turn/end', {
+      turn: 1,
+      reason: {
+        kind: 'error',
+        error: { code, status, message: 'private', requestId: 'private' },
+      },
+    });
+    assert.deepEqual(await h.native.watch(request), {
+      status: 'failed',
+      errorCode,
+    });
+  }
+});
+
+function steeringHost() {
+  const h = host();
+  const pending = (h.agent.inbox.nextStep = []);
+  h.agent.ctx = h.ctx;
+  h.agent.inject = (message) => {
+    h.append('agent/inbox/spliced', {
+      target: 'next-step',
+      start: pending.length,
+      removedCount: 0,
+      inserted: [message],
+    });
+    pending.push(message);
+  };
+  h.agent.inbox.remove = (id) => {
+    const start = pending.findIndex((m) => m.id === id);
+    if (start < 0) return false;
+    pending.splice(start, 1);
+    h.append('agent/inbox/spliced', {
+      target: 'next-step',
+      start,
+      removedCount: 1,
+      inserted: [],
+      outcome: 'canceled',
+    });
+    return true;
+  };
+  h.claim = async (turn, extra = []) => {
+    const messages = [...pending.splice(0), ...extra];
+    h.append('agent/inbox/spliced', {
+      target: 'next-step',
+      start: 0,
+      removedCount: messages.length,
+      inserted: [],
+    });
+    const payload = {
+      agent: h.agent,
+      messages,
+      turn,
+      step: 2,
+      signal: new AbortController().signal,
+    };
+    const next = h.emitter.listeners('agent/pre-step').reduceRight(
+      (next, callback) => () => callback(payload, next),
+      async () => ({ kind: 'enter', messages }),
+    );
+    return (await next()).messages;
+  };
+  return h;
+}
+test('running steering is admitted at the intended step with durable attribution only for that round', async () => {
+  const h = steeringHost();
+  assert.equal(await h.native.isCurrent(request), false);
+  h.begin(1);
+  assert.equal(await h.native.isCurrent(request), true);
+  for (const value of ['第一条', '第二条'])
+    assert.equal(await h.native.steer({ ...request, text: value }), true);
+  assert.doesNotMatch(JSON.stringify(h.agent.inbox.nextStep), /第一条|第二条/);
+  const messages = await h.claim(1);
+  assert.match(messages[0].content[0].text, /第一条/);
+  assert.match(messages[1].content[0].text, /第二条/);
+  h.append('step/start', { turn: 1, step: 2 });
+  for (const msg of messages) {
+    assert.equal(msg.source.kind, 'auriga-remote-steer');
+    assert.equal(msg.source.requestId, 'target');
+    h.append('user/message', msg);
+  }
+  assert.equal(await h.native.isCurrent(request), true);
+  h.answer(1, [text('verified')], 2);
+  h.end(1);
+  assert.equal(await h.native.isCurrent(request), false);
+  assert.deepEqual(await h.native.watch(request), {
+    status: 'completed',
+    text: 'verified',
+  });
+  assert.deepEqual(h.emitter.eventNames(), []);
+});
+test('steering cannot cross turns, revocation, mixed inputs, disposal or a racing cancellation', async () => {
+  for (const mode of [
+    'turn',
+    'revoked',
+    'mixed',
+    'disposed',
+    'end',
+    'race',
+    'pending',
+  ]) {
+    const h = steeringHost();
+    if (mode === 'pending') h.queue([input('target')]);
+    else h.begin(1);
+    let revoked = false;
+    const pending = h.native.steer({
+      ...request,
+      text: 'private',
+      current() {
+        if (revoked) throw Error('stop');
+      },
+    });
+    if (mode === 'race') {
+      h.end(1);
+      h.begin(2, 'other');
+    }
+    if (mode === 'race' || mode === 'pending') {
+      assert.equal(await pending, false);
+      continue;
+    }
+    assert.equal(await pending, true);
+    if (mode === 'revoked') revoked = true;
+    if (mode === 'disposed') h.native.dispose();
+    if (mode === 'end') h.end(1, 'aborted');
+    if (['disposed', 'end'].includes(mode)) {
+      await tick();
+      assert.deepEqual(h.agent.inbox.nextStep, []);
+    } else {
+      const messages = await h.claim(
+        mode === 'turn' ? 2 : 1,
+        mode === 'mixed' ? [input('other')] : [],
+      );
+      assert.doesNotMatch(JSON.stringify(messages), /private/);
+    }
+    assert.deepEqual(h.emitter.eventNames(), []);
+  }
+});
+
+test('hosted wake queues its own isolated followup, never mixing in a busy worker', async () => {
+  const h = host();
+  let message;
+  h.agent.followup = (m) => {
+    message = m;
+  };
+  h.agent.steer = () => assert.fail();
+  h.begin(1);
+  assert.equal(
+    await h.native.notify({ ...activation, kind: 'completed', queue: true }),
+    true,
+  );
+  assert.equal(message.source.kind, 'auriga-remote-notice');
+  h.append('user/message', message);
+  h.answer(1, [text('mixed private')]);
+  h.end(1);
+  assert.deepEqual(await h.native.watch(request), {
+    status: 'failed',
+    errorCode: 'mixed_input',
+  });
 });
