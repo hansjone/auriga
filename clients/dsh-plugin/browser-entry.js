@@ -19711,7 +19711,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
         const remoteAddress = (value) =>
           typeof value === 'string' &&
-          /^aur1:(?:[0-9a-f]{1,16}\.){1,2}[0-9a-f]{1,16}$/.test(value);
+          /^aur1:(?:[1-9a-f][0-9a-f]{0,15}\.){1,2}(?:0|[1-9a-f][0-9a-f]{0,15})$/.test(
+            value,
+          );
         function groupRemote(tasks) {
           if (!Array.isArray(tasks)) throw failure();
           const groups = new Map();
@@ -19720,11 +19722,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               !remoteId(row?.taskId) ||
               !remoteId(row.roundId) ||
               !remoteAddress(row.target) ||
+              (row.side !== undefined &&
+                row.side !== 'parent' &&
+                row.side !== 'worker') ||
               !remoteStates.has(row.status) ||
               !Number.isFinite(row.created) ||
               !Number.isFinite(row.updated)
             )
-              throw failure();
+              continue;
             const key =
               (row.side === 'worker' ? 'worker' : 'parent') + row.taskId;
             if (!groups.has(key)) groups.set(key, []);

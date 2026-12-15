@@ -466,6 +466,57 @@ test('remote header folds follow-ups per handle, stops one round and isolates fo
   assert.equal(requests.filter((v) => v.action === 'cancel').length, 1);
   assert.deepEqual(requests[0], { sessionId: 'parent', action: 'list' });
 });
+test('malformed historical rows cannot hide a healthy task or offer stop actions', async (t) => {
+  const calls = [];
+  const live = remoteTask(4, 'running', { target: 'aur1:2.0' });
+  const tasks = [
+    remoteTask(1, 'running', { target: 'invalid-address' }),
+    remoteTask(2, 'running', { target: 'aur1:1.00.a' }),
+    remoteTask(3, 'running', { target: 'aur1:0.1.a' }),
+    live,
+    remoteTask(5, 'running', { side: 'other' }),
+    remoteTask(6, 'running', { taskId: 'broken' }),
+    null,
+    remoteTask(7, 'completed', { target: 'aur1:0.0', text: 'broken-output' }),
+  ];
+  const f = await fixture(
+    async (url, init) => {
+      if (String(url).endsWith('/status'))
+        return {
+          ok: true,
+          json: async () => ({
+            loggedIn: true,
+            csrf: 'test',
+            account: { subject: 'owner' },
+          }),
+        };
+      calls.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ tasks }) };
+    },
+    { visible: true, controlTimeouts: true },
+  );
+  t.after(f.close);
+  const trigger = await f.renderRemote();
+  assert.match(text(trigger), /远程子 Agent 1/);
+  all(trigger)
+    .find((n) => n.props?.className === 'auriga-remote-trigger')
+    .props.onClick();
+  const open = await f.renderRemote();
+  assert.equal(all(open).filter((n) => n.type === 'section').length, 1);
+  assert.match(text(open), /aur1:2\.0/);
+  assert.doesNotMatch(text(open), /broken-output/);
+  const stop = all(open).filter(
+    (n) => n.type?.name === 'Action' && text(n) === '请求中止',
+  );
+  assert.equal(stop.length, 1);
+  await stop[0].props.onClick();
+  assert.deepEqual(calls.at(-1), {
+    sessionId: 'parent',
+    action: 'cancel',
+    taskId: live.taskId,
+    roundId: live.roundId,
+  });
+});
 test('remote tool history is read only and scoped to auriga_send_message', async (t) => {
   const f = await fixture(undefined, { locale: 'en' });
   t.after(f.close);
