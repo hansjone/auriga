@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { fail } from '../shared/protocol.js';
+import { remoteAction } from '../shared/remote-action.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { memberWorkspace } from '../shared/member-files.js';
 
@@ -183,23 +184,11 @@ export function createNativeBrowser({
     }
     if (!stream && endpoint === 'aurigaShared/remoteTasks') {
       exact(args, ['request']);
-      exact(args.request, ['sessionId', 'action', 'taskId', 'roundId']);
-      if (
-        typeof args.request.sessionId !== 'string' ||
-        !['list', 'cancel'].includes(args.request.action)
-      )
-        fail('common.validation_failed');
+      const permission = remoteAction(args.request);
       return {
         endpoint,
         remote: args.request,
-        check: () =>
-          host.authorize(
-            peer,
-            args.request.action === 'cancel'
-              ? 'session/cancel'
-              : 'session/page',
-            args.request.sessionId,
-          ),
+        check: () => host.authorize(peer, permission, args.request.sessionId),
       };
     }
     if (!stream && endpoint === 'aurigaShared/messagingSettings') {

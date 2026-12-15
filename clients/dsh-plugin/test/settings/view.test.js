@@ -136,6 +136,7 @@ test('只在明确点击接收开关打开时提交远程执行授权，保留�
     revision: 'r1',
     receiveConsent: 'opt-in-v1',
     preferences: {
+      capabilities: '',
       preset: '',
       model: '',
       workspace: '',
@@ -174,6 +175,13 @@ test('只在明确点击接收开关打开时提交远程执行授权，保留�
   await setImmediate();
   const toggle = () => nodes(f.render()).find((n) => n.props.role === 'switch');
   assert.equal(toggle().props['aria-checked'], 'false');
+  const view = f.render();
+  const capabilities = nodes(view).find(
+    (n) => n.props['aria-label'] === '擅长领域（可选）' && n.type === 'input',
+  );
+  assert.equal(capabilities.props.maxLength, 160);
+  assert.match(text(view), /仅向委派方发送，不发布到组织目录/);
+  capabilities.props.onChange({ target: { value: '自动化测试' } });
   nodes(f.render())
     .find((n) => n.type === 'select')
     .props.onChange({ target: { value: 'new' } });
@@ -182,10 +190,12 @@ test('只在明确点击接收开关打开时提交远程执行授权，保留�
   assert.equal(posts[0].receiveConsent, 'opt-in-v1');
   assert.equal(posts[0].preferences.receiveMessages, true);
   assert.equal(posts[0].preferences.preset, '');
+  assert.equal(posts[0].preferences.capabilities, '');
   assert.equal(toggle().props['aria-checked'], 'true');
   button(f.render(), '保存消息网络设置').props.onClick();
   await setImmediate();
   assert.equal(posts[1].preferences.preset, 'new');
+  assert.equal(posts[1].preferences.capabilities, '自动化测试');
   assert.equal(posts[1].preferences.receiveMessages, true);
   assert.equal(Object.hasOwn(posts[1], 'receiveConsent'), false);
   toggle().props.onClick();

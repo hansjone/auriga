@@ -32,12 +32,52 @@ const native = 'shared-browser/native.js';
 const handler = 'shared-browser/plugin.js';
 const check = (sources) => checkPlatformMigration(broker, operations, sources);
 
-test('AUTH-K 共享任务只允许当前成员查询和中止自己的轮次，开启须重授', () => {
+test('AUTH-K 托管任务只开放查询、附件、中止、插话和问答，参数与权限精确匹配', () => {
+  const policy = 'shared/remote-action.js';
+  assert.doesNotThrow(() => check(files));
+  for (const [before, after] of [
+    ["return 'session/cancel'", "return 'session/page'"],
+    ["return 'session/prompt'", "return 'session/page'"],
+    ["'action,sessionId'", "'action, sessionId'"],
+    ["'action,roundId,sessionId,taskId'", "'action,sessionId,taskId'"],
+    [
+      "'action,artifactId,roundId,sessionId,taskId'",
+      "'action,artifactId,sessionId'",
+    ],
+    ['{64}', '{1,64}'],
+    ['input.text.length <= 2048', 'true'],
+    ["action === 'steer'", "action === 'localSteer'"],
+    [
+      'action,questionId,roundId,sessionId,taskId,text',
+      'action,roundId,sessionId,taskId,text',
+    ],
+    ["typeof input.questionId === 'string'", 'true'],
+    [
+      'const keys = Object.keys(input ?? {})',
+      "if (action === 'delegate') return 'session/prompt';\n  const keys = Object.keys(input ?? {})",
+    ],
+  ]) {
+    assert.ok(files[policy].includes(before), before);
+    assert.throws(
+      () => check({ ...files, [policy]: files[policy].replace(before, after) }),
+      /shared browser/,
+      before,
+    );
+  }
+});
+
+test('AUTH-K 共享任务只允许当前成员操作自己的轮次，开启须重授', () => {
   const member = 'shared/message-remote.js';
   const host = 'shared/host.js';
   assert.doesNotThrow(() => check(files));
   for (const [file, before, after] of [
-    [native, "['list', 'cancel']", "['list', 'cancel', 'execute']"],
+    [native, 'remoteAction(args.request)', "remoteAction({action:'list'})"],
+    [native, "from '../shared/remote-action.js'", "from '../shared/other.js'"],
+    [
+      native,
+      'host.authorize(peer, permission, args.request.sessionId)',
+      "host.authorize(peer, 'session/page', args.request.sessionId)",
+    ],
     [
       native,
       'host.remoteTasks(peer, selected.remote)',
@@ -45,9 +85,15 @@ test('AUTH-K 共享任务只允许当前成员查询和中止自己的轮次，�
     ],
     [
       host,
-      "input?.action === 'cancel' ? 'session/cancel'",
-      "input?.action === 'cancel' ? 'session/page'",
+      'const action = remoteAction(input);',
+      "const action = 'session/page';",
     ],
+    [
+      host,
+      'const action = remoteAction(input);',
+      'const action = remoteAction(input); remoteAction(input);',
+    ],
+    [host, "from './remote-action.js'", "from './other.js'"],
     [host, 'await runtime.authorize(peer, action, input.sessionId);', ''],
     [
       host,
@@ -60,7 +106,8 @@ test('AUTH-K 共享任务只允许当前成员查询和中止自己的轮次，�
       '!messaging?.remoteFor || input?.sessionId !== sessionId',
       '!messaging?.remoteFor',
     ],
-    [member, "'action,roundId,sessionId,taskId'", "'action,sessionId,taskId'"],
+    [member, 'remoteAction(input);', ''],
+    [member, "from './remote-action.js'", "from './other.js'"],
     [
       member,
       'if ((await messaging.remoteFor(sessionId)) !== remote)',

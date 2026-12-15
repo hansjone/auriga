@@ -98,6 +98,8 @@ const personal = {
 async function networkForm(store, ctx, input, pinned, canEdit) {
   const saved = await store.load();
   const editable = canEdit();
+  const revisionOf = (/** @type {any} */ value) =>
+    store.formRevision?.(value) ?? value.revision;
   if (input !== undefined) {
     if (
       !input?.preferences ||
@@ -105,7 +107,7 @@ async function networkForm(store, ctx, input, pinned, canEdit) {
         Object.keys(personal).some((k) => input.preferences[k] !== ''))
     )
       throw new Error('invalidSettings');
-    if (input.revision !== saved.revision)
+    if (input.revision !== revisionOf(saved))
       throw new Error('networkPreferencesConflict');
     const changed = ['preset', 'workspace', 'model'].filter(
       (k) =>
@@ -124,20 +126,27 @@ async function networkForm(store, ctx, input, pinned, canEdit) {
       }
     }
     if (editable !== canEdit()) throw new Error('networkPreferencesConflict');
-    if (!editable) {
-      // A read-only form never replaces stored card data with its blank fields.
-      const preferences = { ...input.preferences };
+    // Only the optional capability summary is writable for a personal card.
+    const preferences = { ...input.preferences };
+    if (!editable)
       for (const key of Object.keys(personal))
         preferences[key] = saved.preferences[key];
-      const result = await store.save({ ...input, preferences });
-      return { ...result, preferences: { ...result.preferences, ...personal } };
-    }
-    return store.save(input);
+    const result = await store.save(
+      { ...input, preferences, revision: saved.revision },
+      input.revision,
+    );
+    if (editable !== canEdit()) throw new Error('networkPreferencesConflict');
+    return {
+      ...result,
+      revision: revisionOf(result),
+      preferences: { ...result.preferences, ...(editable ? {} : personal) },
+    };
   }
   const options = await networkOptions(ctx, pinned);
   if (editable !== canEdit()) throw new Error('networkPreferencesConflict');
   return {
     ...saved,
+    revision: revisionOf(saved),
     options,
     editable,
     preferences: { ...saved.preferences, ...(editable ? {} : personal) },

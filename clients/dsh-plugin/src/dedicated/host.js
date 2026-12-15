@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { remoteTasks } from '../shared/message-remote.js';
+import { remoteAction } from '../shared/remote-action.js';
 import { canonical, fail } from '../shared/protocol.js';
 import { placementBinding } from '../shared/runtime.js';
 import { memberWorkspace } from '../shared/member-files.js';
@@ -277,18 +278,9 @@ export function createDedicatedHost(ctx, options) {
       if (stream || (!options.messaging && !options.system))
         fail('common.unavailable');
       const args = input.payload.args;
-      if (
-        !args ||
-        typeof args.sessionId !== 'string' ||
-        !['list', 'cancel'].includes(args.action)
-      )
-        fail('common.validation_failed');
+      const permission = remoteAction(args);
       await owns(row.member, args.sessionId);
-      await runtime.authorize(
-        row.member,
-        args.action === 'cancel' ? 'session/cancel' : 'session/page',
-        args.sessionId,
-      );
+      await runtime.authorize(row.member, permission, args.sessionId);
       return;
     }
     if (endpoint === messageSettingsEndpoint) {

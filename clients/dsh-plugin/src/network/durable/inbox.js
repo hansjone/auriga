@@ -441,7 +441,7 @@ export function createDurableInbox({
             await host.prompt(n.b.hostSessionId, {
               requestId: id,
               text: delivery
-                ? '[Auriga 远程委派。请在本机授权范围内完成任务，直接给出可共享的最终答复，宿主将自动回传。不要调用消息工具回信。]\n' +
+                ? '[Auriga 远程委派。请在本机授权范围内完成任务，直接给出可共享的最终答复，宿主将自动回传。不要调用消息工具回信。可用 auriga_send_message 的 progress 报告阶段、ask 请求补充信息、attach 交付允许共享的成果。不得转派。]\n' +
                   delivery.event.text
                 : canReceive
                   ? `[Auriga DSH external message ${m.message_id}; reply to ${formatAddress(m.from)} in thread ${m.thread_id}]\n${m.body.text}`

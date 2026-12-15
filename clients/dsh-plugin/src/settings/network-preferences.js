@@ -8,18 +8,20 @@ const limits = {
   department: 120,
   clientLabel: 80,
   description: 480,
+  capabilities: 160,
   preset: 160,
   workspace: 160,
   model: 240,
 };
 
-/** @typedef {{publicId:string,displayName:string,department:string,clientLabel:string,description:string,preset:string,workspace:string,model:string,receiveMessages:boolean}} NetworkPreferences */
+/** @typedef {{publicId:string,displayName:string,department:string,clientLabel:string,description:string,capabilities:string,preset:string,workspace:string,model:string,receiveMessages:boolean}} NetworkPreferences */
 const defaults = {
   publicId: '',
   displayName: '',
   department: '',
   clientLabel: '',
   description: '',
+  capabilities: '',
   preset: '',
   workspace: '',
   model: '',
@@ -31,7 +33,10 @@ const initialReceiveRevision = 'initial';
 function validate(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input))
     throw new Error('invalidSettings');
-  const value = /** @type {Record<string, unknown>} */ (input);
+  const value = /** @type {Record<string, unknown>} */ ({
+    capabilities: '',
+    ...input,
+  });
   if (
     Object.keys(value).length !== Object.keys(defaults).length ||
     typeof value.receiveMessages !== 'boolean'
@@ -48,6 +53,8 @@ function validate(input) {
       !Object.hasOwn(value, key) ||
       typeof text !== 'string' ||
       text.length > maxLength ||
+      (field === 'capabilities' &&
+        /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text)) ||
       [...text].some((character) => {
         const code = character.charCodeAt(0);
         return code < 32 || code === 127;
@@ -71,6 +78,14 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           .digest('hex')
       : null;
   const file = join(directory, 'network-preferences.json');
+  // This is a stale-form fence only. It cannot opt the user into execution.
+  /** @param {string|undefined} who @param {string} revision */
+  const cardScope = (who, revision) =>
+    who
+      ? createHash('sha256')
+          .update(JSON.stringify(['remote-card-v1', who, revision]))
+          .digest('hex')
+      : null;
   let tail = Promise.resolve();
   const load = async () => {
     try {
@@ -90,6 +105,11 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           preferences.acceptNewConversations) !== false;
       delete preferences.acceptNewConversations;
       const who = owner();
+      const scope = cardScope(who, saved.revision);
+      preferences.capabilities =
+        scope && saved.remoteCard?.scope === scope
+          ? saved.remoteCard.capabilities
+          : '';
       const grant = saved.remoteAgent;
       const enabled =
         !!who &&
@@ -126,8 +146,15 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
   };
   return {
     load,
-    /** @param {unknown} input */
-    save(input) {
+    /** @param {{revision:string,receiveConsent:string|null}} saved */
+    formRevision(saved) {
+      const who = owner();
+      if (saved.receiveConsent !== consent(who, saved.revision))
+        throw new Error('networkPreferencesConflict');
+      return cardScope(who, saved.revision) ?? saved.revision;
+    },
+    /** @param {unknown} input @param {string} [formRevision] */
+    save(input, formRevision) {
       const operation = tail.then(async () => {
         const write =
           /** @type {{revision:string,preferences:unknown,receiveConsent?:string}} */ (
@@ -150,6 +177,25 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
         if (write.revision !== before.revision)
           throw new Error('networkPreferencesConflict');
         const who = owner();
+        if (
+          formRevision !== undefined &&
+          formRevision !== (cardScope(who, before.revision) ?? before.revision)
+        )
+          throw new Error('networkPreferencesConflict');
+        if (
+          !Object.hasOwn(
+            /** @type {object} */ (write.preferences),
+            'capabilities',
+          )
+        )
+          preferences.capabilities = before.preferences.capabilities;
+        if (
+          preferences.capabilities &&
+          (!who ||
+            (formRevision === undefined &&
+              preferences.capabilities !== before.preferences.capabilities))
+        )
+          throw new Error('networkPreferencesConflict');
         const enabling =
           preferences.receiveMessages && !before.preferences.receiveMessages;
         if (
@@ -176,9 +222,15 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           preferences,
         };
         // Keep the legacy flag off on disk, including on downgrade.
+        // Keep the legacy preference object readable on downgrade. Never
+        // admit a card copied from another device, account or revision.
+        const { capabilities, ...legacy } = preferences;
         const saved = {
           ...result,
-          preferences: { ...preferences, receiveMessages: false },
+          preferences: { ...legacy, receiveMessages: false },
+          ...(capabilities
+            ? { remoteCard: { scope: cardScope(who, revision), capabilities } }
+            : {}),
           ...(preferences.receiveMessages
             ? {
                 remoteAgent: {
@@ -198,6 +250,7 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           });
           if (owner() !== who) throw new Error('networkPreferencesConflict');
           await rename(temp, file);
+          if (owner() !== who) throw new Error('networkPreferencesConflict');
         } finally {
           await rm(temp, { force: true });
         }

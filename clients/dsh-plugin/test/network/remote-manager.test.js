@@ -1,4 +1,5 @@
 /* global structuredClone */
+import { Buffer } from 'node:buffer';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -19,7 +20,7 @@ function fixture(t, opts = {}) {
     watches = [],
     interrupts = [];
   const db = opts.db ?? { rows: [] };
-  const manager = createRemoteManager({
+  const options = {
     read: async () => db.rows,
     write: async (rows) => {
       db.rows = structuredClone(rows);
@@ -52,10 +53,12 @@ function fixture(t, opts = {}) {
       return { target: address, thread: 't' };
     },
     ...opts,
-  });
+  };
+  const manager = createRemoteManager(options);
   t.after(() => manager.dispose());
   return {
     manager,
+    native: options.native,
     db,
     calls,
     activations,
@@ -513,4 +516,1036 @@ test('发送结果不明时，迟到进度不能重新开启等待，最终答�
   assert.equal(f.db.rows[0].status, 'unknown');
   await f.manager.accept(delivery(sent));
   assert.equal(f.db.rows[0].status, 'completed');
+});
+
+test('已确认未入发件箱的拒绝属于提交失败，不泄露原始错误', async (t) => {
+  for (const code of [
+    'network.contact_denied',
+    'network.target_unavailable',
+    'untrusted message',
+  ]) {
+    const f = fixture(t, {
+      async send() {
+        throw Object.assign(Error(code), { beforeOutbox: true });
+      },
+    });
+    const { taskId } = await f.invoke({ target, ...msg() });
+    assert.equal((await f.activations[0].result).status, 'failed');
+    const result = await f.invoke({ action: 'get', taskId });
+    assert.equal(result.status, 'failed');
+    assert.equal(
+      result.errorCode,
+      code.startsWith('network.') ? code : 'submission_failed',
+    );
+    assert.ok(!JSON.stringify(result).includes('untrusted message'));
+  }
+});
+test('丢确认后收到原轮结果，允许向原会话继续追问，只补通知一次', async (t) => {
+  const calls = [],
+    notices = [];
+  const f = fixture(t, {
+    async send(input) {
+      const address = 'aur1:1.2.3';
+      await input.pin?.(address, 't');
+      calls.push({ ...input, address, event: decodeRemote(input.body) });
+      if (calls.length === 1) throw Error('unknown');
+      return { target: address, thread: 't' };
+    },
+  });
+  // Supply a real notify capability without changing the fixture activation.
+  f.native.notify = async (r) => {
+    notices.push(r);
+    return true;
+  };
+  const { taskId } = await f.invoke({ target, ...msg() });
+  assert.equal((await f.activations[0].result).status, 'unknown');
+  await f.manager.accept(delivery(calls[0]));
+  await f.manager.accept(delivery(calls[0]));
+  await setImmediate();
+  await f.manager.resume();
+  await setImmediate();
+  assert.deepEqual(
+    notices.map((n) => [n.kind, n.taskId]),
+    [['completed', taskId]],
+  );
+  assert.equal((await f.invoke({ action: 'get', taskId })).status, 'completed');
+  await f.invoke({ taskId, ...msg('再问一次') });
+  await setImmediate();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].target, 'aur1:1.2.3');
+  assert.equal(calls[1].event.taskId, taskId);
+  assert.notEqual(calls[1].event.roundId, calls[0].event.roundId);
+  await f.manager.accept(delivery(calls[1]));
+  assert.equal((await f.activations[1].result).status, 'completed');
+  await setImmediate();
+  assert.equal(notices.length, 1);
+});
+test('批量超时重启只汇报一次，无委派重放；托管端正常完成也自动通知', async (t) => {
+  for (const standalone of [false, true]) {
+    const notices = [],
+      settings = { standalone, timeoutMs: 20 };
+    const f = fixture(t, settings);
+    const { tasks } = await f.invoke({
+      tasks: [
+        { target, ...msg() },
+        { target, ...msg('独立') },
+      ],
+    });
+    await setImmediate();
+    const g = standalone ? f : fixture(t, { ...settings, db: f.db });
+    g.native.notify = async (r) => {
+      r.current();
+      notices.push(r);
+      return true;
+    };
+    if (!standalone) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal((await f.activations[0].result).status, 'unknown');
+      f.manager.dispose();
+      await g.manager.resume();
+      assert.equal(g.activations.length, 0);
+    }
+    await g.manager.accept(delivery(f.calls[1]));
+    await setImmediate();
+    assert.equal(notices.length, 0);
+    await Promise.all([
+      g.manager.accept(delivery(f.calls[0])),
+      g.manager.accept(delivery(f.calls[1])),
+    ]);
+    await setImmediate();
+    await g.manager.resume();
+    await setImmediate();
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].taskId, tasks[0].taskId);
+    assert.equal(notices[0].kind, 'completed');
+    assert.equal(g.calls.length, standalone ? 2 : 0);
+    assert.equal(
+      (await g.invoke({ action: 'get', taskId: tasks[0].taskId })).tasks.length,
+      2,
+    );
+  }
+});
+test('托管端通知拒绝时保留待汇报标记，恢复后重试，不复用新授权', async (t) => {
+  let version = 'v1',
+    wake = 0;
+  const f = fixture(t, { standalone: true, version: () => version });
+  f.native.notify = async () => ++wake > 1;
+  await f.invoke({ target, ...msg() });
+  await f.manager.accept({ ...delivery(f.calls[0]), receiving: version });
+  await setImmediate();
+  assert.equal(wake, 1);
+  version = 'v2';
+  await f.manager.resume();
+  await setImmediate();
+  assert.equal(wake, 1);
+  version = 'v1';
+  await f.manager.resume();
+  await setImmediate();
+  await f.manager.resume();
+  await setImmediate();
+  assert.equal(wake, 2);
+});
+function linked(t, workerOptions = {}) {
+  const parent = fixture(t),
+    worker = fixture(t, workerOptions),
+    requests = [],
+    notices = [];
+  const workerAddress = 'aur1:1.2.1',
+    parentAddress = 'aur1:1.3.1';
+  parent.native.notify = async (input) => {
+    notices.push(input);
+    return true;
+  };
+  worker.native.isCurrent = async ({ requestId }) =>
+    requestId === 'worker-turn';
+  worker.native.steer = async ({ text, current }) => {
+    current();
+    requests.push(text);
+    return true;
+  };
+  const incoming = (event) => ({
+    event,
+    sessionId: 'p',
+    requestId: 'worker-turn',
+    from: parentAddress,
+  });
+  const outgoing = (event) => ({
+    event,
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: workerAddress,
+  });
+  return {
+    parent,
+    worker,
+    notices,
+    requests,
+    incoming,
+    outgoing,
+    async run() {
+      const task = await parent.invoke({ target, ...msg() });
+      await setImmediate();
+      const req = incoming(parent.calls[0].event);
+      await worker.manager.accept(req);
+      await worker.manager.started(req);
+      await setImmediate();
+      await parent.manager.accept(outgoing(worker.calls[0].event));
+      return { taskId: task.taskId, roundId: task.roundId };
+    },
+  };
+}
+test('实际编解码双向进度、问题、回答与运行中补充。重复进度不唤醒，跨轮与伪关联拒绝', async (t) => {
+  const f = linked(t);
+  const { worker, parent, notices, incoming, outgoing } = f;
+  const ids = await f.run();
+  worker.watches[0].args.onProgress('工具调用 1');
+  await setImmediate();
+  await worker.invoke({ action: 'progress', text: '开始检查' });
+  for (const c of worker.calls.slice(1)) {
+    await parent.manager.accept(outgoing(c.event));
+    await parent.manager.accept(outgoing(c.event));
+  }
+  const get = () => parent.invoke({ ...ids, action: 'get' });
+  assert.deepEqual((await get()).progress, ['工具调用 1', '开始检查']);
+  assert.equal((await get()).title, '查版本');
+  assert.equal(notices.length, 0);
+  const reply = worker.invoke({ action: 'ask', text: '选择哪个版本？' });
+  await setImmediate();
+  const question = worker.calls.at(-1).event;
+  assert.equal(question.kind, 'question');
+  await parent.manager.accept(outgoing(question));
+  await parent.manager.accept(outgoing(question));
+  await setImmediate();
+  assert.equal((await get()).question, question.text);
+  assert.equal(notices.length, 1);
+  assert.ok(!JSON.stringify(notices).includes(question.text));
+  const panel = {
+    sessionId: 'p',
+    ...ids,
+    action: 'answer',
+    text: '开发版',
+    questionId: question.eventId,
+  };
+  await assert.rejects(
+    parent.manager.panel('p', { ...panel, questionId: randomUUID() }),
+  );
+  await assert.rejects(
+    parent.manager.panel('p', { ...panel, roundId: randomUUID() }),
+  );
+  await parent.manager.panel('p', panel);
+  const answer = parent.calls.at(-1).event;
+  assert.equal(answer.kind, 'answer');
+  assert.equal(answer.eventId, question.eventId);
+  await worker.manager.accept(incoming(answer));
+  assert.deepEqual(await reply, { status: 'answered', text: '开发版' });
+  await parent.manager.accept(outgoing(question));
+  assert.equal((await get()).question, undefined);
+  await parent.invoke({ ...ids, action: 'steer', text: '改查稳定版' });
+  const steer = parent.calls.at(-1).event;
+  await assert.rejects(
+    worker.manager.accept({ ...incoming(steer), from: 'aur1:1.7.7' }),
+  );
+  await worker.manager.accept(incoming(steer));
+  await worker.manager.accept(incoming(steer));
+  assert.deepEqual(f.requests, ['改查稳定版']);
+  assert.equal(worker.watches.length, 1);
+  assert.equal(parent.activations.length, 1);
+  worker.watches[0].resolve({
+    status: 'failed',
+    errorCode: 'model_route_not_found',
+    text: 'sensitive',
+  });
+  await setImmediate();
+  const final = worker.calls.at(-1).event;
+  assert.equal(final.kind, 'failed');
+  assert.equal(final.text.includes('sensitive'), false);
+  await parent.manager.accept(outgoing(final));
+  assert.equal((await get()).errorCode, 'model_route_not_found');
+  assert.equal((await parent.activations[0].result).status, 'failed');
+  await worker.manager.accept(incoming({ ...steer, eventId: randomUUID() }));
+  assert.equal(f.requests.length, 1);
+});
+test('模型工具只允许唯一匹配的受托轮发起交互，面板不能冒充受托工作，停止任务释放问答等待', async (t) => {
+  const f = linked(t);
+  const ids = await f.run();
+  const ask = { action: 'ask', text: '需要版本' };
+  await assert.rejects(f.parent.invoke(ask));
+  await assert.rejects(
+    f.worker.manager.panel('p', { ...ask, ...ids, sessionId: 'p' }),
+  );
+  f.worker.native.isCurrent = async () => false;
+  await assert.rejects(f.worker.invoke(ask));
+  f.worker.native.isCurrent = async () => true;
+  const result = f.worker.invoke(ask);
+  await setImmediate();
+  await assert.rejects(f.worker.invoke(ask));
+  await f.parent.invoke({ ...ids, action: 'cancel' });
+  await f.worker.manager.accept(f.incoming(f.parent.calls.at(-1).event));
+  assert.equal((await result).status, 'unanswered');
+  await assert.rejects(f.worker.invoke(ask));
+});
+test('附件乱序到达，终态后补齐，原会话才能下载，不新增通知或委派', async (t) => {
+  const f = linked(t);
+  const ids = await f.run();
+  const text = '中文结果'.repeat(1200);
+  const artifact = await f.worker.invoke({
+    action: 'attach',
+    name: 'report.txt',
+    text,
+  });
+  const parts = f.worker.calls.slice(1);
+  assert.ok(parts.length >= 2);
+  await f.parent.manager.accept(f.outgoing(parts.at(-1).event));
+  await f.parent.manager.accept(delivery(f.parent.calls[0]));
+  await f.parent.activations[0].result;
+  const request = {
+    ...ids,
+    action: 'download',
+    sessionId: 'p',
+    artifactId: artifact.id,
+  };
+  await assert.rejects(f.parent.manager.panel('p', request));
+  for (const p of parts) await f.parent.manager.accept(f.outgoing(p.event));
+  const file = await f.parent.manager.panel('p', request);
+  assert.equal(file.name, 'report.txt');
+  assert.equal(Buffer.from(file.data, 'base64').toString(), text);
+  await assert.rejects(
+    f.parent.manager.panel('x', { ...request, sessionId: 'x' }),
+  );
+  const task = await f.parent.invoke({ action: 'get', ...ids });
+  assert.equal(task.status, 'completed');
+  assert.deepEqual(task.artifacts, [artifact]);
+  assert.equal(f.notices.length, 0);
+});
+test('本地列表和控制只由本地面板发起，托管端和工具拒绝', async (t) => {
+  for (const standalone of [false, true]) {
+    const f = fixture(t, { standalone });
+    let calls = 0;
+    f.native.localAgents = async () => [
+      { id: 'child', name: '测试', status: 'running' },
+    ];
+    f.native.localControl = async ({ current }) => {
+      current();
+      calls++;
+      return true;
+    };
+    const data = await f.manager.panel('p', { action: 'list', sessionId: 'p' });
+    assert.equal(data.localAgents?.length, standalone ? undefined : 1);
+    const request = {
+      action: 'localSteer',
+      agentId: 'child',
+      text: '暂停',
+      sessionId: 'p',
+    };
+    await assert.rejects(f.invoke(request));
+    await assert.rejects(f.manager.panel('p', { ...request, extra: 1 }));
+    if (standalone) await assert.rejects(f.manager.panel('p', request));
+    else await f.manager.panel('p', request);
+    assert.equal(calls, standalone ? 0 : 1);
+    assert.equal(f.calls.length, 0);
+  }
+});
+test('控制事件必须有强关联，限制文本且拒绝附加参数', () => {
+  const event = {
+    taskId: randomUUID(),
+    roundId: randomUUID(),
+    kind: 'steer',
+    eventId: randomUUID(),
+    text: '新约束',
+  };
+  assert.ok(validate({ target, body: encodeRemote(event) }));
+  for (const change of [
+    { eventId: undefined },
+    { kind: 'running' },
+    { payload: {} },
+    { text: '文'.repeat(700) },
+    { text: 'a'.repeat(1001) },
+  ])
+    assert.throws(() => encodeRemote({ ...event, ...change }));
+});
+
+test('工作端名片是独立快照，严格验证、精确关联、只接受首份，不影响任务结算或通知', async (t) => {
+  const f = linked(t, { profile: async () => '构建、测试' });
+  await f.run();
+  const e = f.worker.calls.find((c) => c.event.kind === 'profile').event;
+  assert.deepEqual(JSON.parse(e.text), {
+    capabilities: '构建、测试',
+    activeTasks: 1,
+  });
+  for (const invalid of [
+    { capabilities: '非法\\n控制'.replace('\\n', '\n'), activeTasks: 0 },
+    { capabilities: 123, activeTasks: 0 },
+    { capabilities: 'A'.repeat(161), activeTasks: 0 },
+    { capabilities: '测试', activeTasks: 1.5 },
+    { capabilities: '测试', activeTasks: -1 },
+    { capabilities: '测试', activeTasks: 1, time: 0 },
+  ])
+    assert.throws(() => encodeRemote({ ...e, text: JSON.stringify(invalid) }));
+  await assert.rejects(
+    f.parent.manager.accept({ ...f.outgoing(e), from: 'aur1:1.6.1' }),
+  );
+  await f.parent.manager.accept(delivery(f.parent.calls[0]));
+  assert.equal((await f.parent.activations[0].result).status, 'completed');
+  const updated = f.parent.db.rows[0].updated;
+  const earliest = Date.now();
+  await f.parent.manager.accept(f.outgoing(e));
+  await f.parent.manager.accept(
+    f.outgoing({
+      ...e,
+      eventId: randomUUID(),
+      text: JSON.stringify({ capabilities: '其他', activeTasks: 0 }),
+    }),
+  );
+  const row = f.parent.db.rows[0];
+  assert.equal(row.updated, updated);
+  assert.equal(row.status, 'completed');
+  assert.equal(row.profile.capabilities, '构建、测试');
+  assert.equal(row.profile.activeTasks, 1);
+  assert.ok(row.profile.observedAt >= earliest);
+  assert.equal(f.notices.length, 0);
+  const g = linked(t, {
+    profile: async () => {
+      throw Error('目录不可用');
+    },
+  });
+  await g.run();
+  g.worker.watches[0].resolve({ status: 'completed', text: '正常' });
+  await setImmediate();
+  assert.deepEqual(
+    g.worker.calls.map((c) => c.event.kind),
+    ['running', 'completed'],
+  );
+});
+test('前一轮等待被中断，取消回执按原任务汇报一次', async (t) => {
+  const f = fixture(t);
+  const notices = [];
+  f.native.notify = async (r) => {
+    notices.push(r);
+    return true;
+  };
+  await f.invoke({ target, ...msg() });
+  await setImmediate();
+  await f.activations[0].onInterrupt();
+  assert.equal(f.calls[1].event.kind, 'cancel');
+  await f.manager.resume();
+  await f.manager.accept(delivery(f.calls[0], 'cancelled'));
+  await setImmediate();
+  assert.equal(f.activations.length, 1);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].kind, 'settled');
+});
+test('中止未确认不永久卡在正在停止，迟到的真实结果仍能结算', async (t) => {
+  const f = fixture(t, {
+    async send(input) {
+      if (decodeRemote(input.body).kind === 'cancel')
+        throw Error('network.outcome_unknown');
+      return { target: input.target };
+    },
+  });
+  const { taskId, roundId } = await f.invoke({
+    target: 'aur1:1.2.3',
+    ...msg(),
+  });
+  await setImmediate();
+  await assert.rejects(
+    f.invoke({ action: 'cancel', taskId }),
+    /outcome_unknown/,
+  );
+  assert.equal((await f.invoke({ action: 'get', taskId })).status, 'unknown');
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: 'aur1:1.2.3',
+    event: { taskId, roundId, kind: 'completed', text: '已执行' },
+  });
+  assert.equal((await f.activations[0].result).status, 'completed');
+  assert.equal((await f.invoke({ action: 'get', taskId })).text, '已执行');
+});
+
+test('已排队追问不会抢占当前原生轮的进度、问答和附件，歧义与跨代均关闭', async (t) => {
+  let grant = '1';
+  const { worker, run, incoming } = linked(t);
+  const first = await run();
+  const second = {
+    ...incoming({
+      kind: 'request',
+      taskId: first.taskId,
+      roundId: randomUUID(),
+      text: '排队追问',
+    }),
+    requestId: 'queued',
+  };
+  await worker.manager.accept(second);
+  await worker.manager.started(second);
+  await setImmediate();
+  assert.deepEqual(
+    worker.db.rows.map((r) => r.status),
+    ['running', 'running'],
+  );
+  const start = worker.calls.length;
+  const progress = { action: 'progress', text: '仅当前轮' };
+  await worker.invoke(progress);
+  await worker.invoke({ action: 'attach', name: 'first.txt', text: '答复' });
+  const reply = worker.invoke({ action: 'ask', text: '需要哪份？' });
+  await setImmediate();
+  const events = worker.calls.slice(start).map((c) => c.event);
+  assert.deepEqual(
+    events.map((e) => e.kind),
+    ['progress', 'artifact', 'question'],
+  );
+  assert.ok(events.every((e) => e.roundId === first.roundId));
+  await worker.manager.accept(
+    incoming({ ...events.at(-1), kind: 'answer', text: '第一份' }),
+  );
+  assert.deepEqual(await reply, { status: 'answered', text: '第一份' });
+  worker.native.isCurrent = async () => true;
+  await assert.rejects(worker.invoke(progress), /unauthorized/);
+  worker.native.isCurrent = async () => false;
+  await assert.rejects(worker.invoke(progress), /unauthorized/);
+  worker.native.isCurrent = async ({ requestId }) => requestId === 'queued';
+  await worker.invoke(progress);
+  assert.equal(worker.calls.at(-1).event.roundId, second.event.roundId);
+  const f = fixture(t, { version: () => grant });
+  const request = { ...second, receiving: grant };
+  await f.manager.accept(request);
+  await f.manager.started(request);
+  await setImmediate();
+  f.native.isCurrent = async () => true;
+  grant = '2';
+  await assert.rejects(f.invoke(progress), /unauthorized/);
+  assert.equal(f.calls.length, 1);
+});
+
+test('每轮只预留八个不同附件，并行争抢剩余名额时超额项零发帧，重连不重置', async (t) => {
+  const { worker, run } = linked(t);
+  await run();
+  const file = (i) => ({
+    action: 'attach',
+    name: i + '.txt',
+    text: '重复内容',
+  });
+  const first = await worker.invoke(file(0));
+  assert.deepEqual(await worker.invoke(file(0)), first);
+  for (let i = 1; i < 7; i++) await worker.invoke(file(i));
+  const old = worker.calls.length;
+  const race = await Promise.allSettled([
+    worker.invoke(file(7)),
+    worker.invoke(file(8)),
+  ]);
+  assert.equal(race.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.equal(
+    race.find((r) => r.status === 'rejected').reason.message,
+    'network.quota_exceeded',
+  );
+  assert.equal(worker.calls.length, old + 1);
+  worker.manager.dispose();
+  const rest = fixture(t, { db: worker.db });
+  rest.native.isCurrent = async () => true;
+  await rest.manager.resume();
+  await setImmediate();
+  await assert.rejects(rest.invoke(file(9)), /network.quota_exceeded/);
+  assert.equal(rest.calls.length, 0);
+});
+
+test('累计二进制与 UTF8 文本按原始字节预留，同一 ID 不重复计量，换轮独立', async (t) => {
+  const { worker, run, incoming } = linked(t);
+  const first = await run();
+  const file = { action: 'attach', name: 'site.txt', text: '中' };
+  const meta = await worker.invoke(file);
+  assert.deepEqual(
+    await worker.invoke({
+      action: 'attach',
+      name: file.name,
+      data: Buffer.from(file.text).toString('base64'),
+    }),
+    meta,
+  );
+  await worker.invoke({
+    action: 'attach',
+    name: 'bytes.bin',
+    data: Buffer.alloc(512 * 1024 - 3).toString('base64'),
+  });
+  const count = worker.calls.length;
+  await assert.rejects(
+    worker.invoke({ ...file, text: 'a' }),
+    /network.quota_exceeded/,
+  );
+  assert.equal(worker.calls.length, count);
+  worker.watches[0].resolve({ status: 'completed', text: '交付完毕' });
+  await setImmediate();
+  const second = {
+    ...incoming({
+      kind: 'request',
+      taskId: first.taskId,
+      roundId: randomUUID(),
+      text: '另一轮',
+    }),
+    requestId: 'second',
+  };
+  await worker.manager.accept(second);
+  await worker.manager.started(second);
+  await setImmediate();
+  worker.native.isCurrent = async ({ requestId }) => requestId === 'second';
+  await worker.invoke({ ...file, text: 'a' });
+  assert.equal(worker.calls.at(-1).event.roundId, second.event.roundId);
+});
+test('桌面混合失联批次重连后逐项恢复超时，不重发，迟到终态只汇总通知一次', async (t) => {
+  const initial = fixture(t);
+  const { tasks } = await initial.invoke({
+    tasks: [
+      { target, ...msg() },
+      { target, ...msg('另一个') },
+      { target, ...msg('执行中') },
+    ],
+  });
+  await setImmediate();
+  initial.manager.dispose();
+  const db = structuredClone(initial.db);
+  db.rows[0].status = 'unknown';
+  db.rows[2].status = 'running';
+  for (const row of db.rows) row.created -= 20000;
+  const f = fixture(t, { db, timeoutMs: 1 });
+  const notices = [];
+  f.native.notify = async (input) => {
+    notices.push(input);
+    return true;
+  };
+  await f.manager.resume();
+  await f.manager.resume();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.deepEqual(
+    db.rows.map((row) => row.status),
+    ['unknown', 'unknown', 'unknown'],
+  );
+  await f.manager.accept(delivery(initial.calls[0]));
+  await f.manager.resume();
+  assert.deepEqual(
+    db.rows.map((row) => row.status),
+    ['completed', 'unknown', 'unknown'],
+  );
+  await f.manager.accept(delivery(initial.calls[2]));
+  await setImmediate();
+  assert.equal(notices.length, 0);
+  await f.manager.accept(delivery(initial.calls[1]));
+  await f.manager.accept(delivery(initial.calls[2]));
+  await setImmediate();
+  await f.manager.resume();
+  await setImmediate();
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].taskId, tasks[0].taskId);
+  assert.equal(notices[0].kind, 'completed');
+  assert.equal(f.activations.length, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+function controlledWire() {
+  const frames = [],
+    events = [],
+    active = new Set(),
+    conflicts = [];
+  const locks = new Map();
+  return {
+    frames,
+    events,
+    conflicts,
+    hold(kind, thread) {
+      const gate = Promise.withResolvers();
+      locks.set(kind + ':' + thread, gate);
+      return gate;
+    },
+    async send(input) {
+      const event = decodeRemote(input.body);
+      const { kind } = event;
+      const thread = input.thread ?? 'bound-' + input.target;
+      await input.pin?.(input.target, thread);
+      if (active.has(thread)) conflicts.push(kind);
+      active.add(thread);
+      events.push(event);
+      frames.push([kind, thread]);
+      try {
+        const gate = locks.get(kind + ':' + thread);
+        if (gate) await gate.promise;
+        return { thread, target: input.target };
+      } finally {
+        active.delete(thread);
+      }
+    },
+  };
+}
+async function startWorker(f, thread, sessionId = 'p', receiving) {
+  const req = {
+    sessionId,
+    thread,
+    receiving,
+    requestId: randomUUID(),
+    from: 'aur1:1.2.3',
+    event: {
+      kind: 'request',
+      text: 'check',
+      taskId: randomUUID(),
+      roundId: randomUUID(),
+    },
+  };
+  await f.manager.accept(req);
+  await f.manager.started(req);
+  await setImmediate();
+}
+test('同线程 running、进度、附件、名片、终态逐帧串行，另一线程和首联不受阻', async (t) => {
+  const wire = controlledWire();
+  const blocked = wire.hold('running', 'a');
+  const f = fixture(t, { send: wire.send, profile: async () => 'CI' });
+  f.native.isCurrent = async () => true;
+  await startWorker(f, 'a');
+  const progress = f.invoke({ action: 'progress', text: '检查中' });
+  const file = f.invoke({ action: 'attach', name: 'one.txt', text: 'a' });
+  await startWorker(f, 'b', 'other');
+  await f.invoke({ target: 'aur1:1.9.1', ...msg() }, randomUUID(), 'parent');
+  await setImmediate();
+  const before = wire.frames.slice();
+  blocked.resolve();
+  await Promise.all([progress, file]);
+  await setImmediate();
+  f.watches[0].resolve({ status: 'completed', text: 'done' });
+  await setImmediate();
+  assert.deepEqual(
+    before.filter(([, thread]) => thread === 'a'),
+    [['running', 'a']],
+  );
+  assert.ok(
+    before.some(([kind, thread]) => kind === 'running' && thread === 'b'),
+  );
+  assert.ok(before.some(([kind]) => kind === 'request'));
+  assert.deepEqual(
+    wire.frames
+      .filter(([, thread]) => thread === 'a')
+      .map(([kind]) => kind)
+      .sort(),
+    ['artifact', 'completed', 'profile', 'progress', 'running'],
+  );
+  assert.deepEqual(wire.conflicts, []);
+});
+test('同一绑定线程上失败不阻塞后续终态，不重试未知发送', async (t) => {
+  const wire = controlledWire();
+  const f = fixture(t, { send: wire.send });
+  const gate = wire.hold('running', 'a');
+  await startWorker(f, 'a');
+  f.watches[0].resolve({ status: 'completed', text: 'result' });
+  await setImmediate();
+  gate.reject(Error('network.outcome_unknown'));
+  await setImmediate();
+  assert.deepEqual(wire.frames, [
+    ['running', 'a'],
+    ['completed', 'a'],
+  ]);
+  assert.deepEqual(wire.conflicts, []);
+  assert.equal(f.db.rows[0].reported, true);
+});
+test('等待同线程发送时授权到期或被中止，排队控制帧不越过关停', async (t) => {
+  for (const revoke of [false, true]) {
+    let grant = '1';
+    const wire = controlledWire();
+    const f = fixture(t, { send: wire.send, version: () => grant });
+    f.native.isCurrent = async () => true;
+    const gate = wire.hold('running', 'a');
+    await startWorker(f, 'a', 'p', grant);
+    const progress = f.invoke({ action: 'progress', text: '禁止发出' });
+    await setImmediate();
+    if (revoke) grant = '2';
+    else await f.manager.revoke();
+    gate.resolve();
+    await assert.rejects(progress, /unauthorized|conflict/);
+    assert.deepEqual(wire.frames, [['running', 'a']]);
+  }
+});
+test('首联绑定后，取消必须等原请求交接，同一线程追问与控制帧不并发', async (t) => {
+  const wire = controlledWire();
+  const target = 'aur1:1.2.3';
+  const thread = 'bound-' + target;
+  const gate = wire.hold('request', thread);
+  const f = fixture(t, { send: wire.send });
+  const { taskId, roundId } = await f.invoke({ target, ...msg() });
+  await setImmediate();
+  const cancel = f.invoke({ action: 'cancel', taskId });
+  await setImmediate();
+  const before = wire.frames.slice();
+  gate.resolve();
+  await cancel;
+  assert.deepEqual(before, [['request', thread]]);
+  assert.deepEqual(wire.frames, [
+    ['request', thread],
+    ['cancel', thread],
+  ]);
+  assert.deepEqual(
+    wire.events.map((e) => [e.roundId, e.kind]),
+    [
+      [roundId, 'request'],
+      [roundId, 'cancel'],
+    ],
+  );
+  assert.deepEqual(wire.conflicts, []);
+});
+test('父端补充、答案和追问按同一线程串行，取消排队追问后该轮零帧', async (t) => {
+  const wire = controlledWire();
+  const f = fixture(t, { send: wire.send });
+  const address = 'aur1:1.2.3',
+    thread = 'bound-' + address;
+  const { taskId, roundId } = await f.invoke({ target: address, ...msg() });
+  await setImmediate();
+  const questionId = randomUUID();
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: address,
+    thread,
+    event: {
+      kind: 'question',
+      eventId: questionId,
+      taskId,
+      roundId,
+      text: '选哪项',
+    },
+  });
+  const gate = wire.hold('steer', thread);
+  const steering = f.invoke({
+    action: 'steer',
+    text: '按原范围',
+    taskId,
+    roundId,
+  });
+  await setImmediate();
+  const answer = f.invoke({
+    action: 'answer',
+    text: '第二项',
+    questionId,
+    taskId,
+    roundId,
+  });
+  const next = await f.invoke({ taskId, ...msg('排队追问') });
+  await setImmediate();
+  const cancel = f.invoke({ action: 'cancel', taskId, roundId: next.roundId });
+  await setImmediate();
+  const before = wire.frames.slice();
+  gate.resolve();
+  await Promise.all([steering, answer, cancel]);
+  await setImmediate();
+  assert.deepEqual(
+    before.map(([kind]) => kind),
+    ['request', 'steer'],
+  );
+  assert.deepEqual(
+    wire.events.filter((event) => event.roundId === next.roundId),
+    [],
+  );
+  assert.deepEqual(
+    wire.frames.map(([kind]) => kind),
+    ['request', 'steer', 'answer'],
+  );
+  assert.deepEqual(wire.conflicts, []);
+  assert.equal(
+    (await f.invoke({ action: 'get', taskId, roundId: next.roundId })).status,
+    'cancelled',
+  );
+});
+test('追问已离开队列且请求仍在交接，取消线帧必须在该轮请求之后', async (t) => {
+  const wire = controlledWire();
+  const f = fixture(t, { send: wire.send });
+  const address = 'aur1:1.2.3',
+    thread = 'bound-' + address;
+  const { taskId, roundId } = await f.invoke({ target: address, ...msg() });
+  await setImmediate();
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: address,
+    thread,
+    event: { kind: 'running', taskId, roundId },
+  });
+  const steerGate = wire.hold('steer', thread);
+  const steer = f.invoke({ action: 'steer', taskId, roundId, text: '继续' });
+  await setImmediate();
+  const requestGate = wire.hold('request', thread);
+  const next = await f.invoke({ taskId, ...msg('追问') });
+  const roundEvents = () =>
+    wire.events.filter((e) => e.roundId === next.roundId).map((e) => e.kind);
+  await setImmediate();
+  assert.deepEqual(roundEvents(), []);
+  steerGate.resolve();
+  await steer;
+  await setImmediate();
+  assert.deepEqual(roundEvents(), ['request']);
+  const cancel = f.invoke({ action: 'cancel', taskId, roundId: next.roundId });
+  await setImmediate();
+  assert.deepEqual(roundEvents(), ['request']);
+  requestGate.resolve();
+  assert.equal((await cancel).status, 'stopping');
+  assert.deepEqual(roundEvents(), ['request', 'cancel']);
+  assert.deepEqual(wire.conflicts, []);
+});
+
+test('追问出队后在 pin 前取消，拒绝绑定的该轮完整零帧，重连不发孤立取消', async (t) => {
+  const wire = controlledWire(),
+    ready = Promise.withResolvers(),
+    gate = Promise.withResolvers();
+  const address = 'aur1:1.2.3',
+    thread = 'bound-' + address;
+  let pause = false;
+  const f = fixture(t, {
+    async send(input) {
+      if (pause && decodeRemote(input.body).kind === 'request') {
+        ready.resolve();
+        await gate.promise;
+      }
+      return wire.send(input);
+    },
+  });
+  const { taskId, roundId } = await f.invoke({ target: address, ...msg() });
+  await setImmediate();
+  await f.manager.accept({
+    sessionId: 'p',
+    requestId: randomUUID(),
+    from: address,
+    thread,
+    event: { kind: 'running', taskId, roundId },
+  });
+  const blocked = wire.hold('steer', thread);
+  const steer = f.invoke({ action: 'steer', taskId, roundId, text: '继续' });
+  await setImmediate();
+  pause = true;
+  const next = await f.invoke({ taskId, ...msg('未交接') });
+  await setImmediate();
+  blocked.resolve();
+  await steer;
+  await ready.promise;
+  const cancel = f.invoke({ action: 'cancel', taskId, roundId: next.roundId });
+  await setImmediate();
+  gate.resolve();
+  const result = await cancel;
+  await setImmediate();
+  assert.deepEqual(
+    wire.events.filter((e) => e.roundId === next.roundId),
+    [],
+  );
+  assert.equal(result.status, 'cancelled');
+  f.manager.dispose();
+  const restored = fixture(t, { db: f.db, send: wire.send });
+  await restored.manager.resume();
+  const again = await restored.invoke({
+    action: 'cancel',
+    taskId,
+    roundId: next.roundId,
+  });
+  assert.equal(again.status, 'cancelled');
+  assert.deepEqual(
+    wire.events.filter((e) => e.roundId === next.roundId),
+    [],
+  );
+});
+
+test('首次委派准备中取消，未取得绑定时不发孤立取消，未知结果不冒充已停止', async (t) => {
+  for (const target of ['aur1:1.2.0', 'aur1:1.2.3']) {
+    for (const outcome of ['denied', 'rejected', 'unknown']) {
+      const gate = Promise.withResolvers(),
+        entered = Promise.withResolvers(),
+        frames = [];
+      const f = fixture(t, {
+        async send({ pin, body }) {
+          const { kind } = decodeRemote(body);
+          if (kind === 'request') {
+            entered.resolve();
+            await gate.promise;
+            if (outcome === 'denied') await pin('aur1:1.2.3', 't');
+            if (outcome === 'rejected')
+              throw Object.assign(Error('network.contact_denied'), {
+                beforeOutbox: true,
+              });
+            throw Error('network.outcome_unknown');
+          }
+          frames.push(kind);
+          return { target };
+        },
+      });
+      const { taskId } = await f.invoke({ target, ...msg() });
+      await entered.promise;
+      const cancel = f.invoke({ action: 'cancel', taskId });
+      await setImmediate();
+      gate.resolve();
+      await cancel;
+      await setImmediate();
+      const known = outcome !== 'unknown',
+        routed = target.endsWith('.3');
+      assert.deepEqual(frames, known || !routed ? [] : ['cancel']);
+      assert.equal(
+        (await f.invoke({ action: 'get', taskId })).status,
+        known ? 'cancelled' : routed ? 'stopping' : 'unknown',
+      );
+    }
+  }
+});
+
+test('已绑定请求回执不明及重连后的历史 sending 只能发取消，不能本地推断已停或重放委派', async (t) => {
+  for (const restarted of [false, true]) {
+    const gate = Promise.withResolvers();
+    const wire = controlledWire(),
+      target = 'aur1:1.2.3';
+    const f = fixture(t, {
+      async send(input) {
+        const receipt = await wire.send(input);
+        if (input.pin) {
+          await gate.promise;
+          throw Error('network.outcome_unknown');
+        }
+        return receipt;
+      },
+    });
+    const { taskId } = await f.invoke({ target, ...msg() });
+    await setImmediate();
+    let next = f;
+    if (restarted) {
+      const db = structuredClone(f.db);
+      f.manager.dispose();
+      next = fixture(t, { db, send: wire.send });
+      await next.manager.resume();
+    }
+    const cancel = next.invoke({ action: 'cancel', taskId });
+    await setImmediate();
+    gate.resolve();
+    assert.equal((await cancel).status, 'stopping');
+    await setImmediate();
+    assert.deepEqual(
+      wire.events.map((e) => e.kind),
+      ['request', 'cancel'],
+    );
+    assert.equal(
+      (await next.invoke({ action: 'get', taskId })).status,
+      'stopping',
+    );
+  }
+});
+test('本机等待原生激活时取消整轮零帧，历史未绑定 sending 不伪装为已停', async (t) => {
+  for (const target of ['aur1:1.2.0', 'aur1:1.2.3']) {
+    const wire = controlledWire();
+    const f = fixture(t, { send: wire.send });
+    let activate;
+    f.native.start = async ({ run }) => {
+      activate = run;
+      return {};
+    };
+    const { taskId } = await f.invoke({ target, ...msg() });
+    const db = structuredClone(f.db);
+    assert.equal(
+      (await f.invoke({ action: 'cancel', taskId })).status,
+      'cancelled',
+    );
+    assert.equal((await activate()).status, 'cancelled');
+    assert.deepEqual(wire.events, []);
+    if (target.endsWith('.0')) {
+      const restored = fixture(t, { db, send: wire.send });
+      await restored.manager.resume();
+      await assert.rejects(
+        restored.invoke({ action: 'cancel', taskId }),
+        /outcome_unknown/,
+      );
+      assert.deepEqual(wire.events, []);
+    }
+  }
 });

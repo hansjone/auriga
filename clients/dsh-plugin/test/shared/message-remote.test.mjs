@@ -9,6 +9,30 @@ import { createSharedMessageManager } from '../../src/shared/message-manager.js'
 import { createMemoryLedgerStore } from '../../src/network/host/store.js';
 import { openSharedMessageReceiver } from '../../src/shared/message-receiver.js';
 import { remoteTasks } from '../../src/shared/message-remote.js';
+import { remoteAction } from '../../src/shared/remote-action.js';
+test('成员任务只读、答复、中止分别映射原生权限，禁止跨端本地控制和夹带字段', () => {
+  const ids = { sessionId: 's', taskId: 't', roundId: 'r' };
+  assert.equal(
+    remoteAction({ ...ids, action: 'download', artifactId: '1'.repeat(64) }),
+    'session/page',
+  );
+  assert.equal(
+    remoteAction({ ...ids, action: 'steer', text: '补充' }),
+    'session/prompt',
+  );
+  assert.equal(
+    remoteAction({ ...ids, action: 'answer', text: '答复', questionId: 'q' }),
+    'session/prompt',
+  );
+  assert.equal(remoteAction({ ...ids, action: 'cancel' }), 'session/cancel');
+  for (const value of [
+    { action: 'localCancel', agentId: 'u' },
+    { action: 'steer', text: 'abc', owner: 'u' },
+    { action: 'answer', text: 'no' },
+    { action: 'download', artifactId: '../private' },
+  ])
+    assert.throws(() => remoteAction({ ...ids, ...value }));
+});
 
 async function open(t) {
   const f = inboxFixture();

@@ -156,6 +156,9 @@ const messages = {
     directoryDepartment: '部门标签',
     directoryClient: '客户端标签',
     directoryDescription: '用途描述',
+    agentCapabilities: '擅长领域（可选）',
+    agentCapabilitiesHint:
+      '例如 Windows 测试、日志分析。仅向委派方发送，不发布到组织目录。',
     networkDefaults: '新对话默认设置',
     networkDefaultsHint:
       '仅用于首次联系时自动创建的新对话。所选模型不可用时，使用客户端默认模型。',
@@ -428,6 +431,9 @@ const messages = {
     directoryDepartment: 'Department label',
     directoryClient: 'Client label',
     directoryDescription: 'Description',
+    agentCapabilities: 'Capabilities (optional)',
+    agentCapabilitiesHint:
+      'For example, Windows testing or log analysis. Shared only with the delegating agent, outside the organization directory.',
     networkDefaults: 'New conversation defaults',
     networkDefaultsHint:
       'Applies only to first-contact conversations. If the selected model is unavailable, the client default is used.',
@@ -804,6 +810,19 @@ export function createSettingsView(
         ),
         card('clientLabel', editable ? t.directoryClient : t.deviceLabel, 80),
         editable && field('description', t.directoryDescription, 480),
+        showReceive &&
+          saved.receiveConsent &&
+          typeof draft.capabilities === 'string' &&
+          h(
+            React.Fragment,
+            null,
+            field('capabilities', t.agentCapabilities, 160),
+            h(
+              'div',
+              { className: 'auriga-setting-row-desc' },
+              t.agentCapabilitiesHint,
+            ),
+          ),
       ),
       h(
         SettingsCard,

@@ -493,3 +493,69 @@ test('reconnect queued during manual transition never re-admits the operation', 
   assert.equal((await box.send(request(), 'b', signal)).message_id, 'sent');
   assert.equal(attempts, 2);
 });
+
+test('对端占用线程时只重试明确拒绝的远程回传，同键同内容并复核来源', async (t) => {
+  const { ledger } = await fixture(t);
+  const frame = {
+    ...request(),
+    thread_id: 'thread',
+    body: { ...request().body, state: 'auriga_remote_v1' },
+  };
+  let rechecked = false;
+  const calls = [];
+  const outbox = createDurableOutbox({
+    ledger,
+    assertCurrent() {},
+    async submit(value) {
+      calls.push(globalThis.structuredClone(value));
+      if (calls.length === 1) {
+        value.body.text = 'changed by transport';
+        throw Object.assign(new Error('busy'), { code: 'network.conflict' });
+      }
+      return Buffer.from('{"status":"platform_stored"}');
+    },
+  });
+  await outbox.send(frame, 'binding-1', undefined, () => {
+    if (calls.length === 1) rechecked = true;
+  });
+  assert.deepEqual(calls, [frame, frame]);
+  assert.equal(rechecked, true);
+});
+
+test('线程冲突不重放任务、普通消息、结果不明或已撤销的回传', async (t) => {
+  for (const mode of [
+    'task',
+    'ordinary',
+    'ambiguous',
+    'revoked',
+    'cancelled',
+    'limit',
+  ]) {
+    const { ledger } = await fixture(t);
+    const frame = {
+      ...request(),
+      thread_id: 'thread',
+      body: { ...request().body, state: 'auriga_remote_v1' },
+    };
+    if (mode === 'task') frame.intent = 'request';
+    if (mode === 'ordinary') delete frame.body.state;
+    const controller = new AbortController();
+    let calls = 0;
+    const outbox = createDurableOutbox({
+      ledger,
+      assertCurrent() {},
+      async submit() {
+        calls++;
+        if (mode === 'cancelled') controller.abort();
+        if (mode === 'ambiguous') throw new Error('lost reply');
+        throw Object.assign(new Error('busy'), { code: 'network.conflict' });
+      },
+    });
+    await assert.rejects(
+      outbox.send(frame, 'binding-1', controller.signal, () => {
+        if (mode === 'revoked' && calls) throw new Error('revoked');
+      }),
+    );
+    assert.equal(calls, mode === 'limit' ? 3 : 1, mode);
+  }
+});

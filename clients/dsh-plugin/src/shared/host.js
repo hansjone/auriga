@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { remoteTasks } from './message-remote.js';
+import { remoteAction } from './remote-action.js';
 import { fail, SHARED_RISK } from './protocol.js';
 import { executionSession, openSharedTask } from './task-context.js';
 import { memberFilePath, memberWorkspace } from './member-files.js';
@@ -197,8 +198,7 @@ export function installSharedHost(
       return memberSessionIds(peer);
     },
     async remoteTasks(peer, input) {
-      const action =
-        input?.action === 'cancel' ? 'session/cancel' : 'session/page';
+      const action = remoteAction(input);
       await runtime.authorize(peer, action, input.sessionId);
       const result = await remoteTasks(messaging, input.sessionId, input);
       await runtime.authorize(peer, action, input.sessionId);
