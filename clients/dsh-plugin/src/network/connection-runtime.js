@@ -8,7 +8,7 @@ import { SessionError } from './session/errors.js';
 import { join } from 'node:path';
 import { NatsTransport, createWsSocketFactory } from './transport/index.js';
 import { createFileLedgerStore } from './host/store.js';
-import { registeredPartition } from './host/partitions.js';
+import { partition, registeredPartition } from './host/partitions.js';
 import { loadConnectionLedger } from './host/ledger.js';
 import { formatAddress } from './host/address.js';
 import { openV2TrustStore as openTrustStore } from './trust/v2-store.js';
@@ -304,6 +304,8 @@ export async function openConnectionRuntime(options) {
   let connectionTrust;
   /** @type {import('./host/ledger.js').Ledger|undefined} */
   let sessionLedger;
+  /** @type {string|undefined} */
+  let preferenceOwner;
   /** @type {ReturnType<typeof createSessionRegistration>|undefined} */
   let registrationCapability;
   /** @type {AbortController|undefined} */
@@ -1088,6 +1090,16 @@ export async function openConnectionRuntime(options) {
       await confirmSystemInitialization(registration);
       active();
       sessionLedger = ledger.adopt();
+      if (route && ledgerScope) {
+        const { realm, node, nodeIncarnation } = sessionLedger.identity;
+        preferenceOwner =
+          'desktop-node-' +
+          partition(ledgerScope, route.key, realm, node, nodeIncarnation);
+        if (!registration.created && route.key === storageKey) {
+          await prepared.migratePreferences?.(preferenceOwner);
+          active();
+        }
+      }
       // A login may reuse the node, never an authorization observation.
       // Keep source history for reconciliation and require a fresh native
       // witness and signed Get before sending with the resumed address.
@@ -1335,6 +1347,11 @@ export async function openConnectionRuntime(options) {
         controlImports--;
         if (controlFenced) void close('revoked').catch(() => {});
       }
+    },
+    get preferenceOwner() {
+      return connected && !closed && !controlFenced
+        ? preferenceOwner
+        : undefined;
     },
     get diagnostics() {
       return {

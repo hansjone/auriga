@@ -163,6 +163,7 @@ export interface PreparedConnection {
   storageKey?: string;
   /** Desktop account scope. The broker still authenticates every new device. */
   ledgerScope?: string;
+  migratePreferences?(owner: string): Promise<void>;
   url: string;
   origin: string;
   roots: NetworkInstallation['roots'];

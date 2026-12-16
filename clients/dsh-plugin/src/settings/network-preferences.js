@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
@@ -77,7 +77,14 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           .update(JSON.stringify(['remote-agent-v1', who, revision]))
           .digest('hex')
       : null;
-  const file = join(directory, 'network-preferences.json');
+  /** @param {string|undefined} who */
+  const path = (who) =>
+    join(
+      directory,
+      who && /^desktop-node-[a-f0-9]{64}$/.test(who)
+        ? who + '.json'
+        : 'network-preferences.json',
+    );
   // This is a stale-form fence only. It cannot opt the user into execution.
   /** @param {string|undefined} who @param {string} revision */
   const cardScope = (who, revision) =>
@@ -86,10 +93,41 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           .update(JSON.stringify(['remote-card-v1', who, revision]))
           .digest('hex')
       : null;
+  /** @param {string|undefined} who @param {{revision:string,receiveRevision:string,legacyAcceptNewConversations:boolean,preferences:NetworkPreferences}} value @param {number|undefined} since */
+  function encode(
+    who,
+    { revision, receiveRevision, legacyAcceptNewConversations, preferences },
+    since,
+  ) {
+    // Keep the legacy flag off on disk, including on downgrade.
+    // Keep the legacy preference object readable on downgrade. Never
+    // admit a card copied from another device, account or revision.
+    const { capabilities, ...legacy } = preferences;
+    return {
+      revision,
+      receiveRevision,
+      legacyAcceptNewConversations,
+      preferences: { ...legacy, receiveMessages: false },
+      ...(capabilities
+        ? { remoteCard: { scope: cardScope(who, revision), capabilities } }
+        : {}),
+      ...(preferences.receiveMessages
+        ? {
+            remoteAgent: {
+              version: 1,
+              scope: consent(who, receiveRevision),
+              since,
+            },
+          }
+        : {}),
+    };
+  }
   let tail = Promise.resolve();
   const load = async () => {
+    const who = owner();
     try {
-      const saved = JSON.parse(await readFile(file, 'utf8'));
+      const saved = JSON.parse(await readFile(path(who), 'utf8'));
+      if (owner() !== who) throw new Error('networkPreferencesConflict');
       if (typeof saved.revision !== 'string' || !saved.revision)
         throw new Error('networkPreferencesUnavailable');
       const receiveRevision = saved.receiveRevision ?? initialReceiveRevision;
@@ -104,7 +142,6 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
         (saved.legacyAcceptNewConversations ??
           preferences.acceptNewConversations) !== false;
       delete preferences.acceptNewConversations;
-      const who = owner();
       const scope = cardScope(who, saved.revision);
       preferences.capabilities =
         scope && saved.remoteCard?.scope === scope
@@ -137,7 +174,7 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
         throw error;
       return {
         revision: '',
-        receiveConsent: consent(owner(), ''),
+        receiveConsent: consent(who, ''),
         receiveRevision: initialReceiveRevision,
         legacyAcceptNewConversations: true,
         preferences: { ...defaults },
@@ -146,6 +183,42 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
   };
   return {
     load,
+    /** Bootstrap an existing device's verified, explicitly scoped opt-in
+     * once. Publish atomically without replacing a newer opt-out.
+     * @param {string} legacyOwner */
+    async migrateDesktop(legacyOwner) {
+      const who = owner();
+      const file = path(who);
+      if (!who || file === path(undefined)) throw new Error('invalidSettings');
+      try {
+        await readFile(file, 'utf8');
+        return;
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT')
+          throw error;
+      }
+      const old = await createNetworkPreferences(
+        directory,
+        () => legacyOwner,
+      ).load();
+      if (!old.revision) return;
+      if (!old.preferences.receiveMessages && !old.preferences.capabilities)
+        return;
+      const record = encode(who, old, old.consentSince);
+      const temp = file + '.' + randomUUID();
+      try {
+        await writeFile(temp, JSON.stringify(record), {
+          mode: 0o600,
+          flag: 'wx',
+        });
+        if (owner() !== who) throw new Error('networkPreferencesConflict');
+        await link(temp, file).catch((error) => {
+          if (error.code !== 'EEXIST') throw error;
+        });
+      } finally {
+        await rm(temp, { force: true });
+      }
+    },
     /** @param {{revision:string,receiveConsent:string|null}} saved */
     formRevision(saved) {
       const who = owner();
@@ -221,27 +294,9 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           legacyAcceptNewConversations: before.legacyAcceptNewConversations,
           preferences,
         };
-        // Keep the legacy flag off on disk, including on downgrade.
-        // Keep the legacy preference object readable on downgrade. Never
-        // admit a card copied from another device, account or revision.
-        const { capabilities, ...legacy } = preferences;
-        const saved = {
-          ...result,
-          preferences: { ...legacy, receiveMessages: false },
-          ...(capabilities
-            ? { remoteCard: { scope: cardScope(who, revision), capabilities } }
-            : {}),
-          ...(preferences.receiveMessages
-            ? {
-                remoteAgent: {
-                  version: 1,
-                  scope: consent(who, receiveRevision),
-                  since,
-                },
-              }
-            : {}),
-        };
+        const saved = encode(who, result, since);
         await mkdir(directory, { recursive: true });
+        const file = path(who);
         const temp = file + '.' + result.revision;
         try {
           await writeFile(temp, JSON.stringify(saved), {

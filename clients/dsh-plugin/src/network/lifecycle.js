@@ -272,6 +272,15 @@ export function createNetworkLifecycle(options) {
       authenticated = false;
       begin();
     },
+    get preferenceOwner() {
+      return authenticated &&
+        !disposed &&
+        runtime &&
+        'preferenceOwner' in runtime &&
+        runtime.status.connected
+        ? runtime.preferenceOwner
+        : undefined;
+    },
     get status() {
       return (
         runtime?.status ?? {
