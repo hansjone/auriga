@@ -6,10 +6,9 @@
 
 安装具备完整 `network` pin 且身份认证成功后，`plugin.js → createConnectRuntime → createBrokerNetworkProvider → lifecycle → openNetworkRuntime(kind: device-connection) → openConnectionRuntime` 自动装配官方连接。C 的共享执行器持有设备 HTTP、票据和 NATS，插件消费固定操作与受限字节流。根只取安装 realm/SPKI；register、tickets、keys 和 announcement 拒绝 Cookie、重定向、超预算响应及迟到代际。票据严格核对设备身份与随机票派生的 ingress、含 shard 的 up、down/reply；每次新连接取新票。缺安装 pin 且缺完整原生 provider 时报告 unconfigured。
 
-官方 provider 按已验证的 issuer、tenant、device ID 派生本地存储命名空间，账本与信任缓存位于
-`network/devices/<sha256>/`。正常退出、撤销旧设备并重新登录后，新设备不会复用旧节点账本；旧目录与审计不删除、不复制到新代际。
-它仍只能凭真实 register 的 `created=true` 初始化缺失账本；同一已注册设备丢库或换目录保持失败关闭。
-旧版固定目录不会自动迁移；升级后的旧设备缺少该目录时，应沿公开退出/登录流程注册新设备，不得删库或修改IAM回包补造首次许可。
+桌面插件用当前登录的 issuer、tenant 和 device ID 在 `network/devices/<sha256>/` 隔离信任缓存。服务端核验安装身份并返回注册结果后，插件按 issuer、tenant、member、realm 和 node 在 `network/nodes/` 查找原账本所在的设备分区。首次升级须以原登录身份成功入网，才能就地登记原账本。新登录设备在 `network/registrations/` 记录经验证的节点，供离线诊断。备份时保留整个 network 目录。
+
+普通退出保留会话地址，重登后须重新验证当前会话来源才能发信。明确关闭的会话不会复活。主动注销设备或重装取得新节点时不继承旧账本。只有实际注册返回 `created=true` 才可初始化缺失账本。旧节点丢库、缺少恢复索引或校验不通过时拒绝恢复，不能通过普通重登重置高水位。托管实例仍按设备分区。
 
 基础分支不创建 consent，不注册发送工具，不 FETCH/ACK/SEND 或发布授权；consent 入口明确不可用。`connected` 仅代表基础认证连接，不能据此声称双 DSH 收发或业务能力已完成。完整可信 Cordis provider 可暂时替代官方默认项，撤销注入后恢复默认；替换/退出先失效旧状态，等旧实例停止、在途提交结束并释放锁后才允许下一实例开账本。完整业务模式的 allports 检查与原 session 路径保留。
 

@@ -28,10 +28,11 @@ const REQUEST_MS = 30000;
 /** @typedef {import('./types.js').RegisterOperation} Operation */
 
 /** Internal, per-node source lifecycle. No SEND or model-selectable entry point.
- * @param {{ledger:Ledger,getContext:()=>any,ready:{epoch:string,bootId:string},request:ReturnType<typeof import('./connection.js').connectionSourceClient>,assertCurrent:()=>void,now?:()=>number,onStorageFailure?:()=>void}} options */
+ * @param {{ledger:Ledger,getContext:()=>any,desktopResume?:boolean,ready:{epoch:string,bootId:string},request:ReturnType<typeof import('./connection.js').connectionSourceClient>,assertCurrent:()=>void,now?:()=>number,onStorageFailure?:()=>void}} options */
 export function createSourceControl({
   ledger,
   getContext,
+  desktopResume = false,
   ready,
   request,
   assertCurrent,
@@ -482,6 +483,15 @@ export function createSourceControl({
       throw error;
     }
   }
+  /** @param {Entry} e */
+  function awaitingHost(e) {
+    return (
+      desktopResume &&
+      !e.stopped &&
+      !natives.has(e.local) &&
+      !getContext()?.agents?.get(e.mapping.hostSessionId)
+    );
+  }
   /** @param {string} local @param {AbortSignal} signal */
   async function drive(local, signal) {
     sourceStage('drive');
@@ -489,6 +499,7 @@ export function createSourceControl({
     signal.throwIfAborted();
     const e = entry(local),
       old = e.operationId ? state()?.operations[e.operationId] : undefined;
+    if (awaitingHost(e)) return;
     if (old && !old.receipt) {
       await register(old, signal, false);
       return;
@@ -710,6 +721,9 @@ export function createSourceControl({
   async function sweep() {
     current();
     for (const e of Object.values(state()?.entries ?? {})) {
+      // During desktop login, the connection can precede the restored
+      // agent. Do not launch cold history or treat its absence as disposal.
+      if (awaitingHost(e)) continue;
       if (!e.stopped) {
         try {
           native(e);
