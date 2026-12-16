@@ -97,9 +97,12 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
   });
   await capability.start();
   assert.ok(scoped.tools.get('auriga_send_message'));
+  // ToolRuntime carries the operation identity in callId. Retry that same
+  // invocation after losing the response, even when the arguments match.
+  const callId = randomUUID();
   const execute = () =>
     executeNativeTool(scoped.tools, {
-      callId: randomUUID(),
+      callId,
       name: 'auriga_send_message',
       arguments: {
         target: 'aur1:2.3f.1',
@@ -111,6 +114,8 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
   const failed = await execute();
   assert.equal(failed.isError, false);
   assert.equal(failed.value.status, 'error');
+  assert.equal(failed.value.code, 'network.outcome_unknown');
+  assert.equal(requests.length, 1);
   const recovered = await execute();
   assert.equal(recovered.isError, false);
   assert.equal(recovered.value.status, 'request_submitted');
