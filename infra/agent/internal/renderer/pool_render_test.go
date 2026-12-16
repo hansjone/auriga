@@ -39,7 +39,7 @@ func TestPoolRenderKeepsExpandedProfileAndImmutableSharedEntry(t *testing.T) {
 	}
 	for _, invalid := range []string{
 		strings.Replace(string(profile), "name: auriga-dsh/shared\n", "name: auriga-dsh\n", 1),
-		strings.Replace(string(profile), "mode: native", "mode: code", 1),
+		strings.Replace(string(profile), "dsh-tool-registry-native", "dsh-tool-registry-ptc", 1),
 		string(profile) + "- id: shell\n  name: '@deepseek-ai/dsh-tool-bash'\n",
 	} {
 		if _, err := RenderPool([]byte(invalid), nil, renderedPool, renderedTenant, t.TempDir(), 7860); err == nil {

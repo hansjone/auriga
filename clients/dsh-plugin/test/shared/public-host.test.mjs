@@ -1,3 +1,4 @@
+import { mountNativeTools, executeOne } from '../shared/tool-runtime.mjs';
 /* global AbortSignal */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +17,7 @@ if (required && !root)
   );
 const skip =
   !root &&
-  'Public host is not installed in this workflow; Plugin workflow runs the pinned rc.3 verification';
+  'Public host is not installed in this workflow; Plugin workflow runs the pinned rc.2 verification';
 test(
   'public ToolRuntime guard prevents body execution after pre-execute allow',
   { skip },
@@ -25,17 +26,13 @@ test(
     const { Context } = await import(
       pathToFileURL(hostRequire.resolve('@deepseek-ai/cordis')).href
     );
-    const { ToolRuntime } = await import(
-      pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-tools')).href
-    );
-    const { default: SystemPrompt } = await import(
-      pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-system-prompt')).href
-    );
+    const load = (name) =>
+      import(pathToFileURL(hostRequire.resolve('@deepseek-ai/' + name)).href);
     const ctx = new Context();
     let installed;
     try {
-      new SystemPrompt(ctx, {});
-      const tools = new ToolRuntime(ctx, { mode: 'native' });
+      await mountNativeTools(ctx, load);
+      const tools = ctx.tools;
       ctx.provide('remoteAccess', { registerPolicy: () => () => {} });
       ctx.provide('webServer', { register: () => () => {} });
       let executed = 0;
@@ -66,7 +63,7 @@ test(
         allowed++;
         return { kind: 'allow' };
       });
-      const result = await tools.execute({
+      const result = await executeOne(tools, {
         callId: 'shared-guard-canary',
         name: 'shared_shell_canary',
         arguments: {},
@@ -84,7 +81,7 @@ test(
 );
 
 test(
-  'rc.3 native cookie retains owner and native file APIs read another member directory',
+  'rc.2 native cookie retains owner and native file APIs read another member directory',
   { skip },
   async () => {
     const hostRequire = createRequire(join(root, 'package.json'));
@@ -97,6 +94,9 @@ test(
       { LocalFileSystem },
       { WorkspaceFiles },
       { SessionStore },
+      { buildSessionHeader },
+      { default: SessionDataProvider },
+      AuthenticationToken,
       { default: TypertRegistry },
       { default: Gateway },
       { TYPERT },
@@ -106,7 +106,10 @@ test(
       load('@deepseek-ai/dsh-api-remote-access'),
       load('@deepseek-ai/dsh-fs-local'),
       load('@deepseek-ai/dsh-api-workspace-files'),
+      load('@deepseek-ai/dsh-session-store'),
       load('@deepseek-ai/dsh-session'),
+      load('@deepseek-ai/dsh-session-data-persisted'),
+      load('@deepseek-ai/dsh-host-authentication-token'),
       load('@deepseek-ai/dsh-typert-registry'),
       load('@deepseek-ai/dsh-api-gateway'),
       load('@deepseek-ai/dsh-api-workspace-files/typert'),
@@ -133,11 +136,13 @@ test(
         },
       });
       await ctx.plugin(Connection, {});
-      const nativeURL = new URL(
-        ctx.connection.authenticatedUrl('http://127.0.0.1/'),
-      );
+      await ctx.plugin(AuthenticationToken, {});
+      const entries = [];
+      ctx.emit('webserver/entry-url', 'http://127.0.0.1/', entries);
+      const nativeURL = new URL(entries[0].url);
       let responseHeaders;
-      ctx.connection.authorizeIndex(
+      await ctx.waterfall(
+        'webserver/request',
         {
           method: 'GET',
           url: nativeURL.pathname + nativeURL.search,
@@ -149,6 +154,7 @@ test(
           },
           end() {},
         },
+        () => assert.fail('token exchange was not handled'),
       );
       const value =
         responseHeaders['Set-Cookie'] ?? responseHeaders['set-cookie'];
@@ -167,13 +173,23 @@ test(
       await mkdir(bRoot);
       await writeFile(join(bRoot, 'canary.txt'), 'MEMBER_B_CANARY');
       new TypertRegistry(ctx);
+      await ctx.plugin(SessionDataProvider, {});
       const sessions = new SessionStore(ctx);
-      ctx.provide('sandboxPolicy', { workspaceRoot: aRoot });
+      ctx.provide('sandboxPolicy', {
+        workspaceRoot: aRoot,
+        resolve: ({ session }) => ({ workspaceRoot: session.header.cwd }),
+      });
       for (const [id, cwd] of [
         ['A', aRoot],
         ['B', bRoot],
-      ])
-        sessions.enter(sessions.prepare(id, { meta: { cwd } }));
+      ]) {
+        const data = await ctx.sessionData.create(
+          buildSessionHeader(id, { cwd }),
+        );
+        const session = sessions.prepare(data, { mode: 'create' });
+        sessions.enter(session);
+        sessions.announce(session);
+      }
       ctx.typert.register(TYPERT);
       new LocalFileSystem(ctx, { cwd: aRoot, diffBasisMaxBytes: 1048576 });
       new WorkspaceFiles(ctx, {

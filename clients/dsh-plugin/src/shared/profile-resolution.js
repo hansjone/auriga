@@ -9,19 +9,21 @@ export const SHARED_BROWSER_MODULE =
   'file:///opt/auriga-dsh/src/shared-browser/plugin.js';
 
 export const SHARED_SDK_PACKAGES = Object.freeze(
-  `fs-local llm system-prompt session session-projection
-session-persistence-jsonl session-query storage storage-json storage-domain
-session-projection-cache working-directory agent tools agent-loop
-agent-preset-registry agent-preset agent-default-model skill skill-filesystem
-tool-skill shell-env commands credentials-local client-connection attachment-local
-client-file-upload file-reference-local workspace host-directory-picker-browse
-api-remote-access typert-registry typert-loader api-session-controller
-api-workspace-controller api-gateway host-webserver client-modules api-remotes
-client-ui-renderer client-locale client-shortcuts client-ui-theme client-ui-settings
-client-ui-session client-ui-layout client-resources client-ui-sidebar
-client-ui-sidebar-right client-ui-workspace client-ui-conversation
-client-ui-input-trigger client-ui-chat client-ui-tool client-ui-trajectory
-client-ui-attachment client-ui-agent-preset host-frontend-static`
+  `fs-local llm system-prompt session-store session-data-persisted session-projection
+session-persistence-jsonl session-query-sqlite storage storage-json storage-domain
+session-projection-cache working-directory agent working-directory-context tools
+tool-registry-native agent-loop agent-preset-registry agent-preset agent-default-model
+skill skill-filesystem tool-skill shell-env commands credentials-local client-connection
+attachment-local client-file-upload file-reference-local workspace
+host-directory-picker-browse api-remote-access typert-registry typert-loader
+api-settings-controller api-session-controller api-workspace-controller api-gateway
+host-webserver client-modules api-remotes client-ui-react client-ui-slots
+client-ui-primitives client-ui-dockkit client-ui-responsive client-ui-context-menu
+client-ui-file-drag client-ui-session-status client-ui-renderer client-locale
+client-shortcuts client-ui-theme client-ui-settings client-ui-session client-ui-layout
+client-resources client-ui-sidebar client-ui-sidebar-right client-ui-workspace
+client-ui-conversation client-ui-input-trigger client-ui-chat client-ui-tool
+client-ui-trajectory client-ui-attachment client-ui-agent-preset host-frontend-static`
     .split(/\s+/)
     .map((name) => '@deepseek-ai/dsh-' + name),
 );
@@ -73,7 +75,7 @@ export function createInstalledSdkResolver({
       }
       if (manifest.name !== name) denied();
       const exported = manifest.exports?.['.'];
-      // The installed rc.3 public roots use only types/default. Reject new
+      // The installed rc.2 public roots use only types/default. Reject new
       // condition sets rather than silently selecting a different CJS class.
       const target =
         typeof exported === 'string'

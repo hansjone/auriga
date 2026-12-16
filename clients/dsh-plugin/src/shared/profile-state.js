@@ -26,6 +26,7 @@ const forbiddenPlugins = new Set([
   'mcp-client',
   'mcp-resources',
   'plugin-manager',
+  'ptc-tool-registry',
 ]);
 
 /** Public Cordis registry/fiber config describes what is actually mounted in this process. */
@@ -39,9 +40,8 @@ export function assertSharedProfile(ctx, expected, skillRoots) {
     const name = runtime.name?.replace(/^@deepseek-ai\/dsh-/, '');
     const fibers = [...runtime.fibers].filter((fiber) => fiber.uid !== null);
     if (fibers.length && forbiddenPlugins.has(name)) return false;
-    if (name === 'tools' || name === 'ToolRuntime') {
-      if (fibers.length !== 1 || fibers[0].config?.mode !== 'native')
-        return false;
+    if (name === 'native-tool-registry') {
+      if (fibers.length !== 1 || fibers[0].state !== 2) return false;
       nativeTools = true;
     }
     if (name === 'skill-filesystem') {

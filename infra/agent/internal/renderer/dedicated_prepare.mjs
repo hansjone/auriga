@@ -173,7 +173,7 @@ export function createDedicatedPreparation({
       inputBytes = read(p.input),
       input = JSON.parse(inputBytes);
     if (
-      nodeVersion !== '22.19.0' ||
+      nodeVersion !== '24.22.3' ||
       files.realpathSync(execPath) !== '/usr/local/bin/node' ||
       json('/opt/auriga-tools/pnpm/node_modules/pnpm/package.json').version !==
         '11.28.5' ||
@@ -221,7 +221,7 @@ export function createDedicatedPreparation({
     );
     if (
       json(require.resolve('@deepseek-ai/dsh-app-boot/package.json'))
-        .version !== '0.2.1-rc.3'
+        .version !== '0.3.0-rc.2'
     )
       fail();
     const sdk = await importModule(bootUrl);
@@ -261,7 +261,10 @@ export function createDedicatedPreparation({
       '/home/dsh/.host/.npmrc',
     ])
       if (files.existsSync(path)) fail();
-    const stockBundles = sdk.PROFILE_TEMPLATES.web?.bundles;
+    const { PROFILE_TEMPLATES } = await importModule(
+      normalizer.resolveDedicatedSdkModule('@deepseek-ai/dsh-official-bundles'),
+    );
+    const stockBundles = PROFILE_TEMPLATES.web?.bundles;
     if (!stockBundles?.length) fail();
     sdk.initProfile(p.profile, stockBundles);
     let manifest = json(p.profile + '/package.json');
@@ -429,7 +432,7 @@ export function createDedicatedPreparation({
       cwd: '/home/dsh/.host/workspace',
       installAnchor: p.anchor,
       patchPath: p.profile + '/cordis.patch.yml',
-      overlays: [],
+      overlayPaths: [],
       startedBundles: selected,
       packageManager: {
         command: execPath,
@@ -453,6 +456,7 @@ export function createDedicatedPreparation({
     );
     const ownedIds = new Set([
       'credentials', 'connection', 'webserver', 'tools', 'fs-sandbox',
+      'authentication-token', 'tool-registry-native', 'tool-registry-ptc',
       'sandbox-policy', 'session-persistence-jsonl', 'storage-json',
       'working-directory', 'skill-filesystem',
     ]);

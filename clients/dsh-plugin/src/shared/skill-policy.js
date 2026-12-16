@@ -30,7 +30,7 @@ function platformDefinition(skill, name) {
     fail('common.forbidden');
 }
 
-/** Keep the ORIGINAL rc.3 skill tool/registry/provider. The public execute
+/** Keep the ORIGINAL rc.2 skill tool/registry/provider. The public execute
  * waterfall proves that its chosen definition and returned body belong to
  * the fixed platform view; a same-name runtime/private provider cannot win. */
 export function installSharedSkillGate(ctx, { runtime, assertProfile }) {

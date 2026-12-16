@@ -70,16 +70,11 @@ export function assertDedicatedProfile(ctx, expected, resources, scopeOf) {
       ].includes(name)
     )
       return false;
-    if (name === 'tools' || name === 'ToolRuntime') {
+    if (name === 'native-tool-registry') {
       const hostFibers = fibers.filter(
         (fiber) => scopeOf(fiber.ctx) === undefined,
       );
-      if (
-        hostFibers.length !== 1 ||
-        hostFibers[0].state !== 2 ||
-        hostFibers[0].config?.mode !== 'native'
-      )
-        return false;
+      if (hostFibers.length !== 1 || hostFibers[0].state !== 2) return false;
       tools = true;
     }
     if (name === 'skill-filesystem') {

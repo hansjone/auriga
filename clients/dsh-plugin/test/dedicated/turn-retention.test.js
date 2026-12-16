@@ -11,7 +11,7 @@ import { root, load } from './public.js';
 const test = (name, body) =>
   nodeTest(
     name,
-    { skip: !root && 'requires the locked rc.3 public SDK', timeout: 10000 },
+    { skip: !root && 'requires the locked rc.2 public SDK', timeout: 10000 },
     body,
   );
 const deferred = () => {

@@ -23,7 +23,7 @@ R 的共享 profile 选择包入口 `auriga-dsh/shared`，不得同时加载默�
 
 内部安装工厂可为独立实例复用底层授权：`createSharedRuntime({expectedMode})` 缺省 `shared`，只接受精确 `shared` 或 `dedicated`，每次绑定均必须匹配安装侧指定模式。`createProductionSharedPorts(ctx,{profileValidator})` 缺省保留共享 profile 校验；只有内部代码可提供同步 `(ctx,expectedProfile,skillRoots)=>true` 验证函数，Promise 或其他值都不能授予 profile。这两个参数不从浏览器或 YAML 读取，不放宽共享 guard，也不将共享消息原生来源扩到 dedicated。
 
-容器内 DSH SDK 与 Auriga 插件分别安装在只读 `/opt/dsh`、`/opt/auriga-dsh`。`host-sdk.js` 的生产 `loadHostSdk()` 只沿固定 `/opt/dsh/package.json` 解析公开导出，返回同一 SDK 的 `{Peer,LlmAdapter}`；使用 `profile-resolution.js` 的真实路径、包归属和公开 export 校验，不从配置、环境变量或浏览器选择模块，也不回退旧开发依赖。ports 插件装配 `createProductionSharedPorts(ctx,{Peer:sdk.Peer,sdk,...})`，Host 使用 `createSharedDownstream({runtime,ports:ports.downstream,sdk:ports.sdk})`。两个工厂的 SDK 参数仅内部代码传递，Peer 与 sdk.Peer 不同即拒；缺 SDK 明确失败。独立实例模块复用相同内部 shape。普通纯单测可显式注入合成类；锁定 rc.3 组合测试验证真实 Peer、LlmAdapter 及公开 LlmRuntime 的类身份和登记。
+容器内 DSH SDK 与 Auriga 插件分别安装在只读 `/opt/dsh`、`/opt/auriga-dsh`。`host-sdk.js` 的生产 `loadHostSdk()` 只沿固定 `/opt/dsh/package.json` 解析公开导出，返回同一 SDK 的 `{Peer,LlmAdapter}`；使用 `profile-resolution.js` 的真实路径、包归属和公开 export 校验，不从配置、环境变量或浏览器选择模块，也不回退旧开发依赖。ports 插件装配 `createProductionSharedPorts(ctx,{Peer:sdk.Peer,sdk,...})`，Host 使用 `createSharedDownstream({runtime,ports:ports.downstream,sdk:ports.sdk})`。两个工厂的 SDK 参数仅内部代码传递，Peer 与 sdk.Peer 不同即拒；缺 SDK 明确失败。独立实例模块复用相同内部 shape。普通纯单测可显式注入合成类；锁定 rc.2 组合测试验证真实 Peer、LlmAdapter 及公开 LlmRuntime 的类身份和登记。
 
 工具行使用公开配置 `mode: native`，对应 SHARED_PROFILE.toolPresentation。该配置让有限工具可被模型直接调用。R 的 profile 核验同时检查这一配置，公开 ToolRuntime 测试也按此配置装配。
 
@@ -36,7 +36,7 @@ R 的共享 profile 选择包入口 `auriga-dsh/shared`，不得同时加载默�
 
 `enterprise` 子对象提供 `taskId(token)`、`credentials(binding,claims)` 与可选的 `outbound(request,material,binding)`。taskId 从任务能力解析，P 随后严格验签并与任务权威核对。credentials 调用既有 IAM 企业材料读取，须按本人绑定返回最新 `{empNo,token,updatedAt,credentialVersion,cookies?}`。默认 `enterprise-transport.js` 从私有配置 empNoHeader/authValueHeader 重建认证头，以禁重定向和实际超时取消执行 HTTPS 请求，返回 `{statusCode,headers,body,json}`。部署可提供经过同等校验的 transport。P 只保留有限请求头、响应头，已知 token/Cookie 值与结构化认证字段脱敏，并在异步返回前再核能力和版本。
 
-启用共享前需要装配这些权威端口。W/IAM/R/N 在本目录以契约替身验收，rc.3 公开宿主组件另行实测。
+启用共享前需要装配这些权威端口。W/IAM/R/N 在本目录以契约替身验收，rc.2 公开宿主组件另行实测。
 
 ## 自有 HTTP 与工具入口
 
@@ -70,7 +70,7 @@ SourceGet、FETCH 页及各项、attempt/admit/receipt 等结果按原网络信�
 
 接收通过本人会话的显式开关管理，默认关闭。`ctx.aurigaShared.messagingSettings(peer,{sessionId,enabled?})` 省略 `enabled` 时读本人真实地址与接收状态，传布尔值时调用原 `receiveSet`；前后均重核本人会话权限。`messagingSessions(peer)` 仅列公开宿主中本人可访问的会话。正常原生浏览器模块消费这两个受信接口；受限 JSON 载体也支持无 query 的 `POST /auriga/shared/messages`，body 仅允许 `sessionId` 与可选布尔 `enabled`，沿既有新鲜 E 身份。状态区分实际开关、持久意图、待确认及不可用，不把点击或 RPC 受理当作收件成功。
 
-rc.3 原生 `session/list`、`session/control` 先按 `{kind:'global'}` 进入公共读控制器，再逐个会话和增量按本人 session role 过滤。共享策略只对这两个 action 同时给最小 global 入口与本人 session 权限；不包含原生 create、全宿主 modelCatalog、credential、MCP 或全局事件。会话创建始终经可信 Host 的登记后发布流程。正常浏览器模块仍须逐调用和流输出前后核归属与代次，不能把同步 policy 投影代替在线权威。
+rc.2 原生 `session/list`、`session/control` 先按 `{kind:'global'}` 进入公共读控制器，再逐个会话和增量按本人 session role 过滤。共享策略只对这两个 action 同时给最小 global 入口与本人 session 权限；不包含原生 create、全宿主 modelCatalog、credential、MCP 或全局事件。会话创建始终经可信 Host 的登记后发布流程。正常浏览器模块仍须逐调用和流输出前后核归属与代次，不能把同步 policy 投影代替在线权威。
 
 显式意图原子保存在 `/var/lib/auriga/pools/<pool>/host/.host/message-preferences`，收件账本保存在同目录的 `message-inboxes/<contextId>`，复用 Node 已施加的 `.host` 硬配额，不新增预算。正式信任缓存仍在已有单独硬配额的 `host/message-trust`。后台仅处理已明确开启、且原生 agent 仍在内存中的会话，不自动恢复冷会话。新账本只在平台证明邮箱从未开启且无历史（`false/1/0/0`）时初始化；已有邮箱丢失本地账本明确拒绝。平台实际 typed-local 注册、native resolver 和来源权威保持不变，这份账本只为原 `DurableInbox` 提供收件投影，不是 owner 或地址分配账本。
 
@@ -84,7 +84,7 @@ rc.3 原生 `session/list`、`session/control` 先按 `{kind:'global'}` 进入�
 
 `createTurnAdmission` 在真实公开 `agent/request` 上按 agent 对象、turn 和原生 signal 登记唯一普通 `task.execute` 根。后续模型步骤、重试、受控工具与消息子任务共享该根；`AVAILABLE` 的企业 token 不作为父。工具必须是公开 ToolRuntime 的实际 execution；模型还须匹配原 request signal，消息工具传递其真实 execution，不能按会话或模型参数猜一个现有父。
 
-真实完成点是公开 `session/event` 的 `turn/end`，对应 rc.3 AgentLoop 的 `finally`。该通知不等待异步清理，Host 先同步围栏，再等待仍在运行的调用和实际 Finish 确认；取消时也等已开始的工具体真正结束。下一轮不能越过旧根的关闭屏障。所有 UDS `finishTask` 回包必须明确 `fenced: true`，并精确回显完整 `binding`、`taskId`；空回包、错归属、未知 Begin 或 Finish 都不能当作已释放。Node 仍负责真实 W 准入、内存门禁与 IAM/W 结束围栏，本 Host 不替代这些权威服务。
+真实完成点是公开 `session/event` 的 `turn/end`，对应 rc.2 AgentLoop 的 `finally`。该通知不等待异步清理，Host 先同步围栏，再等待仍在运行的调用和实际 Finish 确认；取消时也等已开始的工具体真正结束。下一轮不能越过旧根的关闭屏障。所有 UDS `finishTask` 回包必须明确 `fenced: true`，并精确回显完整 `binding`、`taskId`；空回包、错归属、未知 Begin 或 Finish 都不能当作已释放。Node 仍负责真实 W 准入、内存门禁与 IAM/W 结束围栏，本 Host 不替代这些权威服务。
 
 内部 `openSharedExecution` 的 `ordinaryToken` 与企业 `token` 分开，生产子 Begin 仅从私有 ordinary lease 刷新后取 `parentCapability`。独立消息与设置在各自有限的 `scope.run` 中使用普通根，覆盖原持久收件、原生 prompt/flush 和签名收据；持久意图或 inbox 不永久占任务槽。
 
@@ -94,6 +94,6 @@ rc.3 原生 `session/list`、`session/control` 先按 `{kind:'global'}` 进入�
 
 根目录执行 `node --test clients/dsh-plugin/test/shared/shared.test.mjs`，已纳入插件 test 脚本。测试密钥均运行时生成。schema 快照与 K 原文件逐对象比对。签名及 schema 覆盖使用的七种冻结消息。
 
-公开组件的 rc.3 package.json/package-lock.json 固定在 `clients/dsh-plugin/test/public-host`，来源为 SPIKE 提交7e7ea403。根目录执行 `npm ci --ignore-scripts --prefix clients/dsh-plugin/test/public-host`，将 AURIGA_DSH_PUBLIC_PACKAGE_ROOT 指向该绝对目录，再执行 `node --test clients/dsh-plugin/test/shared/public-host.test.mjs`。Plugin CI 的 Windows/Linux 两个任务均安装并设置该路径，同时设置 AURIGA_REQUIRE_PUBLIC_HOST=1，缺少路径时测试直接失败。其他工作流未提供宿主路径时，两项测试跳过并打印由 Plugin 工作流承担验证的原因。测试组合公开 API，验证 pre-execute 放行后的 guard 拒绝及原生 owner/文件访问反例。
+公开组件的 rc.2 package.json/package-lock.json 固定在 `clients/dsh-plugin/test/public-host`，来源为 SPIKE 提交7e7ea403。根目录执行 `npm ci --ignore-scripts --prefix clients/dsh-plugin/test/public-host`，将 AURIGA_DSH_PUBLIC_PACKAGE_ROOT 指向该绝对目录，再执行 `node --test clients/dsh-plugin/test/shared/public-host.test.mjs`。Plugin CI 的 Windows/Linux 两个任务均安装并设置该路径，同时设置 AURIGA_REQUIRE_PUBLIC_HOST=1，缺少路径时测试直接失败。其他工作流未提供宿主路径时，两项测试跳过并打印由 Plugin 工作流承担验证的原因。测试组合公开 API，验证 pre-execute 放行后的 guard 拒绝及原生 owner/文件访问反例。
 
-双成员归属与企业应用通过替身验收，临时 HTTP 服务使用随机回环端口并在结束时关闭。锁定 rc.3 公开组件实测了原生 Cookie 将 A/B 映射到同一个 owner，以及该 Peer 通过 Gateway 读取 B 会话目录和本人会话跨目录文件。企业调用按 B 身份执行、审计归 B 的反例继续由企业应用替身记录。正常门户页面、完整 Web/WS、Linux 及 NAS 部署转主控串行联合验收，并保留第3.1节全部共享风险披露。
+双成员归属与企业应用通过替身验收，临时 HTTP 服务使用随机回环端口并在结束时关闭。锁定 rc.2 公开组件实测了原生 Cookie 将 A/B 映射到同一个 owner，以及该 Peer 通过 Gateway 读取 B 会话目录和本人会话跨目录文件。企业调用按 B 身份执行、审计归 B 的反例继续由企业应用替身记录。正常门户页面、完整 Web/WS、Linux 及 NAS 部署转主控串行联合验收，并保留第3.1节全部共享风险披露。

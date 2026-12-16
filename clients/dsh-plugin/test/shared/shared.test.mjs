@@ -916,7 +916,12 @@ test('native list/control grant is global read entry plus exact own-session filt
       role: {
         name: 'auriga-shared-native-read',
         resource: 'global',
-        actions: ['session/list', 'session/control', 'agentPresets/list'],
+        actions: [
+          'session/list',
+          'session/control',
+          'agentPresets/list',
+          'models/catalog',
+        ],
       },
     },
   );

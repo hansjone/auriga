@@ -1,4 +1,4 @@
-// Real locked rc.3 SDK, real persistent profile/bundle files and production
+// Real locked rc.2 SDK, real persistent profile/bundle files and production
 // preparation/launcher source. Fixed Linux paths are mapped by builtin seams
 // into one synthetic directory; boot is observed, never starts full DSH.
 import assert from 'node:assert/strict';
@@ -155,6 +155,8 @@ const importModule = async (url) => {
           artifactFile: unmap(row.artifactFile),
         })),
     };
+  if (url === virtualUrl(actualSdk('@deepseek-ai/dsh-official-bundles')))
+    return import(actualSdk('@deepseek-ai/dsh-official-bundles'));
   assert.equal(url, virtualUrl(actualSdk('@deepseek-ai/dsh-app-boot')));
   return {
     ...sdk,
@@ -229,7 +231,7 @@ const prepare = () =>
     importModule,
     requireFrom: () => require,
     execPath: '/usr/local/bin/node',
-    nodeVersion: '22.19.0',
+    nodeVersion: '24.22.3',
   })();
 const emptyOutput = () => {
   for (const name of fs.readdirSync(map(p.output))) {
@@ -271,12 +273,12 @@ function tar(files) {
   return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
 }
 
-await test('Go-rendered fixed helper uses real rc.3 initialization and emits a sealed Agent output', async () => {
+await test('Go-rendered fixed helper uses real rc.2 initialization and emits a sealed Agent output', async () => {
   const proof = await prepare();
   assert.equal(proof.startedBundles.length, 0);
   assert.equal(
     JSON.parse(fs.readFileSync(map(p.output + '/config.json'))).length,
-    83,
+    94,
   );
   const first = fs.readFileSync(map(p.profile + '/package.json'));
   emptyOutput();
@@ -382,6 +384,13 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   const signals = new Map();
   fs.writeFileSync(join(root, 'auriga-managed-entry.json'), '[]\n');
   const ctx = await createDedicatedPoolLauncher({
+    ...(process.platform === 'linux' ? {} : {
+      openOverlay(patches) {
+        const path = join(root, 'managed-overlay.json');
+        fs.writeFileSync(path, JSON.stringify(patches), { flag: 'wx' });
+        return { path, close: () => fs.unlinkSync(path) };
+      },
+    }),
     files,
     requireFrom: () => require,
     importModule,
@@ -428,6 +437,8 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   assert.equal(row('ui-settings-models').config.credentialOnboarding, false);
   assert.equal(row('web-runtime').config.openBrowser, false);
   assert.equal(row('session-telemetry-otel').disabled, true);
+  assert.equal(row('authentication-token').disabled, true);
+  assert.equal(row('remote-connection').disabled, true);
   assert.equal(row('webserver').config.host, '192.0.2.2');
   assert.equal(row('auriga-dsh').name, 'file:///opt/auriga-dsh/src/dedicated/plugin.js');
   assert.equal(lastArgs[4], 'file:///opt/dsh/package.json');

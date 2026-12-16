@@ -1,7 +1,7 @@
 /* global structuredClone */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, realpathSync, statSync, readdirSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -74,8 +74,8 @@ test('sealed dedicated recipe has real native roles, one immutable Auriga entry,
     assert.notEqual(node?.tag, 'tag:yaml.org,2002:js');
     assert.notEqual(node?.tag, 'tag:yaml.org,2002:merge');
   });
-  assert.equal(rows.length, 83);
-  assert.equal(DEDICATED_SDK_PACKAGES.length, 82);
+  assert.equal(rows.length, 94);
+  assert.equal(DEDICATED_SDK_PACKAGES.length, 93);
   assertDedicatedRuntimeProfile(rows);
   assert.deepEqual(
     rows.slice(0, -1).map((row) => row.name),
@@ -121,7 +121,9 @@ test('baseline rejects missing providers, mode/owner/config escape and budget ch
     (copy) =>
       (copy.find((row) => row.id === 'jobs').config.maxConcurrentJobsPerOwner =
         100),
-    (copy) => (copy.find((row) => row.id === 'tools').config.mode = 'ptc'),
+    (copy) =>
+      (copy.find((row) => row.id === 'tool-registry-native').name =
+        pkg('tool-registry-ptc')),
     (copy) =>
       copy
         .find((row) => row.id === 'private-skills')
@@ -206,10 +208,11 @@ const services = {
   fs: 'fs-sandbox',
   llm: 'llm',
   systemPrompt: 'system-prompt',
-  sessions: 'session',
+  sessions: 'session-store',
+  sessionData: 'session-data-persisted',
   sessionProjections: 'session-projection',
   sessionPersistence: 'session-persistence-jsonl',
-  sessionQuery: 'session-query',
+  sessionQuery: 'session-query-sqlite',
   storage: 'storage',
   storageDomain: 'storage-domain',
   workingDirectory: 'working-directory',
@@ -243,14 +246,14 @@ const services = {
   jobController: 'api-job-controller',
 };
 test(
-  'all 82 locked public modules accept the exact config and required native inject providers close',
+  'all 93 locked public modules accept the exact config and required native inject providers close',
   { skip },
   async () => {
     for (const row of rows.slice(0, -1)) {
       const manifest = JSON.parse(
         readFileSync(require.resolve(row.name + '/package.json'), 'utf8'),
       );
-      assert.equal(manifest.version, '0.2.1-rc.3', row.name);
+      assert.equal(manifest.version, '0.3.0-rc.2', row.name);
       const module = await load(row.name),
         plugin = module.default ?? module;
       assert.ok(
@@ -276,29 +279,14 @@ test(
   'full native client roster closes declared dependencies and readonly bundle assets',
   { skip },
   () => {
-    const frontend = dirname(
-      require.resolve(pkg('web-frontend') + '/package.json'),
-    );
-    const code = readdirSync(join(frontend, 'dist/assets'))
-      .filter((file) => file.endsWith('.js'))
-      .map((file) => readFileSync(join(frontend, 'dist/assets', file), 'utf8'))
-      .find((code) =>
-        code.includes('"@deepseek-ai/dsh-client-ui-primitives":'),
-      );
-    assert.ok(
-      code,
-      'locked frontend must really provide its builtin primitives',
-    );
-    const staticFactory = code.match(
-      /function ([A-Za-z_$][\w$]*)\(\)\{return\{[^{}]*"@deepseek-ai\/dsh-client-ui-primitives":[^{}]*\}\}/,
-    );
-    assert.ok(staticFactory);
-    assert.ok(code.includes('staticModules:' + staticFactory[1] + '()'));
-    const builtins = new Set(
-      [...staticFactory[0].matchAll(/"(@deepseek-ai\/[^" ]+)":/g)].map(
-        (match) => match[1],
-      ),
-    );
+    for (const name of [
+      'ui-react',
+      'ui-primitives',
+      'ui-slots',
+      'ui-dockkit',
+    ]) {
+      assert.ok(byName.has(pkg('client-' + name)), name);
+    }
     for (const row of rows.slice(0, -1)) {
       const path = require.resolve(row.name + '/package.json'),
         manifest = JSON.parse(readFileSync(path, 'utf8')),
@@ -306,7 +294,7 @@ test(
       if (!client || client.platform !== 'web') continue;
       for (const dependency of client.inject ?? [])
         assert.ok(
-          byName.has(dependency) || builtins.has(dependency),
+          byName.has(dependency),
           row.name + ' missing client ' + dependency,
         );
       const exported = manifest.exports['./client'],

@@ -50,7 +50,7 @@ test('成员会话使用独立发送授权回传本轮最终答复，重拉不�
   await receiver.pull();
   await receiver.observe();
   const session = f.agent.session;
-  const events = (await f.ctx.sessionController.inspect(session.id)).events;
+  const events = (await f.ctx.sessionQuery.readSession(session.id)).events;
   const end = {
     type: 'turn/end',
     data: { turn: 1, reason: { kind: 'completed' } },

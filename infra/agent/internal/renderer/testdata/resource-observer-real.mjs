@@ -42,7 +42,7 @@ const bundled = join(
   dirname(require.resolve('@deepseek-ai/dsh-agent-preset/package.json')),
   'skills',
 );
-assert.equal(require('@deepseek-ai/dsh/package.json').version, '0.2.1-rc.3');
+assert.equal(require('@deepseek-ai/dsh/package.json').version, '0.3.0-rc.2');
 assert.deepEqual(
   await readFile(join(runtime, 'package-lock.json')),
   await readFile(join(source, 'deploy/compose/real-dsh/package-lock.json')),

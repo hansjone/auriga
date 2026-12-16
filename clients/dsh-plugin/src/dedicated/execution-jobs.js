@@ -13,7 +13,7 @@ const sameJob = (left, right) =>
 
 /** Cross-witness real registry registrations with the native Session log and
  * this exact asynchronous native execution. A result JSON is never authority.
- * rc.3 job views deliberately omit toolCall; only job/registered carries it. */
+ * rc.2 job views deliberately omit toolCall; only job/registered carries it. */
 export function createDedicatedExecutionJobs(
   ctx,
   { execution, task, check, stop },
