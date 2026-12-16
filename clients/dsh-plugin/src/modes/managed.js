@@ -301,6 +301,10 @@ export async function createManaged(options = {}) {
     pluginVersion,
     userAgent: userAgent(pluginVersion, dshVersion),
     door,
+    requestRejection(req) {
+      if (!host.ctx || !door.isAuthenticated(req)) return 401;
+      return browserFenceOk(req, browserOrigin) ? undefined : 403;
+    },
     activity,
     heartbeat,
     sdk,
@@ -362,6 +366,7 @@ export async function createManaged(options = {}) {
 
       host.ctx = ctx;
       disposeHostAuth = installHostAuthentication(ctx.connection, door, {
+        ctx,
         browserOrigin,
       });
       const resourceAuthorized = (req) =>
@@ -660,10 +665,9 @@ export async function createManaged(options = {}) {
 
       const handler = createAurigaRouteHandler({
         mode: 'managed',
-        auth: ctx.connection ?? {
-          requestRejection() {
-            return undefined;
-          },
+        auth: {
+          requestRejection: (req) =>
+            resourceAuthorized(req) ? undefined : 401,
         },
         getManifest,
         pluginVersion,

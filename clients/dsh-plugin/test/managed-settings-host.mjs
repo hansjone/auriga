@@ -85,7 +85,7 @@ const profile = {
   installAnchor: join(home, 'package.json'),
   cwd: home,
   home,
-  overlays: [],
+  overlayPaths: [],
   telemetryDisabledEnv: '1',
 };
 let ctx;

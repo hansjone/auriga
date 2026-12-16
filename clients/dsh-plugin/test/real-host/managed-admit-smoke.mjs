@@ -1,4 +1,4 @@
-// Root-only real-host probe. Run with Node >=22 and the installed rc.3
+// Root-only real-host probe. Run with Node 24.22.3 and the installed 0.3
 // connection package.json as argv[2]. It uses public exports, a disposable
 // loopback server and an in-memory credential-provider fixture; no user home.
 import assert from 'node:assert/strict';
@@ -23,7 +23,7 @@ const connectionApi = await import(
 const { WebSocketServer, WebSocket } = hostRequire('ws');
 assert.equal(
   hostRequire('@deepseek-ai/dsh-client-connection/package.json').version,
-  '0.2.1-rc.3',
+  '0.3.0-rc.2',
 );
 const ctx = new Context();
 const routes = [];
@@ -50,11 +50,30 @@ const door = createDoorLock({
   getPublicKey: () => keys.publicKey,
 });
 let connection, peer, restore, uninstall;
+function authorize(req, transport) {
+  return ctx.bail(
+    'webserver/authorize',
+    {
+      headers: req.headers,
+      method: req.method,
+      socket: req.socket,
+      transport,
+      url: new globalThis.URL(req.url, 'http://x'),
+    },
+    'required',
+  );
+}
 const server = http.createServer((req, res) => {
+  const admission = authorize(req, 'http');
+  if (admission.kind === 'deny') {
+    res.writeHead(admission.status);
+    res.end();
+    return;
+  }
   const route = routes.find(
     (r) => r.kind === 'prefix' && req.url.startsWith(r.path),
   );
-  if (route) void route.handler(req, res);
+  if (route) void route.handler(req, res, admission.peer);
   else {
     res.writeHead(404);
     res.end();
@@ -62,16 +81,15 @@ const server = http.createServer((req, res) => {
 });
 const wss = new WebSocketServer({ noServer: true });
 server.on('upgrade', (req, socket, head) => {
-  const admission = connection.admitConnection(req);
-  if ('rejection' in admission) {
+  const admission = authorize(req, 'upgrade');
+  if (admission.kind === 'deny') {
     socket.end(
-      `HTTP/1.1 ${admission.rejection} Rejected\r\nConnection: close\r\n\r\n`,
+      `HTTP/1.1 ${admission.status} Rejected\r\nConnection: close\r\n\r\n`,
     );
     return;
   }
   assert.equal(admission.peer, peer);
   wss.handleUpgrade(req, socket, head, (ws) => {
-    ws.once('close', () => void admission.release());
     ws.send('ready');
   });
 });
@@ -147,6 +165,7 @@ try {
   const before = { http: await rpc(), ws: await socket() };
   assert.deepEqual(before, { http: 403, ws: 403 });
   restore = installHostAuthentication(connection, door, {
+    ctx,
     browserOrigin: {
       scheme: 'https',
       host: 'instance.i.example.com',
@@ -173,10 +192,10 @@ try {
   console.log(
     JSON.stringify({
       result: 'passed',
-      dsh: '0.2.1-rc.3',
+      dsh: '0.3.0-rc.2',
       actualCordis: true,
       actualHostConnectionService: true,
-      actualBrowserAuth: true,
+      actualWebServer: false,
       actualPeer: true,
       before,
       after,

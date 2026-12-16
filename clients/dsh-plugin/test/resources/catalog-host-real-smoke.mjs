@@ -16,7 +16,7 @@ assert.equal(
       'utf8',
     ),
   ).version,
-  '0.2.1-rc.3',
+  '0.3.0-rc.2',
 );
 const evidence = await mkdtemp(resolve('.dev/p1c-host-'));
 const home = join(evidence, 'home'),
@@ -118,6 +118,6 @@ for (const phase of ['shared-adapter']) {
 }
 await writeFile(
   join(evidence, 'summary.json'),
-  JSON.stringify({ ok: true, version: '0.2.1-rc.3', results }, null, 2),
+  JSON.stringify({ ok: true, version: '0.3.0-rc.2', results }, null, 2),
 );
 console.log(JSON.stringify({ ok: true, evidence, processesStopped: true }));

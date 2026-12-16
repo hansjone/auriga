@@ -2389,7 +2389,7 @@ export function catalogService(options) {
           skill: {
             entry: 'SKILL.md',
             contentProfile: 'text-only',
-            dshVersionRange: '>=0.2.1-rc.3',
+            dshVersionRange: '>=0.3.0-rc.2',
           },
         };
         return sendPrepared({ ...input, manifest, archive });

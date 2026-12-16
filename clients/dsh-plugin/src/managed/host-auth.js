@@ -11,6 +11,7 @@
  * by the door's signed identity.
  */
 
+import { HEALTH_PATH } from './door.js';
 import { isIP } from 'node:net';
 import { domainToASCII } from 'node:url';
 
@@ -141,13 +142,41 @@ export function installHostAuthentication(connection, door, opts) {
   };
   const managedAdmission = (req) => {
     if (!browserFenceOk(req, browserOrigin)) return { rejection: 403 };
-    // rc.3 exposes one shared owner Peer. Its public signal owns the lifetime;
+    // The host exposes one shared owner Peer. Its public signal owns the lifetime;
     // never manufacture a Peer or revive a disposed/missing host capability.
     const peer = target.browserPeer;
     if (peer?.principal?.kind !== 'owner' || peer.signal?.aborted !== false)
       return { rejection: 401 };
     return { peer };
   };
+  // DSH 0.3 performs route admission before the Connection handler. Match
+  // the incoming transport exactly and keep the signed request's Origin fence.
+  if (opts.ctx?.on && door.takeWebRequest) {
+    const stop = opts.ctx.on(
+      'webserver/authorize',
+      (facts, policy) => {
+        if (policy === 'deny') return { kind: 'deny', status: 403 };
+        const req = door.takeWebRequest(facts);
+        if (!req || !door.isAuthenticated(req))
+          return { kind: 'deny', status: 401 };
+        if (
+          facts.transport === 'http' &&
+          policy === 'anonymous' &&
+          facts.url.pathname === HEALTH_PATH &&
+          ['GET', 'HEAD'].includes(req.method)
+        )
+          return { kind: 'allow' };
+        const result = managedAdmission(req);
+        if ('rejection' in result)
+          return { kind: 'deny', status: result.rejection };
+        return policy === 'required'
+          ? { kind: 'allow', peer: result.peer }
+          : { kind: 'allow' };
+      },
+      { prepend: true },
+    );
+    if (typeof stop === 'function') restores.push(stop);
+  }
   const hasAdmission = typeof target.admit === 'function';
   wrap('admit', function (original, req, ...args) {
     if (!door.isAuthenticated(req)) return original.call(this, req, ...args);

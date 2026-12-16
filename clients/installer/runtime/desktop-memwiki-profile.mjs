@@ -16,7 +16,7 @@ export function legacyMemwikiEnv(boot, home, profile, env) {
       dir: join(home, 'profiles', 'auriga'),
       home,
       patchPath: profile.patchPath,
-      overlays: [],
+      overlayPaths: [],
     },
     { ...profile, layers: [] },
   );

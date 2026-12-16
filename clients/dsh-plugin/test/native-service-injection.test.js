@@ -1,3 +1,4 @@
+import { nativeEntry, installToken } from './native-entry.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -40,7 +41,7 @@ test(
       load('dsh-system-prompt'),
       load('dsh-tools'),
       load('dsh-session-projection'),
-      load('dsh-session'),
+      load('dsh-session-store'),
       load('cordis'),
     ]);
     const Plugin = await import(
@@ -153,7 +154,7 @@ test(
         cwd: home,
         installAnchor: join(home, 'package.json'),
         patchPath: join(dir, 'cordis.patch.yml'),
-        overlays: [],
+        overlayPaths: [],
         startedBundles: [],
       };
       await writeFile(
@@ -180,9 +181,12 @@ test(
         watch: false,
       });
       await ctx.plugin(Connection);
-      await ctx.plugin(Prompt.default);
-      await ctx.plugin(Tools.default, { mode: 'native' });
+      await installToken(ctx, load);
+      await ctx.plugin((await load('dsh-session-data-persisted')).default);
       await ctx.plugin(Projections.default);
+      await ctx.plugin(Prompt.default);
+      await ctx.plugin(Tools.default);
+      await ctx.plugin(await load('dsh-tool-registry-native'));
       await ctx.plugin(Sessions.default);
       // A real Cordis Service supplies dependency capabilities only. Neither
       // method is a fake successful session controller operation.
@@ -202,11 +206,10 @@ test(
         kind: 'exact',
         path: '/',
         handler(request, response) {
-          if (ctx.connection.authorizeIndex(request, response))
-            response.end('native app');
+          response.end('native app');
         },
       });
-      const launch = await fetch(ctx.connection.authenticatedUrl(base + '/'), {
+      const launch = await fetch(nativeEntry(ctx, base), {
         redirect: 'manual',
       });
       assert.equal(launch.status, 303);

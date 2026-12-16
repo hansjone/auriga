@@ -1,3 +1,4 @@
+import { nativeEntry, installToken } from './native-entry.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -10,7 +11,7 @@ import * as Plugin from '../src/plugin.js';
 import { registerTeamTools } from '../src/local/team.js';
 
 test(
-  'actual rc.3 native admission and local Desk: launch cookie alone never authenticates platform session',
+  'actual 0.3 native admission and local Desk: launch cookie alone never authenticates platform session',
   { skip: !process.env.AURIGA_DESKTOP_DSH_ROOT, timeout: 60000 },
   async () => {
     const req = createRequire(
@@ -36,7 +37,7 @@ test(
       load('dsh-system-prompt'),
       load('dsh-tools'),
       load('dsh-session-projection'),
-      load('dsh-session'),
+      load('dsh-session-store'),
       load('cordis'),
     ]);
     assert.equal(
@@ -46,7 +47,7 @@ test(
           'utf8',
         ),
       ).version,
-      '0.2.1-rc.3',
+      '0.3.0-rc.2',
     );
     const home = await mkdtemp(join(tmpdir(), 'auriga-localconnect-native-')),
       dir = join(home, 'profile');
@@ -62,7 +63,7 @@ test(
         cwd: home,
         installAnchor: join(home, 'package.json'),
         patchPath: join(dir, 'cordis.patch.yml'),
-        overlays: [],
+        overlayPaths: [],
         startedBundles: [],
       };
       await writeFile(
@@ -89,14 +90,24 @@ test(
         watch: false,
       });
       await ctx.plugin(Connection);
-      await ctx.plugin(Prompt.default);
-      await ctx.plugin(Tools.default, { mode: 'native' });
+      await installToken(ctx, load);
+      await ctx.plugin((await load('dsh-session-data-persisted')).default);
       await ctx.plugin(Projections.default);
+      await ctx.plugin(Prompt.default);
+      await ctx.plugin(Tools.default);
+      await ctx.plugin(await load('dsh-tool-registry-native'));
       await ctx.plugin(Sessions.default);
-      const memorySession = ctx.sessions.create('native-persistence-negative');
+      const { buildSessionHeader } = await load('dsh-session');
+      const data = await ctx.sessionData.create(
+        buildSessionHeader('native-persistence-negative'),
+      );
+      const memorySession = ctx.sessions.prepare(data, { mode: 'create' });
+      const detach = ctx.sessions.enter(memorySession);
+      ctx.sessions.announce(memorySession);
       assert.equal(await ctx.sessions.flush(memorySession), false);
+      detach();
       console.log(
-        'RC3_PERSISTENCE_FENCE_PASS: actual session store flush returns false with no durable provider; ACK adapter must reject it',
+        'DSH030_PERSISTENCE_FENCE_PASS: actual session store flush returns false with no durable provider; ACK adapter must reject it',
       );
       const unregisterTools = registerTeamTools(
         ctx.tools,
@@ -126,27 +137,34 @@ test(
           };
         },
       );
-      const output = await ctx.tools.execute({
-        name: 'auriga_read_thread',
-        callId: 'native-probe',
-        arguments: { threadId: 'schema-probe', limit: 1 },
+      const batch = await ctx.tools.execute({
+        calls: [
+          {
+            type: 'tool-call',
+            name: 'auriga_read_thread',
+            id: 'native-probe',
+            arguments: JSON.stringify({ threadId: 'schema-probe', limit: 1 }),
+          },
+        ],
         signal: new AbortController().signal,
       });
+      assert.equal(batch.results.length, 1);
+      assert.equal(batch.results[0].callId, 'native-probe');
+      const output = batch.results[0].result;
       assert.equal(output.isError, false);
       assert.deepEqual(output.content, [
         { type: 'text', text: 'native-output-rendered' },
       ]);
       unregisterTools();
       console.log(
-        'RC3_TOOLS_ADAPTER_PASS: actual registry/schema/execute/output signature, no IAM or remote Team success claimed',
+        'DSH030_TOOLS_ADAPTER_PASS: actual registry/schema/execute/output signature, no IAM or remote Team success claimed',
       );
       const base = 'http://127.0.0.1:' + ctx.webServer.port;
       const stop = ctx.webServer.register({
         kind: 'exact',
         path: '/',
         handler(request, response) {
-          if (ctx.connection.authorizeIndex(request, response))
-            response.end('native app');
+          response.end('native app');
         },
       });
       await ctx.plugin(Plugin, {
@@ -167,10 +185,9 @@ test(
           ),
         'both native HTML carriers receive the pre-login redirect bootstrap',
       );
-      const exchange = await fetch(
-        ctx.connection.authenticatedUrl(base + '/'),
-        { redirect: 'manual' },
-      );
+      const exchange = await fetch(nativeEntry(ctx, base), {
+        redirect: 'manual',
+      });
       assert.equal(exchange.status, 303);
       const nativeCookie = exchange.headers.get('set-cookie').split(';')[0];
       const nativeLoginPath = '/auriga-native/aurigaAuth/status';
@@ -302,7 +319,7 @@ test(
       assert.equal(still.status, 401);
       stop();
       console.log(
-        'RC3_NATIVE_GATE_PASS: real native cookie + Desk HTTP/assets/CSRF/forged complete denied; no IAM success simulated',
+        'DSH030_NATIVE_GATE_PASS: real native cookie + Desk HTTP/assets/CSRF/forged complete denied; no IAM success simulated',
       );
     } finally {
       await ctx?.fiber.dispose();

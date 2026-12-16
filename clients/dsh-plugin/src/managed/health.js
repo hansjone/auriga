@@ -86,6 +86,8 @@ export function registerHealthRoute(ctx, opts) {
     ctx.webServer.register({
       kind: 'exact',
       path: HEALTH_PATH,
+      auth: ({ method }) =>
+        method === 'GET' || method === 'HEAD' ? 'anonymous' : 'required',
       handler,
     });
   }

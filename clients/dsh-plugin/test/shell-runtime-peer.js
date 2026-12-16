@@ -32,8 +32,10 @@ export async function shellRuntimePeer(t, options = {}) {
   installNativeLoginRPC(
     {
       connection: {
-        register(_ctx, _path, callback) {
-          handler = callback;
+        rpc: {
+          handle(_path, callback) {
+            handler = callback;
+          },
         },
       },
     },

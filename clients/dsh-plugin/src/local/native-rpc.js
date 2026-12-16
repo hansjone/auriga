@@ -9,9 +9,8 @@ export const NATIVE_LOGIN_METHODS = new Set([
  * Login is a shell action only; no password/TOTP/transaction input exists.
  * @param {any} ctx @param {()=>any} getRuntime */
 export function installNativeLoginRPC(ctx, getRuntime) {
-  if (typeof ctx.connection.register !== 'function') return;
-  ctx.connection.register(
-    ctx,
+  if (typeof ctx.connection.rpc?.handle !== 'function') return;
+  ctx.connection.rpc.handle(
     NATIVE_LOGIN_CHANNEL,
     async (
       /** @type {string} */ method,
@@ -59,6 +58,5 @@ export function installNativeLoginRPC(ctx, getRuntime) {
         return fail();
       }
     },
-    { methods: NATIVE_LOGIN_METHODS },
   );
 }

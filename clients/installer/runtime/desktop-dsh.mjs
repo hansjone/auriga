@@ -159,7 +159,12 @@ if (mode === 'plugin') {
     : packaged;
   // Reuse DSH's normal bundle, profile and home precedence to read the
   // effective core configuration before pinning the executable and enablement.
-  const coreLayer = { packageName: coreName, patches: corePatches };
+  const coreLayer = {
+    packageName: coreName,
+    packageDir: core,
+    patchPaths: [join(core, 'cordis.patch.yml')],
+    patches: corePatches,
+  };
   const layers = profile.layers.some((layer) => layer.packageName === coreName)
     ? profile.layers.map((layer) =>
         layer.packageName === coreName ? coreLayer : layer,
@@ -176,7 +181,7 @@ if (mode === 'plugin') {
   const effectiveEntries = boot.composeEntries([
     boot.readProfilePatches(
       'dsh',
-      { dir: profileDir, home, patchPath: profile.patchPath, overlays: [] },
+      { dir: profileDir, home, patchPath: profile.patchPath, overlayPaths: [] },
       runtimeProfile,
     ),
   ]);
@@ -231,6 +236,11 @@ if (mode === 'plugin') {
   const working = mkdtempSync(join(tmpdir(), 'auriga-core-'));
   const overlay = join(working, 'core.yml');
   let runtime;
+  // DSH 0.3 rereads overlay paths on every settings edit and plugin change.
+  // The signed core policy and model route must remain present for the run.
+  const cleanupOverlay = () =>
+    rmSync(working, { recursive: true, force: true });
+  process.once('exit', cleanupOverlay);
   try {
     writeFileSync(overlay, JSON.stringify(overlayPatches), {
       mode: 0o600,
@@ -276,8 +286,10 @@ if (mode === 'plugin') {
         // Keep new-key publication deferred and preserve the existing key.
       }
     }
-  } finally {
-    rmSync(working, { recursive: true, force: true });
+  } catch (error) {
+    process.off('exit', cleanupOverlay);
+    cleanupOverlay();
+    throw error;
   }
   if (mode === 'check') {
     try {

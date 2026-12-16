@@ -15,7 +15,7 @@ const { createTeam } = await import(
 );
 
 test(
-  'actual rc.3 ordinary sessions: bound delivery keeps cwd/identity across repeated input and cold restoration',
+  'actual 0.3 ordinary sessions: bound delivery keeps cwd/identity across repeated input and cold restoration',
   { skip: !process.env.AURIGA_DESKTOP_DSH_ROOT, timeout: 60000 },
   async (t) => {
     const req = createRequire(
@@ -32,7 +32,7 @@ test(
           'utf8',
         ),
       ).version,
-      '0.2.1-rc.3',
+      '0.3.0-rc.2',
     );
     const home = await mkdtemp(join(tmpdir(), 'auriga-session-native-')),
       dir = join(home, 'profile');
@@ -46,7 +46,7 @@ test(
       cwd: home,
       installAnchor: join(home, 'package.json'),
       patchPath: join(dir, 'cordis.patch.yml'),
-      overlays: [],
+      overlayPaths: [],
       startedBundles: [],
     };
     await writeFile(
@@ -72,9 +72,11 @@ test(
         const modules = [
           ['dsh-system-prompt'],
           ['dsh-session-projection'],
-          ['dsh-session'],
+          ['dsh-session-store'],
+          ['dsh-session-data-persisted'],
           ['dsh-llm'],
           ['dsh-tools'],
+          ['dsh-tool-registry-native'],
           ['dsh-agent'],
           [
             'dsh-agent-default-model',
@@ -101,7 +103,8 @@ test(
           ],
           ['dsh-client-connection'],
           ['dsh-client-file-upload'],
-          ['dsh-agent-loop', { agents: [] }],
+          ['dsh-agent-loop'],
+          ['dsh-api-gateway'],
           ['dsh-api-session-controller', {}],
         ];
         for (const [name, config] of modules) {
@@ -475,7 +478,7 @@ test(
         },
       );
       console.log(
-        'RC3_SESSION_RECOVERY_PASS: real controller/AgentLoop/JSONL/query, no configured model provider or paid request; transport boundary only',
+        'DSH030_SESSION_RECOVERY_PASS: real controller/AgentLoop/JSONL/query, no configured model provider or paid request; transport boundary only',
       );
     } finally {
       team?.close();

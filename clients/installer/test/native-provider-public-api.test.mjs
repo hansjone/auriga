@@ -105,7 +105,7 @@ test(
       dir,
       patchPath,
       installAnchor: anchor,
-      overlays: [],
+      overlayPaths: [],
     };
     const entry = (id, name, config = {}) => ({
       insert: [{ id, name: pathToFileURL(require.resolve(name)).href, config }],
