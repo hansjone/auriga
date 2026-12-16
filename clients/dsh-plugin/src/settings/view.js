@@ -2865,6 +2865,7 @@ export function createSettingsView(
             key: JSON.stringify([
               memberSubject,
               receiveAtNode,
+              network?.systemAddress,
               account?.account?.catalogGeneration,
             ]),
             showReceive: receiveAtNode,

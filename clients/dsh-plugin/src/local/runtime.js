@@ -460,6 +460,17 @@ export async function createConnectRuntime({
     config.network || config.platformOrigin?.startsWith('https://')
       ? createBrokerNetworkProvider({
           desktop: !!desktop,
+          async migratePreferences(owner) {
+            const member = catalogGeneration();
+            if (!member || !identity() || closed || isolationPending)
+              throw new Error('networkPreferencesUnavailable');
+            await createNetworkPreferences(
+              join(dirname(directory), 'auriga-settings'),
+              () => owner,
+            ).migrateDesktop(
+              JSON.stringify(['desktop', config.platformOrigin, member]),
+            );
+          },
           broker,
           contexts,
           issuer: config.issuer ?? config.platformOrigin,
@@ -474,13 +485,10 @@ export async function createConnectRuntime({
                 }).prepare(scope),
         })
       : undefined;
-  const remoteAgentOwner = () => {
-    const member =
-      desktop && identity() && !closed && !isolationPending
-        ? catalogGeneration()
-        : undefined;
-    return member && JSON.stringify(['desktop', config.platformOrigin, member]);
-  };
+  const remoteAgentOwner = () =>
+    desktop && identity() && !closed && !isolationPending
+      ? network?.preferenceOwner
+      : undefined;
   const networkSettings = createNetworkPreferences(
     join(dirname(directory), 'auriga-settings'),
     remoteAgentOwner,
@@ -490,8 +498,14 @@ export async function createConnectRuntime({
     ...(desktop
       ? {
           async networkPreferences() {
+            // A pending login is not a user opt-out. Never submit a disabled
+            // receive_set from a transiently unavailable account or node.
+            const owner = remoteAgentOwner();
+            if (!owner) throw new Error('networkPreferencesUnavailable');
             const { preferences, receiveRevision, consentSince } =
               await networkSettings.load();
+            if (owner !== remoteAgentOwner())
+              throw new Error('networkPreferencesUnavailable');
             return { ...preferences, receiveRevision, consentSince };
           },
         }

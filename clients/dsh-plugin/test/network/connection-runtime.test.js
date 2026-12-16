@@ -110,6 +110,7 @@ async function fixture(t, extra = {}) {
   const prepared = {
     kind: 'device-connection',
     ledgerScope: extra.ledgerScope,
+    migratePreferences: extra.migratePreferences,
     ...(extra.storageKey ? { storageKey: extra.storageKey } : {}),
     roots: testRoots,
     url: 'wss://network.example.com/',
@@ -422,15 +423,25 @@ test('desktop registration preserves the original writer and offline history acr
   await old.update(() => {});
   const revision = old.peek().revision;
   await old.close();
+  let migrated;
   const upgrade = await fixture(t, {
+    migratePreferences: async (owner) => {
+      migrated = owner;
+    },
     directory,
     storageKey: oldKey,
     ledgerScope,
     registration: { created: false },
   });
+  assert.equal(upgrade.runtime.preferenceOwner, undefined);
   await upgrade.runtime.start();
+  const owner = upgrade.runtime.preferenceOwner;
+  assert.match(owner, /^desktop-node-[a-f0-9]{64}$/);
+  assert.equal(migrated, owner);
   await upgrade.runtime.close();
+  assert.equal(upgrade.runtime.preferenceOwner, undefined);
   const login = await fixture(t, {
+    migratePreferences: async () => assert.fail('cannot migrate another login'),
     directory,
     storageKey,
     ledgerScope,
@@ -438,6 +449,7 @@ test('desktop registration preserves the original writer and offline history acr
   });
   await login.runtime.start();
   assert.equal(login.runtime.status.connected, true);
+  assert.equal(login.runtime.preferenceOwner, owner);
   await nodeFs.access(join(dir, 'ledger.lock'));
   await assert.rejects(
     nodeFs.access(
