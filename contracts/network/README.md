@@ -36,6 +36,18 @@ collab 保存引用及墓碑恢复接线留待后续，不扩大网关白名单�
 
 <a id="https-register-initialization"></a>
 
+### 桌面安装身份与重新登录
+
+桌面端为每个安装实例按平台、租户、账号保留独立的 Ed25519 密钥。注册请求可带 `installation`，其中 `publicKey` 为原始 32 字节公钥，`signature` 为 64 字节签名，均使用无填充的规范 base64url。签名输入是以下三行的 UTF-8 字节，以单个 LF 分隔，无尾换行。两项 UUID 均使用小写标准格式，由服务端依据本次有效登录核对。
+
+```text
+auriga-network-register-v1
+<tenant UUID>
+<current login device UUID>
+```
+
+安装证明仅用于网络节点归属校验，不能代替登录。相同租户、账号和安装公钥再次注册时沿用原节点，响应的 `device` 仍为当前登录设备，`created=false`。普通退出后原登录凭据失效，设备主动注销后不恢复该节点。旧客户端的空请求仍按登录设备登记。首次升级应在原登录有效且账本完整时完成登记，不能仅凭同名设备或同账号找回未绑定的旧地址。服务端先升级，桌面端后升级，校验失败不得重试为空请求。
+
 ### HTTPS 注册初始化事实
 
 `POST /api/iam/v1/network/register` 成功输出由 `register-result.schema.json` 定义：原 `tenant/realm/node/device/systemAddress` 身份语义不变，仅增加必需布尔 `created`。它是 HTTPS 当前调用的事务事实，不是网络署名帧或新授权令牌；不改变上述 raw 帧、1.x 消费兼容规则，也不进入 `/tickets.identity`、CONNECT token 或请求。旧设备授权、空请求、端点、错误、限额和凭据租户来源均不变。
@@ -43,8 +55,7 @@ collab 保存引用及墓碑恢复接线留待后续，不扩大网关白名单�
 - `true` 仅在该次调用最终提交事务实际 INSERT 当前认证设备的新 node 时返回；已有 node、幂等重试、并发落败均为 `false`。事务重试不能沿用已回滚尝试的 `true`，更不能无限重放历史首次结果。
 - 客户端只在认证 HTTPS 校对当前 device/node 与完整身份、当前真实请求 generation 内一次消费实时 `true`。完整签名 READY 校验（受信根、tenant/realm/node、请求 nonce/requestId/epoch、时效）确认服务端 incarnation 后，必须原子落完整初始 ledger，才可开放业务；不能先信未验签 incarnation 或自造值。
 - 迟到、缓存、跨 generation 的 `true` 不得再次初始化，也不能存为永久配置或可重用 vault 许可；缺目录、空 vault、零高水位或 keyset 均不证明首次。`false` 或旧服务缺 `created` 且无完整 ledger 时一律拒绝初始化；已有完整 ledger 按原身份和 incarnation 严格恢复。
-- 响应不确定、事务提交后回包丢失、落盘前崩溃或落盘结果未知，均不承诺无损自动恢复；重试为 `false` 且无完整 ledger 时继续失败关闭。ledger 后来丢失同样拒绝，不重置 local、不补造 operation 回执。恢复沿现有真实重新登录取得新 device/new node，不能刷新同 device 冒首次，也不能继承旧 node 的本地证据。
-- 前后端须联动升级：本次仅补契约，生产 handler 仍未返回 `created`；新 provider 对旧后端缺字段默认失败关闭，不能据此宣称生产首启已可验。后续 Java 事务返回值和 provider 消费/READY/落盘接线须分别实现并验证。
+- 响应不确定、事务提交后回包丢失、落盘前崩溃或落盘结果未知，均不承诺无损自动恢复；重试为 `false` 且无完整 ledger 时继续失败关闭。ledger 后来丢失同样拒绝，不重置 local、不补造 operation 回执。已有安装绑定时，普通重登仍返回原节点，不能用于重置账本。需要新身份时先明确注销设备，再以新节点重新初始化，不继承旧节点的本地证据。
 
 ## 2. 地址
 
@@ -246,7 +257,7 @@ ID、摘要、时间、uint64 字符串沿 §1，所有正版本用 P64，绝不
 - `source_get`：`source_binding` 指精确代际，`registration` 是当前完整 typed-local 比对输入，`native_witness` 必须新鲜。
   native 的 binding_id/binding_revision 必须等于 collab 保存的该代签发值（与首代相同），非“任意当前映射”即可。
   读取终态不要求被查询来源仍有 SEND 许可；native 见证证明当前真实宿主/映射，不能用该来源的历史 expires_at 截断见证，导致自然到期后无法 Get。
-  collab 用本次真实当前 connection 调 Get，不替换 IAM 的 original_connection；同 device/backing-session 重连按 IAM 规则。
+  collab 用本次真实当前 connection 调 Get，不替换 IAM 的 original_connection；同 device/backing-session 重连按 IAM 规则。桌面以同安装证明重登后，当前登录须重新核验来源，只有 IAM 留存的同账号同节点原设备记录可以证明历史关联。已停用的来源不会复活。
   Get 没有 mutation operation_id；每次是新在线观察，不从旧缓存/原回执产生当前 allow。
 - `source_get_result`：`source`=当前事实；`policy_revision`=IAM 当前正版本，`observed_at`=IAM 观察时间；
   active 时 `valid_until`=IAM/native/本地期限最小值，必须为尚有效的时间；active 观察期限已过仍按 `network.expired` 要求刷新。

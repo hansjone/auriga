@@ -158,6 +158,12 @@ public interface NetworkAuthority {
     throw new UnsupportedOperationException("Committed registration outcome unavailable");
   }
 
+  /** Bind a desktop installation only after verifying a proof for the current login. */
+  default RegistrationOutcome registerInstallation(
+      String accessToken, String publicKey, String signature) {
+    throw new UnsupportedOperationException("Desktop installation registration unavailable");
+  }
+
   Ticket prepare(String deviceAccessToken, String node, String serverAudience);
 
   /**

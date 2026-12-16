@@ -59,10 +59,22 @@ public final class IamNetworkAuthority implements NetworkAuthority {
 
   @Override
   public RegistrationOutcome registerWithOutcome(String accessToken) {
+    return registerDesktopOrSystem(accessToken, null, null);
+  }
+
+  @Override
+  public RegistrationOutcome registerInstallation(String token, String key, String signature) {
+    if (key == null || signature == null) return denied();
+    return registerDesktopOrSystem(token, key, signature);
+  }
+
+  private RegistrationOutcome registerDesktopOrSystem(
+      String accessToken, String key, String signature) {
     store.requireTransactionReleased();
     if (TenantContext.PLATFORM_TENANT.equals(TenantContext.require())) return denied();
     var identity = devices.access(accessToken);
     if (identity == null) {
+      if (key != null) return denied();
       var lease = systems == null ? null : systems.access(accessToken, false);
       if (lease == null) return denied();
       return transaction(
@@ -93,6 +105,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
           });
     }
     require(identity);
+    if (key != null) NetworkInstallationProof.verify(identity, key, signature);
     // No device/session locks may survive into the independent reservation transaction.
     String reserved =
         store.isolated(
@@ -103,6 +116,8 @@ public final class IamNetworkAuthority implements NetworkAuthority {
               require(devices.credential(identity.tenant(), identity.account(), identity.device()));
               Node existing = nodeByDevice(identity.device());
               if (existing != null) return existing.node();
+              // Never reserve an existing installation's number for a later INSERT.
+              if (key != null && installationNode(identity, key) != null) return null;
               ensureRealm(jdbc);
               var values =
                   jdbc.query(
@@ -120,18 +135,72 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         () -> {
           require(devices.credential(identity.tenant(), identity.account(), identity.device()));
           enabled();
+          if (key != null) {
+            var device = store.get("device", identity.device(), false);
+            if (device == null
+                || !"dsh_connect".equals(device.path("kind").asString())
+                || "managed".equals(device.path("deviceType").asString())) return denied();
+            String bound = installationNode(identity, key);
+            if (bound != null) {
+              Node previous = node(bound);
+              if (previous == null
+                  || previous.revoked()
+                  || !identity.account().equals(previous.account())) return denied();
+              if (!previous.device().equals(identity.device())) {
+                if (nodeByDevice(identity.device()) != null) return denied();
+                var tenant = TenantContext.require();
+                var current = UUID.fromString(identity.device());
+                int changed =
+                    jdbc.update(
+                        """
+                    UPDATE iam.network_node SET device_id=? WHERE tenant_id=? AND node=? AND NOT revoked
+                    AND NOT EXISTS (SELECT 1 FROM iam.network_previous_device WHERE tenant_id=? AND device_id=?)
+                    """,
+                        current,
+                        tenant,
+                        number(bound),
+                        tenant,
+                        current);
+                if (changed != 1) return denied();
+                jdbc.update(
+                    "INSERT INTO iam.network_previous_device(tenant_id,device_id,node) VALUES(?,?,?)",
+                    tenant,
+                    UUID.fromString(previous.device()),
+                    number(bound));
+                policyRevision.bump();
+                record(
+                    "rebind",
+                    bound,
+                    Map.of("previousDevice", previous.device(), "device", identity.device()));
+              }
+              record("register", bound, Map.of("device", identity.device()));
+              return new RegistrationOutcome(nodeByDevice(identity.device()), false);
+            }
+          }
+          if (reserved == null) return denied();
           int inserted =
               jdbc.update(
                   """
               INSERT INTO iam.network_node(tenant_id,node,account_id,device_id)
-              VALUES (?,?,?,?) ON CONFLICT (tenant_id,device_id) DO NOTHING
+              SELECT ?,?,?,? WHERE NOT EXISTS (
+                SELECT 1 FROM iam.network_previous_device WHERE tenant_id=? AND device_id=?)
+              ON CONFLICT (tenant_id,device_id) DO NOTHING
               """,
                   TenantContext.require(),
                   number(reserved),
                   UUID.fromString(identity.account()),
+                  UUID.fromString(identity.device()),
+                  TenantContext.require(),
                   UUID.fromString(identity.device()));
           Node node = nodeByDevice(identity.device());
           if (node == null || node.revoked() || !node.account().equals(identity.account())) deny();
+          if (key != null
+              && jdbc.update(
+                      "UPDATE iam.network_node SET installation_key=? WHERE tenant_id=? AND node=? AND installation_key IS NULL",
+                      key,
+                      TenantContext.require(),
+                      number(node.node()))
+                  != 1) return denied();
           if (inserted == 1) policyRevision.bump();
           record("register", node.node(), Map.of("device", node.device()));
           // Returned to the caller only after TransactionTemplate has committed.
@@ -1084,6 +1153,17 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     if (row != null || systems == null) return row;
     var lease = systems.find(id);
     return lease != null && lease.registered() ? lease.node() : null;
+  }
+
+  private String installationNode(DeviceAccessAuthority.Identity identity, String key) {
+    var nodes =
+        jdbc.query(
+            "SELECT node::text FROM iam.network_node WHERE tenant_id=? AND account_id=? AND installation_key=? AND NOT revoked",
+            (rs, i) -> rs.getString(1),
+            TenantContext.require(),
+            UUID.fromString(identity.account()),
+            key);
+    return nodes.isEmpty() ? null : nodes.getFirst();
   }
 
   private Node nodeByDevice(String device) {

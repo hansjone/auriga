@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   lstatSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -13,7 +14,14 @@ import {
   chmodSync,
 } from 'node:fs';
 import { basename, dirname, resolve, parse, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  sign,
+  randomUUID,
+} from 'node:crypto';
 
 export function safePath(path) {
   path = resolve(path);
@@ -68,7 +76,10 @@ export function privateDirectory(path, helper) {
     }
   } catch (error) {
     // Never leave a freshly created half-hardened directory behind to poison later launches.
-    if (!existed && !/reparse path rejected/.test(String(error?.message ?? ''))) {
+    if (
+      !existed &&
+      !/reparse path rejected/.test(String(error?.message ?? ''))
+    ) {
       try {
         if (existsSync(path) && readdirSync(path).length === 0) rmdirSync(path);
       } catch {
@@ -249,6 +260,69 @@ export class Vault {
         .trim(),
       'base64',
     );
+  }
+  // Keep the installation key independent of logout and credential recovery.
+  networkRegistration(origin, issuer, { tenant, owner, endpoint }) {
+    if (
+      ![tenant, owner, endpoint].every(
+        (id) =>
+          typeof id === 'string' &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id),
+      )
+    )
+      throw new Error('invalid registration scope');
+    const scope = createHash('sha256')
+      .update(JSON.stringify([origin, issuer, tenant, owner]))
+      .digest('hex');
+    const file = safePath(
+      join(this.directory, 'network-identity-' + scope + '.sealed'),
+    );
+    if (!existsSync(file)) {
+      const { privateKey } = generateKeyPairSync('ed25519');
+      const record = Buffer.concat([
+        Buffer.from(scope, 'hex'),
+        privateKey.export({ type: 'pkcs8', format: 'der' }),
+      ]);
+      const temp = join(this.directory, randomUUID() + '.tmp');
+      try {
+        writeFileSync(temp, this.crypt('protect', record), {
+          flag: 'wx',
+          mode: 0o600,
+          flush: true,
+        });
+        try {
+          linkSync(temp, file);
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+      } finally {
+        if (existsSync(temp)) unlinkSync(temp);
+      }
+    }
+    const stat = lstatSync(safePath(file));
+    if (!stat.isFile() || stat.size > 16384)
+      throw new Error('invalid installation record');
+    const record = this.crypt('unprotect', readFileSync(file));
+    if (record.subarray(0, 32).toString('hex') !== scope)
+      throw new Error('installation scope mismatch');
+    const der = record.subarray(32);
+    const privateKey = createPrivateKey({
+      key: der,
+      type: 'pkcs8',
+      format: 'der',
+    });
+    if (
+      privateKey.asymmetricKeyType !== 'ed25519' ||
+      !privateKey.export({ type: 'pkcs8', format: 'der' }).equals(der)
+    )
+      throw new Error('invalid installation key');
+    const publicKey = createPublicKey(privateKey).export({ format: 'jwk' }).x;
+    const signature = sign(
+      null,
+      Buffer.from(['auriga-network-register-v1', tenant, endpoint].join('\n')),
+      privateKey,
+    ).toString('base64url');
+    return { publicKey, signature };
   }
   async load() {
     safePath(this.file);

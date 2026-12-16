@@ -6,7 +6,7 @@ HTTPS `POST /api/iam/v1/network/register` 沿已审契约返回原身份五字�
 同设备已有节点、重试或并发落败均返回 false 和稳定身份，不重放历史 true。
 旧 `register` 继续只返回原 Node；不支持提交结果的替代实现由 HTTPS 明确返回 unavailable。
 prepare/tickets 继续使用原五字段身份，不再次注册，也不含 created。
-首次回包丢失或未保存后重试只能得到 false；刷新仍是同设备，真实重新登录才取得新 device/node，
+首次回包丢失或未保存后重试只能得到 false。已登记安装证明的桌面重登时更换登录设备，沿用原节点。
 旧节点吊销边界不变。created 不是授权票据，不提供来源/SEND/FIRST_CONTACT 或第五 RPC 放行。
 本接线不证明生产来源 provider、首次初始化全链或真实双 DSH。
 
@@ -98,10 +98,10 @@ Get 只返回 `View(source, stopped, observedAt)`，没有伪造的 policy_revis
 
 只有已提交 Register 同 op 同体原回执和 Revoke 不依赖当前发行开关、org 可达性或已清理的原 ingress；
 必须核耐久来源/兑换锚点及原 node/device/session/account 关联，缺失或变主失败关闭。
-所有 Get 均要求本次真实有效兑换连接、原 owner/device、仍有效的原 backing-session、完整登记、
+所有 Get 均要求本次真实有效兑换连接、原 owner、有效登录、完整登记、
 当前 org 权限及最终快照/政策版本重核；REVOKED/EXPIRED、链 stop 和 TTL 配置关闭都不能跳过。
-原身份失效或当前连接失效时 Get 拒绝且不回原事实，不适用回执的离线恢复例外。
-Get 允许同设备、同有效 backing-session 的真实新连接重连，始终保留原 connection；
+当前身份或连接失效时 Get 拒绝且不回原事实，不适用回执的离线恢复例外。
+同设备重连仍要求原有效 backing-session。桌面换登录时，仅允许经安装证明重新绑定的当前设备，在同租户、同账号、同节点且 IAM 可核实原设备历史关联时重新核对来源。保留原 connection 和凭据归属记录，旧设备不能用历史关联联网。
 终态经上述门禁后由原内核在 chain/source 锁下单向观察，保留命名代当前 state/revision，valid_until 为空。
 所有 Get 均显式设置 optional lineage_stopped（包括 false），区分自然到期与停链前代，不改变命名代状态。
 终态 Get 无授权效力，第五 RPC 仍独立锁链/来源并拒绝终态或停链。未知 op 不适用回执例外。
@@ -140,8 +140,8 @@ tenant+ID/ingress 主键/key 唯一，FORCE RLS，SECURITY INVOKER 触发器拒�
 Resolve 仍核当前活体连接，在最终短事务精确核已有锚点后回 field6；旧 ingress 缺锚点不回填，
 fields1–5 保持原行为。坏锚点或真实关联不匹配不返回有效引用。
 内部 Read 仅 svc:collab+受信非平台 tenant 委托，原/当前引用都必须属于该 tenant。
-逐项核完整 C/不可变出处及原/当前 tenant/realm/node/owner/device/session 相同，随后核本库
-node→owner/device、device→account/session、session→account、account 存在，关联缺失/重绑拒绝。
+逐项核完整 C/不可变出处及原/当前 tenant/realm/node/owner 相同，device/session 相同或满足上述安装重登条件，随后核本库
+node→owner/device、device→account/session、session→account、account 存在，关联缺失或无有效历史记录的重绑拒绝。
 历史 C1 可离线且已实际清理 ingress；expiry/logout/revoked 不当作归属变化，Read 也不证明 C2 活着。
 
 锁序为 tenant advisory→稳定排序 session→device→account→node/realm；仅必要锁，无同值 UPDATE。

@@ -222,8 +222,10 @@ test(
               displayName: 'Managed owner',
             },
           });
-        if (path === '/api/iam/v1/network/register')
+        if (path === '/api/iam/v1/network/register') {
+          assert.deepEqual(JSON.parse(body), {});
           return json({ ...identity, created: registers++ === 0 });
+        }
         if (path.endsWith('/bootstrap/controls'))
           return json(signedV2Keyset(signing.payload, ids.tenantId).control);
         if (path.endsWith('/keys/announcement'))

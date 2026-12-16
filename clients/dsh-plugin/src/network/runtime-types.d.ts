@@ -161,6 +161,9 @@ export interface PreparedConnection {
   kind: 'device-connection';
   /** Local namespace derived only from the already verified device identity. */
   storageKey?: string;
+  /** Desktop account scope. The broker still authenticates every new device. */
+  ledgerScope?: string;
+  migratePreferences?(owner: string): Promise<void>;
   url: string;
   origin: string;
   roots: NetworkInstallation['roots'];

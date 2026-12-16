@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fixture, login } from './fixtures.mjs';
 import { BusinessProxy } from '../business.mjs';
+import { Vault } from '../vault.mjs';
 import { NetworkProxy } from '../network.mjs';
 import { trustedConfig } from '../platform.mjs';
 import * as core from '../network-core.mjs';
@@ -127,6 +128,9 @@ test(
     const directory = mkdtempSync(join(tmpdir(), 'auriga-network-test-'));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const f = fixture();
+    const vault = new Vault(directory, undefined, { alreadySecured: true });
+    vault.crypt = (_mode, bytes) => bytes;
+    f.broker.vault.networkRegistration = vault.networkRegistration.bind(vault);
     await login(f);
     const publication = publicationFixture(),
       ticket = randomBytes(32).toString('base64url');
@@ -253,8 +257,19 @@ test(
     };
     const controlServer = createServer({ key, cert }, async (req, res) => {
       try {
-        let size = 0;
-        for await (const chunk of req) size += chunk.length;
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = Buffer.concat(chunks);
+        const size = body.length;
+        if (req.url.endsWith('/register')) {
+          assert.deepEqual(JSON.parse(body.toString()), {
+            installation: vault.networkRegistration(origin, f.broker.issuer(), {
+              tenant: f.claims.tid,
+              owner: f.claims.sub,
+              endpoint: f.claims.did,
+            }),
+          });
+        }
         if (req.method === 'GET') assert.equal(size, 0);
         const response = controlResponse(req.url, req.headers);
         res.writeHead(response.status, Object.fromEntries(response.headers));

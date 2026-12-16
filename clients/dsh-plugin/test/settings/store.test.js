@@ -316,3 +316,120 @@ test('旧版开启记录升级后须主动重开，授权绑定当前账号设�
   await writeFile(path, JSON.stringify(stored));
   assert.equal((await store.load()).preferences.receiveMessages, false);
 });
+test('desktop node preferences preserve an explicit legacy grant once, isolate other nodes and keep a later opt-out', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auriga-stable-owner-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacy = createNetworkPreferences(dir, () => 'original-device');
+  const empty = await legacy.load();
+  const first = await legacy.save(
+    {
+      revision: empty.revision,
+      receiveConsent: empty.receiveConsent,
+      preferences: {
+        ...empty.preferences,
+        capabilities: 'reports',
+        receiveMessages: true,
+      },
+    },
+    legacy.formRevision(empty),
+  );
+  const a = 'desktop-node-' + 'a'.repeat(64);
+  const b = 'desktop-node-' + 'b'.repeat(64);
+  let owner = a;
+  const prefs = createNetworkPreferences(dir, () => owner);
+  const oldFile = join(dir, 'network-preferences.json');
+  const raw = await readFile(oldFile, 'utf8');
+  await prefs.migrateDesktop('another-device');
+  assert.equal(await readFile(oldFile, 'utf8'), raw);
+  await prefs.migrateDesktop('original-device');
+  assert.equal((await legacy.load()).preferences.receiveMessages, false);
+  assert.equal((await legacy.load()).preferences.capabilities, '');
+  assert.notEqual((await legacy.load()).revision, first.revision);
+  const saved = await prefs.load();
+  assert.equal(saved.preferences.receiveMessages, true);
+  assert.equal(saved.preferences.capabilities, 'reports');
+  assert.equal(saved.consentSince, first.consentSince);
+  assert.equal(saved.receiveRevision, first.receiveRevision);
+  assert.notEqual(saved.receiveConsent, first.receiveConsent);
+  const stale = prefs.formRevision(saved);
+  owner = b;
+  await prefs.migrateDesktop('another-device');
+  const fresh = await prefs.load();
+  assert.equal(fresh.preferences.receiveMessages, false);
+  assert.equal(fresh.preferences.capabilities, '');
+  await assert.rejects(
+    prefs.save(
+      { revision: saved.revision, preferences: saved.preferences },
+      stale,
+    ),
+    /networkPreferencesConflict/,
+  );
+  await prefs.save(
+    {
+      revision: fresh.revision,
+      preferences: { ...fresh.preferences, capabilities: 'review' },
+    },
+    prefs.formRevision(fresh),
+  );
+  owner = a;
+  assert.deepEqual(await prefs.load(), saved);
+  await prefs.save(
+    {
+      revision: saved.revision,
+      preferences: { ...saved.preferences, receiveMessages: false },
+    },
+    stale,
+  );
+  // Also clean up an older migration that left a live grant on disk.
+  await writeFile(oldFile, raw);
+  await prefs.migrateDesktop('original-device');
+  assert.equal((await legacy.load()).preferences.receiveMessages, false);
+  assert.equal((await prefs.load()).preferences.receiveMessages, false);
+  await rm(join(dir, a + '.json'));
+  await prefs.migrateDesktop('original-device');
+  assert.equal((await prefs.load()).preferences.receiveMessages, false);
+  assert.equal((await prefs.load()).preferences.capabilities, '');
+  owner = undefined;
+  assert.equal((await prefs.load()).receiveConsent, null);
+  owner = b;
+  assert.equal((await prefs.load()).preferences.capabilities, 'review');
+});
+
+test('desktop settings refuse offline forms and ignore unowned records', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auriga-offline-settings-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacy = createNetworkPreferences(dir);
+  const empty = await legacy.load();
+  const unowned = await legacy.save({
+    revision: empty.revision,
+    preferences: { ...empty.preferences, workspace: 'private' },
+  });
+  const raw = await readFile(join(dir, 'network-preferences.json'), 'utf8');
+  let owner;
+  const desktop = createNetworkPreferences(dir, () => owner, true);
+  await assert.rejects(desktop.load(), /networkPreferencesUnavailable/);
+  await assert.rejects(
+    desktop.save({
+      revision: unowned.revision,
+      preferences: unowned.preferences,
+    }),
+    /networkPreferencesUnavailable/,
+  );
+  owner = 'desktop-node-' + 'a'.repeat(64);
+  await desktop.migrateDesktop('another-device');
+  const current = await desktop.load();
+  assert.equal(current.preferences.workspace, '');
+  const form = desktop.formRevision(current);
+  owner = undefined;
+  await assert.rejects(
+    desktop.save(
+      { revision: current.revision, preferences: current.preferences },
+      form,
+    ),
+    /networkPreferencesUnavailable/,
+  );
+  assert.equal(
+    await readFile(join(dir, 'network-preferences.json'), 'utf8'),
+    raw,
+  );
+});

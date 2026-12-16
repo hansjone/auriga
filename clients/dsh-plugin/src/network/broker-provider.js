@@ -1,13 +1,15 @@
-import { createHash } from 'node:crypto';
+import { partition } from './host/partitions.js';
 import { createBrokerNetworkPort } from './broker-port.js';
 import { networkInstallation } from './installation.js';
 import { parseStrictJson } from './trust/jcs.js';
 
 /** The shell opens one network connection for the current client identity.
- * @param {{broker:any,contexts:any,issuer:string,origin:string,installation?:any,loadInstallation?:(scope:any,installation:import('./runtime-types.js').NetworkInstallation)=>Promise<any>}} options */
+ * @param {{broker:any,contexts:any,desktop?:boolean,migratePreferences?:(owner:string)=>Promise<void>,issuer:string,origin:string,installation?:any,loadInstallation?:(scope:any,installation:import('./runtime-types.js').NetworkInstallation)=>Promise<any>}} options */
 export function createBrokerNetworkProvider({
   broker,
   contexts,
+  desktop = false,
+  migratePreferences,
   issuer,
   origin,
   installation: input,
@@ -97,11 +99,15 @@ export function createBrokerNetworkProvider({
       };
       return {
         kind: /** @type {const} */ ('device-connection'),
-        storageKey: createHash('sha256')
-          .update(
-            JSON.stringify([issuer, identity.tenantId, identity.deviceId]),
-          )
-          .digest('hex'),
+        async migratePreferences(/** @type {string} */ owner) {
+          check();
+          await migratePreferences?.(owner);
+          check();
+        },
+        storageKey: partition(issuer, identity.tenantId, identity.deviceId),
+        ledgerScope: desktop
+          ? partition(issuer, identity.tenantId, identity.memberId)
+          : undefined,
         url: installation.wssUrl,
         origin,
         roots: installation.roots,

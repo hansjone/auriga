@@ -228,6 +228,7 @@ export async function setup(t, options = {}) {
     now: options.now ?? signer.now,
   });
   const control = createSourceControl({
+    desktopResume: options.desktopResume,
     ledger,
     getContext: () => native.ctx,
     ready,

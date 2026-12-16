@@ -69,13 +69,14 @@ const wire = (value, parse, limit = 65536) => {
   return { bytes, value: parse(bytes) };
 };
 export class NetworkProxy {
-  /** @param {any} broker @param {any} host @param {any} streams @param {{directory?:string,config?:any,core?:any,fetcher?:typeof globalThis.fetch,resolveWsAgent?:(url:string,tlsOpts?:any)=>any}} options */
+  /** @param {any} broker @param {any} host @param {any} streams @param {{directory?:string,managedFileConnection?:boolean,config?:any,core?:any,fetcher?:typeof globalThis.fetch,resolveWsAgent?:(url:string,tlsOpts?:any)=>any}} options */
   constructor(
     broker,
     host,
     streams,
     {
       directory,
+      managedFileConnection = false,
       config,
       core,
       fetcher = globalThis.fetch,
@@ -86,6 +87,7 @@ export class NetworkProxy {
     this.host = host;
     this.streams = streams;
     this.directory = directory;
+    this.managedFileConnection = managedFileConnection;
     this.config = config;
     this.core = core;
     this.fetcher = fetcher;
@@ -511,6 +513,18 @@ export class NetworkProxy {
         providerId: 'discover',
         network,
       },
+      // Managed hosts already have a platform-assigned device. A missing
+      // desktop vault must fail registration instead of changing its mode.
+      registrationProof: this.managedFileConnection
+        ? undefined
+        : (scope) => {
+            this.broker.assert(context);
+            return this.broker.vault.networkRegistration(
+              this.broker.platform.config.platformOrigin,
+              this.broker.issuer(),
+              scope,
+            );
+          },
       loadInstallation: (scope) => installation.prepare(scope),
       getDevice: async () => {
         this.broker.assert(context);

@@ -412,13 +412,14 @@ export interface paths {
      *     系统令牌禁止 sid/did，IAM 按租户、系统主体、systemEndpoint、systemHost、placementEpoch、placementRevision、systemBootstrap 和当前放置在线复核。
      *     系统令牌只用于网络注册、发票、读取签名材料及初始化完成后的网络提交。配置接口仍只接受设备。
      *     不接受 cookie、刷新令牌、portal/admin、普通服务账号或 instance。租户与端点只取已验证凭据，系统端点 UUID 复用响应的 device 字段。
+     *     桌面可提交绑定当前登录设备的 installation 签名，验证后同租户同账号同安装重登沿用原 node，device 始终取当前登录。空请求按原设备登记。
      *     同一设备重复注册返回同一 node；已吊销设备/节点、失效会话、停用账号、组织关闭网络均 common.forbidden。
      *     重新安装/克隆必须取得新设备凭据；客户端不能指定 node、系统地址或 audience。请求体省略时等同空对象。
      *     register/tickets 共用数据库固定五分钟窗口，单设备 30、单账号 120、单组织 3000 次；超限 common.rate_limited。
      *     所有响应禁止缓存；公网经 HTTPS，内部 edge→IAM 传输沿现有可信 hop 规则。
      *     created 表示本次提交事务实际 INSERT 新设备 node 或将预留的系统端点首次 UPDATE 为已注册。幂等重试或并发落败均为 false，不重放历史 true。
      *     true 仅供认证 HTTPS 当前 device/node、当前真实请求 generation 一次初始化；完整验签 READY 确认 incarnation 并原子落完整 ledger 后才开放业务。
-     *     普通设备在 false 或缺 created 且无完整 ledger 时必须拒绝初始化。注册回包丢失或落盘未知时需重新登录取得新 device/node。
+     *     普通设备在 false 或缺 created 且无完整 ledger 时必须拒绝初始化。绑定安装后普通重登仍为原节点，账本丢失时需明确注销设备后再建立新节点。
      *     仅系统端点可凭当前 NodeControl 租约签发的首账本挑战恢复未完成的初始化。每次重租使上次未确认的挑战失效。
      *     完整验签 READY 和原子落盘后经同一受信通道一次确认，确认前不开放业务。确认后永久停止签发挑战，已有完整账本按原身份恢复，损坏或丢失仍须拒绝。
      *     created 不是授权令牌，不存为永久配置，不从缺目录/空 vault/零高水位/keyset 推断；不重置 local 或补造 operation 回执。
@@ -2416,7 +2417,12 @@ export interface components {
       };
     };
     /** Network register request */
-    'register.schema': Record<string, never>;
+    'register.schema': {
+      installation?: {
+        publicKey: string;
+        signature: string;
+      };
+    };
     /**
      * Network register result
      * @description Authenticated HTTPS registration result, not a signed network frame or authorization token. created describes only this call's final committed transaction; never replay a historical true. See README.md#https-register-initialization for the one-use initialization boundary.

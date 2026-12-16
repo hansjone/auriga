@@ -108,6 +108,8 @@ final class IamNetworkSources {
             && original.owner().toString().equals(row.fact().getOwnerUserId()),
         FORBIDDEN);
     var c = original.connection();
+    var endpoint =
+        NetworkDeviceHistory.successor(jdbc, original.owner(), original.device(), c.getNode());
     var connections =
         jdbc.query(
             "SELECT lookup_key,data::text FROM iam.network_ingress WHERE tenant_id=?"
@@ -125,8 +127,8 @@ final class IamNetworkSources {
             tenant(),
             c.getRealm(),
             c.getNode(),
-            original.device().toString(),
-            original.session().toString(),
+            endpoint == null ? original.device().toString() : endpoint.device().toString(),
+            endpoint == null ? original.session().toString() : endpoint.session(),
             Timestamp.from(clock.instant()),
             c.getIngress());
     check(connections.size() == 1, FORBIDDEN);
@@ -396,7 +398,7 @@ final class IamNetworkSources {
     check(c.equals(v.connection) && r.equals(v.registration), FORBIDDEN);
     check(v.deadline.getNano() == 0 && clock.instant().isBefore(v.deadline), VALIDATION_FAILED);
     var anchor = new Anchor(UuidV7.next(), null, c, v.owner, v.device, v.session);
-    ownership(anchor);
+    ownership(anchor, false);
     var rows =
         jdbc.query(
             "SELECT id,expires_at,data::text FROM iam.network_ingress WHERE tenant_id=? AND lookup_key=? FOR SHARE",
@@ -427,6 +429,10 @@ final class IamNetworkSources {
 
   /** Association checks only: expiry, revoked flags and policy do NOT gate a historical receipt. */
   private void ownership(Anchor a) {
+    ownership(a, true);
+  }
+
+  private void ownership(Anchor a, boolean allowHistorical) {
     if (SystemNetwork.owns(
         jdbc,
         a.connection().getRealm(),
@@ -449,10 +455,11 @@ final class IamNetworkSources {
         FORBIDDEN);
     var nodes =
         jdbc.query(
-            "SELECT n.account_id,n.device_id FROM iam.network_node n JOIN iam.network_realm r ON r.tenant_id=n.tenant_id WHERE n.tenant_id=? AND r.tenant_id=? AND n.node=? AND r.realm=? FOR SHARE OF n,r",
-            (rs, i) ->
-                a.owner().equals(rs.getObject(1, UUID.class))
-                    && a.device().equals(rs.getObject(2, UUID.class)),
+            "SELECT n.account_id,(n.device_id=? OR ? AND EXISTS(SELECT 1 FROM iam.network_previous_device h WHERE h.tenant_id=n.tenant_id AND h.node=n.node AND h.device_id=?)) FROM iam.network_node n JOIN iam.network_realm r ON r.tenant_id=n.tenant_id WHERE n.tenant_id=? AND r.tenant_id=? AND n.node=? AND r.realm=? FOR SHARE OF n,r",
+            (rs, i) -> a.owner().equals(rs.getObject(1, UUID.class)) && rs.getBoolean(2),
+            a.device(),
+            allowHistorical,
+            a.device(),
             tenant(),
             tenant(),
             new BigDecimal(a.connection().getNode()),
@@ -464,8 +471,14 @@ final class IamNetworkSources {
     return a != null
         && b != null
         && a.owner().equals(b.owner())
-        && a.device().equals(b.device())
-        && a.session().equals(b.session())
+        && NetworkDeviceHistory.sameInstallation(
+            jdbc,
+            a.owner(),
+            a.connection().getNode(),
+            a.device(),
+            a.session(),
+            b.device(),
+            b.session())
         && a.connection().getTenantId().equals(b.connection().getTenantId())
         && a.connection().getRealm().equals(b.connection().getRealm())
         && a.connection().getNode().equals(b.connection().getNode());

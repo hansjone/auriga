@@ -1,3 +1,8 @@
+import { readDeviceLedger } from '../../src/network/base-tools.js';
+import {
+  partition,
+  registeredPartition,
+} from '../../src/network/host/partitions.js';
 /* global Headers */
 import {
   installObservability,
@@ -53,7 +58,11 @@ import {
 async function fixture(t, extra = {}) {
   const { openConnectionRuntime } =
     await import('../../src/network/connection-runtime.js');
-  const { pair, payload, now: initialNow } = publicationFixture();
+  const {
+    pair,
+    payload,
+    now: initialNow,
+  } = extra.publication ?? publicationFixture();
   let clock = initialNow();
   const now = () => clock;
   if (extra.longTrust) {
@@ -104,6 +113,8 @@ async function fixture(t, extra = {}) {
   const controller = new AbortController();
   const prepared = {
     kind: 'device-connection',
+    ledgerScope: extra.ledgerScope,
+    migratePreferences: extra.migratePreferences,
     ...(extra.storageKey ? { storageKey: extra.storageKey } : {}),
     roots: testRoots,
     url: 'wss://network.example.com/',
@@ -391,6 +402,155 @@ test('a new device leaves the old ledger intact and cannot initialize a previous
     missing.runtime.start(),
     /connection ledger unavailable/,
   );
+});
+
+test('desktop registration preserves the original writer and offline history across logins', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'auriga-login-'));
+  t.after(() => nodeFs.rm(directory, { recursive: true, force: true }));
+  const claims = {
+    iss: 'https://example.com',
+    tid: 'tenant-fixture',
+    memberId: 'alice',
+    did: 'new-device',
+  };
+  const { iss, tid, memberId, did } = claims;
+  const ledgerScope = partition(iss, tid, memberId);
+  const oldKey = partition(iss, tid, 'device-fixture');
+  const storageKey = partition(iss, tid, did);
+  const address = { realm: '2', node: '64' };
+  const dir = join(directory, 'devices', oldKey, 'host');
+  const old = await openLedger({
+    store: createFileLedgerStore({ dir }),
+    identity: { tenant: tid, ...address, nodeIncarnation: 'inc-1' },
+    initialize: true,
+  });
+  await old.update(() => {});
+  const revision = old.peek().revision;
+  await old.close();
+  let migrated;
+  const publication = publicationFixture();
+  const conflict = await fixture(t, {
+    publication,
+    directory,
+    storageKey: oldKey,
+    ledgerScope,
+    registration: { created: false },
+    result: () => ({ status: 'recovery_conflict' }),
+    migratePreferences: async (owner) => {
+      migrated = owner;
+    },
+  });
+  await assert.rejects(conflict.runtime.start());
+  await conflict.runtime.close();
+  assert.equal(migrated, undefined);
+  assert.equal(conflict.runtime.preferenceOwner, undefined);
+  const upgrade = await fixture(t, {
+    publication,
+    migratePreferences: async (owner) => {
+      migrated = owner;
+    },
+    directory,
+    storageKey: oldKey,
+    ledgerScope,
+    registration: { created: false },
+  });
+  assert.equal(upgrade.runtime.preferenceOwner, undefined);
+  await upgrade.runtime.start();
+  const owner = upgrade.runtime.preferenceOwner;
+  assert.match(owner, /^desktop-node-[a-f0-9]{64}$/);
+  assert.equal(migrated, owner);
+  await upgrade.runtime.close();
+  assert.equal(upgrade.runtime.preferenceOwner, undefined);
+  const login = await fixture(t, {
+    migratePreferences: async () => assert.fail('cannot migrate another login'),
+    directory,
+    storageKey,
+    ledgerScope,
+    registration: { device: did, created: false },
+  });
+  await login.runtime.start();
+  assert.equal(login.runtime.status.connected, true);
+  assert.equal(login.runtime.preferenceOwner, owner);
+  await nodeFs.access(join(dir, 'ledger.lock'));
+  await assert.rejects(
+    nodeFs.access(
+      join(directory, 'devices', storageKey, 'host', 'ledger.json'),
+    ),
+    { code: 'ENOENT' },
+  );
+  const saved = await readDeviceLedger(directory, { claims });
+  assert.equal(saved.identity.node, address.node);
+  assert.ok(saved.revision >= revision);
+  assert.equal(
+    await readDeviceLedger(directory, {
+      claims: { ...claims, memberId: 'bob' },
+    }),
+    null,
+  );
+  const changed = await registeredPartition(
+    directory,
+    ledgerScope,
+    storageKey,
+    { ...address, node: '65' },
+  );
+  assert.equal(changed.key, storageKey);
+  await login.runtime.close();
+  await nodeFs.unlink(join(dir, 'ledger.json'));
+  const missing = await fixture(t, {
+    directory,
+    storageKey,
+    ledgerScope,
+    registration: { device: did, created: false },
+  });
+  await assert.rejects(
+    missing.runtime.start(),
+    /connection ledger unavailable/,
+  );
+});
+
+test('desktop logout retains local high water and previously registered session for the next login', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'auriga-relogin-'));
+  t.after(() => nodeFs.rm(directory, { recursive: true, force: true }));
+  const host = registrationHost(),
+    requests = [];
+  const options = {
+    directory,
+    ctx: host.ctx,
+    ledgerScope: 'desktop',
+    source: (request) => requests.push(request),
+    result: (_id, request) => ({
+      local_high_water: request.local_high_water,
+      registration_revision: request.registration_revision,
+    }),
+  };
+  const first = await fixture(t, { ...options, storageKey: 'a'.repeat(64) });
+  await first.runtime.start();
+  await waitFor(() => host.tools.has('auriga_network_join'), 'join available');
+  await host.tools
+    .get('auriga_network_join')
+    .execute({}, { agent: host.agent });
+  await waitFor(() => requests.length > 0, 'source pending');
+  first.controller.abort();
+  await first.runtime.close();
+  const saved = JSON.parse(
+    await readFile(
+      join(directory, 'devices', 'a'.repeat(64), 'host', 'ledger.json'),
+      'utf8',
+    ),
+  );
+  assert.equal(saved.sourceControl.entries['1'].stopped, false);
+  const count = requests.length;
+  const login = await fixture(t, {
+    ...options,
+    storageKey: 'b'.repeat(64),
+    registration: { created: false, device: 'device-next' },
+  });
+  await login.runtime.start();
+  await waitFor(() => requests.length > count, 'source reconciled');
+  assert.equal(login.sent[0].request.local_high_water, '1');
+  assert.equal(requests.at(-1).mode, 'reconcile');
+  assert.equal(requests.at(-1).operation_id, requests[0].operation_id);
+  await login.runtime.close();
 });
 
 function registrationHost() {
@@ -2871,6 +3031,13 @@ test('plugin actual entry resumes verified native device into official factory, 
   await login(source);
   const artifact = join(profile, 'broker');
   buildBroker(artifact);
+  const { Vault } = await import('../../../shell-auth/vault.mjs');
+  const installationVault = new Vault(
+    join(profile, 'installation'),
+    join(artifact, 'windows/shell-helper.exe'),
+  );
+  source.broker.vault.networkRegistration =
+    installationVault.networkRegistration.bind(installationVault);
   const isolatedBase = fileURLToPath(new URL('../../target/', import.meta.url));
   await mkdir(isolatedBase, { recursive: true });
   const isolated = await mkdtemp(join(isolatedBase, 'auth-k3-entry-'));

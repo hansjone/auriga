@@ -1,6 +1,6 @@
 /* global AbortSignal */
 import { open, constants } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { partition, offlinePartition } from './host/partitions.js';
 import { join } from 'node:path';
 import { openLedger } from './host/ledger.js';
 import { formatAddress } from './host/address.js';
@@ -61,9 +61,12 @@ export function connectionReason(error) {
 export async function readDeviceLedger(directory, credential) {
   if (!credential?.claims) return null;
   const c = credential.claims;
-  const key = createHash('sha256')
-    .update(JSON.stringify([c.iss, c.tid, c.did]))
-    .digest('hex');
+  const deviceKey = partition(c.iss, c.tid, c.did);
+  const { key, realm, node } = await offlinePartition(
+    directory,
+    partition(c.iss, c.tid, c.memberId),
+    deviceKey,
+  );
   let file;
   try {
     file = await open(
@@ -77,7 +80,10 @@ export async function readDeviceLedger(directory, credential) {
     // this read-only snapshot to dispatch or reconcile a submission.
     const root = JSON.parse(await file.readFile('utf8'));
     const saved = root?.version === 4 ? root.state : root;
-    if (saved.identity?.tenant !== c.tid)
+    if (
+      saved.identity?.tenant !== c.tid ||
+      (node && (saved.identity.node !== node || saved.identity.realm !== realm))
+    )
       throw new Error('local ledger ownership changed');
     const ledger = await openLedger({
       identity: saved.identity,

@@ -134,6 +134,7 @@ export function installSettings(
               createNetworkPreferences(
                 join(scoped.profileContext.dir, 'auriga-settings'),
                 () => networkControl?.()?.remoteAgentOwner,
+                !!desktop,
               ),
               watchCatalogs(scoped),
             ),

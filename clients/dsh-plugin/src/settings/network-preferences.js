@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
@@ -68,8 +68,12 @@ function validate(input) {
 
 /** The host supplies the verified device/member or system-node identity.
  * A cached settings page cannot transfer an opt-in across identity changes.
- * @param {string} directory @param {()=>string|undefined} [owner] */
-export function createNetworkPreferences(directory, owner = () => undefined) {
+ * @param {string} directory @param {()=>string|undefined} [owner] @param {boolean} [desktop] */
+export function createNetworkPreferences(
+  directory,
+  owner = () => undefined,
+  desktop = false,
+) {
   /** @param {string|undefined} who @param {string} revision */
   const consent = (who, revision) =>
     who
@@ -77,7 +81,14 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           .update(JSON.stringify(['remote-agent-v1', who, revision]))
           .digest('hex')
       : null;
-  const file = join(directory, 'network-preferences.json');
+  /** @param {string|undefined} who */
+  const path = (who) =>
+    join(
+      directory,
+      who && /^desktop-node-[a-f0-9]{64}$/.test(who)
+        ? who + '.json'
+        : 'network-preferences.json',
+    );
   // This is a stale-form fence only. It cannot opt the user into execution.
   /** @param {string|undefined} who @param {string} revision */
   const cardScope = (who, revision) =>
@@ -86,58 +97,115 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           .update(JSON.stringify(['remote-card-v1', who, revision]))
           .digest('hex')
       : null;
+  /** @param {string|undefined} who @param {{revision:string,receiveRevision:string,legacyAcceptNewConversations:boolean,preferences:NetworkPreferences}} value @param {number|undefined} since */
+  function encode(
+    who,
+    { revision, receiveRevision, legacyAcceptNewConversations, preferences },
+    since,
+  ) {
+    // Keep the legacy flag off on disk, including on downgrade.
+    // Keep the legacy preference object readable on downgrade. Never
+    // admit a card copied from another device, account or revision.
+    const { capabilities, ...legacy } = preferences;
+    return {
+      revision,
+      receiveRevision,
+      legacyAcceptNewConversations,
+      preferences: { ...legacy, receiveMessages: false },
+      ...(capabilities
+        ? { remoteCard: { scope: cardScope(who, revision), capabilities } }
+        : {}),
+      ...(preferences.receiveMessages
+        ? {
+            remoteAgent: {
+              version: 1,
+              scope: consent(who, receiveRevision),
+              since,
+            },
+          }
+        : {}),
+    };
+  }
+  /** @param {string} file @param {unknown} record */
+  async function publishAbsent(file, record) {
+    const temp = file + '.' + randomUUID();
+    try {
+      await writeFile(temp, JSON.stringify(record), {
+        mode: 0o600,
+        flag: 'wx',
+      });
+      try {
+        await link(temp, file);
+        return true;
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST')
+          return false;
+        throw error;
+      }
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+  /** @param {any} saved @param {string|undefined} who */
+  function decode(saved, who) {
+    if (typeof saved.revision !== 'string' || !saved.revision)
+      throw new Error('networkPreferencesUnavailable');
+    const receiveRevision = saved.receiveRevision ?? initialReceiveRevision;
+    if (
+      typeof receiveRevision !== 'string' ||
+      !/^[a-z0-9-]{1,64}$/.test(receiveRevision)
+    )
+      throw new Error('networkPreferencesUnavailable');
+    // The old preference was enabled even for users who never opted in.
+    const preferences = { ...saved.preferences };
+    const legacyAcceptNewConversations =
+      (saved.legacyAcceptNewConversations ??
+        preferences.acceptNewConversations) !== false;
+    delete preferences.acceptNewConversations;
+    const scope = cardScope(who, saved.revision);
+    preferences.capabilities =
+      scope && saved.remoteCard?.scope === scope
+        ? saved.remoteCard.capabilities
+        : '';
+    const grant = saved.remoteAgent;
+    const enabled =
+      !!who &&
+      grant?.version === 1 &&
+      grant.scope === consent(who, receiveRevision) &&
+      receiveRevision !== initialReceiveRevision &&
+      Number.isSafeInteger(grant.since) &&
+      grant.since > 0;
+    return {
+      revision: saved.revision,
+      receiveConsent: consent(who, saved.revision),
+      ...(enabled ? { consentSince: grant.since } : {}),
+      receiveRevision:
+        enabled || (!grant && !preferences.receiveMessages)
+          ? receiveRevision
+          : initialReceiveRevision,
+      legacyAcceptNewConversations,
+      preferences: validate({
+        ...preferences,
+        receiveMessages: enabled,
+      }),
+    };
+  }
   let tail = Promise.resolve();
   const load = async () => {
+    const who = owner();
+    if (desktop && (!who || path(who) === path(undefined)))
+      throw new Error('networkPreferencesUnavailable');
     try {
-      const saved = JSON.parse(await readFile(file, 'utf8'));
-      if (typeof saved.revision !== 'string' || !saved.revision)
-        throw new Error('networkPreferencesUnavailable');
-      const receiveRevision = saved.receiveRevision ?? initialReceiveRevision;
-      if (
-        typeof receiveRevision !== 'string' ||
-        !/^[a-z0-9-]{1,64}$/.test(receiveRevision)
-      )
-        throw new Error('networkPreferencesUnavailable');
-      // The old preference was enabled even for users who never opted in.
-      const preferences = { ...saved.preferences };
-      const legacyAcceptNewConversations =
-        (saved.legacyAcceptNewConversations ??
-          preferences.acceptNewConversations) !== false;
-      delete preferences.acceptNewConversations;
-      const who = owner();
-      const scope = cardScope(who, saved.revision);
-      preferences.capabilities =
-        scope && saved.remoteCard?.scope === scope
-          ? saved.remoteCard.capabilities
-          : '';
-      const grant = saved.remoteAgent;
-      const enabled =
-        !!who &&
-        grant?.version === 1 &&
-        grant.scope === consent(who, receiveRevision) &&
-        receiveRevision !== initialReceiveRevision &&
-        Number.isSafeInteger(grant.since) &&
-        grant.since > 0;
-      return {
-        revision: saved.revision,
-        receiveConsent: consent(who, saved.revision),
-        ...(enabled ? { consentSince: grant.since } : {}),
-        receiveRevision:
-          enabled || (!grant && !preferences.receiveMessages)
-            ? receiveRevision
-            : initialReceiveRevision,
-        legacyAcceptNewConversations,
-        preferences: validate({
-          ...preferences,
-          receiveMessages: enabled,
-        }),
-      };
+      const saved = JSON.parse(await readFile(path(who), 'utf8'));
+      if (owner() !== who) throw new Error('networkPreferencesConflict');
+      return decode(saved, who);
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT')
         throw error;
+      if (owner() !== who) throw new Error('networkPreferencesConflict');
       return {
         revision: '',
-        receiveConsent: consent(owner(), ''),
+        receiveConsent: consent(who, ''),
         receiveRevision: initialReceiveRevision,
         legacyAcceptNewConversations: true,
         preferences: { ...defaults },
@@ -146,6 +214,70 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
   };
   return {
     load,
+    /** Bootstrap an existing device's verified, explicitly scoped opt-in
+     * once. Publish atomically without replacing a newer opt-out.
+     * @param {string} legacyOwner */
+    async migrateDesktop(legacyOwner) {
+      const who = owner();
+      const file = path(who);
+      if (!who || file === path(undefined)) throw new Error('invalidSettings');
+      const legacy = path(undefined);
+      let raw;
+      try {
+        raw = await readFile(legacy, 'utf8');
+      } catch (error) {
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT')
+          return;
+        throw error;
+      }
+      const record = JSON.parse(raw);
+      // Require positive attribution of every scoped field. Never import
+      // defaults from an unowned file or discard another account's grant.
+      const old = decode(record, legacyOwner);
+      if (
+        (!old.preferences.receiveMessages && !old.preferences.capabilities) ||
+        (record.remoteAgent && !old.preferences.receiveMessages) ||
+        (record.remoteCard &&
+          record.remoteCard.scope !== cardScope(legacyOwner, old.revision))
+      )
+        return;
+      if (owner() !== who) throw new Error('networkPreferencesConflict');
+      const claim = legacy + '.' + randomUUID();
+      await rename(legacy, claim);
+      let consumed = false;
+      try {
+        if ((await readFile(claim, 'utf8')) !== raw || owner() !== who)
+          throw new Error('networkPreferencesConflict');
+        // Retire both the opt-in and the stale form before publishing the
+        // migrated grant. A downgrade or a lost node file cannot replay it.
+        const retired = await publishAbsent(
+          legacy,
+          encode(
+            undefined,
+            {
+              ...old,
+              revision: randomUUID(),
+              receiveRevision: initialReceiveRevision,
+              preferences: {
+                ...old.preferences,
+                receiveMessages: false,
+                capabilities: '',
+              },
+            },
+            undefined,
+          ),
+        );
+        consumed = true;
+        if (retired)
+          await publishAbsent(file, encode(who, old, old.consentSince));
+      } finally {
+        if (!consumed)
+          await link(claim, legacy).catch((error) => {
+            if (error.code !== 'EEXIST') throw error;
+          });
+        await rm(claim, { force: true });
+      }
+    },
     /** @param {{revision:string,receiveConsent:string|null}} saved */
     formRevision(saved) {
       const who = owner();
@@ -221,27 +353,9 @@ export function createNetworkPreferences(directory, owner = () => undefined) {
           legacyAcceptNewConversations: before.legacyAcceptNewConversations,
           preferences,
         };
-        // Keep the legacy flag off on disk, including on downgrade.
-        // Keep the legacy preference object readable on downgrade. Never
-        // admit a card copied from another device, account or revision.
-        const { capabilities, ...legacy } = preferences;
-        const saved = {
-          ...result,
-          preferences: { ...legacy, receiveMessages: false },
-          ...(capabilities
-            ? { remoteCard: { scope: cardScope(who, revision), capabilities } }
-            : {}),
-          ...(preferences.receiveMessages
-            ? {
-                remoteAgent: {
-                  version: 1,
-                  scope: consent(who, receiveRevision),
-                  since,
-                },
-              }
-            : {}),
-        };
+        const saved = encode(who, result, since);
         await mkdir(directory, { recursive: true });
+        const file = path(who);
         const temp = file + '.' + result.revision;
         try {
           await writeFile(temp, JSON.stringify(saved), {
