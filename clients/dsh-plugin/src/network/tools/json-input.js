@@ -10,6 +10,17 @@ import { encoding } from '../../generated/network/contract.js';
  * @returns {unknown}
  */
 export function snapshotInput(input) {
+  return detach(input, false);
+}
+
+/** Only the workflow facade accepts arrays. Never relax the wire send input.
+ * @param {unknown} input */
+export function snapshotWorkflow(input) {
+  return detach(input, true);
+}
+
+/** @param {unknown} input @param {boolean} arrays */
+function detach(input, arrays) {
   let values = 0;
   /** @param {unknown} value @param {number} depth @returns {unknown} */
   function visit(value, depth) {
@@ -27,7 +38,18 @@ export function snapshotInput(input) {
     if (Array.isArray(value)) {
       if (value.length > encoding.maxArrayItems)
         throw new HostSeamError('network.quota_exceeded');
-      // The send schema has no array fields; reject without reading accessors.
+      if (
+        arrays &&
+        value.length <= 8 &&
+        Reflect.ownKeys(value).length === value.length + 1
+      ) {
+        return Array.from({ length: value.length }, (_, i) => {
+          const item = Object.getOwnPropertyDescriptor(value, i);
+          if (!item?.enumerable || !('value' in item))
+            throw new HostSeamError('network.protocol_error');
+          return visit(item.value, depth + 1);
+        });
+      }
       throw new HostSeamError('network.protocol_error');
     }
     if (![Object.prototype, null].includes(Object.getPrototypeOf(value)))

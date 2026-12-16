@@ -2,7 +2,16 @@
 import { remoteParameters } from '../network/remote/manager.js';
 import { attachmentInput } from '../network/remote/artifacts.js';
 import { formatAddress, parseAddressText } from '../network/host/address.js';
-import { snapshotInput } from '../network/tools/json-input.js';
+import {
+  registerWorkflow,
+  workflow,
+  workflowPlan,
+  workflowReply,
+} from '../network/tools/agent-workflow.js';
+import {
+  snapshotInput,
+  snapshotWorkflow,
+} from '../network/tools/json-input.js';
 import { executionSession } from './task-context.js';
 import { fail } from './protocol.js';
 
@@ -110,7 +119,7 @@ export function installSharedMessageTool(
       }),
     };
   }
-  return ctx.tools.register({
+  const legacy = {
     name: 'auriga_send_message',
     description:
       '共享成员使用已授权的完整会话地址，双方须开启接收网络消息。' +
@@ -121,22 +130,73 @@ export function installSharedMessageTool(
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, execution) {
-      const request = detach(args);
+      return dispatch(detach(args), execution);
+    },
+  };
+  async function dispatch(request, execution) {
+    const id = executionSession(ctx, execution);
+    execution.signal?.throwIfAborted();
+    const owner = messaging ?? ctx.aurigaShared?.messaging;
+    if (!owner?.remoteFor) fail('common.unavailable');
+    const remote = await owner.remoteFor(id);
+    if (executionSession(ctx, execution) !== id || execution.signal?.aborted)
+      fail();
+    const result = await remote.execute(request, execution, send);
+    if (
+      executionSession(ctx, execution) !== id ||
+      execution.signal?.aborted ||
+      (await owner.remoteFor(id)) !== remote
+    )
+      fail();
+    return result;
+  }
+  return registerWorkflow(
+    ctx.tools,
+    legacy,
+    async (name, raw, execution) => {
+      const input = snapshotWorkflow(raw);
       const id = executionSession(ctx, execution);
-      execution.signal?.throwIfAborted();
       const owner = messaging ?? ctx.aurigaShared?.messaging;
       if (!owner?.remoteFor) fail('common.unavailable');
       const remote = await owner.remoteFor(id);
-      if (executionSession(ctx, execution) !== id || execution.signal?.aborted)
-        fail();
-      const result = await remote.execute(request, execution, send);
-      if (
-        executionSession(ctx, execution) !== id ||
-        execution.signal?.aborted ||
-        (await owner.remoteFor(id)) !== remote
-      )
-        fail();
+      const grant = remote.version();
+      const check = async () => {
+        if (
+          !grant ||
+          executionSession(ctx, execution) !== id ||
+          execution.signal?.aborted ||
+          (await owner.remoteFor(id)) !== remote ||
+          remote.version() !== grant
+        )
+          fail();
+      };
+      const result = await workflow(
+        name,
+        input,
+        async (request) => {
+          await check();
+          // Only the facade synthesizes this precondition; it is not a public address field.
+          const {
+            expectedRoundId,
+            [workflowPlan]: plan,
+            [workflowReply]: reply,
+            ...rest
+          } = request;
+          const validated = detach(rest);
+          if (plan) validated[workflowPlan] = plan;
+          if (reply) validated[workflowReply] = reply;
+          return remote.execute(
+            expectedRoundId ? { ...validated, expectedRoundId } : validated,
+            execution,
+            send,
+          );
+        },
+        undefined,
+        execution.callId,
+      );
+      await check();
       return result;
     },
-  });
+    false,
+  );
 }

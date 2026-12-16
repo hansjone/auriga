@@ -1371,8 +1371,11 @@ export async function openConnectionRuntime(options) {
           !!capability &&
           capability === messagingCapability,
         snapshot: async () => (await authorized()).snapshot(),
-        remoteTasks: async (/** @type {any} */ input) => {
-          const result = await (await authorized()).remoteTasks(input);
+        remoteTasks: async (
+          /** @type {any} */ input,
+          /** @type {AbortSignal|undefined} */ signal = undefined,
+        ) => {
+          const result = await (await authorized()).remoteTasks(input, signal);
           await authorized();
           return result;
         },

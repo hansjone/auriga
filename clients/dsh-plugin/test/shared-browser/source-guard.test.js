@@ -38,6 +38,10 @@ test('AUTH-K 托管任务只开放查询、附件、中止、插话、续聊和�
   for (const [before, after] of [
     ["return 'session/cancel'", "return 'session/page'"],
     ["return 'session/prompt'", "return 'session/page'"],
+    ["action === 'summary'", "action === 'history'"],
+    ["action === 'detail'", "action === 'details'"],
+    ["input.side === 'worker'", "input.side !== 'worker'"],
+    ["'action,sessionId,side,taskId'", "'action,sessionId,taskId'"],
     ["'action,sessionId'", "'action, sessionId'"],
     ["'action,roundId,sessionId,taskId'", "'action,sessionId,taskId'"],
     [

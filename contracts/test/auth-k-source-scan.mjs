@@ -162,7 +162,8 @@ function checkRemoteAction(files, reject) {
     "import{fail}from'./protocol.js';exportfunctionremoteAction(input){",
     "const{sessionId,action,taskId,roundId}=input??{};constkeys=Object.keys(input??{}).sort().join(',');",
     "if(typeofsessionId!=='string'||!sessionId)fail('common.validation_failed');",
-    "if(action==='list'&&keys==='action,sessionId')return'session/page';",
+    "if((action==='list'||action==='summary')&&keys==='action,sessionId')return'session/page';",
+    "if(action==='detail'&&keys==='action,sessionId,side,taskId'&&typeoftaskId==='string'&&taskId&&(input.side==='parent'||input.side==='worker'))return'session/page';",
     "if(typeoftaskId!=='string'||!taskId||typeofroundId!=='string'||!roundId)fail('common.validation_failed');",
     "if(action==='cancel'&&keys==='action,roundId,sessionId,taskId')return'session/cancel';",
     "if(action==='download'&&keys==='action,artifactId,roundId,sessionId,taskId'&&typeofinput.artifactId==='string'&&/^[a-f0-9]{64}$/.test(input.artifactId))return'session/page';",
@@ -176,7 +177,7 @@ function checkRemoteAction(files, reject) {
     createHash('sha256')
       .update(source.replaceAll('\r\n', '\n'))
       .digest('hex') !==
-    '0bcc55ae339f45a5bb61e55a483274424b4deb6b5950161192bde28b3770ccf5'
+    'b2d3b2ecb8c20730c5218fd93d99cdce96c98eb7216d767158e5957b9fe0f4ff'
   )
     reject();
 }
