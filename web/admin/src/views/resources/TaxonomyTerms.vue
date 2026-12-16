@@ -295,6 +295,7 @@ async function submit() {
     <p v-if="!visible.length" class="empty">{{ t('noneFound') }}</p>
     <AdminPagination
       v-model:page-size="pageSize"
+      :total="matches.length"
       :page="page"
       :page-size-label="t('pageSize')"
       :previous-label="t('previous')"

@@ -825,7 +825,7 @@ it('offers relay keys by member name and queries the selected key', async () => 
   vi.mocked(orgApi.listMembers).mockResolvedValue({
     items: [{ id: p.id, displayName: '张三' }],
   } as unknown as Awaited<ReturnType<typeof orgApi.listMembers>>);
-  vi.mocked(relayApi.usage).mockResolvedValue({ items: [] });
+  vi.mocked(relayApi.usage).mockResolvedValue({ items: [], total: 0 });
   const w = mount(UsageView, { global });
   await flushPromises();
   expect(w.get('[name="usageTarget"]').text()).toContain('张三');
@@ -840,6 +840,7 @@ it('offers relay keys by member name and queries the selected key', async () => 
     expect.any(AbortSignal),
   );
   expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('0');
+  expect(w.text()).toContain('共 0 条 · 共 0 页');
   w.unmount();
 });
 it('queries usage immediately for a key linked from the key list', async () => {

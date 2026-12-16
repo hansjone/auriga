@@ -3427,7 +3427,7 @@ export interface components {
       categoryOptions?: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogCategoryOption'][];
       items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage'][];
       nextCursor?: string;
-      /** @description Total matching packages when page mode is used. */
+      /** @description Total matching packages in page mode or an administrator cursor window. */
       total?: number;
       /** @description Distinct selectable tags across all visible pages of the selected kind and category in page mode, independent of search and the active tag. */
       tagOptions?: {
@@ -3810,6 +3810,8 @@ export interface components {
     };
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersionPage: {
       items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion'][];
+      /** Format: int64 */
+      total?: number;
       nextCursor?: string;
     };
     ShellAuthOutput_UnifiedListResourceVersions: {
@@ -4172,6 +4174,8 @@ export interface components {
     };
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReviewPage: {
       items: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_UnifiedReview'][];
+      /** Format: int64 */
+      total?: number;
       nextCursor?: string;
     };
     ShellAuthOutput_UnifiedGovernanceListReview: {

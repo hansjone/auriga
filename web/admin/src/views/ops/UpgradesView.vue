@@ -8,7 +8,8 @@ import {
   ElOption,
 } from 'element-plus';
 import type { Instance } from '../../admin/api';
-import { adminApi } from '../../admin/api';
+import AdminPageSummary from '../../admin/ui/AdminPageSummary.vue';
+import { adminApi, INSTANCE_PAGE_SIZE } from '../../admin/api';
 import { runtimeApi, type RuntimeCatalog } from '../../admin/runtimeApi';
 import { useAdminI18n } from '../../admin/messages';
 import { orgError } from '../../admin/useOrgActions';
@@ -44,6 +45,7 @@ function askUpgrade() {
 
 const catalog = shallowRef<RuntimeCatalog>();
 const instances = shallowRef<Instance[]>([]);
+const total = ref<number>();
 const cursor = ref<string>();
 const loading = ref(false);
 const error = ref('');
@@ -54,6 +56,7 @@ async function load(next = false) {
   if (loading.value) return;
   loading.value = true;
   error.value = '';
+  total.value = undefined;
   instanceError.value = '';
   if (!next) {
     catalog.value = undefined;
@@ -86,6 +89,7 @@ async function load(next = false) {
         );
         if (alive) {
           instances.value = result.items;
+          total.value = result.total;
           cursor.value = result.nextCursor;
         }
       } catch (e) {
@@ -250,6 +254,11 @@ onBeforeUnmount(() => {
           ></ElTableColumn
         >
       </ElTable>
+      <AdminPageSummary
+        v-if="canInstances"
+        :total="total"
+        :page-size="INSTANCE_PAGE_SIZE"
+      />
       <ElButton v-if="cursor" :disabled="loading" @click="load(true)">{{
         t('next')
       }}</ElButton>

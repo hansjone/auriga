@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createAurigaI18n, type Member } from '@auriga/shared';
 import ElementPlus from 'element-plus';
+import AdminPagination from '../src/admin/ui/AdminPagination.vue';
 import RolesView from '../src/views/RolesView.vue';
 import { apiClient, bindApiRouter } from '../src/api';
 import {
@@ -712,7 +713,11 @@ describe('binding workflows and permission separation', () => {
     intercept = (path) =>
       path === first
         ? Promise.resolve(
-            json({ items: [binding()], nextCursor: 'opaque+/cursor' }),
+            json({
+              items: [binding()],
+              total: 42,
+              nextCursor: 'opaque+/cursor',
+            }),
           )
         : path.includes('cursor=opaque%2B%2Fcursor')
           ? Promise.resolve(
@@ -726,6 +731,7 @@ describe('binding workflows and permission separation', () => {
     await render();
     await click('详情');
     await click('授权绑定');
+    expect(wrapper!.getComponent(AdminPagination).props('total')).toBe(42);
     await click('下一页');
     expect(calls.at(-1)!.path).toBe(`${first}&cursor=opaque%2B%2Fcursor`);
     await click('上一页');
@@ -735,7 +741,11 @@ describe('binding workflows and permission separation', () => {
     intercept = (path) =>
       path === `${base}/members?status=active&limit=20`
         ? Promise.resolve(
-            json({ items: [member], nextCursor: 'candidate+/cursor' }),
+            json({
+              items: [member],
+              total: 25,
+              nextCursor: 'candidate+/cursor',
+            }),
           )
         : path.includes('cursor=candidate%2B%2Fcursor')
           ? Promise.resolve(
@@ -747,6 +757,9 @@ describe('binding workflows and permission separation', () => {
     await click('授权绑定');
     await click('授予角色');
     await click('读取授权候选');
+    expect(
+      wrapper!.findAllComponents(AdminPagination).at(-1)!.props('total'),
+    ).toBe(25);
     const next = wrapper!
       .findAll('button')
       .filter(

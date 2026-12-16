@@ -1064,6 +1064,8 @@ export interface operations {
           'application/json': {
             items: components['schemas']['Member'][];
             nextCursor?: string;
+            /** Format: int64 */
+            total?: number;
           };
         };
       };
@@ -1378,6 +1380,8 @@ export interface operations {
           'application/json': {
             items: components['schemas']['Member'][];
             nextCursor?: string;
+            /** Format: int64 */
+            total?: number;
           };
         };
       };
@@ -1597,6 +1601,8 @@ export interface operations {
           'application/json': {
             items: components['schemas']['RoleBinding'][];
             nextCursor?: string;
+            /** Format: int64 */
+            total?: number;
           };
         };
       };
@@ -1945,6 +1951,8 @@ export interface operations {
           'application/json': {
             items: components['schemas']['Invitation'][];
             nextCursor?: string;
+            /** Format: int64 */
+            total?: number;
           };
         };
       };

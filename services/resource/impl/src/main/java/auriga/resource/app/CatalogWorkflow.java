@@ -885,6 +885,19 @@ public final class CatalogWorkflow {
                       + " LIMIT :limit",
                   a);
           var result = JSON.createObjectNode();
+          if (actor.isAdminContext())
+            result.put(
+                "total",
+                number(
+                    db.row(
+                        "SELECT COUNT(*) AS total FROM "
+                            + from
+                            + where
+                            + " AND "
+                            + id
+                            + "<=:ceiling",
+                        a),
+                    "total"));
           var items = result.putArray("items");
           var window = rows.subList(0, Math.min(limit, rows.size()));
           boolean packagePage = p == null && phase == null;

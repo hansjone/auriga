@@ -111,6 +111,13 @@ it('loads rules after the parent finishes loading the main distribution page', a
   await view.setProps({ disabled: false });
   await flushPromises();
   expect(api.assignments).toHaveBeenCalledTimes(1);
+  expect(api.assignments).toHaveBeenCalledWith(
+    undefined,
+    20,
+    'plugin',
+    undefined,
+    undefined,
+  );
   expect(view.get('[data-testid="assignment-detail"]').text()).toBe('p');
 });
 it('uses the exact rule revision to remove, preserves retry fingerprint, then requires refresh on conflict', async () => {

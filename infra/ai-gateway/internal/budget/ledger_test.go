@@ -446,17 +446,17 @@ func TestRLSAndUsagePage(t *testing.T) {
 		finish(t, l, dispatch(t, l, admit(t, l, snap, "")), snap, 1, 1)
 	}
 	page, err := l.ListUsage(t.Context(), snap.Admission.TenantId, snap.Admission.AccountId, 2, "")
-	if err != nil || len(page.Items) != 2 || page.NextCursor == nil {
+	if err != nil || len(page.Items) != 2 || page.NextCursor == nil || page.Total == nil || *page.Total != 3 {
 		t.Fatalf("first page %+v %v", page, err)
 	}
 	last, err := l.ListUsage(t.Context(), snap.Admission.TenantId, snap.Admission.AccountId, 2, *page.NextCursor)
-	if err != nil || len(last.Items) != 1 || last.NextCursor != nil || last.Items[0].RequestId == page.Items[1].RequestId {
+	if err != nil || len(last.Items) != 1 || last.NextCursor != nil || last.Total == nil || *last.Total != 3 || last.Items[0].RequestId == page.Items[1].RequestId {
 		t.Fatalf("last page %+v %v", last, err)
 	}
 	_, err = l.ListUsage(t.Context(), id(t), snap.Admission.AccountId, 2, *page.NextCursor)
 	wantCode(t, err, "common.validation_failed")
 	other, err := l.ListUsage(t.Context(), snap.Admission.TenantId, id(t), 10, "")
-	if err != nil || len(other.Items) != 0 {
+	if err != nil || len(other.Items) != 0 || other.Total == nil || *other.Total != 0 {
 		t.Fatal("owner leak")
 	}
 	otherTenant := id(t)

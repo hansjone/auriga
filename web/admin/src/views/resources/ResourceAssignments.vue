@@ -11,7 +11,6 @@ import {
   ElDropdownMenu,
   ElDropdownItem,
   ElMessage,
-  ElTooltip,
 } from 'element-plus';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
@@ -73,6 +72,7 @@ const advancedOpen = ref(false);
 
 const pageSize = ref(20);
 const cursor = ref<string>();
+const total = ref<number>();
 const next = ref<string>();
 const history = ref<(string | undefined)[]>([]);
 
@@ -236,11 +236,19 @@ async function load(c?: string, direction?: 'next' | 'previous', soft = false) {
     drawerOpen.value = false;
     items.value = [];
   }
+  total.value = undefined;
   next.value = undefined;
   try {
-    const page = await api.assignments(c, pageSize.value);
+    const page = await api.assignments(
+      c,
+      pageSize.value,
+      props.kind,
+      filterScope.value || undefined,
+      filterMode.value || undefined,
+    );
     if (!alive || e !== epoch) return;
     items.value = page.items.filter((r) => r.identity.kind === props.kind);
+    total.value = page.total;
     next.value = page.nextCursor;
     if (direction === 'next') history.value.push(cursor.value);
     if (direction === 'previous') history.value.pop();
@@ -254,6 +262,12 @@ async function load(c?: string, direction?: 'next' | 'previous', soft = false) {
   } finally {
     if (alive && e === epoch) loading.value = false;
   }
+}
+
+function changeFilters() {
+  history.value = [];
+  cursor.value = undefined;
+  void load();
 }
 
 async function changePageSize(size: number) {
@@ -493,6 +507,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
           :placeholder="t('filterScope')"
           style="width: 140px"
           data-testid="assignment-filter-scope"
+          @change="changeFilters"
         >
           <ElOption v-for="s in scopes" :key="s" :label="t(s)" :value="s" />
         </ElSelect>
@@ -503,12 +518,10 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
           :placeholder="t('filterMode')"
           style="width: 160px"
           data-testid="assignment-filter-mode"
+          @change="changeFilters"
         >
           <ElOption v-for="m in modes" :key="m" :label="t(m)" :value="m" />
         </ElSelect>
-        <ElTooltip :content="t('filterPageOnlyHint')" placement="top">
-          <span class="assignment-filter-note">{{ t('filterPageOnly') }}</span>
-        </ElTooltip>
       </template>
       <template #actions>
         <ElButton
@@ -682,11 +695,12 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
         :loading="locked || loading"
         :can-previous="!!history.length"
         :can-next="!!next"
-        :item-count="items.length"
+        :total="total"
+        :item-count="displayed.length"
         :page="pageIndex"
         :page-size="pageSize"
         :page-size-options="[10, 20, 50, 100]"
-        :summary="t('pageItems', { count: String(items.length) })"
+        :summary="t('pageItems', { count: String(displayed.length) })"
         :page-size-label="t('pageSize')"
         :page-label="t('pageNumber', { page: String(pageIndex) })"
         :previous-label="t('previous')"
@@ -995,13 +1009,6 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
 .assignment-panel {
   display: grid;
   gap: 12px;
-}
-.assignment-filter-note {
-  color: var(--auriga-muted);
-  font-size: var(--admin-font-xs, 12px);
-  align-self: center;
-  cursor: help;
-  border-bottom: 1px dotted var(--auriga-border);
 }
 .assignment-scope-cell {
   display: grid;

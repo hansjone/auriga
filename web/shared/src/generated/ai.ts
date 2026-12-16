@@ -564,6 +564,12 @@ export interface components {
       items: components['schemas']['Usage'][];
       nextCursor?: string;
     };
+    RelayUsagePage: {
+      items: components['schemas']['Usage'][];
+      /** Format: int64 */
+      total?: number;
+      nextCursor?: string;
+    };
     ModelList: {
       /** @constant */
       object: 'list';
@@ -3930,7 +3936,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['UsagePage'];
+          'application/json': components['schemas']['RelayUsagePage'];
         };
       };
       /** @description common.validation_failed */

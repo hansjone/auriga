@@ -41,6 +41,7 @@ const {
   canWrite,
   history,
   nextCursor,
+  total,
   load,
   select,
   close,
@@ -238,6 +239,7 @@ async function changePageSize(size: number) {
       :loading="pageLocked"
       :can-previous="!!history.length"
       :can-next="!!nextCursor"
+      :total="total"
       :item-count="items.length"
       :page="pageIndex"
       :page-size="pageSize"

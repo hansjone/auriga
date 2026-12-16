@@ -688,6 +688,7 @@ const filteredCatalogItems = computed(() => {
 async function changeBindingPageSize(size: number) {
   if (size === bindingPageSize.value) return;
   bindingPageSize.value = size;
+  if (subjectType.value === 'member') clearCandidates();
   bindings.clear();
   await bindings.load();
 }
@@ -1118,6 +1119,7 @@ async function confirm() {
             :loading="disabled || bindingLoading"
             :can-previous="!!bindingHistory.length"
             :can-next="!!bindingNext"
+            :total="bindings.total.value"
             :item-count="bindingItems.length"
             :page="bindingHistory.length + 1"
             :page-size="bindingPageSize"
@@ -1185,25 +1187,31 @@ async function confirm() {
                 :disabled="disabled || candidateLoading || !!candidateError"
                 style="width: 100%; margin-bottom: 8px"
               />
+              <AdminPagination
+                v-if="subjectType === 'member'"
+                :loading="disabled || candidateLoading"
+                :can-previous="!!candidateHistory.length"
+                :can-next="!!candidateNext"
+                :item-count="candidateItems.length"
+                :page="candidateHistory.length + 1"
+                :page-size="bindingPageSize"
+                :show-page-size="false"
+                :total="candidates.total.value"
+                :summary="
+                  t('pageItems', { count: String(candidateItems.length) })
+                "
+                :previous-label="t('previous')"
+                :next-label="t('next')"
+                @previous="
+                  subjectId = '';
+                  candidates.previous();
+                "
+                @next="
+                  subjectId = '';
+                  candidates.next();
+                "
+              />
               <div style="display: flex; gap: 8px; flex-wrap: wrap">
-                <ElButton
-                  :disabled="
-                    disabled || candidateLoading || !candidateHistory.length
-                  "
-                  @click="
-                    subjectId = '';
-                    candidates.previous();
-                  "
-                  >{{ t('previous') }}</ElButton
-                >
-                <ElButton
-                  :disabled="disabled || candidateLoading || !candidateNext"
-                  @click="
-                    subjectId = '';
-                    candidates.next();
-                  "
-                  >{{ t('next') }}</ElButton
-                >
                 <ElButton
                   type="primary"
                   :disabled="

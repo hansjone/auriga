@@ -23,6 +23,7 @@ const org = '/api/org/v1';
 const id = encodeURIComponent;
 const mergePatch = { 'Content-Type': 'application/merge-patch+json' };
 
+export const INSTANCE_PAGE_SIZE = 50;
 export const adminApi = {
   membership: () => apiClient.get<Membership>(`${org}/me`),
   headquartersAccess: () =>
@@ -43,7 +44,7 @@ export const adminApi = {
   drainNode: (nodeId: string) =>
     apiClient.post<Node>(`${workspace}/admin/nodes/${id(nodeId)}/drain`),
   instances: (cursor?: string) => {
-    const query = new URLSearchParams({ limit: '50' });
+    const query = new URLSearchParams({ limit: String(INSTANCE_PAGE_SIZE) });
     if (cursor) query.set('cursor', cursor);
     return apiClient.get<InstanceList>(`${workspace}/admin/instances?${query}`);
   },

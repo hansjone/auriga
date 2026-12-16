@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPageSummary from '../../admin/ui/AdminPageSummary.vue';
 import {
   computed,
   nextTick,
@@ -50,6 +51,7 @@ const kind = ref<'accountId' | 'keyId'>('accountId'),
   loading = ref(false),
   error = ref(''),
   snapshot = ref(''),
+  total = ref<number>(),
   next = ref<string>(),
   verify = ref(false);
 let generation = 0,
@@ -59,6 +61,7 @@ function reset() {
   generation++;
   controller?.abort();
   rows.value = [];
+  total.value = undefined;
   next.value = undefined;
   snapshot.value = '';
   error.value = '';
@@ -88,6 +91,7 @@ watch(
 );
 onMounted(async () => {
   rows.value = [];
+  total.value = undefined;
   const preset = typeof route.query.key === 'string' ? route.query.key : '';
   await Promise.all([
     relayApi
@@ -128,6 +132,7 @@ async function query(cursor?: string) {
   error.value = '';
   verify.value = false;
   rows.value = [];
+  total.value = undefined;
   snapshot.value = '';
   next.value = undefined;
   try {
@@ -140,6 +145,7 @@ async function query(cursor?: string) {
     const result = await relayApi.usage(kind.value, value, cursor, signal);
     if (alive && version === generation) {
       rows.value = result.items;
+      total.value = result.total;
       next.value = result.nextCursor;
       snapshot.value = new Date().toISOString();
     }
@@ -255,6 +261,7 @@ async function verifyAndQuery() {
           <UsageSummary :rows="rows" />
           <UsageRecords :rows="rows" :member-name="members.memberName" />
         </template>
+        <AdminPageSummary :total="total" :page-size="50" />
         <ElButton v-if="next" :disabled="loading" @click="query(next)">
           {{ t('next') }}
         </ElButton>

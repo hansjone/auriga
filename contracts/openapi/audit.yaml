@@ -445,6 +445,7 @@
                       'type': 'array',
                       'items': { '$ref': '#/components/schemas/AuditEvent' },
                     },
+                  'total': { 'type': 'integer', 'format': 'int64', 'minimum': 0 },
                   'nextCursor': { 'type': ['string', 'null'] },
                 },
             },

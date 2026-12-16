@@ -7,7 +7,10 @@ import { opsRuntimeApi } from '../src/admin/opsRuntimeApi';
 import BackupsView from '../src/views/ops/BackupsView.vue';
 import UpgradesView from '../src/views/ops/UpgradesView.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
-vi.mock('../src/admin/api', () => ({ adminApi: { membership: vi.fn() } }));
+vi.mock('../src/admin/api', () => ({
+  INSTANCE_PAGE_SIZE: 50,
+  adminApi: { membership: vi.fn() },
+}));
 vi.mock('../src/admin/opsRuntimeApi', () => ({
   opsRuntimeApi: {
     upgrades: vi.fn(),

@@ -3645,6 +3645,8 @@ export interface operations {
           'application/json': {
             items: components['schemas']['Instance'][];
             nextCursor?: string;
+            /** Format: int64 */
+            total?: number;
           };
         };
       };

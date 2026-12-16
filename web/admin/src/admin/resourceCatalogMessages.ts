@@ -41,9 +41,6 @@ export const catalogMessages = {
     emptyAssignmentFilterPage: '本页没有符合筛选条件的分发规则。',
     filterScope: '目标范围',
     filterMode: '治理方式',
-    filterPageOnly: '仅筛选本页',
-    filterPageOnlyHint:
-      '范围与治理方式筛选仅作用于本页结果；服务端暂无按条件查询。',
     distributionRecordsHint:
       '登记记录不等于安装成功，最终状态以服务端回报为准。',
     distributeRegisterNote: '本操作为登记精确版本选择，不等于节点已安装成功。',
@@ -541,9 +538,6 @@ export const catalogMessages = {
       'No distribution rules on this page match the current filters.',
     filterScope: 'Target scope',
     filterMode: 'Governance mode',
-    filterPageOnly: 'This page only',
-    filterPageOnlyHint:
-      'Scope and mode filters apply to the current page only; the API has no server-side query.',
     distributionRecordsHint:
       'Registration is not installation success; server reports remain authoritative.',
     distributeRegisterNote:

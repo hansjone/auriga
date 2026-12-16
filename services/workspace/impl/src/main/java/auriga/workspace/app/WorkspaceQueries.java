@@ -19,34 +19,57 @@ public final class WorkspaceQueries {
   }
 
   public List<Instance> instances(UUID owner, UUID node, String phase, int limit, String cursor) {
+    return instancePage(owner, node, phase, limit, cursor).getItems();
+  }
+
+  public ListInstances200Response instancePage(
+      UUID owner, UUID node, String phase, int limit, String cursor) {
     if (limit < 1 || limit > 200) throw new AurigaException(CommonErrors.VALIDATION_FAILED);
-    UUID after = null;
+    final UUID after;
     try {
-      if (cursor != null && !cursor.isBlank()) after = UUID.fromString(cursor);
+      after = cursor == null || cursor.isBlank() ? null : UUID.fromString(cursor);
     } catch (IllegalArgumentException e) {
       throw new AurigaException(CommonErrors.VALIDATION_FAILED);
     }
-    final UUID key = after;
     return service.store.tx(
-        () ->
-            service
-                .store
-                .jdbc
-                .queryForList(
-                    "SELECT * FROM instance WHERE tenant_id=? AND NOT deleted AND (?::uuid IS NULL OR owner_id=?) AND (?::uuid IS NULL OR node_id=?) AND (?::text IS NULL OR phase=?) AND (?::uuid IS NULL OR id>?) ORDER BY id LIMIT ?",
-                    service.store.tenant(),
-                    owner,
-                    owner,
-                    node,
-                    node,
-                    phase,
-                    phase,
-                    key,
-                    key,
-                    limit)
-                .stream()
-                .map(views::instance)
-                .toList());
+        () -> {
+          // Count before applying the cursor. The outer join retains the count on an empty page.
+          var rows =
+              service.store.jdbc.queryForList(
+                  """
+              WITH matches AS NOT MATERIALIZED (
+                SELECT * FROM instance WHERE tenant_id=? AND NOT deleted
+                  AND (?::uuid IS NULL OR owner_id=?)
+                  AND (?::uuid IS NULL OR node_id=?)
+                  AND (?::text IS NULL OR phase=?)
+              )
+              SELECT page.*, totals.match_count
+              FROM (SELECT count(*) AS match_count FROM matches) totals
+              LEFT JOIN (SELECT * FROM matches WHERE (?::uuid IS NULL OR id>?)
+                         ORDER BY id LIMIT ?) page ON true
+              ORDER BY page.id
+              """,
+                  service.store.tenant(),
+                  owner,
+                  owner,
+                  node,
+                  node,
+                  phase,
+                  phase,
+                  after,
+                  after,
+                  limit + 1);
+          var items =
+              rows.stream()
+                  .filter(row -> row.get("id") != null)
+                  .limit(limit)
+                  .map(views::instance)
+                  .toList();
+          var result = new ListInstances200Response(items);
+          result.setTotal(((Number) rows.getFirst().get("match_count")).longValue());
+          if (rows.size() > limit) result.setNextCursor(items.getLast().getId().toString());
+          return result;
+        });
   }
 
   public List<Node> nodes() {

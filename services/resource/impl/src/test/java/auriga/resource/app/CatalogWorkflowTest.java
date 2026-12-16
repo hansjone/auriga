@@ -1698,6 +1698,19 @@ class CatalogWorkflowTest {
                         "UPDATE resource.catalog_package SET visibility='groups',group_ids=CAST(:groups AS uuid[]) WHERE tenant_id=:tenant AND id=:p",
                         db.args("p", hidden.pkg, "groups", "{" + UUID.randomUUID() + "}")));
             var page = delivery.assignments(actor(PUBLISHER), 200, null);
+            assertEquals(page.path("items").size(), page.path("total").asLong(-1));
+            var filtered =
+                delivery.assignments(
+                    actor(PUBLISHER),
+                    1,
+                    null,
+                    visibleRule.path("identity").path("kind").asString(),
+                    "member",
+                    "default");
+            assertTrue(filtered.path("total").asLong() > 0);
+            assertEquals("member", filtered.path("items").get(0).path("scope").asString());
+            assertEquals(
+                "default", filtered.path("items").get(0).path("installationMode").asString());
             var ids = new HashSet<String>();
             page.path("items").forEach(item -> ids.add(item.path("id").asString()));
             assertTrue(ids.contains(visibleRule.path("id").asString()));

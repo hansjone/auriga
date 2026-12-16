@@ -91,6 +91,8 @@ export interface components {
     };
     AuditPage: {
       items: components['schemas']['AuditEvent'][];
+      /** Format: int64 */
+      total?: number;
       nextCursor?: string | null;
     };
     FieldError: {

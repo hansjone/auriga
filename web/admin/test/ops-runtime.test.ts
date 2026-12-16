@@ -12,6 +12,7 @@ import ActionConfirm from '../src/admin/ActionConfirm.vue';
 import { ApiError } from '@auriga/shared';
 
 vi.mock('../src/admin/api', () => ({
+  INSTANCE_PAGE_SIZE: 50,
   adminApi: { membership: vi.fn(), instances: vi.fn() },
 }));
 vi.mock('../src/admin/settingsApi', async (original) => ({
@@ -189,6 +190,15 @@ describe('runtime operations', () => {
     expect(w.text()).toContain('1.2.3');
     expect(w.text()).toContain('实际运行镜像');
     expect(adminApi.instances).not.toHaveBeenCalled();
+  });
+  it('shows the instance total and page count using the shared instance limit', async () => {
+    vi.mocked(adminApi.membership).mockResolvedValue({
+      permissions: ['workspace.instances.read'],
+    } as never);
+    vi.mocked(adminApi.instances).mockResolvedValue({ items: [], total: 101 });
+    const w = render(UpgradesView);
+    await flushPromises();
+    expect(w.text()).toContain('共 101 条 · 共 3 页');
   });
   it('shows recovery instructions without inventing backup results', () => {
     const w = render(BackupsView);
