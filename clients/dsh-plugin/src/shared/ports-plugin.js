@@ -16,7 +16,10 @@ export const inject = [
   'sessionPersistence',
   'workspaceRegistry',
   'sessionController',
+  'sessionQuery',
+  'modelController',
   'agents',
+  'agentPresets',
   'tools',
   'typertGateway',
 ];

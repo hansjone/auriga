@@ -60,7 +60,7 @@ const pluginArchive = tar({
       : 'Alice',
     license: 'MIT',
     peerDependencies: {
-      '@deepseek-ai/dsh': rework ? '0.2.x' : '^0.2.1-rc.3',
+      '@deepseek-ai/dsh': rework ? '0.2.x' : '^0.3.0-rc.2',
     },
     dsh: { bundle: { patch: 'index.js' } },
   }),
@@ -121,12 +121,12 @@ function uploadManifest(kind) {
       kind === 'plugin'
         ? {
             packageName: '@example/team-summary',
-            dshVersionRange: '^0.2.1-rc.3',
+            dshVersionRange: '^0.3.0-rc.2',
           }
         : {
             entry: 'SKILL.md',
             contentProfile: 'text-only',
-            dshVersionRange: '^0.2.1-rc.3',
+            dshVersionRange: '^0.3.0-rc.2',
           },
   };
 }
@@ -452,7 +452,7 @@ try {
                 .fill(editedUsage['zh-CN']);
               assert.equal(
                 await page.locator('[data-testid="upload-range"]').inputValue(),
-                '^0.2.1-rc.3',
+                '^0.3.0-rc.2',
               );
               assert.equal(
                 await page

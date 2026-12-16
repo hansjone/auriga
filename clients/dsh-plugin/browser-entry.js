@@ -12358,7 +12358,7 @@ window.__ModuleLoader__.load({
 /** Native DSH main surface; Auriga settings live in its own tab. */
 // @ts-nocheck — browser ModuleLoader globals
 window.__ModuleLoader__.load({
-  id: 'auriga-dsh/client',
+  id: 'auriga-dsh',
   factory(require) {
     const NAV_NAME = 'Auriga';
     const BRAND_NAME = 'Auriga DSH';

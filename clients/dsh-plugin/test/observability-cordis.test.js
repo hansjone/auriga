@@ -11,7 +11,7 @@ test(
   {
     skip: process.env.AURIGA_CORDIS_MODULE
       ? false
-      : 'set AURIGA_CORDIS_MODULE to public Cordis 4.0.5',
+      : 'set AURIGA_CORDIS_MODULE to public Cordis 4.2.1',
   },
   async () => {
     const directory = await mkdtemp(join(tmpdir(), 'auriga-obs-cordis-'));

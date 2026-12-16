@@ -141,7 +141,7 @@ func VerifyDedicatedPrepared(root, meta, output string, view *nodev1.SharedDshRe
 		return "", fmt.Errorf("dedicated generated config mismatch")
 	}
 	var rows []map[string]json.RawMessage
-	if err = json.Unmarshal(config, &rows); err != nil || len(rows) < 83 || len(rows) > 16384 {
+	if err = json.Unmarshal(config, &rows); err != nil || len(rows) < renderer.DedicatedBaselineRows || len(rows) > 16384 {
 		return "", fmt.Errorf("invalid dedicated generated entries")
 	}
 	logical, err := dedicatedRead(root, filepath.Join(meta, "dedicated-profile.json"), 1<<20)
@@ -149,7 +149,7 @@ func VerifyDedicatedPrepared(root, meta, output string, view *nodev1.SharedDshRe
 		return "", fmt.Errorf("dedicated template bytes mismatch")
 	}
 	var baseline []map[string]json.RawMessage
-	if json.Unmarshal(logical, &baseline) != nil || len(baseline) != 83 {
+	if json.Unmarshal(logical, &baseline) != nil || len(baseline) != renderer.DedicatedBaselineRows {
 		return "", fmt.Errorf("dedicated baseline missing")
 	}
 	required := map[string]map[string]json.RawMessage{}

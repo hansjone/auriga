@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, existsSync } from 'node:fs';
@@ -105,6 +106,17 @@ test('package client entry is a classic ModuleLoader bundle without ESM import',
   assert.match(browser, /id: "auriga-dsh\/appearance"/);
   assert.match(browser, /window\.__ModuleLoader__\.load/);
   assert.match(browser, /auriga-appearance-page|tab_appearance/);
+  // DSH 0.3 performs bundle arrival by exact package id. The /client
+  // alias applies only when another factory requires an arrived module.
+  const loaded = [];
+  runInNewContext(browser, {
+    window: { __ModuleLoader__: { load: (row) => loaded.push(row) } },
+  });
+  assert.equal(loaded.filter((row) => row.id === pkg.name).length, 1);
+  assert.equal(
+    typeof loaded.find((row) => row.id === pkg.name).factory,
+    'function',
+  );
 });
 
 test('folder image path gate accepts Auriga appearance API links', () => {

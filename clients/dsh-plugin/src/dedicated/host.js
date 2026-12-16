@@ -13,6 +13,8 @@ const messagePreferencesEndpoint = 'aurigaDedicated/messagePreferences';
 const defaultWorkspaceTitle = '默认工作区';
 const mutations = new Set([
   'pluginManager/installBundle',
+  'pluginManager/updateBundle',
+  'pluginManager/cancelInstall',
   'pluginManager/setBundleEnabled',
   'pluginManager/removeBundle',
   'pluginManager/setPluginEnabled',
@@ -45,7 +47,7 @@ export async function dedicatedNetworkPreferences(store, args) {
 
 /** The ONLY owner mapping is a fresh-E/W-admitted unique dedicated binding.
  * It mints no owner cookie or reusable owner ticket. The retained native Peer
- * exists solely so rc.3 matches interaction answers to their real event stream. */
+ * exists solely so rc.2 matches interaction answers to their real event stream. */
 export function createDedicatedHost(ctx, options) {
   const { runtime, ports, binding, resources, networkPreferences } = options;
   sameBinding(binding, binding);
@@ -345,7 +347,6 @@ export function createDedicatedHost(ctx, options) {
         'session/list',
         'session/search',
         'session/control',
-        'session/modelCatalog',
         'session/canOpenWorkspacePath',
       ].includes(endpoint) &&
       !/"(?:sessionId|agentId|[A-Za-z]+SessionId)":/.test(serialized)

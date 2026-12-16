@@ -46,7 +46,7 @@ func (s *Server) sharedRequest(r *http.Request, id, path string) (*http.Request,
 		s.cfg.Logger.Warn("shared identity step failed", "step", "binding", "instance", b["physicalInstanceId"] == id, "method", c["method"] == r.Method, "path", c["canonicalPath"] == path)
 		return nil, nil, errSharedInvalid
 	}
-	if !sharedBrowserRequest(r, path) || (b["mode"] == "dedicated" && strings.HasPrefix(path, "/auriga/shared/")) || (b["mode"] == "shared" && strings.HasPrefix(path, "/auriga/dedicated/")) {
+	if !sharedBrowserSource(r) || !sharedBrowserRequest(r, path) || (b["mode"] == "dedicated" && strings.HasPrefix(path, "/auriga/shared/")) || (b["mode"] == "shared" && strings.HasPrefix(path, "/auriga/dedicated/")) {
 		return nil, nil, errSharedInvalid
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -77,6 +77,30 @@ func (s *Server) sharedRequest(r *http.Request, id, path string) (*http.Request,
 		}
 	}
 	return checked, cleanup, nil
+}
+
+// Edge checks the public origin before sending this request to the node.
+// Never translate an arbitrary incoming Origin into one trusted by DSH.
+func sharedBrowserSource(r *http.Request) bool {
+	if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) != 0 {
+		if len(sites) != 1 {
+			return false
+		}
+		switch sites[0] {
+		case "same-origin", "same-site", "none":
+		default:
+			return false
+		}
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) == 0 {
+		return true
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return len(origins) == 1 && r.Host != "" && origins[0] == scheme+"://"+r.Host
 }
 
 func sharedBrowserRequest(r *http.Request, canonical string) bool {

@@ -1,3 +1,4 @@
+import { nativeEntry, installToken } from './native-entry.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -19,7 +20,7 @@ const cookie = (req, name) =>
     ?.slice(name.length + 1);
 
 test(
-  'actual rc.3 HTTP stream closes at the local-session boundary; late events and unrelated streams stay isolated',
+  '0.3 HTTP bridge with a fixture session tracker isolates revocation and late events',
   { skip: !process.env.AURIGA_DESKTOP_DSH_ROOT, timeout: 30000 },
   async (t) => {
     const req = createRequire(
@@ -45,7 +46,7 @@ test(
           'utf8',
         ),
       ).version,
-      '0.2.1-rc.3',
+      '0.3.0-rc.2',
     );
     const home = await mkdtemp(join(tmpdir(), 'auriga-http-stream-native-')),
       dir = join(home, 'profile');
@@ -68,7 +69,7 @@ test(
         cwd: home,
         installAnchor: join(home, 'package.json'),
         patchPath: join(dir, 'cordis.patch.yml'),
-        overlays: [],
+        overlayPaths: [],
         startedBundles: [],
       };
       await writeFile(
@@ -95,19 +96,18 @@ test(
         watch: false,
       });
       await ctx.plugin(Connection);
+      await installToken(ctx, load);
       const base = 'http://127.0.0.1:' + ctx.webServer.port;
       ctx.webServer.register({
         kind: 'exact',
         path: '/',
         handler(request, response) {
-          if (ctx.connection.authorizeIndex(request, response))
-            response.end('native');
+          response.end('native');
         },
       });
-      const exchange = await fetch(
-        ctx.connection.authenticatedUrl(base + '/'),
-        { redirect: 'manual' },
-      );
+      const exchange = await fetch(nativeEntry(ctx, base), {
+        redirect: 'manual',
+      });
       assert.equal(exchange.status, 303);
       const nativeCookie = exchange.headers.get('set-cookie').split(';')[0];
       // Only the post-IAM local-session authority is a fixture. The native cookie,
@@ -125,7 +125,7 @@ test(
       let ownerCtx;
       await ctx.plugin({
         name: 'http-session-owner-probe',
-        inject: ['connection'],
+        inject: ['connection', 'connection.authentication'],
         apply(owner) {
           ownerCtx = owner;
         },
@@ -157,22 +157,23 @@ test(
             },
           );
         },
-        async logout(request) {
+        async command(request, action) {
+          assert.equal(action, 'logout');
           const id = cookie(request, 'stream-session');
           if (id) revoke(id);
           else attempts.delete(cookie(request, 'stream-attempt'));
-          return {
-            body: { loggedIn: false },
-            setCookie: 'stream-session=; Path=/; Max-Age=0',
-          };
+          return { loggedIn: false };
         },
       };
       admission = installLocalAdmission(ownerCtx.connection, runtime, {
         protocol: ctx.webServer.protocol,
       });
+      // R2 keeps native DSH streams independent of platform login. Scope
+      // this explicit session tracker to the isolated bridge probe only.
+      runtime.installHttpTracking();
       ctx.webServer.register({
         kind: 'prefix',
-        path: '/auriga/local-login',
+        path: '/auriga/shell',
         handler: createConnectRoutes({ runtime, admission }),
       });
       ctx.connection.fetch.register({
@@ -269,7 +270,7 @@ test(
             );
             assert.equal(anonymous.status, 401);
             const anonymousLogout = await fetch(
-              base + '/auriga/local-login/logout',
+              base + '/auriga/shell/command',
               {
                 method: 'POST',
                 headers: {
@@ -279,7 +280,7 @@ test(
                   'content-type': 'application/json',
                   'X-Auriga-CSRF': 'csrf-anonymous',
                 },
-                body: '{}',
+                body: '{"action":"logout"}',
               },
             );
             assert.equal(anonymousLogout.status, 200);
@@ -289,7 +290,7 @@ test(
               /live-after-anonymous-cancel/,
             );
             if (reason === 'logout') {
-              const logout = await fetch(base + '/auriga/local-login/logout', {
+              const logout = await fetch(base + '/auriga/shell/command', {
                 method: 'POST',
                 headers: {
                   cookie: nativeCookie + '; stream-session=' + a,
@@ -297,7 +298,7 @@ test(
                   'content-type': 'application/json',
                   'X-Auriga-CSRF': 'csrf-A',
                 },
-                body: '{}',
+                body: '{"action":"logout"}',
               });
               assert.equal(logout.status, 200);
               assert.equal((await logout.json()).loggedIn, false);
@@ -354,9 +355,6 @@ test(
             revoke(b);
           }
         });
-      console.log(
-        'RC3_HTTP_RESPONSE_CLOSE_PASS: exact native waterfall, bridge abort, no late HTTP events; no IAM/full-profile logout success claim',
-      );
     } finally {
       admission?.dispose();
       for (const reader of readers) await reader.cancel().catch(() => {});

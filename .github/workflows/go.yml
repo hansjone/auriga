@@ -82,7 +82,7 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24.22.3'
           cache: npm
           cache-dependency-path: services/contracts/package-lock.json
       - name: Install shared DSH oracle dependencies

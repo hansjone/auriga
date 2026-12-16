@@ -13,10 +13,10 @@ const incompatible = { code: 'network.host_incompatible' };
 test('public probe reports API and non-function failures without package identities', async () => {
   for (const value of [undefined, true, {}, 'function']) {
     const f = fixture();
-    f.ctx.sessionController.inspect = value;
+    f.ctx.sessionQuery.readSession = value;
     const host = await createInstalledPort({ ctx: f.ctx });
     assert.deepEqual(host.getDiagnostics().capabilities.read.missing, [
-      'sessionController.inspect',
+      'sessionQuery.readSession',
     ]);
     await assert.rejects(host.getSession('session-a'), incompatible);
   }
@@ -49,10 +49,10 @@ test('durability boolean attestations are rejected rather than treated as provid
 test('public capabilities are rechecked before operations and after async calls', async () => {
   const f = fixture();
   const host = await createInstalledPort({ ctx: f.ctx });
-  const inspect = f.ctx.sessionController.inspect;
-  delete f.ctx.sessionController.inspect;
+  const inspect = f.ctx.sessionQuery.readSession;
+  delete f.ctx.sessionQuery.readSession;
   await assert.rejects(host.getSession('session-a'), incompatible);
-  f.ctx.sessionController.inspect = inspect;
+  f.ctx.sessionQuery.readSession = inspect;
   const prompt = f.ctx.sessionController.prompt;
   f.ctx.sessionController.prompt = async (...args) => {
     const out = await prompt(...args);

@@ -288,7 +288,7 @@ export const catalogMessages = {
       '插件依赖必须完整打包，外部依赖只允许 DSH：{path}',
     parse_pluginPatch: '插件未包含声明的 DSH 入口文件：{path}',
     parse_rangeInvalid:
-      'DSH 兼容范围无效，请使用完整版本比较范围，如 ^0.2.1-rc.3。',
+      'DSH 兼容范围无效，请使用完整版本比较范围，如 ^0.3.0-rc.2。',
     parse_rangeMismatch: 'DSH 兼容范围须与包内 engines.dsh 一致。',
     parse_pluginMismatch:
       '插件名称与版本须与包内 package.json 一致，请重新打包。',
@@ -811,7 +811,7 @@ export const catalogMessages = {
       'Bundle dependencies. Only DSH peers are allowed: {path}',
     parse_pluginPatch: 'Missing declared DSH entry file: {path}',
     parse_rangeInvalid:
-      'Use a bounded DSH range with complete versions, such as ^0.2.1-rc.3.',
+      'Use a bounded DSH range with complete versions, such as ^0.3.0-rc.2.',
     parse_rangeMismatch: 'DSH range must match engines.dsh in the package.',
     parse_pluginMismatch:
       'Plugin name and version must match package.json. Repack to change them.',

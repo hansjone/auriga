@@ -235,20 +235,20 @@ test('测试装配变换必须唯一匹配，不能弱化未知或重复的测�
   assert.throws(() => replaceOnce('', 'before', 'after'));
   assert.throws(() => replaceOnce('beforebefore', 'before', 'after'));
 });
-test('SEND-4 单生产反证仍只去掉原 outbox 耐久 await', async () => {
+test('SEND-4 单生产反证仅去掉 outbox 提交记录写入', async () => {
   const source = await readFile(
     new URL('../../' + sourcePath, import.meta.url),
     'utf8',
   );
   const changed = mutate(source);
   assert.notEqual(source, changed);
-  assert.ok(!changed.includes('draft.durable.submissions[key] = saved;'));
-  assert.ok(changed.includes('const bytes = await submit('));
+  assert.ok(!changed.includes('records[key] = manual ?'));
+  assert.ok(changed.includes('bytes = await submit('));
   assert.throws(() => mutate(source + source));
 });
 const failure = () => ({
   head: 'a'.repeat(40),
-  host: { version: '0.2.1-rc.3' },
+  host: { version: '0.3.0-rc.2' },
   completed: false,
   stages: [
     {

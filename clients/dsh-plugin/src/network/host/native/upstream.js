@@ -2,7 +2,7 @@ import { incompatible } from './runtime.js';
 
 /** Public Agent.Inbox contract, not the loop driver's implementation.
  * dsh-agent exports Inbox with readonly nextTurn/nextStep. History is read
- * separately through sessionController.inspect, never deprecated Session readers.
+ * separately through sessionQuery.readSession, never deprecated Session readers.
  * @param {Pick<import('./types.js').Agent, 'inbox'>} agent @param {string} requestId */
 export function hasNativePromptRequest(agent, requestId) {
   if (
@@ -18,16 +18,18 @@ export function hasNativePromptRequest(agent, requestId) {
   );
 }
 
-/** Exact native ownership rule: durable fork lineage is not runtime ownership.
- * Uses the public AgentRegistry.isOwnedBy method.
+/** DSH 0.3 routes by durable origin. A fork with a parent can be independent.
+ * Also reject a child on a conflicting live session, even for a cold snapshot.
  * @param {import('./types.js').NativeContext} ctx
  * @param {import('./types.js').Header} header
  * @param {import('./types.js').Agent|undefined} agent */
 export function isNativeSubagentOwned(ctx, header, agent) {
   if (header.origin === 'subagent') return true;
-  if (header.parentSession === undefined || agent === undefined) return false;
-  const parent = ctx.agents.get(header.parentSession);
-  if (!parent) return false;
-  if (typeof ctx.agents.isOwnedBy !== 'function') throw incompatible();
-  return ctx.agents.isOwnedBy(agent.id, parent);
+  if (!agent) return false;
+  if (agent.id !== header.id || agent.session?.header?.id !== header.id)
+    throw incompatible();
+  return (
+    agent.session.header.origin === 'subagent' ||
+    ctx.agents.get(header.id)?.session?.header?.origin === 'subagent'
+  );
 }

@@ -265,7 +265,7 @@ test('lists owned packages, detects upgrade mode, warns on duplicate version and
         permissions: args.metadata.permissions,
         plugin: {
           packageName: '@local/my-decoration',
-          dshVersionRange: '>=0.2.1-rc.3',
+          dshVersionRange: '>=0.3.0-rc.2',
         },
         artifacts: [{ id: 'payload', role: 'payload', digest: sampleDigest }],
       },
@@ -538,7 +538,7 @@ const sdkRoot = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 test(
   'public DSH dispatch delivers bounded corrective feedback and removes disabled tools',
   {
-    skip: !sdkRoot && 'Plugin workflow supplies the public rc.3 SDK',
+    skip: !sdkRoot && 'Plugin workflow supplies the public 0.3 SDK',
   },
   async (t) => {
     const require = createRequire(join(sdkRoot, 'package.json'));
@@ -552,8 +552,11 @@ test(
       ]);
     const ctx = new Context();
     t.after(() => ctx.fiber.dispose());
+    await ctx.plugin((await load('dsh-session-data-persisted')).default);
+    await ctx.plugin((await load('dsh-session-projection')).default);
     await ctx.plugin(SystemPrompt, {});
-    await ctx.plugin(ToolRuntime, { mode: 'native' });
+    await ctx.plugin(ToolRuntime, {});
+    await ctx.plugin(await load('dsh-tool-registry-native'));
     const f = setup(t, {
       registry: ctx.tools,
       async prepare() {
@@ -564,14 +567,24 @@ test(
         });
       },
     });
-    const call = () =>
-      ctx.tools.execute({
-        name: 'auriga_resource_prepare',
-        callId: randomUUID(),
+    const call = async () => {
+      const id = randomUUID();
+      const batch = await ctx.tools.execute({
+        calls: [
+          {
+            type: 'tool-call',
+            id,
+            name: 'auriga_resource_prepare',
+            arguments: JSON.stringify(input),
+          },
+        ],
         agent: f.agent,
-        arguments: input,
         signal: new AbortController().signal,
       });
+      assert.equal(batch.results.length, 1);
+      assert.equal(batch.results[0].callId, id);
+      return batch.results[0].result;
+    };
     const validation = await call();
     assert.equal(validation.isError, true);
     assert.match(

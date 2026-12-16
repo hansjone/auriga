@@ -1,4 +1,4 @@
-// Real locked rc.3 SDK, real persistent profile/bundle files and production
+// Real locked rc.2 SDK, real persistent profile/bundle files and production
 // preparation/launcher source. Fixed Linux paths are mapped by builtin seams
 // into one synthetic directory; boot is observed, never starts full DSH.
 import assert from 'node:assert/strict';
@@ -155,6 +155,8 @@ const importModule = async (url) => {
           artifactFile: unmap(row.artifactFile),
         })),
     };
+  if (url === virtualUrl(actualSdk('@deepseek-ai/dsh-official-bundles')))
+    return import(actualSdk('@deepseek-ai/dsh-official-bundles'));
   assert.equal(url, virtualUrl(actualSdk('@deepseek-ai/dsh-app-boot')));
   return {
     ...sdk,
@@ -229,7 +231,7 @@ const prepare = () =>
     importModule,
     requireFrom: () => require,
     execPath: '/usr/local/bin/node',
-    nodeVersion: '22.19.0',
+    nodeVersion: '24.22.3',
   })();
 const emptyOutput = () => {
   for (const name of fs.readdirSync(map(p.output))) {
@@ -271,12 +273,12 @@ function tar(files) {
   return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
 }
 
-await test('Go-rendered fixed helper uses real rc.3 initialization and emits a sealed Agent output', async () => {
+await test('Go-rendered fixed helper uses real rc.2 initialization and emits a sealed Agent output', async () => {
   const proof = await prepare();
   assert.equal(proof.startedBundles.length, 0);
   assert.equal(
     JSON.parse(fs.readFileSync(map(p.output + '/config.json'))).length,
-    83,
+    94,
   );
   const first = fs.readFileSync(map(p.profile + '/package.json'));
   emptyOutput();
@@ -370,7 +372,7 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   const proof = await prepare();
   assert.deepEqual(proof.startedBundles, [name]);
   const rows = JSON.parse(fs.readFileSync(map(p.output + '/config.json')));
-  assert.equal(rows.length, 84);
+  assert.equal(rows.length, 95);
   const resource = rows.find((row) => row.id === 'approved-resource');
   assert.equal(resource.config.value, 'home');
   assert.equal(resource.name, 'file://' + unmap(join(packageDir, 'index.js')));
@@ -382,6 +384,13 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   const signals = new Map();
   fs.writeFileSync(join(root, 'auriga-managed-entry.json'), '[]\n');
   const ctx = await createDedicatedPoolLauncher({
+    ...(process.platform === 'linux' ? {} : {
+      openOverlay(patches) {
+        const path = join(root, 'managed-overlay.json');
+        fs.writeFileSync(path, JSON.stringify(patches), { flag: 'wx' });
+        return { path, close: () => fs.unlinkSync(path) };
+      },
+    }),
     files,
     requireFrom: () => require,
     importModule,
@@ -408,8 +417,8 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
     '@deepseek-ai/dsh-plan-mode',
   );
   assert.equal(
-    delegation.config.find((entry) => entry.id === 'tool-subagent-list-agents').name,
-    '@deepseek-ai/dsh-tool-subagent-control/list-agents',
+    delegation.config.find((entry) => entry.id === 'tool-subagent-control').name,
+    '@deepseek-ai/dsh-tool-subagent-control',
   );
   assert.equal(row('settings-controller').name, '@deepseek-ai/dsh-api-settings-controller');
   assert.equal(row('ui-settings-models').name, '@deepseek-ai/dsh-client-ui-settings-models');
@@ -428,6 +437,8 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   assert.equal(row('ui-settings-models').config.credentialOnboarding, false);
   assert.equal(row('web-runtime').config.openBrowser, false);
   assert.equal(row('session-telemetry-otel').disabled, true);
+  assert.equal(row('authentication-token').disabled, true);
+  assert.equal(row('remote-connection').disabled, true);
   assert.equal(row('webserver').config.host, '192.0.2.2');
   assert.equal(row('auriga-dsh').name, 'file:///opt/auriga-dsh/src/dedicated/plugin.js');
   assert.equal(lastArgs[4], 'file:///opt/dsh/package.json');
@@ -435,7 +446,14 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   assert.equal(lastContext.packageManager.args[0], p.pnpm);
   assert.ok(lastContext.packageManager.args.includes('--offline'));
   assert.ok(lastContext.packageManager.args.includes('--ignore-scripts'));
+  assert.equal(lastContext.overlayPaths.length, 1);
+  const [overlayPath] = lastContext.overlayPaths;
+  if (process.platform === 'linux') {
+    assert.match(overlayPath, /^\/proc\/self\/fd\/\d+$/);
+    assert.equal(fs.statSync(overlayPath).nlink, 0);
+  }
   await signals.get('SIGTERM')();
+  assert.equal(fs.existsSync(overlayPath), false);
   // Keep a known-good output for the optional actual Go readback command.
 });
 

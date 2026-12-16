@@ -23,7 +23,7 @@ assert.equal(
       'utf8',
     ),
   ).version,
-  '0.2.1-rc.3',
+  '0.3.0-rc.2',
 );
 await mkdir(evidence, { recursive: true });
 const index = JSON.parse(
@@ -162,5 +162,5 @@ await writeFile(
   JSON.stringify({ ok: true, ...results }, null, 2),
 );
 console.log(
-  'Real DSH 0.2.1-rc.3: cordis/standard/ptc shared catalog and all baseline skills preserved. All child processes stopped.',
+  'Real DSH 0.3.0-rc.2: cordis/standard/ptc shared catalog and all baseline skills preserved. All child processes stopped.',
 );

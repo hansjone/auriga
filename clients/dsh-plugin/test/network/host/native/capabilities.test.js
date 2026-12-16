@@ -114,7 +114,7 @@ test('provider identity changes and non-void public flush results fail closed', 
 
 test('unavailable Cordis service getters are diagnostic without leaking exceptions', async () => {
   const f = fixture();
-  Object.defineProperty(f.ctx, 'sessionController', {
+  Object.defineProperty(f.ctx, 'sessionQuery', {
     get() {
       throw new Error('private host path');
     },

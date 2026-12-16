@@ -42,7 +42,7 @@ const options = (directory) => ({
     : {}),
 });
 
-test('rc.3 public controller and factory create ordinary real agents; ToolRuntime supplies callback and JSONL barrier', async () => {
+test('0.3.0-rc.2 public controller and factory create ordinary real agents; ToolRuntime supplies callback and JSONL barrier', async () => {
   const directory = await mkdtemp(
     new URL('./target/native-case-', import.meta.url),
   );
@@ -66,6 +66,7 @@ test('rc.3 public controller and factory create ordinary real agents; ToolRuntim
         'tools',
         'sessions',
         'sessionController',
+        'sessionQuery',
         'agents',
         'sessionPersistence',
         'workspaceRegistry',

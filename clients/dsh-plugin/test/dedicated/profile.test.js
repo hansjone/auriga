@@ -1,3 +1,4 @@
+import { mountNativeTools } from '../shared/tool-runtime.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,8 +12,6 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
   writeFileSync(file, '{"name":"fixture-profile","private":true}');
   const [
     { Context },
-    { ToolRuntime },
-    { default: SystemPrompt },
     { ShellEnvRegistry },
     { SkillRegistry },
     SkillFilesystem,
@@ -21,8 +20,6 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
     { createScope, scopeOf },
   ] = await Promise.all([
     load('cordis'),
-    load('dsh-tools'),
-    load('dsh-system-prompt'),
     load('dsh-shell-env'),
     load('dsh-skill'),
     load('dsh-skill-filesystem'),
@@ -43,8 +40,7 @@ test('strict profile attests actual public native Tool/Skill/Env/Manager modules
   });
   new Loader(ctx);
   new SkillRegistry(ctx);
-  await ctx.plugin(SystemPrompt, {});
-  await ctx.plugin(ToolRuntime, { mode: 'native' });
+  await mountNativeTools(ctx, load);
   await ctx.plugin(ShellEnvRegistry, {});
   await ctx.plugin(Manager, { fallbackRegistries: [] });
   const skills = ctx.plugin(SkillFilesystem, {

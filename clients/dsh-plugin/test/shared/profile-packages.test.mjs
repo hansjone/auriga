@@ -13,6 +13,9 @@ import {
   createSharedProfileResolver,
 } from '../../src/shared/profile-resolution.js';
 import { realpathSync } from 'node:fs';
+import { inject as portsInject } from '../../src/shared/ports-plugin.js';
+import { inject as hostInject } from '../../src/shared/plugin.js';
+import { inject as browserInject } from '../../src/shared-browser/plugin.js';
 
 const profileUrl = new URL(
   '../../../../deploy/nas/shared-runtime-profile.example.yml',
@@ -31,7 +34,7 @@ const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 const aurigaRoot = process.env.AURIGA_PROFILE_AURIGA_PACKAGE_ROOT;
 if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
-const skip = !root && 'Requires the pinned rc.3 public packages';
+const skip = !root && 'Requires the pinned rc.2 public packages';
 const hostRequire = root && createRequire(join(root, 'package.json'));
 const pkg = (name) => '@deepseek-ai/dsh-' + name;
 const load = async (name) =>
@@ -101,8 +104,12 @@ function assertBoundary(input) {
       id,
     );
   }
-  assert.deepEqual(named(pkg('agent-loop'))[0].config.agents, []);
-  assert.equal(named(pkg('tools'))[0].config.mode, 'native');
+  assert.deepEqual(named(pkg('agent-loop'))[0].config, {
+    maxParallelToolCalls: 1,
+  });
+  assert.equal(named(pkg('tools'))[0].config, undefined);
+  assert.equal(named(pkg('tool-registry-native')).length, 1);
+  assert.equal(named(pkg('tool-registry-ptc')).length, 0);
   assert.equal(named(pkg('agent-default-model'))[0].config.model, 'auriga');
 }
 
@@ -169,10 +176,13 @@ const services = {
   fs: 'fs-local',
   llm: 'llm',
   systemPrompt: 'system-prompt',
-  sessions: 'session',
+  sessions: 'session-store',
+  sessionData: 'session-data-persisted',
   sessionProjections: 'session-projection',
   sessionPersistence: 'session-persistence-jsonl',
-  sessionQuery: 'session-query',
+  sessionQuery: 'session-query-sqlite',
+  sessionController: 'api-session-controller',
+  modelController: 'api-settings-controller',
   storage: 'storage',
   storageDomain: 'storage-domain',
   workingDirectory: 'working-directory',
@@ -197,6 +207,21 @@ const services = {
   clientModules: 'client-modules',
 };
 
+test('shared plugin scopes have all their required providers in the sealed profile', () => {
+  const providers = {
+    aurigaSharedPorts: 'auriga-dsh/shared-ports',
+    aurigaShared: 'auriga-dsh/shared',
+  };
+  for (const scope of [portsInject, hostInject, browserInject]) {
+    for (const service of scope) {
+      const name = providers[service] ?? pkg(services[service]);
+      assert.ok(byName.has(name), 'missing provider for ' + service);
+    }
+  }
+  assert.ok(portsInject.includes('agentPresets'));
+  assert.ok(byName.has(pkg('agent-default-model')));
+});
+
 test(
   'every SDK row resolves through its public export and accepts config; required service metadata closes',
   { skip },
@@ -207,7 +232,7 @@ test(
       const manifest = JSON.parse(
         await readFile(hostRequire.resolve(row.name + '/package.json'), 'utf8'),
       );
-      assert.equal(manifest.version, '0.2.1-rc.3', row.name);
+      assert.equal(manifest.version, '0.3.0-rc.2', row.name);
       const module = await load(row.name);
       const plugin = module.default ?? module;
       assert.ok(
@@ -272,7 +297,7 @@ test(
 );
 
 test(
-  'static and member frontend use the same real rc.3 index with existing entry assets',
+  'static and member frontend use the same real rc.2 index with existing entry assets',
   { skip },
   async () => {
     const path = join(root, distIndex.slice('/opt/dsh/'.length));

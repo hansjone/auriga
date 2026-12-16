@@ -1,3 +1,4 @@
+import { mountNativeTools, executeOne } from '../shared/tool-runtime.mjs';
 /* global AbortSignal */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +16,7 @@ const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
 const skip =
-  !root && 'Plugin workflow runs the pinned rc.3 public skill composition';
+  !root && 'Plugin workflow runs the pinned rc.2 public skill composition';
 
 test('actual Host loader accepts production-rendered read-only container skill root and rejects host/private/multiple roots', () => {
   const child = spawnSync(
@@ -32,16 +33,12 @@ async function composition(t) {
     import(pathToFileURL(hostRequire.resolve('@deepseek-ai/' + name)).href);
   const [
     { Context },
-    { ToolRuntime },
-    { default: SystemPrompt },
     { SkillRegistry },
     filesystem,
     toolSkill,
     { LocalFileSystem },
   ] = await Promise.all([
     load('cordis'),
-    load('dsh-tools'),
-    load('dsh-system-prompt'),
     load('dsh-skill'),
     load('dsh-skill-filesystem'),
     load('dsh-tool-skill'),
@@ -92,8 +89,7 @@ async function composition(t) {
     assert.ok(resolve(directory).startsWith(resolve(parent) + sep));
     await rm(directory, { recursive: true, force: true });
   });
-  await ctx.plugin(SystemPrompt, {});
-  await ctx.plugin(ToolRuntime, { mode: 'native' });
+  await mountNativeTools(ctx, load);
   await ctx.plugin(SkillRegistry, {});
   const inside = (base, path) => {
     const value = relative(base, path);
@@ -141,7 +137,10 @@ async function composition(t) {
   ctx.provide('sessions', {
     get: (value) => (value === id ? agent.session : undefined),
   });
-  ctx.provide('workingDirectory', { ensure: async () => project });
+  ctx.provide('workingDirectory', {
+    host: () => undefined,
+    ensure: async () => project,
+  });
   ctx.provide('remoteAccess', { registerPolicy: () => () => {} });
   ctx.provide('webServer', { register: () => () => {} });
   const config = {
@@ -177,7 +176,7 @@ async function composition(t) {
     ports,
   });
   const call = (name, args = {}) =>
-    ctx.tools.execute({
+    executeOne(ctx.tools, {
       callId: randomUUID(),
       name,
       arguments: args,
@@ -198,7 +197,7 @@ async function composition(t) {
 }
 
 test(
-  'real rc.3 ToolRuntime + SkillRegistry + SkillFilesystem load only platform view through production Host gate',
+  'real rc.2 ToolRuntime + SkillRegistry + SkillFilesystem load only platform view through production Host gate',
   { skip },
   async (t) => {
     const f = await composition(t);

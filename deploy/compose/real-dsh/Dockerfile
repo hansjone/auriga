@@ -1,4 +1,4 @@
-# NODE_IMAGE must be the reviewed node:22.19.0-bookworm-slim manifest digest.
+# NODE_IMAGE must be the reviewed node:24.22.3-bookworm-slim manifest digest.
 # Build with scripts/build-real-dsh.mjs; tags alone are rejected there.
 ARG NODE_IMAGE
 FROM ${NODE_IMAGE} AS toolchain

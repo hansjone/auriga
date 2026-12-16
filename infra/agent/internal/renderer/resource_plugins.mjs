@@ -145,6 +145,7 @@ export function governPlugins(ctx, manager, policy) {
   }
   for (const method of [
     'installBundle',
+    'updateBundle',
     'setBundleEnabled',
     'removeBundle',
     'setPluginEnabled',
@@ -174,6 +175,9 @@ export function governPlugins(ctx, manager, policy) {
             );
           allowed(inspected.name, 'install');
         }
+      } else if (method === 'updateBundle') {
+        // The public updater takes the exact installed bundle name and replaces its bytes.
+        allowed(target, 'install');
       } else if (method === 'setPluginEnabled') {
         const bundles = await manager.listBundles();
         const bundle = bundles.find((row) =>

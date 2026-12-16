@@ -17,16 +17,11 @@ export function incompatible() {
 }
 
 const read = [
-  'sessionController.inspect',
+  'sessionQuery.readSession',
   'sessionPersistence.stat',
   'workspaceRegistry.archivedSessionIds',
 ];
-const live = [
-  'sessionController.resolveAgent',
-  'agents.get',
-  'agents.isOwnedBy',
-  'sessions.get',
-];
+const live = ['sessionController.resolveAgent', 'agents.get', 'sessions.get'];
 const durability = [
   ...read,
   ...live,
@@ -44,7 +39,7 @@ const requirements = {
     ...durability,
     'sessionController.create',
     'agentPresets.resolve',
-    'sessionProjections.stateOf',
+    'sessionProjections.getProjections',
   ],
   prompt: [...durability, ...requests, 'sessionController.prompt'],
   source: [...read, ...live],

@@ -1,3 +1,4 @@
+import { mountNativeTools, executeOne } from '../shared/tool-runtime.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { fixture } from '../shared/normal-task-fixture.mjs';
@@ -10,22 +11,14 @@ import { test, load } from './public.js';
 async function setup(t, company = true) {
   const f = fixture();
   f.state.company = company;
-  const [
-    { Context },
-    { ToolRuntime },
-    { default: SystemPrompt },
-    { ShellEnvRegistry },
-    { LocalJobRegistry },
-  ] = await Promise.all([
-    load('cordis'),
-    load('dsh-tools'),
-    load('dsh-system-prompt'),
-    load('dsh-shell-env'),
-    load('dsh-jobs-local'),
-  ]);
+  const [{ Context }, { ShellEnvRegistry }, { LocalJobRegistry }] =
+    await Promise.all([
+      load('cordis'),
+      load('dsh-shell-env'),
+      load('dsh-jobs-local'),
+    ]);
   const ctx = new Context();
-  await ctx.plugin(SystemPrompt, {});
-  await ctx.plugin(ToolRuntime, { mode: 'native' });
+  await mountNativeTools(ctx, load);
   await ctx.plugin(ShellEnvRegistry, {});
   ctx.provide('agents', f.ctx.agents);
   ctx.provide('sessions', f.ctx.sessions);
@@ -57,7 +50,7 @@ async function setup(t, company = true) {
   });
   const controller = new AbortController();
   const run = (name = 'fixture') =>
-    ctx.tools.execute({
+    executeOne(ctx.tools, {
       name,
       callId: randomUUID(),
       arguments: {},

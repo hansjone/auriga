@@ -165,14 +165,14 @@ test('local input gate refuses UNC/device paths and junction descendants before 
 
 test('offline runtime rejects missing/corrupt bytes without modifying local inputs', async (t) => {
   const dir = temporary(t);
-  const file = join(dir, 'node-v24.21.0-win-x64.zip');
+  const file = join(dir, 'node-v24.22.3-win-x64.zip');
   await assert.rejects(
-    nodeRuntime('24.21.0', '0'.repeat(64), dir, true),
+    nodeRuntime('24.22.3', '0'.repeat(64), dir, true),
     /缺少离线输入/,
   );
   writeFileSync(file, 'corrupt archive');
   await assert.rejects(
-    nodeRuntime('24.21.0', '0'.repeat(64), dir, true),
+    nodeRuntime('24.22.3', '0'.repeat(64), dir, true),
     /checksum mismatch/,
   );
   assert.equal(readFileSync(file, 'utf8'), 'corrupt archive');
@@ -489,8 +489,8 @@ function release(privateKey, bytes, changes = {}) {
     sequence: 2,
     notes: '',
     components: {
-      dshVersion: '0.2.1-rc.3',
-      nodeVersion: '24.21.0',
+      dshVersion: '0.3.0-rc.2',
+      nodeVersion: '24.22.3',
       pluginVersion: '0.1.17',
     },
     rolloutPercentage: 100,

@@ -140,10 +140,16 @@ test(
     );
     const entry = upstream.resolve('@deepseek-ai/dsh-skill-filesystem');
     const { FileSystemSkillProvider } = await import(pathToFileURL(entry).href);
+    const { Context } = await import(
+      pathToFileURL(upstream.resolve('@deepseek-ai/cordis')).href
+    );
+    const ctx = new Context();
+    t.after(() => ctx.fiber.dispose());
     await checkProductionSkillWatcher(
       FileSystemSkillProvider,
       upstream('yaml'),
       tempBase(t),
+      ctx,
     );
   },
 );

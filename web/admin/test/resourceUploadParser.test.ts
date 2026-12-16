@@ -93,7 +93,7 @@ const pkg = {
   description: 'Example',
   author: { name: 'Alice' },
   license: 'MIT',
-  peerDependencies: { '@deepseek-ai/dsh': '^0.2.1-rc.3' },
+  peerDependencies: { '@deepseek-ai/dsh': '^0.3.0-rc.2' },
   dsh: { bundle: { patch: 'index.js' } },
 };
 const plugin = (p: Record<string, unknown> = pkg, extra = {}) =>
@@ -299,7 +299,7 @@ it('reads plugin npm metadata and generates exact artifact and manifest hashes',
     name: 'sample-plugin',
     version: '2.0.0',
     author: { displayName: 'Alice' },
-    plugin: { packageName: pkg.name, dshVersionRange: '^0.2.1-rc.3' },
+    plugin: { packageName: pkg.name, dshVersionRange: '^0.3.0-rc.2' },
     signature: { mode: 'detached', algorithm: 'Ed25519' },
   });
   const ready = await finalizeWithMetadata(source);
@@ -416,7 +416,7 @@ it('keeps plugin archive bytes unchanged and uses a locked compatible DSH defaul
   expect(await source.payload.arrayBuffer()).toEqual(await bytes.arrayBuffer());
   expect(
     source.manifest.kind === 'plugin' && source.manifest.plugin.dshVersionRange,
-  ).toBe('^0.2.1-rc.3');
+  ).toBe('^0.3.0-rc.2');
 });
 it('uses skill advanced metadata, synchronizes the editable preview, and keeps only supported payload files', async () => {
   const skill = folderFile(
@@ -536,7 +536,7 @@ it('uses engines.dsh ahead of a conflicting DSH peer range', async () => {
     [
       plugin({
         ...pkg,
-        engines: { dsh: '^0.2.1-rc.3' },
+        engines: { dsh: '^0.3.0-rc.2' },
         peerDependencies: { '@deepseek-ai/dsh': '^0.2.0' },
       }),
     ],
@@ -545,7 +545,7 @@ it('uses engines.dsh ahead of a conflicting DSH peer range', async () => {
   );
   expect(
     source.manifest.kind === 'plugin' && source.manifest.plugin.dshVersionRange,
-  ).toBe('^0.2.1-rc.3');
+  ).toBe('^0.3.0-rc.2');
   await expect(finalizeWithMetadata(source)).resolves.toBeDefined();
 });
 it('previews an unsupported derived range with an editable default and validates the edited range on upload', async () => {
@@ -556,7 +556,7 @@ it('previews an unsupported derived range with an editable default and validates
   );
   expect(
     source.manifest.kind === 'plugin' && source.manifest.plugin.dshVersionRange,
-  ).toBe('^0.2.1-rc.3');
+  ).toBe('^0.3.0-rc.2');
   expect(source.warnings).toContain('rangeDefaulted');
   if (source.manifest.kind !== 'plugin') throw new Error('Plugin fixture');
   await expect(

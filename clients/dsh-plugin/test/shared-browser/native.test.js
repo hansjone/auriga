@@ -22,7 +22,7 @@ const { createSharedRuntime } = await import(
 const root = process.env.AURIGA_DSH_HOST_ROOT;
 const skip = root
   ? false
-  : 'AURIGA_DSH_HOST_ROOT must point at the locked rc.3 public package installation';
+  : 'AURIGA_DSH_HOST_ROOT must point at the locked rc.2 public package installation';
 const request = (endpoint, args) => ({
   channel: '/api',
   endpoint,
@@ -203,7 +203,7 @@ async function fixture(t) {
 }
 
 test(
-  'real rc.3 Peer and Gateway stream retain member access and cannot answer owner events',
+  'real rc.2 Peer and Gateway stream retain member access and cannot answer owner events',
   { skip },
   async (t) => {
     const f = await fixture(t),

@@ -174,7 +174,7 @@ function fixture() {
   return { state, observed, launch };
 }
 
-test('renderer -> fixed normalizer -> public rc.3 insert composition is the actual boot input', async () => {
+test('renderer -> fixed normalizer -> public rc.2 insert composition is the actual boot input', async () => {
   const { state, observed, launch } = fixture();
   await launch();
   assert.equal(observed.bootCalls, 1);
@@ -188,7 +188,7 @@ test('renderer -> fixed normalizer -> public rc.3 insert composition is the actu
     bootSdk.composeEntries([observed.args[2]]),
     observed.normalized,
   );
-  assert.equal(observed.normalized.length, 65);
+  assert.equal(observed.normalized.length, 77);
   assert.equal(
     observed.normalized.filter((row) => row.name.startsWith('@deepseek-ai/'))
       .length,
@@ -197,7 +197,7 @@ test('renderer -> fixed normalizer -> public rc.3 insert composition is the actu
   for (const name of SHARED_SDK_PACKAGES)
     assert.equal(
       observed.normalized.filter((row) => row.name === installed(name)).length,
-      1,
+      name === '@deepseek-ai/dsh-agent-preset' ? 5 : 1,
     );
   assert.equal(
     observed.normalized.at(-1).name,

@@ -32,8 +32,12 @@ export function fixture() {
     });
   }
   const ctx = {
-    agents: { get: (id) => agents.get(id), isOwnedBy: () => false },
-    sessionProjections: { stateOf: (session) => presets.get(session.id) },
+    agents: { get: (id) => agents.get(id) },
+    sessionProjections: {
+      getProjections: (session) => ({
+        values: { agentPreset: presets.get(session.id) },
+      }),
+    },
     sessions: {
       get: (id) => sessions.get(id),
       async flush(session) {
@@ -72,6 +76,17 @@ export function fixture() {
         return record && { header: record.meta };
       },
     },
+    sessionQuery: {
+      async readSession(id) {
+        calls.push(['inspect', id]);
+        if (!stored.has(id))
+          throw Object.assign(new Error(), {
+            code: 'SESSION_QUERY_SESSION_NOT_FOUND',
+          });
+        const { meta, events, inheritedEventCount = 0 } = stored.get(id);
+        return { session: meta, events, inheritedEventCount };
+      },
+    },
     sessionController: {
       async projections({ sessionId }) {
         return {
@@ -83,14 +98,6 @@ export function fixture() {
             },
           },
         };
-      },
-      async inspect(id) {
-        calls.push(['inspect', id]);
-        if (!stored.has(id))
-          throw Object.assign(new Error(), {
-            code: 'SESSION_QUERY_SESSION_NOT_FOUND',
-          });
-        return stored.get(id);
       },
       async resolveAgent(id) {
         calls.push(['resume', id]);

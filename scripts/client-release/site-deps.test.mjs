@@ -516,9 +516,9 @@ test('build-node.json 钉死 win-x64 zip SHA-256，缺字段或非法摘要拒�
   writeFileSync(
     path,
     JSON.stringify({
-      version: '22.19.0',
+      version: '24.22.3',
       winX64ZipSha256:
-        'ea3fad0e67a991d8477d8c01344b56e69c676ccb733f065b22436994b1253f86',
+        'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f',
     }),
   );
   assert.equal(readBuildNodePin(dir).winX64ZipSha256, BUILD_NODE_ZIP_SHA256);

@@ -43,9 +43,9 @@ const insideInstallation = (parent, path) => {
   return suffix && !isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith('..' + sep);
 };
 
-export function loadLinuxClientLayers(sdk, anchor, files = fs) {
+export function loadLinuxClientLayers(sdk, anchor, files, templates) {
   const root = files.realpathSync(dirname(anchor));
-  const bundles = sdk.PROFILE_TEMPLATES.web?.bundles;
+  const bundles = templates.web?.bundles;
   if (!bundles?.length) fail();
   return bundles.map((packageName) => {
     const packageDir = files.realpathSync(sdk.resolveBundleDir('dsh', packageName, anchor, root));
@@ -92,7 +92,8 @@ export function composeLinuxDedicatedClient(sdk, layers, prepared) {
   copyConfig('credentials', 'connection-credentials');
   copyConfig('connection');
   copyConfig('webserver');
-  for (const id of ['hmr', 'client-hmr', 'session-telemetry-otel', 'desktop-product-telemetry', 'product-analytics']) {
+  // Owner-cookie login and pairing cannot coexist with managed member admission.
+  for (const id of ['authentication-token', 'remote-connection', 'hmr', 'client-hmr', 'session-telemetry-otel', 'desktop-product-telemetry', 'product-analytics']) {
     if (!entries.has(id)) fail();
     entries.get(id).disabled = true;
   }
@@ -126,7 +127,40 @@ function managedClientOverlays(sdk, layers, nativeEntries) {
   });
 }
 
+// DSH re-reads overlayPaths when settings or bundles change. Keep the policy
+// outside the writable profile, with no path for a later package to replace.
+// The Linux runtime supplies a private /tmp tmpfs and procfs. Opening the
+// read-only descriptor via procfs starts each read at offset zero.
+export function openDedicatedOverlay(patches) {
+  const bytes = Buffer.from(JSON.stringify(patches));
+  const dir = fs.mkdtempSync('/tmp/auriga-policy-');
+  const file = join(dir, 'overlay.json');
+  let fd;
+  try {
+    try {
+      fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o400 });
+      fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    } finally {
+      fs.rmSync(file, { force: true });
+      fs.rmdirSync(dir);
+    }
+    const path = '/proc/self/fd/' + fd;
+    if (!fs.readFileSync(path).equals(bytes)) fail();
+    return {
+      path,
+      close() {
+        if (fd !== undefined) fs.closeSync(fd);
+        fd = undefined;
+      },
+    };
+  } catch (error) {
+    if (fd !== undefined) fs.closeSync(fd);
+    throw error;
+  }
+}
+
 export function createDedicatedPoolLauncher({
+  openOverlay = openDedicatedOverlay,
   files = fs,
   requireFrom = createRequire,
   importModule = (url) => import(url),
@@ -244,7 +278,10 @@ export function createDedicatedPoolLauncher({
       p.profile,
       p.anchor,
     );
-    const nativeLayers = loadLinuxClientLayers(sdk, p.anchor, files);
+    const { PROFILE_TEMPLATES } = await importModule(
+      normalizer.resolveDedicatedSdkModule('@deepseek-ai/dsh-official-bundles'),
+    );
+    const nativeLayers = loadLinuxClientLayers(sdk, p.anchor, files, PROFILE_TEMPLATES);
     const stockNames = new Set(nativeLayers.map((row) => row.packageName));
     if (
       loaded.skippedBundles.length ||
@@ -259,7 +296,7 @@ export function createDedicatedPoolLauncher({
       cwd: '/home/dsh/.host/workspace',
       installAnchor: p.anchor,
       patchPath: p.profile + '/cordis.patch.yml',
-      overlays: [],
+      overlayPaths: [],
       startedBundles: [...stockNames, ...proof.startedBundles],
       packageManager: {
         command: process.execPath,
@@ -364,30 +401,32 @@ export function createDedicatedPoolLauncher({
       [...nativeLayers, { patches: productDefaults }],
       prepared,
     );
-    context.overlays = managedClientOverlays(sdk, loaded.layers, clientEntries);
-    const bootPatches = sdk.readProfilePatches('auriga-dedicated', context, loaded);
+    const overlay = openOverlay(managedClientOverlays(sdk, loaded.layers, clientEntries));
     const callbacks = new Set();
-    const ctx = await sdk.boot(
-      'auriga-dedicated',
-      rootEntry,
-      bootPatches,
-      async (root) => {
-        root.provide('profileContext', context);
-        provideCmdline(root, {
-          args: ['--no-open'],
-          exit,
-          ready: {
-            onReady(callback) {
-              callbacks.add(callback);
-              return () => callbacks.delete(callback);
-            },
-          },
-        });
-        await root.plugin(sdk.PluginPackages, { resolution });
-      },
-      'file:///opt/dsh/package.json',
-    );
+    let ctx;
     try {
+      context.overlayPaths = [overlay.path];
+      const bootPatches = sdk.readProfilePatches('auriga-dedicated', context, loaded);
+      ctx = await sdk.boot(
+        'auriga-dedicated',
+        rootEntry,
+        bootPatches,
+        async (root) => {
+          root.provide('profileContext', context);
+          provideCmdline(root, {
+            args: ['--no-open'],
+            exit,
+            ready: {
+              onReady(callback) {
+                callbacks.add(callback);
+                return () => callbacks.delete(callback);
+              },
+            },
+          });
+          await root.plugin(sdk.PluginPackages, { resolution });
+        },
+        'file:///opt/dsh/package.json',
+      );
       if (
         !ctx.aurigaDedicated ||
         !ctx.webServer ||
@@ -404,6 +443,7 @@ export function createDedicatedPoolLauncher({
         });
       for (const callback of callbacks) await callback();
       const detach = ctx.webServer.register({
+        auth: 'anonymous',
         kind: 'prefix',
         path: '/_auriga/health',
         handler(req, res) {
@@ -436,14 +476,22 @@ export function createDedicatedPoolLauncher({
         if (stopping) return;
         stopping = true;
         detach();
-        await ctx.fiber.dispose();
+        try {
+          await ctx.fiber.dispose();
+        } finally {
+          overlay.close();
+        }
         exit(0);
       };
       onSignal('SIGTERM', stop);
       onSignal('SIGINT', stop);
       return ctx;
     } catch (error) {
-      await ctx.fiber.dispose();
+      try {
+        await ctx?.fiber.dispose();
+      } finally {
+        overlay.close();
+      }
       throw error;
     }
   };

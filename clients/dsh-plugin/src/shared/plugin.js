@@ -22,6 +22,8 @@ export const inject = [
   'sessions',
   'sessionPersistence',
   'sessionController',
+  'sessionQuery',
+  'modelController',
   'workspaceRegistry',
   'agents',
   'llm',
@@ -93,11 +95,13 @@ export function apply(ctx) {
   let detach, detachProfile;
   try {
     detach = ctx.webServer.register({
+      auth: 'anonymous',
       kind: 'prefix',
       path: '/auriga/shared',
       handler: createSharedCarrier({ host, runtime }),
     });
     detachProfile = ctx.webServer.register({
+      auth: 'anonymous',
       kind: 'prefix',
       path: '/_auriga/shared-profile',
       handler: createSharedProfileHandler(ports),

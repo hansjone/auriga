@@ -55,6 +55,8 @@ export const inject = [
   'profileContext',
   'sessions',
   'sessionController',
+  'sessionQuery',
+  'modelController',
   'sessionPersistence',
   'workspaceRegistry',
   'agents',
@@ -331,6 +333,7 @@ export async function apply(ctx, config) {
     });
     disposers.push(
       ctx.webServer.register({
+        auth: 'anonymous',
         kind: 'prefix',
         path: '/dsh-team',
         handler: enterprise.handler,
@@ -436,6 +439,7 @@ export async function apply(ctx, config) {
     for (const path of ['/', '/index.html', ...dedicatedBrowserAssets.keys()])
       disposers.push(
         ctx.webServer.register({
+          auth: 'anonymous',
           kind: 'exact',
           path,
           handler: browser.handler,
@@ -443,6 +447,7 @@ export async function apply(ctx, config) {
       );
     disposers.push(
       ctx.webServer.register({
+        auth: 'anonymous',
         kind: 'prefix',
         path: '/auriga/dedicated/browser',
         handler: browser.handler,
@@ -459,7 +464,12 @@ export async function apply(ctx, config) {
       '/_auriga/dedicated-resources',
     ])
       disposers.push(
-        ctx.webServer.register({ kind: 'exact', path, handler: profile }),
+        ctx.webServer.register({
+          auth: 'anonymous',
+          kind: 'exact',
+          path,
+          handler: profile,
+        }),
       );
     disposers.push(
       ctx.on('connection/request', (_req, res) => {

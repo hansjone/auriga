@@ -102,6 +102,7 @@ export async function checkProductionSkillWatcher(
   FileSystemSkillProvider,
   yaml,
   base,
+  ctx,
 ) {
   const home = join(base, 'home');
   const root = join(home, 'auriga', 'skills-active', 'current');
@@ -111,12 +112,8 @@ export async function checkProductionSkillWatcher(
     mergeSkillPatch('[]', parse, home, { polling: true }),
   )[0].insert[0];
   let invalidations = 0;
-  const warnings = [];
   const provider = new FileSystemSkillProvider(
-    {
-      get: () => undefined,
-      logger: { warn: (message) => warnings.push(message) },
-    },
+    ctx,
     {
       signal: new globalThis.AbortController().signal,
       invalidate: () => invalidations++,
@@ -153,7 +150,10 @@ export async function checkProductionSkillWatcher(
       attempt++
     )
       await delay(50);
-    assert(invalidations > previous, warnings.join('\n'));
+    assert(
+      invalidations > previous,
+      'shared skill directory change must invalidate the active view',
+    );
   };
   try {
     await mkdir(home);

@@ -2,7 +2,7 @@
 export interface Header {
   id: string;
   cwd?: string;
-  origin?: 'subagent';
+  origin?: 'subagent' | 'side' | 'rewind';
   parentSession?: string;
   agentPreset?: string;
 }
@@ -26,8 +26,14 @@ export interface Message {
   source?: { kind: string; rpcId?: string };
 }
 export interface NativeContext {
+  sessionQuery: {
+    readSession(id: string): Promise<{
+      session: Header;
+      events: readonly Event[];
+      inheritedEventCount: number;
+    }>;
+  };
   sessionController: {
-    inspect(id: string): Promise<{ meta: Header; events: readonly Event[] }>;
     projections(
       input: { sessionId: string },
       signal: AbortSignal,
@@ -62,17 +68,16 @@ export interface NativeContext {
   };
   agents: {
     get(id: string): Agent | undefined;
-    isOwnedBy(id: string, owner: Agent): boolean;
   };
   workspaceRegistry: { archivedSessionIds: readonly string[] };
   agentPresets: {
     resolve(id?: string): Promise<{ id: string; broken?: unknown }>;
   };
   sessionProjections: {
-    stateOf(
+    getProjections(
       session: NativeSession,
-      key: 'agentPreset',
-    ): string | null | undefined;
+      keys: readonly string[],
+    ): { values: { agentPreset?: string | null }; error?: unknown };
   };
   sessionPersistence: {
     readonly identity: symbol;

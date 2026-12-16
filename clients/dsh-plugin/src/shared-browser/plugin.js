@@ -54,7 +54,7 @@ function safeScript(value) {
   return JSON.stringify(value).replaceAll('<', '\\u003c');
 }
 
-/** Uses only public rc.3 services. It does not alter Connection admission or
+/** Uses only public rc.2 services. It does not alter Connection admission or
  * the original Gateway, and never issues a native browser owner credential. */
 export function createBrowserHandler(ctx, { distIndex, recheckMs = 1000 }) {
   if (
@@ -122,7 +122,7 @@ export function createBrowserHandler(ctx, { distIndex, recheckMs = 1000 }) {
         // The owner baseline is supplied by native remoteAccess during render;
         // the public contract requires the member snapshot after ALL rows.
         const html = ctx.webServer
-          .renderIndex(raw)
+          .renderIndex(raw, peer)
           .replace(
             /<head(?:\s[^>]*)?>/i,
             (open) =>
@@ -223,6 +223,7 @@ export function apply(ctx, config) {
     for (const path of ['/', '/index.html'])
       disposers.push(
         ctx.webServer.register({
+          auth: 'anonymous',
           kind: 'exact',
           path,
           handler: browser.handler,
@@ -230,6 +231,7 @@ export function apply(ctx, config) {
       );
     disposers.push(
       ctx.webServer.register({
+        auth: 'anonymous',
         kind: 'prefix',
         path: prefix,
         handler: browser.handler,

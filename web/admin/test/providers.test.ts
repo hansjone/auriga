@@ -1,6 +1,7 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
+import { transferableAbortController } from 'node:util';
 import type { AddressInfo } from 'node:net';
 import ElementPlus, { ElDialog, ElDrawer } from 'element-plus';
 import { createAurigaI18n } from '@auriga/shared';
@@ -811,6 +812,11 @@ describe('IP CSRF setup and actual HTTP write delivery', () => {
     );
     try {
       const port = (server.address() as AddressInfo).port;
+      // Use the same realm as Node 24 fetch. jsdom signals fail its brand check.
+      vi.stubGlobal(
+        'AbortController',
+        transferableAbortController().constructor,
+      );
       const fixtureFetch = globalThis.fetch;
       const attempts: (AbortSignal | null | undefined)[] = [];
       let nativeResult: Promise<Response> | undefined;

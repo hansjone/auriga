@@ -101,14 +101,14 @@ export function catalogFixture(t, temporaryRoot = tmpdir(), config = {}) {
     skill: {
       entry: 'SKILL.md',
       contentProfile: 'text-only',
-      dshVersionRange: '>=0.2.1-rc.3',
+      dshVersionRange: '>=0.3.0-rc.2',
     },
   };
   if (kind === 'plugin') {
     delete manifest.skill;
     manifest.plugin = {
       packageName: config.packageName ?? '@example/catalog-plugin',
-      dshVersionRange: '>=0.2.1-rc.3',
+      dshVersionRange: '>=0.3.0-rc.2',
     };
   }
   const raw = Buffer.from(JSON.stringify(manifest) + '\n');

@@ -12,7 +12,7 @@ const browserOrigin = {
   port: 443,
 };
 
-test('rc.3 direct HTTP and socket admission share the live managed owner Peer', async (t) => {
+test('0.3 direct HTTP and socket admission share the live managed owner Peer', async (t) => {
   const keys = generateKeyPairSync('ed25519');
   const door = createDoorLock({
     instanceId: INSTANCE_ID,
@@ -42,17 +42,57 @@ test('rc.3 direct HTTP and socket admission share the live managed owner Peer', 
     },
   };
   const original = connection.admit;
+  let authorize;
   const restore = installHostAuthentication(connection, door, {
     browserOrigin,
+    ctx: {
+      on(event, callback, options) {
+        assert.equal(event, 'webserver/authorize');
+        assert.equal(options.prepend, true);
+        authorize = callback;
+        return () => {
+          authorize = undefined;
+        };
+      },
+    },
   });
+  function verifyWebRequest(req, transport, admission) {
+    const facts = {
+      headers: req.headers,
+      method: req.method,
+      socket: req.socket,
+      url: new globalThis.URL(req.url, 'http://x'),
+      transport,
+    };
+    const deny = { kind: 'deny', status: 401 };
+    assert.deepEqual(
+      authorize({ ...facts, headers: { ...req.headers } }, 'required'),
+      deny,
+    );
+    assert.deepEqual(
+      authorize({ ...facts, method: 'PATCH' }, 'required'),
+      deny,
+    );
+    assert.deepEqual(authorize({ ...facts, socket: {} }, 'required'), deny);
+    assert.deepEqual(authorize(facts, 'deny'), { kind: 'deny', status: 403 });
+    assert.deepEqual(
+      authorize(facts, 'required'),
+      admission.rejection
+        ? { kind: 'deny', status: admission.rejection }
+        : { kind: 'allow', peer },
+    );
+    assert.deepEqual(authorize(facts, 'required'), deny);
+  }
   const server = http.createServer((req, res) => {
     const admission = connection.admit(req);
+    verifyWebRequest(req, 'http', admission);
     if (!('rejection' in admission)) assert.equal(admission.peer, peer);
     res.writeHead(admission.rejection ?? 200);
     res.end();
   });
   server.on('upgrade', (req, socket) => {
     const admission = connection.admitConnection(req);
+    verifyWebRequest(req, 'upgrade', admission);
     if (!('rejection' in admission)) {
       assert.equal(admission.peer, peer);
       void admission.release();
@@ -141,6 +181,7 @@ test('rc.3 direct HTTP and socket admission share the live managed owner Peer', 
   assert.equal(await request(false), 401);
   assert.equal(await request(true), 401);
   restore();
+  assert.equal(authorize, undefined);
   assert.equal(connection.admit, original);
 });
 

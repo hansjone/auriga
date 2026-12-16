@@ -74,3 +74,31 @@ test('saved platform configuration can be loaded while discovery is unreachable'
   assert.equal(config.platformOrigin, 'https://portal.example.com');
   assert.equal(config.providerId, 'discover');
 });
+
+test('0.3 admission scopes origin checks to the exact live owner request', () => {
+  const lifetime = new globalThis.AbortController();
+  const peer = { principal: { kind: 'owner' }, signal: lifetime.signal };
+  const connection = { admit: () => ({ peer }) };
+  const admission = installLocalAdmission(
+    connection,
+    {},
+    { protocol: 'http:' },
+  );
+  const req = {
+    headers: { host: 'localhost:3000', origin: 'http://localhost:3000' },
+    rawHeaders: ['Host', 'localhost:3000', 'Origin', 'http://localhost:3000'],
+  };
+  try {
+    assert.equal(admission.sameOrigin(req, true), false);
+    assert.equal(admission.nativeAuth.requestRejection(req), undefined);
+    assert.equal(admission.sameOrigin(req, true), true);
+    assert.equal(admission.sameOrigin({ ...req }, true), false);
+    req.rawHeaders.push('Origin', 'http://localhost:3000');
+    assert.equal(admission.sameOrigin(req, true), false);
+    lifetime.abort();
+    assert.equal(admission.nativeAuth.requestRejection(req), 403);
+    assert.equal(admission.sameOrigin(req, true), false);
+  } finally {
+    admission.dispose();
+  }
+});

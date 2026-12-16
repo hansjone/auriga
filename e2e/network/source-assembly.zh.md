@@ -8,7 +8,7 @@ gateway-ready 只公布客户端证书/私钥的路径；SEND-2 驱动以显式 
 submit 时仍须让 listener 正常启动，不因新增 TLS 要求跳过原矩阵。
 
 这是隔离集成驱动，不是 Spring/安装器、浏览器登录、双 DSH 往返或 SEND 验收。
-T4 已把 nativeFixture 替换成精确 `@deepseek-ai/dsh@0.2.1-rc.3` 公开服务：
+T4 已把 nativeFixture 替换成精确 `@deepseek-ai/dsh@0.3.0-rc.2` 公开服务：
 Context、SessionStore、JSONL、SessionController、AgentLoop、AgentRegistry、ToolRuntime，
 以及其实际依赖的工作区/存储/连接/凭据服务。它们在一个自有 Node 子进程中运行，
 两个 Context 仅是 MEMBER/EXTERNAL 来源测试端点，不代表两个完整 DSH 客户端。

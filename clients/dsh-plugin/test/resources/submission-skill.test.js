@@ -186,7 +186,7 @@ if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
 test(
   'pinned DSH skill registry discovers, loads and removes Auriga bundled skills',
   {
-    skip: !root && 'Plugin workflow supplies the public rc.3 SDK',
+    skip: !root && 'Plugin workflow supplies the public 0.3 SDK',
   },
   async (t) => {
     const resolve = createRequire(join(root, 'package.json'));

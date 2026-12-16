@@ -1,11 +1,14 @@
-// Real rc.3 Context, ToolRuntime and native provider. The remote source and
+// Real 0.3.0-rc.2 Context, ToolRuntime and native provider. The remote source and
 // submission peers are explicit contract fixtures, not PG/platform acceptance.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createNativeHost } from './support/assembly-native.mjs';
+import {
+  createNativeHost,
+  executeNativeTool,
+} from './support/assembly-native.mjs';
 import { setup } from '../../clients/dsh-plugin/test/network/source-control/fixtures.js';
 import { saveProducerEpoch } from '../../clients/dsh-plugin/src/network/durable/outbox.js';
 import { createDeviceMessaging } from '../../clients/dsh-plugin/src/network/durable/capability.js';
@@ -37,6 +40,7 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
       'tools',
       'sessions',
       'sessionController',
+      'sessionQuery',
       'agents',
       'sessionPersistence',
       'workspaceRegistry',
@@ -93,9 +97,12 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
   });
   await capability.start();
   assert.ok(scoped.tools.get('auriga_send_message'));
+  // ToolRuntime carries the operation identity in callId. Retry that same
+  // invocation after losing the response, even when the arguments match.
+  const callId = randomUUID();
   const execute = () =>
-    scoped.tools.execute({
-      callId: randomUUID(),
+    executeNativeTool(scoped.tools, {
+      callId,
       name: 'auriga_send_message',
       arguments: {
         target: 'aur1:2.3f.1',
@@ -107,14 +114,20 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
   const failed = await execute();
   assert.equal(failed.isError, false);
   assert.equal(failed.value.status, 'error');
+  assert.equal(failed.value.code, 'network.outcome_unknown');
+  assert.equal(requests.length, 1);
+  assert.equal(Object.hasOwn(requests[0], 'lookup_only'), false);
+  const pending = Object.values(f.store.snapshot().durable.submissions)[0];
+  assert.equal(pending.recovery, 'lookup');
+  assert.deepEqual(pending.request, requests[0]);
   const recovered = await execute();
   assert.equal(recovered.isError, false);
   assert.equal(recovered.value.status, 'request_submitted');
   assert.equal(requests.length, 2);
   assert.deepEqual(
-    requests[0],
     requests[1],
-    'real tool retry must retain original producer key and source',
+    { ...requests[0], lookup_only: true },
+    'retry must only query the outcome of the exact original submission',
   );
   assert.equal(Object.keys(f.store.snapshot().durable.submissions).length, 1);
   capability.close();

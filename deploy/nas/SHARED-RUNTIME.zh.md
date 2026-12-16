@@ -22,7 +22,7 @@
 
    常驻 Edge NKey 不授予任何 STREAM.CREATE/UPDATE：同名 stream 的管理请求仍能在 JSON 中配置 Sources/Mirror，按请求 subject 限制到一个桶并不能隔离其他桶内容。桶须在受控安装阶段预建，Edge 只绑定已有桶，缺失时明确要求完成公开 shared-replay-prepare 安装步骤；该公开命令与标准启用链仍由安装闭包批接通，未完成前不能启用入口。绑定时核原始完整 StreamInfo，要求固定名称/唯一固定 KV subject、无 Sources/Mirror/subject transform/republish、文件存储、单份历史与复制，以及至少12小时或无限保留；不能仅凭同名 stream 或裁剪过的 KeyValueConfig 接受。旧密码用户及W仅读权限不增加。票据仍只用桶内 Create 的原子“仅首次成功”语义及 Get，不能让 Edge 自行创建或修改 stream 配置。
 4. 将 [Agent 公开样例](shared-runtime-agent.example.json) 与既有 node enrollment 配置合并，安装到 `config/materials/shared-runtime/agent.json`；将 [服务样例](shared-runtime-services.example.json) 填为部署 tenant、真实固定 origins 和各 CA 的绝对路径。服务 token 文件只给 Agent，Unix 0600；各 CA/公开配置禁止组/其他人写入。已 enroll 的 `agent/node.crt`、私钥和 CA 沿既有存储加载，不重新生成身份。
-5. 将批准的完整 `InstanceSpec`（`dsh` 内有原签名发行信封）装入 `runtime.json`，原始 M/C 证明装入 `runtime-proofs`。运行时必须导出 `auriga-dsh/shared-ports`；`profile.yml` 使用[冻结的完整 60 行 shared 配方](shared-runtime-profile.example.yml)，包含 57 个 rc.3 公开 SDK 根和 ports、Host、browser 三个 Auriga 角色。Node 逐行核完整集合、唯一标识及精确 config，拒绝部分配方、额外字段、嵌套插件、任意导入和可执行 YAML。禁止凭空填写发行摘要、跳过发行校验或临时挂可变 ports 模块。Agent 渲染 launcher 并启动唯一常驻 Host，不手工另起第二个 DSH。
+5. 将批准的完整 `InstanceSpec`（`dsh` 内有原签名发行信封）装入 `runtime.json`，原始 M/C 证明装入 `runtime-proofs`。运行时必须导出 `auriga-dsh/shared-ports`；`profile.yml` 使用[冻结的完整 77 行 shared 配方](shared-runtime-profile.example.yml)，包含 74 行 SDK 组件（70 个公开根，预设包复用 4 次）和 ports、Host、browser 三个 Auriga 角色。Node 逐行核完整集合、唯一标识及精确 config，拒绝部分配方、额外字段、未批准的嵌套插件、任意导入和可执行 YAML。禁止凭空填写发行摘要、跳过发行校验或临时挂可变 ports 模块。Agent 渲染 launcher 并启动唯一常驻 Host，不手工另起第二个 DSH。
 6. Resource 复用既有 `agent/resource-trust.json` 的 `schemaVersion:1,origin,keys`（其中 `keys[].publicKey` 为 32 字节原始 Ed25519 公钥的 base64，并包含 `notBefore`/`notAfter` 有效窗）、Node 客户端证书和 CA。`auriga install` 及共享投影（`shared-install.sh` / `render.sh`）会在 `<DATA>/resource-keys/resource-roots.json` 存在时自动将其投影到 `<DATA>/data/agent/agent/resource-trust.json`（默认 `origin=https://platform:18081`）；`preflight.sh` 会在共享模式下校验该文件存在且非空。origin 指向 Resource 直接 HTTPS 服务。每成员的 signed ref 仅直接 GET `/internal/resource/v1/catalog/downloads/<lease>/manifest` 和 `/artifacts/<artifactId>`；不再配置 `sharedResources`，不使用旧 POST 或成员 API。release/revocation/downgrade 用途公钥必须独立，沿原安装信任包与轮换流程更新。
 7. 用原批准 Edge identity、IAM 三用途公开 JWKS 和企业公开策略渲染 Host 公开配置。`message-trust.json` 只含批准的 `{realm,roots:[{kid,public_key_spki}]}`，SPKI 为 Ed25519 DER 的无 padding base64url；不能从 context 回包复制任意公钥为根：
 
@@ -78,15 +78,15 @@ UDS `finishTask` 只在上述确认后返回精确 `{fenced:true,binding,taskId}
 
 内存采样同时经原 NodeControl 字段12上报；15秒 Watch 周期与新准入均采样，发送前重采样，跨重连、过期、旧代次或倒退数据丢弃。W 仍须按节点 mTLS/当前代次与新鲜样本处理容量、准入和释放；此候选不会把本地门禁当作 W 权威。
 
-本候选已消费冻结 W/IAM typed 权威实现、Host 整 turn ordinary 父接口和完整 rc.3 loader。普通 turn 的模型/工具/消息共父、后台有限 retain 与真实终点由 Host 私有原生生命周期提供；Node 不按 session 猜根。仍须合入原 Host 作者独立收口的生命周期修复，再由主控串行做完整组合与正常页面验收；不能把本工位合成 HTTP/gRPC/真实 loopback TLS 测试报作真实 DSH、数据库或最终 READY。
+本候选已消费冻结 W/IAM typed 权威实现、Host 整 turn ordinary 父接口和完整 rc.2 loader。普通 turn 的模型/工具/消息共父、后台有限 retain 与真实终点由 Host 私有原生生命周期提供；Node 不按 session 猜根。仍须合入原 Host 作者独立收口的生命周期修复，再由主控串行做完整组合与正常页面验收；不能把本工位合成 HTTP/gRPC/真实 loopback TLS 测试报作真实 DSH、数据库或最终 READY。
 
 ## 完整 shared 只读 loader
 
-运行时只从固定 `/opt/dsh/package.json` 解析已批准 rc.3 SDK，从 `/opt/auriga-dsh` 读取同一只读 Auriga 包。launcher 启动前核 app-boot 的真实路径、`0.2.1-rc.3` 版本和公开根 export，以及 Auriga 的三个精确 export；SDK 解析不得逃出只读安装树。逻辑 profile 只允许冻结的 SDK 包名，唯一 file URL 例外为 `file:///opt/auriga-dsh/src/shared-browser/plugin.js`。browser 与 frontend-static 的 `distIndex` 均固定为 `/opt/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html`。
+运行时只从固定 `/opt/dsh/package.json` 解析已批准 rc.2 SDK，从 `/opt/auriga-dsh` 读取同一只读 Auriga 包。launcher 启动前核 app-boot 的真实路径、`0.3.0-rc.2` 版本和公开根 export，以及 Auriga 的三个精确 export；SDK 解析不得逃出只读安装树。逻辑 profile 只允许冻结的 SDK 包名，唯一 file URL 例外为 `file:///opt/auriga-dsh/src/shared-browser/plugin.js`。browser 与 frontend-static 的 `distIndex` 均固定为 `/opt/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html`。
 
-Node 将逻辑 `pool-profile.yml`、空数组 `pool-entry.yml`、绑定和 launcher 一并写入原不可变摘要、以只读 `/run/auriga` 挂载。launcher 只从受信 OS 接口选择唯一非 loopback IPv4，把 YAML 的固定 listener 占位值替换为字面地址，再真实调用冻结的 `resolveSharedRuntimeProfile(rows)`。该 normalizer 将 57 个 SDK 根转换为同一只读 SDK 的公开入口，保留三 Auriga 角色和 client metadata。
+Node 将逻辑 `pool-profile.yml`、空数组 `pool-entry.yml`、绑定和 launcher 一并写入原不可变摘要、以只读 `/run/auriga` 挂载。launcher 只从受信 OS 接口选择唯一非 loopback IPv4，把 YAML 的固定 listener 占位值替换为字面地址，再真实调用冻结的 `resolveSharedRuntimeProfile(rows)`。该 normalizer 将 70 个 SDK 根转换为同一只读 SDK 的公开入口，保留三 Auriga 角色和 client metadata。
 
-rc.3 的真实 `boot` 第二参数是配置路径。launcher 使用公开调用 `boot('auriga-shared', '/run/auriga/pool-entry.yml', [{insert: normalizedRows}], prepare, 'file:///opt/dsh/package.json')`，以公开 insert 补丁将完整转换结果装入只读空根。`prepare` 仅提供既有 `profileContext`、`appReady` 元数据；服务由真实插件构造。没有可变 `/run/node_modules` 投影、环境 loader 或上游补丁。启动异常或缺 Host 权威端口不发布 health。
+rc.2 的真实 `boot` 第二参数是配置路径。launcher 使用公开调用 `boot('auriga-shared', '/run/auriga/pool-entry.yml', [{insert: normalizedRows}], prepare, 'file:///opt/dsh/package.json')`，以公开 insert 补丁将完整转换结果装入只读空根。`prepare` 仅提供既有 `profileContext`、`appReady` 元数据；服务由真实插件构造。没有可变 `/run/node_modules` 投影、环境 loader 或上游补丁。启动异常或缺 Host 权威端口不发布 health。
 
 共享配置不加载 Shell、terminal、jobs、subagent、MCP、plugin-manager、私有 skill 或 owner 主入口。`shell-env` 仅为被动注册表，`credentials-local` 仅存内部 Connection 传输材料。dedicated 使用另一个入口及可写 native profile/bundle，不能借用本只读 shared launcher。可复核的真实渲染产物和公开 SDK 纯组合命令见[夹具说明](../../infra/agent/internal/renderer/testdata/README.md)；该检查不启动 DSH，不替代主控真实页面验收。
 
@@ -117,3 +117,11 @@ GOMAXPROCS=2 go test -p 1 ./internal/storage \
 主控先串行做纯合成 W/IAM/N/Node/Host 组合与非 root Linux CI，再按授权小批现场验收。Node 的真实安装 health 包含 enterpriseOutbound，以及按配置安装的 model/messageContext/send/receive。公开模型固定 call UUID，原 JSON/SSE 转 Host NDJSON；取消、断流和 unknown 不重放，不伪造 DONE。
 
 消息 context bootstrap 只登记真实来源；send 的 platform_stored/pending 不等于投递/执行成功。receive 仅可信后台 `receiveSet/fetch/attemptBegin/executionAdmit/receipt`，初始不自动开启接收，Host 真正持久接收后才收据。当前 N 首批只承诺 shared↔shared，ordinary desktop 交叉明确拒绝。正常门户、实际供应商、真实磁盘配额与崩溃恢复仍须主控验收，不能以本工位 fixture 的通过替代。
+
+## DSH 0.3.0-rc.2 浏览器请求与升级顺序
+
+共享与独享浏览器请求在 Edge 校验公开来源。请求携带 `Origin` 时，必须与实例的公开来源精确匹配，或与路径挂载模式下既有可信代理确认的别名完全一致。通过身份和分配校验后，Edge 将已核验的来源与目标 Host 一起切换到 Agent。Agent 复核入站来源、签名、路径、方法和分配，再把 Origin 和 Host 一起切换到实际监听的实例地址。没有 Origin 的导航全程不补该头。跨站、重复或异常来源不转发。票据交换与探针仍使用原有规则。
+
+滚动升级先部署所有 Edge，再部署 Agent，最后按池排空后切换到新版 DSH。旧 Edge 发来的公开来源与新版 Agent 的入站 Host 不匹配，旧 Agent 发给新版 DSH 的来源也与实例 Host 不匹配。两层代理都更新前，不要向新版 DSH 导入流量。回滚时先切回旧 DSH，再按相反顺序恢复代理。保持 DSH 的 `trustedHosts` 为空，无需登记外部域名。
+
+主控可在 `infra/agent` 将 `AURIGA_TEST_DSH_ORIGIN_ROOT` 指向锁定的 SDK 根，用 Node 24.22.3 串行执行 `go test -p 1 ./internal/ingress -run '^TestSharedBrowserForwardsNativeHTTPAndFencesOwnerChannels$' -count=1 -v`。共享和独享各应出现一次 `public DSH WebServer and Connection active`。该检查在临时回环端口启动官方 HTTP 组件并验证签名，应用响应使用夹具。页面、静态资源、RPC 和流式请求仍需从实际门户验收。

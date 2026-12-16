@@ -305,7 +305,7 @@ function checkSharedBrowserCarrier(files) {
   for (const shape of [
     "constunary=newMap([['session/page','session/page'],['session/prompt','session/prompt'],['session/cancel','session/cancel'],['session/projections','session/projections'],]);",
     "conststreams=newMap([['session/follow','session/follow']]);",
-    "constglobal=stream?['$events','remoteAccess/follow','session/control']:['session/list','session/modelCatalog','session/canOpenWorkspacePath',];",
+    "constglobal=stream?['$events','remoteAccess/follow','session/control']:['session/list','models/catalog','session/canOpenWorkspacePath'];",
     "exact(envelope,['channel','endpoint','payload']);",
     "if(endpoint==='$events/result')fail('shared.revoked');",
     'constselected=awaitprepare(peer,envelope,false);',
@@ -364,7 +364,7 @@ function checkSharedBrowserCarrier(files) {
   // 原接收设置只有主动开启时可携带新授权版本。
   if (
     createHash('sha256').update(native).digest('hex') !==
-    '823e5a1cf0af348c714cb9f04d2a4310fa3d19eb3a2335c23bba787af7841b46'
+    '6a42d75ed9a2fe9394f310b9148fea8a751a7a098359c5abf8298975731dc994'
   )
     reject();
   return true;
@@ -538,9 +538,9 @@ function checkDedicatedBrowserCarrier(files) {
   // above with exact fingerprints of both dispatch implementations.
   if (
     createHash('sha256').update(browser).digest('hex') !==
-      '32dfe5b75152384b6851048f7a9ae92004c6147fa297226896c0efdee94a4185' ||
+      'a9ccbac773eebde774446a5299d624b3b94dad6e1d2efe0dafad3eb9ec848dce' ||
     createHash('sha256').update(host).digest('hex') !==
-      'c188d3b31f6274b73ae0317094df413ce5269f4014d5f1772df8ff0b93544657'
+      'a962d240c2da49c36c398a87fba1023d925e978001d770e72a3412163e064cea'
   )
     reject();
   return true;

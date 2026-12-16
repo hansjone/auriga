@@ -13,21 +13,23 @@ import (
 const SharedBrowserModule = "file:///opt/auriga-dsh/src/shared-browser/plugin.js"
 const SharedFrontendIndex = "/opt/dsh/node_modules/@deepseek-ai/dsh-web-frontend/dist/index.html"
 
-// The exact rc.3 public root closure frozen with profile-resolution.js. Tests
+// The exact rc.2 public root closure frozen with profile-resolution.js. Tests
 // compare it to the tracked recipe; no prefix or arbitrary URL is trusted.
-const sharedSDKNames = `fs-local llm system-prompt session session-projection
-session-persistence-jsonl session-query storage storage-json storage-domain
-session-projection-cache working-directory agent tools agent-loop
-agent-preset-registry agent-preset agent-default-model skill skill-filesystem
-tool-skill shell-env commands credentials-local client-connection attachment-local
-client-file-upload file-reference-local workspace host-directory-picker-browse
-api-remote-access typert-registry typert-loader api-session-controller
-api-workspace-controller api-gateway host-webserver client-modules api-remotes
-client-ui-renderer client-locale client-shortcuts client-ui-theme client-ui-settings
-client-ui-session client-ui-layout client-resources client-ui-sidebar
-client-ui-sidebar-right client-ui-workspace client-ui-conversation
-client-ui-input-trigger client-ui-chat client-ui-tool client-ui-trajectory
-client-ui-attachment client-ui-agent-preset host-frontend-static`
+const sharedSDKNames = `fs-local llm system-prompt session-store session-data-persisted session-projection
+session-persistence-jsonl session-query-sqlite storage storage-json storage-domain
+session-projection-cache working-directory agent working-directory-context tools
+tool-registry-native agent-loop agent-preset-registry agent-preset agent-default-model
+skill skill-filesystem tool-skill shell-env commands credentials-local client-connection
+attachment-local client-file-upload file-reference-local workspace
+host-directory-picker-browse api-remote-access typert-registry typert-loader
+api-settings-controller api-session-controller api-workspace-controller api-gateway
+host-webserver client-modules api-remotes client-ui-react client-ui-slots
+client-ui-primitives client-ui-dockkit client-ui-responsive client-ui-context-menu
+client-ui-file-drag client-ui-session-status client-ui-renderer client-locale
+client-shortcuts client-ui-theme client-ui-settings client-ui-session client-ui-layout
+client-resources client-ui-sidebar client-ui-sidebar-right client-ui-workspace
+client-ui-conversation client-ui-input-trigger client-ui-chat client-ui-tool
+client-ui-trajectory client-ui-attachment client-ui-agent-preset host-frontend-static`
 
 // Five agent-preset rows: empty default + four shell-stripped native ids.
 const approvedSharedAgentPresets = 5
@@ -293,8 +295,8 @@ func validatePoolConfig(row poolProfileRow) error {
 		"storage-domain":            {"backend": "json"},
 		"session-projection-cache":  {"writeEveryEvents": 200, "writeIntervalMs": 5000},
 		"working-directory":         {"defaultDirectory": "/home/dsh/.host"},
-		"tools":                     {"mode": "native", "maxParallelSubCalls": 1},
-		"agent-loop":                {"agents": []any{}, "maxParallelToolCalls": 1},
+		"session-query-sqlite":      {"path": ":memory:", "openAt": "never"},
+		"agent-loop":                {"maxParallelToolCalls": 1},
 		"agent-preset-registry":     {"default": "auriga-shared"},
 		"skill-filesystem":          {"providerName": "auriga-shared", "includeDefaultRoots": false, "customSkillDirs": []any{"/run/auriga/skills-active/current"}},
 		"credentials-local":         {"path": "/home/dsh/.host/.dsh/shared-host-credentials.yaml", "watch": false},

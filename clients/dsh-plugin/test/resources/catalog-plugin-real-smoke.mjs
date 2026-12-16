@@ -22,7 +22,7 @@ const version = JSON.parse(
     resolve('.dev/p2b-dsh/node_modules/@deepseek-ai/dsh/package.json'),
   ),
 ).version;
-assert.equal(version, '0.2.1-rc.3');
+assert.equal(version, '0.3.0-rc.2');
 const evidence = mkdtempSync(resolve('.dev/p2b-host-'));
 const home = join(evidence, 'home');
 mkdirSync(home);

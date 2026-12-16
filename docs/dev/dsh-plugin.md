@@ -1,8 +1,8 @@
 # DSH 插件（auriga-dsh）
 
-成员安装见[安装指南](../user/install-plugin.zh.md)，打包与 tag 发布见[插件发行包](plugin-distribution.md)。桌面连接最低要求 DSH **0.2.1-rc.3** 的原生 admission；下文历史托管 rc.2 验收不能证明新桌面插件可在 rc.2 运行。
+成员安装见[安装指南](../user/install-plugin.zh.md)，打包与 tag 发布见[插件发行包](plugin-distribution.md)。当前基线为 DSH **0.3.0-rc.2**，使用新版连接准入、会话存储和模型目录接口。历史验收结果仅对应当时的宿主版本。
 
-包名 `auriga-dsh`（MIT），目录 `clients/dsh-plugin`。Node 22+，纯 ESM + JSDoc；类型来自 `contracts/identity/steps.schema.json`（`pnpm --filter auriga-dsh gen:steps`）。
+包名 `auriga-dsh`（MIT），目录 `clients/dsh-plugin`。Node 24.22.3，纯 ESM + JSDoc；类型来自 `contracts/identity/steps.schema.json`（`pnpm --filter auriga-dsh gen:steps`）。
 
 ## 模式
 
@@ -51,7 +51,7 @@ const runtime = await mode.create({
 
 ## 托管模式（managed）
 
-模型目录沿 DSH 0.2.1-rc.3 的公开 `settings`、`configEditor`、`llm.discoverModels` 接线。
+模型目录沿 DSH 0.3.0-rc.2 的公开 `settings`、`configEditor`、`llm.discoverModels` 接线。
 插件从平台材料初始化自己的提供商；renderer 不以命令行配置覆盖可编辑模型，旧平台请求头表达式经公开编辑器最小迁移。
 配置只保存 `apiKeyEnv: AURIGA_MANAGED_MODEL` 引用；服务端仅为本命名空间的受管路由解析私有材料，浏览器只能读取配置状态，个人提供商不得使用该引用。
 在原生“模型”设置编辑 Auriga，打开自定义设置，点击“获取可用模型”、勾选、“添加所选”并保存。获取只产生候选，不自动合并、轮询或改写原生草稿。
@@ -82,7 +82,7 @@ Loader 行配置（节点代理渲染进 `cordis.patch.yml` 的 `auriga-dsh` 行
 
 免校验只适用于普通 HTTP 健康请求；向健康路径发起 WebSocket 升级仍须身份头。门锁在原生插件写接口守卫之前执行，未认证的写请求也返回 401。
 
-DSH 0.2.0-rc.2 还会通过 `connection.authorizeIndex` / `requestRejection` 检查原生启动令牌与浏览器 cookie，`requestRejection` 同时是 Host/Origin 栅栏（防 DNS 重绑定、跨站请求/WS 劫持）。托管模式用门锁内部的 WeakSet 标记门锁放行的请求对象（健康检查也标记，但不算交互；它只能落到插件自己的精确健康路由），对标记请求只替换原生**令牌**检查，栅栏由插件重做：Host 必须是 IP 字面量、loopback 或 `trustedHosts`；`Sec-Fetch-Site: cross-site` 拒绝；带 Origin 时必须等于 Host 或属于 `trustedHosts`；不满足返回 403（`authorizeIndex` 写 403 并返回 false）。之所以不直接调原生栅栏：节点 ingress 把 Host 改成实例上游地址，原生 `Origin === Host` 会拒绝所有合法的 edge 来源。客户端头、手写 `__aurigaIdentity` 属性都不能产生标记；未标记请求仍完全走原生检查。卸载时恢复方法。
+DSH 0.3 使用 `connection.admit` 检查来源和凭据。托管模式在 `webserver/authorize` 中核对门锁已验证的原请求与头对象，并复核配置的浏览器来源。健康检查仅在原有的受限路径有效。桌面本地记忆设置要求通过同源、本机及当前拥有者身份检查。
 
 门锁还拒绝宿主自己注册了监听器的 `checkContinue` / `checkExpectation`（417）和 `connect`（断开），这些事件不能绕过门锁。edge 侧：实例域名上的 WebSocket 升级要求 Origin 等于实例域名（`checkUpgradeOriginInstance`），普通请求不查 Origin，因此插件这一层仍是必要的。
 

@@ -15,7 +15,7 @@ import { createProductionSharedPorts } from '../../src/shared/production-ports.j
 const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
-const skip = !root && 'Requires the pinned rc.3 public SDK';
+const skip = !root && 'Requires the pinned rc.2 public SDK';
 
 test('Host SDK loads exactly two approved public exports once and retains their class identity', async () => {
   class Peer {}
@@ -113,7 +113,7 @@ test('shared modules have no bare runtime SDK imports left under the separate Au
 });
 
 test(
-  'actual rc.3 Peer and model base are the same classes used by the approved public SDK',
+  'actual rc.2 Peer and model base are the same classes used by the approved public SDK',
   { skip },
   async () => {
     const hostRequire = createRequire(join(root, 'package.json'));

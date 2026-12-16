@@ -94,6 +94,15 @@ export function runtimeInputs(pkg, lock, versions, plugin) {
     if (!match) continue;
     if (entry.version !== version)
       throw new Error(`Mixed DSH package group: ${match[1]}`);
+    // The shared npm lock also describes the optional Darwin-only CUA helper.
+    // Validate its pin above, but never attest it as an installed Linux package.
+    if (
+      match[1] === '@deepseek-ai/dsh-cua-macos' &&
+      entry.optional === true &&
+      entry.os?.length === 1 &&
+      entry.os[0] === 'darwin'
+    )
+      continue;
     packages.push({ path, name: match[1], version: entry.version });
   }
   if (!packages.some((entry) => entry.name === '@deepseek-ai/dsh'))
@@ -141,11 +150,17 @@ export async function runtimeChecks(directory, versions, plugin) {
   const connection = await import(
     pathToFileURL(require.resolve('@deepseek-ai/dsh-client-connection')).href
   );
-  for (const method of ['admit', 'authorizeIndex', 'isTrusted'])
+  for (const method of ['admit', 'rpc', 'fetch']) {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      connection.HostConnectionService?.prototype ?? {},
+      method,
+    );
     if (
-      typeof connection.HostConnectionService?.prototype[method] !== 'function'
+      typeof (method === 'admit' ? descriptor?.value : descriptor?.get) !==
+      'function'
     )
       throw new Error(`DSH public connection admission API missing: ${method}`);
+  }
   const nativeModules = [];
   for (const name of [
     'node-pty',
@@ -161,7 +176,7 @@ export async function runtimeChecks(directory, versions, plugin) {
   return {
     ...metadata,
     nativeModules,
-    admissionMethods: ['admit', 'authorizeIndex', 'isTrusted'],
+    admissionMethods: ['admit', 'rpc', 'fetch'],
   };
 }
 

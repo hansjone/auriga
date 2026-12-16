@@ -174,6 +174,9 @@ export function createDoorLock(cfg) {
   const replay = cfg.replay ?? createReplayCache({ now: cfg.now });
   // Only this door can admit a request; headers or request properties cannot.
   const authenticated = new WeakSet();
+  // WebServer sends request facts to webserver/authorize. Only the original
+  // IncomingMessage and its exact header object identify an admitted request.
+  const requestsByHeaders = new WeakMap();
   /** @type {undefined | (() => void)} */
   let onAuthenticated = cfg.onAuthenticated;
 
@@ -222,10 +225,11 @@ export function createDoorLock(cfg) {
    * (so a native fence never turns readiness into 401) but is not counted as
    * an interaction; it can only reach the plugin's exact health route.
    */
-  function admit(req, result) {
+  function admit(req, result, transport) {
     if ('claims' in result && result.claims)
       req.__aurigaIdentity = result.claims;
     authenticated.add(req);
+    if (req.headers) requestsByHeaders.set(req.headers, { req, transport });
     if (result.bypass) return;
     try {
       onAuthenticated?.();
@@ -258,7 +262,7 @@ export function createDoorLock(cfg) {
         void check(req)
           .then((result) => {
             if (installed && result.ok) {
-              admit(req, result);
+              admit(req, result, 'http');
               original(event, ...args);
               return;
             }
@@ -279,7 +283,7 @@ export function createDoorLock(cfg) {
         void check(req, true)
           .then((result) => {
             if (installed && result.ok) {
-              admit(req, result);
+              admit(req, result, 'upgrade');
               original(event, ...args);
               return;
             }
@@ -339,6 +343,20 @@ export function createDoorLock(cfg) {
     check,
     install,
     isAuthenticated: (req) => authenticated.has(req),
+    takeWebRequest(facts) {
+      const found = requestsByHeaders.get(facts.headers);
+      if (!found) return;
+      const { req, transport } = found;
+      if (
+        transport !== facts.transport ||
+        req.socket !== facts.socket ||
+        req.method !== facts.method ||
+        req.url !== facts.url.pathname + facts.url.search
+      )
+        return;
+      requestsByHeaders.delete(facts.headers);
+      return req;
+    },
     replay,
     /** @param {undefined | (() => void)} fn */
     setOnAuthenticated(fn) {

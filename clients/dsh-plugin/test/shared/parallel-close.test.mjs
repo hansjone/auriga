@@ -1,3 +1,4 @@
+import { executeOne } from '../shared/tool-runtime.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
@@ -6,7 +7,7 @@ import { publicTurn } from './turn-public-fixture.mjs';
 const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
-const skip = !root && 'Requires the pinned rc.3 AgentLoop and ToolRuntime';
+const skip = !root && 'Requires the pinned rc.2 AgentLoop and ToolRuntime';
 const deferred = () => {
   let resolve;
   const promise = new Promise((r) => {
@@ -67,7 +68,7 @@ for (const cancellation of ['none', 'before-close', 'after-close'])
       await modelEntered.promise;
       const executions = [0, 1].map((index) =>
         f.ctx.agents.withInitiator(f.agent, () =>
-          f.ctx.tools.execute({
+          executeOne(f.ctx.tools, {
             name: 'parallel_drain_fixture',
             callId: 'parallel-call-' + index,
             arguments: { index },

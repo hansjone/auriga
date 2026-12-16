@@ -1,4 +1,4 @@
-// Real rc.3 public services; optional SEND-2 transport probes, no model calls.
+// Real 0.3.0-rc.2 public services; optional SEND-2 transport probes, no model calls.
 /* global structuredClone, clearTimeout, Buffer, AbortController */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';

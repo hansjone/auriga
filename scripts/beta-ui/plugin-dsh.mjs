@@ -59,9 +59,9 @@ export function createHostOutput(write, onURL) {
   };
 }
 export const hostPin = Object.freeze({
-  version: '0.2.1-rc.3',
+  version: '0.3.0-rc.2',
   integrity:
-    'sha512-H+E9HLnHf7fJqzen84Z9Bq8ggb5xbrcbyhZjXTJLE9NabHr3zteGvTRvdvGkxPl4ov80is4WLglFmSo+/olJjg==',
+    'sha512-BJ0uIr5IzKTt3ngON6wwzl1SNTTmU4PMFmPO3lpaxOGgfk7Mrk765Xie+Wptmm7lK9wWVs004+iVaTmuPkAM/A==',
 });
 
 // Only the public, integrity-locked host package installation shares this cache.
@@ -212,8 +212,14 @@ export function hostInstallFailure(error, timeoutMs) {
 }
 
 export function assertHostCapabilities(connection) {
-  for (const method of ['admit', 'authorizeIndex', 'isTrusted']) {
-    if (typeof connection?.[method] !== 'function')
+  for (const method of ['admit', 'rpc', 'fetch']) {
+    const descriptor =
+      connection && Object.getOwnPropertyDescriptor(connection, method);
+    // Accessors are scoped to a live Cordis context. Never invoke them on the prototype.
+    if (
+      typeof (method === 'admit' ? descriptor?.value : descriptor?.get) !==
+      'function'
+    )
       throw new Error(
         `DSH ${hostPin.version} 缺少必要能力 connection.${method}；拒绝启动插件`,
       );
@@ -316,7 +322,7 @@ async function installHost(state, env) {
     ...hostPin,
     connectionVersion:
       require('@deepseek-ai/dsh-client-connection/package.json').version,
-    methods: ['admit', 'authorizeIndex', 'isTrusted'],
+    methods: ['admit', 'rpc', 'fetch'],
   });
   const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.dsh;
   if (!bin || !inside(root, path.resolve(root, bin)))

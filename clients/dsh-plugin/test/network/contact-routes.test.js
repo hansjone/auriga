@@ -334,24 +334,22 @@ for (const expired of [
             resolveByPath: async (path) => ({ path }),
             archivedSessionIds: [],
           },
-          sessionController: {
-            agents: {
-              selectForNextRequest: (_agent, selection) => {
-                pending = selection;
-                selected++;
-              },
-            },
-            modelCatalog: async () => {
+          modelController: {
+            catalog: async () => {
               assert.equal(created, 0);
               return {
                 groups: [{ id: 'provider', models: [{ id: 'model' }] }],
               };
             },
-            resolveAgent: async () => ({ agent }),
           },
+          sessionController: { resolveAgent: async () => ({ agent }) },
           agents: { get: () => agent },
           sessions: { get: () => agent.session },
-          sessionProjections: { stateOf: () => ({ pending }) },
+          sessionProjections: {
+            getProjections: () => ({
+              values: { modelSelection: { next: pending } },
+            }),
+          },
         },
         ledger: world.ledger,
         host: {
@@ -361,7 +359,16 @@ for (const expired of [
             checked++;
             await input.beforeCreate();
             created++;
-            agent = { id: input.id, session: { header: { cwd: input.cwd } } };
+            agent = {
+              id: input.id,
+              session: { header: { cwd: input.cwd } },
+              model: {
+                select(selection) {
+                  pending = selection;
+                  selected++;
+                },
+              },
+            };
             return world.host.createSession(input);
           },
         },

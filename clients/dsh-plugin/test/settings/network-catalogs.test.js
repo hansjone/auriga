@@ -50,7 +50,10 @@ async function fixture(t) {
     },
   });
   await supply('connection', { requestRejection() {} });
+  await supply('connection.authentication', {});
   await supply('profileContext', { dir });
+  for (const name of inject)
+    assert.ok(app.get(name), `missing fixture service: ${name}`);
   const plugin = app.plugin({
     inject,
     apply(ctx) {
@@ -88,7 +91,7 @@ async function fixture(t) {
 const presets = { list: async () => [{ id: 'p' }] };
 const workspaces = { list: () => [{ id: 'w', title: 'Project' }] };
 const controller = {
-  modelCatalog: async () => ({
+  catalog: async () => ({
     groups: [{ id: 'local', models: [{ id: 'm' }] }],
   }),
 };
@@ -111,7 +114,7 @@ test(
     assert.equal((await send(handler(), request('state'))).status, 200);
     await supply('agentPresets', presets);
     await supply('workspaceRegistry', workspaces);
-    const models = supply('sessionController', controller);
+    const models = supply('modelController', controller);
     await models;
     const first = await call();
     assert.deepEqual(first.options, choices);
@@ -134,7 +137,7 @@ test(
       receiveConsent: reopened.receiveConsent,
     });
     assert.deepEqual((await call()).preferences, toggled);
-    await supply('sessionController', controller);
+    await supply('modelController', controller);
     assert.deepEqual((await call()).options, choices);
     await plugin.dispose();
     assert.equal(handler(), undefined);
@@ -148,7 +151,7 @@ test(
     const { supply, call } = await fixture(t);
     const preset = supply('agentPresets', presets);
     await preset;
-    await supply('sessionController', controller);
+    await supply('modelController', controller);
     assert.deepEqual((await call()).options, { ...choices, workspace: null });
     await supply('workspaceRegistry', workspaces);
     await preset.dispose();
@@ -194,8 +197,8 @@ test(
     assert.deepEqual((await call()).options, { ...choices, model: null });
     const entered = Promise.withResolvers(),
       pending = Promise.withResolvers();
-    const old = supply('sessionController', {
-      modelCatalog() {
+    const old = supply('modelController', {
+      catalog() {
         entered.resolve();
         return pending.promise;
       },
@@ -204,8 +207,8 @@ test(
     const loading = call();
     await entered.promise;
     await old.dispose();
-    await supply('sessionController', controller);
-    pending.resolve(await controller.modelCatalog());
+    await supply('modelController', controller);
+    pending.resolve(await controller.catalog());
     assert.deepEqual((await loading).options, { ...choices, model: null });
     const { revision, preferences } = await call();
     const reading = Promise.withResolvers(),

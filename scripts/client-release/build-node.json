@@ -1,15 +1,15 @@
 {
-  "version": "22.19.0",
-  "winX64ZipSha256": "ea3fad0e67a991d8477d8c01344b56e69c676ccb733f065b22436994b1253f86",
+  "version": "24.22.3",
+  "winX64ZipSha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
   "winX64ZipSha256Sources": [
-    "https://nodejs.org/dist/v22.19.0/SHASUMS256.txt",
-    "https://npmmirror.com/mirrors/node/v22.19.0/SHASUMS256.txt"
+    "https://nodejs.org/dist/v24.22.3/SHASUMS256.txt",
+    "https://npmmirror.com/mirrors/node/v24.22.3/SHASUMS256.txt"
   ],
-  "winX64ZipSha256Note": "两源 SHASUMS256.txt 中 node-v22.19.0-win-x64.zip 行一致；准备与构建以本字段为准，下载的 SHASUMS256.txt 仅作参考比对（下载失败或无该行时告警继续，摘要不符则报错）",
-  "linuxX64TarSha256": "c0649af18e6a24f6fe5535a3e86b341dd49a8e71117c8b68bde973ef834f16f2",
+  "winX64ZipSha256Note": "两源 SHASUMS256.txt 中 node-v24.22.3-win-x64.zip 行一致；准备与构建以本字段为准，下载的 SHASUMS256.txt 仅作参考比对（下载失败或无该行时告警继续，摘要不符则报错）",
+  "linuxX64TarSha256": "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb",
   "linuxX64TarSha256Sources": [
-    "https://nodejs.org/dist/v22.19.0/SHASUMS256.txt",
-    "https://npmmirror.com/mirrors/node/v22.19.0/SHASUMS256.txt"
+    "https://nodejs.org/dist/v24.22.3/SHASUMS256.txt",
+    "https://npmmirror.com/mirrors/node/v24.22.3/SHASUMS256.txt"
   ],
-  "linuxX64TarSha256Note": "两源 SHASUMS256.txt 中 node-v22.19.0-linux-x64.tar.xz 行一致；linux-x64 套件准备与构建以本字段为准"
+  "linuxX64TarSha256Note": "两源 SHASUMS256.txt 中 node-v24.22.3-linux-x64.tar.xz 行一致；linux-x64 套件准备与构建以本字段为准"
 }

@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { PeerAdmission } from '@deepseek-ai/dsh-client-connection'
 import type { IncomingMessage } from 'node:http'
 import { fileURLToPath } from 'node:url'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -8,8 +9,15 @@ import { installMemorySkill } from '../skill.ts'
 
 interface HostContext extends Context {
   webServer: { register(route: WebRoute): () => void }
-  connection: { requestRejection(req: IncomingMessage): number | undefined }
+  connection: { admit(req: IncomingMessage): PeerAdmission }
   directoryPicker?: { capability(): { kind: string; pick?: (signal: AbortSignal) => Promise<string | null> } }
+}
+
+/** Only an active owner may access the local memory settings. */
+export function memoryRejection(admission: PeerAdmission): number | undefined {
+  if ('rejection' in admission) return admission.rejection || 403
+  if (admission.peer?.principal?.kind !== 'owner' || admission.peer.signal?.aborted !== false) return 403
+  return undefined
 }
 
 export function memoryMcpConfig(env = process.env) {
@@ -43,7 +51,7 @@ export async function installMemory(context: Context): Promise<void> {
       return capability?.kind === 'native' && capability.pick ? { pick: capability.pick.bind(capability) } : undefined
     } })
     try {
-      for (const route of makeRoutes(service, req => ctx.connection.requestRejection(req))) disposers.push(ctx.webServer.register(route))
+      for (const route of makeRoutes(service, req => memoryRejection(ctx.connection.admit(req)))) disposers.push(ctx.webServer.register(route))
     }
     catch (e) { for (const dispose of disposers) dispose(); throw e }
     void service.prepare().catch(() => { /* The overview surfaces invalid or inaccessible vaults. */ })

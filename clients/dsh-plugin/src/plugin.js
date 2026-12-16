@@ -33,7 +33,8 @@ import {
 import { apply as installAppearanceHost } from './appearance/host.js';
 
 export const name = 'auriga-dsh';
-export const inject = ['webServer', 'connection'];
+// Connection.admit reads its credential registry in the caller's Cordis scope.
+export const inject = ['webServer', 'connection', 'connection.authentication'];
 
 /**
  * @param {object} ctx
@@ -58,13 +59,11 @@ export async function apply(ctx, config) {
     requestRejection: (/** @type {any} */ req) =>
       admission
         ? admission.nativeAuth.requestRejection(req)
-        : ctx.connection.requestRejection(req),
+        : managedRuntime
+          ? managedRuntime.requestRejection(req)
+          : 503,
   };
-  installShellUi(
-    ctx,
-    config,
-    mode === 'managed' ? {} : { nativeAuth: localNativeAuth },
-  );
+  installShellUi(ctx, config, { nativeAuth: localNativeAuth });
   if (mode !== 'managed' && process.env.AURIGA_MEMWIKI_HOME) {
     try {
       const { installMemory } = await import('../memwiki/lib/host.js');
@@ -114,6 +113,7 @@ export async function apply(ctx, config) {
     mode === 'managed'
       ? {
           mode: 'managed',
+          nativeAuth: localNativeAuth,
           networkControl: () => managedRuntime?.networkControl,
         }
       : {
@@ -127,7 +127,7 @@ export async function apply(ctx, config) {
         },
   );
   if (mode !== 'managed') {
-    if (!ctx.webServer?.register || !ctx.connection?.requestRejection)
+    if (!ctx.webServer?.register || !ctx.connection?.admit)
       throw new Error(
         'auriga-dsh: local UI requires native host authentication',
       );
@@ -165,6 +165,9 @@ export async function apply(ctx, config) {
           ctx.webServer.register({
             kind: 'prefix',
             path: '/dsh-team',
+            // Task processes have no browser cookie. The bridge independently
+            // requires loopback, active per-session capability and owner proof.
+            auth: 'anonymous',
             handler(req, res) {
               const runtime = current()?.runtime;
               if (runtime?.enterprise)

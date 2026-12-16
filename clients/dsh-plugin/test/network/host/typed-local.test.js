@@ -163,8 +163,9 @@ test('fake native stat and inspect origin disagreement fails closed; fork lineag
     id: 'fork',
     cwd: '/work/project',
   });
-  f.ctx.sessionController.inspect = async (id) => ({
-    meta: { id, cwd: '/work/project', origin: 'subagent' },
+  f.ctx.sessionQuery.readSession = async (id) => ({
+    session: { id, cwd: '/work/project', origin: 'subagent' },
+    inheritedEventCount: 0,
     events: [],
   });
   await assert.rejects(host.getSession('fork'), {

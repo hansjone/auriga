@@ -9,7 +9,7 @@ function matches(data, id) {
 }
 
 /**
- * RC3 adds these messages during step preparation, after inbox admission.
+ * DSH adds these messages during step preparation, after inbox admission.
  * Never exempt claimed inbox items based on this metadata.
  * @param {any} message
  */
@@ -31,7 +31,12 @@ function isHostContext(message) {
     return (
       source.form === 'catalog' &&
       (keys === 'entries,form,kind' ||
-        (keys === 'entries,form,kind,update' && source.update === true)) &&
+        (keys === 'entries,form,kind,update' && source.update === true) ||
+        (keys === 'entries,form,incomplete,kind' &&
+          source.incomplete === true) ||
+        (keys === 'entries,form,incomplete,kind,update' &&
+          source.incomplete === true &&
+          source.update === true)) &&
       Array.isArray(source.entries) &&
       source.entries.every(
         (/** @type {any} */ entry) =>
@@ -49,7 +54,9 @@ function isHostContext(message) {
     Array.isArray(sections) &&
     sections.length === 1 &&
     sections[0]?.name === 'time-context' &&
-    sections[0].text === blocks[0].text &&
+    typeof sections[0].text === 'string' &&
+    '<system-reminder>\n' + sections[0].text + '\n</system-reminder>' ===
+      blocks[0].text &&
     Object.keys(sections[0]).sort().join(',') === 'name,text'
   );
 }
@@ -222,15 +229,22 @@ export function nativeTurns(ctx, lifetime) {
   /** @param {WatchRequest} request @param {any} session @param {AbortSignal} signal */
   async function inspect({ sessionId, requestId }, session, signal) {
     signal.throwIfAborted();
-    const record = await ctx.sessionController.inspect(sessionId, signal);
+    const record = await ctx.sessionQuery.readSession(sessionId);
     signal.throwIfAborted();
     if (
       !requestId ||
-      record.meta?.id !== sessionId ||
+      record.session?.id !== sessionId ||
       sessionFor(sessionId) !== session
     )
       throw new Error('network.outcome_unknown');
-    const inherited = record.inheritedEventCount ?? 0;
+    const inherited = record.inheritedEventCount;
+    if (
+      !Array.isArray(record.events) ||
+      !Number.isSafeInteger(inherited) ||
+      inherited < 0 ||
+      inherited > record.events.length
+    )
+      throw new Error('network.outcome_unknown');
     return locate(
       inherited ? record.events.slice(inherited) : record.events,
       requestId,

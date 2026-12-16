@@ -61,6 +61,7 @@ test('personal registry installation stays available without replacing a managed
   };
   for (const method of [
     'installBundle',
+    'updateBundle',
     'setBundleEnabled',
     'removeBundle',
     'setPluginEnabled',
@@ -71,7 +72,9 @@ test('personal registry installation stays available without replacing a managed
     allowPersonalPlugins: true,
   });
   assert.equal(await manager.installBundle('@example/personal'), 'native');
+  assert.equal(await manager.updateBundle('@example/personal', '2.0.0'), 'native');
   await assert.rejects(manager.installBundle(plugin.name));
+  await assert.rejects(manager.updateBundle(plugin.name, '2.0.0'), /资源目录/);
 });
 test('public CLI receives verified tgz after removing the old managed package', async () => {
   const calls = [];
@@ -130,6 +133,7 @@ test('required/default/optional and personal policy guard public native mutation
     };
     for (const method of [
       'installBundle',
+      'updateBundle',
       'setBundleEnabled',
       'removeBundle',
       'setPluginEnabled',
@@ -141,6 +145,8 @@ test('required/default/optional and personal policy guard public native mutation
     });
     await assert.rejects(manager.installBundle('file:/unverified.tgz'));
     await assert.rejects(manager.setBundleEnabled('personal', true));
+    await assert.rejects(manager.updateBundle('personal', '2.0.0'));
+    await assert.rejects(manager.updateBundle(plugin.name, '2.0.0'), /资源目录/);
     await assert.rejects(
       manager.setBundleEnabled(plugin.name, false),
       /资源目录/,
@@ -161,6 +167,7 @@ test('retired managed names cannot be reinstalled from the native registry', asy
     async installBundle() {
       throw new Error('native install must not run');
     },
+    async updateBundle() {},
     async removeBundle() {},
     async setBundleEnabled() {},
     async setPluginEnabled() {},
@@ -171,6 +178,7 @@ test('retired managed names cannot be reinstalled from the native registry', asy
     plugins: [],
   });
   await assert.rejects(manager.installBundle(plugin.name), /资源目录/);
+  await assert.rejects(manager.updateBundle(plugin.name, '2.0.0'), /资源目录/);
 });
 
 test('disallowing personal plugins cleans command-line dependencies and preserves L0', async () => {

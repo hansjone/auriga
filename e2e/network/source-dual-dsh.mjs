@@ -354,7 +354,7 @@ export async function runDualDsh() {
     assert.equal(identities[0].identity.tenant, identities[1].identity.tenant);
     assert.notEqual(identities[0].identity.node, identities[1].identity.node);
     manifest.checks.push(
-      'SEND-4: independent full rc.3 CLI profiles, normal production login, native ToolRuntime join and authenticated source Get',
+      'SEND-4: independent full 0.3.0-rc.2 CLI profiles, normal production login, native ToolRuntime join and authenticated source Get',
     );
     const snapshot = async (label) => {
       check();
@@ -596,7 +596,7 @@ export async function runDualDsh() {
       });
       for (const event of native.events.filter((v) => v.event === 'execute'))
         assert.ok(event.current && event.sessionCurrent);
-      assert.equal(native.record.meta.cwd, join(h.state, 'session-cwd'));
+      assert.equal(native.record.session.cwd, join(h.state, 'session-cwd'));
       await save(join(artifacts, h.name + '-native.json'), native);
       await save(join(artifacts, h.name + '-other.json'), other);
     }
