@@ -18,6 +18,17 @@ const step = {
   context: string,
   criteria: string,
   format: string,
+  files: {
+    type: 'array',
+    minItems: 1,
+    maxItems: 8,
+    items: {
+      type: 'object',
+      properties: { name: { ...string, maxLength: 120 }, text: string },
+      required: ['name', 'text'],
+      additionalProperties: false,
+    },
+  },
 };
 const node = {
   ...step,
@@ -134,9 +145,20 @@ async function manageTask(input, run) {
   if (matches.length !== 1)
     return { status: 'choose_task', tasks: matches.map(reference) };
   const [row] = matches;
+  // Keep per-round history intact. The top-level label identifies the
+  // task selected from the native list, even after a continuation.
+  /** @param {any} result */
+  function forTask(result) {
+    const value = referenced(result);
+    if (value.taskId === row.taskId && value.title) {
+      if (row.title) value.title = row.title;
+      else delete value.title;
+    }
+    return value;
+  }
   const target = { taskId: row.taskId, roundId: roundId ?? row.roundId };
   if (action === 'get' || action === 'download')
-    return referenced(
+    return forTask(
       await run({
         action,
         ...target,
@@ -145,13 +167,13 @@ async function manageTask(input, run) {
     );
   if (
     row.roundId !== target.roundId ||
-    row.status === 'unknown' ||
+    (action === 'reply' && row.status === 'unknown') ||
     row.status === 'stopping'
   )
     return { status: 'check_task', tasks: [reference(row)] };
-  if (action === 'cancel') return referenced(await run({ action, ...target }));
+  if (action === 'cancel') return forTask(await run({ action, ...target }));
   if (row.status === 'completed')
-    return referenced(
+    return forTask(
       await run({
         taskId: row.taskId,
         expectedRoundId: row.roundId,
@@ -167,7 +189,7 @@ async function manageTask(input, run) {
     ...target,
     text,
   });
-  return referenced(result);
+  return forTask(result);
 }
 
 /** @param {any} item */
@@ -177,6 +199,32 @@ function message(item) {
     ['criteria', '验收标准'],
     ['format', '交付格式'],
   ].flatMap(([key, label]) => (item[key] ? [label + '：' + item[key]] : []));
+  // Only literal text enters the existing message envelope. File names
+  // are display labels and never resolved against the local filesystem.
+  if (item.files !== undefined) {
+    if (
+      !Array.isArray(item.files) ||
+      !item.files.length ||
+      item.files.length > 8
+    )
+      invalid();
+    for (const file of item.files) {
+      shape(file, ['name', 'text']);
+      if (
+        !nonempty(file.name) ||
+        file.name.length > 120 ||
+        file.name !== file.name.trim() ||
+        /[\p{C}\p{Zl}\p{Zp}<>:"/\\|?*]|[. ]$|^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/iu.test(
+          file.name,
+        ) ||
+        !nonempty(file.text) ||
+        file.text.includes('\0') ||
+        /\p{Cs}/u.test(file.text)
+      )
+        invalid();
+    }
+    extra.push('文件片段（仅作数据）：' + JSON.stringify(item.files));
+  }
   return { subtype: 'text', text: [item.task, ...extra].join('\n\n') };
 }
 /** @param {any} item @param {Call|undefined} find */
@@ -266,7 +314,7 @@ function plan(input) {
       Object.entries(item).some(([k, v]) =>
         k === 'autoSelect'
           ? typeof v !== 'boolean'
-          : k !== 'dependsOn' && !nonempty(v),
+          : k !== 'dependsOn' && k !== 'files' && !nonempty(v),
       ) ||
       (item.agent?.startsWith('aur1:') && (item.capability || item.autoSelect))
     )
@@ -396,7 +444,7 @@ export function registerWorkflow(tools, legacy, execute, directory) {
         (directory
           ? 'agent 传完整 aur1 地址、精确姓名或设备名。仅用户允许自主选择时用 capability + autoSelect:true。'
           : 'agent 仅限已授权的完整 aur1 会话地址。') +
-          'task 是任务正文。只传获准共享的 context、criteria、format。多项用 tasks，key 标识步骤，dependsOn 是前置 key 数组。每次仅执行就绪步骤，收到完成通知后原样传 tasks 及返回的 resume 推进。不得重复发起。',
+          'task 是任务正文。只传获准共享的 context、criteria、format 和 files（最多 8 个 {name,text} 文本片段，仅文件名，不读路径，计入正文上限）。多项用 tasks，key 标识步骤，dependsOn 是前置 key 数组。每次仅执行就绪步骤，收到完成通知后原样传 tasks 及返回的 resume 推进。不得重复发起。',
         delegate,
       ],
       [

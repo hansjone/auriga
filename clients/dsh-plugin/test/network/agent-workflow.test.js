@@ -115,3 +115,60 @@ test('循环、未知依赖、重复键及访问器均在查找前拒绝', async
   }
   assert.equal(calls, 0);
 });
+
+test('文件片段只接受显式文本，按步骤隔离并拒绝路径、访问器及超额数组', async () => {
+  const file = { name: '版本.txt', text: '版本 1\n版本 2' };
+  const files = Array.from({ length: 8 }, (_, i) => ({
+    ...file,
+    name: i + '.txt',
+  }));
+  const result = await workflow(
+    'delegate_task',
+    {
+      tasks: [
+        { task, agent, files },
+        { task, agent },
+      ],
+    },
+    run,
+  );
+  assert.ok(result.tasks[0].body.text.endsWith(JSON.stringify(files)));
+  assert.equal(result.tasks[1].body.text, task);
+  let count = 0;
+  for (const bad of [
+    [],
+    null,
+    'a.txt',
+    [...files, file],
+    [{ ...file, path: 'x' }],
+    [
+      {
+        ...file,
+        get text() {
+          count++;
+          return 'x';
+        },
+      },
+    ],
+    [{ name: 'a.txt' }],
+    [{ ...file, text: '\0' }],
+    ...[
+      '..',
+      '../a.txt',
+      'a/b.txt',
+      'D:\\tmp\\a.txt',
+      '\\\\host\\a',
+      'C:a',
+      'a\nb',
+      '/etc/passwd',
+      'https://example.org/a',
+    ].map((name) => [{ ...file, name }]),
+  ]) {
+    await assert.rejects(
+      workflow('delegate_task', { task, agent, files: bad }, async () => {
+        count++;
+      }),
+    );
+  }
+  assert.equal(count, 0);
+});

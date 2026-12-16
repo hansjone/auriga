@@ -1823,3 +1823,122 @@ test('智能回复重放不把答复改成插话或新一轮委派', async (t) =
     ['request', 'answer', 'request'],
   );
 });
+
+test('标题按首轮匹配原生列表，交叉追问及同键重放不串任务，重名不派发', async (t) => {
+  const f = fixture(t);
+  const manage = (request, id = randomUUID()) =>
+    workflow('manage_task', request, (r) => f.invoke(r, id));
+  const finish = async (request) => {
+    const result = await f.invoke(request);
+    await setImmediate();
+    await f.manager.accept(delivery(f.calls.at(-1)));
+    return result;
+  };
+  const a = await finish({ target, ...msg('查版本') });
+  const b = await finish({ target, ...msg('查配置') });
+  const a2 = await finish({ taskId: a.taskId, ...msg('查版本二') });
+  await finish({ taskId: b.taskId, ...msg('查版本') });
+  const panel = await f.manager.panel('p', {
+    action: 'summary',
+    sessionId: 'p',
+  });
+  const list = await manage({ action: 'list' });
+  const labels = (result) =>
+    result.tasks.map(({ taskId, title, roundId }) => ({
+      taskId,
+      title,
+      roundId,
+    }));
+  assert.deepEqual(labels(list), labels(panel));
+  assert.equal(list.tasks[0].roundId, a2.roundId);
+  const request = { action: 'reply', ref: '查版本', text: '核对安装包' };
+  const first = await manage(request, 'reply-by-title');
+  assert.equal(first.taskId, a.taskId);
+  assert.equal(first.title, '查版本');
+  await setImmediate();
+  assert.equal(f.calls.at(-1).event.taskId, a.taskId);
+  await f.manager.accept(delivery(f.calls.at(-1)));
+  const replay = await manage(request, 'reply-by-title');
+  assert.equal(replay.roundId, first.roundId);
+  assert.equal(replay.title, '查版本');
+  await assert.rejects(
+    manage({ ...request, ref: '核对安装包' }, 'reply-by-title'),
+    /conflict/,
+  );
+  assert.equal(f.calls.length, 5);
+  await finish({ target, ...msg('查版本') });
+  const ambiguous = await manage(request);
+  assert.equal(ambiguous.status, 'choose_task');
+  assert.equal(ambiguous.tasks.length, 2);
+  assert.equal(f.calls.length, 6);
+});
+test('结果未知时仅允许显式中止，仍需校验轮次和真实会话地址', async (t) => {
+  for (const bound of [true, false]) {
+    const f = fixture(t);
+    const { taskId, roundId } = await f.invoke({ target, ...msg() });
+    await setImmediate();
+    f.db.rows[0].status = 'unknown';
+    if (!bound) f.db.rows[0].target = target;
+    const manage = (request) =>
+      workflow('manage_task', { ref: taskId, ...request }, (r) => f.invoke(r));
+    assert.equal(
+      (await manage({ action: 'reply', text: '继续' })).status,
+      'check_task',
+    );
+    assert.equal(
+      (await manage({ action: 'cancel', roundId: 'stale' })).status,
+      'check_task',
+    );
+    assert.equal(f.calls.length, 1);
+    const cancel = manage({ action: 'cancel', roundId });
+    if (bound) {
+      assert.equal((await cancel).status, 'stopping');
+      assert.equal(f.calls[1].event.kind, 'cancel');
+    } else {
+      await assert.rejects(cancel, /outcome_unknown/);
+      assert.equal(f.calls.length, 1);
+    }
+  }
+});
+
+test('首个非空行作为任务标题，背景与文件只进入原消息，超出总字节上限整单拒发', async (t) => {
+  const f = fixture(t);
+  const start = (input) => workflow('delegate_task', input, (r) => f.invoke(r));
+  const input = {
+    agent: target,
+    task: ' \r\n查版本 \n核对配置',
+    context: '内部背景',
+    files: [{ name: '版本.txt', text: '附带文本' }],
+  };
+  const a = await start(input);
+  await setImmediate();
+  assert.equal(a.title, '查版本');
+  assert.match(f.calls[0].event.text, /内部背景/);
+  assert.match(f.calls[0].event.text, /附带文本/);
+  const b = await start({ ...input, task: '😀'.repeat(75) });
+  await setImmediate();
+  assert.equal(b.title, '😀'.repeat(72));
+  const summary = await f.manager.panel('p', {
+    action: 'summary',
+    sessionId: 'p',
+  });
+  assert.doesNotMatch(
+    JSON.stringify(summary),
+    /内部背景|版本.txt|附带文本|核对配置/,
+  );
+  await assert.rejects(
+    start({
+      tasks: [
+        input,
+        {
+          ...input,
+          files: [
+            { name: '长.txt', text: '字'.repeat(5000) },
+            { name: '短.txt', text: '字'.repeat(500) },
+          ],
+        },
+      ],
+    }),
+  );
+  assert.equal(f.calls.length, 2);
+});

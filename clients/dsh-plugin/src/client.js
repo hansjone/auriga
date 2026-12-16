@@ -1021,6 +1021,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-task-history .auriga-remote-line>strong{font-size:12px;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-task-history .auriga-task-out{background:var(--dsw-alias-bg-layer-2,color-mix(in srgb,currentColor 6%,transparent));padding:8px 14px;border-radius:16px 16px 4px 16px;width:fit-content;max-width:88%;box-sizing:border-box;margin:8px 0 12px auto}
 .auriga-task-history .auriga-task-in{white-space:normal;margin:10px 0;user-select:text;overflow-x:auto}
+.auriga-task-history .auriga-task-copy{display:block;background:transparent;color:var(--dsw-alias-label-secondary,inherit);border:0;font:inherit;font-size:12px;padding:4px 0;cursor:pointer}
+.auriga-task-history .auriga-task-copy:hover{color:var(--dsw-alias-label-primary,inherit);text-decoration:underline}
 .auriga-task-history .auriga-task-in>span{white-space:pre-wrap}
 .auriga-task-history .auriga-task-in table{display:block;overflow:auto}
 .auriga-task-history .auriga-task-in pre{overflow:auto}
@@ -7583,6 +7585,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             t(remoteErrors.get(row.errorCode)),
           );
         const NativeMarkdown = probe('MarkdownText');
+        const useCopy = probe('useClipboardCopy');
+        function CopyReply({ text }) {
+          const { copied, onCopy } = useCopy(text);
+          return h(
+            'button',
+            { type: 'button', className: 'auriga-task-copy', onClick: onCopy },
+            t(copied ? 'remoteCopied' : 'remoteCopy'),
+          );
+        }
         function replyContent(text) {
           // Never issue network requests or local-file opens for peer content.
           // A link or an image stays literal. HTML is never enabled.
@@ -7590,7 +7601,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             !NativeMarkdown ||
             /!\[|\]\s*[([]|https?:|www\.|<|\]\s*:/iu.test(text)
           )
-            return text;
+            return h('span', null, text);
           return h(NativeMarkdown, {
             text,
             omitHtml: true,
@@ -7863,7 +7874,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             if (task.test(ref)) return '[Auriga 任务 taskId=' + ref + ']';
             return '';
           }
-          function display(value) {
+          function display(value, limit = 64) {
             if (typeof value !== 'string') return '';
             return Array.from(
               value
@@ -7871,7 +7882,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 .replace(/\s+/gu, ' ')
                 .trim(),
             )
-              .slice(0, 64)
+              .slice(0, limit)
               .join('');
           }
           return ctx.inject?.(['inputTriggers'], (scope) =>
@@ -7930,7 +7941,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                         !task.test(row.taskId)
                       )
                         continue;
-                      const name = display(row.title) || '远程任务';
+                      const name = display(row.title, 72) || '远程任务';
                       const id = row.taskId.slice(0, 8);
                       const person = display(row.contact?.ownerDisplayName);
                       if (
@@ -7942,7 +7953,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       add(
                         row.taskId,
                         name,
-                        [person, '#' + id].filter(Boolean).join(' · '),
+                        [person, '@' + id].filter(Boolean).join(' · '),
                         '已有远程任务',
                       );
                       if (candidates.length >= 8) break;
@@ -8155,10 +8166,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         function remoteTitle(row) {
           return (
             (typeof row?.title === 'string' &&
-              row.title
-                .trim()
-                .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
-                .slice(0, 72)) ||
+              Array.from(row.title.trim().replace(/[\p{Cc}\p{Cf}]/gu, ' '))
+                .slice(0, 72)
+                .join('')) ||
             remoteName(row) ||
             t('remoteTask')
           );
@@ -9088,9 +9098,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 ? h(
                     'div',
                     { className: 'auriga-task-in', dir: 'auto' },
-                    NativeMarkdown
-                      ? replyContent(row.text)
-                      : h('span', null, row.text),
+                    replyContent(row.text),
+                    useCopy && row.text && h(CopyReply, { text: row.text }),
                   )
                 : remoteResult(row),
               files(row),
@@ -9122,7 +9131,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     'strong',
                     { dir: 'auto' },
                     title
-                      ? title.slice(0, 72) + (title.length > 72 ? '…' : '')
+                      ? Array.from(title).slice(0, 72).join('') +
+                          (Array.from(title).length > 72 ? '…' : '')
                       : latest.target,
                   ),
                   h(
@@ -9136,7 +9146,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   null,
                   current.side === 'worker' && t('remoteIncoming') + ' · ',
                   title && latest.target + ' · ',
-                  '#' + latest.taskId.slice(0, 8),
+                  '@' + latest.taskId.slice(0, 8),
                   ' · ',
                   t('remoteRound'),
                   ' ',

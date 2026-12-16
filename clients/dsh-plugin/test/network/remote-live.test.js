@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLiveTasks } from '../../src/network/remote/live.js';

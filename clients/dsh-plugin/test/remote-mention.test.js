@@ -72,6 +72,7 @@ test('原生 @ 与文件引用共存，任务和设备只发送稳定标识', as
   const result = await search();
   assert.equal(result.length, 2);
   assert.equal(result[0].name, '核对版本');
+  assert.match(result[0].description, /@bda16b24/);
   assert.match(result[1].name, /张三/);
   assert.match(result[1].description, /在线/);
   assert.equal((await search({ query: '版本' })).length, 1);

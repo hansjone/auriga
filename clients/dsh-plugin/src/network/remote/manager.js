@@ -1065,39 +1065,51 @@ export function createRemoteManager({
           ),
         false,
       );
-      // A replay must retain its first meaning even when the question has
-      // cleared, or the remote task has since started another round.
-      if (action === 'list' && input[workflowReply] && execution?.callId) {
-        const request = input[workflowReply];
+      if (action === 'list') {
+        // Keep the same task identity as panelSummary, including when the
+        // first round had no title. Only status and controls follow the latest round.
+        /** @type {Map<string, Row>} */
+        const tasks = new Map();
         for (const row of list) {
-          const operation = row.replies?.length
-            ? controlId(row, 'reply', execution)
-            : undefined;
-          const reply = operation
-            ? row.replies?.find((x) => x.operation === operation)
-            : undefined;
-          if (!reply && row.call !== execution.callId) continue;
-          if (
-            (reply?.text ?? row.requestText) !== request.text ||
-            !(
-              row.taskId === request.ref ||
-              row.title === request.ref ||
-              (/^@[a-f0-9]{8,32}$/.test(request.ref) &&
-                row.taskId.replaceAll('-', '').startsWith(request.ref.slice(1)))
-            ) ||
-            (reply && request.roundId && request.roundId !== row.roundId)
-          )
-            fail('conflict');
-          return reply
-            ? { status: 'submitted', taskId: row.taskId, roundId: row.roundId }
-            : summary(row);
+          const first = tasks.get(row.taskId);
+          tasks.set(row.taskId, first ? { ...row, title: first.title } : row);
         }
+        // A replay must retain its first meaning even when the question has
+        // cleared, or the remote task has since started another round.
+        if (input[workflowReply] && execution?.callId) {
+          const request = input[workflowReply];
+          for (const row of list) {
+            const operation = row.replies?.length
+              ? controlId(row, 'reply', execution)
+              : undefined;
+            const reply = operation
+              ? row.replies?.find((x) => x.operation === operation)
+              : undefined;
+            if (!reply && row.call !== execution.callId) continue;
+            if (
+              (reply?.text ?? row.requestText) !== request.text ||
+              !(
+                row.taskId === request.ref ||
+                tasks.get(row.taskId)?.title === request.ref ||
+                (/^@[a-f0-9]{8,32}$/.test(request.ref) &&
+                  row.taskId
+                    .replaceAll('-', '')
+                    .startsWith(request.ref.slice(1)))
+              ) ||
+              (reply && request.roundId && request.roundId !== row.roundId)
+            )
+              fail('conflict');
+            return reply
+              ? {
+                  status: 'submitted',
+                  taskId: row.taskId,
+                  roundId: row.roundId,
+                }
+              : summary({ ...row, title: tasks.get(row.taskId)?.title });
+          }
+        }
+        return { status: 'ok', tasks: [...tasks.values()].map(summary) };
       }
-      if (action === 'list')
-        return {
-          status: 'ok',
-          tasks: [...new Map(list.map((r) => [r.taskId, summary(r)])).values()],
-        };
       const latest = list.at(-1);
       if (!taskId || !latest) return fail('unauthorized');
       if (action === 'get')

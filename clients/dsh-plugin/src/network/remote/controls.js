@@ -7,7 +7,11 @@ import { failureCode, validControl } from './protocol.js';
 
 /** @param {string} text */
 export function title(text) {
-  return Array.from(text.trim().replace(/\s+/gu, ' ')).slice(0, 72).join('');
+  // Context and inline file excerpts follow the task on separate lines.
+  const first = text.trim().split(/[\r\n\u0085\u2028\u2029]/u, 1)[0];
+  return Array.from(first.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim())
+    .slice(0, 72)
+    .join('');
 }
 
 /** Stable across retries of a tool call. A new panel gesture has no call id.
