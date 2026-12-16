@@ -321,7 +321,7 @@ test('a submitted send or a local echo cannot satisfy cloud/desktop conversation
     cloud: { ready: true, mode: 'managed', browserAuthenticated: true },
     desktop: {
       installation: 'native-cli-tarball',
-      dshVersion: '0.2.1-rc.3',
+      dshVersion: '0.3.0-rc.2',
       packageSHA256: 'a'.repeat(64),
     },
   };

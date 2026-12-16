@@ -12,7 +12,7 @@ export const sources = {
 export function mutate(source, mode) {
   const anchor =
     mode === 'SkipSubmissionCommit'
-      ? "await ledger.update((draft) => {\n          if (!draft.durable) throw new Error('producer epoch unavailable');\n          draft.durable.submissions[key] = saved;\n        }, current);"
+      ? "records[key] = manual ? { ...saved, recovery: 'lookup' } : saved;"
       : 'expected_state_version: r.stateVersion,';
   assert.ok(Object.hasOwn(sources, mode), 'unknown mutation');
   assert.equal(

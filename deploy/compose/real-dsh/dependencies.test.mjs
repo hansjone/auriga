@@ -494,7 +494,7 @@ test('public caller base assembly loads only the verified maintenance archive an
     /approved manifest\/config/,
   );
 });
-test('approved original 79MB Node archive is accepted by maintenance assembly with its independent SHA and actual config', (t) => {
+test('approved original Node archive is accepted by maintenance assembly with its independent SHA and actual config', (t) => {
   const real = process.env.AURIGA_RUNTIME_REAL_NODE_ARCHIVE;
   if (!real)
     return t.skip(
@@ -502,7 +502,7 @@ test('approved original 79MB Node archive is accepted by maintenance assembly wi
     );
   const f = fixture(t),
     realConfig =
-      'sha256:daa74c183f7d8c1ba55ed79c76e912f50be8782ca9d2da640645f906dce474b8';
+      'sha256:bf02aa31cbbc82abe0aa534d4cb1be22ea108bd3afd9087dfac4deb691be30d0';
   rmSync(join(f.inputs, dependencyFiles.manifest));
   f.metadata = sealDependencies(f.root, f.inputs, realConfig, 'a'.repeat(64));
   f.sha = hashDependencyFile(join(f.inputs, dependencyFiles.manifest));
@@ -510,7 +510,7 @@ test('approved original 79MB Node archive is accepted by maintenance assembly wi
     nodeImage: null,
     nodeArchive: real,
     nodeArchiveSha256:
-      '4dcd214a743ef522699ebbb0c7a41051fb08d4fd9158e86ed21b48dc48a4aee0',
+      'a9b56ea5f261caa7e21f4734f706ca7926573d251ee970e225d2f1aebdbcc313',
     dependenciesDirectory: f.inputs,
     dependenciesSha256: f.sha,
   };
@@ -527,7 +527,7 @@ test('approved original 79MB Node archive is accepted by maintenance assembly wi
     options,
   );
   assert.equal(base.config, realConfig);
-  assert.equal(base.from, 'auriga-input/node-runtime:22.19.0-cff78eb5');
+  assert.equal(base.from, 'auriga-input/node-runtime:24.22.3-e0e989b9');
   assert.equal(calls.length, 1);
   assert.equal(base.archive, resolve(real));
 });

@@ -350,7 +350,7 @@ export function assertConversation(report, state) {
       report.desktop?.installation,
     ),
   );
-  assert.equal(report.desktop?.dshVersion, '0.2.1-rc.3');
+  assert.equal(report.desktop?.dshVersion, '0.3.0-rc.2');
   assert.match(report.desktop?.packageSHA256, /^[a-f0-9]{64}$/);
   assert.deepEqual(state.failures, []);
   const joins = ['cloud', 'desktop'].map((side) => {

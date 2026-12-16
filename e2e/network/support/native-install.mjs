@@ -11,9 +11,9 @@ import {
 } from '../../../scripts/beta-ui/plugin-dsh.mjs';
 
 export const hostPin = Object.freeze({
-  version: '0.2.1-rc.3',
+  version: '0.3.0-rc.2',
   integrity:
-    'sha512-H+E9HLnHf7fJqzen84Z9Bq8ggb5xbrcbyhZjXTJLE9NabHr3zteGvTRvdvGkxPl4ov80is4WLglFmSo+/olJjg==',
+    'sha512-BJ0uIr5IzKTt3ngON6wwzl1SNTTmU4PMFmPO3lpaxOGgfk7Mrk765Xie+Wptmm7lK9wWVs004+iVaTmuPkAM/A==',
   packageManager: 'pnpm@11.28.6',
 });
 const template = new URL('./dsh-runtime/', import.meta.url);

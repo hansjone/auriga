@@ -11,10 +11,21 @@ import { SecretStore } from '../src/secrets/store.ts'
 import { plainProtector } from '../src/secrets/protector.ts'
 import { MemwikiSettingsService } from '../src/dsh/service.ts'
 import { API } from '../src/dsh/protocol.ts'
-import { memoryMcpConfig } from '../src/dsh/host.ts'
+import { memoryMcpConfig, memoryRejection } from '../src/dsh/host.ts'
 import { allowedRequest, handleSettingsRequest, makeRoutes } from '../src/dsh/routes.ts'
 import { readDshConfig, writeDshConfig, dshConfigFile, vaultKey } from '../src/dsh/config-store.ts'
 import { temporary, config, code } from './helpers.ts'
+
+test('memory routes require a live DSH owner and preserve admission failures', () => {
+  for (const rejection of [401, 403, 503] as const)
+    assert.equal(memoryRejection({ rejection }), rejection)
+  const abort = new AbortController()
+  const admission = (kind: string) => ({ peer: { principal: { kind }, signal: abort.signal } }) as Parameters<typeof memoryRejection>[0]
+  assert.equal(memoryRejection(admission('member')), 403)
+  assert.equal(memoryRejection(admission('owner')), undefined)
+  abort.abort()
+  assert.equal(memoryRejection(admission('owner')), 403)
+})
 
 test('settings config read/write is atomic, validated and respects environment override', async t => {
   const home = await temporary(t)

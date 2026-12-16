@@ -286,16 +286,29 @@ test(
 );
 
 test('selected host fails explicitly if a required public connection capability is absent', () => {
-  const connection = { admit() {}, authorizeIndex() {}, isTrusted() {} };
+  const connection = {
+    admit() {},
+    get rpc() {
+      throw new Error('must not invoke unbound accessors');
+    },
+    get fetch() {
+      throw new Error('must not invoke unbound accessors');
+    },
+  };
   assert.doesNotThrow(() => assertHostCapabilities(connection));
   for (const key of Object.keys(connection)) {
-    const missing = { ...connection, [key]: undefined };
+    const descriptors = Object.getOwnPropertyDescriptors(connection);
+    delete descriptors[key];
+    const missing = Object.defineProperties({}, descriptors);
     assert.throws(
       () => assertHostCapabilities(missing),
       new RegExp('DSH.*connection\\.' + key),
     );
     assert.throws(
-      () => assertHostCapabilities({ ...connection, [key]: true }),
+      () =>
+        assertHostCapabilities(
+          Object.defineProperty(missing, key, { value: true }),
+        ),
       new RegExp(key),
     );
   }

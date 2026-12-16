@@ -40,7 +40,7 @@ export function apply(ctx) {
     }
     return {
       ok: true,
-      version: '0.2.1-rc.3',
+      version: '0.3.0-rc.2',
       realCli: true,
       realAgents: true,
       results,

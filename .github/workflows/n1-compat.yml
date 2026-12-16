@@ -97,7 +97,7 @@ jobs:
       - uses: actions/setup-node@v7
         if: steps.refs.outputs.run == 'true'
         with:
-          node-version: '22'
+          node-version: '24.22.3'
       - name: Parent + floor image smoke on migrated DB
         if: steps.refs.outputs.run == 'true'
         env:

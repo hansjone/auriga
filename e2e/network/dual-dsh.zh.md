@@ -1,6 +1,6 @@
 # SEND-4：两个独立完整 DSH 的收发验收驱动
 
-`source-dual-dsh.mjs --run` 启动两个精确 `@deepseek-ai/dsh@0.2.1-rc.3` CLI 进程，
+`source-dual-dsh.mjs --run` 启动两个精确 `@deepseek-ai/dsh@0.3.0-rc.2` CLI 进程，
 每端独立 DSH_HOME、web profile、启动 cwd、普通目标会话 cwd、非目标会话 cwd。
 复用既有 rc.3 integrity/npm 锁、隔离 pnpm 11.28.6 和环境白名单。
 不读写用户 DSH、系统信任或真实部署，也不继承模型密钥。

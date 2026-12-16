@@ -24,7 +24,7 @@
 
 ## 依赖和桌面准备
 
-Node、pnpm 和桌面 DSH 使用 `e2e/network/support/native-install.mjs` 的现有锁（DSH 0.2.1-rc.3）。
+Node、pnpm 和桌面 DSH 使用 `e2e/network/support/native-install.mjs` 的现有锁（DSH 0.3.0-rc.2）。
 插件由已审的 `scripts/plugin/package.mjs`（集成前取 `origin/agent/codex/auriga-PLUGIN-DIST` 同名文件）生成。
 保留脚本来源提交和 tgz SHA256；本脚本校验发布清单，再通过原生 `dsh plugin add` 安装。
 运行时和 profile 都放本 worktree 的独立测试目录，不使用用户的 DSH 或全局 profile。
@@ -181,7 +181,7 @@ node node_modules/eslint/bin/eslint.js e2e/phase1/cloud-desk*.mjs
 node node_modules/prettier/bin/prettier.cjs --check "e2e/phase1/cloud-desk.*"
 ```
 
-如实际首失证明 rc.2 缺宿主能力：将 `deploy/compose/real-dsh/package.json` 的 DSH 精确钉到 0.2.1-rc.3，
+如实际首失证明 rc.2 缺宿主能力：将 `deploy/compose/real-dsh/package.json` 的 DSH 精确钉到 0.3.0-rc.2，
 按 Linux amd64/glibc 原安装策略重新生成 `package-lock.json`，同步 `versions.json` 的 `dshVersion` 和 `lockSha256`，
 保留所有新解析依赖 integrity，检查无无关锁项变化，跑 `e2e/lib/real-dsh.test.mjs` 和镜像构建后再拿锁部署复验。
 影响包括镜像重建、宿主公开 API 变化和现有实例重建；不能只改版本文字或把桌面 lock 复制成云镜像 lock。
