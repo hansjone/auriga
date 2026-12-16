@@ -13,6 +13,8 @@ const messagePreferencesEndpoint = 'aurigaDedicated/messagePreferences';
 const defaultWorkspaceTitle = '默认工作区';
 const mutations = new Set([
   'pluginManager/installBundle',
+  'pluginManager/updateBundle',
+  'pluginManager/cancelInstall',
   'pluginManager/setBundleEnabled',
   'pluginManager/removeBundle',
   'pluginManager/setPluginEnabled',
