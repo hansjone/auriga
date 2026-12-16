@@ -116,14 +116,18 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
   assert.equal(failed.value.status, 'error');
   assert.equal(failed.value.code, 'network.outcome_unknown');
   assert.equal(requests.length, 1);
+  assert.equal(Object.hasOwn(requests[0], 'lookup_only'), false);
+  const pending = Object.values(f.store.snapshot().durable.submissions)[0];
+  assert.equal(pending.recovery, 'lookup');
+  assert.deepEqual(pending.request, requests[0]);
   const recovered = await execute();
   assert.equal(recovered.isError, false);
   assert.equal(recovered.value.status, 'request_submitted');
   assert.equal(requests.length, 2);
   assert.deepEqual(
-    requests[0],
     requests[1],
-    'real tool retry must retain original producer key and source',
+    { ...requests[0], lookup_only: true },
+    'retry must only query the outcome of the exact original submission',
   );
   assert.equal(Object.keys(f.store.snapshot().durable.submissions).length, 1);
   capability.close();
