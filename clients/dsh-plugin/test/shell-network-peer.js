@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fixture } from '../../shell-auth/test/fixtures.mjs';
+import { Vault } from '../../shell-auth/vault.mjs';
 import { BusinessProxy } from '../../shell-auth/business.mjs';
 import * as core from '../../shell-auth/network-core.mjs';
 import { createConnectRuntime } from '../src/local/runtime.js';
@@ -21,6 +22,12 @@ import {
 export async function shellNetworkPeer(t, options = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'auriga-shell-network-'));
   const source = fixture(options.platform);
+  // Use production registration signing with temporary test storage.
+  // Only OS sealing is doubled, as in the broker network fixture.
+  const vault = new Vault(directory, undefined, { alreadySecured: true });
+  vault.crypt = (_mode, bytes) => bytes;
+  source.broker.vault.networkRegistration =
+    vault.networkRegistration.bind(vault);
   const config = {
     platformOrigin: 'https://portal.example.com',
     issuer: 'https://portal.example.com',
