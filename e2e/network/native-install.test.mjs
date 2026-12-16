@@ -12,7 +12,7 @@ import {
   staleObjectMarker,
 } from './support/native-overlay.mjs';
 
-test('native runtime locks rc.3 integrity and uses a private environment without model keys', async () => {
+test('native runtime locks 0.3.0-rc.2 integrity and uses a private environment without model keys', async () => {
   const lock = JSON.parse(
     await readFile(
       new URL('./support/dsh-runtime/package-lock.json', import.meta.url),

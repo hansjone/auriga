@@ -136,11 +136,9 @@ export function nativeControls(ctx, lifetime, isHandle) {
             ? row.label.trim().slice(0, 160)
             : row.id,
         status,
-        canSteer: direct && typeof api.prompt === 'function',
+        canSteer: direct && typeof api.sendMessage === 'function',
         canCancel:
-          direct &&
-          status === 'running' &&
-          typeof api.interruptByParent === 'function',
+          direct && status === 'running' && typeof api.interrupt === 'function',
       });
     }
     return result;
@@ -164,10 +162,8 @@ export function nativeControls(ctx, lifetime, isHandle) {
     )
       return false;
     if (action === 'localCancel' && child.canCancel && text === undefined) {
-      return (
-        api.interruptByParent(agentId, sessionId, 'continuable')?.accepted ===
-        true
-      );
+      api.interrupt(agentId, { kind: 'ancestor', agent: parent });
+      return true;
     }
     if (
       action !== 'localSteer' ||
@@ -177,18 +173,13 @@ export function nativeControls(ctx, lifetime, isHandle) {
       text.length > 8192
     )
       return false;
-    const receipt = await api.prompt(
-      {
-        parentSessionId: sessionId,
-        childSessionId: agentId,
-        mode: 'continuable',
-        requestId: randomUUID(),
-        delivery: 'steer',
-        content: [{ type: 'text', text }],
-      },
-      lifetime,
+    const messageId = await api.sendMessage(
+      parent,
+      agentId,
+      [{ type: 'text', text }],
+      { signal: lifetime },
     );
-    return !!receipt?.messageId;
+    return !!messageId;
   }
   return { localAgents, localControl, notify };
 }

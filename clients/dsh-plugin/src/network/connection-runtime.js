@@ -1071,6 +1071,7 @@ export async function openConnectionRuntime(options) {
               'tools',
               'sessions',
               'sessionController',
+              'sessionQuery',
               'agents',
               'sessionPersistence',
               'workspaceRegistry',
@@ -1078,7 +1079,9 @@ export async function openConnectionRuntime(options) {
                 ? [
                     'agentPresets',
                     'sessionProjections',
-                    ...(options.hostedSystem ? [] : ['subagents']),
+                    ...(options.hostedSystem
+                      ? []
+                      : ['subagents', 'modelController']),
                   ]
                 : []),
             ],

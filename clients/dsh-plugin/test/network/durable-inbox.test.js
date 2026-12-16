@@ -423,8 +423,8 @@ for (const hostedSystem of [false, true])
             provider = value;
             return () => {};
           },
-          async startActivation({ request, signal }) {
-            receipt = await provider.start({ ...request, signal });
+          async startActivation(request) {
+            receipt = await provider.start(request);
             return receipt;
           },
         };

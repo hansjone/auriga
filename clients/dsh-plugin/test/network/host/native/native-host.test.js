@@ -47,7 +47,7 @@ test('missing/archived sessions do not wake or create; read failures are not abs
   assert.equal(await host.getSession('session-a'), null);
   await assert.rejects(host.prompt('session-a', input), unavailable);
   f.seed('other');
-  f.ctx.sessionController.inspect = async () => {
+  f.ctx.sessionQuery.readSession = async () => {
     throw new Error('disk failure');
   };
   await assert.rejects(host.getSession('other'), incompatible);

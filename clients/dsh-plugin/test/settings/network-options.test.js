@@ -21,8 +21,8 @@ const ctx = {
   workspaceRegistry: {
     list: () => [{ id: 'work', title: '项目', path: 'private' }],
   },
-  sessionController: {
-    modelCatalog: async () => ({
+  modelController: {
+    catalog: async () => ({
       groups: [{ id: 'provider', models: [{ id: 'model' }] }],
     }),
   },
@@ -79,16 +79,19 @@ test('first contact chooses a session model once, never the global default or a 
     agents: new Map([['a', agent]]),
     sessions: new Map([['a', agent.session]]),
     sessionController: {
-      ...ctx.sessionController,
       resolveAgent: async () => ({ agent }),
-      agents: {
-        selectForNextRequest(target, selection) {
-          assert.equal(target, agent);
-          pending = selection;
-        },
+      selectModel() {
+        assert.fail('global selection');
       },
     },
-    sessionProjections: { stateOf: () => ({ pending }) },
+    sessionProjections: {
+      getProjections: () => ({ values: { modelSelection: { next: pending } } }),
+    },
+  };
+  agent.model = {
+    select(selection) {
+      pending = selection;
+    },
   };
   const apply = (value) =>
     applyContactModel(

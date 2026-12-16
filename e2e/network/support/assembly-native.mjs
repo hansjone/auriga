@@ -1,4 +1,4 @@
-// Public rc.3 services only. No model adapter is registered and no prompt runs.
+// Public 0.3.0-rc.2 services only. No model adapter is registered and no prompt runs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -6,6 +6,22 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { defaultRuntime, hostPin } from './native-install.mjs';
+
+export async function executeNativeTool(
+  tools,
+  { callId, name, arguments: args, agent, signal },
+) {
+  const batch = await tools.execute({
+    agent,
+    signal,
+    calls: [
+      { type: 'tool-call', id: callId, name, arguments: JSON.stringify(args) },
+    ],
+  });
+  assert.equal(batch.results.length, 1);
+  assert.equal(batch.results[0].callId, callId);
+  return batch.results[0].result;
+}
 
 export async function createNativeHost({
   directory,
@@ -56,10 +72,12 @@ export async function createNativeHost({
     await mkdir(cwd, { recursive: true });
     await mount('dsh-typert-registry');
     await mount('dsh-llm');
-    await mount('dsh-session');
+    await mount('dsh-session-data-persisted');
+    await mount('dsh-session-store');
     await mount('dsh-session-projection');
     await mount('dsh-system-prompt');
     await mount('dsh-tools');
+    await mount('dsh-tool-registry-native');
     await mount('dsh-agent');
     await mount('dsh-session-persistence-jsonl', {
       root: join(directory, 'sessions'),
@@ -87,8 +105,9 @@ export async function createNativeHost({
       model: 'unconfigured',
     });
     await mount('dsh-api-remote-access');
-    await mount('dsh-api-session-controller', { nativeOpen: false });
-    await mount('dsh-agent-loop', { agents: [] });
+    await mount('dsh-api-gateway');
+    await mount('dsh-api-session-controller');
+    await mount('dsh-agent-loop');
     assert.deepEqual(ctx.llm.listProviders(), []);
     const live = new Map(),
       owners = new Map();
@@ -154,10 +173,10 @@ export async function createNativeHost({
         assert.equal(resolved.agent, live.get(id));
         assert.equal(await ctx.sessions.flush(resolved.agent.session), true);
         await ctx.sessionPersistence.flush();
-        const record = await ctx.sessionController.inspect(id);
-        assert.equal(record.meta.id, id);
-        assert.equal(record.meta.cwd, cwd);
-        assert.equal(record.meta.origin, undefined);
+        const record = await ctx.sessionQuery.readSession(id);
+        assert.equal(record.session.id, id);
+        assert.equal(record.session.cwd, cwd);
+        assert.equal(record.session.origin, undefined);
         events.push({
           event: 'session/durable',
           id,
@@ -168,7 +187,7 @@ export async function createNativeHost({
         return resolved.agent;
       },
       async execute(agent, name = 'auriga_network_join') {
-        return ctx.tools.execute({
+        return executeNativeTool(ctx.tools, {
           callId: randomUUID(),
           name,
           arguments: {},

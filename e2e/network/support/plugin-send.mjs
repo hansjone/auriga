@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { executeNativeTool } from './assembly-native.mjs';
 import { waitUntil } from './assembly-process.mjs';
 
 export const persistenceMarker =
@@ -43,7 +44,7 @@ export async function pluginSend({
   };
   const before = await snapshot('plugin-send-before');
   const callId = randomUUID();
-  const dispatched = await sender.native.ctx.tools.execute({
+  const dispatched = await executeNativeTool(sender.native.ctx.tools, {
     callId,
     name: 'auriga_send_message',
     arguments: { target: targetAddress, body },
@@ -138,7 +139,7 @@ export async function pluginSend({
       v.frame.operation_id === request.operation_id,
   )?.frame;
   assert.ok(committed, 'SEND-3 authentic receipt commit missing');
-  const record = await target.native.ctx.sessionController.inspect(
+  const record = await target.native.ctx.sessionQuery.readSession(
     target.agent.id,
   );
   assert.ok(

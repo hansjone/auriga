@@ -31,22 +31,13 @@ import {
   waitFor,
 } from './transport/support/client.js';
 
-const baseline = new URL(
-  '../../../../deploy/compose/real-dsh/',
-  import.meta.url,
-);
+const baseline = process.env.AURIGA_DSH_BASELINE
+  ? pathToFileURL(process.env.AURIGA_DSH_BASELINE.replace(/[\\/]?$/, '/'))
+  : new URL('../../../../deploy/compose/real-dsh/', import.meta.url);
 const requireBaseline = createRequire(new URL('package.json', baseline));
 const load = (name) =>
   import(pathToFileURL(requireBaseline.resolve(name)).href);
-const { Context } = await load('@deepseek-ai/cordis');
-const { SessionStore } = await load('@deepseek-ai/dsh-session');
-const { AgentRegistry } = await load('@deepseek-ai/dsh-agent');
-const { SystemPrompt } = await load('@deepseek-ai/dsh-system-prompt');
-const { ToolRuntime } = await load('@deepseek-ai/dsh-tools');
-const { default: JsonlPersistence } = await load(
-  '@deepseek-ai/dsh-session-persistence-jsonl',
-);
-
+import { publicSessions } from './host/native/public-sessions.mjs';
 test('public rc.2 ToolRuntime joins an existing JSONL Session over real NATS WSS and reopens the same file witness', async (t) => {
   const evidence = fileURLToPath(
     new URL('../../../../.agent-evidence/', import.meta.url),
@@ -55,37 +46,26 @@ test('public rc.2 ToolRuntime joins an existing JSONL Session over real NATS WSS
   const dir = await mkdtemp(join(evidence, 'public-session-register-'));
   const sessionDir = join(dir, 'sessions');
   await mkdir(sessionDir);
-  const ctx = new Context();
-  new SystemPrompt(ctx, {});
-  const tools = new ToolRuntime(ctx);
-  const sessions = new SessionStore(ctx);
-  const persistence = new JsonlPersistence(ctx, {
-    root: sessionDir,
-    compression: 'none',
-  });
-  const agents = new AgentRegistry(ctx);
-  const session = sessions.prepare('existing-session', { meta: { cwd: dir } });
-  const detachSession = sessions.enter(session);
-  const writer = await persistence.create(session.header);
+  const fixture = await publicSessions(load, sessionDir);
+  const { owner: ctx } = fixture;
+  for (const name of ['system-prompt', 'tools', 'agent'])
+    await ctx.plugin((await load('@deepseek-ai/dsh-' + name)).default, {});
+  await ctx.plugin(await load('@deepseek-ai/dsh-tool-registry-native'));
+  const tools = ctx.tools,
+    agents = ctx.agents;
+  const session = await fixture.create('existing-session', { cwd: dir });
   const agent = {
     id: session.id,
     session,
     ctx,
     inbox: { nextTurn: [], nextStep: [] },
   };
-  const detachAgent = await agents.register(agent);
+  const detachAgent = agents.register(agent);
+  await detachAgent;
   let creates = 0,
     prompts = 0;
   ctx.provide('workspaceRegistry', { archivedSessionIds: [] });
   const detachController = ctx.provide('sessionController', {
-    async inspect(id) {
-      const reader = await persistence.open(id, 'read');
-      try {
-        return { meta: reader.header, events: (await reader.read()).events };
-      } finally {
-        await reader.close();
-      }
-    },
     async resolveAgent(id) {
       return { agent: agents.get(id) };
     },
@@ -106,9 +86,8 @@ test('public rc.2 ToolRuntime joins an existing JSONL Session over real NATS WSS
     await runtime?.close();
     await peer.close();
     await server.close();
-    await writer.close();
     await detachAgent();
-    detachSession();
+    await fixture.dispose();
     assert.equal(
       resolve(dir).startsWith(resolve(evidence) + '\\') ||
         resolve(dir).startsWith(resolve(evidence) + '/'),
@@ -240,16 +219,21 @@ test('public rc.2 ToolRuntime joins an existing JSONL Session over real NATS WSS
     agent,
     signal: new AbortController().signal,
   };
-  const result = await tools.execute(execution);
+  async function run(id) {
+    const batch = await tools.execute({
+      calls: [{ type: 'tool-call', id, name: execution.name, arguments: '{}' }],
+      agent,
+      signal: execution.signal,
+    });
+    return batch.results[0].result;
+  }
+  const result = await run(execution.callId);
   assert.equal(result.isError, false, JSON.stringify(result));
   assert.deepEqual(result.value, {
     status: 'registered',
     address: 'aur1:2.40.1',
   });
-  assert.deepEqual(
-    (await tools.execute({ ...execution, callId: 'join-again' })).value,
-    result.value,
-  );
+  assert.deepEqual((await run('join-again')).value, result.value);
   assert.deepEqual(
     requests.map((request) => request.type),
     ['ready', 'ready', 'local_register'],

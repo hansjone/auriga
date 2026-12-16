@@ -1,4 +1,3 @@
-/* global AbortController */
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { join } from 'node:path';
@@ -15,6 +14,7 @@ export function apply(parent) {
       'sessions',
       'agents',
       'sessionController',
+      'sessionQuery',
       'sessionPersistence',
       'workspaceRegistry',
       'profileContext',
@@ -77,10 +77,10 @@ export function apply(parent) {
         ctx.webServer.register({
           kind: 'exact',
           path: '/send4/control',
-          async handler(req, res) {
-            const reject = ctx.connection.requestRejection(req);
-            if (reject !== undefined) {
-              res.writeHead(reject);
+          auth: 'required',
+          async handler(req, res, peer) {
+            if (peer?.principal?.kind !== 'owner' || peer.signal.aborted) {
+              res.writeHead(403);
               res.end();
               return;
             }
@@ -128,15 +128,25 @@ export function apply(parent) {
               } else if (command.op === 'tool') {
                 const agent = ctx.agents.get(command.session);
                 assert.ok(agent);
-                result = await ctx.tools.execute({
-                  callId: command.callId,
-                  name: command.name,
-                  arguments: command.arguments ?? {},
+                const batch = await ctx.tools.execute({
+                  calls: [
+                    {
+                      type: 'tool-call',
+                      id: command.callId,
+                      name: command.name,
+                      arguments: JSON.stringify(command.arguments ?? {}),
+                    },
+                  ],
                   agent,
-                  signal: new AbortController().signal,
+                  signal: peer.signal,
                 });
+                assert.equal(batch.results.length, 1);
+                assert.equal(batch.results[0].callId, command.callId);
+                result = batch.results[0].result;
               } else if (command.op === 'inspect') {
-                const record = await controller.inspect(command.session);
+                const record = await ctx.sessionQuery.readSession(
+                  command.session,
+                );
                 await ctx.sessionPersistence.flush();
                 const reader = await ctx.sessionPersistence.open(
                   command.session,
