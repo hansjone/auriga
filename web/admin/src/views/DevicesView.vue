@@ -53,7 +53,13 @@ const {
   write: 'iam.network.manage',
   list: async () => {
     const result = await devicesApi.list(member.value, online.value);
-    return { items: result.items };
+    const rank = (d: AdminDevice) =>
+      d.online === 'online'
+        ? 0
+        : d.status === 'revoked' && !d.systemAddress
+          ? 2
+          : 1;
+    return { items: [...result.items].sort((a, b) => rank(a) - rank(b)) };
   },
   detail: (device) => devicesApi.get(device.id),
   t,
@@ -81,7 +87,13 @@ function onPageSize(size: number) {
 }
 
 const status = (d: AdminDevice) =>
-  t(d.status === 'revoked' ? 'devicesRevoked' : 'devicesActive');
+  t(
+    d.status !== 'revoked'
+      ? 'devicesActive'
+      : d.systemAddress
+        ? 'devicesRetained'
+        : 'devicesRevoked',
+  );
 const mode = (d: AdminDevice) =>
   t(
     d.accessMode === 'native_tx'
@@ -103,7 +115,7 @@ const onlineTone = (
 ): 'ok' | 'warn' | 'bad' | 'neutral' =>
   value === 'online' ? 'ok' : value === 'offline' ? 'bad' : 'neutral';
 const statusTone = (d: AdminDevice): 'ok' | 'warn' | 'bad' | 'neutral' =>
-  d.status === 'revoked' ? 'bad' : 'ok';
+  d.status !== 'revoked' ? 'ok' : d.systemAddress ? 'neutral' : 'bad';
 
 const disconnectPending = computed(
   () =>
@@ -113,7 +125,9 @@ const disconnectPending = computed(
 );
 const revokeNotice = computed(() =>
   selected.value?.status === 'revoked'
-    ? t(disconnectPending.value ? 'devicesDisconnectPending' : 'devicesSaved')
+    ? selected.value.systemAddress
+      ? t('devicesRetainedHint')
+      : t(disconnectPending.value ? 'devicesDisconnectPending' : 'devicesSaved')
     : notice.value,
 );
 
@@ -122,10 +136,16 @@ function revoke() {
   if (device)
     ask({
       message: t(
-        device.status === 'revoked'
-          ? 'devicesRetryConfirm'
-          : 'devicesRevokeConfirm',
-        { name: device.name },
+        device.systemAddress
+          ? 'devicesReleaseConfirm'
+          : device.status === 'revoked'
+            ? 'devicesRetryConfirm'
+            : 'devicesRevokeConfirm',
+        {
+          name: device.name,
+          member: device.memberName || device.accountId,
+          address: device.systemAddress || '',
+        },
       ),
       run: () => devicesApi.revoke(device.id, device),
       success: '',
@@ -196,7 +216,7 @@ onMounted(() => void load());
         class="org-data-table"
         @row-click="(row: AdminDevice) => select(row)"
       >
-        <ElTableColumn :label="t('devicesName')" min-width="220">
+        <ElTableColumn :label="t('devicesName')" min-width="194">
           <template #default="{ row }">
             <AdminEntityCell
               kind="invite"
@@ -208,14 +228,11 @@ onMounted(() => void load());
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesMember')" min-width="160">
+        <ElTableColumn :label="t('devicesMember')" min-width="145">
           <template #default="{ row }">
             <template v-if="row.memberName">{{ row.memberName }}</template>
             <AdminCopyableId v-else :value="row.accountId" compact />
           </template>
-        </ElTableColumn>
-        <ElTableColumn :label="t('devicesMode')" width="120">
-          <template #default="{ row }">{{ mode(row as AdminDevice) }}</template>
         </ElTableColumn>
         <ElTableColumn
           :label="t('devicesOnline')"
@@ -229,7 +246,23 @@ onMounted(() => void load());
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesActivity')" min-width="150">
+        <ElTableColumn :label="t('devicesAddress')" min-width="215">
+          <template #default="{ row }">
+            <span v-if="row.systemAddress" @click.stop>
+              <AdminCopyableId
+                :key="row.systemAddress"
+                :value="row.systemAddress"
+                :copy-label="t('devicesCopy')"
+                :copied-label="t('devicesCopied')"
+              />
+            </span>
+            <template v-else>—</template>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('devicesMode')" width="138">
+          <template #default="{ row }">{{ mode(row as AdminDevice) }}</template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('devicesActivity')" min-width="144">
           <template #default="{ row }">
             <AdminDateTime v-if="row.lastSeenAt" :value="row.lastSeenAt" />
             <template v-else>{{ t('unknown') }}</template>
@@ -237,7 +270,7 @@ onMounted(() => void load());
         </ElTableColumn>
         <ElTableColumn
           :label="t('status')"
-          width="110"
+          width="136"
           class-name="org-col-nowrap"
         >
           <template #default="{ row }">
@@ -331,6 +364,17 @@ onMounted(() => void load());
             />
             <template v-else>{{ t('unknown') }}</template>
           </dd>
+          <dt>{{ t('devicesAddress') }}</dt>
+          <dd class="device-address">
+            <AdminCopyableId
+              v-if="selected.systemAddress"
+              :key="selected.systemAddress"
+              :value="selected.systemAddress"
+              :copy-label="t('devicesCopy')"
+              :copied-label="t('devicesCopied')"
+            />
+            <template v-else>—</template>
+          </dd>
           <dt>{{ t('devicesNode') }}</dt>
           <dd>{{ selected.networkNode || '—' }}</dd>
           <dt>{{ t('status') }}</dt>
@@ -353,9 +397,11 @@ onMounted(() => void load());
       <template v-if="selected && canWrite" #footer>
         <ElButton type="danger" :disabled="locked" @click="revoke">{{
           t(
-            selected.status === 'revoked'
-              ? 'devicesRetryDisconnect'
-              : 'devicesRevoke',
+            selected.systemAddress
+              ? 'devicesRelease'
+              : selected.status === 'revoked'
+                ? 'devicesRetryDisconnect'
+                : 'devicesRevoke',
           )
         }}</ElButton>
       </template>
@@ -371,6 +417,10 @@ onMounted(() => void load());
 </template>
 
 <style scoped>
+.device-address :deep(code) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .devices-filter-input {
   width: min(240px, 100%);
 }

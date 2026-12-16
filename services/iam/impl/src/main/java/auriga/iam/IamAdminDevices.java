@@ -3,6 +3,7 @@ package auriga.iam;
 import auriga.common.audit.AuditEntry;
 import auriga.common.audit.AuditLogger;
 import auriga.common.context.TenantContext;
+import java.math.BigInteger;
 import java.time.Clock;
 import java.util.*;
 import tools.jackson.databind.node.ObjectNode;
@@ -124,6 +125,16 @@ public class IamAdminDevices {
     return d;
   }
 
+  private record Node(String number, String realm, boolean hidden) {
+    String address() {
+      return "aur1:"
+          + new BigInteger(realm).toString(16)
+          + "."
+          + new BigInteger(number).toString(16)
+          + ".0";
+    }
+  }
+
   private ObjectNode view(ObjectNode d) {
     String account = d.path("accountId").asString();
     ObjectNode owner = store.byId("account", account, false);
@@ -151,11 +162,22 @@ public class IamAdminDevices {
         store
             .networkJdbc()
             .query(
-                "SELECT node::text FROM iam.network_node WHERE tenant_id=? AND device_id=?",
-                (rs, i) -> rs.getString(1),
+                """
+                SELECT n.node::text, r.realm::text, n.revoked OR (n.installation_key IS NULL AND ?)
+                FROM iam.network_node n JOIN iam.network_realm r USING (tenant_id)
+                WHERE n.tenant_id=? AND n.device_id=?
+                """,
+                (rs, i) -> new Node(rs.getString(1), rs.getString(2), rs.getBoolean(3)),
+                d.path("revoked").asBoolean(),
                 TenantContext.require(),
                 UUID.fromString(d.path("id").asString()));
-    if (!nodes.isEmpty()) v.put("networkNode", nodes.getFirst());
+    if (!nodes.isEmpty()) {
+      var node = nodes.getFirst();
+      v.put("networkNode", node.number());
+      if (!node.hidden()) {
+        v.put("systemAddress", node.address());
+      }
+    }
     return v;
   }
 }

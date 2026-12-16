@@ -2000,6 +2000,7 @@ export interface components {
       lastHeartbeatAt?: string;
       revokedAt?: string;
       networkNode?: string;
+      systemAddress?: string;
       /** @enum {string} */
       disconnectStatus?: 'pending' | 'confirmed';
       /** @enum {string} */
