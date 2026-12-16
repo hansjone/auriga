@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { generateKeyPairSync, sign, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -11,11 +11,12 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ReadableStream } from 'node:stream/web';
 import { createVault } from '../src/local/vault.js';
+import { teamRuntimePeer } from './team-runtime-peer.js';
 
 test(
-  'real rc.3 module apply: conditional injection owns tools; missing/removed providers keep the parent door closed',
+  '0.3 conditional providers fence platform access while the native owner and local streams remain available',
   { skip: !process.env.AURIGA_DESKTOP_DSH_ROOT, timeout: 30000 },
-  async () => {
+  async (t) => {
     const req = createRequire(
         pathToFileURL(
           join(process.env.AURIGA_DESKTOP_DSH_ROOT, 'package.json'),
@@ -48,7 +49,11 @@ test(
       process.env.AURIGA_TEST_PLUGIN_ENTRY ??
         new URL('../src/plugin.js', import.meta.url)
     );
-    assert.deepEqual(Plugin.inject, ['webServer', 'connection']);
+    assert.deepEqual(Plugin.inject, [
+      'webServer',
+      'connection',
+      'connection.authentication',
+    ]);
     const home = await mkdtemp(join(tmpdir(), 'auriga-injection-native-')),
       dir = join(home, 'profile'),
       names = [
@@ -57,90 +62,26 @@ test(
         'auriga_reply_thread',
         'auriga_read_thread',
       ];
-    const { privateKey, publicKey } = generateKeyPairSync('ec', {
-        namedCurve: 'prime256v1',
-      }),
-      jwk = {
-        ...publicKey.export({ format: 'jwk' }),
-        kid: 'ephemeral-test',
-        use: 'sig',
-        alg: 'ES256',
-      };
-    const transportCalls = [],
-      identity = {
-        tid: '11111111-1111-4111-8111-111111111111',
-        sub: '22222222-2222-4222-8222-222222222222',
-        did: '33333333-3333-4333-8333-333333333333',
-      };
-    let origin;
-    // Explicit cryptographic/transport fixture, not IAM/password/TOTP evidence.
+    const revoked = [];
+    const refreshToken = randomBytes(32).toString('base64url');
     const remote = createServer(async (request, response) => {
-      const json = (status, body) => {
-        response.writeHead(status, { 'content-type': 'application/json' });
-        response.end(JSON.stringify(body));
-      };
-      if (request.method === 'GET' && request.url === '/oauth2/jwks')
-        return json(200, { keys: [jwk] });
+      if (request.method !== 'POST' || request.url !== '/oauth2/revoke') {
+        response.writeHead(404);
+        return response.end();
+      }
       let text = '';
-      for await (const part of request) text += part;
-      let body;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        return json(400, {});
-      }
-      transportCalls.push(body.method ?? request.url);
-      if (request.headers.origin !== undefined) return json(403, {});
-      if (request.url === '/ai/mcp') {
-        const accept = request.headers.accept ?? '';
-        if (
-          !accept.includes('application/json') ||
-          !accept.includes('text/event-stream')
-        )
-          return json(406, {});
-        const result = (value) =>
-          json(200, { jsonrpc: '2.0', id: body.id, result: value });
-        if (body.method === 'initialize')
-          return result({
-            protocolVersion: '2025-06-18',
-            capabilities: { tools: {} },
-            serverInfo: { name: 'test-peer', version: '1' },
-          });
-        if (body.method === 'notifications/initialized') {
-          response.writeHead(202);
-          return response.end();
-        }
-        if (body.method === 'tools/list')
-          return result({
-            tools: names.map((name) => ({
-              name,
-              inputSchema: {
-                type: 'object',
-                properties: {},
-                additionalProperties: false,
-              },
-            })),
-          });
-        if (body.method === 'ping') return result({});
-        return json(400, {});
-      }
-      if (request.url === '/ai/team/node/register')
-        return json(200, {
-          endpoint: {
-            id: '44444444-4444-4444-8444-444444444444',
-            receiveEnabled: true,
-          },
-        });
-      if (request.url === '/ai/team/node/pull')
-        return json(200, { page: { items: [] } });
-      return json(404, {});
+      for await (const chunk of request) text += chunk;
+      revoked.push(new URLSearchParams(text).get('token') === refreshToken);
+      response.writeHead(200);
+      response.end();
     });
     await new Promise((resolve) => remote.listen(0, '127.0.0.1', resolve));
-    origin = 'http://127.0.0.1:' + remote.address().port;
+    const origin = 'http://127.0.0.1:' + remote.address().port;
     let ctx,
       plugin,
       provider,
       streamReader,
+      streamController,
       aborted = false;
     const streamAborted = Promise.withResolvers();
     console.log('ISOLATED_INJECTION_PROFILE', home);
@@ -222,6 +163,7 @@ test(
           return new Response(
             new ReadableStream({
               start(controller) {
+                streamController = controller;
                 controller.enqueue(new TextEncoder().encode('ready'));
                 request.signal.addEventListener(
                   'abort',
@@ -250,47 +192,23 @@ test(
           allowLocalHttp: true,
         },
       };
-      // A preverified credential is sealed through the real vault. Resume still
-      // performs actual ES256/JWKS validation and the complete HTTP MCP handshake.
-      const now = Math.floor(Date.now() / 1000),
-        claims = {
-          iss: origin,
-          aud: 'auriga',
-          ptyp: 'device',
-          ctx: 'device',
-          scope: 'auriga.connect',
-          ...identity,
-          iat: now,
-          exp: now + 600,
-        };
-      const encoded = [{ alg: 'ES256', kid: jwk.kid }, claims]
-        .map((value) =>
-          Buffer.from(JSON.stringify(value)).toString('base64url'),
-        )
-        .join('.');
-      const accessToken =
-        encoded +
-        '.' +
-        sign('sha256', Buffer.from(encoded), {
-          key: privateKey,
-          dsaEncoding: 'ieee-p1363',
-        }).toString('base64url');
+      // R2 revokes a pre-broker credential. It must never resume an old session.
       const vault = await createVault(join(dir, 'auriga-connect'));
       await vault.update((s) => {
         s.credential = {
-          accessToken,
-          refreshToken: randomBytes(32).toString('base64url'),
-          claims,
+          refreshToken,
+          platformOrigin: origin,
+          clientId: config.connect.clientId,
         };
       });
-      vault.close();
+      await vault.close();
       if (process.env.AURIGA_TEST_PLUGIN_ENTRY)
         provider = await ctx.plugin(ControllerCapabilities);
       plugin = await ctx.plugin(Plugin, config);
       async function status(cookieValue, expected) {
         const deadline = Date.now() + 5000;
         for (;;) {
-          const response = await fetch(base + '/auriga/local-login/status', {
+          const response = await fetch(base + '/auriga/shell/status', {
             headers: { cookie: cookieValue },
           });
           if (response.status === expected) return response;
@@ -303,14 +221,8 @@ test(
       if (!process.env.AURIGA_TEST_PLUGIN_ENTRY) {
         const pending = await status(nativeCookie, 503);
         assert.equal(pending.status, 503);
-        assert.equal(
-          (
-            await fetch(base + '/api/injection-stream', {
-              headers: { cookie: nativeCookie, origin: base },
-            })
-          ).status,
-          401,
-        );
+        assert.equal((await fetch(base + '/api/injection-stream')).status, 401);
+        for (const name of names) assert.equal(ctx.tools.get(name), undefined);
         assert.equal(
           (
             await fetch(base + '/', {
@@ -321,7 +233,7 @@ test(
           200,
           'the native shell boots while business providers remain unavailable',
         );
-        assert.equal(transportCalls.length, 0);
+        assert.deepEqual(revoked, []);
         provider = await ctx.plugin(ControllerCapabilities);
       }
       await ctx.plugin({
@@ -342,97 +254,123 @@ test(
           }
         },
       });
-      const ready = await status(nativeCookie, 200),
-        state = await ready.json(),
-        attemptCookie = ready.headers.get('set-cookie').split(';')[0];
+      const ready = await status(nativeCookie, 200);
+      const state = await ready.json();
       assert.equal(state.loggedIn, false);
-      const resumed = await fetch(base + '/auriga/local-login/login', {
+      assert.equal(state.migrationRequired, true);
+      assert.equal(typeof state.csrf, 'string');
+      assert.deepEqual(revoked, [true]);
+      assert.equal(ready.headers.has('set-cookie'), false);
+      const resumed = await fetch(base + '/auriga/shell/command', {
         method: 'POST',
         headers: {
-          cookie: nativeCookie + '; ' + attemptCookie,
+          cookie: nativeCookie,
           origin: base,
           'content-type': 'application/json',
           'X-Auriga-CSRF': state.csrf,
         },
         body: '{"action":"resume"}',
       });
+      assert.equal(resumed.status, 400);
       assert.equal(
-        resumed.status,
-        200,
-        'formal module apply could not reach native services/startTeam',
+        (await (await status(nativeCookie, 200)).json()).loggedIn,
+        false,
       );
-      const body = await resumed.json();
-      assert.equal(body.step.type, 'complete');
-      // Identity admission completes independently of the asynchronous legacy
-      // Team transport. Require its actual handshake before checking tools.
-      const teamDeadline = Date.now() + 5000;
-      while (transportCalls.length < 4 && Date.now() < teamDeadline)
-        await delay(10);
-      assert.deepEqual(transportCalls.slice(0, 4), [
-        'initialize',
-        'notifications/initialized',
-        'tools/list',
-        '/ai/team/node/register',
-      ]);
-      const localCookie = resumed.headers
-          .getSetCookie()
-          .find((value) => value.startsWith('auriga_local_session='))
-          .split(';')[0],
-        authenticated = nativeCookie + '; ' + localCookie;
-      while (
-        names.some((name) => !ctx.get('tools').get(name)) &&
-        Date.now() < teamDeadline
-      )
-        await delay(10);
-      for (const name of names)
-        assert.equal(typeof ctx.get('tools').get(name).execute, 'function');
+      for (const name of names) assert.equal(ctx.tools.get(name), undefined);
+      const client = new AbortController();
       const stream = await fetch(base + '/api/injection-stream', {
-        headers: { cookie: authenticated, origin: base },
+        signal: client.signal,
+        headers: { cookie: nativeCookie, origin: base },
       });
       assert.equal(stream.status, 200);
       streamReader = stream.body.getReader();
       assert.equal((await streamReader.read()).done, false);
+
+      // Independently exercise the current broker contract with the native
+      // registry. This fixture does not sign the plugin's owner into Auriga.
+      const registered = Promise.withResolvers();
+      const ownerProbe = await ctx.plugin({
+        name: 'injection-team-owner',
+        inject: ['tools', 'sessions', 'sessionController'],
+        async apply(scoped) {
+          // Cordis resolves injected services dynamically. Pass them explicitly
+          // so the fixture's default in-memory registry is never substituted.
+          const team = await teamRuntimePeer(t, {
+            ctx: {
+              tools: scoped.tools,
+              sessions: scoped.sessions,
+              sessionController: scoped.sessionController,
+              logger: scoped.logger,
+            },
+          });
+          scoped.effect(() => () => team.runtime.close());
+          registered.resolve(team);
+        },
+      });
+      const team = await registered.promise;
+      const deadline = Date.now() + 5000;
+      while (names.some((name) => !ctx.tools.get(name))) {
+        assert.ok(Date.now() < deadline, 'injected Team tools did not appear');
+        await delay(10);
+      }
+      assert.ok(
+        team.connection.calls.some(
+          (msg) => msg.call?.operation === 'team_initialize',
+        ),
+      );
+      assert.ok(
+        team.connection.calls.some(
+          (msg) => msg.call?.operation === 'team_list_tools',
+        ),
+      );
+      for (const name of names)
+        assert.equal(typeof ctx.tools.get(name).execute, 'function');
+
       await provider.dispose();
       provider = undefined;
+      await status(nativeCookie, 503);
+      for (const name of names) assert.equal(ctx.tools.get(name), undefined);
+      await ownerProbe.dispose();
       assert.equal(
-        (await streamReader.read().catch(() => ({ done: true }))).done,
-        true,
+        aborted,
+        false,
+        'losing platform providers revoked a native DSH stream',
       );
+      streamController.enqueue(new TextEncoder().encode('still-open'));
+      assert.equal(
+        Buffer.from((await streamReader.read()).value).toString(),
+        'still-open',
+      );
+      client.abort();
       await Promise.race([
         streamAborted.promise,
-        delay(2000).then(() => {
+        delay(2000, undefined, { ref: false }).then(() => {
           assert.fail(
-            'native stream request did not abort after provider disposal',
+            'native stream request did not abort after client disconnect',
           );
         }),
       ]);
       assert.equal(aborted, true);
-      await status(nativeCookie, 503);
-      assert.equal(
-        (
-          await fetch(base + '/api/injection-stream', {
-            headers: { cookie: authenticated, origin: base },
-          })
-        ).status,
-        401,
-      );
-      for (const name of names)
-        assert.equal(ctx.get('tools').get(name), undefined);
       provider = await ctx.plugin(ControllerCapabilities);
       const restored = await status(nativeCookie, 200);
-      assert.equal((await restored.json()).loggedIn, false);
-      assert.equal(
-        (
-          await fetch(base + '/api/injection-stream', {
-            headers: { cookie: authenticated, origin: base },
-          })
-        ).status,
-        401,
-        'old browser session survived provider restart',
-      );
+      const after = await restored.json();
+      assert.equal(after.loggedIn, false);
+      assert.equal(after.migrationRequired, false);
+      assert.notEqual(after.csrf, state.csrf);
+      const stale = await fetch(base + '/auriga/shell/command', {
+        method: 'POST',
+        headers: {
+          cookie: nativeCookie,
+          origin: base,
+          'content-type': 'application/json',
+          'X-Auriga-CSRF': state.csrf,
+        },
+        body: '{"action":"logout"}',
+      });
+      assert.equal(stale.status, 403);
       for (const name of names)
         assert.equal(
-          ctx.get('tools').get(name),
+          ctx.tools.get(name),
           undefined,
           'restoring providers must not auto-register Team tools before sign-in',
         );
@@ -449,7 +387,7 @@ test(
       assert.equal(await standaloneIndex.text(), 'native app');
       await standalone.dispose();
       console.log(
-        'RC3_CONDITIONAL_OWNER_PASS: formal module lifecycle/start/tool owner/provider removal/closed restore; transport credentials are test-only, not real IAM evidence',
+        'DSH030_CONDITIONAL_OWNER_PASS: local owner, migration, native registry with broker fixture and provider restart',
       );
     } finally {
       await streamReader?.cancel().catch(() => {});
