@@ -298,6 +298,7 @@ export async function createManagedFileConnection(options) {
     {
       networkDirectory: join(options.directory, 'managed-network'),
       networkCore: shared.core,
+      managedFileConnection: true,
       hostFactory: (/** @type {any} */ broker, /** @type {any} */ streams) =>
         new ManagedHost(broker, streams),
     },
