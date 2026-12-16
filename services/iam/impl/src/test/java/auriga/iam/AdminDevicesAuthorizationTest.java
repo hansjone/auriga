@@ -13,7 +13,7 @@ class AdminDevicesAuthorizationTest {
     var clock = Clock.systemUTC();
     var read =
         auriga.common.security.AuthorizationRules.of(
-            IamAdminDevicesController.class.getMethod("get", String.class),
+            IamAdminDevicesController.class.getMethod("get", String.class, boolean.class),
             IamAdminDevicesController.class);
     var write =
         auriga.common.security.AuthorizationRules.of(

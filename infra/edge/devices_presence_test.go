@@ -193,6 +193,13 @@ func TestDevicePresenceRealWSSHeartbeatAndKick(t *testing.T) {
 		if r.URL.Query().Has("online") {
 			t.Error("edge passed state filter to placeholder IAM state")
 		}
+		if r.URL.Query().Get("network") == "true" {
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{
+				map[string]any{"id": deviceID, "online": "unknown", "endpointType": "managed", "systemAddress": "aur1:1.a.0"},
+				map[string]any{"id": "system", "online": "unknown", "endpointType": "system", "systemAddress": "aur1:1.b.0"},
+			}})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"id": deviceID, "online": "unknown"}}})
 	}))
 	t.Cleanup(iam.Close)
@@ -224,6 +231,23 @@ func TestDevicePresenceRealWSSHeartbeatAndKick(t *testing.T) {
 	_ = response.Body.Close()
 	if len(page.Items) != 1 || page.Items[0]["online"] != "online" || page.Items[0]["lastHeartbeatAt"] == nil {
 		t.Fatalf("page=%+v", page)
+	}
+	for _, tc := range []struct{ state, kind, address string }{
+		{"online", "managed", "aur1:1.a.0"},
+		{"offline", "system", "aur1:1.b.0"},
+	} {
+		network := request.Clone(ctx)
+		network.URL.RawQuery = "network=true&online=" + tc.state
+		res, err := transport.RoundTrip(network)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = json.NewDecoder(res.Body).Decode(&page)
+		_ = res.Body.Close()
+		if err != nil || len(page.Items) != 1 || page.Items[0]["online"] != tc.state ||
+			page.Items[0]["endpointType"] != tc.kind || page.Items[0]["systemAddress"] != tc.address {
+			t.Fatalf("network %s: %+v %v", tc.state, page, err)
+		}
 	}
 	denied := request.Clone(ctx)
 	denied.Header.Del("Authorization")

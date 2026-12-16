@@ -23,14 +23,16 @@ public class IamAdminDevicesController {
   @RequiresPermission("iam.network.manage")
   public ObjectNode list(
       @RequestParam(required = false) String member,
-      @RequestParam(required = false) String online) {
-    return devices.list(member, online);
+      @RequestParam(required = false) String online,
+      @RequestParam(defaultValue = "false") boolean network) {
+    return devices.list(member, online, network);
   }
 
   @GetMapping("/{deviceId}")
   @RequiresPermission("iam.network.manage")
-  public ObjectNode get(@PathVariable String deviceId) {
-    return devices.get(deviceId);
+  public ObjectNode get(
+      @PathVariable String deviceId, @RequestParam(defaultValue = "false") boolean network) {
+    return devices.get(deviceId, network);
   }
 
   @DeleteMapping("/{deviceId}")

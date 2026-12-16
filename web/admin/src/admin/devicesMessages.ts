@@ -1,12 +1,22 @@
 ﻿export const devicesZh = {
-  devicesTitle: '现场终端',
+  devicesTitle: '消息网络',
+  devicesType: '实例类型',
+  devicesField: '现场终端',
+  devicesManaged: '云端托管',
+  devicesClient: '其他客户端',
+  devicesSystem: '系统 DSH',
+  devicesHQ: '总部 DSH',
+  devicesCloudConfirm:
+    '确认对「{name}」执行{action}？这会中断该实例的所有会话，重新接入消息网络时系统地址可能改变。',
+  devicesInstanceId: '实例编号',
+  devicesUnavailable: '暂时无法读取云端实例详情，请刷新后重试。',
   devicesDisconnectPending: '凭据已撤销，断开连接未确认。可重试断开。',
   devicesRetryDisconnect: '重试断开',
   devicesRetryConfirm: '重试断开 {name} 的连接？',
   devicesStateUnknown: '状态未知',
   devicesMember: '所属成员',
   devicesMemberFilter: '成员名称或编号',
-  devicesName: '终端',
+  devicesName: '实例',
   devicesPlatform: '系统',
   devicesVersion: '插件版本',
   devicesMode: '接入方式',
@@ -35,10 +45,21 @@
   devicesSaved: '已读回：终端接入已撤销。',
   devicesRevokedAt: '撤销时间',
   devicesTelemetry:
-    '消息网络 · 在线终端排在前面。刷新可查看最新连接状态，监控不可用时显示状态未知。',
+    '在线实例排在前面。刷新可查看最新连接状态，监控不可用时显示状态未知。',
 };
 export const devicesEn = {
-  devicesTitle: 'Field terminals',
+  devicesTitle: 'Message network',
+  devicesType: 'Instance type',
+  devicesField: 'Field terminal',
+  devicesManaged: 'Cloud hosted',
+  devicesSystem: 'System DSH',
+  devicesClient: 'Other client',
+  devicesHQ: 'Headquarters DSH',
+  devicesCloudConfirm:
+    'Confirm {action} for {name}? This interrupts all sessions on the instance. Its system address may change when it reconnects.',
+  devicesInstanceId: 'Instance ID',
+  devicesUnavailable:
+    'Cloud instance details are unavailable. Refresh and try again.',
   devicesDisconnectPending:
     'Credentials revoked; connection closure is unconfirmed. Retry disconnecting.',
   devicesRetryDisconnect: 'Retry disconnect',
@@ -46,7 +67,7 @@ export const devicesEn = {
   devicesStateUnknown: 'Status unknown',
   devicesMember: 'Member',
   devicesMemberFilter: 'Member name or ID',
-  devicesName: 'Terminal',
+  devicesName: 'Instance',
   devicesPlatform: 'System',
   devicesVersion: 'Plugin version',
   devicesMode: 'Access method',
@@ -77,5 +98,5 @@ export const devicesEn = {
   devicesSaved: 'Read back: terminal access revoked.',
   devicesRevokedAt: 'Revoked at',
   devicesTelemetry:
-    'Message network · Online terminals appear first. Refresh for current connections. Status is unknown when monitoring is unavailable.',
+    'Online instances appear first. Refresh for current connections. Status is unknown when monitoring is unavailable.',
 };

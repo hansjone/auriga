@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, inject, onMounted, ref } from 'vue';
 import {
   ElButton,
   ElInput,
@@ -8,7 +8,10 @@ import {
   ElTable,
   ElTableColumn,
 } from 'element-plus';
-import { devicesApi, type AdminDevice } from '../admin/devicesApi';
+import { adminApi, type Instance } from '../admin/api';
+import { ApiError } from '@auriga/shared';
+import { headquartersAccessKey } from '../admin/navigation';
+import { devicesApi, isField, type AdminDevice } from '../admin/devicesApi';
 import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
 import ActionConfirm from '../admin/ActionConfirm.vue';
@@ -25,7 +28,32 @@ import AdminDateTime from '../admin/ui/AdminDateTime.vue';
 import '../admin/org-module.css';
 import '../admin/management.css';
 
-const { t } = useAdminI18n();
+const { t, state } = useAdminI18n();
+type Endpoint = AdminDevice & { instance?: Instance };
+const headquartersAccess = inject(headquartersAccessKey, undefined);
+const typeFilter = ref('');
+const types = ['field', 'managed', 'system', 'client'] as const;
+const typeLabel = (kind?: string) =>
+  t(
+    kind === 'managed'
+      ? 'devicesManaged'
+      : kind === 'system'
+        ? 'devicesSystem'
+        : kind === 'client'
+          ? 'devicesClient'
+          : 'devicesField',
+  );
+const name = (row: Endpoint) =>
+  row.endpointType === 'system'
+    ? t('devicesHQ')
+    : row.endpointType === 'managed'
+      ? (allowWorkspace() && row.instance?.name) || t('devicesManaged')
+      : row.name;
+const subtitle = (row: Endpoint) =>
+  row.instanceId
+    ? row.instanceId.slice(0, 8) + '…' + row.instanceId.slice(-6)
+    : [row.platform, row.clientVersion].filter(Boolean).join(' · ') ||
+      (isField(row) ? t('devicesUnknown') : typeLabel(row.endpointType));
 const member = ref('');
 const online = ref('');
 const page = ref(1);
@@ -43,16 +71,17 @@ const {
   notice,
   pending,
   canWrite,
+  permissions,
   load,
   select,
   close,
   ask,
   confirm,
-} = useManagement<AdminDevice>({
+} = useManagement<Endpoint>({
   read: 'iam.network.manage',
   write: 'iam.network.manage',
   list: async () => {
-    const result = await devicesApi.list(member.value, online.value);
+    const result = await devicesApi.list(member.value, online.value, true);
     const rank = (d: AdminDevice) =>
       d.online === 'online'
         ? 0
@@ -61,10 +90,88 @@ const {
           : 1;
     return { items: [...result.items].sort((a, b) => rank(a) - rank(b)) };
   },
-  detail: (device) => devicesApi.get(device.id),
+  detail: async (device): Promise<Endpoint> => {
+    const row = await devicesApi.get(device.id, true);
+    if (
+      row.id !== device.id ||
+      (row.endpointType ?? 'field') !== (device.endpointType ?? 'field') ||
+      row.instanceId !== device.instanceId
+    ) {
+      throw new ApiError({
+        status: 409,
+        code: 'common.conflict',
+        title: 'Endpoint changed',
+      });
+    }
+    if (row.endpointType === 'managed' && row.instanceId && allowWorkspace()) {
+      try {
+        const instance = await adminApi.instance(row.instanceId);
+        if (
+          instance.id === row.instanceId &&
+          instance.ownerId === row.accountId
+        )
+          return { ...row, instance };
+      } catch {
+        // Preserve network visibility when workspace details are unavailable.
+      }
+    }
+    return row;
+  },
   t,
 });
 
+function allowWorkspace(): boolean {
+  return (
+    permissions.value.includes('workspace.instances.read') &&
+    permissions.value.includes('workspace.instances.admin')
+  );
+}
+function operate(action: 'start' | 'stop' | 'restart') {
+  const endpoint = selected.value;
+  const instance = endpoint?.instance;
+  if (
+    !instance ||
+    endpoint?.endpointType !== 'managed' ||
+    !allowWorkspace() ||
+    instance.phase === 'deleting'
+  )
+    return;
+  ask({
+    message: t(action === 'start' ? 'instanceConfirm' : 'devicesCloudConfirm', {
+      name: instance.name + ' · ' + instance.id,
+      action: t(action),
+    }),
+    run: async () => {
+      // useManagement has just refreshed membership.
+      if (!allowWorkspace())
+        throw new ApiError({
+          status: 403,
+          code: 'common.forbidden',
+          title: 'Forbidden',
+        });
+      await adminApi.operateInstance(instance.id, action);
+      return endpoint;
+    },
+    success: t('accepted'),
+  });
+}
+async function confirmAction() {
+  const managed = selected.value?.endpointType === 'managed';
+  await confirm();
+  if (managed && notice.value) {
+    const accepted = notice.value;
+    page.value = 1;
+    await load(true);
+    if (!error.value) notice.value = accepted;
+  }
+}
+const filtered = computed(() =>
+  typeFilter.value
+    ? items.value.filter(
+        (row) => (row.endpointType ?? 'field') === typeFilter.value,
+      )
+    : items.value,
+);
 const asyncState = computed(() => {
   if (loading.value && !items.value.length) return 'loading';
   if (error.value && !items.value.length)
@@ -74,11 +181,11 @@ const asyncState = computed(() => {
 
 const paged = computed(() => {
   const start = (page.value - 1) * pageSize.value;
-  return items.value.slice(start, start + pageSize.value);
+  return filtered.value.slice(start, start + pageSize.value);
 });
 
 const pageCount = computed(() =>
-  Math.max(1, Math.ceil(items.value.length / pageSize.value) || 1),
+  Math.max(1, Math.ceil(filtered.value.length / pageSize.value) || 1),
 );
 
 function onPageSize(size: number) {
@@ -90,7 +197,7 @@ const status = (d: AdminDevice) =>
   t(
     d.status !== 'revoked'
       ? 'devicesActive'
-      : d.systemAddress
+      : d.systemAddress && isField(d)
         ? 'devicesRetained'
         : 'devicesRevoked',
   );
@@ -124,7 +231,7 @@ const disconnectPending = computed(
       selected.value.online !== 'offline'),
 );
 const revokeNotice = computed(() =>
-  selected.value?.status === 'revoked'
+  selected.value?.status === 'revoked' && isField(selected.value)
     ? selected.value.systemAddress
       ? t('devicesRetainedHint')
       : t(disconnectPending.value ? 'devicesDisconnectPending' : 'devicesSaved')
@@ -133,7 +240,7 @@ const revokeNotice = computed(() =>
 
 function revoke() {
   const device = selected.value;
-  if (device)
+  if (device && isField(device))
     ask({
       message: t(
         device.systemAddress
@@ -173,6 +280,22 @@ onMounted(() => void load());
           class="devices-filter-input"
           @keyup.enter="refresh"
         />
+        <ElSelect
+          v-model="typeFilter"
+          :disabled="locked"
+          :aria-label="t('devicesType')"
+          :placeholder="t('devicesType')"
+          class="devices-filter-select"
+          @change="page = 1"
+        >
+          <ElOption :label="t('devicesAll')" value="" />
+          <ElOption
+            v-for="kind in types"
+            :key="kind"
+            :label="typeLabel(kind)"
+            :value="kind"
+          />
+        </ElSelect>
         <ElSelect
           v-model="online"
           :disabled="locked"
@@ -219,12 +342,9 @@ onMounted(() => void load());
         <ElTableColumn :label="t('devicesName')" min-width="194">
           <template #default="{ row }">
             <AdminEntityCell
-              kind="invite"
-              :name="row.name"
-              :secondary="
-                [row.platform, row.clientVersion].filter(Boolean).join(' · ') ||
-                t('devicesUnknown')
-              "
+              :kind="isField(row as Endpoint) ? 'invite' : 'server'"
+              :name="name(row as Endpoint)"
+              :secondary="subtitle(row as Endpoint)"
             />
           </template>
         </ElTableColumn>
@@ -259,8 +379,10 @@ onMounted(() => void load());
             <template v-else>—</template>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesMode')" width="138">
-          <template #default="{ row }">{{ mode(row as AdminDevice) }}</template>
+        <ElTableColumn :label="t('devicesType')" width="138">
+          <template #default="{ row }">{{
+            typeLabel(row.endpointType)
+          }}</template>
         </ElTableColumn>
         <ElTableColumn :label="t('devicesActivity')" min-width="144">
           <template #default="{ row }">
@@ -301,7 +423,7 @@ onMounted(() => void load());
         :loading="loading"
         :can-previous="page > 1"
         :can-next="page < pageCount"
-        :total="items.length"
+        :total="filtered.length"
         :item-count="paged.length"
         :page="page"
         :page-size="pageSize"
@@ -322,7 +444,7 @@ onMounted(() => void load());
 
     <AdminDetailDrawer
       :open="!!selected"
-      :title="selected?.name ?? ''"
+      :title="selected ? name(selected) : ''"
       :locked="locked"
       @close="close"
     >
@@ -336,12 +458,38 @@ onMounted(() => void load());
             {{ selected.memberName || '—' }}
             <AdminCopyableId :value="selected.accountId" compact />
           </dd>
-          <dt>{{ t('devicesPlatform') }}</dt>
-          <dd>{{ selected.platform || t('devicesUnknown') }}</dd>
-          <dt>{{ t('devicesVersion') }}</dt>
-          <dd>{{ selected.clientVersion || t('devicesUnknown') }}</dd>
-          <dt>{{ t('devicesMode') }}</dt>
-          <dd>{{ mode(selected) }}</dd>
+          <dt>{{ t('devicesType') }}</dt>
+          <dd>{{ typeLabel(selected.endpointType) }}</dd>
+          <template v-if="selected.instanceId">
+            <dt>{{ t('devicesInstanceId') }}</dt>
+            <dd>
+              <AdminCopyableId
+                :value="selected.instanceId"
+                :copy-label="t('devicesCopy')"
+                :copied-label="t('devicesCopied')"
+              />
+            </dd>
+          </template>
+          <template
+            v-if="selected.endpointType === 'managed' && allowWorkspace()"
+          >
+            <dt>{{ t('phase') }}</dt>
+            <dd>
+              {{
+                selected.instance
+                  ? state(selected.instance.phase)
+                  : t('devicesUnavailable')
+              }}
+            </dd>
+          </template>
+          <template v-if="isField(selected)">
+            <dt>{{ t('devicesPlatform') }}</dt>
+            <dd>{{ selected.platform || t('devicesUnknown') }}</dd>
+            <dt>{{ t('devicesVersion') }}</dt>
+            <dd>{{ selected.clientVersion || t('devicesUnknown') }}</dd>
+            <dt>{{ t('devicesMode') }}</dt>
+            <dd>{{ mode(selected) }}</dd>
+          </template>
           <dt>{{ t('devicesOnline') }}</dt>
           <dd>
             <AdminStatus
@@ -396,22 +544,64 @@ onMounted(() => void load());
         </dl>
       </section>
       <template v-if="selected && canWrite" #footer>
-        <ElButton type="danger" :disabled="locked" @click="revoke">{{
-          t(
-            selected.systemAddress
-              ? 'devicesRelease'
-              : selected.status === 'revoked'
-                ? 'devicesRetryDisconnect'
-                : 'devicesRevoke',
-          )
-        }}</ElButton>
+        <template
+          v-if="
+            selected.endpointType === 'managed' &&
+            selected.instance &&
+            allowWorkspace()
+          "
+        >
+          <ElButton
+            :disabled="
+              locked ||
+              selected.instance.desired === 'running' ||
+              selected.instance.phase === 'deleting'
+            "
+            @click="operate('start')"
+            >{{ t('start') }}</ElButton
+          >
+          <ElButton
+            :disabled="
+              locked ||
+              selected.instance.desired === 'stopped' ||
+              selected.instance.phase === 'deleting'
+            "
+            @click="operate('stop')"
+            >{{ t('stop') }}</ElButton
+          >
+          <ElButton
+            :disabled="locked || selected.instance.phase === 'deleting'"
+            @click="operate('restart')"
+            >{{ t('restart') }}</ElButton
+          >
+        </template>
+        <RouterLink
+          v-else-if="selected.endpointType === 'system' && headquartersAccess"
+          to="/runtime/headquarters"
+          >{{ t('navHeadquarters') }}</RouterLink
+        >
+        <ElButton
+          v-else-if="isField(selected)"
+          type="danger"
+          :disabled="locked"
+          @click="revoke"
+          >{{
+            t(
+              selected.systemAddress
+                ? 'devicesRelease'
+                : selected.status === 'revoked'
+                  ? 'devicesRetryDisconnect'
+                  : 'devicesRevoke',
+            )
+          }}</ElButton
+        >
       </template>
     </AdminDetailDrawer>
 
     <ActionConfirm
       :message="pending?.message"
       :busy="busy"
-      @confirm="confirm"
+      @confirm="confirmAction"
       @cancel="!busy && (pending = undefined)"
     />
   </RuntimeModuleShell>
