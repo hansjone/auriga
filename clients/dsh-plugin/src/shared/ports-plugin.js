@@ -19,6 +19,7 @@ export const inject = [
   'sessionQuery',
   'modelController',
   'agents',
+  'agentPresets',
   'tools',
   'typertGateway',
 ];

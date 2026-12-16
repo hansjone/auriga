@@ -13,6 +13,9 @@ import {
   createSharedProfileResolver,
 } from '../../src/shared/profile-resolution.js';
 import { realpathSync } from 'node:fs';
+import { inject as portsInject } from '../../src/shared/ports-plugin.js';
+import { inject as hostInject } from '../../src/shared/plugin.js';
+import { inject as browserInject } from '../../src/shared-browser/plugin.js';
 
 const profileUrl = new URL(
   '../../../../deploy/nas/shared-runtime-profile.example.yml',
@@ -178,6 +181,8 @@ const services = {
   sessionProjections: 'session-projection',
   sessionPersistence: 'session-persistence-jsonl',
   sessionQuery: 'session-query-sqlite',
+  sessionController: 'api-session-controller',
+  modelController: 'api-settings-controller',
   storage: 'storage',
   storageDomain: 'storage-domain',
   workingDirectory: 'working-directory',
@@ -201,6 +206,24 @@ const services = {
   webServer: 'host-webserver',
   clientModules: 'client-modules',
 };
+
+test(
+  'shared plugin scopes have all their required providers in the sealed profile',
+  () => {
+    const providers = {
+      aurigaSharedPorts: 'auriga-dsh/shared-ports',
+      aurigaShared: 'auriga-dsh/shared',
+    };
+    for (const scope of [portsInject, hostInject, browserInject]) {
+      for (const service of scope) {
+        const name = providers[service] ?? pkg(services[service]);
+        assert.ok(byName.has(name), 'missing provider for ' + service);
+      }
+    }
+    assert.ok(portsInject.includes('agentPresets'));
+    assert.ok(byName.has(pkg('agent-default-model')));
+  },
+);
 
 test(
   'every SDK row resolves through its public export and accepts config; required service metadata closes',
