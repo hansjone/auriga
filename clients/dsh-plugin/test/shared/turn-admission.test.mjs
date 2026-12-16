@@ -1,3 +1,4 @@
+import { executeOne } from '../shared/tool-runtime.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
@@ -8,7 +9,7 @@ const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
 const skip =
-  !root && 'Requires the pinned rc.3 AgentLoop/ToolRuntime public composition';
+  !root && 'Requires the pinned rc.2 AgentLoop/ToolRuntime public composition';
 const deferred = () => {
   let resolve;
   const promise = new Promise((r) => {
@@ -57,7 +58,7 @@ test(
         return 'accepted';
       },
     });
-    const result = await f.ctx.tools.execute({
+    const result = await executeOne(f.ctx.tools, {
       name: 'finite_operation_fixture',
       callId: 'finite-operation',
       arguments: {},

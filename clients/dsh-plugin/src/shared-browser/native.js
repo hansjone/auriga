@@ -93,11 +93,7 @@ export function createNativeBrowser({
     }
     const global = stream
       ? ['$events', 'remoteAccess/follow', 'session/control']
-      : [
-          'session/list',
-          'session/modelCatalog',
-          'session/canOpenWorkspacePath',
-        ];
+      : ['session/list', 'models/catalog', 'session/canOpenWorkspacePath'];
     if (global.includes(endpoint)) {
       exact(args, endpoint === 'session/list' ? ['_request', 'request'] : []);
       if (endpoint === 'session/list') {

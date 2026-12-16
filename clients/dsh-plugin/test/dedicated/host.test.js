@@ -402,7 +402,7 @@ test('fresh dedicated admission maps only the pinned member, retains actual nati
   );
 });
 
-test('real rc.3 Gateway waterfall answers work across fresh HTTP admission and reject unobserved/foreign events', async (t) => {
+test('real rc.2 Gateway waterfall answers work across fresh HTTP admission and reject unobserved/foreign events', async (t) => {
   const f = await setup(t),
     row = await f.admit(),
     signal = new AbortController().signal;
@@ -525,7 +525,7 @@ test('actual native SessionController list/control remain usable for dedicated o
     ]);
   f.ctx.typert.register(TYPERT);
   // Persistence/projection bytes are fixtures; both controller functions,
-  // descriptors, Gateway and private owner Peer are installed rc.3 code.
+  // descriptors, Gateway and private owner Peer are installed rc.2 code.
   class ControllerFixture extends TypertRemoteService {
     constructor(ctx) {
       super(ctx, 'sessionController', { namespace: 'session' });

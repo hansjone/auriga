@@ -55,10 +55,7 @@ func RenderPoolMode(profile, ports []byte, pool, tenant, mode, meta string, port
 		case "auriga-dsh/shared-ports":
 			bridge = true
 			cfg["configFile"] = "/var/lib/auriga/pools/" + pool + "/control/shared-host.json"
-		case "@deepseek-ai/dsh-tools":
-			if cfg["mode"] != "native" {
-				return "", fmt.Errorf("shared tools require native presentation")
-			}
+		case "@deepseek-ai/dsh-tool-registry-native":
 			tools = true
 		case "@deepseek-ai/dsh-host-webserver":
 			if web {

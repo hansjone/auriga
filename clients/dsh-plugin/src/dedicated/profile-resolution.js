@@ -14,24 +14,31 @@ export const DEDICATED_PROFILE_DIR =
 export const DEDICATED_PNPM_CLI =
   '/opt/auriga-tools/pnpm/node_modules/pnpm/bin/pnpm.cjs';
 export const DEDICATED_BASELINE_DIGEST =
-  'sha256:52ad8d928ddbde5972bbedfcb7d1ba3b6f3c851258feaf502ae285876661ca87';
+  'sha256:d4847f658d85f88bbaa112da25a0bdc518ddf0d9b5a360f8ecf3f5685576916c';
 const roles =
-  `fs:fs-sandbox llm:llm system-prompt:system-prompt sessions:session session-projections:session-projection
-session-persistence:session-persistence-jsonl session-query:session-query storage:storage storage-json:storage-json storage-domain:storage-domain
-projection-cache:session-projection-cache working-directory:working-directory agents:agent tools:tools agent-loop:agent-loop
-agent-presets:agent-preset-registry dedicated-preset:agent-preset default-model:agent-default-model skills:skill private-skills:skill-filesystem
-tool-skill:tool-skill shell-env:shell-env commands:commands connection-credentials:credentials-local connection:client-connection
-attachments:attachment-local file-upload:client-file-upload file-references:file-reference-local workspace:workspace directory-picker:host-directory-picker-browse
-remote-access:api-remote-access typert:typert-registry typert-loader:typert-loader session-controller:api-session-controller workspace-controller:api-workspace-controller
-gateway:api-gateway webserver:host-webserver modules:client-modules api-remotes:api-remotes ui-renderer:client-ui-renderer locale:client-locale
-shortcuts:client-shortcuts ui-theme:client-ui-theme ui-settings:client-ui-settings ui-session:client-ui-session ui-layout:client-ui-layout resources:client-resources
-ui-sidebar:client-ui-sidebar ui-sidebar-right:client-ui-sidebar-right ui-workspace:client-ui-workspace ui-conversation:client-ui-conversation
-ui-input-trigger:client-ui-input-trigger ui-chat:client-ui-chat ui-tool:client-ui-tool ui-trajectory:client-ui-trajectory ui-attachment:client-ui-attachment
-plugin-manager:plugin-manager subprocess:subprocess-local sandbox:sandbox-local sandbox-policy:sandbox-policy shell:bash-sandbox approval:user-approval
-permission-presets:permission-presets user-questions:user-questions jobs:jobs-local tool-bash:tool-bash tool-jobs:tool-jobs tool-fs:tool-fs
-tool-fs-search:tool-fs-search tool-working-directory:tool-working-directory job-controller:api-job-controller
-ui-commands:client-ui-commands ui-approval:client-ui-approval ui-user-questions:client-ui-user-questions ui-jobs:client-ui-jobs ui-skill:client-ui-skill
-ui-plugin-manager:client-ui-plugin-manager ui-settings-plugins:client-ui-settings-plugins ui-settings-shell:client-ui-settings-shell
+  `fs:fs-sandbox llm:llm system-prompt:system-prompt sessions:session-store session-data:session-data-persisted
+session-projections:session-projection session-persistence:session-persistence-jsonl session-query:session-query-sqlite
+storage:storage storage-json:storage-json storage-domain:storage-domain projection-cache:session-projection-cache
+working-directory:working-directory agents:agent working-directory-context:working-directory-context tools:tools
+tool-registry-native:tool-registry-native agent-loop:agent-loop agent-presets:agent-preset-registry dedicated-preset:agent-preset
+default-model:agent-default-model skills:skill private-skills:skill-filesystem tool-skill:tool-skill shell-env:shell-env
+commands:commands connection-credentials:credentials-local connection:client-connection attachments:attachment-local
+file-upload:client-file-upload file-references:file-reference-local workspace:workspace
+directory-picker:host-directory-picker-browse remote-access:api-remote-access typert:typert-registry typert-loader:typert-loader
+settings-controller:api-settings-controller session-controller:api-session-controller workspace-controller:api-workspace-controller
+gateway:api-gateway webserver:host-webserver modules:client-modules api-remotes:api-remotes ui-react:client-ui-react
+ui-slots:client-ui-slots ui-primitives:client-ui-primitives ui-dockkit:client-ui-dockkit ui-responsive:client-ui-responsive
+ui-context-menu:client-ui-context-menu ui-file-drag:client-ui-file-drag ui-session-panel:client-ui-session-panel ui-session-status:client-ui-session-status
+ui-renderer:client-ui-renderer locale:client-locale shortcuts:client-shortcuts ui-theme:client-ui-theme
+ui-settings:client-ui-settings ui-session:client-ui-session ui-layout:client-ui-layout resources:client-resources
+ui-sidebar:client-ui-sidebar ui-sidebar-right:client-ui-sidebar-right ui-workspace:client-ui-workspace
+ui-conversation:client-ui-conversation ui-input-trigger:client-ui-input-trigger ui-chat:client-ui-chat ui-tool:client-ui-tool
+ui-trajectory:client-ui-trajectory ui-attachment:client-ui-attachment plugin-manager:plugin-manager subprocess:subprocess-local
+sandbox:sandbox-local sandbox-policy:sandbox-policy shell:bash-sandbox approval:user-approval permission-presets:permission-presets
+user-questions:user-questions jobs:jobs-local tool-bash:tool-bash tool-jobs:tool-jobs tool-fs:tool-fs tool-fs-search:tool-fs-search
+job-controller:api-job-controller ui-commands:client-ui-commands ui-approval:client-ui-approval
+ui-user-questions:client-ui-user-questions ui-jobs:client-ui-jobs ui-skill:client-ui-skill
+ui-plugin-manager:client-ui-plugin-manager ui-settings-shell:client-ui-settings-shell
 ui-permission-presets:client-ui-permission-presets ui-agent-preset:client-ui-agent-preset frontend-static:host-frontend-static`
     .split(/\s+/)
     .map((pair) => {
@@ -44,6 +51,7 @@ export const DEDICATED_SDK_PACKAGES = Object.freeze(
 const names = new Set(DEDICATED_SDK_PACKAGES);
 export const DEDICATED_LAUNCHER_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-app-boot',
+  '@deepseek-ai/dsh-official-bundles',
   '@deepseek-ai/dsh-scope',
 ]);
 const resolutionNames = new Set([...names, ...DEDICATED_LAUNCHER_PACKAGES]);

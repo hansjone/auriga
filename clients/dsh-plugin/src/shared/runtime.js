@@ -354,7 +354,7 @@ export function createSharedRuntime({
           actions: [...ALLOWED_ACTIONS],
         },
       }));
-    // rc.3 routes only these two public read controllers through GLOBAL,
+    // rc.2 routes only these two public read controllers through GLOBAL,
     // then filters every returned session/baseline/event by its session role.
     // Creation remains the trusted Host create flow, never the owner API.
     return [
@@ -363,7 +363,12 @@ export function createSharedRuntime({
         role: {
           name: 'auriga-shared-native-read',
           resource: 'global',
-          actions: ['session/list', 'session/control', 'agentPresets/list'],
+          actions: [
+            'session/list',
+            'session/control',
+            'agentPresets/list',
+            'models/catalog',
+          ],
         },
       },
       ...sessions,

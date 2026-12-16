@@ -73,6 +73,11 @@ test('real public writable profile reads selected bundles after restart and keep
     join(harness, 'cordis.patch.yml'),
     '- id: approved-resource\n  config: {value: home}\n',
   );
+  const overlay = join(home, 'overlay.yml');
+  writeFileSync(
+    overlay,
+    '- id: approved-resource\n  config: {value: overlay}\n',
+  );
   const profileContext = {
     name: 'auriga-dedicated',
     dir,
@@ -80,7 +85,7 @@ test('real public writable profile reads selected bundles after restart and keep
     cwd: home,
     installAnchor: join(root, 'package.json'),
     patchPath: join(dir, 'cordis.patch.yml'),
-    overlays: [{ id: 'approved-resource', config: { value: 'overlay' } }],
+    overlayPaths: [overlay],
     startedBundles: [],
   };
   let ctx;
@@ -269,7 +274,9 @@ test('actual Shell, sandbox, Jobs and tool providers assemble lazily without run
       [
         'cordis',
         'dsh-system-prompt',
-        'dsh-session',
+        'dsh-session-store',
+        'dsh-session-data-persisted',
+        'dsh-tool-registry-native',
         'dsh-session-projection',
         'dsh-working-directory',
         'dsh-tools',
@@ -291,11 +298,13 @@ test('actual Shell, sandbox, Jobs and tool providers assemble lazily without run
     ctx = new Context();
   try {
     for (const [name, config] of [
-      ['dsh-system-prompt', {}],
-      ['dsh-session', {}],
+      ['dsh-session-store', {}],
+      ['dsh-session-data-persisted', {}],
       ['dsh-session-projection', {}],
+      ['dsh-system-prompt', {}],
       ['dsh-working-directory', { defaultDirectory: home }],
-      ['dsh-tools', { mode: 'native' }],
+      ['dsh-tools', {}],
+      ['dsh-tool-registry-native', {}],
       ['dsh-shell-env', {}],
       ['dsh-subprocess-local', {}],
       [

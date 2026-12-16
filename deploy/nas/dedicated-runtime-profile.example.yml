@@ -9,7 +9,9 @@
 - id: system-prompt
   name: '@deepseek-ai/dsh-system-prompt'
 - id: sessions
-  name: '@deepseek-ai/dsh-session'
+  name: '@deepseek-ai/dsh-session-store'
+- id: session-data
+  name: '@deepseek-ai/dsh-session-data-persisted'
 - id: session-projections
   name: '@deepseek-ai/dsh-session-projection'
 - id: session-persistence
@@ -18,7 +20,10 @@
     root: /home/dsh/.host/.dsh/sessions
     compression: none
 - id: session-query
-  name: '@deepseek-ai/dsh-session-query'
+  name: '@deepseek-ai/dsh-session-query-sqlite'
+  config:
+    path: ':memory:'
+    openAt: never
 - id: storage
   name: '@deepseek-ai/dsh-storage'
 - id: storage-json
@@ -40,15 +45,15 @@
     defaultDirectory: /home/dsh/.host/workspace
 - id: agents
   name: '@deepseek-ai/dsh-agent'
+- id: working-directory-context
+  name: '@deepseek-ai/dsh-working-directory-context'
 - id: tools
   name: '@deepseek-ai/dsh-tools'
-  config:
-    mode: native
-    maxParallelSubCalls: 1
+- id: tool-registry-native
+  name: '@deepseek-ai/dsh-tool-registry-native'
 - id: agent-loop
   name: '@deepseek-ai/dsh-agent-loop'
   config:
-    agents: []
     maxParallelToolCalls: 1
 - id: agent-presets
   name: '@deepseek-ai/dsh-agent-preset-registry'
@@ -110,6 +115,8 @@
   name: '@deepseek-ai/dsh-typert-registry'
 - id: typert-loader
   name: '@deepseek-ai/dsh-typert-loader'
+- id: settings-controller
+  name: '@deepseek-ai/dsh-api-settings-controller'
 - id: session-controller
   name: '@deepseek-ai/dsh-api-session-controller'
 - id: workspace-controller
@@ -125,6 +132,24 @@
   name: '@deepseek-ai/dsh-client-modules'
 - id: api-remotes
   name: '@deepseek-ai/dsh-api-remotes'
+- id: ui-react
+  name: '@deepseek-ai/dsh-client-ui-react'
+- id: ui-slots
+  name: '@deepseek-ai/dsh-client-ui-slots'
+- id: ui-primitives
+  name: '@deepseek-ai/dsh-client-ui-primitives'
+- id: ui-dockkit
+  name: '@deepseek-ai/dsh-client-ui-dockkit'
+- id: ui-responsive
+  name: '@deepseek-ai/dsh-client-ui-responsive'
+- id: ui-context-menu
+  name: '@deepseek-ai/dsh-client-ui-context-menu'
+- id: ui-file-drag
+  name: '@deepseek-ai/dsh-client-ui-file-drag'
+- id: ui-session-panel
+  name: '@deepseek-ai/dsh-client-ui-session-panel'
+- id: ui-session-status
+  name: '@deepseek-ai/dsh-client-ui-session-status'
 - id: ui-renderer
   name: '@deepseek-ai/dsh-client-ui-renderer'
 - id: locale
@@ -218,8 +243,6 @@
   name: '@deepseek-ai/dsh-tool-fs-search'
   config:
     sampleOverCapGlobResults: false
-- id: tool-working-directory
-  name: '@deepseek-ai/dsh-tool-working-directory'
 - id: job-controller
   name: '@deepseek-ai/dsh-api-job-controller'
 - id: ui-commands
@@ -236,8 +259,6 @@
   name: '@deepseek-ai/dsh-client-ui-plugin-manager'
   config:
     registryProbeEnabled: false
-- id: ui-settings-plugins
-  name: '@deepseek-ai/dsh-client-ui-settings-plugins'
 - id: ui-settings-shell
   name: '@deepseek-ai/dsh-client-ui-settings-shell'
 - id: ui-permission-presets

@@ -34,7 +34,7 @@ function fixture({ profileValidator, available } = {}) {
   const registry = new Map([
     [
       function tools() {},
-      { name: 'tools', fibers: [{ uid: 1, config: { mode: 'native' } }] },
+      { name: 'native-tool-registry', fibers: [{ uid: 1, state: 2 }] },
     ],
   ]);
   const services = new Map();
@@ -253,9 +253,9 @@ test('public registry configuration attests native tools, fixed skill roots and 
   assert.equal(assertSharedProfile(f.ctx, SHARED_PROFILE, []), false);
   f.services.clear();
   const tools = [...f.registry.values()][0];
-  tools.fibers[0].config.mode = 'ptc';
+  tools.name = 'ptc-tool-registry';
   assert.equal(assertSharedProfile(f.ctx, SHARED_PROFILE, []), false);
-  tools.fibers[0].config.mode = 'native';
+  tools.name = 'native-tool-registry';
   f.registry.set(function skills() {}, {
     name: 'skill-filesystem',
     fibers: [

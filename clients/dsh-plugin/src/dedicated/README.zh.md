@@ -20,4 +20,4 @@ Node 校验签名、ACL、租约和高水位后，将原 Resource view 与逐项
 
 Node launcher 需使用公开 app-boot profile 层组合，专用可写目录固定为 `/home/dsh/.host/.dsh/profiles/auriga-dedicated`，name 为 `auriga-dedicated`、installAnchor 为 `/opt/dsh/package.json`。本人选装更新 Resource view，不能修改 W placement binding digest。Node、W 与 Edge 的正式接线和正常页面部署由主控另行集成验收；本目录的纯模块测试不代表 NAS 已部署。专用实例消息接收尚未接通，不能安装 shared 收件器代替。
 
-目标测试使用锁定 rc.3 包，通过 `AURIGA_DSH_PUBLIC_PACKAGE_ROOT` 指定本地公开包根目录，运行 `node --max-old-space-size=512 --test test/dedicated/*.test.js`。测试启动真实 Cordis、Peer、Gateway、SessionController、ToolRuntime、ShellEnv、Jobs、SkillRegistry 和 PluginManager 的纯组合，不启动完整 DSH、Agent、PG、浏览器或模型供应商。外部包进程在资源协调测试中为明确替身；另有真实无 HMR PluginManager 选择测试。Node wire/protoJSON fixture 来自同仓 Node `wire()` 的 Go overlay 纯测试，生成源位于测试目录。
+目标测试使用锁定 rc.2 包，通过 `AURIGA_DSH_PUBLIC_PACKAGE_ROOT` 指定本地公开包根目录，运行 `node --max-old-space-size=512 --test test/dedicated/*.test.js`。测试启动真实 Cordis、Peer、Gateway、SessionController、ToolRuntime、ShellEnv、Jobs、SkillRegistry 和 PluginManager 的纯组合，不启动完整 DSH、Agent、PG、浏览器或模型供应商。外部包进程在资源协调测试中为明确替身；另有真实无 HMR PluginManager 选择测试。Node wire/protoJSON fixture 来自同仓 Node `wire()` 的 Go overlay 纯测试，生成源位于测试目录。

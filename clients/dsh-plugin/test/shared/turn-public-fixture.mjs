@@ -28,6 +28,8 @@ export async function publicTurn(
   const [
     { Context },
     sessions,
+    data,
+    native,
     projections,
     agents,
     prompt,
@@ -38,7 +40,9 @@ export async function publicTurn(
     { Peer },
   ] = await Promise.all([
     load('cordis'),
-    load('dsh-session'),
+    load('dsh-session-store'),
+    load('dsh-session-data-persisted'),
+    load('dsh-tool-registry-native'),
     load('dsh-session-projection'),
     load('dsh-agent'),
     load('dsh-system-prompt'),
@@ -51,12 +55,14 @@ export async function publicTurn(
   const ctx = new Context();
   for (const [module, config] of [
     [sessions, {}],
+    [data, {}],
     [projections, {}],
     [agents, {}],
     [prompt, { includeHarnessIdentity: false, includeRuntimeContext: false }],
-    [tools, { mode: 'native' }],
+    [tools, {}],
+    [native, {}],
     [llm, {}],
-    [loop, { agents: [], maxParallelToolCalls: 1 }],
+    [loop, { maxParallelToolCalls: 1 }],
     [env, {}],
   ])
     await ctx.plugin(module.default ?? module, config);

@@ -103,6 +103,7 @@ export function installSharedHost(
     );
     disposers.push(
       ctx.webServer.register({
+        auth: 'anonymous',
         kind: 'prefix',
         path: '/dsh-team',
         handler: enterprise.handler,
@@ -186,7 +187,7 @@ export function installSharedHost(
       ),
     // Internal native-browser composition only. Its fixed finite gateway
     // rejects interaction results and owner waterfall handlers; answer enables
-    // the public rc.3 event stream without manufacturing a new principal.
+    // the public rc.2 event stream without manufacturing a new principal.
     admitBrowser: (token, request) =>
       runtime.admit(token, request, (principal) =>
         ports.createPeer({ principal, interactions: 'answer' }),

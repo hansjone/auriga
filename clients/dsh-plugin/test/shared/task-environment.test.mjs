@@ -1,3 +1,4 @@
+import { mountNativeTools, executeOne } from '../shared/tool-runtime.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -14,7 +15,7 @@ if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
 const skip =
   !root &&
-  'Plugin workflow runs the pinned rc.3 execution/environment registry';
+  'Plugin workflow runs the pinned rc.2 execution/environment registry';
 
 async function setup(t, company = false) {
   const f = fixture();
@@ -22,20 +23,12 @@ async function setup(t, company = false) {
   const require = createRequire(join(root, 'package.json'));
   const load = async (name) =>
     import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href);
-  const [
-    { Context },
-    { ToolRuntime },
-    { default: SystemPrompt },
-    { ShellEnvRegistry },
-  ] = await Promise.all([
+  const [{ Context }, { ShellEnvRegistry }] = await Promise.all([
     load('cordis'),
-    load('dsh-tools'),
-    load('dsh-system-prompt'),
     load('dsh-shell-env'),
   ]);
   const ctx = new Context();
-  await ctx.plugin(SystemPrompt, {});
-  await ctx.plugin(ToolRuntime, { mode: 'native' });
+  await mountNativeTools(ctx, load);
   await ctx.plugin(ShellEnvRegistry, {});
   f.agent.ctx = ctx;
   ctx.provide('agents', f.ctx.agents);
@@ -78,7 +71,7 @@ async function setup(t, company = false) {
   });
   const controller = new AbortController();
   const run = (name = 'auriga_shared_resources', args = {}) =>
-    ctx.tools.execute({
+    executeOne(ctx.tools, {
       name,
       callId: randomUUID(),
       arguments: args,
@@ -237,7 +230,7 @@ test(
   { skip },
   async (t) => {
     const f = await setup(t, true);
-    const result = await f.ctx.tools.execute({
+    const result = await executeOne(f.ctx.tools, {
       name: 'auriga_shared_resources',
       callId: randomUUID(),
       arguments: {},

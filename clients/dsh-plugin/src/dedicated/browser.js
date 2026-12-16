@@ -106,7 +106,7 @@ export function createDedicatedBrowser(ctx, { host, distIndex }) {
       if (index) {
         const raw = await readFile(distIndex, 'utf8');
         const html = ctx.webServer
-          .renderIndex(raw)
+          .renderIndex(raw, row.native)
           .replace(
             /<head(?:\s[^>]*)?>/i,
             (head) =>

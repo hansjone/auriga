@@ -98,7 +98,7 @@ export function createSharedPoolLauncher({
           : undefined;
     if (
       bootManifest.name !== '@deepseek-ai/dsh-app-boot' ||
-      bootManifest.version !== '0.2.1-rc.3' ||
+      bootManifest.version !== '0.3.0-rc.2' ||
       typeof bootExport !== 'string' ||
       !bootExport.startsWith('./') ||
       !within(dirname(bootManifestPath), bootPath) ||
@@ -117,7 +117,7 @@ export function createSharedPoolLauncher({
     });
     if (readFile(entryRoot, 'utf8').trim() !== '[]')
       throw new Error('Shared boot root must be immutable and empty');
-    if (!Array.isArray(rows) || rows.length !== 65)
+    if (!Array.isArray(rows) || rows.length !== 77)
       throw new Error('Complete shared profile required');
     const listeners = rows.filter(
       (row) => row.name === '@deepseek-ai/dsh-host-webserver',
@@ -158,12 +158,12 @@ export function createSharedPoolLauncher({
       cwd: home,
       installAnchor: sdkAnchor,
       patchPath: '/run/auriga/unused.patch.yml',
-      overlays: [],
+      overlayPaths: [],
       startedBundles: [],
       telemetryDisabledEnv: '1',
     };
     const callbacks = new Set();
-    // rc.3 boot takes a file path, not an EntryList. Its public insert patch
+    // rc.2 boot takes a file path, not an EntryList. Its public insert patch
     // mounts exactly the normalized rows into our fixed readonly empty root.
     const ctx = await boot(
       'auriga-shared',
@@ -185,6 +185,7 @@ export function createSharedPoolLauncher({
         throw new Error('Shared host authority ports unavailable');
       for (const fn of callbacks) await fn();
       const detach = ctx.webServer.register({
+        auth: 'anonymous',
         kind: 'prefix',
         path: '/_auriga/health',
         handler(req, res) {
