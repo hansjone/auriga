@@ -401,3 +401,132 @@ describe('field terminals page', () => {
     expect(document.body.textContent).toContain('已读回：终端接入已撤销');
   });
 });
+describe('unified message network', () => {
+  const managed = {
+    ...device,
+    id: 'cloud',
+    endpointType: 'managed' as const,
+    instanceId: 'instance-1',
+    name: 'Managed DSH',
+    online: 'online' as const,
+    systemAddress: 'aur1:1.22.0',
+  };
+  const instance = {
+    id: managed.instanceId,
+    ownerId: managed.accountId,
+    name: 'Project cloud',
+    desired: 'running',
+    phase: 'running',
+  };
+  const membership = {
+    permissions: [
+      'iam.network.manage',
+      'workspace.instances.read',
+      'workspace.instances.admin',
+    ],
+  };
+  function button(label: string) {
+    return Array.from(document.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === label,
+    );
+  }
+
+  it('requests all network types only on opt-in reads', async () => {
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({});
+    await devicesApi.list('Alice', 'online', true);
+    await devicesApi.get('endpoint', true);
+    expect(get).toHaveBeenCalledWith(
+      '/api/iam/v1/admin/devices?network=true&member=Alice&online=online',
+      { cache: 'no-store' },
+    );
+    expect(get).toHaveBeenCalledWith(
+      '/api/iam/v1/admin/devices/endpoint?network=true',
+      { cache: 'no-store' },
+    );
+  });
+
+  it.each(['managed', 'system', 'client'] as const)(
+    'does not allow terminal revocation for %s',
+    async (endpointType) => {
+      const endpoint = { ...managed, endpointType, status: 'revoked' as const };
+      vi.spyOn(adminApi, 'membership').mockResolvedValue({
+        permissions: ['iam.network.manage'],
+      } as never);
+      const instanceRead = vi.spyOn(adminApi, 'instance');
+      const del = vi.spyOn(apiClient, 'delete');
+      vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [endpoint] });
+      vi.spyOn(devicesApi, 'get').mockResolvedValue(endpoint);
+      const view = page();
+      await flushPromises();
+      await view.find('.el-table__row').trigger('click');
+      await flushPromises();
+      expect(instanceRead).not.toHaveBeenCalled();
+      expect(button('撤销接入并注销地址')).toBeUndefined();
+      expect(button('重试断开')).toBeUndefined();
+      expect(button('重启')).toBeUndefined();
+      expect(document.body.textContent).not.toContain('登录凭据已失效');
+      await expect(devicesApi.revoke(endpoint.id, endpoint)).rejects.toThrow(
+        'Not a field terminal',
+      );
+      expect(del).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    'targets one cloud instance after rechecking permissions (lost access %s)',
+    async (lost) => {
+      const member = vi
+        .spyOn(adminApi, 'membership')
+        .mockResolvedValue(membership as never);
+      const list = vi.spyOn(devicesApi, 'list').mockResolvedValue({
+        items: [
+          device,
+          managed,
+          {
+            ...managed,
+            id: 'other-cloud',
+            instanceId: 'instance-2',
+            systemAddress: 'aur1:1.23.0',
+          },
+        ],
+      });
+      const get = vi.spyOn(devicesApi, 'get').mockResolvedValue(managed);
+      const read = vi
+        .spyOn(adminApi, 'instance')
+        .mockResolvedValue(instance as never);
+      const operate = vi
+        .spyOn(adminApi, 'operateInstance')
+        .mockResolvedValue(instance as never);
+      const view = page();
+      await flushPromises();
+      expect(list).toHaveBeenCalledWith('', '', true);
+      expect(view.text()).toContain('共 3 条');
+      expect(view.text()).toContain('aur1:1.23.0');
+      await view.find('.el-table__row').trigger('click');
+      await flushPromises();
+      expect(get).toHaveBeenCalledWith(managed.id, true);
+      expect(read).toHaveBeenCalledWith(managed.instanceId);
+      expect(button('撤销接入并注销地址')).toBeUndefined();
+      button('重启')!.click();
+      await flushPromises();
+      expect(document.body.textContent).toContain('Project cloud · instance-1');
+      expect(document.body.textContent).toContain('系统地址可能改变');
+      expect(operate).not.toHaveBeenCalled();
+      if (lost)
+        member.mockResolvedValue({
+          permissions: ['iam.network.manage'],
+        } as never);
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')!
+        .click();
+      await flushPromises();
+      if (lost) {
+        expect(operate).not.toHaveBeenCalled();
+        expect(button('重启')).toBeUndefined();
+      } else {
+        expect(operate).toHaveBeenCalledWith('instance-1', 'restart');
+        expect(list).toHaveBeenCalledTimes(2);
+      }
+    },
+  );
+});

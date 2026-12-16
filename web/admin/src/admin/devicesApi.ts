@@ -6,22 +6,30 @@ import {
 } from '@auriga/shared';
 import { apiClient } from '../api';
 export type AdminDevice = IAMComponents['schemas']['AdminDevicesDevice'];
+export const isField = (device: AdminDevice) =>
+  (device.endpointType === undefined || device.endpointType === 'field') &&
+  !device.instanceId;
 const base = '/api/iam/v1/admin/devices';
 export const devicesApi = {
-  list(member?: string, online?: string) {
+  list(member?: string, online?: string, network = false) {
     const q = new URLSearchParams();
+    if (network) q.set('network', 'true');
     if (member) q.set('member', member);
     if (online) q.set('online', online);
     return apiClient.get<{ items: AdminDevice[] }>(`${base}?${q}`, {
       cache: 'no-store',
     });
   },
-  get(id: string) {
-    return apiClient.get<AdminDevice>(`${base}/${encodeURIComponent(id)}`, {
-      cache: 'no-store',
-    });
+  get(id: string, network = false) {
+    return apiClient.get<AdminDevice>(
+      `${base}/${encodeURIComponent(id)}${network ? '?network=true' : ''}`,
+      {
+        cache: 'no-store',
+      },
+    );
   },
   async revoke(id: string, previous?: AdminDevice): Promise<AdminDevice> {
+    if (previous && !isField(previous)) throw new Error('Not a field terminal');
     type PartialResult =
       IAMPaths['/admin/devices/{deviceId}']['delete']['responses']['202']['content']['application/json'];
     let result: PartialResult | undefined;

@@ -320,7 +320,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List tenant field terminals */
+    /** List tenant terminals or the unified message network */
     get: operations['listAdminDevices'];
     put?: never;
     post?: never;
@@ -339,7 +339,7 @@ export interface paths {
       };
       cookie?: never;
     };
-    /** Read field terminal */
+    /** Read a terminal or network endpoint */
     get: operations['getAdminDevice'];
     put?: never;
     post?: never;
@@ -1999,6 +1999,10 @@ export interface components {
        */
       lastHeartbeatAt?: string;
       revokedAt?: string;
+      /** @enum {string} */
+      endpointType?: 'field' | 'managed' | 'system' | 'client';
+      /** Format: uuid */
+      instanceId?: string;
       networkNode?: string;
       systemAddress?: string;
       /** @enum {string} */
@@ -3860,6 +3864,8 @@ export interface operations {
   listAdminDevices: {
     parameters: {
       query?: {
+        /** @description Include current managed instances and registered system and client endpoints for network management */
+        network?: boolean;
         member?: string;
         online?: 'unknown' | 'online' | 'offline';
       };
@@ -3869,7 +3875,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Field terminals with authoritative edge connection state; unknown on monitoring failure */
+      /** @description Network endpoints with authoritative edge connection state; unknown on monitoring failure */
       200: {
         headers: {
           [name: string]: unknown;
@@ -3885,7 +3891,10 @@ export interface operations {
   };
   getAdminDevice: {
     parameters: {
-      query?: never;
+      query?: {
+        /** @description Include current managed instances and registered system and client endpoints for network management */
+        network?: boolean;
+      };
       header?: never;
       path: {
         deviceId: string;
