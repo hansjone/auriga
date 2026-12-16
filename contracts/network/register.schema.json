@@ -4,5 +4,25 @@
   "title": "Network register request",
   "type": "object",
   "additionalProperties": false,
-  "properties": {}
+  "properties": {
+    "installation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["publicKey", "signature"],
+      "properties": {
+        "publicKey": {
+          "type": "string",
+          "minLength": 43,
+          "maxLength": 43,
+          "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
+        },
+        "signature": {
+          "type": "string",
+          "minLength": 86,
+          "maxLength": 86,
+          "pattern": "^[A-Za-z0-9_-]{85}[AQgw]$"
+        }
+      }
+    }
+  }
 }

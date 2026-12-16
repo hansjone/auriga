@@ -198,6 +198,28 @@ test('HTTPS register result requires exactly six fields and a boolean created', 
     assert.equal(validate(value), false);
 });
 
+test('desktop registration accepts only a complete canonical installation proof', () => {
+  const register = httpValidator('register');
+  const publicKey = Buffer.alloc(32, 255).toString('base64url');
+  const signature = Buffer.alloc(64, 255).toString('base64url');
+  const proof = { publicKey, signature };
+  assert.equal(register({ installation: proof }), true);
+  for (const installation of [
+    null,
+    {},
+    { publicKey },
+    { signature },
+    { ...proof, publicKey: publicKey + '=' },
+    { ...proof, publicKey: publicKey.slice(0, -1) + 'B' },
+    { ...proof, signature: signature.slice(0, -1) + 'B' },
+    { ...proof, signature: signature.slice(1) },
+    { ...proof, device: registration.device },
+    { ...proof, node: registration.node },
+  ]) {
+    assert.equal(register({ installation }), false);
+  }
+});
+
 test('HTTPS requests and CONNECT cannot supply created or server-selected identity', () => {
   const register = httpValidator('register');
   const ticket = httpValidator('ticket-request');
