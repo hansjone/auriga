@@ -492,6 +492,7 @@ export async function createConnectRuntime({
   const networkSettings = createNetworkPreferences(
     join(dirname(directory), 'auriga-settings'),
     remoteAgentOwner,
+    !!desktop,
   );
   network = createNetworkLifecycle({
     directory: join(directory, 'network'),
