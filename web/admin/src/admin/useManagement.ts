@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from './api';
 
-type Page<T> = { items: T[]; nextCursor?: string };
+type Page<T> = { items: T[]; nextCursor?: string; total?: number };
 type Action<T> = { message: string; run: () => Promise<T>; success: string };
 
 /** Local UI state only. The server remains authoritative for every permission and mutation. */
@@ -14,6 +14,7 @@ export function useManagement<T extends { id: string }>(options: {
   t: (key: string, params?: Record<string, string>) => string;
 }) {
   const { t } = options;
+  const total = ref<number>();
   const items = shallowRef<T[]>([]);
   const selected = shallowRef<T>();
   const permissions = ref<string[]>([]);
@@ -66,6 +67,7 @@ export function useManagement<T extends { id: string }>(options: {
     notice.value = '';
     permissions.value = [];
     items.value = [];
+    total.value = undefined;
     nextCursor.value = undefined;
     if (reset) {
       history.value = [];
@@ -83,6 +85,7 @@ export function useManagement<T extends { id: string }>(options: {
       const result = await options.list(target);
       if (!alive || version !== listVersion) return false;
       items.value = result.items;
+      total.value = result.total;
       nextCursor.value = result.nextCursor;
       cursor.value = target;
       const item = result.items.find((row) => row.id === selectedId);
@@ -125,6 +128,7 @@ export function useManagement<T extends { id: string }>(options: {
     ++listVersion;
     ++detailVersion;
     items.value = [];
+    total.value = undefined;
     selected.value = undefined;
     loading.value = true;
     detailLoading.value = false;
@@ -154,6 +158,7 @@ export function useManagement<T extends { id: string }>(options: {
         detailError.value = t('forbidden');
         selected.value = undefined;
         items.value = [];
+        total.value = undefined;
         return;
       }
       const result = await action.run();
@@ -191,6 +196,7 @@ export function useManagement<T extends { id: string }>(options: {
     ++detailVersion;
   });
   return {
+    total,
     items,
     selected,
     loading,

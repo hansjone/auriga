@@ -383,6 +383,7 @@ function onPageSize(size: number) {
         :loading="loading"
         :can-previous="page > 1"
         :can-next="page < pageCount"
+        :total="items.length"
         :item-count="paged.length"
         :page="page"
         :page-size="pageSize"

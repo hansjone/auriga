@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPageSummary from './AdminPageSummary.vue';
 import { computed } from 'vue';
 import { ElSelect, ElOption } from 'element-plus';
 
@@ -9,6 +10,7 @@ const props = withDefaults(
     canNext?: boolean;
     /** Current page item count (this page only — never treated as a total). */
     itemCount?: number;
+    total?: number;
     /** 1-based page index when known from cursor history / local page. */
     page?: number;
     pageSize?: number;
@@ -54,7 +56,7 @@ const sizes = computed(() =>
 );
 
 const visible = computed(() => {
-  if (!props.hideWhenIdle) return true;
+  if (props.total !== undefined || !props.hideWhenIdle) return true;
   // Keep the bar when navigation exists; otherwise hide idle single pages.
   return (
     props.canPrevious ||
@@ -72,7 +74,9 @@ function onPageSize(value: number | string) {
 
 <template>
   <div v-if="visible" class="admin-pagination">
-    <span class="admin-pagination__summary">{{ summary }}</span>
+    <AdminPageSummary :total="total" :page-size="pageSize">{{
+      summary
+    }}</AdminPageSummary>
     <div class="admin-pagination__controls">
       <label v-if="showPageSize && sizes.length" class="admin-pagination__size">
         <span v-if="pageSizeLabel">{{ pageSizeLabel }}</span>

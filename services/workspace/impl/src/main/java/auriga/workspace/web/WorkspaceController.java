@@ -102,11 +102,8 @@ public class WorkspaceController implements MeApi, AdminRuntimesApi {
       @RequestParam(required = false) auriga.workspace.web.model.InstancePhase phase,
       @RequestParam(defaultValue = "50") int limit,
       @RequestParam(required = false) String cursor) {
-    var items =
-        queries.instances(ownerId, nodeId, phase == null ? null : phase.getValue(), limit, cursor);
-    var result = new ListInstances200Response(items);
-    if (items.size() == limit) result.setNextCursor(items.getLast().getId().toString());
-    return result;
+    return queries.instancePage(
+        ownerId, nodeId, phase == null ? null : phase.getValue(), limit, cursor);
   }
 
   @PatchMapping(value = "/admin/instances/{id}", consumes = "application/merge-patch+json")

@@ -106,6 +106,38 @@ class OrgCoreTest {
   }
 
   @Test
+  void organizationTotalsRespectFiltersAndIgnoreCursor() {
+    UUID owner = seedOwner();
+    store.tenant(
+        TENANT,
+        () -> {
+          UUID group = createGroup("eng");
+          for (String name : List.of("alpha", "alpine", "beta")) {
+            UUID user = UuidV7.next();
+            insertMember(user, name);
+            if (name.startsWith("al")) {
+              addToGroup(group, user);
+              bindRole(OrgIds.ROLE_MEMBER, "member", user, owner);
+            }
+          }
+          var first = svc.listMembers("AL", "active", "member", null, 1, null);
+          assertEquals(1, first.path("items").size());
+          assertEquals(2L, first.path("total").asLong());
+          var second =
+              svc.listMembers(
+                  "AL", "active", "member", null, 1, first.path("nextCursor").asString());
+          assertFalse(second.has("nextCursor"));
+          assertEquals(2L, second.path("total").asLong());
+          assertEquals(
+              0L, svc.listMembers("absent", null, null, null, 1, null).path("total").asLong(-1));
+          assertEquals(2L, svc.listGroupMembers(group, 1, null).path("total").asLong());
+          assertEquals(
+              2L, svc.listRoleBindings(OrgIds.ROLE_MEMBER, 1, null).path("total").asLong());
+          return null;
+        });
+  }
+
+  @Test
   void effectivePermissionsUnionDirectAndGroupRoles() {
     UUID owner = seedOwner();
     UUID user = UuidV7.next();
@@ -314,7 +346,9 @@ class OrgCoreTest {
                       String.class,
                       TENANT,
                       UUID.fromString(created.path("id").asString())));
-          var listed = unconfigured.listInvitations(null, 10, null).path("items").get(0);
+          var page = unconfigured.listInvitations(null, 10, null);
+          assertEquals(1L, page.path("total").asLong());
+          var listed = page.path("items").get(0);
           assertFalse(listed.has("code"));
           assertFalse(listed.has("url"));
           var resolved = unconfigured.resolveInvitation(code).invitation();

@@ -450,6 +450,7 @@ async function changeCandidatePageSize(size: number) {
       :loading="disabled"
       :can-previous="groupPage > 1"
       :can-next="groupPage < groupPageCount"
+      :total="allGroups.length"
       :item-count="items.length"
       :page="groupPage"
       :page-size="groupPageSize"
@@ -631,28 +632,29 @@ async function changeCandidatePageSize(size: number) {
                 </template>
               </ElTableColumn>
             </ElTable>
-            <AdminPagination
-              :loading="disabled || membersLoading"
-              :can-previous="!!memberHistory.length"
-              :can-next="!!memberNext"
-              :item-count="memberItems.length"
-              :page="memberPageIndex"
-              :page-size="memberPageSize"
-              :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
-              :max-limit="ORG_PAGE_LIMIT_MAX"
-              :summary="t('pageItems', { count: String(memberItems.length) })"
-              :page-size-label="t('pageSize')"
-              :page-label="t('pageNumber', { page: String(memberPageIndex) })"
-              :previous-label="t('previous')"
-              :next-label="t('next')"
-              :hide-when-idle="
-                !memberHistory.length && !memberNext && memberItems.length > 0
-              "
-              @previous="members.previous"
-              @next="members.next"
-              @update:page-size="changeMemberPageSize"
-            />
           </template>
+          <AdminPagination
+            :loading="disabled || membersLoading"
+            :can-previous="!!memberHistory.length"
+            :can-next="!!memberNext"
+            :total="members.total.value"
+            :item-count="memberItems.length"
+            :page="memberPageIndex"
+            :page-size="memberPageSize"
+            :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
+            :max-limit="ORG_PAGE_LIMIT_MAX"
+            :summary="t('pageItems', { count: String(memberItems.length) })"
+            :page-size-label="t('pageSize')"
+            :page-label="t('pageNumber', { page: String(memberPageIndex) })"
+            :previous-label="t('previous')"
+            :next-label="t('next')"
+            :hide-when-idle="
+              !memberHistory.length && !memberNext && memberItems.length > 0
+            "
+            @previous="members.previous"
+            @next="members.next"
+            @update:page-size="changeMemberPageSize"
+          />
         </section>
       </section>
     </AdminDetailDrawer>
@@ -714,6 +716,7 @@ async function changeCandidatePageSize(size: number) {
           :loading="disabled || candidatesLoading"
           :can-previous="!!candidateHistory.length"
           :can-next="!!candidateNext"
+          :total="candidates.total.value"
           :item-count="candidateItems.length"
           :page="candidatePageIndex"
           :page-size="candidatePageSize"

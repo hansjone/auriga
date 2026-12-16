@@ -7,7 +7,7 @@ import {
   ElTableColumn,
   ElTooltip,
 } from 'element-plus';
-import { adminApi, type Instance } from '../admin/api';
+import { adminApi, INSTANCE_PAGE_SIZE, type Instance } from '../admin/api';
 import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
 import ActionConfirm from '../admin/ActionConfirm.vue';
@@ -28,6 +28,7 @@ const query = ref('');
 const ownerNames = reactive<Record<string, string>>({});
 const {
   items,
+  total,
   selected,
   loading,
   detailLoading,
@@ -254,7 +255,8 @@ function toggleAlwaysOn() {
         :can-next="!!nextCursor"
         :item-count="items.length"
         :page="history.length + 1"
-        :page-size="20"
+        :total="total"
+        :page-size="INSTANCE_PAGE_SIZE"
         :show-page-size="false"
         :summary="t('pageItems', { count: String(items.length) })"
         :previous-label="t('previous')"

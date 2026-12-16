@@ -4094,6 +4094,25 @@ class WorkspaceIntegrationTest {
   }
 
   @Test
+  void instancePageCountsFilteredRowsBeforeCursorAndStopsAtExactLimit() throws Exception {
+    enrollment.join(joinRequest(token().token(), TestPki.key()));
+    TenantContext.run(
+        tenant,
+        () -> {
+          UUID id = (UUID) service.open(owner).instance().get("id");
+          var queries = new WorkspaceQueries(service);
+          var first = queries.instancePage(owner, null, null, 1, null);
+          assertEquals(1L, first.getTotal());
+          assertEquals(id, first.getItems().getFirst().getId());
+          assertNull(first.getNextCursor());
+          var past = queries.instancePage(owner, null, null, 1, id.toString());
+          assertTrue(past.getItems().isEmpty());
+          assertEquals(1L, past.getTotal());
+          assertEquals(0L, queries.instancePage(UuidV7.next(), null, null, 1, null).getTotal());
+        });
+  }
+
+  @Test
   void alarmJustAfterTheIdleDeadlineStillFiresOnTheRunningInstance() throws Exception {
     clock.now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
     policy.idleMinutes(5).wakeOnSchedule(true);

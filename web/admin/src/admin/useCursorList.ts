@@ -2,9 +2,12 @@ import { onBeforeUnmount, ref, shallowRef } from 'vue';
 
 /** Page cursors are opaque server values; old responses never replace newer filters. */
 export function useCursorList<T>(
-  fetchPage: (cursor?: string) => Promise<{ items: T[]; nextCursor?: string }>,
+  fetchPage: (
+    cursor?: string,
+  ) => Promise<{ items: T[]; nextCursor?: string; total?: number }>,
   message: (e: unknown) => string,
 ) {
+  const total = ref<number>();
   const items = shallowRef<T[]>([]);
   const loading = ref(false);
   const error = ref('');
@@ -15,6 +18,7 @@ export function useCursorList<T>(
   function clear(preserveError = false) {
     ++version;
     items.value = [];
+    total.value = undefined;
     nextCursor.value = undefined;
     cursor.value = undefined;
     history.value = [];
@@ -27,11 +31,13 @@ export function useCursorList<T>(
     loading.value = true;
     error.value = '';
     items.value = [];
+    total.value = undefined;
     nextCursor.value = undefined;
     try {
       const result = await fetchPage(target);
       if (request !== version) return false;
       items.value = result.items;
+      total.value = result.total;
       nextCursor.value = result.nextCursor;
       cursor.value = target;
       return true;
@@ -53,6 +59,7 @@ export function useCursorList<T>(
       history.value.pop();
   }
   return {
+    total,
     items,
     loading,
     error,

@@ -434,6 +434,7 @@ async function changePageSize(size: number) {
       :loading="locked || loading"
       :can-previous="!!history.length"
       :can-next="!!nextCursor"
+      :total="list.total.value"
       :item-count="items.length"
       :page="pageIndex"
       :page-size="pageSize"

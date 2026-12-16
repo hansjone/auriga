@@ -303,10 +303,7 @@ public final class OrgService {
     return store.tx(
         () -> {
           int lim = Math.min(Math.max(limit <= 0 ? 50 : limit, 1), 200);
-          StringBuilder sql =
-              new StringBuilder(
-                  "SELECT id, display_name, email, member_type, status, version, created_at,"
-                      + " disabled_at, offboarded_at FROM member WHERE tenant_id=?");
+          StringBuilder sql = new StringBuilder(" FROM member WHERE tenant_id=?");
           List<Object> args = new ArrayList<>();
           args.add(store.tenantId());
           if (status != null && !status.isBlank()) {
@@ -330,6 +327,11 @@ public final class OrgService {
             args.add(groupId);
           }
           Cursor c = decodeCursor(cursor);
+          long total =
+              store.jdbc().queryForObject("SELECT count(*)" + sql, Long.class, args.toArray());
+          sql.insert(
+              0,
+              "SELECT id, display_name, email, member_type, status, version, created_at, disabled_at, offboarded_at");
           if (c != null) {
             sql.append(" AND (created_at, id) > (?, ?)");
             args.add(java.sql.Timestamp.from(c.at()));
@@ -365,6 +367,7 @@ public final class OrgService {
             rows = rows.subList(0, lim);
           }
           ObjectNode out = OrgJson.object("items", rows.stream().map(this::toMemberJson).toList());
+          out.put("total", total);
           if (next != null) out.put("nextCursor", next);
           return out;
         });
@@ -1018,9 +1021,7 @@ public final class OrgService {
           int lim = Math.min(Math.max(limit <= 0 ? 50 : limit, 1), 200);
           StringBuilder sql =
               new StringBuilder(
-                  "SELECT b.id, b.role_id, r.key, b.subject_type, b.subject_id, b.granted_by, b.created_at"
-                      + " FROM role_binding b JOIN role r ON r.id=b.role_id AND r.tenant_id=b.tenant_id"
-                      + " WHERE b.tenant_id=?");
+                  " FROM role_binding b JOIN role r ON r.id=b.role_id AND r.tenant_id=b.tenant_id WHERE b.tenant_id=?");
           List<Object> args = new ArrayList<>();
           args.add(store.tenantId());
           if (roleId != null) {
@@ -1028,6 +1029,11 @@ public final class OrgService {
             args.add(roleId);
           }
           Cursor c = decodeCursor(cursor);
+          long total =
+              store.jdbc().queryForObject("SELECT count(*)" + sql, Long.class, args.toArray());
+          sql.insert(
+              0,
+              "SELECT b.id, b.role_id, r.key, b.subject_type, b.subject_id, b.granted_by, b.created_at");
           if (c != null) {
             sql.append(" AND (b.created_at, b.id) > (?, ?)");
             args.add(java.sql.Timestamp.from(c.at()));
@@ -1056,6 +1062,7 @@ public final class OrgService {
             page = items.subList(0, lim);
           }
           ObjectNode out = OrgJson.object("items", page);
+          out.put("total", total);
           if (next != null) out.put("nextCursor", next);
           return out;
         });
@@ -1610,7 +1617,7 @@ public final class OrgService {
         () -> {
           refreshInvitationStatuses();
           int lim = Math.min(Math.max(limit <= 0 ? 50 : limit, 1), 200);
-          StringBuilder sql = new StringBuilder("SELECT id FROM invitation WHERE tenant_id=?");
+          StringBuilder sql = new StringBuilder(" FROM invitation WHERE tenant_id=?");
           List<Object> args = new ArrayList<>();
           args.add(store.tenantId());
           if (status != null && !status.isBlank()) {
@@ -1618,6 +1625,9 @@ public final class OrgService {
             args.add(status);
           }
           Cursor c = decodeCursor(cursor);
+          long total =
+              store.jdbc().queryForObject("SELECT count(*)" + sql, Long.class, args.toArray());
+          sql.insert(0, "SELECT id");
           if (c != null) {
             sql.append(" AND (created_at, id) > (?, ?)");
             args.add(java.sql.Timestamp.from(c.at()));
@@ -1642,6 +1652,7 @@ public final class OrgService {
             ids = ids.subList(0, lim);
           }
           ObjectNode out = OrgJson.object("items", ids.stream().map(this::invitationJson).toList());
+          out.put("total", total);
           if (next != null) out.put("nextCursor", next);
           return out;
         });
