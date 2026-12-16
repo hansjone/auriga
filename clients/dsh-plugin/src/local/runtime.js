@@ -459,6 +459,7 @@ export async function createConnectRuntime({
   const networkProvider =
     config.network || config.platformOrigin?.startsWith('https://')
       ? createBrokerNetworkProvider({
+          desktop: !!desktop,
           broker,
           contexts,
           issuer: config.issuer ?? config.platformOrigin,
@@ -892,6 +893,7 @@ export async function createConnectRuntime({
             iss: config.issuer ?? config.platformOrigin,
             tid: who.tenantId,
             did: who.clientId,
+            memberId: who.ownerId,
           },
         });
         check();

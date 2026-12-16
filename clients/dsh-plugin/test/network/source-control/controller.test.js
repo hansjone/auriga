@@ -8,6 +8,38 @@ import { IDENTITY } from '../host/fixtures.js';
 import { waitFor } from '../transport/support/client.js';
 import { setImmediate } from 'node:timers/promises';
 
+test('desktop login waits for the live session and verifies the same source on a new channel', async (t) => {
+  const original = await setup(t);
+  await original.control.establish('1');
+  await original.control.idle();
+  const first = original.store.snapshot().sourceControl.entries['1'];
+  original.retire();
+  await original.ledger.close();
+  const next = await setup(t, {
+    desktopResume: true,
+    store: original.store,
+    peer: original.peer,
+    signer: original.signer,
+    ready: { epoch: '5', bootId: 'boot-b', channelNonce: 'nonce-b' },
+  });
+  next.agents.delete('session-a');
+  const count = next.requests.length;
+  await next.control.start();
+  await next.control.idle();
+  assert.equal(next.requests.length, count);
+  assert.equal(next.store.snapshot().sourceControl.entries['1'].stopped, false);
+  next.agents.set('session-a', next.agent);
+  await next.control.refresh('1');
+  const latest = next.store.snapshot().sourceControl.entries['1'];
+  assert.equal(next.requests.at(-1).type, 'source_get');
+  assert.equal(latest.head, first.head);
+  assert.equal(latest.observation.server_auth.channel_nonce, 'nonce-b');
+  next.agents.delete('session-a');
+  await next.control.sweep();
+  await next.control.idle();
+  assert.equal(next.store.snapshot().sourceControl.entries['1'].stopped, true);
+});
+
 test('source issue waits for the same ledger durable operation barrier', async (t) => {
   const gate = latch(),
     entered = latch();

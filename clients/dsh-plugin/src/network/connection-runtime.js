@@ -8,6 +8,7 @@ import { SessionError } from './session/errors.js';
 import { join } from 'node:path';
 import { NatsTransport, createWsSocketFactory } from './transport/index.js';
 import { createFileLedgerStore } from './host/store.js';
+import { registeredPartition } from './host/partitions.js';
 import { loadConnectionLedger } from './host/ledger.js';
 import { formatAddress } from './host/address.js';
 import { openV2TrustStore as openTrustStore } from './trust/v2-store.js';
@@ -376,6 +377,7 @@ export async function openConnectionRuntime(options) {
       ledger,
       getContext: () => hostContext,
       ready: sourceProof,
+      desktopResume: !!prepared.ledgerScope,
       now,
       assertCurrent: sourceCurrent,
       onStorageFailure: () => {
@@ -562,12 +564,12 @@ export async function openConnectionRuntime(options) {
     }
   }
   /** @param {string} name */
-  async function handle(name) {
+  async function handle(name, directory = storageDirectory) {
     active();
     const store =
       options.stores?.[name] ??
       createFileLedgerStore({
-        dir: join(storageDirectory ?? '', name === 'ledger' ? 'host' : name),
+        dir: join(directory ?? '', name === 'ledger' ? 'host' : name),
       });
     const h = await store.open();
     handles.push(h);
@@ -881,7 +883,7 @@ export async function openConnectionRuntime(options) {
     work = (async () => {
       if (!options.directory && !options.stores)
         throw new Error('private connection directory required');
-      const h = await run('ledger_open', () => handle('ledger'));
+      let h = await run('ledger_open', () => handle('ledger'));
       const registration = await run(
         'register_http',
         () => prepared.register(signal),
@@ -889,6 +891,26 @@ export async function openConnectionRuntime(options) {
       );
       active();
       diagnostics.registered(registration.created);
+      const { ledgerScope, storageKey } = prepared;
+      const { directory } = options;
+      const route =
+        ledgerScope && storageKey && directory && !options.stores?.ledger
+          ? await run('ledger_open', () =>
+              registeredPartition(
+                directory,
+                ledgerScope,
+                storageKey,
+                registration,
+              ),
+            )
+          : undefined;
+      if (route && route.key !== prepared.storageKey) {
+        await h.close();
+        active();
+        h = await run('ledger_open', () =>
+          handle('ledger', join(options.directory ?? '', 'devices', route.key)),
+        );
+      }
       const registrationContext = {
         ...diagnostics.context(),
         instance_id: process.env.AURIGA_INSTANCE_ID ?? null,
@@ -901,7 +923,7 @@ export async function openConnectionRuntime(options) {
         realm: registration.realm,
         tenant_id: registration.tenant,
         created: registration.created,
-        storage_key: prepared.storageKey ?? null,
+        storage_key: route?.key ?? prepared.storageKey ?? null,
       };
       logEvent('INFO', 'Network registration accepted', registrationContext);
       const ledger = await run('ledger_restore', () =>
@@ -914,6 +936,10 @@ export async function openConnectionRuntime(options) {
         ),
       );
       active();
+      if (route) {
+        await run('ledger_restore', () => route.remember());
+        active();
+      }
       if (ledger.state) diagnostics.milestone('ledger_restored');
       const cache = await run('trust_open', () => handle('trust'));
       /** @type {Awaited<ReturnType<typeof openTrustStore>>} */
@@ -1062,6 +1088,27 @@ export async function openConnectionRuntime(options) {
       await confirmSystemInitialization(registration);
       active();
       sessionLedger = ledger.adopt();
+      // A login may reuse the node, never an authorization observation.
+      // Keep source history for reconciliation and require a fresh native
+      // witness and signed Get before sending with the resumed address.
+      if (
+        prepared.ledgerScope &&
+        Object.values(sessionLedger.peek().sourceControl?.entries ?? {}).some(
+          (e) => e.observation,
+        )
+      ) {
+        await sessionLedger.update((draft) => {
+          for (const entry of Object.values(
+            draft.sourceControl?.entries ?? {},
+          )) {
+            if (entry.observation) {
+              entry.policyRevision = entry.observation.policy_revision;
+              entry.observation = null;
+            }
+          }
+        }, active);
+        active();
+      }
       // Optional public services do not gate the base connection. Cordis owns
       // this child scope and immediately retires tools when a service unloads.
       try {
@@ -1236,6 +1283,13 @@ export async function openConnectionRuntime(options) {
       // Transport failure retires this runtime's access immediately. Preserve
       // its source lineage so the next signed READY can verify it again.
       if (
+        // Retiring desktop login authority leaves ordinary sessions open.
+        // Explicit native session disposal still permanently stops a local.
+        !(
+          prepared.ledgerScope &&
+          !controlFenced &&
+          (why === 'stopped' || why === 'revoked')
+        ) &&
         why !== 'unavailable' &&
         why !== 'message_backpressure' &&
         Object.keys(sessionLedger?.peek().sourceControl?.entries ?? {}).length
