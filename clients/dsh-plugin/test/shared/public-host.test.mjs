@@ -230,3 +230,43 @@ test(
     }
   },
 );
+
+test(
+  'official Connection accepts only its non-loopback bind authority for the anonymous browser carrier',
+  { skip },
+  async () => {
+    const require = createRequire(join(root, 'package.json'));
+    const load = (name) =>
+      import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href);
+    const { Context } = await load('cordis');
+    const connection = await load('dsh-client-connection');
+    const ctx = new Context();
+    try {
+      ctx.provide('webServer', {
+        host: '192.0.2.10',
+        protocol: 'http:',
+        register: () => () => {},
+      });
+      await ctx.plugin(connection, { trustedHosts: [] });
+      const authorize = (host, origin, site = 'same-origin') =>
+        ctx.bail(
+          'webserver/authorize',
+          {
+            method: 'POST',
+            transport: 'http',
+            url: new URL('http://' + host + '/auriga/shared/browser/rpc'),
+            headers: { host, origin, 'sec-fetch-site': site },
+          },
+          'anonymous',
+        );
+      const host = '192.0.2.10:41234';
+      const origin = 'http://' + host;
+      assert.equal(authorize(host, origin).kind, 'allow');
+      assert.equal(authorize(host, 'https://public.example.test').status, 403);
+      assert.equal(authorize(host, origin, 'cross-site').status, 403);
+      assert.equal(authorize('192.0.2.11', 'http://192.0.2.11').status, 403);
+    } finally {
+      await ctx.fiber.dispose();
+    }
+  },
+);

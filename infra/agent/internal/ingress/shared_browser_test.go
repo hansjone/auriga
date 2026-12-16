@@ -92,6 +92,13 @@ func TestSharedBrowserForwardsNativeHTTPAndFencesOwnerChannels(t *testing.T) {
 			calls := 0
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
+				if r.URL.Path == "/" {
+					if len(r.Header.Values("Origin")) != 0 {
+						t.Error("browser navigation acquired an Origin")
+					}
+				} else if r.Header.Get("Origin") != "http://"+r.Host || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+					t.Error("origin did not follow the managed instance authority")
+				}
 				if r.Header.Get(identityHeader) == "" {
 					t.Error("identity was not preserved")
 				}
@@ -108,6 +115,9 @@ func TestSharedBrowserForwardsNativeHTTPAndFencesOwnerChannels(t *testing.T) {
 			}))
 			defer up.Close()
 			target, _ := url.Parse(up.URL)
+			if official := officialBrowserCarrier(t, public); official != nil {
+				target = official
+			}
 			db, err := bolt.Open(filepath.Join(t.TempDir(), "replay.db"), 0600, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -119,17 +129,24 @@ func TestSharedBrowserForwardsNativeHTTPAndFencesOwnerChannels(t *testing.T) {
 			})
 			s := New(Config{Shared: &SharedIngress{Keys: map[string]ed25519.PublicKey{"test": public}, Authority: a, Replay: &SharedIdentityReplayStore{DB: db}}, Registry: NewMapRegistry(&Instance{ID: sharedTestID, Shared: true, Upstream: target}), Now: func() time.Time { return now }})
 			sequence := 0
-			request := func(path, method string, upgrade bool) int {
+			request := func(path, method string, upgrade bool, change ...func(*http.Request)) int {
 				sequence++
 				claims["jti"] = fmt.Sprintf("00000000-0000-4000-8000-%012d", sequence)
 				claims["canonicalPath"], claims["method"] = path, method
-				r := httptest.NewRequest(method, "http://node/i/"+sharedTestID+path, strings.NewReader(`{"fixture":true}`))
+				r := httptest.NewRequest(method, "https://node:9443/i/"+sharedTestID+path, strings.NewReader(`{"fixture":true}`))
+				if path != "/" {
+					r.Header.Set("Origin", "https://node:9443")
+					r.Header.Set("Sec-Fetch-Site", "same-origin")
+				}
 				r.Header.Set(identityHeader, sharedTestSign(claims, private, true))
 				r.Header.Set("Cookie", "fixture_owner=must-not-authorize-shared")
 				r.Header.Set("Authorization", "Bearer fixture-owner")
 				if upgrade {
 					r.Header.Set("Connection", "keep-alive, Upgrade")
 					r.Header.Set("Upgrade", "websocket")
+				}
+				for _, mutate := range change {
+					mutate(r)
 				}
 				w := httptest.NewRecorder()
 				s.route(w, r)
@@ -147,6 +164,21 @@ func TestSharedBrowserForwardsNativeHTTPAndFencesOwnerChannels(t *testing.T) {
 				}
 			}
 			before := calls
+			for _, mutate := range []func(*http.Request){
+				func(r *http.Request) { r.Header.Set("Origin", "https://elsewhere.test") },
+				func(r *http.Request) { r.Header.Set("Origin", "http://node:9443") },
+				func(r *http.Request) { r.Header.Set("Origin", "https://node") },
+				func(r *http.Request) { r.Header.Set("Origin", "null") },
+				func(r *http.Request) { r.Header.Set("Origin", "") },
+				func(r *http.Request) { r.Header.Add("Origin", "https://node:9443") },
+				func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") },
+				func(r *http.Request) { r.Header.Add("Sec-Fetch-Site", "cross-site") },
+				func(r *http.Request) { r.Header.Del(identityHeader) },
+			} {
+				if status := request("/auriga/"+mode+"/browser/rpc", "POST", false, mutate); status != 403 {
+					t.Fatal("accepted unverified browser request", status)
+				}
+			}
 			for _, path := range []string{"/api", "/api/remote.mux", "/connect", "/connect/", "/%61pi/remote.mux", "/c%6fnnect"} {
 				status := request(path, "GET", false)
 				if status != 403 {

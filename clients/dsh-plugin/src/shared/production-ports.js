@@ -719,11 +719,11 @@ export function createProductionSharedPorts(
             await resolve(placementBinding(current), current.platformSessionId);
             // Only a Host-validated published preset may be mounted; unknown
             // ids fail here before publication, never via client-chosen cwd.
-            if (
-              value.meta.agentPreset !== undefined &&
-              typeof ctx.agentPresets?.mount === 'function'
-            )
+            if (value.meta.agentPreset !== undefined) {
+              if (typeof ctx.agentPresets?.mount !== 'function')
+                fail('common.unavailable');
               await ctx.agentPresets.mount(agentCtx, value.meta.agentPreset);
+            }
             return {
               commit() {
                 if (closed || !checkProfile(settings().profile))

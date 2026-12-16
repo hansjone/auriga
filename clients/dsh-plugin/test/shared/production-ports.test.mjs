@@ -3,6 +3,10 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { setImmediate } from 'node:timers';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { inject as portsInject } from '../../src/shared/ports-plugin.js';
 import { SHARED_PROFILE } from '../../src/shared/host.js';
 import { assertSharedProfile } from '../../src/shared/profile-state.js';
 import { createProductionSharedPorts } from '../../src/shared/production-ports.js';
@@ -14,7 +18,7 @@ import { openSharedTask } from '../../src/shared/task-context.js';
 import { createEnterpriseAdapter } from '../../src/shared/enterprise.js';
 import { canonical } from '../../src/shared/protocol.js';
 
-function fixture({ profileValidator, available } = {}) {
+function fixture({ profileValidator, available, pluginCtx } = {}) {
   const key = generateKeyPairSync('ed25519');
   const keys = new Map([['test', key.publicKey]]);
   const binding = {
@@ -196,7 +200,7 @@ function fixture({ profileValidator, available } = {}) {
       'auriga.shared.message': keys,
     },
   };
-  const ports = createProductionSharedPorts(ctx, {
+  const ports = createProductionSharedPorts(pluginCtx ?? ctx, {
     settings,
     bridge,
     Peer,
@@ -633,3 +637,65 @@ test('model task is derived from the live request event and is finished at idle'
     f.runtime.close();
   }
 });
+
+test(
+  'shared ports mount a selected preset from their own Cordis plugin scope',
+  { skip: !process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT },
+  async () => {
+    const require = createRequire(
+      join(process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT, 'package.json'),
+    );
+    const { Context } = await import(
+      pathToFileURL(require.resolve('@deepseek-ai/cordis')).href
+    );
+    const root = new Context();
+    const mounted = [];
+    const agent = {};
+    let f;
+    try {
+      const services = {
+        sessions: { get: () => undefined },
+        agents: {
+          async create({ setup }) {
+            const prepared = await setup(agent);
+            prepared.commit();
+            return { async dispose() {} };
+          },
+        },
+      };
+      for (const name of portsInject)
+        if (name !== 'agentPresets') root.provide(name, services[name] ?? {});
+      const pending = root.plugin({
+        name: 'shared-ports-preset-test',
+        inject: portsInject,
+        apply(pluginCtx) {
+          f = fixture({ pluginCtx, profileValidator: () => true });
+        },
+      });
+      // The sealed profile always provides the registry. Without it the ports
+      // must not advertise readiness or publish an unconfigured agent.
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.equal(f, undefined);
+      root.provide('agentPresets', {
+        async mount(ctx, id) {
+          assert.equal(ctx, agent);
+          mounted.push(id);
+        },
+      });
+      await pending;
+      assert.ok(f);
+      const { sessions } = f.ports;
+      for (const id of ['standard', 'minimal']) {
+        const value = sessions.prepare(f.binding.sessionId, {
+          meta: { agentPreset: id },
+        });
+        await sessions.publish(value);
+        await sessions.discard(value);
+      }
+      assert.deepEqual(mounted, ['standard', 'minimal']);
+    } finally {
+      await f?.ports.close();
+      await root.fiber.dispose();
+    }
+  },
+);
