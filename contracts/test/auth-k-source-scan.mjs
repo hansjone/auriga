@@ -166,7 +166,7 @@ function checkRemoteAction(files, reject) {
     "if(typeoftaskId!=='string'||!taskId||typeofroundId!=='string'||!roundId)fail('common.validation_failed');",
     "if(action==='cancel'&&keys==='action,roundId,sessionId,taskId')return'session/cancel';",
     "if(action==='download'&&keys==='action,artifactId,roundId,sessionId,taskId'&&typeofinput.artifactId==='string'&&/^[a-f0-9]{64}$/.test(input.artifactId))return'session/page';",
-    "if(typeofinput.text==='string'&&input.text.trim()&&input.text.length<=2048&&((action==='steer'&&keys==='action,roundId,sessionId,taskId,text')||(action==='answer'&&keys==='action,questionId,roundId,sessionId,taskId,text'&&typeofinput.questionId==='string'&&input.questionId)))return'session/prompt';",
+    "if(typeofinput.text==='string'&&input.text.trim()&&input.text.length<=2048&&(((action==='steer'||action==='continue')&&keys==='action,roundId,sessionId,taskId,text')||(action==='answer'&&keys==='action,questionId,roundId,sessionId,taskId,text'&&typeofinput.questionId==='string'&&input.questionId)))return'session/prompt';",
     "returnfail('common.validation_failed');}",
   ])
     if (!policy.includes(shape)) reject();
@@ -176,7 +176,7 @@ function checkRemoteAction(files, reject) {
     createHash('sha256')
       .update(source.replaceAll('\r\n', '\n'))
       .digest('hex') !==
-    '28be7840b303a1eaa5961d012422fc34823e3330de8edc83506dd6a8a3b6b594'
+    '0bcc55ae339f45a5bb61e55a483274424b4deb6b5950161192bde28b3770ccf5'
   )
     reject();
 }

@@ -24,9 +24,14 @@ test('成员任务只读、答复、中止分别映射原生权限，禁止跨�
     remoteAction({ ...ids, action: 'answer', text: '答复', questionId: 'q' }),
     'session/prompt',
   );
+  assert.equal(
+    remoteAction({ ...ids, action: 'continue', text: '继续' }),
+    'session/prompt',
+  );
   assert.equal(remoteAction({ ...ids, action: 'cancel' }), 'session/cancel');
   for (const value of [
     { action: 'localCancel', agentId: 'u' },
+    { action: 'continue', text: '继续', target: 'aur1:2.41.9' },
     { action: 'steer', text: 'abc', owner: 'u' },
     { action: 'answer', text: 'no' },
     { action: 'download', artifactId: '../private' },
@@ -195,20 +200,46 @@ test('成员任务面板按会话核权，取消只发控制帧，重开收件�
   assert.equal(result.tasks.length, 1);
   assert.equal(result.tasks[0].taskId, task.taskId);
   assert.equal(result.tasks[0].status, 'waiting');
+  await remote.accept({
+    sessionId,
+    requestId: 'test-complete',
+    from: 'aur1:2.41.9',
+    receiving: remote.version(),
+    event: {
+      kind: 'completed',
+      taskId: task.taskId,
+      roundId: task.roundId,
+      text: '已完成',
+    },
+  });
+  const follow = {
+    action: 'continue',
+    sessionId,
+    taskId: task.taskId,
+    roundId: task.roundId,
+    text: '继续核实',
+  };
+  const continued = await remoteTasks(messaging, sessionId, follow);
+  assert.equal(continued.tasks.length, 2);
+  assert.equal(continued.tasks[1].taskId, task.taskId);
+  assert.equal(continued.tasks[1].status, 'waiting');
+  await assert.rejects(remoteTasks(messaging, sessionId, follow));
   const cancel = {
     action: 'cancel',
     sessionId,
     taskId: task.taskId,
-    roundId: task.roundId,
+    roundId: continued.tasks[1].roundId,
   };
   await assert.rejects(
     remoteTasks(messaging, sessionId, { ...cancel, roundId: 'not-mine' }),
   );
   const stopped = await remoteTasks(messaging, sessionId, cancel);
-  assert.equal(stopped.tasks[0].status, 'stopping');
+  assert.equal(stopped.tasks[1].status, 'stopping');
   const sends = f.events.filter((e) => e.operation === 'send');
-  assert.equal(sends.length, 1);
-  assert.equal(decodeRemote(sends[0].body.body).kind, 'cancel');
+  assert.deepEqual(
+    sends.map((s) => decodeRemote(s.body.body).kind),
+    ['request', 'cancel'],
+  );
   await messaging.setReceive(f.binding, false);
   await assert.rejects(remoteTasks(messaging, sessionId, list));
   await messaging.setReceive(f.binding, true);

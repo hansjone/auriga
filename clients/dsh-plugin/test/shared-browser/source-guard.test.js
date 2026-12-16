@@ -32,7 +32,7 @@ const native = 'shared-browser/native.js';
 const handler = 'shared-browser/plugin.js';
 const check = (sources) => checkPlatformMigration(broker, operations, sources);
 
-test('AUTH-K 托管任务只开放查询、附件、中止、插话和问答，参数与权限精确匹配', () => {
+test('AUTH-K 托管任务只开放查询、附件、中止、插话、续聊和问答，参数与权限精确匹配', () => {
   const policy = 'shared/remote-action.js';
   assert.doesNotThrow(() => check(files));
   for (const [before, after] of [
@@ -46,6 +46,7 @@ test('AUTH-K 托管任务只开放查询、附件、中止、插话和问答，�
     ],
     ['{64}', '{1,64}'],
     ['input.text.length <= 2048', 'true'],
+    ["action === 'continue'", "action === 'delegate'"],
     ["action === 'steer'", "action === 'localSteer'"],
     [
       'action,questionId,roundId,sessionId,taskId,text',

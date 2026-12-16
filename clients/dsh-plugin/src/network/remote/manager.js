@@ -81,7 +81,7 @@ export const remoteParameters = {
   additionalProperties: false,
 };
 
-/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,batch?:string,reported?:boolean,dispatched?:boolean,started?:boolean, title?:string, progress?:string[], question?:string, questionId?:string, questionNotified?:boolean, errorCode?:string, controls?:string[], wake?:boolean,reservedArtifacts?:{id:string,size:number}[],profile?:{capabilities:string,activeTasks:number,observedAt:number}}} Row */
+/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,batch?:string,reported?:boolean,dispatched?:boolean,started?:boolean, title?:string, requestText?:string, replies?:{id:string,question?:string,text:string}[], progress?:string[], question?:string, questionId?:string, questionNotified?:boolean, errorCode?:string, controls?:string[], wake?:boolean,reservedArtifacts?:{id:string,size:number}[],profile?:{capabilities:string,activeTasks:number,observedAt:number}}} Row */
 /** @typedef {{sessionId:string,requestId:string,from:string,thread?:string,event:import('./protocol.js').RemoteEvent,receiving?:string}} Delivery */
 /** @param {Row} row */
 const done = (row) => ['completed', 'cancelled', 'failed'].includes(row.status);
@@ -110,7 +110,7 @@ function summary(r) {
 
 /** One controller per authorized mailbox. All state changes are serialized;
  * never hold this lock across a network call, a model turn or an interrupt.
- * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,invoked?:(id:string)=>boolean,realm?:string,timeoutMs?:number,profile?:()=>Promise<string>}} options */
+ * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,continuation?:boolean,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,invoked?:(id:string)=>boolean,realm?:string,timeoutMs?:number,profile?:()=>Promise<string>}} options */
 export function createRemoteManager({
   read,
   write,
@@ -466,18 +466,24 @@ export function createRemoteManager({
         : row.status !== 'running'
     )
       fail('conflict');
-    await control(
-      row,
-      input.action,
-      answering ? input.questionId : controlId(row, input.action, execution),
-      input.text,
-      execution,
-    );
-    if (answering)
-      await change((rows) => {
-        const r = find(row, rows);
-        if (r.questionId === input.questionId) clearQuestion(r);
-      });
+    const eventId = answering
+      ? input.questionId
+      : controlId(row, input.action, execution);
+    await control(row, input.action, eventId, input.text, execution);
+    // Keep panel history out of the tool summary and native notification.
+    await change((rows) => {
+      const r = find(row, rows);
+      const replies = (r.replies ??= []);
+      if (!replies.some((entry) => entry.id === eventId)) {
+        replies.push({
+          id: eventId,
+          ...(answering ? { question: row.question } : {}),
+          text: input.text,
+        });
+        if (replies.length > 256) replies.shift();
+      }
+      if (answering && r.questionId === input.questionId) clearQuestion(r);
+    });
     return { status: 'submitted', taskId: row.taskId, roundId: row.roundId };
   }
   /** @param {Row} row @param {string} text @param {any} [execution] */
@@ -929,8 +935,8 @@ export function createRemoteManager({
     return summary(row);
   }
   /** @param {Row} row @param {any} execution @param {string} text */
-  async function submit(row, execution, text) {
-    const pending = dispatch(row, execution, text);
+  async function submit(row, execution, text, continuation = false) {
+    const pending = dispatch(row, execution, text, continuation);
     dispatches.set(row.roundId, pending);
     try {
       return await pending;
@@ -939,7 +945,7 @@ export function createRemoteManager({
     }
   }
   /** @param {Row} row @param {any} execution @param {string} text */
-  async function dispatch(row, execution, text) {
+  async function dispatch(row, execution, text, continuation = false) {
     let pinRefused = false;
     const pin = async (
       /** @type {string} */ target,
@@ -969,6 +975,7 @@ export function createRemoteManager({
           text,
         }),
         execution,
+        ...(continuation ? { continuation: true } : {}),
         pin,
       });
       return await change((rows) => {
@@ -996,8 +1003,9 @@ export function createRemoteManager({
       });
     }
   }
-  /** @param {any} input @param {any} execution @param {string} sessionId */
-  async function execute(input, execution, sessionId) {
+  /** @param {any} input @param {any} execution @param {string} sessionId
+   * @param {Row} [continuation] Completed round selected by the authenticated panel. */
+  async function execute(input, execution, sessionId, continuation) {
     check();
     if (!sessionId || !input || typeof input !== 'object')
       fail('protocol_error');
@@ -1080,7 +1088,7 @@ export function createRemoteManager({
     const messages = (group ? input.tasks : [input]).map(
       (/** @type {any} */ m) => snapshotInput(m),
     );
-    const call = execution?.callId;
+    const call = continuation ? randomUUID() : execution?.callId;
     if (typeof call !== 'string' || !call || call.length > 512)
       fail('protocol_error');
     const hash = createHash('sha256')
@@ -1140,6 +1148,16 @@ export function createRemoteManager({
             (m.thread && m.thread !== prior.thread))
         )
           fail('unauthorized');
+        // Compare and append in the same ledger turn. A second click, even
+        // from another window, must not fork a newer or still-running round.
+        if (continuation) {
+          guard(continuation);
+          if (
+            prior?.roundId !== continuation.roundId ||
+            prior.status !== 'completed'
+          )
+            fail('conflict');
+        }
         if (prior && !prior.dispatched) {
           if (!done(prior)) fail('outcome_unknown');
           // A known pre-handoff failure has no new conversation. The owner
@@ -1183,6 +1201,7 @@ export function createRemoteManager({
           updated: Date.now(),
           status: 'sending',
           title: title(m.body.text),
+          requestText: m.body.text,
           wake: true,
           ...(grant ? { receiving: grant } : {}),
           call,
@@ -1208,7 +1227,9 @@ export function createRemoteManager({
       if (!standalone) attached.add(first.batch ?? first.roundId);
       const start = async () => {
         const sent = await Promise.all(
-          list.map((r, i) => submit(r, execution, messages[i].body.text)),
+          list.map((r, i) =>
+            submit(r, execution, messages[i].body.text, !!continuation),
+          ),
         );
         if (standalone) {
           for (const row of sent)
@@ -1289,7 +1310,15 @@ export function createRemoteManager({
         (r) => r.taskId === input.taskId && r.roundId === input.roundId,
       );
       if (!row) return fail('unauthorized');
-      if (input.action === 'cancel') await cancel(row);
+      if (input.action === 'continue') {
+        if (row.side !== 'parent') return fail('unauthorized');
+        const message = {
+          taskId: row.taskId,
+          body: { subtype: 'text', text: input.text },
+        };
+        await authorize(row);
+        await execute(message, undefined, sessionId, row);
+      } else if (input.action === 'cancel') await cancel(row);
       else {
         const result = await direct(row, input);
         if (input.action === 'download') return result;
@@ -1306,6 +1335,10 @@ export function createRemoteManager({
         ...summary(r),
         side: r.side,
         ...(r.side === 'parent' && r.text ? { text: r.text } : {}),
+        ...(r.side === 'parent' && r.requestText
+          ? { requestText: r.requestText }
+          : {}),
+        ...(r.side === 'parent' && r.replies ? { replies: r.replies } : {}),
       })),
     };
   }

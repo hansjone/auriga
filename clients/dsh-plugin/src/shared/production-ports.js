@@ -573,21 +573,23 @@ export function createProductionSharedPorts(
           },
           // Each automatic response is owned by a finite background operation.
           // A completed turn or receive-only token cannot authorize a send.
-          sendEvent({ messageId, target, body }, check) {
+          sendEvent({ messageId, target, body }, check, continuation = false) {
             const event = decodeRemote(body);
             if (
               !event ||
-              ![
-                'running',
-                'progress',
-                'profile',
-                'steer',
-                'answer',
-                'completed',
-                'failed',
-                'cancelled',
-                'cancel',
-              ].includes(event.kind)
+              (continuation
+                ? event.kind !== 'request'
+                : ![
+                    'running',
+                    'progress',
+                    'profile',
+                    'steer',
+                    'answer',
+                    'completed',
+                    'failed',
+                    'cancelled',
+                    'cancel',
+                  ].includes(event.kind))
             )
               fail('common.validation_failed');
             return run(async () => {

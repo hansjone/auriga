@@ -357,6 +357,59 @@ test('失联只显示结果未知，晚到终态按原轮次落盘', async (t) =
   );
   assert.equal(f.calls.length, 1);
 });
+test('详情续聊只允许最新已完成轮次，并发追问只发一次并固定原会话', async (t) => {
+  let allowed = true;
+  const f = fixture(t, { enabled: async () => allowed });
+  const { taskId, roundId } = await f.invoke({ target, ...msg() });
+  await setImmediate();
+  const request = {
+    action: 'continue',
+    sessionId: 'p',
+    taskId,
+    roundId,
+    text: '请再核对一次',
+  };
+  const send = (extra = {}) => f.manager.panel('p', { ...request, ...extra });
+  await assert.rejects(send(), /conflict/);
+  await f.manager.accept(delivery(f.calls[0]));
+  await assert.rejects(send({ text: '  ' }), /protocol_error/);
+  await assert.rejects(send({ target }), /protocol_error/);
+  await assert.rejects(
+    f.manager.panel('q', { ...request, sessionId: 'q' }),
+    /unauthorized/,
+  );
+  allowed = false;
+  await assert.rejects(send(), /unauthorized/);
+  allowed = true;
+  const results = await Promise.allSettled([send(), send()]);
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
+  assert.match(
+    results.find((r) => r.status === 'rejected').reason.message,
+    /conflict/,
+  );
+  await setImmediate();
+  assert.equal(f.activations.length, 2);
+  assert.equal(f.calls.length, 2);
+  const next = f.calls[1];
+  assert.equal(next.execution, undefined);
+  assert.equal(next.target, f.calls[0].address);
+  assert.equal(next.thread, 't');
+  assert.equal(next.event.taskId, taskId);
+  assert.notEqual(next.event.roundId, roundId);
+  assert.equal(next.event.text, request.text);
+  const history = await f.manager.panel('p', {
+    action: 'list',
+    sessionId: 'p',
+  });
+  assert.equal(history.tasks.at(-1).requestText, request.text);
+  assert.equal(
+    (await f.invoke({ action: 'get', taskId })).requestText,
+    undefined,
+  );
+  await f.manager.accept(delivery(next));
+  await assert.rejects(send(), /conflict/);
+  assert.equal(f.db.rows.length, 2);
+});
 test('同一设备并行两项只结算一次，逆序返回不串线，完成后的追问固定会话和独立轮次', async (t) => {
   const { invoke, manager, calls, activations } = fixture(t);
   const tasks = [
@@ -741,6 +794,16 @@ test('实际编解码双向进度、问题、回答与运行中补充。重复�
   await parent.manager.accept(outgoing(question));
   assert.equal((await get()).question, undefined);
   await parent.invoke({ ...ids, action: 'steer', text: '改查稳定版' });
+  const history = await parent.manager.panel('p', {
+    action: 'list',
+    sessionId: 'p',
+  });
+  assert.deepEqual(
+    history.tasks[0].replies.map((r) => r.text),
+    [panel.text, '改查稳定版'],
+  );
+  assert.equal(history.tasks[0].replies[0].question, question.text);
+  assert.equal((await get()).replies, undefined);
   const steer = parent.calls.at(-1).event;
   await assert.rejects(
     worker.manager.accept({ ...incoming(steer), from: 'aur1:1.7.7' }),

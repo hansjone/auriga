@@ -43,6 +43,11 @@ export function panelShape(input) {
       return exact(input, 'action,roundId,sessionId,taskId');
     case 'download':
       return exact(input, 'action,artifactId,roundId,sessionId,taskId');
+    case 'continue':
+      return (
+        exact(input, 'action,roundId,sessionId,taskId,text') &&
+        validControl(input.text)
+      );
     case 'steer':
       return exact(input, 'action,roundId,sessionId,taskId,text');
     case 'answer':

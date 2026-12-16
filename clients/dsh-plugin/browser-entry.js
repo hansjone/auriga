@@ -12393,6 +12393,8 @@ window.__ModuleLoader__.load({
       remoteQuestion: '等待回答',
       remoteAsk: '请求补充信息',
       remoteAnswer: '发送回答',
+      remoteContinue: '继续对话',
+      remoteContinueHint: '向这个远程智能体发送下一条消息',
       remoteSteer: '补充指令',
       remoteReplyHint: '回答远端的问题',
       remoteSteerHint: '向正在执行的任务补充指令',
@@ -12750,6 +12752,8 @@ window.__ModuleLoader__.load({
       remoteQuestion: 'Awaiting reply',
       remoteAsk: 'Ask for input',
       remoteAnswer: 'Send reply',
+      remoteContinue: 'Continue',
+      remoteContinueHint: 'Send the next message to this remote agent',
       remoteSteer: 'Steer',
       remoteReplyHint: 'Answer the remote agent’s question',
       remoteSteerHint: 'Add instructions to this running task',
@@ -13297,6 +13301,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-remote-trigger,.auriga-remote-summary{font:inherit;background:transparent;color:var(--dsw-alias-label-secondary,inherit);border:0;display:inline-flex;align-items:center;gap:5px;cursor:pointer;white-space:nowrap;border-radius:var(--dsw-radius-md,6px);font-size:13px;padding:3px 6px}
 .auriga-remote-trigger:hover,.auriga-remote-list summary:hover,.auriga-remote-summary:hover{background:var(--dsw-alias-interactive-bg-hover,transparent);color:var(--dsw-alias-label-primary,inherit)}
 .auriga-remote-list{min-width:0;width:min(100%,calc(100vw - 64px));max-height:min(64vh,560px);overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain;font-size:13px;line-height:1.5;color:var(--dsw-alias-label-primary,inherit)}
+.auriga-remote-list.auriga-remote-detail{width:100%;height:100%;max-height:none;box-sizing:border-box;padding:12px 16px}
 .auriga-remote-list h4{margin:12px 0 2px;font-size:12px;font-weight:550;color:var(--dsw-alias-label-secondary,inherit)}
 .auriga-remote-local{padding:6px 4px}
 .auriga-remote-list summary>.auriga-remote-line{display:inline-flex;width:calc(100% - 22px);vertical-align:middle}
@@ -20068,7 +20073,222 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           row.canSteer === true
             ? { action: 'localSteer', agentId: row.id }
             : undefined;
+        // DSH 0.3 catalogs external activations per round. Keep its execution
+        // records intact. Only the panel and its counter see this grouped view.
+        const remoteKind = 'auriga-remote';
+        const remoteTab = 'auriga-dsh/remote';
+        const remoteKey = (row) =>
+          (row.side === 'worker' ? 'worker' : 'parent') + row.taskId;
+        const remoteSources = new Map();
+        const remoteHeaders = new Map();
+        const panelListeners = new Set();
+        let nativePanel;
+        function panelChanged() {
+          for (const notify of panelListeners) notify(nativePanel);
+        }
+        function RemoteTab({ useTabInfo }) {
+          const params = useTabInfo().tab.navigation.params;
+          const [shell] = useLocalStatus(
+            shellStatusPath,
+            15000,
+            !sharedHost && !dedicatedHost,
+          );
+          if (!params || !remoteId(params.taskId) || !params.sessionId)
+            return null;
+          if (
+            !sharedHost &&
+            !dedicatedHost &&
+            (!shell?.loggedIn ||
+              shell.statusStale ||
+              shell.account?.subject !== params.owner ||
+              catalogGenerationOf(shell.account) !== params.generation)
+          )
+            return h('p', null, t('remoteError'));
+          return h(RemoteList, {
+            ...params,
+            key: JSON.stringify(params),
+            detail: remoteKey(params),
+          });
+        }
+        function activityRows(groups, sessionId, owner, generation, panel) {
+          return groups.map((rounds) => {
+            const row =
+              rounds.find(hasQuestion) ??
+              rounds.find(remoteActive) ??
+              rounds.at(-1);
+            const { taskId, side } = row;
+            const label = rounds[0].title || row.target;
+            const text =
+              (side === 'worker' ? t('remoteIncoming') : t('remoteTask')) +
+              ' · ' +
+              label;
+            return {
+              id: remoteKind + ':' + remoteKey(row),
+              text,
+              status:
+                hasQuestion(row) || row.status === 'unknown'
+                  ? 'attention'
+                  : remoteActive(row)
+                    ? 'running'
+                    : row.status === 'completed'
+                      ? 'done'
+                      : row.status === 'cancelled'
+                        ? 'canceled'
+                        : 'failed',
+              time: remoteActive(row) ? row.created : row.updated,
+              details: {
+                title: text,
+                statusText: remoteStatus(row),
+                description: [
+                  row.target,
+                  t('remoteRound') + ' ' + rounds.length,
+                ],
+              },
+              action: {
+                kind: 'goto',
+                onClick() {
+                  if (panel !== nativePanel || disposed) return;
+                  const params = { sessionId, taskId, side, owner, generation };
+                  panel.openContent(remoteKind, params, {
+                    key: JSON.stringify(params),
+                  });
+                },
+              },
+            };
+          });
+        }
+        function installRemotePanel(scope) {
+          const hub = scope.sessionPanelActivities;
+          const source = hub?.items;
+          const read = source?.getSnapshot;
+          if (
+            typeof read !== 'function' ||
+            !scope.sidebarRight?.openContent ||
+            !hub.registeredActivities?.getSnapshot
+          )
+            return;
+          // The public register API rejects a second "subagents" provider.
+          // Adapt only the pinned hub's observable snapshot, never its maps,
+          // history, or the native provider. Restore on hot unload.
+          let previous, merged;
+          function snapshot() {
+            const raw = read.call(source);
+            if (raw === previous) return merged;
+            const view = new Map(raw);
+            for (const [session, entries] of raw) {
+              const native = entries.get('subagents');
+              const remote = entries.get(remoteKind);
+              if (!native || !remote) continue;
+              // Native lists include descendants. Only replace direct external
+              // activations for which the current account has a parent task.
+              const direct =
+                scope.sessions?.list.getSnapshot().projectionsBySession[session]
+                  ?.values?.subagentCatalog;
+              const ids = new Set(
+                direct
+                  ?.filter((entry) => entry.mode === 'external')
+                  .map((entry) => entry.id),
+              );
+              const linked = new Set(remote.map((row) => row.id));
+              const prefix = 'Auriga 远程任务 ';
+              const local = native.filter((item) => {
+                if (
+                  !ids.has(item.id) ||
+                  item.action ||
+                  typeof item.text !== 'string' ||
+                  !item.text.startsWith(prefix)
+                )
+                  return true;
+                return !linked.has(
+                  remoteKind + ':parent' + item.text.slice(prefix.length),
+                );
+              });
+              const next = new Map(entries);
+              next.set('subagents', [...local, ...remote]);
+              next.set(remoteKind, []);
+              view.set(session, next);
+            }
+            previous = raw;
+            merged = view;
+            return view;
+          }
+          const releases = [];
+          const release = () => {
+            if (nativePanel === scope.sidebarRight) {
+              nativePanel = undefined;
+              panelChanged();
+            }
+            if (source.getSnapshot === snapshot) source.getSnapshot = read;
+            for (const off of releases.reverse()) off?.();
+          };
+          try {
+            source.getSnapshot = snapshot;
+            if (source.getSnapshot !== snapshot) return release();
+            releases.push(
+              scope.sidebarRightTabs.register({
+                id: remoteTab,
+                kind: remoteKind,
+                title: () => t('remoteTask'),
+              }),
+            );
+            releases.push(
+              scope.slots.inject('sidebar.right.pane.tab', () =>
+                scope.slots.register(
+                  {
+                    name: 'sidebar.right.pane.tab',
+                    key: remoteTab,
+                    locale: NS,
+                  },
+                  RemoteTab,
+                ),
+              ),
+            );
+            releases.push(
+              hub.register({
+                id: remoteKind,
+                order: 201,
+                title: () => t('remoteAgents'),
+                observe(sessionId) {
+                  const state = {
+                    rows: remoteHeaders.get(sessionId)?.rows ?? [],
+                  };
+                  return {
+                    getSnapshot: () => state.rows,
+                    subscribe(notify) {
+                      state.notify = notify;
+                      remoteSources.set(sessionId, state);
+                      return () => remoteSources.delete(sessionId);
+                    },
+                  };
+                },
+              }),
+            );
+            nativePanel = scope.sidebarRight;
+            panelChanged();
+            return release;
+          } catch {
+            release();
+          }
+        }
+        effect(
+          () =>
+            ctx.inject?.(
+              [
+                'sessionPanelActivities',
+                'sidebarRightTabs',
+                'sidebarRight',
+                'sessions',
+              ],
+              (scope) =>
+                scope.effect(
+                  () => installRemotePanel(scope),
+                  'auriga-shell: remote activity',
+                ),
+            ),
+          'auriga-shell: session panel',
+        );
         function RemoteList({
+          detail,
           sessionId,
           owner,
           generation,
@@ -20077,7 +20297,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }) {
           const [groups, setGroups] = React.useState([]);
           const [locals, setLocals] = React.useState([]);
-          const [open, setOpen] = React.useState(false);
+          const [open, setOpen] = React.useState(!!detail);
           const [busy, setBusy] = React.useState(false);
           const [error, setError] = React.useState('');
           const [notice, setNotice] = React.useState('');
@@ -20116,8 +20336,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               if (file) {
                 await saveFile(file, result, check);
               } else {
-                const remote = groupRemote(result.tasks);
-                const local = localList(result.localAgents);
+                const remote = groupRemote(result.tasks).filter(
+                  (rounds) => !detail || remoteKey(rounds[0]) === detail,
+                );
+                const local = detail ? [] : localList(result.localAgents);
                 setGroups(remote);
                 setLocals(local);
                 // Keep drafts only while that exact agent, round and
@@ -20127,6 +20349,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   const keys = new Set(
                     [
                       ...remote.flat().map(messageTarget),
+                      ...remote.map((rounds) => ({
+                        action: 'continue',
+                        ...remoteTarget(rounds.at(-1)),
+                      })),
                       ...local.map(localTarget),
                     ]
                       .filter(Boolean)
@@ -20144,9 +20370,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   setNotice(
                     input.action === 'answer'
                       ? 'remoteAnswered'
-                      : 'remoteSteered',
+                      : input.action === 'continue'
+                        ? 'remoteRecorded'
+                        : 'remoteSteered',
                   );
               }
+              if (detail && request.write)
+                remoteHeaders.get(sessionId)?.refresh();
               setError('');
             } catch {
               if (!disposed && pending.current === request) {
@@ -20189,7 +20419,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             locals.some((row) => row.status === 'running');
           const attention = groups.some((rounds) => rounds.some(hasQuestion));
           React.useEffect(() => {
-            if (busy || (!active && !open)) return;
+            if (busy || (!active && !open && !error)) return;
             const wake = () => {
               if (!document.hidden && !pending.current) bump();
             };
@@ -20199,7 +20429,39 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               clearTimer(timer);
               document.removeEventListener('visibilitychange', wake);
             };
-          }, [open, busy, groups, active]);
+          }, [open, busy, groups, active, error]);
+          const [panel, setPanel] = React.useState(nativePanel);
+          React.useEffect(() => {
+            if (detail) return;
+            panelListeners.add(setPanel);
+            setPanel(nativePanel);
+            return () => panelListeners.delete(setPanel);
+          }, [detail]);
+          React.useEffect(() => {
+            if (detail || !panel) return;
+            const header = {
+              rows: activityRows(groups, sessionId, owner, generation, panel),
+              refresh: bump,
+            };
+            remoteHeaders.set(sessionId, header);
+            const source = remoteSources.get(sessionId);
+            if (source) {
+              source.rows = header.rows;
+              source.notify();
+            }
+          }, [detail, panel, groups, sessionId, owner, generation]);
+          React.useEffect(() => {
+            if (detail || !panel) return;
+            return () => {
+              remoteHeaders.delete(sessionId);
+              const source = remoteSources.get(sessionId);
+              if (source) {
+                source.rows = [];
+                source.notify();
+              }
+            };
+          }, [detail, panel, sessionId]);
+          if (panel && !detail) return null;
           const total = groups.length + locals.length;
           if (!open && !total && !revision) return null;
           const close = () => {
@@ -20220,7 +20482,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 ? 'remoteReplyHint'
                 : target.action === 'localSteer'
                   ? 'agentLocalHint'
-                  : 'remoteSteerHint',
+                  : target.action === 'continue'
+                    ? 'remoteContinueHint'
+                    : 'remoteSteerHint',
             );
             return h(
               'div',
@@ -20250,7 +20514,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     primary: true,
                     onClick: () => list({ ...target, text }),
                   },
-                  t(answer ? 'remoteAnswer' : 'remoteSteer'),
+                  t(
+                    answer
+                      ? 'remoteAnswer'
+                      : target.action === 'continue'
+                        ? 'remoteContinue'
+                        : 'remoteSteer',
+                  ),
                 ),
               ),
             );
@@ -20379,7 +20649,31 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 h(
                   'div',
                   { dir: 'auto', className: 'auriga-remote-text' },
-                  row.title,
+                  typeof row.requestText === 'string'
+                    ? row.requestText
+                    : row.title,
+                ),
+              Array.isArray(row.replies) &&
+                row.replies.map(
+                  (entry, i) =>
+                    typeof entry?.text === 'string' &&
+                    h(
+                      'div',
+                      { className: 'auriga-remote-text', key: i, dir: 'auto' },
+                      typeof entry.question === 'string' &&
+                        h(
+                          'div',
+                          { className: 'auriga-remote-question' },
+                          entry.question,
+                        ),
+                      h(
+                        'small',
+                        null,
+                        t(entry.question ? 'remoteAnswer' : 'remoteSteer'),
+                        ' · ',
+                      ),
+                      entry.text,
+                    ),
                 ),
               row.status === 'unknown' &&
                 h('small', null, t('remoteUnknownHint')),
@@ -20418,13 +20712,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             const current =
               rounds.find(hasQuestion) ?? rounds.find(remoteActive) ?? latest;
             const title =
-              typeof current.title === 'string' && current.title.trim();
+              typeof rounds[0].title === 'string' && rounds[0].title.trim();
             const preview = hasQuestion(current)
               ? current.question
               : current.status === 'running' && progressOf(current).at(-1);
             return h(
               'details',
-              { key: latest.taskId + latest.side },
+              {
+                key: latest.taskId + latest.side,
+                open: detail ? true : undefined,
+              },
               h(
                 'summary',
                 null,
@@ -20464,8 +20761,20 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   ),
               ),
               rounds.map(round),
+              latest.status === 'completed' &&
+                latest.side === 'parent' &&
+                compose({ action: 'continue', ...remoteTarget(latest) }),
             );
           };
+          if (detail)
+            return h(
+              'div',
+              { className: 'auriga-remote-list auriga-remote-detail' },
+              error && h('p', { role: 'alert' }, t(error)),
+              notice && h('p', { role: 'status' }, t(notice)),
+              !total && !error && h('p', null, t('remoteEmpty')),
+              groups.map(remoteRow),
+            );
           return h(
             React.Fragment,
             null,
