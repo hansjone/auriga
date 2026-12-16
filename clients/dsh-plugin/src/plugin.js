@@ -33,7 +33,8 @@ import {
 import { apply as installAppearanceHost } from './appearance/host.js';
 
 export const name = 'auriga-dsh';
-export const inject = ['webServer', 'connection'];
+// Connection.admit reads its credential registry in the caller's Cordis scope.
+export const inject = ['webServer', 'connection', 'connection.authentication'];
 
 /**
  * @param {object} ctx
