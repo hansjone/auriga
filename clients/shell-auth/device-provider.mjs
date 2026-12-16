@@ -70,7 +70,7 @@ const uuid = (value) =>
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 /** Fixed native device control only; no UI/model identity, service/AI token or
  * frame-provided URL is accepted. Raw bytes reach strict JSON/JCS validation.
- * @param {{config:any,getDevice:(signal:AbortSignal)=>Promise<{accessToken:string,claims:{tid:string,did:string,sub:string}}>,fetcher?:typeof globalThis.fetch,now?:()=>number,controlIdentity?:import('../dsh-plugin/src/network/runtime-types.js').ControlIdentity,migrationPermit?:import('../dsh-plugin/src/generated/network/auto-renewal-v2.js').SignedMigrationPermit,loadInstallation?:(scope:{tenant_id:string,realm:string,target_id:string})=>Promise<any>}} options
+ * @param {{config:any,registrationProof?:(scope:{tenant:string,owner:string,endpoint:string})=>{publicKey:string,signature:string},getDevice:(signal:AbortSignal)=>Promise<{accessToken:string,claims:{tid:string,did:string,sub:string}}>,fetcher?:typeof globalThis.fetch,now?:()=>number,controlIdentity?:import('../dsh-plugin/src/network/runtime-types.js').ControlIdentity,migrationPermit?:import('../dsh-plugin/src/generated/network/auto-renewal-v2.js').SignedMigrationPermit,loadInstallation?:(scope:{tenant_id:string,realm:string,target_id:string})=>Promise<any>}} options
  * @returns {import('../dsh-plugin/src/network/runtime-types.js').DeviceNetworkProvider} */
 export function createDeviceProvider(options) {
   return endpointProvider({
@@ -102,6 +102,7 @@ function endpointProvider({
   now = Date.now,
   controlIdentity,
   migrationPermit,
+  registrationProof,
   loadInstallation,
 }) {
   // The native OAuth client belongs to the broker, outside network configuration.
@@ -307,9 +308,13 @@ function endpointProvider({
           if (registering)
             throw new Error('device registration already consumed');
           registering = true;
+          active.throwIfAborted();
+          const body = registrationProof
+            ? { installation: registrationProof({ ...expected }) }
+            : {};
           const bytes = await run(
             'register_http',
-            () => request('/api/iam/v1/network/register', {}, active),
+            () => request('/api/iam/v1/network/register', body, active),
             networkTiming.operationMs,
           );
           const result = await run('register_validate', () =>
