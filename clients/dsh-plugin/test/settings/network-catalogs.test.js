@@ -50,7 +50,10 @@ async function fixture(t) {
     },
   });
   await supply('connection', { requestRejection() {} });
+  await supply('connection.authentication', {});
   await supply('profileContext', { dir });
+  for (const name of inject)
+    assert.ok(app.get(name), `missing fixture service: ${name}`);
   const plugin = app.plugin({
     inject,
     apply(ctx) {
