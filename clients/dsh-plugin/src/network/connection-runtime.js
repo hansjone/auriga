@@ -306,6 +306,7 @@ export async function openConnectionRuntime(options) {
   let sessionLedger;
   /** @type {string|undefined} */
   let preferenceOwner;
+  let migratePreferences = false;
   /** @type {ReturnType<typeof createSessionRegistration>|undefined} */
   let registrationCapability;
   /** @type {AbortController|undefined} */
@@ -845,6 +846,15 @@ export async function openConnectionRuntime(options) {
               await replacement.transport.start();
               return;
             }
+            // Do not consume a legacy grant until the signed READY also
+            // confirms this ledger. Finish before any receive_set can run.
+            if (migratePreferences && preferenceOwner) {
+              await prepared.migratePreferences?.(preferenceOwner);
+              valid();
+              handshakeSignal.throwIfAborted();
+              trust.assertUsable();
+              migratePreferences = false;
+            }
             entry.proof = proof;
             connected = true;
             installRegistration();
@@ -1095,10 +1105,7 @@ export async function openConnectionRuntime(options) {
         preferenceOwner =
           'desktop-node-' +
           partition(ledgerScope, route.key, realm, node, nodeIncarnation);
-        if (!registration.created && route.key === storageKey) {
-          await prepared.migratePreferences?.(preferenceOwner);
-          active();
-        }
+        migratePreferences = !registration.created && route.key === storageKey;
       }
       // A login may reuse the node, never an authorization observation.
       // Keep source history for reconciliation and require a fresh native

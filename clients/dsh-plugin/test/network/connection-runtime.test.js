@@ -58,7 +58,11 @@ import {
 async function fixture(t, extra = {}) {
   const { openConnectionRuntime } =
     await import('../../src/network/connection-runtime.js');
-  const { pair, payload, now: initialNow } = publicationFixture();
+  const {
+    pair,
+    payload,
+    now: initialNow,
+  } = extra.publication ?? publicationFixture();
   let clock = initialNow();
   const now = () => clock;
   if (extra.longTrust) {
@@ -424,7 +428,24 @@ test('desktop registration preserves the original writer and offline history acr
   const revision = old.peek().revision;
   await old.close();
   let migrated;
+  const publication = publicationFixture();
+  const conflict = await fixture(t, {
+    publication,
+    directory,
+    storageKey: oldKey,
+    ledgerScope,
+    registration: { created: false },
+    result: () => ({ status: 'recovery_conflict' }),
+    migratePreferences: async (owner) => {
+      migrated = owner;
+    },
+  });
+  await assert.rejects(conflict.runtime.start());
+  await conflict.runtime.close();
+  assert.equal(migrated, undefined);
+  assert.equal(conflict.runtime.preferenceOwner, undefined);
   const upgrade = await fixture(t, {
+    publication,
     migratePreferences: async (owner) => {
       migrated = owner;
     },
