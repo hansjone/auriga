@@ -155,8 +155,14 @@ final class IamNetworkConnectionAnchors {
                   && original.realm().equals(current.realm())
                   && original.node().equals(current.node())
                   && original.owner().equals(current.owner())
-                  && original.device().equals(current.device())
-                  && original.session().equals(current.session()));
+                  && NetworkDeviceHistory.sameInstallation(
+                      jdbc,
+                      original.owner(),
+                      original.node(),
+                      original.device(),
+                      original.session(),
+                      current.device(),
+                      current.session()));
           ownership(List.of(original, current));
           return ReadNetworkConnectionAnchorResponse.newBuilder()
               .setOriginal(original.reference())
@@ -271,18 +277,18 @@ final class IamNetworkConnectionAnchors {
               && TenantContext.require().toString().equals(s.path("tenantId").asString()));
     }
     var ordered = new TreeMap<String, Anchor>();
-    for (var a : anchors) ordered.put(a.realm() + ":" + a.node(), a);
+    for (var a : anchors) ordered.put(a.realm() + ":" + a.node() + ":" + a.device(), a);
     for (var a : ordered.values()) {
       var rows =
           jdbc.query(
               """
-          SELECT n.account_id,n.device_id FROM iam.network_node n
+          SELECT n.account_id,(n.device_id=? OR EXISTS(SELECT 1 FROM iam.network_previous_device h WHERE h.tenant_id=n.tenant_id AND h.node=n.node AND h.device_id=?)) FROM iam.network_node n
           JOIN iam.network_realm r USING(tenant_id)
           WHERE n.tenant_id=? AND n.node=? AND r.realm=? FOR SHARE OF n,r
           """,
-              (rs, i) ->
-                  a.owner().equals(rs.getObject(1, UUID.class))
-                      && a.device().equals(rs.getObject(2, UUID.class)),
+              (rs, i) -> a.owner().equals(rs.getObject(1, UUID.class)) && rs.getBoolean(2),
+              a.device(),
+              a.device(),
               TenantContext.require(),
               new BigDecimal(a.node()),
               new BigDecimal(a.realm()));

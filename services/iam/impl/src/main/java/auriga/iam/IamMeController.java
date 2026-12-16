@@ -316,8 +316,17 @@ public class IamMeController {
     var principal = AuthorizationRules.currentPrincipal().orElseThrow();
     store.tx(
         () -> {
+          store.lock("network-authority");
           ObjectNode d = requireDevice(principal.subject(), deviceId);
           sessions.revokeDevice(d);
+          // Explicit removal retires the address. OAuth logout revokes only the credential.
+          if (store
+                  .networkJdbc()
+                  .update(
+                      "UPDATE iam.network_node SET revoked=true WHERE tenant_id=? AND device_id=? AND NOT revoked",
+                      TenantContext.require(),
+                      UUID.fromString(d.path("id").asString()))
+              > 0) new IamNetworkPolicyRevision(store).bump();
           return null;
         });
   }
