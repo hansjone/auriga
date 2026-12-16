@@ -37,6 +37,11 @@ func (s *Server) newInstanceProxy(inst *Instance) *httputil.ReverseProxy {
 			fwd := SelectForwardIdentity(pr.In.Header.Values(identityHeader), s.cfg.IdentityKeys, s.cfg.Now, inst.ID)
 			if inst.Shared {
 				fwd = pr.In.Header.Get(identityHeader)
+				// sharedRequest has verified this hop's source, binding and signature.
+				// DSH checks the instance Host even on anonymous transport routes.
+				if pr.In.Header.Get("Origin") != "" {
+					pr.Out.Header.Set("Origin", inst.Upstream.Scheme+"://"+pr.Out.Host)
+				}
 			}
 			stripAndForwardIdentity(pr.Out, fwd)
 		},

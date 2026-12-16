@@ -117,3 +117,11 @@ GOMAXPROCS=2 go test -p 1 ./internal/storage \
 主控先串行做纯合成 W/IAM/N/Node/Host 组合与非 root Linux CI，再按授权小批现场验收。Node 的真实安装 health 包含 enterpriseOutbound，以及按配置安装的 model/messageContext/send/receive。公开模型固定 call UUID，原 JSON/SSE 转 Host NDJSON；取消、断流和 unknown 不重放，不伪造 DONE。
 
 消息 context bootstrap 只登记真实来源；send 的 platform_stored/pending 不等于投递/执行成功。receive 仅可信后台 `receiveSet/fetch/attemptBegin/executionAdmit/receipt`，初始不自动开启接收，Host 真正持久接收后才收据。当前 N 首批只承诺 shared↔shared，ordinary desktop 交叉明确拒绝。正常门户、实际供应商、真实磁盘配额与崩溃恢复仍须主控验收，不能以本工位 fixture 的通过替代。
+
+## DSH 0.3.0-rc.2 浏览器请求与升级顺序
+
+共享与独享浏览器请求在 Edge 校验公开来源。请求携带 `Origin` 时，必须与实例的公开来源精确匹配，或与路径挂载模式下既有可信代理确认的别名完全一致。通过身份和分配校验后，Edge 将已核验的来源与目标 Host 一起切换到 Agent。Agent 复核入站来源、签名、路径、方法和分配，再把 Origin 和 Host 一起切换到实际监听的实例地址。没有 Origin 的导航全程不补该头。跨站、重复或异常来源不转发。票据交换与探针仍使用原有规则。
+
+滚动升级先部署所有 Edge，再部署 Agent，最后按池排空后切换到新版 DSH。旧 Edge 发来的公开来源与新版 Agent 的入站 Host 不匹配，旧 Agent 发给新版 DSH 的来源也与实例 Host 不匹配。两层代理都更新前，不要向新版 DSH 导入流量。回滚时先切回旧 DSH，再按相反顺序恢复代理。保持 DSH 的 `trustedHosts` 为空，无需登记外部域名。
+
+主控可在 `infra/agent` 将 `AURIGA_TEST_DSH_ORIGIN_ROOT` 指向锁定的 SDK 根，用 Node 24.22.3 串行执行 `go test -p 1 ./internal/ingress -run '^TestSharedBrowserForwardsNativeHTTPAndFencesOwnerChannels$' -count=1 -v`。共享和独享各应出现一次 `public DSH WebServer and Connection active`。该检查在临时回环端口启动官方 HTTP 组件并验证签名，应用响应使用夹具。页面、静态资源、RPC 和流式请求仍需从实际门户验收。

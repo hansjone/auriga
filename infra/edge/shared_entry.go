@@ -106,6 +106,26 @@ func sharedError(w http.ResponseWriter, r *http.Request, err error) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeProblem(w, problem(status, code, http.StatusText(status), "placement entry rejected", requestID(r)))
 }
+
+// The instance cookie binds an exact public target. Validate browser markers
+// against that target before signing or changing authority. The ticket exchange
+// and placement probes retain their own admission rules.
+func (g *Gateway) sharedBrowserSource(r *http.Request, target InstanceTarget) bool {
+	if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) != 0 {
+		if len(sites) != 1 {
+			return false
+		}
+		switch sites[0] {
+		case "same-origin", "same-site", "none":
+		default:
+			return false
+		}
+	}
+	origins := r.Header.Values("Origin")
+	return len(origins) == 0 || (len(origins) == 1 && origins[0] != "" &&
+		(origins[0] == target.Origin || g.trustedPathAliasOrigin(r, target)))
+}
+
 func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, clientIP, rid string) bool {
 	e := g.Shared
 	// The exchange path is reserved even before W wiring, so it cannot fall through to owner auth.
@@ -198,7 +218,7 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 		e.exchangeEntry(w, r, id, target, g.requestSecureCookies(r), g.Now(), adminExchange)
 		return true
 	}
-	if err = g.checkUpgradeOriginInstance(r, id); err != nil {
+	if err = g.checkUpgradeOriginInstance(r, id); err != nil || !g.sharedBrowserSource(r, target) {
 		sharedError(w, r, errors.New("shared.binding_mismatch"))
 		return true
 	}
@@ -260,6 +280,11 @@ func (g *Gateway) serveShared(w http.ResponseWriter, r *http.Request, id, path, 
 		pr.Out.URL.Path = "/i/" + id + path
 		pr.Out.URL.RawPath = "/i/" + id + canonical
 		rewriteOutboundInstance(pr.Out, clientIP, token, rid, ensureTraceparent(r))
+		// The public origin was checked before signing and the cookie matched
+		// target. Keep Host and Origin together on the authenticated node hop.
+		if pr.In.Header.Get("Origin") != "" {
+			pr.Out.Header.Set("Origin", upstream.Scheme+"://"+pr.Out.Host)
+		}
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		resp.Header.Del(instanceEntryHeader)
