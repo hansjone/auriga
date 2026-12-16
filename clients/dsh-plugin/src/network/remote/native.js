@@ -128,7 +128,8 @@ export function createRemoteNative(ctx) {
       const receipt = await ctx.subagents.startActivation({
         provider: name,
         label,
-        request: { parent, prompt },
+        parent,
+        prompt,
         delivery: announce ? 'parent' : 'caller',
         signal: lifetime.signal,
       });

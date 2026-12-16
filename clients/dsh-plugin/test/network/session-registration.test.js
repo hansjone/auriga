@@ -109,7 +109,7 @@ for (const [name, change] of [
       f.seed('parent');
       f.attach('parent');
       f.agent.session.header.parentSession = 'parent';
-      f.ctx.agents.isOwnedBy = () => true;
+      f.agent.session.header.origin = 'subagent';
     },
   ],
   [

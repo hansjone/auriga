@@ -1,6 +1,6 @@
 ﻿# 上游 DSH HostPort（N1）
 
-适配基线是用户控制的 `@deepseek-ai/dsh@0.2.0-rc.2`，与
+适配基线是用户控制的 `@deepseek-ai/dsh@0.3.0-rc.2`，与
 `deploy/compose/real-dsh/package-lock.json` 一致。版本仅用于核验测试范围；运行时不检查
 版本号、构建号、包位置或源码哈希，也不自动升级 DSH。升级由用户交主控评估。
 
@@ -21,17 +21,17 @@ sourceForExecution.getDiagnostics().capabilities.source;
 
 最小接口在 `types.d.ts`。下列均通过 npm 包的公开入口导出并在基线公开声明中核对：
 
-- `@deepseek-ai/dsh-api-session-controller`：`ctx.sessionController.inspect`、
+- `@deepseek-ai/dsh-api-session-controller`：`ctx.sessionController` 的
   `resolveAgent`、`create`、`prompt`、`projections`。冷读不激活 Agent；创建显式指定
   sessionId/cwd/agentPreset；prompt 保留 requestId 并使用 queue。
 - `@deepseek-ai/dsh-agent`：公开 `Agent`、`Inbox.nextTurn/nextStep`、
-  `ctx.agents.get/isOwnedBy`。不读取 loop 驱动实现。
-- `@deepseek-ai/dsh-session`：`ctx.sessions.get/flush`、Session.id/header。
-  历史只用 controller.inspect 的公开结果，不调用已弃用的同步 Session 事件读取器。
+  `ctx.agents.get`、`agent.model.select`。不读取 loop 驱动实现。
+- `@deepseek-ai/dsh-session-store`：`ctx.sessions.get/flush`、Session.id/header。
+  历史只用 `ctx.sessionQuery.readSession` 的公开结果，不调用已弃用的同步 Session 事件读取器。
 - `@deepseek-ai/dsh-session-persistence`：服务 identity、stat、flush、open 与只读句柄。
   不限定 JSONL 或任何具体后端，不读取 writer/tracker，不解包 Cordis 对象。
 - `@deepseek-ai/dsh-session-projection`、`@deepseek-ai/dsh-agent-preset-registry`、
-  `@deepseek-ai/dsh-workspace`：stateOf、resolve、archivedSessionIds。
+  `@deepseek-ai/dsh-workspace`：getProjections、resolve、archivedSessionIds。
 
 ## 能力探测与诊断
 
@@ -52,10 +52,10 @@ J4 应读取并展示诊断，不把结构探测通过当作真实对话验收�
 
 ## 会话与耐久边界
 
-- getSession 读归档/stat/inspect，不使用前台会话、不重建、不把读取失败当不存在。
+- getSession 读归档/stat/readSession，不使用前台会话、不重建、不把读取失败当不存在。
 - 新建和已有 adoption 均过同一耐久屏障；冷态通过公开 resolveAgent 原身份恢复。
   preset 读取公开投影，新建时解析默认 preset，已有会话的 null preset 不改变其配置。
-- hasPromptRequest 检查公开 live Inbox 和 inspect 的 user/message.source.rpcId。
+- hasPromptRequest 检查公开 live Inbox 和 readSession 非继承区的 user/message.source.rpcId。
   冷态用公开 projections 的 inbox 值，不激活 Agent；缺少/损坏队列不是请求不存在。
 - flush 先恢复需要的会话，再核公开 provider/stat，await sessions.flush(session) 严格 true，
   随后 await sessionPersistence.flush() 严格 void，并重新核 provider identity、session 和归档。
@@ -65,7 +65,7 @@ J4 应读取并展示诊断，不把结构探测通过当作真实对话验收�
 - prompt 按会话串行，其他会话可并行；30 秒上限 abort 并释放锁。公开 prompt 的 signal
   只保证入场前取消，不声称取消进行中的 admission。最多保留 1,024 项不确定请求且不重做，
   重启依靠核心 ledger。正文与 requestId 一一对应由核心 recipient/messageDigest 保证。
-- 子 Agent 用 origin 与公开 runtime ownership 判断；只有 parentSession 的普通 fork 可用。
+- 子 Agent 按会话头 origin 与活对象身份判断；只有 parentSession 的普通 fork 可用。
   N2 专用 delivery 未实施。来源解析只在真实工具回调中核活对象及唯一 bound/open local；
   它不是 IPC 能力或当前执行授权，J4 仍须检查工具授权并绑定可信 IPC peer。
 - prompt 可能先调度后 flush；不承诺副作用恰好一次。历史扫描仍为 O(n)。

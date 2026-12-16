@@ -63,11 +63,7 @@ function sanitizeProxyTestResult(result) {
  * @param {any} scope */
 function watchCatalogs(scope) {
   const active = new Map();
-  for (const name of [
-    'agentPresets',
-    'workspaceRegistry',
-    'sessionController',
-  ]) {
+  for (const name of ['agentPresets', 'workspaceRegistry', 'modelController']) {
     scope.inject([name], (/** @type {any} */ child) => {
       const entry = { [name]: child[name] };
       active.set(name, entry);

@@ -13,10 +13,8 @@ export async function resolveContactModel(ctx, value) {
       JSON.stringify(pair) !== value
     )
       return;
-    const controller = ctx.sessionController;
-    if (typeof controller.agents?.selectForNextRequest !== 'function') return;
     const { groups } = await Promise.race([
-      controller.modelCatalog(),
+      ctx.modelController.catalog(),
       new Promise((_, reject) => {
         timer = setTimeout(reject, 4000);
       }),
@@ -36,7 +34,7 @@ export async function resolveContactModel(ctx, value) {
   }
 }
 
-/** rc.3 sessionController.selectModel also saves a process-wide default.
+/** DSH sessionController.selectModel also saves a process-wide default.
  * Use its session-only operation, never the global setter. A replay must
  * preserve a subsequent manual switch or an already started conversation.
  * @param {any} ctx @param {any} host @param {any} binding @param {string} value @param {()=>void} current */
@@ -55,16 +53,16 @@ export async function applyContactModel(ctx, host, binding, value, current) {
       ctx.workspaceRegistry.archivedSessionIds.includes(id)
     )
       throw new Error('contact session unavailable');
-    const state = ctx.sessionProjections.stateOf(
-      agent.session,
+    const snapshot = ctx.sessionProjections.getProjections(agent.session, [
       'modelSelection',
-    );
-    if (!state) throw new Error('contact model unavailable');
-    return state.pending || state.lastUsed;
+    ]);
+    if ('error' in snapshot || !snapshot.values.modelSelection)
+      throw new Error('contact model unavailable');
+    return snapshot.values.modelSelection.next;
   };
   if (!check()) {
     const [provider, model] = JSON.parse(value);
-    controller.agents.selectForNextRequest(agent, { provider, model });
+    agent.model.select({ provider, model });
     if (!check()) throw new Error('contact model unavailable');
   }
   if (!(await host.flush(id))) throw new Error('contact model not persisted');

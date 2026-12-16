@@ -8,6 +8,9 @@ import type {
   SessionHeader,
 } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
+import type {} from '@deepseek-ai/dsh-api-settings-controller';
+import type {} from '@deepseek-ai/dsh-subagent';
+import type {} from '@deepseek-ai/dsh-session-query';
 import type {} from '@deepseek-ai/dsh-agent-preset-registry';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 import type {} from '@deepseek-ai/dsh-session-projection';
@@ -21,7 +24,11 @@ declare const request: Parameters<typeof ctx.sessionController.prompt>[0];
 
 // Adapter-selected API shapes must remain assignable from the public host API.
 const checked: [
-  Promise<{ meta: { id: string; cwd?: string }; events: readonly unknown[] }>,
+  Promise<{
+    inheritedEventCount: number;
+    session: { id: string; cwd?: string };
+    events: readonly unknown[];
+  }>,
   Promise<
     { agent: Agent; error?: undefined } | { agent?: undefined; error: unknown }
   >,
@@ -40,7 +47,7 @@ const checked: [
   readonly { source?: { kind: string; rpcId?: string } }[],
   readonly { source?: { kind: string; rpcId?: string } }[],
 ] = [
-  ctx.sessionController.inspect(id),
+  ctx.sessionQuery.readSession(id),
   ctx.sessionController.resolveAgent(id),
   ctx.sessionController.create({
     sessionId: id,
@@ -54,10 +61,11 @@ const checked: [
   ctx.sessionPersistence.stat(id),
   ctx.sessions.get(id),
   ctx.agents.get(id),
-  ctx.agents.isOwnedBy(id, agent),
+  agent.session.header.origin === 'subagent',
   ctx.workspaceRegistry.archivedSessionIds,
   ctx.agentPresets.resolve(undefined),
-  ctx.sessionProjections.stateOf(session, 'agentPreset'),
+  ctx.sessionProjections.getProjections(session, ['agentPreset']).values
+    .agentPreset,
   agent.inbox.nextTurn,
   agent.inbox.nextStep,
 ];
@@ -84,13 +92,27 @@ void persistedPrefix;
 
 // Origin is a coarse product category; parentSession only records fork lineage.
 async function inspectedOrigin() {
-  const inspected = await ctx.sessionController.inspect(id);
-  const header: SessionHeader = inspected.meta;
-  const origin: 'subagent' | undefined = header.origin;
+  const inspected = await ctx.sessionQuery.readSession(id);
+  const header: SessionHeader = inspected.session;
+  const origin: 'subagent' | 'side' | 'rewind' | undefined = header.origin;
   const parent: string | undefined = header.parentSession;
   return { origin, parent };
 }
 void inspectedOrigin;
+void ctx.modelController.catalog();
+agent.model.select({ model: 'm', provider: 'p' });
+void ctx.subagents.startActivation({
+  parent: agent,
+  prompt: [{ type: 'text', text: 'task' }],
+  provider: 'test',
+  label: 'task',
+  delivery: 'caller',
+  signal: new AbortController().signal,
+});
+ctx.subagents.interrupt(id, { kind: 'ancestor', agent });
+void ctx.subagents.sendMessage(agent, id, [{ type: 'text', text: 'message' }], {
+  signal: new AbortController().signal,
+});
 
 // The join boundary consumes the native execution Agent; no session selector.
 const joinTool: ToolDefinition = {

@@ -1,11 +1,14 @@
-// Real rc.3 Context, ToolRuntime and native provider. The remote source and
+// Real 0.3.0-rc.2 Context, ToolRuntime and native provider. The remote source and
 // submission peers are explicit contract fixtures, not PG/platform acceptance.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createNativeHost } from './support/assembly-native.mjs';
+import {
+  createNativeHost,
+  executeNativeTool,
+} from './support/assembly-native.mjs';
 import { setup } from '../../clients/dsh-plugin/test/network/source-control/fixtures.js';
 import { saveProducerEpoch } from '../../clients/dsh-plugin/src/network/durable/outbox.js';
 import { createDeviceMessaging } from '../../clients/dsh-plugin/src/network/durable/capability.js';
@@ -37,6 +40,7 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
       'tools',
       'sessions',
       'sessionController',
+      'sessionQuery',
       'agents',
       'sessionPersistence',
       'workspaceRegistry',
@@ -94,7 +98,7 @@ test('真实 ToolRuntime 接受生产发送 schema；丢响应后复用账本原
   await capability.start();
   assert.ok(scoped.tools.get('auriga_send_message'));
   const execute = () =>
-    scoped.tools.execute({
+    executeNativeTool(scoped.tools, {
       callId: randomUUID(),
       name: 'auriga_send_message',
       arguments: {

@@ -104,7 +104,7 @@ try {
     assert.ok(created.current && created.sessionCurrent && created.ordinary);
     assert.equal(record.pid, h.pid);
     assert.equal(record.parentPid, process.pid);
-    assert.equal(record.record.meta.cwd, join(h.state, 'session-cwd'));
+    assert.equal(record.record.session.cwd, join(h.state, 'session-cwd'));
     evidence.push({ name, pid: h.pid, profile: h.profile, created, record });
   }
   assert.notEqual(hosts[0].pid, hosts[1].pid);

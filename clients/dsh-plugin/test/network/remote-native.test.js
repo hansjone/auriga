@@ -41,9 +41,13 @@ function host() {
     agents: { get: (id) => (id === agent.id ? agent : undefined) },
     sessions: { get: (id) => (id === session.id ? session : undefined) },
     workspaceRegistry: { archivedSessionIds: [] },
-    sessionController: {
-      async inspect() {
-        return { meta: { id: session.id }, events: [...events] };
+    sessionQuery: {
+      async readSession() {
+        return {
+          session: { id: session.id },
+          inheritedEventCount: 0,
+          events: [...events],
+        };
       },
     },
     subagents: {
@@ -55,7 +59,7 @@ function host() {
       async startActivation(spec) {
         const controller = new AbortController();
         const provider = providers.get(spec.provider);
-        const request = { ...spec.request, signal: controller.signal };
+        const request = { ...spec, signal: controller.signal };
         const run = await provider.start(request);
         activations.push({ spec, request, provider, controller });
         return { childId: run.id, result: run.result, dispose: run.dispose };
@@ -113,7 +117,7 @@ test('each activation gets a local, one-use handle and all notices exclude remot
   );
   assert.equal(h.providers.size, 1);
   for (const [index, { provider, spec, request }] of h.activations.entries()) {
-    assert.equal(spec.request.parent, h.agent);
+    assert.equal(spec.parent, h.agent);
     assert.equal(provider.inheritsParentContext, false);
     assert.equal(provider.capabilities.outputSchema, false);
     await assert.rejects(provider.start(request), /network.unauthorized/);
@@ -438,13 +442,12 @@ test('catalog hides external children and revalidates direct continuable targets
     signal.throwIfAborted();
     return rows;
   };
-  api.prompt = async (input) => {
-    calls.push(input);
-    return { messageId: 'ok' };
-  };
-  api.interruptByParent = (...args) => {
+  api.sendMessage = async (...args) => {
     calls.push(args);
-    return { accepted: true };
+    return 'ok';
+  };
+  api.interrupt = (...args) => {
+    calls.push(args);
   };
   const { native } = h;
   const list = await native.localAgents('parent');
@@ -469,20 +472,11 @@ test('catalog hides external children and revalidates direct continuable targets
     assert.equal(await native.localControl({ ...action, agentId: id }), false);
   }
   assert.equal(await native.localControl(action), true);
-  assert.deepEqual(calls[0], ['local', 'parent', 'continuable']);
+  assert.deepEqual(calls[0], ['local', { kind: 'ancestor', agent: h.agent }]);
   const send = { ...action, action: 'localSteer', text: '继续' };
   assert.equal(await native.localControl(send), true);
-  assert.deepEqual(
-    { ...calls[1], requestId: undefined },
-    {
-      parentSessionId: 'parent',
-      childSessionId: 'local',
-      mode: 'continuable',
-      requestId: undefined,
-      delivery: 'steer',
-      content: [text('继续')],
-    },
-  );
+  assert.deepEqual(calls[1].slice(0, 3), [h.agent, 'local', [text('继续')]]);
+  calls[1][3].signal.throwIfAborted();
   rows = [{ ...child, activity: 'inactive' }];
   assert.equal(await native.localControl(action), false);
   assert.equal(
@@ -718,11 +712,13 @@ function hostContext() {
     },
     {
       source: { kind: 'time-context', form: 'snapshot', sections: [reading] },
-      content: [text(reading.text)],
+      content: [
+        text('<system-reminder>\n' + reading.text + '\n</system-reminder>'),
+      ],
     },
   ];
 }
-test('RC3 skill and time pre-step context preserve a single worker request and steering', async () => {
+test('0.3 skill and time pre-step context preserve a single worker request and steering', async () => {
   const h = steeringHost();
   h.queue([input('target')]);
   h.append('turn/start', { turn: 1 });
@@ -734,6 +730,7 @@ test('RC3 skill and time pre-step context preserve a single worker request and s
   assert.equal(await h.native.steer({ ...request, text: 'adjust' }), true);
   const contexts = hostContext();
   contexts[1].source.update = true;
+  contexts[1].source.incomplete = true;
   contexts[1].source.entries = [];
   h.agent.ctx.on('agent/pre-step', async (_input, next) => {
     const decision = await next();

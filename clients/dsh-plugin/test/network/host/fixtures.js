@@ -39,7 +39,7 @@ export class Crash extends Error {
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
- * Fake DSH host modelled on 0.2.1-rc.3 session-controller (source-read
+ * Fake DSH host modelled on 0.3.0-rc.2 session-controller (source-read
  * behaviour, failure-validation §1.2). Items marked REAL-HOST need
  * confirmation against a real DSH build.
  *  - create: cwd = request.cwd ?? defaultCwd; an explicit existing ID with a

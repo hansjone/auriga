@@ -25,7 +25,10 @@ function validHeader(header, id) {
     typeof header.cwd !== 'string' ||
     !header.cwd ||
     header.cwd.includes('\0') ||
-    ('origin' in header && header.origin !== 'subagent')
+    ('origin' in header &&
+      header.origin !== 'subagent' &&
+      header.origin !== 'side' &&
+      header.origin !== 'rewind')
   )
     throw incompatible();
   return {
@@ -142,11 +145,22 @@ export async function createHostPortOperations({
       const stored = await ctx.sessionPersistence.stat(id);
       if (!stored) return null;
       const storedHeader = validHeader(stored.header, id);
-      const result = await ctx.sessionController.inspect(id);
+      const {
+        session: meta,
+        events,
+        inheritedEventCount,
+      } = await ctx.sessionQuery.readSession(id);
+      const result = { meta, events, inheritedEventCount };
       const inspectedHeader = validHeader(result.meta, id);
       if (!isDeepStrictEqual(storedHeader, inspectedHeader))
         throw incompatible();
-      if (!Array.isArray(result.events)) throw incompatible();
+      if (
+        !Array.isArray(events) ||
+        !Number.isSafeInteger(inheritedEventCount) ||
+        inheritedEventCount < 0 ||
+        inheritedEventCount > events.length
+      )
+        throw incompatible();
       await ready();
       if (ctx.workspaceRegistry.archivedSessionIds.includes(id)) return null;
       return result;
@@ -178,7 +192,7 @@ export async function createHostPortOperations({
   }
 
   /** Native preset identity is a projection, not necessarily the initial header.
-   * Uses the public sessionProjections.stateOf API.
+   * Uses the public sessionProjections.getProjections API.
    * @param {string} id @param {string|null} expected */
   async function assertPreset(id, expected) {
     if (expected === null) return;
@@ -189,14 +203,13 @@ export async function createHostPortOperations({
       agent = resolved.agent;
     }
     liveAgent(agent, id, ctx);
-    if (
-      isNativeSubagentOwned(ctx, agent.session.header, agent) ||
-      typeof ctx.sessionProjections?.stateOf !== 'function'
-    )
+    if (isNativeSubagentOwned(ctx, agent.session.header, agent))
       throw incompatible();
-    if (
-      ctx.sessionProjections.stateOf(agent.session, 'agentPreset') !== expected
-    )
+    const snapshot = ctx.sessionProjections.getProjections(agent.session, [
+      'agentPreset',
+    ]);
+    if ('error' in snapshot) throw incompatible();
+    if (snapshot.values.agentPreset !== expected)
       throw new HostSeamError(CODES.sessionNotReady);
   }
 
@@ -238,12 +251,14 @@ export async function createHostPortOperations({
         return true;
     }
     const record = await required(id);
-    const recorded = record.events.some(
-      (event) =>
-        event.type === 'user/message' &&
-        event.data?.source?.kind === 'user' &&
-        event.data.source.rpcId === requestId,
-    );
+    const recorded = record.events
+      .slice(record.inheritedEventCount)
+      .some(
+        (event) =>
+          event.type === 'user/message' &&
+          event.data?.source?.kind === 'user' &&
+          event.data.source.rpcId === requestId,
+      );
     if (recorded) return true;
     return false;
   }

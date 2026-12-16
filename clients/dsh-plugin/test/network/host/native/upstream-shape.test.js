@@ -19,7 +19,7 @@ test('host baseline follows the real-dsh lockfile instead of a desktop release',
     ),
   );
   assert.equal(
-    '0.2.1-rc.3',
+    '0.3.0-rc.2',
     lock.packages['node_modules/@deepseek-ai/dsh'].version,
   );
 });
@@ -39,15 +39,16 @@ test('public Inbox contract de-duplicates pending user rpcId and rejects malform
   });
 });
 
-test('parentSession alone is a fork; native live ownership determines child routing', () => {
+test('parentSession alone is a fork; origin determines child routing', () => {
   const f = fixture();
   const agent = f.attach('session-a');
   agent.session.header.parentSession = 'parent';
   f.seed('parent');
-  const parent = f.attach('parent');
-  f.ctx.agents.isOwnedBy = (id, owner) => id === agent.id && owner === parent;
-  assert.equal(isNativeSubagentOwned(f.ctx, agent.session.header, agent), true);
-  f.ctx.agents.isOwnedBy = () => false;
+  f.attach('parent');
+  const cold = { ...agent.session.header };
+  agent.session.header.origin = 'subagent';
+  assert.equal(isNativeSubagentOwned(f.ctx, cold, agent), true);
+  delete agent.session.header.origin;
   assert.equal(
     isNativeSubagentOwned(f.ctx, agent.session.header, agent),
     false,

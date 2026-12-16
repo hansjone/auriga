@@ -29,7 +29,7 @@ import { assertNetworkIsolation } from '../isolation.js';
  * @typedef {import('./ledger.js').Binding} Binding
  * @typedef {import('./ledger.js').Relation} Relation
  *
- * Host port, modelled on DSH 0.2.1-rc.3 session-controller (see
+ * Host port, modelled on DSH 0.3.0-rc.2 session-controller (see
  * failure-validation §1.2). Real wiring is the main-controller's job.
  * Same-machine isolation is deferred by network/isolation.js for both modes;
  * this does not relax history deduplication or durable flush requirements.
@@ -118,7 +118,12 @@ function sessionType(session, id) {
     session.cwd.includes('\0')
   )
     throw new HostSeamError(CODES.hostIncompatible, 'invalid host header');
-  if (!('origin' in session)) return 'session';
+  if (
+    !('origin' in session) ||
+    session.origin === 'side' ||
+    session.origin === 'rewind'
+  )
+    return 'session';
   if (session.origin === 'subagent') return 'subagent';
   throw new HostSeamError(CODES.hostIncompatible, 'unknown host origin');
 }

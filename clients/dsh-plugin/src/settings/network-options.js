@@ -68,8 +68,8 @@ export async function networkOptions(ctx, pinned) {
         ),
     pinned
       ? () => []
-      : list('sessionController', async (service) => {
-          const { groups } = await service.modelCatalog();
+      : list('modelController', async (service) => {
+          const { groups } = await service.catalog();
           return groups.filter(valid).flatMap((/** @type {any} */ group) =>
             group.models.filter(valid).map((/** @type {any} */ row) => ({
               value: JSON.stringify([group.id, row.id]),
