@@ -321,7 +321,7 @@ function encodeEvent(event) {
 
 /** Install once on the plugin context. Descendants inherit its private symbol;
  * sibling plugin instances own separate permits and never duplicate each other.
- * Cordis's default exporter only buffers, and its default level excludes warn.
+ * Cordis 4.2.1 passes warnings to registered exporters without writing to stdio.
  * @param {any} ctx */
 export function installNetworkDiagnosticSink(ctx) {
   /** @type {undefined|(()=>unknown)} */ let remove;

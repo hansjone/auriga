@@ -14,7 +14,7 @@ const lifecycleUrl = new URL('../../src/network/lifecycle.js', import.meta.url)
 const options = {
   skip: modulePath
     ? false
-    : 'set AURIGA_CORDIS_MODULE to public Cordis 4.0.5 lib/index.js',
+    : 'set AURIGA_CORDIS_MODULE to public Cordis 4.2.1 lib/index.js',
   timeout: 10000,
 };
 const imports = `

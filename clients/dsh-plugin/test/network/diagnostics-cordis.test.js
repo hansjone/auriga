@@ -15,7 +15,7 @@ const lifecycleUrl = new URL('../../src/network/lifecycle.js', import.meta.url)
 const options = {
   skip: modulePath
     ? false
-    : 'set AURIGA_CORDIS_MODULE to public Cordis 4.0.5 lib/index.js',
+    : 'set AURIGA_CORDIS_MODULE to public Cordis 4.2.1 lib/index.js',
 };
 const event = {
   event: 'failure',
@@ -94,22 +94,26 @@ function records(stderr) {
     });
 }
 
-test('真实Cordis默认无stdio输出且默认exporter过滤warn', options, () => {
-  const result = child(`
+test(
+  '真实 Cordis 4.2.1 默认无 stdio 输出，注册的 exporter 接收 info 与 warn',
+  options,
+  () => {
+    const result = child(`
     const ctx = new Context();
     let info = 0, warn = 0;
     ctx.logger.exporter({ export(message) { if(message.type === 'info') info++; if(message.type === 'warn') warn++; } });
     ctx.logger.info('test-info');
     ctx.logger.warn('test-warn');
     assert.equal(info, 1);
-    assert.equal(warn, 0);
+    assert.equal(warn, 1);
     d.createDiagnosticLog(ctx, 1)(event);
     await flushWriter(0);
     await ctx.fiber.dispose();
   `);
-  assert.equal(result.stderr, '');
-  assert.equal(result.stdout, '');
-});
+    assert.equal(result.stderr, '');
+    assert.equal(result.stdout, '');
+  },
+);
 
 test(
   '真实Cordis经插件专用exporter把自产12键事件写入子进程stderr',
