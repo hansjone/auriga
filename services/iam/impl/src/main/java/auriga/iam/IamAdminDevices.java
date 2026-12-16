@@ -125,7 +125,7 @@ public class IamAdminDevices {
     return d;
   }
 
-  private record Node(String number, String realm, boolean revoked) {
+  private record Node(String number, String realm, boolean hidden) {
     String address() {
       return "aur1:"
           + new BigInteger(realm).toString(16)
@@ -163,17 +163,18 @@ public class IamAdminDevices {
             .networkJdbc()
             .query(
                 """
-                SELECT n.node::text, r.realm::text, n.revoked
+                SELECT n.node::text, r.realm::text, n.revoked OR (n.installation_key IS NULL AND ?)
                 FROM iam.network_node n JOIN iam.network_realm r USING (tenant_id)
                 WHERE n.tenant_id=? AND n.device_id=?
                 """,
                 (rs, i) -> new Node(rs.getString(1), rs.getString(2), rs.getBoolean(3)),
+                d.path("revoked").asBoolean(),
                 TenantContext.require(),
                 UUID.fromString(d.path("id").asString()));
     if (!nodes.isEmpty()) {
       var node = nodes.getFirst();
       v.put("networkNode", node.number());
-      if (!node.revoked() && !d.path("revoked").asBoolean()) {
+      if (!node.hidden()) {
         v.put("systemAddress", node.address());
       }
     }

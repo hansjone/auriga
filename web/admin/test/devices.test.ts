@@ -73,6 +73,18 @@ describe('devices API', () => {
     );
     vi.restoreAllMocks();
   });
+  it('does not mistake an inactive credential for successful address retirement', async () => {
+    vi.spyOn(apiClient, 'delete').mockResolvedValue(undefined);
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      ...device,
+      status: 'revoked',
+      systemAddress: 'aur1:1.12.0',
+    });
+    await expect(devicesApi.revoke('device')).rejects.toThrow(
+      'Revocation not confirmed',
+    );
+    vi.restoreAllMocks();
+  });
   it('encodes filters and reads back after revoke', async () => {
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({
       id: 'device',
@@ -266,6 +278,50 @@ describe('field terminals page', () => {
       if (previous) Object.defineProperty(navigator, 'clipboard', previous);
       else Reflect.deleteProperty(navigator, 'clipboard');
     }
+  });
+  it('keeps two installations for one owner distinct and confirms only the retained address', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['iam.network.manage'],
+    } as never);
+    const retained = {
+      ...device,
+      status: 'revoked' as const,
+      online: 'offline' as const,
+      systemAddress: 'aur1:1.12.0',
+    };
+    const other = {
+      ...device,
+      id: 'second',
+      online: 'online' as const,
+      systemAddress: 'aur1:1.13.0',
+    };
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({
+      items: [retained, other],
+    });
+    vi.spyOn(devicesApi, 'get').mockResolvedValue(retained);
+    const revoke = vi
+      .spyOn(devicesApi, 'revoke')
+      .mockResolvedValue({ ...retained, systemAddress: undefined });
+    const view = page();
+    await flushPromises();
+    const rows = view.findAll('.el-table__row');
+    expect(rows[0]!.text()).toContain(other.systemAddress);
+    expect(rows[1]!.text()).toContain('地址保留');
+    await rows[1]!.trigger('click');
+    await flushPromises();
+    Array.from(document.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '撤销接入并注销地址')!
+      .click();
+    await flushPromises();
+    expect(document.body.textContent).toContain('永久注销 aur1:1.12.0');
+    expect(revoke).not.toHaveBeenCalled();
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')!
+      .click();
+    await flushPromises();
+    expect(revoke).toHaveBeenCalledWith(retained.id, retained);
+    expect(view.text()).toContain(other.systemAddress);
+    expect(view.text()).not.toContain(retained.systemAddress);
   });
   it('shows real rows and honest unavailable telemetry', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({

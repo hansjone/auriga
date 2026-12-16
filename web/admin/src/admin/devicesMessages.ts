@@ -22,6 +22,11 @@
   devicesNative: '客户端登录',
   devicesManual: '手动授权',
   devicesAddress: 'DSH 系统地址',
+  devicesRetained: '地址保留',
+  devicesRetainedHint: '登录凭据已失效。同一安装重新登录仍可使用原地址。',
+  devicesRelease: '撤销接入并注销地址',
+  devicesReleaseConfirm:
+    '确定撤销 {member} 的终端「{name}」并永久注销 {address}？该终端的所有会话都将失去此地址，重新登录会分配新地址。其他终端不受影响。',
   devicesCopy: '复制',
   devicesCopied: '已复制',
   devicesNode: '网络节点',
@@ -57,6 +62,12 @@ export const devicesEn = {
   devicesNative: 'Client login',
   devicesManual: 'Manual authorization',
   devicesAddress: 'DSH system address',
+  devicesRetained: 'Address retained',
+  devicesRetainedHint:
+    'The credential is inactive. Signing in again on this installation can restore the address.',
+  devicesRelease: 'Revoke access and retire address',
+  devicesReleaseConfirm:
+    'Revoke {name} for {member} and permanently retire {address}? All sessions on this terminal lose this address. Signing in again assigns a new one. Other terminals are unaffected.',
   devicesCopy: 'Copy',
   devicesCopied: 'Copied',
   devicesNode: 'Network node',

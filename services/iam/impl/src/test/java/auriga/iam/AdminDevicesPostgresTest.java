@@ -64,6 +64,15 @@ class AdminDevicesPostgresTest {
 
   @Test
   void tenantIsolationProjectionAndRevocation() {
+    tenantIsolationProjectionAndRevocation(false);
+  }
+
+  @Test
+  void revokeRetainedAddressAfterLogout() {
+    tenantIsolationProjectionAndRevocation(true);
+  }
+
+  private void tenantIsolationProjectionAndRevocation(boolean loggedOut) {
     UUID tenant = UUID.randomUUID();
     UUID account = UUID.randomUUID();
     String id = UUID.randomUUID().toString();
@@ -100,7 +109,10 @@ class AdminDevicesPostgresTest {
               () -> {
                 store
                     .networkJdbc()
-                    .update("INSERT INTO iam.network_realm(tenant_id,realm) VALUES (?,26)", tenant);
+                    .update(
+                        "INSERT INTO iam.network_realm(tenant_id,realm) VALUES (?,?)",
+                        tenant,
+                        loggedOut ? 27 : 26);
                 store
                     .networkJdbc()
                     .update(
@@ -115,9 +127,10 @@ class AdminDevicesPostgresTest {
           assertEquals(0, devices.list(null, "online").path("items").size());
           assertEquals("18446744073709551615", devices.get(id).path("networkNode").asString());
           assertEquals(
-              "aur1:1a.ffffffffffffffff.0", devices.get(id).path("systemAddress").asString());
+              (loggedOut ? "aur1:1b" : "aur1:1a") + ".ffffffffffffffff.0",
+              devices.get(id).path("systemAddress").asString());
           assertEquals(
-              "aur1:1a.ffffffffffffffff.0",
+              (loggedOut ? "aur1:1b" : "aur1:1a") + ".ffffffffffffffff.0",
               devices.list("alice", null).path("items").get(0).path("systemAddress").asString());
           store.tx(
               () ->
@@ -140,6 +153,26 @@ class AdminDevicesPostgresTest {
           assertFalse(devices.connectionBindings().path("items").get(0).has("userNkey"));
           assertFalse(devices.get(id).has("refreshHash"));
           assertEquals("active", devices.get(id).path("status").asString());
+          if (loggedOut) {
+            // Logging out revokes the credential but preserves the installation's address.
+            store.tx(
+                () -> {
+                  var device = store.byId("device", id, true);
+                  device.put("revoked", true);
+                  store.save("device", device);
+                  return store
+                      .networkJdbc()
+                      .update(
+                          "UPDATE iam.network_node SET installation_key=? WHERE tenant_id=? AND device_id=?",
+                          "a".repeat(43),
+                          tenant,
+                          UUID.fromString(id));
+                });
+            assertEquals("revoked", devices.get(id).path("status").asString());
+            assertEquals(
+                (loggedOut ? "aur1:1b" : "aur1:1a") + ".ffffffffffffffff.0",
+                devices.get(id).path("systemAddress").asString());
+          }
           assertEquals("revoked", devices.revoke(id).path("status").asString());
           assertEquals(1, devices.connectionBindings().path("items").size());
           assertFalse(devices.get(id).has("systemAddress"));

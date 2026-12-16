@@ -41,12 +41,13 @@ export const devicesApi = {
         throw error;
       return {
         ...previous,
+        systemAddress: undefined,
         status: 'revoked',
         online: 'unknown',
         disconnectStatus: 'pending',
       };
     }
-    if (device.status !== 'revoked')
+    if (device.status !== 'revoked' || device.systemAddress)
       throw new Error('Revocation not confirmed');
     return {
       ...device,

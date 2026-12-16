@@ -54,7 +54,11 @@ const {
   list: async () => {
     const result = await devicesApi.list(member.value, online.value);
     const rank = (d: AdminDevice) =>
-      d.online === 'online' ? 0 : d.status === 'revoked' ? 2 : 1;
+      d.online === 'online'
+        ? 0
+        : d.status === 'revoked' && !d.systemAddress
+          ? 2
+          : 1;
     return { items: [...result.items].sort((a, b) => rank(a) - rank(b)) };
   },
   detail: (device) => devicesApi.get(device.id),
@@ -83,7 +87,13 @@ function onPageSize(size: number) {
 }
 
 const status = (d: AdminDevice) =>
-  t(d.status === 'revoked' ? 'devicesRevoked' : 'devicesActive');
+  t(
+    d.status !== 'revoked'
+      ? 'devicesActive'
+      : d.systemAddress
+        ? 'devicesRetained'
+        : 'devicesRevoked',
+  );
 const mode = (d: AdminDevice) =>
   t(
     d.accessMode === 'native_tx'
@@ -105,7 +115,7 @@ const onlineTone = (
 ): 'ok' | 'warn' | 'bad' | 'neutral' =>
   value === 'online' ? 'ok' : value === 'offline' ? 'bad' : 'neutral';
 const statusTone = (d: AdminDevice): 'ok' | 'warn' | 'bad' | 'neutral' =>
-  d.status === 'revoked' ? 'bad' : 'ok';
+  d.status !== 'revoked' ? 'ok' : d.systemAddress ? 'neutral' : 'bad';
 
 const disconnectPending = computed(
   () =>
@@ -115,7 +125,9 @@ const disconnectPending = computed(
 );
 const revokeNotice = computed(() =>
   selected.value?.status === 'revoked'
-    ? t(disconnectPending.value ? 'devicesDisconnectPending' : 'devicesSaved')
+    ? selected.value.systemAddress
+      ? t('devicesRetainedHint')
+      : t(disconnectPending.value ? 'devicesDisconnectPending' : 'devicesSaved')
     : notice.value,
 );
 
@@ -124,10 +136,16 @@ function revoke() {
   if (device)
     ask({
       message: t(
-        device.status === 'revoked'
-          ? 'devicesRetryConfirm'
-          : 'devicesRevokeConfirm',
-        { name: device.name },
+        device.systemAddress
+          ? 'devicesReleaseConfirm'
+          : device.status === 'revoked'
+            ? 'devicesRetryConfirm'
+            : 'devicesRevokeConfirm',
+        {
+          name: device.name,
+          member: device.memberName || device.accountId,
+          address: device.systemAddress || '',
+        },
       ),
       run: () => devicesApi.revoke(device.id, device),
       success: '',
@@ -230,10 +248,7 @@ onMounted(() => void load());
         </ElTableColumn>
         <ElTableColumn :label="t('devicesAddress')" min-width="215">
           <template #default="{ row }">
-            <span
-              v-if="row.systemAddress && row.status === 'active'"
-              @click.stop
-            >
+            <span v-if="row.systemAddress" @click.stop>
               <AdminCopyableId
                 :key="row.systemAddress"
                 :value="row.systemAddress"
@@ -352,7 +367,7 @@ onMounted(() => void load());
           <dt>{{ t('devicesAddress') }}</dt>
           <dd class="device-address">
             <AdminCopyableId
-              v-if="selected.systemAddress && selected.status === 'active'"
+              v-if="selected.systemAddress"
               :key="selected.systemAddress"
               :value="selected.systemAddress"
               :copy-label="t('devicesCopy')"
@@ -382,9 +397,11 @@ onMounted(() => void load());
       <template v-if="selected && canWrite" #footer>
         <ElButton type="danger" :disabled="locked" @click="revoke">{{
           t(
-            selected.status === 'revoked'
-              ? 'devicesRetryDisconnect'
-              : 'devicesRevoke',
+            selected.systemAddress
+              ? 'devicesRelease'
+              : selected.status === 'revoked'
+                ? 'devicesRetryDisconnect'
+                : 'devicesRevoke',
           )
         }}</ElButton>
       </template>
