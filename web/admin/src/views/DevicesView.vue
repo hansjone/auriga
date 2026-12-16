@@ -216,7 +216,7 @@ onMounted(() => void load());
         class="org-data-table"
         @row-click="(row: AdminDevice) => select(row)"
       >
-        <ElTableColumn :label="t('devicesName')" min-width="220">
+        <ElTableColumn :label="t('devicesName')" min-width="194">
           <template #default="{ row }">
             <AdminEntityCell
               kind="invite"
@@ -228,7 +228,7 @@ onMounted(() => void load());
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesMember')" min-width="160">
+        <ElTableColumn :label="t('devicesMember')" min-width="145">
           <template #default="{ row }">
             <template v-if="row.memberName">{{ row.memberName }}</template>
             <AdminCopyableId v-else :value="row.accountId" compact />
@@ -259,10 +259,10 @@ onMounted(() => void load());
             <template v-else>—</template>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesMode')" width="120">
+        <ElTableColumn :label="t('devicesMode')" width="138">
           <template #default="{ row }">{{ mode(row as AdminDevice) }}</template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesActivity')" min-width="150">
+        <ElTableColumn :label="t('devicesActivity')" min-width="144">
           <template #default="{ row }">
             <AdminDateTime v-if="row.lastSeenAt" :value="row.lastSeenAt" />
             <template v-else>{{ t('unknown') }}</template>
@@ -270,7 +270,7 @@ onMounted(() => void load());
         </ElTableColumn>
         <ElTableColumn
           :label="t('status')"
-          width="110"
+          width="136"
           class-name="org-col-nowrap"
         >
           <template #default="{ row }">
