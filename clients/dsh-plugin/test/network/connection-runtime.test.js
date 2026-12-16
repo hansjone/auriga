@@ -2998,6 +2998,13 @@ test('plugin actual entry resumes verified native device into official factory, 
   await login(source);
   const artifact = join(profile, 'broker');
   buildBroker(artifact);
+  const { Vault } = await import('../../../shell-auth/vault.mjs');
+  const installationVault = new Vault(
+    join(profile, 'installation'),
+    join(artifact, 'windows/shell-helper.exe'),
+  );
+  source.broker.vault.networkRegistration =
+    installationVault.networkRegistration.bind(installationVault);
   const isolatedBase = fileURLToPath(new URL('../../target/', import.meta.url));
   await mkdir(isolatedBase, { recursive: true });
   const isolated = await mkdtemp(join(isolatedBase, 'auth-k3-entry-'));
