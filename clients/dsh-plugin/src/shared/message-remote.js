@@ -84,7 +84,14 @@ export function createMemberRemote(
         (receiving === undefined || receiving === grant),
       read: async () => ledger.readRemote(revision, current),
       write: async (rows) => ledger.writeRemote(revision, rows, current),
-      async send({ sessionId: id, target, callId, body, execution }) {
+      async send({
+        sessionId: id,
+        target,
+        callId,
+        body,
+        execution,
+        continuation,
+      }) {
         canSend();
         if (id !== sessionId || !decodeRemote(body))
           fail('common.validation_failed');
@@ -103,7 +110,13 @@ export function createMemberRemote(
             fail();
           result = await send(sessionId, request, execution.signal, execution);
         } else {
-          result = await scope.sendEvent(request, canSend);
+          // Only the panel can submit a request without a tool execution.
+          // The manager has atomically selected its prior completed round.
+          result = await scope.sendEvent(
+            request,
+            canSend,
+            continuation === true,
+          );
         }
         current();
         if (result?.status !== 'platform_stored') fail('common.unavailable');

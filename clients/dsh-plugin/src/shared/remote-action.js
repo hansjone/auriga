@@ -30,7 +30,8 @@ export function remoteAction(input) {
     typeof input.text === 'string' &&
     input.text.trim() &&
     input.text.length <= 2048 &&
-    ((action === 'steer' && keys === 'action,roundId,sessionId,taskId,text') ||
+    (((action === 'steer' || action === 'continue') &&
+      keys === 'action,roundId,sessionId,taskId,text') ||
       (action === 'answer' &&
         keys === 'action,questionId,roundId,sessionId,taskId,text' &&
         typeof input.questionId === 'string' &&

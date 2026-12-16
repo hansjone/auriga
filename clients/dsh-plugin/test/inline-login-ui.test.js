@@ -212,6 +212,11 @@ async function fixture(http, options = {}) {
     effect: (fn) => fn(),
     get: (name) => (name === 'aurigaConsentUI' ? api : undefined),
   };
+  if (options.panel)
+    ctx.inject = (deps, fn) =>
+      deps.includes('sessionPanelActivities')
+        ? fn({ ...ctx, ...options.panel })
+        : undefined;
   const dispose = plugin.apply(ctx);
   const shallow = (component, props = {}) => {
     cursor = 0;
@@ -360,6 +365,16 @@ async function fixture(http, options = {}) {
     renderMain: () => renderSurface('main', slots.get('main')),
     remoteKey,
     remoteTool: (props) => shallow(slots.get('tool.call.toolview'), props),
+    async renderRemoteTab(params) {
+      const tab = await renderSurface(
+        'remote-tab',
+        slots.get('sidebar.right.pane.tab'),
+        {
+          useTabInfo: () => ({ tab: { navigation: { params } } }),
+        },
+      );
+      return renderSurface(tab.props.key, tab.type, tab.props);
+    },
     async renderRemote() {
       const header = await renderSurface(
         'remote-header',
@@ -417,6 +432,109 @@ const remoteTask = (n, status, overrides = {}) => ({
   updated: 61001,
   status,
   ...overrides,
+});
+test('native panel folds six external activations into two clickable tasks and continues only the selected latest round', async (t) => {
+  const tasks = Array.from({ length: 6 }, (_, i) =>
+    remoteTask(i + 1, 'completed', {
+      taskId: (i % 2) + 1 + '0000000-0000-4000-8000-000000000000',
+      title: i % 2 ? '部署' : '审查',
+      text: '结果' + i,
+    }),
+  );
+  const local = { id: 'local', text: '本地', action: { kind: 'goto' } };
+  const foreign = { id: 'foreign', text: 'Other job' };
+  const native = [
+    local,
+    foreign,
+    ...tasks.map((r) => ({
+      id: r.roundId,
+      text: 'Auriga 远程任务 ' + r.taskId,
+    })),
+  ];
+  let raw, params;
+  const requests = [];
+  const read = () => raw;
+  const hub = {
+    registeredActivities: { getSnapshot: () => [] },
+    items: { getSnapshot: read },
+    register(activity) {
+      const source = activity.observe('parent');
+      const update = () => {
+        raw = new Map([
+          [
+            'parent',
+            new Map([
+              ['subagents', native],
+              [activity.id, source.getSnapshot()],
+            ]),
+          ],
+        ]);
+      };
+      const off = source.subscribe(update);
+      update();
+      return off;
+    },
+  };
+  const f = await fixture(
+    async (url, init) => {
+      if (String(url).endsWith('/status'))
+        return {
+          ok: true,
+          json: async () => ({
+            loggedIn: true,
+            csrf: 'test',
+            account: { subject: 'owner' },
+          }),
+        };
+      requests.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ tasks }) };
+    },
+    {
+      visible: true,
+      controlTimeouts: true,
+      panel: {
+        sessionPanelActivities: hub,
+        sidebarRightTabs: { register: () => () => {} },
+        sidebarRight: {
+          openContent(kind, input) {
+            assert.equal(kind, 'auriga-remote');
+            params = input;
+          },
+        },
+      },
+    },
+  );
+  t.after(f.close);
+  assert.equal(await f.renderRemote(), null);
+  const snapshot = hub.items.getSnapshot();
+  assert.equal(hub.items.getSnapshot(), snapshot);
+  const rows = snapshot.get('parent').get('subagents');
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0], local);
+  assert.equal(rows[1], foreign);
+  assert.equal(native.length, 8);
+  rows.find((row) => row.text.includes('审查')).action.onClick();
+  assert.equal(params.taskId, tasks[0].taskId);
+  const detail = await f.renderRemoteTab(params);
+  assert.match(text(detail), /结果0.*结果2.*结果4/s);
+  assert.doesNotMatch(text(detail), /结果1|部署/);
+  all(detail)
+    .find((n) => n.type === 'textarea')
+    .props.onChange({ target: { value: '请继续' } });
+  const next = await f.renderRemoteTab(params);
+  all(next)
+    .find((n) => n.children?.includes('继续对话'))
+    .props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(requests.at(-1), {
+    action: 'continue',
+    sessionId: 'parent',
+    taskId: tasks[0].taskId,
+    roundId: tasks[4].roundId,
+    text: '请继续',
+  });
+  f.disposePlugin();
+  assert.equal(hub.items.getSnapshot, read);
 });
 test('remote header folds follow-ups per handle, stops one round and isolates foreign output', async (t) => {
   const requests = [];
