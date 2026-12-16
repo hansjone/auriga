@@ -783,3 +783,45 @@ test('context allowlist never admits other inputs, malformed producer metadata o
   await h.claim(1);
   assert.equal(await h.native.isCurrent(request), false);
 });
+test('仅授权的回送函数可填充原生结果，失效父会话不再读取数据', async () => {
+  const h = host();
+  const data = 'bounded delivery';
+  const ok = await h.native.start({
+    ...activation,
+    run: async () => ({ status: 'completed', delivery: () => data }),
+  });
+  assert.equal((await ok.result).output[0].text, data);
+  assert.doesNotMatch(
+    JSON.stringify(h.activations[0].spec),
+    /bounded delivery/,
+  );
+  let notify;
+  h.agent.followup = (msg) => {
+    notify = msg;
+  };
+  await h.native.notify({
+    ...activation,
+    queue: true,
+    kind: 'completed',
+    delivery: () => data,
+  });
+  assert.equal(notify.content[0].text, data);
+  assert.doesNotMatch(JSON.stringify(notify.source), /bounded delivery/);
+  let read = false;
+  const gone = await h.native.start({
+    ...activation,
+    run: async () => {
+      h.ctx.workspaceRegistry.archivedSessionIds.push('parent');
+      return {
+        status: 'completed',
+        delivery: () => {
+          read = true;
+          return data;
+        },
+      };
+    },
+  });
+  assert.equal((await gone.result).stopReason, 'aborted');
+  assert.equal(read, false);
+  h.native.dispose();
+});

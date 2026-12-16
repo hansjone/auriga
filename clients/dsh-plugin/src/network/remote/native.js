@@ -3,7 +3,7 @@ import { nativeControls } from './native-controls.js';
 import { nativeTurns } from './native-turns.js';
 
 /** @typedef {import('./native-turns.js').RemoteOutcome} RemoteOutcome */
-/** @typedef {{parentId:string, taskId:string, roundId:string, run:()=>Promise<RemoteOutcome|{status:'unknown'}>, onInterrupt?:()=>unknown, announce?:boolean}} Activation */
+/** @typedef {{parentId:string, taskId:string, roundId:string, run:()=>Promise<(RemoteOutcome|{status:'unknown'}) & {delivery?:()=>string}>, onInterrupt?:()=>unknown, announce?:boolean}} Activation */
 /** @typedef {{childId:string,result:Promise<unknown>,dispose:()=>Promise<void>}} Receipt */
 /** @typedef {{stopReason:'completed'|'aborted'|'error',output:Array<{type:'text',text:string}>}} Settlement */
 
@@ -14,7 +14,7 @@ const isHandle = (id) =>
 /**
  * The external provider is private to this bridge's lifetime. A provider call
  * alone grants no dispatch authority. Only start() can release one operation
- * after DSH has admitted it, and only an opaque local reference enters DSH.
+ * after DSH has admitted it, and only an opaque local reference starts a DSH activation.
  * @param {any} ctx
  */
 export function createRemoteNative(ctx) {
@@ -82,7 +82,7 @@ export function createRemoteNative(ctx) {
     const prompt = [{ type: 'text', text: ref }];
     let admitted = false,
       closed = false;
-    /** @type {((status: Settlement['stopReason'])=>void)|undefined} */
+    /** @type {((status: Settlement['stopReason'], message?:string)=>void)|undefined} */
     let finish;
     pending.set(prompt, {
       parent,
@@ -100,15 +100,16 @@ export function createRemoteNative(ctx) {
         };
         /** @type {Promise<Settlement>} */
         const result = new Promise((resolve) => {
-          finish = (stopReason) => {
+          finish = (stopReason, message) => {
             if (closed) return;
             closed = true;
             signal.removeEventListener('abort', interrupt);
             active.delete(interrupt);
             const text =
-              stopReason === 'aborted'
+              message ??
+              (stopReason === 'aborted'
                 ? '已中断本地等待，远端是否停止以查询结果为准。' + ref
-                : ref;
+                : ref);
             resolve({ stopReason, output: [{ type: 'text', text }] });
           };
         });
@@ -142,12 +143,15 @@ export function createRemoteNative(ctx) {
         .then(async () => {
           if (closed || !current()) return finish?.('aborted');
           const result = await run();
+          if (closed || !current() || lifetime.signal.aborted)
+            return finish?.('aborted');
           finish?.(
             result.status === 'completed'
               ? 'completed'
               : result.status === 'cancelled' || result.status === 'unknown'
                 ? 'aborted'
                 : 'error',
+            announce ? result.delivery?.() : undefined,
           );
         })
         .catch(() => finish?.('error'));

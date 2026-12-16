@@ -37,6 +37,14 @@ export function exact(value, fields) {
 /** @param {any} input */
 export function panelShape(input) {
   switch (input.action) {
+    case 'detail':
+      return (
+        exact(input, 'action,sessionId,side,taskId') &&
+        typeof input.taskId === 'string' &&
+        !!input.taskId &&
+        ['parent', 'worker'].includes(input.side)
+      );
+    case 'summary':
     case 'list':
       return exact(input, 'action,sessionId');
     case 'cancel':

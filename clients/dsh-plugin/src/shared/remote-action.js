@@ -9,7 +9,19 @@ export function remoteAction(input) {
     .join(',');
   if (typeof sessionId !== 'string' || !sessionId)
     fail('common.validation_failed');
-  if (action === 'list' && keys === 'action,sessionId') return 'session/page';
+  if (
+    (action === 'list' || action === 'summary') &&
+    keys === 'action,sessionId'
+  )
+    return 'session/page';
+  if (
+    action === 'detail' &&
+    keys === 'action,sessionId,side,taskId' &&
+    typeof taskId === 'string' &&
+    taskId &&
+    (input.side === 'parent' || input.side === 'worker')
+  )
+    return 'session/page';
   if (
     typeof taskId !== 'string' ||
     !taskId ||

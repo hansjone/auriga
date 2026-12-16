@@ -30,6 +30,9 @@ export function createStableNetworkTools(tools) {
           'auriga_network_join',
           'auriga_send_message',
           'auriga_find_dsh',
+          'find_agents',
+          'delegate_task',
+          'manage_task',
         ].includes(name)
       )
         throw new Error('unexpected network tool');

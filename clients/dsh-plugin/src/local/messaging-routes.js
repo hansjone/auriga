@@ -44,8 +44,22 @@ export function createMessagingRoutes(runtime) {
       } catch {
         return send(400, { code: 'common.validation_failed' });
       }
-      if (action === 'remote')
-        return send(200, await runtime.messagingUI(req).remoteTasks(value));
+      if (action === 'remote') {
+        if (value?.action !== 'watch')
+          return send(200, await runtime.messagingUI(req).remoteTasks(value));
+        const controller = new AbortController();
+        const close = () => controller.abort();
+        res.once('close', close);
+        try {
+          const reply = await runtime
+            .messagingUI(req)
+            .remoteTasks(value, controller.signal);
+          if (!res.destroyed) return send(200, reply);
+        } finally {
+          res.off('close', close);
+        }
+        return;
+      }
       if (
         !value ||
         typeof value !== 'object' ||
@@ -58,6 +72,7 @@ export function createMessagingRoutes(runtime) {
         return send(400, { code: 'common.validation_failed' });
       return send(200, await runtime.messagingUI(req).setReceive(value));
     } catch (error) {
+      if (res.destroyed) return;
       const e = /** @type {any} */ (error);
       return send(503, {
         code: 'common.unavailable',

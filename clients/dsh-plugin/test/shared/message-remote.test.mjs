@@ -270,3 +270,24 @@ test('重开成员会话仍保留原协作归属，禁止其他任务接管上�
     await other.close();
   }
 });
+test('摘要和单任务详情限定只读权限及精确参数', () => {
+  const input = {
+    action: 'detail',
+    sessionId: 's',
+    side: 'parent',
+    taskId: 't',
+  };
+  assert.equal(remoteAction(input), 'session/page');
+  assert.equal(remoteAction({ ...input, side: 'worker' }), 'session/page');
+  assert.equal(
+    remoteAction({ action: 'summary', sessionId: 's' }),
+    'session/page',
+  );
+  for (const bad of [
+    { side: 'other' },
+    { taskId: '' },
+    { owner: 'other' },
+    { action: 'summary' },
+  ])
+    assert.throws(() => remoteAction({ ...input, ...bad }));
+});

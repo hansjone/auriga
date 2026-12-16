@@ -14,7 +14,7 @@ export function bridgeMessage(text, source) {
 
 /** @typedef {{id:string,name:string,status:string,canSteer:boolean,canCancel:boolean}} LocalEntry */
 /** @typedef {{sessionId:string,agentId:string,action:'localSteer'|'localCancel',text?:string,current?:()=>void}} Control */
-/** @typedef {{parentId:string,taskId:string,roundId:string,kind:'completed'|'settled'|'question',queue?:boolean,current?:()=>void}} Notice */
+/** @typedef {{parentId:string,taskId:string,roundId:string,kind:'completed'|'settled'|'question',delivery?:()=>string,queue?:boolean,current?:()=>void}} Notice */
 
 /** @param {any} ctx @param {AbortSignal} lifetime @param {(id:string)=>boolean} isHandle */
 export function nativeControls(ctx, lifetime, isHandle) {
@@ -31,7 +31,7 @@ export function nativeControls(ctx, lifetime, isHandle) {
       return agent;
   }
 
-  /** No remote body, title, error or question enters a notification.
+  /** Only the authorized manager may supply a bounded, data-only notice.
    * The manager retains the durable per-round notification claim.
    * @param {Notice} notice */
   async function notify({
@@ -40,6 +40,7 @@ export function nativeControls(ctx, lifetime, isHandle) {
     roundId,
     kind,
     current,
+    delivery,
     queue = false,
   }) {
     if (
@@ -55,13 +56,14 @@ export function nativeControls(ctx, lifetime, isHandle) {
         ? 'Auriga 远程任务需要补充信息'
         : 'Auriga 远程任务已有结果';
     const message = bridgeMessage(
-      summary +
-        '。任务 ' +
-        taskId +
-        '，轮次 ' +
-        roundId +
-        '。请用 auriga_send_message 的 get 查询该轮。' +
-        (kind === 'question' ? '需要回复时使用 answer。' : ''),
+      delivery?.() ??
+        summary +
+          '。任务 ' +
+          taskId +
+          '，轮次 ' +
+          roundId +
+          '。请用 auriga_send_message 的 get 查询该轮。' +
+          (kind === 'question' ? '需要回复时使用 answer。' : ''),
       { kind: 'auriga-remote-notice', form: 'notice', summary },
     );
     current?.();

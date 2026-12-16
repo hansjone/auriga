@@ -245,10 +245,12 @@ test('shared message tool uses the live Host call id and never exposes private s
   const receiver = await f.openReceiver();
   await receiver.reconcile(true);
   let tool;
+  const registered = new Map();
   const sent = [];
   f.ctx.tools = {
     register(value) {
       tool = value;
+      registered.set(value.name, value);
       return () => {};
     },
   };
@@ -273,6 +275,17 @@ test('shared message tool uses the live Host call id and never exposes private s
   assert.equal(sentTask.status, 'waiting');
   assert.equal(sentTask.message_id, undefined);
   assert.ok(sentTask.taskId && sentTask.roundId);
+  const list = await registered
+    .get('manage_task')
+    .execute({ action: 'list' }, execution);
+  assert.equal(list.tasks[0].ref, '@' + sentTask.taskId.slice(0, 8));
+  const start = (agent) =>
+    registered
+      .get('delegate_task')
+      .execute({ agent, task: 'hello' }, execution);
+  assert.equal((await start('colleague')).status, 'address_required');
+  await assert.rejects(start('aur1:2.41.0'));
+  assert.equal((await start(input.to)).taskId, sentTask.taskId);
   assert.deepEqual(await tool.execute(input, execution), sentTask);
   assert.equal(sent.length, 1);
   assert.deepEqual(

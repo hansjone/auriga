@@ -23,6 +23,8 @@ const finiteTools = new Set([
   'auriga_enterprise_request',
   'auriga_shared_resources',
   'auriga_send_message',
+  'delegate_task',
+  'manage_task',
   'skill',
 ]);
 

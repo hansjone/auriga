@@ -24,6 +24,8 @@ import {
   publishArtifact,
   reserveArtifact,
 } from './artifacts.js';
+import { deliveryText, invalidate, panelSummary } from './delivery.js';
+import { workflowPlan, workflowReply } from '../tools/agent-workflow.js';
 import { canonicalize } from '../trust/jcs.js';
 import { parseAddressText } from '../host/address.js';
 import { snapshotInput } from '../tools/json-input.js';
@@ -81,7 +83,7 @@ export const remoteParameters = {
   additionalProperties: false,
 };
 
-/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,batch?:string,reported?:boolean,dispatched?:boolean,started?:boolean, title?:string, requestText?:string, replies?:{id:string,question?:string,text:string}[], progress?:string[], question?:string, questionId?:string, questionNotified?:boolean, errorCode?:string, controls?:string[], wake?:boolean,reservedArtifacts?:{id:string,size:number}[],profile?:{capabilities:string,activeTasks:number,observedAt:number}}} Row */
+/** @typedef {{sessionId:string,taskId:string,roundId:string,side:'parent'|'worker',target:string,thread?:string,status:string,created:number,updated:number,text?:string,requestId?:string,receiving?:string,call?:string,hash?:string,planId?:string,stepKey?:string,batch?:string,reported?:boolean,dispatched?:boolean,started?:boolean, title?:string, requestText?:string, replies?:{id:string,question?:string,text:string,operation?:string}[], progress?:string[], question?:string, questionId?:string, questionNotified?:boolean, errorCode?:string, controls?:string[], wake?:boolean,reservedArtifacts?:{id:string,size:number}[],profile?:{capabilities:string,activeTasks:number,observedAt:number}}} Row */
 /** @typedef {{sessionId:string,requestId:string,from:string,thread?:string,event:import('./protocol.js').RemoteEvent,receiving?:string}} Delivery */
 /** @param {Row} row */
 const done = (row) => ['completed', 'cancelled', 'failed'].includes(row.status);
@@ -105,12 +107,13 @@ function summary(r) {
     ...(r.errorCode ? { errorCode: r.errorCode } : {}),
     ...(artifacts.length ? { artifacts } : {}),
     ...(r.batch ? { batch: r.batch } : {}),
+    ...(r.planId ? { planId: r.planId, stepKey: r.stepKey } : {}),
   };
 }
 
 /** One controller per authorized mailbox. All state changes are serialized;
  * never hold this lock across a network call, a model turn or an interrupt.
- * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,continuation?:boolean,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,invoked?:(id:string)=>boolean,realm?:string,timeoutMs?:number,profile?:()=>Promise<string>}} options */
+ * @param {{read:()=>Promise<Row[]>,write:(rows:Row[])=>Promise<void>,send:(options:{sessionId:string,target:string,thread?:string,body:ReturnType<typeof encodeRemote>,callId:string,execution?:any,continuation?:boolean,pin?:(target:string,thread?:string)=>Promise<void>})=>Promise<{target:string,thread?:string}>,current:()=>void,enabled:(sessionId:string,receiving?:string)=>Promise<boolean>,native:any,standalone?:boolean,ctx?:any,version?:()=>string|undefined,invoked?:(id:string)=>boolean,realm?:string,timeoutMs?:number,onChange?:(sessionId:string)=>void,profile?:()=>Promise<string>}} options */
 export function createRemoteManager({
   read,
   write,
@@ -124,6 +127,7 @@ export function createRemoteManager({
   realm,
   timeoutMs = 1800000,
   profile,
+  onChange,
 }) {
   const stop = new AbortController();
   const check = () => {
@@ -135,11 +139,13 @@ export function createRemoteManager({
   function change(fn, save = true) {
     const next = tail.then(async () => {
       check();
-      const rows = structuredClone(await read());
+      const previous = await read();
+      const rows = structuredClone(previous);
       check();
       const result = fn(rows);
       if (save) await write(rows);
       check();
+      if (save && onChange) invalidate(previous, rows, onChange);
       return result;
     });
     tail = next.then(
@@ -226,7 +232,20 @@ export function createRemoteManager({
       )
         return;
       await authorize(first);
+      if (
+        ask &&
+        !(await change(
+          (rows) => find(first, rows).questionId === first.questionId,
+          false,
+        ))
+      )
+        return;
+      guard(first);
       const accepted = await native.notify({
+        delivery: () => {
+          guard(first);
+          return deliveryText(members, ask);
+        },
         parentId: first.sessionId,
         queue: standalone,
         taskId: first.taskId,
@@ -258,14 +277,20 @@ export function createRemoteManager({
       await Promise.all(
         sent.map((r) => (done(r) || r.status === 'unknown' ? r : wait(r))),
       );
+      await authorize(first);
       // Recheck the entire group atomically. Some rows can settle while
       // waiting for another member past its original deadline.
       return await change((rows) => {
         const members = groupOf(first, rows);
         if (!members.every(done) || interrupted.has(batch))
           return { status: 'unknown' };
+        guard(first);
         for (const member of members) delete member.wake;
         return {
+          delivery: () => {
+            guard(first);
+            return deliveryText(members, false);
+          },
           status: members.every((r) => r.status === 'completed')
             ? 'completed'
             : members.every((r) => r.status === 'cancelled')
@@ -466,6 +491,9 @@ export function createRemoteManager({
         : row.status !== 'running'
     )
       fail('conflict');
+    const operation = execution?.callId
+      ? controlId(row, 'reply', execution)
+      : undefined;
     const eventId = answering
       ? input.questionId
       : controlId(row, input.action, execution);
@@ -477,6 +505,7 @@ export function createRemoteManager({
       if (!replies.some((entry) => entry.id === eventId)) {
         replies.push({
           id: eventId,
+          ...(operation ? { operation } : {}),
           ...(answering ? { question: row.question } : {}),
           text: input.text,
         });
@@ -1036,6 +1065,34 @@ export function createRemoteManager({
           ),
         false,
       );
+      // A replay must retain its first meaning even when the question has
+      // cleared, or the remote task has since started another round.
+      if (action === 'list' && input[workflowReply] && execution?.callId) {
+        const request = input[workflowReply];
+        for (const row of list) {
+          const operation = row.replies?.length
+            ? controlId(row, 'reply', execution)
+            : undefined;
+          const reply = operation
+            ? row.replies?.find((x) => x.operation === operation)
+            : undefined;
+          if (!reply && row.call !== execution.callId) continue;
+          if (
+            (reply?.text ?? row.requestText) !== request.text ||
+            !(
+              row.taskId === request.ref ||
+              row.title === request.ref ||
+              (/^@[a-f0-9]{8,32}$/.test(request.ref) &&
+                row.taskId.replaceAll('-', '').startsWith(request.ref.slice(1)))
+            ) ||
+            (reply && request.roundId && request.roundId !== row.roundId)
+          )
+            fail('conflict');
+          return reply
+            ? { status: 'submitted', taskId: row.taskId, roundId: row.roundId }
+            : summary(row);
+        }
+      }
       if (action === 'list')
         return {
           status: 'ok',
@@ -1081,18 +1138,20 @@ export function createRemoteManager({
         input.tasks.length > 8 ||
         input.body ||
         input.target ||
-        input.taskId)
+        input.taskId ||
+        input.expectedRoundId !== undefined)
     )
       fail('protocol_error');
     /** @type {any[]} */
     const messages = (group ? input.tasks : [input]).map(
       (/** @type {any} */ m) => snapshotInput(m),
     );
+    const plan = group && input[workflowPlan];
     const call = continuation ? randomUUID() : execution?.callId;
     if (typeof call !== 'string' || !call || call.length > 512)
       fail('protocol_error');
     const hash = createHash('sha256')
-      .update(canonicalize(messages))
+      .update(canonicalize(plan ? { messages, plan } : messages))
       .digest('hex');
     const batch = group ? randomUUID() : undefined;
     const prepared = await change((rows) => {
@@ -1109,7 +1168,20 @@ export function createRemoteManager({
       // A remotely initiated turn may answer only through the host. Do not
       // recursively fan it out to another organization member or its ancestors.
       if (rows.some(activeWorker)) fail('unauthorized');
-      const list = messages.map((m) => {
+      const list = messages.map((m, i) => {
+        // Check and reserve steps under the same ledger lock as call replay.
+        if (
+          plan &&
+          rows.some(
+            (r) =>
+              r.side === 'parent' &&
+              r.sessionId === sessionId &&
+              (!version || r.receiving === grant) &&
+              r.planId === plan.id &&
+              r.stepKey === plan.keys[i],
+          )
+        )
+          fail('conflict');
         if (
           !m ||
           m.body?.subtype !== 'text' ||
@@ -1121,6 +1193,7 @@ export function createRemoteManager({
               ![
                 'target',
                 'taskId',
+                'expectedRoundId',
                 'body',
                 'thread',
                 'newConversation',
@@ -1148,6 +1221,14 @@ export function createRemoteManager({
             (m.thread && m.thread !== prior.thread))
         )
           fail('unauthorized');
+        if (
+          m.expectedRoundId !== undefined &&
+          (group ||
+            !prior ||
+            prior.roundId !== m.expectedRoundId ||
+            prior.status !== 'completed')
+        )
+          fail('conflict');
         // Compare and append in the same ledger turn. A second click, even
         // from another window, must not fork a newer or still-running round.
         if (continuation) {
@@ -1207,6 +1288,7 @@ export function createRemoteManager({
           call,
           hash,
           ...(batch ? { batch } : {}),
+          ...(plan ? { planId: plan.id, stepKey: plan.keys[i] } : {}),
           ...(thread ? { thread } : {}),
         };
         encodeRemote({
@@ -1297,6 +1379,12 @@ export function createRemoteManager({
           ),
         false,
       );
+    if (input.action === 'summary') {
+      const rows = await list();
+      current();
+      return { tasks: panelSummary(rows) };
+    }
+    const detail = input.action === 'detail';
     if (['localSteer', 'localCancel'].includes(input.action)) {
       if (
         standalone ||
@@ -1305,7 +1393,7 @@ export function createRemoteManager({
         !(await native.localControl?.({ ...input, current }))
       )
         fail('unauthorized');
-    } else if (input.action !== 'list') {
+    } else if (!detail && input.action !== 'list') {
       const row = (await list()).find(
         (r) => r.taskId === input.taskId && r.roundId === input.roundId,
       );
@@ -1324,11 +1412,15 @@ export function createRemoteManager({
         if (input.action === 'download') return result;
       }
     }
-    const localAgents = standalone
-      ? undefined
-      : await native.localAgents?.(sessionId);
-    const rows = await list();
+    const localAgents =
+      standalone || detail ? undefined : await native.localAgents?.(sessionId);
+    const visible = await list();
     current();
+    const rows = detail
+      ? visible.filter(
+          (r) => r.taskId === input.taskId && r.side === input.side,
+        )
+      : visible;
     return {
       ...(localAgents ? { localAgents } : {}),
       tasks: rows.map((r) => ({
@@ -1338,7 +1430,15 @@ export function createRemoteManager({
         ...(r.side === 'parent' && r.requestText
           ? { requestText: r.requestText }
           : {}),
-        ...(r.side === 'parent' && r.replies ? { replies: r.replies } : {}),
+        ...(r.side === 'parent' && r.replies
+          ? {
+              replies: r.replies.map(({ id, text, question }) => ({
+                id,
+                text,
+                ...(question ? { question } : {}),
+              })),
+            }
+          : {}),
       })),
     };
   }

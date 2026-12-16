@@ -433,6 +433,19 @@ for (const hostedSystem of [false, true])
         hostedSystem,
         ledger,
         prepared: {
+          async listSystems() {
+            return {
+              items: [
+                {
+                  systemAddress: formatAddress(peer('1')).replace(
+                    /\.[^.]+$/,
+                    '.0',
+                  ),
+                  displayName: '部署机',
+                },
+              ],
+            };
+          },
           async submit(request) {
             seen.push(request);
             return Buffer.from(
@@ -505,12 +518,43 @@ for (const hostedSystem of [false, true])
       if (hostedSystem) assert.equal(receipt, undefined);
       else {
         assert.equal((await receipt.result).stopReason, 'completed');
-        assert.ok(!JSON.stringify(await receipt.result).includes('版本 123'));
+        assert.match((await receipt.result).output[0].text, /版本 123/);
       }
       assert.equal(
         (await invoke({ action: 'get', taskId: out.taskId }, 'second')).text,
         '版本 123',
       );
+      const exec = { agent: f.n.agents.get('session-a'), callId: 'manage' };
+      const ui = (action, rest = {}) =>
+        m.remoteTasks({ action, sessionId: 'session-a', ...rest });
+      const dir = await ui('directory');
+      assert.equal(dir.items[0].displayName, '部署机');
+      assert.equal(
+        (await ui('summary')).tasks[0].contact.displayName,
+        '部署机',
+      );
+      assert.ok((await ui('watch')).revision);
+      await assert.rejects(ui('directory', { spoof: true }));
+      assert.equal(
+        (await f.tools.get('find_agents').execute({ query: '部署机' }, exec))
+          .items.length,
+        1,
+      );
+      const list = await f.tools
+        .get('manage_task')
+        .execute({ action: 'list' }, exec);
+      assert.equal(list.tasks[0].ref, '@' + out.taskId.slice(0, 8));
+      const detail = await f.tools
+        .get('manage_task')
+        .execute({ action: 'get', ref: list.tasks[0].ref }, exec);
+      assert.equal(detail.text, '版本 123');
+      const again = await f.tools
+        .get('delegate_task')
+        .execute(
+          { agent: formatAddress(peer('1')), task: '查配置' },
+          { ...exec, callId: 'third' },
+        );
+      assert.ok(again.taskId && again.taskId !== out.taskId);
       assert.equal(f.n.calls.filter((x) => x[0] === 'prompt').length, 0);
     },
   );
