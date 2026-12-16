@@ -188,7 +188,7 @@ test('release workflow stable and prerelease tags retain verified assets and not
 test('missing host admission tells users the exact minimum DSH version', () => {
   assert.throws(
     () => installLocalAdmission({}, {}, { protocol: 'http:' }),
-    /需要 DSH 0\.2\.1-rc\.3.*升级 DSH.*upgrade DSH/,
+    /需要 DSH 0\.3\.0-rc\.2.*升级 DSH.*upgrade DSH/,
   );
 });
 

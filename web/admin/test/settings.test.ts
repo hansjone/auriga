@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAurigaI18n } from '@auriga/shared';
 import ElementPlus from 'element-plus';
 import { createServer } from 'node:http';
+import { transferableAbortController } from 'node:util';
 import type { AddressInfo } from 'node:net';
 import SettingsView from '../src/views/SettingsView.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
@@ -572,6 +573,11 @@ describe('page-owned writes across IP CSRF setup', () => {
       );
       try {
         const port = (server.address() as AddressInfo).port;
+        // Use the same realm as Node 24 fetch. jsdom signals fail its brand check.
+        vi.stubGlobal(
+          'AbortController',
+          transferableAbortController().constructor,
+        );
         const fixtureFetch = globalThis.fetch;
         const attempts: (AbortSignal | null | undefined)[] = [];
         let nativeResult: Promise<Response> | undefined;
