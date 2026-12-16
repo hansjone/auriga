@@ -11,7 +11,7 @@ import * as Plugin from '../src/plugin.js';
 import { registerTeamTools } from '../src/local/team.js';
 
 test(
-  'actual 0.3 native admission and local Desk: launch cookie alone never authenticates platform session',
+  '0.3 native owner keeps local access without a platform session',
   { skip: !process.env.AURIGA_DESKTOP_DSH_ROOT, timeout: 60000 },
   async () => {
     const req = createRequire(
@@ -176,14 +176,14 @@ test(
         },
       });
       assert.ok(
-        ctx.webServer
+        !ctx.webServer
           .collectIndexInjections()
           .some(
             (row) =>
               row.kind === 'script' &&
               row.text.includes("location.replace('/auriga/local-login')"),
           ),
-        'both native HTML carriers receive the pre-login redirect bootstrap',
+        'native owner access must not redirect to retired local login',
       );
       const exchange = await fetch(nativeEntry(ctx, base), {
         redirect: 'manual',
@@ -228,12 +228,22 @@ test(
       });
       assert.equal(index.status, 200);
       assert.equal(await index.text(), 'native app');
+      ctx.connection.fetch.register({
+        path: '/api/test-owner',
+        methods: ['GET'],
+        requestBody: 'buffered',
+        fetch: async () => new Response('owner'),
+      });
+      assert.equal((await fetch(base + '/api/test-owner')).status, 401);
       assert.equal(
-        (await fetch(base + '/api/', { headers: { cookie: nativeCookie } }))
-          .status,
-        401,
+        (
+          await fetch(base + '/api/test-owner', {
+            headers: { cookie: nativeCookie },
+          })
+        ).status,
+        200,
       );
-      const login = await fetch(base + '/auriga/local-login', {
+      const login = await fetch(base + '/auriga/shell/status', {
         headers: { cookie: nativeCookie },
       });
       assert.equal(login.status, 503);
@@ -254,12 +264,12 @@ test(
       await ctx.plugin(ControllerCapabilities);
       const deadline = Date.now() + 5000;
       for (;;) {
-        const ready = await fetch(base + '/auriga/local-login', {
+        const ready = await fetch(base + '/auriga/shell/status', {
           headers: { cookie: nativeCookie },
         });
         const text = await ready.text();
         if (ready.status === 200) {
-          assert.match(text, /assets\/adapter.js/);
+          assert.equal(JSON.parse(text).configured, true);
           break;
         }
         assert.equal(ready.status, 503);
@@ -269,16 +279,16 @@ test(
         );
         await delay(10);
       }
-      for (const file of ['adapter.js', 'index.js', 'styles.js'])
+      for (const file of ['overview.js', 'icons.js', 'mail.js'])
         assert.equal(
           (
-            await fetch(base + '/auriga/local-login/assets/' + file, {
+            await fetch(base + '/auriga/shell-ui/' + file, {
               headers: { cookie: nativeCookie },
             })
           ).status,
           200,
         );
-      const status = await fetch(base + '/auriga/local-login/status', {
+      const status = await fetch(base + '/auriga/shell/status', {
           headers: { cookie: nativeCookie },
         }),
         state = await status.json();
@@ -287,7 +297,7 @@ test(
       assert.equal(typeof state.csrf, 'string');
       assert.equal(
         (
-          await fetch(base + '/auriga/local-login/status', {
+          await fetch(base + '/auriga/shell/status', {
             headers: {
               cookie: nativeCookie,
               origin: 'https://other.example.com',
@@ -296,15 +306,15 @@ test(
         ).status,
         403,
       );
-      const cookie =
-        nativeCookie + '; ' + status.headers.get('set-cookie').split(';')[0];
-      const noCsrf = await fetch(base + '/auriga/local-login/login', {
+      const cookie = nativeCookie;
+      assert.equal(status.headers.has('set-cookie'), false);
+      const noCsrf = await fetch(base + '/auriga/shell/command', {
         method: 'POST',
         headers: { cookie, origin: base, 'content-type': 'application/json' },
-        body: '{"action":"begin"}',
+        body: '{"action":"open_login"}',
       });
       assert.equal(noCsrf.status, 403);
-      const forged = await fetch(base + '/auriga/local-login/login', {
+      const forged = await fetch(base + '/auriga/shell/command', {
         method: 'POST',
         headers: {
           cookie,
@@ -315,8 +325,15 @@ test(
         body: '{"action":"complete","actor":"alice"}',
       });
       assert.equal(forged.status, 400);
-      const still = await fetch(base + '/api/', { headers: { cookie } });
-      assert.equal(still.status, 401);
+      const still = await fetch(base + '/auriga/shell/status', {
+        headers: { cookie },
+      });
+      assert.equal(still.status, 200);
+      assert.equal((await still.json()).loggedIn, false);
+      assert.equal(
+        (await fetch(base + '/api/test-owner', { headers: { cookie } })).status,
+        200,
+      );
       stop();
       console.log(
         'DSH030_NATIVE_GATE_PASS: real native cookie + Desk HTTP/assets/CSRF/forged complete denied; no IAM success simulated',

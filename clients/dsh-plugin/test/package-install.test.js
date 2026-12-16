@@ -182,6 +182,12 @@ async function checkRoutes(ctx, base) {
   });
   assert.equal(exchange.status, 303);
   const cookie = exchange.headers.get('set-cookie').split(';')[0];
+  const admitted = ctx.connection.admit({
+    method: 'GET',
+    url: '/auriga/bootstrap',
+    headers: { host: new URL(base).host, cookie },
+  });
+  assert.equal(admitted.peer?.principal?.kind, 'owner');
   const bootstrap = await fetch(base + '/auriga/bootstrap', {
     headers: { cookie },
   });
