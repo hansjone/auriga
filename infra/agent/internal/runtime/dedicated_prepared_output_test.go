@@ -132,6 +132,6 @@ func TestDedicatedPreparedOutputHasClosedAuthority(t *testing.T) {
 		if _, err = agentruntime.VerifyDedicatedPrepared(root, meta, filepath.Join(root, "output"), view, current.IntentDigest, current.AttemptID, current.ImageID); err != nil {
 			t.Fatal("actual public SDK output rejected by Go Agent", err)
 		}
-		t.Log("PASS actual Go-rendered helper → real rc.3 SDK/profile/bundle → closed Go Agent readback")
+		t.Log("PASS actual Go-rendered helper → real 0.3.0-rc.2 SDK/profile/bundle → closed Go Agent readback")
 	}
 }

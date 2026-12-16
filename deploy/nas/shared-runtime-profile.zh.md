@@ -17,7 +17,7 @@ Auriga browser 行使用唯一精确的 `file:///opt/auriga-dsh/src/shared-brows
 
 ## 服务闭包与权限
 
-配方显式包含会话投影、JSONL 持久化与查询、JSON storage/domain/cache、working-directory、AgentLoop、空的受控 Agent preset 和默认模型。空 preset 的 `plugins: []` 防止标准 preset 再加载工具。`shell-env` 仅注册每次执行的环境贡献者，不启动 Shell。`commands` 也仅是被动 registry。
+配方显式包含会话投影、JSONL 持久化、SQLite 会话查询、JSON storage/domain/cache、working-directory、AgentLoop、空的受控 Agent preset 和默认模型。默认 `auriga-shared` 预设使用 `plugins: []`。其余四个可选预设仅允许配方列出的受控插件。`shell-env` 仅注册每次执行的环境贡献者，不启动 Shell。`commands` 也仅是被动 registry。
 
 原生 SessionController 的文件与技能子插件要求 `fileReferences`、`connection`、`attachments`；WorkspaceController 无条件装载的 DirectoryPicker 子插件要求 `directoryPicker`。这里选用公开 browse provider，不加载原生系统文件对话框。服务存在不赋予成员任意全局目录、文件、凭据或工作区管理权限；共享浏览器和 Host 仍按本人会话及有限 RPC/action 授权。
 
@@ -29,7 +29,7 @@ Auriga browser 行使用唯一精确的 `file:///opt/auriga-dsh/src/shared-brows
 
 示例中的 webserver 回环地址和端口由现有受信 renderer 替换为池的受控监听地址与分配端口。`shared-ports.configFile` 中的示例 UUID 也由 renderer 替换；示例文件不含密钥。
 
-默认模型示例为 `gpt-6.1-sol`，必须与安装方的 `shared-host.json` 模型路由一致。平台技能只从容器只读挂载 `/run/auriga/skills-active/current` 读取，禁止追加主机目录、用户根、项目技能或 preset 内嵌插件。会话与 storage 写入已有 `/home/dsh/.host`，不新增绕过既有硬配额的成员目录。
+默认模型示例为 `gpt-6.1-sol`，必须与安装方的 `shared-host.json` 模型路由一致。平台技能只从容器只读挂载 `/run/auriga/skills-active/current` 读取，禁止追加主机目录、用户根、项目技能或未经批准的 preset 内嵌插件。会话与 storage 写入已有 `/home/dsh/.host`，不新增绕过既有硬配额的成员目录。
 
 ## 验证范围
 
@@ -39,4 +39,4 @@ Auriga browser 行使用唯一精确的 `file:///opt/auriga-dsh/src/shared-brows
 
 ## DSH 0.3.0-rc.2 装配
 
-共享模板由 70 个公开 SDK 包、5 行预设（其中 4 行复用预设包）和 3 行 Auriga 组件组成，共 77 行。挂载 Session Store、持久化 Session Data 和原生工具注册表，保留 JSONL 存储。模型目录读取只授权 `models/catalog`。成员入口由 Auriga 验签并绑定当前 Peer，不加载上游所有者令牌插件。
+共享模板由 74 行 SDK 组件（70 个公开包，其中 5 行使用同一个预设包）和 3 行 Auriga 组件组成，共 77 行。挂载 Session Store、持久化 Session Data 和原生工具注册表，保留 JSONL 存储。模型目录读取只授权 `models/catalog`。成员入口由 Auriga 验签并绑定当前 Peer，不加载上游所有者令牌插件。
