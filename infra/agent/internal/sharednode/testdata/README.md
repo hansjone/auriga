@@ -38,7 +38,7 @@ node --max-old-space-size=512 infra/agent/internal/sharednode/testdata/lookup-ho
 Node 只用临时 Ed25519 密钥签合成入口票据，真实签名校验仍由生产 runtime 执行。
 测试专用的本地 socket 桥接 Go loopback HTTP server，Windows 用 named pipe、Linux 用 Unix socket。
 测试结束关闭桥接及子进程、清理合成 token 和 socket 目录，不保留常驻服务。
-`assertProfile` 与 Host 注册接口是组件 fixture，**此结果不是完整 rc.3 loader、真实 DSH、Linux 内核配额或最终 READY 的证明**。
+`assertProfile` 与 Host 注册接口是组件 fixture，**此结果不是完整 0.3.0-rc.2 loader、真实 DSH、Linux 内核配额或最终 READY 的证明**。
 
 Go 的默认回归不依赖 Node；可以单独运行：
 

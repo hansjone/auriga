@@ -29,7 +29,7 @@ SDK root 环境变量只供测试定位已批准包，生产 launcher 无此配�
 只接受配置路径。Node renderer 写入固定只读 `pool-entry.yml` 空数组，launcher
 在真实 boot 前把经过完整 Go 允许表的逻辑 profile 用固定 SDK normalizer 转换，
 经 `[{insert: normalizedRows}]` 交给公开 boot，继续传第五参数
-`file:///opt/dsh/package.json`。测试对真实公开 `composeEntries` 核对最终完整 60 行，
+`file:///opt/dsh/package.json`。测试对真实公开 `composeEntries` 核对最终完整 77 行，
 避免误把数组塞给路径参数，或只检查转换却实际启动裸包。
 
 测试的 boot 是参数观察边界，仅提供 launcher 原有的 `profileContext`/`appReady`

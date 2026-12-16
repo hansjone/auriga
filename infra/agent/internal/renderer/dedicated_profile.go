@@ -16,6 +16,7 @@ import (
 )
 
 const DedicatedModule = "file:///opt/auriga-dsh/src/dedicated/plugin.js"
+const DedicatedBaselineRows = 94
 const DedicatedBaselineDigest = "sha256:d4847f658d85f88bbaa112da25a0bdc518ddf0d9b5a360f8ecf3f5685576916c"
 
 //go:embed dedicated_prepare.mjs
@@ -193,8 +194,8 @@ func ValidateDedicatedPoolProfile(raw []byte) error {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return fmt.Errorf("multiple dedicated profile documents")
 	}
-	if len(closed) != 94 {
-		return fmt.Errorf("complete dedicated profile requires 94 rows")
+	if len(closed) != DedicatedBaselineRows {
+		return fmt.Errorf("complete dedicated profile requires %d rows", DedicatedBaselineRows)
 	}
 	var rows []map[string]any
 	if err := yaml.Unmarshal(raw, &rows); err != nil {
