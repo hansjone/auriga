@@ -1,4 +1,9 @@
-import { isApiError, type IAMComponents, type IAMPaths } from '@auriga/shared';
+import {
+  ApiError,
+  isApiError,
+  type IAMComponents,
+  type IAMPaths,
+} from '@auriga/shared';
 import { apiClient } from '../api';
 export type AdminDevice = IAMComponents['schemas']['AdminDevicesDevice'];
 const base = '/api/iam/v1/admin/devices';
@@ -36,16 +41,30 @@ export const devicesApi = {
       if (
         !acknowledged ||
         !previous ||
+        previous.systemAddress ||
         (isApiError(error) && [401, 403].includes(error.status))
       )
         throw error;
       return {
         ...previous,
-        systemAddress: undefined,
         status: 'revoked',
         online: 'unknown',
         disconnectStatus: 'pending',
       };
+    }
+    // A concurrent sign-in moves the node off the old login. Retirement
+    // leaves the same node on that login as a tombstone.
+    if (
+      previous?.systemAddress &&
+      (!previous.networkNode ||
+        device.networkNode !== previous.networkNode ||
+        device.systemAddress)
+    ) {
+      throw new ApiError({
+        status: 409,
+        code: 'common.conflict',
+        title: 'Address retirement not confirmed',
+      });
     }
     if (device.status !== 'revoked' || device.systemAddress)
       throw new Error('Revocation not confirmed');

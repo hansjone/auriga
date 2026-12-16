@@ -85,6 +85,43 @@ describe('devices API', () => {
     );
     vi.restoreAllMocks();
   });
+  it('requires the same node after retirement, even when the old login was already revoked', async () => {
+    const prior = {
+      ...device,
+      status: 'revoked' as const,
+      networkNode: '18',
+      systemAddress: 'aur1:1.12.0',
+    };
+    vi.spyOn(apiClient, 'delete').mockResolvedValue(undefined);
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockResolvedValue({ ...device, status: 'revoked' });
+    await expect(devicesApi.revoke(device.id, prior)).rejects.toMatchObject({
+      status: 409,
+    });
+    get.mockResolvedValue({
+      ...prior,
+      systemAddress: undefined,
+      online: 'offline',
+    });
+    await expect(devicesApi.revoke(device.id, prior)).resolves.toMatchObject({
+      networkNode: '18',
+      status: 'revoked',
+    });
+    vi.restoreAllMocks();
+  });
+  it('requires read-back for address retirement after an acknowledged delete', async () => {
+    vi.spyOn(apiClient, 'delete').mockResolvedValue(undefined);
+    vi.spyOn(apiClient, 'get').mockRejectedValue(new Error('unavailable'));
+    await expect(
+      devicesApi.revoke(device.id, {
+        ...device,
+        networkNode: '18',
+        systemAddress: 'aur1:1.12.0',
+      }),
+    ).rejects.toThrow('unavailable');
+    vi.restoreAllMocks();
+  });
   it('encodes filters and reads back after revoke', async () => {
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({
       id: 'device',
