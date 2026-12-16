@@ -504,11 +504,7 @@ test('native resource mutation and unknown session endpoints fail before Gateway
     await assert.rejects(f.host.call(row, request(endpoint, {}), signal), {
       code: 'common.forbidden',
     });
-  for (const endpoint of [
-    'session/fork',
-    'session/restore',
-    'session/unknown',
-  ])
+  for (const endpoint of ['session/fork', 'session/restore', 'session/unknown'])
     await assert.rejects(f.host.call(row, request(endpoint, {}), signal));
   f.state.binding = { ...f.binding, epoch: 2 };
   await assert.rejects(f.host.check(row));

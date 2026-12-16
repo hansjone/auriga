@@ -27,9 +27,7 @@ export interface Message {
 }
 export interface NativeContext {
   sessionQuery: {
-    readSession(
-      id: string,
-    ): Promise<{
+    readSession(id: string): Promise<{
       session: Header;
       events: readonly Event[];
       inheritedEventCount: number;
