@@ -14,6 +14,10 @@ const inputs = (data) =>
 
 test('desktop, Linux, public test hosts and source release use the same DSH baseline', () => {
   const desktop = read('../../../clients/installer/upstream.json');
+  const build = read('../../../scripts/client-release/build-node.json');
+  assert.equal(build.version, desktop.node);
+  assert.equal(build.winX64ZipSha256, desktop.nodeWinX64Sha256);
+  assert.equal(build.linuxX64TarSha256, desktop.nodeLinuxX64Sha256);
   assert.equal(pin.dshVersion, desktop.dsh);
   assert.equal(pin.nodeVersion, desktop.node);
   assert.equal(
