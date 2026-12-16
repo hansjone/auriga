@@ -49,6 +49,7 @@ const manager = {
   async setPluginEnabled(name, enabled) {
     bundles.set(name, enabled);
   },
+  async updateBundle() {},
   async removeBundle(name) {
     bundles.delete(name);
   },
@@ -57,6 +58,7 @@ governPlugins({ effect() {} }, manager, policy);
 await assert.rejects(manager.setBundleEnabled(plugin.name, false), /资源目录/);
 await assert.rejects(manager.setPluginEnabled(plugin.name, false), /资源目录/);
 await assert.rejects(manager.removeBundle(plugin.name), /资源目录/);
+await assert.rejects(manager.updateBundle(plugin.name, '2.0.0'), /资源目录/);
 console.log(
   JSON.stringify({
     privateOnly: false,

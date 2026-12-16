@@ -494,7 +494,17 @@ test('native resource mutation and unknown session endpoints fail before Gateway
     signal = new AbortController().signal;
   for (const endpoint of [
     'pluginManager/installBundle',
+    'pluginManager/updateBundle',
+    'pluginManager/cancelInstall',
     'pluginManager/setBundleEnabled',
+    'pluginManager/removeBundle',
+    'pluginManager/setPluginEnabled',
+    'pluginManager/setVersionExemption',
+  ])
+    await assert.rejects(f.host.call(row, request(endpoint, {}), signal), {
+      code: 'common.forbidden',
+    });
+  for (const endpoint of [
     'session/fork',
     'session/restore',
     'session/unknown',

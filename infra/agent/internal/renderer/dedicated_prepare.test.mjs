@@ -372,7 +372,7 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   const proof = await prepare();
   assert.deepEqual(proof.startedBundles, [name]);
   const rows = JSON.parse(fs.readFileSync(map(p.output + '/config.json')));
-  assert.equal(rows.length, 84);
+  assert.equal(rows.length, 95);
   const resource = rows.find((row) => row.id === 'approved-resource');
   assert.equal(resource.config.value, 'home');
   assert.equal(resource.name, 'file://' + unmap(join(packageDir, 'index.js')));
@@ -417,8 +417,8 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
     '@deepseek-ai/dsh-plan-mode',
   );
   assert.equal(
-    delegation.config.find((entry) => entry.id === 'tool-subagent-list-agents').name,
-    '@deepseek-ai/dsh-tool-subagent-control/list-agents',
+    delegation.config.find((entry) => entry.id === 'tool-subagent-control').name,
+    '@deepseek-ai/dsh-tool-subagent-control',
   );
   assert.equal(row('settings-controller').name, '@deepseek-ai/dsh-api-settings-controller');
   assert.equal(row('ui-settings-models').name, '@deepseek-ai/dsh-client-ui-settings-models');
@@ -446,7 +446,14 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   assert.equal(lastContext.packageManager.args[0], p.pnpm);
   assert.ok(lastContext.packageManager.args.includes('--offline'));
   assert.ok(lastContext.packageManager.args.includes('--ignore-scripts'));
+  assert.equal(lastContext.overlayPaths.length, 1);
+  const [overlayPath] = lastContext.overlayPaths;
+  if (process.platform === 'linux') {
+    assert.match(overlayPath, /^\/proc\/self\/fd\/\d+$/);
+    assert.equal(fs.statSync(overlayPath).nlink, 0);
+  }
   await signals.get('SIGTERM')();
+  assert.equal(fs.existsSync(overlayPath), false);
   // Keep a known-good output for the optional actual Go readback command.
 });
 
