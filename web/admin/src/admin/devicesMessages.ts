@@ -21,12 +21,16 @@
   devicesRevoked: '已撤销',
   devicesNative: '客户端登录',
   devicesManual: '手动授权',
+  devicesAddress: 'DSH 系统地址',
+  devicesCopy: '复制',
+  devicesCopied: '已复制',
   devicesNode: '网络节点',
   devicesRevoke: '撤销接入',
   devicesRevokeConfirm: '撤销 {name} 的接入？该终端凭据将失效。',
   devicesSaved: '已读回：终端接入已撤销。',
   devicesRevokedAt: '撤销时间',
-  devicesTelemetry: '在线状态来自连接快照；监控不可用时显示状态未知。',
+  devicesTelemetry:
+    '消息网络 · 在线终端排在前面。刷新可查看最新连接状态，监控不可用时显示状态未知。',
 };
 export const devicesEn = {
   devicesTitle: 'Field terminals',
@@ -52,6 +56,9 @@ export const devicesEn = {
   devicesRevoked: 'Revoked',
   devicesNative: 'Client login',
   devicesManual: 'Manual authorization',
+  devicesAddress: 'DSH system address',
+  devicesCopy: 'Copy',
+  devicesCopied: 'Copied',
   devicesNode: 'Network node',
   devicesRevoke: 'Revoke access',
   devicesRevokeConfirm:
@@ -59,5 +66,5 @@ export const devicesEn = {
   devicesSaved: 'Read back: terminal access revoked.',
   devicesRevokedAt: 'Revoked at',
   devicesTelemetry:
-    'Online status comes from the current connection snapshot; monitoring outages show status unknown.',
+    'Message network · Online terminals appear first. Refresh for current connections. Status is unknown when monitoring is unavailable.',
 };

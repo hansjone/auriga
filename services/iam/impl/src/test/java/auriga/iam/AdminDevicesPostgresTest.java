@@ -100,11 +100,11 @@ class AdminDevicesPostgresTest {
               () -> {
                 store
                     .networkJdbc()
-                    .update("INSERT INTO iam.network_realm(tenant_id,realm) VALUES (?,1)", tenant);
+                    .update("INSERT INTO iam.network_realm(tenant_id,realm) VALUES (?,26)", tenant);
                 store
                     .networkJdbc()
                     .update(
-                        "INSERT INTO iam.network_node(tenant_id,node,account_id,device_id) VALUES (?,1,?,?)",
+                        "INSERT INTO iam.network_node(tenant_id,node,account_id,device_id) VALUES (?,18446744073709551615,?,?)",
                         tenant,
                         account,
                         UUID.fromString(id));
@@ -113,7 +113,12 @@ class AdminDevicesPostgresTest {
           assertEquals(1, devices.list(null, "unknown").path("items").size());
           assertEquals(1, devices.list("alice", null).path("items").size());
           assertEquals(0, devices.list(null, "online").path("items").size());
-          assertEquals("1", devices.get(id).path("networkNode").asString());
+          assertEquals("18446744073709551615", devices.get(id).path("networkNode").asString());
+          assertEquals(
+              "aur1:1a.ffffffffffffffff.0", devices.get(id).path("systemAddress").asString());
+          assertEquals(
+              "aur1:1a.ffffffffffffffff.0",
+              devices.list("alice", null).path("items").get(0).path("systemAddress").asString());
           store.tx(
               () ->
                   store.insert(
@@ -137,6 +142,7 @@ class AdminDevicesPostgresTest {
           assertEquals("active", devices.get(id).path("status").asString());
           assertEquals("revoked", devices.revoke(id).path("status").asString());
           assertEquals(1, devices.connectionBindings().path("items").size());
+          assertFalse(devices.get(id).has("systemAddress"));
           assertTrue(store.tx(() -> store.get("device", id, false)).path("revoked").asBoolean());
           assertTrue(
               store.tx(

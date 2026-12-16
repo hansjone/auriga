@@ -53,7 +53,9 @@ const {
   write: 'iam.network.manage',
   list: async () => {
     const result = await devicesApi.list(member.value, online.value);
-    return { items: result.items };
+    const rank = (d: AdminDevice) =>
+      d.online === 'online' ? 0 : d.status === 'revoked' ? 2 : 1;
+    return { items: [...result.items].sort((a, b) => rank(a) - rank(b)) };
   },
   detail: (device) => devicesApi.get(device.id),
   t,
@@ -214,9 +216,6 @@ onMounted(() => void load());
             <AdminCopyableId v-else :value="row.accountId" compact />
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesMode')" width="120">
-          <template #default="{ row }">{{ mode(row as AdminDevice) }}</template>
-        </ElTableColumn>
         <ElTableColumn
           :label="t('devicesOnline')"
           width="120"
@@ -228,6 +227,25 @@ onMounted(() => void load());
               :tone="onlineTone(row.online)"
             />
           </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('devicesAddress')" min-width="215">
+          <template #default="{ row }">
+            <span
+              v-if="row.systemAddress && row.status === 'active'"
+              @click.stop
+            >
+              <AdminCopyableId
+                :key="row.systemAddress"
+                :value="row.systemAddress"
+                :copy-label="t('devicesCopy')"
+                :copied-label="t('devicesCopied')"
+              />
+            </span>
+            <template v-else>—</template>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="t('devicesMode')" width="120">
+          <template #default="{ row }">{{ mode(row as AdminDevice) }}</template>
         </ElTableColumn>
         <ElTableColumn :label="t('devicesActivity')" min-width="150">
           <template #default="{ row }">
@@ -331,6 +349,17 @@ onMounted(() => void load());
             />
             <template v-else>{{ t('unknown') }}</template>
           </dd>
+          <dt>{{ t('devicesAddress') }}</dt>
+          <dd class="device-address">
+            <AdminCopyableId
+              v-if="selected.systemAddress && selected.status === 'active'"
+              :key="selected.systemAddress"
+              :value="selected.systemAddress"
+              :copy-label="t('devicesCopy')"
+              :copied-label="t('devicesCopied')"
+            />
+            <template v-else>—</template>
+          </dd>
           <dt>{{ t('devicesNode') }}</dt>
           <dd>{{ selected.networkNode || '—' }}</dd>
           <dt>{{ t('status') }}</dt>
@@ -371,6 +400,10 @@ onMounted(() => void load());
 </template>
 
 <style scoped>
+.device-address :deep(code) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .devices-filter-input {
   width: min(240px, 100%);
 }

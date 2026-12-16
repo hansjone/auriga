@@ -2613,6 +2613,7 @@ components:
         lastHeartbeatAt: { type: string, format: date-time, description: Actual client PING/PONG observed on the edge WSS connection; absent until observed }
         revokedAt: { type: string }
         networkNode: { type: string }
+        systemAddress: { type: string }
         disconnectStatus: { type: string, enum: [pending, confirmed] }
         accessMode: { type: string, enum: [native_tx, manual, unknown] }
         status: { type: string, enum: [active, revoked] }

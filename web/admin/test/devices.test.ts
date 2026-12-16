@@ -233,6 +233,40 @@ describe('field terminals page', () => {
     expect(view.text()).toContain('没有此操作所需权限');
     expect(list).not.toHaveBeenCalled();
   });
+  it('shows online members first and copies the full system address without opening details', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['iam.network.manage'],
+    } as never);
+    const systemAddress = 'aur1:1a.ffffffffffffffff.0';
+    const connected = { ...device, online: 'online' as const, systemAddress };
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({
+      items: [{ ...device, id: 'other', memberName: 'Bob' }, connected],
+    });
+    const get = vi.spyOn(devicesApi, 'get').mockResolvedValue(connected);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      const view = page();
+      await flushPromises();
+      const rows = view.findAll('.el-table__row');
+      expect(rows[0]!.text()).toContain('Alice');
+      expect(rows[0]!.text()).toContain(systemAddress);
+      expect(rows[1]!.text()).not.toContain('aur1:');
+      await rows[0]!.find('.admin-copyable-id__btn').trigger('click');
+      expect(writeText).toHaveBeenCalledWith(systemAddress);
+      expect(get).not.toHaveBeenCalled();
+      await rows[0]!.trigger('click');
+      await flushPromises();
+      expect(view.find('.device-address').text()).toContain(systemAddress);
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
   it('shows real rows and honest unavailable telemetry', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({
       permissions: ['iam.network.manage'],
