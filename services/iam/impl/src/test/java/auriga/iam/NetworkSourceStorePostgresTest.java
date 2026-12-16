@@ -109,6 +109,10 @@ class NetworkSourceStorePostgresTest {
   }
 
   void ingress(NetworkAuthorityConnection c) {
+    ingress(c, device, session);
+  }
+
+  void ingress(NetworkAuthorityConnection c, UUID did, UUID sid) {
     store.insert(
         "network_ingress",
         c.getIngress(),
@@ -118,7 +122,9 @@ class NetworkSourceStorePostgresTest {
             "node",
             c.getNode(),
             "device",
-            device,
+            did,
+            "sessionId",
+            sid,
             "serverId",
             c.getServerId(),
             "clientId",
@@ -198,6 +204,56 @@ class NetworkSourceStorePostgresTest {
 
   static void code(String expected, Runnable action) {
     assertEquals(expected, assertThrows(AurigaException.class, action::run).errorCode().code());
+  }
+
+  @Test
+  void onlyInstallationSuccessorCanContinueExistingSource() {
+    var initial = request("first");
+    var source = register(initial).getSource();
+    var next = connection.toBuilder().setIngress("b".repeat(26)).setClientId("2").build();
+    UUID did = UuidV7.next(), sid = UuidV7.next();
+    tx(
+        () -> {
+          var provider = store.get("session", session.toString(), false).path("providerId");
+          store.insert(
+              "session",
+              sid.toString(),
+              Json.object("accountId", owner, "providerId", provider, "sessionId", sid),
+              clock.instant().plusSeconds(3600));
+          store.insert(
+              "device", did.toString(), Json.object("accountId", owner, "sessionId", sid), null);
+          ingress(next, did, sid);
+          jdbc.update(
+              "UPDATE iam.network_node SET device_id=?,installation_key='test' WHERE tenant_id=?",
+              did,
+              tenant);
+          return null;
+        });
+    var read =
+        GetAgentSourceRequest.newBuilder()
+            .setSourceBinding(source.getSourceBinding())
+            .setConnection(next)
+            .setRegistration(registration)
+            .build();
+    Supplier<IamNetworkSources.View> resumed =
+        () ->
+            tx(
+                () ->
+                    sources.get(
+                        read,
+                        sources.verified(
+                            next, registration, owner, did, sid, clock.instant().plusSeconds(30))));
+    code("common.forbidden", resumed::get);
+    tx(
+        () ->
+            jdbc.update(
+                "INSERT INTO iam.network_previous_device(tenant_id,device_id,node) VALUES(?,?,1)",
+                tenant,
+                device));
+    assertEquals(source, resumed.get().source());
+    assertEquals(next, tx(() -> sources.deliveryEvidence(source.getSourceBinding())).connection());
+    assertEquals(source, register(initial).getSource());
+    code("common.forbidden", () -> get(source));
   }
 
   @Test

@@ -43,6 +43,16 @@ public final class IamNetworkClient {
     }
   }
 
+  NetworkAuthority.RegistrationOutcome registerInstallation(
+      String token, String key, String signature) {
+    limit();
+    try {
+      return authority.registerInstallation(token, key, signature);
+    } catch (UnsupportedOperationException unavailable) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
+  }
+
   public NetworkAuthority.Ticket prepare(String accessToken, String node) {
     limit();
     if (!IamNetworkAuthority.validNumber(node, false))

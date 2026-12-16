@@ -36,7 +36,13 @@ public class IamNetworkClientController {
       HttpServletResponse response) {
     noStore(response);
     validate("network/register.schema.json", body == null ? Json.object() : body);
-    var result = client.register(bearer(request));
+    var result =
+        body != null && body.has("installation")
+            ? client.registerInstallation(
+                bearer(request),
+                body.path("installation").path("publicKey").asString(),
+                body.path("installation").path("signature").asString())
+            : client.register(bearer(request));
     var node = result.identity();
     return new RegisterResultSchema()
         .tenant(auriga.common.context.TenantContext.require())

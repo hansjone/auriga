@@ -225,6 +225,86 @@ class NetworkRegistrationOutcomePostgresTest {
     return json;
   }
 
+  private String proof(java.security.KeyPair pair, String did) throws Exception {
+    var signer = java.security.Signature.getInstance("Ed25519");
+    signer.initSign(pair.getPrivate());
+    signer.update(
+        ("auriga-network-register-v1\n" + tenant + "\n" + did)
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    var encoder = Base64.getUrlEncoder().withoutPadding();
+    var spki = pair.getPublic().getEncoded();
+    return Json.object(
+            "installation",
+            Json.object(
+                "publicKey",
+                encoder.encodeToString(Arrays.copyOfRange(spki, spki.length - 32, spki.length)),
+                "signature",
+                encoder.encodeToString(signer.sign())))
+        .toString();
+  }
+
+  @Test
+  void sameInstallationRebindsOnceAndDisallowsPreviousDevice() throws Exception {
+    var keys = java.security.KeyPairGenerator.getInstance("Ed25519");
+    var pair = keys.generateKeyPair();
+    var legacy = registered(access, "{}");
+    var firstProof = proof(pair, device);
+    var first = registered(access, firstProof);
+    assertEquals(identity(legacy), identity(first));
+    assertFalse(first.path("created").asBoolean());
+    assertEquals(
+        403, postNetwork("register", access, proof(keys.generateKeyPair(), device)).getStatus());
+    var next = login().path("access_token").asString();
+    var did = tokens.verify(next).path("did").asString();
+    assertEquals(403, postNetwork("register", next, firstProof).getStatus());
+    var nextProof = proof(pair, did);
+    var rebound = registered(next, nextProof);
+    assertEquals(first.path("systemAddress"), rebound.path("systemAddress"));
+    assertEquals(did, rebound.path("device").asString());
+    assertFalse(rebound.path("created").asBoolean());
+    assertEquals(rebound, registered(next, nextProof));
+    assertEquals(403, postNetwork("register", access, firstProof).getStatus());
+    assertEquals(403, postNetwork("register", access, "{}").getStatus());
+    var ticket = Json.object("node", first.path("node")).toString();
+    assertEquals(403, postNetwork("tickets", access, ticket).getStatus());
+    assertEquals(200, postNetwork("tickets", next, ticket).getStatus());
+    assertEquals(1, count("network_node"));
+    assertEquals("3", revision());
+  }
+
+  @Test
+  void loginRevocationPreservesAddressButRetiringNodeDoesNot() throws Exception {
+    var keys = java.security.KeyPairGenerator.getInstance("Ed25519");
+    var pair = keys.generateKeyPair();
+    var first = registered(access, proof(pair, device));
+    assertTrue(first.path("created").asBoolean());
+    tx(
+        () -> {
+          sessions.revokeDevice(store.get("device", device, true));
+          return null;
+        });
+    var next = login().path("access_token").asString();
+    var did = tokens.verify(next).path("did").asString();
+    assertEquals(
+        first.path("systemAddress"), registered(next, proof(pair, did)).path("systemAddress"));
+    var other = login().path("access_token").asString();
+    var second =
+        registered(
+            other, proof(keys.generateKeyPair(), tokens.verify(other).path("did").asString()));
+    assertNotEquals(first.path("systemAddress"), second.path("systemAddress"));
+    tx(
+        () ->
+            jdbc.update(
+                "UPDATE iam.network_node SET revoked=true WHERE tenant_id=? AND device_id=?",
+                tenant,
+                UUID.fromString(did)));
+    var fresh = login().path("access_token").asString();
+    var replacement = registered(fresh, proof(pair, tokens.verify(fresh).path("did").asString()));
+    assertTrue(replacement.path("created").asBoolean());
+    assertNotEquals(first.path("systemAddress"), replacement.path("systemAddress"));
+    assertEquals(3, count("network_node"));
+  }
+
   int count(String table) {
     assertTrue(
         Set.of("network_node", "network_ticket", "network_policy_revision", "outbox_event")

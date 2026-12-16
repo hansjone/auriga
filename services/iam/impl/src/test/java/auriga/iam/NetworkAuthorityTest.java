@@ -102,13 +102,13 @@ class NetworkAuthorityTest {
                 throw new AssertionError(e);
               }
             }
-            if (sql.contains("SELECT n.account_id,n.device_id")) {
-              Node n = nodes.get(key("node", args[1].toString()));
+            if (sql.contains("SELECT n.account_id,(n.device_id=? OR EXISTS")) {
+              Node n = nodes.get(key("node", args[3].toString()));
               if (n == null) return List.of();
               var rs = mock(java.sql.ResultSet.class);
               try {
                 when(rs.getObject(1, UUID.class)).thenReturn(UUID.fromString(n.account()));
-                when(rs.getObject(2, UUID.class)).thenReturn(UUID.fromString(n.device()));
+                when(rs.getBoolean(2)).thenReturn(UUID.fromString(n.device()).equals(args[0]));
                 return List.of(mapper.mapRow(rs, 0));
               } catch (java.sql.SQLException e) {
                 throw new AssertionError(e);
