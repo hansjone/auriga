@@ -24,7 +24,7 @@ type UnifiedPackagePage struct {
 	CategoryOptions []CatalogCategoryOption `json:"categoryOptions,omitempty"`
 	Items           []UnifiedPackage        `json:"items"`
 	NextCursor      *string                 `json:"nextCursor,omitempty"`
-	// Total matching packages when page mode is used.
+	// Total matching packages in page mode or an administrator cursor window.
 	Total                *int32                        `json:"total,omitempty"`
 	TagOptions           *UnifiedPackagePageTagOptions `json:"tagOptions,omitempty"`
 	AdditionalProperties map[string]interface{}

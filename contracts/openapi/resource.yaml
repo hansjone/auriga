@@ -12657,6 +12657,46 @@
               "minLength": 1,
               "maxLength": 2048
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "plugin",
+                "skill",
+                "tool"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tenant",
+                "member",
+                "group",
+                "instance"
+              ]
+            }
+          },
+          {
+            "name": "installationMode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "required",
+                "default",
+                "optional"
+              ]
+            }
           }
         ],
         "responses": {
@@ -19426,7 +19466,7 @@
           "total": {
             "type": "integer",
             "minimum": 0,
-            "description": "Total matching packages when page mode is used."
+            "description": "Total matching packages in page mode or an administrator cursor window."
           },
           "tagOptions": {
             "type": "object",
@@ -19469,6 +19509,11 @@
             },
             "minItems": 0,
             "maxItems": 200
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "nextCursor": {
             "type": "string",
@@ -19814,6 +19859,11 @@
             },
             "minItems": 0,
             "maxItems": 200
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "nextCursor": {
             "type": "string",

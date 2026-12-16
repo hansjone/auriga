@@ -619,6 +619,11 @@
           },
           "maxItems": 200
         },
+        "total": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
+        },
         "nextCursor": {
           "type": "string",
           "minLength": 1,
@@ -1738,6 +1743,11 @@
             "$ref": "#/$defs/UnifiedAssignment"
           },
           "maxItems": 200
+        },
+        "total": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
         },
         "nextCursor": {
           "type": "string",

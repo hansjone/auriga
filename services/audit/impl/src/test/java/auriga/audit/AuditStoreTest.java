@@ -61,22 +61,22 @@ class AuditStoreTest {
                   store.query(
                       null, null, "alice", "org.member.update", "success", "", null, 2, false);
               assertThat(page.items()).hasSize(2);
+              assertThat(page.total()).isEqualTo(3);
               assertThat(page.nextCursor()).isNotNull();
               assertThat(page.items().toString()).doesNotContain("hidden");
-              assertThat(
-                      store
-                          .query(
-                              null,
-                              null,
-                              "alice",
-                              "org.member.update",
-                              "success",
-                              "",
-                              page.nextCursor(),
-                              2,
-                              false)
-                          .items())
-                  .hasSize(1);
+              var last =
+                  store.query(
+                      null,
+                      null,
+                      "alice",
+                      "org.member.update",
+                      "success",
+                      "",
+                      page.nextCursor(),
+                      2,
+                      false);
+              assertThat(last.items()).hasSize(1);
+              assertThat(last.total()).isEqualTo(3);
               assertThat(
                       store
                           .query(
@@ -105,6 +105,20 @@ class AuditStoreTest {
                               false)
                           .items())
                   .hasSize(1);
+              assertThat(
+                      store
+                          .query(
+                              null,
+                              null,
+                              "alice",
+                              "org.member.update",
+                              "denied",
+                              "",
+                              null,
+                              2,
+                              false)
+                          .total())
+                  .isZero();
               assertThatThrownBy(
                       () -> store.query(now, now.minusSeconds(1), "", "", "", "", null, 1, false))
                   .isInstanceOf(IllegalArgumentException.class);

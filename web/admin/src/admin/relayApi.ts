@@ -101,7 +101,7 @@ export function createRelayApi(client: ApiClient) {
     ) => {
       const query = new URLSearchParams({ [kind]: value, limit: '50' });
       if (cursor) query.set('cursor', cursor);
-      return client.get<S['UsagePage']>(base + '/logs?' + query, {
+      return client.get<S['RelayUsagePage']>(base + '/logs?' + query, {
         cache: 'no-store',
         signal,
       });

@@ -4049,7 +4049,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/UsagePage"
+                  "$ref": "#/components/schemas/RelayUsagePage"
                 }
               }
             }
@@ -4926,6 +4926,30 @@
               "$ref": "#/components/schemas/Usage"
             },
             "maxItems": 200
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "RelayUsagePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Usage"
+            },
+            "maxItems": 200
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           },
           "nextCursor": {
             "type": "string"

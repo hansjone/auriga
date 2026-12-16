@@ -23,11 +23,12 @@ it('lists, filters, pages and opens structured details', async () => {
   } as Awaited<ReturnType<typeof adminApi.membership>>);
   const list = vi
     .spyOn(auditApi, 'list')
-    .mockResolvedValue({ items: [row], nextCursor: 'next' });
+    .mockResolvedValue({ items: [row], nextCursor: 'next', total: 51 });
   vi.spyOn(auditApi, 'detail').mockResolvedValue(row);
   const w = mountView();
   await flushPromises();
   expect(w.text()).toContain('alice');
+  expect(w.text()).toContain('共 51 条 · 共 2 页');
   await w.get('[data-next]').trigger('click');
   await flushPromises();
   expect(list.mock.calls.at(-1)?.[1]).toBe('next');

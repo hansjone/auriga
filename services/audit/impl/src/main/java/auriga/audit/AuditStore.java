@@ -45,7 +45,7 @@ public class AuditStore implements auriga.audit.api.UacAuditEvents {
     tx = new TransactionTemplate(new JdbcTransactionManager(ds));
   }
 
-  public record Page(List<JsonNode> items, String nextCursor) {}
+  public record Page(List<JsonNode> items, String nextCursor, long total) {}
 
   public void accept(ReceivedEvent e) {
     if (!"audit.recorded".equals(e.type()) || e.time() == null)
@@ -159,7 +159,9 @@ public class AuditStore implements auriga.audit.api.UacAuditEvents {
           jdbc.queryForObject(
               "SELECT set_config('auriga.audit_admin_read', 'true', true)", String.class);
           var args = new ArrayList<Object>();
-          var sql = new StringBuilder("SELECT payload::text FROM audit.event WHERE true");
+          var sql =
+              new StringBuilder(
+                  "WITH matched AS NOT MATERIALIZED (SELECT payload,occurred_at,id FROM audit.event WHERE true");
           if (from != null) {
             sql.append(" AND occurred_at>=?");
             args.add(Timestamp.from(from));
@@ -181,6 +183,8 @@ public class AuditStore implements auriga.audit.api.UacAuditEvents {
             sql.append(" AND strpos(lower(payload::text),lower(?))>0");
             args.add(q);
           }
+          // Count the full filter in the same snapshot, before applying the page boundary.
+          sql.append("), page AS (SELECT * FROM matched WHERE true");
           if (cursor != null && !cursor.isEmpty()) {
             try {
               var parts =
@@ -194,10 +198,21 @@ public class AuditStore implements auriga.audit.api.UacAuditEvents {
               throw new IllegalArgumentException("Invalid cursor", ex);
             }
           }
-          sql.append(" ORDER BY occurred_at DESC,id DESC LIMIT ?");
+          sql.append(
+              " ORDER BY occurred_at DESC,id DESC LIMIT ?) SELECT page.payload::text,counts.n FROM (");
+          sql.append(export ? "SELECT 0 AS n" : "SELECT count(*) AS n FROM matched");
+          sql.append(") counts LEFT JOIN page ON true ORDER BY page.occurred_at DESC,page.id DESC");
           args.add(limit + 1);
-          var rows =
-              jdbc.query(sql.toString(), (rs, n) -> json.readTree(rs.getString(1)), args.toArray());
+          record Row(JsonNode event, long total) {}
+          var resultRows =
+              jdbc.query(
+                  sql.toString(),
+                  (rs, n) -> {
+                    String payload = rs.getString(1);
+                    return new Row(payload == null ? null : json.readTree(payload), rs.getLong(2));
+                  },
+                  args.toArray());
+          var rows = resultRows.stream().map(Row::event).filter(Objects::nonNull).toList();
           String next = null;
           if (rows.size() > limit) {
             if (export)
@@ -212,7 +227,8 @@ public class AuditStore implements auriga.audit.api.UacAuditEvents {
                             .getBytes(StandardCharsets.UTF_8));
           }
           recordAccess(export ? "audit.events.export" : "audit.events.query");
-          return new Page(List.copyOf(rows), next);
+          return new Page(
+              List.copyOf(rows), next, export ? rows.size() : resultRows.getFirst().total());
         });
   }
 

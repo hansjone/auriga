@@ -997,36 +997,53 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
   }
 
   public JsonNode assignments(AurigaPrincipal actor, int limit, String cursor) {
-    if (limit < 1 || limit > 200) throw invalid();
+    return assignments(actor, limit, cursor, null, null, null);
+  }
+
+  public JsonNode assignments(
+      AurigaPrincipal actor, int limit, String cursor, String kind, String scope, String mode) {
+    if (limit < 1
+        || limit > 200
+        || kind != null && !Set.of("plugin", "skill", "tool").contains(kind)
+        || scope != null && !Set.of("tenant", "member", "group", "instance").contains(scope)
+        || mode != null && !Set.of("required", "default", "optional").contains(mode))
+      throw invalid();
     var reader = access.administrator(actor, "resource.distributions.manage");
+    String key = "catalog/assignments";
+    String cursorScope =
+        kind == null && scope == null && mode == null
+            ? key
+            : key + "/" + kind + "/" + scope + "/" + mode;
     return tx.write(
         () -> {
           String authorized =
               " FROM resource.catalog_assignment a JOIN resource.catalog_package p ON p.tenant_id=a.tenant_id AND p.id=a.package_id WHERE a.tenant_id=:tenant"
-                  + catalog.visible(reader);
-          var position = cursors.decode(cursor, reader, "catalog/assignments", limit);
+                  + catalog.visible(reader)
+                  + (kind == null ? "" : " AND p.kind=:kind")
+                  + (scope == null ? "" : " AND a.scope=:scope")
+                  + (mode == null ? "" : " AND a.installation_mode=:mode");
+          var args = catalog.args(reader, "kind", kind, "scope", scope, "mode", mode);
+          var position = cursors.decode(cursor, reader, cursorScope, limit);
           if (position == null) {
-            var top =
-                db.rows(
-                    "SELECT a.id" + authorized + " ORDER BY a.id DESC LIMIT 1",
-                    catalog.args(reader));
+            var top = db.rows("SELECT a.id" + authorized + " ORDER BY a.id DESC LIMIT 1", args);
             position =
                 cursors.initial(top.isEmpty() ? new UUID(0, 0) : (UUID) top.getFirst().get("id"));
           }
+          args.put("after", position.after());
+          args.put("ceiling", position.ceiling());
+          args.put("limit", limit + 1);
           var rows =
               db.rows(
                   "SELECT a.*"
                       + authorized
                       + " AND a.id>:after AND a.id<=:ceiling ORDER BY a.id LIMIT :limit",
-                  catalog.args(
-                      reader,
-                      "after",
-                      position.after(),
-                      "ceiling",
-                      position.ceiling(),
-                      "limit",
-                      limit + 1));
+                  args);
           var result = JSON.createObjectNode();
+          result.put(
+              "total",
+              number(
+                  db.row("SELECT COUNT(*) AS total" + authorized + " AND a.id<=:ceiling", args),
+                  "total"));
           var items = result.putArray("items");
           for (var row : rows.subList(0, Math.min(limit, rows.size())))
             items.add(assignments.view(reader, row));
@@ -1035,7 +1052,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
                 "nextCursor",
                 cursors.encode(
                     reader,
-                    "catalog/assignments",
+                    cursorScope,
                     limit,
                     new ResourceCursor.Position(
                         (UUID) rows.get(limit - 1).get("id"),
@@ -1475,6 +1492,17 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
                       + " AND id>:after AND id<=:ceiling ORDER BY id LIMIT :limit",
                   a);
           var n = JSON.createObjectNode();
+          if (distribution)
+            n.put(
+                "total",
+                number(
+                    db.row(
+                        "SELECT COUNT(*) AS total FROM resource."
+                            + table
+                            + where
+                            + " AND id<=:ceiling",
+                        a),
+                    "total"));
           var items = n.putArray("items");
           for (var row : rows.subList(0, Math.min(rows.size(), limit)))
             items.add(distribution ? distributionView(r, row) : json(row, "document"));

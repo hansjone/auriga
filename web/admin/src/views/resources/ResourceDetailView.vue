@@ -98,6 +98,7 @@ const fileState = ref<FileState>('idle');
 const error = ref('');
 const previewError = ref('');
 const pageSize = ref(20);
+const total = ref<number>();
 const next = ref<string>();
 const cursor = ref<string>();
 const history = ref<(string | undefined)[]>([]);
@@ -334,11 +335,13 @@ async function loadPackage() {
 
 async function loadVersions(target?: string, direction?: 'next' | 'previous') {
   const e = ++versionEpoch;
+  total.value = undefined;
   versionsLoading.value = true;
   try {
     const page = await api.versions(props.packageId, target, pageSize.value);
     if (!alive || e !== versionEpoch) return;
     versions.value = page.items.filter((v) => v.kind === props.kind);
+    total.value = page.total;
     next.value = page.nextCursor;
     if (direction === 'next') history.value.push(cursor.value);
     if (direction === 'previous') history.value.pop();
@@ -1513,6 +1516,7 @@ onBeforeUnmount(() => {
             :loading="versionsLoading"
             :can-previous="!!history.length"
             :can-next="!!next"
+            :total="total"
             :item-count="versions.length"
             :page="pageIndex"
             :page-size="pageSize"

@@ -138,8 +138,13 @@ public class CatalogDeliveryController {
   @RequiresPermission("resource.distributions.manage")
   @RequiresRecentStepUp
   public ResponseEntity<JsonNode> assignments(
-      @RequestParam(defaultValue = "50") int limit, @RequestParam(required = false) String cursor) {
-    return response(delivery.assignments(actor(), limit, cursor), 200);
+      @RequestParam(defaultValue = "50") int limit,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(required = false) String kind,
+      @RequestParam(required = false) String scope,
+      @RequestParam(required = false) String installationMode) {
+    return response(
+        delivery.assignments(actor(), limit, cursor, kind, scope, installationMode), 200);
   }
 
   @PostMapping("/admin/catalog/distributions")

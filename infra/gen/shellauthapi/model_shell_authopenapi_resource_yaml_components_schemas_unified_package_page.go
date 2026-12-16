@@ -24,7 +24,7 @@ type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePage struct {
 	CategoryOptions []ShellAuthopenapiResourceYamlComponentsSchemasCatalogCategoryOption `json:"categoryOptions,omitempty"`
 	Items           []ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage        `json:"items"`
 	NextCursor      *string                                                              `json:"nextCursor,omitempty"`
-	// Total matching packages when page mode is used.
+	// Total matching packages in page mode or an administrator cursor window.
 	Total                *int32                                                                     `json:"total,omitempty"`
 	TagOptions           *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackagePageTagOptions `json:"tagOptions,omitempty"`
 	AdditionalProperties map[string]interface{}

@@ -31,6 +31,7 @@ const props = withDefaults(
     canPrevious: false,
     canNext: false,
     itemCount: 0,
+    total: undefined,
     page: 1,
     pageSize: 20,
     pageSizeOptions: () => [10, 20, 50, 100],

@@ -100,6 +100,7 @@ const loading = ref(false),
   error = ref(''),
   notice = ref(''),
   verifyNeeded = ref(false);
+const total = ref<number>();
 const next = ref<string>(),
   cursor = ref<string>(),
   history = ref<(string | undefined)[]>([]);
@@ -483,6 +484,7 @@ async function load(target?: string, direction?: 'next' | 'previous') {
   versionHistory.value = [];
   reviews.value = [];
   versions.value = [];
+  total.value = undefined;
   next.value = undefined;
   try {
     const m = await adminApi.membership();
@@ -520,6 +522,7 @@ async function load(target?: string, direction?: 'next' | 'previous') {
       versions.value = (page.items as CatalogVersion[]).filter(
         (v) => v.kind === kind.value,
       );
+    total.value = page.total;
     next.value = page.nextCursor;
     if (direction === 'next') history.value.push(cursor.value);
     if (direction === 'previous') history.value.pop();
@@ -1087,6 +1090,7 @@ onBeforeUnmount(() => {
           :loading="locked || loading"
           :can-previous="!!history.length"
           :can-next="!!next"
+          :total="total"
           :item-count="packages.length"
           :page="pageIndex"
           :page-size="pageSize"
@@ -1200,6 +1204,7 @@ onBeforeUnmount(() => {
           :loading="locked || loading"
           :can-previous="!!history.length"
           :can-next="!!next"
+          :total="total"
           :item-count="reviews.length"
           :page="pageIndex"
           :page-size="pageSize"
@@ -1257,6 +1262,7 @@ onBeforeUnmount(() => {
           :loading="locked || loading"
           :can-previous="!!history.length"
           :can-next="!!next"
+          :total="total"
           :item-count="versions.length"
           :page="pageIndex"
           :page-size="pageSize"

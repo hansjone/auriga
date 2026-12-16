@@ -2447,7 +2447,7 @@
         "total": {
           "type": "integer",
           "minimum": 0,
-          "description": "Total matching packages when page mode is used."
+          "description": "Total matching packages in page mode or an administrator cursor window."
         },
         "tagOptions": {
           "type": "object",
@@ -3373,6 +3373,11 @@
           },
           "minItems": 0,
           "maxItems": 200
+        },
+        "total": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
         },
         "nextCursor": {
           "type": "string",
@@ -6954,6 +6959,11 @@
           },
           "minItems": 0,
           "maxItems": 200
+        },
+        "total": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0
         },
         "nextCursor": {
           "type": "string",

@@ -219,11 +219,21 @@ export const resourceCatalogApi = {
     ),
   distribution: (d: string): ReadResult<CatalogDistribution> =>
     readResource<CatalogDistribution>(`${admin}/distributions/${id(d)}`),
-  assignments: (cursor?: string, limit = 50) =>
-    apiClient.get<S['UnifiedAssignmentPage']>(
-      `${admin}/assignments?${query(cursor, undefined, limit)}`,
+  assignments: (
+    cursor?: string,
+    limit = 50,
+    kind?: CatalogKind,
+    scope?: CatalogAssignment['scope'],
+    installationMode?: CatalogAssignment['installationMode'],
+  ) => {
+    const params = query(cursor, kind, limit);
+    if (scope) params.set('scope', scope);
+    if (installationMode) params.set('installationMode', installationMode);
+    return apiClient.get<S['UnifiedAssignmentPage']>(
+      `${admin}/assignments?${params}`,
       { cache: 'no-store' },
-    ),
+    );
+  },
   assign: (body: S['UnifiedAssignmentInput'], key: string) =>
     apiClient.post<CatalogAssignment>(`${admin}/assignments`, body, {
       headers: headers('"0"', key),

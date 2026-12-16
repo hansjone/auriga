@@ -65,6 +65,7 @@ const advancedOpen = ref(false);
 
 const pageSize = ref(20);
 const cursor = ref<string>();
+const total = ref<number>();
 const next = ref<string>();
 const history = ref<(string | undefined)[]>([]);
 
@@ -199,6 +200,7 @@ async function load(c?: string, direction?: 'next' | 'previous', soft = false) {
     drawerOpen.value = false;
     items.value = [];
   }
+  total.value = undefined;
   next.value = undefined;
   try {
     const page = await api.distributions(c, props.kind, pageSize.value);
@@ -206,6 +208,7 @@ async function load(c?: string, direction?: 'next' | 'previous', soft = false) {
     items.value = page.items.filter((d) =>
       d.selections.some((s) => s.identity.kind === props.kind),
     );
+    total.value = page.total;
     next.value = page.nextCursor;
     if (direction === 'next') history.value.push(cursor.value);
     if (direction === 'previous') history.value.pop();
@@ -562,6 +565,7 @@ onBeforeUnmount(() => {
         :loading="locked || loading"
         :can-previous="!!history.length"
         :can-next="!!next"
+        :total="total"
         :item-count="items.length"
         :page="pageIndex"
         :page-size="pageSize"

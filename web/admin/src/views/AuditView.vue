@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdminPageSummary from '../admin/ui/AdminPageSummary.vue';
 import { onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from '../admin/api';
@@ -22,6 +23,7 @@ const rows = ref<AuditEvent[]>([]),
 const loading = ref(false),
   error = ref(''),
   allowed = ref(false);
+const total = ref<number>();
 const next = ref<string | null>(),
   history = ref<(string | undefined)[]>([]);
 let current: string | undefined,
@@ -32,6 +34,7 @@ const clear = () => {
   version++;
   allowed.value = false;
   rows.value = [];
+  total.value = undefined;
   selected.value = undefined;
   next.value = undefined;
   history.value = [];
@@ -56,6 +59,7 @@ async function check() {
 async function query(cursor?: string, back = false) {
   const id = ++version;
   rows.value = [];
+  total.value = undefined;
   selected.value = undefined;
   error.value = '';
   loading.value = true;
@@ -84,6 +88,7 @@ async function query(cursor?: string, back = false) {
     current = cursor;
     applied = normalized;
     rows.value = page.items;
+    total.value = page.total;
     next.value = page.nextCursor;
   } catch (e) {
     if (alive && id === version) {
@@ -110,6 +115,7 @@ async function detail(row: AuditEvent) {
   } catch (e) {
     if (alive && id === version) {
       rows.value = [];
+      total.value = undefined;
       allowed.value = false;
       error.value =
         e instanceof Error && e.message === 'forbidden'
@@ -144,6 +150,7 @@ async function download() {
         (isApiError(e) && (e.status === 401 || e.status === 403))
       ) {
         rows.value = [];
+        total.value = undefined;
         selected.value = undefined;
         next.value = undefined;
         allowed.value = false;
@@ -254,6 +261,7 @@ onMounted(() => void query());
     </div>
     <p v-if="!loading && !error && !rows.length">{{ t('empty') }}</p>
     <footer>
+      <AdminPageSummary :total="total" :page-size="50" />
       <button :disabled="loading || !history.length" @click="previous">
         {{ t('previous') }}</button
       ><button data-next :disabled="loading || !next" @click="query(next!)">

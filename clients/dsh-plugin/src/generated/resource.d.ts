@@ -2133,7 +2133,7 @@ export interface components {
       categoryOptions?: components['schemas']['CatalogCategoryOption'][];
       items: components['schemas']['UnifiedPackage'][];
       nextCursor?: string;
-      /** @description Total matching packages when page mode is used. */
+      /** @description Total matching packages in page mode or an administrator cursor window. */
       total?: number;
       /** @description Distinct selectable tags across all visible pages of the selected kind and category in page mode, independent of search and the active tag. */
       tagOptions?: {
@@ -2143,6 +2143,8 @@ export interface components {
     };
     UnifiedVersionPage: {
       items: components['schemas']['UnifiedVersion'][];
+      /** Format: int64 */
+      total?: number;
       nextCursor?: string;
     };
     /** @description Read-only server assessment, recalculated on content/permission changes. Publication transaction checks the current assessment and review identities. */
@@ -2223,6 +2225,8 @@ export interface components {
     };
     UnifiedReviewPage: {
       items: components['schemas']['UnifiedReview'][];
+      /** Format: int64 */
+      total?: number;
       nextCursor?: string;
     };
     UnifiedResourceIdentity: {
@@ -2404,6 +2408,8 @@ export interface components {
     };
     UnifiedDistributionPage: {
       items: components['schemas']['UnifiedDistribution'][];
+      /** Format: int64 */
+      total?: number;
       nextCursor?: string;
     };
     UnifiedRenewalInput: {
@@ -2723,6 +2729,8 @@ export interface components {
     };
     UnifiedAssignmentPage: {
       items: components['schemas']['UnifiedAssignment'][];
+      /** Format: int64 */
+      total?: number;
       nextCursor?: string;
     };
     DesktopReleasePreflight: {
@@ -11677,6 +11685,9 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        kind?: 'plugin' | 'skill' | 'tool';
+        scope?: 'tenant' | 'member' | 'group' | 'instance';
+        installationMode?: 'required' | 'default' | 'optional';
       };
       header?: never;
       path?: never;
