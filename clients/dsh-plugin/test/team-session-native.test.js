@@ -141,9 +141,16 @@ test(
     let failBind = false,
       interruptDelivery;
     // Explicit private transport boundary; no IAM/remote Team success is claimed.
-    const platform = {
-      async request(path, { body }) {
-        if (path === '/ai/team/node/bind') {
+    const broker = {
+      async call(operation, { executionContextId, arguments: body }) {
+        const sid = contexts.get(executionContextId);
+        assert.ok(sid);
+        if (operation === 'team_node_register') {
+          assert.equal(body.receiveEnabled, true);
+          return { body: { endpoint: { id: endpoint, revoked: false } } };
+        }
+        assert.equal(body.hostSessionId, sid);
+        if (operation === 'team_node_bind') {
           assert.equal(body.endpointId, endpoint);
           assert.ok(allowedThreads.has(body.threadId));
           assert.equal(
@@ -159,19 +166,23 @@ test(
             boundIds.get(body.hostSessionId) ?? randomUUID();
           boundIds.set(body.hostSessionId, actualBinding);
           return {
-            binding: {
-              id: actualBinding,
-              endpointId: endpoint,
-              hostSessionId: body.hostSessionId,
+            body: {
+              binding: {
+                id: actualBinding,
+                endpointId: endpoint,
+                hostSessionId: body.hostSessionId,
+              },
             },
           };
         }
-        assert.equal(path, '/ai/team/node/ack');
+        assert.equal(operation, 'team_node_ack');
         assert.equal(body.endpointId, endpoint);
         assert.equal(body.bindingId, boundIds.get(body.hostSessionId));
         assert.equal(body.hostRequestId, body.deliveryId);
         acknowledgements.push(body);
-        return { delivery: { id: body.deliveryId, status: 'host_accepted' } };
+        return {
+          body: { delivery: { id: body.deliveryId, status: 'host_accepted' } },
+        };
       },
     };
     function delivery(text, targetThread = threadId) {
@@ -188,11 +199,20 @@ test(
         },
       };
     }
-    function connect() {
-      return createTeam({
-        platform,
+    const contexts = new Map();
+    async function connect(liveSessionId) {
+      contexts.clear();
+      const tokens = new Map();
+      const instance = createTeam({
+        broker,
         vault,
-        getAccess: async () => 'transport-boundary-only',
+        async getSessionContext(sid) {
+          assert.equal(ctx.get('sessions').get(sid)?.id, sid);
+          if (!tokens.has(sid)) tokens.set(sid, randomUUID());
+          const executionContextId = tokens.get(sid);
+          contexts.set(executionContextId, sid);
+          return { executionContextId };
+        },
         assertActive() {
           if (
             interruptDelivery &&
@@ -205,6 +225,13 @@ test(
         ctx,
         label: 'native-session-test',
       });
+      // A separate live session re-establishes the receiver after restart.
+      // The delivery target must stay cold until the native prompt restores it.
+      const receiver =
+        liveSessionId ??
+        (await ctx.get('sessionController').create({})).sessionId;
+      await instance.activateSession(receiver);
+      return instance;
     }
     async function settled(id) {
       const deadline = Date.now() + 3000;
@@ -254,7 +281,7 @@ test(
         state.endpoint = endpoint;
         state.threads[threadId] = { sessionId: id, bindingId };
       });
-      team = connect();
+      team = await connect(id);
       const first = delivery('first native queue input'),
         second = delivery('second native queue input');
       await t.test('bound non-default cwd and second delivery', async () => {
@@ -280,7 +307,7 @@ test(
       ctx = undefined;
       ctx = await host();
       vault = await createVault(join(dir, 'auriga-connect'));
-      team = connect();
+      team = await connect();
       await t.test(
         'cold native prompt restores original session and persisted request dedup',
         async () => {
@@ -309,7 +336,7 @@ test(
           assert.equal(occurrences(id, first.id), 1);
           assert.equal(occurrences(id, third.id), 1);
           assert.equal(acknowledgements.at(-1).hostSessionId, id);
-          assert.equal(ctx.get('sessions').list().length, 1);
+          assert.equal(ctx.get('sessions').list().length, 2);
           assert.equal(binds.length, 0);
         },
       );
@@ -344,7 +371,7 @@ test(
           ctx = undefined;
           ctx = await host();
           vault = await createVault(join(dir, 'auriga-connect'));
-          team = connect();
+          team = await connect();
           assert.equal(ctx.get('sessions').get(intent.sessionId), undefined);
           await team.receive(pending);
           await settled(intent.sessionId);
@@ -393,7 +420,7 @@ test(
           ctx = undefined;
           ctx = await host();
           vault = await createVault(join(dir, 'auriga-connect'));
-          team = connect();
+          team = await connect();
           assert.equal(ctx.get('sessions').get(bound.sessionId), undefined);
           const bindCount = binds.length;
           await team.receive(pending);
