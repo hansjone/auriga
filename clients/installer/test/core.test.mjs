@@ -370,7 +370,7 @@ test('components with equal versions but different content get different ids and
   assert.notEqual(nodeOnly.id, a.id);
   assert.notEqual(coreOnly.id, a.id);
   assert.notEqual(pnpmOnly.id, a.id);
-  assert.match(a.id, /^1\.0\.0-dsh0\.2\.1-rc\.3-[0-9a-f]{12}$/);
+  assert.match(a.id, /^1\.0\.0-dsh0\.3\.0-rc\.2-[0-9a-f]{12}$/);
   const upgraded = install({
     payload: nodeOnly.dir,
     root: f.root,
@@ -1280,7 +1280,7 @@ test('an upstream file changed after installation is replaced when the package i
       a.id,
       'upstream/app/node_modules/@deepseek-ai/dsh/package.json',
     ),
-    '{"version":"0.2.1-rc.3","tampered":true}',
+    '{"version":"0.3.0-rc.2","tampered":true}',
   );
   put(f, { name: 'a' });
   assert.equal(

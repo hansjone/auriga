@@ -23,7 +23,7 @@ const cli = resolve(
   'clients/installer/target/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js',
 );
 const require = createRequire(cli);
-assert.equal(require('@deepseek-ai/dsh/package.json').version, '0.2.1-rc.3');
+assert.equal(require('@deepseek-ai/dsh/package.json').version, '0.3.0-rc.2');
 const f = resourceFixture(home),
   tree = new ProcessTree(home),
   s = new Supervisor(home, tree, f.trust);
@@ -190,7 +190,7 @@ try {
     join(home, 'evidence.json'),
     JSON.stringify(
       {
-        version: '0.2.1-rc.3',
+        version: '0.3.0-rc.2',
         privateReady,
         sharedReady,
         starts,

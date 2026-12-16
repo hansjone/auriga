@@ -23,7 +23,7 @@ const pkg = JSON.parse(
     'utf8',
   ),
 );
-assert.equal(pkg.version, '0.2.1-rc.3');
+assert.equal(pkg.version, '0.3.0-rc.2');
 const reachableCalls = [];
 const localHq = createHttpServer((req, res) => {
   reachableCalls.push({

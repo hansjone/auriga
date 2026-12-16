@@ -84,7 +84,7 @@ export function resourceFixture(
     delete manifest.skill;
     manifest.plugin = {
       packageName: '@example/catalog-plugin',
-      dshVersionRange: '>=0.2.1-rc.3',
+      dshVersionRange: '>=0.3.0-rc.2',
     };
   }
   manifest.artifacts[0].digest = digest(archive);

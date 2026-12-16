@@ -23,7 +23,7 @@ import {
 import { packPluginDirectory } from './submission-plugin.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-const defaultDshRange = '>=0.2.1-rc.3';
+const defaultDshRange = '>=0.3.0-rc.2';
 
 /** Skill-specific ignore filter: keeps shared excluded() outside scripts/, adds Python caches (__pycache__/venv),
  * and allows non-env script configs (e.g. scripts/config.json) inside scripts/.

@@ -1,3 +1,4 @@
+import { nativeEntry, installToken } from './native-entry.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -19,7 +20,7 @@ const cookie = (req, name) =>
     ?.slice(name.length + 1);
 
 test(
-  'actual rc.3 HTTP stream closes at the local-session boundary; late events and unrelated streams stay isolated',
+  'actual 0.3 HTTP stream closes at the local-session boundary; late events and unrelated streams stay isolated',
   { skip: !process.env.AURIGA_DESKTOP_DSH_ROOT, timeout: 30000 },
   async (t) => {
     const req = createRequire(
@@ -45,7 +46,7 @@ test(
           'utf8',
         ),
       ).version,
-      '0.2.1-rc.3',
+      '0.3.0-rc.2',
     );
     const home = await mkdtemp(join(tmpdir(), 'auriga-http-stream-native-')),
       dir = join(home, 'profile');
@@ -68,7 +69,7 @@ test(
         cwd: home,
         installAnchor: join(home, 'package.json'),
         patchPath: join(dir, 'cordis.patch.yml'),
-        overlays: [],
+        overlayPaths: [],
         startedBundles: [],
       };
       await writeFile(
@@ -95,19 +96,18 @@ test(
         watch: false,
       });
       await ctx.plugin(Connection);
+      await installToken(ctx, load);
       const base = 'http://127.0.0.1:' + ctx.webServer.port;
       ctx.webServer.register({
         kind: 'exact',
         path: '/',
         handler(request, response) {
-          if (ctx.connection.authorizeIndex(request, response))
-            response.end('native');
+          response.end('native');
         },
       });
-      const exchange = await fetch(
-        ctx.connection.authenticatedUrl(base + '/'),
-        { redirect: 'manual' },
-      );
+      const exchange = await fetch(nativeEntry(ctx, base), {
+        redirect: 'manual',
+      });
       assert.equal(exchange.status, 303);
       const nativeCookie = exchange.headers.get('set-cookie').split(';')[0];
       // Only the post-IAM local-session authority is a fixture. The native cookie,

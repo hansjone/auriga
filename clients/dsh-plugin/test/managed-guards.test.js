@@ -36,6 +36,21 @@ test('guard blocks installBundle with common.forbidden', async () => {
   );
 });
 
+test('managed instances reject bundle updates through the manager, HTTP and RPC', async () => {
+  const { pm, calls } = fakePluginManager();
+  guardPluginManager(pm);
+  await assert.rejects(
+    () => pm.updateBundle('extra', '1.2.3'),
+    (err) => err.code === 'common.forbidden',
+  );
+  assert.deepEqual(calls, []);
+  assert.equal(
+    isNativePluginManageRequest('POST', '/api/pluginManager/updateBundle'),
+    true,
+  );
+  assert.equal(isNativePluginManageRpc('pluginManager/updateBundle'), true);
+});
+
 test('guard blocks removeBundle with common.forbidden', async () => {
   const { pm } = fakePluginManager();
   guardPluginManager(pm);

@@ -48,7 +48,7 @@ async function fixture(t) {
     files: ['src', 'cordis.patch.yml', 'auriga-resource.json'],
     main: 'src/index.js',
     dsh: { bundle: { patch: './cordis.patch.yml' } },
-    engines: { dsh: '>=0.2.1-rc.3' },
+    engines: { dsh: '>=0.3.0-rc.2' },
     scripts: { prepack: 'must not run' },
   };
   const plugin = async (extra = {}) => {

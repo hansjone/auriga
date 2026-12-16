@@ -236,7 +236,7 @@ test('plugin manage HTTP guard catches path variants and PUT', () => {
     normalizeHttpPath('/api/pluginManager/installBundle;a=1'),
     '/api/pluginmanager/installbundle',
   );
-  assert.equal(NATIVE_PLUGIN_MUTATIONS.length, 6);
+  assert.equal(NATIVE_PLUGIN_MUTATIONS.length, 7);
 });
 
 test('createManaged rejects missing identity keys file', async () => {

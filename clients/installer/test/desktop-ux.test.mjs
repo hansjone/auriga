@@ -608,7 +608,7 @@ test('tray status and update commands use the packaged key and verified origin',
   assert.equal(info.version, '1.0.0');
   assert.equal(info.platformOrigin, 'https://example.com');
   assert.equal(info.updatesConfigured, true);
-  assert.equal(info.components.dsh, '0.2.1-rc.3');
+  assert.equal(info.components.dsh, '0.3.0-rc.2');
   assert.equal(info.update.available, null);
   assert.equal(info.logs, join(dataHome, 'auriga', 'logs'));
   const printed = [];

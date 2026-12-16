@@ -1,16 +1,21 @@
 /** DSH owns local authentication. Platform sessions control only Auriga.
  * @param {any} connection @param {any} runtime @param {{protocol:string}} options */
 export function installLocalAdmission(connection, runtime, { protocol }) {
-  if (!connection.admit || !connection.authorizeIndex || !connection.isTrusted)
+  if (typeof connection?.admit !== 'function')
     throw new Error(
-      'auriga-dsh: 需要 DSH 0.2.1-rc.3 或更高版本的原生连接准入 API，请升级 DSH。 Native connection admission API required; upgrade DSH to 0.2.1-rc.3 or later.',
+      'auriga-dsh: 需要 DSH 0.3.0-rc.2 或更高版本的原生连接准入 API，请升级 DSH。 Native connection admission API required; upgrade DSH to 0.3.0-rc.2 or later.',
     );
   const target = connection[Symbol.for('cordis.original')] ?? connection;
   const nativeAdmit = target.admit;
+  // Connection.admit now checks both the request source and credentials.
+  const trusted = new WeakSet();
   const admit = (/** @type {any} */ request) => {
+    trusted.delete(request);
     const result = nativeAdmit.call(connection, request);
     if ('rejection' in result) return result;
-    if (result.peer?.principal?.kind !== 'owner') return { rejection: 403 };
+    if (result.peer?.principal?.kind !== 'owner' || result.peer.signal?.aborted)
+      return { rejection: 403 };
+    trusted.add(request);
     runtime.bindNativeRequest?.(result.peer, request);
     return result;
   };
@@ -22,7 +27,7 @@ export function installLocalAdmission(connection, runtime, { protocol }) {
   };
   // Browser writes still require an exact origin and CSRF at their own route.
   const sameOrigin = (/** @type {any} */ request, required = false) => {
-    if (!connection.isTrusted(request)) return false;
+    if (!trusted.has(request)) return false;
     if (
       request.headers['sec-fetch-site'] &&
       !['same-origin', 'none'].includes(request.headers['sec-fetch-site'])

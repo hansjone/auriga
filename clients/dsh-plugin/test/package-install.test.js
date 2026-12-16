@@ -1,3 +1,4 @@
+import { nativeEntry, installToken } from './native-entry.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -22,7 +23,7 @@ test('package declares an installable root bundle and separate library/client ex
 });
 
 test(
-  'Desktop rc.3 real installBundle: prepared directory or release tar, actual Node/browser routes',
+  'Desktop 0.3 real installBundle: prepared directory or release tar, actual Node/browser routes',
   { skip: !process.env.AURIGA_DESKTOP_DSH_ROOT, timeout: 120000 },
   async () => {
     const root = process.env.AURIGA_DESKTOP_DSH_ROOT;
@@ -53,7 +54,7 @@ test(
         'utf8',
       ),
     );
-    assert.equal(managerPackage.version, '0.2.1-rc.3');
+    assert.equal(managerPackage.version, '0.3.0-rc.2');
     console.log(`HOST=${managerPackage.version} NODE=${process.versions.node}`);
     const home = await mkdtemp(join(tmpdir(), 'auriga-packlink-'));
     let ctx;
@@ -73,7 +74,7 @@ test(
         cwd: home,
         installAnchor: anchor,
         patchPath: join(dir, 'cordis.patch.yml'),
-        overlays: [],
+        overlayPaths: [],
         startedBundles: [],
         telemetryDisabledEnv: undefined,
         packageManager: {
@@ -107,6 +108,7 @@ test(
         watch: false,
       });
       await ctx.plugin(Connection);
+      await installToken(ctx, (name) => load('@deepseek-ai/' + name));
       await ctx.plugin(Manager.default);
       await ctx.plugin(Timer.default);
       await ctx.plugin(Hmr.default, { root: [], ignored: [], debounce: 0 });
@@ -163,29 +165,10 @@ test(
       assert.ok(graph.entries.some((r) => r.id === 'auriga-dsh'));
       assert.match(
         ctx.clientModules.clientPath('auriga-dsh'),
-        /src[/\\]client\.js$/,
+        /[/\\]browser-entry\.js$/,
       );
       const base = `http://127.0.0.1:${ctx.webServer.port}`;
-      const exchange = await fetch(
-        ctx.connection.authenticatedUrl(base + '/'),
-        { redirect: 'manual' },
-      );
-      // No frontend-static seat in this module-level profile: exchange directly using native authorizeIndex.
-      if (exchange.status !== 303) {
-        const stop = ctx.webServer.register({
-          kind: 'exact',
-          path: '/',
-          handler(req, res) {
-            if (ctx.connection.authorizeIndex(req, res))
-              res.end('authenticated');
-          },
-        });
-        try {
-          await checkRoutes(ctx, base);
-        } finally {
-          stop();
-        }
-      } else await checkRoutes(ctx, base);
+      await checkRoutes(ctx, base);
     } finally {
       await ctx?.fiber.dispose();
       await rm(home, { recursive: true, force: true });
@@ -194,7 +177,7 @@ test(
 );
 
 async function checkRoutes(ctx, base) {
-  const exchange = await fetch(ctx.connection.authenticatedUrl(base + '/'), {
+  const exchange = await fetch(nativeEntry(ctx, base), {
     redirect: 'manual',
   });
   assert.equal(exchange.status, 303);
@@ -226,7 +209,7 @@ async function checkRoutes(ctx, base) {
     headers: { cookie },
   });
   assert.equal(browser.status, 200);
-  assert.match(await browser.text(), /auriga-dsh\/client/);
+  assert.match(await browser.text(), /id: 'auriga-dsh'/);
   console.log(
     'REAL_ROUTES: Node bootstrap, packaged UI and collected browser entry all 200',
   );

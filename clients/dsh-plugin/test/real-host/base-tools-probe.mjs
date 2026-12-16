@@ -20,7 +20,7 @@ export async function apply(ctx) {
     const deadline = Date.now() + 20000;
     while (
       !BASE_TOOL_NAMES.every((name) =>
-        ctx.tools.schemas().some((tool) => tool.name === name),
+        ctx.tools.getAll().some((tool) => tool.name === name),
       )
     ) {
       if (Date.now() > deadline)
@@ -38,17 +38,19 @@ export async function apply(ctx) {
       throw new Error('native agent unavailable');
     const agent = resolved.agent;
     const tools = ctx.tools
-      .schemas(agent)
+      .getAll(agent)
       .filter((tool) => tool.name.startsWith('auriga_net_'))
       .map((tool) => tool.name);
     const execute = async (name) => {
-      const result = await ctx.tools.execute({
+      const id = randomUUID();
+      const batch = await ctx.tools.execute({
         agent,
-        name,
-        arguments: {},
-        callId: randomUUID(),
+        calls: [{ type: 'tool-call', id, name, arguments: '{}' }],
         signal: new AbortController().signal,
       });
+      if (batch.results.length !== 1 || batch.results[0].callId !== id)
+        throw new Error('invalid tool call result');
+      const result = batch.results[0].result;
       if (result.isError) throw new Error(JSON.stringify(result));
       return JSON.parse(
         result.content.find((block) => block.type === 'text').text,
@@ -59,7 +61,7 @@ export async function apply(ctx) {
     const after = await execute('auriga_net_status');
     const identity = await execute('auriga_net_identity');
     return {
-      dsh: '0.2.1-rc.3',
+      dsh: '0.3.0-rc.2',
       realCli: true,
       realToolRuntime: true,
       realSessionController: true,
