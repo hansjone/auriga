@@ -511,6 +511,14 @@ export class NetworkProxy {
         providerId: 'discover',
         network,
       },
+      registrationProof: (scope) => {
+        this.broker.assert(context);
+        return this.broker.vault.networkRegistration(
+          this.broker.platform.config.platformOrigin,
+          this.broker.issuer(),
+          scope,
+        );
+      },
       loadInstallation: (scope) => installation.prepare(scope),
       getDevice: async () => {
         this.broker.assert(context);
