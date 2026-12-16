@@ -396,7 +396,14 @@ test(
           return () => {};
         },
       },
-      connection: { requestRejection: () => 401, register: () => () => {} },
+      connection: {
+        admit: () => ({ rejection: 401 }),
+        browserPeer: {
+          principal: { kind: 'owner' },
+          signal: new AbortController().signal,
+        },
+        rpc: { handle: () => () => {} },
+      },
       profileContext: { dir },
       tools: {
         register(tool) {
