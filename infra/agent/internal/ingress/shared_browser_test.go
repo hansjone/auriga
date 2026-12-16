@@ -194,12 +194,21 @@ func TestSharedBrowserForwardsNativeHTTPAndFencesOwnerChannels(t *testing.T) {
 			if status := request("/auriga/"+mode+"/browser/stream", "GET", true); status != 403 {
 				t.Fatal("shared arbitrary upgrade accepted", status)
 			}
+			// Repeat a known-good route with a fresh signed request after
+			// revocation. A wrong-mode route would fail even for an active member.
+			path := "/auriga/shared/messages"
+			if mode == "dedicated" {
+				path = "/auriga/dedicated/browser/rpc"
+			}
+			if status := request(path, "POST", false); status != http.StatusNoContent {
+				t.Fatal("active placement refused before revocation", path, status)
+			}
 			a.mu.Lock()
 			a.active = false
 			a.mu.Unlock()
 			before = calls
-			if status := request("/auriga/shared/messages", "POST", false); status == 204 || calls != before {
-				t.Fatal("revoked placement reached message settings", status)
+			if status := request(path, "POST", false); status != http.StatusForbidden || calls != before {
+				t.Fatal("revoked placement was not fenced", path, status)
 			}
 		})
 	}

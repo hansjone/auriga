@@ -207,23 +207,20 @@ const services = {
   clientModules: 'client-modules',
 };
 
-test(
-  'shared plugin scopes have all their required providers in the sealed profile',
-  () => {
-    const providers = {
-      aurigaSharedPorts: 'auriga-dsh/shared-ports',
-      aurigaShared: 'auriga-dsh/shared',
-    };
-    for (const scope of [portsInject, hostInject, browserInject]) {
-      for (const service of scope) {
-        const name = providers[service] ?? pkg(services[service]);
-        assert.ok(byName.has(name), 'missing provider for ' + service);
-      }
+test('shared plugin scopes have all their required providers in the sealed profile', () => {
+  const providers = {
+    aurigaSharedPorts: 'auriga-dsh/shared-ports',
+    aurigaShared: 'auriga-dsh/shared',
+  };
+  for (const scope of [portsInject, hostInject, browserInject]) {
+    for (const service of scope) {
+      const name = providers[service] ?? pkg(services[service]);
+      assert.ok(byName.has(name), 'missing provider for ' + service);
     }
-    assert.ok(portsInject.includes('agentPresets'));
-    assert.ok(byName.has(pkg('agent-default-model')));
-  },
-);
+  }
+  assert.ok(portsInject.includes('agentPresets'));
+  assert.ok(byName.has(pkg('agent-default-model')));
+});
 
 test(
   'every SDK row resolves through its public export and accepts config; required service metadata closes',
