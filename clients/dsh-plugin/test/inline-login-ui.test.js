@@ -443,9 +443,14 @@ test('native panel folds six external activations into two clickable tasks and c
   );
   const local = { id: 'local', text: '本地', action: { kind: 'goto' } };
   const foreign = { id: 'foreign', text: 'Other job' };
+  const descendant = {
+    id: 'child-task',
+    text: 'Auriga 远程任务 ' + tasks[0].taskId,
+  };
   const native = [
     local,
     foreign,
+    descendant,
     ...tasks.map((r) => ({
       id: r.roundId,
       text: 'Auriga 远程任务 ' + r.taskId,
@@ -487,12 +492,29 @@ test('native panel folds six external activations into two clickable tasks and c
           }),
         };
       requests.push(JSON.parse(init.body));
+      if (requests.length === 1) return { ok: false };
       return { ok: true, json: async () => ({ tasks }) };
     },
     {
       visible: true,
       controlTimeouts: true,
       panel: {
+        sessions: {
+          list: {
+            getSnapshot: () => ({
+              projectionsBySession: {
+                parent: {
+                  values: {
+                    subagentCatalog: tasks.map((r) => ({
+                      id: r.roundId,
+                      mode: 'external',
+                    })),
+                  },
+                },
+              },
+            }),
+          },
+        },
         sessionPanelActivities: hub,
         sidebarRightTabs: { register: () => () => {} },
         sidebarRight: {
@@ -506,13 +528,20 @@ test('native panel folds six external activations into two clickable tasks and c
   );
   t.after(f.close);
   assert.equal(await f.renderRemote(), null);
+  assert.equal(
+    hub.items.getSnapshot().get('parent').get('subagents').length,
+    9,
+  );
+  f.pollStatus();
+  assert.equal(await f.renderRemote(), null);
   const snapshot = hub.items.getSnapshot();
   assert.equal(hub.items.getSnapshot(), snapshot);
   const rows = snapshot.get('parent').get('subagents');
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
   assert.equal(rows[0], local);
   assert.equal(rows[1], foreign);
-  assert.equal(native.length, 8);
+  assert.equal(rows[2], descendant);
+  assert.equal(native.length, 9);
   rows.find((row) => row.text.includes('审查')).action.onClick();
   assert.equal(params.taskId, tasks[0].taskId);
   const detail = await f.renderRemoteTab(params);

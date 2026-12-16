@@ -20159,7 +20159,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         function installRemotePanel(scope) {
           const hub = scope.sessionPanelActivities;
-          const source = hub.items;
+          const source = hub?.items;
           const read = source?.getSnapshot;
           if (
             typeof read !== 'function' ||
@@ -20179,15 +20179,30 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               const native = entries.get('subagents');
               const remote = entries.get(remoteKind);
               if (!native || !remote) continue;
-              const local = native.filter(
-                (item) =>
-                  !(
-                    item.action === undefined &&
-                    typeof item.text === 'string' &&
-                    item.text.startsWith('Auriga 远程任务 ') &&
-                    remoteId(item.text.slice('Auriga 远程任务 '.length))
-                  ),
+              // Native lists include descendants. Only replace direct external
+              // activations for which the current account has a parent task.
+              const direct =
+                scope.sessions?.list.getSnapshot().projectionsBySession[session]
+                  ?.values?.subagentCatalog;
+              const ids = new Set(
+                direct
+                  ?.filter((entry) => entry.mode === 'external')
+                  .map((entry) => entry.id),
               );
+              const linked = new Set(remote.map((row) => row.id));
+              const prefix = 'Auriga 远程任务 ';
+              const local = native.filter((item) => {
+                if (
+                  !ids.has(item.id) ||
+                  item.action ||
+                  typeof item.text !== 'string' ||
+                  !item.text.startsWith(prefix)
+                )
+                  return true;
+                return !linked.has(
+                  remoteKind + ':parent' + item.text.slice(prefix.length),
+                );
+              });
               const next = new Map(entries);
               next.set('subagents', [...local, ...remote]);
               next.set(remoteKind, []);
@@ -20258,7 +20273,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         effect(
           () =>
             ctx.inject?.(
-              ['sessionPanelActivities', 'sidebarRightTabs', 'sidebarRight'],
+              [
+                'sessionPanelActivities',
+                'sidebarRightTabs',
+                'sidebarRight',
+                'sessions',
+              ],
               (scope) =>
                 scope.effect(
                   () => installRemotePanel(scope),
@@ -20350,7 +20370,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   setNotice(
                     input.action === 'answer'
                       ? 'remoteAnswered'
-                      : 'remoteSteered',
+                      : input.action === 'continue'
+                        ? 'remoteRecorded'
+                        : 'remoteSteered',
                   );
               }
               if (detail && request.write)
@@ -20397,7 +20419,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             locals.some((row) => row.status === 'running');
           const attention = groups.some((rounds) => rounds.some(hasQuestion));
           React.useEffect(() => {
-            if (busy || (!active && !open)) return;
+            if (busy || (!active && !open && !error)) return;
             const wake = () => {
               if (!document.hidden && !pending.current) bump();
             };
@@ -20407,7 +20429,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               clearTimer(timer);
               document.removeEventListener('visibilitychange', wake);
             };
-          }, [open, busy, groups, active]);
+          }, [open, busy, groups, active, error]);
           const [panel, setPanel] = React.useState(nativePanel);
           React.useEffect(() => {
             if (detail) return;
@@ -20690,7 +20712,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             const current =
               rounds.find(hasQuestion) ?? rounds.find(remoteActive) ?? latest;
             const title =
-              typeof current.title === 'string' && current.title.trim();
+              typeof rounds[0].title === 'string' && rounds[0].title.trim();
             const preview = hasQuestion(current)
               ? current.question
               : current.status === 'running' && progressOf(current).at(-1);
