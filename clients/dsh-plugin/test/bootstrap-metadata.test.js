@@ -6,6 +6,7 @@ import { createManaged } from '../src/modes/managed.js';
 import { createAurigaRouteHandler, PanelError } from '../src/managed/panel.js';
 import {
   makeIdentityKeys,
+  signIdentity,
   signPanelManifest,
   panelManifestBase,
   INSTANCE_ID,
@@ -57,15 +58,23 @@ test('managed bootstrap returns actual package plugin version and independently 
       text: async () => JSON.stringify(manifest),
     }),
   });
+  const server = new EventEmitter();
+  const owner = new AbortController();
   let handler;
   const dispose = runtime.apply({
     webServer: {
-      server: new EventEmitter(),
+      server,
       register(route) {
         if (route.path === '/auriga') handler = route.handler;
       },
     },
-    connection: { requestRejection() {} },
+    connection: {
+      admit: () => ({ rejection: 401 }),
+      browserPeer: {
+        principal: { kind: 'owner' },
+        signal: owner.signal,
+      },
+    },
     provide() {},
     inject() {},
     effect(fn) {
@@ -73,13 +82,48 @@ test('managed bootstrap returns actual package plugin version and independently 
     },
   });
   try {
-    const res = result();
-    await handler({ url: '/auriga/bootstrap', method: 'GET' }, res);
+    const url = '/auriga/bootstrap';
+    const request = (origin) => ({
+      url,
+      method: 'GET',
+      headers: {
+        host: 'instance.example.com',
+        origin,
+        'auriga-identity': signIdentity(keys.privateKey, keys.kid, {
+          htm: 'GET',
+          htu: url,
+        }).token,
+      },
+    });
+    const origin = 'https://instance.example.com';
+    const req = request(origin);
+    // A valid header alone is insufficient until the managed door admits this request.
+    const direct = result();
+    await handler(req, direct);
+    assert.equal(direct.status, 401);
+    const dispatch = (incoming) =>
+      new Promise((resolve, reject) => {
+        const res = result();
+        const route = (admitted) => handler(admitted, res).catch(reject);
+        const end = res.end.bind(res);
+        res.end = (body) => {
+          server.off('request', route);
+          end(body);
+          resolve(res);
+        };
+        server.once('request', route);
+        server.emit('request', incoming, res);
+      });
+    assert.equal(
+      (await dispatch(request('https://other.example.com'))).status,
+      403,
+    );
+    const res = await dispatch(req);
+    assert.equal(res.status, 200);
     const body = JSON.parse(res.body);
     const pkg = JSON.parse(
       readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
     );
-    assert.equal(res.status, 200);
     assert.equal(body.pluginVersion, pkg.version);
     assert.equal(body.manifest.version, manifest.version);
     assert.notEqual(body.pluginVersion, body.manifest.version);
@@ -96,6 +140,8 @@ test('managed bootstrap returns actual package plugin version and independently 
       'resourceDistributionAvailable',
     ]);
     assert.equal(body.resourceDistributionAvailable, false);
+    owner.abort();
+    assert.equal((await dispatch(request(origin))).status, 401);
     assert.doesNotMatch(
       res.body,
       /private\.example|private-instance-token|refreshToken|ownerId|instanceId/,

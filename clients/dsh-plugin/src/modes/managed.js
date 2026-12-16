@@ -275,6 +275,13 @@ export async function createManaged(options = {}) {
     }),
   });
 
+  const requestRejection = (req) => {
+    const connection = host.ctx?.connection;
+    if (!connection?.admit || !door.isAuthenticated(req)) return 401;
+    // The host wrapper checks both browser origin and the live owner Peer.
+    return connection.admit(req).rejection;
+  };
+
   let disposeEntry;
   let network;
   const closeBase = () => {
@@ -301,10 +308,7 @@ export async function createManaged(options = {}) {
     pluginVersion,
     userAgent: userAgent(pluginVersion, dshVersion),
     door,
-    requestRejection(req) {
-      if (!host.ctx || !door.isAuthenticated(req)) return 401;
-      return browserFenceOk(req, browserOrigin) ? undefined : 403;
-    },
+    requestRejection,
     activity,
     heartbeat,
     sdk,
@@ -665,10 +669,7 @@ export async function createManaged(options = {}) {
 
       const handler = createAurigaRouteHandler({
         mode: 'managed',
-        auth: {
-          requestRejection: (req) =>
-            resourceAuthorized(req) ? undefined : 401,
-        },
+        auth: { requestRejection },
         getManifest,
         pluginVersion,
         panelBase: env.AURIGA_PANEL_BASE,
