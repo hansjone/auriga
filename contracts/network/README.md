@@ -257,7 +257,7 @@ ID、摘要、时间、uint64 字符串沿 §1，所有正版本用 P64，绝不
 - `source_get`：`source_binding` 指精确代际，`registration` 是当前完整 typed-local 比对输入，`native_witness` 必须新鲜。
   native 的 binding_id/binding_revision 必须等于 collab 保存的该代签发值（与首代相同），非“任意当前映射”即可。
   读取终态不要求被查询来源仍有 SEND 许可；native 见证证明当前真实宿主/映射，不能用该来源的历史 expires_at 截断见证，导致自然到期后无法 Get。
-  collab 用本次真实当前 connection 调 Get，不替换 IAM 的 original_connection；同 device/backing-session 重连按 IAM 规则。
+  collab 用本次真实当前 connection 调 Get，不替换 IAM 的 original_connection；同 device/backing-session 重连按 IAM 规则。桌面以同安装证明重登后，当前登录须重新核验来源，只有 IAM 留存的同账号同节点原设备记录可以证明历史关联。已停用的来源不会复活。
   Get 没有 mutation operation_id；每次是新在线观察，不从旧缓存/原回执产生当前 allow。
 - `source_get_result`：`source`=当前事实；`policy_revision`=IAM 当前正版本，`observed_at`=IAM 观察时间；
   active 时 `valid_until`=IAM/native/本地期限最小值，必须为尚有效的时间；active 观察期限已过仍按 `network.expired` 要求刷新。
