@@ -866,6 +866,7 @@ sealed class TrayApp : ApplicationContext
             case "install": return "正在准备写入新版本…";
             case "copy": return "正在复制程序文件…";
             case "verify-copy": return "正在校验已复制的文件…";
+            case "wait-files": return "正在等待系统释放文件占用，最多等待 30 秒…";
             case "profile": return "正在同步配置与插件…";
             case "smoke": return "正在验证新版本能否启动…";
             case "commit": return "正在切换至新版本…";
@@ -1418,6 +1419,7 @@ sealed class TrayApp : ApplicationContext
             case "extract": detail = "解压更新包失败。"; break;
             case "verify-package": detail = "校验包内文件清单失败。"; break;
             case "prepare": detail = "预备新版本文件失败。"; break;
+            case "wait-files": detail = "新版本目录重命名失败。"; break;
             case "smoke": detail = "新版本启动检查失败。"; break;
             case "check-release": detail = "重新确认发行信息失败。"; break;
             case "queue": detail = "写入待重启更新失败。"; break;

@@ -198,6 +198,62 @@ export function renameWithRetry(
   }
 }
 
+// A scanner holding even one child open can block an NTFS directory rename.
+// Only the final version directory gets the longer, cancellable wait.
+export function renameVersionDirectory(
+  from,
+  to,
+  {
+    progress,
+    checkpoint,
+    onRename,
+    platform = process.platform,
+    rename = renameSync,
+    now = () => performance.now(),
+    sleep = (ms) => Atomics.wait(sleepBuffer, 0, 0, ms),
+  } = {},
+) {
+  if (platform !== 'win32') return renameWithRetry(from, to, { rename });
+  const start = now();
+  let retries = 0;
+  let lastCode;
+  let outcome = 'failed';
+  try {
+    for (;;) {
+      try {
+        rename(from, to);
+        outcome = 'succeeded';
+        return;
+      } catch (error) {
+        lastCode = error.code;
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(lastCode)) throw error;
+        if (!retries) progress?.('wait-files', 0);
+        const remaining = 30_000 - (now() - start);
+        if (remaining <= 0) throw error;
+        sleep(Math.min(remaining, 50 + retries * 25, 250));
+        checkpoint?.();
+        retries++;
+      }
+    }
+  } catch (error) {
+    if (error instanceof CancelledError) outcome = 'cancelled';
+    throw error;
+  } finally {
+    if (lastCode) {
+      try {
+        onRename?.({
+          outcome,
+          retries,
+          elapsedMs: Math.round(now() - start),
+          lastCode,
+        });
+      } catch {
+        // Logging must not fail a completed rename or mask the original error.
+      }
+    }
+  }
+}
+
 /** Retry transient Windows file/dir removal errors caused by AV/EDR or closing handles. */
 export function rmWithRetry(
   target,
@@ -1184,6 +1240,8 @@ export function stageVersionDir({
   root,
   payload,
   id,
+  progress,
+  onRename,
   preverifiedManifest = null,
   archiveVerified = false,
 }) {
@@ -1218,10 +1276,12 @@ export function stageVersionDir({
       verifyPackage(staging, { trees: false });
     }
     protectPythonDirectory(staging);
-    renameWithRetry(staging, target);
+    renameVersionDirectory(staging, target, { progress, onRename });
     return target;
   } catch (error) {
-    rmWithRetry(staging, { recursive: true, force: true });
+    cleanupAfterFailure(error, 'staged version cleanup', () =>
+      rmWithRetry(staging, { recursive: true, force: true }),
+    );
     throw error;
   }
 }
@@ -1563,6 +1623,7 @@ function installStopped({
   smoke = defaultSmoke,
   fault = noFault,
   progress = () => {},
+  onRename,
   cancelled = () => false,
   beginCommit = () => {},
   movePayload = false,
@@ -1761,7 +1822,11 @@ function installStopped({
         }
         protectPythonDirectory(staging);
         checkpoint();
-        renameWithRetry(staging, target);
+        renameVersionDirectory(staging, target, {
+          progress,
+          checkpoint,
+          onRename,
+        });
       } catch (error) {
         cleanupAfterFailure(error, 'staged version cleanup', () => {
           if (
