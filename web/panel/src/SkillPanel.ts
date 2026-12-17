@@ -576,7 +576,7 @@ export class SkillPanel {
     fallbackDetail?: string,
   ) {
     const serverFailure =
-      row?.state === 'failed'
+      row?.state === 'failed' || row?.lastInstallFailed
         ? row.resource.identity.kind === 'plugin'
           ? row.pluginFailure
           : row.skillFailure
@@ -5361,7 +5361,9 @@ export class SkillPanel {
             const row = this.#installation(pack.id);
             if (this.#statusFilter === 'failed')
               return (
-                row?.state === 'failed' || this.#pluginActionErrors.has(pack.id)
+                row?.state === 'failed' ||
+                row?.lastInstallFailed ||
+                this.#pluginActionErrors.has(pack.id)
               );
             if (pack.kind === 'skill') {
               const status = this.#skillStatus(pack, row);

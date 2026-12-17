@@ -1556,13 +1556,20 @@ export function catalogService(options) {
         if (
           installed &&
           (!sameRelease ||
-            ['removed', 'superseded', 'disabled'].includes(row.state)) &&
-          !['applying', 'pending_restart', 'failed'].includes(row.state)
+            ['removed', 'superseded', 'disabled', 'failed'].includes(
+              row.state,
+            )) &&
+          !['applying', 'pending_restart'].includes(row.state)
         )
           return {
             ...installed,
             localOnly: true,
             platformRevision: row.installationRevision,
+            // A failed selection describes this login's last operation, not
+            // the release another login successfully installed on the device.
+            ...(row.state === 'failed'
+              ? { lastInstallFailed: true, skillFailure: row.skillFailure }
+              : {}),
           };
         if (!['applied', 'overridden'].includes(row.state)) return row;
         if (!installed)

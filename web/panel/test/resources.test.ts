@@ -2877,6 +2877,8 @@ it.each([
   ['none', 'unconfirmed', '1.0.0', '核对安装', false, false],
   ['none', 'removed', '0.9.0', '安装', false, false],
   ['none', 'failed', '0.9.0', '安装', false, false],
+  ['auriga-shared', 'priorFailure', '1.0.0', '已安装', true, false],
+  ['auriga-shared', 'priorFailure', '0.9.0', '更新', true, true],
 ] as const)(
   'skill %s / %s / %s uses one status for the market, details and filters',
   async (provider, state, version, label, installed, upgrade) => {
@@ -2902,7 +2904,16 @@ it.each([
     const row =
       state === 'unconfirmed'
         ? { ...f.row, state: 'applied', skillUnconfirmed: 'unknown' }
-        : { ...f.row, state };
+        : state === 'priorFailure'
+          ? {
+              ...f.row,
+              state: 'applied',
+              localOnly: true,
+              platformRevision: 6,
+              lastInstallFailed: true,
+              skillFailure: { reason: 'install_failed', trace_id: 'from-b' },
+            }
+          : { ...f.row, state };
     const w = await render(
       'skill',
       async (path, init) => {
@@ -2926,6 +2937,10 @@ it.each([
         .trigger('click');
       await flushPromises();
     };
+    if (state === 'priorFailure') {
+      await filter('异常');
+      expect(w.find('.resource-card-alert').exists()).toBe(true);
+    }
     await filter('已安装');
     expect(w.find('.resource-card').exists()).toBe(installed);
     await filter('可更新');

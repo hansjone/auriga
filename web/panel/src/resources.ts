@@ -49,6 +49,7 @@ export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   /** Display-only device release. Never reuse the installer's selection. */
   localOnly?: true;
   platformRevision?: number;
+  lastInstallFailed?: true;
   skillUnconfirmed?: 'missing' | 'unknown';
   activationRestart?: 'pending' | 'deferred' | 'unavailable';
   activationRestartRequestId?: string;

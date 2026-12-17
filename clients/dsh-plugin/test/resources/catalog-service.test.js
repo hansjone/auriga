@@ -657,7 +657,7 @@ test('desktop listing recovers an installed skill on reopen without selecting or
   } finally {
     lock.release();
   }
-  for (const state of ['revoked', 'expired', 'failed', 'applying']) {
+  for (const state of ['revoked', 'expired', 'applying']) {
     const row = { ...server, state };
     assert.deepEqual(client.panelInstallations([row]), [row]);
   }
@@ -704,6 +704,18 @@ test('desktop listing recovers an installed skill on reopen without selecting or
   assert.deepEqual(switched.panelInstallations([old]), [
     { ...device, platformRevision: 5 },
   ]);
+  const skillFailure = { reason: 'install_failed', trace_id: 'other-login' };
+  for (const row of [applied, old]) {
+    const failed = {
+      ...row,
+      state: 'failed',
+      installationRevision: 6,
+      skillFailure,
+    };
+    assert.deepEqual(switched.panelInstallations([failed]), [
+      { ...device, platformRevision: 6, lastInstallFailed: true, skillFailure },
+    ]);
+  }
   assert.equal(other.getRow(), null);
   rmSync(join(f.directory, 'receipts', f.packageId, f.versionId + '.json'));
   assert.deepEqual(switched.panelInstallations([]), [device]);
