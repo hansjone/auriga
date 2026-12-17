@@ -268,9 +268,14 @@ it.each([
   },
 );
 
-it.each(['card', 'detail'])(
-  'opens same-name private skill confirmation from the market %s',
-  async (surface) => {
+it.each([
+  ['card', 'private'],
+  ['detail', 'private'],
+  ['card', 'auriga-shared'],
+  ['detail', 'auriga-shared'],
+])(
+  'opens same-name skill confirmation from the market %s for %s',
+  async (surface, provider) => {
     const f = fixture('skill');
     const writes: Record<string, unknown>[] = [];
     const native = {
@@ -281,7 +286,7 @@ it.each(['card', 'detail'])(
           name: f.pack.name,
           kind: 'skill',
           state: 'installed',
-          provider: 'private',
+          provider,
         },
       ],
     };
@@ -300,7 +305,7 @@ it.each(['card', 'detail'])(
               : {
                   confirmationRequired: true,
                   confirmation: 'exact-skill-proof',
-                  conflicts: [{ provider: 'private' }],
+                  conflicts: [{ provider }],
                 },
             202,
           );
@@ -2859,7 +2864,7 @@ it.each([
 
 it.each([
   ['private', 'missing', '1.0.0', '本地已有', false, false],
-  ['auriga-shared', 'missing', '1.0.0', '核对安装', false, false],
+  ['auriga-shared', 'missing', '1.0.0', '本地已有', false, false],
   ['auriga-shared', 'applied', '1.0.0', '已安装', true, false],
   ['private', 'applied', '1.0.0', '已安装', true, false],
   ['filesystem', 'overridden', '1.0.0', '已安装', true, false],
@@ -2896,7 +2901,7 @@ it.each([
     };
     const row =
       state === 'unconfirmed'
-        ? { ...f.row, state: 'applied', skillUnconfirmed: true }
+        ? { ...f.row, state: 'applied', skillUnconfirmed: 'unknown' }
         : { ...f.row, state };
     const w = await render(
       'skill',
@@ -2929,6 +2934,54 @@ it.each([
     await w.get('.resource-card').trigger('click');
     await flushPromises();
     expect(w.get('.resource-detail-action').text()).toBe(label);
+  },
+);
+
+it.each([
+  ['missing', 'optional', true, true, false],
+  ['missing', 'required', false, false, false],
+  ['missing', 'optional', false, false, true],
+  ['unknown', 'optional', false, false, false],
+] as const)(
+  'can deselect a %s %s skill only with an authorized revision and no ambiguous directory',
+  async (skillUnconfirmed, mode, disable, remove, cloudUnavailable) => {
+    const f = fixture('skill');
+    const row = {
+      ...f.row,
+      resource: { ...f.row.resource, installationMode: mode },
+      state: 'applied',
+      skillUnconfirmed,
+    };
+    const w = await render(
+      'skill',
+      async (path, init) =>
+        path === 'catalog/installations'
+          ? json({ identity: desktopOwner, items: [row], cloudUnavailable })
+          : f.fetch(path, init),
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    await click(w, 'My resources');
+    await click(w, 'Skills');
+    const actions = w
+      .findAll('.resource-card-action')
+      .filter((b) => !(b.element as HTMLButtonElement).disabled)
+      .map((b) => b.text());
+    expect(actions.includes('Disable')).toBe(disable);
+    expect(actions.includes('Remove')).toBe(remove);
+    if (remove) {
+      await click(w, 'Remove');
+      expect(
+        JSON.parse(
+          String(
+            f.requests.find((r) => r.path === 'catalog/actions')?.init?.body,
+          ),
+        ),
+      ).toMatchObject({
+        action: 'remove',
+        revision: 2,
+        versionId: f.version.id,
+      });
+    }
   },
 );
 

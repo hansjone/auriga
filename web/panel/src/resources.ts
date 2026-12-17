@@ -48,7 +48,7 @@ export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   nativeResourceId?: string;
   /** Recovered locally. Has no current platform revision for writes. */
   localOnly?: true;
-  skillUnconfirmed?: true;
+  skillUnconfirmed?: 'missing' | 'unknown';
   activationRestart?: 'pending' | 'deferred' | 'unavailable';
   activationRestartRequestId?: string;
   pluginFailure?: {

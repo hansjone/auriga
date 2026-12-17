@@ -2717,12 +2717,7 @@ export class SkillPanel {
       row.resource.identity.versionId === defaultId;
     if (this.mine && current && !inProgress) return;
     const local = !installed && this.#nativeObservation(pack, version);
-    const check =
-      row?.skillUnconfirmed ||
-      (!row &&
-        local &&
-        'provider' in local &&
-        local.provider === 'auriga-shared');
+    const check = row?.skillUnconfirmed;
     let label = this.#text('安装', 'Install');
     if (inProgress)
       label = row?.activationRestart
@@ -5069,13 +5064,14 @@ export class SkillPanel {
       );
       button.className = 'secondary resource-card-action';
       actions.append(button);
-      return;
+      if (row.localOnly || row.skillUnconfirmed !== 'missing') return;
     }
     for (const [action, zh, en] of [
       ['enable', '启用', 'Enable'],
       ['disable', '停用', 'Disable'],
       ['remove', '卸载', 'Remove'],
     ] as const) {
+      if (row.skillUnconfirmed && action === 'enable') continue;
       const button = this.#button(
         this.#text(zh, en),
         () => this.#action(id.packageId, id.versionId, action),

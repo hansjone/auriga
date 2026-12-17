@@ -1394,6 +1394,17 @@ export function desktopSkills({ home, time = hostTime }) {
     readSnapshot(who) {
       return ledger(who);
     },
+    /** An absent directory is safe to deselect. Never assume an unreadable or
+     * unowned directory is absent. @param {any} row */
+    skillDirectoryMissing(row) {
+      try {
+        const path = join(active, skillName(row));
+        assertLocalPath(path);
+        return !lstatSync(path, { throwIfNoEntry: false });
+      } catch {
+        return false;
+      }
+    },
     /** Read-only inventory. A later selection can omit an installed package.
      * Its active ownership entry and exact receipt survive that ledger rewrite.
      * Never feed these display rows into selection, activation or reporting.

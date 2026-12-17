@@ -687,7 +687,15 @@ test('desktop listing recovers an installed skill on reopen without selecting or
   );
   rmSync(join(f.active, 'example/SKILL.md'));
   assert.deepEqual(client.panelInstallations([]), []);
-  assert.equal(client.panelInstallations([applied])[0].skillUnconfirmed, true);
+  assert.equal(
+    client.panelInstallations([applied])[0].skillUnconfirmed,
+    'unknown',
+  );
+  renameSync(join(f.active, 'example'), join(f.active, 'elsewhere'));
+  assert.equal(
+    client.panelInstallations([applied])[0].skillUnconfirmed,
+    'missing',
+  );
 });
 
 test('legacy desktop installations need matching bytes, newer ones survive an omitted ledger row via exact receipts', async (t) => {

@@ -1556,7 +1556,9 @@ export function catalogService(options) {
         )
           return {
             ...row,
-            skillUnconfirmed: true,
+            skillUnconfirmed: desktop?.skillDirectoryMissing(row)
+              ? 'missing'
+              : 'unknown',
             nativeResourceId: undefined,
           };
         return { ...row, nativeResourceId: installed.nativeResourceId };
