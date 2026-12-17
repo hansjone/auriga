@@ -34,7 +34,7 @@ const root = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 const aurigaRoot = process.env.AURIGA_PROFILE_AURIGA_PACKAGE_ROOT;
 if (process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1' && !root)
   throw new Error('Pinned public-host root is required');
-const skip = !root && 'Requires the pinned rc.2 public packages';
+const skip = !root && 'Requires the pinned rc.3 public packages';
 const hostRequire = root && createRequire(join(root, 'package.json'));
 const pkg = (name) => '@deepseek-ai/dsh-' + name;
 const load = async (name) =>
@@ -232,7 +232,7 @@ test(
       const manifest = JSON.parse(
         await readFile(hostRequire.resolve(row.name + '/package.json'), 'utf8'),
       );
-      assert.equal(manifest.version, '0.3.0-rc.2', row.name);
+      assert.equal(manifest.version, '0.3.0-rc.3', row.name);
       const module = await load(row.name);
       const plugin = module.default ?? module;
       assert.ok(
@@ -297,7 +297,7 @@ test(
 );
 
 test(
-  'static and member frontend use the same real rc.2 index with existing entry assets',
+  'static and member frontend use the same real rc.3 index with existing entry assets',
   { skip },
   async () => {
     const path = join(root, distIndex.slice('/opt/dsh/'.length));

@@ -36,8 +36,8 @@ export function buildPayload(base, options = {}) {
   const {
     name = 'p',
     pluginVersion = '1.0.0',
-    dshVersion = '0.3.0-rc.2',
-    enginesDsh = '>=0.3.0-rc.2',
+    dshVersion = '0.3.0-rc.3',
+    enginesDsh = '>=0.3.0-rc.3',
     nodeContent = 'node-binary',
     coreContent = 'core',
     pnpmVersion = '11.28.5',

@@ -1,17 +1,17 @@
-# 共享 DSH 的完整 rc.2 配方
+# 共享 DSH 的完整 rc.3 配方
 
 `shared-runtime-profile.example.yml` 是完整 Cordis entry-list。它只使用锁定开发套件内的 `@deepseek-ai/dsh-*` 公开根导出和三个 Auriga 入口，不加载 `dsh-base`、`dsh-web-app` 或旧 Auriga owner 插件。安装方应把它作为池的受信 profile 输入，交由原 Agent renderer 生成每池不可变配置。
 
 ## 安装与解析锚
 
-- DSH SDK 固定安装在只读 `/opt/dsh`，包版本为 `0.3.0-rc.2`。
+- DSH SDK 固定安装在只读 `/opt/dsh`，包版本为 `0.3.0-rc.3`。
 - Auriga 固定安装在只读 `/opt/auriga-dsh`；`/opt/dsh/node_modules/auriga-dsh` 指向该受信安装。安装校验必须确认 manifest 的 `exports["./shared-browser"]` 精确为 `./src/shared-browser/plugin.js`，并确认文件来自同一已验证制品。
 - `boot` 的第五参数 `bareModuleBaseUrl` 应为 `file:///opt/dsh/package.json`。配置文件位于 `/run/auriga`；其路径本身不提供 SDK 依赖解析。
 - 真实 `ClientModuleRegistry` 还独立使用 entry 所属树的 `baseUrl` 解析客户端包；第五参数只改变 Include 的导入。因此 launcher 必须先用 `src/shared/profile-resolution.js` 的 `resolveSharedRuntimeProfile(rows)` 规范化已经过 Node 封闭允许表检查的逻辑行：只将批准的 SDK 包名转换成同一只读 SDK 内、公开根 export 对应的实际文件 URL，再把所得 entry-list 交给公开 `boot`。不能直接启动未规范化的逻辑输入，也不新增 `/run/node_modules`、挂载或环境搜索路径。
 
-规范化器的 SDK 锚固定为 `/opt/dsh/package.json`。它检查解析结果真实路径在该安装根内、最近的 manifest 包名与逻辑包名一致、文件正是 manifest 的公开根 export。锁定 rc.2 的根 export 均只有 `types/default` 条件；新增不一致的 import/require 条件、别名、包外 symlink、未知包及任意文件 URL均拒绝，防止加载另一份 CJS 类。安装侧仍须保证此 SDK 根只读且来自已验证制品。
+规范化器的 SDK 锚固定为 `/opt/dsh/package.json`。它检查解析结果真实路径在该安装根内、最近的 manifest 包名与逻辑包名一致、文件正是 manifest 的公开根 export。锁定 rc.3 的根 export 均只有 `types/default` 条件；新增不一致的 import/require 条件、别名、包外 symlink、未知包及任意文件 URL均拒绝，防止加载另一份 CJS 类。安装侧仍须保证此 SDK 根只读且来自已验证制品。
 
-Auriga browser 行使用唯一精确的 `file:///opt/auriga-dsh/src/shared-browser/plugin.js`。rc.2 的客户端登记器不会把裸子路径 `auriga-dsh/shared-browser` 当包根；固定文件 URL 经同一公开 Loader 解析并寻找最近 manifest，才能同时登记 Auriga 的 `./client`。这不授权任意 `file:` 插件。Agent 应只接受这个固定只读 URL，并沿原 browser 行的顺序、唯一性和配置检查。`id: auriga-dsh` 对应 Host 的 `name: auriga-dsh/shared`，不能把行 ID 当成旧 owner 根入口。
+Auriga browser 行使用唯一精确的 `file:///opt/auriga-dsh/src/shared-browser/plugin.js`。rc.3 的客户端登记器不会把裸子路径 `auriga-dsh/shared-browser` 当包根；固定文件 URL 经同一公开 Loader 解析并寻找最近 manifest，才能同时登记 Auriga 的 `./client`。这不授权任意 `file:` 插件。Agent 应只接受这个固定只读 URL，并沿原 browser 行的顺序、唯一性和配置检查。`id: auriga-dsh` 对应 Host 的 `name: auriga-dsh/shared`，不能把行 ID 当成旧 owner 根入口。
 
 `shared-ports` 内部使用的 Peer 和模型适配器也必须来自 `/opt/dsh/package.json`，不能依赖 Auriga 开发依赖中的旧 SDK。`src/shared/host-sdk.js` 的 `loadHostSdk()` 使用同一固定锚校验后导入真实公开类；ports 将这个 SDK 对象交给 Host 的模型适配器工厂。缺包、公开类缺失或不一致明确失败，不从旧开发依赖补齐。
 
@@ -37,6 +37,6 @@ Auriga browser 行使用唯一精确的 `file:///opt/auriga-dsh/src/shared-brows
 
 这些纯验证不替代真实 Loader 的构造与启动审计，也不替代正常成员页面验收。Agent 的封闭包允许表、launcher 规范化器调用和固定 browser URL 例外需先接通；由主控串行完成完整 DSH 与正常浏览器测试后再部署。
 
-## DSH 0.3.0-rc.2 装配
+## DSH 0.3.0-rc.3 装配
 
 共享模板由 74 行 SDK 组件（70 个公开包，其中 5 行使用同一个预设包）和 3 行 Auriga 组件组成，共 77 行。挂载 Session Store、持久化 Session Data 和原生工具注册表，保留 JSONL 存储。模型目录读取只授权 `models/catalog`。成员入口由 Auriga 验签并绑定当前 Peer，不加载上游所有者令牌插件。

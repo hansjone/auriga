@@ -112,7 +112,7 @@ export async function launchCli({
       'utf8',
     ),
   );
-  assert.equal(pkg.version, '0.3.0-rc.2');
+  assert.equal(pkg.version, '0.3.0-rc.3');
   const bin = join(runtime, 'node_modules/@deepseek-ai/dsh', pkg.bin.dsh);
   const invoke = async (args, label) => {
     const out = await run(process.execPath, [bin, ...args], {

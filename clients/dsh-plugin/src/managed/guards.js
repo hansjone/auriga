@@ -6,7 +6,7 @@ import { guardDirectoryPicker } from './directories.js';
 import { installManagedSettingsPolicy } from './settings-policy.js';
 import { installServerEmitGuard } from './server-emit.js';
 
-/** Native DSH pluginManager mutations blocked in managed mode (DSH 0.3.0-rc.2). */
+/** Native DSH pluginManager mutations blocked in managed mode (DSH 0.3.0-rc.3). */
 export const NATIVE_PLUGIN_MUTATIONS = Object.freeze([
   'installBundle',
   'updateBundle',

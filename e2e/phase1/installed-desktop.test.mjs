@@ -75,7 +75,7 @@ test(
     await writeFile(
       executable,
       `#!${process.execPath}
-if (process.argv.includes('--version')) { console.log('0.3.0-rc.2'); process.exit(0); }
+if (process.argv.includes('--version')) { console.log('0.3.0-rc.3'); process.exit(0); }
 if (process.env.DSH_HOME !== ${JSON.stringify(join(state, 'dsh'))}) process.exit(23);
 if (process.env.ELECTRON_RUN_AS_NODE || process.env.OPENAI_API_KEY || process.env.NODE_OPTIONS) process.exit(24);
 const http = require('node:http');
@@ -97,7 +97,7 @@ server.listen(0,'127.0.0.1',()=>console.log('dsh web: http://127.0.0.1:'+server.
         cli: join(state, 'cli.js'),
       },
       installation: 'installed-app-tarball',
-      dshVersion: '0.3.0-rc.2',
+      dshVersion: '0.3.0-rc.3',
       pluginPackage,
       packageSHA256,
       packageVersion: '0.1.0',

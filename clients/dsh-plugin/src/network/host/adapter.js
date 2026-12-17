@@ -29,7 +29,7 @@ import { assertNetworkIsolation } from '../isolation.js';
  * @typedef {import('./ledger.js').Binding} Binding
  * @typedef {import('./ledger.js').Relation} Relation
  *
- * Host port, modelled on DSH 0.3.0-rc.2 session-controller (see
+ * Host port, modelled on DSH 0.3.0-rc.3 session-controller (see
  * failure-validation §1.2). Real wiring is the main-controller's job.
  * Same-machine isolation is deferred by network/isolation.js for both modes;
  * this does not relax history deduplication or durable flush requirements.

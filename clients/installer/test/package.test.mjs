@@ -132,6 +132,41 @@ test('secret scanner flags keys, tokens and credential files', () => {
 // Built package checks run when INSTALLER_STAGE (a built package directory) is set.
 const stage = process.env.INSTALLER_STAGE;
 test(
+  'built Desktop keeps native Computer Use defaults and the chat tool allowlist',
+  { skip: !stage },
+  async (t) => {
+    const anchor = join(stage, 'payload/upstream/app/package.json');
+    const upstream = createRequire(anchor);
+    const load = (name) => import(pathToFileURL(upstream.resolve(name)).href);
+    const boot = await load('@deepseek-ai/dsh-app-boot');
+    const dir = join(tempBase(t), 'profile');
+    boot.initProfile(dir, [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      'auriga-dsh',
+    ]);
+    const profile = boot.loadProfileDirectory('dsh', dir, anchor);
+    assert.deepEqual(profile.skippedBundles, []);
+    const rows = boot.composeEntries(profile.layers.map((l) => l.patches));
+    const cua = rows.find((row) => row.id === 'ui-cua');
+    const { Config } = await load('@deepseek-ai/dsh-cua');
+    const { interpolate } = await load('@deepseek-ai/cordis-plugin-loader');
+    assert.equal(Config(cua.config ?? {}).enabled.get(), true);
+    assert.equal(Config({ enabled: false }).enabled.get(), false);
+    for (const platform of ['linux', 'win32', 'darwin']) {
+      assert.equal(
+        interpolate({ process: { platform } }, cua.disabled),
+        platform === 'linux',
+      );
+    }
+    const chat = rows.find((row) => row.id === 'preset-chat');
+    const registry = chat.config.plugins.find(
+      (row) => row.name === '@deepseek-ai/dsh-tool-registry-native',
+    );
+    assert.deepEqual(registry.config.allow, ['web_search', 'web_fetch']);
+  },
+);
+test(
   'built package: Windows shared skill watcher allows the active view to be replaced',
   { skip: !stage || process.platform !== 'win32' },
   async (t) => {

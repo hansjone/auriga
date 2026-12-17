@@ -1,10 +1,10 @@
 {
-  "dshVersion": "0.3.0-rc.2",
+  "dshVersion": "0.3.0-rc.3",
   "nodeVersion": "24.22.3",
   "npmVersion": "11.19.1",
   "target": "linux/amd64",
   "libc": "glibc",
-  "lockSha256": "2b0da3a5e1e6d69f8366260df5eb0ba25ecc841e32556b2a48c706feeda5ad22",
+  "lockSha256": "6513a43446bd6dfb46d673a00aac465fda392c71fb801a979d7bb8a1876e33e2",
   "installPolicy": "npm ci --omit=dev --include=optional --ignore-scripts --bin-links=false --os=linux --cpu=x64 --libc=glibc",
   "nodeImage": "node:24.22.3-bookworm-slim@sha256:e0e989b967dacc279681ed81774b2ce9eeebbb0efb8e0c427573235bebf1eda1",
   "nodeImageProvenance": {

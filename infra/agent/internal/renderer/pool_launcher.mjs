@@ -98,7 +98,7 @@ export function createSharedPoolLauncher({
           : undefined;
     if (
       bootManifest.name !== '@deepseek-ai/dsh-app-boot' ||
-      bootManifest.version !== '0.3.0-rc.2' ||
+      bootManifest.version !== '0.3.0-rc.3' ||
       typeof bootExport !== 'string' ||
       !bootExport.startsWith('./') ||
       !within(dirname(bootManifestPath), bootPath) ||
@@ -163,7 +163,7 @@ export function createSharedPoolLauncher({
       telemetryDisabledEnv: '1',
     };
     const callbacks = new Set();
-    // rc.2 boot takes a file path, not an EntryList. Its public insert patch
+    // rc.3 boot takes a file path, not an EntryList. Its public insert patch
     // mounts exactly the normalized rows into our fixed readonly empty root.
     const ctx = await boot(
       'auriga-shared',

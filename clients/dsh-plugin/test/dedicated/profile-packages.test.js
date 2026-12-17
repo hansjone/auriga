@@ -253,7 +253,7 @@ test(
       const manifest = JSON.parse(
         readFileSync(require.resolve(row.name + '/package.json'), 'utf8'),
       );
-      assert.equal(manifest.version, '0.3.0-rc.2', row.name);
+      assert.equal(manifest.version, '0.3.0-rc.3', row.name);
       const module = await load(row.name),
         plugin = module.default ?? module;
       assert.ok(

@@ -489,7 +489,7 @@ function release(privateKey, bytes, changes = {}) {
     sequence: 2,
     notes: '',
     components: {
-      dshVersion: '0.3.0-rc.2',
+      dshVersion: '0.3.0-rc.3',
       nodeVersion: '24.22.3',
       pluginVersion: '0.1.17',
     },

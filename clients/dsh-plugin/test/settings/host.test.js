@@ -44,7 +44,7 @@ test('the settings probe feeds the desktop diagnostic export using the running D
   const manifest = join(running, 'manifest.json');
   const manifestJson = JSON.stringify({
     bundleVersion: '1.2.3',
-    upstream: { name: '@deepseek-ai/dsh', version: '0.3.0-rc.2' },
+    upstream: { name: '@deepseek-ai/dsh', version: '0.3.0-rc.3' },
     plugin: { name: 'auriga-dsh', version: '0.1.17' },
     files: Object.fromEntries(
       Array.from({ length: 4096 }, (_, i) => [
@@ -164,7 +164,7 @@ test('the settings probe feeds the desktop diagnostic export using the running D
   assert.equal(degraded.linkHealth, 'degraded');
   assert.equal(degraded.lastFailure.reason, 'provider_not_ready');
   assert.equal(degraded.lastFailure.correlation_id, view.lastFailure.traceId);
-  assert.equal(degraded.versions.client, '0.3.0-rc.2');
+  assert.equal(degraded.versions.client, '0.3.0-rc.3');
   assert.equal(degraded.versions.desktop, '1.2.3');
   assert.equal((await freshDownload).linkHealth, 'healthy');
   fail = true;

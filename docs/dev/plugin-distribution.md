@@ -28,7 +28,7 @@ PowerShell 的 store 参数可用 `$env:AURIGA_PNPM_STORE`（未设置时用 `$(
 
 ## 验收层次
 
-打包测试证明内容、版本、摘要和重复构建一致，不等于完整客户端通过。维护者在隔离 HOME/USERPROFILE/DSH_HOME、独立 npm/pnpm cache 的 **DSH 0.3.0-rc.2** 执行：
+打包测试证明内容、版本、摘要和重复构建一致，不等于完整客户端通过。维护者在隔离 HOME/USERPROFILE/DSH_HOME、独立 npm/pnpm cache 的 **DSH 0.3.0-rc.3** 执行：
 
 1. 按成员文档本地 tgz 与 URL 安装；`dsh --profile web --dump-config` 出现 `auriga-dsh` bundle。
 2. 随机端口启动临时 DSH，真实浏览器看到 Auriga 侧栏与原生设置。

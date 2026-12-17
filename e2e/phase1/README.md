@@ -88,7 +88,7 @@ DSH 首启的“预览版说明 / Preview Notice”与可选模型设置会遮�
     "cli": "C:/Program Files/DeepSeek Harness/resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
   },
   "installation": "installed-app-tarball",
-  "dshVersion": "0.3.0-rc.2",
+  "dshVersion": "0.3.0-rc.3",
   "pluginPackage": ".agent-evidence/plugin-package/auriga-dsh-VERSION.tgz",
   "packageVersion": "VERSION",
   "packageSHA256": "发布清单中的实际SHA256"

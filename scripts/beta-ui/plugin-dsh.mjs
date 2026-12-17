@@ -59,9 +59,9 @@ export function createHostOutput(write, onURL) {
   };
 }
 export const hostPin = Object.freeze({
-  version: '0.3.0-rc.2',
+  version: '0.3.0-rc.3',
   integrity:
-    'sha512-BJ0uIr5IzKTt3ngON6wwzl1SNTTmU4PMFmPO3lpaxOGgfk7Mrk765Xie+Wptmm7lK9wWVs004+iVaTmuPkAM/A==',
+    'sha512-ASBp5S7iLwPiXq4F2ieQm7dxuXJllid2BcKgxkI2kkOUBIZBXbXblhIBP44Oes+Uq/j5189J6/nIPgcXTNPxUA==',
 });
 
 // Only the public, integrity-locked host package installation shares this cache.

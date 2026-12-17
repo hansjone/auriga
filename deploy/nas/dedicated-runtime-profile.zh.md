@@ -82,6 +82,6 @@ SDK 的 ui-jobs 引用 `dsh-client-ui-primitives`，它是已验 web-frontend �
 
 本批以真实公开 Config/inject/ClientModuleRegistry、私有 Skill、惰性 Shell/Jobs provider 组合、单一无副作用资源 service 的 profile/bundle 重启读取证明这些接口。未启动完整 DSH、真实 Shell、NAS、PG 或模型供应商；Linux bash/containment、工具镜像映射、真正包进程、正常资源市场页面和最终四cap/receipt 均由主控后续实测。
 
-## DSH 0.3.0-rc.2 装配
+## DSH 0.3.0-rc.3 装配
 
 独享模板共 94 行，其中 93 行来自公开 SDK。以官方 Web 组合加载应用，停用上游令牌登录与设备配对，成员访问仍由 Auriga 验签。启动器把校验后的部署覆盖层写入 Linux 进程私有的临时文件，以只读方式打开后立即取消目录链接。DSH 经 `overlayPaths` 重读该文件描述符，进程退出或启动失败即关闭。依赖容器的私有 /tmp 和 /proc/self/fd。

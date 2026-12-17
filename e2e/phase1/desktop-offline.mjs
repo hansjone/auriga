@@ -47,7 +47,7 @@ const member = JSON.parse(
 );
 const report = {
   status: 'failed',
-  dshVersion: '0.3.0-rc.2',
+  dshVersion: '0.3.0-rc.3',
   steps: [],
   cleanup: [],
   functionalOnly,

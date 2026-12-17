@@ -12,7 +12,7 @@ export const mutate = (source) =>
   originalMutation(source, 'SkipSubmissionCommit');
 export function verdict(manifest, mode, exit) {
   assert.match(manifest.head, /^[0-9a-f]{40}$/);
-  assert.equal(manifest.host.version, '0.3.0-rc.2');
+  assert.equal(manifest.host.version, '0.3.0-rc.3');
   const edge = manifest.stages.filter((v) => v.stage === 'edge-ready');
   const gateway = manifest.stages.find((v) => v.stage === 'gateway-ready');
   assert.equal(edge.length, 1);
