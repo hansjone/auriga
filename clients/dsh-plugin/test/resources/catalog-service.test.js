@@ -657,15 +657,7 @@ test('desktop listing recovers an installed skill on reopen without selecting or
   } finally {
     lock.release();
   }
-  for (const state of [
-    'removed',
-    'superseded',
-    'revoked',
-    'expired',
-    'failed',
-    'applying',
-    'disabled',
-  ]) {
+  for (const state of ['revoked', 'expired', 'failed', 'applying']) {
     const row = { ...server, state };
     assert.deepEqual(client.panelInstallations([row]), [row]);
   }
@@ -675,16 +667,46 @@ test('desktop listing recovers an installed skill on reopen without selecting or
     undefined,
   );
   assert.equal(client.panelInstallations([applied])[0].localOnly, undefined);
-  const other = { ...f.who, ownerId: '019a0000-0000-7000-8000-000000000099' };
-  assert.equal(f.desktop.installedSkills(other).size, 0);
-  assert.equal(
-    f.desktop.installedSkills({ ...f.who, tenantId: other.ownerId }).size,
-    0,
-  );
-  assert.equal(
-    f.desktop.installedSkills({ ...f.who, hostId: other.ownerId }).size,
-    1,
-  );
+  const alternate = '019a0000-0000-7000-8000-000000000099';
+  assert.equal(f.desktop.installedSkills(alternate).size, 0);
+  const other = catalogFixture(t, undefined, {
+    home: f.home,
+    ownerId: alternate,
+  });
+  other.setRow(null);
+  const switched = service(other);
+  const [device] = switched.panelInstallations([]);
+  assert.equal(device.localOnly, true);
+  assert.deepEqual(device.resource.identity, applied.resource.identity);
+  assert.equal(device.installationRevision, undefined);
+  assert.equal(device.resource.lease, undefined);
+  assert.equal(JSON.stringify(device).includes(f.who.ownerId), false);
+  assert.equal(JSON.stringify(device).includes(f.who.hostId), false);
+  for (const state of ['removed', 'superseded', 'disabled']) {
+    const stale = { ...applied, state, installationRevision: 4 };
+    assert.deepEqual(switched.panelInstallations([stale]), [
+      { ...device, platformRevision: 4 },
+    ]);
+  }
+  const old = {
+    ...applied,
+    state: 'removed',
+    installationRevision: 5,
+    resource: {
+      ...applied.resource,
+      identity: {
+        ...applied.resource.identity,
+        versionId: alternate,
+        version: '0.9.0',
+      },
+    },
+  };
+  assert.deepEqual(switched.panelInstallations([old]), [
+    { ...device, platformRevision: 5 },
+  ]);
+  assert.equal(other.getRow(), null);
+  rmSync(join(f.directory, 'receipts', f.packageId, f.versionId + '.json'));
+  assert.deepEqual(switched.panelInstallations([]), [device]);
   rmSync(join(f.active, 'example/SKILL.md'));
   assert.deepEqual(client.panelInstallations([]), []);
   assert.equal(
@@ -704,12 +726,23 @@ test('legacy desktop installations need matching bytes, newer ones survive an om
   await client.apply(action(f));
   const marker = join(f.active, '.auriga-installations.json');
   const owners = json(marker);
+  delete owners.example.version;
+  const other = catalogFixture(t, undefined, {
+    home: f.home,
+    ownerId: '019a0000-0000-7000-8000-000000000099',
+  });
+  const switched = service(other);
   rmSync(marker);
+  assert.equal(switched.panelInstallations([])[0].state, 'applied');
   assert.equal(client.panelInstallations([])[0].state, 'applied');
   writeFileSync(join(f.active, 'example/SKILL.md'), 'unrelated local content');
   assert.deepEqual(client.panelInstallations([]), []);
   writeFileSync(marker, JSON.stringify(owners));
   rmSync(join(f.directory, 'ledger.json'));
+  assert.equal(
+    switched.panelInstallations([])[0].resource.identity.versionId,
+    f.versionId,
+  );
   assert.equal(
     client.panelInstallations([])[0].resource.identity.versionId,
     f.versionId,

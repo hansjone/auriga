@@ -1539,7 +1539,7 @@ export function catalogService(options) {
       api.check();
       let local;
       try {
-        local = desktop.installedSkills(who);
+        local = desktop.installedSkills(who.tenantId);
       } catch {
         local = new Map();
       }
@@ -1548,12 +1548,24 @@ export function catalogService(options) {
         if (id.kind !== 'skill') return row;
         const installed = local.get(id.packageId);
         local.delete(id.packageId);
-        if (!['applied', 'overridden'].includes(row.state)) return row;
+        // Another login can update the installation. An old selection cannot
+        // identify the bytes now on disk or authorize their removal.
+        const sameRelease =
+          installed &&
+          canonicalize(installed.resource.identity) === canonicalize(id);
         if (
-          !installed ||
-          installed.state !== 'applied' ||
-          canonicalize(installed.resource.identity) !== canonicalize(id)
+          installed &&
+          (!sameRelease ||
+            ['removed', 'superseded', 'disabled'].includes(row.state)) &&
+          !['applying', 'pending_restart', 'failed'].includes(row.state)
         )
+          return {
+            ...installed,
+            localOnly: true,
+            platformRevision: row.installationRevision,
+          };
+        if (!['applied', 'overridden'].includes(row.state)) return row;
+        if (!installed)
           return {
             ...row,
             skillUnconfirmed: desktop?.skillDirectoryMissing(row)
@@ -1606,7 +1618,6 @@ export function catalogService(options) {
             installingPlugins.has(packageId)
           )
             continue;
-          const receipt = options.home ? upgradeReceipt(packageId) : undefined;
           const detail =
             versions || pathname !== 'packages'
               ? versions
@@ -1619,10 +1630,13 @@ export function catalogService(options) {
             detail?.manifest?.plugin?.packageName ??
             row.packageName ??
             row.market?.packageName;
-          // Legacy list responses omit the npm name. The previous receipt can
-          // identify the installed copy, but the target is checked in details.
-          const name =
-            declaredName ?? receipt?.market?.name ?? receipt?.legacy?.name;
+          // Use the host's npm identity without requiring an account receipt.
+          // Only legacy summaries lacking that identity need a receipt hint.
+          const hint =
+            !declaredName && options.home
+              ? upgradeReceipt(packageId)
+              : undefined;
+          const name = declaredName ?? hint?.market?.name ?? hint?.legacy?.name;
           if (!marketPluginName(name)) continue;
           row.packageName = name;
           // Installation is a native fact. Provenance only gates the update below.
@@ -1657,7 +1671,7 @@ export function catalogService(options) {
             packageId,
             name,
             version,
-            receipt,
+            hint ?? (options.home ? upgradeReceipt(packageId) : undefined),
             pathname !== 'packages' && !Array.isArray(value.items),
             snapshot.lookup(name, true) ?? { state: 'unknown' },
           );

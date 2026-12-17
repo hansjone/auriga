@@ -1575,7 +1575,9 @@ export class SkillPanel {
         packageId,
         versionId,
         action,
-        revision: old?.localOnly ? 0 : (old?.installationRevision ?? 0),
+        revision: old?.localOnly
+          ? (old.platformRevision ?? 0)
+          : (old?.installationRevision ?? 0),
         key,
         ...(confirmation ? { confirmation } : {}),
         ...(upgrade ? { upgrade: true as const } : {}),
@@ -2393,9 +2395,9 @@ export class SkillPanel {
       inventory?.localInventory?.[kind === 'plugin' ? 'plugins' : 'skills'] ===
       'unknown'
     ) {
-      // Skill discovery combines native and private providers. A result from
-      // the current read is still positive evidence when its peer is offline.
-      if (kind === 'skill' && local && !local.lastKnown) return local;
+      // A fresh positive result belongs to this device even if another
+      // inventory source failed. Never promote stale or ambiguous entries.
+      if (local && !local.lastKnown) return local;
       return { state: 'unknown' as const };
     }
     if (kind === 'skill' && inventory?.localInventory?.skills === 'available')
@@ -2502,8 +2504,8 @@ export class SkillPanel {
           typeof window !== 'undefined' &&
           !window.confirm(
             this.#text(
-              `将用市场版本 ${upgrade.target} 覆盖本机旧版本 ${upgrade.from}。无法确认该插件由当前账号从本市场安装。确认继续？`,
-              `Replace local ${upgrade.from} with market ${upgrade.target}. Auriga cannot verify this plugin was installed from this market by the current account. Continue?`,
+              `本机插件来源未核实。用市场版 ${upgrade.target} 覆盖本机版 ${upgrade.from}？`,
+              `Unverified source. Replace local ${upgrade.from} with market ${upgrade.target}?`,
             ),
           )
         )
@@ -2559,6 +2561,7 @@ export class SkillPanel {
     if (
       pack.enabled === true &&
       !pack.archived &&
+      this.desktop?.nativeInventory?.localInventory?.plugins !== 'unknown' &&
       (!lifecycle || lifecycle === 'published') &&
       target &&
       observed.version &&
@@ -4379,16 +4382,12 @@ export class SkillPanel {
     const pack = this.#marketPackForMine(entry);
     const { title, description, tags } = this.#myResourceDisplay(entry, pack);
     const versionLabel =
-      this.kind === 'skill' && row
-        ? row.resource.identity.version
-        : local
-          ? (local.version ?? this.#text('未提供版本', 'Version not provided'))
-          : this.kind === 'plugin'
-            ? (row?.pluginObservation?.version ??
-              row?.resource.identity.version ??
-              pack?.market?.version ??
-              '—')
-            : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
+      local && !(this.kind === 'skill' && row)
+        ? (local.version ?? this.#text('未提供版本', 'Version not provided'))
+        : (row?.pluginObservation?.version ??
+          row?.resource.identity.version ??
+          pack?.market?.version ??
+          '—');
     const badge = this.#myResourceBadge(entry);
     const feedback = this.#appendResourceCardContent(
       card,
@@ -5375,13 +5374,17 @@ export class SkillPanel {
                 !!pack.defaultVersionId &&
                 !!this.#pluginUpgrade(pack, row, pack.defaultVersionId)
               );
-            const observed =
-              this.#nativeObservation(pack) ?? row?.pluginObservation;
-            return (
-              observed?.state === 'installed' ||
-              row?.state === 'applied' ||
-              row?.state === 'pending_restart'
+            const observed = this.#pluginObservation(
+              pack,
+              row,
+              this.#summaries.get(pack.id),
             );
+            if (
+              observed?.state === 'installed' ||
+              row?.state === 'pending_restart'
+            )
+              return true;
+            return observed === undefined && row?.state === 'applied';
           })
         : displayed;
       const total = this.mine ? myResources.length : this.#total;

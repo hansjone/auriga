@@ -1643,7 +1643,7 @@ it.each([
   [undefined, 'available', 'Installed · Version unconfirmed'],
   ['dev', 'available', 'Installed · Local version dev'],
   ['01.2.0', 'available', 'Installed · Local version 01.2.0'],
-  ['1.2.0', 'unknown', 'Install'],
+  ['1.2.0', 'unknown', 'Installed · Local version 1.2.0'],
   ['1.2.0', 'available', 'Installed · Local version 1.2.0', 'draft'],
 ])(
   'checks signed CNMS identity without writing: %s/%s → %s',
@@ -3000,6 +3000,83 @@ it('enables a disabled skill using its platform revision', async () => {
     versionId: f.version.id,
   });
 });
+
+it.each(['plugin', 'skill'] as const)(
+  'keeps the device %s installed in a second login without inheriting its selection',
+  async (kind) => {
+    const f = fixture(kind);
+    const owner = { ...desktopOwner, ownerId: id(73) };
+    const name = kind === 'plugin' ? '@example/npm-original' : f.pack.name;
+    const local = {
+      id: kind + ':' + name,
+      name,
+      kind,
+      state: 'installed',
+      provider: kind === 'skill' ? 'auriga-shared' : 'native',
+      version: f.version.version,
+    };
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (
+        path === 'catalog/installations' ||
+        path === 'catalog/local-inventory'
+      )
+        return json({
+          identity: owner,
+          items:
+            kind === 'plugin'
+              ? []
+              : [
+                  {
+                    localOnly: true,
+                    nativeResourceId: local.id,
+                    state: 'applied',
+                    resource: {
+                      identity: f.row.resource.identity,
+                      envelope: { statement: { name } },
+                      enabled: true,
+                    },
+                  },
+                ],
+          localResources: [local],
+          localInventory: availableInventory,
+        });
+      if (path.startsWith('catalog/packages?'))
+        return json({
+          items: [
+            {
+              ...f.pack,
+              market: {
+                version: f.version.version,
+                packageName: name,
+                tags: [],
+              },
+            },
+          ],
+          total: 1,
+        });
+      return f.fetch(path, init);
+    });
+    const w = await render(kind, fetch, {
+      catalogSession: { ownerId: owner.ownerId },
+    });
+    await w.get('[data-menu="status"]>button').trigger('click');
+    await w
+      .findAll('[role="option"]')
+      .find((n) => n.text() === 'Installed')!
+      .trigger('click');
+    await flushPromises();
+    const btn = w.get('.resource-card-action');
+    expect(btn.text()).toBe('Installed');
+    expect(btn.element.disabled).toBe(true);
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    expect(w.get('.resource-detail-actions button').text()).toBe('Installed');
+    expect(fetch.mock.calls.every(([path]) => path !== 'catalog/actions')).toBe(
+      true,
+    );
+    AurigaTeamPanel.clearCatalog({ ownerId: owner.ownerId });
+  },
+);
 
 it('recovered skills use their receipt version and never send an old platform revision', async () => {
   const f = fixture('skill');
