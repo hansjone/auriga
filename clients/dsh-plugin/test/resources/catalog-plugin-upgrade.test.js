@@ -329,6 +329,24 @@ for (const [label, opts] of [
     assert.deepEqual(f.calls, []);
   });
 
+test('a second login sees the installed native plugin without an account receipt or a selection', async (t) => {
+  const f = setup(t, { ownerId: '019a0000-0000-7000-8000-000000000099' });
+  f.setRow(null);
+  Object.assign(f.pack, {
+    market: { packageName: f.manifest.plugin.packageName, version: '1.2.0' },
+  });
+  await f.service.annotatePluginUpgrades({ items: [f.pack] }, 'packages');
+  assert.equal(f.pack.localObservation.state, 'installed');
+  assert.equal(f.pack.localObservation.version, '1.2.0');
+  assert.equal(f.pack.upgradeAvailable, undefined);
+  assert.equal(f.getRow(), null);
+  assert.equal(
+    f.requests.some((r) => r.options.method === 'POST'),
+    false,
+  );
+  assert.deepEqual(f.calls, []);
+});
+
 test('wrong receipt scope still allows owned overwrite upgrade', async (t) => {
   const f = setup(t, { receipt: { ownerId: newId } });
   await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);

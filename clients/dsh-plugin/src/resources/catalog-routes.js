@@ -491,6 +491,7 @@ export function catalogRoutes(options) {
         api.check();
         return send(200, {
           ...result,
+          items: s.panelInstallations?.(result.items) ?? result.items,
           ...(result.offline === true ? { cloudUnavailable: true } : {}),
           inventoryRevision,
           ...snapshot,

@@ -346,7 +346,7 @@ export function desktopSkills({ home, time = hostTime }) {
     row.resource.identity.versionId +
     '/' +
     row.resource.identity.manifestDigest;
-  /** @typedef {{release:string,ownerId:string,hostId:string}} InstalledSkill */
+  /** @typedef {{release:string,ownerId:string,hostId:string,version?:string}} InstalledSkill */
   /** @param {string} view @returns {Map<string,InstalledSkill>} */
   function ownership(view) {
     const file = join(view, ownershipFile);
@@ -436,7 +436,20 @@ export function desktopSkills({ home, time = hostTime }) {
       }
     }
     if (matches(who, prior)) return true;
-    const tenant = join(home, 'auriga/resources', who.tenantId);
+    for (const source of ledgerSources(who.tenantId, lock)) {
+      if (same(source, who)) continue;
+      try {
+        if (matches(source, ledger(source))) return true;
+      } catch {
+        // One unrelated ledger cannot prevent looking for verified ownership.
+      }
+    }
+    return false;
+  }
+  /** @param {string} tenantId @param {ReturnType<typeof acquireHostLock>} [lock] */
+  function* ledgerSources(tenantId, lock) {
+    if (!uuid(tenantId)) refuse('common.unauthenticated');
+    const tenant = join(home, 'auriga/resources', tenantId);
     assertLocalPath(tenant);
     let scanned = 0;
     for (const account of readdirSync(tenant, { withFileTypes: true })) {
@@ -446,22 +459,11 @@ export function desktopSkills({ home, time = hostTime }) {
       assertLocalPath(accountPath);
       for (const host of readdirSync(accountPath, { withFileTypes: true })) {
         if (++scanned > 8192) refuse('resource.storage_unavailable');
-        if (scanned % 25 === 0) lock.renew?.();
+        if (scanned % 25 === 0) lock?.renew?.();
         if (!host.isDirectory() || !uuid(host.name)) continue;
-        const source = {
-          tenantId: who.tenantId,
-          ownerId: account.name,
-          hostId: host.name,
-        };
-        if (same(source, who)) continue;
-        try {
-          if (matches(source, ledger(source))) return true;
-        } catch {
-          // One unrelated ledger cannot prevent looking for verified ownership.
-        }
+        yield { tenantId, ownerId: account.name, hostId: host.name };
       }
     }
-    return false;
   }
   /** Merge the selected names into a copy of the current view under the host lock.
    * The ownership record travels atomically with the directory it describes.
@@ -502,7 +504,12 @@ export function desktopSkills({ home, time = hostTime }) {
       }
       changes.add(name);
       if (enabling)
-        owners.set(name, { release, ownerId: who.ownerId, hostId: who.hostId });
+        owners.set(name, {
+          release,
+          version: row.resource.identity.version,
+          ownerId: who.ownerId,
+          hostId: who.hostId,
+        });
       else owners.delete(name);
     }
     mkdirSync(merged);
@@ -1393,6 +1400,141 @@ export function desktopSkills({ home, time = hostTime }) {
      * @param {any} who */
     readSnapshot(who) {
       return ledger(who);
+    },
+    /** An absent directory is safe to deselect. Never assume an unreadable or
+     * unowned directory is absent. @param {any} row */
+    skillDirectoryMissing(row) {
+      try {
+        const path = join(active, skillName(row));
+        assertLocalPath(path);
+        return !lstatSync(path, { throwIfNoEntry: false });
+      } catch {
+        return false;
+      }
+    },
+    /** The active directory belongs to the device. Only older markers need
+     * the original receipt to recover a version. Never match the login.
+     * Only public release facts may leave this read, never account data.
+     * @param {string} tenantId */
+    installedSkills(tenantId) {
+      const installed = new Map();
+      assertLocalPath(active);
+      if (!existsSync(active)) return installed;
+      const owners = ownership(active);
+      const legacy = new Set();
+      /** @param {string} name @param {any} identity */
+      function add(name, identity) {
+        const { packageId, versionId, version, manifestDigest } = identity;
+        installed.set(packageId, {
+          state: 'applied',
+          nativeResourceId: 'skill:' + name,
+          resource: {
+            identity: {
+              tenantId,
+              kind: 'skill',
+              packageId,
+              versionId,
+              version,
+              manifestDigest,
+            },
+            envelope: { statement: { name } },
+            enabled: true,
+            desiredState: 'ENABLED',
+          },
+        });
+      }
+      for (const entry of readdirSync(active, { withFileTypes: true })) {
+        const name = entry.name;
+        if (!entry.isDirectory() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))
+          continue;
+        const owner = owners.get(name);
+        if (!owner) {
+          legacy.add(name);
+          continue;
+        }
+        const [tenant, packageId, versionId, manifestDigest] =
+          owner.release.split('/');
+        if (tenant !== tenantId) continue;
+        try {
+          const file = join(active, name, 'SKILL.md');
+          assertLocalPath(file);
+          if (!lstatSync(file).isFile()) continue;
+          if (
+            typeof owner.version === 'string' &&
+            owner.version.length &&
+            owner.version.length <= 128
+          ) {
+            add(name, {
+              packageId,
+              versionId,
+              manifestDigest,
+              version: owner.version,
+            });
+            continue;
+          }
+          const source = {
+            tenantId,
+            ownerId: owner.ownerId,
+            hostId: owner.hostId,
+          };
+          const receipt = record(
+            join(root(source), 'receipts', packageId, versionId + '.json'),
+            'UnifiedReceiptFile',
+          );
+          if (
+            receipt.recordType === 'installation' &&
+            receipt.resource.identity.kind === 'skill' &&
+            desiredState(receipt.resource) === 'ENABLED' &&
+            skillName(receipt) === name &&
+            releaseKey(receipt) === owner.release
+          )
+            add(name, receipt.resource.identity);
+        } catch {
+          /* A broken entry must not hide other installed skills. */
+        }
+      }
+      // Pre-index clients left only their cache and ledger. Never claim an
+      // unmarked directory by name, or choose between ambiguous releases.
+      if (legacy.size) {
+        const matches = new Map();
+        for (const source of ledgerSources(tenantId)) {
+          let rows;
+          try {
+            rows = ledger(source)?.installations ?? [];
+          } catch {
+            continue;
+          }
+          for (const row of rows) {
+            if (
+              !activeSkill(row) ||
+              !['applied', 'overridden'].includes(row.state) ||
+              row.resource.identity.tenantId !== tenantId
+            )
+              continue;
+            try {
+              const name = skillName(row);
+              if (!legacy.has(name)) continue;
+              checkTree(
+                join(active, name),
+                skillFiles(tree(source, [row]), name),
+              );
+              const prior = matches.get(name);
+              matches.set(
+                name,
+                prior === null ||
+                  (prior && releaseKey(prior) !== releaseKey(row))
+                  ? null
+                  : row,
+              );
+            } catch {
+              /* Mismatched or missing cached content. */
+            }
+          }
+        }
+        for (const [name, row] of matches)
+          if (row) add(name, row.resource.identity);
+      }
+      return installed;
     },
     /** @param {any} who */ read(who) {
       return locked((lock) => {

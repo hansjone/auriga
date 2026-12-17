@@ -46,6 +46,11 @@ export type SkillVersion = components['schemas']['UnifiedVersion'] &
 export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   /** Host-resolved native identity; never derived from a market display name. */
   nativeResourceId?: string;
+  /** Display-only device release. Never reuse the installer's selection. */
+  localOnly?: true;
+  platformRevision?: number;
+  lastInstallFailed?: true;
+  skillUnconfirmed?: 'missing' | 'unknown';
   activationRestart?: 'pending' | 'deferred' | 'unavailable';
   activationRestartRequestId?: string;
   pluginFailure?: {

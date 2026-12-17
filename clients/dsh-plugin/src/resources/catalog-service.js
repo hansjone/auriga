@@ -1531,6 +1531,61 @@ export function catalogService(options) {
         ...(queued.length ? { queued } : {}),
       };
     },
+    /** Merge only at the UI boundary. The platform owns selections and CAS
+     * revisions, including explicit removals, failures and outstanding work.
+     * @param {any[]} items */
+    panelInstallations(items) {
+      if (!desktop?.installedSkills) return items;
+      api.check();
+      let local;
+      try {
+        local = desktop.installedSkills(who.tenantId);
+      } catch {
+        local = new Map();
+      }
+      const result = items.map((row) => {
+        const id = row.resource.identity;
+        if (id.kind !== 'skill') return row;
+        const installed = local.get(id.packageId);
+        local.delete(id.packageId);
+        // Another login can update the installation. An old selection cannot
+        // identify the bytes now on disk or authorize their removal.
+        const sameRelease =
+          installed &&
+          canonicalize(installed.resource.identity) === canonicalize(id);
+        if (
+          installed &&
+          (!sameRelease ||
+            ['removed', 'superseded', 'disabled', 'failed'].includes(
+              row.state,
+            )) &&
+          !['applying', 'pending_restart'].includes(row.state)
+        )
+          return {
+            ...installed,
+            localOnly: true,
+            platformRevision: row.installationRevision,
+            // A failed selection describes this login's last operation, not
+            // the release another login successfully installed on the device.
+            ...(row.state === 'failed'
+              ? { lastInstallFailed: true, skillFailure: row.skillFailure }
+              : {}),
+          };
+        if (!['applied', 'overridden'].includes(row.state)) return row;
+        if (!installed)
+          return {
+            ...row,
+            skillUnconfirmed: desktop?.skillDirectoryMissing(row)
+              ? 'missing'
+              : 'unknown',
+            nativeResourceId: undefined,
+          };
+        return { ...row, nativeResourceId: installed.nativeResourceId };
+      });
+      for (const row of local.values())
+        result.push({ ...row, localOnly: true });
+      return result;
+    },
     /** Attach advisory, exact-offer eligibility without network work for packages
      * that have no locally admitted market install. Native writes recheck it.
      * @param {any} value @param {string} pathname */
@@ -1570,7 +1625,6 @@ export function catalogService(options) {
             installingPlugins.has(packageId)
           )
             continue;
-          const receipt = options.home ? upgradeReceipt(packageId) : undefined;
           const detail =
             versions || pathname !== 'packages'
               ? versions
@@ -1583,10 +1637,13 @@ export function catalogService(options) {
             detail?.manifest?.plugin?.packageName ??
             row.packageName ??
             row.market?.packageName;
-          // Legacy list responses omit the npm name. The previous receipt can
-          // identify the installed copy, but the target is checked in details.
-          const name =
-            declaredName ?? receipt?.market?.name ?? receipt?.legacy?.name;
+          // Use the host's npm identity without requiring an account receipt.
+          // Only legacy summaries lacking that identity need a receipt hint.
+          const hint =
+            !declaredName && options.home
+              ? upgradeReceipt(packageId)
+              : undefined;
+          const name = declaredName ?? hint?.market?.name ?? hint?.legacy?.name;
           if (!marketPluginName(name)) continue;
           row.packageName = name;
           // Installation is a native fact. Provenance only gates the update below.
@@ -1621,7 +1678,7 @@ export function catalogService(options) {
             packageId,
             name,
             version,
-            receipt,
+            hint ?? (options.home ? upgradeReceipt(packageId) : undefined),
             pathname !== 'packages' && !Array.isArray(value.items),
             snapshot.lookup(name, true) ?? { state: 'unknown' },
           );

@@ -268,9 +268,14 @@ it.each([
   },
 );
 
-it.each(['card', 'detail'])(
-  'opens same-name private skill confirmation from the market %s',
-  async (surface) => {
+it.each([
+  ['card', 'private'],
+  ['detail', 'private'],
+  ['card', 'auriga-shared'],
+  ['detail', 'auriga-shared'],
+])(
+  'opens same-name skill confirmation from the market %s for %s',
+  async (surface, provider) => {
     const f = fixture('skill');
     const writes: Record<string, unknown>[] = [];
     const native = {
@@ -281,7 +286,7 @@ it.each(['card', 'detail'])(
           name: f.pack.name,
           kind: 'skill',
           state: 'installed',
-          provider: 'private',
+          provider,
         },
       ],
     };
@@ -300,7 +305,7 @@ it.each(['card', 'detail'])(
               : {
                   confirmationRequired: true,
                   confirmation: 'exact-skill-proof',
-                  conflicts: [{ provider: 'private' }],
+                  conflicts: [{ provider }],
                 },
             202,
           );
@@ -316,7 +321,7 @@ it.each(['card', 'detail'])(
     const primary = w.get(
       surface === 'card' ? '.resource-card-action' : '.resource-detail-action',
     );
-    expect(primary.text()).toBe('Install · Same-name skill on this device');
+    expect(primary.text()).toBe('Available locally');
     expect(primary.element.disabled).toBe(false);
     await primary.trigger('click');
     await flushPromises();
@@ -1521,9 +1526,7 @@ it.each(['skill', 'plugin'] as const)(
     );
     expect(w.find('.notice.resource-read-notice').exists()).toBe(false);
     expect(action.text()).toBe(
-      kind === 'skill'
-        ? 'Install · Same-name skill on this device'
-        : 'Installed',
+      kind === 'skill' ? 'Available locally' : 'Installed',
     );
     expect(action.element.disabled).toBe(true);
     action.element.click();
@@ -1629,9 +1632,7 @@ it('shows a skill found in this read even when the other local provider is unava
   const w = await render('skill', fetch, {
     catalogSession: { ownerId: desktopOwner.ownerId },
   });
-  expect(w.get('.resource-card-action').text()).toBe(
-    'Install · Same-name skill on this device',
-  );
+  expect(w.get('.resource-card-action').text()).toBe('Available locally');
   expect(w.get('.resource-card-action').element.disabled).toBe(false);
 });
 
@@ -1642,7 +1643,7 @@ it.each([
   [undefined, 'available', 'Installed · Version unconfirmed'],
   ['dev', 'available', 'Installed · Local version dev'],
   ['01.2.0', 'available', 'Installed · Local version 01.2.0'],
-  ['1.2.0', 'unknown', 'Install'],
+  ['1.2.0', 'unknown', 'Installed · Local version 1.2.0'],
   ['1.2.0', 'available', 'Installed · Local version 1.2.0', 'draft'],
 ])(
   'checks signed CNMS identity without writing: %s/%s → %s',
@@ -2822,8 +2823,8 @@ it.each([
   ['applied', 'Installed'],
   ['applying', 'Installing…'],
   ['pending_restart', 'Awaiting refresh'],
-  ['overridden', 'Overridden by a same-name skill'],
-  ['disabled', 'Disabled'],
+  ['overridden', 'Installed'],
+  ['disabled', 'Enable'],
 ])(
   'uses the managed skill state %s instead of a versionless name match',
   async (state, label) => {
@@ -2837,7 +2838,9 @@ it.each([
     });
     const action = w.get('.resource-card-action');
     expect(action.text()).toBe(label);
-    expect((action.element as HTMLButtonElement).disabled).toBe(true);
+    expect((action.element as HTMLButtonElement).disabled).toBe(
+      state !== 'disabled',
+    );
     expect(w.text()).not.toContain('Version unconfirmed');
     expect(w.text()).not.toContain('restart');
     const slots = w.findAll('.resource-card .resource-install-progress');
@@ -2858,6 +2861,282 @@ it.each([
     } else expect(slots).toHaveLength(0);
   },
 );
+
+it.each([
+  ['private', 'missing', '1.0.0', '本地已有', false, false],
+  ['auriga-shared', 'missing', '1.0.0', '本地已有', false, false],
+  ['auriga-shared', 'applied', '1.0.0', '已安装', true, false],
+  ['private', 'applied', '1.0.0', '已安装', true, false],
+  ['filesystem', 'overridden', '1.0.0', '已安装', true, false],
+  ['none', 'applied', '2.0.0', '已安装', true, false],
+  ['none', 'applied', '0.9.0', '更新', true, true],
+  ['none', 'disabled', '1.0.0', '启用', true, false],
+  ['none', 'missing', '1.0.0', '安装', false, false],
+  ['auriga-shared', 'revoked', '1.0.0', '已撤销', false, false],
+  ['auriga-shared', 'expired', '1.0.0', '已过期', false, false],
+  ['none', 'unconfirmed', '1.0.0', '核对安装', false, false],
+  ['none', 'removed', '0.9.0', '安装', false, false],
+  ['none', 'failed', '0.9.0', '安装', false, false],
+  ['auriga-shared', 'priorFailure', '1.0.0', '已安装', true, false],
+  ['auriga-shared', 'priorFailure', '0.9.0', '更新', true, true],
+] as const)(
+  'skill %s / %s / %s uses one status for the market, details and filters',
+  async (provider, state, version, label, installed, upgrade) => {
+    const f = fixture('skill');
+    const identity = f.row.resource.identity;
+    identity.version = version;
+    if (version !== '1.0.0') identity.versionId = id(29);
+    const native = {
+      localInventory: availableInventory,
+      localResources:
+        provider === 'none'
+          ? []
+          : [
+              {
+                id: 'skill:' + f.pack.name,
+                kind: 'skill',
+                name: f.pack.name,
+                provider,
+                state: 'installed',
+              },
+            ],
+    };
+    const row =
+      state === 'unconfirmed'
+        ? { ...f.row, state: 'applied', skillUnconfirmed: 'unknown' }
+        : state === 'priorFailure'
+          ? {
+              ...f.row,
+              state: 'applied',
+              localOnly: true,
+              platformRevision: 6,
+              lastInstallFailed: true,
+              skillFailure: { reason: 'install_failed', trace_id: 'from-b' },
+            }
+          : { ...f.row, state };
+    const w = await render(
+      'skill',
+      async (path, init) => {
+        if (path === 'catalog/local-inventory') return json(native);
+        if (path === 'catalog/installations')
+          return json({
+            identity: desktopOwner,
+            items: state === 'missing' ? [] : [row],
+            ...native,
+          });
+        return f.fetch(path, init);
+      },
+      { locale: 'zh-CN', catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    expect(w.get('.resource-card-action').text()).toBe(label);
+    const filter = async (name: string) => {
+      await w.get('[data-menu="status"] > button').trigger('click');
+      await w
+        .findAll('[role="option"]')
+        .find((n) => n.text() === name)!
+        .trigger('click');
+      await flushPromises();
+    };
+    if (state === 'priorFailure') {
+      await filter('异常');
+      expect(w.find('.resource-card-alert').exists()).toBe(true);
+    }
+    await filter('已安装');
+    expect(w.find('.resource-card').exists()).toBe(installed);
+    await filter('可更新');
+    expect(w.find('.resource-card').exists()).toBe(upgrade);
+    await filter('安装状态');
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    expect(w.get('.resource-detail-action').text()).toBe(label);
+  },
+);
+
+it.each([
+  ['missing', 'optional', true, true, false],
+  ['missing', 'required', false, false, false],
+  ['missing', 'optional', false, false, true],
+  ['unknown', 'optional', false, false, false],
+] as const)(
+  'can deselect a %s %s skill only with an authorized revision and no ambiguous directory',
+  async (skillUnconfirmed, mode, disable, remove, cloudUnavailable) => {
+    const f = fixture('skill');
+    const row = {
+      ...f.row,
+      resource: { ...f.row.resource, installationMode: mode },
+      state: 'applied',
+      skillUnconfirmed,
+    };
+    const w = await render(
+      'skill',
+      async (path, init) =>
+        path === 'catalog/installations'
+          ? json({ identity: desktopOwner, items: [row], cloudUnavailable })
+          : f.fetch(path, init),
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    await click(w, 'My resources');
+    await click(w, 'Skills');
+    const actions = w
+      .findAll('.resource-card-action')
+      .filter((b) => !(b.element as HTMLButtonElement).disabled)
+      .map((b) => b.text());
+    expect(actions.includes('Disable')).toBe(disable);
+    expect(actions.includes('Remove')).toBe(remove);
+    if (remove) {
+      await click(w, 'Remove');
+      expect(
+        JSON.parse(
+          String(
+            f.requests.find((r) => r.path === 'catalog/actions')?.init?.body,
+          ),
+        ),
+      ).toMatchObject({
+        action: 'remove',
+        revision: 2,
+        versionId: f.version.id,
+      });
+    }
+  },
+);
+
+it('enables a disabled skill using its platform revision', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'disabled';
+  const w = await render('skill', f.fetch, {
+    catalogSession: { ownerId: desktopOwner.ownerId },
+  });
+  await w.get('.resource-card-action').trigger('click');
+  await flushPromises();
+  const request = f.requests.find((r) => r.path === 'catalog/actions');
+  expect(JSON.parse(String(request?.init?.body))).toMatchObject({
+    action: 'enable',
+    revision: 2,
+    versionId: f.version.id,
+  });
+});
+
+it.each(['plugin', 'skill'] as const)(
+  'keeps the device %s installed in a second login without inheriting its selection',
+  async (kind) => {
+    const f = fixture(kind);
+    const owner = { ...desktopOwner, ownerId: id(73) };
+    const name = kind === 'plugin' ? '@example/npm-original' : f.pack.name;
+    const local = {
+      id: kind + ':' + name,
+      name,
+      kind,
+      state: 'installed',
+      provider: kind === 'skill' ? 'auriga-shared' : 'native',
+      version: f.version.version,
+    };
+    const fetch = vi.fn(async (path: string, init?: RequestInit) => {
+      if (
+        path === 'catalog/installations' ||
+        path === 'catalog/local-inventory'
+      )
+        return json({
+          identity: owner,
+          items:
+            kind === 'plugin'
+              ? []
+              : [
+                  {
+                    localOnly: true,
+                    nativeResourceId: local.id,
+                    state: 'applied',
+                    resource: {
+                      identity: f.row.resource.identity,
+                      envelope: { statement: { name } },
+                      enabled: true,
+                    },
+                  },
+                ],
+          localResources: [local],
+          localInventory: availableInventory,
+        });
+      if (path.startsWith('catalog/packages?'))
+        return json({
+          items: [
+            {
+              ...f.pack,
+              market: {
+                version: f.version.version,
+                packageName: name,
+                tags: [],
+              },
+            },
+          ],
+          total: 1,
+        });
+      return f.fetch(path, init);
+    });
+    const w = await render(kind, fetch, {
+      catalogSession: { ownerId: owner.ownerId },
+    });
+    await w.get('[data-menu="status"]>button').trigger('click');
+    await w
+      .findAll('[role="option"]')
+      .find((n) => n.text() === 'Installed')!
+      .trigger('click');
+    await flushPromises();
+    const btn = w.get('.resource-card-action');
+    expect(btn.text()).toBe('Installed');
+    expect(btn.element.disabled).toBe(true);
+    await w.get('.resource-card').trigger('click');
+    await flushPromises();
+    expect(w.get('.resource-detail-actions button').text()).toBe('Installed');
+    expect(fetch.mock.calls.every(([path]) => path !== 'catalog/actions')).toBe(
+      true,
+    );
+    AurigaTeamPanel.clearCatalog({ ownerId: owner.ownerId });
+  },
+);
+
+it('recovered skills use their receipt version and never send an old platform revision', async () => {
+  const f = fixture('skill');
+  const name = f.pack.name;
+  const row = {
+    ...f.row,
+    state: 'applied',
+    nativeResourceId: 'skill:' + name,
+    localOnly: true,
+  };
+  const native = {
+    localInventory: availableInventory,
+    localResources: [
+      {
+        id: 'skill:' + name,
+        name,
+        kind: 'skill',
+        provider: 'auriga-shared',
+        state: 'installed',
+      },
+    ],
+  };
+  const w = await render(
+    'skill',
+    async (path, init) => {
+      if (path === 'catalog/local-inventory') return json(native);
+      if (path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [row], ...native });
+      return f.fetch(path, init);
+    },
+    { catalogSession: { ownerId: desktopOwner.ownerId } },
+  );
+  expect(w.get('.resource-card-action').text()).toBe('Installed');
+  await click(w, 'My resources');
+  await click(w, 'Skills');
+  expect(w.findAll('.resource-card')).toHaveLength(1);
+  expect(w.get('.resource-card-version').text()).toBe('1.0.0');
+  expect(w.text()).not.toContain('Remove');
+  await click(w, 'Reinstall');
+  expect(
+    JSON.parse(
+      String(f.requests.find((r) => r.path === 'catalog/actions')?.init?.body),
+    ),
+  ).toMatchObject({ action: 'install', revision: 0 });
+});
 
 it('shows a pending skill as awaiting refresh in All after viewing Plugins', async () => {
   const f = fixture('skill', { identity: desktopOwner });
