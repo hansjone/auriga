@@ -68,6 +68,11 @@ try {
     const cancelFile =
       typeof values['cancel-file'] === 'string' ? values['cancel-file'] : null;
     const result = install({
+      onRename(detail) {
+        const line = `@@version-rename ${JSON.stringify(detail)}`;
+        if (values.progress === true) console.log(line);
+        else console.error(line);
+      },
       ...(values.progress === true
         ? {
             // Machine-readable steps for the setup wizard (no paths or secrets).

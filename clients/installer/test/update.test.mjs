@@ -1,4 +1,7 @@
 import test from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { performance } from 'node:perf_hooks';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign, createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
@@ -649,6 +652,76 @@ function resumedUpdater(f, request, extra = {}) {
     ...extra,
   });
 }
+
+test(
+  'Windows 待更新改名超时只等一轮，保留原版本和下载包，重试可成功',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const f = fixture(t);
+    const manifest = signed({ packageId: f.next.id });
+    const request = async (url) =>
+      /\/latest(?:\?|$)/.test(url)
+        ? new Response(JSON.stringify(manifest))
+        : new Response('zip');
+    const updater = resumedUpdater(f, request, { defer: true });
+    await updater.check();
+    await updater.update();
+    const stages = [];
+    const options = {
+      publicKey: keys.publicKey,
+      now,
+      request,
+      smoke() {},
+      extract: () => f.next.dir,
+      onState: (state) => stages.push(state),
+    };
+    const target = join(f.root, 'versions', f.next.id);
+    let offset = 0;
+    const clock = performance.now.bind(performance);
+    const time = t.mock.method(performance, 'now', () => clock() + offset);
+    const original = fs.renameSync;
+    const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+      if (from === target + '.partial') {
+        offset += 15000;
+        throw Object.assign(new Error('locked'), { code: 'EPERM' });
+      }
+      return original(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(applyPending(f.root, options), { code: 'EPERM' });
+    } finally {
+      mock.mock.restore();
+      time.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(
+      stages.filter((s) => s.phase === 'installing' && s.stage === 'wait-files')
+        .length,
+      1,
+    );
+    assert.equal(
+      stages.some((s) => s.phase === 'retrying'),
+      false,
+    );
+    assert.equal(readState(f.root).current, f.old.id);
+    assert.equal(existsSync(target), false);
+    const logs = readFileSync(updateLogPath(f.root), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const entry = logs.find(
+      (e) => e.phase === 'version-rename' && e.outcome === 'failed',
+    );
+    assert.equal(entry.lastCode, 'EPERM');
+    assert.equal(entry.retries, 1);
+    assert.ok(entry.elapsedMs >= 30000);
+    assert.equal(await applyPending(f.root, options), true);
+    assert.equal(readState(f.root).current, f.next.id);
+  },
+);
 
 test('取消保留部分字节，刷新状态仍显示下载中，重建更新器后跨进程 Range 续传', async (t) => {
   const f = fixture(t);

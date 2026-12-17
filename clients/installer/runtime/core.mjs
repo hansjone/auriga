@@ -101,6 +101,7 @@ import {
 import { spawnSync, spawn } from 'node:child_process';
 import { clearInterval, setInterval } from 'node:timers';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import {
@@ -196,6 +197,67 @@ export function renameWithRetry(
       Atomics.wait(sleepBuffer, 0, 0, Math.min(50 + attempt * 25, 250));
     }
   }
+}
+
+// A scanner holding even one child open can block an NTFS directory rename.
+// Only the final version directory gets the longer, cancellable wait.
+function* versionRenameDelays(
+  from,
+  to,
+  {
+    progress,
+    checkpoint,
+    onRename,
+    platform = process.platform,
+    rename = renameSync,
+    now = () => performance.now(),
+  } = {},
+) {
+  if (platform !== 'win32') return renameWithRetry(from, to, { rename });
+  const start = now();
+  let retries = 0;
+  let lastCode;
+  let outcome = 'failed';
+  try {
+    for (;;) {
+      try {
+        rename(from, to);
+        outcome = 'succeeded';
+        return;
+      } catch (error) {
+        lastCode = error.code;
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(lastCode)) throw error;
+        if (!retries) progress?.('wait-files', 0);
+        const remaining = 30_000 - (now() - start);
+        if (remaining <= 0) throw error;
+        yield Math.min(remaining, 50 + retries * 25, 250);
+        checkpoint?.();
+        retries++;
+      }
+    }
+  } catch (error) {
+    if (error instanceof CancelledError) outcome = 'cancelled';
+    throw error;
+  } finally {
+    if (lastCode) {
+      try {
+        onRename?.({
+          outcome,
+          retries,
+          elapsedMs: Math.round(now() - start),
+          lastCode,
+        });
+      } catch {
+        // Logging must not fail a completed rename or mask the original error.
+      }
+    }
+  }
+}
+
+// Standalone setup and restart-time installation run in a dedicated process.
+export function renameVersionDirectory(from, to, options = {}) {
+  const sleep = options.sleep ?? ((ms) => Atomics.wait(sleepBuffer, 0, 0, ms));
+  for (const ms of versionRenameDelays(from, to, options)) sleep(ms);
 }
 
 /** Retry transient Windows file/dir removal errors caused by AV/EDR or closing handles. */
@@ -1180,10 +1242,13 @@ function movePayloadToStaging(payload, staging, step) {
  * Pre-stage a verified extracted payload into `versions/<id>` while the current
  * version keeps running. Caller must hold the transfer lock.
  */
-export function stageVersionDir({
+export async function stageVersionDir({
   root,
   payload,
   id,
+  progress,
+  onRename,
+  signal,
   preverifiedManifest = null,
   archiveVerified = false,
 }) {
@@ -1218,10 +1283,21 @@ export function stageVersionDir({
       verifyPackage(staging, { trees: false });
     }
     protectPythonDirectory(staging);
-    renameWithRetry(staging, target);
+    // Settings can prepare an update inside the running DSH. Keep serving
+    // requests while retaining the caller's transfer lock until publication.
+    for (const ms of versionRenameDelays(staging, target, {
+      progress,
+      onRename,
+      checkpoint() {
+        if (signal?.aborted) throw new CancelledError();
+      },
+    }))
+      await delay(ms);
     return target;
   } catch (error) {
-    rmWithRetry(staging, { recursive: true, force: true });
+    cleanupAfterFailure(error, 'staged version cleanup', () =>
+      rmWithRetry(staging, { recursive: true, force: true }),
+    );
     throw error;
   }
 }
@@ -1563,6 +1639,7 @@ function installStopped({
   smoke = defaultSmoke,
   fault = noFault,
   progress = () => {},
+  onRename,
   cancelled = () => false,
   beginCommit = () => {},
   movePayload = false,
@@ -1761,7 +1838,11 @@ function installStopped({
         }
         protectPythonDirectory(staging);
         checkpoint();
-        renameWithRetry(staging, target);
+        renameVersionDirectory(staging, target, {
+          progress,
+          checkpoint,
+          onRename,
+        });
       } catch (error) {
         cleanupAfterFailure(error, 'staged version cleanup', () => {
           if (

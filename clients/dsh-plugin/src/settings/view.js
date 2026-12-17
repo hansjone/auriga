@@ -60,6 +60,7 @@ const messages = {
     restartToUpdate: '立即重启并更新',
     retryUpdate: '重试更新',
     preparingUpdate: '正在校验并预备更新…',
+    waitingForFiles: '正在等待系统释放文件占用，最多等待 30 秒…',
     checkUpdate: '检查更新',
     checkingUpdate: '正在检查…',
     upToDate: '已是最新版本',
@@ -327,6 +328,7 @@ const messages = {
     restartToUpdate: 'Restart to update',
     retryUpdate: 'Retry update',
     preparingUpdate: 'Verifying and preparing update…',
+    waitingForFiles: 'Waiting for files to be released (up to 30 seconds)…',
     checkUpdate: 'Check for updates',
     checkingUpdate: 'Checking…',
     upToDate: 'You are up to date',
@@ -1641,7 +1643,10 @@ export function createSettingsView(
             { className: 'auriga-setting-progress', role: 'status' },
             h(StatusIndicator, {
               tone: 'processing',
-              label: t.preparingUpdate,
+              label:
+                desktop.stage === 'wait-files'
+                  ? t.waitingForFiles
+                  : t.preparingUpdate,
             }),
             h('progress', null),
           ),

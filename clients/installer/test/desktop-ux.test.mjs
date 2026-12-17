@@ -51,6 +51,7 @@ test('install reports ordered steps with copy fractions for the wizard', (t) => 
     'verify',
     'copy',
     'verify-copy',
+    ...(stages.includes('wait-files') ? ['wait-files'] : []),
     'profile',
     'smoke',
     'commit',

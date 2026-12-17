@@ -274,6 +274,10 @@ function logUpdate(root, entry) {
   }
 }
 
+function logVersionRename(root) {
+  return (detail) => logUpdate(root, { phase: 'version-rename', ...detail });
+}
+
 function readPendingInfo(root) {
   const queued = join(root, 'desktop-pending');
   if (!existsSync(queued)) return null;
@@ -1226,10 +1230,16 @@ export function createUpdater({
             throw new Error('package ID/version mismatch');
           progress('verifying', { stage: 'prepare' });
           installStage = 'prepare';
-          const stagedTarget = stageVersionDir({
+          const stagedTarget = await stageVersionDir({
             root,
             payload,
             id: body.packageId,
+            signal: controller.signal,
+            progress: (stage) => {
+              installStage = stage;
+              progress('verifying', { stage });
+            },
+            onRename: logVersionRename(root),
             preverifiedManifest: manifest,
             archiveVerified: true,
           });
@@ -1348,8 +1358,10 @@ export function createUpdater({
           dataHome: state.dataHome,
           smoke,
           transfer: unlock,
+          onRename: logVersionRename(root),
           progress: (stage) => {
             installStage = stage;
+            if (stage === 'wait-files') progress('installing', { stage });
           },
         });
         finishUpdateAttempt(root, 'succeeded');
@@ -1621,6 +1633,9 @@ async function applyPendingLocked(
         return await operation();
       } catch (error) {
         if (
+          // Version publication already waited its full budget. Do not
+          // re-extract and repeat that wait for each outer install retry.
+          stage === 'wait-files' ||
           !['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(error.code) ||
           attempt === 3
         )
@@ -1806,6 +1821,7 @@ async function applyPendingLocked(
               transfer,
               preverifiedManifest: fastManifest,
               prestaged: true,
+              onRename: logVersionRename(root),
               skipPreverifiedSmoke:
                 prepared.smokeVerified === true && smoke === undefined,
               progress: (step) => note(step),
@@ -1931,6 +1947,7 @@ async function applyPendingLocked(
           movePayload: useRealExtract,
           archiveVerified: useRealExtract,
           preverifiedManifest: useRealExtract ? manifest : null,
+          onRename: logVersionRename(root),
           progress: (step) => note(step),
         });
       });

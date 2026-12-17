@@ -1974,16 +1974,19 @@ sealed class Wizard : Form
     static readonly Dictionary<string, double[]> Stages = new Dictionary<string, double[]>
     {
         { "verify", new[] { 0.36, 0.40 } }, { "copy", new[] { 0.40, 0.70 } }, { "verify-copy", new[] { 0.70, 0.82 } },
+        { "wait-files", new[] { 0.82, 0.82 } },
         { "profile", new[] { 0.82, 0.85 } }, { "smoke", new[] { 0.85, 0.95 } }, { "commit", new[] { 0.95, 0.97 } }, { "done", new[] { 0.97, 0.97 } },
     };
     static readonly Dictionary<string, string> StageText = new Dictionary<string, string>
     {
         { "verify", "正在校验安装包签名清单与文件摘要…" }, { "copy", "正在复制程序文件…" }, { "verify-copy", "正在校验已复制的文件…" },
+        { "wait-files", "正在等待系统释放文件占用，最多等待 30 秒…" },
         { "profile", "正在配置用户环境与 Auriga 插件…" }, { "smoke", "正在进行启动自检…" }, { "commit", "正在提交安装事务…" },
         { "done", "正在创建快捷方式并登记到“应用和功能”…" },
     };
     static readonly Dictionary<string, string> StageTextEn = new Dictionary<string, string>
     {
+        { "wait-files", "Waiting for files to be released (up to 30 seconds)..." },
         { "verify", "Verifying package signature manifest and checksums..." }, { "copy", "Copying application files..." }, { "verify-copy", "Verifying copied files..." },
         { "profile", "Configuring user environment and Auriga plugin..." }, { "smoke", "Running startup self-check..." }, { "commit", "Committing installation transaction..." },
         { "done", "Creating shortcuts and registering in Apps & features..." },

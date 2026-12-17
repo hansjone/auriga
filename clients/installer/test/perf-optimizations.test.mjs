@@ -393,7 +393,7 @@ Write-Output ("count=$count move=$MovePayload verified=$ArchiveVerified")
   },
 );
 
-test('stageVersionDir still fully verifies an already-present target dir even when archiveVerified=true', (t) => {
+test('stageVersionDir still fully verifies an already-present target dir even when archiveVerified=true', async (t) => {
   const base = tempBase(t);
   const root = join(base, 'root');
   const dataHome = join(base, 'data');
@@ -411,7 +411,7 @@ test('stageVersionDir still fully verifies an already-present target dir even wh
   writeFileSync(coreFile, 'corrupted-on-disk');
 
   const { dir: freshPayload } = buildPayload(base, { name: 'v1-fresh' });
-  stageVersionDir({
+  await stageVersionDir({
     root,
     payload: freshPayload,
     id: manifest.id,
