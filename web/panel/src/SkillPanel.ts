@@ -1016,6 +1016,8 @@ export class SkillPanel {
 
   #installationStatus(row: Installation) {
     if (row.resource.identity.kind === 'skill') {
+      if (row.skillUnconfirmed)
+        return this.#text('安装状态待核实', 'Check installation');
       if (row.state === 'pending_restart')
         return this.#text('等待刷新', 'Awaiting refresh');
       if (row.state === 'applied') return this.#text('已安装', 'Installed');
@@ -1573,7 +1575,7 @@ export class SkillPanel {
         packageId,
         versionId,
         action,
-        revision: old?.installationRevision ?? 0,
+        revision: old?.localOnly ? 0 : (old?.installationRevision ?? 0),
         key,
         ...(confirmation ? { confirmation } : {}),
         ...(upgrade ? { upgrade: true as const } : {}),
@@ -2346,6 +2348,28 @@ export class SkillPanel {
     return (compareVersions(candidate, current) ?? 0) > 0;
   }
 
+  // A name in DSH only explains a potential conflict. It never identifies a
+  // market install or determines whether that release can be upgraded.
+  #skillStatus(
+    pack: Package,
+    row?: Installation,
+    version = this.#summaries.get(pack.id),
+  ) {
+    const target = version?.version ?? pack.market?.version;
+    const installed =
+      !!row &&
+      !row.skillUnconfirmed &&
+      ['applied', 'disabled', 'overridden'].includes(row.state);
+    const upgrade =
+      installed &&
+      !!target &&
+      !!pack.defaultVersionId &&
+      row.resource.identity.versionId !==
+        (version?.id ?? pack.defaultVersionId) &&
+      this.#newerVersion(target, row.resource.identity.version);
+    return { installed, upgrade };
+  }
+
   #nativeObservation(pack: Package, version?: Version) {
     const kind = this.#resourceKind(pack);
     const inventory = this.desktop?.nativeInventory;
@@ -2635,8 +2659,6 @@ export class SkillPanel {
             : 'primary resource-card-action',
         );
     }
-    const localMatch = this.#nativeObservation(pack, version);
-    const observed = kind === 'skill' ? localMatch : undefined;
     const blocked =
       kind === 'plugin'
         ? this.#pluginMarketStatus(pack, row, version)
@@ -2648,11 +2670,7 @@ export class SkillPanel {
       button.className = 'secondary resource-card-action';
       return button;
     }
-    // A managed skill is keyed by package id, while native discovery only
-    // matches a name. The latter must not hide the managed release or state.
-    const managedSkill =
-      kind === 'skill' && row && !['removed', 'superseded'].includes(row.state);
-    const sameNameSkill = observed?.state === 'installed' && !managedSkill;
+    // Skill status is shared with the installed and update filters.
     const defaultVersion = version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
     if (kind === 'plugin') {
@@ -2687,51 +2705,59 @@ export class SkillPanel {
         : 'secondary resource-card-action';
       return button;
     }
-    // A selection/transaction row is not proof of a successful installation.
-    const installed =
-      !!row && ['applied', 'disabled', 'overridden'].includes(row.state);
-    const sameVersion =
-      installed && row.resource.identity.versionId === defaultId;
-    const upgrade =
-      installed &&
-      this.#newerVersion(defaultVersion, row.resource.identity.version);
+    const { installed, upgrade } = this.#skillStatus(pack, row, version);
     const inProgress =
       this.#skillInstallRequest === pack.id || row?.state === 'applying';
     const awaitingRefresh = row?.state === 'pending_restart';
-    if (this.mine && sameVersion && row.state === 'applied' && !inProgress)
-      return;
-    const label = inProgress
-      ? row?.activationRestart
+    const enable = installed && !upgrade && row?.state === 'disabled';
+    const current = installed && !upgrade && !enable;
+    const unavailable =
+      row &&
+      (row.state === 'expired' || row.state === 'revoked') &&
+      row.resource.identity.versionId === defaultId;
+    if (this.mine && current && !inProgress) return;
+    const local = !installed && this.#nativeObservation(pack, version);
+    const check =
+      row?.skillUnconfirmed ||
+      (!row &&
+        local &&
+        'provider' in local &&
+        local.provider === 'auriga-shared');
+    let label = this.#text('安装', 'Install');
+    if (inProgress)
+      label = row?.activationRestart
         ? this.#installationStatus(row)
-        : this.#text('正在安装…', 'Installing…')
-      : awaitingRefresh
-        ? this.#hostBusy || this.#pendingRestart
+        : this.#text('正在安装…', 'Installing…');
+    else if (awaitingRefresh)
+      label =
+        this.#hostBusy || this.#pendingRestart
           ? this.#text(
               '共享目录占用，等待刷新',
               'Shared directory busy · awaiting refresh',
             )
-          : this.#installationStatus(row)
-        : sameVersion
-          ? row.state === 'disabled'
-            ? this.#text('已停用', 'Disabled')
-            : row.state === 'overridden'
-              ? this.#text('被同名技能覆盖', 'Overridden by a same-name skill')
-              : this.#text('已安装', 'Installed')
-          : installed
-            ? upgrade
-              ? this.#text('更新', 'Update')
-              : this.#text('切换版本', 'Switch version')
-            : sameNameSkill
-              ? this.#text(
-                  '安装 · 本地有同名技能',
-                  'Install · Same-name skill on this device',
-                )
-              : this.#text('安装', 'Install');
+          : this.#installationStatus(row);
+    else if (unavailable) label = this.#status(row.state);
+    else if (check) label = this.#text('核对安装', 'Check installation');
+    else if (upgrade) label = this.#text('更新', 'Update');
+    else if (enable) label = this.#text('启用', 'Enable');
+    else if (current) label = this.#text('已安装', 'Installed');
+    else if (local && local.state === 'installed')
+      label = this.#text('本地已有', 'Available locally');
     const button = this.#button(
       label,
       () =>
-        this.#action(pack.id, defaultId, 'install', undefined, undefined, kind),
-      sameVersion ||
+        check
+          ? this.#load({ force: true })
+          : this.#action(
+              pack.id,
+              enable ? row.resource.identity.versionId : defaultId,
+              enable && !row.localOnly ? 'enable' : 'install',
+              undefined,
+              undefined,
+              kind,
+            ),
+      current ||
+        unavailable ||
         awaitingRefresh ||
         inProgress ||
         this.#actionsBlocked ||
@@ -2741,7 +2767,7 @@ export class SkillPanel {
     if (options?.emphasize) {
       button.className = 'primary resource-detail-action';
     } else {
-      button.className = upgrade && !sameVersion ? 'primary' : 'secondary';
+      button.className = upgrade ? 'primary' : 'secondary';
       button.classList.add('resource-card-action');
     }
     return button;
@@ -3235,6 +3261,12 @@ export class SkillPanel {
       copy,
     );
     hero.append(main);
+    if (
+      kind === 'skill' &&
+      installed?.state === 'overridden' &&
+      !installed.skillUnconfirmed
+    )
+      meta.append(this.#badge(this.#installationStatus(installed)));
     if (this.#detailTab === 'versions') return hero;
     const primary = this.#marketPrimaryButton(
       pack,
@@ -4047,7 +4079,9 @@ export class SkillPanel {
         kind === 'plugin'
           ? observation?.state === 'installed' &&
             observation.version === version.version
-          : selected && installed?.state === 'applied';
+          : selected &&
+            !installed?.skillUnconfirmed &&
+            installed?.state === 'applied';
       if (current)
         identity.append(this.#badge(this.#text('当前版本', 'Current version')));
       if (
@@ -4166,7 +4200,10 @@ export class SkillPanel {
       if (['removed', 'superseded'].includes(row.state)) continue;
       const local = resources.find(
         (entry) =>
-          entry.source === 'local' && row.nativeResourceId === entry.item.id,
+          entry.source === 'local' &&
+          row.nativeResourceId === entry.item.id &&
+          (entry.item.kind !== 'skill' ||
+            entry.item.provider === 'auriga-shared'),
       );
       if (local?.source === 'local') local.row ??= row;
       else
@@ -4189,6 +4226,8 @@ export class SkillPanel {
   }
 
   #myResourceIsEnabled(entry: MyResource) {
+    if (this.kind === 'skill' && entry.row)
+      return entry.row.state !== 'disabled' && entry.row.resource.enabled;
     if (entry.source === 'local') return entry.item.enabled !== false;
     if (this.kind === 'plugin') {
       const observation = entry.row.pluginObservation;
@@ -4208,7 +4247,7 @@ export class SkillPanel {
       return this.#text('状态待确认', 'Status unconfirmed');
     if (entry.row) {
       if (this.kind === 'plugin') return this.#pluginStatus(entry.row);
-      if (entry.row.state !== 'applied')
+      if (entry.row.skillUnconfirmed || entry.row.state !== 'applied')
         return this.#installationStatus(entry.row);
     }
     return this.#myResourceIsEnabled(entry)
@@ -4217,14 +4256,11 @@ export class SkillPanel {
   }
 
   #marketPackForMine(entry: MyResource) {
-    const packageId =
-      entry.row?.resource.identity.packageId ??
-      (entry.source === 'local' && entry.row
-        ? entry.row.resource.identity.packageId
-        : undefined);
+    const packageId = entry.row?.resource.identity.packageId;
     if (packageId) {
       const byId = this.#packages.find((pack) => pack.id === packageId);
       if (byId && this.#resourceKind(byId) === this.kind) return byId;
+      if (this.kind === 'skill') return;
     }
     const npmName =
       entry.source === 'local'
@@ -4347,14 +4383,17 @@ export class SkillPanel {
     const row = entry.row;
     const pack = this.#marketPackForMine(entry);
     const { title, description, tags } = this.#myResourceDisplay(entry, pack);
-    const versionLabel = local
-      ? (local.version ?? this.#text('未提供版本', 'Version not provided'))
-      : this.kind === 'plugin'
-        ? (row?.pluginObservation?.version ??
-          row?.resource.identity.version ??
-          pack?.market?.version ??
-          '—')
-        : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
+    const versionLabel =
+      this.kind === 'skill' && row
+        ? row.resource.identity.version
+        : local
+          ? (local.version ?? this.#text('未提供版本', 'Version not provided'))
+          : this.kind === 'plugin'
+            ? (row?.pluginObservation?.version ??
+              row?.resource.identity.version ??
+              pack?.market?.version ??
+              '—')
+            : (row?.resource.identity.version ?? pack?.market?.version ?? '—');
     const badge = this.#myResourceBadge(entry);
     const feedback = this.#appendResourceCardContent(
       card,
@@ -5022,6 +5061,16 @@ export class SkillPanel {
 
   #appendMyPlatformSkillActions(actions: HTMLElement, row: Installation) {
     const id = row.resource.identity;
+    if (row.localOnly || row.skillUnconfirmed) {
+      const button = this.#button(
+        this.#text('重新安装', 'Reinstall'),
+        () => this.#action(id.packageId, id.versionId, 'install'),
+        this.#actionsBlocked || !this.#sharedAvailable,
+      );
+      button.className = 'secondary resource-card-action';
+      actions.append(button);
+      return;
+    }
     for (const [action, zh, en] of [
       ['enable', '启用', 'Enable'],
       ['disable', '停用', 'Disable'],
@@ -5315,22 +5364,23 @@ export class SkillPanel {
         ? displayed.filter((pack) => {
             if (this.#statusFilter === 'all') return true;
             const row = this.#installation(pack.id);
-            const observed =
-              this.#nativeObservation(pack) ?? row?.pluginObservation;
-            if (this.#statusFilter === 'upgradable') {
-              if (!pack.defaultVersionId) return false;
-              if (pack.kind === 'plugin')
-                return !!this.#pluginUpgrade(pack, row, pack.defaultVersionId);
-              return (
-                !!row &&
-                row.state !== 'removed' &&
-                row.resource.identity.versionId !== pack.defaultVersionId
-              );
-            }
             if (this.#statusFilter === 'failed')
               return (
                 row?.state === 'failed' || this.#pluginActionErrors.has(pack.id)
               );
+            if (pack.kind === 'skill') {
+              const status = this.#skillStatus(pack, row);
+              return this.#statusFilter === 'upgradable'
+                ? status.upgrade
+                : status.installed;
+            }
+            if (this.#statusFilter === 'upgradable')
+              return (
+                !!pack.defaultVersionId &&
+                !!this.#pluginUpgrade(pack, row, pack.defaultVersionId)
+              );
+            const observed =
+              this.#nativeObservation(pack) ?? row?.pluginObservation;
             return (
               observed?.state === 'installed' ||
               row?.state === 'applied' ||

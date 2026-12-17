@@ -23,6 +23,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { catalogFixture } from './catalog-fixture.js';
+import { catalogRoutes } from './broker-fixture.js';
 import { waitForHostAvailability } from '../../src/resources/catalog-service.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { inventoryReader } from '../../src/resources/local-inventory.js';
@@ -616,6 +617,101 @@ test('resource startup restores the installed view after an interrupted director
   assert.equal(f.desktop.readSnapshot(f.who).installations[0].state, 'applied');
   assert.equal(existsSync(backup), false);
   assert.equal(existsSync(journal), false);
+});
+
+test('desktop listing recovers an installed skill on reopen without selecting or reporting it', async (t) => {
+  const f = catalogFixture(t);
+  await service(f).apply(action(f));
+  const server = f.getRow();
+  f.setRow(null);
+  const client = service(f);
+  const route = catalogRoutes({ ...f, service: () => client });
+  const file = join(f.directory, 'ledger.json');
+  const before = readFileSync(file);
+  const lock = acquireHostLock(f.home, 'E', f.time);
+  try {
+    const res = {
+      writeHead(status) {
+        assert.equal(status, 200);
+      },
+      end(body) {
+        this.body = body;
+      },
+    };
+    await route(
+      {
+        method: 'GET',
+        url: '/auriga/resources/catalog/installations',
+        headers: {},
+      },
+      res,
+    );
+    const { items } = JSON.parse(res.body);
+    assert.equal(items.length, 1);
+    assert.equal(items[0].resource.identity.packageId, f.packageId);
+    assert.equal(items[0].nativeResourceId, 'skill:example');
+    assert.equal(items[0].state, 'applied');
+    assert.equal(items[0].localOnly, true);
+    assert.deepEqual(readFileSync(file), before);
+    assert.equal(f.getRow(), null);
+  } finally {
+    lock.release();
+  }
+  for (const state of [
+    'removed',
+    'superseded',
+    'revoked',
+    'expired',
+    'failed',
+    'applying',
+    'disabled',
+  ]) {
+    const row = { ...server, state };
+    assert.deepEqual(client.panelInstallations([row]), [row]);
+  }
+  const applied = { ...server, state: 'applied' };
+  assert.equal(
+    client.panelInstallations([applied])[0].skillUnconfirmed,
+    undefined,
+  );
+  assert.equal(client.panelInstallations([applied])[0].localOnly, undefined);
+  const other = { ...f.who, ownerId: '019a0000-0000-7000-8000-000000000099' };
+  assert.equal(f.desktop.installedSkills(other).size, 0);
+  assert.equal(
+    f.desktop.installedSkills({ ...f.who, tenantId: other.ownerId }).size,
+    0,
+  );
+  assert.equal(
+    f.desktop.installedSkills({ ...f.who, hostId: other.ownerId }).size,
+    1,
+  );
+  rmSync(join(f.active, 'example/SKILL.md'));
+  assert.deepEqual(client.panelInstallations([]), []);
+  assert.equal(client.panelInstallations([applied])[0].skillUnconfirmed, true);
+});
+
+test('legacy desktop installations need matching bytes, newer ones survive an omitted ledger row via exact receipts', async (t) => {
+  const f = catalogFixture(t);
+  const client = service(f);
+  await client.apply(action(f));
+  const marker = join(f.active, '.auriga-installations.json');
+  const owners = json(marker);
+  rmSync(marker);
+  assert.equal(client.panelInstallations([])[0].state, 'applied');
+  writeFileSync(join(f.active, 'example/SKILL.md'), 'unrelated local content');
+  assert.deepEqual(client.panelInstallations([]), []);
+  writeFileSync(marker, JSON.stringify(owners));
+  rmSync(join(f.directory, 'ledger.json'));
+  assert.equal(
+    client.panelInstallations([])[0].resource.identity.versionId,
+    f.versionId,
+  );
+  owners.example.release = owners.example.release.replace(
+    f.versionId,
+    '019a0000-0000-7000-8000-000000000099',
+  );
+  writeFileSync(marker, JSON.stringify(owners));
+  assert.deepEqual(client.panelInstallations([]), []);
 });
 
 test('empty account selections preserve native installations and a new account can change its own skills', async (t) => {

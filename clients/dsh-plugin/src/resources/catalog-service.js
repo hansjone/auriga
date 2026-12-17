@@ -1531,6 +1531,40 @@ export function catalogService(options) {
         ...(queued.length ? { queued } : {}),
       };
     },
+    /** Merge only at the UI boundary. The platform owns selections and CAS
+     * revisions, including explicit removals, failures and outstanding work.
+     * @param {any[]} items */
+    panelInstallations(items) {
+      if (!desktop?.installedSkills) return items;
+      api.check();
+      let local;
+      try {
+        local = desktop.installedSkills(who);
+      } catch {
+        local = new Map();
+      }
+      const result = items.map((row) => {
+        const id = row.resource.identity;
+        if (id.kind !== 'skill') return row;
+        const installed = local.get(id.packageId);
+        local.delete(id.packageId);
+        if (!['applied', 'overridden'].includes(row.state)) return row;
+        if (
+          !installed ||
+          installed.state !== 'applied' ||
+          canonicalize(installed.resource.identity) !== canonicalize(id)
+        )
+          return {
+            ...row,
+            skillUnconfirmed: true,
+            nativeResourceId: undefined,
+          };
+        return { ...row, nativeResourceId: installed.nativeResourceId };
+      });
+      for (const row of local.values())
+        result.push({ ...row, localOnly: true });
+      return result;
+    },
     /** Attach advisory, exact-offer eligibility without network work for packages
      * that have no locally admitted market install. Native writes recheck it.
      * @param {any} value @param {string} pathname */

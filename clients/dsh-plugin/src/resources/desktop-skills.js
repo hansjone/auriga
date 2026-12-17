@@ -1394,6 +1394,107 @@ export function desktopSkills({ home, time = hostTime }) {
     readSnapshot(who) {
       return ledger(who);
     },
+    /** Read-only inventory. A later selection can omit an installed package.
+     * Its active ownership entry and exact receipt survive that ledger rewrite.
+     * Never feed these display rows into selection, activation or reporting.
+     * @param {any} who */
+    installedSkills(who) {
+      const rows = ledger(who)?.installations ?? [];
+      const owners = ownership(active);
+      const seen = new Set();
+      const installed = new Map();
+      /** @param {any} row */
+      function add(row) {
+        const id = row.resource.identity;
+        if (
+          id.kind !== 'skill' ||
+          id.tenantId !== who.tenantId ||
+          row.clientId !== who.hostId
+        )
+          return;
+        seen.add(id.packageId);
+        if (
+          row.state === 'disabled' &&
+          desiredState(row.resource) === 'DISABLED'
+        ) {
+          installed.set(id.packageId, row);
+          return;
+        }
+        if (!activeSkill(row) || !['applied', 'overridden'].includes(row.state))
+          return;
+        const name = skillName(row);
+        const owner = owners.get(name);
+        const dir = join(active, name);
+        const entry = join(dir, 'SKILL.md');
+        assertLocalPath(entry);
+        if (!existsSync(entry) || !lstatSync(entry).isFile()) return;
+        if (owner) {
+          if (
+            owner.ownerId !== who.ownerId ||
+            owner.release !== releaseKey(row)
+          )
+            return;
+        } else {
+          // Older installs predate the ownership file. Check the whole bundle.
+          checkTree(dir, skillFiles(tree(who, [row]), name));
+        }
+        installed.set(id.packageId, {
+          ...row,
+          state: 'applied',
+          nativeResourceId: 'skill:' + name,
+        });
+      }
+      for (const row of rows) {
+        try {
+          add(row);
+        } catch {
+          /* One unreadable entry cannot hide its peers. */
+        }
+      }
+      for (const [name, owner] of owners) {
+        const [tenantId, packageId, versionId] = owner.release.split('/');
+        if (
+          tenantId !== who.tenantId ||
+          owner.ownerId !== who.ownerId ||
+          seen.has(packageId)
+        )
+          continue;
+        const source = { ...who, hostId: owner.hostId };
+        try {
+          const receipt = record(
+            join(root(source), 'receipts', packageId, versionId + '.json'),
+            'UnifiedReceiptFile',
+          );
+          if (
+            receipt.recordType !== 'installation' ||
+            !same(source, receipt) ||
+            skillName(receipt) !== name ||
+            releaseKey(receipt) !== owner.release
+          )
+            continue;
+          const {
+            resource,
+            installationRevision,
+            selectionRevision,
+            generation,
+          } = receipt;
+          add(
+            requireInstallation({
+              resource,
+              installationRevision,
+              selectionRevision,
+              generation,
+              clientId: who.hostId,
+              state: 'applied',
+              reportSource: 'member',
+            }),
+          );
+        } catch {
+          /* An ownership marker alone cannot attest the installed release. */
+        }
+      }
+      return installed;
+    },
     /** @param {any} who */ read(who) {
       return locked((lock) => {
         recoverRecordTemps(who, lock);
