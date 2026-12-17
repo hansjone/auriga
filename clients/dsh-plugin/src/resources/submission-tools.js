@@ -67,7 +67,7 @@ const metadataFields = {
     ...str,
     maxLength: 128,
     description:
-      '可选。兼容的 DSH 版本范围（如 >=0.3.0-rc.2）。插件若声明了 engines.dsh 须与其一致。/ Optional compatible DSH SemVer range.',
+      '可选。兼容的 DSH 版本范围（如 >=0.3.0-rc.3）。插件若声明了 engines.dsh 须与其一致。/ Optional compatible DSH SemVer range.',
   },
   changeNotes: {
     ...str,

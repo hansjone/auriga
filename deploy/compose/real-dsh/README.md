@@ -10,7 +10,7 @@
 
 现有 `deploy/offline/build.go` 负责 platform/edge/agent/bifrost/operator，DSH 上游源码附件供只读参考；它没有另一个 DSH 冷构建实现。DSH 的权威入口仍是本目录 Dockerfile 与公开 `build-real-dsh.mjs`（compose prepare 也调用它），本批不更改服务端发布、签发或版本选择。
 
-新增 `build.runtimeDependencies` 是固定四项 artifact，每项沿原 `{url,sha256}` 格式：`manifest`、`corepack`、`webCache`、`npmCache`，文件分别为 `runtime-dependencies.json`、`corepack.tgz`、`web-cache.tar.gz`、`npm-cache.tar.gz`。前两个归档直接复用现有 Web 输入原字节；npm cache 按当前 0.3.0-rc.2 和插件生产 lock 补齐，只封装 `_cacache`。`system/agent` 是 deb 输入，不能当作 SDK npm 闭包。
+新增 `build.runtimeDependencies` 是固定四项 artifact，每项沿原 `{url,sha256}` 格式：`manifest`、`corepack`、`webCache`、`npmCache`，文件分别为 `runtime-dependencies.json`、`corepack.tgz`、`web-cache.tar.gz`、`npm-cache.tar.gz`。前两个归档直接复用现有 Web 输入原字节；npm cache 按当前 0.3.0-rc.3 和插件生产 lock 补齐，只封装 `_cacache`。`system/agent` 是 deb 输入，不能当作 SDK npm 闭包。
 
 维护者在已核验的 Node24.22.3/npm11.19.1 Linux amd64 工具镜像中，把源码和旧 Web 输入只读绑定，输出绑定到独立空目录，执行：
 

@@ -248,7 +248,7 @@ test('SEND-4 单生产反证仅去掉 outbox 提交记录写入', async () => {
 });
 const failure = () => ({
   head: 'a'.repeat(40),
-  host: { version: '0.3.0-rc.2' },
+  host: { version: '0.3.0-rc.3' },
   completed: false,
   stages: [
     {

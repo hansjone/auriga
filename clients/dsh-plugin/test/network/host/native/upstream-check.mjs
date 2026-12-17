@@ -42,16 +42,16 @@ async function storage(t) {
   };
 }
 
-test('baseline is rc.2 and public controller exposes the selected service methods', () => {
+test('baseline is rc.3 and public controller exposes the selected service methods', () => {
   assert.equal(
     requireBaseline('@deepseek-ai/dsh/package.json').version,
-    '0.3.0-rc.2',
+    '0.3.0-rc.3',
   );
   for (const method of ['create', 'resolveAgent', 'prompt', 'projections'])
     assert.equal(typeof SessionController.prototype[method], 'function');
 });
 
-test('minimal host descriptor typechecks against rc.2 public exports', () => {
+test('minimal host descriptor typechecks against rc.3 public exports', () => {
   const program = ts.createProgram(
     [fileURLToPath(new URL('baseline-contract.ts', import.meta.url))],
     {

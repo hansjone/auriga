@@ -40,7 +40,7 @@ function runtimeFixture(engineForm = 'config', configFields = {}) {
   );
   const metadata = {
     image: `127.0.0.1:5000/auriga/real-dsh@${digest(manifest)}`,
-    dshVersion: '0.3.0-rc.2',
+    dshVersion: '0.3.0-rc.3',
     nodeVersion: '24.22.3',
     target: 'linux/amd64',
   };

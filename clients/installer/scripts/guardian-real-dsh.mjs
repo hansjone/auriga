@@ -17,7 +17,7 @@ const base = resolve('clients/installer/target/real-dsh-' + Date.now());
 const installation = resolve('clients/installer/target/dsh');
 const cli = join(installation, 'node_modules/@deepseek-ai/dsh/lib/bin.js');
 const require = createRequire(cli);
-assert.equal(require('@deepseek-ai/dsh/package.json').version, '0.3.0-rc.2');
+assert.equal(require('@deepseek-ai/dsh/package.json').version, '0.3.0-rc.3');
 const results = [];
 for (const mode of [
   'lease_expired',
@@ -164,7 +164,7 @@ for (const mode of [
     assert(supervisor.guardian.cleared());
     results.push({
       mode,
-      version: '0.3.0-rc.2',
+      version: '0.3.0-rc.3',
       url,
       aurigaPluginInstalled: false,
       stopped: true,

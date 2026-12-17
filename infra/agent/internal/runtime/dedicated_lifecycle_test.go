@@ -24,7 +24,7 @@ import (
 )
 
 // Synthetic authority for scheduling/containment tests only. The separate
-// public SDK fixture executes the exact preparation source with real 0.3.0-rc.2
+// public SDK fixture executes the exact preparation source with real 0.3.0-rc.3
 // init/load/compose/normalizer/resolution; neither test boots a DSH process.
 type dedicatedLifecycleAuthority struct {
 	mu                   sync.Mutex

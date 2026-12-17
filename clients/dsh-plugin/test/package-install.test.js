@@ -54,7 +54,7 @@ test(
         'utf8',
       ),
     );
-    assert.equal(managerPackage.version, '0.3.0-rc.2');
+    assert.equal(managerPackage.version, '0.3.0-rc.3');
     console.log(`HOST=${managerPackage.version} NODE=${process.versions.node}`);
     const home = await mkdtemp(join(tmpdir(), 'auriga-packlink-'));
     let ctx;

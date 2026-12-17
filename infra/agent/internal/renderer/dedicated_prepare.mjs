@@ -221,7 +221,7 @@ export function createDedicatedPreparation({
     );
     if (
       json(require.resolve('@deepseek-ai/dsh-app-boot/package.json'))
-        .version !== '0.3.0-rc.2'
+        .version !== '0.3.0-rc.3'
     )
       fail();
     const sdk = await importModule(bootUrl);

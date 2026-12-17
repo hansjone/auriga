@@ -23,7 +23,7 @@ const connectionApi = await import(
 const { WebSocketServer, WebSocket } = hostRequire('ws');
 assert.equal(
   hostRequire('@deepseek-ai/dsh-client-connection/package.json').version,
-  '0.3.0-rc.2',
+  '0.3.0-rc.3',
 );
 const ctx = new Context();
 const routes = [];
@@ -192,7 +192,7 @@ try {
   console.log(
     JSON.stringify({
       result: 'passed',
-      dsh: '0.3.0-rc.2',
+      dsh: '0.3.0-rc.3',
       actualCordis: true,
       actualHostConnectionService: true,
       actualWebServer: false,

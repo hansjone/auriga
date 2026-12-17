@@ -123,7 +123,7 @@ try { go vet ./...; go test -count=1 ./... } finally { Pop-Location }
 
 在原生 Windows PowerShell 中从仓库根执行。先确认既有 Beta 门户 `http://127.0.0.1:18080` 已运行，已用邀请完成团队账号注册和 TOTP 设置。应急管理员不能代替团队账号。此脚手架只启动隔离的 DSH Web 宿主，不启动或重置 Beta，不创建云端实例。
 
-本脚手架的宿主基线为 npm `@deepseek-ai/dsh@0.3.0-rc.2`。launcher 把 `scripts/beta-ui/dsh-runtime/` 的完整 npm 锁文件复制到 `StateDir/runtime`，用 `npm ci --ignore-scripts --no-audit --no-fund` 在该目录安装本地宿主。锁文件包含所有依赖的精确解析与 integrity，宿主 tar 的 npm integrity 固定为 `sha512-BJ0uIr5IzKTt3ngON6wwzl1SNTTmU4PMFmPO3lpaxOGgfk7Mrk765Xie+Wptmm7lK9wWVs004+iVaTmuPkAM/A==`；版本或 integrity 不符即失败。安装后通过包的公开根导出检查现有插件要求的 `connection.admit 方法与 rpc、fetch 访问器`，缺失时明确失败，不回退旧版本。`host-capabilities.json` 记录检查结果。只运行本次 StateDir 中由 package.json 的 bin.dsh 声明的本地 CLI，不使用全局 DSH、Desktop 安装或源码工位。
+本脚手架的宿主基线为 npm `@deepseek-ai/dsh@0.3.0-rc.3`。launcher 把 `scripts/beta-ui/dsh-runtime/` 的完整 npm 锁文件复制到 `StateDir/runtime`，用 `npm ci --ignore-scripts --no-audit --no-fund` 在该目录安装本地宿主。锁文件包含所有依赖的精确解析与 integrity，宿主 tar 的 npm integrity 固定为 `sha512-ASBp5S7iLwPiXq4F2ieQm7dxuXJllid2BcKgxkI2kkOUBIZBXbXblhIBP44Oes+Uq/j5189J6/nIPgcXTNPxUA==`；版本或 integrity 不符即失败。安装后通过包的公开根导出检查现有插件要求的 `connection.admit 方法与 rpc、fetch 访问器`，缺失时明确失败，不回退旧版本。`host-capabilities.json` 记录检查结果。只运行本次 StateDir 中由 package.json 的 bin.dsh 声明的本地 CLI，不使用全局 DSH、Desktop 安装或源码工位。
 
 首次启动需要联网下载已锁定的依赖。构建环境沿前述 `auriga-env.ps1`/`AURIGA_PNPM_STORE`，独立 node_modules、frozen lockfile；插件类型检查、面板构建和成品打包完成后，使用正式 `dsh plugin --profile web add <本仓成品.tgz>` 安装，禁用安装生命周期脚本。不会修改全局 npm、用户 DSH 或系统 PATH。
 

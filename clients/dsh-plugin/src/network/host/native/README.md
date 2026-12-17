@@ -1,6 +1,6 @@
 ﻿# 上游 DSH HostPort（N1）
 
-适配基线是用户控制的 `@deepseek-ai/dsh@0.3.0-rc.2`，与
+适配基线是用户控制的 `@deepseek-ai/dsh@0.3.0-rc.3`，与
 `deploy/compose/real-dsh/package-lock.json` 一致。版本仅用于核验测试范围；运行时不检查
 版本号、构建号、包位置或源码哈希，也不自动升级 DSH。升级由用户交主控评估。
 

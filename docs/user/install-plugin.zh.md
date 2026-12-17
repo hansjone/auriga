@@ -7,7 +7,7 @@
 
 ## 1. 检查 DSH
 
-使用 **DSH 0.3.0-rc.2**（最低版本和当前验收目标）、Node.js 24.22.3 及以上的 24.x 版本，或 26.13.1 及以上版本。在终端执行 `dsh --version`，桌面版也可在“关于”查看版本。`0.2.1-rc.3` 不满足要求；更新版本先由管理员确认兼容性。请从 [DSH 官方项目](https://github.com/deepseek-ai/deepseek-harness)获取对应 Windows、macOS 或 Linux 的发行版。
+使用 **DSH 0.3.0-rc.3**（最低版本和当前验收目标）、Node.js 24.22.3 及以上的 24.x 版本，或 26.13.1 及以上版本。在终端执行 `dsh --version`，桌面版也可在“关于”查看版本。`0.2.1-rc.3` 不满足要求；更新版本先由管理员确认兼容性。请从 [DSH 官方项目](https://github.com/deepseek-ai/deepseek-harness)获取对应 Windows、macOS 或 Linux 的发行版。
 
 桌面版优先用插件管理页；CLI 方式还需要 PATH 中的 `dsh` 和 pnpm。不要绕过版本检查。
 
@@ -70,7 +70,7 @@ Auriga 市场负责云端资源上传、下载授权和包校验。只有你点�
 
 ## 常见问题
 
-- **版本不兼容 / native connection admission required**：升级至 `0.3.0-rc.2` 或管理员验证过的更新 DSH；旧版缺少原生准入 API，不能强行启动。
+- **版本不兼容 / native connection admission required**：升级至 `0.3.0-rc.3` 或管理员验证过的更新 DSH；旧版缺少原生准入 API，不能强行启动。
 - **已安装但无入口**：检查是否装到当前 profile、是否启用，再重新加载自己的 DSH。不要用 GitHub 源码目录代替 tgz。
 - **地址无效 / HTTPS required**：只填协议、域名或 IP、端口。HTTP 仅支持回环和明确内网 IP；不要关闭 TLS 校验。
 - **连接失败 / 登录不可用**：检查平台地址可达；请管理员核实证书、`/oauth2/jwks` 和团队账号身份源。自动发现要求恰好一个 `team-account` 表单身份源，多身份源需管理员预配置。

@@ -60,8 +60,8 @@ function fail(code: string, path = ''): never {
 }
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
-// Kept in step with clients/installer/locks/dsh-0.3.0-rc.2.package-lock.json.
-export const defaultDshRange = '^0.3.0-rc.2';
+// Kept in step with clients/installer/locks/dsh-0.3.0-rc.3.package-lock.json.
+export const defaultDshRange = '^0.3.0-rc.3';
 export const pluginArchivePathDepth = 24;
 const semver =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;

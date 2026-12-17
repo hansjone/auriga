@@ -188,7 +188,7 @@ test('release workflow stable and prerelease tags retain verified assets and not
 test('missing host admission tells users the exact minimum DSH version', () => {
   assert.throws(
     () => installLocalAdmission({}, {}, { protocol: 'http:' }),
-    /需要 DSH 0\.3\.0-rc\.2.*升级 DSH.*upgrade DSH/,
+    /需要 DSH 0\.3\.0-rc\.3.*升级 DSH.*upgrade DSH/,
   );
 });
 
@@ -295,7 +295,7 @@ test('package contains standalone runtime, version and matching digest; rebuild 
     );
     assert.ok(receipt.files.includes(submissionSkill));
     assert.equal(packed.version, '1.2.3-rc.1');
-    assert.equal(packed.engines.dsh, '>=0.3.0-rc.2');
+    assert.equal(packed.engines.dsh, '>=0.3.0-rc.3');
     assert.equal(packed.dependencies.ws, manifest.dependencies.ws);
     assert.equal(packed.scripts, undefined);
     assert.equal(packed.devDependencies, undefined);

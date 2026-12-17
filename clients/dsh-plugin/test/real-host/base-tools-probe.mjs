@@ -61,7 +61,7 @@ export async function apply(ctx) {
     const after = await execute('auriga_net_status');
     const identity = await execute('auriga_net_identity');
     return {
-      dsh: '0.3.0-rc.2',
+      dsh: '0.3.0-rc.3',
       realCli: true,
       realToolRuntime: true,
       realSessionController: true,

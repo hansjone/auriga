@@ -38,7 +38,7 @@ const iamRPCPort = 9091
 
 // A new real fixture must match the pin verified by the real-dsh build.
 // TestFixtureTemplates checks it against versions.json and the npm lock.
-const pinnedRealDSHVersion = "0.3.0-rc.2"
+const pinnedRealDSHVersion = "0.3.0-rc.3"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "key-rotation" {

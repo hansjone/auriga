@@ -50,7 +50,7 @@ function fixture(t) {
     name: 'auriga-dsh',
     version: '0.1.0',
     type: 'module',
-    engines: { dsh: '>=0.3.0-rc.2' },
+    engines: { dsh: '>=0.3.0-rc.3' },
     dependencies: { fixture: '1.0.0' },
     devDependencies: { test: '1.0.0' },
     scripts: { test: 'unused' },
@@ -73,15 +73,15 @@ function fixture(t) {
       'node_modules/test': { dev: true, version: '1.0.0' },
     },
   };
-  const runtimePkg = { dependencies: { '@deepseek-ai/dsh': '0.3.0-rc.2' } };
+  const runtimePkg = { dependencies: { '@deepseek-ai/dsh': '0.3.0-rc.3' } };
   const runtimeLock = {
     packages: {
       '': runtimePkg,
       'node_modules/@deepseek-ai/dsh': {
-        version: '0.3.0-rc.2',
+        version: '0.3.0-rc.3',
         integrity: 'sha512-YQ==',
         resolved:
-          'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0-rc.2.tgz',
+          'https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-0.3.0-rc.3.tgz',
       },
     },
   };
@@ -90,7 +90,7 @@ function fixture(t) {
   put(join(expected, 'recipe/package.json'), runtimePkg);
   put(join(expected, 'recipe/package-lock.json'), runtimeLock);
   const versions = {
-    dshVersion: '0.3.0-rc.2',
+    dshVersion: '0.3.0-rc.3',
     ...{ nodeVersion: toolchain.nodeVersion, npmVersion: toolchain.npmVersion },
     lockSha256: hash(readFileSync(join(expected, 'recipe/package-lock.json'))),
   };
@@ -208,7 +208,7 @@ function fixture(t) {
   });
   put(join(opt, 'dsh/node_modules/@deepseek-ai/dsh/package.json'), {
     name: '@deepseek-ai/dsh',
-    version: '0.3.0-rc.2',
+    version: '0.3.0-rc.3',
     bin: './cli.mjs',
   });
   put(join(opt, 'dsh/node_modules/@deepseek-ai/dsh/cli.mjs'), '// public CLI');

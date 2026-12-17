@@ -1,4 +1,4 @@
-// Real 0.3.0-rc.2 Context, ToolRuntime and native provider. The remote source and
+// Real 0.3.0-rc.3 Context, ToolRuntime and native provider. The remote source and
 // submission peers are explicit contract fixtures, not PG/platform acceptance.
 import test from 'node:test';
 import assert from 'node:assert/strict';

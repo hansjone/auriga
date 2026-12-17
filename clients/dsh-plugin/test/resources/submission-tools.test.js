@@ -265,7 +265,7 @@ test('lists owned packages, detects upgrade mode, warns on duplicate version and
         permissions: args.metadata.permissions,
         plugin: {
           packageName: '@local/my-decoration',
-          dshVersionRange: '>=0.3.0-rc.2',
+          dshVersionRange: '>=0.3.0-rc.3',
         },
         artifacts: [{ id: 'payload', role: 'payload', digest: sampleDigest }],
       },

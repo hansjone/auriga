@@ -1,4 +1,4 @@
-// Public 0.3.0-rc.2 services only. No model adapter is registered and no prompt runs.
+// Public 0.3.0-rc.3 services only. No model adapter is registered and no prompt runs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';

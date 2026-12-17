@@ -3,7 +3,7 @@
 export function installLocalAdmission(connection, runtime, { protocol }) {
   if (typeof connection?.admit !== 'function')
     throw new Error(
-      'auriga-dsh: 需要 DSH 0.3.0-rc.2 或更高版本的原生连接准入 API，请升级 DSH。 Native connection admission API required; upgrade DSH to 0.3.0-rc.2 or later.',
+      'auriga-dsh: 需要 DSH 0.3.0-rc.3 或更高版本的原生连接准入 API，请升级 DSH。 Native connection admission API required; upgrade DSH to 0.3.0-rc.3 or later.',
     );
   const target = connection[Symbol.for('cordis.original')] ?? connection;
   const nativeAdmit = target.admit;

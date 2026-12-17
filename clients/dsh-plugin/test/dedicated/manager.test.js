@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, load } from './public.js';
 
-test('actual rc.2 PluginManager saves bundle selection and reports no-hmr restart without inventing an active module', async (t) => {
+test('actual rc.3 PluginManager saves bundle selection and reports no-hmr restart without inventing an active module', async (t) => {
   const [{ Context }, { Loader }, { default: Manager }, { initProfile }] =
     await Promise.all([
       load('cordis'),
@@ -30,7 +30,7 @@ test('actual rc.2 PluginManager saves bundle selection and reports no-hmr restar
     anchor,
     JSON.stringify({
       name: 'fixture-installation',
-      version: '0.3.0-rc.2',
+      version: '0.3.0-rc.3',
       dependencies: {},
     }),
   );

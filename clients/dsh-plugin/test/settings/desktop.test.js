@@ -176,7 +176,7 @@ test('未配置平台时，桌面状态返回启动清单的版本而非插件�
     await mkdir(join(dir, 'auriga', 'runtime'), { recursive: true });
     await writeFile(
       join(dir, 'manifest.json'),
-      JSON.stringify({ bundleVersion, upstream: { version: '0.3.0-rc.2' } }),
+      JSON.stringify({ bundleVersion, upstream: { version: '0.3.0-rc.3' } }),
     );
     return join(dir, 'auriga', 'runtime', 'update.mjs');
   };

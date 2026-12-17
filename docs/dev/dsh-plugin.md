@@ -1,8 +1,10 @@
 # DSH 插件（auriga-dsh）
 
-成员安装见[安装指南](../user/install-plugin.zh.md)，打包与 tag 发布见[插件发行包](plugin-distribution.md)。当前基线为 DSH **0.3.0-rc.2**，使用新版连接准入、会话存储和模型目录接口。历史验收结果仅对应当时的宿主版本。
+成员安装见[安装指南](../user/install-plugin.zh.md)，打包与 tag 发布见[插件发行包](plugin-distribution.md)。当前基线为 DSH **0.3.0-rc.3**，使用新版连接准入、会话存储和模型目录接口。历史验收结果仅对应当时的宿主版本。
 
 包名 `auriga-dsh`（MIT），目录 `clients/dsh-plugin`。Node 24.22.3，纯 ESM + JSDoc；类型来自 `contracts/identity/steps.schema.json`（`pnpm --filter auriga-dsh gen:steps`）。
+
+桌面端沿用上游的电脑操作（CUA）设置。Windows 默认开启，用户可以在 DSH 中关闭。Linux 不加载原生电脑操作提供方。共享端继续使用独立的组件清单。上游聊天预设的原生工具只允许 `web_search` 和 `web_fetch`，其他预设按各自配置加载工具。
 
 ## 模式
 
@@ -51,7 +53,7 @@ const runtime = await mode.create({
 
 ## 托管模式（managed）
 
-模型目录沿 DSH 0.3.0-rc.2 的公开 `settings`、`configEditor`、`llm.discoverModels` 接线。
+模型目录沿 DSH 0.3.0-rc.3 的公开 `settings`、`configEditor`、`llm.discoverModels` 接线。
 插件从平台材料初始化自己的提供商；renderer 不以命令行配置覆盖可编辑模型，旧平台请求头表达式经公开编辑器最小迁移。
 配置只保存 `apiKeyEnv: AURIGA_MANAGED_MODEL` 引用；服务端仅为本命名空间的受管路由解析私有材料，浏览器只能读取配置状态，个人提供商不得使用该引用。
 在原生“模型”设置编辑 Auriga，打开自定义设置，点击“获取可用模型”、勾选、“添加所选”并保存。获取只产生候选，不自动合并、轮询或改写原生草稿。

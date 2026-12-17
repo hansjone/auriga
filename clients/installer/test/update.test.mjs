@@ -63,7 +63,7 @@ function signed(changes = {}) {
     version: '2.0.0',
     packageId: 'package-2',
     components: {
-      dshVersion: '0.3.0-rc.2',
+      dshVersion: '0.3.0-rc.3',
       nodeVersion: '24.0.0',
       pluginVersion: '2.0.0',
     },

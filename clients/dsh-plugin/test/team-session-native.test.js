@@ -32,7 +32,7 @@ test(
           'utf8',
         ),
       ).version,
-      '0.3.0-rc.2',
+      '0.3.0-rc.3',
     );
     const home = await mkdtemp(join(tmpdir(), 'auriga-session-native-')),
       dir = join(home, 'profile');
