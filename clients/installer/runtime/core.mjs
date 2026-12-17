@@ -101,6 +101,7 @@ import {
 import { spawnSync, spawn } from 'node:child_process';
 import { clearInterval, setInterval } from 'node:timers';
 import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import {
@@ -200,7 +201,7 @@ export function renameWithRetry(
 
 // A scanner holding even one child open can block an NTFS directory rename.
 // Only the final version directory gets the longer, cancellable wait.
-export function renameVersionDirectory(
+function* versionRenameDelays(
   from,
   to,
   {
@@ -210,7 +211,6 @@ export function renameVersionDirectory(
     platform = process.platform,
     rename = renameSync,
     now = () => performance.now(),
-    sleep = (ms) => Atomics.wait(sleepBuffer, 0, 0, ms),
   } = {},
 ) {
   if (platform !== 'win32') return renameWithRetry(from, to, { rename });
@@ -230,7 +230,7 @@ export function renameVersionDirectory(
         if (!retries) progress?.('wait-files', 0);
         const remaining = 30_000 - (now() - start);
         if (remaining <= 0) throw error;
-        sleep(Math.min(remaining, 50 + retries * 25, 250));
+        yield Math.min(remaining, 50 + retries * 25, 250);
         checkpoint?.();
         retries++;
       }
@@ -252,6 +252,12 @@ export function renameVersionDirectory(
       }
     }
   }
+}
+
+// Standalone setup and restart-time installation run in a dedicated process.
+export function renameVersionDirectory(from, to, options = {}) {
+  const sleep = options.sleep ?? ((ms) => Atomics.wait(sleepBuffer, 0, 0, ms));
+  for (const ms of versionRenameDelays(from, to, options)) sleep(ms);
 }
 
 /** Retry transient Windows file/dir removal errors caused by AV/EDR or closing handles. */
@@ -1236,12 +1242,13 @@ function movePayloadToStaging(payload, staging, step) {
  * Pre-stage a verified extracted payload into `versions/<id>` while the current
  * version keeps running. Caller must hold the transfer lock.
  */
-export function stageVersionDir({
+export async function stageVersionDir({
   root,
   payload,
   id,
   progress,
   onRename,
+  signal,
   preverifiedManifest = null,
   archiveVerified = false,
 }) {
@@ -1276,7 +1283,16 @@ export function stageVersionDir({
       verifyPackage(staging, { trees: false });
     }
     protectPythonDirectory(staging);
-    renameVersionDirectory(staging, target, { progress, onRename });
+    // Settings can prepare an update inside the running DSH. Keep serving
+    // requests while retaining the caller's transfer lock until publication.
+    for (const ms of versionRenameDelays(staging, target, {
+      progress,
+      onRename,
+      checkpoint() {
+        if (signal?.aborted) throw new CancelledError();
+      },
+    }))
+      await delay(ms);
     return target;
   } catch (error) {
     cleanupAfterFailure(error, 'staged version cleanup', () =>

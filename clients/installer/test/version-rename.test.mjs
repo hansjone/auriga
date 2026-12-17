@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs, { closeSync, existsSync, openSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
+import { performance } from 'node:perf_hooks';
 import { join } from 'node:path';
 import {
   CancelledError,
@@ -81,23 +82,86 @@ test('persistent denial waits at most 30 seconds and keeps the original error', 
 });
 
 test(
+  'Windows staging yields to status checks on timeout and keeps the old version',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const base = tempBase(t);
+    const root = join(base, 'app');
+    const old = buildPayload(base, { name: 'old' });
+    install({
+      root,
+      dataHome: join(base, 'home'),
+      payload: old.dir,
+      smoke() {},
+    });
+    const next = buildPayload(base, { name: 'new', pluginVersion: '2.0.0' });
+    const target = join(root, 'versions', next.id);
+    let offset = 0,
+      currentDuringWait,
+      detail;
+    const clock = performance.now.bind(performance);
+    const time = t.mock.method(performance, 'now', () => clock() + offset);
+    const original = fs.renameSync;
+    const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+      if (from === target + '.staging') {
+        offset += 15000;
+        throw denied('EPERM');
+      }
+      return original(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        stageVersionDir({
+          root,
+          payload: next.dir,
+          id: next.id,
+          progress() {
+            setTimeout(() => {
+              currentDuringWait = readState(root).current;
+            }, 10);
+          },
+          onRename(entry) {
+            detail = entry;
+          },
+        }),
+        { code: 'EPERM' },
+      );
+    } finally {
+      mock.mock.restore();
+      time.mock.restore();
+      syncBuiltinESMExports();
+    }
+    assert.equal(currentDuringWait, old.id);
+    assert.equal(readState(root).current, old.id);
+    assert.equal(existsSync(target), false);
+    assert.equal(existsSync(target + '.staging'), false);
+    assert.equal(detail.outcome, 'failed');
+    assert.ok(detail.elapsedMs >= 30000);
+  },
+);
+
+test(
   'Windows setup and pre-stage recover after a real child handle closes',
   {
     skip: process.platform !== 'win32',
   },
-  (t) => {
+  async (t) => {
     const base = tempBase(t);
     const root = join(base, 'app'),
       dataHome = join(base, 'data');
     const setup = { root, dataHome, smoke() {} };
-    for (const mode of ['first', 'cancel', 'upgrade', 'prestage']) {
+    for (const mode of ['first', 'cancel', 'upgrade', 'stop', 'prestage']) {
       const payload = buildPayload(base, {
         name: mode,
         pluginVersion: mode === 'first' ? '1.0.0' : '2.0.0',
       });
       const previous = readState(root)?.current;
       const target = join(root, 'versions', payload.id);
-      const staging = target + (mode === 'prestage' ? '.staging' : '.partial');
+      const preparing = mode === 'prestage' || mode === 'stop';
+      const staging = target + (preparing ? '.staging' : '.partial');
+      const controller = new AbortController();
+      let heartbeat = false;
       let handle,
         cancelled = false,
         detail;
@@ -105,6 +169,7 @@ test(
         ...setup,
         payload: payload.dir,
         id: payload.id,
+        signal: controller.signal,
         cancelled: () => cancelled,
         onRename: (entry) => {
           detail = entry;
@@ -113,6 +178,15 @@ test(
           if (stage === 'verify-copy')
             handle = openSync(join(staging, 'manifest.json'), 'r');
           if (stage === 'wait-files') {
+            if (preparing) {
+              setTimeout(() => {
+                heartbeat = true;
+                if (handle !== undefined) closeSync(handle);
+                handle = undefined;
+                if (mode === 'stop') controller.abort();
+              }, 10);
+              return;
+            }
             closeSync(handle);
             handle = undefined;
             cancelled = mode === 'cancel';
@@ -120,7 +194,7 @@ test(
         },
       };
       try {
-        if (mode === 'prestage') {
+        if (preparing) {
           // Holding the payload would prevent moving it into staging. Use a
           // rename hook to open the copied file just before publication.
           const original = fs.renameSync;
@@ -134,7 +208,11 @@ test(
           let opened = false;
           syncBuiltinESMExports();
           try {
-            assert.equal(stageVersionDir(options), target);
+            if (mode === 'stop') {
+              await assert.rejects(stageVersionDir(options), CancelledError);
+              cancelled = true;
+            } else assert.equal(await stageVersionDir(options), target);
+            assert.equal(heartbeat, true);
           } finally {
             mock.mock.restore();
             syncBuiltinESMExports();
@@ -144,6 +222,7 @@ test(
         } else install(options);
       } finally {
         if (handle !== undefined) closeSync(handle);
+        handle = undefined;
       }
       assert.equal(detail.outcome, cancelled ? 'cancelled' : 'succeeded');
       assert.equal(existsSync(staging), false);

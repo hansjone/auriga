@@ -1433,6 +1433,32 @@ for (const locale of ['zh', 'en'])
     },
   );
 
+for (const locale of ['zh', 'en'])
+  test('desktop settings show the version file wait: ' + locale, async (t) => {
+    const desktop = {
+      enabled: true,
+      transferActive: true,
+      phase: 'verifying',
+      stage: 'wait-files',
+    };
+    const fixture = harness(
+      async (url) =>
+        Response.json(
+          url.endsWith('/status') ? signedIn : { ...settings, desktop },
+        ),
+      locale,
+    );
+    t.after(() => fixture.dispose());
+    fixture.render();
+    await setImmediate();
+    assert.match(
+      text(fixture.render()),
+      locale === 'zh'
+        ? /等待系统释放文件占用.*30 秒/
+        : /Waiting for files.*30 seconds/,
+    );
+  });
+
 test('刷新后下载进度可见并可取消，强制更新不能关闭检查和切渠道', async () => {
   let cancelled = false;
   const fixture = harness(async (url, init) => {

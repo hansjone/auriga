@@ -1230,10 +1230,11 @@ export function createUpdater({
             throw new Error('package ID/version mismatch');
           progress('verifying', { stage: 'prepare' });
           installStage = 'prepare';
-          const stagedTarget = stageVersionDir({
+          const stagedTarget = await stageVersionDir({
             root,
             payload,
             id: body.packageId,
+            signal: controller.signal,
             progress: (stage) => {
               installStage = stage;
               progress('verifying', { stage });
