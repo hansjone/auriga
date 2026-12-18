@@ -68,6 +68,10 @@ func (c *cloudMock) CheckAccess(_ context.Context, r *wv.CheckAccessRequest, _ .
 	}
 	return &wv.CheckAccessResponse{Grant: grant}, nil
 }
+func (*cloudMock) SetSharing(context.Context, *wv.SetSharingRequest, ...grpc.CallOption) (*wv.SetSharingResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "")
+}
+
 func (c *cloudMock) SetAccess(_ context.Context, r *wv.SetAccessRequest, _ ...grpc.CallOption) (*wv.SetAccessResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

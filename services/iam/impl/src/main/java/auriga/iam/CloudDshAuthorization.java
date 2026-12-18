@@ -72,7 +72,15 @@ public final class CloudDshAuthorization {
   }
 
   CloudGrant set(SetAccessRequest request, CloudDshGrants grants) {
-    var actor = request.getActor();
+    return write(request.getActor(), request.getMemberId(), () -> grants.set(request));
+  }
+
+  CloudGrant setSharing(SetSharingRequest request, CloudDshGrants grants) {
+    // Inactive accounts must remain removable. Only additions need an active account.
+    return write(request.getActor(), request.getAddMemberId(), () -> grants.setSharing(request));
+  }
+
+  private CloudGrant write(CloudActor actor, String member, Supplier<CloudGrant> operation) {
     requireEdge(actor);
     if (actor.getAudience() != SESSION_AUDIENCE_ADMIN)
       throw new AurigaException(CommonErrors.FORBIDDEN);
@@ -83,7 +91,6 @@ public final class CloudDshAuthorization {
           var now = clock.instant();
           if (step.isAfter(now) || !step.isAfter(now.minusSeconds(600)))
             throw new AurigaException(CommonErrors.STEP_UP_REQUIRED);
-          String member = request.getMemberId();
           if (!member.isEmpty()) {
             requireUuid(member);
             var account = store.get("account", member, false);
@@ -92,7 +99,7 @@ public final class CloudDshAuthorization {
                 || !"active".equals(account.path("status").asString()))
               throw new AurigaException(CommonErrors.NOT_FOUND);
           }
-          return grants.set(request);
+          return operation.get();
         });
   }
 

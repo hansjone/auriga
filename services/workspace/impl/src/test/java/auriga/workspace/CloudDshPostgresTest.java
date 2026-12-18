@@ -151,12 +151,280 @@ class CloudDshPostgresTest {
   }
 
   @Test
+  void portalOnlySeesItsOwnMembershipAndUnrelatedWritesDoNotFenceIt() {
+    var a = shared(alice);
+    var b = shared(bob);
+    var personal = target();
+    TenantContext.run(
+        tenant,
+        () -> {
+          var mine = grants.set(change(personal, 0, a));
+          var empty = grants.setSharing(sharing(0).setMultiUser(true).build());
+          assertTrue(empty.getMultiUser());
+          assertEquals(0, empty.getSharedMemberIdsCount());
+          assertEquals(List.of(mine), grants.list(a));
+          hidden(() -> grants.check(b, target));
+          var first = grants.setSharing(sharing(1).setAddMemberId(a.getAccountId()).build());
+          assertEquals(List.of(a.getAccountId()), first.getSharedMemberIdsList());
+          var task =
+              TaskIdentityRequest.newBuilder().setActor(a).setTarget(target).setRevision(2).build();
+          assertTrue(grants.withGrant(task, () -> true));
+          var second = grants.setSharing(sharing(2).setAddMemberId(b.getAccountId()).build());
+          assertEquals(3, second.getRevision());
+          assertTrue(second.getMemberId().isEmpty());
+          assertEquals(
+              Set.of(a.getAccountId(), b.getAccountId()),
+              Set.copyOf(second.getSharedMemberIdsList()));
+          assertEquals(second, grants.check(admin, target));
+          var view = grants.check(a, target);
+          assertEquals(2, view.getRevision());
+          assertTrue(view.getMultiUser());
+          assertEquals(a.getAccountId(), view.getMemberId());
+          assertEquals(0, view.getSharedMemberIdsCount());
+          assertEquals(Set.of(mine, view), Set.copyOf(grants.list(a)));
+          assertEquals(List.of(grants.check(b, target)), grants.list(b));
+          assertEquals(0, grants.list(b).getFirst().getSharedMemberIdsCount());
+          assertEquals(3, grants.check(b, target).getRevision());
+          assertTrue(grants.withGrant(task, () -> true));
+          hidden(() -> grants.withGrant(task.toBuilder().setActor(b).build(), () -> fail()));
+          hidden(() -> grants.withGrant(task.toBuilder().setRevision(3).build(), () -> fail()));
+          // An older gateway must not open shared access as an exclusive lease.
+          assertEquals(List.of(mine), grants.list(alice));
+          hidden(() -> grants.check(alice, target));
+          hidden(() -> grants.withGrant(task.toBuilder().setActor(alice).build(), () -> fail()));
+          grants.setSharing(sharing(3).setRemoveMemberId(a.getAccountId()).build());
+          assertEquals(List.of(mine), grants.list(a));
+          hidden(() -> grants.withGrant(task, () -> fail()));
+          var other = task.toBuilder().setActor(b).setRevision(3).build();
+          assertTrue(grants.withGrant(other, () -> true));
+          grants.setSharing(sharing(4).setAddMemberId(a.getAccountId()).build());
+          assertEquals(5, grants.check(a, target).getRevision());
+          hidden(() -> grants.withGrant(task, () -> fail()));
+          assertTrue(grants.withGrant(other, () -> true));
+          var closed = grants.setSharing(sharing(5).setMultiUser(false).build());
+          assertFalse(closed.getMultiUser());
+          assertEquals(0, closed.getSharedMemberIdsCount());
+          hidden(() -> grants.check(a, target));
+          hidden(() -> grants.withGrant(other, () -> fail()));
+          assertEquals(7, grants.set(change(target, 6, a)).getRevision());
+          assertEquals(7, grants.check(alice, target).getRevision());
+          hidden(() -> grants.withGrant(task, () -> fail()));
+        });
+  }
+
+  @Test
+  void previousPlatformCannotReportARevocationWhileTheSharedListSurvives() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          grants.setSharing(sharing(0).setMultiUser(true).build());
+          assertEquals(0, previousAssignment(1, bob));
+          var active = grants.setSharing(sharing(1).setAddMemberId(alice.getAccountId()).build());
+          assertEquals(0, previousAssignment(2, null));
+          assertEquals(0, previousAssignment(2, bob));
+          assertEquals(active, grants.check(admin, target));
+          assertEquals(2, grants.check(shared(alice), target).getRevision());
+          hidden(() -> grants.check(shared(bob), target));
+          grants.setSharing(sharing(2).setMultiUser(false).build());
+          hidden(() -> grants.check(shared(alice), target));
+          assertEquals(1, previousAssignment(3, bob));
+          assertEquals(4, grants.check(bob, target).getRevision());
+          assertEquals(1, previousAssignment(4, null));
+          hidden(() -> grants.check(bob, target));
+        });
+  }
+
+  // Exact UPDATE used by the previous platform, which knows only member_id.
+  private int previousAssignment(long revision, CloudActor recipient) {
+    return store.tx(
+        () ->
+            store.jdbc.update(
+                """
+        UPDATE cloud_dsh_grant SET member_id=?,revision=revision+1
+        WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND revision=?
+        """,
+                recipient == null ? null : UUID.fromString(recipient.getAccountId()),
+                tenant,
+                UUID.fromString(target.getInstanceId()),
+                target.getDeploymentId(),
+                revision));
+  }
+
+  @Test
+  void modeChangesAreExplicitAndDisabledMembersCanBeRemoved() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          var enable = sharing(0).setMultiUser(true);
+          assertEquals(
+              CommonErrors.FORBIDDEN,
+              assertThrows(
+                      AurigaException.class,
+                      () -> grants.setSharing(enable.clone().setActor(shared(alice)).build()))
+                  .errorCode());
+          assertEquals(
+              CommonErrors.VALIDATION_FAILED,
+              assertThrows(AurigaException.class, () -> grants.setSharing(sharing(0).build()))
+                  .errorCode());
+          conflict(
+              () -> grants.setSharing(sharing(0).setAddMemberId(alice.getAccountId()).build()));
+          grants.set(change(target, 0, alice));
+          conflict(() -> grants.setSharing(sharing(1).setMultiUser(true).build()));
+          grants.set(change(target, 1, null));
+          grants.setSharing(sharing(2).setMultiUser(true).build());
+          conflict(() -> grants.set(change(target, 3, alice)));
+          conflict(() -> grants.set(change(target, 3, null)));
+          conflict(() -> grants.setSharing(sharing(3).setMultiUser(true).build()));
+          conflict(
+              () -> grants.setSharing(sharing(2).setAddMemberId(alice.getAccountId()).build()));
+          hidden(
+              () ->
+                  grants.setSharing(
+                      sharing(3).setAddMemberId(UUID.randomUUID().toString()).build()));
+          grants.setSharing(sharing(3).setAddMemberId(alice.getAccountId()).build());
+          conflict(
+              () -> grants.setSharing(sharing(4).setAddMemberId(alice.getAccountId()).build()));
+          conflict(
+              () -> grants.setSharing(sharing(4).setRemoveMemberId(bob.getAccountId()).build()));
+          when(org.member(tenant, UUID.fromString(alice.getAccountId()))).thenReturn(null);
+          hidden(() -> grants.check(shared(alice), target));
+          assertEquals(
+              5,
+              grants
+                  .setSharing(sharing(4).setRemoveMemberId(alice.getAccountId()).build())
+                  .getRevision());
+          hidden(() -> grants.setSharing(sharing(5).setAddMemberId(alice.getAccountId()).build()));
+          assertEquals(0, grants.check(admin, target).getSharedMemberIdsCount());
+        });
+  }
+
+  private static void conflict(Runnable work) {
+    assertEquals(
+        CommonErrors.PRECONDITION_FAILED,
+        assertThrows(AurigaException.class, work::run).errorCode());
+  }
+
+  private static CloudActor shared(CloudActor actor) {
+    return actor.toBuilder().setSupportsShared(true).build();
+  }
+
+  private SetSharingRequest.Builder sharing(long revision) {
+    return SetSharingRequest.newBuilder()
+        .setTarget(target)
+        .setActor(shared(admin))
+        .setExpectedRevision(revision);
+  }
+
+  @Test
+  void twoAdministratorsEditingTheSameMemberListMustRefreshAfterOneWins() throws Exception {
+    TenantContext.run(tenant, () -> grants.setSharing(sharing(0).setMultiUser(true).build()));
+    var start = new CyclicBarrier(2);
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      var left =
+          executor.submit(
+              () ->
+                  race(
+                      start,
+                      () ->
+                          grants.setSharing(
+                              sharing(1).setAddMemberId(alice.getAccountId()).build())));
+      var right =
+          executor.submit(
+              () ->
+                  race(
+                      start,
+                      () ->
+                          grants.setSharing(
+                              sharing(1).setAddMemberId(bob.getAccountId()).build())));
+      assertEquals(
+          Set.of("ok", "common.precondition_failed"),
+          Set.of(left.get(10, TimeUnit.SECONDS), right.get(10, TimeUnit.SECONDS)));
+    }
+    TenantContext.run(
+        tenant,
+        () -> {
+          var after = grants.check(admin, target);
+          assertEquals(2, after.getRevision());
+          assertEquals(1, after.getSharedMemberIdsCount());
+          assertEquals(
+              2,
+              store.tx(
+                  () ->
+                      store.jdbc.queryForObject(
+                          "SELECT count(*) FROM outbox_event WHERE tenant_id=? AND event_type='audit.recorded'",
+                          Integer.class,
+                          tenant)));
+        });
+    UUID other = UUID.randomUUID();
+    TenantContext.run(
+        other,
+        () -> {
+          assertTrue(grants.list(shared(actor(other, SESSION_AUDIENCE_ADMIN))).isEmpty());
+          assertEquals(
+              CommonErrors.FORBIDDEN,
+              assertThrows(
+                      AurigaException.class,
+                      () -> grants.setSharing(sharing(2).setMultiUser(false).build()))
+                  .errorCode());
+        });
+  }
+
+  @Test
+  void sharedTaskIssuanceHoldsTheGrantUntilCommit() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          grants.setSharing(sharing(0).setMultiUser(true).build());
+          grants.setSharing(sharing(1).setAddMemberId(alice.getAccountId()).build());
+          var task =
+              TaskIdentityRequest.newBuilder()
+                  .setActor(shared(alice))
+                  .setTarget(target)
+                  .setRevision(2)
+                  .build();
+          assertTrue(grants.withGrant(task, this::assertLockedInAnotherTransaction));
+          grants.setSharing(sharing(2).setRemoveMemberId(alice.getAccountId()).build());
+          hidden(() -> grants.withGrant(task, () -> fail()));
+        });
+  }
+
+  private boolean assertLockedInAnotherTransaction() {
+    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      var conflict = executor.submit(() -> TenantContext.run(tenant, this::assertUpdateBlocked));
+      assertDoesNotThrow(
+          () -> {
+            conflict.get(10, TimeUnit.SECONDS);
+          });
+    }
+    return true;
+  }
+
+  private void assertUpdateBlocked() {
+    var locked =
+        assertThrows(
+            org.springframework.dao.DataAccessException.class,
+            () ->
+                store.tx(
+                    () ->
+                        store.jdbc.queryForObject(
+                            "SELECT id FROM cloud_dsh_grant WHERE tenant_id=? AND instance_id=? FOR UPDATE NOWAIT",
+                            UUID.class,
+                            tenant,
+                            UUID.fromString(target.getInstanceId()))));
+    // Check PostgreSQL's lock_not_available independently of Spring's exception translation.
+    var cause = assertInstanceOf(java.sql.SQLException.class, locked.getMostSpecificCause());
+    assertEquals("55P03", cause.getSQLState());
+  }
+
+  @Test
   void concurrentInitialAndSubsequentWritesOnlyCommitOneRevisionAndAudit() throws Exception {
     for (int revision : List.of(0, 1)) {
       var start = new CyclicBarrier(2);
       try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-        var left = executor.submit(() -> race(start, revision, alice));
-        var right = executor.submit(() -> race(start, revision, bob));
+        var left =
+            executor.submit(() -> race(start, () -> grants.set(change(target, revision, alice))));
+        var right =
+            executor.submit(() -> race(start, () -> grants.set(change(target, revision, bob))));
         assertEquals(
             Set.of("ok", "common.precondition_failed"),
             Set.of(left.get(10, TimeUnit.SECONDS), right.get(10, TimeUnit.SECONDS)));
@@ -201,13 +469,23 @@ class CloudDshPostgresTest {
           assertThrows(
               IllegalStateException.class, () -> unavailable.set(change(target, 0, alice)));
           assertEquals(0, grants.check(admin, target).getRevision());
+          assertThrows(
+              IllegalStateException.class,
+              () -> unavailable.setSharing(sharing(0).setMultiUser(true).build()));
+          assertEquals(0, grants.check(admin, target).getRevision());
+          var initial = grants.setSharing(sharing(0).setMultiUser(true).build());
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  unavailable.setSharing(sharing(1).setAddMemberId(alice.getAccountId()).build()));
+          assertEquals(initial, grants.check(admin, target));
         });
   }
 
-  private String race(CyclicBarrier start, int revision, CloudActor member) throws Exception {
+  private String race(CyclicBarrier start, Runnable edit) throws Exception {
     start.await(5, TimeUnit.SECONDS);
     try {
-      TenantContext.run(tenant, () -> grants.set(change(target, revision, member)));
+      TenantContext.run(tenant, edit);
       return "ok";
     } catch (AurigaException e) {
       return e.errorCode().code();

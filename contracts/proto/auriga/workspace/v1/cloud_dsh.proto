@@ -25,6 +25,9 @@ service CloudDshService {
   // (PERMISSION_DENIED / iam.step_up_required). Stale writes fail with
   // FAILED_PRECONDITION / common.precondition_failed.
   rpc SetAccess(SetAccessRequest) returns (SetAccessResponse);
+  // Same maintenance and step-up requirements as SetAccess. A separate RPC
+  // prevents an older server interpreting a sharing change as a revocation.
+  rpc SetSharing(SetSharingRequest) returns (SetSharingResponse);
   // Portal only, for the exact active grant revision. No credential fallback
   // on a stale grant, invalid session, invalid UAC binding or provider error.
   rpc TaskIdentity(TaskIdentityRequest) returns (TaskIdentityResponse);
@@ -35,6 +38,8 @@ message CloudActor {
   string account_id = 2;
   string session_id = 3;
   auriga.iam.v1.SessionAudience audience = 4;
+  // Only an Edge which can enforce shared leases may expose shared instances.
+  bool supports_shared = 5;
 }
 
 message CloudTarget {
@@ -46,11 +51,14 @@ message CloudTarget {
 
 message CloudGrant {
   CloudTarget target = 1;
-  // Zero only for a never-published target. Every write, including revocation,
-  // advances the revision and fences earlier tasks and browser tickets.
+  // Admin sees the target revision. Portal sees the revision of its own
+  // grant, unchanged by edits to other members. Unpublished starts at zero.
   int64 revision = 2;
-  // Empty if unpublished. An account may hold several independent grants.
+  // For admins this is the sole assignee, if any. Portal sees only itself.
   string member_id = 3;
+  bool multi_user = 4;
+  // Maintenance audience only. Never sent to a portal caller.
+  repeated string shared_member_ids = 5;
 }
 
 message ListAccessRequest {
@@ -80,6 +88,23 @@ message SetAccessRequest {
   string member_id = 4;
 }
 message SetAccessResponse {
+  CloudGrant grant = 1;
+}
+
+message SetSharingRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+  int64 expected_revision = 3;
+  oneof change {
+    // Enabling requires an unassigned target and starts with no members.
+    // Disabling revokes all memberships. Neither operation deletes profiles.
+    bool multi_user = 4;
+    string add_member_id = 5;
+    string remove_member_id = 6;
+  }
+}
+
+message SetSharingResponse {
   CloudGrant grant = 1;
 }
 

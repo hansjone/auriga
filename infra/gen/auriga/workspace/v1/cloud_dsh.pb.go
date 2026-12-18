@@ -24,13 +24,15 @@ const (
 )
 
 type CloudActor struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	AccountId     string                 `protobuf:"bytes,2,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
-	SessionId     string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	Audience      v1.SessionAudience     `protobuf:"varint,4,opt,name=audience,proto3,enum=auriga.iam.v1.SessionAudience" json:"audience,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	TenantId  string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	AccountId string                 `protobuf:"bytes,2,opt,name=account_id,json=accountId,proto3" json:"account_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Audience  v1.SessionAudience     `protobuf:"varint,4,opt,name=audience,proto3,enum=auriga.iam.v1.SessionAudience" json:"audience,omitempty"`
+	// Only an Edge which can enforce shared leases may expose shared instances.
+	SupportsShared bool `protobuf:"varint,5,opt,name=supports_shared,json=supportsShared,proto3" json:"supports_shared,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CloudActor) Reset() {
@@ -91,6 +93,13 @@ func (x *CloudActor) GetAudience() v1.SessionAudience {
 	return v1.SessionAudience(0)
 }
 
+func (x *CloudActor) GetSupportsShared() bool {
+	if x != nil {
+		return x.SupportsShared
+	}
+	return false
+}
+
 type CloudTarget struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Canonical lower-case UUID. A new installation never inherits a prior grant.
@@ -148,13 +157,16 @@ func (x *CloudTarget) GetDeploymentId() string {
 type CloudGrant struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Target *CloudTarget           `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
-	// Zero only for a never-published target. Every write, including revocation,
-	// advances the revision and fences earlier tasks and browser tickets.
+	// Admin sees the target revision. Portal sees the revision of its own
+	// grant, unchanged by edits to other members. Unpublished starts at zero.
 	Revision int64 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
-	// Empty if unpublished. An account may hold several independent grants.
-	MemberId      string `protobuf:"bytes,3,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// For admins this is the sole assignee, if any. Portal sees only itself.
+	MemberId  string `protobuf:"bytes,3,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`
+	MultiUser bool   `protobuf:"varint,4,opt,name=multi_user,json=multiUser,proto3" json:"multi_user,omitempty"`
+	// Maintenance audience only. Never sent to a portal caller.
+	SharedMemberIds []string `protobuf:"bytes,5,rep,name=shared_member_ids,json=sharedMemberIds,proto3" json:"shared_member_ids,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CloudGrant) Reset() {
@@ -206,6 +218,20 @@ func (x *CloudGrant) GetMemberId() string {
 		return x.MemberId
 	}
 	return ""
+}
+
+func (x *CloudGrant) GetMultiUser() bool {
+	if x != nil {
+		return x.MultiUser
+	}
+	return false
+}
+
+func (x *CloudGrant) GetSharedMemberIds() []string {
+	if x != nil {
+		return x.SharedMemberIds
+	}
+	return nil
 }
 
 type ListAccessRequest struct {
@@ -516,6 +542,174 @@ func (x *SetAccessResponse) GetGrant() *CloudGrant {
 	return nil
 }
 
+type SetSharingRequest struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	Actor            *CloudActor            `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
+	Target           *CloudTarget           `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	ExpectedRevision int64                  `protobuf:"varint,3,opt,name=expected_revision,json=expectedRevision,proto3" json:"expected_revision,omitempty"`
+	// Types that are valid to be assigned to Change:
+	//
+	//	*SetSharingRequest_MultiUser
+	//	*SetSharingRequest_AddMemberId
+	//	*SetSharingRequest_RemoveMemberId
+	Change        isSetSharingRequest_Change `protobuf_oneof:"change"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSharingRequest) Reset() {
+	*x = SetSharingRequest{}
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSharingRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSharingRequest) ProtoMessage() {}
+
+func (x *SetSharingRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSharingRequest.ProtoReflect.Descriptor instead.
+func (*SetSharingRequest) Descriptor() ([]byte, []int) {
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SetSharingRequest) GetActor() *CloudActor {
+	if x != nil {
+		return x.Actor
+	}
+	return nil
+}
+
+func (x *SetSharingRequest) GetTarget() *CloudTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *SetSharingRequest) GetExpectedRevision() int64 {
+	if x != nil {
+		return x.ExpectedRevision
+	}
+	return 0
+}
+
+func (x *SetSharingRequest) GetChange() isSetSharingRequest_Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+func (x *SetSharingRequest) GetMultiUser() bool {
+	if x != nil {
+		if x, ok := x.Change.(*SetSharingRequest_MultiUser); ok {
+			return x.MultiUser
+		}
+	}
+	return false
+}
+
+func (x *SetSharingRequest) GetAddMemberId() string {
+	if x != nil {
+		if x, ok := x.Change.(*SetSharingRequest_AddMemberId); ok {
+			return x.AddMemberId
+		}
+	}
+	return ""
+}
+
+func (x *SetSharingRequest) GetRemoveMemberId() string {
+	if x != nil {
+		if x, ok := x.Change.(*SetSharingRequest_RemoveMemberId); ok {
+			return x.RemoveMemberId
+		}
+	}
+	return ""
+}
+
+type isSetSharingRequest_Change interface {
+	isSetSharingRequest_Change()
+}
+
+type SetSharingRequest_MultiUser struct {
+	// Enabling requires an unassigned target and starts with no members.
+	// Disabling revokes all memberships. Neither operation deletes profiles.
+	MultiUser bool `protobuf:"varint,4,opt,name=multi_user,json=multiUser,proto3,oneof"`
+}
+
+type SetSharingRequest_AddMemberId struct {
+	AddMemberId string `protobuf:"bytes,5,opt,name=add_member_id,json=addMemberId,proto3,oneof"`
+}
+
+type SetSharingRequest_RemoveMemberId struct {
+	RemoveMemberId string `protobuf:"bytes,6,opt,name=remove_member_id,json=removeMemberId,proto3,oneof"`
+}
+
+func (*SetSharingRequest_MultiUser) isSetSharingRequest_Change() {}
+
+func (*SetSharingRequest_AddMemberId) isSetSharingRequest_Change() {}
+
+func (*SetSharingRequest_RemoveMemberId) isSetSharingRequest_Change() {}
+
+type SetSharingResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Grant         *CloudGrant            `protobuf:"bytes,1,opt,name=grant,proto3" json:"grant,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSharingResponse) Reset() {
+	*x = SetSharingResponse{}
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSharingResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSharingResponse) ProtoMessage() {}
+
+func (x *SetSharingResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSharingResponse.ProtoReflect.Descriptor instead.
+func (*SetSharingResponse) Descriptor() ([]byte, []int) {
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *SetSharingResponse) GetGrant() *CloudGrant {
+	if x != nil {
+		return x.Grant
+	}
+	return nil
+}
+
 type TaskIdentityRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Actor         *CloudActor            `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
@@ -527,7 +721,7 @@ type TaskIdentityRequest struct {
 
 func (x *TaskIdentityRequest) Reset() {
 	*x = TaskIdentityRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -539,7 +733,7 @@ func (x *TaskIdentityRequest) String() string {
 func (*TaskIdentityRequest) ProtoMessage() {}
 
 func (x *TaskIdentityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -552,7 +746,7 @@ func (x *TaskIdentityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskIdentityRequest.ProtoReflect.Descriptor instead.
 func (*TaskIdentityRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{9}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *TaskIdentityRequest) GetActor() *CloudActor {
@@ -596,7 +790,7 @@ type TaskIdentityResponse struct {
 
 func (x *TaskIdentityResponse) Reset() {
 	*x = TaskIdentityResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -608,7 +802,7 @@ func (x *TaskIdentityResponse) String() string {
 func (*TaskIdentityResponse) ProtoMessage() {}
 
 func (x *TaskIdentityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -621,7 +815,7 @@ func (x *TaskIdentityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskIdentityResponse.ProtoReflect.Descriptor instead.
 func (*TaskIdentityResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{10}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *TaskIdentityResponse) GetState() v1.SharedEnterpriseCredentialState {
@@ -670,7 +864,7 @@ var File_auriga_workspace_v1_cloud_dsh_proto protoreflect.FileDescriptor
 
 const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\n" +
-	"#auriga/workspace/v1/cloud_dsh.proto\x12\x13auriga.workspace.v1\x1a\x17auriga/iam/v1/iam.proto\x1a auriga/iam/v1/shared_tasks.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa3\x01\n" +
+	"#auriga/workspace/v1/cloud_dsh.proto\x12\x13auriga.workspace.v1\x1a\x17auriga/iam/v1/iam.proto\x1a auriga/iam/v1/shared_tasks.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcc\x01\n" +
 	"\n" +
 	"CloudActor\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
@@ -678,16 +872,20 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"account_id\x18\x02 \x01(\tR\taccountId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x03 \x01(\tR\tsessionId\x12:\n" +
-	"\baudience\x18\x04 \x01(\x0e2\x1e.auriga.iam.v1.SessionAudienceR\baudience\"S\n" +
+	"\baudience\x18\x04 \x01(\x0e2\x1e.auriga.iam.v1.SessionAudienceR\baudience\x12'\n" +
+	"\x0fsupports_shared\x18\x05 \x01(\bR\x0esupportsShared\"S\n" +
 	"\vCloudTarget\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12#\n" +
-	"\rdeployment_id\x18\x02 \x01(\tR\fdeploymentId\"\x7f\n" +
+	"\rdeployment_id\x18\x02 \x01(\tR\fdeploymentId\"\xca\x01\n" +
 	"\n" +
 	"CloudGrant\x128\n" +
 	"\x06target\x18\x01 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\x12\x1a\n" +
 	"\brevision\x18\x02 \x01(\x03R\brevision\x12\x1b\n" +
-	"\tmember_id\x18\x03 \x01(\tR\bmemberId\"J\n" +
+	"\tmember_id\x18\x03 \x01(\tR\bmemberId\x12\x1d\n" +
+	"\n" +
+	"multi_user\x18\x04 \x01(\bR\tmultiUser\x12*\n" +
+	"\x11shared_member_ids\x18\x05 \x03(\tR\x0fsharedMemberIds\"J\n" +
 	"\x11ListAccessRequest\x125\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\"M\n" +
 	"\x12ListAccessResponse\x127\n" +
@@ -704,6 +902,17 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\x11expected_revision\x18\x03 \x01(\x03R\x10expectedRevision\x12\x1b\n" +
 	"\tmember_id\x18\x04 \x01(\tR\bmemberId\"J\n" +
 	"\x11SetAccessResponse\x125\n" +
+	"\x05grant\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudGrantR\x05grant\"\xae\x02\n" +
+	"\x11SetSharingRequest\x125\n" +
+	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\x128\n" +
+	"\x06target\x18\x02 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\x12+\n" +
+	"\x11expected_revision\x18\x03 \x01(\x03R\x10expectedRevision\x12\x1f\n" +
+	"\n" +
+	"multi_user\x18\x04 \x01(\bH\x00R\tmultiUser\x12$\n" +
+	"\radd_member_id\x18\x05 \x01(\tH\x00R\vaddMemberId\x12*\n" +
+	"\x10remove_member_id\x18\x06 \x01(\tH\x00R\x0eremoveMemberIdB\b\n" +
+	"\x06change\"K\n" +
+	"\x12SetSharingResponse\x125\n" +
 	"\x05grant\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudGrantR\x05grant\"\xa2\x01\n" +
 	"\x13TaskIdentityRequest\x125\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\x128\n" +
@@ -717,12 +926,14 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1d\n" +
 	"\n" +
-	"updated_at\x18\x06 \x01(\tR\tupdatedAt2\x93\x03\n" +
+	"updated_at\x18\x06 \x01(\tR\tupdatedAt2\xf2\x03\n" +
 	"\x0fCloudDshService\x12]\n" +
 	"\n" +
 	"ListAccess\x12&.auriga.workspace.v1.ListAccessRequest\x1a'.auriga.workspace.v1.ListAccessResponse\x12`\n" +
 	"\vCheckAccess\x12'.auriga.workspace.v1.CheckAccessRequest\x1a(.auriga.workspace.v1.CheckAccessResponse\x12Z\n" +
-	"\tSetAccess\x12%.auriga.workspace.v1.SetAccessRequest\x1a&.auriga.workspace.v1.SetAccessResponse\x12c\n" +
+	"\tSetAccess\x12%.auriga.workspace.v1.SetAccessRequest\x1a&.auriga.workspace.v1.SetAccessResponse\x12]\n" +
+	"\n" +
+	"SetSharing\x12&.auriga.workspace.v1.SetSharingRequest\x1a'.auriga.workspace.v1.SetSharingResponse\x12c\n" +
 	"\fTaskIdentity\x12(.auriga.workspace.v1.TaskIdentityRequest\x1a).auriga.workspace.v1.TaskIdentityResponseBg\n" +
 	"\x1dauriga.contracts.workspace.v1P\x01ZDgithub.com/hansjone/auriga/infra/gen/auriga/workspace/v1;workspacev1b\x06proto3"
 
@@ -738,7 +949,7 @@ func file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP() []byte {
 	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescData
 }
 
-var file_auriga_workspace_v1_cloud_dsh_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_auriga_workspace_v1_cloud_dsh_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_auriga_workspace_v1_cloud_dsh_proto_goTypes = []any{
 	(*CloudActor)(nil),                      // 0: auriga.workspace.v1.CloudActor
 	(*CloudTarget)(nil),                     // 1: auriga.workspace.v1.CloudTarget
@@ -749,14 +960,16 @@ var file_auriga_workspace_v1_cloud_dsh_proto_goTypes = []any{
 	(*CheckAccessResponse)(nil),             // 6: auriga.workspace.v1.CheckAccessResponse
 	(*SetAccessRequest)(nil),                // 7: auriga.workspace.v1.SetAccessRequest
 	(*SetAccessResponse)(nil),               // 8: auriga.workspace.v1.SetAccessResponse
-	(*TaskIdentityRequest)(nil),             // 9: auriga.workspace.v1.TaskIdentityRequest
-	(*TaskIdentityResponse)(nil),            // 10: auriga.workspace.v1.TaskIdentityResponse
-	(v1.SessionAudience)(0),                 // 11: auriga.iam.v1.SessionAudience
-	(v1.SharedEnterpriseCredentialState)(0), // 12: auriga.iam.v1.SharedEnterpriseCredentialState
-	(*timestamppb.Timestamp)(nil),           // 13: google.protobuf.Timestamp
+	(*SetSharingRequest)(nil),               // 9: auriga.workspace.v1.SetSharingRequest
+	(*SetSharingResponse)(nil),              // 10: auriga.workspace.v1.SetSharingResponse
+	(*TaskIdentityRequest)(nil),             // 11: auriga.workspace.v1.TaskIdentityRequest
+	(*TaskIdentityResponse)(nil),            // 12: auriga.workspace.v1.TaskIdentityResponse
+	(v1.SessionAudience)(0),                 // 13: auriga.iam.v1.SessionAudience
+	(v1.SharedEnterpriseCredentialState)(0), // 14: auriga.iam.v1.SharedEnterpriseCredentialState
+	(*timestamppb.Timestamp)(nil),           // 15: google.protobuf.Timestamp
 }
 var file_auriga_workspace_v1_cloud_dsh_proto_depIdxs = []int32{
-	11, // 0: auriga.workspace.v1.CloudActor.audience:type_name -> auriga.iam.v1.SessionAudience
+	13, // 0: auriga.workspace.v1.CloudActor.audience:type_name -> auriga.iam.v1.SessionAudience
 	1,  // 1: auriga.workspace.v1.CloudGrant.target:type_name -> auriga.workspace.v1.CloudTarget
 	0,  // 2: auriga.workspace.v1.ListAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
 	2,  // 3: auriga.workspace.v1.ListAccessResponse.grants:type_name -> auriga.workspace.v1.CloudGrant
@@ -766,23 +979,28 @@ var file_auriga_workspace_v1_cloud_dsh_proto_depIdxs = []int32{
 	0,  // 7: auriga.workspace.v1.SetAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
 	1,  // 8: auriga.workspace.v1.SetAccessRequest.target:type_name -> auriga.workspace.v1.CloudTarget
 	2,  // 9: auriga.workspace.v1.SetAccessResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
-	0,  // 10: auriga.workspace.v1.TaskIdentityRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 11: auriga.workspace.v1.TaskIdentityRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	12, // 12: auriga.workspace.v1.TaskIdentityResponse.state:type_name -> auriga.iam.v1.SharedEnterpriseCredentialState
-	13, // 13: auriga.workspace.v1.TaskIdentityResponse.expires_at:type_name -> google.protobuf.Timestamp
-	3,  // 14: auriga.workspace.v1.CloudDshService.ListAccess:input_type -> auriga.workspace.v1.ListAccessRequest
-	5,  // 15: auriga.workspace.v1.CloudDshService.CheckAccess:input_type -> auriga.workspace.v1.CheckAccessRequest
-	7,  // 16: auriga.workspace.v1.CloudDshService.SetAccess:input_type -> auriga.workspace.v1.SetAccessRequest
-	9,  // 17: auriga.workspace.v1.CloudDshService.TaskIdentity:input_type -> auriga.workspace.v1.TaskIdentityRequest
-	4,  // 18: auriga.workspace.v1.CloudDshService.ListAccess:output_type -> auriga.workspace.v1.ListAccessResponse
-	6,  // 19: auriga.workspace.v1.CloudDshService.CheckAccess:output_type -> auriga.workspace.v1.CheckAccessResponse
-	8,  // 20: auriga.workspace.v1.CloudDshService.SetAccess:output_type -> auriga.workspace.v1.SetAccessResponse
-	10, // 21: auriga.workspace.v1.CloudDshService.TaskIdentity:output_type -> auriga.workspace.v1.TaskIdentityResponse
-	18, // [18:22] is the sub-list for method output_type
-	14, // [14:18] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	0,  // 10: auriga.workspace.v1.SetSharingRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 11: auriga.workspace.v1.SetSharingRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	2,  // 12: auriga.workspace.v1.SetSharingResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
+	0,  // 13: auriga.workspace.v1.TaskIdentityRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 14: auriga.workspace.v1.TaskIdentityRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	14, // 15: auriga.workspace.v1.TaskIdentityResponse.state:type_name -> auriga.iam.v1.SharedEnterpriseCredentialState
+	15, // 16: auriga.workspace.v1.TaskIdentityResponse.expires_at:type_name -> google.protobuf.Timestamp
+	3,  // 17: auriga.workspace.v1.CloudDshService.ListAccess:input_type -> auriga.workspace.v1.ListAccessRequest
+	5,  // 18: auriga.workspace.v1.CloudDshService.CheckAccess:input_type -> auriga.workspace.v1.CheckAccessRequest
+	7,  // 19: auriga.workspace.v1.CloudDshService.SetAccess:input_type -> auriga.workspace.v1.SetAccessRequest
+	9,  // 20: auriga.workspace.v1.CloudDshService.SetSharing:input_type -> auriga.workspace.v1.SetSharingRequest
+	11, // 21: auriga.workspace.v1.CloudDshService.TaskIdentity:input_type -> auriga.workspace.v1.TaskIdentityRequest
+	4,  // 22: auriga.workspace.v1.CloudDshService.ListAccess:output_type -> auriga.workspace.v1.ListAccessResponse
+	6,  // 23: auriga.workspace.v1.CloudDshService.CheckAccess:output_type -> auriga.workspace.v1.CheckAccessResponse
+	8,  // 24: auriga.workspace.v1.CloudDshService.SetAccess:output_type -> auriga.workspace.v1.SetAccessResponse
+	10, // 25: auriga.workspace.v1.CloudDshService.SetSharing:output_type -> auriga.workspace.v1.SetSharingResponse
+	12, // 26: auriga.workspace.v1.CloudDshService.TaskIdentity:output_type -> auriga.workspace.v1.TaskIdentityResponse
+	22, // [22:27] is the sub-list for method output_type
+	17, // [17:22] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_auriga_workspace_v1_cloud_dsh_proto_init() }
@@ -790,13 +1008,18 @@ func file_auriga_workspace_v1_cloud_dsh_proto_init() {
 	if File_auriga_workspace_v1_cloud_dsh_proto != nil {
 		return
 	}
+	file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9].OneofWrappers = []any{
+		(*SetSharingRequest_MultiUser)(nil),
+		(*SetSharingRequest_AddMemberId)(nil),
+		(*SetSharingRequest_RemoveMemberId)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_auriga_workspace_v1_cloud_dsh_proto_rawDesc), len(file_auriga_workspace_v1_cloud_dsh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

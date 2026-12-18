@@ -22,8 +22,25 @@ import java.util.regex.Pattern;
 /** Per-installation grants. This authority has no route to provision or modify a DSH. */
 public final class CloudDshService implements CloudDshGrants {
   private static final Pattern DEPLOYMENT = Pattern.compile("[0-9a-f]{64}");
-  private static final String SELECT =
-      "SELECT instance_id,deployment_id,revision,member_id FROM cloud_dsh_grant WHERE tenant_id=?";
+  private static final String ADMIN =
+      """
+      SELECT instance_id,deployment_id,revision,member_id,
+             shared_revisions IS NOT NULL AS multi_user,
+             ARRAY(SELECT jsonb_object_keys(shared_revisions) ORDER BY 1) AS members
+        FROM cloud_dsh_grant WHERE tenant_id=?
+      """;
+  // Only project the caller's grant. Never materialize peers on the portal path.
+  private static final String PORTAL =
+      """
+      SELECT instance_id,deployment_id,
+             COALESCE((shared_revisions ->> viewer.account::text)::bigint,revision) AS revision,
+             viewer.account AS member_id,shared_revisions IS NOT NULL AS multi_user,
+             ARRAY[]::text[] AS members
+        FROM cloud_dsh_grant CROSS JOIN (VALUES (?::uuid,?::boolean)) AS viewer(account,sharing)
+       WHERE tenant_id=?
+         AND (member_id=viewer.account OR
+              (viewer.sharing AND (shared_revisions ->> viewer.account::text) IS NOT NULL))
+      """;
   private static final String TARGET = " AND instance_id=? AND deployment_id=?";
   private static final String ORDER = " ORDER BY instance_id,deployment_id";
   private final WorkspaceStore store;
@@ -40,26 +57,34 @@ public final class CloudDshService implements CloudDshGrants {
   public List<CloudGrant> list(CloudActor actor) {
     UUID tenant = tenant(actor);
     if (actor.getAudience() == SESSION_AUDIENCE_ADMIN)
-      return store.tx(() -> store.jdbc.query(SELECT + ORDER, CloudDshService::grant, tenant));
+      return store.tx(() -> store.jdbc.query(ADMIN + ORDER, CloudDshService::grant, tenant));
     UUID member = member(tenant, actor.getAccountId());
-    return store.tx(
-        () ->
-            store.jdbc.query(
-                SELECT + " AND member_id=?" + ORDER, CloudDshService::grant, tenant, member));
+    return store.tx(() -> portal(actor, tenant, member, null));
+  }
+
+  private List<CloudGrant> portal(CloudActor actor, UUID tenant, UUID member, CloudTarget target) {
+    List<Object> args = new ArrayList<>(List.of(member, actor.getSupportsShared(), tenant));
+    if (target != null) {
+      args.add(instance(target));
+      args.add(target.getDeploymentId());
+    }
+    return store.jdbc.query(
+        PORTAL + (target == null ? ORDER : TARGET), CloudDshService::grant, args.toArray());
   }
 
   @Override
   public CloudGrant check(CloudActor actor, CloudTarget target) {
     UUID tenant = tenant(actor);
-    UUID instance = instance(target);
-    boolean admin = actor.getAudience() == SESSION_AUDIENCE_ADMIN;
-    if (!admin) member(tenant, actor.getAccountId());
+    if (actor.getAudience() == SESSION_AUDIENCE_ADMIN) {
+      UUID instance = instance(target);
+      return store.tx(() -> current(tenant, instance, target));
+    }
+    UUID member = member(tenant, actor.getAccountId());
     return store.tx(
         () -> {
-          var grant = current(tenant, instance, target);
-          if (!admin && !actor.getAccountId().equals(grant.getMemberId()))
-            throw new AurigaException(CommonErrors.NOT_FOUND);
-          return grant;
+          var rows = portal(actor, tenant, member, target);
+          if (rows.isEmpty()) throw new AurigaException(CommonErrors.NOT_FOUND);
+          return rows.getFirst();
         });
   }
 
@@ -67,18 +92,14 @@ public final class CloudDshService implements CloudDshGrants {
   public CloudGrant set(SetAccessRequest request) {
     var actor = request.getActor();
     var target = request.getTarget();
-    UUID tenant = tenant(actor);
-    if (actor.getAudience() != SESSION_AUDIENCE_ADMIN)
-      throw new AurigaException(CommonErrors.FORBIDDEN);
-    UUID instance = instance(target);
     long expected = request.getExpectedRevision();
-    if (expected < 0 || expected >= 9007199254740991L)
-      throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+    UUID tenant = authorizeEdit(actor, expected);
+    UUID instance = instance(target);
     UUID recipient = request.getMemberId().isEmpty() ? null : member(tenant, request.getMemberId());
     return store.tx(
         () -> {
           var before = current(tenant, instance, target);
-          if (before.getRevision() != expected)
+          if (before.getRevision() != expected || before.getMultiUser())
             throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
           // The initial insert and every later update are independently fenced in SQL.
           int written =
@@ -96,7 +117,7 @@ public final class CloudDshService implements CloudDshGrants {
                   : store.jdbc.update(
                       """
               UPDATE cloud_dsh_grant SET member_id=?,revision=revision+1
-              WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND revision=?
+              WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND revision=? AND shared_revisions IS NULL
               """,
                       recipient,
                       tenant,
@@ -120,6 +141,92 @@ public final class CloudDshService implements CloudDshGrants {
   }
 
   @Override
+  public CloudGrant setSharing(SetSharingRequest request) {
+    var actor = request.getActor();
+    long expected = request.getExpectedRevision();
+    UUID tenant = authorizeEdit(actor, expected);
+    if (!actor.getSupportsShared()) throw new AurigaException(CommonErrors.FORBIDDEN);
+    var target = request.getTarget();
+    UUID instance = instance(target);
+    String recipient =
+        switch (request.getChangeCase()) {
+          case ADD_MEMBER_ID -> member(tenant, request.getAddMemberId()).toString();
+          case REMOVE_MEMBER_ID -> uuid(request.getRemoveMemberId()).toString();
+          case MULTI_USER -> "";
+          default -> throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+        };
+    return store.tx(
+        () -> {
+          var before = current(tenant, instance, target);
+          if (before.getRevision() != expected || !before.getMemberId().isEmpty())
+            throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
+          if (request.hasMultiUser()) {
+            if (request.getMultiUser() == before.getMultiUser())
+              throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
+          } else {
+            boolean present = before.getSharedMemberIdsList().contains(recipient);
+            if (!before.getMultiUser() || (request.hasAddMemberId() ? present : !present))
+              throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
+          }
+          int written;
+          if (expected == 0) {
+            // Validation above permits only enabling an unpublished target here.
+            written =
+                store.jdbc.update(
+                    """
+                INSERT INTO cloud_dsh_grant(id,tenant_id,instance_id,deployment_id,shared_revisions,revision)
+                VALUES(?,?,?,?,'{}'::jsonb,1) ON CONFLICT(tenant_id,instance_id,deployment_id) DO NOTHING
+                """,
+                    UuidV7.next(),
+                    tenant,
+                    instance,
+                    target.getDeploymentId());
+          } else if (request.hasMultiUser()) {
+            written =
+                store.jdbc.update(
+                    """
+                UPDATE cloud_dsh_grant SET revision=revision+1,
+                  shared_revisions=CASE WHEN ? THEN '{}'::jsonb ELSE NULL END
+                WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND revision=? AND member_id IS NULL
+                """,
+                    request.getMultiUser(),
+                    tenant,
+                    instance,
+                    target.getDeploymentId(),
+                    expected);
+          } else {
+            written =
+                store.jdbc.update(
+                    """
+                UPDATE cloud_dsh_grant SET revision=revision+1,
+                  shared_revisions=CASE WHEN ? THEN shared_revisions || jsonb_build_object(?::text,revision+1)
+                                         ELSE shared_revisions - ?::text END
+                WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND revision=? AND shared_revisions IS NOT NULL
+                """,
+                    request.hasAddMemberId(),
+                    recipient,
+                    recipient,
+                    tenant,
+                    instance,
+                    target.getDeploymentId(),
+                    expected);
+          }
+          if (written != 1) throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
+          var after = current(tenant, instance, target);
+          String action =
+              request.hasMultiUser()
+                  ? (after.getMultiUser() ? "enable_sharing" : "disable_sharing")
+                  : (request.hasAddMemberId() ? "share" : "unshare");
+          audit.record(
+              entry(actor, target, after.getRevision(), action)
+                  .detail("memberId", recipient)
+                  .detail("memberCount", after.getSharedMemberIdsCount())
+                  .build());
+          return after;
+        });
+  }
+
+  @Override
   public <T> T withGrant(TaskIdentityRequest request, Supplier<T> issue) {
     var actor = request.getActor();
     var target = request.getTarget();
@@ -136,7 +243,8 @@ public final class CloudDshService implements CloudDshGrants {
               store.jdbc.queryForList(
                   """
           SELECT id FROM cloud_dsh_grant
-          WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND member_id=? AND revision=?
+          WHERE tenant_id=? AND instance_id=? AND deployment_id=?
+            AND ((member_id=? AND revision=?) OR (? AND (shared_revisions ->> ?)::bigint=?))
           FOR SHARE
           """,
                   UUID.class,
@@ -144,6 +252,9 @@ public final class CloudDshService implements CloudDshGrants {
                   instance,
                   target.getDeploymentId(),
                   member,
+                  request.getRevision(),
+                  actor.getSupportsShared(),
+                  member.toString(),
                   request.getRevision());
           if (rows.isEmpty()) throw new AurigaException(CommonErrors.NOT_FOUND);
           T response = issue.get();
@@ -164,7 +275,7 @@ public final class CloudDshService implements CloudDshGrants {
   private CloudGrant current(UUID tenant, UUID instance, CloudTarget target) {
     var rows =
         store.jdbc.query(
-            SELECT + TARGET, CloudDshService::grant, tenant, instance, target.getDeploymentId());
+            ADMIN + TARGET, CloudDshService::grant, tenant, instance, target.getDeploymentId());
     return rows.isEmpty() ? CloudGrant.newBuilder().setTarget(target).build() : rows.getFirst();
   }
 
@@ -177,7 +288,18 @@ public final class CloudDshService implements CloudDshGrants {
         .setTarget(target)
         .setRevision(row.getLong("revision"))
         .setMemberId(Objects.toString(row.getString("member_id"), ""))
+        .setMultiUser(row.getBoolean("multi_user"))
+        .addAllSharedMemberIds(Arrays.asList((String[]) row.getArray("members").getArray()))
         .build();
+  }
+
+  private static UUID authorizeEdit(CloudActor actor, long expected) {
+    UUID tenant = tenant(actor);
+    if (actor.getAudience() != SESSION_AUDIENCE_ADMIN)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    if (expected < 0 || expected >= 9007199254740991L)
+      throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+    return tenant;
   }
 
   private static UUID tenant(CloudActor actor) {
