@@ -157,6 +157,33 @@ describe('independent cloud agents', () => {
     },
   );
 
+  it.each([
+    'http://portal.example.com:8080',
+    'http://portal.example.com',
+    'https://portal.example.com',
+  ])(
+    'accepts only the exact configured protocol and port for %s',
+    async (value) => {
+      const { origin, request, start, exchange, tab } = setup();
+      origin.content = value;
+      meta('instance-parent-domain', 'i.example.com');
+      const root =
+        value.replace('portal.example.com', id + '.i.example.com') + '/';
+      request.mockResolvedValueOnce(Response.json(issued(root)));
+      await start();
+      expect(tab.location.replace).toHaveBeenCalledExactlyOnceWith(root);
+      const wrongScheme = root.startsWith('https:')
+        ? root.replace('https:', 'http:')
+        : root.replace('http:', 'https:');
+      const wrongPort = root.replace(/(:8080)?\/$/, ':8443/');
+      for (const wrong of [wrongScheme, wrongPort, value + '/i/' + id + '/']) {
+        request.mockResolvedValueOnce(Response.json(issued(wrong)));
+        await expect(start()).rejects.toThrow();
+      }
+      expect(exchange).toHaveBeenCalledTimes(1);
+      expect(tab.location.replace).toHaveBeenCalledTimes(1);
+    },
+  );
   it('rejects arbitrary, noncanonical and downgraded URLs without sending any ticket', async () => {
     const { start, tab, exchange, request } = setup();
     const target = mounted + path;

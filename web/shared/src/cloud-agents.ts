@@ -44,8 +44,7 @@ function configuration() {
     !['https:', 'http:'].includes(portal.protocol) ||
     portal.origin !== origin ||
     (parent &&
-      (portal.protocol !== 'https:' ||
-        parent.length > 253 ||
+      (parent.length > 253 ||
         !parent.includes('.') ||
         !parent
           .split('.')
@@ -121,8 +120,11 @@ function trustedRoot(
   const entry = parent
     ? target.hostname.split('.')[0]
     : target.pathname.split('/')[2];
+  // The installer may explicitly allow HTTP. Always use the configured
+  // external scheme and effective port. A ticket cannot change either.
   const root = parent
-    ? 'https://' +
+    ? portal.protocol +
+      '//' +
       entry +
       '.' +
       parent +
