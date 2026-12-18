@@ -45,6 +45,51 @@ sudo ./auriga doctor
 
 verify/unpack/install 只用包内公钥时打印指纹与“仅完整性，未核验发行身份”并非零退出。缺签名/公钥默认拒绝，只有显式 --allow-unsigned 应急例外会警告并记入安装state、doctor持续FAIL；未知签名者/错误签名不得绕过。服务器固定发行与已登记站点公钥，升级不接受包内公钥替换。站点构建必须签名，keygen site / trust add-site-key 与轮换流程见MAINTAIN.md。
 
+## 单独运维云端 DSH 容器
+
+平台的安装、部署和升级不会创建或更换这里的容器。运维人员在 Linux amd64 宿主机上单独运行 `./auriga dsh`，需要 root 或非运行器管理员的 sudo 权限、本机 Docker Unix socket 和系统级 Compose 2.29+ 插件。命令不使用自定义 Docker context、用户 Docker 配置、工作目录里的 Compose 文件或 `.env`。
+
+先用现有发布工具核验云端镜像的来源和签名，按现场流程拉取或离线导入。命令只检查本机已经存在的 `linux/amd64` 镜像和 `io.auriga.dsh.cloud=1` 标记，不拉取、不构建、不变更平台信任根。标记不能证明镜像来源。以下命令在 root 终端中运行，将示例 UUID 换成实际值，`APPROVED_IMAGE` 指向已核验的本地镜像。
+
+```sh
+data=/srv/auriga-cloud
+id=01234567-89ab-7cde-8abc-1234567890ab
+tenant=01234567-89ab-7cde-8abc-1234567890cd
+image=$(docker image inspect --format '{{.Id}}' "${APPROVED_IMAGE:?请指定已核验的本地镜像}")
+
+./auriga dsh deploy --data "$data" --id "$id" --tenant "$tenant" --name '工作台一' --image "$image"
+./auriga dsh list --data "$data"
+./auriga dsh status --data "$data" --id "$id"
+```
+
+- `--image` 可用完整的本机 `.Id`（`sha256:` 加 64 位小写十六进制），也可直接使用 `docker image inspect` 的 `RepoDigests` 中的完整 `仓库@sha256:…`。不要把本地 ID 拼到仓库名后面。标签和短 ID 一律拒绝。
+- 首次部署指定独立的物理绝对路径，父目录须已存在、由 root 管理，路径中不允许符号链接。目录不存在时自动创建，也可以使用 root 所有的 0700 空目录。不要使用平台数据目录或将已登记的目录复制到另一位置接管。同一数据根下的操作共用目录锁，遇到并发冲突待前一命令结束后重试。
+- 每个实例使用独立 Compose 项目和默认桥接网络，不发布端口。容器的根文件系统只读，另有私有临时目录和两个可写挂载。主目录位于 `<data>/homes/<id>`，套接字目录位于 `<data>/access/<id>/socket`，属主均为 `200000:200000`。只读实例资料在 `access/<id>/agent.json`，私有运维记录在 `.auriga-dsh/`。不要手动改名、调权限或混用其他项目的目录。
+- 除 `logs` 外，成功输出为 JSON。`state`、`health` 和 `imageId` 来自实际容器，`current` 是最近验证成功的镜像，`previous` 是可回退版本，`pending` 表示尚未完成首次部署或升级。健康只说明运行时可达，业务验收仍须验证正常入口、登录和会话。排查故障时运行 `./auriga dsh logs --data "$data" --id "$id"` 查看最近 100 行原始日志，可能含敏感信息，请脱敏后再分享。
+
+启停保留主目录。升级前单独备份实例数据和私有登记，保留上一版镜像在本机。平台备份不涵盖这个独立目录。
+
+```sh
+./auriga dsh stop --data "$data" --id "$id"
+./auriga dsh start --data "$data" --id "$id"
+./auriga dsh restart --data "$data" --id "$id"
+```
+
+只在需要换版时使用已核验并加载至本机的新镜像。
+
+```sh
+new_image=$(docker image inspect --format '{{.Id}}' "${APPROVED_NEW_IMAGE:?请指定已核验的新镜像}")
+./auriga dsh upgrade --data "$data" --id "$id" --image "$new_image"
+```
+
+仅在确认要切回旧版且旧版能读取现有数据时执行回退。
+
+```sh
+./auriga dsh rollback --data "$data" --id "$id"
+```
+
+同一实例可按相同参数重复 `deploy`。首次部署未成功时，可重试原命令，或用 `upgrade` 指定修正镜像。升级失败不会自动回滚，可用相同参数重试升级，也可执行 `rollback` 恢复最近成功版本，即使新容器没有创建成功。成功升级后，`rollback` 切回上一版。回退只更换镜像，不恢复历史数据。
+
 ## 站点配置与依赖缓存
 
 统一现场部署（设计见源码 `docs/dev/site-deploy.zh.md`）的站点配置和依赖缓存，`deploy`、`rollback`、`history` 见下一节。
