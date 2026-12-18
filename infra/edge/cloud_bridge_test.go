@@ -12,10 +12,75 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	wv "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
 )
+
+func TestCloudRenewableSession(t *testing.T) {
+	fixture, _, _ := accessFixture(t, false, http.NotFoundHandler())
+	closeAIAdminTransports(t, fixture)
+	for _, reason := range []string{"renewed", "idle", "absolute", "revoked", "identity"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sessions := NewMemorySessionStore()
+				g := &Gateway{Cfg: fixture.Cfg, Now: time.Now, Conns: NewSessionConnHub(), Sessions: sessions}
+				s := &Session{SessionID: testCloudID, TenantID: g.Cfg.Access.TenantID(), AccountID: testCloudAccount,
+					Audience: "portal", AccessToken: "test", IdleExpiresAt: time.Now().Add(time.Hour), ExpiresAt: time.Now().Add(4 * time.Hour)}
+				sessions.Put("member", s)
+				b := &InstBinding{SessionID: s.SessionID, SessionKey: HashCookie("member")}
+				ctx, stop, err := g.attachCloudSession(t.Context(), s, b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stop()
+				time.Sleep(30 * time.Minute)
+				fresh := *s
+				fresh.IdleExpiresAt = time.Now().Add(time.Hour)
+				switch reason {
+				case "absolute":
+					fresh.IdleExpiresAt = s.ExpiresAt.Add(time.Hour)
+				case "revoked":
+					g.Conns.CancelSession(s.SessionID)
+					if ctx.Err() == nil {
+						t.Fatal("revocation did not stop the stream immediately")
+					}
+					return
+				case "idle":
+					fresh = *s
+				case "identity":
+					fresh.AccountID = testCloudOther
+				}
+				sessions.Put("member", &fresh)
+				time.Sleep(30 * time.Minute)
+				synctest.Wait()
+				if reason == "idle" || reason == "identity" {
+					if ctx.Err() == nil {
+						t.Fatal("invalid or expired binding retained")
+					}
+					return
+				}
+				if ctx.Err() != nil {
+					t.Fatal("renewed session was stopped at its old idle deadline")
+				}
+				end := fresh.IdleExpiresAt
+				if reason == "absolute" {
+					end = s.ExpiresAt
+				}
+				time.Sleep(time.Until(end) - time.Second)
+				if ctx.Err() != nil {
+					t.Fatal("session ended before new deadline")
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if ctx.Err() == nil {
+					t.Fatal("session exceeded the new deadline")
+				}
+			})
+		})
+	}
+}
 
 // Exercise the real signed control channel independently of native DSH.
 // A live lease services tasks only for the authorized portal session.

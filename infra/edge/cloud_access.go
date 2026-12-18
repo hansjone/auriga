@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
@@ -31,6 +32,13 @@ type cloudGateway struct {
 	authority      workspacev1.CloudDshServiceClient
 	sessionContext func(context.Context, string) (context.Context, context.CancelFunc, error)
 	runtime        cloudRuntime
+	transitions    [256]sync.RWMutex
+}
+
+// Serialize explicit exchanges with new connections to the same virtual
+// desktop. Never hold this across an HTTP stream or WebSocket lifetime.
+func (c *cloudGateway) entryLock(route string) *sync.RWMutex {
+	return &c.transitions[sha256.Sum256([]byte(route))[0]]
 }
 
 var (
@@ -76,7 +84,7 @@ func (g *Gateway) cloudEntryProblem(w http.ResponseWriter, r *http.Request, path
 		if path == "/_auriga/health" {
 			w.Header().Set(instanceEntryHeader, "cloud-expired")
 		}
-		if path == "/" && instanceNavigation(r) && r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" {
+		if path == "/" && instanceNavigation(r) {
 			body := "请关闭此页，从原来的入口重新打开。"
 			if b != nil && b.cloud != nil {
 				o := g.Cfg.Access.PortalOrigin()
@@ -93,7 +101,7 @@ func (g *Gateway) cloudEntryProblem(w http.ResponseWriter, r *http.Request, path
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.WriteHeader(code)
-			_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Auriga DSH · 访问已失效</title></head><body><main><h1>访问已失效</h1><p>登录已过期，或管理员已更改这台 Agent 的授权。</p><p>` + body + `</p></main></body></html>`))
+			_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Auriga DSH · 访问已失效</title></head><body><main><h1>访问已失效</h1><p>你可能已在别处打开这台 Agent，或者登录已过期、访问权限已变更。</p><p>` + body + `</p></main></body></html>`))
 			return
 		}
 	}
@@ -241,9 +249,33 @@ func (g *Gateway) liveCloud(ctx context.Context, b *InstBinding) (*Session, clou
 	return s, a, nil
 }
 
-func cloudDeadline(s *Session) time.Time {
-	if !s.IdleExpiresAt.IsZero() && s.IdleExpiresAt.Before(s.ExpiresAt) {
-		return s.IdleExpiresAt
+// The absolute deadline and revocation fence never move. A foreground
+// browser action may renew idle expiry. Read the projection without
+// recording activity so neither a lease nor a socket keeps itself alive.
+func (g *Gateway) attachCloudSession(parent context.Context, s *Session, b *InstBinding) (context.Context, context.CancelFunc, error) {
+	ctx, stop, err := g.Conns.attachSession(parent, s, s.ExpiresAt)
+	if err != nil || s.IdleExpiresAt.IsZero() || !s.IdleExpiresAt.Before(s.ExpiresAt) {
+		return ctx, stop, err
 	}
-	return s.ExpiresAt
+	go func() {
+		timer := time.NewTimer(s.IdleExpiresAt.Sub(g.Now()))
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				fresh, e := g.boundSession(ctx, b.SessionKey, b.SessionID)
+				if e != nil || !sameSessionBinding(s, fresh) || !g.cloudSessionValid(fresh, s.Audience) {
+					stop()
+					return
+				}
+				if fresh.IdleExpiresAt.IsZero() || !fresh.IdleExpiresAt.Before(s.ExpiresAt) {
+					return
+				}
+				timer.Reset(fresh.IdleExpiresAt.Sub(g.Now()))
+			}
+		}
+	}()
+	return ctx, stop, nil
 }

@@ -89,14 +89,8 @@ func (s *spaFileServer) serveAccessIndex(w http.ResponseWriter, r *http.Request,
 	if err == nil {
 		raw, err = injectAccessMode(raw, s.accessMode)
 	}
-	if err == nil && s.cloudPortal != nil {
-		raw, err = injectEntryMetadata(raw, map[string]string{
-			"auriga-cloud-agents":           "1",
-			"auriga-cloud-portal-origin":    s.cloudPortal.portalOrigin,
-			"auriga-instance-parent-domain": s.cloudPortal.parentDomain,
-		})
-	} else if err == nil && s.sharedPlacement != nil {
-		raw, err = injectPlacementOrigins(raw, s.sharedPlacement.parentDomain, s.sharedPlacement.portalOrigin)
+	if err == nil {
+		raw, err = injectInstanceEntry(raw, s.cloudPortal, s.sharedPlacement)
 	}
 	if err == nil {
 		raw, err = injectLoginPreference(raw, s.loginPreference)

@@ -14,6 +14,22 @@ type sharedPortalPlacement struct {
 	portalOrigin string
 }
 
+// Both static login shells and UAC-generated pages must select the same
+// entry. An explicit cloud directory supersedes legacy auto-placement.
+func injectInstanceEntry(raw []byte, cloud, shared *sharedPortalPlacement) ([]byte, error) {
+	if cloud != nil {
+		return injectEntryMetadata(raw, map[string]string{
+			"auriga-cloud-agents":           "1",
+			"auriga-cloud-portal-origin":    cloud.portalOrigin,
+			"auriga-instance-parent-domain": cloud.parentDomain,
+		})
+	}
+	if shared != nil {
+		return injectPlacementOrigins(raw, shared.parentDomain, shared.portalOrigin)
+	}
+	return raw, nil
+}
+
 // Values come only from the validated installation and enabled server adapter.
 // Query strings, browser headers, and pre-existing HTML never choose them.
 func injectSharedPlacementMetadata(raw []byte, parent string) ([]byte, error) {

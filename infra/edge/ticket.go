@@ -191,6 +191,20 @@ func (m *MemoryTicketStore) bind(cloud *cloudAccess, sessionID, sessionKey, acco
 		b.Target = target[0]
 	}
 	m.mu.Lock()
+	if cloud != nil && cloud.audience == "portal" {
+		// Only a successful explicit exchange can change the session owning
+		// this profile. Keep tabs of that session and all other profiles.
+		for key, old := range m.bindings {
+			if old.InstanceID == instanceID && old.SessionID != sessionID {
+				delete(m.bindings, key)
+			}
+		}
+		for key, pending := range m.tickets {
+			if pending.InstanceID == instanceID && pending.SessionID != sessionID {
+				delete(m.tickets, key)
+			}
+		}
+	}
 	m.bindings[raw] = b
 	m.maybeSweepLocked()
 	m.mu.Unlock()

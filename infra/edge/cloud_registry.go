@@ -50,13 +50,20 @@ func (g *Gateway) enableCloudAgents(root string, rpc *iamRPC) error {
 		return errCloudUnavailable
 	}
 	g.Cloud = &cloudGateway{root: root, tickets: NewMemoryTicketStore(), authority: workspacev1.NewCloudDshServiceClient(rpc.conn), sessionContext: rpc.sessionContext, runtime: newCloudBridge(g)}
-	portal := g.Cfg.Access.PortalOrigin()
 	for _, h := range []http.Handler{g.portalStatic, g.adminStatic} {
 		if site, ok := h.(*spaFileServer); ok {
-			site.cloudPortal = &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain(), portalOrigin: portal.Scheme + "://" + originAuthority(portal)}
+			site.cloudPortal = g.cloudPortalPlacement()
 		}
 	}
 	return nil
+}
+
+func (g *Gateway) cloudPortalPlacement() *sharedPortalPlacement {
+	if g.Cloud == nil {
+		return nil
+	}
+	portal := g.Cfg.Access.PortalOrigin()
+	return &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain(), portalOrigin: portal.Scheme + "://" + originAuthority(portal)}
 }
 
 // Read only the two small, root-owned records published by the CLI. Never

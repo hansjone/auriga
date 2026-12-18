@@ -114,11 +114,11 @@ func (c *cloudMock) open(_ context.Context, _ *InstBinding, _ cloudAgent) (net.C
 func setupCloud(g *Gateway, sessions *MemorySessionStore, root string) *cloudMock {
 	mock := &cloudMock{rows: map[string]*wv.CloudGrant{}, observed: make(chan *http.Request, 8)}
 	g.AdminCSRF = aiAdminCSRF{}
-	for i, role := range []string{"admin", "portal", "other"} {
+	for i, role := range []string{"admin", "portal", "other", "second"} {
 		s := putPortalSession(sessions, role, "csrf", "test-access")
 		s.TenantID = g.Cfg.Access.TenantID()
 		s.AccountID = testCloudAccount
-		s.SessionID = []string{"019c8000-0000-7000-8000-000000000050", "019c8000-0000-7000-8000-000000000051", "019c8000-0000-7000-8000-000000000052"}[i]
+		s.SessionID = []string{"019c8000-0000-7000-8000-000000000050", "019c8000-0000-7000-8000-000000000051", "019c8000-0000-7000-8000-000000000052", "019c8000-0000-7000-8000-000000000053"}[i]
 		if role == "admin" {
 			s.Audience = "admin"
 		}
@@ -191,7 +191,7 @@ func (e cloudTestEntry) visit(role, method, path, body, origin string, headers h
 	if role != "" {
 		req.Header.Set("X-Auriga-CSRF", "csrf")
 		r := role
-		if r == "other" {
+		if r == "other" || r == "second" {
 			r = "portal"
 		}
 		req.AddCookie(&http.Cookie{Name: cookieName(false, sessionCookieBase(r)), Value: role})
@@ -344,6 +344,17 @@ func TestCloudAssignment(t *testing.T) {
 			if !strings.Contains(expired, "返回门户") || strings.Contains(expired, "/runtime/agents") || h.Get("Cache-Control") != "no-store" {
 				t.Fatal("wrong recovery page")
 			}
+			navigate.Del("Sec-Fetch-Mode")
+			navigate.Del("Sec-Fetch-Dest")
+			expired, h = e.visit("", "GET", personal, "", "", navigate, 404)
+			if !strings.Contains(expired, "返回门户") || !strings.HasPrefix(h.Get("Content-Type"), "text/html") {
+				t.Fatal("HTML navigation without fetch metadata lost its return link")
+			}
+			navigate.Set("Sec-Fetch-Mode", "cors")
+			_, h = e.visit("", "GET", personal, "", "", navigate, 404)
+			if !strings.HasPrefix(h.Get("Content-Type"), "application/problem+json") {
+				t.Fatal("API response changed to HTML")
+			}
 			e.visit("", "GET", managed, "", "", mc, 200)
 			e.list("portal", 0)
 			c.mu.Lock()
@@ -358,6 +369,61 @@ func TestCloudAssignment(t *testing.T) {
 			e.visit("", "GET", managed, "", "", mc, 403)
 		})
 	}
+}
+
+func TestCloudExplicitLoginSupersedesOnlyPreviousPortalSession(t *testing.T) {
+	g, addrs, sessions := accessFixture(t, false, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := t.TempDir()
+	c := setupCloud(g, sessions, root)
+	deployment := strings.Repeat("b", 64)
+	writeCloudFixture(t, root, testCloudID, g.Cfg.Access.TenantID(), deployment)
+	a, err := g.Cloud.readAgent(testCloudID, g.Cfg.Access.TenantID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.rows[deployment] = &wv.CloudGrant{Target: a.target(), Revision: 1, MemberId: testCloudAccount}
+	e := cloudTestEntry{t, g, addrs, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, false}
+	defer e.client.CloseIdleConnections()
+	managed, mc := e.exchange("admin", e.list("admin", 1)[0])
+	card := e.list("portal", 1)[0]
+	path, first := e.exchange("portal", card)
+	_, tab := e.exchange("portal", card)
+	e.visit("", "GET", path, "", "", first, 200)
+	e.visit("", "GET", path, "", "", tab, 200)
+	raw := strings.SplitN(first.Get("Cookie"), "=", 2)[1]
+	previous, err := g.Cloud.tickets.LookupInstance(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, late := e.ticket("portal", card)
+	func() {
+		lock := g.Cloud.entryLock(previous.InstanceID)
+		lock.Lock()
+		defer lock.Unlock()
+		e.visit("", "GET", path+"_auriga/health", "", "", first, 503)
+	}()
+	_, second := e.exchange("second", card)
+	_, h := e.visit("", "GET", path+"_auriga/health", "", "", first, 401)
+	if h.Get(instanceEntryHeader) != "cloud-expired" {
+		t.Fatal("missing recovery after browser replacement")
+	}
+	e.visit("", "GET", path+"_auriga/health", "", "", second, 200)
+	e.visit("", "GET", path, "", "", first, 401)
+	e.visit("", "GET", path, "", "", tab, 401)
+	e.visit("", "POST", url, late, e.endpoint("portal"), nil, 403)
+	e.visit("", "GET", path, "", "", second, 200)
+	e.visit("", "GET", managed, "", "", mc, 200)
+	if conn, _, err := g.Cloud.openBound(t.Context(), previous, a); !errors.Is(err, ErrSessionNotFound) {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatal("an in-flight GET could reclaim this profile")
+	}
+	_, fresh := e.exchange("portal", card)
+	e.visit("", "GET", path, "", "", second, 401)
+	e.visit("", "GET", path, "", "", first, 401)
+	e.visit("", "GET", path, "", "", fresh, 200)
 }
 
 func TestCloudRecordAndBody(t *testing.T) {

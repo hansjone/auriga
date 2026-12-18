@@ -198,7 +198,7 @@ func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *Inst
 		_ = conn.Close()
 		return errCloudUnavailable
 	}
-	lease.ctx, lease.stop, err = c.gw.Conns.attachSession(context.Background(), s, cloudDeadline(s))
+	lease.ctx, lease.stop, err = c.gw.attachCloudSession(context.Background(), s, b)
 	if err != nil {
 		_ = conn.Close()
 		return errCloudUnavailable

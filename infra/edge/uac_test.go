@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -83,6 +84,7 @@ func TestUACNavigationHTML(t *testing.T) {
 	for _, fixture := range []string{"ip-http.json", "domain-proxy.json"} {
 		t.Run(fixture, func(t *testing.T) {
 			var received map[string]any
+			var reject atomic.Bool
 			correlation, _ := navigationRequestID()
 			serviceSecret, txSecret, csrfSecret, proof := testUACSecret(t), testUACSecret(t), testUACSecret(t), testUACSecret(t)
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +96,11 @@ func TestUACNavigationHTML(t *testing.T) {
 				}
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set(uacCorrelationHeader, correlation)
+				if reject.Load() {
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "title": "Forbidden", "code": "common.forbidden"})
+					return
+				}
 				w.WriteHeader(201)
 				_ = json.NewEncoder(w).Encode(map[string]any{"ttlSeconds": 120, "transactionCookie": txSecret, "csrfCookie": csrfSecret, "context": map[string]any{"navigationProof": proof, "expiresAt": time.Now().Add(120 * time.Second), "transactionId": "11111111-1111-4111-8111-111111111111", "purpose": "portal", "autoEligible": true, "autoSuppressed": false, "unexpectedSecret": "MUST-NOT-ENTER-HTML"}})
 			}))
@@ -141,6 +148,35 @@ func TestUACNavigationHTML(t *testing.T) {
 			}
 			if received["origin"] != cfg.Access.PortalURL() || received["continuation"] != "portal" {
 				t.Fatal("incorrect trusted binding")
+			}
+			if err := os.WriteFile(filepath.Join(cfg.Static.PortalRoot, "instance-login.html"), []byte("<html><head></head><body>native</body></html>"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			g.Cloud = &cloudGateway{}
+			for _, shared := range []bool{false, true} {
+				if shared {
+					g.Cfg.SharedDsh = &SharedDshConfig{}
+				}
+				for _, denied := range []bool{false, true} {
+					reject.Store(denied)
+					for _, path := range []string{"/login", "/instance-login.html"} {
+						req := r.Clone(t.Context())
+						req.URL.Path = path
+						out := httptest.NewRecorder()
+						if !g.serveUacNavigation(out, req) || out.Code != http.StatusOK {
+							t.Fatalf("UAC navigation unavailable on %s", path)
+						}
+						body := out.Body.String()
+						for _, tag := range []string{`name="auriga-cloud-agents" content="1"`, `name="auriga-cloud-portal-origin" content="` + cfg.Access.PortalURL() + `"`, `name="auriga-instance-parent-domain" content="` + cfg.Access.InstanceParentDomain() + `"`} {
+							if strings.Count(body, tag) != 1 {
+								t.Fatalf("%s rejection=%v shared=%v missing or duplicate cloud metadata %s", path, denied, shared, tag)
+							}
+						}
+						if strings.Contains(body, "auriga-shared-placement-enabled") || strings.Contains(body, "auriga-uac-navigation") == denied || strings.Contains(body, txSecret) || strings.Contains(body, csrfSecret) {
+							t.Fatalf("unsafe UAC entry on %s", path)
+						}
+					}
+				}
 			}
 		})
 	}

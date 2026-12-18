@@ -22,6 +22,23 @@ type cloudRuntime interface {
 	open(context.Context, *InstBinding, cloudAgent) (net.Conn, *cloudNative, error)
 }
 
+func (c *cloudGateway) currentBinding(b *InstBinding) bool {
+	// A different login may have taken over while this request was checking
+	// live authorization. An old tab must never start a replacement worker.
+	current, err := c.tickets.LookupInstance(b.CookieRaw)
+	return err == nil && current.SessionID == b.SessionID && current.SessionKey == b.SessionKey && current.cloud == b.cloud
+}
+
+func (c *cloudGateway) openBound(ctx context.Context, b *InstBinding, a cloudAgent) (net.Conn, *cloudNative, error) {
+	lock := c.entryLock(b.InstanceID)
+	lock.RLock()
+	defer lock.RUnlock()
+	if !c.currentBinding(b) {
+		return nil, nil, ErrSessionNotFound
+	}
+	return c.runtime.open(ctx, b, a)
+}
+
 func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id, path string) {
 	var accepted *InstBinding
 	fail := func(err error) { g.cloudEntryProblem(w, r, path, accepted, err) }
@@ -63,7 +80,7 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		fail(err)
 		return
 	}
-	ctx, stop, err := g.Conns.attachSession(r.Context(), s, cloudDeadline(s))
+	ctx, stop, err := g.attachCloudSession(r.Context(), s, binding)
 	if err != nil {
 		fail(err)
 		return
@@ -103,6 +120,19 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 			fail(errCloudRequest)
 			return
 		}
+		// The replaced browser usually probes as soon as its socket closes,
+		// before the new worker has finished starting. It must retry instead
+		// of treating a reachable supervisor as a valid session.
+		lock := g.Cloud.entryLock(binding.InstanceID)
+		if !lock.TryRLock() {
+			fail(errCloudUnavailable)
+			return
+		}
+		defer lock.RUnlock()
+		if !g.Cloud.currentBinding(binding) {
+			fail(ErrSessionNotFound)
+			return
+		}
 		if !g.Cloud.runtime.ready(ctx, a) {
 			fail(errCloudUnavailable)
 			return
@@ -110,7 +140,7 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		cloudJSON(w, map[string]bool{"ready": true})
 		return
 	}
-	upstream, auth, err := g.Cloud.runtime.open(ctx, binding, a)
+	upstream, auth, err := g.Cloud.openBound(ctx, binding, a)
 	if err != nil {
 		fail(err)
 		return
