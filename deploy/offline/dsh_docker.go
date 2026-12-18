@@ -34,13 +34,15 @@ func dshDockerEnv(data string) ([]string, error) {
 
 type dshDocker func(io.Reader, io.Writer, ...string) error
 
-func newDSHDocker(ctx context.Context, data string) (dshDocker, error) {
+func newDSHDocker(ctx context.Context, data string, lock *os.File) (dshDocker, error) {
 	env, err := dshDockerEnv(data)
 	if err != nil {
 		return nil, err
 	}
 	run := dshDocker(func(in io.Reader, out io.Writer, args ...string) error {
-		return commandEnvLimit(ctx, 7*time.Minute, in, out, env, "docker", args...)
+		// 同一打开文件描述上的 flock 由 Docker CLI 与其继承描述符的 Compose
+		// 子进程共同持有。即使运维进程被 SIGKILL，仍须等旧命令结束才能再操作。
+		return commandEnvFilesLimit(ctx, 7*time.Minute, in, out, env, []*os.File{lock}, "docker", args...)
 	})
 	v, err := run.capture("compose", "version", "--short")
 	if err != nil {
