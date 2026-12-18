@@ -3328,6 +3328,43 @@ class CatalogWorkflowTest {
         });
   }
 
+  private JsonNode queuedReview(String kind, UUID id) {
+    String cursor = null;
+    do {
+      var page = catalog.list(actor(GENERAL), null, kind, 50, cursor, "review");
+      for (var item : page.path("items")) {
+        if (id.equals(uuid(item, "reviewId"))) return item;
+      }
+      cursor = page.path("nextCursor").asString(null);
+    } while (cursor != null);
+    return null;
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"skill", "plugin"})
+  void approvedVersionRemainsInReviewQueueUntilPublished(String kind) {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          try {
+            var u = upload(false, kind);
+            var id = uuid(submit(u), "reviewId");
+            var pending = queuedReview(kind, id);
+            assertEquals("pending", pending.path("status").asString());
+            decide(pending, GENERAL, "general");
+            if (kind.equals("plugin")) decide(queuedReview(kind, id), SECURITY, "security");
+            var approved = queuedReview(kind, id);
+            assertNotNull(approved);
+            assertEquals("approved", approved.path("status").asString());
+            publish(u, approved);
+            assertNull(queuedReview(kind, id));
+            return null;
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+        });
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"skill", "plugin"})
   void r2DistinctReviewersQualificationRevokedBeforePublication(String kind) throws Exception {
