@@ -1651,6 +1651,8 @@ export function desktopSkills({ home, time = hostTime, perPackage = false }) {
           local.selectionRevision !== row.selectionRevision ||
           local.generation !== row.generation ||
           desiredState(local.resource) !== desiredState(row.resource) ||
+          (perPackage &&
+            canonicalize(local.resource) !== canonicalize(row.resource)) ||
           !['pending_restart', 'applied'].includes(local.state)
         )
           return undefined;

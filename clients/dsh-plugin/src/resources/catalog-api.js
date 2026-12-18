@@ -339,9 +339,33 @@ export function catalogApi({
             lease: ticket.resource.lease,
           }
         : selected;
+      // CatalogDelivery.refreshDowngrade re-signs the same authorization
+      // on a ticket copy. The selection keeps the original time and signature.
+      // Compare every other field, particularly subject, target and grant ID.
+      const granted = selected.downgradeAuthorization;
+      const issued = ticket.resource.downgradeAuthorization;
+      let comparable = ticket.resource;
+      if (
+        canRenew &&
+        granted &&
+        issued &&
+        Date.parse(issued.issuedAt) >= Date.parse(granted.issuedAt) &&
+        Date.parse(issued.expiresAt) >= Date.parse(granted.expiresAt) &&
+        Date.parse(issued.expiresAt) > Date.parse(issued.issuedAt)
+      ) {
+        comparable = {
+          ...ticket.resource,
+          downgradeAuthorization: {
+            ...issued,
+            issuedAt: granted.issuedAt,
+            expiresAt: granted.expiresAt,
+            signature: granted.signature,
+          },
+        };
+      }
       if (
         ticket.clientId !== who.hostId ||
-        canonicalize(ticket.resource) !== canonicalize(expected) ||
+        canonicalize(comparable) !== canonicalize(expected) ||
         (renew &&
           (ticket.resource.lease.revocationRevision <
             selected.lease.revocationRevision ||
@@ -351,7 +375,7 @@ export function catalogApi({
         Date.parse(ticket.expiresAt) > Date.now() + 300000
       )
         refuse('resource.signature_invalid');
-      if (renew) row.resource = ticket.resource;
+      if (renew) row.resource = expected;
       const ref = ticket.resource,
         id = ref.identity;
       if (

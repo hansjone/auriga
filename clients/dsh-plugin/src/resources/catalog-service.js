@@ -549,6 +549,18 @@ export function catalogService(options) {
     );
     for (const installation of enabled) {
       const plugin = installation.resource.identity.kind === 'plugin';
+      // The service may retain a deprecated selection but refuse fresh
+      // downloads of it. Reuse only a complete, identical local installation.
+      // prepare() will rebuild the view from verified cache, not live files.
+      if (portal && !plugin && installation.state === 'applied') {
+        try {
+          if (desktop?.confirm(who, installation)) continue;
+        } catch (error) {
+          // A missing cache entry can be fetched again. Changed bytes or
+          // conflicting ownership must still fail closed.
+          if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+        }
+      }
       try {
         const download = await pluginProgress(installation, 'downloading', () =>
             resourceStage('download', () => api.download(installation)),

@@ -3258,6 +3258,39 @@ it('shows a pending skill as awaiting refresh in All after viewing Plugins', asy
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
 });
 
+it('offers an optional persistent chat reload after a portal skill install', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  const w = await render(
+    'skill',
+    async (path, init) => {
+      if (path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [] });
+      if (path === 'catalog/actions')
+        return json({ installation: { ...f.row, state: 'applied' } }, 202);
+      return f.fetch(path, init);
+    },
+    {
+      catalogSession: {
+        ownerId: desktopOwner.ownerId,
+        generation: 'a'.repeat(64),
+        portal: true,
+      },
+    },
+  );
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await w.get('.resource-card-action').trigger('click');
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(5000);
+    const notice = '.resource-operation-notice';
+    expect(w.get(notice).text()).toContain('Reload page');
+    await w.get(notice + ' .resource-notice-close').trigger('click');
+    expect(w.find(notice).exists()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(['applied', 'pending_restart'])(
   'updates the desktop skill card from the %s install response without observing a session',
   async (state) => {
@@ -3297,6 +3330,7 @@ it.each(['applied', 'pending_restart'])(
       await install.trigger('click');
       await flushPromises();
       expect(installed).toBe(true);
+      expect(w.text()).not.toContain('Reload page');
       expect(w.get('.resource-card-action').text()).toBe(
         state === 'applied' ? 'Installed' : 'Awaiting refresh',
       );

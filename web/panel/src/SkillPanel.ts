@@ -157,6 +157,12 @@ export class SkillPanel {
   #skillInstallRequest?: string;
   #noticeText = '';
   #noticeTimer?: ReturnType<typeof setTimeout>;
+  get #refreshNotice() {
+    return this.#text(
+      '刷新页面以更新会话技能。',
+      'Reload to update skills in chat.',
+    );
+  }
   get #notice() {
     return this.#noticeText;
   }
@@ -164,7 +170,11 @@ export class SkillPanel {
     clearTimeout(this.#noticeTimer);
     this.#noticeTimer = undefined;
     this.#noticeText = this.#paused && !this.#confirmation ? '' : message;
-    if (this.#noticeText && !this.#confirmation)
+    if (
+      this.#noticeText &&
+      !this.#confirmation &&
+      this.#noticeText !== this.#refreshNotice
+    )
       this.#noticeTimer = setTimeout(() => this.#dismissNotice(), 4500);
   }
   #dismissNotice() {
@@ -1643,15 +1653,23 @@ export class SkillPanel {
             .join('；');
         return;
       }
-      // Skill installation/activation progress and restart choices are shown
-      // on the affected resource, not repeated in a page-wide receipt.
+      // The web host caches slash completions across sessions. Leave drafts
+      // intact until the user chooses to reload the page.
       if (
+        kind === 'skill' &&
+        this.context.catalogSession?.portal &&
+        ['applied', 'pending_restart', 'disabled', 'removed'].includes(
+          result.installation?.state,
+        )
+      )
+        this.#notice = this.#refreshNotice;
+      else if (
         !(kind === 'plugin' && this.desktop) &&
         !(kind === 'skill' && ['install', 'enable'].includes(action))
       )
         this.#notice = this.#text(
-          '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
-          'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
+          '等待安装结果。停用或卸载后请新建会话。',
+          'Waiting for results. Start a new chat after disabling or removing.',
         );
       if (!this.desktop && result.installation) {
         this.#replaceRows([
@@ -3167,7 +3185,14 @@ export class SkillPanel {
     close.type = 'button';
     close.setAttribute('aria-label', this.#text('关闭提示', 'Dismiss notice'));
     close.onclick = () => this.#dismissNotice();
-    notice.append(status, close);
+    notice.append(status);
+    if (this.#notice === this.#refreshNotice)
+      notice.append(
+        this.#button(this.#text('刷新页面', 'Reload page'), () =>
+          window.location.reload(),
+        ),
+      );
+    notice.append(close);
     this.root.append(notice);
   }
 

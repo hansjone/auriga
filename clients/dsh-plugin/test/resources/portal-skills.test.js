@@ -1,9 +1,11 @@
 /* global structuredClone */
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { existsSync, readFileSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { catalogService } from './broker-fixture.js';
+import { canonicalize } from '../../src/resources/json.js';
+import { catalogApi, catalogService } from './broker-fixture.js';
 import { catalogFixture } from './catalog-fixture.js';
 
 // Two independent installation records in the same portal member home.
@@ -16,7 +18,7 @@ function member(t) {
     name: 'another',
   });
   const selected = new Map();
-  const state = { visible: true, renewals: 0 };
+  const state = { visible: true, renewals: 0, ticketsA: 0 };
   a.runtime.catalogSession = {
     ownerId: a.who.ownerId,
     generation: '1'.repeat(64),
@@ -59,6 +61,7 @@ function member(t) {
     if (selecting) selected.set(f.packageId, f);
     const renew = pathname.endsWith('/renewals');
     if (renew || pathname.endsWith('/download-tickets')) {
+      if (f === a) state.ticketsA++;
       if (f === a) state.beforeTicket?.();
       const row = f.getRow();
       if (renew) {
@@ -91,6 +94,8 @@ function member(t) {
         return new Response(null, { status: 404 });
       const resource = structuredClone(f.getRow().resource);
       if (renew && state.wrongRelease) resource.releaseSequence++;
+      if (f === a && state.refreshGrant)
+        resource.downgradeAuthorization = state.refreshGrant;
       return Response.json({
         clientId: a.who.hostId,
         ticket: f.packageId,
@@ -99,6 +104,8 @@ function member(t) {
         revocations: a.revoked,
       });
     }
+    if (pathname.endsWith('/downloads') && f === a && state.deprecated)
+      return new Response(null, { status: 404 });
     if (pathname.endsWith('/downloads') && f === a && state.update) {
       // Revoke A after its ticket was issued, before committing either file.
       state.onDownload?.();
@@ -118,7 +125,8 @@ function member(t) {
       revision: selected.has(f.packageId) ? f.getRow().installationRevision : 0,
       key: action + '-' + f.packageId,
     });
-  return { a, b, state, pathOf, start, apply };
+  const api = () => catalogApi({ ...a, fetchImpl });
+  return { a, b, state, pathOf, start, apply, api };
 }
 test('a portal skill must be discovered under this exact member root before reporting applied', async (t) => {
   const { a, state, pathOf, start, apply } = member(t);
@@ -218,6 +226,15 @@ test('a portal install renews the exact earlier skill and recovers from a refuse
   const { a, b, state, start, apply, pathOf } = member(t);
   const s = start();
   await apply(s, a);
+  // Force a real download after loss of the local payload cache.
+  unlinkSync(
+    join(
+      a.directory,
+      'cache',
+      a.resource.artifacts[0].digest.slice(7),
+      'bytes',
+    ),
+  );
   state.expired = true;
   state.denied = true;
   await assert.rejects(apply(s, b), { code: 'common.not_found' });
@@ -236,4 +253,77 @@ test('a portal install renews the exact earlier skill and recovers from a refuse
   assert.equal(b.getRow().report.state, 'applied');
   assert.equal(existsSync(pathOf(b)), true);
   assert.equal(a.getRow().installationRevision, 1);
+});
+
+test('a retained deprecated skill needs no new ticket when an unrelated skill changes', async (t) => {
+  const { a, b, state, start, apply, pathOf } = member(t);
+  const s = start();
+  await apply(s, a);
+  const bytes = readFileSync(pathOf(a));
+  state.deprecated = true;
+  await apply(s, b);
+  assert.equal(b.getRow().report.state, 'applied');
+  await apply(start(), b, 'disable');
+  assert.equal(b.getRow().report.state, 'disabled');
+  assert.deepEqual(readFileSync(pathOf(a)), bytes);
+  assert.equal(state.ticketsA, 1);
+  assert.equal(a.getRow().report.state, 'applied');
+});
+
+test('ticket refresh may re-sign only the same downgrade authorization, including on renewal', async (t) => {
+  const { a, b, state, api } = member(t);
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const now = Date.now();
+  function grant(at, fields = {}) {
+    const body = {
+      schemaVersion: 2,
+      purpose: 'downgrade',
+      authorizationId: '019a0000-0000-7000-8000-000000000017',
+      instanceId: a.who.hostId,
+      ownerId: a.who.ownerId,
+      identity: a.resource.identity,
+      fromReleaseSequence: 9,
+      toReleaseSequence: a.resource.releaseSequence,
+      reason: 'revocation',
+      issuedAt: new Date(at).toISOString(),
+      expiresAt: new Date(at + 600000).toISOString(),
+      ...fields,
+    };
+    return {
+      ...body,
+      signature: {
+        alg: 'Ed25519',
+        kid: 'test',
+        value: sign(null, Buffer.from(canonicalize(body)), privateKey).toString(
+          'base64url',
+        ),
+      },
+    };
+  }
+  const old = grant(now - 610000);
+  a.getRow().resource.downgradeAuthorization = old;
+  const client = api();
+  for (const expired of [false, true]) {
+    state.expired = expired;
+    state.refreshGrant = grant(now);
+    const row = structuredClone(a.getRow());
+    const download = await client.download(row);
+    assert.deepEqual(download.artifacts[0], a.archive);
+    assert.deepEqual(row.resource.downgradeAuthorization, old);
+    for (const changed of [
+      { authorizationId: b.packageId },
+      { instanceId: b.versionId },
+      { ownerId: b.packageId },
+      { identity: b.resource.identity },
+      { fromReleaseSequence: 10 },
+      { toReleaseSequence: 3 },
+      { reason: 'other' },
+    ]) {
+      state.expired = expired;
+      state.refreshGrant = grant(now, changed);
+      await assert.rejects(client.download(structuredClone(a.getRow())), {
+        code: 'resource.signature_invalid',
+      });
+    }
+  }
 });
