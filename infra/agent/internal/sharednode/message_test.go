@@ -30,7 +30,11 @@ func finalMessageContext(a *testAuthority, in map[string]any) map[string]any {
 }
 
 func messageInput() map[string]any {
-	now := time.Now().UTC().Truncate(time.Second)
+	return messageInputAt(time.Now())
+}
+
+func messageInputAt(at time.Time) map[string]any {
+	now := at.UTC().Truncate(time.Second)
 	return map[string]any{"tenantId": testTenant, "sessionId": testSession, "taskId": testTask, "capability": "synthetic-capability-1", "bootId": testPool, "operationId": testTask, "nativeWitness": map[string]any{"witness_id": testTask, "binding_id": testPool, "binding_revision": "1", "observed_at": now.Format(time.RFC3339), "valid_until": now.Add(30 * time.Second).Format(time.RFC3339)}}
 }
 
@@ -51,7 +55,18 @@ func TestMessagesFixedMTLSContextSendReceiveAndDegradedHealth(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch req.URL.Path {
 		case "/internal/shared/messages/context":
-			_ = json.NewEncoder(w).Encode(finalMessageContext(a, messageInput()))
+			var input map[string]any
+			if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
+				t.Error("invalid context request", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if _, ok := input["nativeWitness"].(map[string]any); !ok {
+				t.Error("missing request witness")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(finalMessageContext(a, input))
 		case "/internal/shared/messages/send":
 			raw, _ := io.ReadAll(req.Body)
 			if !strings.Contains(string(raw), `"body":{"n":1}`) {
@@ -72,7 +87,9 @@ func TestMessagesFixedMTLSContextSendReceiveAndDegradedHealth(t *testing.T) {
 	r.Client.Messages.Transport.(*http.Transport).TLSClientConfig.Certificates = n.TLS.Certificates
 	r.Client.Settings.SharedMessages = &Endpoint{Address: n.URL}
 	r.Message = r.Client.message
-	in := messageInput()
+	// Cross a whole-second boundary without a sleep. A freshly generated
+	// response witness would outlive this request and must be rejected.
+	in := messageInputAt(time.Now().Add(-time.Second))
 	raw, _ := json.Marshal(in)
 	value, err := r.invoke(context.Background(), "messageContext", raw)
 	if err != nil || !strings.Contains(string(value.(json.RawMessage)), "original-signed-fixture") {
@@ -124,7 +141,7 @@ func TestMessagesFixedMTLSContextSendReceiveAndDegradedHealth(t *testing.T) {
 }
 
 func TestMessageContextFinalMailboxAndStableTasks(t *testing.T) {
-	for _, invalid := range []string{"none", "missing-mailbox", "mailbox-version", "mailbox-cursor", "native-binding", "request-id", "missing-trust", "connection-boot"} {
+	for _, invalid := range []string{"none", "missing-mailbox", "mailbox-version", "mailbox-cursor", "native-binding", "request-id", "missing-trust", "connection-boot", "extended-expiry"} {
 		t.Run(invalid, func(t *testing.T) {
 			r, a := fixture(t)
 			begin(t, r, a, "auriga.shared.message", []string{"message.send", "message.receive"})
@@ -145,6 +162,13 @@ func TestMessageContextFinalMailboxAndStableTasks(t *testing.T) {
 				delete(response["messageTrust"].(map[string]any), "announcement")
 			case "connection-boot":
 				response["connection"].(map[string]any)["bootId"] = testSession
+			case "extended-expiry":
+				conn := response["connection"].(map[string]any)
+				until, err := time.Parse(time.RFC3339, conn["validUntil"].(string))
+				if err != nil {
+					t.Fatal(err)
+				}
+				conn["validUntil"] = until.Add(time.Second).Format(time.RFC3339)
 			}
 			r.Message = func(context.Context, string, json.RawMessage) (any, error) {
 				raw, _ := json.Marshal(response)
