@@ -65,6 +65,7 @@ test('version diagnostics support DSH peers, multiple packages and incomplete re
     incompatible: [
       null,
       issue,
+      { ...issue },
       {
         ...issue,
         name: 'plugin-b',
@@ -78,6 +79,7 @@ test('version diagnostics support DSH peers, multiple packages and incomplete re
   };
   for (const locale of ['zh-CN', 'en']) {
     const text = formatNativeError(error, locale);
+    assert.equal(text.match(/@example\/a@/g)?.length, 1);
     assert.match(
       text,
       /DSH 0\.3\.0-rc\.3.*@example\/a@1\.0\.1.*engines\.dsh \^0\.3\.0/,

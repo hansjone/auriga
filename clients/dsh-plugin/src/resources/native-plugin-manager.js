@@ -54,7 +54,8 @@ export function nativeVersionDetail(error) {
         `DSH ${issue.runtimeVersion} · ${issue.name}@${issue.version} (${ranges.join(', ')})`,
       );
   }
-  return lines.join('\n').slice(0, 4000);
+  // A single install may report the same package more than once.
+  return [...new Set(lines)].join('\n').slice(0, 4000);
 }
 
 /**

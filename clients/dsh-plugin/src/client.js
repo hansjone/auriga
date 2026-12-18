@@ -2104,7 +2104,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   `DSH ${issue.runtimeVersion} · ${issue.name}@${issue.version} (${ranges.join(', ')})`,
                 );
             }
-            return lines.join('\n').slice(0, 4000);
+            return [...new Set(lines)].join('\n').slice(0, 4000);
           }
           const formatNativeError = (error) => {
             if (error == null || error === '') return undefined;
