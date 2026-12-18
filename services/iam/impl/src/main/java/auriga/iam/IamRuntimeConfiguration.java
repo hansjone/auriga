@@ -59,6 +59,17 @@ public class IamRuntimeConfiguration {
   }
 
   @Bean
+  CloudDshAuthorization iamCloudDshAuthorization(
+      IamStore store,
+      SessionManager sessions,
+      UacSessions uac,
+      PermissionResolver permissions,
+      CredentialInstallationScope installation,
+      Clock clock) {
+    return new CloudDshAuthorization(store, sessions, uac, permissions, installation, clock);
+  }
+
+  @Bean
   IamPlatformSystemAgents iamPlatformSystemAgents(
       IamStore store,
       SessionManager sessions,

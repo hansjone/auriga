@@ -1,0 +1,196 @@
+package auriga.iam;
+
+import static auriga.contracts.iam.v1.SessionAudience.*;
+import static auriga.contracts.iam.v1.SharedEnterpriseCredentialState.*;
+
+import auriga.common.context.TenantContext;
+import auriga.common.error.*;
+import auriga.common.security.AuthorizationRules;
+import auriga.contracts.workspace.v1.*;
+import auriga.iam.api.CredentialInstallationScope;
+import auriga.iam.api.PermissionResolver;
+import auriga.workspace.api.CloudDshGrants;
+import java.time.*;
+import java.time.format.DateTimeParseException;
+import java.util.UUID;
+import java.util.function.Supplier;
+import tools.jackson.databind.node.ObjectNode;
+
+/** IAM holds the live browser session lock throughout the local Workspace decision. */
+public final class CloudDshAuthorization {
+  private final IamStore store;
+  private final SessionManager sessions;
+  private final UacSessions uac;
+  private final PermissionResolver permissions;
+  private final CredentialInstallationScope installation;
+  private final Clock clock;
+
+  CloudDshAuthorization(
+      IamStore store,
+      SessionManager sessions,
+      UacSessions uac,
+      PermissionResolver permissions,
+      CredentialInstallationScope installation,
+      Clock clock) {
+    this.store = store;
+    this.sessions = sessions;
+    this.uac = uac;
+    this.permissions = permissions;
+    this.installation = installation;
+    this.clock = clock;
+  }
+
+  <T> T read(CloudActor actor, Supplier<T> operation) {
+    requireEdge(actor);
+    return store.tx(
+        () -> {
+          session(actor);
+          return operation.get();
+        });
+  }
+
+  CloudGrant set(SetAccessRequest request, CloudDshGrants grants) {
+    var actor = request.getActor();
+    requireEdge(actor);
+    if (actor.getAudience() != SESSION_AUDIENCE_ADMIN)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return store.tx(
+        () -> {
+          var row = session(actor);
+          var step = instant(row, "stepUpAt", CommonErrors.STEP_UP_REQUIRED);
+          var now = clock.instant();
+          if (step.isAfter(now) || !step.isAfter(now.minusSeconds(600)))
+            throw new AurigaException(CommonErrors.STEP_UP_REQUIRED);
+          String member = request.getMemberId();
+          if (!member.isEmpty()) {
+            requireUuid(member);
+            var account = store.get("account", member, false);
+            if (account == null
+                || !member.equals(account.path("id").asString())
+                || !"active".equals(account.path("status").asString()))
+              throw new AurigaException(CommonErrors.NOT_FOUND);
+          }
+          return grants.set(request);
+        });
+  }
+
+  TaskIdentityResponse taskIdentity(TaskIdentityRequest request, CloudDshGrants grants) {
+    var actor = request.getActor();
+    requireEdge(actor);
+    if (actor.getAudience() != SESSION_AUDIENCE_PORTAL)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return store.tx(
+        () -> {
+          var row = session(actor);
+          return grants.withGrant(request, () -> identity(row));
+        });
+  }
+
+  private void requireEdge(CloudActor actor) {
+    var caller =
+        AuthorizationRules.currentPrincipal()
+            .orElseThrow(() -> new AurigaException(CommonErrors.UNAUTHENTICATED));
+    if (!caller.isInternalService()
+        || !"svc:edge".equals(caller.subject())
+        || !TenantContext.PLATFORM_TENANT.equals(caller.tenantId())
+        || TenantContext.current().filter(installation::permits).isEmpty()
+        || TenantContext.PLATFORM_TENANT.equals(TenantContext.require())
+        || !TenantContext.require().toString().equals(actor.getTenantId()))
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    requireUuid(actor.getAccountId());
+    requireUuid(actor.getSessionId());
+  }
+
+  private static void requireUuid(String text) {
+    try {
+      if (UUID.fromString(text).toString().equals(text)) return;
+    } catch (IllegalArgumentException invalid) {
+      // Use the same error for non-canonical and malformed IDs.
+    }
+    throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+  }
+
+  private ObjectNode session(CloudActor actor) {
+    String audience =
+        switch (actor.getAudience()) {
+          case SESSION_AUDIENCE_ADMIN -> "admin";
+          case SESSION_AUDIENCE_PORTAL -> "portal";
+          default -> throw new AurigaException(CommonErrors.FORBIDDEN);
+        };
+    var row = sessions.activeById(actor.getSessionId());
+    if (row == null
+        || row.has("managedInstance")
+        || row.has("kind")
+        || !actor.getTenantId().equals(row.path("tenantId").asString())
+        || !actor.getSessionId().equals(row.path("id").asString())
+        || !actor.getSessionId().equals(row.path("sessionId").asString())
+        || !actor.getAccountId().equals(row.path("accountId").asString())
+        || !audience.equals(row.path("audience").asString()))
+      throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+    if (actor.getAudience() == SESSION_AUDIENCE_ADMIN
+        && !permissions
+            .resolve(TenantContext.require(), actor.getAccountId(), audience)
+            .contains("workspace.placements.write"))
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return row;
+  }
+
+  private TaskIdentityResponse identity(ObjectNode row) {
+    var expiry =
+        StandardDevices.minimum(
+            instant(row, "expiresAt", CommonErrors.UNAUTHENTICATED),
+            instant(row, "idleExpiresAt", CommonErrors.UNAUTHENTICATED));
+    if (!clock.instant().isBefore(expiry)) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+    var result =
+        TaskIdentityResponse.newBuilder().setExpiresAt(SessionManager.timestamp(expiry.toString()));
+    if (!row.has("uacCredentialId")) {
+      if (row.has("uacSessionBinding") || row.has("authGeneration"))
+        throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+      return result.setState(SHARED_ENTERPRISE_CREDENTIAL_STATE_ABSENT).build();
+    }
+    var binding = row.path("uacSessionBinding");
+    if (!binding.isObject()
+        || !binding.path("sourceSessionId").equals(row.path("sessionId"))
+        || !binding.path("providerId").equals(row.path("providerId"))
+        || !binding.path("authGeneration").equals(row.path("authGeneration")))
+      throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+
+    ObjectNode material;
+    try {
+      material =
+          uac.sharedCredentials(row.path("accountId").asString(), row.path("sessionId").asString());
+    } catch (AurigaException e) {
+      if (CommonErrors.UNAUTHENTICATED.equals(e.errorCode()))
+        throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    } catch (RuntimeException e) {
+      // Do not propagate a decryption/parser exception (or its contents) to the gRPC logger.
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
+    var employee = material.path("empNo");
+    var token = material.path("token");
+    var version = material.path("credentialVersion");
+    if (!employee.isString()
+        || !UacTokenVerification.validUser(employee.asString())
+        || !token.isString()
+        || !UacTokenVerification.validToken(token.asString())
+        || !version.isIntegralNumber()
+        || version.asLong() <= 0) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+    instant(material, "updatedAt", CommonErrors.UNAUTHENTICATED);
+    return result
+        .setState(SHARED_ENTERPRISE_CREDENTIAL_STATE_AVAILABLE)
+        .setEmpNo(employee.asString())
+        .setToken(token.asString())
+        .setCredentialVersion(version.asLong())
+        .setUpdatedAt(material.path("updatedAt").asString())
+        .build();
+  }
+
+  private static Instant instant(ObjectNode row, String field, ErrorCode error) {
+    try {
+      return Instant.parse(row.path(field).asString(""));
+    } catch (DateTimeParseException invalid) {
+      throw new AurigaException(error);
+    }
+  }
+}
