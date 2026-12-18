@@ -1401,15 +1401,14 @@ export class SkillPanel {
       this.#versionCursor = page?.nextCursor;
       const installed = this.#installation(pack.id);
       this.#resetNativeBundleState();
+      const pkgName = this.#nativeStatusName(pack, installed);
       this.#detailTab = this.#detailVersionError
         ? 'versions'
-        : this.#hasNativeStatusTab(pack, installed)
+        : pkgName
           ? 'status'
           : 'overview';
-      if (this.#detailTab === 'status') {
-        const pkgName = this.#pluginPackageName(pack, installed);
-        if (pkgName) void this.#loadNativeBundle(pkgName);
-      }
+      if (this.#detailTab === 'status' && pkgName)
+        void this.#loadNativeBundle(pkgName);
     };
     this.#detailVersionError = undefined;
     this.#failedVersionCursor = undefined;
@@ -3183,16 +3182,15 @@ export class SkillPanel {
     const installed = this.#installation(pack.id);
     const defaultVersion = this.#defaultDetailVersion(pack);
     const page = element('div', undefined, 'resource-detail');
-    const showStatusTab = this.#hasNativeStatusTab(pack, installed);
-    if (this.#detailTab === 'status' && !showStatusTab)
-      this.#detailTab = 'overview';
+    const pkgName = this.#nativeStatusName(pack, installed);
+    if (this.#detailTab === 'status' && !pkgName) this.#detailTab = 'overview';
     page.append(
       this.#detailBackNav(),
       this.#detailHero(pack, title, kind, installed, defaultVersion),
-      this.#detailTabs(showStatusTab, pack, installed),
+      this.#detailTabs(pkgName),
     );
-    if (this.#detailTab === 'status' && showStatusTab)
-      page.append(this.#detailNativeStatus(pack, installed));
+    if (this.#detailTab === 'status' && pkgName)
+      page.append(this.#detailNativeStatus(pack, pkgName));
     else if (this.#detailTab === 'overview')
       page.append(this.#detailOverview(pack, summary, defaultVersion));
     else page.append(this.#detailVersions(pack, installed));
@@ -3285,13 +3283,37 @@ export class SkillPanel {
     return hero;
   }
 
-  #pluginPackageName(pack: Package, installed?: Installation) {
+  #nativeStatusName(pack: Package, installed?: Installation) {
+    if (
+      this.#resourceKind(pack) !== 'plugin' ||
+      !this.context?.nativePluginManager
+    )
+      return;
     const nativeId = installed?.nativeResourceId?.trim();
-    const fromNativeId =
-      nativeId &&
-      (nativeId.startsWith('plugin:')
-        ? nativeId.slice('plugin:'.length)
-        : nativeId);
+    const fromNativeId = nativeId?.replace(/^plugin:/, '');
+    // A profile can outlive the market receipt. Require a fresh local match
+    // and consistent npm identities, never just a display name or basename.
+    if (!this.#hasNativeReceipt(installed)) {
+      const manifest = this.#defaultDetailVersion(pack)?.manifest;
+      const names = [
+        pack.packageName,
+        pack.market?.packageName,
+        manifest?.kind === 'plugin' ? manifest.plugin?.packageName : undefined,
+      ].filter(Boolean);
+      const name = fromNativeId || names[0];
+      if (!name || !names.length || names.some((item) => item !== name)) return;
+      const inventory = this.desktop?.nativeInventory;
+      const local = nativeIndex(inventory)?.byName.plugin.get(name);
+      if (
+        local &&
+        !local.lastKnown &&
+        !inventory?.unknownPlugins?.includes(name)
+      )
+        return name;
+      return;
+    }
+    // Keep the retry UI for recorded installs even if discovery failed.
+    if (fromNativeId) return fromNativeId;
     const version =
       this.#versions.find(
         (item) =>
@@ -3308,27 +3330,17 @@ export class SkillPanel {
         ? version.manifest.plugin?.packageName
         : undefined;
     return (
-      fromNativeId ||
-      fromManifest ||
-      pack.packageName ||
-      pack.market?.packageName ||
-      pack.name
+      fromManifest || pack.packageName || pack.market?.packageName || pack.name
     );
   }
 
-  #hasNativeStatusTab(pack: Package, installed?: Installation) {
+  #hasNativeReceipt(installed?: Installation) {
     const obs = installed?.pluginObservation;
-    const pkgName = this.#pluginPackageName(pack, installed);
-    // Keep the tab when inspect returns null/errors so the user can see empty
-    // state or retry; only hide when install observation says not present.
     return (
-      this.#resourceKind(pack) === 'plugin' &&
-      !!this.context?.nativePluginManager &&
       !!installed &&
       installed.state !== 'removed' &&
       obs?.state !== 'not_installed' &&
-      obs?.installed !== false &&
-      !!pkgName
+      obs?.installed !== false
     );
   }
 
@@ -3347,6 +3359,8 @@ export class SkillPanel {
     if (!api) return;
     const packId = this.#selected?.id;
     const seq = this.#nativeActionSeq;
+    if (this.#nativeBundlePackageName !== packageName)
+      this.#nativeBundle = undefined;
     this.#nativeBundlePackageName = packageName;
     this.#nativeBundleLoading = true;
     this.#nativeBundleError = '';
@@ -3475,14 +3489,9 @@ export class SkillPanel {
     return btn;
   }
 
-  #detailNativeStatus(pack: Package, installed?: Installation) {
+  #detailNativeStatus(pack: Package, pkgName: string) {
     const wrap = element('div', undefined, 'native-plugin-status');
-    const pkgName = this.#pluginPackageName(pack, installed);
-    if (
-      pkgName &&
-      this.#nativeBundlePackageName !== pkgName &&
-      !this.#nativeBundleLoading
-    ) {
+    if (this.#nativeBundlePackageName !== pkgName) {
       void this.#loadNativeBundle(pkgName);
     }
     if (this.#nativeBundleLoading && !this.#nativeBundle) {
@@ -3498,46 +3507,32 @@ export class SkillPanel {
       );
       return wrap;
     }
-    if (this.#nativeBundleError) {
-      const err = element('div', undefined, 'native-plugin-empty');
-      err.append(element('p', this.#nativeBundleError, 'native-plugin-error'));
-      if (pkgName) {
-        const retry = document.createElement('button');
-        retry.type = 'button';
-        retry.textContent = this.#text('刷新状态', 'Refresh status');
-        retry.onclick = () => void this.#loadNativeBundle(pkgName);
-        err.append(retry);
-      }
-      wrap.append(err);
-      if (!this.#nativeBundle) return wrap;
+    const bundle = this.#nativeBundle;
+    const error = this.#nativeBundleError;
+    if (error || !bundle) {
+      const empty = element('div', undefined, 'native-plugin-empty');
+      const retry = element('button', this.#text('刷新状态', 'Refresh status'));
+      retry.type = 'button';
+      retry.onclick = () => void this.#loadNativeBundle(pkgName);
+      empty.append(
+        element(
+          'p',
+          error ||
+            this.#text(
+              '未在 DSH 原生插件列表中找到该插件，可刷新重试。',
+              'Plugin was not found in DSH native inventory. Refresh to retry.',
+            ),
+          error ? 'native-plugin-error' : 'muted',
+        ),
+        retry,
+      );
+      wrap.append(empty);
+      if (!bundle) return wrap;
     }
     if (this.#nativeBundleNotice) {
       wrap.append(
         element('p', this.#nativeBundleNotice, 'native-plugin-notice'),
       );
-    }
-    const bundle = this.#nativeBundle;
-    if (!bundle) {
-      const empty = element('div', undefined, 'native-plugin-empty');
-      empty.append(
-        element(
-          'p',
-          this.#text(
-            '未在 DSH 原生插件列表中找到该插件，可刷新重试。',
-            'Plugin was not found in DSH native inventory. Refresh to retry.',
-          ),
-          'muted',
-        ),
-      );
-      if (pkgName) {
-        const retry = document.createElement('button');
-        retry.type = 'button';
-        retry.textContent = this.#text('刷新状态', 'Refresh status');
-        retry.onclick = () => void this.#loadNativeBundle(pkgName);
-        empty.append(retry);
-      }
-      wrap.append(empty);
-      return wrap;
     }
     const installedRow = this.#installation(pack.id);
     const bundleErrorDetail = this.#nativeBundleErrors(bundle);
@@ -3567,7 +3562,10 @@ export class SkillPanel {
       bundleErrorDetail,
     );
 
-    const api = this.context?.nativePluginManager;
+    // Native discovery alone must not grant management actions.
+    const api = this.#hasNativeReceipt(installedRow)
+      ? this.context?.nativePluginManager
+      : undefined;
     const header = element('div', undefined, 'native-plugin-header');
     const info = element('div', undefined, 'native-plugin-info');
     const titleRow = element('div', undefined, 'native-plugin-title-row');
@@ -3766,7 +3764,7 @@ export class SkillPanel {
     return wrap;
   }
 
-  #detailTabs(showStatusTab = false, pack?: Package, installed?: Installation) {
+  #detailTabs(pkgName?: string) {
     const tabs = element('div', undefined, 'resource-detail-tabs');
     tabs.setAttribute('role', 'tablist');
     const items = [
@@ -3775,7 +3773,7 @@ export class SkillPanel {
       ['versions', '版本记录', 'Versions'],
     ] as const;
     for (const [id, zh, en] of items) {
-      if (id === 'status' && !showStatusTab) continue;
+      if (id === 'status' && !pkgName) continue;
       const tab = element('button', this.#text(zh, en), 'resource-detail-tab');
       tab.type = 'button';
       tab.setAttribute('role', 'tab');
@@ -3784,10 +3782,7 @@ export class SkillPanel {
         if (this.#detailTab === id) return;
         this.#dismissNotice();
         this.#detailTab = id;
-        if (id === 'status' && pack) {
-          const pkgName = this.#pluginPackageName(pack, installed);
-          if (pkgName) void this.#loadNativeBundle(pkgName);
-        }
+        if (id === 'status' && pkgName) void this.#loadNativeBundle(pkgName);
         this.render();
       };
       tabs.append(tab);

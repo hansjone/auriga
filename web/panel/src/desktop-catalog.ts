@@ -391,17 +391,8 @@ function indexNative(rows: LocalResource[]) {
     plugin: new Map<string, LocalResource>(),
     skill: new Map<string, LocalResource>(),
   };
-  const pluginBasenames = new Map<string, Set<string>>();
-  for (const row of rows) {
-    byName[row.kind].set(row.name, row);
-    if (row.kind === 'plugin') {
-      const basename = row.name.split('/').pop()!;
-      const names = pluginBasenames.get(basename) ?? new Set<string>();
-      names.add(row.name);
-      pluginBasenames.set(basename, names);
-    }
-  }
-  return { byName, pluginBasenames };
+  for (const row of rows) byName[row.kind].set(row.name, row);
+  return { byName };
 }
 const nativeIndexes = new WeakMap<
   LocalResource[],
@@ -416,7 +407,7 @@ export function nativeIndex(
   if (!index) nativeIndexes.set(rows, (index = indexNative(rows)));
   return index;
 }
-// A matching basename prompts a manifest read; it never proves identity.
+// Without the npm identity we need a manifest read, even for identical names.
 export function needsNativeIdentity(
   pack: SkillPackage,
   inventory?: NativeInventory,
