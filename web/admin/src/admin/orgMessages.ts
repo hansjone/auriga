@@ -100,6 +100,9 @@ export const orgZh = {
   optionsFailed: '选项加载失败，请重试后再提交。',
   reloadOptions: '重新加载选项',
   refreshFailedAfterWrite: '操作已提交，但刷新失败。请重试读取，勿重复提交。',
+  memberTerminals: '活跃终端',
+  memberTerminalsEmpty: '该成员暂无活跃终端。',
+  memberTerminalsError: '暂时无法读取该成员的终端信息。',
 };
 export const orgEn = {
   orgModuleTitle: 'Members & access',
@@ -210,4 +213,7 @@ export const orgEn = {
   reloadOptions: 'Reload options',
   refreshFailedAfterWrite:
     'Operation submitted, but refresh failed. Retry reading instead of submitting again.',
+  memberTerminals: 'Active terminals',
+  memberTerminalsEmpty: 'No active terminals for this member.',
+  memberTerminalsError: 'Unable to load terminal information for this member.',
 };

@@ -4,6 +4,7 @@ import { ElButton, ElInput, ElTable, ElTableColumn } from 'element-plus';
 import type { Member } from '@auriga/shared';
 import { orgApi } from '../api';
 import { adminApi } from '../admin/api';
+import { devicesApi, isField, type AdminDevice } from '../admin/devicesApi';
 import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
 import ActionConfirm from '../admin/ActionConfirm.vue';
@@ -27,6 +28,10 @@ const pageSize = ref(20);
 const roleLocked = ref(false);
 const detailTab = ref<'basic' | 'runtime' | 'roles'>('basic');
 const canInvite = ref(false);
+const memberDevices = ref<AdminDevice[]>([]);
+const memberDevicesLoading = ref(false);
+const memberDevicesError = ref('');
+let deviceLoadSeq = 0;
 const {
   items,
   selected,
@@ -65,10 +70,61 @@ const {
 });
 const pageLocked = computed(() => locked.value || roleLocked.value);
 const pageIndex = computed(() => history.value.length + 1);
+const canReadDevices = computed(() =>
+  hasPermission(permissions.value, 'iam.network.manage'),
+);
+async function loadMemberDevices(accountId: string) {
+  const seq = ++deviceLoadSeq;
+  memberDevices.value = [];
+  memberDevicesError.value = '';
+  if (!canReadDevices.value) {
+    memberDevicesLoading.value = false;
+    return;
+  }
+  memberDevicesLoading.value = true;
+  try {
+    const result = await devicesApi.list(accountId, undefined, true);
+    if (seq !== deviceLoadSeq) return;
+    const rank = (d: AdminDevice) =>
+      d.online === 'online' ? 0 : d.online === 'offline' ? 1 : 2;
+    memberDevices.value = result.items
+      .filter(
+        (d) =>
+          d.accountId === accountId && isField(d) && d.status !== 'revoked',
+      )
+      .sort((a, b) => rank(a) - rank(b));
+  } catch {
+    if (seq !== deviceLoadSeq) return;
+    memberDevicesError.value = t('memberTerminalsError');
+  } finally {
+    if (seq === deviceLoadSeq) memberDevicesLoading.value = false;
+  }
+}
+function deviceOnlineLabel(online: AdminDevice['online']) {
+  return t(
+    online === 'online'
+      ? 'devicesOnlineValue'
+      : online === 'offline'
+        ? 'devicesOfflineValue'
+        : 'devicesStateUnknown',
+  );
+}
+function deviceOnlineTone(
+  online: AdminDevice['online'],
+): 'ok' | 'warn' | 'bad' | 'neutral' {
+  return online === 'online' ? 'ok' : online === 'offline' ? 'bad' : 'neutral';
+}
 watch(selected, (value) => {
   roleLocked.value = false;
   detailTab.value = 'basic';
-  if (!value) return;
+  if (!value) {
+    deviceLoadSeq++;
+    memberDevices.value = [];
+    memberDevicesError.value = '';
+    memberDevicesLoading.value = false;
+    return;
+  }
+  void loadMemberDevices(value.id);
 });
 async function rolesUpdated() {
   const refreshed = await load();
@@ -91,6 +147,7 @@ watch(q, () => {
   timer = setTimeout(() => void load(true), 250);
 });
 onBeforeUnmount(() => {
+  deviceLoadSeq++;
   if (timer) globalThis.clearTimeout(timer);
 });
 function setStatus(action: 'enable' | 'disable') {
@@ -334,6 +391,62 @@ async function changePageSize(size: number) {
               />
             </dd>
           </dl>
+
+          <div
+            v-if="canReadDevices"
+            class="member-terminals"
+            data-test="member-terminals"
+          >
+            <h3 class="member-terminals__title">{{ t('memberTerminals') }}</h3>
+            <p v-if="memberDevicesLoading" class="org-muted" role="status">
+              {{ t('loading') }}
+            </p>
+            <p v-else-if="memberDevicesError" class="org-error" role="alert">
+              {{ memberDevicesError }}
+            </p>
+            <p v-else-if="!memberDevices.length" class="org-muted">
+              {{ t('memberTerminalsEmpty') }}
+            </p>
+            <ul v-else class="member-terminals__list">
+              <li
+                v-for="device in memberDevices"
+                :key="device.id"
+                class="member-terminals__item"
+              >
+                <div class="member-terminals__head">
+                  <strong class="member-terminals__name">{{
+                    device.name
+                  }}</strong>
+                  <AdminStatus
+                    :label="deviceOnlineLabel(device.online)"
+                    :tone="deviceOnlineTone(device.online)"
+                  />
+                </div>
+                <div class="member-terminals__meta">
+                  <span>
+                    {{ t('devicesVersion') }}
+                    <code
+                      v-if="device.clientVersion?.trim()"
+                      class="member-terminals__version"
+                      >{{ device.clientVersion.trim() }}</code
+                    >
+                    <span v-else class="org-muted">{{
+                      t('devicesVersionUnreported')
+                    }}</span>
+                  </span>
+                  <span v-if="device.platform" class="org-muted">{{
+                    device.platform
+                  }}</span>
+                  <span v-if="device.lastSeenAt" class="org-muted">
+                    <AdminDateTime
+                      :value="device.lastSeenAt"
+                      :locale="locale"
+                    />
+                  </span>
+                </div>
+              </li>
+            </ul>
+          </div>
         </section>
 
         <section
@@ -397,3 +510,55 @@ async function changePageSize(size: number) {
     />
   </OrgModuleShell>
 </template>
+
+<style scoped>
+.member-terminals {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--auriga-border);
+}
+.member-terminals__title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.member-terminals__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.member-terminals__item {
+  padding: 10px 12px;
+  border: 1px solid var(--auriga-border);
+  border-radius: 8px;
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.03));
+  display: grid;
+  gap: 6px;
+}
+.member-terminals__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.member-terminals__name {
+  font-size: 13px;
+  font-weight: 600;
+}
+.member-terminals__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  align-items: center;
+}
+.member-terminals__version {
+  font-family: var(--auriga-font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.1));
+}
+</style>
