@@ -1030,3 +1030,115 @@ it.each(['zh-CN', 'en'] as const)(
     expect(view.text()).not.toContain('resourceTools');
   },
 );
+
+it('combines submitter and status across review cursors, pages matches and resets', async () => {
+  const view = setup();
+  await flushPromises();
+  const matches: CatalogReview[] = Array.from({ length: 21 }, (_, i) => ({
+    ...r,
+    reviewId: 'approved-' + i,
+    status: 'approved',
+    authorName: 'Alice',
+    version: {
+      ...v,
+      state: 'approved',
+      manifest: { ...v.manifest, name: 'target-' + i },
+    },
+  }));
+  vi.mocked(api.reviews)
+    .mockResolvedValueOnce({
+      items: [
+        { ...r, authorName: 'Alice' },
+        { ...matches[0], authorName: 'Bob' },
+      ],
+      nextCursor: 'later',
+    })
+    .mockResolvedValueOnce({ items: matches });
+  const form = view.get('.resource-catalog-filter');
+  await form.get('input').setValue('  ALICE ');
+  const select = view.getComponent({ name: 'ElSelect' });
+  select.vm.$emit('update:modelValue', 'approved');
+  select.vm.$emit('change', 'approved');
+  await flushPromises();
+  expect(api.reviews).toHaveBeenLastCalledWith('later', 'skill', 200);
+  expect(view.findAll('[data-testid="catalog-review"]')).toHaveLength(20);
+  expect(view.getComponent({ name: 'AdminPagination' }).props('total')).toBe(
+    21,
+  );
+  await view.get('button[aria-label="下一页"]').trigger('click');
+  expect(view.get('[data-testid="catalog-review"]').text()).toBe('target-20');
+  await form
+    .findAll('button')
+    .find((b) => b.text() === '重置')!
+    .trigger('click');
+  await flushPromises();
+  expect(api.reviews).toHaveBeenLastCalledWith(undefined, 'skill', 20);
+  expect(view.get('[data-testid="catalog-review"]').text()).toBe(
+    'sample-skill',
+  );
+});
+it('searches bilingual descriptions and clears stale results after switching phase', async () => {
+  vi.spyOn(api, 'published').mockResolvedValue({
+    items: [{ ...v, state: 'published' }],
+  });
+  const view = setup('published');
+  await flushPromises();
+  const form = view.get('.resource-catalog-filter');
+  await form.get('input').setValue('示例');
+  await form.trigger('submit');
+  await flushPromises();
+  expect(view.get('[data-testid="catalog-version"]').text()).toBe(
+    'sample-skill',
+  );
+  await form.get('input').setValue('missing');
+  await form.trigger('submit');
+  await flushPromises();
+  expect(view.text()).toContain('没有符合筛选条件的资源');
+  await view.setProps({ phase: 'review' });
+  await flushPromises();
+  expect(view.get('[data-testid="catalog-review"]').text()).toBe(
+    'sample-skill',
+  );
+  expect(api.reviews).toHaveBeenLastCalledWith(undefined, 'skill', 20);
+});
+
+it('finds a plugin by latest version from a later directory page', async () => {
+  const pack: CatalogPackageForTest = {
+    id: 'p2',
+    tenantId: 'tenant',
+    name: 'late-plugin',
+    kind: 'plugin',
+    ownerId: 'author',
+    visibility: 'tenant',
+    groupIds: [],
+    revision: 1,
+    enabled: true,
+    defaultVersionId: null,
+    createdAt: v.createdAt,
+    latestVersion: {
+      versionId: 'v2',
+      version: '2.3.4',
+      state: 'approved',
+      displayName: { en: 'Late', 'zh-CN': '插件' },
+      description: { en: 'Demo', 'zh-CN': '演示' },
+      createdAt: v.createdAt,
+    },
+  };
+  vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
+  const view = setup('directory');
+  await view.setProps({ kind: 'plugin' });
+  await flushPromises();
+  vi.mocked(api.packages)
+    .mockResolvedValueOnce({
+      items: [{ ...pack, name: 'other', latestVersion: undefined }],
+      nextCursor: 'more',
+    })
+    .mockResolvedValueOnce({ items: [pack] });
+  const form = view.get('.resource-catalog-filter');
+  await form.get('input').setValue('2.3.4');
+  await form.trigger('submit');
+  await flushPromises();
+  expect(api.packages).toHaveBeenLastCalledWith('more', 'plugin', 200, false);
+  expect(view.text()).toContain('late-plugin');
+  expect(view.text()).not.toContain('other');
+});

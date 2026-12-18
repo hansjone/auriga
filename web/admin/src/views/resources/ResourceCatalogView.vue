@@ -34,6 +34,7 @@ import {
 import type { CatalogKind } from '../../admin/resourceCatalogUpload';
 import ResourceUploadPanel from './ResourceUploadPanel.vue';
 import ResourceDistributionView from './ResourceDistributionView.vue';
+import { filterCatalog } from '../../admin/resourceCatalogFilter';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
 import { resourceOperationError } from '../../admin/resourceOperationError';
 import { strongEtag } from '../../admin/etag';
@@ -50,6 +51,9 @@ import ResourceNameCell from '../../admin/ui/ResourceNameCell.vue';
 import ResourcePermissionView from '../../admin/ui/ResourcePermissionView.vue';
 import { HintTrigger } from '@auriga/shared';
 import {
+  ElInput,
+  ElSelect,
+  ElOption,
   ElButton,
   ElTable,
   ElTableColumn,
@@ -140,7 +144,69 @@ const pending = shallowRef<{
 }>();
 const confirming = ref(false);
 const distributionLocked = ref(false);
-const pageIndex = computed(() => history.value.length + 1);
+const keyword = ref(''),
+  statusFilter = ref('');
+const applied = ref({ query: '', state: '' });
+const filtering = computed(
+  () => !!(applied.value.query || applied.value.state),
+);
+const statusOptions = computed(() =>
+  props.phase === 'review'
+    ? ['pending_review', 'approved']
+    : props.phase === 'published'
+      ? ['approved', 'published', 'deprecated', 'withdrawn']
+      : [
+          'draft',
+          'pending_review',
+          'approved',
+          'rejected',
+          'published',
+          'deprecated',
+          'withdrawn',
+        ],
+);
+const resultPage = ref(1);
+const pageIndex = computed(() =>
+  filtering.value ? resultPage.value : history.value.length + 1,
+);
+const canNext = computed(() =>
+  filtering.value
+    ? resultPage.value * pageSize.value < listCount.value
+    : !!next.value,
+);
+function pageRows<T>(rows: T[]) {
+  if (!filtering.value) return rows;
+  const offset = (resultPage.value - 1) * pageSize.value;
+  return rows.slice(offset, offset + pageSize.value);
+}
+function turnPage(direction: 'next' | 'previous') {
+  if (locked.value || loading.value) return;
+  if (!filtering.value)
+    return load(
+      direction === 'next' ? next.value : history.value.at(-1),
+      direction,
+    );
+  clearDetail();
+  resultPage.value += direction === 'next' ? 1 : -1;
+}
+function resetFilters() {
+  keyword.value = statusFilter.value = '';
+  showArchived.value = false;
+  applied.value = { query: '', state: '' };
+  resultPage.value = 1;
+}
+function applyFilters(reset = false) {
+  if (locked.value) return;
+  if (reset) resetFilters();
+  applied.value = {
+    query: keyword.value.trim().toLowerCase(),
+    state: statusFilter.value || '',
+  };
+  history.value = [];
+  cursor.value = undefined;
+  resultPage.value = 1;
+  void load();
+}
 let epoch = 0,
   detailEpoch = 0,
   previewEpoch = 0,
@@ -374,6 +440,11 @@ function closeUpload() {
 async function changePageSize(size: number) {
   if (size === pageSize.value || locked.value) return;
   pageSize.value = size;
+  resultPage.value = 1;
+  if (filtering.value) {
+    clearDetail();
+    return;
+  }
   history.value = [];
   await load();
 }
@@ -498,17 +569,22 @@ async function load(target?: string, direction?: 'next' | 'previous') {
       cursor.value = target;
       return;
     }
-    const page =
+    const limit = filtering.value ? 200 : pageSize.value;
+    const read = (at?: string) =>
       props.phase === 'directory'
-        ? await api.packages(
-            target,
-            kind.value,
-            pageSize.value,
-            showArchived.value,
-          )
+        ? api.packages(at, kind.value, limit, showArchived.value)
         : props.phase === 'review'
-          ? await api.reviews(target, kind.value, pageSize.value)
-          : await api.published(target, kind.value, pageSize.value);
+          ? api.reviews(at, kind.value, limit)
+          : api.published(at, kind.value, limit);
+    const page = filtering.value
+      ? await filterCatalog(
+          read,
+          () => alive && e === epoch,
+          applied.value.query,
+          applied.value.state,
+        )
+      : await read(target);
+    if (!page) return;
     if (!alive || e !== epoch) return;
     if (props.phase === 'directory')
       packages.value = (page.items as CatalogPackage[]).filter(
@@ -522,13 +598,17 @@ async function load(target?: string, direction?: 'next' | 'previous') {
       versions.value = (page.items as CatalogVersion[]).filter(
         (v) => v.kind === kind.value,
       );
-    total.value = page.total;
+    total.value = filtering.value ? listCount.value : page.total;
+    resultPage.value = Math.max(
+      1,
+      Math.min(resultPage.value, Math.ceil(listCount.value / pageSize.value)),
+    );
     next.value = page.nextCursor;
     if (direction === 'next') history.value.push(cursor.value);
     if (direction === 'previous') history.value.pop();
     cursor.value = target;
-  } catch (e) {
-    if (alive) error.value = failure(e);
+  } catch (err) {
+    if (alive && e === epoch) error.value = failure(err);
   } finally {
     if (alive && e === epoch) loading.value = false;
   }
@@ -806,6 +886,7 @@ watch(
   () => {
     ++upgradeEpoch;
     upgradeTarget.value = undefined;
+    resetFilters();
     cursor.value = undefined;
     history.value = [];
     void load();
@@ -898,10 +979,7 @@ onBeforeUnmount(() => {
               type="checkbox"
               data-testid="catalog-show-archived"
               :disabled="loading || locked"
-              @change="
-                history = [];
-                load();
-              "
+              @change="applyFilters()"
             />
             {{ t('showArchived') }}
           </label>
@@ -944,6 +1022,46 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
+      <form
+        v-if="phase !== 'distribution' && can(permission)"
+        class="resource-catalog-filter"
+        @submit.prevent="applyFilters()"
+      >
+        <ElInput
+          v-model="keyword"
+          clearable
+          maxlength="200"
+          :placeholder="t('catalogKeyword')"
+          :aria-label="t('catalogKeyword')"
+          :disabled="locked"
+          @clear="applyFilters()"
+        />
+        <ElSelect
+          v-model="statusFilter"
+          clearable
+          :placeholder="t('allStates')"
+          :aria-label="t('status')"
+          :disabled="locked"
+          @change="applyFilters()"
+        >
+          <ElOption
+            v-for="state in statusOptions"
+            :key="state"
+            :value="state"
+            :label="t(state)"
+          />
+        </ElSelect>
+        <ElButton
+          native-type="submit"
+          type="primary"
+          :disabled="locked"
+          :loading="loading && filtering"
+          >{{ t('applyFilter') }}</ElButton
+        >
+        <ElButton :disabled="locked" @click="applyFilters(true)">{{
+          t('resetFilter')
+        }}</ElButton>
+      </form>
       <ResourceDistributionView
         v-if="phase === 'distribution'"
         :kind="kind"
@@ -962,9 +1080,13 @@ onBeforeUnmount(() => {
       />
       <div v-else-if="phase === 'directory'" class="resource-table-shell">
         <ElTable
-          :data="packages"
+          :data="pageRows(packages)"
           class="org-data-table"
-          :empty-text="t(kind === 'plugin' ? 'emptyPlugin' : 'emptySkill')"
+          :empty-text="
+            filtering
+              ? t('noMatches')
+              : t(kind === 'plugin' ? 'emptyPlugin' : 'emptySkill')
+          "
         >
           <ElTableColumn :label="t('name')" min-width="260">
             <template #default="{ row }">
@@ -1088,29 +1210,37 @@ onBeforeUnmount(() => {
         </ElTable>
         <AdminPagination
           :loading="locked || loading"
-          :can-previous="!!history.length"
-          :can-next="!!next"
+          :can-previous="pageIndex > 1"
+          :can-next="canNext"
           :total="total"
-          :item-count="packages.length"
+          :item-count="pageRows(packages).length"
           :page="pageIndex"
           :page-size="pageSize"
           :page-size-options="[10, 20, 50, 100]"
-          :summary="t('pageItems', { count: String(packages.length) })"
+          :summary="
+            t('pageItems', { count: String(pageRows(packages).length) })
+          "
           :page-size-label="t('pageSize')"
           :page-label="t('pageNumber', { page: String(pageIndex) })"
           :previous-label="t('previous')"
           :next-label="t('next')"
-          @previous="load(history.at(-1), 'previous')"
-          @next="load(next, 'next')"
+          @previous="turnPage('previous')"
+          @next="turnPage('next')"
           @update:page-size="changePageSize"
         />
       </div>
 
       <div v-else-if="phase === 'review'" class="resource-table-shell">
         <ElTable
-          :data="reviews"
+          :data="pageRows(reviews)"
           class="org-data-table"
-          :empty-text="loading || error ? ' ' : t('emptyReview')"
+          :empty-text="
+            loading || error
+              ? ' '
+              : filtering
+                ? t('noMatches')
+                : t('emptyReview')
+          "
         >
           <ElTableColumn :label="t('name')" min-width="240">
             <template #default="{ row }">
@@ -1202,29 +1332,35 @@ onBeforeUnmount(() => {
         </ElTable>
         <AdminPagination
           :loading="locked || loading"
-          :can-previous="!!history.length"
-          :can-next="!!next"
+          :can-previous="pageIndex > 1"
+          :can-next="canNext"
           :total="total"
-          :item-count="reviews.length"
+          :item-count="pageRows(reviews).length"
           :page="pageIndex"
           :page-size="pageSize"
           :page-size-options="[10, 20, 50, 100]"
-          :summary="t('pageItems', { count: String(reviews.length) })"
+          :summary="t('pageItems', { count: String(pageRows(reviews).length) })"
           :page-size-label="t('pageSize')"
           :page-label="t('pageNumber', { page: String(pageIndex) })"
           :previous-label="t('previous')"
           :next-label="t('next')"
-          @previous="load(history.at(-1), 'previous')"
-          @next="load(next, 'next')"
+          @previous="turnPage('previous')"
+          @next="turnPage('next')"
           @update:page-size="changePageSize"
         />
       </div>
 
       <div v-else-if="phase === 'published'" class="resource-table-shell">
         <ElTable
-          :data="versions"
+          :data="pageRows(versions)"
           class="org-data-table"
-          :empty-text="loading || error ? ' ' : t('emptyPublished')"
+          :empty-text="
+            loading || error
+              ? ' '
+              : filtering
+                ? t('noMatches')
+                : t('emptyPublished')
+          "
         >
           <ElTableColumn :label="t('name')" min-width="240">
             <template #default="{ row }">
@@ -1260,20 +1396,22 @@ onBeforeUnmount(() => {
         </ElTable>
         <AdminPagination
           :loading="locked || loading"
-          :can-previous="!!history.length"
-          :can-next="!!next"
+          :can-previous="pageIndex > 1"
+          :can-next="canNext"
           :total="total"
-          :item-count="versions.length"
+          :item-count="pageRows(versions).length"
           :page="pageIndex"
           :page-size="pageSize"
           :page-size-options="[10, 20, 50, 100]"
-          :summary="t('pageItems', { count: String(versions.length) })"
+          :summary="
+            t('pageItems', { count: String(pageRows(versions).length) })
+          "
           :page-size-label="t('pageSize')"
           :page-label="t('pageNumber', { page: String(pageIndex) })"
           :previous-label="t('previous')"
           :next-label="t('next')"
-          @previous="load(history.at(-1), 'previous')"
-          @next="load(next, 'next')"
+          @previous="turnPage('previous')"
+          @next="turnPage('next')"
           @update:page-size="changePageSize"
         />
       </div>

@@ -759,3 +759,21 @@
     grid-template-columns: 1fr;
   }
 }
+
+.resource-catalog-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.resource-catalog-filter > .el-input {
+  flex: 1 1 300px;
+  max-width: 460px;
+}
+.resource-catalog-filter > .el-select {
+  width: 152px;
+}
+.resource-catalog-filter > .el-button + .el-button {
+  margin-left: 0;
+}
