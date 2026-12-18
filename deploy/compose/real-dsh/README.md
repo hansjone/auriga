@@ -1,5 +1,16 @@
 # real-dsh 构建
 
+## 独立部署 Linux 客户端
+
+新建实例按 [ADR 0024](../../../docs/adr/0024-independent-cloud-dsh.md) 运维。同一份镜像提供原有节点托管入口和新的 `cloud` 入口。只有后者由 `./auriga dsh` 显式启用。不要把存量托管实例的数据挂到新项目。
+
+1. 按下文用匹配的开发套件与锁定源码在断网环境构建完整镜像。保留源码版本、套件与镜像摘要，以及 `--metadata-out` 记录。完整构建还会生成浏览器面板并带入内置技能。面板、技能、云端启动代码或其他基础输入变化时需重建完整镜像。
+2. 同机开发可直接使用 `--local-only` 的本地镜像。跨机交付按原有签发和验签流程导入。可以用 `docker image load --input "$VERIFIED_TAR"` 载入已验归档，或用 `docker image pull "$APPROVED_REPO_DIGEST"` 拉取已核验的仓库摘要。Git 源码地址不能当作镜像地址。保留镜像仓库的原始摘要和本机的镜像 ID，两者可能不同。
+3. 按[运维命令](../../offline/README-OFFLINE.md#单独运维云端-dsh-容器)依次部署、查询、手动换版和回退。备份应包含停止写入后的完整部署目录及独立留存的镜像。先验证恢复方法和数据格式兼容性。回退不会撤销已写入的数据。
+4. 原生入口仅在容器内回环地址和私有 Unix 套接字可达。就绪前验证原生登录和首页，日常检查匿名访问仍需认证。健康结果不保证模型或其他插件可用。排障时先看 `status` 中的 `pending`、实际运行的 `imageId` 和 `logs`。切勿打印、复制给成员或记录原生临时登录链接。不要发布 7860 端口或对公网转发套接字。
+
+本阶段仅供宿主机运维。实例名与租户登记不能直接赋予用户访问权。安装的原生插件能以本客户端身份执行代码，安装前需确认来源。
+
 完整构建继续使用 `../scripts/build-real-dsh.mjs`，现在默认消费匹配的已签 Linux 开发套件，所有 Docker RUN 和完整 build 均为 `--network=none`，不拉取基镜像。独立构建阶段使用固定 Node 镜像、原 Corepack/pnpm 11.28.6 缓存和现有 workspace lock（`--offline --frozen-lockfile --ignore-scripts`），从当前明列源码和合同重新生成托管 broker。现有 `package-broker.mjs` 在复制前后验包；不复用旧项目 broker 冒依赖。托管入口在进程内执行，不需要 Windows helper；桌面发行的产物和验包条件照旧。
 
 连接外网只发生在维护者准备固定输入时。现场缺缓存、签名、对应源码锁或实际镜像时明确失败，不回退到在线 npm/Corepack。运行镜像不带入 broker 构建目录、编译依赖或 npm/pnpm 内容缓存。Corepack 的 pnpm 11.28.6 保留既有 workspace 构建用途，不作为 dedicated 运行工具的路径或版本权威。

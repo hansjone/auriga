@@ -71,6 +71,25 @@ const sourceTrees = [
   'observability',
   'settings',
 ].map((name) => plugin + '/src/' + name);
+// These assets are baked into the full image alongside the broker. Include
+// them in the foundation hash so incremental builds cannot retain stale UI,
+// skills or a launcher from a different version.
+export const clientTrees = [
+  'web/panel/src',
+  plugin + '/skills',
+  recipe + '/cloud',
+];
+const clientFiles = [
+  'web/panel/package.json',
+  'web/panel/vite.config.ts',
+  'web/panel/DSH-MARKET-LICENSE.txt',
+  'web/shared/src/category-strip.css',
+  ...['category-strip', 'plugin-market', 'resource-metadata', 'locale'].map(
+    (name) => 'web/shared/src/' + name + '.ts',
+  ),
+  plugin + '/scripts/package-ui.mjs',
+  plugin + '/scripts/package-network-trust.mjs',
+];
 export const brokerInputs = [
   `${recipe}/Dockerfile`,
   `${recipe}/broker-inputs.mjs`,
@@ -81,6 +100,8 @@ export const brokerInputs = [
   `${plugin}/package.json`,
   ...sources,
   ...sourceTrees,
+  ...clientFiles,
+  ...clientTrees,
 ];
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -106,11 +127,16 @@ if (
 ) {
   const [context, destination, keyFile] = process.argv.slice(2);
   const key = brokerSourceSha256(context);
-  for (const path of [...sources, ...sourceTrees]) {
+  for (const path of [
+    ...sources,
+    ...sourceTrees,
+    ...clientFiles,
+    ...clientTrees,
+  ]) {
     const output = join(destination, path);
     mkdirSync(dirname(output), { recursive: true });
     cpSync(join(context, path), output, {
-      recursive: sourceTrees.includes(path),
+      recursive: sourceTrees.includes(path) || clientTrees.includes(path),
     });
   }
   mkdirSync(dirname(keyFile), { recursive: true });

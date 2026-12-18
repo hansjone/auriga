@@ -79,7 +79,9 @@ export async function withRealDshContext(root, inputs, build, prefix = '') {
   const modeModule = sourcePath(root, modeScript);
   const { normalizeSourceModes } = await import(pathToFileURL(modeModule).href);
   const brokerModule = sourcePath(root, brokerScript);
-  const { brokerInputs } = await import(pathToFileURL(brokerModule).href);
+  const { brokerInputs, clientTrees } = await import(
+    pathToFileURL(brokerModule).href
+  );
   // Broker trees are already covered by the checked plugin source snapshot.
   const sources = [
     ...new Set([
@@ -87,7 +89,8 @@ export async function withRealDshContext(root, inputs, build, prefix = '') {
       ...brokerInputs.filter((path) => !path.startsWith(pluginSource + '/')),
     ]),
   ].map((relative) => {
-    const directory = relative === pluginSource;
+    const directory =
+      relative === pluginSource || clientTrees.includes(relative);
     const path = sourcePath(root, relative, directory);
     if (directory) checkSourceTree(path);
     return { relative, path, directory };

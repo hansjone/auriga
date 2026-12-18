@@ -129,6 +129,9 @@ func dispatch(args []string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("现场操作需要 sudo/root，以保护服务密钥及备份权限")
 	}
+	if args[0] == "dsh" {
+		return dshCommand(args[1:], os.Stdout)
+	}
 	if args[0] == "trust" {
 		return trustCommand(args[1:])
 	}
@@ -268,11 +271,16 @@ func commandContextLimit(parent context.Context, limit time.Duration, input io.R
 
 // commandEnvLimit 同 commandContextLimit，但 fullEnv 是子进程的完整环境（不再追加继承的环境）。
 func commandEnvLimit(parent context.Context, limit time.Duration, input io.Reader, output io.Writer, fullEnv []string, name string, args ...string) error {
+	return commandEnvFilesLimit(parent, limit, input, output, fullEnv, nil, name, args...)
+}
+
+func commandEnvFilesLimit(parent context.Context, limit time.Duration, input io.Reader, output io.Writer, fullEnv []string, files []*os.File, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
 	c.Stdin, c.Stdout, c.Stderr = input, output, os.Stderr
 	c.Env = fullEnv
+	c.ExtraFiles = files
 	c.WaitDelay = 3 * time.Second
 	if parent.Done() != nil {
 		setGateProcessGroup(c)
@@ -325,6 +333,10 @@ func dockerReadyContext(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(errors.New("缺少 Docker Compose 插件，需要 2.29+ "), ctx.Err())
 	}
+	return checkComposeVersion(v)
+}
+
+func checkComposeVersion(v string) error {
 	var major, minor int
 	if _, err := fmt.Sscanf(strings.TrimPrefix(v, "v"), "%d.%d", &major, &minor); err != nil || major < 2 || major == 2 && minor < 29 {
 		return errors.New("需要 Compose 2.29+，请预装受信离线版本")

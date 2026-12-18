@@ -1,0 +1,17 @@
+# Image-owned overrides follow the user's native bundle and settings layers.
+- id: webserver
+  config:
+    host: 127.0.0.1
+    port: 7860
+    compression: gzip
+- id: web-runtime
+  config:
+    printUrl: false
+    openBrowser: false
+    surfaceContext: false
+- id: workspace-controller
+  config:
+    documentsDirectory: /home/dsh/maintenance/workspace
+- insert:
+    - id: auriga-cloud-entry
+      name: /opt/fixture/cloud/entry.mjs
