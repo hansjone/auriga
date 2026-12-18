@@ -1,0 +1,113 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestDSHLinkArgs(t *testing.T) {
+	args := []string{"link", "--data", "/srv/cloud", "--identity-keys", "/srv/platform/config/materials/identity-keys.json"}
+	if _, err := parseDSH(args); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{args[:3], args[0:4], append(slices.Clone(args), "--id", dshTestID),
+		append(slices.Clone(args), "--identity-keys=/other"), {"list", "--data", "/srv/cloud", "--identity-keys=/key"}} {
+		if _, err := parseDSH(bad); err == nil {
+			t.Errorf("接受了非法参数 %v", bad)
+		}
+	}
+	for _, bad := range []string{"", "/", "./identity-keys.json", "/tmp/../keys", "/tmp//keys", "/tmp/keys/", "/tmp/\nkeys", "/tmp/\\key", "/tmp/\x00key"} {
+		a := slices.Clone(args)
+		a[len(a)-1] = bad
+		if _, err := parseDSH(a); err == nil {
+			t.Error("接受了不规范的公钥路径")
+		}
+	}
+}
+
+func dshTestJWK(t *testing.T, kid string) string {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf(`{"kty":"OKP","crv":"Ed25519","x":"%s","kid":"%s","alg":"EdDSA","use":"sig"}`,
+		base64.RawURLEncoding.EncodeToString(pub), kid)
+}
+
+func dshTestJWKS(keys ...string) []byte {
+	return []byte(`{"keys":[` + strings.Join(keys, ",") + `]}`)
+}
+
+func TestDSHLinkPublicKeys(t *testing.T) {
+	a, b := dshTestJWK(t, "nas-id-1"), dshTestJWK(t, strings.Repeat("z", 128))
+	canonical, err := normalizeDSHKeys(dshTestJWKS(b, a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := normalizeDSHKeys(append([]byte("  "), dshTestJWKS(a, b)...))
+	if err != nil || !bytes.Equal(canonical, other) {
+		t.Fatal("同一组公钥改变顺序或空白后未规范化")
+	}
+	var result map[string][]map[string]string
+	if err := json.Unmarshal(canonical, &result); err != nil || len(result) != 1 || len(result["keys"]) != 2 ||
+		result["keys"][0]["kid"] != "nas-id-1" || len(result["keys"][0]) != 6 || len(result["keys"][1]) != 6 {
+		t.Fatal("公钥输出形状错误")
+	}
+	var keys []string
+	for i := range 17 {
+		keys = append(keys, dshTestJWK(t, fmt.Sprintf("key_%d", i)))
+	}
+	if _, err := normalizeDSHKeys(dshTestJWKS(keys[:16]...)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := normalizeDSHKeys(dshTestJWKS(keys...)); err == nil {
+		t.Fatal("接受过多公钥")
+	}
+}
+
+func TestDSHLinkRejectsUnsafeInputs(t *testing.T) {
+	key := dshTestJWK(t, "nas-id-1")
+	var fields map[string]string
+	if err := json.Unmarshal([]byte(key), &fields); err != nil {
+		t.Fatal(err)
+	}
+	x := fields["x"]
+	bad := func(name string, data []byte) {
+		t.Helper()
+		if _, err := normalizeDSHKeys(data); err == nil || strings.Contains(err.Error(), x) || strings.Contains(err.Error(), "do-not-log") {
+			t.Errorf("%s 未拒绝或泄露材料", name)
+		}
+	}
+	good := dshTestJWKS(key)
+	bad("尾部", append(slices.Clone(good), []byte("{}")...))
+	bad("超长", append(slices.Clone(good), bytes.Repeat([]byte{' '}, 16<<10)...))
+	bad("空集", dshTestJWKS())
+	bad("重复 kid", dshTestJWKS(key, dshTestJWK(t, "nas-id-1")))
+	bad("重复公钥", dshTestJWKS(key, strings.Replace(key, "nas-id-1", "two", 1)))
+	bad("重复顶层", []byte(`{"keys":[],`+string(good[1:])))
+	bad("未知顶层", []byte(`{"private":"do-not-log",`+string(good[1:])))
+	bad("顶层大小写", bytes.Replace(good, []byte("keys"), []byte("Keys"), 1))
+	for _, field := range []string{`"d":"do-not-log"`, `"d":null`, `"state":"CURRENT"`, `"kid":"do-not-log"`, `"KID":"do-not-log"`, `"\u006bid":"do-not-log"`} {
+		bad("附加字段", dshTestJWKS("{"+field+","+key[1:]))
+	}
+	for from, to := range map[string]string{`"OKP"`: `"EC"`, `"Ed25519"`: `"Ed448"`, `"EdDSA"`: `"ES256"`, `"sig"`: `"enc"`, `,"use":"sig"`: "", `"kty"`: `"KTY"`} {
+		bad(from, dshTestJWKS(strings.Replace(key, from, to, 1)))
+	}
+	for _, kid := range []string{"", "bad kid", "../bad", "换行", strings.Repeat("k", 129)} {
+		bad("kid", dshTestJWKS(strings.Replace(key, "nas-id-1", kid, 1)))
+	}
+	for _, v := range []string{x + "=", x[:42], x[:40] + "+", x[:42] + "B", x + `\n`,
+		strings.Repeat("A", 43), base64.RawURLEncoding.EncodeToString(append([]byte{1}, make([]byte, 31)...)),
+		base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{255}, 32)),
+		base64.RawURLEncoding.EncodeToString(append([]byte{2}, make([]byte, 31)...))} {
+		bad("x", dshTestJWKS(strings.Replace(key, x, v, 1)))
+	}
+}
