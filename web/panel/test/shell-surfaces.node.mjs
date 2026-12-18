@@ -846,7 +846,7 @@ test('packaged UI shows unconfigured native main/settings without a resource fet
   }
 });
 
-test('the local panel reads optional PluginManager and inventory by service name', async () => {
+test('market inventory and detail refresh after install, upgrade and removal with rc.3 RPC arity', async () => {
   const local = {
     mode: 'standalone',
     protocol: 1,
@@ -860,14 +860,32 @@ test('the local panel reads optional PluginManager and inventory by service name
     },
     fetchBase: null,
   };
-  const bundle = { name: 'example-plugin', version: '1.2.3', enabled: true };
+  const name = 'example-plugin';
+  let bundles = [];
+  let reads = 0;
   const host = surfaceHost(async () => response(200, local), {
     remote: {
       pluginInventory: {
-        list: async () => ({ ok: true, value: { entries: [] } }),
+        list: async (...args) => {
+          assert.equal(args.length, 0);
+          return { ok: true, value: { entries: [] } };
+        },
       },
       pluginManager: {
-        listBundles: async () => ({ ok: true, value: [bundle] }),
+        listBundles: async (...args) => {
+          reads += 1;
+          assert.equal(JSON.stringify(args), '[{}]');
+          return { ok: true, value: bundles };
+        },
+        listPlugins: async (...args) => {
+          assert.equal(args.length, 0);
+          return { ok: true, value: [] };
+        },
+        removeBundle: async (...args) => {
+          assert.deepEqual(args, [name]);
+          bundles = [];
+          return { ok: true, value: { application: 'applied' } };
+        },
       },
     },
   });
@@ -875,10 +893,41 @@ test('the local panel reads optional PluginManager and inventory by service name
     const main = host.mount('main');
     await flush();
     const { context } = main.root.querySelector('auriga-team-panel');
-    const installed = await context.listInstalled();
-    assert.equal(installed.bundles[0].name, bundle.name);
-    const inspected = await context.nativePluginManager.inspect(bundle.name);
-    assert.equal(inspected.enabled, true);
+    const refresh = async (version) => {
+      const installed = await context.listInstalled();
+      const inspected = await context.nativePluginManager.inspect(name);
+      assert.equal(installed.bundles.length, version ? 1 : 0);
+      assert.equal(installed.bundles[0]?.name, version ? name : undefined);
+      assert.equal(installed.bundles[0]?.version, version);
+      assert.equal(inspected?.version, version);
+      if (version) assert.equal(inspected.enabled, true);
+      else assert.equal(inspected, null);
+    };
+    await refresh();
+    for (const version of ['1.2.3', '1.3.0']) {
+      bundles = [{ name, version, installed: true, enabled: true }];
+      await refresh(version);
+    }
+    assert.equal(reads, 6);
+    bundles[0].error = {
+      code: 'incompatible-version',
+      incompatible: [
+        {
+          name,
+          version: '1.3.0',
+          runtimeVersion: '0.3.0-rc.3',
+          requirements: { 'engines.dsh': '>=0.3.0' },
+        },
+      ],
+    };
+    const rejected = await context.nativePluginManager.inspect(name);
+    assert.match(
+      rejected.error,
+      /DSH 0\.3\.0-rc\.3.*example-plugin@1\.3\.0.*engines\.dsh >=0\.3\.0/,
+    );
+    await context.nativePluginManager.removeBundle(name);
+    await refresh();
+    assert.equal(reads, 9);
     main.close();
   } finally {
     host.dispose();

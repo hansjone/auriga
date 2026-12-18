@@ -19,6 +19,44 @@ const managementErrorZh = {
   'operation-error': 'DSH 报告了插件操作错误。',
 };
 
+/** Public ManagementError.incompatible lists only unmet DSH constraints.
+ * @param {any} error */
+export function nativeVersionDetail(error) {
+  if (
+    error?.code !== 'incompatible-version' ||
+    !Array.isArray(error.incompatible)
+  )
+    return '';
+  const lines = [];
+  for (const issue of error.incompatible) {
+    if (
+      !issue ||
+      typeof issue.runtimeVersion !== 'string' ||
+      !issue.runtimeVersion.trim() ||
+      typeof issue.name !== 'string' ||
+      typeof issue.version !== 'string' ||
+      !issue.requirements ||
+      typeof issue.requirements !== 'object' ||
+      Array.isArray(issue.requirements)
+    )
+      continue;
+    const ranges = Object.entries(issue.requirements)
+      .filter(
+        ([key, range]) =>
+          (key === 'engines.dsh' ||
+            /^@deepseek-ai\/dsh(?:-[\w.-]+)?$/.test(key)) &&
+          typeof range === 'string' &&
+          range.trim(),
+      )
+      .map(([key, range]) => `${key} ${range}`);
+    if (ranges.length)
+      lines.push(
+        `DSH ${issue.runtimeVersion} · ${issue.name}@${issue.version} (${ranges.join(', ')})`,
+      );
+  }
+  return lines.join('\n').slice(0, 4000);
+}
+
 /**
  * @param {unknown} error
  * @param {string} [locale]
@@ -31,6 +69,7 @@ export function formatNativeError(error, locale = 'en') {
     const { message: rawMessage, diagnostic } =
       /** @type {{ message?: unknown, diagnostic?: unknown }} */ (error);
     const message =
+      nativeVersionDetail(error) ||
       (typeof rawMessage === 'string' && rawMessage.trim()) ||
       (typeof diagnostic === 'string' && diagnostic.trim()) ||
       '';
@@ -89,7 +128,7 @@ export function createNativePluginManager(
       const api = getPluginManager();
       if (!api || typeof api.listBundles !== 'function') return null;
       const [bundlesRes, pluginsRes] = await Promise.all([
-        api.listBundles(),
+        api.listBundles({}),
         typeof api.listPlugins === 'function'
           ? api.listPlugins()
           : Promise.resolve({ ok: true, value: [] }),

@@ -1,4 +1,5 @@
 import { logEvent, newTraceparent } from '../observability/index.js';
+import { nativeVersionDetail } from './native-plugin-manager.js';
 
 const statuses = {
   'common.unauthenticated': 401,
@@ -83,6 +84,8 @@ function extractNativeErrorDetail(outcome, thrown) {
   /** @type {string[]} */
   const parts = [];
   const err = outcome?.error ?? thrown;
+  const versionDetail = nativeVersionDetail(err);
+  if (versionDetail) return versionDetail;
   if (typeof err === 'string' && err.trim()) {
     parts.push(err.trim());
   } else if (err && typeof err === 'object') {
