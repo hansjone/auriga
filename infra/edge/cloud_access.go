@@ -134,6 +134,10 @@ func validCloudGrant(s *Session, g *workspacev1.CloudGrant) bool {
 }
 
 func (c *cloudGateway) check(ctx context.Context, s *Session, a cloudAgent) (*workspacev1.CloudGrant, error) {
+	return c.checkGrant(ctx, s, a, 0)
+}
+
+func (c *cloudGateway) checkGrant(ctx context.Context, s *Session, a cloudAgent, catalogRevision int64) (*workspacev1.CloudGrant, error) {
 	if s.TenantID != a.TenantID {
 		return nil, errCloudMissing
 	}
@@ -142,7 +146,7 @@ func (c *cloudGateway) check(ctx context.Context, s *Session, a cloudAgent) (*wo
 		return nil, err
 	}
 	defer cancel()
-	reply, err := c.authority.CheckAccess(call, &workspacev1.CheckAccessRequest{Actor: cloudActor(s), Target: a.target()})
+	reply, err := c.authority.CheckAccess(call, &workspacev1.CheckAccessRequest{Actor: cloudActor(s), Target: a.target(), CatalogRevision: catalogRevision})
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +225,10 @@ func (g *Gateway) cloudSessionValid(s *Session, audience string) bool {
 }
 
 func (g *Gateway) liveCloud(ctx context.Context, b *InstBinding) (*Session, cloudAgent, error) {
+	return g.liveCloudGrant(ctx, b, false)
+}
+
+func (g *Gateway) liveCloudGrant(ctx context.Context, b *InstBinding, catalog bool) (*Session, cloudAgent, error) {
 	var zero cloudAgent
 	if b == nil || b.cloud == nil || b.InstanceID != b.cloud.route(b.AccountID) || !g.Now().Before(b.ExpiresAt) {
 		return nil, zero, ErrSessionNotFound
@@ -239,12 +247,29 @@ func (g *Gateway) liveCloud(ctx context.Context, b *InstBinding) (*Session, clou
 	if a.DeploymentID != b.cloud.agent.DeploymentID {
 		return nil, zero, errCloudMissing
 	}
-	grant, err := g.Cloud.check(ctx, s, a)
+	var revision int64
+	if catalog {
+		if s.Audience != "portal" || b.cloud.revision <= 0 {
+			return nil, zero, errCloudDenied
+		}
+		if !g.Now().Add(time.Minute).Before(s.AccessTokenExpiresAt) {
+			revision = b.cloud.revision
+		}
+	}
+	grant, err := g.Cloud.checkGrant(ctx, s, a, revision)
 	if err != nil {
 		return nil, zero, err
 	}
 	if s.Audience != "admin" && grant.Revision != b.cloud.revision {
 		return nil, zero, errCloudMissing
+	}
+	if catalog {
+		fresh, err := g.boundSession(ctx, b.SessionKey, b.SessionID)
+		if err != nil || !sameSessionBinding(s, fresh) || !g.cloudSessionValid(fresh, "portal") ||
+			!g.Now().Before(fresh.AccessTokenExpiresAt) || !g.Cloud.tickets.hasCloudSession(b) {
+			return nil, zero, ErrSessionNotFound
+		}
+		s = fresh
 	}
 	return s, a, nil
 }

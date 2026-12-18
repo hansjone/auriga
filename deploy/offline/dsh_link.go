@@ -77,6 +77,10 @@ func validDSHPublicKey(value string) bool {
 
 // 目录整体只读挂载，拒绝将其他文件带入实例。传 nil 时仅为启动准备并检查目录。
 func dshEdge(private string, keys []byte) error {
+	return dshLinkPublic(private, keys, nil)
+}
+
+func dshLinkPublic(private string, keys, trust []byte) error {
 	dir := filepath.Join(private, "edge")
 	if err := dshDirectory(private, dir, 0, 0755, true); err != nil {
 		return err
@@ -87,25 +91,45 @@ func dshEdge(private string, keys []byte) error {
 	}
 	const name = "identity-keys.json"
 	target := filepath.Join(dir, name)
-	if len(entries) == 0 {
+	hasKeys, hasTrust := false, false
+	for _, entry := range entries {
+		switch entry.Name() {
+		case name:
+			hasKeys = true
+			raw, err := readDSHFile(target, 0644)
+			if err != nil {
+				return err
+			}
+			existing, err := normalizeDSHKeys(raw)
+			if err != nil || !bytes.Equal(raw, existing) {
+				return errors.New("已有身份公钥文件不规范，拒绝覆盖")
+			}
+			if keys != nil && !bytes.Equal(keys, existing) {
+				return errors.New("此 DSH 数据根已绑定其他身份公钥，拒绝换站或换钥")
+			}
+		case dshTrustName:
+			hasTrust = true
+			old, err := readDSHFile(filepath.Join(dir, dshTrustName), 0644)
+			if err != nil || !validDSHTrust(old) || trust != nil && !bytes.Equal(old, trust) {
+				return errors.New("已有资源验签公钥不规范或与站点不符，拒绝替换")
+			}
+		default:
+			return errors.New("拒绝将含有未知条目的公钥目录挂入 DSH")
+		}
+	}
+	if !hasKeys {
+		if hasTrust {
+			return errors.New("资源公钥目录缺少平台身份绑定，拒绝使用")
+		}
 		if keys == nil {
 			return nil
 		}
-		return publishDSHFile(private, target, keys, 0644)
+		if err := publishDSHFile(private, target, keys, 0644); err != nil {
+			return err
+		}
 	}
-	if len(entries) != 1 || entries[0].Name() != name {
-		return errors.New("拒绝将含有未知条目的公钥目录挂入 DSH")
-	}
-	raw, err := readDSHFile(target, 0644)
-	if err != nil {
-		return err
-	}
-	existing, err := normalizeDSHKeys(raw)
-	if err != nil || !bytes.Equal(raw, existing) {
-		return errors.New("已有身份公钥文件不规范，拒绝覆盖")
-	}
-	if keys != nil && !bytes.Equal(keys, existing) {
-		return errors.New("此 DSH 数据根已绑定其他身份公钥，拒绝换站或换钥")
+	if trust != nil && !hasTrust {
+		return publishDSHFile(private, filepath.Join(dir, dshTrustName), trust, 0644)
 	}
 	return nil
 }

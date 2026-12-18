@@ -81,7 +81,9 @@ site=/srv/container/auriga-test
 - 若只需单向绑定公钥，改用 `./auriga dsh link --data "$data" --identity-keys "$site/config/materials/identity-keys.json"`。成功输出 `{"linked":true}`，不改平台配置。可在之后用 `--site` 对同站点补登记。两个选项互斥。
 - 同一宿主可设置多个独立数据根。每个根下的所有实例共用一组平台公钥。首次绑定会初始化独立目录。独立根只接受同一组公钥重试，文件空白和排列顺序不影响公钥集合的比较。`link` 不支持换站或换钥，不会重启容器或分配访问权限。
 - 使用安装器生成的公开文件（`10001:10001`）或 root 保护的公开副本，不要传入签名私钥。文件须为普通文件，路径不经过符号链接，文件没有硬链接，组和其他用户不可写。JWKS 最多 16 KiB，含 1 至 16 把公钥，每项仅含 `kty=OKP`、`crv=Ed25519`、`alg=EdDSA`、`use=sig`、`kid` 和 `x`。`kid` 采用 1 至 128 个 ASCII 字母、数字或 `._-`，`x` 使用无填充的规范 base64url。公钥与编号均不可重复。
-- 新部署的实例将 `<data>/.auriga-dsh/edge/` 整个目录只读挂入 `/run/auriga/edge`。未绑定时目录为空。绑定后目录里只有规范化的 `identity-keys.json`，兼容的镜像会动态读取该文件。目录和文件分别由 root 以 0755 和 0644 管理。
+- 新部署的实例将 `<data>/.auriga-dsh/edge/` 整个目录只读挂入 `/run/auriga/edge`。未绑定时目录为空。绑定后目录里有规范化的 `identity-keys.json` 和可选的 `resource-trust.json`。目录和文件分别由 root 以 0755 和 0644 管理。
+- 要启用[门户个人市场](../../docs/adr/0025-cloud-dsh-entry.md#门户个人市场)，先部署支持该通道的站点，再用新版 CLI 重做相同的 `dsh link --data "$data" --site "$site"`，最后逐台明确升级客户端。站点已有 `resource-keys/` 时，命令检查其中的 `resource-roots.json`，只导出发布和撤销两把 Ed25519 **公钥**。不挂载站点目录、签发私钥或用户令牌。已有的公钥必须一致。异常文件、缺失的根清单或换钥会使绑定失败。
+- 旧站点尚无 `resource-keys/` 或只执行 `--identity-keys` 时不会补充资源公钥。没有受信公钥时不能验签安装。回退客户端镜像仍使用新版 CLI，旧版 CLI 会拒绝含新公钥文件的目录。不要为回退删除公钥、主目录或授权记录。
 - **旧 CLI 创建的实例需要显式执行下方的 `upgrade` 才会接入。** 绑定、普通启停和同参数重试部署均保留旧实例规格。若本机镜像已经支持网关，使用相同镜像 ID 执行 `upgrade` 也能重建旧容器、补齐只读挂载和环境变量。旧镜像本身不提供 `gateway.sock`，仍须换到支持该入口的镜像。平台侧的入口配置和访问授权另行完成。
 
 ### 启停、升级与回退

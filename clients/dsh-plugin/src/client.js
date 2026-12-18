@@ -312,6 +312,8 @@ window.__ModuleLoader__.load({
       cloudEntryLabel: '访问入口',
       cloudEntryAdmin: '管理台维护',
       cloudEntryPortal: '门户用户',
+      portalCatalogLabel: '个人市场',
+      portalCatalogAccess: '使用门户身份',
       cloudBackAdmin: '返回管理台',
       cloudBackPortal: '返回门户',
       launcherMenu: '账号与设置菜单',
@@ -709,6 +711,8 @@ window.__ModuleLoader__.load({
       cloudEntryLabel: 'Access',
       cloudEntryAdmin: 'Maintenance',
       cloudEntryPortal: 'Portal user',
+      portalCatalogLabel: 'Personal market',
+      portalCatalogAccess: 'Using portal identity',
       cloudBackAdmin: 'Back to admin',
       cloudBackPortal: 'Back to portal',
       launcherMenu: 'Account and settings menu',
@@ -1562,6 +1566,22 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           integrity: panel.integrity,
           connection: body.connection,
           memberResourcesAvailable: body.memberResourcesAvailable === true,
+          portalCatalog:
+            cloudMount() &&
+            body.cloudEntry === 'portal' &&
+            body.mode === 'connect' &&
+            typeof body.portalCatalog?.ownerId === 'string' &&
+            /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+              body.portalCatalog.ownerId,
+            ) &&
+            typeof body.portalCatalog.generation === 'string' &&
+            /^[a-f0-9]{64}$/.test(body.portalCatalog.generation)
+              ? Object.freeze({
+                  ownerId: body.portalCatalog.ownerId,
+                  generation: body.portalCatalog.generation,
+                  portal: true,
+                })
+              : undefined,
           cloudEntry:
             cloudMount() && ['admin', 'portal'].includes(body.cloudEntry)
               ? body.cloudEntry
@@ -3830,6 +3850,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             ? account.catalogGeneration
             : undefined;
         const updateDesktopCatalog = (status) => {
+          if (readyBoot?.portalCatalog) return;
           if (status?.mode === 'managed' || readyBoot?.mode === 'managed')
             return;
           if (
@@ -6612,6 +6633,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         function OverviewHome({
           cloudEntry,
+          portalCatalog,
           shell,
           uac,
           version,
@@ -6674,13 +6696,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             {
               id: 'cloud',
               tone:
-                cloud.label === 'platformConnected'
+                portalCatalog || cloud.label === 'platformConnected'
                   ? 'success'
                   : cloud.label === 'platformDisconnected'
                     ? 'idle'
                     : 'warn',
-              label: t('overviewCloud'),
-              detail: cloudLabel,
+              label: t(portalCatalog ? 'portalCatalogLabel' : 'overviewCloud'),
+              detail: portalCatalog ? t('portalCatalogAccess') : cloudLabel,
             },
             {
               id: 'team',
@@ -7041,14 +7063,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const [connecting, setConnecting] = React.useState(false);
           const inFlight = React.useRef(false);
           const catalogSession =
-            boot?.mode === 'connect' &&
+            boot?.portalCatalog ??
+            (boot?.mode === 'connect' &&
             desktopCatalog &&
             (!shell?.account?.subject ||
               (desktopCatalog.ownerId === shell.account.subject &&
                 desktopCatalog.generation ===
                   catalogGenerationOf(shell.account)))
               ? desktopCatalog
-              : undefined;
+              : undefined);
           const resourcesReady =
             !!boot &&
             boot.source !== 'native' &&
@@ -7056,16 +7079,17 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               (boot.mode === 'connect' &&
                 (!!catalogSession || shell?.loggedIn === true)));
           const managementReady =
-            boot?.mode === 'connect' &&
-            !desktop?.required &&
-            shell?.loggedIn === true &&
-            !shell.statusStale &&
-            !shell.recovering &&
-            !catalogSuspended &&
-            !authRequired &&
-            !shellSignOutFence &&
-            (shell.platform === undefined ||
-              shell.platform === 'authenticated');
+            (!!boot?.portalCatalog && !authRequired) ||
+            (boot?.mode === 'connect' &&
+              !desktop?.required &&
+              shell?.loggedIn === true &&
+              !shell.statusStale &&
+              !shell.recovering &&
+              !catalogSuspended &&
+              !authRequired &&
+              !shellSignOutFence &&
+              (shell.platform === undefined ||
+                shell.platform === 'authenticated'));
           // The signed panel combines native inventory and scoped platform
           // resources. Keep native-only access independent of the cloud gate.
           const unifiedMine = nativeMine && managementReady && !!catalogSession;
@@ -7436,6 +7460,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               'overview',
               h(OverviewHome, {
                 cloudEntry: boot?.cloudEntry,
+                portalCatalog: boot?.portalCatalog,
                 View,
                 loadFailed,
                 shell,

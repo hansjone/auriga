@@ -1633,17 +1633,13 @@ export function catalogService(options) {
               : undefined;
           if (detail && !openMarketVersion(detail, packageId, versionId))
             continue;
-          const declaredName =
+          // An old install receipt describes the previous payload. Filling in
+          // a missing name from it suppresses the panel's manifest lookup and
+          // can misidentify a newer release. Let the panel resolve short rows.
+          const name =
             detail?.manifest?.plugin?.packageName ??
             row.packageName ??
             row.market?.packageName;
-          // Use the host's npm identity without requiring an account receipt.
-          // Only legacy summaries lacking that identity need a receipt hint.
-          const hint =
-            !declaredName && options.home
-              ? upgradeReceipt(packageId)
-              : undefined;
-          const name = declaredName ?? hint?.market?.name ?? hint?.legacy?.name;
           if (!marketPluginName(name)) continue;
           row.packageName = name;
           // Installation is a native fact. Provenance only gates the update below.
@@ -1670,15 +1666,13 @@ export function catalogService(options) {
               : (row.market?.os ?? 'any'),
             localPluginPlatform,
           );
-          const version =
-            detail?.version ??
-            (marketPluginName(declaredName) ? row.market?.version : undefined);
+          const version = detail?.version ?? row.market?.version;
           if (typeof version !== 'string') continue;
           const old = await upgradePrior(
             packageId,
             name,
             version,
-            hint ?? (options.home ? upgradeReceipt(packageId) : undefined),
+            options.home ? upgradeReceipt(packageId) : undefined,
             pathname !== 'packages' && !Array.isArray(value.items),
             snapshot.lookup(name, true) ?? { state: 'unknown' },
           );

@@ -105,7 +105,7 @@ export function authenticate(
       claims.tid !== site.tenantId ||
       !uuid.test(claims.sub) ||
       !uuid.test(claims.sid) ||
-      !['LEASE', 'PROXY'].includes(claims.htm) ||
+      !['LEASE', 'PROXY', 'CATALOG'].includes(claims.htm) ||
       !['admin', 'portal'].includes(claims.mtyp) ||
       !Number.isSafeInteger(claims.iat) ||
       !Number.isSafeInteger(claims.exp) ||
@@ -117,8 +117,10 @@ export function authenticate(
     )
       throw new Error();
     const path = claims.htu.split('/');
+    const catalog = claims.htm === 'CATALOG';
     if (
-      path.length !== 4 ||
+      path.length !== (catalog ? 5 : 4) ||
+      (catalog && (claims.mtyp !== 'portal' || !hex.test(path[4]))) ||
       path[0] !== '' ||
       path[1] !== challenge ||
       !uuid.test(path[2]) ||
@@ -135,6 +137,7 @@ export function authenticate(
       session: claims.sid,
       audience: claims.mtyp,
       operation: claims.htm,
+      ...(catalog ? { nonce: path[4] } : {}),
     };
   } catch {
     throw new Error('Cloud admission rejected');

@@ -4,28 +4,28 @@ const hints: Record<string, [string, string]> = {
     'Shared install needs a trusted guardian. Open DSH via the Auriga desktop launcher, then refresh.',
   ],
   trust_roots_missing: [
-    '签名信任根缺失或不可读。请更新 Auriga，或请管理员检查资源签名配置后刷新。',
-    'Signature trust roots are missing or unreadable. Update Auriga, or ask an admin to check signing config.',
+    '签名信任根缺失或不可读。请管理员检查验签公钥后刷新。',
+    'Cannot read trust roots. Ask an admin to check the public keys, then refresh.',
   ],
   trust_roots_invalid: [
-    '签名信任根配置无效。请联系管理员检查格式、kid 与公钥，修复后刷新。',
-    'Signature trust roots are invalid. Ask an admin to check format, key IDs and public keys, then refresh.',
+    '签名信任根配置无效。请管理员核对公钥、格式与 kid。',
+    'Invalid trust roots. Ask an admin to check keys, format and key IDs.',
   ],
   signature_invalid: [
     '资源签名、摘要、撤销或有效期校验失败。请检查本机时间，并联系管理员重新发布或续签。',
     'Signature, digest, revocation or expiry checks failed. Check your clock and ask an admin to publish or renew.',
   ],
   clock_skew: [
-    '本机系统时钟偏差或发生回拨，导致资源签名时间窗校验失败。请校准系统时间后刷新。',
-    'Local system clock skew or rollback caused signature window verification to fail. Sync your clock and refresh.',
+    '时钟偏差导致验签失败。请校准系统时间后刷新。',
+    'Clock error during verification. Sync the clock and refresh.',
   ],
   trust_root_kid_missing: [
-    '未找到对应的资源签名公钥（kid）。请刷新信任根或更新 Auriga 客户端后重试。',
-    'Matching signing public key (kid) was not found. Refresh trust roots or update Auriga and retry.',
+    '找不到对应的验签公钥（kid）。请更新信任根后重试。',
+    'Missing public key (kid). Update trust roots and retry.',
   ],
   release_expired: [
-    '该资源发布的签名有效期（或 24 小时租约）已过期。请刷新重试，仍失败请联系管理员续签。',
-    'The resource release signature or 24h lease has expired. Refresh and retry, or ask an admin to renew.',
+    '签名或 24 小时租约已过期。请刷新重试，仍失败请管理员续签。',
+    'Signature or 24h lease expired. Refresh or ask an admin to renew.',
   ],
   revocation_expired: [
     '本地吊销列表已过期，无法确认资源安全状态。请刷新信任根与同步状态后重试。',
@@ -40,28 +40,28 @@ const hints: Record<string, [string, string]> = {
     'Version rollback or high-watermark conflict detected. Refresh for the latest version or request downgrade authorization.',
   ],
   local_apply_timeout: [
-    '本机应用资源超时，守护进程或安装器可能仍忙或已卡住。请打开“诊断”查看锁与队列状态，必要时一键修复。',
-    'Local resource apply timed out; the guardian or installer may be busy or stuck. Open Diagnostics to inspect locks/queue or run self-repair.',
+    '安装超时。请在“诊断”中检查锁和队列，必要时使用自修复。',
+    'Install timed out. Check locks and queues in Diagnostics or run self-repair.',
   ],
   platform_unreachable: [
-    '平台不可达。请检查连接后刷新；安装结果以刷新后的本机状态为准。',
-    'Cannot reach the platform. Check the connection, then refresh to confirm local state.',
+    '平台不可达。请检查连接，刷新确认安装状态。',
+    'Cannot reach the platform. Check the connection and refresh.',
   ],
   storage_unavailable: [
     '本机资源目录不可用。请确认可写且为真实本机路径，然后刷新。',
     'Local resource storage is unavailable. Check write access and a real local path, then refresh.',
   ],
   host_busy: [
-    '客户端正在同步共享资源。完成后先确认状态再操作，请勿重复提交安装。',
-    'The client is syncing shared resources. Confirm state after sync before acting; do not resubmit installs.',
+    '资源同步中。请等待同步完成，勿重复安装。',
+    'The client is syncing shared resources. Please wait and do not resubmit installs.',
   ],
   state_conflict: [
     '资源版本或安装状态已变化。请刷新并重新选择精确版本。',
     'The resource version or installation state changed. Refresh and select the exact version again.',
   ],
   runtime_unavailable: [
-    '平台连接尚未就绪。请在设置登录或重连后刷新。',
-    'Platform connection is not ready. Sign in or reconnect in Settings, then refresh.',
+    '平台连接尚未就绪。请重新登录后刷新。',
+    'Platform unavailable. Sign in again and refresh.',
   ],
   installer_unavailable: [
     '本机安装组件尚未就绪。请更新客户端并重新打开 Auriga 后刷新。',
@@ -76,8 +76,8 @@ const hints: Record<string, [string, string]> = {
     'Your account or device is not authorized for resources. Refresh sign-in and retry, or ask an admin.',
   ],
   validation_failed: [
-    '资源数据或请求格式无效。请刷新；仍失败请联系管理员检查版本。',
-    'Resource data or request is invalid. Refresh; if it persists, ask an admin to check versions.',
+    '资源或请求格式无效。请刷新，仍失败请管理员检查版本。',
+    'Resource or request format is invalid. Refresh or ask an admin to check versions.',
   ],
   not_found: [
     '此资源或版本已不可用，请刷新资源市场。',

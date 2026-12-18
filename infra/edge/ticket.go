@@ -212,6 +212,23 @@ func (m *MemoryTicketStore) bind(cloud *cloudAccess, sessionID, sessionKey, acco
 	return &cp, nil
 }
 
+// The lease is admitted before the browser cookie is minted and may serve
+// multiple tabs. A background market request still requires a completed
+// exchange for this exact session, profile and revision.
+func (m *MemoryTicketStore) hasCloudSession(b *InstBinding) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.now().UTC()
+	for _, issued := range m.bindings {
+		if issued.InstanceID == b.InstanceID && issued.SessionID == b.SessionID && issued.SessionKey == b.SessionKey &&
+			issued.AccountID == b.AccountID && issued.TenantID == b.TenantID && issued.cloud != nil && issued.cloud.audience == "portal" &&
+			issued.cloud.revision == b.cloud.revision && now.Before(issued.ExpiresAt) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *MemoryTicketStore) LookupInstance(cookieRaw string) (*InstBinding, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

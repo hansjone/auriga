@@ -297,11 +297,15 @@ func (x *ListAccessResponse) GetGrants() []*CloudGrant {
 }
 
 type CheckAccessRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Actor         *CloudActor            `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
-	Target        *CloudTarget           `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Actor  *CloudActor            `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
+	Target *CloudTarget           `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	// For an active portal market request only. A positive value must match
+	// the live grant. Refresh the existing Edge projection if necessary,
+	// without recording browser activity or returning a token in the RPC.
+	CatalogRevision int64 `protobuf:"varint,3,opt,name=catalog_revision,json=catalogRevision,proto3" json:"catalog_revision,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CheckAccessRequest) Reset() {
@@ -346,6 +350,13 @@ func (x *CheckAccessRequest) GetTarget() *CloudTarget {
 		return x.Target
 	}
 	return nil
+}
+
+func (x *CheckAccessRequest) GetCatalogRevision() int64 {
+	if x != nil {
+		return x.CatalogRevision
+	}
+	return 0
 }
 
 type CheckAccessResponse struct {
@@ -680,10 +691,11 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\x11ListAccessRequest\x125\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\"M\n" +
 	"\x12ListAccessResponse\x127\n" +
-	"\x06grants\x18\x01 \x03(\v2\x1f.auriga.workspace.v1.CloudGrantR\x06grants\"\x85\x01\n" +
+	"\x06grants\x18\x01 \x03(\v2\x1f.auriga.workspace.v1.CloudGrantR\x06grants\"\xb0\x01\n" +
 	"\x12CheckAccessRequest\x125\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\x128\n" +
-	"\x06target\x18\x02 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\"L\n" +
+	"\x06target\x18\x02 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\x12)\n" +
+	"\x10catalog_revision\x18\x03 \x01(\x03R\x0fcatalogRevision\"L\n" +
 	"\x13CheckAccessResponse\x125\n" +
 	"\x05grant\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudGrantR\x05grant\"\xcd\x01\n" +
 	"\x10SetAccessRequest\x125\n" +

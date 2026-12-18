@@ -225,6 +225,30 @@ test(
   },
 );
 
+test('a receipt cannot fill in the npm identity of a short market row', async (t) => {
+  const f = setup(t);
+  const row = { ...f.pack, market: { version: '1.3.0' } };
+  delete row.packageName;
+  await f.service.annotatePluginUpgrades({ items: [row] }, 'packages');
+  assert.equal(row.packageName, undefined);
+  assert.equal(row.upgradeAvailable, undefined);
+  const version = {
+    id: f.versionId,
+    packageId: f.packageId,
+    kind: 'plugin',
+    state: 'published',
+    manifest: f.manifest,
+    version: '1.3.0',
+  };
+  await f.service.annotatePluginUpgrades(
+    version,
+    'packages/' + f.packageId + '/versions/' + f.versionId,
+  );
+  assert.equal(version.packageName, f.manifest.plugin.packageName);
+  assert.equal(version.upgradeAvailable, true);
+  assert.equal(version.upgradeFromVersion, '1.2.0');
+});
+
 test('same-version native install stays visible without update eligibility', async (t) => {
   const f = setup(t, { liveVersion: '1.3.0' });
   await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);

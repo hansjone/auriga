@@ -49,6 +49,28 @@ public final class CloudDshAuthorization {
         });
   }
 
+  CloudGrant check(CheckAccessRequest request, CloudDshGrants grants) {
+    var actor = request.getActor();
+    long revision = request.getCatalogRevision();
+    if (revision == 0) return read(actor, () -> grants.check(actor, request.getTarget()));
+    requireEdge(actor);
+    if (actor.getAudience() != SESSION_AUDIENCE_PORTAL || revision < 0)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return sessions.withSigningKey(
+        () ->
+            store.tx(
+                () -> {
+                  var row = session(actor);
+                  var grant = grants.check(actor, request.getTarget());
+                  if (grant.getRevision() != revision
+                      || !grant.getTarget().equals(request.getTarget())
+                      || !grant.getMemberId().equals(actor.getAccountId()))
+                    throw new AurigaException(CommonErrors.NOT_FOUND);
+                  sessions.refreshCatalogProjection(row);
+                  return grant;
+                }));
+  }
+
   CloudGrant set(SetAccessRequest request, CloudDshGrants grants) {
     var actor = request.getActor();
     requireEdge(actor);

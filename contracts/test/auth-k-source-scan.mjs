@@ -547,6 +547,25 @@ function checkDedicatedBrowserCarrier(files) {
   return true;
 }
 
+function checkPortalCatalog(files, channels) {
+  const file = 'resources/portal-catalog.js';
+  const source = files[file];
+  if (source === undefined) return;
+  const channel = channels.get(file);
+  // Only the reviewed socket adapter may import node:http. No TCP host,
+  // credentials, arbitrary headers or alternative socket selection.
+  if (
+    channel?.channel !== 'cloud-member-catalog-socket' ||
+    channel.transports.join(',') !== 'import:node:http' ||
+    channel.routePatterns.join(',') !== '^/api/resource/v1/catalog/$' ||
+    createHash('sha256')
+      .update(source.replaceAll('\r\n', '\n'))
+      .digest('hex') !==
+      'b9d928876aac16041ced2bfe9827367803503bfd2d0c1f1faa331e8e7df5c2cd'
+  )
+    throw new Error('invalid personal catalog socket adapter');
+}
+
 export function checkPlatformMigration(inventory, operations, sources) {
   if (!['legacy', 'broker'].includes(inventory.migrationState))
     throw new Error('invalid migrationState');
@@ -588,6 +607,7 @@ export function checkPlatformMigration(inventory, operations, sources) {
     }
     channels.set(channel.file, channel);
   }
+  checkPortalCatalog(files, channels);
   for (const [file, source] of Object.entries(files)) {
     const channel = channels.get(file);
     for (const route of routeFeatures(source)) {

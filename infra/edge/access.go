@@ -22,6 +22,7 @@ type accessEntry struct {
 	role, scheme, host string
 	port               int
 	catalogWriteMarker bool
+	cloudCatalog       cloudCatalogIntent
 }
 
 var entryDNSProfile = idna.New(idna.ValidateForRegistration(), idna.VerifyDNSLength(true), idna.Transitional(false))
@@ -219,6 +220,9 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 			e.catalogWriteMarker = len(values) == 1 && values[0] == "1" &&
 				!httpguts.HeaderValuesContainsToken(connection, catalogWriteHeader) &&
 				!httpguts.HeaderValuesContainsToken(connection, "Sec-Fetch-Site")
+		}
+		if role == "portal" && g.Cloud != nil {
+			e.cloudCatalog = readCloudCatalogIntent(r.Header)
 		}
 		var profileProof []string
 		if g.sharedProfileRequest(r) {

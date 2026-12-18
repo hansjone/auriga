@@ -86,6 +86,28 @@ test('independent DSH checks the platform proof for this connection, deployment 
     audience: 'portal',
     operation: 'LEASE',
   });
+  const nonce = 'e'.repeat(64);
+  const catalog = {
+    htm: 'CATALOG',
+    htu: c.htu + '/' + nonce,
+  };
+  const approved = authenticate(proof(catalog), site, challenge, keys, 501);
+  assert.deepEqual(approved, { ...portal, operation: 'CATALOG', nonce });
+  assert.equal(grantID(approved), grantID(portal));
+  for (const bad of [
+    { htm: 'CATALOG' },
+    {
+      ...catalog,
+      mtyp: 'admin',
+      htu: '/' + challenge + '/' + route + '/0/' + nonce,
+    },
+    { ...catalog, htu: c.htu + '/broken' },
+    { ...catalog, htu: catalog.htu + '/extra' },
+    { ...catalog, htm: 'LEASE' },
+    { ...catalog, htm: 'PROXY' },
+  ]) {
+    assert.throws(() => authenticate(proof(bad), site, challenge, keys, 501));
+  }
   const admin = authenticate(
     proof({
       htm: 'PROXY',

@@ -4462,6 +4462,10 @@ export class SkillPanel {
   }
 
   async #settingsSkillsRequest(body?: Record<string, unknown>) {
+    // A cloud client may be mounted below /i/<id>/. Use its scoped fetch and
+    // the very same account/generation fence as an install.
+    if (this.context.catalogSession?.portal)
+      return this.#request('private-skills', body);
     const pageFetch = globalThis.fetch?.bind(globalThis);
     if (!pageFetch) throw new Error('settings_unavailable');
     const response = await pageFetch('/auriga/settings/skills', {
@@ -4551,12 +4555,14 @@ export class SkillPanel {
             name: item.name,
             enabled,
           });
+          const source = data.files?.['SKILL.md'] ?? data.source;
+          if (typeof source !== 'string' || !source) throw new Error('invalid');
           this.privateSubmit = undefined;
           this.#privateEditor = {
             name: item.name,
             enabled,
             revision: data.revision,
-            source: String(data.source ?? ''),
+            source,
           };
           this.render();
         } catch {
@@ -4692,7 +4698,9 @@ export class SkillPanel {
     );
     removeBtn.className = 'secondary resource-card-action';
 
-    actions.append(editBtn, publishBtn, toggleBtn, removeBtn);
+    actions.append(editBtn);
+    if (!this.context.catalogSession?.portal) actions.append(publishBtn);
+    actions.append(toggleBtn, removeBtn);
   }
 
   #renderPrivateSkillEditor(): HTMLElement {

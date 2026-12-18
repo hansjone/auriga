@@ -11,6 +11,7 @@ import {
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { frames, send } from './channel.mjs';
+import { catalogRelay } from './catalog.mjs';
 
 const base = '/home/dsh/maintenance';
 async function localPort() {
@@ -22,7 +23,7 @@ async function localPort() {
   return port;
 }
 
-export async function startWorker(start, member, exit) {
+export async function startWorker(start, member, exit, catalog = false) {
   const port = member ? await localPort() : 7860;
   let home = base;
   if (member) {
@@ -64,6 +65,8 @@ export async function startWorker(start, member, exit) {
     },
     grant: null,
   };
+  const market = dir + '/market.sock';
+  if (member && catalog) worker.catalog = catalogRelay(worker, market, fail);
   const ipc = createServer((client) => {
     client.on('error', () => client.destroy());
     if (closed || control) return client.destroy();
@@ -121,6 +124,7 @@ export async function startWorker(start, member, exit) {
     clearTimeout(readyTimer);
     waiting.reject(new Error('Cloud client unavailable'));
     control?.destroy();
+    worker.catalog?.close();
     ipc.close();
     exit(worker);
     if (!child?.pid || ended) cleanup();
@@ -151,10 +155,16 @@ export async function startWorker(start, member, exit) {
     await once(ipc, 'listening');
     ipc.on('error', fail);
     chmodSync(channel, 0o600);
+    await worker.catalog?.listen();
     child = start(home, patch, {
       AURIGA_CLOUD_CHANNEL: channel,
       AURIGA_CLOUD_PORT: String(port),
       AURIGA_CLOUD_MEMBER: member ? '1' : '0',
+      AURIGA_CLOUD_MARKET: worker.catalog ? market : '',
+      AURIGA_CLOUD_OWNER: member || '',
+      ...(worker.catalog
+        ? { AURIGA_RESOURCE_TRUST_FILE: '/run/auriga/edge/resource-trust.json' }
+        : {}),
     });
     child.once('error', fail);
     child.once('exit', () => {

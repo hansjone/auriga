@@ -63,6 +63,10 @@ message ListAccessResponse {
 message CheckAccessRequest {
   CloudActor actor = 1;
   CloudTarget target = 2;
+  // For an active portal market request only. A positive value must match
+  // the live grant. Refresh the existing Edge projection if necessary,
+  // without recording browser activity or returning a token in the RPC.
+  int64 catalog_revision = 3;
 }
 message CheckAccessResponse {
   CloudGrant grant = 1;

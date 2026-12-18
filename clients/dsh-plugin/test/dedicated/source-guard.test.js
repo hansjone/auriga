@@ -24,6 +24,30 @@ const bridge = 'dedicated/node-bridge.js';
 const profile = 'dedicated/profile.js';
 const check = (sources) => checkPlatformMigration(broker, operations, sources);
 
+test('AUTH-K restricts the Linux portal market to the reviewed private socket', () => {
+  const file = 'resources/portal-catalog.js';
+  const source = files[file];
+  for (const [before, after] of [
+    [
+      '{ socketPath, path, method, headers, signal, agent: false }',
+      '{ host: "example.invalid", path, method, headers, signal }',
+    ],
+    ["platform !== 'linux'", 'false'],
+    ["'idempotency-key',", "'authorization',"],
+    [
+      'const socketPath = sockets.get(runtime)',
+      'const socketPath = options.socketPath',
+    ],
+    ['agent: false', '...options'],
+  ]) {
+    assert.ok(source.includes(before));
+    assert.throws(
+      () => check({ ...files, [file]: source.replace(before, after) }),
+      /personal catalog socket/,
+    );
+  }
+});
+
 test('AUTH-K 独享任务须绑定当前成员、指定轮次与已装配的消息管理器', () => {
   assert.doesNotThrow(() => check(files));
   for (const [file, before, after] of [

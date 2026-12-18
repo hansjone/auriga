@@ -199,6 +199,14 @@
   "checkPolicy": "legacy按文件+规范化字面路由特征比较，允许删除与格式变化；不证明动态拼接/同路径新方法已迁移。broker只放行retainedChannels中精确文件的指定传输与路由；broker固定接缝命名及静态扫描局限见shell-auth-migration.md。D迁移完成后清空calls并切broker，保留通道变更须独审。",
   "retainedChannels": [
     {
+      "file": "resources/portal-catalog.js",
+      "channel": "cloud-member-catalog-socket",
+      "transports": ["import:node:http"],
+      "routePatterns": ["^/api/resource/v1/catalog/$"],
+      "reason": "Linux portal workers use one private market.sock per process. Only the current Edge lease can open a signed reverse channel. The platform destination, credential and permitted catalog operations are controlled by Edge.",
+      "design": "docs/design/auth-shell.zh.md section 4.2.1"
+    },
+    {
       "file": "shared/node-transport.js",
       "channel": "shared-unix-node-relay",
       "transports": ["import:node:http"],

@@ -303,6 +303,9 @@ export function catalogRoutes(options) {
       const owner = req.headers?.['x-auriga-catalog-owner'];
       const generation = req.headers?.['x-auriga-catalog-generation'];
       if (
+        (write &&
+          runtime.catalogSession &&
+          (owner === undefined || generation === undefined)) ||
         (owner !== undefined && owner !== api.who.ownerId) ||
         (generation !== undefined &&
           generation !== runtime.catalogGeneration?.())
@@ -498,13 +501,57 @@ export function catalogRoutes(options) {
         });
       }
       if (!write) return send(404, {});
+      const personal = path === 'private-skills';
+      if (
+        personal &&
+        (!runtime.catalogSession || options.managed || runtime.resourceIdentity)
+      )
+        return send(403, { code: 'common.forbidden' });
+      const limit = personal ? 1048576 : 65536;
       const chunks = [];
       let bytes = 0;
       for await (const chunk of req) {
-        if ((bytes += chunk.length) > 65536) return send(413, {});
+        if ((bytes += chunk.length) > limit) return send(413, {});
         chunks.push(chunk);
       }
-      const input = parseStrictJson(Buffer.concat(chunks));
+      const input = parseStrictJson(
+        Buffer.concat(chunks),
+        false,
+        undefined,
+        personal,
+      );
+      if (personal) {
+        // Member-local only. Never forward skill files or edits to the platform.
+        const home = process.env.DSH_HOME;
+        if (!home) refuse('common.unavailable');
+        if (
+          typeof input?.enabled !== 'boolean' ||
+          typeof input.name !== 'string'
+        )
+          refuse('common.validation_failed');
+        const skills = createPrivateSkills({ home });
+        const fields = ['action', 'enabled', 'name'];
+        api.check();
+        if (input.action === 'read' && exact(input, fields)) {
+          const { files, revision } = await skills.read(
+            input.name,
+            input.enabled,
+          );
+          api.check();
+          return send(200, { source: files['SKILL.md'], revision });
+        }
+        fields.push('revision');
+        if (input.action === 'edit' && typeof input.source === 'string')
+          fields.push('source');
+        else if (!['enable', 'disable', 'remove'].includes(input.action))
+          refuse('common.validation_failed');
+        if (!exact(input, fields) || typeof input.revision !== 'string')
+          refuse('common.validation_failed');
+        await skills.change(input);
+        invalidateInventory();
+        api.check();
+        return send(200, { updated: true });
+      }
       if (path === 'skill-restart') {
         if (options.managed || runtime.resourceIdentity) return send(404, {});
         if (

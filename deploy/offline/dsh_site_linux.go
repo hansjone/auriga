@@ -82,6 +82,10 @@ func registerDSHEdge(o dshOptions, pinned string) error {
 	if err != nil {
 		return err
 	}
+	trust, err := dshSiteResourceTrust(pinned)
+	if err != nil {
+		return err
+	}
 	// 容器安装器只读已受信的本地记录，不能拿待验证的宿主路径作为 helper 挂载。
 	record, err := json.Marshal(struct {
 		SchemaVersion int    `json:"schemaVersion"`
@@ -118,7 +122,7 @@ func registerDSHEdge(o dshOptions, pinned string) error {
 				return err
 			}
 		}
-		if err := dshEdge(private, keys); err != nil {
+		if err := dshLinkPublic(private, keys, trust); err != nil {
 			return err
 		}
 		if fresh {
