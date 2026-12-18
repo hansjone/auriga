@@ -207,6 +207,27 @@ test('production recipe copies the verified offline tool into manifest scope, wh
   );
 });
 
+test('full builds keep the pinned client and tools out of plugin updates', () => {
+  const docker = readFileSync(join(recipe, 'Dockerfile'), 'utf8').replace(
+    /\\\r?\n/g,
+    ' ',
+  );
+  const runtime = docker.split(/^FROM toolchain\r?$/m).at(-1);
+  const layers = runtime.split(/\r?\n/).filter((s) => /^(COPY|RUN) /.test(s));
+  assert.equal(layers.length, 4);
+  for (const [i, name] of ['dsh', 'auriga-tools'].entries()) {
+    const dir = '/opt/' + name;
+    assert.ok(docker.includes('find ' + dir + ' -exec touch -h -d @0'));
+    assert.ok(layers[i].includes('from=build,source=' + dir + ','));
+    assert.ok(layers[i].includes('cp -a '));
+    assert.ok(layers[i].endsWith(' ' + dir + ' && touch -h -d @0 /opt'));
+  }
+  assert.deepEqual(layers.slice(2), [
+    'COPY --from=build /opt/auriga-dsh /opt/auriga-dsh',
+    'COPY --from=build /opt/fixture /opt/fixture',
+  ]);
+});
+
 test('the actual checked full-build context rejects wrong original bytes before any Docker callback', async (t) => {
   const f = fixture(t),
     key = 'AURIGA_REAL_DSH_TOOLING_TARBALL',
