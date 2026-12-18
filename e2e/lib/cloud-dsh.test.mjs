@@ -58,9 +58,12 @@ test('an independent client has to serve the native page after login', async () 
     assert.equal(options.redirect, 'manual');
     if (String(url) === launch) return success();
     assert.equal(options.headers.cookie, 'dsh-auth-client=fixture');
-    return new Response('web', {
-      headers: { 'content-type': 'text/html; charset=utf-8' },
-    });
+    return new Response(
+      '<html><script type="module">__DSH_BOOT__</script></html>',
+      {
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      },
+    );
   });
   assert.deepEqual(requests, [launch, 'http://127.0.0.1:7860/']);
   for (const invalid of [
@@ -78,6 +81,25 @@ test('an independent client has to serve the native page after login', async () 
     checkLogin(launch, async () => new Response(null, { status: 303 })),
     /login failed/,
   );
+  for (const content of [
+    null,
+    '',
+    '<html>login</html>',
+    '<html>platform</html>',
+    '<html>__DSH_BOOT__</html>',
+    '<html><script type="module"></script></html>',
+    '<html><script type="module">__DSH_BOOT__</script></html>' +
+      'x'.repeat(2 ** 20),
+  ]) {
+    await assert.rejects(
+      checkLogin(launch, async (url) =>
+        String(url) === launch
+          ? success()
+          : new Response(content, { headers: { 'content-type': 'text/html' } }),
+      ),
+      /unavailable/,
+    );
+  }
   await assert.rejects(
     checkLogin(launch, async (url) =>
       String(url) === launch
