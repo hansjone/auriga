@@ -63,7 +63,7 @@ function validAgent(agent: CloudAgent, scope: Scope) {
     uuid.test(agent.instanceId) &&
     typeof agent.name === 'string' &&
     agent.name.trim().length > 0 &&
-    agent.name.length <= 128 &&
+    [...agent.name].length <= 128 &&
     (agent.imageId === undefined ||
       (typeof agent.imageId === 'string' &&
         /^sha256:[a-f0-9]{64}$/.test(agent.imageId))) &&
