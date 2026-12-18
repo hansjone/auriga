@@ -2034,7 +2034,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             const result = await ctx.get?.('remote.pluginInventory')?.list();
             if (result?.ok === true) {
               try {
-                const bundles = await getPluginManager()?.listBundles?.();
+                const bundles = await getPluginManager()?.listBundles?.({});
                 if (bundles?.ok === true && Array.isArray(bundles.value))
                   return {
                     ...result.value,
@@ -2071,11 +2071,47 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             'incompatible-version': '此插件与当前 DSH 版本不兼容。',
             'operation-error': 'DSH 报告了插件操作错误。',
           };
+          function nativeVersionDetail(error) {
+            if (
+              error?.code !== 'incompatible-version' ||
+              !Array.isArray(error.incompatible)
+            )
+              return '';
+            const lines = [];
+            for (const issue of error.incompatible) {
+              if (
+                !issue ||
+                typeof issue.runtimeVersion !== 'string' ||
+                !issue.runtimeVersion.trim() ||
+                typeof issue.name !== 'string' ||
+                typeof issue.version !== 'string' ||
+                !issue.requirements ||
+                typeof issue.requirements !== 'object' ||
+                Array.isArray(issue.requirements)
+              )
+                continue;
+              const ranges = Object.entries(issue.requirements)
+                .filter(
+                  ([key, range]) =>
+                    (key === 'engines.dsh' ||
+                      /^@deepseek-ai\/dsh(?:-[\w.-]+)?$/.test(key)) &&
+                    typeof range === 'string' &&
+                    range.trim(),
+                )
+                .map(([key, range]) => `${key} ${range}`);
+              if (ranges.length)
+                lines.push(
+                  `DSH ${issue.runtimeVersion} · ${issue.name}@${issue.version} (${ranges.join(', ')})`,
+                );
+            }
+            return [...new Set(lines)].join('\n').slice(0, 4000);
+          }
           const formatNativeError = (error) => {
             if (error == null || error === '') return undefined;
             if (typeof error === 'string') return error;
             if (typeof error === 'object') {
               const message =
+                nativeVersionDetail(error) ||
                 (typeof error.message === 'string' && error.message.trim()) ||
                 (typeof error.diagnostic === 'string' &&
                   error.diagnostic.trim()) ||
@@ -2122,7 +2158,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               const api = getPluginManager();
               if (!api || typeof api.listBundles !== 'function') return null;
               const [bundlesRes, pluginsRes] = await Promise.all([
-                api.listBundles(),
+                api.listBundles({}),
                 typeof api.listPlugins === 'function'
                   ? api.listPlugins()
                   : Promise.resolve({ ok: true, value: [] }),

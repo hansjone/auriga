@@ -99,7 +99,18 @@ function setup(t, opts = {}) {
         assert.deepEqual(readFileSync(spec.slice(5)), chosen.archive);
         if (opts.nativeFailure)
           return {
-            error: { code: 'incompatible-version' },
+            error: {
+              code: 'incompatible-version',
+              incompatible: [
+                {
+                  name: n,
+                  version: chosen.manifest.version,
+                  runtimeVersion: '0.3.0-rc.3',
+                  requirements: { 'engines.dsh': '>=0.3.0' },
+                },
+              ],
+            },
+            packageResult: { kind: 'unknown' },
             application: 'failed',
           };
         target = {
@@ -393,6 +404,8 @@ test('native failure does not advance release proof or remove prior installation
   const f = setup(t, { nativeFailure: true });
   await assert.rejects(f.service.apply(f.input), {
     code: 'resource.apply_failed',
+    reason: 'plugin_install_incompatible',
+    detail: /DSH 0\.3\.0-rc\.3.*@1\.3\.0.*engines\.dsh >=0\.3\.0/,
   });
   assert.equal(f.calls.length, 1);
   const ledger = JSON.parse(

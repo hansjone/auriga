@@ -454,3 +454,156 @@ it('falls back to live native component errors in the top failure alert when per
     wrapper.findAll('p.native-plugin-error').map((n) => n.text()),
   ).not.toContain('bundle activation error');
 });
+
+async function openLocalPlugin(
+  items: unknown[],
+  name = '@example/a',
+  inventory: Record<string, unknown> = {},
+  manifestName = '@example/a',
+  read?: NativePluginManager['inspect'],
+) {
+  const inspect = vi.fn(
+    read ??
+      (async (name: string) => ({
+        name,
+        version: '1.0.0',
+        enabled: true,
+        installed: true,
+        components: [],
+      })),
+  );
+  const local = {
+    localInventory: { plugins: 'available', skills: 'available' },
+    localResources: [
+      { id: 'plugin:' + name, kind: 'plugin', name, state: 'installed' },
+    ],
+    ...inventory,
+  };
+  const wrapper = mountPanel({
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    catalogSession: { ownerId: id(3), generation: 'generation-1' },
+    nativePluginManager: {
+      inspect,
+      setBundleEnabled: vi.fn(),
+      setPluginEnabled: vi.fn(),
+      removeBundle: vi.fn(),
+    },
+    fetch: async (path) => {
+      if (path === 'catalog/local-inventory') return Response.json(local);
+      if (path === 'catalog/installations')
+        return Response.json({
+          ...local,
+          items,
+          sharedAvailable: true,
+          identity: { ownerId: id(3), tenantId: id(1) },
+        });
+      if (path.includes('/versions?'))
+        return Response.json({
+          items: [versionFor(packA, id(4), manifestName)],
+        });
+      if (path.includes('catalog/packages') && !path.includes('kind=skill'))
+        return Response.json({ items: [packA], total: 1 });
+      return Response.json({ items: [], total: 0 });
+    },
+  });
+  wrappers.push(wrapper);
+  await flushPromises();
+  await openPack(wrapper, 'Plugin A');
+  return { inspect, wrapper };
+}
+
+it.each(['missing', 'error'])(
+  'keeps incompatible version details when native inspect is %s',
+  async (mode) => {
+    const detail = 'DSH 0.3.0-rc.3 · @example/a@1.0.0 (engines.dsh >=0.3.0)';
+    const failed = {
+      ...installation(packA.id, id(4), '@example/a'),
+      pluginObservation: undefined,
+      state: 'failed',
+      pluginFailure: {
+        reason: 'plugin_install_incompatible',
+        stage: 'plugin',
+        detail,
+      },
+    };
+    const { wrapper } = await openLocalPlugin(
+      [failed],
+      '@example/a',
+      { localResources: [] },
+      '@example/a',
+      async () => {
+        if (mode === 'error') throw new Error('inventory unavailable');
+        return null;
+      },
+    );
+    expect(
+      wrapper.get('.native-plugin-status pre.native-plugin-error').text(),
+    ).toBe(detail);
+  },
+);
+
+it.each([
+  { reason: 'missing', items: [] },
+  {
+    reason: 'removed',
+    items: [
+      { ...installation(packA.id, id(4), '@example/a'), state: 'removed' },
+    ],
+  },
+  {
+    reason: 'stale',
+    items: [
+      {
+        ...installation(packA.id, id(4), '@example/a'),
+        pluginObservation: { state: 'not_installed', installed: false },
+      },
+    ],
+  },
+])(
+  'shows read-only native status for an exact local match with a $reason receipt',
+  async ({ items }) => {
+    const { inspect, wrapper } = await openLocalPlugin(items);
+    expect(inspect).toHaveBeenCalledWith('@example/a');
+    expect(wrapper.text()).toContain('v1.0.0');
+    expect(
+      wrapper.findAll(
+        '.native-plugin-uninstall-btn, .native-plugin-status [role="switch"]',
+      ),
+    ).toHaveLength(0);
+  },
+);
+
+it.each([
+  { name: '@other/a' },
+  { name: 'plugin-a' },
+  { name: '@example/a', inventory: { unknownPlugins: ['@example/a'] } },
+  {
+    name: '@example/a',
+    inventory: {
+      localResources: [
+        {
+          id: 'plugin:@example/a',
+          name: '@example/a',
+          kind: 'plugin',
+          state: 'installed',
+          lastKnown: true,
+        },
+      ],
+    },
+  },
+  { name: '@other/a', manifestName: '@other/a' },
+])(
+  'does not infer native status from a stale or ambiguous match %#',
+  async ({ name, inventory, manifestName }) => {
+    const { inspect, wrapper } = await openLocalPlugin(
+      [],
+      name,
+      inventory,
+      manifestName,
+    );
+    expect(inspect).not.toHaveBeenCalled();
+    expect(wrapper.findAll('.native-plugin-status')).toHaveLength(0);
+  },
+);

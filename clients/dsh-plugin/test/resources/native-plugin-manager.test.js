@@ -52,22 +52,63 @@ test('inspect throws when listBundles RPC fails (R1 #4)', async () => {
   await assert.rejects(() => mgr.inspect('@example/a'), /down/);
 });
 
+test('version diagnostics support DSH peers, multiple packages and incomplete reports', () => {
+  const issue = {
+    name: '@example/a',
+    version: '1.0.1',
+    runtimeVersion: '0.3.0-rc.3',
+    requirements: { 'engines.dsh': '^0.3.0' },
+  };
+  const error = {
+    code: 'incompatible-version',
+    diagnostic: 'fallback',
+    incompatible: [
+      null,
+      issue,
+      { ...issue },
+      {
+        ...issue,
+        name: 'plugin-b',
+        requirements: {
+          '@deepseek-ai/dsh': '>=0.3.0',
+          '@deepseek-ai/dsh-llm': '~0.2.2',
+          other: 'unrelated',
+        },
+      },
+    ],
+  };
+  for (const locale of ['zh-CN', 'en']) {
+    const text = formatNativeError(error, locale);
+    assert.equal(text.match(/@example\/a@/g)?.length, 1);
+    assert.match(
+      text,
+      /DSH 0\.3\.0-rc\.3.*@example\/a@1\.0\.1.*engines\.dsh \^0\.3\.0/,
+    );
+    assert.match(text, /plugin-b@1\.0\.1.*dsh >=0\.3\.0.*dsh-llm ~0\.2\.2/);
+    assert.doesNotMatch(text, /unrelated|fallback/);
+  }
+  assert.match(formatNativeError({ ...error, incompatible: [{}] }), /fallback/);
+});
+
 test('inspect keeps declared components without live entryId (R1 #3)', async () => {
   const mgr = createNativePluginManager(() => ({
-    listBundles: async () => ({
-      ok: true,
-      value: [
-        {
-          name: '@example/a',
-          enabled: false,
-          installed: true,
-          error: { code: 'incompatible-version', message: 'too old' },
-          rows: [
-            { rowId: 'row-1', moduleName: '@example/a/main', enabled: false },
-          ],
-        },
-      ],
-    }),
+    listBundles: async (...args) => {
+      assert.deepEqual(args, [{}]);
+      return {
+        ok: true,
+        value: [
+          {
+            name: '@example/a',
+            enabled: false,
+            installed: true,
+            error: { code: 'incompatible-version', message: 'too old' },
+            rows: [
+              { rowId: 'row-1', moduleName: '@example/a/main', enabled: false },
+            ],
+          },
+        ],
+      };
+    },
     listPlugins: async () => ({ ok: true, value: [] }),
   }));
   const bundle = await mgr.inspect('@example/a');
