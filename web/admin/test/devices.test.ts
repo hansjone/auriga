@@ -553,5 +553,18 @@ describe('unified message network', () => {
       .map((el) => el.text());
     expect(versions).toContain('0.3.2');
     expect(versions).toContain('未上报');
+
+    // 通过版本筛选器筛选未上报终端
+    const versionSelect = view
+      .findAllComponents({ name: 'ElSelect' })
+      .filter((c) => c.classes().includes('devices-filter-select'))
+      .at(-1)!;
+    await versionSelect.vm.$emit('update:modelValue', '__unreported__');
+    await versionSelect.vm.$emit('change', '__unreported__');
+    await flushPromises();
+    const filteredVersions = view
+      .findAll('[data-test="device-version"]')
+      .map((el) => el.text());
+    expect(filteredVersions).toEqual(['未上报']);
   });
 });

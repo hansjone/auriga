@@ -784,6 +784,56 @@ it('展示终端版本明细表并支持点击版本芯片与成员搜索筛选'
   wrapper.unmount();
 });
 
+it('版本分布芯片优先采用 desktopReport.clientVersion 与明细保持一致，并支持筛选目标未知状态', async () => {
+  api.get.mockImplementation(async (path: string) =>
+    path.startsWith('/api/iam')
+      ? {
+          items: [
+            {
+              id: 'dev-rep',
+              accountId: 'acc-1',
+              memberName: '赵六',
+              name: '赵六-PC',
+              platform: 'win32/x64',
+              status: 'active',
+              clientVersion: '0.9.0',
+              desktopReport: {
+                clientVersion: '2.1.0',
+                channel: 'stable',
+                reportedAt: '2026-12-10T10:00:00Z',
+              },
+            },
+          ],
+        }
+      : {
+          ...ledger,
+          channels: { beta: body },
+          items: [{ manifest: body, withdrawn: false }],
+        },
+  );
+  const wrapper = view();
+  await flushPromises();
+  const detailSection = wrapper.get('[data-test="device-details"]');
+  const chip = wrapper
+    .findAll('.dist-chip')
+    .find((node) => node.text().includes('2.1.0'))!;
+  expect(chip).toBeDefined();
+  await chip.trigger('click');
+  expect(detailSection.findAll('[data-test="device-detail-row"]')).toHaveLength(
+    1,
+  );
+  expect(detailSection.text()).toContain('赵六');
+
+  await chip.trigger('click');
+  const stateSelect = detailSection.get('select[aria-label="更新状态"]');
+  await stateSelect.setValue('unknown');
+  expect(detailSection.findAll('[data-test="device-detail-row"]')).toHaveLength(
+    1,
+  );
+  expect(detailSection.text()).toContain('目标未知');
+  wrapper.unmount();
+});
+
 it('发行台账支持按平台与渠道筛选，并在超过一页时分页展示', async () => {
   const many = Array.from({ length: 12 }, (_, idx) => ({
     manifest: {

@@ -88,7 +88,10 @@ async function loadMemberDevices(accountId: string) {
     const rank = (d: AdminDevice) =>
       d.online === 'online' ? 0 : d.online === 'offline' ? 1 : 2;
     memberDevices.value = result.items
-      .filter((d) => isField(d) && d.status !== 'revoked')
+      .filter(
+        (d) =>
+          d.accountId === accountId && isField(d) && d.status !== 'revoked',
+      )
       .sort((a, b) => rank(a) - rank(b));
   } catch {
     if (seq !== deviceLoadSeq) return;
@@ -144,6 +147,7 @@ watch(q, () => {
   timer = setTimeout(() => void load(true), 250);
 });
 onBeforeUnmount(() => {
+  deviceLoadSeq++;
   if (timer) globalThis.clearTimeout(timer);
 });
 function setStatus(action: 'enable' | 'disable') {

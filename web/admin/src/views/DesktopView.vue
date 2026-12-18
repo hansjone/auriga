@@ -77,7 +77,10 @@ const distribution = computed(() => {
   const counts = new Map<string, number>();
   for (const device of devices.value ?? []) {
     if (device.status !== 'active') continue;
-    const version = device.clientVersion?.trim() || '';
+    const version =
+      device.desktopReport?.clientVersion?.trim() ||
+      device.clientVersion?.trim() ||
+      '';
     counts.set(version, (counts.get(version) ?? 0) + 1);
   }
   return [...counts].sort(([a], [b]) => a.localeCompare(b));
@@ -199,15 +202,25 @@ watch(
       ledgerPage.value = ledgerPageCount.value;
   },
 );
-watch([ledgerPlatform, ledgerChannel, ledgerStatus, ledgerQuery], () => {
-  ledgerPage.value = 1;
-});
+watch(
+  [
+    ledgerPlatform,
+    ledgerChannel,
+    ledgerStatus,
+    ledgerQuery,
+    () => cleanup.onlyAvailable,
+    () => cleanup.showCleaned,
+  ],
+  () => {
+    ledgerPage.value = 1;
+  },
+);
 
 const UNREPORTED_VERSION = '__unreported__';
 const deviceQuery = ref('');
 const deviceVersionFilter = ref('');
 const deviceStateFilter = ref<
-  '' | 'updated' | 'pending' | 'failed' | 'unreported'
+  '' | 'updated' | 'pending' | 'failed' | 'unknown' | 'unreported'
 >('');
 const devicePage = ref(1);
 const DEVICE_PAGE_SIZE = 10;
@@ -862,8 +875,12 @@ onMounted(async () => {
               }"
               role="button"
               tabindex="0"
+              :aria-pressed="
+                deviceVersionFilter === (version || UNREPORTED_VERSION)
+              "
               @click="toggleVersionFilter(version)"
               @keyup.enter="toggleVersionFilter(version)"
+              @keydown.space.prevent="toggleVersionFilter(version)"
             >
               <dt>{{ version || t('desktopUnreported') }}</dt>
               <dd>{{ t('desktopDeviceCount', { count }) }}</dd>
@@ -924,6 +941,9 @@ onMounted(async () => {
                   </option>
                   <option value="failed">
                     {{ t('desktopDeviceStatusFailed') }}
+                  </option>
+                  <option value="unknown">
+                    {{ t('desktopDeviceStatusUnknown') }}
                   </option>
                   <option value="unreported">
                     {{ t('desktopDeviceStatusUnreported') }}
@@ -1093,7 +1113,10 @@ onMounted(async () => {
         <p v-if="!items.length" class="muted">{{ t('desktopEmpty') }}</p>
         <template v-else>
           <VersionCleanupBar :model="cleanup" desktop />
-          <p v-if="!filteredLedgerItems.length" class="muted">
+          <p
+            v-if="!filteredLedgerItems.length && visibleItems.length"
+            class="muted"
+          >
             {{ t('desktopLedgerEmptyFilter') }}
           </p>
           <div v-else class="release-list">

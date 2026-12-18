@@ -79,6 +79,15 @@ describe('MembersView', () => {
           clientVersion: '0.0.1',
           endpointType: 'field',
         },
+        {
+          id: 'dev-other',
+          accountId: 'member-other',
+          name: 'Other-PC',
+          status: 'active',
+          online: 'online',
+          clientVersion: '0.2.5',
+          endpointType: 'field',
+        },
       ] as Awaited<ReturnType<typeof devicesApi.list>>['items'],
     });
     const wrapper = mount(MembersView, {
@@ -102,6 +111,68 @@ describe('MembersView', () => {
     expect(terminals?.textContent).toContain('Alice-PC');
     expect(terminals?.textContent).toContain('0.2.5');
     expect(terminals?.textContent).not.toContain('Revoked-PC');
+    expect(terminals?.textContent).not.toContain('Other-PC');
+    wrapper.unmount();
+  });
+
+  it('does not query member devices without iam.network.manage permission', async () => {
+    vi.spyOn(adminApi, 'member').mockResolvedValue({
+      id: 'member-1',
+      displayName: 'Alice',
+      email: 'alice@example.com',
+      memberType: 'member',
+      status: 'active',
+      roleKeys: ['member'],
+      groupIds: [],
+      createdAt: '2026-10-01T00:00:00Z',
+    } as Awaited<ReturnType<typeof adminApi.member>>);
+    const listDevices = vi.spyOn(devicesApi, 'list');
+    const wrapper = mount(MembersView, {
+      attachTo: document.body,
+      global: {
+        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
+        stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+      },
+    });
+    await flushPromises();
+    await wrapper.find('.org-link-btn').trigger('click');
+    await flushPromises();
+    expect(listDevices).not.toHaveBeenCalled();
+    expect(
+      document.body.querySelector('[data-test="member-terminals"]'),
+    ).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('shows graceful error when loading member terminals fails', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['org.members.read', 'iam.network.manage'],
+    } as Awaited<ReturnType<typeof adminApi.membership>>);
+    vi.spyOn(adminApi, 'member').mockResolvedValue({
+      id: 'member-1',
+      displayName: 'Alice',
+      email: 'alice@example.com',
+      memberType: 'member',
+      status: 'active',
+      roleKeys: ['member'],
+      groupIds: [],
+      createdAt: '2026-10-01T00:00:00Z',
+    } as Awaited<ReturnType<typeof adminApi.member>>);
+    vi.spyOn(devicesApi, 'list').mockRejectedValue(new Error('network error'));
+    const wrapper = mount(MembersView, {
+      attachTo: document.body,
+      global: {
+        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
+        stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+      },
+    });
+    await flushPromises();
+    await wrapper.find('.org-link-btn').trigger('click');
+    await flushPromises();
+    const terminals = document.body.querySelector(
+      '[data-test="member-terminals"]',
+    );
+    expect(terminals?.textContent).toContain('暂时无法读取该成员的终端信息');
     wrapper.unmount();
   });
 });
