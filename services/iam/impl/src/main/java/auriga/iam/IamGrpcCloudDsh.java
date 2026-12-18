@@ -44,6 +44,14 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
 
   @Override
   @AuthenticatedOnly
+  public void setSharing(SetSharingRequest request, StreamObserver<SetSharingResponse> observer) {
+    observer.onNext(
+        SetSharingResponse.newBuilder().setGrant(auth.setSharing(request, grants)).build());
+    observer.onCompleted();
+  }
+
+  @Override
+  @AuthenticatedOnly
   public void taskIdentity(
       TaskIdentityRequest request, StreamObserver<TaskIdentityResponse> observer) {
     observer.onNext(auth.taskIdentity(request, grants));

@@ -40,7 +40,12 @@ class PlatformCloudDshConfigurationTest {
               assertNull(ctx.getStartupFailure());
               var grpc = ctx.getBean(IamGrpcCloudDsh.class);
               GrpcAuthorizationCheck.verify(List.of(grpc), Set.of());
-              assertEquals(4, grpc.bindService().getMethods().size());
+              assertEquals(
+                  List.of("CheckAccess", "ListAccess", "SetAccess", "SetSharing", "TaskIdentity"),
+                  grpc.bindService().getMethods().stream()
+                      .map(method -> method.getMethodDescriptor().getBareMethodName())
+                      .sorted()
+                      .toList());
             });
   }
 

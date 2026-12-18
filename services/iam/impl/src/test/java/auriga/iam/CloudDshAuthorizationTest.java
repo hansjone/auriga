@@ -287,6 +287,45 @@ class CloudDshAuthorizationTest {
   }
 
   @Test
+  void sharingChangesRequireTheSameLiveMaintenanceAuthorityAsPersonalAssignment() {
+    var add =
+        SetSharingRequest.newBuilder()
+            .setActor(admin.toBuilder().setSupportsShared(true))
+            .setTarget(target)
+            .setExpectedRevision(1)
+            .setAddMemberId(recipient)
+            .build();
+    var remove = add.toBuilder().setRemoveMemberId(recipient).build();
+    var toggle = add.toBuilder().setMultiUser(true).build();
+    when(grants.setSharing(any())).thenReturn(CloudGrant.newBuilder().setTarget(target).build());
+    as(
+        edge,
+        () -> {
+          denied(
+              CommonErrors.FORBIDDEN,
+              () -> grpc.setSharing(add.toBuilder().setActor(portal).build(), observer()));
+          session.put("audience", "admin");
+          session.put("stepUpAt", now.minusSeconds(600).toString());
+          denied(CommonErrors.STEP_UP_REQUIRED, () -> grpc.setSharing(toggle, observer()));
+          session.put("stepUpAt", now.minusSeconds(599).toString());
+          grpc.setSharing(toggle, observer());
+          var assigned = Json.object("id", recipient, "status", "disabled");
+          when(store.get("account", recipient, false)).thenReturn(assigned);
+          denied(CommonErrors.NOT_FOUND, () -> grpc.setSharing(add, observer()));
+          grpc.setSharing(remove, observer());
+          assigned.put("status", "active");
+          grpc.setSharing(add, observer());
+          when(permissions.resolve(tenant, account, "admin"))
+              .thenReturn(Set.of("workspace.placements.read"));
+          denied(CommonErrors.FORBIDDEN, () -> grpc.setSharing(remove, observer()));
+          verify(grants).setSharing(toggle);
+          verify(grants).setSharing(remove);
+          verify(grants).setSharing(add);
+          verify(grants, times(3)).setSharing(any());
+        });
+  }
+
+  @Test
   void ordinaryIdentityIsExplicitlyAbsentAndExpiresAtTheEarliestDeadline() {
     as(
         edge,

@@ -115,6 +115,33 @@ class CloudDshCombinedPostgresTest {
     assertEquals(
         CommonErrors.NOT_FOUND,
         assertThrows(AurigaException.class, () -> auth.taskIdentity(task, grants)).errorCode());
+    var share =
+        SetSharingRequest.newBuilder()
+            .setActor(admin.toBuilder().setSupportsShared(true))
+            .setTarget(target)
+            .setExpectedRevision(2);
+    assertEquals(3, auth.setSharing(share.setMultiUser(true).build(), grants).getRevision());
+    assertEquals(
+        4,
+        auth.setSharing(
+                share.setExpectedRevision(3).setAddMemberId(portal.getAccountId()).build(), grants)
+            .getRevision());
+    var sharedTask =
+        task.toBuilder()
+            .setActor(portal.toBuilder().setSupportsShared(true))
+            .setRevision(4)
+            .build();
+    assertTrue(next.equals(auth.taskIdentity(sharedTask, grants).getToken()));
+    assertEquals(
+        5,
+        auth.setSharing(
+                share.setExpectedRevision(4).setRemoveMemberId(portal.getAccountId()).build(),
+                grants)
+            .getRevision());
+    assertEquals(
+        CommonErrors.NOT_FOUND,
+        assertThrows(AurigaException.class, () -> auth.taskIdentity(sharedTask, grants))
+            .errorCode());
     iam.tx(
         () -> {
           var row = iam.byId("uac_credential", credential, true);
@@ -132,7 +159,7 @@ class CloudDshCombinedPostgresTest {
                     "SELECT envelope FROM outbox_event WHERE tenant_id=? AND event_type='audit.recorded'",
                     String.class,
                     tenant));
-    assertEquals(5, records.size());
+    assertEquals(9, records.size());
     assertTrue(
         records.stream()
             .noneMatch(r -> r.contains(first) || r.contains(next) || r.contains("alice")));
