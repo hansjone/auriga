@@ -3288,7 +3288,7 @@ function pluginUpgradeFixture() {
   return { pack, version, previous, row };
 }
 
-it.each(['list', 'detail', 'after viewing history'] as const)(
+it.each(['list', 'detail', 'delayed detail', 'after viewing history'] as const)(
   'uses a single native upgrade transaction and progress from %s',
   async (surface) => {
     const { pack, version, previous, row } = pluginUpgradeFixture();
@@ -3300,6 +3300,15 @@ it.each(['list', 'detail', 'after viewing history'] as const)(
     const select = vi.fn<(input: unknown) => Promise<Response>>(
       () => actionResponse,
     );
+    let releaseOldRead!: () => void;
+    const oldRead = new Promise<void>((resolve) => {
+      releaseOldRead = resolve;
+    });
+    const inspect = vi.fn(async (name: string) => {
+      const version = installation.pluginObservation.version;
+      if (surface === 'delayed detail' && version === '1.0.0') await oldRead;
+      return { name, installed: true, enabled: false, version, components: [] };
+    });
     const fetch = async (path: string, init?: RequestInit) => {
       if (path === 'catalog/installations')
         return json({ identity: desktopOwner, items: [installation] });
@@ -3313,11 +3322,19 @@ it.each(['list', 'detail', 'after viewing history'] as const)(
     };
     const w = await render('plugin', fetch, {
       catalogSession: { ownerId: desktopOwner.ownerId },
+      nativePluginManager: {
+        inspect,
+        setBundleEnabled: vi.fn(),
+        setPluginEnabled: vi.fn(),
+        removeBundle: vi.fn(),
+      },
     });
     expect(w.find('.resource-update-help').exists()).toBe(false);
     if (surface !== 'list') {
       await w.get('.resource-card').trigger('click');
       await flushPromises();
+      if (surface === 'delayed detail') expect(inspect).toHaveBeenCalled();
+      else expect(w.get('.native-plugin-version').text()).toBe('v1.0.0');
     }
     if (surface === 'after viewing history') {
       await click(w, 'Versions');
@@ -3378,6 +3395,12 @@ it.each(['list', 'detail', 'after viewing history'] as const)(
     );
     expect(w.findAll('button').some((b) => b.text() === 'Update')).toBe(false);
     expect(select).toHaveBeenCalledTimes(1);
+    if (surface === 'detail' || surface === 'delayed detail') {
+      expect(w.get('.native-plugin-version').text()).toBe('v2.0.0');
+      releaseOldRead();
+      await flushPromises();
+      expect(w.get('.native-plugin-version').text()).toBe('v2.0.0');
+    }
   },
 );
 

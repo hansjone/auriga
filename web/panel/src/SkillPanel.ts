@@ -110,9 +110,13 @@ export class SkillPanel {
   #versions: Version[] = [];
   #selected?: Package;
   #detailTab: 'status' | 'overview' | 'versions' = 'overview';
+  // undefined while reading, null after an empty or failed inspection.
   #nativeBundle?: NativePluginBundle | null;
-  #nativeBundlePackageName?: string;
-  #nativeBundleLoading = false;
+  #nativeRead?: {
+    name: string;
+    row?: Installation;
+    inventory?: DesktopCatalog['nativeInventory'];
+  };
   #nativeBundleBusy = false;
   #nativeBundleError = '';
   #nativeBundleNotice = '';
@@ -1407,8 +1411,6 @@ export class SkillPanel {
         : pkgName
           ? 'status'
           : 'overview';
-      if (this.#detailTab === 'status' && pkgName)
-        void this.#loadNativeBundle(pkgName);
     };
     this.#detailVersionError = undefined;
     this.#failedVersionCursor = undefined;
@@ -3347,41 +3349,35 @@ export class SkillPanel {
   #resetNativeBundleState() {
     this.#nativeActionSeq += 1;
     this.#nativeBundle = undefined;
-    this.#nativeBundlePackageName = undefined;
-    this.#nativeBundleLoading = false;
+    this.#nativeRead = undefined;
     this.#nativeBundleBusy = false;
     this.#nativeBundleError = '';
     this.#nativeBundleNotice = '';
   }
 
-  async #loadNativeBundle(packageName: string) {
+  async #loadNativeBundle(name: string, render = true) {
     const api = this.context?.nativePluginManager;
-    if (!api) return;
     const packId = this.#selected?.id;
+    if (!api || !packId) return;
     const seq = this.#nativeActionSeq;
-    if (this.#nativeBundlePackageName !== packageName)
-      this.#nativeBundle = undefined;
-    this.#nativeBundlePackageName = packageName;
-    this.#nativeBundleLoading = true;
+    const read = (this.#nativeRead = {
+      name,
+      row: this.#installation(packId),
+      inventory: this.desktop?.nativeInventory,
+    });
+    const current = () =>
+      this.#nativeRead === read &&
+      this.#nativeActionSeq === seq &&
+      this.#selected?.id === packId;
+    this.#nativeBundle = undefined;
     this.#nativeBundleError = '';
-    this.render();
+    if (render) this.render();
     try {
-      const bundle = await api.inspect(packageName);
-      if (
-        this.#nativeActionSeq !== seq ||
-        this.#selected?.id !== packId ||
-        this.#nativeBundlePackageName !== packageName
-      )
-        return;
-      this.#nativeBundle = bundle;
+      const bundle = await api.inspect(name);
+      if (current()) this.#nativeBundle = bundle ?? null;
     } catch (error) {
-      if (
-        this.#nativeActionSeq !== seq ||
-        this.#selected?.id !== packId ||
-        this.#nativeBundlePackageName !== packageName
-      )
-        return;
-      this.#nativeBundle = undefined;
+      if (!current()) return;
+      this.#nativeBundle = null;
       this.#nativeBundleError =
         error instanceof Error
           ? error.message
@@ -3390,13 +3386,7 @@ export class SkillPanel {
               'Failed to load native plugin status',
             );
     } finally {
-      if (
-        this.#nativeActionSeq === seq &&
-        this.#nativeBundlePackageName === packageName
-      ) {
-        this.#nativeBundleLoading = false;
-        this.render();
-      }
+      if (current()) this.render();
     }
   }
 
@@ -3436,7 +3426,6 @@ export class SkillPanel {
             return;
         }
         this.#nativeBundle = null;
-        this.#nativeBundlePackageName = packageName;
         this.#detailTab = 'overview';
         this.#notice = result?.restartRequired
           ? this.#text(
@@ -3491,10 +3480,26 @@ export class SkillPanel {
 
   #detailNativeStatus(pack: Package, pkgName: string) {
     const wrap = element('div', undefined, 'native-plugin-status');
-    if (this.#nativeBundlePackageName !== pkgName) {
-      void this.#loadNativeBundle(pkgName);
-    }
-    if (this.#nativeBundleLoading && !this.#nativeBundle) {
+    // Installation results and inventory scans replace immutable snapshots.
+    // A same-name upgrade must invalidate the old version and components too.
+    const installedRow = this.#installation(pack.id);
+    const read = this.#nativeRead;
+    if (
+      read?.name !== pkgName ||
+      read.row !== installedRow ||
+      read.inventory !== this.desktop?.nativeInventory
+    )
+      void this.#loadNativeBundle(pkgName, false);
+    const bundle = this.#nativeBundle;
+    // A rejected first install can have a diagnostic but no bundle to inspect.
+    this.#pluginFailure(
+      wrap,
+      installedRow,
+      pack.id,
+      undefined,
+      this.#nativeBundleErrors(bundle),
+    );
+    if (bundle === undefined) {
       wrap.append(
         element(
           'p',
@@ -3507,7 +3512,6 @@ export class SkillPanel {
       );
       return wrap;
     }
-    const bundle = this.#nativeBundle;
     const error = this.#nativeBundleError;
     if (error || !bundle) {
       const empty = element('div', undefined, 'native-plugin-empty');
@@ -3534,33 +3538,18 @@ export class SkillPanel {
         element('p', this.#nativeBundleNotice, 'native-plugin-notice'),
       );
     }
-    const installedRow = this.#installation(pack.id);
-    const bundleErrorDetail = this.#nativeBundleErrors(bundle);
-    const localActionError = this.#pluginActionErrors.get(pack.id);
-    const hasActiveLocalFailure =
-      Boolean(localActionError) &&
+    const failure = installedRow?.pluginFailure;
+    const message = bundle.error?.trim();
+    if (
+      message &&
+      !this.#pluginActionErrors.has(pack.id) &&
       !(
-        installedRow &&
-        installedRow.state === 'applied' &&
-        installedRow.resource.identity.versionId === localActionError?.versionId
-      );
-    const failureCoversBundleError =
-      Boolean(bundle.error?.trim()) &&
-      ((installedRow?.state === 'failed' &&
-        Boolean(installedRow.pluginFailure) &&
-        (!installedRow.pluginFailure?.detail?.trim() ||
-          installedRow.pluginFailure.detail.includes(bundle.error!.trim()))) ||
-        hasActiveLocalFailure);
-    if (bundle.error && !failureCoversBundleError) {
-      wrap.append(element('p', bundle.error, 'native-plugin-error'));
-    }
-    this.#pluginFailure(
-      wrap,
-      installedRow,
-      pack.id,
-      undefined,
-      bundleErrorDetail,
-    );
+        failure &&
+        (installedRow.state === 'failed' || installedRow.lastInstallFailed) &&
+        (!failure.detail?.trim() || failure.detail.includes(message))
+      )
+    )
+      wrap.append(element('p', message, 'native-plugin-error'));
 
     // Native discovery alone must not grant management actions.
     const api = this.#hasNativeReceipt(installedRow)
@@ -3782,7 +3771,7 @@ export class SkillPanel {
         if (this.#detailTab === id) return;
         this.#dismissNotice();
         this.#detailTab = id;
-        if (id === 'status' && pkgName) void this.#loadNativeBundle(pkgName);
+        if (id === 'status') this.#nativeRead = undefined;
         this.render();
       };
       tabs.append(tab);

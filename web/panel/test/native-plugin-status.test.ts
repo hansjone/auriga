@@ -460,14 +460,18 @@ async function openLocalPlugin(
   name = '@example/a',
   inventory: Record<string, unknown> = {},
   manifestName = '@example/a',
+  read?: NativePluginManager['inspect'],
 ) {
-  const inspect = vi.fn(async (name: string) => ({
-    name,
-    version: '1.0.0',
-    enabled: true,
-    installed: true,
-    components: [],
-  }));
+  const inspect = vi.fn(
+    read ??
+      (async (name: string) => ({
+        name,
+        version: '1.0.0',
+        enabled: true,
+        installed: true,
+        components: [],
+      })),
+  );
   const local = {
     localInventory: { plugins: 'available', skills: 'available' },
     localResources: [
@@ -509,6 +513,36 @@ async function openLocalPlugin(
   await openPack(wrapper, 'Plugin A');
   return { inspect, wrapper };
 }
+
+it.each(['missing', 'error'])(
+  'keeps incompatible version details when native inspect is %s',
+  async (mode) => {
+    const detail = 'DSH 0.3.0-rc.3 · @example/a@1.0.0 (engines.dsh >=0.3.0)';
+    const failed = {
+      ...installation(packA.id, id(4), '@example/a'),
+      pluginObservation: undefined,
+      state: 'failed',
+      pluginFailure: {
+        reason: 'plugin_install_incompatible',
+        stage: 'plugin',
+        detail,
+      },
+    };
+    const { wrapper } = await openLocalPlugin(
+      [failed],
+      '@example/a',
+      { localResources: [] },
+      '@example/a',
+      async () => {
+        if (mode === 'error') throw new Error('inventory unavailable');
+        return null;
+      },
+    );
+    expect(
+      wrapper.get('.native-plugin-status pre.native-plugin-error').text(),
+    ).toBe(detail);
+  },
+);
 
 it.each([
   { reason: 'missing', items: [] },
