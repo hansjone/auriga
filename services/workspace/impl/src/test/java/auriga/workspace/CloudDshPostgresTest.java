@@ -213,6 +213,44 @@ class CloudDshPostgresTest {
   }
 
   @Test
+  void previousPlatformCannotReportARevocationWhileTheSharedListSurvives() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          grants.setSharing(sharing(0).setMultiUser(true).build());
+          assertEquals(0, previousAssignment(1, bob));
+          var active = grants.setSharing(sharing(1).setAddMemberId(alice.getAccountId()).build());
+          assertEquals(0, previousAssignment(2, null));
+          assertEquals(0, previousAssignment(2, bob));
+          assertEquals(active, grants.check(admin, target));
+          assertEquals(2, grants.check(shared(alice), target).getRevision());
+          hidden(() -> grants.check(shared(bob), target));
+          grants.setSharing(sharing(2).setMultiUser(false).build());
+          hidden(() -> grants.check(shared(alice), target));
+          assertEquals(1, previousAssignment(3, bob));
+          assertEquals(4, grants.check(bob, target).getRevision());
+          assertEquals(1, previousAssignment(4, null));
+          hidden(() -> grants.check(bob, target));
+        });
+  }
+
+  // Exact UPDATE used by the previous platform, which knows only member_id.
+  private int previousAssignment(long revision, CloudActor recipient) {
+    return store.tx(
+        () ->
+            store.jdbc.update(
+                """
+        UPDATE cloud_dsh_grant SET member_id=?,revision=revision+1
+        WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND revision=?
+        """,
+                recipient == null ? null : UUID.fromString(recipient.getAccountId()),
+                tenant,
+                UUID.fromString(target.getInstanceId()),
+                target.getDeploymentId(),
+                revision));
+  }
+
+  @Test
   void modeChangesAreExplicitAndDisabledMembersCanBeRemoved() {
     TenantContext.run(
         tenant,
