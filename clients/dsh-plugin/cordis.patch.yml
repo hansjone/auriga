@@ -14,6 +14,10 @@
 - id: ui-settings-account
   disabled: true
 
+# Notifications require accountUi, provided by ui-settings-account.
+- id: ui-account-notifications
+  disabled: true
+
 - id: ui-settings-models
   config:
     credentialOnboarding: false

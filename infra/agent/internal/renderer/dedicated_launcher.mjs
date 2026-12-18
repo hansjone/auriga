@@ -34,6 +34,7 @@ export function dedicatedDispatcher({ Agent, Pool, EnvHttpProxyAgent }, env) {
 
 const clientOnboardingSettings = new Set([
   'ui-settings-account',
+  'ui-account-notifications',
   'ui-settings-models',
   'ui-settings-general',
 ]);

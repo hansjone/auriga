@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 const source = fileURLToPath(new URL('../', import.meta.url));
 test('package declares an installable root bundle and separate library/client exports', async () => {
@@ -20,6 +21,16 @@ test('package declares an installable root bundle and separate library/client ex
     await readFile(join(source, 'cordis.patch.yml'), 'utf8'),
     /name: auriga-dsh\s/,
   );
+});
+
+test('Auriga disables the native account UI and its notification consumer together', async () => {
+  const patches = parse(
+    await readFile(join(source, 'cordis.patch.yml'), 'utf8'),
+  );
+  for (const id of ['ui-settings-account', 'ui-account-notifications']) {
+    const patch = patches.findLast((entry) => entry.id === id);
+    assert.equal(patch?.disabled, true, id);
+  }
 });
 
 test(
