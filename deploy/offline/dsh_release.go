@@ -35,7 +35,7 @@ func (s dshState) reconcileRelease(publish bool) (bool, error) {
 	if !missing && (s.Previous == nil || !bytes.Equal(old, s.releaseRecord(s.Previous))) {
 		return false, errors.New("实例 release.json 与私有登记不符，拒绝覆盖")
 	}
-	if err := publishDSHFile(filepath.Join(s.Data, ".auriga-dsh"), target, want); err != nil {
+	if err := publishDSHFile(filepath.Join(s.Data, ".auriga-dsh"), target, want, 0644); err != nil {
 		return false, fmt.Errorf("镜像已确认但发布 release.json 失败，请检查 status 并用 start 重试对账：%w", err)
 	}
 	return true, nil

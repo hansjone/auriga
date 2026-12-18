@@ -112,6 +112,50 @@ shared_compose_needs_ready() {
   case "$_shared_command" in config|ps|logs|stop|down|kill|rm|images|ls|version) return 1 ;; *) return 0 ;; esac
 }
 
+cloud_agents_present() {
+  [ -e "$AURIGA_DATA_ROOT/config/cloud-agents.json" ] || [ -L "$AURIGA_DATA_ROOT/config/cloud-agents.json" ]
+}
+
+# Only the trusted bootstrap can select a root. Never interpolate a stack.env
+# setting, accept a Compose fragment, or give the installer the DSH data tree.
+write_cloud_agents_override() {
+  _cloud_root=$1
+  case "$_cloud_root" in
+    /|*/|*//*|*/./*|*/../*|*/.|*/..|*'$'*|*"'"*|*:*|*'\'*|*[[:space:][:cntrl:]]*)
+      die 'invalid privileged cloud agent path' ;;
+    /*) ;;
+    *) die 'missing or rejected cloud agent registration' ;;
+  esac
+  # Host root can recheck the physical source. A normal installer operator
+  # cannot traverse the root-only DSH directory and uses the checked decision.
+  if [ "$(id -u)" = 0 ]; then
+    for _cloud_dir in "$_cloud_root" "$_cloud_root/.auriga-dsh" "$_cloud_root/.auriga-dsh/edge" "$_cloud_root/access"; do
+      case "$_cloud_dir" in
+        "$_cloud_root"| "$_cloud_root/.auriga-dsh") _cloud_mode=700 ;;
+        *) _cloud_mode=755 ;;
+      esac
+      [ -d "$_cloud_dir" ] && [ "$(readlink -f -- "$_cloud_dir")" = "$_cloud_dir" ] &&
+        [ "$(stat -c '%u:%g:%a' "$_cloud_dir")" = "0:0:$_cloud_mode" ] || die 'unprotected cloud agent directory'
+    done
+    _cloud_key="$_cloud_root/.auriga-dsh/edge/identity-keys.json"
+    [ -f "$_cloud_key" ] && [ ! -L "$_cloud_key" ] && [ "$(stat -c '%u:%g:%a:%h' "$_cloud_key")" = 0:0:644:1 ] ||
+      die 'missing or unprotected cloud agent link'
+  fi
+  cat <<EOF
+services:
+  edge:
+    environment:
+      AURIGA_CLOUD_AGENTS: '1'
+    volumes:
+      - type: bind
+        source: '$_cloud_root/access'
+        target: /run/auriga-cloud
+        read_only: true
+        bind:
+          create_host_path: false
+EOF
+}
+
 write_shared_override() {
   _shared_path=$1
   _shared_prepare=${2:-}
@@ -667,6 +711,11 @@ run_compose() (
   _cc=$(compose_cmd)
   _runtime_private=$(installer_private_dir runtime-compose)
   trap 'rm -rf -- "$_runtime_private"' EXIT
+  if cloud_agents_present && ! shared_compose_stopping "$@"; then
+    _cloud_root=$("$(bootstrap_binary)" cloud-agents "$AURIGA_DATA_ROOT") || die 'cloud agent registration rejected'
+    write_cloud_agents_override "$_cloud_root" >"$_runtime_private/cloud-agents.yml"
+    set -- -f "$_runtime_private/cloud-agents.yml" "$@"
+  fi
   _collab=0
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" != 1 ] && [ -f "$AURIGA_DATA_ROOT/config/collab-source/activation.receipt" ]; then
     _collab=1
@@ -768,6 +817,16 @@ services:
         required: true
 EOF
   _cc=$(compose_cmd)
+  if ! shared_compose_stopping "$@"; then
+    if cloud_agents_present; then
+      [ -s "$_private/cloud-agents.path" ] || die 'missing privileged cloud agent decision'
+      _cloud_root=$(cat "$_private/cloud-agents.path")
+      write_cloud_agents_override "$_cloud_root" >"$_private/cloud-agents.yml"
+      set -- -f "$_private/cloud-agents.yml" "$@"
+    elif [ -s "$_private/cloud-agents.path" ]; then
+      die 'cloud agent registration changed during export'
+    fi
+  fi
   _shared_path=$(cat "$_private/shared.path")
   _shared_ready=$(cat "$_private/shared.ready")
   _collab=$(cat "$_private/collab.enabled")

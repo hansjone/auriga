@@ -19,6 +19,12 @@ func dshCommand(args []string, out io.Writer) error {
 		return err
 	}
 	if o.action == "link" {
+		if o.site != "" {
+			if err := linkDSHSite(o); err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(map[string]bool{"linked": true, "registered": true})
+		}
 		keys, err := readDSHKeySource(o.identityKeys)
 		if err != nil {
 			return err

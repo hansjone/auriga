@@ -91,7 +91,7 @@ func dshEdge(private string, keys []byte) error {
 		if keys == nil {
 			return nil
 		}
-		return publishDSHFile(private, target, keys)
+		return publishDSHFile(private, target, keys, 0644)
 	}
 	if len(entries) != 1 || entries[0].Name() != name {
 		return errors.New("拒绝将含有未知条目的公钥目录挂入 DSH")
@@ -112,7 +112,7 @@ func dshEdge(private string, keys []byte) error {
 
 // 目标目录只允许 root 写，调用者持有数据根锁且已检查目标。暂存文件留在私有
 // 目录，中断不会在 Edge 或 DSH 挂载中暴露半成品，重试也不接管遗留临时文件。
-func publishDSHFile(private, target string, raw []byte) error {
+func publishDSHFile(private, target string, raw []byte, mode os.FileMode) error {
 	f, err := os.CreateTemp(private, ".publish-")
 	if err != nil {
 		return err
@@ -123,7 +123,7 @@ func publishDSHFile(private, target string, raw []byte) error {
 		err = f.Chown(0, 0)
 	}
 	if err == nil {
-		err = f.Chmod(0644)
+		err = f.Chmod(mode)
 	}
 	if err == nil {
 		err = f.Sync()

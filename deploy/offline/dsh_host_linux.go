@@ -53,8 +53,18 @@ func readDSHKeySource(path string) ([]byte, error) {
 		_ = f.Close()
 		f = os.NewFile(uintptr(fd), part)
 	}
+	raw, err := readDSHKeyFile(f, false)
+	if err != nil {
+		return nil, err
+	}
+	return normalizeDSHKeys(raw)
+}
+
+func readDSHKeyFile(f *os.File, installed bool) ([]byte, error) {
+	invalid := errors.New("身份公钥必须是权限受保护的常规公开文件")
 	info, err := f.Stat()
 	if err != nil || info.Mode()&^0644 != 0 || info.Mode()&0400 == 0 ||
+		installed && (info.Mode() != 0644 || !dshOwner(info, 10001)) ||
 		!dshOwner(info, 0) && !dshOwner(info, 10001) || info.Size() <= 0 || info.Size() > dshKeysLimit {
 		return nil, invalid
 	}
@@ -66,5 +76,5 @@ func readDSHKeySource(path string) ([]byte, error) {
 	if err != nil || int64(len(raw)) != info.Size() || info.Sys().(*syscall.Stat_t).Ctim != after.Sys().(*syscall.Stat_t).Ctim {
 		return nil, invalid
 	}
-	return normalizeDSHKeys(raw)
+	return raw, nil
 }
