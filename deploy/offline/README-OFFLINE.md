@@ -47,7 +47,7 @@ verify/unpack/install 只用包内公钥时打印指纹与“仅完整性，未�
 
 ## 单独运维云端 DSH 容器
 
-平台的安装、部署和升级不会创建或更换这里的容器。运维人员在 Linux amd64 宿主机上单独运行 `./auriga dsh`，需要 root 或非运行器管理员的 sudo 权限、本机 Docker Unix socket 和系统级 Compose 2.29+ 插件。命令不使用自定义 Docker context、用户 Docker 配置、工作目录里的 Compose 文件或 `.env`。
+平台的安装、部署和升级不会创建或更换这里的容器。运维人员在 Linux amd64 宿主机上单独运行 `./auriga dsh`，需要 root 或非运行器管理员的 sudo 权限。除 `link` 外还需要本机 Docker Unix socket 和系统级 Compose 2.29+ 插件。命令不使用自定义 Docker context、用户 Docker 配置、工作目录里的 Compose 文件或 `.env`。
 
 先用现有发布工具核验云端镜像的来源和签名，按现场流程拉取或离线导入。命令只检查本机已经存在的 `linux/amd64` 镜像和 `io.auriga.dsh.cloud=1` 标记，不拉取、不构建、不变更平台信任根。标记不能证明镜像来源。以下命令在 root 终端中运行，将示例 UUID 换成实际值，`APPROVED_IMAGE` 指向已核验的本地镜像。
 
@@ -66,6 +66,22 @@ image=$(docker image inspect --format '{{.Id}}' "${APPROVED_IMAGE:?请指定已�
 - 首次部署指定独立的物理绝对路径，父目录须已存在、由 root 管理，路径中不允许符号链接。目录不存在时自动创建，也可以使用 root 所有的 0700 空目录。不要使用平台数据目录或将已登记的目录复制到另一位置接管。同一数据根下的操作共用目录锁，遇到并发冲突待前一命令结束后重试。
 - 每个实例使用独立 Compose 项目和默认桥接网络，不发布端口。容器的根文件系统只读，另有私有临时目录和两个可写挂载。主目录位于 `<data>/homes/<id>`，套接字目录位于 `<data>/access/<id>/socket`，属主均为 `200000:200000`。只读实例资料在 `access/<id>/agent.json`，私有运维记录在 `.auriga-dsh/`。不要手动改名、调权限或混用其他项目的目录。
 - 除 `logs` 外，成功输出为 JSON。`state`、`health` 和 `imageId` 来自实际容器，`current` 是最近验证成功的镜像，`previous` 是可回退版本，`pending` 表示尚未完成首次部署或升级。健康只说明运行时可达，业务验收仍须验证正常入口、登录和会话。排查故障时运行 `./auriga dsh logs --data "$data" --id "$id"` 查看最近 100 行原始日志，可能含敏感信息，请脱敏后再分享。
+
+### 将一个独立数据根绑定到平台
+
+不绑定也可以独立部署和启动多个实例。需要接入时，先核实目标站点和它的公开身份公钥文件，在首次 `deploy` 前或部署后执行一次。以下示例沿用上面的 `data`，将 `site` 改成平台数据根的物理绝对路径。
+
+```sh
+site=/srv/auriga
+./auriga dsh link --data "$data" --identity-keys "$site/config/materials/identity-keys.json"
+```
+
+- 同一宿主可设置多个独立数据根。每个根下的所有实例共用一组平台公钥。首次绑定会初始化独立目录，成功输出 `{"linked":true}`。重复执行只接受同一组公钥，文件空白和排列顺序不影响结果。命令不支持换站或换钥，不会重启容器、分配访问权限或修改平台配置。
+- 使用安装器生成的公开文件（`10001:10001`）或 root 保护的公开副本，不要传入签名私钥。文件须为普通文件，路径不经过符号链接，文件没有硬链接，组和其他用户不可写。JWKS 最多 16 KiB，含 1 至 16 把公钥，每项仅含 `kty=OKP`、`crv=Ed25519`、`alg=EdDSA`、`use=sig`、`kid` 和 `x`。`kid` 采用 1 至 128 个 ASCII 字母、数字或 `._-`，`x` 使用无填充的规范 base64url。公钥与编号均不可重复。
+- 新部署的实例将 `<data>/.auriga-dsh/edge/` 整个目录只读挂入 `/run/auriga/edge`。未绑定时目录为空。绑定后目录里只有规范化的 `identity-keys.json`，兼容的镜像会动态读取该文件。目录和文件分别由 root 以 0755 和 0644 管理。
+- **旧 CLI 创建的实例需要显式执行下方的 `upgrade` 才会接入。** 绑定、普通启停和同参数重试部署均保留旧实例规格。若本机镜像已经支持网关，使用相同镜像 ID 执行 `upgrade` 也能重建旧容器、补齐只读挂载和环境变量。旧镜像本身不提供 `gateway.sock`，仍须换到支持该入口的镜像。平台侧的入口配置和访问授权另行完成。
+
+### 启停、升级与回退
 
 启停保留主目录。升级前单独备份实例数据和私有登记，保留上一版镜像在本机。平台备份不涵盖这个独立目录。
 
@@ -89,6 +105,10 @@ new_image=$(docker image inspect --format '{{.Id}}' "${APPROVED_NEW_IMAGE:?请�
 ```
 
 同一实例可按相同参数重复 `deploy`。首次部署未成功时，可重试原命令，或用 `upgrade` 指定修正镜像。升级失败不会自动回滚，可用相同参数重试升级，也可执行 `rollback` 恢复最近成功版本，即使新容器没有创建成功。成功升级后，`rollback` 切回上一版。回退只更换镜像，不恢复历史数据。
+
+新版 CLI 为每个实例传入稳定的部署摘要 `AURIGA_CLOUD_DEPLOYMENT_ID` 和目标镜像的本机 ID `AURIGA_CLOUD_IMAGE_ID`。CLI 在确认容器的镜像、健康、挂载与身份后，先登记 `current`，再原子发布只读的 `access/<id>/release.json`（root 所有，0644），其中只有 `schemaVersion: 1`、`deploymentId` 和 `imageId`。原有 `agent.json` 保持不变。首启未确认时没有公开版本，升级待确认时仍以最近成功版为准。
+
+命令中断后先检查 `status`。若镜像已经确认为 `current`，但版本文件未发布或仍是前一版，执行 `./auriga dsh start --data "$data" --id "$id"` 可重新核对并补发。已健康且规格一致的容器无需重建。回退中断后先核对 `current` 和 `previous`，避免再次执行 `rollback` 切回刚退掉的镜像。
 
 ## 站点配置与依赖缓存
 

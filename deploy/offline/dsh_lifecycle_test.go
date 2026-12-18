@@ -20,10 +20,13 @@ type dshFixture struct {
 	failImage, missingImage, failStage string
 	upImages                           []string
 	operations                         []string
+	environment                        []string
+	mounts                             []map[string]any
+	forceRecreate, omitEdge            bool
 }
 
 func testDSHState(id string) dshState {
-	return dshState{dshAgent: dshAgent{SchemaVersion: 1, InstanceID: id, TenantID: dshTestTenant, Name: "云端客户端"}, Owner: bytesDigest([]byte(id))}
+	return dshState{dshAgent: dshAgent{SchemaVersion: 1, InstanceID: id, TenantID: dshTestTenant, Name: "云端客户端"}, Data: filepath.FromSlash("/srv/cloud"), Owner: bytesDigest([]byte(id))}
 }
 
 func (f *dshFixture) run(in io.Reader, out io.Writer, a ...string) error {
@@ -75,7 +78,8 @@ func (f *dshFixture) run(in io.Reader, out io.Writer, a ...string) error {
 		}
 		return send([]any{map[string]any{
 			"Image": f.runningImage, "Name": "/auriga-dsh-" + s.InstanceID,
-			"Config": map[string]any{"Image": f.runningImage, "Labels": map[string]string{dshOwnerLabel: f.owner, "com.docker.compose.project": project, "com.docker.compose.service": "dsh"}},
+			"Config": map[string]any{"Image": f.runningImage, "Env": f.environment, "Labels": map[string]string{dshOwnerLabel: f.owner, "com.docker.compose.project": project, "com.docker.compose.service": "dsh"}},
+			"Mounts": f.mounts,
 			"State":  map[string]any{"Status": f.stateLabel, "Health": map[string]string{"Status": f.health}},
 		}})
 	case "compose --project-name":
@@ -84,8 +88,13 @@ func (f *dshFixture) run(in io.Reader, out io.Writer, a ...string) error {
 		}
 		var spec struct {
 			Services map[string]struct {
-				Image  string
-				Labels map[string]string
+				Image       string
+				Labels      map[string]string
+				Environment map[string]string
+				Volumes     []struct {
+					Type, Source, Target string
+					ReadOnly             bool `json:"read_only"`
+				}
 			}
 		}
 		if err := json.NewDecoder(in).Decode(&spec); err != nil {
@@ -104,6 +113,18 @@ func (f *dshFixture) run(in io.Reader, out io.Writer, a ...string) error {
 			f.stateLabel = "running"
 		case "up":
 			f.upImages = append(f.upImages, service.Image)
+			f.forceRecreate = slices.Contains(a, "--force-recreate")
+			f.environment = nil
+			for k, v := range service.Environment {
+				f.environment = append(f.environment, k+"="+v)
+			}
+			f.mounts = nil
+			for _, m := range service.Volumes {
+				if f.omitEdge && m.Target == "/run/auriga/edge" {
+					continue
+				}
+				f.mounts = append(f.mounts, map[string]any{"Type": m.Type, "Source": m.Source, "Destination": m.Target, "RW": !m.ReadOnly})
+			}
 			f.networkOwner = service.Labels[dshOwnerLabel]
 			if f.failImage == service.Image && f.failStage == "missing" {
 				f.runningImage = ""
@@ -237,6 +258,47 @@ func TestDSHFirstFailureAndRetry(t *testing.T) {
 	f.must("upgrade", dshTestNew)
 	if f.state.Current.ID != dshTestNew || f.state.Previous != nil {
 		t.Fatal(f.state)
+	}
+}
+
+func TestDSHCloudCompose(t *testing.T) {
+	f := newDSHFixture(t, dshTestID)
+	f.omitEdge = true
+	if _, err := f.call(f.options("deploy", dshTestOld)); err == nil || f.state.Current != nil {
+		t.Fatal("缺少只读挂载却确认了目标镜像")
+	}
+	f.omitEdge = false
+	f.must("deploy", dshTestOld)
+	id := sha256Hex([]byte("auriga.cloud.v1:" + f.state.Owner))
+	for _, image := range []string{dshTestOld, dshTestNew} {
+		f.must("upgrade", image)
+		if !slices.Contains(f.environment, "AURIGA_CLOUD_DEPLOYMENT_ID="+id) ||
+			!slices.Contains(f.environment, "AURIGA_CLOUD_IMAGE_ID="+image) ||
+			strings.Contains(strings.Join(f.environment, " "), f.state.Owner) {
+			t.Fatal("换版时部署身份漂移、目标镜像错误或泄露了私有标记")
+		}
+	}
+}
+
+func TestDSHInspectRejectsEdgeDrift(t *testing.T) {
+	for name, change := range map[string]func(*dshFixture){
+		"read-write": func(f *dshFixture) { f.mounts[2]["RW"] = true },
+		"missing-rw": func(f *dshFixture) { delete(f.mounts[2], "RW") },
+		"source":     func(f *dshFixture) { f.mounts[2]["Source"] = "/srv/other/.auriga-dsh/edge" },
+		"deployment": func(f *dshFixture) { f.environment = []string{"AURIGA_CLOUD_IMAGE_ID=" + dshTestOld} },
+		"image": func(f *dshFixture) {
+			f.environment = []string{"AURIGA_CLOUD_DEPLOYMENT_ID=" + f.state.deploymentID(), "AURIGA_CLOUD_IMAGE_ID=" + dshTestNew}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDSHFixture(t, dshTestID)
+			f.must("deploy", dshTestOld)
+			change(f)
+			f.must("upgrade", dshTestOld)
+			if len(f.upImages) != 2 || !f.forceRecreate {
+				t.Fatal("相同镜像的错误挂载或环境没有修复")
+			}
+		})
 	}
 }
 

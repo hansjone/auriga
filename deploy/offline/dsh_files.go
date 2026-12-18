@@ -18,6 +18,18 @@ func dshCommand(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if o.action == "link" {
+		keys, err := readDSHKeySource(o.identityKeys)
+		if err != nil {
+			return err
+		}
+		return withDSHData(o, func(_ *os.File) error {
+			if err := dshEdge(filepath.Join(o.data, ".auriga-dsh"), keys); err != nil {
+				return err
+			}
+			return json.NewEncoder(out).Encode(map[string]bool{"linked": true})
+		})
+	}
 	return withDSHData(o, func(lock *os.File) error {
 		ctx, cancel := depsSignalContext()
 		defer cancel()
@@ -120,7 +132,7 @@ func withDSHData(o dshOptions, work func(*os.File) error) error {
 	if err := rejectDSHSitePath(o.data); err != nil {
 		return err
 	}
-	create := o.action == "deploy"
+	create := o.action == "deploy" || o.action == "link"
 	if err := dshDirectory("", o.data, 0, 0700, create); err != nil {
 		return err
 	}
@@ -267,8 +279,18 @@ func runDSH(o dshOptions, out io.Writer, d dshDocker) error {
 	} else if err != nil {
 		return fmt.Errorf("读取 DSH 实例登记失败：%w", err)
 	}
-	if s.Current != nil && o.action != "status" && o.action != "logs" && o.action != "stop" {
-		if err := dshMounts(o.data, s.dshAgent, false); err != nil {
+	if o.action != "status" && o.action != "logs" && o.action != "stop" {
+		if s.Current != nil {
+			if err := dshMounts(o.data, s.dshAgent, false); err != nil {
+				return err
+			}
+			exists, err := s.reconcileRelease(false)
+			if err != nil {
+				return err
+			}
+			s.legacy = !exists
+		}
+		if err := dshEdge(private, nil); err != nil {
 			return err
 		}
 	}
@@ -282,7 +304,15 @@ func runDSH(o dshOptions, out io.Writer, d dshDocker) error {
 		}
 		// 首启先登记身份，再创建目录。中断或创建失败后可按同一身份补完。
 		if next.Current == nil {
-			return dshMounts(o.data, next.dshAgent, true)
+			if err := dshMounts(o.data, next.dshAgent, true); err != nil {
+				return err
+			}
+			_, err := next.reconcileRelease(false)
+			return err
+		}
+		if next.Pending == nil && !next.legacy {
+			_, err := next.reconcileRelease(true)
+			return err
 		}
 		return nil
 	})

@@ -259,7 +259,7 @@ func printTopHelp(w io.Writer) {
   logs      查看最近 100 行服务日志
   stop      停止服务
   backup    停止服务并做一致性备份，写入数据目录同级的 auriga-backups
-  dsh       独立部署、启停和换版云端 DSH 容器（与平台分开运维，见 ./auriga dsh --help）
+  dsh       独立部署、绑定平台、启停和换版云端 DSH 容器（见 ./auriga dsh --help）
 
 校验与解包
   verify    校验发行附件（目录、归档或分卷）的完整性与签名

@@ -5,20 +5,22 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 )
 
 type dshStatus struct {
 	dshAgent
-	Project     string    `json:"project"`
-	Current     *dshImage `json:"current"`
-	Previous    *dshImage `json:"previous,omitempty"`
-	Pending     *dshImage `json:"pending,omitempty"`
-	ContainerID string    `json:"containerId,omitempty"`
-	ImageID     string    `json:"imageId,omitempty"`
-	State       string    `json:"state"`
-	Health      string    `json:"health,omitempty"`
+	Project       string    `json:"project"`
+	Current       *dshImage `json:"current"`
+	Previous      *dshImage `json:"previous,omitempty"`
+	Pending       *dshImage `json:"pending,omitempty"`
+	ContainerID   string    `json:"containerId,omitempty"`
+	ImageID       string    `json:"imageId,omitempty"`
+	State         string    `json:"state"`
+	Health        string    `json:"health,omitempty"`
+	hasEdgeConfig bool
 }
 
 func (d dshDocker) ids(kind, filter string) ([]string, error) {
@@ -64,8 +66,15 @@ func (d dshDocker) status(s dshState) (dshStatus, error) {
 		}
 		var containers []struct {
 			Image  string
-			Config struct{ Labels map[string]string }
-			State  struct {
+			Config struct {
+				Labels map[string]string
+				Env    []string
+			}
+			Mounts []struct {
+				Type, Source, Destination string
+				RW                        *bool
+			}
+			State struct {
 				Status string
 				Health struct{ Status string }
 			}
@@ -79,11 +88,19 @@ func (d dshDocker) status(s dshState) (dshStatus, error) {
 			return view, errors.New("当前 Compose 项目含不属于本实例的容器，拒绝操作")
 		}
 		view.ContainerID, view.ImageID, view.State, view.Health = id, c.Image, c.State.Status, c.State.Health.Status
+		for _, mount := range c.Mounts {
+			if mount.Destination == dshEdgeMount && mount.Type == "bind" && mount.RW != nil && !*mount.RW &&
+				mount.Source == path.Join(s.Data, ".auriga-dsh", "edge") {
+				view.hasEdgeConfig = slices.Contains(c.Config.Env, dshDeploymentEnv+"="+s.deploymentID()) &&
+					slices.Contains(c.Config.Env, dshImageEnv+"="+c.Image)
+			}
+		}
 	}
 	// 中断的 Compose recreate 可能同时留下旧容器和临时容器。已逐个验证所有权，
 	// 允许显式重试换版或回退，由 Compose 收敛；不能拿其中一个的健康冒充成功。
 	if len(ids) > 1 {
 		view.ContainerID, view.ImageID, view.State, view.Health = "", "", "recreating", ""
+		view.hasEdgeConfig = false
 	}
 	network := project + "_default"
 	networks, err := d.ids("network", "name=^"+network+"$")
@@ -133,6 +150,7 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 	case "status":
 		return encode(before)
 	case "logs", "stop":
+		s.legacy = !before.hasEdgeConfig
 		if before.State == "missing" {
 			if o.action == "stop" {
 				return encode(before)
@@ -200,6 +218,12 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 			return errors.New("实际镜像与登记版本不符，请检查 status 后显式换版或回退")
 		}
 	}
+	// 旧版没有 release.json。也可能在首次写入 current 与公开版本之间中断，
+	// 此时仅凭实际容器上完整的新版挂载和身份，才可在重试时补发。
+	repair := s.legacy && before.hasEdgeConfig && s.Current != nil && s.Pending == nil && before.ImageID == s.Current.ID
+	if o.action == "upgrade" || repair {
+		s.legacy = false
+	}
 	// 先写待验证版本，再允许 Compose 改容器。只有确实运行在目标镜像且健康后才切换
 	// current。重试和回退只需要所选本地镜像，不依赖失败版本的容器或仓库引用。
 	if o.action == "deploy" && s.Current == nil || o.action == "upgrade" {
@@ -213,8 +237,9 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 			return err
 		}
 	}
-	if !before.ready(target.ID) || o.action == "restart" {
-		if err := d.up(o.data, s, target.ID); err != nil {
+	recreate := !s.legacy && before.ImageID == target.ID && !before.hasEdgeConfig
+	if !before.ready(target.ID) || o.action == "restart" || recreate {
+		if err := d.up(o.data, s, target.ID, recreate); err != nil {
 			return fmt.Errorf("DSH 启动失败，请检查 status 和 logs，未自动回滚：%w", err)
 		}
 	}
@@ -222,10 +247,10 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 	if err != nil {
 		return err
 	}
-	if !after.ready(target.ID) {
-		return errors.New("DSH 未在目标镜像上健康运行，未自动回滚")
+	if !after.ready(target.ID) || !s.legacy && !after.hasEdgeConfig {
+		return errors.New("DSH 未在目标镜像上健康运行或公钥挂载、部署身份不符，未自动回滚")
 	}
-	if s.Pending != nil || o.action == "rollback" {
+	if s.Pending != nil || o.action == "rollback" || repair {
 		if s.Current != nil && s.Current.ID != target.ID {
 			s.Previous = s.Current
 		}
