@@ -14,6 +14,37 @@ import { frames, send } from './channel.mjs';
 import { catalogRelay } from './catalog.mjs';
 
 const base = '/home/dsh/maintenance';
+
+// The provider name is part of the desktop installation receipt protocol.
+// Its root is local to this member, never the maintenance or another user's HOME.
+export function workerPatch(home, port) {
+  const template = readFileSync(
+    new URL('./web.patch.yml', import.meta.url),
+    'utf8',
+  );
+  if (home === base) return template;
+  if (
+    !/^\/home\/dsh\/members\/[a-f0-9-]{36}$/.test(home) ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  )
+    throw new Error('Invalid member patch');
+  return (
+    template.replaceAll(base, home).replace('port: 7860', 'port: ' + port) +
+    `
+- insert:
+    - id: auriga-shared-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: auriga-shared
+        includeDefaultRoots: false
+        customSkillDirs:
+          - ${home}/.dsh/auriga/skills-active/current
+        watch: true
+`
+  );
+}
 async function localPort() {
   const probe = createServer((s) => s.destroy());
   probe.listen(0, '127.0.0.1');
@@ -33,10 +64,6 @@ export async function startWorker(start, member, exit, catalog = false) {
       throw new Error('Invalid member home');
     home = members + '/' + member;
   }
-  const template = readFileSync(
-    new URL('./web.patch.yml', import.meta.url),
-    'utf8',
-  );
   const dir = mkdtempSync('/tmp/auriga-');
   const patch = dir + '/web.patch.yml',
     channel = dir + '/control.sock';
@@ -146,11 +173,7 @@ export async function startWorker(start, member, exit, catalog = false) {
     stopped.resolve();
   }
   try {
-    writeFileSync(
-      patch,
-      template.replaceAll(base, home).replace('port: 7860', 'port: ' + port),
-      { flag: 'wx', mode: 0o600 },
-    );
+    writeFileSync(patch, workerPatch(home, port), { flag: 'wx', mode: 0o600 });
     ipc.listen(channel);
     await once(ipc, 'listening');
     ipc.on('error', fail);
@@ -162,9 +185,6 @@ export async function startWorker(start, member, exit, catalog = false) {
       AURIGA_CLOUD_MEMBER: member ? '1' : '0',
       AURIGA_CLOUD_MARKET: worker.catalog ? market : '',
       AURIGA_CLOUD_OWNER: member || '',
-      ...(worker.catalog
-        ? { AURIGA_RESOURCE_TRUST_FILE: '/run/auriga/edge/resource-trust.json' }
-        : {}),
     });
     child.once('error', fail);
     child.once('exit', () => {

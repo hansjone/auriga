@@ -127,6 +127,29 @@ test('portal writes require the account and generation of the current worker', a
   assert.equal(calls, 1);
 });
 
+test('portal diagnostics do not expect a desktop guardian or resource keys', async (t) => {
+  const f = catalogFixture(t);
+  f.runtime.catalogSession = {
+    ownerId: f.who.ownerId,
+    generation: '1'.repeat(64),
+  };
+  let reads = 0;
+  const service = catalogService({
+    ...f,
+    roots: async () => {
+      reads++;
+      throw new Error('unexpected roots');
+    },
+  });
+  const status = await service.doctor();
+  assert.equal(status.guardian, undefined);
+  assert.equal(status.trust, undefined);
+  await assert.rejects(service.repair('refresh_trust_and_sync'), {
+    code: 'common.forbidden',
+  });
+  assert.equal(reads, 0);
+});
+
 test('portal private edits stay in the member home and require its current worker', async (t) => {
   const f = catalogFixture(t);
   const original = process.env.DSH_HOME;

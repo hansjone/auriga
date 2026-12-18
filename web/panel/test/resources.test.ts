@@ -188,12 +188,21 @@ it('edits a portal skill using the member channel without offering publication',
         ]);
         return json({ revision: 'one', source: 'Example' });
       }
+      if (path === 'catalog/doctor')
+        return json({ environment: { platform: 'linux', localPathOk: true } });
       return f.fetch(path, init);
     },
     { catalogSession: session },
   );
   await click(w, 'My resources');
   expect(w.text()).not.toContain('Publish');
+  await click(w, 'Diagnostics');
+  const doctor = w.get('.resource-doctor-panel');
+  expect(doctor.text()).toContain('linux');
+  expect(doctor.text()).not.toMatch(
+    /Trust roots|Guardian & lease|Refresh trust/,
+  );
+  await click(w, 'Diagnostics');
   await click(w, 'Edit');
   expect(w.get('.resource-private-editor textarea').element.value).toBe(
     'Example',

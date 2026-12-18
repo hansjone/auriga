@@ -887,16 +887,20 @@ export class SkillPanel {
             this.#text('运行环境', 'Environment'),
             `${d.environment?.platform ?? '-'} · ${d.environment?.localPathOk ? this.#text('路径正常', 'Path OK') : this.#text('路径受限', 'Path restricted')}`,
           ],
-          [
-            this.#text('信任根', 'Trust roots'),
-            d.trust?.loaded
-              ? `release=${(d.trust.releaseKids ?? []).length}, revocation=${(d.trust.revocationKids ?? []).length}`
-              : (d.trust?.reason ?? this.#text('未加载', 'Not loaded')),
-          ],
-          [
-            this.#text('守护进程与租约', 'Guardian & lease'),
-            `${d.guardian?.state ?? 'unavailable'} · ${leaseText}`,
-          ],
+          ...(this.context.catalogSession?.portal
+            ? []
+            : ([
+                [
+                  this.#text('信任根', 'Trust roots'),
+                  d.trust?.loaded
+                    ? `release=${(d.trust.releaseKids ?? []).length}, revocation=${(d.trust.revocationKids ?? []).length}`
+                    : (d.trust?.reason ?? this.#text('未加载', 'Not loaded')),
+                ],
+                [
+                  this.#text('守护进程与租约', 'Guardian & lease'),
+                  `${d.guardian?.state ?? 'unavailable'} · ${leaseText}`,
+                ],
+              ] as [string, string][])),
           [this.#text('宿主锁状态', 'Host lock'), lockText],
           [
             this.#text('孤儿与失败项', 'Orphans & failures'),
@@ -914,6 +918,11 @@ export class SkillPanel {
         'clean_orphans',
         'clear_stale_failures',
       ] as ResourceRepairAction[]) {
+        if (
+          this.context.catalogSession?.portal &&
+          act === 'refresh_trust_and_sync'
+        )
+          continue;
         const b = this.#button(this.#repairActionLabel(act), () => {
           void this.#triggerRepair(act);
         });
@@ -975,7 +984,7 @@ export class SkillPanel {
       if (!tracked) continue;
       const phases: Record<string, [string, string]> = {
         downloading: ['下载插件包', 'Downloading'],
-        verifying: ['校验签名', 'Verifying'],
+        verifying: ['校验内容', 'Verifying content'],
         installing_dependencies: ['安装依赖', 'Installing dependencies'],
         checking_installation: ['确认加载', 'Checking installation'],
         enabling: ['启用插件', 'Enabling'],
@@ -4147,9 +4156,8 @@ export class SkillPanel {
     const fields: [string, string][] = [
       [this.#text('内容摘要', 'Content digest'), version.digest ?? '—'],
       [
-        this.#text('签名', 'Signature'),
-        version.resourceEnvelope?.signature?.kid ??
-          this.#text('安装时核验签名', 'Verified during installation'),
+        this.#text('签名密钥编号', 'Signing key ID'),
+        version.resourceEnvelope?.signature?.kid ?? '—',
       ],
     ];
     if (version.manifest.license)

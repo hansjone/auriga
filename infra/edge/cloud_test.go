@@ -104,7 +104,12 @@ func (c *cloudMock) open(_ context.Context, _ *InstBinding, _ cloudAgent) (net.C
 		if err != nil {
 			return
 		}
-		_ = req.Body.Close()
+		// With Connection: close, Body.Close can skip unread bytes. Drain the
+		// request before replying so the proxy finishes writing to net.Pipe.
+		_, readErr := io.Copy(io.Discard, req.Body)
+		if err := req.Body.Close(); readErr != nil || err != nil {
+			return
+		}
 		c.observed <- req
 		_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nSet-Cookie: dsh-auth-p=private\r\nContent-Length: 2\r\n\r\nok")
 	}()

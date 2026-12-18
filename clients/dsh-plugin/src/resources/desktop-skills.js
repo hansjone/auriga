@@ -51,8 +51,8 @@ const activeSkill = (row) =>
   desiredState(row.resource) === 'ENABLED' &&
   ['applying', 'applied', 'pending_restart', 'overridden'].includes(row.state);
 /** C owns content transactions; E alone owns guardian state and high watermarks.
- * @param {{home:string,time?:typeof hostTime}} options */
-export function desktopSkills({ home, time = hostTime }) {
+ * @param {{home:string,time?:typeof hostTime,perPackage?:boolean}} options */
+export function desktopSkills({ home, time = hostTime, perPackage = false }) {
   assertLocalPath(home);
   const guardian = join(home, 'auriga/guardian'),
     active = join(home, 'auriga/skills-active/current');
@@ -1023,10 +1023,10 @@ export function desktopSkills({ home, time = hostTime }) {
         if (
           rows.some(
             (r) =>
-              r.selectionRevision !== value.selectionRevision ||
-              r.generation !== value.generation ||
               !value.installations.some(
                 (/** @type {any} */ old) =>
+                  old.selectionRevision === r.selectionRevision &&
+                  old.generation === r.generation &&
                   old.installationRevision === r.installationRevision &&
                   canonicalize(old.resource.identity) ===
                     canonicalize(r.resource.identity) &&
@@ -1104,8 +1104,9 @@ export function desktopSkills({ home, time = hostTime }) {
         if (
           row.clientId !== who.hostId ||
           row.resource.identity.tenantId !== who.tenantId ||
-          row.selectionRevision !== rows[0].selectionRevision ||
-          row.generation !== rows[0].generation
+          (!perPackage &&
+            (row.selectionRevision !== rows[0].selectionRevision ||
+              row.generation !== rows[0].generation))
         )
           refuse('resource.state_conflict');
       }
@@ -1117,7 +1118,7 @@ export function desktopSkills({ home, time = hostTime }) {
         assertLocalPath(active);
         const previous = ledger(who),
           transactionId = randomUUID();
-        assertSelectionProgress(previous, rows);
+        assertSelectionProgress(previous, rows, perPackage);
         const omitted = (previous?.installations ?? []).filter(
           (/** @type {any} */ row) =>
             row.resource.identity.kind === 'plugin' &&
@@ -1129,8 +1130,14 @@ export function desktopSkills({ home, time = hostTime }) {
           schemaVersion: 1,
           ...identity(who),
           revision: (previous?.revision ?? 0) + 1,
-          selectionRevision: rows[0].selectionRevision,
-          generation: rows[0].generation,
+          // A portal member receives independent counters for each package.
+          // Only the directory swap has a local, aggregate transaction number.
+          selectionRevision: perPackage
+            ? (previous?.selectionRevision ?? 0) + 1
+            : rows[0].selectionRevision,
+          generation: perPackage
+            ? (previous?.generation ?? 0) + 1
+            : rows[0].generation,
           installations: [
             ...rows.map((r) => ({
               ...r,
@@ -1363,8 +1370,8 @@ export function desktopSkills({ home, time = hostTime }) {
             receiptId: tx.receiptId,
             resource: ref,
             installationRevision: row.installationRevision,
-            selectionRevision: value.selectionRevision,
-            generation: value.generation,
+            selectionRevision: row.selectionRevision,
+            generation: row.generation,
             recordedAt: new Date().toISOString(),
           };
           lock.check();
