@@ -52,6 +52,8 @@ helper 使用 bundle 内已校验的独立 operator 镜像，以固定 UID10001�
 ./auriga dsh link --site /srv/container/auriga-test --data /srv/auriga-cloud
 ```
 
+域名部署时，门户、管理台和实例须使用同一协议和同一可注册域名，例如 `https://portal.example.com`、`https://admin.example.com` 和 `https://*.i.example.com`。端口可以按入口配置。Edge 按公共及私有后缀判断同站，在展示列表和签发票据之前提示不兼容的配置，避免跨站写入登录 Cookie。IP 模式沿用同 IP 同协议、不同端口。
+
 登记会核验站点标记与公开身份公钥，初始化或检查独立根，将绑定信息写入 `config/cloud-agents.json`（root:root，0600）。一次只登记一个根，可以没有实例。命令不会启停平台或独立实例，也不授予用户权限。只执行 `--identity-keys` 的站点需要用 `--site` 补登记。旧实例的挂载升级见[独立 DSH 运维说明](../offline/README-OFFLINE.md#将一个独立数据根绑定到平台)。
 
 下一次按原流程运行 `start.sh` 或 `auriga deploy` 时生效。宿主机和容器安装器都校验登记、站点路径和同站公钥文件的 SHA-256。容器安装器仍可由普通操作者调用，安装器容器不挂载独立根。只有 Edge 启用 `AURIGA_CLOUD_AGENTS=1`，以 UID 65532 只读挂载 `<独立根>/access` 到 `/run/auriga-cloud`，不会自动创建缺失的源目录。

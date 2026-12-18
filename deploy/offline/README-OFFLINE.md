@@ -111,7 +111,7 @@ new_image=$(docker image inspect --format '{{.Id}}' "${APPROVED_NEW_IMAGE:?请�
 
 新版 CLI 为每个实例传入稳定的部署摘要 `AURIGA_CLOUD_DEPLOYMENT_ID` 和目标镜像的本机 ID `AURIGA_CLOUD_IMAGE_ID`。CLI 在确认容器的镜像、健康、挂载与身份后，先登记 `current`，再原子发布只读的 `access/<id>/release.json`（root 所有，0644），其中只有 `schemaVersion: 1`、`deploymentId` 和 `imageId`。原有 `agent.json` 保持不变。首启未确认时没有公开版本，升级待确认时仍以最近成功版为准。
 
-命令中断后先检查 `status`。若镜像已经确认为 `current`，但版本文件未发布或仍是前一版，执行 `./auriga dsh start --data "$data" --id "$id"` 可重新核对并补发。已健康且规格一致的容器无需重建。回退中断后先核对 `current` 和 `previous`，避免再次执行 `rollback` 切回刚退掉的镜像。
+命令中断后先检查 `status`。若镜像已经确认为 `current`，但版本文件未发布或仍是前一版，且原容器仍在或已存在版本文件，执行 `./auriga dsh start --data "$data" --id "$id"` 可重新核对并补发。已健康且规格一致的容器无需重建。若首次写入 `current` 后中断、`release.json` 尚未生成且原容器已丢失，`start` 会按旧规格处理。先核实数据目录、备份及带访问能力的镜像摘要，再显式执行 `upgrade`。回退中断后先核对 `current` 和 `previous`，避免再次执行 `rollback` 切回刚退掉的镜像。
 
 ## 站点配置与依赖缓存
 

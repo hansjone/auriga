@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
+	"golang.org/x/net/publicsuffix"
 )
 
 // Edge sees only --data/access mounted read-only. It has no client home,
@@ -63,7 +64,36 @@ func (g *Gateway) cloudPortalPlacement() *sharedPortalPlacement {
 		return nil
 	}
 	portal := g.Cfg.Access.PortalOrigin()
-	return &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain(), portalOrigin: portal.Scheme + "://" + originAuthority(portal)}
+	return &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain(), portalOrigin: portal.Scheme + "://" + originAuthority(portal), incompatibleSite: !g.cloudSameSite()}
+}
+
+// The credentialed exchange and the following navigation both depend on
+// schemeful same-site cookies. Compare registrable domains including private
+// suffixes. Keep legacy sites and unrelated platform functions available.
+func (g *Gateway) cloudSameSite() bool {
+	access := g.Cfg.Access
+	if !access.Valid() {
+		return false
+	}
+	if access.Mode() == "ip" {
+		// The validated IP pair already shares a scheme and IPv4 address.
+		return true
+	}
+	p, a := access.PortalOrigin(), access.AdminOrigin()
+	if p.Scheme != a.Scheme {
+		return false
+	}
+	site, err := publicsuffix.EffectiveTLDPlusOne(p.Host)
+	if err != nil {
+		return false
+	}
+	for _, host := range []string{a.Host, "instance." + access.InstanceParentDomain()} {
+		other, err := publicsuffix.EffectiveTLDPlusOne(host)
+		if err != nil || site != other {
+			return false
+		}
+	}
+	return true
 }
 
 // Read only the two small, root-owned records published by the CLI. Never

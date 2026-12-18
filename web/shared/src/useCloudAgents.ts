@@ -19,6 +19,7 @@ export const cloudAgentMessages = {
     loadFailed: '暂时无法读取 Agent，请重试。',
     openFailed: '未能打开 Agent，请刷新后重试。',
     configuration: 'Agent 入口配置不完整，请联系管理员。',
+    site: '请联系管理员，将门户、管理台和 Agent 配置为相同协议、同一可注册域名下的地址。',
     popup: '新标签页无法打开或已关闭，请允许弹窗后重试。',
     invalid: 'Agent 入口信息无效或已过期，请刷新后重试。',
     exchange: '未能验证 Agent 入口，请刷新后重试。',
@@ -37,6 +38,7 @@ export const cloudAgentMessages = {
     openFailed: 'Could not open the agent. Refresh and try again.',
     configuration:
       'The agent entry is not configured correctly. Contact your administrator.',
+    site: 'Ask your administrator to use the same scheme and registrable domain for the portal, admin console and agents.',
     popup: 'The new tab was blocked or closed. Allow pop-ups and try again.',
     invalid: 'The agent entry is invalid or expired. Refresh and try again.',
     exchange: 'Could not verify this agent entry. Refresh and try again.',

@@ -258,6 +258,43 @@ func (e cloudTestEntry) exchange(role string, card cloudCard) (string, http.Head
 	return strings.TrimSuffix(endpoint, cloudExchange) + "/", http.Header{"Cookie": {cookie}}
 }
 
+func TestCloudSiteCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name, portal, admin, parent string
+		allowed                     bool
+	}{
+		{"same site", "portal.example.co.uk", "admin.example.co.uk", "i.example.co.uk", true},
+		{"unrelated admin", "portal.example.com", "admin.example.net", "i.example.com", false},
+		{"unrelated instances", "portal.example.com", "admin.example.com", "i.example.net", false},
+		{"different registrants", "portal.example.co.uk", "admin.other.co.uk", "i.example.co.uk", false},
+		{"private suffix", "portal.a.github.io", "admin.b.github.io", "i.a.github.io", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, addrs, sessions := accessFixtureConfigured(t, true, http.NotFoundHandler(), func(_ *Config, doc map[string]any) {
+				doc["portalOrigin"].(map[string]any)["host"] = tc.portal
+				doc["adminOrigin"].(map[string]any)["host"] = tc.admin
+				doc["instances"].(map[string]any)["parentDomain"] = tc.parent
+			})
+			closeAIAdminTransports(t, g)
+			setupCloud(g, sessions, t.TempDir())
+			entry := cloudTestEntry{t, g, addrs, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, true}
+			defer entry.client.CloseIdleConnections()
+			raw, err := injectInstanceEntry([]byte("<html><head></head></html>"), g.cloudPortalPlacement(), &sharedPortalPlacement{})
+			if err != nil || strings.Contains(string(raw), "auriga-shared-placement-enabled") || strings.Contains(string(raw), "incompatible-site") == tc.allowed {
+				t.Fatal("incorrect cloud configuration notice")
+			}
+			if tc.allowed {
+				entry.list("admin", 0)
+				entry.list("portal", 0)
+				return
+			}
+			entry.visit("admin", "GET", cloudAdminAPI, "", "", nil, 503)
+			entry.visit("portal", "GET", cloudMemberAPI, "", "", nil, 503)
+			entry.visit("admin", "POST", cloudAdminAPI+"/"+testCloudID+"/open", "{}", "default", nil, 503)
+		})
+	}
+}
+
 func TestCloudAssignment(t *testing.T) {
 	for _, domain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {

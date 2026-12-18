@@ -35,7 +35,7 @@ paths:
         - sessionCookie: []
       x-admin-only: true
       x-permission: workspace.placements.write
-      description: 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。未配置独立部署时列表为空。
+      description: 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。已启用独立部署但没有可见实例时列表为空。未启用的站点不提供此入口。
       responses:
         '200':
           description: 授权列表
@@ -135,7 +135,7 @@ paths:
       summary: 查看授权给本人的全部云端 Agent
       security:
         - sessionCookie: []
-      description: 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。未配置独立部署时列表为空。
+      description: 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。已启用独立部署但没有可见实例时列表为空。未启用的站点不提供此入口。
       responses:
         '200':
           description: 授权列表

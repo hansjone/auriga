@@ -13,7 +13,8 @@ const suffix = '_auriga/cloud-ticket';
 
 export class CloudAgentError extends Error {
   constructor(
-    readonly reason: 'configuration' | 'popup' | 'invalid' | 'exchange',
+    readonly reason:
+      'configuration' | 'site' | 'popup' | 'invalid' | 'exchange',
   ) {
     super(reason);
   }
@@ -35,7 +36,9 @@ function configuration() {
       throw new CloudAgentError('configuration');
     return tags[0].getAttribute('content')!;
   }
-  if (meta('cloud-agents') !== '1') throw new CloudAgentError('configuration');
+  const mode = meta('cloud-agents');
+  if (mode === 'incompatible-site') throw new CloudAgentError('site');
+  if (mode !== '1') throw new CloudAgentError('configuration');
   const origin = meta('cloud-portal-origin');
   const parent = meta('instance-parent-domain', true);
   if (!URL.canParse(origin)) throw new CloudAgentError('configuration');

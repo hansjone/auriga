@@ -80,6 +80,20 @@ afterEach(() => {
     .forEach((el) => el.remove());
 });
 describe('independent cloud agents', () => {
+  it('reports incompatible sites before listing or opening on either surface', async () => {
+    const { marker, client, request, controller, start, open } = setup();
+    marker.content = 'incompatible-site';
+    expect(hasCloudAgents()).toBe(true);
+    for (const scope of ['me', 'admin'] as const) {
+      await expect(
+        listCloudAgents(client, scope, controller.signal),
+      ).rejects.toMatchObject({ reason: 'site' });
+    }
+    await expect(start()).rejects.toMatchObject({ reason: 'site' });
+    expect(request).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('keeps legacy deployments and fails closed on incomplete, duplicate or invalid configuration', async () => {
     expect(hasCloudAgents()).toBe(false);
     const { marker, origin, client, request, controller } = setup();

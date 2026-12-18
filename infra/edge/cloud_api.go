@@ -76,6 +76,10 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		fail(errCloudDenied)
 		return
 	}
+	if !g.cloudSameSite() {
+		fail(errCloudUnavailable)
+		return
+	}
 	if r.URL.EscapedPath() != path || r.URL.RawQuery != "" || r.URL.ForceQuery {
 		fail(errCloudRequest)
 		return
@@ -203,6 +207,10 @@ func (g *Gateway) cloudTicketRequest(r *http.Request) bool {
 
 func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id string, target InstanceTarget) {
 	fail := func(err error) { cloudProblem(w, r, err) }
+	if !g.cloudSameSite() {
+		fail(errCloudUnavailable)
+		return
+	}
 	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.EscapedPath() != target.Mount+strings.TrimPrefix(cloudExchange, "/") || len(r.Header.Values("Origin")) != 1 || isUpgradeRequest(r) {
 		fail(errCloudDenied)
 		return

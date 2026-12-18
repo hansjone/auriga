@@ -8,7 +8,7 @@ export interface paths {
     };
     /**
      * 查看租户内可维护的云端 Agent
-     * @description 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。未配置独立部署时列表为空。
+     * @description 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。已启用独立部署但没有可见实例时列表为空。未启用的站点不提供此入口。
      */
     get: operations['listManagedCloudAgents'];
     put?: never;
@@ -68,7 +68,7 @@ export interface paths {
     };
     /**
      * 查看授权给本人的全部云端 Agent
-     * @description 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。未配置独立部署时列表为空。
+     * @description 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。已启用独立部署但没有可见实例时列表为空。未启用的站点不提供此入口。
      */
     get: operations['listMyCloudAgents'];
     put?: never;
