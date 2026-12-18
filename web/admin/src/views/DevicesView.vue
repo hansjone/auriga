@@ -32,6 +32,8 @@ const { t, state } = useAdminI18n();
 type Endpoint = AdminDevice & { instance?: Instance };
 const headquartersAccess = inject(headquartersAccessKey, undefined);
 const typeFilter = ref('');
+const versionFilter = ref('');
+const UNREPORTED_VERSION = '__unreported__';
 const types = ['field', 'managed', 'system', 'client'] as const;
 const typeLabel = (kind?: string) =>
   t(
@@ -52,8 +54,13 @@ const name = (row: Endpoint) =>
 const subtitle = (row: Endpoint) =>
   row.instanceId
     ? row.instanceId.slice(0, 8) + '…' + row.instanceId.slice(-6)
-    : [row.platform, row.clientVersion].filter(Boolean).join(' · ') ||
+    : row.platform ||
       (isField(row) ? t('devicesUnknown') : typeLabel(row.endpointType));
+const versionText = (row: Endpoint) => {
+  const version = row.clientVersion?.trim();
+  if (version) return version;
+  return isField(row) ? t('devicesVersionUnreported') : '—';
+};
 const member = ref('');
 const online = ref('');
 const page = ref(1);
@@ -165,12 +172,30 @@ async function confirmAction() {
     if (!error.value) notice.value = accepted;
   }
 }
+const versionOptions = computed(() => {
+  const set = new Set<string>();
+  for (const row of items.value) {
+    const version = row.clientVersion?.trim();
+    if (version) set.add(version);
+  }
+  return [...set].sort((a, b) =>
+    b.localeCompare(a, undefined, { numeric: true }),
+  );
+});
 const filtered = computed(() =>
-  typeFilter.value
-    ? items.value.filter(
-        (row) => (row.endpointType ?? 'field') === typeFilter.value,
-      )
-    : items.value,
+  items.value.filter((row) => {
+    if (typeFilter.value && (row.endpointType ?? 'field') !== typeFilter.value)
+      return false;
+    if (versionFilter.value) {
+      const version = row.clientVersion?.trim() || '';
+      if (versionFilter.value === UNREPORTED_VERSION) {
+        if (!isField(row) || version) return false;
+      } else if (version !== versionFilter.value) {
+        return false;
+      }
+    }
+    return true;
+  }),
 );
 const asyncState = computed(() => {
   if (loading.value && !items.value.length) return 'loading';
@@ -309,6 +334,27 @@ onMounted(() => void load());
           <ElOption :label="t('devicesOfflineValue')" value="offline" />
           <ElOption :label="t('devicesStateUnknown')" value="unknown" />
         </ElSelect>
+        <ElSelect
+          v-model="versionFilter"
+          :disabled="locked"
+          :aria-label="t('devicesVersionFilter')"
+          :placeholder="t('devicesVersionFilter')"
+          clearable
+          class="devices-filter-select"
+          @change="page = 1"
+        >
+          <ElOption :label="t('devicesAll')" value="" />
+          <ElOption
+            :label="t('devicesVersionUnreported')"
+            :value="UNREPORTED_VERSION"
+          />
+          <ElOption
+            v-for="ver in versionOptions"
+            :key="ver"
+            :label="ver"
+            :value="ver"
+          />
+        </ElSelect>
       </template>
       <template #actions>
         <ElButton :disabled="locked" @click="refresh">
@@ -352,6 +398,21 @@ onMounted(() => void load());
           <template #default="{ row }">
             <template v-if="row.memberName">{{ row.memberName }}</template>
             <AdminCopyableId v-else :value="row.accountId" compact />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
+          :label="t('devicesVersion')"
+          min-width="116"
+          class-name="org-col-nowrap"
+        >
+          <template #default="{ row }">
+            <span
+              data-test="device-version"
+              :class="
+                row.clientVersion?.trim() ? 'device-version-code' : 'muted'
+              "
+              >{{ versionText(row as Endpoint) }}</span
+            >
           </template>
         </ElTableColumn>
         <ElTableColumn
@@ -486,7 +547,11 @@ onMounted(() => void load());
             <dt>{{ t('devicesPlatform') }}</dt>
             <dd>{{ selected.platform || t('devicesUnknown') }}</dd>
             <dt>{{ t('devicesVersion') }}</dt>
-            <dd>{{ selected.clientVersion || t('devicesUnknown') }}</dd>
+            <dd>
+              {{
+                selected.clientVersion?.trim() || t('devicesVersionUnreported')
+              }}
+            </dd>
             <dt>{{ t('devicesMode') }}</dt>
             <dd>{{ mode(selected) }}</dd>
           </template>
@@ -608,6 +673,10 @@ onMounted(() => void load());
 </template>
 
 <style scoped>
+.device-version-code {
+  font-family: var(--auriga-font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 13px;
+}
 .device-address :deep(code) {
   white-space: normal;
   overflow-wrap: anywhere;

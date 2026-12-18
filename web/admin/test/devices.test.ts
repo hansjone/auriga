@@ -529,4 +529,29 @@ describe('unified message network', () => {
       }
     },
   );
+
+  it('shows a dedicated client version column with unreported fallback for field terminals', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['iam.network.manage'],
+    } as never);
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({
+      items: [
+        { ...device, id: 'dev-ver', clientVersion: '0.3.2', online: 'online' },
+        {
+          ...device,
+          id: 'dev-none',
+          name: '未上报终端',
+          clientVersion: undefined,
+          online: 'offline',
+        },
+      ],
+    });
+    const view = page();
+    await flushPromises();
+    const versions = view
+      .findAll('[data-test="device-version"]')
+      .map((el) => el.text());
+    expect(versions).toContain('0.3.2');
+    expect(versions).toContain('未上报');
+  });
 });

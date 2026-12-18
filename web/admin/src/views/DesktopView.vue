@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /* global File, Blob, Event, HTMLInputElement, TextEncoder, btoa, atob */
-import { computed, onMounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { useAdminI18n } from '../admin/messages';
 import { adminApi } from '../admin/api';
@@ -8,6 +8,8 @@ import { sha256 } from '../admin/resourceHash';
 import { devicesApi, type AdminDevice } from '../admin/devicesApi';
 import VersionCleanupBar from '../admin/VersionCleanupBar.vue';
 import VersionCleanupCell from '../admin/VersionCleanupCell.vue';
+import AdminStatus from '../admin/ui/AdminStatus.vue';
+import AdminDateTime from '../admin/ui/AdminDateTime.vue';
 import { useVersionCleanup } from '../admin/versionCleanup';
 import { apiClient } from '../api';
 import type { components } from '../../../shared/src/generated/resource';
@@ -15,7 +17,7 @@ import type { components } from '../../../shared/src/generated/resource';
 type Ledger = components['schemas']['DesktopReleaseLedger'];
 type Manifest = components['schemas']['DesktopManifest'];
 type Preflight = components['schemas']['DesktopReleasePreflight'];
-const { t } = useAdminI18n();
+const { t, locale } = useAdminI18n();
 const ledger = shallowRef<Ledger>();
 const allowed = ref(false);
 const loading = ref(true);
@@ -157,6 +159,207 @@ const cleanup = useVersionCleanup(
 const visibleItems = computed(() =>
   items.value.filter((item) => cleanup.visible(String(item.manifest.sequence))),
 );
+const ledgerPlatform = ref<'' | Platform>('');
+const ledgerChannel = ref<'' | Manifest['channel']>('');
+const ledgerStatus = ref<'' | 'active' | 'withdrawn'>('');
+const ledgerQuery = ref('');
+const ledgerPage = ref(1);
+const LEDGER_PAGE_SIZE = 10;
+function isCurrentRelease(m: Manifest) {
+  return currentRelease(m.platform, m.channel)?.sequence === m.sequence;
+}
+const filteredLedgerItems = computed(() => {
+  const q = ledgerQuery.value.trim().toLowerCase();
+  return visibleItems.value.filter((item) => {
+    const m = item.manifest;
+    if (ledgerPlatform.value && m.platform !== ledgerPlatform.value)
+      return false;
+    if (ledgerChannel.value && m.channel !== ledgerChannel.value) return false;
+    const withdrawn = item.withdrawn || cleanup.removed(String(m.sequence));
+    if (ledgerStatus.value === 'active' && withdrawn) return false;
+    if (ledgerStatus.value === 'withdrawn' && !withdrawn) return false;
+    if (q) {
+      const hay = `${m.version} #${m.sequence} ${m.notes ?? ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+});
+const ledgerPageCount = computed(() =>
+  Math.max(1, Math.ceil(filteredLedgerItems.value.length / LEDGER_PAGE_SIZE)),
+);
+const pagedLedgerItems = computed(() => {
+  const start = (ledgerPage.value - 1) * LEDGER_PAGE_SIZE;
+  return filteredLedgerItems.value.slice(start, start + LEDGER_PAGE_SIZE);
+});
+watch(
+  [ledgerPlatform, ledgerChannel, ledgerStatus, ledgerQuery, ledgerPageCount],
+  () => {
+    if (ledgerPage.value > ledgerPageCount.value)
+      ledgerPage.value = ledgerPageCount.value;
+  },
+);
+watch([ledgerPlatform, ledgerChannel, ledgerStatus, ledgerQuery], () => {
+  ledgerPage.value = 1;
+});
+
+const UNREPORTED_VERSION = '__unreported__';
+const deviceQuery = ref('');
+const deviceVersionFilter = ref('');
+const deviceStateFilter = ref<
+  '' | 'updated' | 'pending' | 'failed' | 'unreported'
+>('');
+const devicePage = ref(1);
+const DEVICE_PAGE_SIZE = 10;
+function platformDisplay(raw?: string) {
+  if (!raw) return '—';
+  const target = registeredTarget(raw);
+  return target ? platforms[target] : raw;
+}
+interface DeviceDetailRow {
+  key: string;
+  member: string;
+  name: string;
+  platform: string;
+  version: string;
+  channel?: Manifest['channel'];
+  state:
+    'updated' | 'pending' | 'failed' | 'rolled_back' | 'unknown' | 'unreported';
+  tone: 'ok' | 'warn' | 'bad' | 'neutral';
+  stateLabel: string;
+  failureHint: string;
+  reportedAt?: string;
+}
+const activeDeviceRows = computed<DeviceDetailRow[]>(() => {
+  const rows: DeviceDetailRow[] = [];
+  let idx = 0;
+  for (const device of devices.value ?? []) {
+    if (device.status !== 'active') continue;
+    const report = device.desktopReport;
+    const version =
+      report?.clientVersion?.trim() || device.clientVersion?.trim() || '';
+    let state: DeviceDetailRow['state'];
+    let tone: DeviceDetailRow['tone'];
+    let stateLabel: string;
+    let failureHint = '';
+    if (!report) {
+      state = 'unreported';
+      tone = 'neutral';
+      stateLabel = t('desktopDeviceStatusUnreported');
+    } else if (report.lastUpdate?.result === 'rolled_back') {
+      state = 'rolled_back';
+      tone = 'bad';
+      stateLabel = t('desktopDeviceStatusRolledBack');
+      failureHint = [
+        report.lastUpdate.targetVersion
+          ? t('desktopDeviceTargetHint', {
+              version: report.lastUpdate.targetVersion,
+            })
+          : '',
+        report.lastUpdate.reasonCode || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    } else if (report.lastUpdate?.result === 'failed') {
+      state = 'failed';
+      tone = 'bad';
+      stateLabel = t('desktopDeviceStatusFailed');
+      failureHint = [
+        report.lastUpdate.targetVersion
+          ? t('desktopDeviceTargetHint', {
+              version: report.lastUpdate.targetVersion,
+            })
+          : '',
+        report.lastUpdate.reasonCode || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+    } else {
+      const status = updateStatus(report, device.platform);
+      state = status;
+      tone =
+        status === 'updated' ? 'ok' : status === 'pending' ? 'warn' : 'neutral';
+      stateLabel = t(
+        status === 'updated'
+          ? 'desktopDeviceStatusUpdated'
+          : status === 'pending'
+            ? 'desktopDeviceStatusPending'
+            : 'desktopDeviceStatusUnknown',
+      );
+    }
+    rows.push({
+      key: device.id || `${device.accountId || 'dev'}-${idx++}`,
+      member: device.memberName || device.accountId || '—',
+      name: device.name || 'DSH',
+      platform: platformDisplay(device.platform),
+      version,
+      channel: report?.channel,
+      state,
+      tone,
+      stateLabel,
+      failureHint,
+      reportedAt: report?.reportedAt || device.lastSeenAt,
+    });
+  }
+  const rank: Record<DeviceDetailRow['state'], number> = {
+    rolled_back: 0,
+    failed: 1,
+    pending: 2,
+    unknown: 3,
+    unreported: 4,
+    updated: 5,
+  };
+  return rows.sort(
+    (a, b) => rank[a.state] - rank[b.state] || a.member.localeCompare(b.member),
+  );
+});
+const deviceVersionOptions = computed(() =>
+  distribution.value.map(([version]) => version).filter(Boolean),
+);
+const filteredDeviceRows = computed(() => {
+  const q = deviceQuery.value.trim().toLowerCase();
+  return activeDeviceRows.value.filter((row) => {
+    if (q) {
+      const hay = `${row.member} ${row.name} ${row.version}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (deviceVersionFilter.value) {
+      if (deviceVersionFilter.value === UNREPORTED_VERSION) {
+        if (row.version) return false;
+      } else if (row.version !== deviceVersionFilter.value) {
+        return false;
+      }
+    }
+    if (deviceStateFilter.value) {
+      if (deviceStateFilter.value === 'failed') {
+        if (row.state !== 'failed' && row.state !== 'rolled_back') return false;
+      } else if (row.state !== deviceStateFilter.value) {
+        return false;
+      }
+    }
+    return true;
+  });
+});
+const devicePageCount = computed(() =>
+  Math.max(1, Math.ceil(filteredDeviceRows.value.length / DEVICE_PAGE_SIZE)),
+);
+const pagedDeviceRows = computed(() => {
+  const start = (devicePage.value - 1) * DEVICE_PAGE_SIZE;
+  return filteredDeviceRows.value.slice(start, start + DEVICE_PAGE_SIZE);
+});
+function toggleVersionFilter(version: string) {
+  const target = version || UNREPORTED_VERSION;
+  deviceVersionFilter.value =
+    deviceVersionFilter.value === target ? '' : target;
+  devicePage.value = 1;
+}
+watch([deviceQuery, deviceVersionFilter, deviceStateFilter], () => {
+  devicePage.value = 1;
+});
+watch(devicePageCount, () => {
+  if (devicePage.value > devicePageCount.value)
+    devicePage.value = devicePageCount.value;
+});
 function updateStatus(report: Report, platform?: string) {
   function compare(target: Platform) {
     const release = currentRelease(target, report.channel);
@@ -468,139 +671,623 @@ onMounted(async () => {
       <button
         v-if="allowed"
         type="button"
+        class="btn-secondary"
         :disabled="loading || busy || checking"
         @click="refresh"
       >
         {{ t('refresh') }}
       </button>
     </header>
-    <p v-if="loading">{{ t('loading') }}</p>
-    <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
-    <p v-if="!loading && !loadError && !allowed" role="alert">
+    <p v-if="loading" class="status-banner">{{ t('loading') }}</p>
+    <p v-if="loadError" class="error-banner" role="alert">{{ loadError }}</p>
+    <p
+      v-if="!loading && !loadError && !allowed"
+      class="error-banner"
+      role="alert"
+    >
       {{ t('forbidden') }}
     </p>
     <template v-if="allowed">
-      <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
-      <p v-if="notice" role="status">{{ notice }}</p>
-      <p v-if="selfCheck" role="status">{{ selfCheck }}</p>
-      <section v-if="ledger" aria-labelledby="channel-title">
-        <h2 id="channel-title">{{ t('desktopChannels') }}</h2>
+      <p v-if="actionError" class="error-banner" role="alert">
+        {{ actionError }}
+      </p>
+      <p v-if="notice" class="notice-banner" role="status">{{ notice }}</p>
+      <p v-if="selfCheck" class="notice-banner" role="status">
+        {{ selfCheck }}
+      </p>
+
+      <!-- 1. 渠道当前生效版本 -->
+      <section
+        v-if="ledger"
+        class="panel-section"
+        aria-labelledby="channel-title"
+      >
+        <div class="section-head">
+          <h2 id="channel-title">{{ t('desktopChannels') }}</h2>
+        </div>
         <div class="channels">
           <article
             v-for="{ platform, channel, release } in channelList"
             :key="`${platform}-${channel}`"
             class="channel"
+            :class="{ 'channel--empty': !release }"
           >
-            <h3>
-              {{ platforms[platform] }} ·
-              {{ t(channel === 'stable' ? 'desktopStable' : 'desktopBeta') }}
-            </h3>
+            <div class="channel-head">
+              <h3>
+                {{ platforms[platform] }} ·
+                {{ t(channel === 'beta' ? 'desktopBeta' : 'desktopStable') }}
+              </h3>
+              <span
+                class="pill"
+                :class="channel === 'beta' ? 'pill--warn' : 'pill--accent'"
+              >
+                {{ t(channel === 'beta' ? 'desktopBeta' : 'desktopStable') }}
+              </span>
+            </div>
             <template v-if="release">
               <p class="version">
                 {{ release.version }}
                 <small>#{{ release.sequence }}</small>
               </p>
-              <p>
+              <p class="channel-policy">
                 {{
                   t('desktopPolicySummary', {
                     channel: t(
-                      channel === 'stable' ? 'desktopStable' : 'desktopBeta',
+                      channel === 'beta' ? 'desktopBeta' : 'desktopStable',
                     ),
                     minimumVersion: release.minimumVersion,
                     percentage: release.rolloutPercentage ?? 100,
                   })
                 }}
               </p>
-              <p v-if="release.rollbackFrom">
+              <p v-if="release.rollbackFrom" class="channel-meta">
                 {{
                   t('desktopRollbackSource', {
                     version: release.rollbackFrom,
                   })
                 }}
               </p>
-              <p class="muted">
+              <p class="muted channel-meta">
                 {{ t('desktopExpires') }}
-                {{ release.notAfter }}
+                <AdminDateTime :value="release.notAfter" :locale="locale" />
               </p>
               <p
                 v-if="Date.parse(release.notAfter) <= Date.now()"
-                class="error"
+                class="error channel-meta"
               >
                 {{ t('desktopExpired') }}
               </p>
             </template>
-            <p v-else>{{ t('desktopNoActive') }}</p>
+            <p v-else class="muted channel-empty">{{ t('desktopNoActive') }}</p>
           </article>
         </div>
       </section>
-      <section class="workflow" aria-labelledby="workflow-title">
-        <h2 id="workflow-title">{{ t('desktopWorkflow') }}</h2>
-        <ol>
-          <li>
-            <strong>{{ t('desktopBuild') }}</strong>
-            <p>{{ t('desktopBuildHelp') }}</p>
-          </li>
-          <li>
-            <strong>{{ t('desktopSign') }}</strong>
-            <p>{{ t('desktopSignHelp') }}</p>
-          </li>
-          <li>
-            <strong>{{ t('desktopUpload') }}</strong>
-            <p>{{ t('desktopUploadHelp') }}</p>
-          </li>
-          <li>
-            <strong>{{ t('desktopUpdate') }}</strong>
-            <p>{{ t('desktopUpdateHelp') }}</p>
-          </li>
-        </ol>
-        <a
-          href="https://github.com/hansjone/auriga/blob/main/MAINTAIN.md"
-          target="_blank"
-          rel="noopener noreferrer"
-          >{{ t('desktopGuide') }}</a
-        >
-      </section>
-      <section aria-labelledby="upload-title">
+
+      <!-- 2. 设备版本分布与终端明细 -->
+      <section
+        data-test="devices"
+        class="panel-card"
+        aria-labelledby="devices-title"
+      >
         <div class="section-head">
-          <h2 id="upload-title">{{ t('desktopUpload') }}</h2>
+          <div>
+            <h2 id="devices-title">{{ t('desktopDevices') }}</h2>
+            <p class="muted section-sub">{{ t('desktopDeviceSource') }}</p>
+          </div>
+          <span v-if="devices" class="count-badge">
+            {{
+              t('desktopDeviceDetailCount', {
+                total: activeDeviceRows.length,
+              })
+            }}
+          </span>
         </div>
-        <p class="muted">
-          {{ t('desktopPolicyInstructions') }}
-          {{ t('desktopMandatoryInstructions') }}
+        <p v-if="!deviceAllowed" class="muted">
+          {{ t('desktopDevicePermission') }}
         </p>
-        <form @submit.prevent="publish">
+        <p v-else-if="deviceError" class="error" role="alert">
+          {{ deviceError }}
+        </p>
+        <template v-else-if="devices">
+          <p v-if="!updateSummary.reported" class="muted">
+            {{ t('desktopNoReports') }}
+          </p>
+          <template v-else>
+            <dl class="kpi-grid" data-test="update-summary">
+              <div class="kpi-card kpi-card--ok">
+                <dt>{{ t('desktopUpdatedDevices') }}</dt>
+                <dd data-test="updated">
+                  {{
+                    t('desktopDeviceCount', { count: updateSummary.updated })
+                  }}
+                </dd>
+              </div>
+              <div class="kpi-card kpi-card--warn">
+                <dt>{{ t('desktopPendingDevices') }}</dt>
+                <dd data-test="pending">
+                  {{
+                    t('desktopDeviceCount', { count: updateSummary.pending })
+                  }}
+                </dd>
+              </div>
+              <div class="kpi-card">
+                <dt>{{ t('desktopUnknownTarget') }}</dt>
+                <dd data-test="unknown">
+                  {{
+                    t('desktopDeviceCount', { count: updateSummary.unknown })
+                  }}
+                </dd>
+              </div>
+              <div class="kpi-card kpi-card--bad">
+                <dt>{{ t('desktopFailedDevices') }}</dt>
+                <dd data-test="failed">
+                  {{ t('desktopDeviceCount', { count: updateSummary.failed }) }}
+                </dd>
+              </div>
+              <div class="kpi-card kpi-card--bad">
+                <dt>{{ t('desktopRolledBackDevices') }}</dt>
+                <dd data-test="rolled-back">
+                  {{
+                    t('desktopDeviceCount', {
+                      count: updateSummary.rolledBack,
+                    })
+                  }}
+                </dd>
+              </div>
+            </dl>
+            <p class="muted section-help">{{ t('desktopUpdateCountsHelp') }}</p>
+          </template>
+
+          <div class="distribution-bar">
+            <p data-test="unreported" class="unreported-note">
+              {{
+                t('desktopUnreportedDevices', {
+                  count: updateSummary.unreported,
+                })
+              }}
+            </p>
+            <span v-if="distribution.length" class="muted distribution-hint">
+              {{ t('desktopDistributionHint') }}
+            </span>
+          </div>
+
+          <dl v-if="distribution.length" class="distribution">
+            <div
+              v-for="[version, count] in distribution"
+              :key="version"
+              class="dist-chip"
+              :class="{
+                'dist-chip--active':
+                  deviceVersionFilter === (version || UNREPORTED_VERSION),
+              }"
+              role="button"
+              tabindex="0"
+              @click="toggleVersionFilter(version)"
+              @keyup.enter="toggleVersionFilter(version)"
+            >
+              <dt>{{ version || t('desktopUnreported') }}</dt>
+              <dd>{{ t('desktopDeviceCount', { count }) }}</dd>
+            </div>
+          </dl>
+
+          <p
+            v-if="deviceAllowed && devices && !updateSummary.reported"
+            class="muted"
+          >
+            {{ t('desktopFailureReports') }}
+          </p>
+
+          <!-- 终端版本明细表 -->
+          <div
+            v-if="activeDeviceRows.length"
+            class="device-details"
+            data-test="device-details"
+          >
+            <div class="subsection-head">
+              <h3>{{ t('desktopDeviceDetails') }}</h3>
+              <div class="filter-bar">
+                <input
+                  v-model="deviceQuery"
+                  type="search"
+                  class="filter-input"
+                  :placeholder="t('desktopDeviceSearch')"
+                  :aria-label="t('desktopDeviceSearch')"
+                />
+                <select
+                  v-model="deviceVersionFilter"
+                  class="filter-select"
+                  :aria-label="t('desktopDeviceColumnVersion')"
+                >
+                  <option value="">{{ t('desktopAllVersions') }}</option>
+                  <option :value="UNREPORTED_VERSION">
+                    {{ t('desktopUnreported') }}
+                  </option>
+                  <option
+                    v-for="ver in deviceVersionOptions"
+                    :key="ver"
+                    :value="ver"
+                  >
+                    {{ ver }}
+                  </option>
+                </select>
+                <select
+                  v-model="deviceStateFilter"
+                  class="filter-select"
+                  :aria-label="t('desktopDeviceColumnState')"
+                >
+                  <option value="">{{ t('desktopAllStatuses') }}</option>
+                  <option value="updated">
+                    {{ t('desktopDeviceStatusUpdated') }}
+                  </option>
+                  <option value="pending">
+                    {{ t('desktopDeviceStatusPending') }}
+                  </option>
+                  <option value="failed">
+                    {{ t('desktopDeviceStatusFailed') }}
+                  </option>
+                  <option value="unreported">
+                    {{ t('desktopDeviceStatusUnreported') }}
+                  </option>
+                </select>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="detail-table">
+                <thead>
+                  <tr>
+                    <th>{{ t('desktopDeviceColumnMember') }}</th>
+                    <th>{{ t('desktopDeviceColumnName') }}</th>
+                    <th>{{ t('desktopDeviceColumnPlatform') }}</th>
+                    <th>{{ t('desktopDeviceColumnVersion') }}</th>
+                    <th>{{ t('desktopDeviceColumnChannel') }}</th>
+                    <th>{{ t('desktopDeviceColumnState') }}</th>
+                    <th>{{ t('desktopDeviceColumnReportedAt') }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-if="!pagedDeviceRows.length">
+                    <td colspan="7" class="empty-cell muted">
+                      {{ t('desktopDeviceDetailEmpty') }}
+                    </td>
+                  </tr>
+                  <tr
+                    v-for="row in pagedDeviceRows"
+                    :key="row.key"
+                    data-test="device-detail-row"
+                  >
+                    <td class="cell-strong">{{ row.member }}</td>
+                    <td>{{ row.name }}</td>
+                    <td class="muted">{{ row.platform }}</td>
+                    <td>
+                      <code v-if="row.version" class="version-code">{{
+                        row.version
+                      }}</code>
+                      <span v-else class="muted">{{
+                        t('desktopUnreported')
+                      }}</span>
+                    </td>
+                    <td>
+                      <span
+                        v-if="row.channel"
+                        class="pill"
+                        :class="
+                          row.channel === 'beta' ? 'pill--warn' : 'pill--accent'
+                        "
+                      >
+                        {{
+                          t(
+                            row.channel === 'beta'
+                              ? 'desktopBeta'
+                              : 'desktopStable',
+                          )
+                        }}
+                      </span>
+                      <span v-else class="muted">—</span>
+                    </td>
+                    <td>
+                      <AdminStatus :label="row.stateLabel" :tone="row.tone" />
+                      <div v-if="row.failureHint" class="failure-hint">
+                        {{ row.failureHint }}
+                      </div>
+                    </td>
+                    <td class="muted cell-nowrap">
+                      <AdminDateTime
+                        v-if="row.reportedAt"
+                        :value="row.reportedAt"
+                        :locale="locale"
+                      />
+                      <template v-else>—</template>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div v-if="devicePageCount > 1" class="pager">
+              <span class="muted">
+                {{
+                  t('desktopPageInfo', {
+                    page: devicePage,
+                    total: devicePageCount,
+                  })
+                }}
+              </span>
+              <div class="pager-actions">
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  :disabled="devicePage <= 1"
+                  @click="devicePage--"
+                >
+                  {{ t('desktopPagePrev') }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  :disabled="devicePage >= devicePageCount"
+                  @click="devicePage++"
+                >
+                  {{ t('desktopPageNext') }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <!-- 3. 发行台账（带筛选、分页与紧凑卡片） -->
+      <section v-if="ledger" class="panel-card" aria-labelledby="ledger-title">
+        <div class="section-head">
+          <div class="section-title-group">
+            <h2 id="ledger-title">{{ t('desktopLedger') }}</h2>
+            <span v-if="items.length" class="count-badge">
+              {{
+                t('desktopLedgerCount', { total: filteredLedgerItems.length })
+              }}
+            </span>
+          </div>
+          <div v-if="items.length" class="filter-bar">
+            <input
+              v-model="ledgerQuery"
+              type="search"
+              class="filter-input"
+              :placeholder="t('desktopLedgerSearch')"
+              :aria-label="t('desktopLedgerSearch')"
+            />
+            <select
+              v-model="ledgerPlatform"
+              class="filter-select"
+              :aria-label="t('desktopPlatform')"
+            >
+              <option value="">{{ t('desktopAllPlatforms') }}</option>
+              <option
+                v-for="target in desktopTargets"
+                :key="target"
+                :value="target"
+              >
+                {{ platforms[target] }}
+              </option>
+            </select>
+            <select
+              v-model="ledgerChannel"
+              class="filter-select"
+              :aria-label="t('desktopDeviceColumnChannel')"
+            >
+              <option value="">{{ t('desktopAllChannels') }}</option>
+              <option value="stable">{{ t('desktopStable') }}</option>
+              <option value="beta">{{ t('desktopBeta') }}</option>
+            </select>
+            <select
+              v-model="ledgerStatus"
+              class="filter-select"
+              :aria-label="t('status')"
+            >
+              <option value="">{{ t('desktopAllStatuses') }}</option>
+              <option value="active">{{ t('desktopStatusActive') }}</option>
+              <option value="withdrawn">{{ t('desktopWithdrawn') }}</option>
+            </select>
+          </div>
+        </div>
+
+        <p v-if="!items.length" class="muted">{{ t('desktopEmpty') }}</p>
+        <template v-else>
+          <VersionCleanupBar :model="cleanup" desktop />
+          <p v-if="!filteredLedgerItems.length" class="muted">
+            {{ t('desktopLedgerEmptyFilter') }}
+          </p>
+          <div v-else class="release-list">
+            <article
+              v-for="item in pagedLedgerItems"
+              :key="item.manifest.sequence"
+              class="release"
+              :class="{
+                'release--withdrawn':
+                  item.withdrawn ||
+                  cleanup.removed(String(item.manifest.sequence)),
+                'release--current': isCurrentRelease(item.manifest),
+              }"
+            >
+              <div class="release-head">
+                <div class="release-title">
+                  <h3>
+                    {{ platforms[item.manifest.platform] }} ·
+                    {{ item.manifest.version }}
+                    <small>#{{ item.manifest.sequence }}</small>
+                  </h3>
+                  <span
+                    class="pill"
+                    :class="
+                      item.manifest.channel === 'beta'
+                        ? 'pill--warn'
+                        : 'pill--accent'
+                    "
+                  >
+                    {{
+                      t(
+                        item.manifest.channel === 'beta'
+                          ? 'desktopBeta'
+                          : 'desktopStable',
+                      )
+                    }}
+                  </span>
+                  <span
+                    v-if="isCurrentRelease(item.manifest)"
+                    class="pill pill--ok"
+                  >
+                    {{ t('desktopStatusCurrent') }}
+                  </span>
+                </div>
+                <div class="release-actions">
+                  <span
+                    v-if="
+                      item.withdrawn ||
+                      cleanup.removed(String(item.manifest.sequence))
+                    "
+                    class="pill pill--muted"
+                    >{{ t('desktopWithdrawn') }}</span
+                  ><button
+                    v-else
+                    type="button"
+                    class="btn-secondary btn-sm"
+                    :disabled="busy || checking"
+                    @click="withdraw(item.manifest.sequence)"
+                  >
+                    {{ t('desktopWithdraw') }}
+                  </button>
+                </div>
+              </div>
+              <div class="release-meta">
+                <span>
+                  {{
+                    t('desktopPolicySummary', {
+                      channel: t(
+                        item.manifest.channel === 'beta'
+                          ? 'desktopBeta'
+                          : 'desktopStable',
+                      ),
+                      minimumVersion: item.manifest.minimumVersion,
+                      percentage: item.manifest.rolloutPercentage ?? 100,
+                    })
+                  }}
+                </span>
+                <span class="meta-sep">·</span>
+                <span class="muted">
+                  {{ (item.manifest.sizeBytes / 1048576).toFixed(1) }} MiB
+                </span>
+                <span class="meta-sep">·</span>
+                <span class="muted">
+                  <AdminDateTime
+                    :value="item.manifest.publishedAt"
+                    :locale="locale"
+                  />
+                </span>
+                <template v-if="item.manifest.rollbackFrom">
+                  <span class="meta-sep">·</span>
+                  <span>
+                    {{
+                      t('desktopRollbackSource', {
+                        version: item.manifest.rollbackFrom,
+                      })
+                    }}
+                  </span>
+                </template>
+              </div>
+              <p v-if="item.manifest.notes" class="release-notes">
+                {{ item.manifest.notes }}
+              </p>
+              <div class="release-foot">
+                <code class="sha-code" :title="item.manifest.sha256">{{
+                  item.manifest.sha256
+                }}</code>
+                <VersionCleanupCell
+                  :id="String(item.manifest.sequence)"
+                  :model="cleanup"
+                  desktop
+                />
+              </div>
+            </article>
+          </div>
+          <div v-if="ledgerPageCount > 1" class="pager">
+            <span class="muted">
+              {{
+                t('desktopPageInfo', {
+                  page: ledgerPage,
+                  total: ledgerPageCount,
+                })
+              }}
+            </span>
+            <div class="pager-actions">
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                :disabled="ledgerPage <= 1"
+                @click="ledgerPage--"
+              >
+                {{ t('desktopPagePrev') }}
+              </button>
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                :disabled="ledgerPage >= ledgerPageCount"
+                @click="ledgerPage++"
+              >
+                {{ t('desktopPageNext') }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <!-- 4. 上传发布与可折叠流程说明 -->
+      <section class="panel-card" aria-labelledby="upload-title">
+        <div class="section-head">
+          <div>
+            <h2 id="upload-title">{{ t('desktopUpload') }}</h2>
+            <p class="muted section-sub">
+              {{ t('desktopPolicyInstructions') }}
+              {{ t('desktopMandatoryInstructions') }}
+            </p>
+          </div>
+        </div>
+        <form class="upload-form" @submit.prevent="publish">
           <div class="files">
-            <label
-              >{{ t('desktopManifest')
-              }}<input
+            <label class="file-box">
+              <span class="file-label">{{ t('desktopManifest') }}</span>
+              <input
                 type="file"
                 accept=".json,application/json"
                 :disabled="busy || checking"
                 @change="selected($event, 'manifest')"
-            /></label>
-            <label
-              >{{ t('desktopArchive')
-              }}<input
+              />
+            </label>
+            <label class="file-box">
+              <span class="file-label">{{ t('desktopArchive') }}</span>
+              <input
                 type="file"
                 accept=".exe,.tar.gz"
                 :disabled="busy || checking"
                 @change="selected($event, 'archive')"
-            /></label>
+              />
+            </label>
           </div>
-          <button
-            type="button"
-            :disabled="!manifest || !archive || !ledger || busy || checking"
-            @click="validate"
-          >
-            {{ t(checking ? 'desktopChecking' : 'desktopValidate') }}
-          </button>
-          <p v-if="checking" role="status">
-            {{ t('desktopHashProgress', { percentage: progress }) }}
-          </p>
+          <div class="upload-actions">
+            <button
+              type="button"
+              class="btn-secondary"
+              :disabled="!manifest || !archive || !ledger || busy || checking"
+              @click="validate"
+            >
+              {{ t(checking ? 'desktopChecking' : 'desktopValidate') }}
+            </button>
+            <p v-if="checking" role="status" class="inline-status">
+              {{ t('desktopHashProgress', { percentage: progress }) }}
+            </p>
+          </div>
           <p
             v-if="validationError"
             data-test="validation-error"
-            class="error"
+            class="error-banner"
             role="alert"
           >
             {{ validationError }}
@@ -640,16 +1327,17 @@ onMounted(async () => {
               <code>{{ ledger?.publicKeyFingerprint }}</code>
             </dd>
           </dl>
-          <p v-if="validated" role="status">
+          <p v-if="validated" class="notice-banner" role="status">
             {{ t('desktopValidationPassed') }}
           </p>
-          <label class="confirmation"
-            ><input
+          <label class="confirmation">
+            <input
               v-model="confirmed"
               type="checkbox"
               :disabled="!validated || busy || checking"
-            />{{ t('desktopConfirm') }}</label
-          >
+            />
+            <span>{{ t('desktopConfirm') }}</span>
+          </label>
           <button
             type="submit"
             :disabled="!validated || !confirmed || busy || checking"
@@ -657,123 +1345,39 @@ onMounted(async () => {
             {{ t('desktopPublish') }}
           </button>
         </form>
-      </section>
-      <section v-if="ledger" aria-labelledby="ledger-title">
-        <h2 id="ledger-title">{{ t('desktopLedger') }}</h2>
-        <p v-if="!items.length">{{ t('desktopEmpty') }}</p>
-        <VersionCleanupBar v-if="items.length" :model="cleanup" desktop />
-        <article
-          v-for="item in visibleItems"
-          :key="item.manifest.sequence"
-          class="release"
-        >
-          <div class="section-head">
-            <h3>
-              {{ platforms[item.manifest.platform] }} ·
-              {{ item.manifest.version }}
-              <small>#{{ item.manifest.sequence }}</small>
-            </h3>
-            <span
-              v-if="
-                item.withdrawn ||
-                cleanup.removed(String(item.manifest.sequence))
-              "
-              >{{ t('desktopWithdrawn') }}</span
-            ><button
-              v-else
-              type="button"
-              :disabled="busy || checking"
-              @click="withdraw(item.manifest.sequence)"
+
+        <details class="workflow-details">
+          <summary>{{ t('desktopWorkflowSummary') }}</summary>
+          <section class="workflow" aria-labelledby="workflow-title">
+            <h2 id="workflow-title" class="workflow-heading">
+              {{ t('desktopWorkflow') }}
+            </h2>
+            <ol>
+              <li>
+                <strong>{{ t('desktopBuild') }}</strong>
+                <p>{{ t('desktopBuildHelp') }}</p>
+              </li>
+              <li>
+                <strong>{{ t('desktopSign') }}</strong>
+                <p>{{ t('desktopSignHelp') }}</p>
+              </li>
+              <li>
+                <strong>{{ t('desktopUpload') }}</strong>
+                <p>{{ t('desktopUploadHelp') }}</p>
+              </li>
+              <li>
+                <strong>{{ t('desktopUpdate') }}</strong>
+                <p>{{ t('desktopUpdateHelp') }}</p>
+              </li>
+            </ol>
+            <a
+              href="https://github.com/hansjone/auriga/blob/main/MAINTAIN.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              >{{ t('desktopGuide') }}</a
             >
-              {{ t('desktopWithdraw') }}
-            </button>
-          </div>
-          <p>
-            {{
-              t('desktopPolicySummary', {
-                channel: t(
-                  item.manifest.channel === 'beta'
-                    ? 'desktopBeta'
-                    : 'desktopStable',
-                ),
-                minimumVersion: item.manifest.minimumVersion,
-                percentage: item.manifest.rolloutPercentage ?? 100,
-              })
-            }}
-          </p>
-          <p v-if="item.manifest.rollbackFrom">
-            {{
-              t('desktopRollbackSource', {
-                version: item.manifest.rollbackFrom,
-              })
-            }}
-          </p>
-          <p class="muted">
-            {{ (item.manifest.sizeBytes / 1048576).toFixed(1) }} MiB ·
-            {{ item.manifest.publishedAt }}
-          </p>
-          <VersionCleanupCell
-            :id="String(item.manifest.sequence)"
-            :model="cleanup"
-            desktop
-          />
-          <p v-if="item.manifest.notes">{{ item.manifest.notes }}</p>
-          <code>{{ item.manifest.sha256 }}</code>
-        </article>
-      </section>
-      <section data-test="devices" aria-labelledby="devices-title">
-        <h2 id="devices-title">{{ t('desktopDevices') }}</h2>
-        <p class="muted">{{ t('desktopDeviceSource') }}</p>
-        <p v-if="!deviceAllowed">{{ t('desktopDevicePermission') }}</p>
-        <p v-else-if="deviceError" class="error" role="alert">
-          {{ deviceError }}
-        </p>
-        <template v-else-if="devices">
-          <p v-if="!updateSummary.reported">
-            {{ t('desktopNoReports') }}
-          </p>
-          <template v-else>
-            <dl class="distribution" data-test="update-summary">
-              <dt>{{ t('desktopUpdatedDevices') }}</dt>
-              <dd data-test="updated">
-                {{ t('desktopDeviceCount', { count: updateSummary.updated }) }}
-              </dd>
-              <dt>{{ t('desktopPendingDevices') }}</dt>
-              <dd data-test="pending">
-                {{ t('desktopDeviceCount', { count: updateSummary.pending }) }}
-              </dd>
-              <dt>{{ t('desktopUnknownTarget') }}</dt>
-              <dd data-test="unknown">
-                {{ t('desktopDeviceCount', { count: updateSummary.unknown }) }}
-              </dd>
-              <dt>{{ t('desktopFailedDevices') }}</dt>
-              <dd data-test="failed">
-                {{ t('desktopDeviceCount', { count: updateSummary.failed }) }}
-              </dd>
-              <dt>{{ t('desktopRolledBackDevices') }}</dt>
-              <dd data-test="rolled-back">
-                {{
-                  t('desktopDeviceCount', { count: updateSummary.rolledBack })
-                }}
-              </dd>
-            </dl>
-            <p class="muted">{{ t('desktopUpdateCountsHelp') }}</p>
-          </template>
-          <p data-test="unreported">
-            {{
-              t('desktopUnreportedDevices', { count: updateSummary.unreported })
-            }}
-          </p>
-          <dl class="distribution">
-            <template v-for="[version, count] in distribution" :key="version"
-              ><dt>{{ version || t('desktopUnreported') }}</dt>
-              <dd>{{ t('desktopDeviceCount', { count }) }}</dd></template
-            >
-          </dl>
-        </template>
-        <p v-if="deviceAllowed && devices && !updateSummary.reported">
-          {{ t('desktopFailureReports') }}
-        </p>
+          </section>
+        </details>
       </section>
     </template>
   </section>
@@ -781,41 +1385,61 @@ onMounted(async () => {
 
 <style scoped>
 .desktop-console {
-  max-width: 1240px;
+  max-width: 1280px;
   margin-inline: auto;
-  line-height: 1.6;
+  line-height: 1.55;
+  display: grid;
+  gap: 1.25rem;
 }
 h1 {
   margin: 0;
   font-size: 1.375rem;
   font-weight: 600;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
 }
 h2 {
-  font-size: 1.0625rem;
+  margin: 0;
+  font-size: 1.05rem;
   font-weight: 600;
 }
 h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.95rem;
+  font-weight: 600;
 }
 p {
-  margin-block: 0.55rem;
-}
-section > section {
-  margin-top: 1.75rem;
+  margin-block: 0.4rem;
 }
 .page-head,
-.section-head {
+.section-head,
+.subsection-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.85rem;
+  flex-wrap: wrap;
 }
-.page-head p {
-  margin: 0.35rem 0 0;
-  color: var(--auriga-muted);
+.page-head p,
+.section-sub {
+  margin: 0.25rem 0 0;
   font-size: 13px;
+}
+.section-title-group {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.panel-section {
+  display: grid;
+  gap: 0.75rem;
+}
+.panel-card {
+  padding: 1.15rem 1.25rem;
+  background: var(--auriga-surface);
+  border: 1px solid var(--auriga-border);
+  border-radius: 12px;
+  display: grid;
+  gap: 0.9rem;
 }
 .muted,
 dt,
@@ -825,88 +1449,381 @@ small {
 .error {
   color: var(--auriga-danger);
 }
-.channels,
-.files {
+.status-banner,
+.notice-banner,
+.error-banner {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.notice-banner {
+  background: color-mix(in srgb, var(--auriga-accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--auriga-accent) 28%, transparent);
+}
+.error-banner {
+  color: var(--auriga-danger);
+  background: color-mix(in srgb, var(--auriga-danger) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--auriga-danger) 28%, transparent);
+}
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--auriga-muted);
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.08));
+  border: 1px solid var(--auriga-border);
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pill--accent {
+  color: var(--auriga-accent);
+  background: color-mix(in srgb, var(--auriga-accent) 12%, transparent);
+}
+.pill--ok {
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.12);
+}
+.pill--warn {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.14);
+}
+.pill--muted {
+  color: var(--auriga-muted);
+  background: rgba(127, 127, 127, 0.12);
+}
+.channels {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+  gap: 0.9rem;
 }
 .channel {
-  padding: 1.125rem 1.2rem;
+  padding: 0.95rem 1.1rem;
   background: var(--auriga-surface);
   border: 1px solid var(--auriga-border);
   border-radius: 10px;
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+}
+.channel--empty {
+  opacity: 0.8;
+}
+.channel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
 }
 .version {
-  font-size: 1.8rem;
+  margin: 0.15rem 0;
+  font-size: 1.5rem;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 .version small {
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   font-weight: 400;
 }
-.workflow {
-  border-block: 1px solid var(--auriga-border);
-  padding-block: 0.75rem 1.25rem;
+.channel-policy,
+.channel-meta,
+.channel-empty {
+  margin: 0;
+  font-size: 12.5px;
 }
-ol {
+.kpi-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding-left: 1.4rem;
-  gap: 2rem;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 0.7rem;
+  margin: 0;
 }
-li p {
+.kpi-card {
+  padding: 0.7rem 0.85rem;
+  border-radius: 9px;
+  border: 1px solid var(--auriga-border);
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.03));
+  display: grid;
+  gap: 0.2rem;
+}
+.kpi-card dt {
+  font-size: 12px;
+}
+.kpi-card dd {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.kpi-card--ok {
+  border-color: rgba(22, 163, 74, 0.28);
+}
+.kpi-card--warn {
+  border-color: rgba(245, 158, 11, 0.32);
+}
+.kpi-card--bad {
+  border-color: rgba(220, 38, 38, 0.25);
+}
+.section-help {
+  margin: 0;
+  font-size: 12.5px;
+}
+.distribution-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.unreported-note {
+  margin: 0;
+  font-size: 13px;
+}
+.distribution-hint {
+  font-size: 12px;
+}
+.distribution {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0;
+}
+.dist-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--auriga-border);
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.04));
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+.dist-chip:hover {
+  border-color: var(--auriga-accent);
+}
+.dist-chip--active {
+  border-color: var(--auriga-accent);
+  background: color-mix(in srgb, var(--auriga-accent) 12%, transparent);
+}
+.dist-chip dt {
+  font-family: var(--auriga-font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 13px;
+  color: var(--auriga-text);
+  font-weight: 500;
+}
+.dist-chip dd {
+  margin: 0;
+  font-size: 12px;
   color: var(--auriga-muted);
-  font-size: 0.9rem;
 }
-form {
+.device-details {
+  display: grid;
+  gap: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--auriga-border);
+}
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.filter-input,
+.filter-select {
+  font: inherit;
+  font-size: 13px;
+  padding: 0.35rem 0.65rem;
+  border-radius: 7px;
+  border: 1px solid var(--auriga-border-strong, var(--auriga-border));
+  background: var(--auriga-surface);
+  color: var(--auriga-text);
+}
+.filter-input {
+  min-width: 190px;
+}
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--auriga-border);
+  border-radius: 9px;
+}
+.detail-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.detail-table th,
+.detail-table td {
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--auriga-border);
+  vertical-align: middle;
+}
+.detail-table th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--auriga-muted);
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.04));
+  white-space: nowrap;
+}
+.detail-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.cell-strong {
+  font-weight: 500;
+}
+.cell-nowrap {
+  white-space: nowrap;
+}
+.empty-cell {
+  text-align: center;
+  padding-block: 1.5rem;
+}
+.version-code {
+  font-family: var(--auriga-font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-size: 12.5px;
+  padding: 0.1rem 0.4rem;
+  border-radius: 5px;
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.08));
+}
+.failure-hint {
+  margin-top: 0.15rem;
+  font-size: 11.5px;
+  color: var(--auriga-danger);
+}
+.release-list {
+  display: grid;
+  gap: 0.6rem;
+}
+.release {
+  padding: 0.8rem 0.95rem;
+  border: 1px solid var(--auriga-border);
+  border-radius: 9px;
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.02));
+  display: grid;
+  gap: 0.4rem;
+}
+.release--current {
+  border-color: color-mix(
+    in srgb,
+    var(--auriga-accent) 45%,
+    var(--auriga-border)
+  );
+}
+.release--withdrawn {
+  opacity: 0.76;
+}
+.release-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.release-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.release-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.meta-sep {
+  color: var(--auriga-muted);
+}
+.release-notes {
+  margin: 0;
+  font-size: 13px;
+  color: var(--auriga-text);
+}
+.release-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.sha-code {
+  font-size: 11.5px;
+  color: var(--auriga-muted);
+  word-break: break-all;
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+  font-size: 13px;
+}
+.pager-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+.upload-form {
   display: grid;
   justify-items: start;
-  gap: 1rem;
+  gap: 0.85rem;
 }
 .files {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
   width: 100%;
 }
-.files label {
+.file-box {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.45rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px dashed var(--auriga-border-strong, var(--auriga-border));
+  border-radius: 9px;
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.03));
+}
+.file-label {
+  font-size: 13px;
+  font-weight: 500;
 }
 input[type='file'] {
   max-width: 100%;
   color: var(--auriga-text);
+  font-size: 13px;
 }
-button {
-  font: inherit;
-  padding: 0.45rem 1rem;
-  border: 1px solid var(--auriga-border-strong);
-  border-radius: 7px;
-  background: var(--auriga-surface);
-  color: var(--auriga-text);
-  cursor: pointer;
+.upload-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
 }
-button[type='submit'] {
-  background: var(--auriga-accent);
-  color: #fff;
+.inline-status {
+  margin: 0;
+  font-size: 13px;
+  color: var(--auriga-muted);
 }
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-button:focus-visible,
-input:focus-visible,
-a:focus-visible {
-  outline: 2px solid var(--auriga-accent-line);
-  outline-offset: 3px;
-}
-a {
-  color: var(--auriga-accent-line);
-}
-.preview,
-.distribution {
+.preview {
   display: grid;
-  grid-template-columns: minmax(130px, auto) minmax(0, 1fr);
-  gap: 0.55rem 1.5rem;
+  grid-template-columns: minmax(150px, auto) minmax(0, 1fr);
+  gap: 0.45rem 1.25rem;
   width: 100%;
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border-radius: 9px;
+  border: 1px solid var(--auriga-border);
+  background: var(--auriga-bg, rgba(127, 127, 127, 0.03));
+  font-size: 13px;
 }
 dd {
   margin: 0;
@@ -919,29 +1836,86 @@ code {
   display: flex;
   align-items: start;
   gap: 0.5rem;
+  font-size: 13px;
 }
-.release {
+.workflow-details {
   border-top: 1px solid var(--auriga-border);
-  padding-block: 1rem;
+  padding-top: 0.75rem;
+}
+.workflow-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--auriga-accent-line, var(--auriga-accent));
+  user-select: none;
+}
+.workflow {
+  padding-top: 0.75rem;
+}
+.workflow-heading {
+  font-size: 0.95rem;
+  margin-bottom: 0.5rem;
+}
+ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding-left: 1.3rem;
+  gap: 1.25rem;
+  margin: 0.5rem 0 0.75rem;
+}
+li p {
+  color: var(--auriga-muted);
+  font-size: 0.85rem;
+}
+button {
+  font: inherit;
+  font-size: 13px;
+  padding: 0.42rem 0.95rem;
+  border: 1px solid var(--auriga-border-strong, var(--auriga-border));
+  border-radius: 7px;
+  background: var(--auriga-surface);
+  color: var(--auriga-text);
+  cursor: pointer;
+}
+.btn-sm {
+  padding: 0.25rem 0.65rem;
+  font-size: 12.5px;
+}
+button[type='submit'] {
+  background: var(--auriga-accent);
+  border-color: var(--auriga-accent);
+  color: #fff;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible,
+.dist-chip:focus-visible {
+  outline: 2px solid var(--auriga-accent-line, var(--auriga-accent));
+  outline-offset: 2px;
+}
+a {
+  color: var(--auriga-accent-line, var(--auriga-accent));
+  font-size: 13px;
 }
 @media (max-width: 760px) {
-  .channels,
   .files,
   ol {
     grid-template-columns: 1fr;
   }
   ol {
-    gap: 0.7rem;
-  }
-  .page-head {
-    align-items: start;
+    gap: 0.6rem;
   }
   .preview {
     grid-template-columns: 1fr;
     gap: 0.25rem;
   }
   .preview dd {
-    margin-bottom: 0.75rem;
+    margin-bottom: 0.6rem;
   }
 }
 </style>

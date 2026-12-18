@@ -689,3 +689,130 @@ it('hides cleaned files by default and offers retry for failed cleanup', async (
   expect(wrapper.text()).not.toMatch(/[\u4e00-\u9fff]/);
   wrapper.unmount();
 });
+
+it('展示终端版本明细表并支持点击版本芯片与成员搜索筛选', async () => {
+  api.get.mockImplementation(async (path: string) =>
+    path.startsWith('/api/iam')
+      ? {
+          items: [
+            {
+              id: 'dev-1',
+              accountId: 'acc-1',
+              memberName: '张三',
+              name: '张三-Win',
+              platform: 'win32/x64',
+              status: 'active',
+              clientVersion: '2.0.0',
+              desktopReport: {
+                clientVersion: '2.0.0',
+                channel: 'beta',
+                reportedAt: '2026-12-10T08:00:00Z',
+              },
+            },
+            {
+              id: 'dev-2',
+              accountId: 'acc-2',
+              memberName: '李四',
+              name: '李四-Linux',
+              platform: 'linux/x64',
+              status: 'active',
+              clientVersion: '1.0.0',
+              desktopReport: {
+                clientVersion: '1.0.0',
+                channel: 'beta',
+                lastUpdate: {
+                  targetVersion: '2.0.0',
+                  result: 'failed',
+                  reasonCode: 'EBUSY',
+                },
+                reportedAt: '2026-12-10T09:00:00Z',
+              },
+            },
+            {
+              id: 'dev-3',
+              accountId: 'acc-3',
+              memberName: '王五',
+              name: '王五-旧端',
+              status: 'active',
+            },
+            {
+              id: 'dev-4',
+              accountId: 'acc-4',
+              memberName: '已吊销用户',
+              name: '吊销端',
+              status: 'revoked',
+              clientVersion: '9.9.9',
+            },
+          ],
+        }
+      : {
+          ...ledger,
+          channels: { beta: body },
+          items: [{ manifest: body, withdrawn: false }],
+        },
+  );
+  const wrapper = view();
+  await flushPromises();
+  const detailSection = wrapper.get('[data-test="device-details"]');
+  expect(detailSection.findAll('[data-test="device-detail-row"]')).toHaveLength(
+    3,
+  );
+  expect(detailSection.text()).toContain('张三');
+  expect(detailSection.text()).toContain('李四');
+  expect(detailSection.text()).toContain('EBUSY');
+  expect(detailSection.text()).toContain('王五');
+  expect(detailSection.text()).not.toContain('已吊销用户');
+
+  // 点击版本分布芯片筛选 2.0.0
+  const chip = wrapper
+    .findAll('.dist-chip')
+    .find((node) => node.text().includes('2.0.0'))!;
+  await chip.trigger('click');
+  expect(detailSection.findAll('[data-test="device-detail-row"]')).toHaveLength(
+    1,
+  );
+  expect(detailSection.text()).toContain('张三');
+  expect(detailSection.text()).not.toContain('李四');
+
+  // 再次点击取消筛选，然后按成员搜索
+  await chip.trigger('click');
+  await detailSection.get('input[type="search"]').setValue('李四');
+  expect(detailSection.findAll('[data-test="device-detail-row"]')).toHaveLength(
+    1,
+  );
+  expect(detailSection.text()).toContain('李四-Linux');
+  wrapper.unmount();
+});
+
+it('发行台账支持按平台与渠道筛选，并在超过一页时分页展示', async () => {
+  const many = Array.from({ length: 12 }, (_, idx) => ({
+    manifest: {
+      ...body,
+      sequence: idx + 2,
+      version: `1.0.${idx}`,
+      platform: idx % 2 === 0 ? 'win-x64' : 'linux-x64',
+      channel: idx < 6 ? 'stable' : 'beta',
+    },
+    withdrawn: idx < 3,
+  }));
+  api.get.mockImplementation(async (path: string) =>
+    path.startsWith('/api/iam')
+      ? { items: [] }
+      : {
+          ...ledger,
+          items: many,
+        },
+  );
+  const wrapper = view();
+  await flushPromises();
+  expect(wrapper.findAll('article.release')).toHaveLength(10);
+  const nextBtn = wrapper.findAll('button').find((b) => b.text() === '下一页')!;
+  await nextBtn.trigger('click');
+  expect(wrapper.findAll('article.release')).toHaveLength(2);
+
+  // 按平台筛选 linux-x64（共 6 条）
+  const platformSelect = wrapper.get('select[aria-label="目标平台"]');
+  await platformSelect.setValue('linux-x64');
+  expect(wrapper.findAll('article.release')).toHaveLength(6);
+  wrapper.unmount();
+});
