@@ -53,9 +53,11 @@ const { t } = useI18n({
       grant: '授权给所选成员',
       revoke: '撤销访问',
       grantConfirm:
-        '将“{agent}”的门户访问权限仅授予 {member}。原使用人将失去访问权限。此操作不删除文件，新使用人可以访问已有文件。',
+        '仅允许 {member} 从门户进入“{agent}”。该成员使用自己的个人工作目录，此操作不删除文件。',
+      reassignConfirm:
+        '将“{agent}”改派给 {member}。原使用人将失去门户访问权限。保留原使用人的个人工作目录，不删除文件。新使用人在自己的 DSH 中看不到原使用人的工作区。',
       revokeConfirm:
-        '撤销 {member} 对“{agent}”的门户访问权限。此操作不删除文件。',
+        '撤销 {member} 对“{agent}”的门户访问权限。保留该成员的个人工作目录，不删除文件。',
       invalidMember: '该账号已变更或不可用，请重新搜索并选择有效账号。',
       verify: '需要在 10 分钟内完成二次验证，请重新确认操作。',
     },
@@ -75,9 +77,11 @@ const { t } = useI18n({
       grant: 'Assign selected member',
       revoke: 'Revoke access',
       grantConfirm:
-        'Give only {member} portal access to “{agent}”. The previous user loses access. Existing files are retained and accessible to the new user.',
+        'Give only {member} portal access to “{agent}”. They will use their own personal directory. No files will be deleted.',
+      reassignConfirm:
+        "Reassign “{agent}” to {member} and revoke the previous user's portal access. The previous user's personal directory and files are retained. The previous user's workspace won't appear in the new user's DSH.",
       revokeConfirm:
-        'Revoke portal access to “{agent}” for {member}. Existing files are retained.',
+        "Revoke portal access to “{agent}” for {member}. The user's personal directory and files are retained.",
       invalidMember:
         'This account changed or is unavailable. Search again for an active account.',
       verify:
@@ -122,7 +126,12 @@ const currentUser = computed(() =>
 const message = computed(() => {
   const value = pending.value;
   if (value === undefined) return undefined;
-  return t(value ? 'grantConfirm' : 'revokeConfirm', {
+  const action = !value
+    ? 'revokeConfirm'
+    : props.agent.memberId
+      ? 'reassignConfirm'
+      : 'grantConfirm';
+  return t(action, {
     agent: props.agent.name,
     member: value
       ? value.displayName + ' (' + (value.email || value.id) + ')'

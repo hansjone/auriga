@@ -92,6 +92,12 @@ function backend(permissions = [permission, 'org.members.read']) {
           member,
           {
             ...member,
+            id: '55555555-5555-4555-8555-555555555555',
+            displayName: 'Carol',
+            email: 'carol@example.com',
+          },
+          {
+            ...member,
             id: '44444444-4444-4444-8444-444444444444',
             status: 'disabled',
             displayName: 'Bob',
@@ -118,7 +124,11 @@ function backend(permissions = [permission, 'org.members.read']) {
     }));
   return { fetcher, calls, rows, save };
 }
-async function render(id?: string, permissions?: string[]) {
+async function render(
+  id?: string,
+  permissions?: string[],
+  locale: 'zh-CN' | 'en' = 'zh-CN',
+) {
   const api = backend(permissions);
   const local = createRouter({
     history: createMemoryHistory(),
@@ -130,7 +140,7 @@ async function render(id?: string, permissions?: string[]) {
   await local.push({ path, query: id ? { instanceId: id } : {} });
   const wrapper = mount(AgentsView, {
     attachTo: document.body,
-    global: { plugins: [local, createAurigaI18n('zh-CN')] },
+    global: { plugins: [local, createAurigaI18n(locale)] },
   });
   await flushPromises();
   return { wrapper, local, ...api };
@@ -269,6 +279,36 @@ describe('cloud agent administration', () => {
     );
     wrapper.unmount();
   });
+  it.each(['zh-CN', 'en'] as const)(
+    'explains personal directory retention when reassigning in %s',
+    async (locale) => {
+      const { wrapper, save } = await render(
+        item.instanceId,
+        undefined,
+        locale,
+      );
+      try {
+        button('[data-agent-member]:not(:disabled)').click();
+        await flushPromises();
+        button('[data-agent-grant]').click();
+        await flushPromises();
+        const copy = document.body.textContent!;
+        expect(copy).toContain(
+          locale === 'zh-CN'
+            ? '保留原使用人的个人工作目录'
+            : "The previous user's personal directory and files are retained",
+        );
+        expect(copy).toContain(
+          locale === 'zh-CN'
+            ? '新使用人在自己的 DSH 中看不到原使用人的工作区'
+            : "The previous user's workspace won't appear in the new user's DSH",
+        );
+        expect(save).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
   it('grants one active member only after confirmation and a server-requested step-up, preserving the original body', async () => {
     const verify = vi.fn(async () => {});
     const unbind = bindStepUp(verify);
@@ -334,6 +374,7 @@ describe('cloud agent administration', () => {
     ).toBe(false);
     button('[data-agent-revoke]').click();
     await flushPromises();
+    expect(document.body.textContent).toContain('个人工作目录');
     expect(document.body.textContent).toContain('不删除');
     save.mockReturnValueOnce(problem('common.precondition_failed', 412));
     await confirm();
