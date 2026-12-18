@@ -1,4 +1,4 @@
-import { isApiError, type Member } from '@auriga/shared';
+import { hasCloudAgents, isApiError, type Member } from '@auriga/shared';
 import { orgApi } from '../../api';
 import { adminApi, type Instance, type Node } from '../api';
 import { auditApi, type AuditEvent } from '../auditApi';
@@ -513,6 +513,8 @@ export function emptyOverview(): OverviewData {
 }
 
 export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
+  const cloud = hasCloudAgents();
+  const inactive: MetricSnapshot<CountMetric> = { state: 'idle' };
   const invitationPromise = (async (): Promise<
     MetricSnapshot<Invitation[]>
   > => {
@@ -535,8 +537,8 @@ export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
     invitations,
   ] = await Promise.all([
     loadMembers(signal),
-    loadNodes(signal),
-    loadInstances(signal),
+    cloud ? inactive : loadNodes(signal),
+    cloud ? inactive : loadInstances(signal),
     loadModels(signal),
     loadDevices(signal),
     loadUsage(signal),

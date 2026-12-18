@@ -7,6 +7,7 @@ import {
   ElSelect,
   ElOption,
 } from 'element-plus';
+import { hasCloudAgents } from '@auriga/shared';
 import type { Instance } from '../../admin/api';
 import AdminPageSummary from '../../admin/ui/AdminPageSummary.vue';
 import { adminApi, INSTANCE_PAGE_SIZE } from '../../admin/api';
@@ -17,6 +18,7 @@ import { opsRuntimeApi } from '../../admin/opsRuntimeApi';
 import { useOpsRuntime } from '../../admin/useOpsRuntime';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import '../../admin/management.css';
+const cloud = hasCloudAgents();
 const { t, state } = useAdminI18n();
 const {
   value: deployment,
@@ -112,7 +114,7 @@ async function load(next = false) {
   }
 }
 onMounted(() => {
-  void load();
+  if (!cloud) void load();
   void loadOps();
 });
 onBeforeUnmount(() => {
@@ -123,11 +125,11 @@ onBeforeUnmount(() => {
   <section class="management">
     <div class="head">
       <h1>{{ t('opsUpgrades') }}</h1>
-      <ElButton :disabled="loading" @click="load()">{{
+      <ElButton v-if="!cloud" :disabled="loading" @click="load()">{{
         t('refresh')
       }}</ElButton>
     </div>
-    <p class="muted">{{ t('runtimeScope') }}</p>
+    <p v-if="!cloud" class="muted">{{ t('runtimeScope') }}</p>
     <section class="details">
       <div class="head">
         <h2>{{ t('opsActualImages') }}</h2>
@@ -232,7 +234,7 @@ onBeforeUnmount(() => {
         >
       </ElTable>
     </section>
-    <section class="details">
+    <section v-if="!cloud" class="details">
       <h2>{{ t('instances') }}</h2>
       <p v-if="instanceError" role="alert" class="error">{{ instanceError }}</p>
       <ElTable v-if="canInstances" :data="instances" :empty-text="t('empty')">

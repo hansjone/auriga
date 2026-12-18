@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router';
-import { BRAND_NAME } from '@auriga/shared';
+import { BRAND_NAME, hasCloudAgents } from '@auriga/shared';
 import LoginView from './views/LoginView.vue';
 import InviteView from './views/InviteView.vue';
 import QrConfirmView from './views/QrConfirmView.vue';
@@ -12,7 +12,11 @@ import ResourceMarketView from './views/ResourceMarketView.vue';
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/resources', component: ResourceMarketView },
+    {
+      path: '/resources',
+      component: ResourceMarketView,
+      beforeEnter: () => (hasCloudAgents() ? '/' : true),
+    },
     { path: '/login', component: LoginView, meta: { public: true } },
     {
       path: '/device/:userCode?',
