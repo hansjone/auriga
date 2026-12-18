@@ -78,22 +78,38 @@ export async function launch(runtime) {
   const sdk = await import(
     pathToFileURL(load.resolve('@deepseek-ai/dsh-app-boot')).href
   );
+  if (
+    process.env.AURIGA_CLOUD_DEPLOYMENT_ID !== undefined ||
+    process.env.AURIGA_CLOUD_IMAGE_ID !== undefined
+  ) {
+    const { supervise } = await import('./supervisor.mjs');
+    return supervise((root, patch, options) =>
+      start(runtime, sdk, root, patch, options),
+    );
+  }
+  const child = start(runtime, sdk, home, '/opt/fixture/cloud/web.patch.yml');
+  for (const signal of ['SIGTERM', 'SIGINT'])
+    process.on(signal, () => child.kill(signal));
+  child.on('error', () => {
+    process.exitCode = 1;
+  });
+  child.on('exit', (code, signal) => {
+    process.exitCode = code ?? (signal ? 1 : 0);
+  });
+}
+
+function start(runtime, sdk, home, patch, options) {
   const { workspace, dsh } = prepareHome(home, '/opt/auriga-dsh', sdk);
-  const child = spawn(
+  return spawn(
     process.execPath,
-    [
-      runtime.bin,
-      '--profile',
-      'web',
-      '--patch',
-      '/opt/fixture/cloud/web.patch.yml',
-      '--no-open',
-    ],
+    [runtime.bin, '--profile', 'web', '--patch', patch, '--no-open'],
     {
       cwd: workspace,
+      detached: !!options,
       stdio: 'inherit',
       env: {
         ...process.env,
+        ...options,
         HOME: home,
         DSH_HOME: dsh,
         DSH_VERSION: runtime.dshVersion,
@@ -104,12 +120,4 @@ export async function launch(runtime) {
       },
     },
   );
-  for (const signal of ['SIGTERM', 'SIGINT'])
-    process.on(signal, () => child.kill(signal));
-  child.on('error', () => {
-    process.exitCode = 1;
-  });
-  child.on('exit', (code, signal) => {
-    process.exitCode = code ?? (signal ? 1 : 0);
-  });
 }

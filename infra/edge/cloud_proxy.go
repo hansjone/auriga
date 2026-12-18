@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// No reusable HTTP pools across identities: every connection is pinned to
+// one signed actor and a single private runtime. Even WebSocket upgrades
+// retain the original browser session watcher until the socket closes.
+type cloudRuntime interface {
+	ready(context.Context, cloudAgent) bool
+	activate(context.Context, *InstBinding, cloudAgent) error
+	open(context.Context, *InstBinding, cloudAgent) (net.Conn, *cloudNative, error)
+}
+
+func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id, path string) {
+	var accepted *InstBinding
+	fail := func(err error) { g.cloudEntryProblem(w, r, path, accepted, err) }
+	target := g.instanceTarget(r, id)
+	if path == cloudExchange {
+		g.exchangeCloud(w, r, id, target)
+		return
+	}
+	if target.Origin == "" || target.Mount == "" || !strictInstancePath(r.URL.Path, r.URL.RawPath) ||
+		!g.sharedBrowserSource(r, target) || g.checkUpgradeOriginInstance(r, id) != nil ||
+		(isWriteMethod(r.Method) || isUpgradeRequest(r)) && len(r.Header.Values("Origin")) != 1 {
+		fail(errCloudDenied)
+		return
+	}
+	if path != "/_auriga/health" && path != "/_auriga/return" && strings.HasPrefix(path, "/_auriga/") || r.Method == http.MethodConnect || r.Method == http.MethodTrace {
+		fail(errCloudMissing)
+		return
+	}
+	// The browser has no native bearer, launch token or platform bearer here.
+	// Reject native login overrides; a plugin cannot set a browser credential.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || query.Has("token") || len(r.Header.Values("Authorization")) > 0 {
+		fail(errCloudDenied)
+		return
+	}
+	raw, err := uniqueInstanceCookie(r, instanceCookieName(g.requestSecureCookies(r), target.Mount))
+	if err != nil {
+		fail(ErrSessionNotFound)
+		return
+	}
+	binding, err := g.Cloud.tickets.LookupInstance(raw)
+	if err != nil || binding.cloud == nil || binding.InstanceID != id || binding.Target != target {
+		fail(ErrSessionNotFound)
+		return
+	}
+	s, a, err := g.liveCloud(r.Context(), binding)
+	accepted = binding
+	if err != nil {
+		fail(err)
+		return
+	}
+	ctx, stop, err := g.Conns.attachSession(r.Context(), s, cloudDeadline(s))
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer stop()
+	fresh, err := g.boundSession(ctx, binding.SessionKey, binding.SessionID)
+	if err != nil || !g.cloudSessionValid(fresh, binding.cloud.audience) || !sameSessionBinding(s, fresh) || ctx.Err() != nil {
+		fail(ErrSessionNotFound)
+		return
+	}
+	if r.ContentLength > maxInstanceBodyBytes {
+		fail(errCloudRequest)
+		return
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		r.Body = http.MaxBytesReader(w, r.Body, maxInstanceBodyBytes)
+	}
+	if path == "/_auriga/return" {
+		if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.URL.ForceQuery || !instanceNavigation(r) {
+			fail(errCloudRequest)
+			return
+		}
+		o := g.Cfg.Access.PortalOrigin()
+		dest := "/"
+		if binding.cloud.audience == "admin" {
+			o = g.Cfg.Access.AdminOrigin()
+			dest = "/runtime/agents?instanceId=" + a.InstanceID
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Location", o.Scheme+"://"+originAuthority(o)+dest)
+		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
+	if path == "/_auriga/health" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			fail(errCloudRequest)
+			return
+		}
+		if !g.Cloud.runtime.ready(ctx, a) {
+			fail(errCloudUnavailable)
+			return
+		}
+		cloudJSON(w, map[string]bool{"ready": true})
+		return
+	}
+	upstream, auth, err := g.Cloud.runtime.open(ctx, binding, a)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer func() { _ = upstream.Close() }()
+	// A revoked session cancels active streams and upgrades, not just future GETs.
+	cancel := context.AfterFunc(ctx, func() { _ = upstream.Close() })
+	defer cancel()
+	tr := &http.Transport{DisableKeepAlives: true, ResponseHeaderTimeout: 60 * time.Second,
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return upstream, nil }}
+	native := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(auth.Port)}
+	proxy := newReverseProxy(native, tr, false)
+	proxy.ErrorLog = log.New(io.Discard, "", 0)
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, _ error) { cloudProblem(w, r, errCloudUnavailable) }
+	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
+		pr.Out.URL.Scheme = native.Scheme
+		pr.Out.URL.Host = native.Host
+		pr.Out.Host = native.Host
+		pr.Out.URL.Path = path
+		pr.Out.URL.RawPath = "/" + strings.TrimPrefix(r.URL.EscapedPath(), target.Mount)
+		// Only browser transport headers reach the native web listener. Cookies
+		// and origin are replaced only after validating the external request.
+		headers := make(http.Header)
+		for _, h := range []string{"Accept", "Accept-Encoding", "Accept-Language", "Cache-Control", "Content-Type", "Range", "If-Range", "If-Modified-Since", "If-None-Match", "User-Agent", "Upgrade", "Connection", "Sec-WebSocket-Key", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol", "Sec-WebSocket-Version", "Sec-Fetch-Dest", "Sec-Fetch-Mode", "Sec-Fetch-Site"} {
+			if values := pr.Out.Header.Values(h); len(values) > 0 {
+				headers[http.CanonicalHeaderKey(h)] = values
+			}
+		}
+		headers.Set("Cookie", auth.Cookie)
+		if r.Header.Get("Origin") != "" {
+			headers.Set("Origin", native.String())
+		}
+		pr.Out.Header = headers
+		pr.Out.Trailer = nil
+	}
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		resp.Header.Del(instanceEntryHeader)
+		for _, name := range []string{"Set-Cookie", "Clear-Site-Data", "Access-Control-Allow-Origin", "Access-Control-Allow-Credentials", "Service-Worker-Allowed", "Alt-Svc"} {
+			resp.Header.Del(name)
+		}
+		resp.Header.Set("Referrer-Policy", "no-referrer")
+		resp.Header.Set("Cache-Control", "private, no-store")
+		resp.Header.Set("X-Frame-Options", "DENY")
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
+			if target.Mount != "/" {
+				return mapInstanceResponse(resp, target, path, r.URL.RawQuery, g.requestSecureCookies(r))
+			}
+			redirect, e := url.Parse(resp.Header.Get("Location"))
+			if e != nil || redirect.Host != "" || redirect.IsAbs() || !strictInstancePath(redirect.Path, redirect.RawPath) {
+				return errCloudDenied
+			}
+		}
+		return nil
+	}
+	proxy.ServeHTTP(w, r.WithContext(ctx))
+}

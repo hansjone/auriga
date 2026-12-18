@@ -20,6 +20,7 @@ type InstanceTarget struct {
 
 // Ticket binds a one-time open grant to a portal session and instance.
 type Ticket struct {
+	cloud            *cloudAccess
 	FlowID           string   // non-authorizing, independently random per open
 	EvictedFlows     []string // cookie cleanup for this issuance only
 	issuedOrder      uint64
@@ -38,6 +39,7 @@ type Ticket struct {
 
 // InstBinding is the server-side value behind __Host-auriga_inst.
 type InstBinding struct {
+	cloud     *cloudAccess
 	Token     string
 	SessionID string
 	// SessionKey is the session-store key (hash of the portal cookie); the
@@ -77,6 +79,10 @@ func NewMemoryTicketStore() *MemoryTicketStore {
 }
 
 func (m *MemoryTicketStore) Issue(sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash string, ttl time.Duration, sessionExpiresAt time.Time, target ...InstanceTarget) (*Ticket, error) {
+	return m.issue(nil, sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash, ttl, sessionExpiresAt, target...)
+}
+
+func (m *MemoryTicketStore) issue(cloud *cloudAccess, sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash string, ttl time.Duration, sessionExpiresAt time.Time, target ...InstanceTarget) (*Ticket, error) {
 	tok, err := randomID(24)
 	if err != nil {
 		return nil, err
@@ -86,6 +92,7 @@ func (m *MemoryTicketStore) Issue(sessionID, sessionKey, accountID, tenantID, in
 		return nil, err
 	}
 	t := &Ticket{
+		cloud:            cloud,
 		FlowID:           flow,
 		Token:            tok,
 		SessionID:        sessionID,
@@ -158,6 +165,10 @@ func (m *MemoryTicketStore) Redeem(token, flow string) (*Ticket, error) {
 }
 
 func (m *MemoryTicketStore) BindInstance(sessionID, sessionKey, accountID, tenantID, instanceID string, expiresAt time.Time, target ...InstanceTarget) (*InstBinding, error) {
+	return m.bind(nil, sessionID, sessionKey, accountID, tenantID, instanceID, expiresAt, target...)
+}
+
+func (m *MemoryTicketStore) bind(cloud *cloudAccess, sessionID, sessionKey, accountID, tenantID, instanceID string, expiresAt time.Time, target ...InstanceTarget) (*InstBinding, error) {
 	raw, err := randomID(24)
 	if err != nil {
 		return nil, err
@@ -166,6 +177,7 @@ func (m *MemoryTicketStore) BindInstance(sessionID, sessionKey, accountID, tenan
 		expiresAt = m.now().UTC().Add(12 * time.Hour)
 	}
 	b := &InstBinding{
+		cloud:      cloud,
 		Token:      raw,
 		SessionID:  sessionID,
 		SessionKey: sessionKey,

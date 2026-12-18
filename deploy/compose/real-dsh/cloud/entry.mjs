@@ -7,6 +7,8 @@ import {
 } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { checkLogin, clearStaleSocket } from './readiness.mjs';
+import { send } from './channel.mjs';
+import { installTaskIdentity, taskClient } from './task.mjs';
 
 // The CLI only mounts this directory inside a root-private deployment root.
 // Preserve native Host, Origin, cookies and WebSocket checks byte-for-byte.
@@ -21,9 +23,27 @@ const socket = '/run/auriga/cloud/entry.sock';
 const login = '/tmp/auriga-maintenance.url';
 
 export function apply(ctx) {
+  const channel = process.env.AURIGA_CLOUD_CHANNEL;
+  const member = process.env.AURIGA_CLOUD_MEMBER === '1';
+  const port = channel ? Number(process.env.AURIGA_CLOUD_PORT) : 7860;
+  if (member && !channel) throw new Error('Missing cloud task channel');
   const origin = ctx.webServer.getOrigin();
-  if (origin !== 'http://127.0.0.1:7860')
+  if (origin !== 'http://127.0.0.1:' + port)
     throw new Error('Unexpected DSH listener');
+  let control;
+  if (channel) {
+    control = connect(channel);
+    control.on('error', () => control.destroy());
+    control.on('close', () => {
+      if (!closed) process.kill(process.pid, 'SIGTERM');
+    });
+    if (member) {
+      const current = taskClient(control);
+      ctx.inject(['shellEnv', 'tools'], (child) =>
+        installTaskIdentity(child, current),
+      );
+    }
+  }
   const relay = createServer((client) => {
     const target = connect({ host: '127.0.0.1', port: 7860 });
     const close = () => {
@@ -38,6 +58,7 @@ export function apply(ctx) {
   let published = false;
   ctx.effect(() => () => {
     closed = true;
+    control?.destroy();
     relay.close();
     if (published && lstatSync(login, { throwIfNoEntry: false })?.isFile())
       unlinkSync(login);
@@ -52,8 +73,12 @@ export function apply(ctx) {
         (item) => item.open && item.label === 'dsh web',
       );
       if (!entry) throw new Error('Native DSH login unavailable');
-      await checkLogin(entry.url);
+      const cookie = await checkLogin(entry.url, fetch, port);
       if (closed) return;
+      if (member) {
+        send(control, { ready: true, cookie });
+        return;
+      }
       await clearStaleSocket(socket);
       if (closed) return;
       await new Promise((resolve, reject) => {
@@ -62,6 +87,10 @@ export function apply(ctx) {
       });
       if (closed) return;
       chmodSync(socket, 0o600);
+      if (control) {
+        send(control, { ready: true, cookie });
+        return;
+      }
       // Native plugins run with this same operator identity. The URL lives
       // only on private tmpfs, including across a native process reload.
       const tmp = login + '.' + crypto.randomUUID();

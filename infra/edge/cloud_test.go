@@ -1,0 +1,361 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	iamv1 "github.com/hansjone/auriga/infra/gen/auriga/iam/v1"
+	wv "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const (
+	testCloudID      = "019c8000-0000-7000-8000-000000000031"
+	testCloudAccount = "019c8000-0000-7000-8000-000000000042"
+	testCloudOther   = "019c8000-0000-7000-8000-000000000043"
+)
+
+type cloudMock struct {
+	mu          sync.Mutex
+	rows        map[string]*wv.CloudGrant
+	blocked     bool
+	stepUp      bool
+	unavailable bool
+	observed    chan *http.Request
+}
+
+func (c *cloudMock) ListAccess(_ context.Context, r *wv.ListAccessRequest, _ ...grpc.CallOption) (*wv.ListAccessResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.blocked {
+		return nil, status.Error(codes.PermissionDenied, "")
+	}
+	reply := &wv.ListAccessResponse{}
+	for _, g := range c.rows {
+		if r.Actor.Audience == sessionAudience("admin") || g.MemberId == r.Actor.AccountId {
+			reply.Grants = append(reply.Grants, g)
+		}
+	}
+	return reply, nil
+}
+func (c *cloudMock) CheckAccess(_ context.Context, r *wv.CheckAccessRequest, _ ...grpc.CallOption) (*wv.CheckAccessResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.blocked {
+		return nil, status.Error(codes.PermissionDenied, "")
+	}
+	grant := c.rows[r.Target.DeploymentId]
+	if grant == nil {
+		grant = &wv.CloudGrant{Target: r.Target}
+	}
+	if r.Actor.Audience != sessionAudience("admin") && grant.MemberId != r.Actor.AccountId {
+		return nil, status.Error(codes.NotFound, "")
+	}
+	return &wv.CheckAccessResponse{Grant: grant}, nil
+}
+func (c *cloudMock) SetAccess(_ context.Context, r *wv.SetAccessRequest, _ ...grpc.CallOption) (*wv.SetAccessResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r.Actor.Audience != sessionAudience("admin") || c.stepUp {
+		return nil, status.Error(codes.PermissionDenied, "iam.step_up_required")
+	}
+	if c.rows[r.Target.DeploymentId].GetRevision() != r.ExpectedRevision {
+		return nil, status.Error(codes.FailedPrecondition, "")
+	}
+	grant := &wv.CloudGrant{Target: r.Target, Revision: r.ExpectedRevision + 1, MemberId: r.MemberId}
+	c.rows[r.Target.DeploymentId] = grant
+	return &wv.SetAccessResponse{Grant: grant}, nil
+}
+func (c *cloudMock) TaskIdentity(_ context.Context, r *wv.TaskIdentityRequest, _ ...grpc.CallOption) (*wv.TaskIdentityResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	g := c.rows[r.Target.DeploymentId]
+	if c.blocked || r.Actor.Audience != sessionAudience("portal") || r.Actor.AccountId != g.GetMemberId() || r.Revision != g.GetRevision() {
+		return nil, errCloudDenied
+	}
+	return &wv.TaskIdentityResponse{State: iamv1.SharedEnterpriseCredentialState_SHARED_ENTERPRISE_CREDENTIAL_STATE_AVAILABLE, EmpNo: "0007", Token: "test-material", ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
+}
+func (c *cloudMock) ready(_ context.Context, _ cloudAgent) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.unavailable
+}
+func (c *cloudMock) activate(context.Context, *InstBinding, cloudAgent) error { return nil }
+func (c *cloudMock) open(_ context.Context, _ *InstBinding, _ cloudAgent) (net.Conn, *cloudNative, error) {
+	client, server := net.Pipe()
+	go func() {
+		defer func() { _ = server.Close() }()
+		req, err := http.ReadRequest(bufio.NewReader(server))
+		if err != nil {
+			return
+		}
+		_ = req.Body.Close()
+		c.observed <- req
+		_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nSet-Cookie: dsh-auth-p=private\r\nContent-Length: 2\r\n\r\nok")
+	}()
+	return client, &cloudNative{Ready: true, Port: 23145, Cookie: "dsh-auth-p=private"}, nil
+}
+
+func setupCloud(g *Gateway, sessions *MemorySessionStore, root string) *cloudMock {
+	mock := &cloudMock{rows: map[string]*wv.CloudGrant{}, observed: make(chan *http.Request, 8)}
+	g.AdminCSRF = aiAdminCSRF{}
+	for i, role := range []string{"admin", "portal", "other"} {
+		s := putPortalSession(sessions, role, "csrf", "test-access")
+		s.TenantID = g.Cfg.Access.TenantID()
+		s.AccountID = testCloudAccount
+		s.SessionID = []string{"019c8000-0000-7000-8000-000000000050", "019c8000-0000-7000-8000-000000000051", "019c8000-0000-7000-8000-000000000052"}[i]
+		if role == "admin" {
+			s.Audience = "admin"
+		}
+		if role == "other" {
+			s.AccountID = testCloudOther
+		}
+		sessions.Put(role, s)
+	}
+	g.Cloud = &cloudGateway{root: root, authority: mock, runtime: mock, tickets: NewMemoryTicketStore(), sessionContext: func(ctx context.Context, _ string) (context.Context, context.CancelFunc, error) {
+		call, cancel := context.WithTimeout(ctx, time.Second)
+		return call, cancel, nil
+	}}
+	return mock
+}
+func writeCloudFixture(t *testing.T, root, id, tenant, deploy string) {
+	t.Helper()
+	dir := filepath.Join(root, id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, src := range map[string]string{
+		"agent.json":   `{"schemaVersion":1,"instanceId":"` + id + `","tenantId":"` + tenant + `","name":"独立工作台"}`,
+		"release.json": `{"schemaVersion":1,"deploymentId":"` + deploy + `","imageId":"sha256:` + strings.Repeat("c", 64) + `"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type cloudTestEntry struct {
+	t      *testing.T
+	g      *Gateway
+	addrs  map[string]string
+	client *http.Client
+	domain bool
+}
+
+func (e cloudTestEntry) endpoint(role string) string {
+	if role == "admin" {
+		return "http://" + e.g.Cfg.AdminHost
+	}
+	return "http://" + e.g.Cfg.PortalHost
+}
+func (e cloudTestEntry) visit(role, method, path, body, origin string, headers http.Header, want int) (string, http.Header) {
+	e.t.Helper()
+	if origin == "default" {
+		origin = e.endpoint(role)
+	}
+	base := e.endpoint(role)
+	if !strings.HasPrefix(path, "http://") {
+		path = base + path
+	}
+	u, err := url.Parse(path)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	addr := "portal"
+	if u.Host == e.g.Cfg.AdminHost {
+		addr = "admin"
+	}
+	req, err := http.NewRequest(method, "http://"+e.addrs[addr]+u.RequestURI(), strings.NewReader(body))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req.Host = u.Host
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	if role != "" {
+		req.Header.Set("X-Auriga-CSRF", "csrf")
+		r := role
+		if r == "other" {
+			r = "portal"
+		}
+		req.AddCookie(&http.Cookie{Name: cookieName(false, sessionCookieBase(r)), Value: role})
+		req.AddCookie(&http.Cookie{Name: cookieName(false, csrfCookieBase()), Value: "csrf"})
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header[http.CanonicalHeaderKey(k)] = v
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != want {
+		e.t.Fatalf("%s %s: want %d, got %d (%s) %v", method, u.Path, want, resp.StatusCode, http.StatusText(resp.StatusCode), err)
+	}
+	return string(raw), resp.Header
+}
+func (e cloudTestEntry) list(role string, n int) []cloudCard {
+	e.t.Helper()
+	path := cloudMemberAPI
+	if role == "admin" {
+		path = cloudAdminAPI
+	}
+	body, _ := e.visit(role, "GET", path, "", "", nil, 200)
+	var result struct{ Items []cloudCard }
+	if err := json.Unmarshal([]byte(body), &result); err != nil || len(result.Items) != n || result.Items == nil {
+		e.t.Fatalf("bad %s list: %d, want %d", role, len(result.Items), n)
+	}
+	return result.Items
+}
+func (e cloudTestEntry) ticket(role string, card cloudCard) (string, string) {
+	e.t.Helper()
+	path := cloudMemberAPI
+	if role == "admin" {
+		path = cloudAdminAPI
+	}
+	body, _ := e.visit(role, "POST", path+"/"+card.InstanceID+"/open", `{"accessVersion":"`+card.AccessVersion+`"}`, "default", nil, 200)
+	var result struct{ Ticket, ExchangeURL string }
+	if json.Unmarshal([]byte(body), &result) != nil || result.Ticket == "" || !strings.HasSuffix(result.ExchangeURL, cloudExchange) {
+		e.t.Fatal("missing or invalid exchange")
+	}
+	return result.ExchangeURL, `{"ticket":"` + result.Ticket + `"}`
+}
+func (e cloudTestEntry) exchange(role string, card cloudCard) (string, http.Header) {
+	e.t.Helper()
+	endpoint, payload := e.ticket(role, card)
+	if e.domain || role == "admin" {
+		_, h := e.visit("", "OPTIONS", endpoint, "", e.endpoint(role), http.Header{"Access-Control-Request-Method": {"POST"}, "Access-Control-Request-Headers": {"content-type"}}, 204)
+		if h.Get("Access-Control-Allow-Origin") != e.endpoint(role) {
+			e.t.Fatal("wrong origin")
+		}
+	}
+	_, h := e.visit("", "POST", endpoint, payload, e.endpoint(role), nil, 204)
+	e.visit("", "POST", endpoint, payload, e.endpoint(role), nil, 403)
+	cookie, _, ok := strings.Cut(h.Get("Set-Cookie"), ";")
+	if !ok || !strings.Contains(h.Get("Set-Cookie"), "HttpOnly") || strings.Contains(cookie, "private") {
+		e.t.Fatal("unsafe binding")
+	}
+	return strings.TrimSuffix(endpoint, cloudExchange) + "/", http.Header{"Cookie": {cookie}}
+}
+
+func TestCloudAssignment(t *testing.T) {
+	for _, domain := range []bool{false, true} {
+		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
+			g, addrs, sessions := accessFixture(t, domain, http.NotFoundHandler())
+			closeAIAdminTransports(t, g)
+			root := t.TempDir()
+			c := setupCloud(g, sessions, root)
+			e := cloudTestEntry{t, g, addrs, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, domain}
+			defer e.client.CloseIdleConnections()
+			e.list("admin", 0)
+			e.list("portal", 0)
+			writeCloudFixture(t, root, testCloudID, g.Cfg.Access.TenantID(), strings.Repeat("d", 64))
+			writeCloudFixture(t, root, testCloudOther, testCloudOther, strings.Repeat("e", 64))
+			admin := e.list("admin", 1)[0]
+			if admin.Mode != "unpublished" || admin.Status != "ready" || admin.ImageID == "" || admin.MemberID != "" {
+				t.Fatal("bad unpublished instance")
+			}
+			e.list("portal", 0)
+			managed, mc := e.exchange("admin", admin)
+			access := cloudAdminAPI + "/" + testCloudID + "/access"
+			set := `{"accessVersion":"` + admin.AccessVersion + `","memberId":"` + testCloudAccount + `"}`
+			e.visit("admin", "POST", access, set, "default", http.Header{"X-Auriga-CSRF": {"bad"}}, 403)
+			e.visit("admin", "POST", access, set, "https://bad.invalid", nil, 403)
+			e.visit("admin", "POST", access, set+"{}", "default", nil, 400)
+			c.mu.Lock()
+			c.stepUp = true
+			c.mu.Unlock()
+			got, _ := e.visit("admin", "POST", access, set, "default", nil, 403)
+			if !strings.Contains(got, "iam.step_up_required") {
+				t.Fatal("lost step-up signal")
+			}
+			c.mu.Lock()
+			c.stepUp = false
+			c.mu.Unlock()
+			e.visit("admin", "POST", access, set, "default", nil, 200)
+			e.visit("admin", "POST", access, set, "default", nil, 412)
+			e.list("other", 0)
+			card := e.list("portal", 1)[0]
+			if card.Mode != "personal" || card.MemberID != "" || card.ImageID != "" {
+				t.Fatal("portal exposed maintenance metadata")
+			}
+			e.visit("other", "POST", cloudMemberAPI+"/"+testCloudID+"/open", `{"accessVersion":"`+card.AccessVersion+`"}`, "default", nil, 404)
+			personal, pc := e.exchange("portal", card)
+			if managed == personal {
+				t.Fatal("entry scopes collapsed")
+			}
+			e.visit("", "GET", managed, "", "", pc, 401)
+			e.visit("", "GET", personal, "", "", mc, 401)
+			e.visit("", "GET", personal+"?token=override", "", "", pc, 403)
+			for path, h := range map[string]http.Header{personal: pc, managed: mc} {
+				res, headers := e.visit("", "GET", path, "", "", h, 200)
+				req := <-c.observed
+				if req.Host != "127.0.0.1:23145" || req.URL.Path != "/" || req.Header.Get("Cookie") != "dsh-auth-p=private" || headers.Get("Set-Cookie") != "" || res != "ok" {
+					t.Fatal("browser credential boundary")
+				}
+			}
+			late, payload := e.ticket("portal", card)
+			e.visit("admin", "POST", access, `{"accessVersion":"`+card.AccessVersion+`","memberId":null}`, "default", nil, 200)
+			e.visit("", "POST", late, payload, e.endpoint("portal"), nil, 404)
+			e.visit("", "GET", personal, "", "", pc, 404)
+			e.visit("", "GET", managed, "", "", mc, 200)
+			e.list("portal", 0)
+			c.mu.Lock()
+			c.unavailable = true
+			c.mu.Unlock()
+			if e.list("admin", 1)[0].Status != "unavailable" {
+				t.Fatal("stopped agent shown online")
+			}
+			c.mu.Lock()
+			c.blocked = true
+			c.mu.Unlock()
+			e.visit("", "GET", managed, "", "", mc, 403)
+		})
+	}
+}
+
+func TestCloudRecordAndBody(t *testing.T) {
+	root := t.TempDir()
+	writeCloudFixture(t, root, testCloudID, testCloudAccount, strings.Repeat("a", 64))
+	c := cloudGateway{root: root}
+	if _, err := c.readAgent(testCloudID, testCloudOther); !errors.Is(err, errCloudMissing) {
+		t.Fatal("exposed foreign deployment")
+	}
+	p := filepath.Join(root, testCloudID, "release.json")
+	if os.WriteFile(p, []byte(`{"schemaVersion":1,"schemaVersion":1}`), 0o644) != nil {
+		t.Fatal("write")
+	}
+	if _, err := c.readAgent(testCloudID, testCloudAccount); !errors.Is(err, errCloudUnavailable) {
+		t.Fatal("accepted duplicate release")
+	}
+	for _, raw := range []string{`{"a":1,"a":2}`, `{"a":2,"b":3}`, `{"a":2}null`, `{}`, strings.Repeat(" ", 4096) + `{"a":2}`} {
+		r, err := http.NewRequest("POST", "/", strings.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Content-Type", "application/json")
+		if _, err := cloudBody(r, "a"); err == nil {
+			t.Fatal("ambiguous payload")
+		}
+	}
+}

@@ -1,0 +1,249 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// The browser cannot choose a deployment, account, session or maintenance
+// context. Values in cloudAccess are frozen at issuance and checked again
+// against the registry, the current session and the platform authority.
+type cloudAccess struct {
+	agent    cloudAgent
+	revision int64
+	audience string
+}
+
+type cloudGateway struct {
+	root           string
+	tickets        *MemoryTicketStore
+	authority      workspacev1.CloudDshServiceClient
+	sessionContext func(context.Context, string) (context.Context, context.CancelFunc, error)
+	runtime        cloudRuntime
+}
+
+var (
+	cloudUUID           = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	cloudHash           = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	errCloudMissing     = errors.New("cloud agent not found")
+	errCloudStale       = errors.New("cloud access changed")
+	errCloudDenied      = errors.New("cloud session rejected")
+	errCloudRequest     = errors.New("invalid agent request")
+	errCloudUnavailable = errors.New("cloud agent unavailable")
+)
+
+func cloudStatus(err error) (int, string) {
+	code, name := 503, "common.unavailable"
+	switch {
+	case errors.Is(err, errCloudRequest), status.Code(err) == codes.InvalidArgument:
+		code, name = 400, "common.validation_failed"
+	case errors.Is(err, ErrSessionNotFound), errors.Is(err, errIAMUnauthenticated), status.Code(err) == codes.Unauthenticated:
+		code, name = 401, "common.unauthenticated"
+	case errors.Is(err, errCSRF), errors.Is(err, errCloudDenied), status.Code(err) == codes.PermissionDenied:
+		code, name = 403, "common.forbidden"
+		if status.Convert(err).Message() == "iam.step_up_required" {
+			name = "iam.step_up_required"
+		}
+	case errors.Is(err, errCloudMissing), status.Code(err) == codes.NotFound:
+		code, name = 404, "common.not_found"
+	case errors.Is(err, errCloudStale), status.Code(err) == codes.FailedPrecondition:
+		code, name = 412, "common.precondition_failed"
+	}
+	return code, name
+}
+func cloudProblem(w http.ResponseWriter, r *http.Request, err error) {
+	code, name := cloudStatus(err)
+	w.Header().Set("Cache-Control", "no-store")
+	writeProblem(w, problem(code, name, http.StatusText(code), "Agent access unavailable", requestID(r)))
+}
+
+// Browser recovery stays at the original entry. Never feed a virtual
+// browser ID to the old auto-placement path, even after an Edge restart.
+func (g *Gateway) cloudEntryProblem(w http.ResponseWriter, r *http.Request, path string, b *InstBinding, err error) {
+	code, _ := cloudStatus(err)
+	if code == 401 || code == 403 || code == 404 {
+		if path == "/_auriga/health" {
+			w.Header().Set(instanceEntryHeader, "cloud-expired")
+		}
+		if path == "/" && instanceNavigation(r) && r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document" {
+			body := "请关闭此页，从原来的入口重新打开。"
+			if b != nil && b.cloud != nil {
+				o := g.Cfg.Access.PortalOrigin()
+				dest, label := "/", "返回门户"
+				if b.cloud.audience == "admin" {
+					o = g.Cfg.Access.AdminOrigin()
+					dest, label = "/runtime/agents?instanceId="+b.cloud.agent.InstanceID, "返回管理台"
+				}
+				link := o.Scheme + "://" + originAuthority(o) + dest
+				body = `<a href="` + html.EscapeString(link) + `">` + label + `</a>`
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.WriteHeader(code)
+			_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Auriga DSH · 访问已失效</title></head><body><main><h1>访问已失效</h1><p>登录已过期，或管理员已更改这台 Agent 的授权。</p><p>` + body + `</p></main></body></html>`))
+			return
+		}
+	}
+	cloudProblem(w, r, err)
+}
+
+func (c *cloudGateway) rpc(ctx context.Context, s *Session) (context.Context, context.CancelFunc, error) {
+	if c.sessionContext == nil || c.authority == nil {
+		return nil, nil, errCloudUnavailable
+	}
+	return c.sessionContext(ctx, s.TenantID)
+}
+
+func cloudActor(s *Session) *workspacev1.CloudActor {
+	return &workspacev1.CloudActor{TenantId: s.TenantID, AccountId: s.AccountID, SessionId: s.SessionID, Audience: sessionAudience(s.Audience)}
+}
+
+func (a cloudAgent) target() *workspacev1.CloudTarget {
+	return &workspacev1.CloudTarget{InstanceId: a.InstanceID, DeploymentId: a.DeploymentID}
+}
+
+func validCloudGrant(s *Session, g *workspacev1.CloudGrant) bool {
+	if g == nil || g.Target == nil || !cloudUUID.MatchString(g.Target.InstanceId) || !cloudHash.MatchString(g.Target.DeploymentId) || g.Revision < 0 {
+		return false
+	}
+	if g.MemberId != "" && (!cloudUUID.MatchString(g.MemberId) || g.Revision == 0) {
+		return false
+	}
+	return s.Audience == "admin" || s.Audience == "portal" && g.MemberId == s.AccountID
+}
+
+func (c *cloudGateway) check(ctx context.Context, s *Session, a cloudAgent) (*workspacev1.CloudGrant, error) {
+	if s.TenantID != a.TenantID {
+		return nil, errCloudMissing
+	}
+	call, cancel, err := c.rpc(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	reply, err := c.authority.CheckAccess(call, &workspacev1.CheckAccessRequest{Actor: cloudActor(s), Target: a.target()})
+	if err != nil {
+		return nil, err
+	}
+	grant := reply.GetGrant()
+	if !validCloudGrant(s, grant) || grant.Target.InstanceId != a.InstanceID || grant.Target.DeploymentId != a.DeploymentID {
+		return nil, errCloudMissing
+	}
+	return grant, nil
+}
+
+func (a cloudAgent) version(revision int64) string {
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "cloud/v1/%s/%s/%s/%d", a.TenantID, a.InstanceID, a.DeploymentID, revision)))
+}
+
+// Reserve a far-future UUIDv7 namespace for virtual browser origins. Even in
+// path mode, simultaneous maintenance and personal tabs have disjoint cookies.
+// The ID is routing information only; it never conveys access.
+func (a *cloudAccess) route(account string) string {
+	version := a.agent.version(a.revision)
+	if a.audience == "admin" {
+		version = a.agent.version(0)
+	}
+	sum := sha256.Sum256([]byte(version + "/" + a.audience + "/" + account))
+	sum[0], sum[1], sum[2] = 0xff, 0xff, 0xa7
+	sum[6] = 0x70 | sum[6]&0x0f
+	sum[8] = 0x80 | sum[8]&0x3f
+	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+}
+
+func cloudRoute(id string) bool { return strings.HasPrefix(id, "ffffa7") && canonicalInstanceID(id) }
+
+func (g *Gateway) cloudSession(r *http.Request, audience string) (*Session, string, error) {
+	if !g.Cfg.Access.Valid() || len(r.Header.Values("Authorization")) > 0 || isUpgradeRequest(r) {
+		return nil, "", errCloudDenied
+	}
+	entry, ok := r.Context().Value(accessEntryKey{}).(accessEntry)
+	if !ok || entry.role != audience {
+		return nil, "", errCloudDenied
+	}
+	secure := g.requestSecureCookies(r)
+	raw, err := uniqueInstanceCookie(r, cookieName(secure, sessionCookieBase(audience)))
+	if err != nil {
+		return nil, "", ErrSessionNotFound
+	}
+	s, err := g.browserSession(r, raw, audience, r.Method == http.MethodGet)
+	if err != nil {
+		return nil, "", err
+	}
+	if !g.cloudSessionValid(s, audience) {
+		return nil, "", ErrSessionNotFound
+	}
+	if r.Method == http.MethodPost {
+		if !strictOrigin(r, entry) || len(r.Header.Values("X-Auriga-CSRF")) != 1 {
+			return nil, "", errCloudDenied
+		}
+		if audience == "admin" && g.Cfg.Access.Mode() == "ip" {
+			if g.AdminCSRF == nil {
+				return nil, "", errCloudUnavailable
+			}
+			err = g.AdminCSRF.Verify(r.Context(), raw, r.Header.Get("X-Auriga-CSRF"), s, g.Now().UTC())
+		} else {
+			if _, e := uniqueInstanceCookie(r, cookieName(secure, csrfCookieBase())); e != nil {
+				return nil, "", errCSRF
+			}
+			err = g.checkCSRF(r, s)
+		}
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	return s, raw, nil
+}
+
+func (g *Gateway) cloudSessionValid(s *Session, audience string) bool {
+	return s.Valid(g.Now().UTC(), audience) == nil && s.TenantID == g.Cfg.Access.TenantID() && cloudUUID.MatchString(s.TenantID) && cloudUUID.MatchString(s.AccountID) && cloudUUID.MatchString(s.SessionID) && !s.ExpiresAt.IsZero()
+}
+
+func (g *Gateway) liveCloud(ctx context.Context, b *InstBinding) (*Session, cloudAgent, error) {
+	var zero cloudAgent
+	if b == nil || b.cloud == nil || b.InstanceID != b.cloud.route(b.AccountID) || !g.Now().Before(b.ExpiresAt) {
+		return nil, zero, ErrSessionNotFound
+	}
+	s, err := g.boundSession(ctx, b.SessionKey, b.SessionID)
+	if err != nil {
+		return nil, zero, err
+	}
+	if !g.cloudSessionValid(s, b.cloud.audience) || s.AccountID != b.AccountID || s.TenantID != b.TenantID {
+		return nil, zero, ErrSessionNotFound
+	}
+	a, err := g.Cloud.readAgent(b.cloud.agent.InstanceID, b.TenantID)
+	if err != nil {
+		return nil, zero, err
+	}
+	if a.DeploymentID != b.cloud.agent.DeploymentID {
+		return nil, zero, errCloudMissing
+	}
+	grant, err := g.Cloud.check(ctx, s, a)
+	if err != nil {
+		return nil, zero, err
+	}
+	if s.Audience != "admin" && grant.Revision != b.cloud.revision {
+		return nil, zero, errCloudMissing
+	}
+	return s, a, nil
+}
+
+func cloudDeadline(s *Session) time.Time {
+	if !s.IdleExpiresAt.IsZero() && s.IdleExpiresAt.Before(s.ExpiresAt) {
+		return s.IdleExpiresAt
+	}
+	return s.ExpiresAt
+}
