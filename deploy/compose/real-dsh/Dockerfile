@@ -20,7 +20,8 @@ COPY runtime-tooling/pnpm.tgz /opt/runtime-input/pnpm.tgz
 RUN --network=none node /opt/fixture/tooling.mjs input /opt/runtime-input/pnpm.tgz \
     && npm cache add /opt/runtime-input/pnpm.tgz --offline --ignore-scripts --cache /tmp/runtime-tool-cache \
     && npm ci --offline --ignore-scripts --bin-links=false --no-audit --no-fund --cache /tmp/runtime-tool-cache \
-    && node /opt/fixture/tooling.mjs installed
+    && node /opt/fixture/tooling.mjs installed \
+    && find /opt/auriga-tools -exec touch -h -d @0 {} +
 
 FROM toolchain AS broker
 WORKDIR /build
@@ -52,7 +53,8 @@ RUN --network=none node /opt/fixture/build.mjs check
 RUN --network=none --mount=type=bind,source=runtime-dependencies,target=/offline \
     mkdir /tmp/dsh-npm-cache && tar -xzf /offline/npm-cache.tar.gz -C /tmp/dsh-npm-cache \
     && npm ci --offline --cache /tmp/dsh-npm-cache --omit=dev --include=optional --ignore-scripts --bin-links=false --no-audit --no-fund --os=linux --cpu=x64 --libc=glibc \
-    && rm -rf /tmp/dsh-npm-cache
+    && rm -rf /tmp/dsh-npm-cache \
+    && find /opt/dsh -exec touch -h -d @0 {} +
 WORKDIR /opt/auriga-dsh
 COPY clients/dsh-plugin/package*.json ./
 RUN --network=none node /opt/fixture/build.mjs plugin-lock
@@ -69,12 +71,19 @@ COPY --from=broker /build/clients/dsh-plugin/ui ./ui
 COPY deploy/compose/real-dsh/cloud /opt/fixture/cloud
 COPY --from=broker /broker-package/shell-auth ./shell-auth
 COPY --from=broker /broker-package/broker-source.sha256 /opt/fixture/
-RUN --network=none ln -s /opt/auriga-dsh /opt/dsh/node_modules/auriga-dsh && node /opt/fixture/build.mjs manifest
+RUN --network=none ln -s /opt/auriga-dsh /opt/dsh/node_modules/auriga-dsh && node /opt/fixture/build.mjs manifest \
+    && touch -h -d @0 /opt/dsh /opt/dsh/auriga-managed-entry.json /opt/dsh/node_modules /opt/dsh/node_modules/auriga-dsh
 
 FROM toolchain
 LABEL io.auriga.dsh.cloud="1"
-COPY --from=build /opt /opt
-COPY deploy/compose/real-dsh/start.mjs /opt/fixture/start.mjs
+# Keep pinned runtime bytes out of the fast-changing plugin and entry layers.
+# A normal COPY also writes /opt's build-time mtime into each layer.
+RUN --network=none --mount=type=bind,from=build,source=/opt/dsh,target=/from-dsh \
+    test ! -e /opt/dsh && cp -a /from-dsh /opt/dsh && touch -h -d @0 /opt
+RUN --network=none --mount=type=bind,from=build,source=/opt/auriga-tools,target=/from-tools \
+    test ! -e /opt/auriga-tools && cp -a /from-tools /opt/auriga-tools && touch -h -d @0 /opt
+COPY --from=build /opt/auriga-dsh /opt/auriga-dsh
+COPY --from=build /opt/fixture /opt/fixture
 ENV HOME=/home/dsh DSH_TELEMETRY_DISABLED=1 DSH_TELEMETRY_MODE=DISABLED
 WORKDIR /home/dsh
 # Agent overrides this with the allocated uid >= 200000; never depend on root.
