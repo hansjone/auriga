@@ -1,4 +1,104 @@
 export interface paths {
+  '/admin/agents': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 查看租户内可维护的云端 Agent
+     * @description 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。未配置独立部署时列表为空。
+     */
+    get: operations['listManagedCloudAgents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/agents/{instanceId}/open': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 打开独立维护环境
+     * @description 使用当前浏览器会话，检查 Origin、CSRF、访问版本和实时授权。短时票据仅可在本入口兑换一次，不接受客户端自报身份。
+     */
+    post: operations['openCloudAgentMaintenance'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/agents/{instanceId}/access': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 指定唯一使用人或撤销门户访问
+     * @description 仅管理台会话。检查 Origin、CSRF 和十分钟内二次验证，按当前版本原子变更。撤销不清空个人文件。
+     */
+    post: operations['setCloudAgentAccess'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/me/agents': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 查看授权给本人的全部云端 Agent
+     * @description 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。未配置独立部署时列表为空。
+     */
+    get: operations['listMyCloudAgents'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/me/agents/{instanceId}/open': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 打开自己的 Agent 使用环境
+     * @description 使用当前浏览器会话，检查 Origin、CSRF、访问版本和实时授权。短时票据仅可在本入口兑换一次，不接受客户端自报身份。
+     */
+    post: operations['openMyCloudAgent'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/members/{memberId}/placement': {
     parameters: {
       query?: never;
@@ -855,6 +955,48 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    CloudAgentList: {
+      items: components['schemas']['CloudAgent'][];
+    };
+    CloudAgent: {
+      instanceId: components['schemas']['Uuid'];
+      name: string;
+      /** @enum {string} */
+      mode: 'unpublished' | 'personal';
+      /** @enum {string} */
+      status: 'ready' | 'unavailable';
+      accessVersion: components['schemas']['CloudVersion'];
+      /** @description 管理入口显示的宿主机登记镜像 ID。不可用时只表示最近记录。 */
+      imageId?: string;
+      /** @description 仅在管理入口返回指定的使用人。 */
+      memberId?: components['schemas']['Uuid'];
+    };
+    /** @description 绑定准确部署和授权版本，由客户端原样回传。 */
+    CloudVersion: string;
+    CloudAccessVersion: {
+      accessVersion: components['schemas']['CloudVersion'];
+    };
+    CloudAccessChange: {
+      accessVersion: components['schemas']['CloudVersion'];
+      /** @description 同租户有效成员的账号 ID。显式 null 撤销。 */
+      memberId: components['schemas']['Uuid'] | null;
+    };
+    CloudOpenRequest: {
+      accessVersion: components['schemas']['CloudVersion'];
+    };
+    CloudAgentOpen: {
+      ticket: string;
+      /**
+       * Format: uri
+       * @description 仅允许平台实例源的 /_auriga/cloud-ticket 或 IP 模式门户源 /i/<入口 UUID>/_auriga/cloud-ticket。浏览器向其 POST 仅含 ticket 的 JSON，由 204 响应写入实例凭据。票据不得出现在 URL、日志或持久存储。
+       */
+      exchangeUrl: string;
+      /**
+       * Format: int64
+       * @description 过期时间，Unix 秒
+       */
+      expiresAt: number;
+    };
     DshRebuildPlanRequest: {
       members: components['schemas']['DshRebuildMember'][];
       reason: string;
@@ -1296,6 +1438,39 @@ export interface components {
       viewCleared: boolean;
       newSessionRequired: boolean;
     } & unknown;
+    /** Format: uuid */
+    Uuid: string;
+    FieldError: {
+      /** @description JSON Pointer，例如 `/email`。 */
+      field: string;
+      code: string;
+      message?: string;
+    };
+    /** @description RFC 9457 问题详情。 */
+    Problem: {
+      /**
+       * Format: uri-reference
+       * @default about:blank
+       */
+      type: string;
+      /** @description 英文短标题。 */
+      title: string;
+      status: number;
+      /** @description 按 Accept-Language 返回的说明。 */
+      detail?: string;
+      /** Format: uri-reference */
+      instance?: string;
+      /**
+       * @description 机器可读的错误码，形如 `<域>.<snake_case>`。
+       * @example iam.login_tx_expired
+       */
+      code: string;
+      /** @description 错误文案里的参数。 */
+      params?: Record<string, never>;
+      /** @description 字段级错误（validation_failed 时）。 */
+      errors?: components['schemas']['FieldError'][];
+      traceId?: string;
+    };
     DshDedicatedEntitlement: {
       /** Format: uuid */
       memberId: string;
@@ -1327,37 +1502,6 @@ export interface components {
       memberId: string;
       entitlement: components['schemas']['DshDedicatedEntitlement'];
       placement?: components['schemas']['DshPlacement'];
-    };
-    FieldError: {
-      /** @description JSON Pointer，例如 `/email`。 */
-      field: string;
-      code: string;
-      message?: string;
-    };
-    /** @description RFC 9457 问题详情。 */
-    Problem: {
-      /**
-       * Format: uri-reference
-       * @default about:blank
-       */
-      type: string;
-      /** @description 英文短标题。 */
-      title: string;
-      status: number;
-      /** @description 按 Accept-Language 返回的说明。 */
-      detail?: string;
-      /** Format: uri-reference */
-      instance?: string;
-      /**
-       * @description 机器可读的错误码，形如 `<域>.<snake_case>`。
-       * @example iam.login_tx_expired
-       */
-      code: string;
-      /** @description 错误文案里的参数。 */
-      params?: Record<string, never>;
-      /** @description 字段级错误（validation_failed 时）。 */
-      errors?: components['schemas']['FieldError'][];
-      traceId?: string;
     };
     DshEntitlementRequest: {
       granted: boolean;
@@ -1676,8 +1820,6 @@ export interface components {
       ticket: string;
       csrf: string;
     };
-    /** Format: uuid */
-    Uuid: string;
     items: {
       /** @constant */
       kty: 'OKP';
@@ -1871,6 +2013,15 @@ export interface components {
         'application/problem+json': components['schemas']['Problem'];
       };
     };
+    /** @description 请求无效（common.validation_failed 等）。 */
+    BadRequest: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        'application/problem+json': components['schemas']['Problem'];
+      };
+    };
     /** @description 没有登录或凭据无效（common.unauthenticated）。 */
     Unauthenticated: {
       headers: {
@@ -1898,19 +2049,19 @@ export interface components {
         'application/problem+json': components['schemas']['Problem'];
       };
     };
-    /** @description 太频繁（common.rate_limited）。 */
-    RateLimited: {
+    /** @description If-Match 不匹配（common.precondition_failed）。 */
+    PreconditionFailed: {
       headers: {
-        'Retry-After': components['headers']['RetryAfter'];
         [name: string]: unknown;
       };
       content: {
         'application/problem+json': components['schemas']['Problem'];
       };
     };
-    /** @description 请求无效（common.validation_failed 等）。 */
-    BadRequest: {
+    /** @description 太频繁（common.rate_limited）。 */
+    RateLimited: {
       headers: {
+        'Retry-After': components['headers']['RetryAfter'];
         [name: string]: unknown;
       };
       content: {
@@ -1928,6 +2079,7 @@ export interface components {
     };
   };
   parameters: {
+    CloudCsrf: string;
     InstanceId: components['schemas']['Uuid'];
     NodeId: components['schemas']['Uuid'];
     /** @description 插件协议主版本。 */
@@ -1945,6 +2097,201 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  listManagedCloudAgents: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 授权列表 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CloudAgentList'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  openCloudAgentMaintenance: {
+    parameters: {
+      query?: never;
+      header: {
+        'X-Auriga-CSRF': components['parameters']['CloudCsrf'];
+      };
+      path: {
+        instanceId: components['parameters']['InstanceId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CloudOpenRequest'];
+      };
+    };
+    responses: {
+      /** @description 一次性入口票据 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CloudAgentOpen'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      412: components['responses']['PreconditionFailed'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  setCloudAgentAccess: {
+    parameters: {
+      query?: never;
+      header: {
+        'X-Auriga-CSRF': components['parameters']['CloudCsrf'];
+      };
+      path: {
+        instanceId: components['parameters']['InstanceId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CloudAccessChange'];
+      };
+    };
+    responses: {
+      /** @description 更新结果 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CloudAccessVersion'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      412: components['responses']['PreconditionFailed'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  listMyCloudAgents: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 授权列表 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CloudAgentList'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  openMyCloudAgent: {
+    parameters: {
+      query?: never;
+      header: {
+        'X-Auriga-CSRF': components['parameters']['CloudCsrf'];
+      };
+      path: {
+        instanceId: components['parameters']['InstanceId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CloudOpenRequest'];
+      };
+    };
+    responses: {
+      /** @description 一次性入口票据 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CloudAgentOpen'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      412: components['responses']['PreconditionFailed'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   getMemberDshPlacement: {
     parameters: {
       query?: never;
