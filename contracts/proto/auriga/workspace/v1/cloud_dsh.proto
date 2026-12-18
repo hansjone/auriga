@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package auriga.workspace.v1;
+
+import "auriga/iam/v1/iam.proto";
+import "auriga/iam/v1/shared_tasks.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1;workspacev1";
+option java_multiple_files = true;
+option java_package = "auriga.contracts.workspace.v1";
+
+// Internal mTLS + service JWT (svc:edge) + delegated tenant only. Edge derives
+// the actor from its authenticated browser session and the target from the
+// read-only host registry. Neither browser input nor a DSH can assert identity.
+// Every call rechecks the live IAM session, account and audience. Admin access
+// requires current workspace.placements.write. Portal access is personal.
+service CloudDshService {
+  // Edge intersects the returned rows with the current deployment registry.
+  rpc ListAccess(ListAccessRequest) returns (ListAccessResponse);
+  // Admins can maintain unpublished instances. Missing, revoked and foreign
+  // grants are indistinguishable to a portal caller (NOT_FOUND).
+  rpc CheckAccess(CheckAccessRequest) returns (CheckAccessResponse);
+  // Admin only. Requires a live step-up strictly less than 600 seconds old
+  // (PERMISSION_DENIED / iam.step_up_required). Stale writes fail with
+  // FAILED_PRECONDITION / common.precondition_failed.
+  rpc SetAccess(SetAccessRequest) returns (SetAccessResponse);
+  // Portal only, for the exact active grant revision. No credential fallback
+  // on a stale grant, invalid session, invalid UAC binding or provider error.
+  rpc TaskIdentity(TaskIdentityRequest) returns (TaskIdentityResponse);
+}
+
+message CloudActor {
+  string tenant_id = 1;
+  string account_id = 2;
+  string session_id = 3;
+  auriga.iam.v1.SessionAudience audience = 4;
+}
+
+message CloudTarget {
+  // Canonical lower-case UUID. A new installation never inherits a prior grant.
+  string instance_id = 1;
+  // Installation-specific random ID from the host CLI, 64 lower-case hex digits.
+  string deployment_id = 2;
+}
+
+message CloudGrant {
+  CloudTarget target = 1;
+  // Zero only for a never-published target. Every write, including revocation,
+  // advances the revision and fences earlier tasks and browser tickets.
+  int64 revision = 2;
+  // Empty if unpublished. An account may hold several independent grants.
+  string member_id = 3;
+}
+
+message ListAccessRequest {
+  CloudActor actor = 1;
+}
+message ListAccessResponse {
+  repeated CloudGrant grants = 1;
+}
+
+message CheckAccessRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+}
+message CheckAccessResponse {
+  CloudGrant grant = 1;
+}
+
+message SetAccessRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+  int64 expected_revision = 3;
+  // Empty revokes access without deleting files or changing the installation.
+  string member_id = 4;
+}
+message SetAccessResponse {
+  CloudGrant grant = 1;
+}
+
+message TaskIdentityRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+  int64 revision = 3;
+}
+
+message TaskIdentityResponse {
+  // ABSENT only for an active ordinary session with no UAC references.
+  // AVAILABLE conveys the latest UAC material, never a platform credential.
+  // Treat every other state as an error. Never log, cache or persist secrets.
+  auriga.iam.v1.SharedEnterpriseCredentialState state = 1;
+  string emp_no = 2;
+  string token = 3;
+  int64 credential_version = 4;
+  // Upper bound for either state, limited by absolute and idle session expiry.
+  // A subsequent authorization or credential check can invalidate it earlier.
+  google.protobuf.Timestamp expires_at = 5;
+  // RFC 3339, credential update time. Empty for ABSENT.
+  string updated_at = 6;
+}
