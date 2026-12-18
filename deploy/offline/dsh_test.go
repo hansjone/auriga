@@ -194,3 +194,41 @@ func TestDSHEnvironment(t *testing.T) {
 		t.Fatal("接受未核实的 context")
 	}
 }
+
+func TestDSHDirectoryPublication(t *testing.T) {
+	for _, leaf := range []string{"access", "home", "socket"} {
+		t.Run(leaf, func(t *testing.T) {
+			base := t.TempDir()
+			private := filepath.Join(base, "private")
+			if err := os.Mkdir(private, 0700); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(base, leaf)
+			failure := fmt.Errorf("模拟 %s 初始化被中断", leaf)
+			err := publishDSHDirectory(private, target, func(tmp string) error {
+				if filepath.Dir(tmp) != private || tmp == target {
+					t.Fatalf("暂存路径不受保护 %s", tmp)
+				}
+				if _, err := os.Lstat(target); !os.IsNotExist(err) {
+					t.Fatal("尚未配置完成就暴露了目标")
+				}
+				return failure
+			})
+			if err != failure {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				t.Fatal("初始化失败留下正式目录")
+			}
+			if entries, err := os.ReadDir(private); err != nil || len(entries) != 0 {
+				t.Fatalf("暂存清理失败 %v %v", entries, err)
+			}
+			if err := publishDSHDirectory(private, target, func(tmp string) error { return os.Chmod(tmp, 0700) }); err != nil {
+				t.Fatal(err)
+			}
+			if info, err := os.Lstat(target); err != nil || !info.IsDir() {
+				t.Fatal("重试未发布目录")
+			}
+		})
+	}
+}
