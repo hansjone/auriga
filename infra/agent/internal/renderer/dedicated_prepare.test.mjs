@@ -435,8 +435,14 @@ await test('same helper verifies current TGZ bytes, selected public bundle and p
   assert.deepEqual(row('ui-settings-general').config,
     desktopDefaults.find((patch) => patch.id === 'ui-settings-general').config);
   assert.equal(row('ui-settings-models').config.credentialOnboarding, false);
+  assert.equal(row('deepseek-account').disabled, true);
+  assert.equal(row('llm-deepseek-account').disabled, true);
+  assert.equal(row('product-analytics').disabled, true);
   assert.equal(row('ui-settings-account').disabled, true);
   assert.equal(row('ui-account-notifications').disabled, true);
+  assert.notEqual(row('deepseek-auth').disabled, true);
+  assert.notEqual(row('llm-deepseek').disabled, true);
+  assert.notEqual(row('deepseek-chat-import').disabled, true);
   assert.equal(row('web-runtime').config.openBrowser, false);
   assert.equal(row('session-telemetry-otel').disabled, true);
   assert.equal(row('authentication-token').disabled, true);

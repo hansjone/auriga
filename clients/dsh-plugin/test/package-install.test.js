@@ -23,11 +23,17 @@ test('package declares an installable root bundle and separate library/client ex
   );
 });
 
-test('Auriga disables the native account UI and its notification consumer together', async () => {
+test('Auriga owns sign-in and disables native account consumers together', async () => {
   const patches = parse(
     await readFile(join(source, 'cordis.patch.yml'), 'utf8'),
   );
-  for (const id of ['ui-settings-account', 'ui-account-notifications']) {
+  for (const id of [
+    'deepseek-account',
+    'llm-deepseek-account',
+    'product-analytics',
+    'ui-settings-account',
+    'ui-account-notifications',
+  ]) {
     const patch = patches.findLast((entry) => entry.id === id);
     assert.equal(patch?.disabled, true, id);
   }
