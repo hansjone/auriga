@@ -286,11 +286,13 @@ func (g *Gateway) uacPageHTML(r *http.Request) ([]byte, error) {
 			return nil, err
 		}
 	}
+	var shared *sharedPortalPlacement
 	if g.Cfg.SharedDsh != nil {
-		html, err = injectSharedPlacementMetadata(html, g.Cfg.Access.InstanceParentDomain())
-		if err != nil {
-			return nil, err
-		}
+		shared = &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain()}
+	}
+	html, err = injectInstanceEntry(html, g.cloudPortalPlacement(), shared)
+	if err != nil {
+		return nil, err
 	}
 	return injectLoginPreference(html, g.Cfg.LoginPreference)
 }

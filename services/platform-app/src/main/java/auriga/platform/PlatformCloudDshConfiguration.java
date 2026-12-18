@@ -1,0 +1,34 @@
+package auriga.platform;
+
+import auriga.common.audit.OutboxAuditLogger;
+import auriga.common.events.EventPublisher;
+import auriga.iam.CloudDshAuthorization;
+import auriga.iam.IamGrpcCloudDsh;
+import auriga.iam.IamGrpcSessions;
+import auriga.workspace.api.WorkspaceInputs;
+import auriga.workspace.app.CloudDshService;
+import auriga.workspace.persistence.WorkspaceStore;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.*;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/** Bind on the combined platform's existing internal mTLS listener only. */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnExpression(
+    "${auriga.platform.combined:false} && ${auriga.services.iam.enabled:true} && ${auriga.services.workspace.enabled:false} && ${auriga.grpc.server.enabled:false}")
+@ConditionalOnProperty(
+    prefix = "auriga.grpc.server",
+    name = {"tls-cert-chain", "tls-private-key", "tls-trust-cert-collection"})
+public class PlatformCloudDshConfiguration {
+  @Bean
+  IamGrpcCloudDsh cloudDshGrpc(
+      CloudDshAuthorization auth,
+      IamGrpcSessions transportGuard,
+      WorkspaceStore store,
+      WorkspaceInputs org,
+      @Qualifier("workspaceEventPublisher") EventPublisher events) {
+    return new IamGrpcCloudDsh(
+        auth, new CloudDshService(store, org, new OutboxAuditLogger(events)));
+  }
+}

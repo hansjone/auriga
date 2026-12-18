@@ -1,0 +1,172 @@
+import {
+  mkdtempSync,
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { frames, send } from './channel.mjs';
+
+const base = '/home/dsh/maintenance';
+async function localPort() {
+  const probe = createServer((s) => s.destroy());
+  probe.listen(0, '127.0.0.1');
+  await once(probe, 'listening');
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
+
+export async function startWorker(start, member, exit) {
+  const port = member ? await localPort() : 7860;
+  let home = base;
+  if (member) {
+    const members = '/home/dsh/members';
+    mkdirSync(members, { recursive: true, mode: 0o700 });
+    if (!lstatSync(members).isDirectory() || !/^[a-f0-9-]{36}$/.test(member))
+      throw new Error('Invalid member home');
+    home = members + '/' + member;
+  }
+  const template = readFileSync(
+    new URL('./web.patch.yml', import.meta.url),
+    'utf8',
+  );
+  const dir = mkdtempSync('/tmp/auriga-');
+  const patch = dir + '/web.patch.yml',
+    channel = dir + '/control.sock';
+  const waiting = Promise.withResolvers(),
+    stopped = Promise.withResolvers();
+  // An interrupted start may finish after the owner disconnected.
+  waiting.promise.catch(() => {});
+  let closed = false,
+    child,
+    control,
+    cookie,
+    killTimer,
+    readyTimer,
+    ended = false;
+  const fail = () => {
+    if (!closed) shutdown();
+  };
+  const worker = {
+    port,
+    member,
+    ready: waiting.promise,
+    stopped: stopped.promise,
+    stop: shutdown,
+    get cookie() {
+      return closed ? undefined : cookie;
+    },
+    grant: null,
+  };
+  const ipc = createServer((client) => {
+    client.on('error', () => client.destroy());
+    if (closed || control) return client.destroy();
+    control = client;
+    client.on('close', () => {
+      if (control !== client) return;
+      control = undefined;
+      cookie = undefined;
+      fail();
+    });
+    frames(client, (row) => {
+      if (closed) throw new Error();
+      if (!cookie) {
+        if (
+          row?.ready !== true ||
+          typeof row.cookie !== 'string' ||
+          !/^dsh-auth-[^=;\s]+=[^;\s]{1,4096}$/.test(row.cookie)
+        )
+          throw new Error();
+        cookie = row.cookie;
+        clearTimeout(readyTimer);
+        waiting.resolve(worker);
+        return;
+      }
+      const grant = worker.grant;
+      if (
+        !member ||
+        !grant ||
+        !grant.active ||
+        !/^[a-f0-9]{64}$/.test(row?.request) ||
+        grant.requests.size >= 64 ||
+        grant.requests.has(row.request)
+      )
+        throw new Error();
+      grant.requests.add(row.request);
+      send(grant.socket, { request: row.request });
+    });
+  });
+  worker.answer = (reply) => {
+    if (!control || closed || !worker.grant?.requests.delete(reply?.request))
+      throw new Error();
+    send(control, reply);
+  };
+  function signal(name) {
+    if (!child?.pid || ended) return;
+    try {
+      process.kill(-child.pid, name);
+    } catch (e) {
+      if (e.code !== 'ESRCH') throw e;
+    }
+  }
+  function shutdown() {
+    if (closed) return stopped.promise;
+    closed = true;
+    clearTimeout(readyTimer);
+    waiting.reject(new Error('Cloud client unavailable'));
+    control?.destroy();
+    ipc.close();
+    exit(worker);
+    if (!child?.pid || ended) cleanup();
+    else {
+      signal('SIGTERM');
+      killTimer = setTimeout(() => signal('SIGKILL'), 3500);
+    }
+    return stopped.promise;
+  }
+  function cleanup() {
+    clearTimeout(killTimer);
+    // Only our fixed transient files, never follow a user-created symlink.
+    try {
+      unlinkSync(patch);
+    } catch {}
+    try {
+      rmdirSync(dir);
+    } catch {}
+    stopped.resolve();
+  }
+  try {
+    writeFileSync(
+      patch,
+      template.replaceAll(base, home).replace('port: 7860', 'port: ' + port),
+      { flag: 'wx', mode: 0o600 },
+    );
+    ipc.listen(channel);
+    await once(ipc, 'listening');
+    ipc.on('error', fail);
+    chmodSync(channel, 0o600);
+    child = start(home, patch, {
+      AURIGA_CLOUD_CHANNEL: channel,
+      AURIGA_CLOUD_PORT: String(port),
+      AURIGA_CLOUD_MEMBER: member ? '1' : '0',
+    });
+    child.once('error', fail);
+    child.once('exit', () => {
+      signal('SIGKILL');
+      ended = true;
+      if (!closed) shutdown();
+      else cleanup();
+    });
+    readyTimer = setTimeout(fail, 35000);
+    return worker;
+  } catch (error) {
+    shutdown();
+    throw error;
+  }
+}

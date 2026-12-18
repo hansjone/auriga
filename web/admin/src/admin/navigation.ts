@@ -3,6 +3,9 @@ import type { InjectionKey, Ref } from 'vue';
 export const headquartersAccessKey: InjectionKey<Readonly<Ref<boolean>>> =
   Symbol('headquartersAccess');
 
+export const agentAccessKey: InjectionKey<Readonly<Ref<boolean>>> =
+  Symbol('agentAccess');
+export const manageAgentsPermission = 'workspace.placements.write';
 export const navigation = [
   { path: '/overview', key: 'navOverview', icon: 'overview', children: [] },
   {
@@ -33,6 +36,7 @@ export const navigation = [
     key: 'navRuntime',
     icon: 'runtime',
     children: [
+      ['/runtime/agents', 'navAgents'],
       ['/instances', 'instances'],
       ['/runtime/devices', 'navDevices'],
       ['/nodes', 'nodes'],

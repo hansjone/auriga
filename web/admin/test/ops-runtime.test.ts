@@ -56,6 +56,24 @@ async function editable() {
   return w;
 }
 describe('runtime operations', () => {
+  it('keeps platform release status separate from obsolete instance upgrades', async () => {
+    const marker = document.createElement('meta');
+    marker.name = 'auriga-cloud-agents';
+    marker.content = '1';
+    document.head.append(marker);
+    vi.mocked(adminApi.membership).mockResolvedValue({
+      permissions: ['workspace.instances.read', 'workspace.runtimes.read'],
+    } as never);
+    try {
+      const wrapper = render(UpgradesView);
+      await flushPromises();
+      expect(adminApi.instances).not.toHaveBeenCalled();
+      expect(runtimeApi.runtimes).not.toHaveBeenCalled();
+      expect(wrapper.text()).toContain('镜像');
+    } finally {
+      marker.remove();
+    }
+  });
   it.each(['-1', '0', '4.5', 'NaN', '2147483648', '9007199254740992'])(
     'rejects invalid idle duration %s',
     async (value) => {

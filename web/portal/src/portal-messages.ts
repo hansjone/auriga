@@ -3,10 +3,12 @@ export const portalMessages = {
     entryLoading: '正在打开 Auriga DSH…',
     entryError: '暂时无法确认登录状态。',
     security: '账号安全',
+    logoutFailed: '未能退出登录，请重试。',
   },
   en: {
     entryLoading: 'Opening Auriga DSH…',
     entryError: 'Unable to confirm your sign-in status.',
     security: 'Account security',
+    logoutFailed: 'Could not sign out. Try again.',
   },
 };

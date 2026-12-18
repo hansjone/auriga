@@ -242,7 +242,7 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 		}
 		// A browser write carrying any Auriga session cookie must never escape
 		// Origin validation through an additional Bearer or Fetch Metadata header.
-		cookieWrite := isWriteMethod(r.Method) && hasAurigaCookie(r) && !g.sharedTicketRequest(r)
+		cookieWrite := isWriteMethod(r.Method) && hasAurigaCookie(r) && !g.sharedTicketRequest(r) && !g.cloudTicketRequest(r)
 		loginWrite := isWriteMethod(r.Method) && strings.HasPrefix(r.URL.Path, "/api/iam/v1/login/")
 		// A registered provider's form callback is authenticated by IAM's
 		// protocol state/signature and only creates a short-lived resume.

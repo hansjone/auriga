@@ -1,0 +1,370 @@
+package auriga.iam;
+
+import static auriga.contracts.iam.v1.SessionAudience.*;
+import static auriga.contracts.iam.v1.SharedEnterpriseCredentialState.*;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+import auriga.common.context.*;
+import auriga.common.error.*;
+import auriga.common.grpc.*;
+import auriga.common.security.*;
+import auriga.contracts.workspace.v1.*;
+import auriga.iam.api.*;
+import auriga.workspace.api.CloudDshGrants;
+import io.grpc.Status;
+import io.grpc.stub.StreamObserver;
+import java.time.*;
+import java.util.*;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.*;
+import tools.jackson.databind.node.ObjectNode;
+
+class CloudDshAuthorizationTest {
+  private final Instant now = Instant.parse("2026-11-15T00:00:00Z");
+  private final Clock clock = Clock.fixed(now, ZoneOffset.UTC);
+  private final UUID tenant = UUID.randomUUID();
+  private final String account = id(), sid = id(), provider = id(), recipient = id();
+  private final CloudActor portal =
+      CloudActor.newBuilder()
+          .setTenantId(tenant.toString())
+          .setAccountId(account)
+          .setSessionId(sid)
+          .setAudience(SESSION_AUDIENCE_PORTAL)
+          .build();
+  private final CloudActor admin = portal.toBuilder().setAudience(SESSION_AUDIENCE_ADMIN).build();
+  private final CloudTarget target =
+      CloudTarget.newBuilder().setInstanceId(id()).setDeploymentId("a".repeat(64)).build();
+  private final TaskIdentityRequest task =
+      TaskIdentityRequest.newBuilder().setActor(portal).setTarget(target).setRevision(1).build();
+  private final SetAccessRequest set =
+      SetAccessRequest.newBuilder()
+          .setActor(admin)
+          .setTarget(target)
+          .setMemberId(recipient)
+          .build();
+  private final ObjectNode session =
+      Json.object(
+          "id",
+          sid,
+          "sessionId",
+          sid,
+          "accountId",
+          account,
+          "providerId",
+          provider,
+          "tenantId",
+          tenant.toString(),
+          "audience",
+          "portal",
+          "expiresAt",
+          now.plusSeconds(1200).toString(),
+          "idleExpiresAt",
+          now.plusSeconds(300).toString(),
+          "revoked",
+          false,
+          "accessToken",
+          Secrets.random(),
+          "cookieHash",
+          Secrets.random());
+  private final ObjectNode user = Json.object("id", account, "status", "active");
+  private final IamStore store = mock(IamStore.class);
+  private final SessionManager sessions =
+      new SessionManager(store, mock(SessionKv.class), null, clock, null, null);
+  private final UacCredentialCipher cipher = mock(UacCredentialCipher.class);
+  private final UacSessions uac = new UacSessions(store, cipher, null, null, sessions, clock, null);
+  private final PermissionResolver permissions = mock(PermissionResolver.class);
+  private final CloudDshGrants grants = mock(CloudDshGrants.class);
+  private final CloudDshAuthorization auth =
+      new CloudDshAuthorization(
+          store, sessions, uac, permissions, new CredentialInstallationScope(tenant), clock);
+  private final IamGrpcCloudDsh grpc = new IamGrpcCloudDsh(auth, grants);
+  private final AurigaPrincipal edge =
+      caller("svc:edge", TenantContext.PLATFORM_TENANT, PrincipalType.INTERNAL_SERVICE);
+
+  @BeforeEach
+  void setup() {
+    when(store.tx(any())).thenAnswer(i -> i.<Supplier<?>>getArgument(0).get());
+    when(store.byId("session", sid, true)).thenReturn(session);
+    when(store.get("account", account, false)).thenReturn(user);
+    when(permissions.resolve(tenant, account, "admin"))
+        .thenReturn(Set.of("workspace.placements.write"));
+    when(grants.withGrant(eq(task), any())).thenAnswer(i -> i.<Supplier<?>>getArgument(1).get());
+    when(grants.set(any()))
+        .thenReturn(CloudGrant.newBuilder().setTarget(target).setRevision(1).build());
+  }
+
+  @Test
+  void onlyInternalEdgeCanDelegateTheInstalledTenant() {
+    GrpcAuthorizationCheck.verify(List.of(grpc), Set.of());
+    denied(CommonErrors.UNAUTHENTICATED, () -> TenantContext.run(tenant, () -> list(portal)));
+    for (var caller :
+        List.of(
+            caller("svc:agent", TenantContext.PLATFORM_TENANT, PrincipalType.INTERNAL_SERVICE),
+            caller("svc:edge", tenant, PrincipalType.INTERNAL_SERVICE),
+            caller("svc:edge", TenantContext.PLATFORM_TENANT, PrincipalType.SERVICE_ACCOUNT))) {
+      as(
+          caller,
+          () -> {
+            denied(CommonErrors.FORBIDDEN, () -> list(portal));
+            denied(CommonErrors.FORBIDDEN, () -> grpc.setAccess(set, observer()));
+            denied(
+                CommonErrors.FORBIDDEN,
+                () ->
+                    grpc.checkAccess(
+                        CheckAccessRequest.newBuilder().setActor(portal).setTarget(target).build(),
+                        observer()));
+            denied(CommonErrors.FORBIDDEN, () -> grpc.taskIdentity(task, observer()));
+          });
+    }
+    RequestContext.start("missing", null)
+        .withPrincipal(edge)
+        .run(() -> denied(CommonErrors.FORBIDDEN, () -> list(portal)));
+    UUID other = UUID.randomUUID();
+    var foreign = portal.toBuilder().setTenantId(other.toString()).build();
+    as(
+        edge,
+        () -> {
+          denied(CommonErrors.FORBIDDEN, () -> list(foreign));
+          TenantContext.run(other, () -> denied(CommonErrors.FORBIDDEN, () -> list(foreign)));
+        });
+    verifyNoInteractions(store, grants);
+  }
+
+  @Test
+  void sessionMustBeLivePersonalAndMatchAllActorFields() {
+    as(
+        edge,
+        () -> {
+          list(portal);
+          verify(grants).list(portal);
+          denied(CommonErrors.UNAUTHENTICATED, () -> list(admin));
+          denied(
+              CommonErrors.UNAUTHENTICATED,
+              () -> list(portal.toBuilder().setAccountId(id()).build()));
+          denied(
+              CommonErrors.UNAUTHENTICATED,
+              () -> list(portal.toBuilder().setSessionId(id()).build()));
+          denied(
+              CommonErrors.FORBIDDEN, () -> list(portal.toBuilder().setAudienceValue(19).build()));
+          denied(
+              CommonErrors.VALIDATION_FAILED,
+              () -> list(portal.toBuilder().setSessionId("0-0-0-0-1").build()));
+          for (String field :
+              List.of("managedInstance", "kind", "sessionId", "tenantId", "id", "accountId")) {
+            var old = session.get(field);
+            session.put(field, id());
+            denied(CommonErrors.UNAUTHENTICATED, () -> list(portal));
+            if (old == null) session.remove(field);
+            else session.set(field, old);
+          }
+          user.put("status", "disabled");
+          denied(CommonErrors.UNAUTHENTICATED, () -> grpc.taskIdentity(task, observer()));
+          user.put("status", "active");
+          session.put("revoked", true);
+          denied(CommonErrors.UNAUTHENTICATED, () -> grpc.taskIdentity(task, observer()));
+          session.put("revoked", false).put("idleExpiresAt", now.toString());
+          denied(CommonErrors.UNAUTHENTICATED, () -> grpc.taskIdentity(task, observer()));
+          session
+              .put("idleExpiresAt", now.plusSeconds(1).toString())
+              .put("expiresAt", now.toString());
+          denied(CommonErrors.UNAUTHENTICATED, () -> grpc.taskIdentity(task, observer()));
+          verifyNoMoreInteractions(grants);
+        });
+  }
+
+  @Test
+  void writesRequireLivePermissionFreshStepUpAndAnActiveLocalAccount() {
+    as(
+        edge,
+        () -> {
+          denied(
+              CommonErrors.FORBIDDEN,
+              () -> grpc.setAccess(set.toBuilder().setActor(portal).build(), observer()));
+          session.put("audience", "admin");
+          list(admin);
+          denied(
+              CommonErrors.FORBIDDEN,
+              () -> grpc.taskIdentity(task.toBuilder().setActor(admin).build(), observer()));
+          var stepUp = denied(CommonErrors.STEP_UP_REQUIRED, () -> grpc.setAccess(set, observer()));
+          var status = GrpcErrors.toStatus(stepUp);
+          assertEquals(Status.Code.PERMISSION_DENIED, status.getStatus().getCode());
+          assertEquals("iam.step_up_required", status.getTrailers().get(GrpcMetadata.ERROR_CODE));
+          for (var stale : List.of(now.minusSeconds(600), now.plusNanos(1))) {
+            session.put("stepUpAt", stale.toString());
+            denied(CommonErrors.STEP_UP_REQUIRED, () -> grpc.setAccess(set, observer()));
+          }
+          session.put("stepUpAt", now.minusSeconds(599).toString());
+          denied(CommonErrors.NOT_FOUND, () -> grpc.setAccess(set, observer()));
+          var assigned = Json.object("id", recipient, "status", "disabled");
+          when(store.get("account", recipient, false)).thenReturn(assigned);
+          denied(CommonErrors.NOT_FOUND, () -> grpc.setAccess(set, observer()));
+          assigned.put("status", "active");
+          grpc.setAccess(set, observer());
+          verify(grants).set(set);
+          grpc.setAccess(set.toBuilder().clearMemberId().build(), observer());
+          when(permissions.resolve(tenant, account, "admin"))
+              .thenReturn(Set.of("workspace.placements.read"));
+          denied(CommonErrors.FORBIDDEN, () -> list(admin));
+          denied(
+              CommonErrors.FORBIDDEN,
+              () ->
+                  grpc.checkAccess(
+                      CheckAccessRequest.newBuilder().setActor(admin).setTarget(target).build(),
+                      observer()));
+          denied(CommonErrors.FORBIDDEN, () -> grpc.setAccess(set, observer()));
+          verify(grants, times(2)).set(any());
+        });
+  }
+
+  @Test
+  void ordinaryIdentityIsExplicitlyAbsentAndExpiresAtTheEarliestDeadline() {
+    as(
+        edge,
+        () -> {
+          var absent = identity();
+          assertEquals(SHARED_ENTERPRISE_CREDENTIAL_STATE_ABSENT, absent.getState());
+          assertTrue(absent.getToken().isEmpty() && absent.getEmpNo().isEmpty());
+          assertEquals(0, absent.getCredentialVersion());
+          assertEquals(now.plusSeconds(300).getEpochSecond(), absent.getExpiresAt().getSeconds());
+          session.put("expiresAt", now.plusSeconds(60).toString());
+          assertEquals(
+              now.plusSeconds(60).getEpochSecond(), identity().getExpiresAt().getSeconds());
+          session.set("uacSessionBinding", Json.object());
+          denied(CommonErrors.UNAUTHENTICATED, this::identity);
+          verifyNoInteractions(cipher);
+        });
+  }
+
+  @Test
+  void currentUacMaterialIsReadOnlyAfterTheGrantCheckAndNeverDowngraded() {
+    String cid = id();
+    session.put("uacCredentialId", cid).put("authGeneration", 7);
+    var binding = Json.object("sourceSessionId", sid, "providerId", provider, "authGeneration", 7);
+    session.set("uacSessionBinding", binding);
+    var credential =
+        Json.object(
+            "accountId",
+            account,
+            "providerId",
+            provider,
+            "invalid",
+            false,
+            "version",
+            1,
+            "updatedAt",
+            now.toString(),
+            "envelope",
+            Json.object());
+    var secret = Json.object("empNo", "alice", "token", Secrets.random());
+    when(store.get("idp_provider", provider, false)).thenReturn(Json.object("enabled", true));
+    when(store.byId("uac_credential", cid, false)).thenReturn(credential);
+    when(cipher.decrypt(any(), eq(tenant), eq(UUID.fromString(provider))))
+        .thenAnswer(i -> secret.toString());
+    as(
+        edge,
+        () -> {
+          var first = identity();
+          assertEquals(SHARED_ENTERPRISE_CREDENTIAL_STATE_AVAILABLE, first.getState());
+          assertEquals("alice", first.getEmpNo());
+          assertTrue(first.getToken().equals(secret.path("token").asString()));
+          assertEquals(1, first.getCredentialVersion());
+          secret.put("token", Secrets.random());
+          credential.put("version", 2);
+          var second = identity();
+          assertTrue(
+              !first.getToken().equals(second.getToken())
+                  && second.getToken().equals(secret.path("token").asString()));
+          assertEquals(2, second.getCredentialVersion());
+          assertEquals(now.toString(), second.getUpdatedAt());
+          binding.put("sourceSessionId", id());
+          denied(CommonErrors.UNAUTHENTICATED, this::identity);
+          binding.put("sourceSessionId", sid);
+          credential.put("invalid", true);
+          denied(CommonErrors.UNAUTHENTICATED, this::identity);
+          credential.put("invalid", false).put("accountId", id());
+          denied(CommonErrors.UNAUTHENTICATED, this::identity);
+          credential.put("accountId", account);
+          secret.put("token", "");
+          denied(CommonErrors.UNAUTHENTICATED, this::identity);
+          session.remove("uacSessionBinding");
+          denied(CommonErrors.UNAUTHENTICATED, this::identity);
+          session.set("uacSessionBinding", binding);
+          when(store.get("idp_provider", provider, false))
+              .thenReturn(Json.object("enabled", false));
+          denied(CommonErrors.UNAUTHENTICATED, this::identity);
+          when(store.get("idp_provider", provider, false)).thenReturn(Json.object("enabled", true));
+          doThrow(new IllegalArgumentException(Secrets.random()))
+              .when(cipher)
+              .decrypt(any(), eq(tenant), eq(UUID.fromString(provider)));
+          var unavailable = denied(CommonErrors.UNAVAILABLE, this::identity);
+          assertNull(unavailable.getCause());
+          assertTrue(unavailable.params().isEmpty());
+          doThrow(new AurigaException(CommonErrors.NOT_FOUND))
+              .when(grants)
+              .withGrant(eq(task), any());
+          clearInvocations(cipher);
+          denied(CommonErrors.NOT_FOUND, this::identity);
+          verifyNoInteractions(cipher);
+        });
+  }
+
+  private TaskIdentityResponse identity() {
+    var out = new java.util.concurrent.atomic.AtomicReference<TaskIdentityResponse>();
+    grpc.taskIdentity(
+        task,
+        new StreamObserver<>() {
+          public void onNext(TaskIdentityResponse response) {
+            out.set(response);
+          }
+
+          public void onError(Throwable e) {
+            fail(e);
+          }
+
+          public void onCompleted() {}
+        });
+    return out.get();
+  }
+
+  private void list(CloudActor actor) {
+    grpc.listAccess(ListAccessRequest.newBuilder().setActor(actor).build(), observer());
+  }
+
+  private void as(AurigaPrincipal caller, Runnable work) {
+    TenantContext.run(
+        tenant, () -> RequestContext.start("test", null).withPrincipal(caller).run(work));
+  }
+
+  private static AurigaPrincipal caller(String subject, UUID tenant, PrincipalType type) {
+    return new AurigaPrincipal(
+        subject,
+        tenant,
+        type,
+        TokenContext.SERVICE,
+        null,
+        null,
+        null,
+        List.of("admin"),
+        Set.of("workspace.placements.write"),
+        null,
+        null,
+        id());
+  }
+
+  private static AurigaException denied(ErrorCode expected, Runnable work) {
+    var e = assertThrows(AurigaException.class, work::run);
+    assertEquals(expected, e.errorCode());
+    return e;
+  }
+
+  @SuppressWarnings("unchecked")
+  private static <T> StreamObserver<T> observer() {
+    return mock(StreamObserver.class);
+  }
+
+  private static String id() {
+    return UUID.randomUUID().toString();
+  }
+}

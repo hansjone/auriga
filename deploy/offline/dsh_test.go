@@ -64,12 +64,12 @@ func TestDSHParseAndHelp(t *testing.T) {
 			}
 		}
 	}
-	for _, a := range [][]string{{"dsh", "--help"}, {"dsh", "deploy", "-h"}, {"help", "dsh"}} {
+	for _, a := range [][]string{{"dsh", "--help"}, {"dsh", "deploy", "-h"}, {"dsh", "link", "-h"}, {"help", "dsh"}} {
 		out, done, err := captureHelp(t, a)
 		if !done || err != nil {
 			t.Fatalf("%v: %v", a, err)
 		}
-		for _, want := range []string{"--image", "--tenant", "--data", "--name", "--id", "rollback", "敏感", "健康"} {
+		for _, want := range []string{"--image", "--tenant", "--data", "--name", "--id", "rollback", "敏感", "健康", "link", "--identity-keys"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("帮助缺少 %q", want)
 			}
@@ -137,8 +137,9 @@ func TestDSHComposePolicy(t *testing.T) {
 		for key, want := range map[string]string{
 			"image": `"` + dshTestOld + `"`, "pull_policy": `"never"`, "user": `"200000:200000"`, "command": `["cloud"]`,
 			"read_only": "true", "init": "true", "cap_drop": `["ALL"]`, "security_opt": `["no-new-privileges:true"]`,
-			"environment": fmt.Sprintf(`{"AURIGA_INSTANCE_ID":%q,"AURIGA_TENANT_ID":%q}`, dshTestID, dshTestTenant),
-			"restart":     `"unless-stopped"`,
+			"environment": fmt.Sprintf(`{"AURIGA_CLOUD_DEPLOYMENT_ID":%q,"AURIGA_CLOUD_IMAGE_ID":%q,"AURIGA_INSTANCE_ID":%q,"AURIGA_TENANT_ID":%q}`,
+				sha256Hex([]byte("auriga.cloud.v1:"+s.Owner)), dshTestOld, dshTestID, dshTestTenant),
+			"restart": `"unless-stopped"`,
 		} {
 			got, err := json.Marshal(service[key])
 			if err != nil || string(got) != want {
@@ -155,12 +156,16 @@ func TestDSHComposePolicy(t *testing.T) {
 				t.Errorf("缺少 %s", part)
 			}
 		}
-		if bytes.Count(raw, []byte(`"create_host_path":false`)) != 2 || bytes.Count(raw, []byte(s.Owner)) != 2 {
+		mounts, err := json.Marshal(service["volumes"])
+		if err != nil || !bytes.Contains(mounts, []byte(`{"bind":{"create_host_path":false},"read_only":true,"source":"/srv/cloud/.auriga-dsh/edge","target":"/run/auriga/edge","type":"bind"}`)) {
+			t.Fatal("公钥目录未作为只读目录挂载")
+		}
+		if bytes.Count(raw, []byte(`"create_host_path":false`)) != 3 || bytes.Count(raw, []byte(s.Owner)) != 2 {
 			t.Fatal(string(raw))
 		}
 		return nil
 	})
-	if err := d.up(data, s, dshTestOld); err != nil {
+	if err := d.up(data, s, dshTestOld, false); err != nil {
 		t.Fatal(err)
 	}
 }

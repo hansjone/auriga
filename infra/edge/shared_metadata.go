@@ -3,13 +3,36 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 
 	"golang.org/x/net/html"
 )
 
 type sharedPortalPlacement struct {
-	parentDomain string
-	portalOrigin string
+	parentDomain     string
+	portalOrigin     string
+	incompatibleSite bool
+}
+
+// Both static login shells and UAC-generated pages must select the same
+// entry. An explicit cloud directory supersedes legacy auto-placement.
+func injectInstanceEntry(raw []byte, cloud, shared *sharedPortalPlacement) ([]byte, error) {
+	if cloud != nil {
+		mode := "1"
+		if cloud.incompatibleSite {
+			mode = "incompatible-site"
+		}
+		return injectEntryMetadata(raw, map[string]string{
+			"auriga-cloud-agents":           mode,
+			"auriga-cloud-portal-origin":    cloud.portalOrigin,
+			"auriga-instance-parent-domain": cloud.parentDomain,
+		})
+	}
+	if shared != nil {
+		return injectPlacementOrigins(raw, shared.parentDomain, shared.portalOrigin)
+	}
+	return raw, nil
 }
 
 // Values come only from the validated installation and enabled server adapter.
@@ -19,14 +42,17 @@ func injectSharedPlacementMetadata(raw []byte, parent string) ([]byte, error) {
 }
 
 func injectPlacementOrigins(raw []byte, parent, portal string) ([]byte, error) {
-	document, err := html.Parse(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	values := map[string]string{
+	return injectEntryMetadata(raw, map[string]string{
 		"auriga-shared-placement-enabled": "true",
 		"auriga-instance-parent-domain":   parent,
 		"auriga-placement-portal-origin":  portal,
+	})
+}
+
+func injectEntryMetadata(raw []byte, values map[string]string) ([]byte, error) {
+	document, err := html.Parse(bytes.NewReader(raw))
+	if err != nil {
+		return nil, err
 	}
 	var head *html.Node
 	found := map[string]*html.Node{}
@@ -57,7 +83,7 @@ func injectPlacementOrigins(raw []byte, parent, portal string) ([]byte, error) {
 		return nil, fmt.Errorf("ambiguous shared placement metadata")
 	}
 	// Stable order also makes the generated static shell straightforward to inspect.
-	for _, name := range []string{"auriga-shared-placement-enabled", "auriga-instance-parent-domain", "auriga-placement-portal-origin"} {
+	for _, name := range slices.Sorted(maps.Keys(values)) {
 		tag := found[name]
 		if tag == nil {
 			tag = &html.Node{Type: html.ElementNode, Data: "meta"}

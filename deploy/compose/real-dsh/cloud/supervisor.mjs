@@ -1,0 +1,200 @@
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { chmodSync } from 'node:fs';
+import { connect, createServer } from 'node:net';
+import {
+  deployment,
+  publicKeys,
+  authenticate,
+  send,
+  frames,
+} from './channel.mjs';
+import { clearStaleSocket } from './readiness.mjs';
+import { startWorker } from './worker.mjs';
+
+export function grantID(actor) {
+  return [
+    actor.audience,
+    actor.route,
+    actor.member,
+    actor.session,
+    actor.revision,
+  ].join('/');
+}
+
+export function controller(start, shutdown) {
+  const workers = new Map(),
+    grants = new Map();
+  let closing = false;
+  function release(grant) {
+    if (!grant.active) return;
+    grant.active = false;
+    grants.delete(grant.key);
+    grant.socket.destroy();
+    for (const stream of grant.streams) stream.destroy();
+    if (grant.worker?.member && grant.worker.grant === grant) {
+      grant.worker.grant = null;
+      grant.worker.stop();
+    }
+  }
+  function onExit(worker) {
+    for (const grant of grants.values())
+      if (grant.worker === worker) release(grant);
+    if (!worker.member && !closing) shutdown();
+  }
+  function create(member) {
+    const entry = startWorker(start, member, onExit);
+    workers.set(member, entry);
+    const clear = () => {
+      if (workers.get(member) === entry) workers.delete(member);
+    };
+    entry.then((w) => w.stopped.then(clear), clear);
+    return entry;
+  }
+  async function acquire(actor, socket) {
+    const key = grantID(actor);
+    if (closing || grants.has(key) || socket.destroyed) throw new Error();
+    const grant = {
+      key,
+      socket,
+      active: true,
+      worker: null,
+      streams: new Set(),
+      requests: new Set(),
+    };
+    grants.set(key, grant);
+    socket.once('close', () => release(grant));
+    socket.once('end', () => release(grant));
+    frames(socket, (reply) => {
+      if (
+        !grant.active ||
+        !grant.worker?.member ||
+        grant.worker.grant !== grant
+      )
+        throw new Error();
+      grant.worker.answer(reply);
+    });
+    const member = actor.audience === 'portal' ? actor.member : null;
+    let worker;
+    try {
+      // Single writer per persistent profile. A new platform session can
+      // replace the previous one only after its process group has exited.
+      while (workers.has(member)) {
+        worker = await workers.get(member);
+        if (closing || !grant.active) throw new Error();
+        if (!member) break;
+        if (worker.grant) release(worker.grant);
+        await worker.stop();
+      }
+      if (closing || !grant.active) throw new Error();
+      if (member) worker = await create(member);
+      grant.worker = worker;
+      if (member) worker.grant = grant;
+      if (!grant.active || closing) {
+        if (member) worker.stop();
+        throw new Error();
+      }
+      await worker.ready;
+      if (!grant.active || closing || !worker.cookie) throw new Error();
+      send(socket, { ready: true });
+    } catch (error) {
+      release(grant);
+      throw error;
+    }
+  }
+  async function proxy(actor, socket) {
+    const grant = grants.get(grantID(actor));
+    const worker = grant?.worker;
+    if (closing || !grant?.active || !worker?.cookie || socket.destroyed)
+      throw new Error();
+    const target = connect({ host: '127.0.0.1', port: worker.port });
+    grant.streams.add(socket);
+    const close = () => {
+      grant.streams.delete(socket);
+      target.destroy();
+      socket.destroy();
+    };
+    socket.once('close', close);
+    target.on('error', close).once('close', close);
+    await once(target, 'connect');
+    if (!grant.active || !worker.cookie || socket.destroyed) return close();
+    send(socket, { ready: true, cookie: worker.cookie, port: worker.port });
+    target.pipe(socket).pipe(target);
+    socket.resume();
+  }
+  return {
+    async boot() {
+      const w = await create(null);
+      await w.ready;
+    },
+    async stop() {
+      closing = true;
+      for (const g of grants.values()) release(g);
+      await Promise.allSettled(
+        Array.from(workers.values(), async (entry) => (await entry).stop()),
+      );
+    },
+    handle(actor, socket) {
+      return actor.operation === 'LEASE'
+        ? acquire(actor, socket)
+        : proxy(actor, socket);
+    },
+  };
+}
+
+export async function supervise(start) {
+  const site = deployment(process.env);
+  const path = '/run/auriga/cloud/gateway.sock';
+  const admitted = controller(start, () => void shutdown(1));
+  const sockets = new Set();
+  let closing = false;
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+    socket.on('error', () => socket.destroy());
+    socket.setTimeout(5000, () => socket.destroy());
+    const keys = publicKeys();
+    if (closing || !keys.length) return socket.destroy();
+    const challenge = randomBytes(32).toString('hex');
+    try {
+      send(socket, { ...site, challenge, keys: keys.map((k) => k.x) });
+      frames(
+        socket,
+        ({ proof }) => {
+          const actor = authenticate(proof, site, challenge, keys);
+          socket.setTimeout(0);
+          return admitted.handle(actor, socket);
+        },
+        true,
+      );
+    } catch {
+      socket.destroy();
+    }
+  });
+  server.maxConnections = 2048;
+  async function shutdown(code) {
+    if (closing) return;
+    closing = true;
+    process.exitCode = code;
+    server.close();
+    for (const socket of sockets) socket.destroy();
+    await admitted.stop();
+  }
+  for (const signal of ['SIGTERM', 'SIGINT'])
+    process.once(signal, () => void shutdown(0));
+  try {
+    await clearStaleSocket(path);
+    await admitted.boot();
+    if (closing) return;
+    server.listen(path);
+    await once(server, 'listening');
+    server.on('error', () => void shutdown(1));
+    // Only the platform Edge receives this directory, read-only. A signed
+    // challenge is still mandatory, even from another local DSH process.
+    chmodSync(path, 0o666);
+    console.log('Auriga cloud DSH ready on private socket');
+  } catch {
+    console.error('Auriga cloud DSH could not open private entry');
+    await shutdown(1);
+  }
+}

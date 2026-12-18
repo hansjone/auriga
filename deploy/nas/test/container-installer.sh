@@ -44,7 +44,9 @@ case "$1 ${2:-}" in
     for arg; do
       case "$arg" in */override.yml) printf '%s\n' "$arg" >"$INSTALL_OVERRIDE"; previous=$arg ;; esac
       case "$arg" in */shared.yml) cp "$arg" "$INSTALL_SHARED_SNAPSHOT" ;; esac
+      case "$arg" in */cloud-agents.yml) cp "$arg" "$INSTALL_CLOUD_SNAPSHOT" ;; esac
     done
+    if [ "${INSTALL_HOST_TEST:-0}" = 1 ]; then exit 0; fi
     [ -n "$previous" ] && [ -r "$previous" ] || exit 92
     [ "$(stat -c '%a' "$(dirname "$previous")")" = 700 ] || exit 93
     for leaf in platform edge agent audit-db bifrost-audit; do
@@ -95,6 +97,72 @@ check preserve_compose_exit 73 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_e
 if [ -f "$INSTALL_OVERRIDE" ] && [ ! -e "$(dirname "$(cat "$INSTALL_OVERRIDE")")" ]; then printf 'PASS compose_failure_cleanup\n'
 else printf 'FAIL compose_failure_cleanup\n'; fail=1; fi
 unset INSTALL_COMPOSE_EXIT
+# A registration requires an installer decision. Ambient values never select
+# the source. Host and container mode use exactly the same Edge-only mount.
+export INSTALL_CLOUD_SNAPSHOT="$TMP/cloud.yml" AURIGA_CLOUD_AGENTS=1 AURIGA_CLOUD_ACCESS=/untrusted
+cloud_compose='. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" up -d'
+check cloud_absent 0 sh -c "$cloud_compose"
+check cloud_ambient_ignored 0 test ! -e "$INSTALL_CLOUD_SNAPSHOT"
+mkdir -p "$AURIGA_DATA_ROOT/config" "$TMP/independent/access" "$TMP/independent/.auriga-dsh/edge"
+chmod 0700 "$TMP/independent" "$TMP/independent/.auriga-dsh"
+chmod 0755 "$TMP/independent/access" "$TMP/independent/.auriga-dsh/edge"
+printf 'public-fixture' >"$TMP/independent/.auriga-dsh/edge/identity-keys.json"
+chmod 0644 "$TMP/independent/.auriga-dsh/edge/identity-keys.json"
+printf 'registration-fixture' >"$AURIGA_DATA_ROOT/config/cloud-agents.json"
+chmod 0600 "$AURIGA_DATA_ROOT/config/cloud-agents.json"
+check cloud_missing_decision_refused 1 sh -c "$cloud_compose"
+check cloud_missing_decision_stop 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose stop edge'
+for bad in relative '/bad/../root' '/bad$ENV' "/bad'quote"; do
+  printf '%s' "$bad" >"$TMP/export/cloud-agents.path"
+  tar -C "$TMP/export" -cf "$TMP/export.tar" .
+  check cloud_invalid_projection_refused 1 sh -c "$cloud_compose"
+done
+export CLOUD_FIXTURE_DIR="$TMP/independent"
+cat >"$TMP/package/bin/auriga-nas-bootstrap" <<'EOF'
+#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = cloud-agents ] && [ "$2" = "$AURIGA_DATA_ROOT" ] || exit 2
+printf '%s' "$CLOUD_FIXTURE_DIR"
+EOF
+if [ "$(id -u)" = 0 ]; then
+  # Exercise the real privileged stream with synthetic role-owned env files.
+  chmod 0755 "$AURIGA_DATA_ROOT"
+  cp "$TMP/export/"*.env "$AURIGA_DATA_ROOT/config/"
+  chmod 0600 "$AURIGA_DATA_ROOT/config/"*.env
+  chown 10001:10001 "$AURIGA_DATA_ROOT/config/platform.env"
+  chown 65532:65532 "$AURIGA_DATA_ROOT/config/edge.env"
+  NAS_INSTALLER_ACTIVE=1 sh "$NAS_ROOT/scripts/installer-entry.sh" export-env >"$TMP/export.tar"
+  if tar -tf "$TMP/export.tar" | grep -Eq '(cloud-agents.json|identity-keys.json)'; then
+    printf 'FAIL cloud_export_disclosed_material\n'; fail=1
+  fi
+else
+  printf '%s' "$CLOUD_FIXTURE_DIR" >"$TMP/export/cloud-agents.path"
+  tar -C "$TMP/export" -cf "$TMP/export.tar" .
+fi
+cat >"$TMP/cloud.expected" <<EOF
+services:
+  edge:
+    environment:
+      AURIGA_CLOUD_AGENTS: '1'
+    volumes:
+      - type: bind
+        source: '$CLOUD_FIXTURE_DIR/access'
+        target: /run/auriga-cloud
+        read_only: true
+        bind:
+          create_host_path: false
+EOF
+check cloud_container_compose 0 sh -c "$cloud_compose"
+check cloud_container_mount 0 cmp "$TMP/cloud.expected" "$INSTALL_CLOUD_SNAPSHOT"
+rm -f "$INSTALL_CLOUD_SNAPSHOT"
+INSTALL_HOST_TEST=1; export INSTALL_HOST_TEST
+check cloud_host_compose 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; AURIGA_INSTALL_MODE=host; run_compose config --quiet'
+check cloud_host_mount 0 cmp "$TMP/cloud.expected" "$INSTALL_CLOUD_SNAPSHOT"
+unset INSTALL_HOST_TEST
+rm -f "$AURIGA_DATA_ROOT/config/cloud-agents.json"
+check cloud_unregistered_decision_refused 1 sh -c "$cloud_compose"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/package/bin/auriga-nas-bootstrap"
+rm -f "$TMP/export/cloud-agents.path"
+unset INSTALL_CLOUD_SNAPSHOT AURIGA_CLOUD_AGENTS AURIGA_CLOUD_ACCESS CLOUD_FIXTURE_DIR
 printf '1\n' >"$TMP/export/collab.enabled"
 tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
 check compose_activated_overlay 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'

@@ -1,0 +1,286 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime"
+	"net/http"
+	"strings"
+	"time"
+
+	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
+)
+
+const cloudAdminAPI = "/api/workspace/v1/admin/agents"
+const cloudMemberAPI = "/api/workspace/v1/me/agents"
+const cloudExchange = "/_auriga/cloud-ticket"
+
+func cloudAPIPath(path string) bool {
+	return path == cloudAdminAPI || strings.HasPrefix(path, cloudAdminAPI+"/") || path == cloudMemberAPI || strings.HasPrefix(path, cloudMemberAPI+"/")
+}
+
+func cloudJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Each supported request is a small flat object. Reject duplicate or extra
+// keys, and distinguish an explicit null revocation from an omitted member.
+func cloudBody(r *http.Request, allowed ...string) (map[string]json.RawMessage, error) {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if len(r.Header.Values("Content-Type")) != 1 || err != nil || media != "application/json" || r.Body == nil || len(r.Header.Values("Content-Encoding")) != 0 {
+		return nil, errCloudRequest
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 4097))
+	if err != nil || len(raw) > 4096 {
+		return nil, errCloudRequest
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil, errCloudRequest
+	}
+	fields := map[string]json.RawMessage{}
+	for d.More() {
+		token, err := d.Token()
+		key, ok := token.(string)
+		if err != nil || !ok || fields[key] != nil {
+			return nil, errCloudRequest
+		}
+		var value json.RawMessage
+		if d.Decode(&value) != nil {
+			return nil, errCloudRequest
+		}
+		fields[key] = value
+	}
+	if tok, err := d.Token(); err != nil || tok != json.Delim('}') || len(fields) != len(allowed) || d.Decode(new(any)) != io.EOF {
+		return nil, errCloudRequest
+	}
+	for _, k := range allowed {
+		if fields[k] == nil {
+			return nil, errCloudRequest
+		}
+	}
+	return fields, nil
+}
+
+func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, audience string) {
+	fail := func(err error) { cloudProblem(w, r, err) }
+	base, want := cloudMemberAPI, "portal"
+	if strings.HasPrefix(path, cloudAdminAPI) {
+		base, want = cloudAdminAPI, "admin"
+	}
+	if audience != want {
+		fail(errCloudDenied)
+		return
+	}
+	if !g.cloudSameSite() {
+		fail(errCloudUnavailable)
+		return
+	}
+	if r.URL.EscapedPath() != path || r.URL.RawQuery != "" || r.URL.ForceQuery {
+		fail(errCloudRequest)
+		return
+	}
+	s, raw, err := g.cloudSession(r, want)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if path == base && r.Method == http.MethodGet {
+		cards, err := g.Cloud.list(r.Context(), s)
+		if err != nil {
+			fail(err)
+			return
+		}
+		if _, err = g.touchBrowserSession(r.Context(), raw, s); err != nil {
+			fail(err)
+			return
+		}
+		cloudJSON(w, map[string]any{"items": cards})
+		return
+	}
+	id, op, ok := strings.Cut(strings.TrimPrefix(path, base+"/"), "/")
+	if !ok || !cloudUUID.MatchString(id) || r.Method != http.MethodPost || op != "open" && (want != "admin" || op != "access") {
+		fail(errCloudMissing)
+		return
+	}
+	keys := []string{"accessVersion"}
+	if op == "access" {
+		keys = append(keys, "memberId")
+	}
+	body, err := cloudBody(r, keys...)
+	if err != nil {
+		fail(err)
+		return
+	}
+	var version, member string
+	if json.Unmarshal(body["accessVersion"], &version) != nil || !cloudHash.MatchString(version) {
+		fail(errCloudRequest)
+		return
+	}
+	if op == "access" && !bytes.Equal(body["memberId"], []byte("null")) {
+		if json.Unmarshal(body["memberId"], &member) != nil || !cloudUUID.MatchString(member) {
+			fail(errCloudRequest)
+			return
+		}
+	}
+	agent, err := g.Cloud.readAgent(id, s.TenantID)
+	if err != nil {
+		fail(err)
+		return
+	}
+	grant, err := g.Cloud.check(r.Context(), s, agent)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if version != agent.version(grant.Revision) {
+		fail(errCloudStale)
+		return
+	}
+	s, err = g.touchBrowserSession(r.Context(), raw, s)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if !g.cloudSessionValid(s, want) {
+		fail(ErrSessionNotFound)
+		return
+	}
+	if op == "access" {
+		call, cancel, err := g.Cloud.rpc(r.Context(), s)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer cancel()
+		result, err := g.Cloud.authority.SetAccess(call, &workspacev1.SetAccessRequest{Actor: cloudActor(s), Target: agent.target(), ExpectedRevision: grant.Revision, MemberId: member})
+		if err != nil {
+			fail(err)
+			return
+		}
+		next := result.GetGrant()
+		if !validCloudGrant(s, next) || next.MemberId != member || next.Target.InstanceId != id || next.Target.DeploymentId != agent.DeploymentID || next.Revision <= grant.Revision {
+			fail(errCloudUnavailable)
+			return
+		}
+		cloudJSON(w, map[string]string{"accessVersion": agent.version(next.Revision)})
+		return
+	}
+	if !g.Cloud.runtime.ready(r.Context(), agent) {
+		fail(errCloudUnavailable)
+		return
+	}
+	a := &cloudAccess{agent: agent, revision: grant.Revision, audience: want}
+	route := a.route(s.AccountID)
+	target := g.instanceTarget(r, route)
+	if target.Mount == "" || target.Origin == "" {
+		fail(errCloudUnavailable)
+		return
+	}
+	// Separate store, JSON-only POST and an exact origin in place of the
+	// legacy GET flow's nonce cookie. Never put this ticket in a URL.
+	ticket, err := g.Cloud.tickets.issue(a, s.SessionID, HashCookie(raw), s.AccountID, s.TenantID, route, HashCookie(r.Header.Get("Origin")), 60*time.Second, s.ExpiresAt, target)
+	if err != nil {
+		fail(err)
+		return
+	}
+	cloudJSON(w, map[string]any{"ticket": ticket.FlowID + "." + ticket.Token, "expiresAt": ticket.ExpiresAt.Unix(), "exchangeUrl": target.Origin + target.Mount + strings.TrimPrefix(cloudExchange, "/")})
+}
+
+// Only this exact JSON ticket endpoint has its own cross-origin checks.
+// Never loosen normal portal, admin or DSH write protection.
+func (g *Gateway) cloudTicketRequest(r *http.Request) bool {
+	if g.Cloud == nil || r.Method != http.MethodPost || r.URL.Path != r.URL.EscapedPath() || r.URL.ForceQuery || r.URL.RawQuery != "" {
+		return false
+	}
+	if g.Cfg.InstanceParentDomain != "" {
+		id, ok := g.instanceIDFromHost(requestHost(r))
+		return ok && cloudRoute(id) && r.URL.Path == cloudExchange
+	}
+	id, tail, ok := strings.Cut(strings.TrimPrefix(r.URL.Path, "/i/"), "/")
+	return strings.HasPrefix(r.URL.Path, "/i/") && ok && cloudRoute(id) && "/"+tail == cloudExchange
+}
+
+func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id string, target InstanceTarget) {
+	fail := func(err error) { cloudProblem(w, r, err) }
+	if !g.cloudSameSite() {
+		fail(errCloudUnavailable)
+		return
+	}
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.EscapedPath() != target.Mount+strings.TrimPrefix(cloudExchange, "/") || len(r.Header.Values("Origin")) != 1 || isUpgradeRequest(r) {
+		fail(errCloudDenied)
+		return
+	}
+	origin := r.Header.Get("Origin")
+	admin := g.Cfg.Access.AdminOrigin()
+	portal := g.Cfg.Access.PortalOrigin()
+	adminOrigin := admin.Scheme + "://" + originAuthority(admin)
+	portalOrigin := portal.Scheme + "://" + originAuthority(portal)
+	if origin != adminOrigin && origin != portalOrigin {
+		fail(errCloudDenied)
+		return
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	w.Header().Add("Vary", "Origin")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodOptions {
+		if len(r.Header.Values("Access-Control-Request-Method")) != 1 || r.Header.Get("Access-Control-Request-Method") != "POST" || len(r.Header.Values("Access-Control-Request-Headers")) != 1 || !strings.EqualFold(strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers")), "content-type") {
+			fail(errCloudDenied)
+			return
+		}
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "POST")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodPost {
+		fail(errCloudDenied)
+		return
+	}
+	fields, err := cloudBody(r, "ticket")
+	var raw string
+	if err != nil || json.Unmarshal(fields["ticket"], &raw) != nil {
+		fail(errCloudRequest)
+		return
+	}
+	flow, token, ok := strings.Cut(raw, ".")
+	if !ok || !validOpenFlow(flow) || len(token) != 32 {
+		fail(errCloudRequest)
+		return
+	}
+	lock := g.Cloud.entryLock(id)
+	lock.Lock()
+	defer lock.Unlock()
+	t, err := g.Cloud.tickets.Redeem(token, flow)
+	if err != nil || t.cloud == nil || t.NonceHash != HashCookie(origin) || t.InstanceID != id || t.Target != target ||
+		t.cloud.audience == "admin" && origin != adminOrigin || t.cloud.audience == "portal" && origin != portalOrigin {
+		fail(errCloudDenied)
+		return
+	}
+	b := &InstBinding{cloud: t.cloud, SessionID: t.SessionID, SessionKey: t.SessionKey, AccountID: t.AccountID, TenantID: t.TenantID, InstanceID: id, Target: target, ExpiresAt: t.SessionExpiresAt}
+	s, agent, err := g.liveCloud(r.Context(), b)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if err = g.Cloud.runtime.activate(r.Context(), b, agent); err != nil {
+		fail(err)
+		return
+	}
+	if _, _, err = g.liveCloud(r.Context(), b); err != nil {
+		fail(err)
+		return
+	}
+	binding, err := g.Cloud.tickets.bind(t.cloud, t.SessionID, t.SessionKey, t.AccountID, t.TenantID, id, s.ExpiresAt, target)
+	if err != nil {
+		fail(err)
+		return
+	}
+	setInstanceCookie(w, g.requestSecureCookies(r), binding.CookieRaw, 0, target.Mount)
+	w.WriteHeader(http.StatusNoContent)
+}

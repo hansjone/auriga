@@ -23,7 +23,171 @@ tags:
   - name: admin-runtimes
   - name: instance-api
   - name: connect
+  - name: cloud-agents
+    description: 独立部署的云端 Linux 客户端。由 Edge 校验浏览器会话，按宿主登记和 Workspace 实时授权取交集。
 paths:
+  /admin/agents:
+    get:
+      tags: [cloud-agents]
+      operationId: listManagedCloudAgents
+      summary: 查看租户内可维护的云端 Agent
+      security:
+        - sessionCookie: []
+      x-admin-only: true
+      x-permission: workspace.placements.write
+      description: 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。已启用独立部署但没有可见实例时列表为空。未启用的站点不提供此入口。
+      responses:
+        '200':
+          description: 授权列表
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudAgentList' }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /admin/agents/{instanceId}/open:
+    post:
+      tags: [cloud-agents]
+      operationId: openCloudAgentMaintenance
+      summary: 打开独立维护环境
+      security:
+        - sessionCookie: []
+      x-admin-only: true
+      x-permission: workspace.placements.write
+      description: 使用当前浏览器会话，检查 Origin、CSRF、访问版本和实时授权。短时票据仅可在本入口兑换一次，不接受客户端自报身份。
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+        - $ref: '#/components/parameters/CloudCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloudOpenRequest' }
+      responses:
+        '200':
+          description: 一次性入口票据
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudAgentOpen' }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /admin/agents/{instanceId}/access:
+    post:
+      tags: [cloud-agents]
+      operationId: setCloudAgentAccess
+      summary: 指定唯一使用人或撤销门户访问
+      security:
+        - sessionCookie: []
+      x-admin-only: true
+      x-permission: workspace.placements.write
+      x-step-up-max-age-seconds: 600
+      description: 仅管理台会话。检查 Origin、CSRF 和十分钟内二次验证，按当前版本原子变更。撤销不清空个人文件。
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+        - $ref: '#/components/parameters/CloudCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloudAccessChange' }
+      responses:
+        '200':
+          description: 更新结果
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudAccessVersion' }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /me/agents:
+    get:
+      tags: [cloud-agents]
+      operationId: listMyCloudAgents
+      summary: 查看授权给本人的全部云端 Agent
+      security:
+        - sessionCookie: []
+      description: 只返回当前入口获准访问的已登记实例。不会分配、启动或换版。已启用独立部署但没有可见实例时列表为空。未启用的站点不提供此入口。
+      responses:
+        '200':
+          description: 授权列表
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudAgentList' }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /me/agents/{instanceId}/open:
+    post:
+      tags: [cloud-agents]
+      operationId: openMyCloudAgent
+      summary: 打开自己的 Agent 使用环境
+      security:
+        - sessionCookie: []
+      description: 使用当前浏览器会话，检查 Origin、CSRF、访问版本和实时授权。短时票据仅可在本入口兑换一次，不接受客户端自报身份。
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+        - $ref: '#/components/parameters/CloudCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloudOpenRequest' }
+      responses:
+        '200':
+          description: 一次性入口票据
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudAgentOpen' }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
   /admin/members/{memberId}/placement:
     $ref: 'shared-dsh-admin.yaml#/paths/~1admin~1members~1{memberId}~1placement'
   /admin/members/{memberId}/dedicated-entitlement:
@@ -896,6 +1060,11 @@ paths:
 
 components:
   parameters:
+    CloudCsrf:
+      name: X-Auriga-CSRF
+      in: header
+      required: true
+      schema: { type: string, minLength: 1 }
     InstanceId:
       name: instanceId
       in: path
@@ -919,9 +1088,73 @@ components:
         application/problem+json:
           schema: { $ref: 'common.yaml#/components/schemas/Problem' }
   securitySchemes:
+    sessionCookie: { $ref: 'common.yaml#/components/securitySchemes/sessionCookie' }
     bearerAuth: { $ref: 'common.yaml#/components/securitySchemes/bearerAuth' }
     instanceToken: { $ref: 'common.yaml#/components/securitySchemes/instanceToken' }
   schemas:
+    CloudAgentList:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CloudAgent' }
+    CloudAgent:
+      type: object
+      required: [instanceId, name, mode, status, accessVersion]
+      additionalProperties: false
+      properties:
+        instanceId: { $ref: 'common.yaml#/components/schemas/Uuid' }
+        name: { type: string, minLength: 1, maxLength: 128 }
+        mode: { type: string, enum: [unpublished, personal] }
+        status: { type: string, enum: [ready, unavailable] }
+        accessVersion: { $ref: '#/components/schemas/CloudVersion' }
+        imageId:
+          description: 管理入口显示的宿主机登记镜像 ID。不可用时只表示最近记录。
+          type: string
+          pattern: '^sha256:[a-f0-9]{64}$'
+        memberId:
+          description: 仅在管理入口返回指定的使用人。
+          $ref: 'common.yaml#/components/schemas/Uuid'
+    CloudVersion:
+      type: string
+      description: 绑定准确部署和授权版本，由客户端原样回传。
+      pattern: '^[a-f0-9]{64}$'
+    CloudAccessVersion:
+      type: object
+      required: [accessVersion]
+      additionalProperties: false
+      properties:
+        accessVersion: { $ref: '#/components/schemas/CloudVersion' }
+    CloudAccessChange:
+      type: object
+      additionalProperties: false
+      required: [accessVersion, memberId]
+      properties:
+        accessVersion: { $ref: '#/components/schemas/CloudVersion' }
+        memberId:
+          description: 同租户有效成员的账号 ID。显式 null 撤销。
+          oneOf:
+            - $ref: 'common.yaml#/components/schemas/Uuid'
+            - type: 'null'
+    CloudOpenRequest:
+      type: object
+      required: [accessVersion]
+      additionalProperties: false
+      properties:
+        accessVersion: { $ref: '#/components/schemas/CloudVersion' }
+    CloudAgentOpen:
+      type: object
+      required: [ticket, exchangeUrl, expiresAt]
+      additionalProperties: false
+      properties:
+        ticket: { type: string, minLength: 40, maxLength: 128 }
+        exchangeUrl:
+          description: 仅允许平台实例源的 /_auriga/cloud-ticket 或 IP 模式门户源 /i/<入口 UUID>/_auriga/cloud-ticket。浏览器向其 POST 仅含 ticket 的 JSON，由 204 响应写入实例凭据。票据不得出现在 URL、日志或持久存储。
+          type: string
+          format: uri
+        expiresAt: { type: integer, format: int64, description: 过期时间，Unix 秒 }
     DshRebuildPlanRequest:
       type: object
       additionalProperties: false

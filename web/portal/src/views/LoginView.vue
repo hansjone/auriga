@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import {
   StepContainer,
+  hasCloudAgents,
   type ClientStep,
   type LoginProvider,
   type LoginTransaction,
@@ -30,6 +31,7 @@ import {
 } from '../../../shared/src/login-preference';
 
 const { t, locale } = useI18n();
+const cloud = hasCloudAgents();
 const props = defineProps<{ deviceContinuation?: boolean; authApi?: IamApi }>();
 const iamApi = props.authApi ?? portalIamApi;
 const emit = defineEmits<{ authEvent: [event: UacPageEvent]; signedIn: [] }>();
@@ -192,9 +194,11 @@ async function selectProvider(provider: LoginProvider, restart = false) {
       purpose: 'login',
       returnTo: props.deviceContinuation
         ? route.fullPath
-        : typeof route.query.returnTo === 'string'
-          ? route.query.returnTo
-          : '/',
+        : cloud
+          ? '/'
+          : typeof route.query.returnTo === 'string'
+            ? route.query.returnTo
+            : '/',
       invitationCode:
         typeof route.query.invitation === 'string'
           ? route.query.invitation
@@ -239,6 +243,10 @@ function onComplete(redirectTo: string) {
     emit('signedIn');
     return;
   }
+  if (alive && cloud) {
+    void router.replace('/');
+    return;
+  }
   if (alive && uacContinuation) {
     finishLogin();
     return;
@@ -253,6 +261,7 @@ function onComplete(redirectTo: string) {
 }
 function finishLogin() {
   if (props.deviceContinuation) emit('signedIn');
+  else if (cloud) void router.replace('/');
   else
     globalThis.location.assign(
       loginReturnTo(route.query.returnTo) ?? '/instance-login.html',
