@@ -24,3 +24,4 @@
 | [0017](0017-team-panel-loading.md) | 团队面板的加载方式（S2） | 已采纳 |
 | [0019](0019-dsh-runtime-artifact.md) | DSH 运行时离线制品（S4） | 已采纳 |
 | [0024](0024-independent-cloud-dsh.md) | 将新建云端 Linux DSH 的部署与平台发布分开 | 已采纳 |
+| [0025](0025-cloud-dsh-entry.md) | 独立 DSH 的维护入口和个人访问 | 已采纳 |

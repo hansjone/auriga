@@ -307,6 +307,20 @@ func TestCloudAssignment(t *testing.T) {
 			e.visit("", "GET", managed, "", "", pc, 401)
 			e.visit("", "GET", personal, "", "", mc, 401)
 			e.visit("", "GET", personal+"?token=override", "", "", pc, 403)
+			bad := pc.Clone()
+			bad.Add("Cookie", pc.Get("Cookie"))
+			e.visit("", "GET", personal, "", "", bad, 401)
+			e.visit("", "POST", personal+"write", "{}", "https://unknown.invalid", pc, 403)
+			e.visit("", "POST", personal+"write", "{}", "", pc, 403)
+			e.visit("", "GET", personal+"_auriga/secret", "", "", pc, 404)
+			for _, origin := range []string{e.endpoint("admin"), "https://unknown.invalid"} {
+				url, payload := e.ticket("portal", card)
+				e.visit("", "POST", url, payload, origin, nil, 403)
+			}
+			url, payload := e.ticket("portal", card)
+			e.visit("", "POST", url+"?ticket=x", payload, e.endpoint("portal"), nil, 403)
+			e.visit("", "POST", url, payload, e.endpoint("portal"), http.Header{"Content-Type": {"text/plain"}}, 400)
+			e.visit("", "POST", url, payload, e.endpoint("portal"), http.Header{"Content-Encoding": {"gzip"}}, 400)
 			for path, h := range map[string]http.Header{personal: pc, managed: mc} {
 				res, headers := e.visit("", "GET", path, "", "", h, 200)
 				req := <-c.observed
@@ -318,6 +332,18 @@ func TestCloudAssignment(t *testing.T) {
 			e.visit("admin", "POST", access, `{"accessVersion":"`+card.AccessVersion+`","memberId":null}`, "default", nil, 200)
 			e.visit("", "POST", late, payload, e.endpoint("portal"), nil, 404)
 			e.visit("", "GET", personal, "", "", pc, 404)
+			_, health := e.visit("", "GET", personal+"_auriga/health", "", "", pc, 404)
+			if health.Get(instanceEntryHeader) != "cloud-expired" {
+				t.Fatal("missing recovery signal")
+			}
+			navigate := pc.Clone()
+			navigate.Set("Sec-Fetch-Mode", "navigate")
+			navigate.Set("Sec-Fetch-Dest", "document")
+			navigate.Set("Accept", "text/html")
+			expired, h := e.visit("", "GET", personal, "", "", navigate, 404)
+			if !strings.Contains(expired, "返回门户") || strings.Contains(expired, "/runtime/agents") || h.Get("Cache-Control") != "no-store" {
+				t.Fatal("wrong recovery page")
+			}
 			e.visit("", "GET", managed, "", "", mc, 200)
 			e.list("portal", 0)
 			c.mu.Lock()
