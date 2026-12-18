@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func TestDSHPaths(t *testing.T) {
 		o := f.options(action, dshTestOld)
 		o.id, o.data = id, data
 		var out bytes.Buffer
-		err := withDSHData(o, func() error { return runDSH(o, &out, f.run) })
+		err := withDSHData(o, func(_ *os.File) error { return runDSH(o, &out, f.run) })
 		return out.String(), err
 	}
 	if _, err := call(dshTestID, "status"); err == nil {
@@ -63,7 +64,7 @@ func TestDSHPaths(t *testing.T) {
 	if out, err := call("", "list"); err != nil || !strings.Contains(out, dshTestID) {
 		t.Fatal(err, out)
 	}
-	if err := withDSHData(f.optionsWithData(data), func() error {
+	if err := withDSHData(f.optionsWithData(data), func(_ *os.File) error {
 		if _, err := call(dshTestID, "stop"); err == nil || !strings.Contains(err.Error(), "锁") {
 			t.Fatalf("没有并发保护 %v", err)
 		}
@@ -150,12 +151,91 @@ func TestDSHPathRejectsForeignRoot(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(data, name), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := withDSHData(dshOptions{action: "deploy", data: data}, func() error { t.Fatal("接管已有数据"); return nil }); err == nil {
+		if err := withDSHData(dshOptions{action: "deploy", data: data}, func(_ *os.File) error { t.Fatal("接管已有数据"); return nil }); err == nil {
 			t.Fatal(name)
 		}
 		entries, err := os.ReadDir(data)
 		if err != nil || len(entries) != 1 {
 			t.Fatal("改动了无关目录")
+		}
+	}
+}
+
+func TestDSHRejectsPlatformControlAndDataTrees(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("需要 root 验证物理目录链")
+	}
+	base := t.TempDir()
+	site := filepath.Join(base, "platform")
+	old := filepath.Join(base, "legacy")
+	for _, p := range []string{site, site + ".oneclick", old, filepath.Join(old, "child")} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{filepath.Join(old, ".auriga-initialized"), filepath.Join(old, "stack.env")} {
+		if err := os.WriteFile(p, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{site, site + "/cloud", site + ".oneclick", site + ".oneclick/cloud", site + "-unused.oneclick", old + "/cloud", old + "/child/cloud"} {
+		if err := withDSHData(dshOptions{action: "deploy", data: p}, func(_ *os.File) error { t.Fatalf("进入了平台目录 %s", p); return nil }); err == nil {
+			t.Errorf("未拒绝 %s", p)
+		}
+	}
+	for _, dir := range []string{site, site + ".oneclick", filepath.Join(old, "child")} {
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Fatalf("误写站点目录 %q %v", dir, entries)
+		}
+	}
+	if err := withDSHData(dshOptions{action: "deploy", data: site + "-cloud"}, func(_ *os.File) error { return nil }); err != nil {
+		t.Fatal("误拒绝同级独立目录", err)
+	}
+}
+
+func TestDSHInterruptedMountSetup(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("需要 root 验证属主与挂载目录")
+	}
+	data := filepath.Join(t.TempDir(), "cloud")
+	private := filepath.Join(data, ".auriga-dsh")
+	if err := os.MkdirAll(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟刚创建暂存目录即被 SIGKILL，以及 chown 完成但 chmod 尚未执行。
+	for _, uid := range []int{0, 200000} {
+		stale, err := os.MkdirTemp(private, ".mkdir-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(stale, uid, uid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := newDSHFixture(t, dshTestID)
+	o := f.optionsWithData(data)
+	if err := withDSHData(o, func(_ *os.File) error { return runDSH(o, io.Discard, f.run) }); err != nil {
+		t.Fatal(err)
+	}
+	// 既有 0700 root 目录即使形似旧半成品也不能接管。
+	for _, p := range []string{filepath.Join(data, "access"), filepath.Join(data, "homes", o.id), filepath.Join(data, "access", o.id, "socket")} {
+		if err := os.Rename(p, p+".owned"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := withDSHData(o, func(_ *os.File) error { return runDSH(o, io.Discard, f.run) }); err == nil {
+			t.Fatalf("接管已有目录 %s", p)
+		}
+		if st, err := os.Lstat(p); err != nil || !dshOwner(st, 0) || st.Mode().Perm() != 0700 {
+			t.Fatalf("既有目录被调整 %s", p)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(p+".owned", p); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

@@ -271,11 +271,16 @@ func commandContextLimit(parent context.Context, limit time.Duration, input io.R
 
 // commandEnvLimit 同 commandContextLimit，但 fullEnv 是子进程的完整环境（不再追加继承的环境）。
 func commandEnvLimit(parent context.Context, limit time.Duration, input io.Reader, output io.Writer, fullEnv []string, name string, args ...string) error {
+	return commandEnvFilesLimit(parent, limit, input, output, fullEnv, nil, name, args...)
+}
+
+func commandEnvFilesLimit(parent context.Context, limit time.Duration, input io.Reader, output io.Writer, fullEnv []string, files []*os.File, name string, args ...string) error {
 	ctx, cancel := context.WithTimeout(parent, limit)
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
 	c.Stdin, c.Stdout, c.Stderr = input, output, os.Stderr
 	c.Env = fullEnv
+	c.ExtraFiles = files
 	c.WaitDelay = 3 * time.Second
 	if parent.Done() != nil {
 		setGateProcessGroup(c)

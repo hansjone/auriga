@@ -27,10 +27,28 @@ export async function checkLogin(url, request = fetch) {
     ...options,
     headers: { cookie },
   });
-  await root.body?.cancel();
   if (
     root.status !== 200 ||
-    !root.headers.get('content-type')?.startsWith('text/html')
+    !/^text\/html(?:\s*;|$)/i.test(root.headers.get('content-type')) ||
+    !root.body
+  ) {
+    await root.body?.cancel();
+    throw new Error('Native client unavailable');
+  }
+  // Match the pinned web shell checked by realDshPageOk. An HTML login
+  // screen or a successful response from the wrong app is not a client.
+  const chunks = [];
+  let length = 0;
+  for await (const chunk of root.body) {
+    length += chunk.byteLength;
+    if (length > 1024 * 1024) throw new Error('Native client unavailable');
+    chunks.push(chunk);
+  }
+  const html = Buffer.concat(chunks).toString('utf8');
+  if (
+    !/<html[\s>]/i.test(html) ||
+    !html.includes('__DSH_BOOT__') ||
+    !/type=["']module["']/.test(html)
   )
     throw new Error('Native client unavailable');
 }
