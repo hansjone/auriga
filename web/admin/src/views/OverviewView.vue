@@ -11,7 +11,12 @@ import {
   runtimeRows,
   type OverviewData,
 } from '../admin/overview/loadOverview';
-import { headquartersAccessKey, iconPaths } from '../admin/navigation';
+import { hasCloudAgents } from '@auriga/shared';
+import {
+  agentAccessKey,
+  headquartersAccessKey,
+  iconPaths,
+} from '../admin/navigation';
 import '../admin/overview/overview.css';
 
 const refreshIcon = 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6';
@@ -44,6 +49,7 @@ const { t, te, locale } = useI18n({
   useScope: 'local',
   messages: {
     'zh-CN': {
+      agents: 'Agent',
       title: '概览',
       subtitle: '平台资源、运行状态与管理动态',
       refresh: '刷新',
@@ -127,6 +133,7 @@ const { t, te, locale } = useI18n({
       },
     },
     en: {
+      agents: 'Agents',
       title: 'Overview',
       subtitle: 'Platform resources, runtime health, and admin activity',
       refresh: 'Refresh',
@@ -252,12 +259,20 @@ function instancesHint() {
   return t('instancesHint');
 }
 
+const cloud = hasCloudAgents();
 const headquartersAccess = inject(headquartersAccessKey, undefined);
-const rows = computed(() =>
-  runtimeRows(data.value).filter(
-    (row) => row.key !== 'headquarters' || headquartersAccess?.value,
-  ),
-);
+const agentAccess = inject(agentAccessKey, undefined);
+const rows = computed(() => {
+  const all = runtimeRows(data.value);
+  if (!cloud)
+    return all.filter(
+      (row) => row.key !== 'headquarters' || headquartersAccess?.value,
+    );
+  const active = all.filter((row) => row.key === 'devices');
+  if (agentAccess?.value)
+    active.unshift({ key: 'agents', path: '/runtime/agents' });
+  return active;
+});
 const showPartialNotice = computed(
   () => !loading.value && data.value.partialFailures > 0 && !!notice.value,
 );
@@ -345,7 +360,11 @@ onBeforeUnmount(() => {
       <span>{{ notice }}</span>
     </p>
 
-    <div class="overview-metrics" data-testid="overview-metrics">
+    <div
+      class="overview-metrics"
+      :class="{ cloud }"
+      data-testid="overview-metrics"
+    >
       <MetricCard
         data-summary="members"
         :title="t('members')"
@@ -359,6 +378,7 @@ onBeforeUnmount(() => {
         to="/members"
       />
       <MetricCard
+        v-if="!cloud"
         data-summary="nodes"
         :title="t('nodes')"
         :value="data.nodes.data?.total"
@@ -371,6 +391,7 @@ onBeforeUnmount(() => {
         to="/nodes"
       />
       <MetricCard
+        v-if="!cloud"
         data-summary="instances"
         :title="t('instances')"
         :value="data.instances.data?.total"
@@ -437,7 +458,12 @@ onBeforeUnmount(() => {
                 }}</span>
               </div>
               <span
-                v-if="!row.unavailable && !row.error && !row.loading"
+                v-if="
+                  row.key !== 'agents' &&
+                  !row.unavailable &&
+                  !row.error &&
+                  !row.loading
+                "
                 class="overview-row__value"
                 >{{ formatNumber(row.total) }}</span
               >

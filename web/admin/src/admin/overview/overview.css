@@ -49,7 +49,7 @@
   }
 }
 @container overview (min-width: 860px) {
-  .overview-metrics {
+  .overview-metrics:not(.cloud) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }

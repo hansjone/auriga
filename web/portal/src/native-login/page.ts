@@ -26,6 +26,7 @@ import {
   placementRequestKey,
 } from '../views/placement-api';
 import { placementMessages } from '../views/placement-messages';
+import { hasCloudAgents } from '../../../shared/src/cloud-agents';
 import { readPlacementConfig } from '../views/placement-config';
 import {
   createIamApi,
@@ -56,6 +57,8 @@ const messages = {
     legacyFailed: '现有独享实例启动失败，无法进入。请联系管理员检查实例。',
     legacyBlocked:
       '现有独享实例暂时无法进入，请刷新状态或联系管理员确认维护迁移进度。',
+    cloudTitle: '登录 Auriga DSH',
+    cloudScope: '登录后选择要进入的 Agent。',
     title: '登录并进入我的 DSH',
     scope: '选择团队账号或企业登录，成功后准备并进入本人的 DSH。',
     portal: '打开原有登录门户',
@@ -96,6 +99,8 @@ const messages = {
       'The existing dedicated instance failed to start. Ask your administrator to check it.',
     legacyBlocked:
       'The existing dedicated instance cannot be opened. Refresh its status or ask your administrator to check its migration.',
+    cloudTitle: 'Sign in to Auriga DSH',
+    cloudScope: 'Choose an agent after signing in.',
     title: 'Sign in and enter my DSH',
     scope:
       'Sign in with a team account or company identity, then prepare and enter your DSH.',
@@ -242,17 +247,19 @@ export function mountInstanceLogin(
   });
   const iam = createIamApi(client);
   const workspace = createWorkspaceApi(client);
-  const placement = readPlacementConfig(doc).sharedPlacementEnabled
-    ? createPlacementApi(client)
-    : undefined;
+  const cloud = hasCloudAgents(doc);
+  const placement =
+    !cloud && readPlacementConfig(doc).sharedPlacementEnabled
+      ? createPlacementApi(client)
+      : undefined;
   const current = (version: number) => !disposed && version === epoch;
   const words = () => messages[locale];
 
   function render() {
     if (disposed) return;
     shell.lang = locale;
-    title.textContent = words().title;
-    scope.textContent = words().scope;
+    title.textContent = cloud ? words().cloudTitle : words().title;
+    scope.textContent = cloud ? words().cloudScope : words().scope;
     language.setAttribute('aria-label', words().language);
     language.disabled = authBusy;
     notice.textContent = words()[status];
@@ -675,6 +682,12 @@ export function mountInstanceLogin(
         me.account.status !== 'active'
       )
         throw new Error('Portal session required');
+      if (cloud) {
+        stopWork();
+        tx = undefined;
+        (options.navigate ?? ((target) => win!.location.replace(target)))('/');
+        return;
+      }
       authenticated = true;
       account = { id: me.account.id, displayName: me.account.displayName };
       infoMonitor = watchLoginInfo(me, () => iam.getMe(), {

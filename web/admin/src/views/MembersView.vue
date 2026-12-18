@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElButton, ElInput, ElTable, ElTableColumn } from 'element-plus';
-import type { Member } from '@auriga/shared';
+import { hasCloudAgents, type Member } from '@auriga/shared';
 import { orgApi } from '../api';
 import { adminApi } from '../admin/api';
 import { devicesApi, isField, type AdminDevice } from '../admin/devicesApi';
@@ -23,6 +23,7 @@ import { hasPermission } from '../admin/permissions';
 import { ORG_PAGE_LIMIT_MAX, ORG_PAGE_SIZE_OPTIONS } from '../admin/orgApi';
 
 const { t, state, locale } = useAdminI18n();
+const cloud = hasCloudAgents();
 const q = ref('');
 const pageSize = ref(20);
 const roleLocked = ref(false);
@@ -355,6 +356,7 @@ async function changePageSize(size: number) {
             {{ t('basicInfo') }}
           </button>
           <button
+            v-if="!cloud"
             type="button"
             role="tab"
             :aria-selected="detailTab === 'runtime'"
@@ -450,6 +452,7 @@ async function changePageSize(size: number) {
         </section>
 
         <section
+          v-if="!cloud"
           v-show="detailTab === 'runtime'"
           :aria-label="t('runtimeMode')"
         >
