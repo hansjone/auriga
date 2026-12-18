@@ -34,6 +34,7 @@ RUN --network=none --mount=type=bind,source=runtime-dependencies,target=/offline
     && rm -rf /tmp/broker-cache
 RUN --network=none --mount=type=bind,target=/source \
     node /source/deploy/compose/real-dsh/broker-inputs.mjs /source /build /broker-package/broker-source.sha256 \
+    && node clients/dsh-plugin/scripts/package-ui.mjs \
     && node clients/shell-auth/build.mjs /broker-artifact --managed-linux \
     && node clients/dsh-plugin/scripts/package-broker.mjs /broker-artifact --managed-linux \
     && mv clients/dsh-plugin/shell-auth /broker-package/shell-auth
@@ -63,11 +64,15 @@ COPY clients/dsh-plugin/src ./src
 COPY clients/dsh-plugin/browser-entry.js ./browser-entry.js
 COPY clients/dsh-plugin/LICENSE ./LICENSE
 COPY clients/dsh-plugin/cordis.patch.yml ./cordis.patch.yml
+COPY clients/dsh-plugin/skills ./skills
+COPY --from=broker /build/clients/dsh-plugin/ui ./ui
+COPY deploy/compose/real-dsh/cloud /opt/fixture/cloud
 COPY --from=broker /broker-package/shell-auth ./shell-auth
 COPY --from=broker /broker-package/broker-source.sha256 /opt/fixture/
 RUN --network=none ln -s /opt/auriga-dsh /opt/dsh/node_modules/auriga-dsh && node /opt/fixture/build.mjs manifest
 
 FROM toolchain
+LABEL io.auriga.dsh.cloud="1"
 COPY --from=build /opt /opt
 COPY deploy/compose/real-dsh/start.mjs /opt/fixture/start.mjs
 ENV HOME=/home/dsh DSH_TELEMETRY_DISABLED=1 DSH_TELEMETRY_MODE=DISABLED
