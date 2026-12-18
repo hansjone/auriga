@@ -32,8 +32,11 @@ export function dedicatedDispatcher({ Agent, Pool, EnvHttpProxyAgent }, env) {
   });
 }
 
-const clientOnboardingSettings = new Set([
+const clientAccountAndOnboarding = new Set([
+  'deepseek-account',
+  'llm-deepseek-account',
   'ui-settings-account',
+  'ui-account-notifications',
   'ui-settings-models',
   'ui-settings-general',
 ]);
@@ -316,7 +319,7 @@ export function createDedicatedPoolLauncher({
     };
     const productDefaults = sdk
       .loadOverlayPatches('auriga-dedicated', '/opt/auriga-dsh/cordis.patch.yml')
-      .filter((patch) => clientOnboardingSettings.has(patch.id));
+      .filter((patch) => clientAccountAndOnboarding.has(patch.id));
     const resolveModule = (name) => installedModule(name, p.anchor, files, requireFrom);
     const { provideCmdline } = await importModule(resolveModule('@deepseek-ai/dsh-cmdline'));
     const resolution = await sdk.createRuntimeResolution({

@@ -9,9 +9,23 @@
 # select a missing auriga/auriga route; Desktop injects that default only when
 # the install has a verified platform binding.
 
-# Suppress upstream DSH native sign-in, API-key onboarding and preview-notice popups
-# via public Cordis patch rows without modifying upstream DSH sources.
+# Only Auriga handles sign-in. Remove the native account RPCs and account-only
+# model route, keeping deepseek-auth for independently configured API keys.
+- id: deepseek-account
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true
+
+# Native desktop analytics requires deepseekAccount.
+- id: product-analytics
+  disabled: true
+
 - id: ui-settings-account
+  disabled: true
+
+# Notifications require accountUi, provided by ui-settings-account.
+- id: ui-account-notifications
   disabled: true
 
 - id: ui-settings-models
