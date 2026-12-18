@@ -69,14 +69,17 @@ image=$(docker image inspect --format '{{.Id}}' "${APPROVED_IMAGE:?请指定已�
 
 ### 将一个独立数据根绑定到平台
 
-不绑定也可以独立部署和启动多个实例。需要接入时，先核实目标站点和它的公开身份公钥文件，在首次 `deploy` 前或部署后执行一次。以下示例沿用上面的 `data`，将 `site` 改成平台数据根的物理绝对路径。
+不绑定也可以独立部署和启动多个实例。需要同宿主机的 NAS 平台接入时，先核实已初始化的站点及其身份公钥，在首次 `dsh deploy` 前或部署后以 root 执行一次。以下示例沿用上面的 `data`。将 `site` 改成平台实际的 `AURIGA_DATA_ROOT`，使用物理绝对路径，与独立根分开。登记期间避免同时升级或恢复平台。
 
 ```sh
-site=/srv/auriga
-./auriga dsh link --data "$data" --identity-keys "$site/config/materials/identity-keys.json"
+site=/srv/container/auriga-test
+./auriga dsh link --data "$data" --site "$site"
 ```
 
-- 同一宿主可设置多个独立数据根。每个根下的所有实例共用一组平台公钥。首次绑定会初始化独立目录，成功输出 `{"linked":true}`。重复执行只接受同一组公钥，文件空白和排列顺序不影响结果。命令不支持换站或换钥，不会重启容器、分配访问权限或修改平台配置。
+- `--site` 读取站点的 `config/materials/identity-keys.json`，绑定成功后将两个根路径和原公钥文件的 SHA-256 登记在平台的 `config/cloud-agents.json`（root:root，0600）。成功输出 `{"linked":true,"registered":true}`。同一平台只登记一个独立根，可从零实例开始。保留两个目录的物理路径与权限，避免复制登记或手动改写公钥。已有登记只接受原值重试，包括原公钥文件的完整字节。
+- 使用支持此功能的安装包，按原流程启动平台或执行 `./auriga deploy`。首次登记会改变编排摘要。只有 Edge 获得 `AURIGA_CLOUD_AGENTS=1` 并以 UID 65532 从 `/run/auriga-cloud` 只读访问 `<data>/access`。容器安装器仍可由原操作者执行。详见[平台接入说明](../nas/README.md#接入同宿主机的独立云端-dsh)。
+- 若只需单向绑定公钥，改用 `./auriga dsh link --data "$data" --identity-keys "$site/config/materials/identity-keys.json"`。成功输出 `{"linked":true}`，不改平台配置。可在之后用 `--site` 对同站点补登记。两个选项互斥。
+- 同一宿主可设置多个独立数据根。每个根下的所有实例共用一组平台公钥。首次绑定会初始化独立目录。独立根只接受同一组公钥重试，文件空白和排列顺序不影响公钥集合的比较。`link` 不支持换站或换钥，不会重启容器或分配访问权限。
 - 使用安装器生成的公开文件（`10001:10001`）或 root 保护的公开副本，不要传入签名私钥。文件须为普通文件，路径不经过符号链接，文件没有硬链接，组和其他用户不可写。JWKS 最多 16 KiB，含 1 至 16 把公钥，每项仅含 `kty=OKP`、`crv=Ed25519`、`alg=EdDSA`、`use=sig`、`kid` 和 `x`。`kid` 采用 1 至 128 个 ASCII 字母、数字或 `._-`，`x` 使用无填充的规范 base64url。公钥与编号均不可重复。
 - 新部署的实例将 `<data>/.auriga-dsh/edge/` 整个目录只读挂入 `/run/auriga/edge`。未绑定时目录为空。绑定后目录里只有规范化的 `identity-keys.json`，兼容的镜像会动态读取该文件。目录和文件分别由 root 以 0755 和 0644 管理。
 - **旧 CLI 创建的实例需要显式执行下方的 `upgrade` 才会接入。** 绑定、普通启停和同参数重试部署均保留旧实例规格。若本机镜像已经支持网关，使用相同镜像 ID 执行 `upgrade` 也能重建旧容器、补齐只读挂载和环境变量。旧镜像本身不提供 `gateway.sock`，仍须换到支持该入口的镜像。平台侧的入口配置和访问授权另行完成。

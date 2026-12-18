@@ -32,6 +32,31 @@ func TestDSHLinkArgs(t *testing.T) {
 	}
 }
 
+func TestDSHLinkSiteArgs(t *testing.T) {
+	const site = "/srv/platform/auriga-data"
+	args := []string{"link", "--data", "/srv/cloud", "--site", site}
+	if _, err := parseDSH(args); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{
+		append(slices.Clone(args), "--identity-keys", "/some/keys"), append(slices.Clone(args), "--site", site),
+		{"deploy", "--site", site}, {"link", "--data", site, "--site", site},
+		{"link", "--data", site + "/child", "--site", site},
+		{"link", "--data", "/srv/platform", "--site", site},
+	} {
+		if _, err := parseDSH(bad); err == nil {
+			t.Errorf("接受互斥参数或重叠目录 %v", bad)
+		}
+	}
+	for _, bad := range []string{"/", "/srv/auriga-data", "/srv/platform", "/srv/platform/other", "/srv/../auriga-data", "/srv//platform/auriga-data", "/srv/platform/auriga-$HOME"} {
+		a := slices.Clone(args)
+		a[len(a)-1] = bad
+		if _, err := parseDSH(a); err == nil {
+			t.Errorf("接受非法平台目录 %s", bad)
+		}
+	}
+}
+
 func dshTestJWK(t *testing.T, kid string) string {
 	t.Helper()
 	pub, _, err := ed25519.GenerateKey(rand.Reader)

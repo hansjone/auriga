@@ -44,6 +44,20 @@ helper 使用 bundle 内已校验的独立 operator 镜像，以固定 UID10001�
 目前只支持 IP 模式，通过真实回环登录、邀请并建立普通管理员/测试成员，将交接材料加密给
 操作者提供的公钥。详细过程见[可选自动化说明](../../docs/dev/nas.md#可选admin-bootstrap-自动化真实回环)。
 
+## 接入同宿主机的独立云端 DSH
+
+未登记时，平台可以照常启动，无需创建独立 DSH。使用支持接入的 CLI、安装包和 Edge 镜像后，在宿主机上以 root 一次性登记。`--site` 指向当前已初始化的 `AURIGA_DATA_ROOT`，`--data` 指向另一个由 root 独占管理的独立根，两个物理路径不能重叠。
+
+```sh
+./auriga dsh link --site /srv/container/auriga-test --data /srv/auriga-cloud
+```
+
+登记会核验站点标记与公开身份公钥，初始化或检查独立根，将绑定信息写入 `config/cloud-agents.json`（root:root，0600）。一次只登记一个根，可以没有实例。命令不会启停平台或独立实例，也不授予用户权限。只执行 `--identity-keys` 的站点需要用 `--site` 补登记。旧实例的挂载升级见[独立 DSH 运维说明](../offline/README-OFFLINE.md#将一个独立数据根绑定到平台)。
+
+下一次按原流程运行 `start.sh` 或 `auriga deploy` 时生效。宿主机和容器安装器都校验登记、站点路径和同站公钥文件的 SHA-256。容器安装器仍可由普通操作者调用，安装器容器不挂载独立根。只有 Edge 启用 `AURIGA_CLOUD_AGENTS=1`，以 UID 65532 只读挂载 `<独立根>/access` 到 `/run/auriga-cloud`，不会自动创建缺失的源目录。
+
+保留独立根的 root:root 0700 权限和 `access` 的 root:root 0755 权限。登记损坏、公钥变化或目录丢失时，停止操作仍可用。请先核对路径和备份，恢复原受信文件及目录后用同一命令重试。不要通过修改 `stack.env`、手工填写登记或放宽权限切换接入源。
+
 ## Managed instances on isolated networks
 
 Managed device registration, tickets, keys, WSS and native model calls can use
