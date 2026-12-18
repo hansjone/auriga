@@ -212,15 +212,41 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
     /\\\r?\n/g,
     ' ',
   );
-  const runtime = docker.split(/^FROM toolchain\r?$/m).at(-1);
+  const [build, runtime] = docker
+    .split('FROM ${NODE_IMAGE} AS build')[1]
+    .split(/^FROM toolchain\r?$/m);
+  const steps = build.split(/\r?\n/).map((line) => line.replace(/ +/g, ' '));
+  assert.ok(
+    steps.some(
+      (step) =>
+        step.startsWith('COPY ') &&
+        step.endsWith(' /opt/fixture/') &&
+        step.split(' ').includes('deploy/compose/real-dsh/start.mjs'),
+    ),
+  );
+  // Both the manifest and the link change directory mtimes after npm ci.
+  const link = '/opt/dsh/node_modules/auriga-dsh';
+  const last = steps.filter((step) => /^(RUN|COPY) /.test(step)).at(-1);
+  assert.equal(
+    last,
+    'RUN --network=none ln -s /opt/auriga-dsh ' +
+      link +
+      ' && node /opt/fixture/build.mjs manifest' +
+      ' && touch -h -d @0 /opt/dsh /opt/dsh/auriga-managed-entry.json /opt/dsh/node_modules ' +
+      link,
+  );
+  assert.ok(runtime.includes('ENTRYPOINT ["node", "/opt/fixture/start.mjs"]'));
   const layers = runtime.split(/\r?\n/).filter((s) => /^(COPY|RUN) /.test(s));
   assert.equal(layers.length, 4);
   for (const [i, name] of ['dsh', 'auriga-tools'].entries()) {
     const dir = '/opt/' + name;
-    assert.ok(docker.includes('find ' + dir + ' -exec touch -h -d @0'));
-    assert.ok(layers[i].includes('from=build,source=' + dir + ','));
-    assert.ok(layers[i].includes('cp -a '));
-    assert.ok(layers[i].endsWith(' ' + dir + ' && touch -h -d @0 /opt'));
+    const mount = i === 0 ? '/from-dsh' : '/from-tools';
+    assert.ok(docker.includes('find ' + dir + ' -exec touch -h -d @0 {} +'));
+    assert.equal(
+      layers[i].replace(/ +/g, ' '),
+      `RUN --network=none --mount=type=bind,from=build,source=${dir},target=${mount} ` +
+        `test ! -e ${dir} && cp -a ${mount} ${dir} && touch -h -d @0 /opt`,
+    );
   }
   assert.deepEqual(layers.slice(2), [
     'COPY --from=build /opt/auriga-dsh /opt/auriga-dsh',

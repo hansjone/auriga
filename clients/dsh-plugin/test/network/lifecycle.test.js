@@ -478,6 +478,71 @@ function fixture() {
     },
   };
 }
+test('shared Linux sessions stay offline and the maintenance channel can suspend an existing connection', async (t) => {
+  const env = {
+    AURIGA_CLOUD_CHANNEL: 'test',
+    AURIGA_CLOUD_MEMBER: '1',
+    AURIGA_CLOUD_SHARED: '1',
+    AURIGA_CLOUD_NETWORK_PAUSED: '0',
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const previous = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const event = 'auriga:cloud-network';
+  const count = process.listenerCount(event);
+  const user = fixture();
+  t.after(() => user.lifecycle.close());
+  user.lifecycle.login();
+  user.lifecycle.attach(user.provider);
+  await turn();
+  if (process.platform !== 'linux') {
+    assert.equal(user.lifecycle.status.connected, true);
+    assert.equal(process.listenerCount(event), count);
+    return;
+  }
+  assert.deepEqual(user.calls, []);
+  assert.equal(user.lifecycle.status.available, false);
+  assert.throws(() => user.lifecycle.messagingUI({}), /unavailable/);
+  process.env.AURIGA_CLOUD_MEMBER = '0';
+  process.env.AURIGA_CLOUD_SHARED = '0';
+  const admin = fixture();
+  t.after(() => admin.lifecycle.close());
+  admin.lifecycle.attach(admin.provider);
+  admin.lifecycle.login();
+  await until(() => admin.lifecycle.status.connected);
+  assert.equal(process.listenerCount(event), count + 1);
+  const change = async (paused) => {
+    const pending = [];
+    process.emit(event, paused, pending);
+    await Promise.all(pending);
+  };
+  await change(true);
+  assert.equal(admin.lifecycle.status.connected, false);
+  assert.equal(admin.calls.at(-1)[0], 'close');
+  admin.lifecycle.logout();
+  admin.lifecycle.login();
+  admin.lifecycle.attach(admin.provider);
+  await turn();
+  assert.equal(admin.lifecycle.status.connected, false);
+  await change(false);
+  await until(() => admin.lifecycle.status.connected);
+  assert.deepEqual(user.calls, []);
+  await admin.lifecycle.close();
+  assert.equal(process.listenerCount(event), count);
+  process.env.AURIGA_CLOUD_NETWORK_PAUSED = '1';
+  const restart = fixture();
+  t.after(() => restart.lifecycle.close());
+  restart.lifecycle.attach(restart.provider);
+  restart.lifecycle.login();
+  await turn();
+  assert.deepEqual(restart.calls, []);
+});
+
 test('one authenticated DSH shares one runtime; logout/disposal removes it and relogin rebuilds', async () => {
   const { lifecycle, calls, provider } = fixture();
   lifecycle.attach(provider);

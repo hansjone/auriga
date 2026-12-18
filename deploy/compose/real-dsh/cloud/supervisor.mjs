@@ -11,6 +11,7 @@ import {
 } from './channel.mjs';
 import { clearStaleSocket } from './readiness.mjs';
 import { startWorker } from './worker.mjs';
+import { messagingGuard } from './messaging.mjs';
 
 export function grantID(actor) {
   return [
@@ -22,7 +23,7 @@ export function grantID(actor) {
   ].join('/');
 }
 
-export function controller(start, shutdown) {
+export function controller(start, shutdown, messaging, spawn = startWorker) {
   const workers = new Map(),
     grants = new Map();
   let closing = false;
@@ -42,8 +43,11 @@ export function controller(start, shutdown) {
       if (grant.worker === worker) release(grant);
     if (!worker.member && !closing) shutdown();
   }
-  function create(member, catalog = false) {
-    const entry = startWorker(start, member, onExit, catalog);
+  function create(member, catalog = false, shared = false) {
+    const entry = spawn(start, member, onExit, catalog, {
+      shared,
+      paused: messaging.paused,
+    });
     workers.set(member, entry);
     const clear = () => {
       if (workers.get(member) === entry) workers.delete(member);
@@ -53,7 +57,13 @@ export function controller(start, shutdown) {
   }
   async function acquire(actor, socket) {
     const key = grantID(actor);
-    if (closing || grants.has(key) || socket.destroyed) throw new Error();
+    if (
+      closing ||
+      grants.has(key) ||
+      socket.destroyed ||
+      !messaging.admits(actor)
+    )
+      throw new Error();
     const grant = {
       key,
       socket,
@@ -86,8 +96,14 @@ export function controller(start, shutdown) {
         if (worker.grant) release(worker.grant);
         await worker.stop();
       }
-      if (closing || !grant.active) throw new Error();
-      if (member) worker = await create(member, actor.catalog);
+      if (closing || !grant.active || !messaging.admits(actor))
+        throw new Error();
+      if (member)
+        worker = await create(
+          member,
+          actor.catalog,
+          actor.operation === 'SHARED',
+        );
       grant.worker = worker;
       if (member) worker.grant = grant;
       if (!grant.active || closing) {
@@ -103,6 +119,33 @@ export function controller(start, shutdown) {
       throw error;
     }
   }
+  async function changeMessaging(actor, socket) {
+    const grant = grants.get(grantID(actor));
+    // The signed command must refer to a live maintenance worker. A revoked
+    // member's process group must finish exiting before the transition.
+    if (
+      closing ||
+      actor.audience !== 'admin' ||
+      !grant?.ready ||
+      !grant.active ||
+      grant.worker.member ||
+      !grant.worker.cookie ||
+      socket.destroyed
+    )
+      throw new Error();
+    if (workers.size !== 1 || messaging.changing) {
+      send(socket, { ready: false, busy: true });
+    } else {
+      await messaging.set(
+        actor.operation === 'PAUSE',
+        actor.accessRevision,
+        grant.worker.setMessaging,
+      );
+      if (closing || !grant.active || socket.destroyed) throw new Error();
+      send(socket, { ready: true, paused: messaging.paused });
+    }
+    socket.end();
+  }
   async function proxy(actor, socket) {
     const grant = grants.get(grantID(actor));
     const worker = grant?.worker;
@@ -110,6 +153,7 @@ export function controller(start, shutdown) {
       throw new Error();
     const target = connect({ host: '127.0.0.1', port: worker.port });
     grant.streams.add(socket);
+    worker.idle?.touch();
     const close = () => {
       grant.streams.delete(socket);
       target.destroy();
@@ -136,6 +180,8 @@ export function controller(start, shutdown) {
       );
     },
     handle(actor, socket) {
+      if (actor.operation === 'PAUSE' || actor.operation === 'RESUME')
+        return changeMessaging(actor, socket);
       if (actor.operation === 'CATALOG') {
         const grant = grants.get(grantID(actor));
         if (
@@ -145,9 +191,10 @@ export function controller(start, shutdown) {
           !grant.worker?.catalog
         )
           throw new Error('Catalog lease unavailable');
+        grant.worker.idle?.touch();
         return grant.worker.catalog.attach(actor.nonce, grant, socket);
       }
-      return actor.operation === 'LEASE'
+      return actor.operation === 'LEASE' || actor.operation === 'SHARED'
         ? acquire(actor, socket)
         : proxy(actor, socket);
     },
@@ -157,7 +204,8 @@ export function controller(start, shutdown) {
 export async function supervise(start) {
   const site = deployment(process.env);
   const path = '/run/auriga/cloud/gateway.sock';
-  const admitted = controller(start, () => void shutdown(1));
+  const messaging = messagingGuard(site.deploymentId);
+  const admitted = controller(start, () => void shutdown(1), messaging);
   const sockets = new Set();
   let closing = false;
   const server = createServer((socket) => {
@@ -169,14 +217,20 @@ export async function supervise(start) {
     if (closing || !keys.length) return socket.destroy();
     const challenge = randomBytes(32).toString('hex');
     try {
-      send(socket, { ...site, challenge, keys: keys.map((k) => k.x) });
+      send(socket, {
+        ...site,
+        challenge,
+        keys: keys.map((k) => k.x),
+        sharing: 'v1',
+        paused: messaging.paused,
+      });
       frames(
         socket,
         ({ proof, catalog }) => {
           const actor = authenticate(proof, site, challenge, keys);
           actor.catalog =
             catalog === 'v1' &&
-            actor.operation === 'LEASE' &&
+            (actor.operation === 'LEASE' || actor.operation === 'SHARED') &&
             actor.audience === 'portal';
           socket.setTimeout(0);
           return admitted.handle(actor, socket);

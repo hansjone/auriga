@@ -7,7 +7,8 @@ import {
 } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { checkLogin, clearStaleSocket } from './readiness.mjs';
-import { send } from './channel.mjs';
+import { frames, send } from './channel.mjs';
+import { clientIdle, samplePeriod } from './activity.mjs';
 import { installTaskIdentity, taskClient } from './task.mjs';
 
 // The CLI only mounts this directory inside a root-private deployment root.
@@ -30,7 +31,7 @@ export function apply(ctx) {
   const origin = ctx.webServer.getOrigin();
   if (origin !== 'http://127.0.0.1:' + port)
     throw new Error('Unexpected DSH listener');
-  let control;
+  let control, samples, toolsIdle;
   if (channel) {
     control = connect(channel);
     control.on('error', () => control.destroy());
@@ -39,9 +40,23 @@ export function apply(ctx) {
     });
     if (member) {
       const current = taskClient(control);
-      ctx.inject(['shellEnv', 'tools'], (child) =>
-        installTaskIdentity(child, current),
-      );
+      ctx.inject(['shellEnv', 'tools'], (child) => {
+        toolsIdle = installTaskIdentity(child, current);
+      });
+    } else {
+      frames(control, async (message) => {
+        if (
+          typeof message?.paused !== 'boolean' ||
+          !Number.isSafeInteger(message.sequence)
+        )
+          throw new Error();
+        const { paused, sequence } = message;
+        process.env.AURIGA_CLOUD_NETWORK_PAUSED = paused ? '1' : '0';
+        const pending = [];
+        process.emit('auriga:cloud-network', paused, pending);
+        await Promise.all(pending);
+        send(control, { paused, sequence });
+      });
     }
   }
   const relay = createServer((client) => {
@@ -58,6 +73,7 @@ export function apply(ctx) {
   let published = false;
   ctx.effect(() => () => {
     closed = true;
+    clearInterval(samples);
     control?.destroy();
     relay.close();
     if (published && lstatSync(login, { throwIfNoEntry: false })?.isFile())
@@ -77,6 +93,16 @@ export function apply(ctx) {
       if (closed) return;
       if (member) {
         send(control, { ready: true, cookie });
+        if (process.env.AURIGA_CLOUD_SHARED === '1') {
+          samples = setInterval(() => {
+            try {
+              send(control, { idle: clientIdle(ctx, toolsIdle) });
+            } catch {
+              clearInterval(samples);
+            }
+          }, samplePeriod);
+          samples.unref();
+        }
         return;
       }
       await clearStaleSocket(socket);

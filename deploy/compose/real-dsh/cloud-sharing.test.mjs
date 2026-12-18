@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:net';
+import { createInterface } from 'node:readline';
+import { apply } from './cloud/entry.mjs';
+import { controller } from './cloud/supervisor.mjs';
+import { test } from 'node:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  clientIdle,
+  idleCollector,
+  idleLimit,
+  samplePeriod,
+} from './cloud/activity.mjs';
+import { messagingGuard } from './cloud/messaging.mjs';
+
+test(
+  'shared entry sends readiness and then real activity frames on the member channel',
+  { skip: process.platform !== 'linux', timeout: 5000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'cloud-entry-'));
+    const socket = join(root, 'entry.sock');
+    const server = createServer();
+    const effects = [];
+    const env = {
+      AURIGA_CLOUD_CHANNEL: socket,
+      AURIGA_CLOUD_MEMBER: '1',
+      AURIGA_CLOUD_SHARED: '1',
+      AURIGA_CLOUD_PORT: '23876',
+    };
+    const prev = { ...process.env };
+    let peer;
+    t.after(() => {
+      for (const release of effects.reverse()) release();
+      peer?.destroy();
+      server.close();
+      for (const name of Object.keys(env)) {
+        if (prev[name] === undefined) delete process.env[name];
+        else process.env[name] = prev[name];
+      }
+      rmSync(root, { recursive: true, force: true });
+    });
+    Object.assign(process.env, env);
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    t.mock.method(globalThis, 'fetch', async (url) =>
+      url instanceof URL
+        ? new Response(null, {
+            status: 303,
+            headers: { 'set-cookie': 'dsh-auth-test=fixture' },
+          })
+        : new Response(
+            '<html><script type="module">__DSH_BOOT__</script></html>',
+            { headers: { 'content-type': 'text/html' } },
+          ),
+    );
+    const origin = 'http://127.0.0.1:23876';
+    let status = 'idle';
+    const ctx = {
+      webServer: { getOrigin: () => origin },
+      get(key) {
+        if (key === 'agents') return { list: () => [{ id: 'member', status }] };
+        if (key === 'jobs') return { list: () => [] };
+      },
+      effect: (create) => effects.push(create()),
+      inject: (_, fn) => fn(ctx),
+      on() {},
+      shellEnv: { register() {} },
+      emit(_, event, base, entries) {
+        assert.equal(base, origin);
+        assert.equal(event, 'webserver/entry-url');
+        entries.push({
+          open: true,
+          label: 'dsh web',
+          url: origin + '/?token=fixture',
+        });
+      },
+    };
+    server.listen(socket);
+    await once(server, 'listening');
+    const connection = once(server, 'connection');
+    apply(ctx);
+    [peer] = await connection;
+    const lines = createInterface({ input: peer })[Symbol.asyncIterator]();
+    const frame = async () => JSON.parse((await lines.next()).value);
+    assert.equal((await frame()).ready, true);
+    for (status of ['idle', 'busy', 'idle']) {
+      t.mock.timers.tick(samplePeriod);
+      assert.deepEqual(await frame(), { idle: status === 'idle' });
+    }
+  },
+);
+
+class Channel extends EventEmitter {
+  replies = [];
+  resume() {
+    return this;
+  }
+  write(bytes) {
+    this.replies.push(JSON.parse(bytes));
+  }
+  end() {
+    this.destroy();
+  }
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.emit('close');
+  }
+}
+
+test(
+  'each grant controls only its own shared client while maintenance stays open',
+  {
+    skip: process.platform !== 'linux',
+  },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'cloud-workers-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const guard = messagingGuard('b'.repeat(64), join(root, 'state.json'));
+    const started = [],
+      stopped = [],
+      messages = [];
+    const runner = controller(
+      null,
+      () => assert.fail(),
+      guard,
+      async (_, member, exit, catalog, mode) => {
+        const end = Promise.withResolvers();
+        started.push({ member, catalog, ...mode });
+        const worker = {
+          member,
+          cookie: 'fixture',
+          ready: Promise.resolve(),
+          stopped: end.promise,
+          setMessaging: (paused) => messages.push(paused),
+          stop() {
+            if (!worker.cookie) return end.promise;
+            stopped.push(member);
+            worker.cookie = undefined;
+            exit(worker);
+            end.resolve();
+            return end.promise;
+          },
+        };
+        return worker;
+      },
+    );
+    t.after(() => runner.stop());
+    await runner.boot();
+    const admin = {
+      operation: 'LEASE',
+      audience: 'admin',
+      member: 'operator',
+      session: 's',
+      route: 'r',
+      revision: '0',
+    };
+    const a = {
+      operation: 'SHARED',
+      audience: 'portal',
+      member: 'a',
+      session: 'a1',
+      route: 'ra',
+      revision: '2',
+      catalog: true,
+    };
+    const b = { ...a, member: 'b', session: 'b1', route: 'rb', revision: '3' };
+    const enter = async (actor) => {
+      const socket = new Channel();
+      await runner.handle(actor, socket);
+      return socket;
+    };
+    const pause = { ...admin, operation: 'PAUSE', accessRevision: 0 };
+    const resume = { ...admin, operation: 'RESUME', accessRevision: 5 };
+    await assert.rejects(enter(pause));
+    const maintenance = await enter(admin);
+    await assert.rejects(enter({ ...pause, session: 'other' }));
+    await assert.rejects(enter(a));
+    assert.deepEqual((await enter(pause)).replies, [
+      { ready: true, paused: true },
+    ]);
+    const [first, second] = await Promise.all([enter(a), enter(b)]);
+    await assert.rejects(
+      enter({ ...a, operation: 'RESUME', accessRevision: 5 }),
+    );
+    await assert.rejects(enter(a));
+    assert.deepEqual(started, [
+      { member: null, catalog: false, paused: false, shared: false },
+      { member: 'a', catalog: true, paused: true, shared: true },
+      { member: 'b', catalog: true, paused: true, shared: true },
+    ]);
+    first.destroy();
+    assert.deepEqual(stopped, ['a']);
+    assert.ok(!second.destroyed && !maintenance.destroyed);
+    assert.deepEqual((await enter(resume)).replies, [
+      { ready: false, busy: true },
+    ]);
+    second.destroy();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual((await enter(resume)).replies, [
+      { ready: true, paused: false },
+    ]);
+    assert.deepEqual(messages, [true, false]);
+    assert.ok(!maintenance.destroyed);
+    await assert.rejects(enter(b));
+    maintenance.destroy();
+    assert.deepEqual(stopped, ['a', 'b']);
+  },
+);
+
+test('a quiet browser never substitutes for an idle DSH driver, tool and job registry', () => {
+  const agents = [
+    { id: 'a', status: 'idle' },
+    { id: 'b', status: 'idle' },
+  ];
+  const jobs = new Map();
+  const services = {
+    agents: { list: () => agents },
+    jobs: { list: (id) => jobs.get(id) ?? [] },
+  };
+  const ctx = { get: (name) => services[name] };
+  const ok = () => true;
+  assert.equal(clientIdle(ctx, ok), true);
+  assert.equal(
+    clientIdle(ctx, () => false),
+    false,
+  );
+  assert.equal(clientIdle(ctx), false);
+  agents[1].status = 'running';
+  assert.equal(clientIdle(ctx, ok), false);
+  agents[1].status = 'idle';
+  for (const owner of [undefined, 'a', 'b']) {
+    jobs.set(owner, [{ status: 'running' }]);
+    assert.equal(clientIdle(ctx, ok), false);
+    jobs.set(owner, [{ status: 'completed' }]);
+  }
+  assert.equal(clientIdle(ctx, ok), true);
+  services.jobs = undefined;
+  assert.equal(clientIdle(ctx, ok), false);
+});
+
+test('only uninterrupted inactivity expires a shared worker', () => {
+  let expired = 0;
+  const collector = idleCollector(() => expired++);
+  const grant = {
+    active: true,
+    ready: true,
+    streams: new Set(),
+    requests: new Set(),
+  };
+  let now = 0;
+  function sample(idle = true) {
+    collector.sample(grant, idle, now);
+    now += samplePeriod;
+  }
+  for (const kind of ['active', 'browser', 'task', 'touch', 'lost']) {
+    for (let i = 0; i < idleLimit; i += samplePeriod) sample();
+    if (kind === 'browser') grant.streams.add('stream');
+    if (kind === 'task') grant.requests.add('job');
+    if (kind === 'touch') collector.touch();
+    if (kind === 'lost') now += 3 * samplePeriod;
+    sample(kind !== 'active');
+    grant.streams.clear();
+    grant.requests.clear();
+    assert.equal(expired, 0);
+    sample(false);
+  }
+  for (let i = 0; i <= idleLimit; i += samplePeriod) sample();
+  assert.equal(expired, 1);
+});
+
+test(
+  'network pause survives restarts and rejects stale resumes or another deployment',
+  {
+    skip: process.platform !== 'linux',
+  },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'cloud-network-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const file = join(root, 'network.json');
+    const open = () => messagingGuard('a'.repeat(64), file);
+    const state = open();
+    const shared = { audience: 'portal', operation: 'SHARED', revision: '4' };
+    const exclusive = { audience: 'portal', operation: 'LEASE', revision: '1' };
+    assert.equal(state.admits(shared), false);
+    assert.equal(state.admits(exclusive), true);
+    const barrier = Promise.withResolvers();
+    const first = state.set(true, 2, () => barrier.promise);
+    assert.equal(open().paused, true);
+    assert.equal(state.admits(shared), false);
+    await assert.rejects(state.set(false, 3, () => assert.fail()));
+    barrier.resolve();
+    await first;
+    assert.equal(state.admits(shared), true);
+    assert.equal(state.admits(exclusive), false);
+    assert.equal(open().admits(shared), true);
+    assert.throws(() => messagingGuard('b'.repeat(64), file));
+    await assert.rejects(state.set(false, 2, () => assert.fail()));
+    await assert.rejects(state.set(false, 1, () => assert.fail()));
+    await state.set(false, 5, (value) => assert.equal(value, false));
+    assert.equal(open().paused, false);
+    assert.equal(state.admits(shared), false);
+    await assert.rejects(state.set(true, 4, () => assert.fail()));
+    await assert.rejects(
+      state.set(true, 5, () => {
+        throw new Error('unavailable');
+      }),
+    );
+    assert.equal(open().paused, true);
+    writeFileSync(file, '{}');
+    assert.throws(open);
+  },
+);

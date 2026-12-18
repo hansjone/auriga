@@ -15,6 +15,11 @@ export function createNetworkLifecycle(options) {
   const random = options.random ?? Math.random;
   let authenticated = false;
   let disposed = false;
+  const cloud =
+    process.platform === 'linux' && !!process.env.AURIGA_CLOUD_CHANNEL;
+  const shared = cloud && process.env.AURIGA_CLOUD_SHARED === '1';
+  let paused =
+    shared || (cloud && process.env.AURIGA_CLOUD_NETWORK_PAUSED === '1');
   let generation = 0;
   /** @type {import('./runtime-types.js').NetworkProvider|undefined} */
   let provider = options.defaultProvider;
@@ -27,7 +32,7 @@ export function createNetworkLifecycle(options) {
   let cleanup = Promise.resolve();
   let controlImporting = false;
   let controlQueue = Promise.resolve();
-  let phase = provider ? 'idle' : 'unconfigured';
+  let phase = paused ? 'stopped' : provider ? 'idle' : 'unconfigured';
   let reason = 'stopped';
   function retire() {
     generation++;
@@ -43,8 +48,9 @@ export function createNetworkLifecycle(options) {
   }
   function begin() {
     retire();
-    if (controlImporting || disposed || !authenticated || !provider) {
-      phase = disposed ? 'stopped' : provider ? 'idle' : 'unconfigured';
+    if (controlImporting || disposed || paused || !authenticated || !provider) {
+      phase =
+        disposed || paused ? 'stopped' : provider ? 'idle' : 'unconfigured';
       return;
     }
     const expected = generation;
@@ -54,6 +60,7 @@ export function createNetworkLifecycle(options) {
     phase = 'connecting';
     const valid = () =>
       !disposed &&
+      !paused &&
       authenticated &&
       expected === generation &&
       !abort.signal.aborted;
@@ -224,13 +231,29 @@ export function createNetworkLifecycle(options) {
       }
     });
   }
+  // Only the image-owned maintenance channel receives this event. Stop every
+  // live profile before acknowledging the change to the supervisor. A member
+  // cannot re-enable messaging by logging in or by attaching another provider.
+  const maintenance =
+    cloud && process.env.AURIGA_CLOUD_MEMBER === '0' && !shared;
+  function changeMessaging(
+    /** @type {boolean} */ value,
+    /** @type {Promise<unknown>[]} */ pending,
+  ) {
+    if (typeof value !== 'boolean' || !Array.isArray(pending) || disposed)
+      return;
+    paused = value;
+    begin();
+    pending.push(cleanup, controlQueue);
+  }
+  if (maintenance) process.on('auriga:cloud-network', changeMessaging);
   return {
     /** Native owner settings may import a public package while signed out or
      * isolated. Suspend the sole cache writer before opening the offline store.
      * @param {any} input */
     importControlOffline(input) {
       const operation = controlQueue.then(async () => {
-        if (disposed || !options.offlineControl)
+        if (disposed || paused || !options.offlineControl)
           throw new Error('control import unavailable');
         controlImporting = true;
         retire();
@@ -284,7 +307,7 @@ export function createNetworkLifecycle(options) {
     get status() {
       return (
         runtime?.status ?? {
-          available: !!provider,
+          available: !!provider && !paused,
           isolation: networkIsolation,
           connected: false,
           state: phase,
@@ -312,6 +335,7 @@ export function createNetworkLifecycle(options) {
       return runtime.importControlPackage(input, context);
     },
     async close() {
+      if (maintenance) process.off('auriga:cloud-network', changeMessaging);
       disposed = true;
       authenticated = false;
       begin();

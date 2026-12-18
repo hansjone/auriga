@@ -12,6 +12,7 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { frames, send } from './channel.mjs';
 import { catalogRelay } from './catalog.mjs';
+import { idleCollector } from './activity.mjs';
 
 const base = '/home/dsh/maintenance';
 
@@ -54,7 +55,13 @@ async function localPort() {
   return port;
 }
 
-export async function startWorker(start, member, exit, catalog = false) {
+export async function startWorker(
+  start,
+  member,
+  exit,
+  catalog = false,
+  { shared = false, paused = false } = {},
+) {
   const port = member ? await localPort() : 7860;
   let home = base;
   if (member) {
@@ -92,6 +99,28 @@ export async function startWorker(start, member, exit, catalog = false) {
     },
     grant: null,
   };
+  if (shared) worker.idle = idleCollector(shutdown);
+  let sequence = 0,
+    transition;
+  worker.setMessaging = (paused) => {
+    if (member || closed || !cookie || !control || transition)
+      throw new Error();
+    const change = Promise.withResolvers();
+    const timer = setTimeout(
+      () => change.reject(new Error('Network control unavailable')),
+      4500,
+    );
+    transition = { ...change, sequence: ++sequence, paused };
+    try {
+      send(control, { paused, sequence });
+    } catch (error) {
+      change.reject(error);
+    }
+    return change.promise.finally(() => {
+      clearTimeout(timer);
+      transition = undefined;
+    });
+  };
   const market = dir + '/market.sock';
   if (member && catalog) worker.catalog = catalogRelay(worker, market, fail);
   const ipc = createServer((client) => {
@@ -118,7 +147,24 @@ export async function startWorker(start, member, exit, catalog = false) {
         waiting.resolve(worker);
         return;
       }
+      if (!member) {
+        if (
+          transition &&
+          row?.sequence === transition.sequence &&
+          row.paused === transition.paused
+        )
+          transition.resolve();
+        return;
+      }
       const grant = worker.grant;
+      if (
+        shared &&
+        typeof row?.idle === 'boolean' &&
+        Object.keys(row).length === 1
+      ) {
+        worker.idle.sample(grant, row.idle);
+        return;
+      }
       if (
         !member ||
         !grant ||
@@ -129,6 +175,7 @@ export async function startWorker(start, member, exit, catalog = false) {
       )
         throw new Error();
       grant.requests.add(row.request);
+      worker.idle?.touch();
       send(grant.socket, { request: row.request });
     });
   });
@@ -150,6 +197,7 @@ export async function startWorker(start, member, exit, catalog = false) {
     closed = true;
     clearTimeout(readyTimer);
     waiting.reject(new Error('Cloud client unavailable'));
+    transition?.reject(new Error('Network control stopped'));
     control?.destroy();
     worker.catalog?.close();
     ipc.close();
@@ -183,6 +231,8 @@ export async function startWorker(start, member, exit, catalog = false) {
       AURIGA_CLOUD_CHANNEL: channel,
       AURIGA_CLOUD_PORT: String(port),
       AURIGA_CLOUD_MEMBER: member ? '1' : '0',
+      AURIGA_CLOUD_SHARED: shared ? '1' : '0',
+      AURIGA_CLOUD_NETWORK_PAUSED: paused || shared ? '1' : '0',
       AURIGA_CLOUD_MARKET: worker.catalog ? market : '',
       AURIGA_CLOUD_OWNER: member || '',
     });
