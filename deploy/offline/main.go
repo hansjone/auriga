@@ -129,6 +129,9 @@ func dispatch(args []string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("现场操作需要 sudo/root，以保护服务密钥及备份权限")
 	}
+	if args[0] == "dsh" {
+		return dshCommand(args[1:], os.Stdout)
+	}
 	if args[0] == "trust" {
 		return trustCommand(args[1:])
 	}
@@ -325,6 +328,10 @@ func dockerReadyContext(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(errors.New("缺少 Docker Compose 插件，需要 2.29+ "), ctx.Err())
 	}
+	return checkComposeVersion(v)
+}
+
+func checkComposeVersion(v string) error {
 	var major, minor int
 	if _, err := fmt.Sscanf(strings.TrimPrefix(v, "v"), "%d.%d", &major, &minor); err != nil || major < 2 || major == 2 && minor < 29 {
 		return errors.New("需要 Compose 2.29+，请预装受信离线版本")
