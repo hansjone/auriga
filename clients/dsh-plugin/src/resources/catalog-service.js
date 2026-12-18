@@ -552,7 +552,9 @@ export function catalogService(options) {
       // The service may retain a deprecated selection but refuse fresh
       // downloads of it. Reuse only a complete, identical local installation.
       // prepare() will rebuild the view from verified cache, not live files.
-      if (portal && !plugin && installation.state === 'applied') {
+      // A report records host discovery, which may lag until the next sync.
+      // Only the verified bytes and the exact enabled selection decide reuse.
+      if (portal && !plugin) {
         try {
           if (desktop?.confirm(who, installation)) continue;
         } catch (error) {

@@ -1,7 +1,7 @@
 /* global structuredClone */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { canonicalize } from '../../src/resources/json.js';
@@ -268,6 +268,49 @@ test('a retained deprecated skill needs no new ticket when an unrelated skill ch
   assert.deepEqual(readFileSync(pathOf(a)), bytes);
   assert.equal(state.ticketsA, 1);
   assert.equal(a.getRow().report.state, 'applied');
+});
+
+test('a host discovery gap cannot block a second skill behind a deprecated first one', async (t) => {
+  const { a, b, state, start, apply, pathOf } = member(t);
+  await apply(start(), a);
+  const bytes = readFileSync(pathOf(a));
+  state.deprecated = true;
+  state.visible = false;
+  const restarted = start();
+  await restarted.list();
+  assert.equal(a.getRow().report.state, 'pending_restart');
+  state.visible = true;
+  const visible = await restarted.list({ reconcile: false });
+  assert.equal(visible.items[0].state, 'applied');
+  assert.equal(a.getRow().report.state, 'pending_restart');
+  await apply(restarted, b);
+  assert.equal(b.getRow().report.state, 'applied');
+  await start().list();
+  assert.equal(a.getRow().report.state, 'applied');
+  assert.equal(state.ticketsA, 1);
+  assert.deepEqual(readFileSync(pathOf(a)), bytes);
+  assert.equal(existsSync(pathOf(b)), true);
+});
+
+test('a pending receipt cannot make a changed skill cache reusable', async (t) => {
+  const { a, b, state, start, apply, pathOf } = member(t);
+  state.visible = false;
+  const s = start();
+  await apply(s, a);
+  assert.equal(a.getRow().report.state, 'pending_restart');
+  const bytes = readFileSync(pathOf(a));
+  const cached = join(
+    a.directory,
+    'cache',
+    a.resource.artifacts[0].digest.slice(7),
+    'bytes',
+  );
+  writeFileSync(cached, 'changed');
+  state.visible = true;
+  await assert.rejects(apply(s, b), { code: 'resource.digest_mismatch' });
+  assert.equal(state.ticketsA, 1);
+  assert.equal(existsSync(pathOf(b)), false);
+  assert.deepEqual(readFileSync(pathOf(a)), bytes);
 });
 
 test('ticket refresh may re-sign only the same downgrade authorization, including on renewal', async (t) => {

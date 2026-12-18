@@ -137,6 +137,7 @@ function setup(t, opts = {}) {
       privateSkills: {},
       host: {},
       pluginHost: host,
+      invalidateInventory: opts.invalidateInventory,
       desktop: { awaitingGuardian: () => false, read: () => undefined },
     });
   const input = {
@@ -318,10 +319,11 @@ for (const enabled of [true, false])
   });
 
 test('async native restart-required is retained on installations refresh', async (t) => {
-  const f = setup(t, { restart: true });
+  const settled = Promise.withResolvers();
+  const f = setup(t, { restart: true, invalidateInventory: settled.resolve });
   assert.equal((await f.service.apply(f.input, true)).accepted, true);
-  for (let i = 0; i < 100 && f.service.pluginOperation(); ++i)
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  // The background queue invalidates inventory after removing this item.
+  await settled.promise;
   assert.equal(f.service.pluginOperation(), null);
   await f.service.reconcile({ changed: true });
   const row = (await f.service.list()).items[0];
