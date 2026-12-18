@@ -842,7 +842,7 @@ public final class CatalogWorkflow {
           if (phase != null)
             where +=
                 phase.equals("review")
-                    ? " AND v.state='pending_review'"
+                    ? " AND v.state IN ('pending_review','approved')"
                     : " AND v.state IN ('approved','published','deprecated','withdrawn')";
           else if (p != null)
             where +=
