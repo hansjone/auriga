@@ -92,9 +92,15 @@ export function integerToken(token) {
  * @param {Uint8Array} bytes
  * @param {boolean} [integers]
  * @param {Map<string,Buffer>} [fields] Raw top-level value bytes, after strict parsing.
+ * @param {boolean} [skillEdit] Only local private skill edits may carry a full SKILL.md.
  * @returns {any}
  */
-export function parseStrictJson(bytes, integers = false, fields) {
+export function parseStrictJson(
+  bytes,
+  integers = false,
+  fields,
+  skillEdit = false,
+) {
   if (!bytes || !bytes.byteLength || bytes.byteLength > 2097152)
     bad('payload size');
   let text = '';
@@ -110,7 +116,7 @@ export function parseStrictJson(bytes, integers = false, fields) {
   const ws = () => {
     while (i < text.length && ' \t\r\n'.includes(text[i])) i++;
   };
-  function str() {
+  function str(maxBytes = 16384) {
     if (text[i] !== '"') return bad('expected string');
     const start = i++;
     while (i < text.length) {
@@ -126,18 +132,21 @@ export function parseStrictJson(bytes, integers = false, fields) {
       } catch {
         return bad('invalid string');
       }
-      if (!wellFormed(value) || Buffer.byteLength(value) > 16384)
+      if (!wellFormed(value) || Buffer.byteLength(value) > maxBytes)
         bad('invalid string');
       return value;
     }
     return bad('unterminated string');
   }
-  /** @param {number} depth @returns {any} */
-  function val(depth) {
+  /** @param {number} depth @param {string} [field] @returns {any} */
+  function val(depth, field) {
     if (depth > 16 || ++count > 120000) bad('JSON complexity');
     ws();
     const c = text[i];
-    if (c === '"') return str();
+    if (c === '"')
+      return str(
+        skillEdit && depth === 2 && field === 'source' ? 262144 : 16384,
+      );
     if (c === '{') {
       i++;
       ws();
@@ -155,7 +164,7 @@ export function parseStrictJson(bytes, integers = false, fields) {
         ws();
         if (text[i++] !== ':') bad('expected colon');
         const start = i;
-        out[k] = val(depth + 1);
+        out[k] = val(depth + 1, k);
         if (depth === 1 && fields)
           fields.set(k, Buffer.from(text.slice(start, i)));
         ws();

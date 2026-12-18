@@ -104,6 +104,7 @@ export async function waitForHostAvailability(available, check, timing = {}) {
 export function catalogService(options) {
   const who = catalogIdentity(options.runtime),
     cloud = !!options.runtime.resourceIdentity;
+  const portal = !!options.runtime.catalogSession;
   const policy =
     !cloud && options.home
       ? nativePluginPolicy({
@@ -124,7 +125,9 @@ export function catalogService(options) {
     try {
       desktop =
         options.desktop ??
-        (options.home ? desktopSkills({ home: options.home }) : undefined);
+        (options.home
+          ? desktopSkills({ home: options.home, perPackage: portal })
+          : undefined);
     } catch {
       storageReason = 'local_storage_path';
     }
@@ -252,6 +255,8 @@ export function catalogService(options) {
   async function syncReports(items, reconcile = true) {
     let reportPending = false;
     if (!cloud) {
+      /** @type {any[] | undefined} */
+      let discovered;
       const local = items.some((row) => row.resource.identity.kind !== 'plugin')
         ? reconcile
           ? desktop?.read(who)
@@ -285,14 +290,46 @@ export function catalogService(options) {
           ].includes(recorded.state)
         )
           continue;
-        if (recorded.state === 'applied') {
+        let state = recorded.state;
+        if (state === 'applied') {
           if (!['applying', 'pending_restart', 'applied'].includes(row.state))
             continue;
-          row.nativeResourceId =
-            'skill:' + recorded.resource.envelope.statement.name;
+          const name = recorded.resource.envelope.statement.name;
+          if (portal) {
+            // A directory swap does not prove the running DSH discovered it.
+            // Read the host once for this batch without creating a session.
+            if (!discovered) {
+              try {
+                const snapshot = await options.host.list();
+                discovered = Array.isArray(snapshot?.skills)
+                  ? snapshot.skills
+                  : [];
+              } catch {
+                discovered = [];
+              }
+              api.check();
+            }
+            const expected =
+              options.home &&
+              join(
+                options.home,
+                'auriga/skills-active/current',
+                name,
+                'SKILL.md',
+              );
+            const found = discovered?.find((skill) => skill.name === name);
+            if (
+              !expected ||
+              found?.provider !== 'auriga-shared' ||
+              typeof found.path !== 'string' ||
+              resolve(found.path) !== resolve(expected)
+            )
+              state = 'pending_restart';
+          }
+          if (state === 'applied') row.nativeResourceId = 'skill:' + name;
           if (!reconcile) {
-            reportPending ||= row.state !== 'applied';
-            row.state = 'applied';
+            reportPending ||= row.state !== state;
+            row.state = state;
             continue;
           }
         } else if (!reconcile) continue;
@@ -309,7 +346,6 @@ export function catalogService(options) {
           !desktop?.confirmDisabled(who, row)
         )
           continue;
-        const state = recorded.state;
         if (row.state !== state) {
           try {
             await api.report({
@@ -513,6 +549,20 @@ export function catalogService(options) {
     );
     for (const installation of enabled) {
       const plugin = installation.resource.identity.kind === 'plugin';
+      // The service may retain a deprecated selection but refuse fresh
+      // downloads of it. Reuse only a complete, identical local installation.
+      // prepare() will rebuild the view from verified cache, not live files.
+      // A report records host discovery, which may lag until the next sync.
+      // Only the verified bytes and the exact enabled selection decide reuse.
+      if (portal && !plugin) {
+        try {
+          if (desktop?.confirm(who, installation)) continue;
+        } catch (error) {
+          // A missing cache entry can be fetched again. Changed bytes or
+          // conflicting ownership must still fail closed.
+          if (/** @type {any} */ (error).code !== 'ENOENT') throw error;
+        }
+      }
       try {
         const download = await pluginProgress(installation, 'downloading', () =>
             resourceStage('download', () => api.download(installation)),
@@ -591,6 +641,30 @@ export function catalogService(options) {
       return { downloads, candidates: preparationCandidates(rows) };
     const candidates = preparationCandidates(rows);
     if (!candidates.length) return { candidates };
+    if (portal) {
+      // Concurrent revocation or reassignment during a download must not
+      // activate a stale selection. Compare each row, including renewed refs.
+      const current = (await api.list()).filter(
+        (r) => r.resource.identity.kind === 'skill',
+      );
+      const selected = new Map(
+        current.map((r) => [r.resource.identity.packageId, r]),
+      );
+      for (const r of candidates) {
+        const latest = selected.get(r.resource.identity.packageId);
+        if (!latest && desiredState(r.resource) === 'REMOVED') continue;
+        if (
+          !latest ||
+          latest.installationRevision !== r.installationRevision ||
+          latest.selectionRevision !== r.selectionRevision ||
+          latest.generation !== r.generation ||
+          canonicalize(latest.resource) !== canonicalize(r.resource)
+        )
+          refuse('common.conflict');
+        selected.delete(r.resource.identity.packageId);
+      }
+      if (selected.size) refuse('common.conflict');
+    }
     const failedIds = new Set(
       rows
         .filter((row) => row.pluginFailure)
@@ -1633,17 +1707,13 @@ export function catalogService(options) {
               : undefined;
           if (detail && !openMarketVersion(detail, packageId, versionId))
             continue;
-          const declaredName =
+          // An old install receipt describes the previous payload. Filling in
+          // a missing name from it suppresses the panel's manifest lookup and
+          // can misidentify a newer release. Let the panel resolve short rows.
+          const name =
             detail?.manifest?.plugin?.packageName ??
             row.packageName ??
             row.market?.packageName;
-          // Use the host's npm identity without requiring an account receipt.
-          // Only legacy summaries lacking that identity need a receipt hint.
-          const hint =
-            !declaredName && options.home
-              ? upgradeReceipt(packageId)
-              : undefined;
-          const name = declaredName ?? hint?.market?.name ?? hint?.legacy?.name;
           if (!marketPluginName(name)) continue;
           row.packageName = name;
           // Installation is a native fact. Provenance only gates the update below.
@@ -1670,15 +1740,13 @@ export function catalogService(options) {
               : (row.market?.os ?? 'any'),
             localPluginPlatform,
           );
-          const version =
-            detail?.version ??
-            (marketPluginName(declaredName) ? row.market?.version : undefined);
+          const version = detail?.version ?? row.market?.version;
           if (typeof version !== 'string') continue;
           const old = await upgradePrior(
             packageId,
             name,
             version,
-            hint ?? (options.home ? upgradeReceipt(packageId) : undefined),
+            options.home ? upgradeReceipt(packageId) : undefined,
             pathname !== 'packages' && !Array.isArray(value.items),
             snapshot.lookup(name, true) ?? { state: 'unknown' },
           );
@@ -1826,10 +1894,10 @@ export function catalogService(options) {
                 !snapshot ||
                 candidates.some(
                   (r) =>
-                    r.selectionRevision !== snapshot.selectionRevision ||
-                    r.generation !== snapshot.generation ||
                     !snapshot.installations.some(
                       (/** @type {any} */ old) =>
+                        old.selectionRevision === r.selectionRevision &&
+                        old.generation === r.generation &&
                         old.installationRevision === r.installationRevision &&
                         canonicalize(old.resource.identity) ===
                           canonicalize(r.resource.identity),
@@ -2265,7 +2333,11 @@ export function catalogService(options) {
             };
           await finish();
         } catch (error) {
-          if (!occupied(error)) throw error;
+          if (!occupied(error)) {
+            if (portal && row.state === 'applying' && !selectionChanged(error))
+              await api.report(pluginReport(row, 'failed')).catch(() => {});
+            throw error;
+          }
           if (identity.kind === 'plugin')
             throw resourceFailure(
               'resource.storage_unavailable',
@@ -2972,24 +3044,27 @@ export function catalogService(options) {
           : 0,
         reason: /** @type {string|undefined} */ (undefined),
       };
-      try {
-        const t = await trust();
-        trustInfo = {
-          loaded: true,
-          releaseKids: (t.release ?? []).map((/** @type {any} */ k) => k.kid),
-          revocationKids: (t.revocation ?? []).map(
-            (/** @type {any} */ k) => k.kid,
-          ),
-          cacheExpiresInMs: cachedTrust
-            ? Math.max(0, cachedTrust.expires - now())
-            : 0,
-          reason: undefined,
-        };
-      } catch (error) {
-        trustInfo.reason = diagnoseResource(error, 'trust_roots').body.reason;
+      // A portal worker has no desktop guardian or local release keyring.
+      if (!portal) {
+        try {
+          const t = await trust();
+          trustInfo = {
+            loaded: true,
+            releaseKids: (t.release ?? []).map((/** @type {any} */ k) => k.kid),
+            revocationKids: (t.revocation ?? []).map(
+              (/** @type {any} */ k) => k.kid,
+            ),
+            cacheExpiresInMs: cachedTrust
+              ? Math.max(0, cachedTrust.expires - now())
+              : 0,
+            reason: undefined,
+          };
+        } catch (error) {
+          trustInfo.reason = diagnoseResource(error, 'trust_roots').body.reason;
+        }
       }
       let guardianInfo = /** @type {any} */ ({ available: false });
-      if (!cloud && home) {
+      if (!cloud && !portal && home) {
         try {
           const stateFile = join(home, 'auriga', 'guardian', 'state.json');
           if (existsSync(stateFile)) {
@@ -3113,8 +3188,7 @@ export function catalogService(options) {
           ...(localPathReason ? { localPathReason } : {}),
           bootIdAvailable,
         },
-        trust: trustInfo,
-        guardian: guardianInfo,
+        ...(portal ? {} : { trust: trustInfo, guardian: guardianInfo }),
         locks: { hostLock, privateLock },
         reconcile: {
           failures,
@@ -3140,6 +3214,8 @@ export function catalogService(options) {
      * @param {'reclaim_stale_lock'|'clean_orphans'|'refresh_trust_and_sync'|'clear_stale_failures'} action */
     async repair(action) {
       api.check();
+      if (portal && action === 'refresh_trust_and_sync')
+        refuse('common.forbidden');
       return serial(async () => {
         api.check();
         const started = performance.now();

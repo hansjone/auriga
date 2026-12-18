@@ -93,7 +93,10 @@ func (c *cloudBridge) ready(ctx context.Context, a cloudAgent) bool {
 	return true
 }
 
-func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgent, op string) (net.Conn, *bufio.Reader, *cloudNative, error) {
+func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgent, op, nonce string) (net.Conn, *bufio.Reader, *cloudNative, error) {
+	if op == "CATALOG" && (b.cloud.audience != "portal" || !cloudHash.MatchString(nonce)) || op != "CATALOG" && nonce != "" {
+		return nil, nil, nil, errCloudDenied
+	}
 	conn, reader, challenge, err := c.hello(ctx, a)
 	if err != nil {
 		return nil, nil, nil, err
@@ -115,13 +118,23 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 	if b.cloud.audience == "admin" {
 		revision = 0
 	}
+	path := fmt.Sprintf("/%s/%s/%d", challenge, b.InstanceID, revision)
+	if op == "CATALOG" {
+		path += "/" + nonce
+	}
 	proof, err := c.gw.Signer.Sign(IdentityClaims{Iss: "auriga-edge", Aud: "cloud/" + a.InstanceID + "/" + a.DeploymentID,
 		Sub: b.AccountID, Tid: b.TenantID, Sid: b.SessionID, Mtyp: b.cloud.audience, Htm: op,
-		Htu: fmt.Sprintf("/%s/%s/%d", challenge, b.InstanceID, revision), Pv: 1})
+		Htu: path, Pv: 1})
 	if err != nil {
 		return nil, nil, nil, errCloudUnavailable
 	}
-	if json.NewEncoder(conn).Encode(map[string]string{"proof": proof}) != nil {
+	frame := map[string]string{"proof": proof}
+	// Older images ignore the hint. A new image talking to an older Edge
+	// must not send unsupported messages down the session control stream.
+	if op == "LEASE" && b.cloud.audience == "portal" && c.gw.resourceURL != nil {
+		frame["catalog"] = "v1"
+	}
+	if json.NewEncoder(conn).Encode(frame) != nil {
 		return nil, nil, nil, errCloudUnavailable
 	}
 	var reply cloudNative
@@ -179,7 +192,7 @@ func (c *cloudBridge) open(ctx context.Context, b *InstBinding, a cloudAgent) (n
 	if err := c.activate(ctx, b, a); err != nil {
 		return nil, nil, err
 	}
-	conn, _, native, err := c.handshake(ctx, b, a, "PROXY")
+	conn, _, native, err := c.handshake(ctx, b, a, "PROXY", "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -189,7 +202,7 @@ func (c *cloudBridge) open(ctx context.Context, b *InstBinding, a cloudAgent) (n
 // The lifetime of this private control stream is also the grant lifetime
 // inside the container. It is monitored even when no browser is connected.
 func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *InstBinding, a cloudAgent, forget func()) error {
-	conn, reader, _, err := c.handshake(ctx, b, a, "LEASE")
+	conn, reader, _, err := c.handshake(ctx, b, a, "LEASE", "")
 	if err != nil {
 		return err
 	}
@@ -207,11 +220,31 @@ func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *Inst
 	go func() {
 		defer lease.stop()
 		defer forget()
+		catalog := make(chan struct{}, 8)
 		for {
 			var req struct {
 				Request string `json:"request"`
+				Catalog string `json:"catalog"`
 			}
-			if readCloudLine(reader, &req) != nil || !cloudHash.MatchString(req.Request) || b.cloud.audience != "portal" {
+			if readCloudLine(reader, &req) != nil || b.cloud.audience != "portal" {
+				return
+			}
+			if req.Catalog != "" {
+				if req.Request != "" || !cloudHash.MatchString(req.Catalog) || c.gw.resourceURL == nil {
+					return
+				}
+				select {
+				case catalog <- struct{}{}:
+					go func() {
+						defer func() { <-catalog }()
+						c.serveCatalog(lease.ctx, b, a, req.Catalog)
+					}()
+				default:
+					// Do not stall task identity requests behind a download.
+				}
+				continue
+			}
+			if !cloudHash.MatchString(req.Request) {
 				return
 			}
 			result, err := c.gw.cloudMaterial(lease.ctx, b)

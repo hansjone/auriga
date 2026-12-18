@@ -128,7 +128,7 @@ export interface PanelContext {
   listInstalled?: () => Promise<unknown>;
   nativePluginManager?: NativePluginManager;
   resourceIdentity?: { tenantId: string; ownerId: string; instanceId: string };
-  catalogSession?: { ownerId: string; generation?: string };
+  catalogSession?: { ownerId: string; generation?: string; portal?: true };
   resourceDistributionAvailable?: boolean;
   memberResources?: {
     list: (signal: AbortSignal) => Promise<unknown>;

@@ -96,6 +96,74 @@ class CloudDshAuthorizationTest {
   }
 
   @Test
+  void personalMarketRefreshesOnlyTheLivePortalProjectionAndNeverTouchesIdle() {
+    var kv = mock(SessionKv.class);
+    var tokens = mock(TokenService.class);
+    var manager = new SessionManager(store, kv, tokens, clock, null, null);
+    var service =
+        new IamGrpcCloudDsh(
+            new CloudDshAuthorization(
+                store, manager, uac, permissions, new CredentialInstallationScope(tenant), clock),
+            grants);
+    var request =
+        CheckAccessRequest.newBuilder()
+            .setActor(portal)
+            .setTarget(target)
+            .setCatalogRevision(2)
+            .build();
+    var grant =
+        CloudGrant.newBuilder().setTarget(target).setRevision(2).setMemberId(account).build();
+    when(grants.check(portal, target)).thenReturn(grant);
+    session.put("authTime", now.minusSeconds(100).toString());
+    session.put("accessTokenExpiresAt", now.minusSeconds(1).toString());
+    var old = session.path("idleExpiresAt").asString();
+    var expiry = now.plusSeconds(120);
+    var issued = new TokenService.IssuedToken(Secrets.random(), expiry);
+    when(tokens.issueAccess(
+            eq(tenant),
+            eq(account),
+            eq("auriga"),
+            eq("user"),
+            eq("portal"),
+            eq(UUID.fromString(sid)),
+            isNull(),
+            any(),
+            isNull(),
+            eq("openid"),
+            eq("member"),
+            isNull(),
+            eq(Instant.parse(old))))
+        .thenReturn(issued);
+    as(
+        edge,
+        () -> {
+          service.checkAccess(request.toBuilder().clearCatalogRevision().build(), observer());
+          denied(
+              CommonErrors.FORBIDDEN,
+              () -> service.checkAccess(request.toBuilder().setActor(admin).build(), observer()));
+          denied(
+              CommonErrors.NOT_FOUND,
+              () ->
+                  service.checkAccess(
+                      request.toBuilder().setCatalogRevision(1).build(), observer()));
+          verifyNoInteractions(kv);
+          service.checkAccess(request, observer());
+          service.checkAccess(request, observer());
+          verify(kv)
+              .put(
+                  eq(session.path("cookieHash").asString()),
+                  argThat(
+                      p ->
+                          p.path("accessToken").asString().equals(issued.accessToken())
+                              && p.path("accessTokenExpiresAt").asString().equals(expiry.toString())
+                              && p.path("idleExpiresAt").asString().equals(old)));
+          assertEquals(old, session.path("idleExpiresAt").asString());
+          session.put("revoked", true);
+          denied(CommonErrors.UNAUTHENTICATED, () -> service.checkAccess(request, observer()));
+        });
+  }
+
+  @Test
   void onlyInternalEdgeCanDelegateTheInstalledTenant() {
     GrpcAuthorizationCheck.verify(List.of(grpc), Set.of());
     denied(CommonErrors.UNAUTHENTICATED, () -> TenantContext.run(tenant, () -> list(portal)));

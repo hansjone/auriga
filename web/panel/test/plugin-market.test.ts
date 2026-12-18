@@ -55,6 +55,127 @@ const filters = {
 };
 
 describe('plugin market', () => {
+  it.each([
+    'applying',
+    'applied',
+    'withdrawn',
+    'wrong-version',
+    'suspended',
+    'denied',
+  ])(
+    'resolves only the first installed plugin on an empty device (%s)',
+    async (mode) => {
+      vi.useFakeTimers();
+      const ownerId = 'member';
+      const query = { page: 1, pageSize: 12, search: '', sort: '' as const };
+      const pack = {
+        id: 'tool',
+        kind: 'plugin',
+        enabled: true,
+        name: 'Doc editor',
+        defaultVersionId: 'v1',
+        market,
+      };
+      const row = {
+        installationRevision: 1,
+        state: 'applied',
+        resource: {
+          identity: { kind: 'plugin', packageId: 'tool', versionId: 'v1' },
+        },
+      };
+      const native = {
+        id: 'plugin:@demo/editor',
+        kind: 'plugin',
+        name: '@demo/editor',
+        state: 'installed',
+        version: market.version,
+      };
+      const summary = {
+        id: mode === 'wrong-version' ? 'v2' : 'v1',
+        packageId: 'tool',
+        kind: 'plugin',
+        manifest: { kind: 'plugin', plugin: { packageName: native.name } },
+      };
+      let installed = false;
+      const host = vi.fn(async (path: string) => {
+        if (path.startsWith('catalog/packages?'))
+          return Response.json({
+            items: [pack, { ...pack, id: 'other' }],
+            total: 2,
+          });
+        if (path === 'catalog/packages/tool/versions/v1') {
+          if (mode === 'denied') return Response.json({}, { status: 403 });
+          if (mode === 'suspended')
+            await new Promise((resolve) => setTimeout(resolve, 500));
+          return mode === 'withdrawn'
+            ? Response.json({}, { status: 404 })
+            : Response.json(summary);
+        }
+        if (path === 'catalog/actions') {
+          installed = true;
+          return Response.json({
+            installation:
+              mode === 'applying' ? { ...row, state: 'applying' } : row,
+          });
+        }
+        if (path === 'catalog/plugin-progress')
+          return Response.json({ operation: null });
+        if (
+          path === 'catalog/installations' ||
+          path === 'catalog/local-inventory'
+        )
+          return Response.json({
+            identity: { ownerId },
+            items: installed ? [row] : [],
+            localResources: installed ? [native] : [],
+            localInventory: { plugins: 'available', skills: 'available' },
+          });
+        throw new Error(path);
+      });
+      const catalog = new DesktopCatalog(host, { ownerId });
+      const reads = () =>
+        host.mock.calls
+          .map(([path]) => path)
+          .filter((path) => path.includes('/versions/'));
+      try {
+        await catalog.refresh(undefined, query);
+        expect(catalog.pageFor(query)?.packages).toHaveLength(2);
+        expect(reads()).toEqual([]);
+        await catalog.act(
+          {
+            action: 'install',
+            packageId: 'tool',
+            versionId: 'v1',
+            revision: 0,
+          },
+          'plugin',
+        );
+        if (mode === 'suspended') {
+          await vi.advanceTimersByTimeAsync(10);
+          catalog.suspend();
+        }
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(catalog.stale).toBe(['denied', 'suspended'].includes(mode));
+        expect(catalog.isTrackingPlugin('tool')).toBe(false);
+        expect(catalog.snapshot?.installations.items).toEqual([row]);
+        expect(catalog.nativeInventory?.localResources).toEqual([native]);
+        expect(reads()).toEqual(['catalog/packages/tool/versions/v1']);
+        const expected = ['applying', 'applied'].includes(mode)
+          ? summary
+          : undefined;
+        expect(catalog.pageFor(query)?.summaries.get('tool')).toEqual(expected);
+        expect(catalog.snapshot?.market.plugin.summaries.get('tool')).toEqual(
+          expected,
+        );
+        expect(
+          host.mock.calls.filter(([path]) => path === 'catalog/actions'),
+        ).toHaveLength(1);
+      } finally {
+        catalog.dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
   it.each([false, true])(
     'tracks a queued failure after the action response is lost (%s)',
     async (lostResponse) => {

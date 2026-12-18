@@ -4,6 +4,8 @@ import { Readable } from 'node:stream';
 import { catalogRoutes, catalogService } from './broker-fixture.js';
 import { createResourceHandler } from './broker-fixture.js';
 import { catalogFixture } from './catalog-fixture.js';
+import { createPrivateSkills } from '../../src/resources/private-skills.js';
+import { parseStrictJson } from '../../src/resources/json.js';
 function response() {
   return {
     status: 0,
@@ -81,6 +83,140 @@ test('catalog mutations require native admission, runtime admission, same-origin
   await native(request(input), rejected);
   assert.equal(rejected.status, 401);
 });
+test('portal writes require the account and generation of the current worker', async (t) => {
+  const f = catalogFixture(t);
+  const ownerId = f.who.ownerId;
+  const generation = '8'.repeat(64);
+  f.runtime.catalogGeneration = () => generation;
+  f.runtime.catalogSession = { ownerId, generation };
+  let calls = 0;
+  const route = catalogRoutes({
+    ...f,
+    service: () => ({
+      apply: async () => {
+        calls++;
+        return { accepted: true };
+      },
+    }),
+  });
+  const input = {
+    packageId: f.packageId,
+    versionId: f.versionId,
+    action: 'install',
+    revision: 0,
+    key: 'portal-test',
+  };
+  for (const [owner, worker, status] of [
+    [undefined, undefined, 401],
+    [ownerId, undefined, 401],
+    [undefined, generation, 401],
+    [f.packageId, generation, 401],
+    [ownerId, '9'.repeat(64), 401],
+    [ownerId, generation, 202],
+  ]) {
+    const res = response();
+    await route(
+      request(input, {
+        'x-auriga-catalog-owner': owner,
+        'x-auriga-catalog-generation': worker,
+      }),
+      res,
+    );
+    assert.equal(res.status, status);
+  }
+  assert.equal(calls, 1);
+});
+
+test('portal diagnostics do not expect a desktop guardian or resource keys', async (t) => {
+  const f = catalogFixture(t);
+  f.runtime.catalogSession = {
+    ownerId: f.who.ownerId,
+    generation: '1'.repeat(64),
+  };
+  let reads = 0;
+  const service = catalogService({
+    ...f,
+    roots: async () => {
+      reads++;
+      throw new Error('unexpected roots');
+    },
+  });
+  const status = await service.doctor();
+  assert.equal(status.guardian, undefined);
+  assert.equal(status.trust, undefined);
+  await assert.rejects(service.repair('refresh_trust_and_sync'), {
+    code: 'common.forbidden',
+  });
+  assert.equal(reads, 0);
+});
+
+test('portal private edits stay in the member home and require its current worker', async (t) => {
+  const f = catalogFixture(t);
+  const original = process.env.DSH_HOME;
+  process.env.DSH_HOME = f.home;
+  t.after(() => {
+    if (original === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = original;
+  });
+  const name = 'personal-note';
+  const source =
+    '---\nname: personal-note\ndescription: "My note"\n---\nFirst\n';
+  const skills = createPrivateSkills({ home: f.home });
+  const { revision } = await skills.create(source);
+  const generation = 'a'.repeat(64);
+  f.runtime.catalogGeneration = () => generation;
+  const route = catalogRoutes({
+    ...f,
+    service: () => ({}),
+    fetchImpl: () => assert.fail('no platform request'),
+  });
+  async function call(body, status, gen = generation) {
+    const req = request(body, {
+      'x-auriga-catalog-owner': f.who.ownerId,
+      'x-auriga-catalog-generation': gen,
+    });
+    req.url = '/auriga/resources/catalog/private-skills';
+    const res = response();
+    await route(req, res);
+    assert.equal(res.status, status);
+    return JSON.parse(res.body);
+  }
+  const read = { action: 'read', name, enabled: true };
+  await call(read, 403);
+  f.runtime.catalogSession = { ownerId: f.who.ownerId, generation };
+  await call(read, 401, '9'.repeat(64));
+  await call({ ...read, home: f.home }, 400);
+  await call({ ...read, action: 'freeze', revision }, 400);
+  assert.deepEqual(await call(read, 200), { source, revision });
+  const updated = source + 'x'.repeat(70000);
+  const encoded = (obj) => Buffer.from(JSON.stringify(obj));
+  assert.throws(() => parseStrictJson(encoded({ source: updated })));
+  for (const value of [
+    { revision: updated },
+    { nested: { source: updated } },
+    { source: 'x'.repeat(262145) },
+  ])
+    assert.throws(() =>
+      parseStrictJson(encoded(value), false, undefined, true),
+    );
+  await call({ ...read, action: 'edit', source: updated, revision }, 200);
+  const next = await call(read, 200);
+  assert.equal(next.source, updated);
+  await call({ ...read, action: 'disable', revision }, 409);
+  await call({ ...read, action: 'disable', revision: next.revision }, 200);
+  const disabled = await call({ ...read, enabled: false }, 200);
+  await call(
+    { ...read, action: 'enable', enabled: false, revision: disabled.revision },
+    200,
+  );
+  const active = await call(read, 200);
+  await call({ ...read, action: 'remove', revision: active.revision }, 200);
+  assert.equal(
+    (await skills.list()).some((s) => s.name === name),
+    false,
+  );
+});
+
 test('catalog readers allow plugin/skill with native access token, rejecting arbitrary query and download paths', async (t) => {
   const f = catalogFixture(t);
   let calls = 0;

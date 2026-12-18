@@ -170,6 +170,10 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 			}
 		}
 		headers.Set("Cookie", auth.Cookie)
+		if binding.cloud.audience == "portal" && strings.HasPrefix(path, "/auriga/resources/catalog/") {
+			entry, _ := r.Context().Value(accessEntryKey{}).(accessEntry)
+			entry.cloudCatalog.forward(headers, r, strings.TrimPrefix(path, "/auriga/resources/catalog/"), entry.catalogWriteMarker, binding.AccountID)
+		}
 		if r.Header.Get("Origin") != "" {
 			headers.Set("Origin", native.String())
 		}

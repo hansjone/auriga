@@ -38,6 +38,19 @@ func cloudBody(r *http.Request, allowed ...string) (map[string]json.RawMessage, 
 	if err != nil || len(raw) > 4096 {
 		return nil, errCloudRequest
 	}
+	fields, err := cloudObject(raw)
+	if err != nil || len(fields) != len(allowed) {
+		return nil, errCloudRequest
+	}
+	for _, k := range allowed {
+		if fields[k] == nil {
+			return nil, errCloudRequest
+		}
+	}
+	return fields, nil
+}
+
+func cloudObject(raw []byte) (map[string]json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil, errCloudRequest
@@ -55,13 +68,8 @@ func cloudBody(r *http.Request, allowed ...string) (map[string]json.RawMessage, 
 		}
 		fields[key] = value
 	}
-	if tok, err := d.Token(); err != nil || tok != json.Delim('}') || len(fields) != len(allowed) || d.Decode(new(any)) != io.EOF {
+	if tok, err := d.Token(); err != nil || tok != json.Delim('}') || d.Decode(new(any)) != io.EOF {
 		return nil, errCloudRequest
-	}
-	for _, k := range allowed {
-		if fields[k] == nil {
-			return nil, errCloudRequest
-		}
 	}
 	return fields, nil
 }

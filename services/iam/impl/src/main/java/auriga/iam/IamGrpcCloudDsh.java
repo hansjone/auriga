@@ -30,8 +30,7 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
   @AuthenticatedOnly
   public void checkAccess(
       CheckAccessRequest request, StreamObserver<CheckAccessResponse> observer) {
-    var actor = request.getActor();
-    var grant = auth.read(actor, () -> grants.check(actor, request.getTarget()));
+    var grant = auth.check(request, grants);
     observer.onNext(CheckAccessResponse.newBuilder().setGrant(grant).build());
     observer.onCompleted();
   }

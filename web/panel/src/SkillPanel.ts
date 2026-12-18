@@ -157,6 +157,12 @@ export class SkillPanel {
   #skillInstallRequest?: string;
   #noticeText = '';
   #noticeTimer?: ReturnType<typeof setTimeout>;
+  get #refreshNotice() {
+    return this.#text(
+      '刷新页面以更新会话技能。',
+      'Reload to update skills in chat.',
+    );
+  }
   get #notice() {
     return this.#noticeText;
   }
@@ -164,7 +170,11 @@ export class SkillPanel {
     clearTimeout(this.#noticeTimer);
     this.#noticeTimer = undefined;
     this.#noticeText = this.#paused && !this.#confirmation ? '' : message;
-    if (this.#noticeText && !this.#confirmation)
+    if (
+      this.#noticeText &&
+      !this.#confirmation &&
+      this.#noticeText !== this.#refreshNotice
+    )
       this.#noticeTimer = setTimeout(() => this.#dismissNotice(), 4500);
   }
   #dismissNotice() {
@@ -887,16 +897,20 @@ export class SkillPanel {
             this.#text('运行环境', 'Environment'),
             `${d.environment?.platform ?? '-'} · ${d.environment?.localPathOk ? this.#text('路径正常', 'Path OK') : this.#text('路径受限', 'Path restricted')}`,
           ],
-          [
-            this.#text('信任根', 'Trust roots'),
-            d.trust?.loaded
-              ? `release=${(d.trust.releaseKids ?? []).length}, revocation=${(d.trust.revocationKids ?? []).length}`
-              : (d.trust?.reason ?? this.#text('未加载', 'Not loaded')),
-          ],
-          [
-            this.#text('守护进程与租约', 'Guardian & lease'),
-            `${d.guardian?.state ?? 'unavailable'} · ${leaseText}`,
-          ],
+          ...(this.context.catalogSession?.portal
+            ? []
+            : ([
+                [
+                  this.#text('信任根', 'Trust roots'),
+                  d.trust?.loaded
+                    ? `release=${(d.trust.releaseKids ?? []).length}, revocation=${(d.trust.revocationKids ?? []).length}`
+                    : (d.trust?.reason ?? this.#text('未加载', 'Not loaded')),
+                ],
+                [
+                  this.#text('守护进程与租约', 'Guardian & lease'),
+                  `${d.guardian?.state ?? 'unavailable'} · ${leaseText}`,
+                ],
+              ] as [string, string][])),
           [this.#text('宿主锁状态', 'Host lock'), lockText],
           [
             this.#text('孤儿与失败项', 'Orphans & failures'),
@@ -914,6 +928,11 @@ export class SkillPanel {
         'clean_orphans',
         'clear_stale_failures',
       ] as ResourceRepairAction[]) {
+        if (
+          this.context.catalogSession?.portal &&
+          act === 'refresh_trust_and_sync'
+        )
+          continue;
         const b = this.#button(this.#repairActionLabel(act), () => {
           void this.#triggerRepair(act);
         });
@@ -975,7 +994,7 @@ export class SkillPanel {
       if (!tracked) continue;
       const phases: Record<string, [string, string]> = {
         downloading: ['下载插件包', 'Downloading'],
-        verifying: ['校验签名', 'Verifying'],
+        verifying: ['校验内容', 'Verifying content'],
         installing_dependencies: ['安装依赖', 'Installing dependencies'],
         checking_installation: ['确认加载', 'Checking installation'],
         enabling: ['启用插件', 'Enabling'],
@@ -1634,15 +1653,23 @@ export class SkillPanel {
             .join('；');
         return;
       }
-      // Skill installation/activation progress and restart choices are shown
-      // on the affected resource, not repeated in a page-wide receipt.
+      // The web host caches slash completions across sessions. Leave drafts
+      // intact until the user chooses to reload the page.
       if (
+        kind === 'skill' &&
+        this.context.catalogSession?.portal &&
+        ['applied', 'pending_restart', 'disabled', 'removed'].includes(
+          result.installation?.state,
+        )
+      )
+        this.#notice = this.#refreshNotice;
+      else if (
         !(kind === 'plugin' && this.desktop) &&
         !(kind === 'skill' && ['install', 'enable'].includes(action))
       )
         this.#notice = this.#text(
-          '已接受请求，等待实际安装回报。关闭或卸载后请新建会话。',
-          'Request accepted; waiting for observed installation. Start a new session after disabling or removing.',
+          '等待安装结果。停用或卸载后请新建会话。',
+          'Waiting for results. Start a new chat after disabling or removing.',
         );
       if (!this.desktop && result.installation) {
         this.#replaceRows([
@@ -3158,7 +3185,14 @@ export class SkillPanel {
     close.type = 'button';
     close.setAttribute('aria-label', this.#text('关闭提示', 'Dismiss notice'));
     close.onclick = () => this.#dismissNotice();
-    notice.append(status, close);
+    notice.append(status);
+    if (this.#notice === this.#refreshNotice)
+      notice.append(
+        this.#button(this.#text('刷新页面', 'Reload page'), () =>
+          window.location.reload(),
+        ),
+      );
+    notice.append(close);
     this.root.append(notice);
   }
 
@@ -4147,9 +4181,8 @@ export class SkillPanel {
     const fields: [string, string][] = [
       [this.#text('内容摘要', 'Content digest'), version.digest ?? '—'],
       [
-        this.#text('签名', 'Signature'),
-        version.resourceEnvelope?.signature?.kid ??
-          this.#text('安装时核验签名', 'Verified during installation'),
+        this.#text('签名密钥编号', 'Signing key ID'),
+        version.resourceEnvelope?.signature?.kid ?? '—',
       ],
     ];
     if (version.manifest.license)
@@ -4462,6 +4495,10 @@ export class SkillPanel {
   }
 
   async #settingsSkillsRequest(body?: Record<string, unknown>) {
+    // A cloud client may be mounted below /i/<id>/. Use its scoped fetch and
+    // the very same account/generation fence as an install.
+    if (this.context.catalogSession?.portal)
+      return this.#request('private-skills', body);
     const pageFetch = globalThis.fetch?.bind(globalThis);
     if (!pageFetch) throw new Error('settings_unavailable');
     const response = await pageFetch('/auriga/settings/skills', {
@@ -4551,12 +4588,14 @@ export class SkillPanel {
             name: item.name,
             enabled,
           });
+          const source = data.files?.['SKILL.md'] ?? data.source;
+          if (typeof source !== 'string' || !source) throw new Error('invalid');
           this.privateSubmit = undefined;
           this.#privateEditor = {
             name: item.name,
             enabled,
             revision: data.revision,
-            source: String(data.source ?? ''),
+            source,
           };
           this.render();
         } catch {
@@ -4692,7 +4731,9 @@ export class SkillPanel {
     );
     removeBtn.className = 'secondary resource-card-action';
 
-    actions.append(editBtn, publishBtn, toggleBtn, removeBtn);
+    actions.append(editBtn);
+    if (!this.context.catalogSession?.portal) actions.append(publishBtn);
+    actions.append(toggleBtn, removeBtn);
   }
 
   #renderPrivateSkillEditor(): HTMLElement {

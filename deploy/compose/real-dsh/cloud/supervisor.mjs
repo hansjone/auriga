@@ -42,8 +42,8 @@ export function controller(start, shutdown) {
       if (grant.worker === worker) release(grant);
     if (!worker.member && !closing) shutdown();
   }
-  function create(member) {
-    const entry = startWorker(start, member, onExit);
+  function create(member, catalog = false) {
+    const entry = startWorker(start, member, onExit, catalog);
     workers.set(member, entry);
     const clear = () => {
       if (workers.get(member) === entry) workers.delete(member);
@@ -87,7 +87,7 @@ export function controller(start, shutdown) {
         await worker.stop();
       }
       if (closing || !grant.active) throw new Error();
-      if (member) worker = await create(member);
+      if (member) worker = await create(member, actor.catalog);
       grant.worker = worker;
       if (member) worker.grant = grant;
       if (!grant.active || closing) {
@@ -97,6 +97,7 @@ export function controller(start, shutdown) {
       await worker.ready;
       if (!grant.active || closing || !worker.cookie) throw new Error();
       send(socket, { ready: true });
+      grant.ready = true;
     } catch (error) {
       release(grant);
       throw error;
@@ -135,6 +136,17 @@ export function controller(start, shutdown) {
       );
     },
     handle(actor, socket) {
+      if (actor.operation === 'CATALOG') {
+        const grant = grants.get(grantID(actor));
+        if (
+          closing ||
+          actor.audience !== 'portal' ||
+          !grant?.ready ||
+          !grant.worker?.catalog
+        )
+          throw new Error('Catalog lease unavailable');
+        return grant.worker.catalog.attach(actor.nonce, grant, socket);
+      }
       return actor.operation === 'LEASE'
         ? acquire(actor, socket)
         : proxy(actor, socket);
@@ -160,8 +172,12 @@ export async function supervise(start) {
       send(socket, { ...site, challenge, keys: keys.map((k) => k.x) });
       frames(
         socket,
-        ({ proof }) => {
+        ({ proof, catalog }) => {
           const actor = authenticate(proof, site, challenge, keys);
+          actor.catalog =
+            catalog === 'v1' &&
+            actor.operation === 'LEASE' &&
+            actor.audience === 'portal';
           socket.setTimeout(0);
           return admitted.handle(actor, socket);
         },

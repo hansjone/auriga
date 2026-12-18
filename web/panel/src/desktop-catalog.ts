@@ -487,6 +487,26 @@ const versionCacheMaxAge = 300_000;
 const marketCacheLimit = 24;
 const versionCacheLimit = 64;
 
+function kindListing(page: MarketPage, kind: Kind): Listing {
+  const packages = page.packages.filter((pack) => pack.kind === kind);
+  const summaries = new Map<string, SkillVersion>();
+  for (const { id } of packages) {
+    const summary = page.summaries.get(id);
+    if (summary) summaries.set(id, summary);
+  }
+  return { packages, summaries };
+}
+
+function kindPage(page: MarketPage, query: MarketListQuery): MarketPage {
+  const listing = kindListing(page, query.kind!);
+  return {
+    ...listing,
+    total: listing.packages.length,
+    query,
+    requestedPage: query.page,
+  };
+}
+
 function sameCatalogValue(a: unknown, b: unknown) {
   const encode = (value: unknown) =>
     JSON.stringify(value, (_key, item) =>
@@ -631,21 +651,7 @@ export class DesktopCatalog {
         (allowExpired || now - allEntry.at < marketCacheMaxAge) &&
         allEntry.page.total <= allEntry.page.packages.length
       ) {
-        const packages = allEntry.page.packages.filter(
-          (pack) => pack.kind === query.kind,
-        );
-        const summaries = new Map<string, SkillVersion>();
-        for (const pack of packages) {
-          const summary = allEntry.page.summaries.get(pack.id);
-          if (summary) summaries.set(pack.id, summary);
-        }
-        const derived: MarketPage = {
-          packages,
-          summaries,
-          total: packages.length,
-          query,
-          requestedPage: query.page,
-        };
+        const derived = kindPage(allEntry.page, query);
         this.#rememberPage(derived, allEntry.at);
         return derived;
       }
@@ -690,14 +696,7 @@ export class DesktopCatalog {
       !base.categoryOptions &&
       base.total === base.packages.length
     ) {
-      const packages = base.packages.filter((pack) => pack.kind === query.kind);
-      nav.page = {
-        packages,
-        summaries: new Map(),
-        total: packages.length,
-        query,
-        requestedPage: 1,
-      };
+      nav.page = kindPage(base, query);
       return;
     }
     const signal = AbortSignal.any([
@@ -767,6 +766,11 @@ export class DesktopCatalog {
   #lifetime = new AbortController();
   #suspended = false;
   #session = new AbortController();
+  #sessionSignal(extra?: AbortSignal) {
+    const signals = [this.#lifetime.signal, this.#session.signal];
+    if (extra) signals.push(extra);
+    return AbortSignal.any(signals);
+  }
   #progressTimer?: ReturnType<typeof setTimeout>;
   #installationPoll = false;
   #pollUntil = 0;
@@ -975,8 +979,8 @@ export class DesktopCatalog {
 
   #readPluginSelection(installations: InstallationSnapshot) {
     const matches = (selection?: Action) =>
-      !!selection &&
-      installations.items.some(
+      selection &&
+      installations.items.find(
         (row) =>
           row.resource.identity.packageId === selection.packageId &&
           row.resource.identity.versionId === selection.versionId &&
@@ -986,10 +990,71 @@ export class DesktopCatalog {
     // Clear only the request that the authoritative row settles. A success for
     // a later plugin must not drop an earlier uncertain install's idempotency key.
     for (const [id, selection] of [...this.#pendingPlugins.entries()]) {
-      if (matches(selection)) this.#pendingPlugins.delete(id);
+      const settled = matches(selection);
+      if (!settled) continue;
+      this.#pendingPlugins.delete(id);
+      if (
+        settled.state === 'applied' &&
+        settled.resource.identity.kind === 'plugin'
+      )
+        void this.#resolveInstalledPlugin(selection);
     }
     if (matches(this.#releasedPluginRequest))
       this.#releasedPluginRequest = undefined;
+  }
+
+  // An empty device needs no manifest reads when listing the market. Its first
+  // install can make the npm identity necessary without another list refresh.
+  async #resolveInstalledPlugin(selection: Action) {
+    const listing = this.snapshot?.market.plugin;
+    const pack = listing?.packages.find(
+      (item) => item.id === selection.packageId,
+    );
+    if (
+      !pack?.market ||
+      pack.packageName ||
+      pack.market.packageName ||
+      marketVersionId(pack) !== selection.versionId ||
+      listing?.summaries.has(pack.id)
+    )
+      return;
+    const signal = this.#sessionSignal();
+    try {
+      const resolved = await this.#summaries([pack], signal, true);
+      const current = this.snapshot;
+      const plugin = current?.market.plugin;
+      if (
+        signal.aborted ||
+        this.stale ||
+        !current ||
+        !plugin ||
+        !resolved.size ||
+        !plugin.packages.includes(pack) ||
+        plugin.summaries.has(pack.id)
+      )
+        return;
+      const page = current.marketPage;
+      // A lost action response can leave cached pages from before the install.
+      this.#marketPages.clear();
+      this.snapshot = {
+        ...current,
+        market: {
+          ...current.market,
+          plugin: {
+            ...plugin,
+            summaries: new Map([...plugin.summaries, ...resolved]),
+          },
+        },
+        marketPage: page?.packages.includes(pack)
+          ? { ...page, summaries: new Map([...page.summaries, ...resolved]) }
+          : page,
+      };
+      this.#emit();
+    } catch (error) {
+      // A missing manifest cannot undo the authoritative receipt or retry a write.
+      if (!signal.aborted && isCatalogAccessError(error))
+        this.rejectAccess(error);
+    }
   }
 
   #skillPollUntil = 0;
@@ -1012,10 +1077,7 @@ export class DesktopCatalog {
 
   #scheduleSkillPoll() {
     if (!this.#skillPollUntil) return;
-    const signal = AbortSignal.any([
-      this.#lifetime.signal,
-      this.#session.signal,
-    ]);
+    const signal = this.#sessionSignal();
     const remaining = this.#skillPollUntil - Date.now();
     if (signal.aborted || !this.#waitingForSkill || remaining <= 0) {
       this.#stopSkillPoll();
@@ -1059,10 +1121,7 @@ export class DesktopCatalog {
   }
 
   #schedulePluginPoll() {
-    const signal = AbortSignal.any([
-      this.#lifetime.signal,
-      this.#session.signal,
-    ]);
+    const signal = this.#sessionSignal();
     if (
       this.#progressTimer ||
       signal.aborted ||
@@ -1211,9 +1270,7 @@ export class DesktopCatalog {
     snapshotId: string,
     signal?: AbortSignal,
   ): Promise<{ items: Array<{ id: string; name: string }> }> {
-    const merged = signal
-      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
-      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
+    const merged = this.#sessionSignal(signal);
     return (await catalogRequest(
       this.fetch,
       'submission-targets',
@@ -1236,9 +1293,7 @@ export class DesktopCatalog {
     },
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    const merged = signal
-      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
-      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
+    const merged = this.#sessionSignal(signal);
     const result = (await catalogRequest(
       this.fetch,
       'submissions',
@@ -1252,9 +1307,7 @@ export class DesktopCatalog {
   }
 
   async fetchDoctor(signal?: AbortSignal): Promise<Record<string, unknown>> {
-    const merged = signal
-      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
-      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
+    const merged = this.#sessionSignal(signal);
     return (await this.get('doctor', merged)) as Record<string, unknown>;
   }
 
@@ -1266,9 +1319,7 @@ export class DesktopCatalog {
       | 'clear_stale_failures',
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
-    const merged = signal
-      ? AbortSignal.any([this.#lifetime.signal, this.#session.signal, signal])
-      : AbortSignal.any([this.#lifetime.signal, this.#session.signal]);
+    const merged = this.#sessionSignal(signal);
     const result = (await catalogRequest(
       this.fetch,
       'repair',
@@ -1341,10 +1392,7 @@ export class DesktopCatalog {
 
   async #readNativeInventory(force = false) {
     // Native discovery outlives an individual cloud read, but never its session.
-    const signal = AbortSignal.any([
-      this.#lifetime.signal,
-      this.#session.signal,
-    ]);
+    const signal = this.#sessionSignal();
     const read = ++this.#nativeRead;
     const epoch = this.#inventoryEpoch;
     try {
@@ -1799,22 +1847,15 @@ export class DesktopCatalog {
           !sameCatalogValue(this.versions.get(current.id), details)
         )
           this.versions.set(current.id, details);
-        const byKind = (kind: Kind): Listing => ({
-          packages: marketPage.packages.filter((pack) => pack.kind === kind),
-          summaries: new Map(
-            [...marketPage.summaries].filter(([id]) =>
-              marketPage.packages.some(
-                (pack) => pack.id === id && pack.kind === kind,
-              ),
-            ),
-          ),
-        });
         const shouldClearVersions = force || this.stale;
         if (force || this.stale) this.#marketPages.clear();
         if (!cached) this.#rememberPage(marketPage);
         this.stale = false;
         const next = {
-          market: { plugin: byKind('plugin'), skill: byKind('skill') },
+          market: {
+            plugin: kindListing(marketPage, 'plugin'),
+            skill: kindListing(marketPage, 'skill'),
+          },
           marketPage,
           installations,
         };
@@ -2037,11 +2078,7 @@ export class DesktopCatalog {
       return existing;
     if (this.stale || this.#suspended) throw new Error('unavailable');
     const current = this.snapshot?.market;
-    const active = AbortSignal.any([
-      signal,
-      this.#lifetime.signal,
-      this.#session.signal,
-    ]);
+    const active = this.#sessionSignal(signal);
     const result = await this.#readVersions(pack, active, cursor).finally(
       () => {
         active.throwIfAborted();
@@ -2198,10 +2235,7 @@ export class DesktopCatalog {
   }
 
   private async mutate<T>(work: (signal: AbortSignal) => Promise<T>) {
-    const signal = AbortSignal.any([
-      this.#lifetime.signal,
-      this.#session.signal,
-    ]);
+    const signal = this.#sessionSignal();
     if (this.#suspended || this.mutating || signal.aborted)
       throw new Error('unavailable');
     if (this.syncReason === 'host_busy' || (this.stale && this.#busyNative))

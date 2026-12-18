@@ -1,5 +1,6 @@
 /* global Headers, FormData */
 import { dispatchResource } from './broker-dispatch.js';
+import { hasPortalCatalog, portalCatalogRequest } from './portal-catalog.js';
 import { parseStrictJson } from './json.js';
 
 /** Race an async broker/runtime call against an optional AbortSignal without leaking listeners.
@@ -60,6 +61,8 @@ export async function resourceRequest(runtime, path, options = {}) {
   )
     fail();
   const url = new URL(path, 'https://local.invalid');
+  if (hasPortalCatalog(runtime))
+    return portalCatalogRequest(runtime, path, options);
   const method = (options.method ?? 'GET').toLowerCase();
   const matches = [];
   for (const operation of runtime.operations ?? []) {

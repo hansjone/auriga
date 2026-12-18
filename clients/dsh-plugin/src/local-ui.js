@@ -4,10 +4,11 @@ import { PROTOCOL_VERSION } from './managed/protocol.js';
 
 /**
  * Local packaged UI only. It grants no Auriga identity, resource transport or session.
- * @param {{ mode: 'standalone' | 'connect', memberResourcesAvailable?:boolean, auth: { requestRejection(req: object): number | undefined }, runtime?: {status(req: object): {connected: boolean, connection?:object}} }} options
+ * @param {{ mode: 'standalone' | 'connect', memberResourcesAvailable?:boolean, portalCatalog?:{ownerId?:string,generation:string}, auth: { requestRejection(req: object): number | undefined }, runtime?: {status(req: object): {connected: boolean, connection?:object}} }} options
  */
 export function createLocalSurfaceHandler({
   mode,
+  portalCatalog,
   auth,
   runtime,
   memberResourcesAvailable = false,
@@ -68,6 +69,9 @@ export function createLocalSurfaceHandler({
             ? {
                 cloudEntry:
                   process.env.AURIGA_CLOUD_MEMBER === '1' ? 'portal' : 'admin',
+                ...(process.env.AURIGA_CLOUD_MEMBER === '1' && portalCatalog
+                  ? { portalCatalog }
+                  : {}),
               }
             : {}),
           status: status

@@ -289,25 +289,93 @@ export function catalogApi({
     /** @param {any} row */
     async download(row) {
       requireSchema('UnifiedInstallation', row);
-      const { value: ticket } = await request(
-        base + '/member/download-tickets',
-        {
-          body: {
-            clientId: who.hostId,
-            identity: row.resource.identity,
-            installationRevision: row.installationRevision,
-          },
-          etag: '"' + row.installationRevision + '"',
-        },
-      );
+      const selected = row.resource;
+      const body = {
+        clientId: who.hostId,
+        identity: selected.identity,
+        installationRevision: row.installationRevision,
+      };
+      const etag = '"' + row.installationRevision + '"';
+      const canRenew =
+        runtime.catalogSession &&
+        selected.identity.kind === 'skill' &&
+        desiredState(selected) === 'ENABLED';
+      let ticket;
+      let renew =
+        canRenew && Date.parse(selected.lease.expiresAt) <= Date.now() + 30000;
+      if (!renew) {
+        try {
+          ticket = (
+            await request(base + '/member/download-tickets', { body, etag })
+          ).value;
+        } catch (error) {
+          // An expired server lease can precede the local clock. Renew once,
+          // using the existing package and revision, never selecting latest.
+          if (
+            !canRenew ||
+            /** @type {any} */ (error).code !== 'common.not_found'
+          )
+            throw error;
+          renew = true;
+        }
+      }
+      if (renew) {
+        ticket = (
+          await request(base + '/member/renewals', {
+            body: {
+              ...body,
+              selectionRevision: row.selectionRevision,
+              releaseSequence: selected.releaseSequence,
+            },
+            etag,
+          })
+        ).value;
+      }
       requireSchema('UnifiedDownloadTicket', ticket);
+      const expected = renew
+        ? {
+            ...selected,
+            envelope: ticket.resource.envelope,
+            lease: ticket.resource.lease,
+          }
+        : selected;
+      // CatalogDelivery.refreshDowngrade re-signs the same authorization
+      // on a ticket copy. The selection keeps the original time and signature.
+      // Compare every other field, particularly subject, target and grant ID.
+      const granted = selected.downgradeAuthorization;
+      const issued = ticket.resource.downgradeAuthorization;
+      let comparable = ticket.resource;
+      if (
+        canRenew &&
+        granted &&
+        issued &&
+        Date.parse(issued.issuedAt) >= Date.parse(granted.issuedAt) &&
+        Date.parse(issued.expiresAt) >= Date.parse(granted.expiresAt) &&
+        Date.parse(issued.expiresAt) > Date.parse(issued.issuedAt)
+      ) {
+        comparable = {
+          ...ticket.resource,
+          downgradeAuthorization: {
+            ...issued,
+            issuedAt: granted.issuedAt,
+            expiresAt: granted.expiresAt,
+            signature: granted.signature,
+          },
+        };
+      }
       if (
         ticket.clientId !== who.hostId ||
-        canonicalize(ticket.resource) !== canonicalize(row.resource) ||
+        canonicalize(comparable) !== canonicalize(expected) ||
+        (renew &&
+          (ticket.resource.lease.revocationRevision <
+            selected.lease.revocationRevision ||
+            ticket.resource.envelope.statement.name !==
+              selected.envelope.statement.name)) ||
         Date.parse(ticket.expiresAt) <= Date.now() ||
         Date.parse(ticket.expiresAt) > Date.now() + 300000
       )
         refuse('resource.signature_invalid');
+      if (renew) row.resource = expected;
       const ref = ticket.resource,
         id = ref.identity;
       if (

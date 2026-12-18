@@ -11,8 +11,40 @@ import {
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { frames, send } from './channel.mjs';
+import { catalogRelay } from './catalog.mjs';
 
 const base = '/home/dsh/maintenance';
+
+// The provider name is part of the desktop installation receipt protocol.
+// Its root is local to this member, never the maintenance or another user's HOME.
+export function workerPatch(home, port) {
+  const template = readFileSync(
+    new URL('./web.patch.yml', import.meta.url),
+    'utf8',
+  );
+  if (home === base) return template;
+  if (
+    !/^\/home\/dsh\/members\/[a-f0-9-]{36}$/.test(home) ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  )
+    throw new Error('Invalid member patch');
+  return (
+    template.replaceAll(base, home).replace('port: 7860', 'port: ' + port) +
+    `
+- insert:
+    - id: auriga-shared-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: auriga-shared
+        includeDefaultRoots: false
+        customSkillDirs:
+          - ${home}/.dsh/auriga/skills-active/current
+        watch: true
+`
+  );
+}
 async function localPort() {
   const probe = createServer((s) => s.destroy());
   probe.listen(0, '127.0.0.1');
@@ -22,7 +54,7 @@ async function localPort() {
   return port;
 }
 
-export async function startWorker(start, member, exit) {
+export async function startWorker(start, member, exit, catalog = false) {
   const port = member ? await localPort() : 7860;
   let home = base;
   if (member) {
@@ -32,10 +64,6 @@ export async function startWorker(start, member, exit) {
       throw new Error('Invalid member home');
     home = members + '/' + member;
   }
-  const template = readFileSync(
-    new URL('./web.patch.yml', import.meta.url),
-    'utf8',
-  );
   const dir = mkdtempSync('/tmp/auriga-');
   const patch = dir + '/web.patch.yml',
     channel = dir + '/control.sock';
@@ -64,6 +92,8 @@ export async function startWorker(start, member, exit) {
     },
     grant: null,
   };
+  const market = dir + '/market.sock';
+  if (member && catalog) worker.catalog = catalogRelay(worker, market, fail);
   const ipc = createServer((client) => {
     client.on('error', () => client.destroy());
     if (closed || control) return client.destroy();
@@ -121,6 +151,7 @@ export async function startWorker(start, member, exit) {
     clearTimeout(readyTimer);
     waiting.reject(new Error('Cloud client unavailable'));
     control?.destroy();
+    worker.catalog?.close();
     ipc.close();
     exit(worker);
     if (!child?.pid || ended) cleanup();
@@ -142,19 +173,18 @@ export async function startWorker(start, member, exit) {
     stopped.resolve();
   }
   try {
-    writeFileSync(
-      patch,
-      template.replaceAll(base, home).replace('port: 7860', 'port: ' + port),
-      { flag: 'wx', mode: 0o600 },
-    );
+    writeFileSync(patch, workerPatch(home, port), { flag: 'wx', mode: 0o600 });
     ipc.listen(channel);
     await once(ipc, 'listening');
     ipc.on('error', fail);
     chmodSync(channel, 0o600);
+    await worker.catalog?.listen();
     child = start(home, patch, {
       AURIGA_CLOUD_CHANNEL: channel,
       AURIGA_CLOUD_PORT: String(port),
       AURIGA_CLOUD_MEMBER: member ? '1' : '0',
+      AURIGA_CLOUD_MARKET: worker.catalog ? market : '',
+      AURIGA_CLOUD_OWNER: member || '',
     });
     child.once('error', fail);
     child.once('exit', () => {

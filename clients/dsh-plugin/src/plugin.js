@@ -21,6 +21,7 @@ import { installShellUi } from './shell/host.js';
 import { installNetworkDiagnosticSink } from './network/diagnostics.js';
 import { installObservability, logEvent } from './observability/index.js';
 import { installResourceChannel } from './resources/channel.js';
+import { portalCatalog } from './resources/portal-catalog.js';
 import { installBundledSkill } from './resources/bundled-skill.js';
 import { createMemberRoutes } from './resources/member-routes.js';
 import { createLocalUacIdentity } from './local/uac/session.js';
@@ -44,6 +45,7 @@ export async function apply(ctx, config) {
   installNetworkDiagnosticSink(ctx);
   installObservability(ctx);
   const mode = selectMode();
+  const market = mode === 'managed' ? undefined : portalCatalog();
   let binding, profileOwner, memberResources, managedRuntime, localUac, desktop;
   const proxyController =
     mode === 'managed'
@@ -182,9 +184,9 @@ export async function apply(ctx, config) {
       installBundledSkill(ctx, 'auriga-messaging');
       installBundledSkill(ctx, 'auriga-mail');
       installResourceChannel(ctx, {
-        desktopSubmission: true,
+        desktopSubmission: !market,
         auth: admission.nativeAuth,
-        current: () => current()?.runtime,
+        current: () => market ?? current()?.runtime,
         memberHandler: (runtime, req, res) =>
           memberResources
             ? memberResources.handle(runtime, req, res)
@@ -236,9 +238,10 @@ export async function apply(ctx, config) {
             path: '/auriga',
             handler(req, res) {
               return createLocalSurfaceHandler({
-                mode: configured ? 'connect' : 'standalone',
+                mode: configured || market ? 'connect' : 'standalone',
+                portalCatalog: market?.catalogSession,
                 // Capability is registered before profile initialization; readiness is reported by its route.
-                memberResourcesAvailable: configured,
+                memberResourcesAvailable: configured && !market,
                 auth: admission?.nativeAuth ?? ctx.connection,
                 ...(configured ? { runtime: gate } : {}),
               })(req, res);

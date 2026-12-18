@@ -131,6 +131,15 @@ public final class SessionManager implements Sessions {
     return tokens;
   }
 
+  // A locked portal session and its exact grant were checked by CloudDshAuthorization.
+  // Refresh only the Edge projection. Background inventory must not extend idle expiry.
+  void refreshCatalogProjection(ObjectNode row) {
+    if (!clock
+        .instant()
+        .plusSeconds(60)
+        .isBefore(Instant.parse(row.path("accessTokenExpiresAt").asString()))) refresh(row);
+  }
+
   private void refresh(ObjectNode row) {
     Instant absolute = Instant.parse(row.path("expiresAt").asString());
     Instant idle = Instant.parse(row.path("idleExpiresAt").asString());

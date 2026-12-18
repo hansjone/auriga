@@ -151,6 +151,115 @@ async function render(
 const desktopOwner = { ownerId: id(3), tenantId: id(1) };
 const availableInventory = { plugins: 'available', skills: 'available' };
 
+it('edits a portal skill using the member channel without offering publication', async () => {
+  const f = fixture('skill');
+  const direct = vi.fn();
+  vi.stubGlobal('fetch', direct);
+  const session = {
+    ownerId: desktopOwner.ownerId,
+    generation: 'a'.repeat(64),
+    portal: true as const,
+  };
+  const native = {
+    localInventory: availableInventory,
+    localResources: [
+      {
+        id: 'skill:note',
+        name: 'note',
+        kind: 'skill',
+        state: 'installed',
+        provider: 'private',
+      },
+    ],
+  };
+  const calls: unknown[] = [];
+  const w = await render(
+    'skill',
+    async (path, init) => {
+      if (path === 'catalog/local-inventory') return json(native);
+      if (path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [], ...native });
+      if (path === 'catalog/private-skills') {
+        const headers = new Headers(init?.headers);
+        calls.push([
+          headers.get('x-auriga-catalog-owner'),
+          headers.get('x-auriga-catalog-generation'),
+          JSON.parse(String(init?.body)),
+        ]);
+        return json({ revision: 'one', source: 'Example' });
+      }
+      if (path === 'catalog/doctor')
+        return json({ environment: { platform: 'linux', localPathOk: true } });
+      return f.fetch(path, init);
+    },
+    { catalogSession: session },
+  );
+  await click(w, 'My resources');
+  expect(w.text()).not.toContain('Publish');
+  await click(w, 'Diagnostics');
+  const doctor = w.get('.resource-doctor-panel');
+  expect(doctor.text()).toContain('linux');
+  expect(doctor.text()).not.toMatch(
+    /Trust roots|Guardian & lease|Refresh trust/,
+  );
+  await click(w, 'Diagnostics');
+  await click(w, 'Edit');
+  expect(w.get('.resource-private-editor textarea').element.value).toBe(
+    'Example',
+  );
+  expect(calls).toEqual([
+    [
+      session.ownerId,
+      session.generation,
+      { action: 'read', name: 'note', enabled: true },
+    ],
+  ]);
+  expect(direct).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  'only opens an editor with the actual private SKILL.md (present=%s)',
+  async (present) => {
+    const f = fixture('skill');
+    const native = {
+      localInventory: availableInventory,
+      localResources: [
+        {
+          id: 'skill:local',
+          name: 'local',
+          kind: 'skill',
+          state: 'installed',
+          provider: 'private',
+        },
+      ],
+    };
+    vi.stubGlobal('fetch', async () =>
+      json({
+        revision: 'one',
+        files: present ? { 'SKILL.md': 'Original skill' } : {},
+      }),
+    );
+    const w = await render(
+      'skill',
+      async (path, init) => {
+        if (path === 'catalog/local-inventory') return json(native);
+        if (path === 'catalog/installations')
+          return json({ identity: desktopOwner, items: [], ...native });
+        return f.fetch(path, init);
+      },
+      { catalogSession: { ownerId: desktopOwner.ownerId } },
+    );
+    await click(w, 'My resources');
+    await click(w, 'Edit');
+    const editor = w.find('.resource-private-editor textarea');
+    expect(editor.exists()).toBe(present);
+    if (present)
+      expect(w.get('.resource-private-editor textarea').element.value).toBe(
+        'Original skill',
+      );
+  },
+);
+
 it.each([
   { atRoot: true, importFile: false, update: false },
   { atRoot: false, importFile: true, update: false },
@@ -3149,6 +3258,39 @@ it('shows a pending skill as awaiting refresh in All after viewing Plugins', asy
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
 });
 
+it('offers an optional persistent chat reload after a portal skill install', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  const w = await render(
+    'skill',
+    async (path, init) => {
+      if (path === 'catalog/installations')
+        return json({ identity: desktopOwner, items: [] });
+      if (path === 'catalog/actions')
+        return json({ installation: { ...f.row, state: 'applied' } }, 202);
+      return f.fetch(path, init);
+    },
+    {
+      catalogSession: {
+        ownerId: desktopOwner.ownerId,
+        generation: 'a'.repeat(64),
+        portal: true,
+      },
+    },
+  );
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await w.get('.resource-card-action').trigger('click');
+    await flushPromises();
+    await vi.advanceTimersByTimeAsync(5000);
+    const notice = '.resource-operation-notice';
+    expect(w.get(notice).text()).toContain('Reload page');
+    await w.get(notice + ' .resource-notice-close').trigger('click');
+    expect(w.find(notice).exists()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(['applied', 'pending_restart'])(
   'updates the desktop skill card from the %s install response without observing a session',
   async (state) => {
@@ -3188,6 +3330,7 @@ it.each(['applied', 'pending_restart'])(
       await install.trigger('click');
       await flushPromises();
       expect(installed).toBe(true);
+      expect(w.text()).not.toContain('Reload page');
       expect(w.get('.resource-card-action').text()).toBe(
         state === 'applied' ? 'Installed' : 'Awaiting refresh',
       );

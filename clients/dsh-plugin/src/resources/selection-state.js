@@ -27,12 +27,13 @@ export function requireInstallation(row) {
 }
 /** An older tombstone or installation must never replace a newer local selection.
  * Equal installation revisions may renew signatures/leases, not change identity or intent.
- * @param {any} previous @param {any[]} rows */
-export function assertSelectionProgress(previous, rows) {
+ * @param {any} previous @param {any[]} rows @param {boolean} [perPackage] */
+export function assertSelectionProgress(previous, rows, perPackage = false) {
   if (!previous) return;
   if (
-    previous.selectionRevision > rows[0].selectionRevision ||
-    previous.generation > rows[0].generation
+    !perPackage &&
+    (previous.selectionRevision > rows[0].selectionRevision ||
+      previous.generation > rows[0].generation)
   )
     refuse('common.conflict');
   for (const row of rows) {
@@ -42,7 +43,10 @@ export function assertSelectionProgress(previous, rows) {
     );
     if (
       prior &&
-      (prior.installationRevision > row.installationRevision ||
+      ((perPackage &&
+        (prior.selectionRevision > row.selectionRevision ||
+          prior.generation > row.generation)) ||
+        prior.installationRevision > row.installationRevision ||
         (prior.installationRevision === row.installationRevision &&
           (canonicalize(prior.resource.identity) !==
             canonicalize(row.resource.identity) ||

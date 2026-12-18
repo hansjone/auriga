@@ -137,6 +137,7 @@ function setup(t, opts = {}) {
       privateSkills: {},
       host: {},
       pluginHost: host,
+      invalidateInventory: opts.invalidateInventory,
       desktop: { awaitingGuardian: () => false, read: () => undefined },
     });
   const input = {
@@ -225,6 +226,30 @@ test(
   },
 );
 
+test('a receipt cannot fill in the npm identity of a short market row', async (t) => {
+  const f = setup(t);
+  const row = { ...f.pack, market: { version: '1.3.0' } };
+  delete row.packageName;
+  await f.service.annotatePluginUpgrades({ items: [row] }, 'packages');
+  assert.equal(row.packageName, undefined);
+  assert.equal(row.upgradeAvailable, undefined);
+  const version = {
+    id: f.versionId,
+    packageId: f.packageId,
+    kind: 'plugin',
+    state: 'published',
+    manifest: f.manifest,
+    version: '1.3.0',
+  };
+  await f.service.annotatePluginUpgrades(
+    version,
+    'packages/' + f.packageId + '/versions/' + f.versionId,
+  );
+  assert.equal(version.packageName, f.manifest.plugin.packageName);
+  assert.equal(version.upgradeAvailable, true);
+  assert.equal(version.upgradeFromVersion, '1.2.0');
+});
+
 test('same-version native install stays visible without update eligibility', async (t) => {
   const f = setup(t, { liveVersion: '1.3.0' });
   await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
@@ -294,10 +319,11 @@ for (const enabled of [true, false])
   });
 
 test('async native restart-required is retained on installations refresh', async (t) => {
-  const f = setup(t, { restart: true });
+  const settled = Promise.withResolvers();
+  const f = setup(t, { restart: true, invalidateInventory: settled.resolve });
   assert.equal((await f.service.apply(f.input, true)).accepted, true);
-  for (let i = 0; i < 100 && f.service.pluginOperation(); ++i)
-    await new Promise((resolve) => setTimeout(resolve, 10));
+  // The background queue invalidates inventory after removing this item.
+  await settled.promise;
   assert.equal(f.service.pluginOperation(), null);
   await f.service.reconcile({ changed: true });
   const row = (await f.service.list()).items[0];
