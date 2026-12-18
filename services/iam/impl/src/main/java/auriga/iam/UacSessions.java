@@ -440,7 +440,7 @@ final class UacSessions implements VerifiedAuthorDepartment {
     return result;
   }
 
-  /** Only the shared task authority calls this after live Workspace and task checks. */
+  /** Only task authorities call this after their live Workspace checks. */
   ObjectNode sharedCredentials(String account, String platformSession) {
     ObjectNode session = sessions.activeById(platformSession);
     if (session == null
