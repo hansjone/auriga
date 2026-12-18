@@ -2150,7 +2150,8 @@ export class DesktopCatalog {
               throw new Error('invalid');
             this.updateInstallation(result.installation);
             this.#readPluginSelection({ items: [result.installation] });
-            if (kind === 'skill') void this.#readNativeInventory(true);
+            // Card labels prefer native inventory over the action receipt.
+            void this.#readNativeInventory(true);
             if (
               kind === 'skill' &&
               (result.installation.state === 'pending_restart' ||

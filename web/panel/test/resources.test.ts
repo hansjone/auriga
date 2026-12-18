@@ -3310,6 +3310,20 @@ it.each(['list', 'detail', 'delayed detail', 'after viewing history'] as const)(
       return { name, installed: true, enabled: false, version, components: [] };
     });
     const fetch = async (path: string, init?: RequestInit) => {
+      if (path === 'catalog/local-inventory')
+        return json({
+          localInventory: availableInventory,
+          localResources: [
+            {
+              id: 'plugin:' + pack.packageName,
+              name: pack.packageName,
+              kind: 'plugin',
+              state: 'installed',
+              enabled: true,
+              version: installation.pluginObservation.version,
+            },
+          ],
+        });
       if (path === 'catalog/installations')
         return json({ identity: desktopOwner, items: [installation] });
       if (path === 'catalog/actions')
@@ -3376,7 +3390,7 @@ it.each(['list', 'detail', 'delayed detail', 'after viewing history'] as const)(
     }
     installation = {
       ...row,
-      state: 'pending_restart',
+      state: surface === 'detail' ? 'applied' : 'pending_restart',
       installationRevision: row.installationRevision + 1,
       pluginObservation: { ...row.pluginObservation, version: version.version },
       resource: {
@@ -3390,9 +3404,13 @@ it.each(['list', 'detail', 'delayed detail', 'after viewing history'] as const)(
     };
     resolveAction(json({ accepted: true, installation }, 202));
     await flushPromises();
-    expect(w.get('.resource-install-progress:not([hidden])').text()).toContain(
-      'reloading the plugin is not sufficient',
-    );
+    if (surface === 'detail') {
+      await flushPromises();
+      expect(w.get('.resource-detail-actions').text()).toBe('Installed');
+    } else
+      expect(
+        w.get('.resource-install-progress:not([hidden])').text(),
+      ).toContain('reloading the plugin is not sufficient');
     expect(w.findAll('button').some((b) => b.text() === 'Update')).toBe(false);
     expect(select).toHaveBeenCalledTimes(1);
     if (surface === 'detail' || surface === 'delayed detail') {
