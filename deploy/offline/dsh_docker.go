@@ -89,20 +89,34 @@ func (d dshDocker) image(ref string) (dshImage, error) {
 }
 
 const dshOwnerLabel = "io.auriga.dsh.owner"
+const dshEdgeMount = "/run/auriga/edge"
+const dshDeploymentEnv = "AURIGA_CLOUD_DEPLOYMENT_ID"
+const dshImageEnv = "AURIGA_CLOUD_IMAGE_ID"
 
 func (d dshDocker) compose(data string, s dshState, imageID string, out io.Writer, args ...string) error {
 	bind := func(src, dst string) map[string]any {
 		return map[string]any{"type": "bind", "source": src, "target": dst, "bind": map[string]bool{"create_host_path": false}}
 	}
 	labels := map[string]string{dshOwnerLabel: s.Owner}
+	env := map[string]string{"AURIGA_INSTANCE_ID": s.InstanceID, "AURIGA_TENANT_ID": s.TenantID}
+	mounts := []map[string]any{
+		bind(path.Join(data, "homes", s.InstanceID), "/home/dsh"),
+		bind(path.Join(data, "access", s.InstanceID, "socket"), "/run/auriga/cloud"),
+	}
+	if !s.legacy {
+		edge := bind(path.Join(data, ".auriga-dsh", "edge"), dshEdgeMount)
+		edge["read_only"] = true
+		mounts = append(mounts, edge)
+		env[dshDeploymentEnv], env[dshImageEnv] = s.deploymentID(), imageID
+	}
 	service := map[string]any{
 		"image": imageID, "platform": "linux/amd64", "pull_policy": "never", "command": []string{"cloud"},
 		"container_name": "auriga-dsh-" + s.InstanceID, "labels": labels,
-		"environment": map[string]string{"AURIGA_INSTANCE_ID": s.InstanceID, "AURIGA_TENANT_ID": s.TenantID},
+		"environment": env,
 		"read_only":   true, "user": "200000:200000", "cap_drop": []string{"ALL"},
 		"security_opt": []string{"no-new-privileges:true"}, "init": true, "tmpfs": []string{"/tmp:rw,nosuid,nodev,mode=1777"},
 		"restart":     "unless-stopped",
-		"volumes":     []any{bind(path.Join(data, "homes", s.InstanceID), "/home/dsh"), bind(path.Join(data, "access", s.InstanceID, "socket"), "/run/auriga/cloud")},
+		"volumes":     mounts,
 		"healthcheck": map[string]any{"test": []string{"CMD", "node", "/opt/fixture/cloud/health.mjs"}, "interval": "10s", "timeout": "5s", "start_period": "120s", "retries": 8},
 	}
 	spec := map[string]any{"services": map[string]any{"dsh": service}, "networks": map[string]any{"default": map[string]any{"driver": "bridge", "labels": labels}}}
@@ -114,6 +128,10 @@ func (d dshDocker) compose(data string, s dshState, imageID string, out io.Write
 	return d(bytes.NewReader(raw), out, append(prefix, args...)...)
 }
 
-func (d dshDocker) up(data string, s dshState, imageID string) error {
-	return d.compose(data, s, imageID, io.Discard, "up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "300", "dsh")
+func (d dshDocker) up(data string, s dshState, imageID string, recreate bool) error {
+	args := []string{"up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "300"}
+	if recreate {
+		args = append(args, "--force-recreate")
+	}
+	return d.compose(data, s, imageID, io.Discard, append(args, "dsh")...)
 }

@@ -206,6 +206,18 @@ func orchestrationParts(deployNasRoot, binRoot, data, access string) (orchParts,
 	}
 	h := sha256.New()
 	fmt.Fprintf(h, "deployNas=%s\nbins=%s\nstackEnv=%s\naccess=%s\ncollab=%s\n", p.DeployNas, p.Bins, p.StackEnv, p.Access, p.Collab)
+	// 保留未启用站点的原摘要。新登记需要下一次 deploy 完整应用 Edge 挂载。
+	cloud := filepath.Join(data, "config", "cloud-agents.json")
+	if _, err := os.Lstat(cloud); !os.IsNotExist(err) {
+		if err := dshDirectory("", filepath.Dir(cloud), 0, 0755, false); err != nil {
+			return p, err
+		}
+		raw, err := readDSHFile(cloud, 0600)
+		if err != nil {
+			return p, err
+		}
+		_, _ = fmt.Fprintf(h, "cloudAgents=%s\n", sha256Hex(raw))
+	}
 	p.Total = hex.EncodeToString(h.Sum(nil))
 	return p, nil
 }

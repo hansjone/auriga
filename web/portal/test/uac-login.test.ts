@@ -234,6 +234,39 @@ describe('portal UAC normal entry', () => {
       wrapper.unmount();
     },
   );
+  it('continues successful cloud SSO to selection even with an old entry return target', async () => {
+    context();
+    const marker = document.createElement('meta');
+    marker.name = 'auriga-cloud-agents';
+    marker.content = '1';
+    document.head.append(marker);
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/login', component: LoginView },
+        { path: '/', component: { template: '<div/>' } },
+      ],
+    });
+    await router.push('/login?returnTo=%2Finstance-login.html');
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json({ items: [provider] }))
+      .mockResolvedValueOnce(
+        json({ state: 'authenticated', transactionId: id }),
+      );
+    vi.stubGlobal('fetch', fetcher);
+    const wrapper = mount(LoginView, {
+      global: { plugins: [router, createAurigaI18n()] },
+    });
+    try {
+      await flushPromises();
+      expect(router.currentRoute.value.fullPath).toBe('/');
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      wrapper.unmount();
+      marker.remove();
+    }
+  });
   it('does not revive a login page when a provider list arrives after unmount', async () => {
     let resolve!: (response: Response) => void;
     const fetcher = vi.fn<typeof fetch>(

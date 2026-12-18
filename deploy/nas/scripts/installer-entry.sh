@@ -196,6 +196,13 @@ case "${1:-}" in
     _export=$(mktemp -d)
     trap 'rm -rf -- "$_export"' EXIT
     shared_export_decision "$_export" "$_collab"
+    _cloud_root=
+    if cloud_agents_present; then
+      # Keep stop/diagnostics available, but never export partial output on error.
+      _cloud_root=$("$(bootstrap_binary)" cloud-agents "$AURIGA_DATA_ROOT") || _cloud_root=rejected
+    fi
+    printf '%s' "$_cloud_root" >"$_export/cloud-agents.path"
+    chmod 0600 "$_export/cloud-agents.path"
     printf '%s\n' "$_collab" >"$_export/collab.enabled"
     printf '%s\n' "$_collab_v2" >"$_export/collab.v2"
     printf '%s\n' "$_managed_identity" >"$_export/managed.identity.enabled"
@@ -212,6 +219,6 @@ case "${1:-}" in
     printf '%s' "$_rotation_available" >"$_export/collab.rotation.available"
     chmod 0600 "$_export/collab.rotation.path" "$_export/collab.rotation.available"
     tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env agent.env audit-db.env bifrost-audit.env \
-      -C "$_export" collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env ;;
+      -C "$_export" collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env cloud-agents.path ;;
   *) die 'unsupported installer operation' ;;
 esac

@@ -64,6 +64,12 @@ export function createLocalSurfaceHandler({
           mode,
           protocol: PROTOCOL_VERSION,
           pluginVersion: pkg.version,
+          ...(process.platform === 'linux' && process.env.AURIGA_CLOUD_CHANNEL
+            ? {
+                cloudEntry:
+                  process.env.AURIGA_CLOUD_MEMBER === '1' ? 'portal' : 'admin',
+              }
+            : {}),
           status: status
             ? status.connected
               ? 'connected'

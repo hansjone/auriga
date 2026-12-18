@@ -11,7 +11,7 @@ import {
 } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
-import { BRAND_NAME, BrandMark, type Me } from '@auriga/shared';
+import { BRAND_NAME, BrandMark, hasCloudAgents, type Me } from '@auriga/shared';
 import { apiClient, iamApi } from '../api';
 import { useAdminI18n } from '../admin/messages';
 import {
@@ -19,6 +19,8 @@ import {
   navigationGroups,
   iconPaths,
   headquartersAccessKey,
+  agentAccessKey,
+  manageAgentsPermission,
 } from '../admin/navigation';
 import { adminApi } from '../admin/api';
 import StepUpDialog from '../admin/StepUpDialog.vue';
@@ -29,6 +31,10 @@ const { t: adminT } = useAdminI18n();
 const router = useRouter();
 const route = useRoute();
 const me = ref<Me | null>(null);
+const cloud = hasCloudAgents();
+const signingOut = ref(false);
+const agentAccess = ref(false);
+provide(agentAccessKey, readonly(agentAccess));
 const headquartersAccess = ref(false);
 provide(headquartersAccessKey, readonly(headquartersAccess));
 
@@ -106,12 +112,19 @@ onMounted(async () => {
 
 watch([me, () => route.path], async ([session], _, onCleanup) => {
   headquartersAccess.value = false;
+  agentAccess.value = false;
   if (session?.session.audience !== 'admin') return;
   let pending = true;
   onCleanup(() => {
     pending = false;
   });
   try {
+    if (cloud) {
+      const { permissions } = await adminApi.membership();
+      if (pending && alive)
+        agentAccess.value = permissions.includes(manageAgentsPermission);
+      return;
+    }
     await adminApi.headquartersAccess();
     if (pending && alive) headquartersAccess.value = true;
   } catch {
@@ -169,12 +182,14 @@ const avatarUrl = computed(() => {
 
 async function logout() {
   accountOpen.value = false;
+  signingOut.value = true;
   apiClient.invalidatePendingRequests();
   logoutError.value = '';
   try {
     await iamApi.logout();
     if (alive) void router.replace('/login');
   } catch {
+    signingOut.value = false;
     if (alive) logoutError.value = adminT('failed');
   }
 }
@@ -232,7 +247,13 @@ async function logout() {
           <RouterLink
             v-for="item in group.items"
             :key="item.path"
-            :to="item.path"
+            :to="
+              cloud && item.key === 'navRuntime'
+                ? agentAccess
+                  ? '/runtime/agents'
+                  : '/runtime/devices'
+                : item.path
+            "
             class="admin-navlink"
             :aria-current="active?.key === item.key ? 'page' : undefined"
             :aria-label="adminT(item.key)"
@@ -409,14 +430,16 @@ async function logout() {
           :aria-label="adminT(active.key)"
         >
           <RouterLink
-            v-for="[path, key] in active.children"
+            v-for="[path, key] in active.children.filter(
+              ([path]) => !cloud || path !== '/ops/lifecycle',
+            )"
             :key="path"
             :to="path"
             :aria-current="inSection(path) ? 'page' : undefined"
             >{{ adminT(key) }}</RouterLink
           >
         </nav>
-        <router-view />
+        <router-view v-if="!signingOut || route.path !== '/runtime/agents'" />
       </main>
     </div>
     <StepUpDialog :me="me" />

@@ -4,10 +4,13 @@ import { lstatSync, unlinkSync } from 'node:fs';
 // Only probe the fixed native listener. Do not follow a redirect, persist a
 // cookie or include a launch URL in errors. Optional plugins need not work
 // for the administrator to get back in and diagnose the problem.
-export async function checkLogin(url, request = fetch) {
+export async function checkLogin(url, request = fetch, port = 7860) {
   const launch = new URL(url);
   if (
-    launch.origin !== 'http://127.0.0.1:7860' ||
+    !Number.isInteger(port) ||
+    port < 1024 ||
+    port > 65535 ||
+    launch.origin !== 'http://127.0.0.1:' + port ||
     launch.username ||
     launch.password ||
     launch.pathname !== '/' ||
@@ -51,6 +54,7 @@ export async function checkLogin(url, request = fetch) {
     !/type=["']module["']/.test(html)
   )
     throw new Error('Native client unavailable');
+  return cookie;
 }
 
 // A forced stop may leave an inode in the mounted directory. Refuse to

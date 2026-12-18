@@ -7,12 +7,13 @@ import {
   ElDropdownItem,
   ElDropdownMenu,
 } from 'element-plus';
-import { BrandMark, isApiError, type Me } from '@auriga/shared';
+import { BrandMark, hasCloudAgents, isApiError, type Me } from '@auriga/shared';
 import { iamApi, redirectToLogin } from '../api';
 import {
   loginInfoText,
   watchLoginInfo,
 } from '../../../shared/src/native-login/login-info';
+import CloudAgentList from './CloudAgentList.vue';
 import PlacementEntry from './PlacementEntry.vue';
 import InstanceCard from '../components/InstanceCard.vue';
 import { readPlacementConfig } from './placement-config';
@@ -35,7 +36,11 @@ const { t: portalT } = useI18n({
   },
 });
 const me = ref<Me | null>(null);
-const sharedPlacementEnabled = readPlacementConfig().sharedPlacementEnabled;
+const cloud = hasCloudAgents();
+const signingOut = ref(false);
+const logoutFailed = ref(false);
+const sharedPlacementEnabled =
+  !cloud && readPlacementConfig().sharedPlacementEnabled;
 const personalFallback = ref(false);
 const loginInfo = ref<Me['uacLoginInfo']>();
 const department = computed(() => loginInfoText(loginInfo.value, locale.value));
@@ -96,16 +101,24 @@ function theme() {
 }
 
 async function logout() {
-  await iamApi.logout();
-  infoMonitor?.dispose();
-  loginInfo.value = undefined;
-  me.value = null;
-  redirectToLogin();
+  if (signingOut.value) return;
+  signingOut.value = true;
+  logoutFailed.value = false;
+  try {
+    await iamApi.logout();
+    infoMonitor?.dispose();
+    loginInfo.value = undefined;
+    me.value = null;
+    redirectToLogin();
+  } catch {
+    signingOut.value = false;
+    logoutFailed.value = true;
+  }
 }
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ light }">
     <header class="topbar">
       <RouterLink class="brand" to="/" :aria-label="t('home.title')"
         ><BrandMark :size="28" />{{ t('brand') }}</RouterLink
@@ -129,13 +142,15 @@ async function logout() {
       </nav>
     </header>
     <main class="content auriga-glass">
-      <h1>{{ t('home.title') }}</h1>
+      <h1 v-if="!cloud">{{ t('home.title') }}</h1>
+      <p v-if="logoutFailed" role="alert">{{ portalT('logoutFailed') }}</p>
       <p v-if="me && department" data-testid="uac-department">
         {{ department }}
       </p>
-      <template v-if="me">
+      <template v-if="me && !signingOut">
+        <CloudAgentList v-if="cloud" />
         <PlacementEntry
-          v-if="sharedPlacementEnabled && !personalFallback"
+          v-else-if="sharedPlacementEnabled && !personalFallback"
           @fallback="personalFallback = true"
         />
         <template v-else>
@@ -149,7 +164,7 @@ async function logout() {
           >
         </template>
       </template>
-      <DesktopDownload v-if="me" />
+      <DesktopDownload v-if="me" :class="{ downloads: cloud }" />
       <p v-if="loadError" role="alert">{{ t('errors.unknown') }}</p>
       <ElButton v-if="loadError" @click="loadMe">{{
         t('login.retry')
@@ -177,6 +192,12 @@ async function logout() {
   border-bottom: 1px solid var(--auriga-border);
   background: rgba(7, 22, 36, 0.62);
   backdrop-filter: blur(16px) saturate(130%);
+}
+.shell.light {
+  background: var(--auriga-bg);
+}
+.shell.light .topbar {
+  background: var(--auriga-surface);
 }
 .brand {
   color: inherit;
@@ -218,6 +239,11 @@ async function logout() {
   margin: 0 0 1.25rem;
   color: var(--auriga-muted);
   font-size: 0.875rem;
+}
+.downloads {
+  border-top: 1px solid var(--auriga-border);
+  margin-top: 0.5rem;
+  padding-top: 1.25rem;
 }
 .muted {
   color: var(--auriga-muted);

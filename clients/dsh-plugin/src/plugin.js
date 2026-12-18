@@ -294,6 +294,11 @@ export async function apply(ctx, config) {
           };
         };
         profileCtx.inject(['shellEnv'], (envCtx) => {
+          if (
+            process.platform === 'linux' &&
+            process.env.AURIGA_CLOUD_MEMBER === '1'
+          )
+            return;
           if (typeof envCtx.shellEnv?.register !== 'function') return;
           let detachStandaloneUacEnv;
           const contributor = {

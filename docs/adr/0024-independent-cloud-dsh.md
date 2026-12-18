@@ -21,4 +21,4 @@
 - 需要在宿主机留存至少上一个成功镜像和完整数据备份。镜像标记只用于识别启动协议，不能代替离线验签。
 - 这个阶段的原生入口仅供本机运维验证。客户端进程、该客户端安装的插件和原生工具具有相同权限。不得把临时启动链接或套接字直接作为用户入口。后续门户和管理台要分别校验身份与授权，并遵循[实例源隔离](0020-instance-origin-isolation.md)。
 
-操作方法见[独立部署](../../deploy/compose/real-dsh/README.md)和[运维命令](../../deploy/offline/README-OFFLINE.md)。
+操作方法见[独立部署](../../deploy/compose/real-dsh/README.md)和[运维命令](../../deploy/offline/README-OFFLINE.md)。阶段二接入规则见[独立 DSH 的维护入口和个人访问](0025-cloud-dsh-entry.md)。

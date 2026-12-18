@@ -37,6 +37,32 @@ function stubDashboardApis() {
 }
 
 describe('overview snapshots', () => {
+  it('skips legacy runtime requests and links when independent agents are enabled', async () => {
+    stubDashboardApis();
+    vi.spyOn(orgApi, 'listMembers').mockResolvedValue({ items: [] });
+    const nodes = vi.spyOn(adminApi, 'nodes');
+    const instances = vi.spyOn(adminApi, 'instances');
+    const marker = document.createElement('meta');
+    marker.name = 'auriga-cloud-agents';
+    marker.content = '1';
+    document.head.append(marker);
+    const wrapper = mount(OverviewView, {
+      global: {
+        plugins: [createAurigaI18n('zh-CN')],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    });
+    try {
+      await flushPromises();
+      expect(nodes).not.toHaveBeenCalled();
+      expect(instances).not.toHaveBeenCalled();
+      expect(wrapper.text()).not.toMatch(/运行节点|成员实例|总部 Agent/);
+      expect(wrapper.text()).toContain('现场终端');
+    } finally {
+      marker.remove();
+      wrapper.unmount();
+    }
+  });
   it('makes overview the default and connects operations and audit pages', () => {
     expect(
       router

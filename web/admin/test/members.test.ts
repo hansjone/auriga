@@ -27,6 +27,32 @@ afterEach(() => {
 });
 
 describe('MembersView', () => {
+  it('does not mount personal placement controls in the cloud agent deployment', async () => {
+    const marker = document.createElement('meta');
+    marker.name = 'auriga-cloud-agents';
+    marker.content = '1';
+    document.head.append(marker);
+    const wrapper = mount(MembersView, {
+      attachTo: document.body,
+      global: {
+        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
+        stubs: {
+          MemberPlacement: true,
+          RouterLink: { template: '<a><slot /></a>', props: ['to'] },
+        },
+      },
+    });
+    try {
+      await flushPromises();
+      await wrapper.get('.org-link-btn').trigger('click');
+      await flushPromises();
+      expect(document.body.textContent).not.toContain('运行模式');
+      expect(document.body.querySelector('member-placement-stub')).toBeNull();
+    } finally {
+      wrapper.unmount();
+      marker.remove();
+    }
+  });
   it('lists members from mock and filters', async () => {
     const wrapper = mount(MembersView, {
       global: {

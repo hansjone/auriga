@@ -19,6 +19,7 @@ const maxInstanceBodyBytes = 64 << 20  // 64 MiB, aligned with agent uploads.
 
 // Gateway is the edge HTTP handler.
 type Gateway struct {
+	Cloud         *cloudGateway
 	Shared        *SharedEntry
 	Cfg           Config
 	Log           *slog.Logger
@@ -391,6 +392,10 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeProblem(w, problem(http.StatusForbidden, "edge.admin_host_required", "Forbidden", "admin API only on admin host", rid))
+		return
+	}
+	if g.Cloud != nil && cloudAPIPath(path) {
+		g.serveCloudAPI(w, r, path, audience)
 		return
 	}
 
@@ -803,6 +808,10 @@ func (g *Gateway) serveInstance(w http.ResponseWriter, r *http.Request, instance
 		}
 	}
 
+	if g.Cloud != nil && cloudRoute(instanceID) {
+		g.serveCloudInstance(w, r, instanceID, instPath)
+		return
+	}
 	if g.serveShared(w, r, instanceID, instPath, clientIP, rid) {
 		return
 	}

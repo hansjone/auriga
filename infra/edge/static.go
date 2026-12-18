@@ -21,6 +21,7 @@ type spaFileServer struct {
 	accessMode      string
 	gzipCache       *staticGzipCache
 	sharedPlacement *sharedPortalPlacement
+	cloudPortal     *sharedPortalPlacement
 }
 
 func newAccessSPAFileServer(root, mode string, caches ...*staticGzipCache) http.Handler {
@@ -88,8 +89,8 @@ func (s *spaFileServer) serveAccessIndex(w http.ResponseWriter, r *http.Request,
 	if err == nil {
 		raw, err = injectAccessMode(raw, s.accessMode)
 	}
-	if err == nil && s.sharedPlacement != nil {
-		raw, err = injectPlacementOrigins(raw, s.sharedPlacement.parentDomain, s.sharedPlacement.portalOrigin)
+	if err == nil {
+		raw, err = injectInstanceEntry(raw, s.cloudPortal, s.sharedPlacement)
 	}
 	if err == nil {
 		raw, err = injectLoginPreference(raw, s.loginPreference)

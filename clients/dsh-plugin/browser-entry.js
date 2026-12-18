@@ -12666,6 +12666,11 @@ window.__ModuleLoader__.load({
       launcherSignOutFailed: '退出登录失败，请重试。',
       launcherMore: '更多',
       launcherSignedIn: '已登录',
+      cloudEntryLabel: '访问入口',
+      cloudEntryAdmin: '管理台维护',
+      cloudEntryPortal: '门户用户',
+      cloudBackAdmin: '返回管理台',
+      cloudBackPortal: '返回门户',
       launcherMenu: '账号与设置菜单',
       loginTime: '登录时间',
       revalidation: '定期复验',
@@ -13058,6 +13063,11 @@ window.__ModuleLoader__.load({
       launcherSignOutFailed: 'Could not sign out. Try again.',
       launcherMore: 'More',
       launcherSignedIn: 'Signed in',
+      cloudEntryLabel: 'Access',
+      cloudEntryAdmin: 'Maintenance',
+      cloudEntryPortal: 'Portal user',
+      cloudBackAdmin: 'Back to admin',
+      cloudBackPortal: 'Back to portal',
       launcherMenu: 'Account and settings menu',
       loginTime: 'Signed in',
       revalidation: 'Revalidation',
@@ -13857,6 +13867,25 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         throw failure('verification');
       return url;
     }
+    // Reserved Edge mount. Only controls presentation. The browser cannot
+    // select an audience or turn a local profile into an administrator.
+    function cloudMount() {
+      try {
+        const base = new URL(document.baseURI);
+        return (
+          base.origin === window.location.origin &&
+          (/^\/i\/ffffa7[a-f0-9]{2}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/$/.test(
+            base.pathname,
+          ) ||
+            (base.pathname === '/' &&
+              /^ffffa7[a-f0-9]{2}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\./.test(
+                base.hostname,
+              )))
+        );
+      } catch {
+        return false;
+      }
+    }
     function bootstrapView(body) {
       if (!['managed', 'standalone', 'connect'].includes(body?.mode))
         throw failure('missing');
@@ -13890,6 +13919,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           integrity: panel.integrity,
           connection: body.connection,
           memberResourcesAvailable: body.memberResourcesAvailable === true,
+          cloudEntry:
+            cloudMount() && ['admin', 'portal'].includes(body.cloudEntry)
+              ? body.cloudEntry
+              : undefined,
           fetch:
             body.mode === 'connect'
               ? makeFetch({ fetchBase: localURL('auriga/resources/').href })
@@ -14169,6 +14202,17 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 },
               );
               status = response.status;
+              // A revoked cloud route has its own terminal page at this
+              // exact origin. No ticket, login redirect or auto-provisioning.
+              if (
+                [401, 403, 404].includes(status) &&
+                response.headers.get('X-Auriga-Instance-Entry') ===
+                  'cloud-expired' &&
+                response.headers
+                  .get('Content-Type')
+                  ?.startsWith('application/problem+json')
+              )
+                return 'recover';
               if (
                 [502, 503].includes(response.status) ||
                 (!availability && response.status === 504)
@@ -17725,9 +17769,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return true;
         };
         function PlatformLogin() {
-          const local = ['127.0.0.1', '[::1]', 'localhost'].includes(
-            window.location.hostname,
-          );
+          const local =
+            !cloudMount() &&
+            ['127.0.0.1', '[::1]', 'localhost'].includes(
+              window.location.hostname,
+            );
           const [open, setOpen] = React.useState(false);
           const [settled, setSettled] = React.useState(false);
           const [ownsLogin, setOwnsLogin] = React.useState(false);
@@ -18922,6 +18968,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return { View, loadFailed, connectionUI: View ?? fallback };
         }
         function OverviewHome({
+          cloudEntry,
           shell,
           uac,
           version,
@@ -18956,20 +19003,31 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const networkReady =
             networkLinked && (messaging === undefined || messaging === 'ready');
           const statusItems = [
-            {
-              id: 'local',
-              tone: localRechecking
-                ? 'warn'
-                : localSignedIn
-                  ? 'success'
-                  : 'idle',
-              label: t('overviewLocal'),
-              detail: localRechecking
-                ? t('revalidationRetrying')
-                : localSignedIn
-                  ? t('overviewStatusOn')
-                  : t('overviewStatusOff'),
-            },
+            cloudEntry
+              ? {
+                  id: 'entry',
+                  tone: 'success',
+                  label: t('cloudEntryLabel'),
+                  detail: t(
+                    cloudEntry === 'admin'
+                      ? 'cloudEntryAdmin'
+                      : 'cloudEntryPortal',
+                  ),
+                }
+              : {
+                  id: 'local',
+                  tone: localRechecking
+                    ? 'warn'
+                    : localSignedIn
+                      ? 'success'
+                      : 'idle',
+                  label: t('overviewLocal'),
+                  detail: localRechecking
+                    ? t('revalidationRetrying')
+                    : localSignedIn
+                      ? t('overviewStatusOn')
+                      : t('overviewStatusOff'),
+                },
             {
               id: 'cloud',
               tone:
@@ -19734,6 +19792,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             panel(
               'overview',
               h(OverviewHome, {
+                cloudEntry: boot?.cloudEntry,
                 View,
                 loadFailed,
                 shell,
@@ -22017,6 +22076,63 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             ),
           'auriga-shell: brand name',
         );
+        function CloudLauncher({ wide = true, openSettings } = {}) {
+          const [phase] = useBootstrap();
+          const entry = phase.boot?.cloudEntry;
+          const admin = entry === 'admin';
+          const label = entry
+            ? t(admin ? 'cloudEntryAdmin' : 'cloudEntryPortal')
+            : 'Auriga DSH';
+          const back = t(admin ? 'cloudBackAdmin' : 'cloudBackPortal');
+          return h(
+            'div',
+            {
+              className: 'auriga-launcher-root',
+              style: {
+                display: 'flex',
+                flexDirection: wide ? 'row' : 'column',
+                alignItems: 'center',
+              },
+            },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'auriga-launcher-trigger',
+                'data-collapsed': !wide ? 'true' : undefined,
+                disabled: !entry,
+                title: back,
+                'aria-label': back,
+                onClick: () => {
+                  if (entry)
+                    window.location.assign(localURL('_auriga/return').href);
+                },
+              },
+              h(
+                'span',
+                { className: 'auriga-launcher-avatar', 'aria-hidden': true },
+                'A',
+              ),
+              wide && h('span', { className: 'auriga-launcher-name' }, label),
+            ),
+            openSettings &&
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'auriga-launcher-trigger',
+                  'data-collapsed': 'true',
+                  'aria-label': t('launcherSettings'),
+                  title: t('launcherSettings'),
+                  style: { flexShrink: 0 },
+                  onClick: openSettings,
+                },
+                IconSettingsOutlineMedium
+                  ? h(IconSettingsOutlineMedium, { size: 16 })
+                  : '⚙',
+              ),
+          );
+        }
         function AurigaAccountLauncher({
           wide = true,
           settingsShortcut,
@@ -22414,7 +22530,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   priority: -1,
                   locale: NS,
                 },
-                AurigaAccountLauncher,
+                cloudMount() ? CloudLauncher : AurigaAccountLauncher,
               ),
             );
           } catch {

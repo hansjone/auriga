@@ -38,12 +38,15 @@ import KeysView from './views/models/KeysView.vue';
 import UsageView from './views/models/UsageView.vue';
 import { navigation } from './admin/navigation';
 import { adminApi } from './admin/api';
-import { isApiError } from '@auriga/shared';
+import { hasCloudAgents, isApiError } from '@auriga/shared';
 
 import AlertsView from './views/ops/AlertsView.vue';
 import NotificationsView from './views/ops/NotificationsView.vue';
 
+const legacyRuntime = () => (hasCloudAgents() ? '/runtime/agents' : true);
+
 const existing = new Set([
+  '/runtime/agents',
   '/ops/desktop',
   '/security/entries',
   '/security/egress',
@@ -103,7 +106,11 @@ export const router = createRouter({
         { path: 'ops/upgrades', component: UpgradesView },
         { path: 'ops/desktop', component: DesktopView },
         { path: 'ops/backups', component: BackupsView },
-        { path: 'ops/lifecycle', component: LifecycleView },
+        {
+          path: 'ops/lifecycle',
+          component: LifecycleView,
+          beforeEnter: legacyRuntime,
+        },
         { path: 'audit', component: AuditView },
         { path: 'ops/alerts', component: AlertsView },
         { path: 'ops/notifications', component: NotificationsView },
@@ -147,6 +154,7 @@ export const router = createRouter({
         { path: 'members', component: MembersView },
         {
           path: 'members/:memberId',
+          beforeEnter: () => (hasCloudAgents() ? '/members' : true),
           component: () => import('./views/members/MemberMigrationDetail.vue'),
           props: true,
         },
@@ -159,9 +167,15 @@ export const router = createRouter({
         },
         { path: 'runtime/devices', component: DevicesView },
         {
+          path: 'runtime/agents',
+          component: () => import('./views/AgentsView.vue'),
+          beforeEnter: () => (hasCloudAgents() ? true : '/overview'),
+        },
+        {
           path: 'runtime/headquarters',
           component: () => import('./views/HeadquartersView.vue'),
           beforeEnter: async (to) => {
+            if (hasCloudAgents()) return '/runtime/agents';
             try {
               await adminApi.headquartersAccess();
               return true;
@@ -174,10 +188,15 @@ export const router = createRouter({
         },
         {
           path: 'runtime/maintenance',
+          beforeEnter: legacyRuntime,
           component: () => import('./views/MaintenanceView.vue'),
         },
-        { path: 'nodes', component: NodesView },
-        { path: 'instances', component: InstancesView },
+        { path: 'nodes', component: NodesView, beforeEnter: legacyRuntime },
+        {
+          path: 'instances',
+          component: InstancesView,
+          beforeEnter: legacyRuntime,
+        },
         { path: 'groups', component: GroupsView },
         { path: 'invitations', component: InvitationsView },
         { path: 'quotas', component: QuotasView },

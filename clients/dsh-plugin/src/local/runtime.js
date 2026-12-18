@@ -763,7 +763,32 @@ export async function createConnectRuntime({
       const restoreLocalEnv = takeLocalUacEnvironment?.();
       let unregister;
       try {
-        unregister = child.shellEnv.register(toolEnvironment.contributor);
+        const contributor = toolEnvironment.contributor;
+        // On the Linux portal, the image-owned entry supplies the caller's
+        // live credentials. Local team helpers must not override them.
+        if (
+          process.platform === 'linux' &&
+          process.env.AURIGA_CLOUD_MEMBER === '1'
+        ) {
+          const { DSH_TEAM_TASK_CAPABILITY, DSH_TEAM_BASE, DSH_TEAM_HELPERS } =
+            contributor.variables;
+          unregister = child.shellEnv.register({
+            name: contributor.name,
+            variables: {
+              DSH_TEAM_TASK_CAPABILITY,
+              DSH_TEAM_BASE,
+              DSH_TEAM_HELPERS,
+            },
+            resolve(/** @type {any} */ execution) {
+              const values = contributor.resolve(execution);
+              return {
+                DSH_TEAM_TASK_CAPABILITY: values.DSH_TEAM_TASK_CAPABILITY,
+                DSH_TEAM_BASE: values.DSH_TEAM_BASE,
+                DSH_TEAM_HELPERS: values.DSH_TEAM_HELPERS,
+              };
+            },
+          });
+        } else unregister = child.shellEnv.register(contributor);
       } catch (error) {
         restoreLocalEnv?.();
         throw error;

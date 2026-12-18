@@ -102,6 +102,14 @@ func run(args []string, out, logs io.Writer) error {
 		gw.AdminCSRF = rpc
 		gw.SessionRPC = rpc
 		gw.DevicesRPC = rpc
+		if os.Getenv("AURIGA_CLOUD_AGENTS") == "1" {
+			if err := gw.enableCloudAgents("/run/auriga-cloud", rpc); err != nil {
+				return err
+			}
+		}
+	}
+	if value := os.Getenv("AURIGA_CLOUD_AGENTS"); value != "" && value != "0" && gw.Cloud == nil {
+		return fmt.Errorf("independent cloud clients require a validated installation and IAM service")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

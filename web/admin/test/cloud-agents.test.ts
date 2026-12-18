@@ -1,0 +1,444 @@
+import { mount, flushPromises } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMemoryHistory, createRouter } from 'vue-router';
+import { createAurigaI18n } from '@auriga/shared';
+import { router } from '../src/router';
+import { adminApi } from '../src/admin/api';
+import { apiClient } from '../src/api';
+import { bindStepUp } from '../src/admin/stepUp';
+import AdminLayout from '../src/layouts/AdminLayout.vue';
+import AgentsView from '../src/views/AgentsView.vue';
+
+const member = {
+  id: '22222222-2222-4222-8222-222222222222',
+  displayName: 'Alice',
+  email: 'alice@example.com',
+  status: 'active',
+};
+const item = {
+  instanceId: '11111111-1111-4111-8111-111111111111',
+  status: 'ready',
+  mode: 'personal',
+  name: 'Lab',
+  memberId: member.id,
+  imageId: 'sha256:' + 'b'.repeat(64),
+  accessVersion: 'a'.repeat(64),
+};
+const other = {
+  ...item,
+  instanceId: '33333333-3333-4333-8333-333333333333',
+  status: 'unavailable',
+  mode: 'unpublished',
+  memberId: undefined,
+  name: 'Writing',
+};
+const permission = 'workspace.placements.write';
+const base = '/api/workspace/v1/admin/agents';
+const path = '/runtime/agents';
+const changes = (id: string) => base + '/' + id + '/access';
+const config = (name: string, content: string) => {
+  const element = document.createElement('meta');
+  element.name = 'auriga-' + name;
+  element.content = content;
+  document.head.append(element);
+};
+const json = (data: unknown, status = 200) => Response.json(data, { status });
+const problem = (code: string, status: number) =>
+  json({ status, code, title: 'DO-NOT-RENDER' }, status);
+const cleanMeta = () =>
+  document
+    .querySelectorAll('meta[name^="auriga-"]')
+    .forEach((el) => el.remove());
+
+beforeEach(() => {
+  config('cloud-agents', '1');
+  config('cloud-portal-origin', 'https://portal.example.com');
+  config('access-mode', 'domain');
+  document.cookie = 'auriga_csrf=test';
+});
+afterEach(() => {
+  cleanMeta();
+  apiClient.resetSession();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.cookie = 'auriga_csrf=; Max-Age=0';
+  document.body.replaceChildren();
+});
+
+function backend(permissions = [permission, 'org.members.read']) {
+  const save = vi.fn<(body: unknown) => Response>(() =>
+    json({ accessVersion: 'c'.repeat(64) }),
+  );
+  const rows = vi.fn(() => json({ items: [item, other] }));
+  const fetcher = vi.fn<typeof fetch>(async (input, init) => {
+    const url = new URL(String(input), location.href);
+    const p = url.pathname;
+    if (p === '/api/iam/v1/me')
+      return json({
+        account: { id: 'admin', displayName: 'Admin' },
+        session: { audience: 'admin', current: true },
+      });
+    if (p === '/api/org/v1/me') return json({ permissions });
+    if (p === '/api/iam/v1/admin/session/csrf-tokens')
+      return json({
+        token: JSON.parse(String(init?.body)).token,
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      });
+    if (p === base) return rows();
+    if (p === '/api/org/v1/admin/members/' + member.id) return json(member);
+    if (p === '/api/org/v1/admin/members')
+      return json({
+        items: [
+          member,
+          {
+            ...member,
+            id: '55555555-5555-4555-8555-555555555555',
+            displayName: 'Carol',
+            email: 'carol@example.com',
+          },
+          {
+            ...member,
+            id: '44444444-4444-4444-8444-444444444444',
+            status: 'disabled',
+            displayName: 'Bob',
+          },
+        ],
+      });
+    if (p.endsWith('/access')) return save(JSON.parse(String(init?.body)));
+    if (p === base + '/' + item.instanceId + '/open')
+      return json({
+        ticket: globalThis.crypto.randomUUID() + globalThis.crypto.randomUUID(),
+        exchangeUrl:
+          'https://portal.example.com/i/01900000-0000-7000-8000-000000000001/_auriga/cloud-ticket',
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      });
+    if (p.endsWith('/_auriga/cloud-ticket'))
+      return new Response(null, { status: 204 });
+    return problem('common.not_found', 404);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const calls = () =>
+    fetcher.mock.calls.map(([input, init]) => ({
+      url: new URL(String(input), location.href),
+      init,
+    }));
+  return { fetcher, calls, rows, save };
+}
+async function render(
+  id?: string,
+  permissions?: string[],
+  locale: 'zh-CN' | 'en' = 'zh-CN',
+) {
+  const api = backend(permissions);
+  const local = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path, component: AgentsView },
+      { path: '/runtime/devices', component: { template: '<div />' } },
+    ],
+  });
+  await local.push({ path, query: id ? { instanceId: id } : {} });
+  const wrapper = mount(AgentsView, {
+    attachTo: document.body,
+    global: { plugins: [local, createAurigaI18n(locale)] },
+  });
+  await flushPromises();
+  return { wrapper, local, ...api };
+}
+function button(selector: string) {
+  const node = document.body.querySelector<HTMLButtonElement>(selector);
+  expect(node).toBeTruthy();
+  return node!;
+}
+async function confirm() {
+  await flushPromises();
+  button('[data-testid=confirm-action]').click();
+  await flushPromises();
+}
+describe('cloud agent administration', () => {
+  it('keeps maintenance and usage independent and only selects the linked instance', async () => {
+    const { wrapper, calls, save } = await render(item.instanceId);
+    expect(wrapper.text()).toContain(item.name);
+    expect(wrapper.text()).toContain('暂不可用');
+    expect(wrapper.text()).toContain('Alice');
+    expect(wrapper.html()).toContain(item.imageId);
+    expect(document.body.textContent).toContain('门户访问');
+    expect(save).not.toHaveBeenCalled();
+    expect(calls().every(({ init }) => init?.method === 'GET')).toBe(true);
+    expect(
+      wrapper
+        .find(
+          'a[href="/runtime/maintenance"],a[href="/runtime/headquarters"],a[href="/instances"]',
+        )
+        .exists(),
+    ).toBe(false);
+    expect(
+      wrapper.findAll('[data-manage-agent]')[1].attributes('disabled'),
+    ).toBeDefined();
+    wrapper.unmount();
+  });
+  it('opens a maintenance tab using the administrative CSRF client and current version', async () => {
+    const tab = {
+      opener: {},
+      closed: false,
+      close: vi.fn(),
+      location: { href: 'about:blank', replace: vi.fn() },
+    };
+    vi.stubGlobal(
+      'open',
+      vi.fn(() => tab),
+    );
+    const { wrapper, calls, rows } = await render(undefined, [permission]);
+    const name = '\u{20000}'.repeat(128);
+    rows.mockReturnValueOnce(json({ items: [{ ...item, name }, other] }));
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain(name);
+    expect(wrapper.text()).toContain(other.name);
+    await wrapper.get('[data-manage-agent]').trigger('click');
+    await flushPromises();
+    const post = calls().find(
+      ({ url }) => url.pathname === base + '/' + item.instanceId + '/open',
+    )!;
+    expect(post.init?.body).toBe(
+      JSON.stringify({ accessVersion: item.accessVersion }),
+    );
+    expect(new Headers(post.init?.headers).get('X-Auriga-CSRF')).toBe('test');
+    expect(post.init?.credentials).toBe('same-origin');
+    expect(tab.location.replace).toHaveBeenCalledExactlyOnceWith(
+      'https://portal.example.com/i/01900000-0000-7000-8000-000000000001/',
+    );
+    wrapper.unmount();
+  });
+  it('uses an IP session CSRF token and explicit null when revoking access', async () => {
+    document
+      .querySelector('meta[name=auriga-access-mode]')!
+      .setAttribute('content', 'ip');
+    const { wrapper, calls, rows, save } = await render(item.instanceId, [
+      permission,
+    ]);
+    button('[data-agent-revoke]').click();
+    rows.mockReturnValueOnce(
+      json({
+        items: [
+          {
+            ...item,
+            mode: 'unpublished',
+            memberId: undefined,
+            accessVersion: 'c'.repeat(64),
+          },
+        ],
+      }),
+    );
+    await confirm();
+    const registration = calls().find(({ url }) =>
+      url.pathname.endsWith('/csrf-tokens'),
+    )!;
+    const post = calls().find(
+      ({ url }) => url.pathname === changes(item.instanceId),
+    )!;
+    const token = JSON.parse(String(registration.init?.body)).token;
+    expect(token).not.toBe('test');
+    expect(new Headers(post.init?.headers).get('X-Auriga-CSRF')).toBe(token);
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      accessVersion: item.accessVersion,
+      memberId: null,
+    });
+    expect(wrapper.text()).toContain('已更新');
+    wrapper.unmount();
+  });
+  it('does not auto-select any row for a missing or repeated identifier', async () => {
+    const { wrapper, local, save } = await render('missing');
+    expect(wrapper.text()).toContain('找不到');
+    await local.replace({
+      path,
+      query: { instanceId: [item.instanceId, item.instanceId] },
+    });
+    await flushPromises();
+    expect(document.body.querySelector('[data-agent-revoke]')).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+  it('does not replay an uncertain write after a failed readback or retry', async () => {
+    const { wrapper, rows, save } = await render(item.instanceId, [permission]);
+    button('[data-agent-revoke]').click();
+    rows.mockReturnValueOnce(problem('common.unavailable', 503));
+    await confirm();
+    expect(wrapper.text()).toContain('已提交');
+    expect(wrapper.find('[data-manage-agent]').exists()).toBe(false);
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(rows).toHaveBeenCalledTimes(3);
+    wrapper.unmount();
+  });
+  it('requires the exact permission before reading or opening a linked instance', async () => {
+    const { wrapper, rows, calls } = await render(item.instanceId, [
+      'workspace.*',
+      'org.members.read',
+    ]);
+    expect(rows).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain(permission);
+    expect(wrapper.find('[data-manage-agent]').exists()).toBe(false);
+    expect(calls().every(({ url }) => url.pathname === '/api/org/v1/me')).toBe(
+      true,
+    );
+    wrapper.unmount();
+  });
+  it.each(['zh-CN', 'en'] as const)(
+    'explains personal directory retention when reassigning in %s',
+    async (locale) => {
+      const { wrapper, save } = await render(
+        item.instanceId,
+        undefined,
+        locale,
+      );
+      try {
+        button('[data-agent-member]:not(:disabled)').click();
+        await flushPromises();
+        button('[data-agent-grant]').click();
+        await flushPromises();
+        const copy = document.body.textContent!;
+        expect(copy).toContain(
+          locale === 'zh-CN'
+            ? '保留原使用人的个人工作目录'
+            : "The previous user's personal directory and files are retained",
+        );
+        expect(copy).toContain(
+          locale === 'zh-CN'
+            ? '新使用人在自己的 DSH 中看不到原使用人的工作区'
+            : "The previous user's workspace won't appear in the new user's DSH",
+        );
+        expect(save).not.toHaveBeenCalled();
+      } finally {
+        wrapper.unmount();
+      }
+    },
+  );
+  it('grants one active member only after confirmation and a server-requested step-up, preserving the original body', async () => {
+    const verify = vi.fn(async () => {});
+    const unbind = bindStepUp(verify);
+    const { wrapper, calls, save, rows } = await render(other.instanceId);
+    try {
+      expect(document.body.textContent).not.toContain('Bob');
+      expect(
+        calls()
+          .find(({ url }) => url.pathname.endsWith('/members'))
+          ?.url.searchParams.get('status'),
+      ).toBe('active');
+      button('[data-agent-member]').click();
+      await flushPromises();
+      button('[data-agent-grant]').click();
+      await flushPromises();
+      expect(document.body.textContent).toContain('不删除');
+      expect(save).not.toHaveBeenCalled();
+      save.mockReturnValueOnce(problem('iam.step_up_required', 403));
+      rows.mockReturnValueOnce(
+        json({
+          items: [
+            {
+              ...other,
+              mode: 'personal',
+              memberId: member.id,
+              accessVersion: 'c'.repeat(64),
+            },
+          ],
+        }),
+      );
+      await confirm();
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledTimes(2);
+      for (const [body] of save.mock.calls)
+        expect(body).toEqual({
+          accessVersion: other.accessVersion,
+          memberId: member.id,
+        });
+      const posts = calls().filter(
+        ({ url }) => url.pathname === changes(other.instanceId),
+      );
+      expect(posts).toHaveLength(2);
+      expect(
+        posts.every(
+          ({ init }) =>
+            new Headers(init?.headers).get('X-Auriga-CSRF') === 'test',
+        ),
+      ).toBe(true);
+      expect(rows).toHaveBeenCalledTimes(2);
+      expect(wrapper.text()).toContain('已更新');
+    } finally {
+      unbind();
+      wrapper.unmount();
+    }
+  });
+  it('permits revocation without member discovery, and requires refresh on a stale version', async () => {
+    const { wrapper, save, calls, rows } = await render(item.instanceId, [
+      permission,
+    ]);
+    expect(document.body.textContent).toContain('org.members.read');
+    expect(
+      calls().some(({ url }) => url.pathname.includes('/admin/members')),
+    ).toBe(false);
+    button('[data-agent-revoke]').click();
+    await flushPromises();
+    expect(document.body.textContent).toContain('个人工作目录');
+    expect(document.body.textContent).toContain('不删除');
+    save.mockReturnValueOnce(problem('common.precondition_failed', 412));
+    await confirm();
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      memberId: null,
+      accessVersion: item.accessVersion,
+    });
+    expect(wrapper.text()).toContain('刷新');
+    expect(wrapper.text()).not.toContain('DO-NOT-RENDER');
+    expect(wrapper.find('[data-manage-agent]').exists()).toBe(false);
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    expect(rows).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+  it('rechecks permissions when confirming and never writes after losing access', async () => {
+    const permissions = [permission, 'org.members.read'];
+    const { wrapper, save } = await render(item.instanceId, permissions);
+    button('[data-agent-revoke]').click();
+    permissions.length = 0;
+    await confirm();
+    expect(save).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-manage-agent]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+  it('blocks legacy deep links and layout probes while retaining devices, then restores the legacy deployment', async () => {
+    const { calls } = backend();
+    const probe = vi.spyOn(adminApi, 'headquartersAccess').mockResolvedValue();
+    for (const p of [
+      '/instances',
+      '/runtime/headquarters',
+      '/runtime/maintenance',
+      '/instances/migration',
+      '/nodes',
+    ]) {
+      await router.push(p);
+      expect(router.currentRoute.value.path).toBe(path);
+    }
+    await router.push('/members/' + member.id);
+    expect(router.currentRoute.value.path).toBe('/members');
+    const wrapper = mount(AdminLayout, {
+      global: {
+        plugins: [router, createAurigaI18n()],
+        stubs: { RouterView: true },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.find('a[href="/runtime/agents"]').exists()).toBe(true);
+    expect(probe).not.toHaveBeenCalled();
+    expect(
+      calls().some(({ url }) => url.pathname.includes('/headquarters/')),
+    ).toBe(false);
+    wrapper.unmount();
+    cleanMeta();
+    await router.push('/runtime/headquarters');
+    expect(probe).toHaveBeenCalledTimes(1);
+    await router.push('/runtime/agents');
+    expect(router.currentRoute.value.path).not.toBe('/runtime/agents');
+  });
+});
