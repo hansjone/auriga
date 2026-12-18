@@ -188,7 +188,13 @@ describe('cloud agent administration', () => {
       'open',
       vi.fn(() => tab),
     );
-    const { wrapper, calls } = await render(undefined, [permission]);
+    const { wrapper, calls, rows } = await render(undefined, [permission]);
+    const name = '\u{20000}'.repeat(128);
+    rows.mockReturnValueOnce(json({ items: [{ ...item, name }, other] }));
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain(name);
+    expect(wrapper.text()).toContain(other.name);
     await wrapper.get('[data-manage-agent]').trigger('click');
     await flushPromises();
     const post = calls().find(

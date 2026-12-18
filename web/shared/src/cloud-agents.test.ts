@@ -264,6 +264,33 @@ describe('independent cloud agents', () => {
     expect(tab.location.replace).not.toHaveBeenCalled();
     expect(tab.close).not.toHaveBeenCalled();
   });
+  it.each(['me', 'admin'] as const)(
+    'counts Unicode code points in %s agent names and rejects 129 before opening',
+    async (scope) => {
+      const { request, client, controller, open } = setup();
+      const row =
+        scope === 'admin' ? { ...agent, memberId: agent.instanceId } : agent;
+      const named = (length: number) => ({
+        ...row,
+        instanceId: id,
+        name: '\u{20000}'.repeat(length),
+      });
+      const list = () => listCloudAgents(client, scope, controller.signal);
+      for (const length of [65, 128]) {
+        const items = [row, named(length)];
+        request.mockResolvedValueOnce(Response.json({ items }));
+        await expect(list()).resolves.toEqual(items);
+      }
+      const invalid = named(129);
+      request.mockResolvedValueOnce(Response.json({ items: [row, invalid] }));
+      await expect(list()).rejects.toThrow();
+      await expect(
+        openCloudAgent(client, scope, invalid, controller.signal),
+      ).rejects.toThrow();
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
+
   it('rejects invalid rows and repeated identities before exposing actions', async () => {
     const { request, client, controller } = setup();
     for (const items of [

@@ -143,14 +143,17 @@ describe('cloud agent portal', () => {
       ticket,
       expiresAt: Math.floor(Date.now() / 1000) + 60,
     };
+    const name = '\u{20000}'.repeat(65);
     const fetcher = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(json(me))
-      .mockResolvedValueOnce(json({ items: [item, second] }))
+      .mockResolvedValueOnce(json({ items: [item, { ...second, name }] }))
       .mockImplementationOnce(() => delayed)
       .mockResolvedValueOnce(json(issued))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const wrapper = await home(fetcher);
+    expect(wrapper.text()).toContain(item.name);
+    expect(wrapper.text()).toContain(name);
     const [first, other] = wrapper.findAll('[data-open-agent]');
     await first.trigger('click');
     await other.trigger('click');
