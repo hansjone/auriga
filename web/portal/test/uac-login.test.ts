@@ -28,7 +28,11 @@ const json = (body: unknown, status = 200) =>
 async function render(path = '/login') {
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/login', component: LoginView }],
+    routes: [
+      { path: '/login', component: LoginView },
+      { path: '/', component: { template: '<div/>' } },
+      { path: '/account/security', component: { template: '<div/>' } },
+    ],
   });
   await router.push(path);
   const navigate = vi.fn();
@@ -141,9 +145,10 @@ describe('portal UAC normal entry', () => {
     wrapper.unmount();
   });
   it.each([
-    ['', '/instance-login.html'],
+    ['', '/'],
     ['?returnTo=%2Faccount%2Fsecurity', '/account/security'],
-    ['?returnTo=%2F%2Funtrusted.example', '/instance-login.html'],
+    ['?returnTo=%2F%2Funtrusted.example', '/'],
+    ['?returnTo=%2Fresources', '/'],
   ])(
     'continues additional verification and respects a safe return destination (%s)',
     async (query, target) => {
@@ -201,17 +206,19 @@ describe('portal UAC normal entry', () => {
       await wrapper.get('input[name=code]').setValue('123456');
       await wrapper.get('form').trigger('submit');
       await flushPromises();
-      expect(assign).toHaveBeenCalledExactlyOnceWith(target);
+      expect(assign).not.toHaveBeenCalled();
+      expect(wrapper.vm.$router.currentRoute.value.fullPath).toBe(target);
       wrapper.unmount();
     },
   );
   it.each([
-    ['', '/instance-login.html'],
+    ['', '/'],
     [
       '?returnTo=%2Faccount%2Fsecurity%3Ftab%3Dkeys%23current',
       '/account/security?tab=keys#current',
     ],
-    ['?returnTo=https%3A%2F%2Funtrusted.example', '/instance-login.html'],
+    ['?returnTo=https%3A%2F%2Funtrusted.example', '/'],
+    ['?returnTo=%2Fopen%2Fabc', '/'],
   ])(
     'returns authenticated SSO to a safe destination (%s)',
     async (query, target) => {
@@ -230,7 +237,8 @@ describe('portal UAC normal entry', () => {
       );
       const wrapper = await render('/login' + query);
       await flushPromises();
-      expect(assign).toHaveBeenCalledExactlyOnceWith(target);
+      expect(assign).not.toHaveBeenCalled();
+      expect(wrapper.vm.$router.currentRoute.value.fullPath).toBe(target);
       wrapper.unmount();
     },
   );

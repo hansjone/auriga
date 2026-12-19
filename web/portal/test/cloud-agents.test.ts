@@ -62,8 +62,6 @@ async function home(fetcher: typeof fetch) {
       plugins: [router, createAurigaI18n('zh-CN')],
       stubs: {
         DesktopDownload: true,
-        PlacementEntry: true,
-        InstanceCard: true,
       },
     },
   });
@@ -115,9 +113,7 @@ describe('cloud agent portal', () => {
     expect(wrapper.text()).toContain('个人独享');
     expect(wrapper.text()).toContain('Lab');
     expect(wrapper.text()).not.toMatch(/管理界面|门户访问/);
-    expect(
-      wrapper.find('placement-entry-stub,instance-card-stub').exists(),
-    ).toBe(false);
+    expect(wrapper.findAll('[data-open-agent]')).toHaveLength(1);
     expect(wrapper.get('[data-open-agent]').text()).toContain('进入');
     expect(wrapper.find('a[href="/account/security"]').exists()).toBe(true);
     wrapper.unmount();
@@ -245,17 +241,23 @@ describe('cloud agent portal', () => {
     expect(tab.location.replace).not.toHaveBeenCalled();
     wrapper.unmount();
   });
-  it('stays closed on broken deployment metadata even when shared placement is enabled', async () => {
-    meta('cloud-agents', '1');
-    const fetcher = vi.fn<typeof fetch>(async () => json(me));
-    const wrapper = await home(fetcher);
-    expect(wrapper.get('[role=alert]').text()).toContain('配置');
-    expect(
-      wrapper.find('placement-entry-stub,instance-card-stub').exists(),
-    ).toBe(false);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
-  });
+  it.each(['missing', 'duplicate'])(
+    'shows configuration errors for %s metadata without requesting a legacy fallback',
+    async (mode) => {
+      if (mode === 'missing')
+        document
+          .querySelectorAll('meta[name^="auriga-cloud-"]')
+          .forEach((tag) => tag.remove());
+      else meta('cloud-agents', '1');
+      const fetcher = vi.fn<typeof fetch>(async () => json(me));
+      const wrapper = await home(fetcher);
+      expect(wrapper.get('[role=alert]').text()).toContain('配置');
+      expect(wrapper.find('[data-open-agent]').exists()).toBe(false);
+      expect(fetcher.mock.calls[0]?.[0]).toBe('/api/iam/v1/me');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    },
+  );
   it('directs a verified native login to selection without preparing or opening any DSH', async () => {
     const navigate = vi.fn();
     const fetcher = vi.fn<typeof fetch>(async () => json(me));
@@ -316,7 +318,7 @@ describe('cloud agent portal', () => {
     document
       .querySelectorAll('meta[name^="auriga-cloud-"]')
       .forEach((el) => el.remove());
-    await portalRouter.push('/resources');
-    expect(portalRouter.currentRoute.value.path).toBe('/resources');
+    await portalRouter.push('/resources?placement=outdated#legacy');
+    expect(portalRouter.currentRoute.value.fullPath).toBe('/');
   });
 });

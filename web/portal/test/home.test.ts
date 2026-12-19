@@ -31,7 +31,7 @@ afterEach(() => {
 
 describe('HomeView', () => {
   it.each([false, true])(
-    'uses the runtime placement switch enabled=%s',
+    'shows the agent directory regardless of an obsolete marker enabled=%s',
     async (enabled) => {
       if (enabled) {
         const meta = document.createElement('meta');
@@ -41,22 +41,23 @@ describe('HomeView', () => {
       }
       const router = createRouter({
         history: createMemoryHistory(),
-        routes: [{ path: '/', component: HomeView }],
+        routes: [
+          { path: '/', component: HomeView },
+          { path: '/account/security', component: { template: '<div/>' } },
+        ],
       });
       await router.push('/');
       const wrapper = mount(HomeView, {
         global: {
           plugins: [router, createAurigaI18n('zh-CN')],
           stubs: {
-            PlacementEntry: true,
-            InstanceCard: true,
+            CloudAgentList: true,
             DesktopDownload: true,
           },
         },
       });
       await flushPromises();
-      expect(wrapper.find('placement-entry-stub').exists()).toBe(enabled);
-      expect(wrapper.find('instance-card-stub').exists()).toBe(!enabled);
+      expect(wrapper.find('cloud-agent-list-stub').exists()).toBe(true);
       wrapper.unmount();
     },
   );
@@ -80,15 +81,17 @@ describe('HomeView', () => {
       });
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: '/', component: HomeView }],
+      routes: [
+        { path: '/', component: HomeView },
+        { path: '/account/security', component: { template: '<div/>' } },
+      ],
     });
     await router.push('/');
     const wrapper = mount(HomeView, {
       global: {
         plugins: [router, createAurigaI18n('zh-CN')],
         stubs: {
-          PlacementEntry: true,
-          InstanceCard: true,
+          CloudAgentList: true,
           DesktopDownload: true,
         },
       },
@@ -115,15 +118,17 @@ describe('HomeView', () => {
     });
     const router = createRouter({
       history: createMemoryHistory(),
-      routes: [{ path: '/', component: HomeView }],
+      routes: [
+        { path: '/', component: HomeView },
+        { path: '/account/security', component: { template: '<div/>' } },
+      ],
     });
     await router.push('/');
     const wrapper = mount(HomeView, {
       global: {
         plugins: [router, createAurigaI18n('zh-CN')],
         stubs: {
-          PlacementEntry: true,
-          InstanceCard: true,
+          CloudAgentList: true,
           DesktopDownload: true,
         },
       },
@@ -132,7 +137,7 @@ describe('HomeView', () => {
     expect(wrapper.get('[data-testid=uac-department]').text()).toBe(
       '部门信息暂不可用',
     );
-    expect(wrapper.find('instance-card-stub').exists()).toBe(true);
+    expect(wrapper.find('cloud-agent-list-stub').exists()).toBe(true);
     wrapper.unmount();
   });
   it.each([401, 403, 503])(
@@ -162,6 +167,7 @@ describe('HomeView', () => {
         history: createMemoryHistory(),
         routes: [
           { path: '/', component: HomeView },
+          { path: '/account/security', component: { template: '<div/>' } },
           { path: '/login', component: { template: '<div />' } },
         ],
       });
@@ -188,6 +194,7 @@ describe('HomeView', () => {
       history: createMemoryHistory(),
       routes: [
         { path: '/', component: HomeView },
+        { path: '/account/security', component: { template: '<div/>' } },
         { path: '/login', component: { template: '<div/>' } },
       ],
     });
@@ -203,10 +210,10 @@ describe('HomeView', () => {
       },
     });
     await flushPromises();
-    expect(wrapper.text()).toContain('首页');
+    expect(wrapper.get('.brand').attributes('aria-label')).toContain('首页');
     const buttons = wrapper.findAll('button');
     await buttons[0]!.trigger('click');
-    expect(wrapper.text()).toContain('Home');
+    expect(wrapper.get('.brand').attributes('aria-label')).toContain('Home');
     wrapper.unmount();
   });
 });

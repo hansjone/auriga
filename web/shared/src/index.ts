@@ -90,5 +90,5 @@ export type {
   paths as WorkspacePaths,
   components as WorkspaceComponents,
 } from './generated/workspace';
-export { hasCloudAgents, type CloudAgent } from './cloud-agents';
+export type { CloudAgent } from './cloud-agents';
 export { cloudAgentMessages, useCloudAgents } from './useCloudAgents';

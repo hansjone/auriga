@@ -6,7 +6,6 @@ export { browserUuid as catalogKey } from './browserUuid';
 
 export type CatalogVersion = components['schemas']['UnifiedVersion'];
 export type CatalogReview = components['schemas']['UnifiedReview'];
-export type CatalogDistribution = components['schemas']['UnifiedDistribution'];
 export type CatalogPackage = components['schemas']['UnifiedPackage'];
 export type CatalogAssignment = components['schemas']['UnifiedAssignment'];
 export type CatalogPackagePatch = components['schemas']['UnifiedPackagePatch'];
@@ -212,13 +211,6 @@ export const resourceCatalogApi = {
       headers: headers(etag, key),
     });
   },
-  distributions: (cursor?: string, kind?: CatalogKind, limit = 50) =>
-    apiClient.get<S['UnifiedDistributionPage']>(
-      `${admin}/distributions?${query(cursor, kind, limit)}`,
-      { cache: 'no-store' },
-    ),
-  distribution: (d: string): ReadResult<CatalogDistribution> =>
-    readResource<CatalogDistribution>(`${admin}/distributions/${id(d)}`),
   assignments: (
     cursor?: string,
     limit = 50,
@@ -243,14 +235,6 @@ export const resourceCatalogApi = {
       `${admin}/assignments/${id(assignmentId)}`,
       { headers: headers(etag, key) },
     ),
-  distribute: (
-    body: S['UnifiedDistributionInput'],
-    etag: string,
-    key: string,
-  ) =>
-    apiClient.post<CatalogDistribution>(`${admin}/distributions`, body, {
-      headers: headers(etag, key),
-    }),
   // Preview only. Never navigate to server-provided locators or render HTML.
   artifact: async (p: string, v: string, a: string) => {
     const response = await fetch(`${path(p, v)}/artifacts/${id(a)}`, {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createAurigaI18n } from '@auriga/shared';
 import { router } from '../src/router';
-import { adminApi } from '../src/admin/api';
+import WorkflowUnavailableView from '../src/views/WorkflowUnavailableView.vue';
 import { apiClient } from '../src/api';
 import { bindStepUp } from '../src/admin/stepUp';
 import AdminLayout from '../src/layouts/AdminLayout.vue';
@@ -563,9 +563,8 @@ describe('cloud agent administration', () => {
     expect(wrapper.find('[data-manage-agent]').exists()).toBe(false);
     wrapper.unmount();
   });
-  it('blocks legacy deep links and layout probes while retaining devices, then restores the legacy deployment', async () => {
+  it('never mounts the retired runtime or probes its access, even when configuration is absent', async () => {
     const { calls } = backend();
-    const probe = vi.spyOn(adminApi, 'headquartersAccess').mockResolvedValue();
     for (const p of [
       '/instances',
       '/runtime/headquarters',
@@ -574,7 +573,9 @@ describe('cloud agent administration', () => {
       '/nodes',
     ]) {
       await router.push(p);
-      expect(router.currentRoute.value.path).toBe(path);
+      expect(
+        router.currentRoute.value.matched.at(-1)?.components?.default,
+      ).toBe(WorkflowUnavailableView);
     }
     await router.push('/members/' + member.id);
     expect(router.currentRoute.value.path).toBe('/members');
@@ -586,15 +587,19 @@ describe('cloud agent administration', () => {
     });
     await flushPromises();
     expect(wrapper.find('a[href="/runtime/agents"]').exists()).toBe(true);
-    expect(probe).not.toHaveBeenCalled();
     expect(
       calls().some(({ url }) => url.pathname.includes('/headquarters/')),
     ).toBe(false);
     wrapper.unmount();
     cleanMeta();
     await router.push('/runtime/headquarters');
-    expect(probe).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.matched.at(-1)?.components?.default).toBe(
+      WorkflowUnavailableView,
+    );
     await router.push('/runtime/agents');
-    expect(router.currentRoute.value.path).not.toBe('/runtime/agents');
+    expect(router.currentRoute.value.path).toBe('/runtime/agents');
+    expect(
+      calls().some(({ url }) => url.pathname.includes('/headquarters/')),
+    ).toBe(false);
   });
 });

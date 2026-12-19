@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElButton, ElInput, ElTable, ElTableColumn } from 'element-plus';
-import { hasCloudAgents, type Member } from '@auriga/shared';
+import type { Member } from '@auriga/shared';
 import { orgApi } from '../api';
 import { adminApi } from '../admin/api';
 import { devicesApi, isField, type AdminDevice } from '../admin/devicesApi';
@@ -9,7 +9,6 @@ import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
 import ActionConfirm from '../admin/ActionConfirm.vue';
 import MemberRoles from '../admin/MemberRoles.vue';
-import MemberPlacement from './placements/MemberPlacement.vue';
 import OrgModuleShell from '../admin/ui/OrgModuleShell.vue';
 import AdminTableToolbar from '../admin/ui/AdminTableToolbar.vue';
 import AdminPagination from '../admin/ui/AdminPagination.vue';
@@ -23,11 +22,10 @@ import { hasPermission } from '../admin/permissions';
 import { ORG_PAGE_LIMIT_MAX, ORG_PAGE_SIZE_OPTIONS } from '../admin/orgApi';
 
 const { t, state, locale } = useAdminI18n();
-const cloud = hasCloudAgents();
 const q = ref('');
 const pageSize = ref(20);
 const roleLocked = ref(false);
-const detailTab = ref<'basic' | 'runtime' | 'roles'>('basic');
+const detailTab = ref<'basic' | 'roles'>('basic');
 const canInvite = ref(false);
 const memberDevices = ref<AdminDevice[]>([]);
 const memberDevicesLoading = ref(false);
@@ -239,6 +237,7 @@ async function changePageSize(size: number) {
     <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
     <ElTable
       :data="items"
+      :aria-busy="loading"
       :empty-text="loading || error ? ' ' : t('empty')"
       class="org-data-table"
       @row-click="(row: Member) => openRow(row)"
@@ -356,15 +355,6 @@ async function changePageSize(size: number) {
             {{ t('basicInfo') }}
           </button>
           <button
-            v-if="!cloud"
-            type="button"
-            role="tab"
-            :aria-selected="detailTab === 'runtime'"
-            @click="detailTab = 'runtime'"
-          >
-            {{ t('runtimeMode') }}
-          </button>
-          <button
             type="button"
             role="tab"
             :aria-selected="detailTab === 'roles'"
@@ -449,18 +439,6 @@ async function changePageSize(size: number) {
               </li>
             </ul>
           </div>
-        </section>
-
-        <section
-          v-if="!cloud"
-          v-show="detailTab === 'runtime'"
-          :aria-label="t('runtimeMode')"
-        >
-          <MemberPlacement
-            :key="selected.id"
-            :member-id="selected.id"
-            :disabled="pageLocked"
-          />
         </section>
 
         <section v-show="detailTab === 'roles'" :aria-label="t('rolesAuth')">

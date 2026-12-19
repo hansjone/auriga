@@ -1,11 +1,10 @@
 export const orgZh = {
   orgModuleTitle: '成员与权限',
-  orgModuleSubtitle: '管理平台成员、组织关系、访问权限与资源配额',
+  orgModuleSubtitle: '管理平台成员、组织关系与访问权限',
   inviteMember: '邀请成员',
   copyId: '复制',
   copiedId: '已复制',
   basicInfo: '基本信息',
-  runtimeMode: '运行模式',
   rolesAuth: '角色与授权',
   accountActions: '账户操作',
   pageTotals: '共 {total} 条 · 共 {pages} 页',
@@ -79,7 +78,7 @@ export const orgZh = {
   groupSaved: '分组已保存。',
   deleteGroup: '删除分组',
   deleteGroupConfirm:
-    '确认删除分组「{name}」？成员将移出，分组角色绑定和配额将一并删除；有子组时服务端会拒绝。',
+    '确认删除分组「{name}」？成员将移出，分组角色绑定将一并删除。请先移除子组。',
   groupDeleted: '分组已删除。',
   invalidParent: '不能选择自身或下级分组作为父组，请刷新后选择。',
   groupMembers: '分组成员',
@@ -106,13 +105,11 @@ export const orgZh = {
 };
 export const orgEn = {
   orgModuleTitle: 'Members & access',
-  orgModuleSubtitle:
-    'Manage members, organization structure, access roles, and resource quotas',
+  orgModuleSubtitle: 'Manage members, organization structure and access roles',
   inviteMember: 'Invite member',
   copyId: 'Copy',
   copiedId: 'Copied',
   basicInfo: 'Basics',
-  runtimeMode: 'Runtime mode',
   rolesAuth: 'Roles & grants',
   accountActions: 'Account actions',
   pageTotals: '{total} items · {pages} pages',
@@ -189,7 +186,7 @@ export const orgEn = {
   groupSaved: 'Group saved.',
   deleteGroup: 'Delete group',
   deleteGroupConfirm:
-    'Delete group “{name}”? Members will be removed, along with group role bindings and quotas. The server rejects groups with children.',
+    'Delete group “{name}”? Members will be removed from the group and group role bindings will be deleted. Remove any child groups first.',
   groupDeleted: 'Group deleted.',
   invalidParent:
     'A group cannot be its own parent or use a descendant as parent. Refresh and choose again.',

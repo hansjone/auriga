@@ -1,8 +1,4 @@
-import type {
-  CatalogReview,
-  CatalogDistribution,
-  CatalogVersion,
-} from './resourceCatalogApi';
+import type { CatalogReview, CatalogVersion } from './resourceCatalogApi';
 
 const rank = { r1: 1, r2: 2, r3: 3 };
 
@@ -61,28 +57,6 @@ export function publicationBlockers(review: CatalogReview, memberId: string) {
   if (actual < security)
     issues.push({ code: 'missingSecurity', actual, required: security });
   return issues;
-}
-export function distributionApplied(d: CatalogDistribution) {
-  return (
-    d.state === 'applied' &&
-    d.selections.length > 0 &&
-    d.selections.every((s) =>
-      d.reports.some(
-        (r) =>
-          r.reportSource === 'node' &&
-          r.state === 'applied' &&
-          r.generation === d.generation &&
-          r.observedGeneration === d.generation &&
-          r.selectionRevision === d.selectionRevision &&
-          r.identity.tenantId === s.identity.tenantId &&
-          r.identity.version === s.identity.version &&
-          r.identity.manifestDigest === s.identity.manifestDigest &&
-          r.identity.kind === s.identity.kind &&
-          r.identity.packageId === s.identity.packageId &&
-          r.identity.versionId === s.identity.versionId,
-      ),
-    )
-  );
 }
 
 export function textDiff(before: string, after: string) {

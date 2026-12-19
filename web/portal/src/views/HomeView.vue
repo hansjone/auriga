@@ -7,41 +7,24 @@ import {
   ElDropdownItem,
   ElDropdownMenu,
 } from 'element-plus';
-import { BrandMark, hasCloudAgents, isApiError, type Me } from '@auriga/shared';
+import { BrandMark, isApiError, type Me } from '@auriga/shared';
 import { iamApi, redirectToLogin } from '../api';
 import {
   loginInfoText,
   watchLoginInfo,
 } from '../../../shared/src/native-login/login-info';
 import CloudAgentList from './CloudAgentList.vue';
-import PlacementEntry from './PlacementEntry.vue';
-import InstanceCard from '../components/InstanceCard.vue';
-import { readPlacementConfig } from './placement-config';
-import { placementMessages } from './placement-messages';
 import DesktopDownload from '../components/DesktopDownload.vue';
 import { portalMessages } from '../portal-messages';
 
 const { t, locale } = useI18n();
 const { t: portalT } = useI18n({
   useScope: 'local',
-  messages: {
-    'zh-CN': {
-      ...portalMessages['zh-CN'],
-      backToShared: placementMessages['zh-CN'].backToShared,
-    },
-    en: {
-      ...portalMessages.en,
-      backToShared: placementMessages.en.backToShared,
-    },
-  },
+  messages: portalMessages,
 });
 const me = ref<Me | null>(null);
-const cloud = hasCloudAgents();
 const signingOut = ref(false);
 const logoutFailed = ref(false);
-const sharedPlacementEnabled =
-  !cloud && readPlacementConfig().sharedPlacementEnabled;
-const personalFallback = ref(false);
 const loginInfo = ref<Me['uacLoginInfo']>();
 const department = computed(() => loginInfoText(loginInfo.value, locale.value));
 let infoMonitor: ReturnType<typeof watchLoginInfo> | undefined;
@@ -142,29 +125,12 @@ async function logout() {
       </nav>
     </header>
     <main class="content auriga-glass">
-      <h1 v-if="!cloud">{{ t('home.title') }}</h1>
       <p v-if="logoutFailed" role="alert">{{ portalT('logoutFailed') }}</p>
       <p v-if="me && department" data-testid="uac-department">
         {{ department }}
       </p>
-      <template v-if="me && !signingOut">
-        <CloudAgentList v-if="cloud" />
-        <PlacementEntry
-          v-else-if="sharedPlacementEnabled && !personalFallback"
-          @fallback="personalFallback = true"
-        />
-        <template v-else>
-          <InstanceCard />
-          <ElButton
-            v-if="sharedPlacementEnabled"
-            text
-            data-testid="back-to-shared"
-            @click="personalFallback = false"
-            >{{ portalT('backToShared') }}</ElButton
-          >
-        </template>
-      </template>
-      <DesktopDownload v-if="me" :class="{ downloads: cloud }" />
+      <CloudAgentList v-if="me && !signingOut" />
+      <DesktopDownload v-if="me" class="downloads" />
       <p v-if="loadError" role="alert">{{ t('errors.unknown') }}</p>
       <ElButton v-if="loadError" @click="loadMe">{{
         t('login.retry')

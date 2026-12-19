@@ -1,6 +1,6 @@
-import { hasCloudAgents, isApiError, type Member } from '@auriga/shared';
+import { isApiError, type Member } from '@auriga/shared';
 import { orgApi } from '../../api';
-import { adminApi, type Instance, type Node } from '../api';
+import { adminApi } from '../api';
 import { auditApi, type AuditEvent } from '../auditApi';
 import { devicesApi, type AdminDevice } from '../devicesApi';
 import { orgAdminApi, type Invitation } from '../orgApi';
@@ -78,8 +78,6 @@ export type UsageSnapshot = {
 export type OverviewData = {
   updatedAt?: string;
   members: MetricSnapshot<CountMetric>;
-  nodes: MetricSnapshot<CountMetric>;
-  instances: MetricSnapshot<CountMetric>;
   models: MetricSnapshot<ModelsMetric>;
   devices: MetricSnapshot<CountMetric>;
   todos: MetricSnapshot<TodoItem[]>;
@@ -145,53 +143,6 @@ async function loadMembers(
         active: 'ok',
         disabled: 'muted',
         offboarded: 'muted',
-      }),
-    });
-  } catch (error) {
-    return failed(error);
-  }
-}
-
-async function loadNodes(
-  signal: AbortSignal,
-): Promise<MetricSnapshot<CountMetric>> {
-  try {
-    signal.throwIfAborted();
-    const { items } = await adminApi.nodes();
-    signal.throwIfAborted();
-    return ready({
-      total: items.length,
-      buckets: countBy(items as Node[], (n) => n.status, {
-        online: 'ok',
-        offline: 'bad',
-        draining: 'warn',
-        revoked: 'muted',
-      }),
-    });
-  } catch (error) {
-    return failed(error);
-  }
-}
-
-async function loadInstances(
-  signal: AbortSignal,
-): Promise<MetricSnapshot<CountMetric>> {
-  try {
-    const items = await readAllPages<Instance>(adminApi.instances, signal);
-    return ready({
-      total: items.length,
-      buckets: countBy(items, (i) => i.phase, {
-        running: 'ok',
-        failed: 'bad',
-        pending_restart: 'warn',
-        starting: 'warn',
-        stopping: 'muted',
-        stopped: 'muted',
-        scheduling: 'muted',
-        preparing: 'muted',
-        migrating: 'muted',
-        deleting: 'muted',
-        absent: 'muted',
       }),
     });
   } catch (error) {
@@ -331,8 +282,6 @@ async function loadInvitations(signal: AbortSignal) {
 function buildTodos(
   resources: MetricSnapshot<ResourceRow[]>,
   invitations: MetricSnapshot<Invitation[]>,
-  nodes: MetricSnapshot<CountMetric>,
-  instances: MetricSnapshot<CountMetric>,
 ): MetricSnapshot<TodoItem[]> {
   const items: TodoItem[] = [];
   let primaryReady = false;
@@ -371,30 +320,6 @@ function buildTodos(
         tone: 'neutral',
       });
   } else if (invitations.state === 'error') lastError = invitations.error;
-
-  if (nodes.state === 'ready' && nodes.data) {
-    const offline =
-      nodes.data.buckets.find((b) => b.key === 'offline')?.count ?? 0;
-    if (offline > 0)
-      items.push({
-        key: 'offlineNodes',
-        count: offline,
-        path: '/nodes',
-        tone: 'bad',
-      });
-  }
-
-  if (instances.state === 'ready' && instances.data) {
-    const failedPhases =
-      instances.data.buckets.find((b) => b.key === 'failed')?.count ?? 0;
-    if (failedPhases > 0)
-      items.push({
-        key: 'failedInstances',
-        count: failedPhases,
-        path: '/instances',
-        tone: 'bad',
-      });
-  }
 
   if (!primaryReady) return { state: 'error', error: lastError ?? 'failed' };
   return ready(items);
@@ -500,8 +425,6 @@ export function emptyOverview(): OverviewData {
   const loading = <T>(): MetricSnapshot<T> => ({ state: 'loading' });
   return {
     members: loading(),
-    nodes: loading(),
-    instances: loading(),
     models: loading(),
     devices: loading(),
     todos: loading(),
@@ -513,8 +436,6 @@ export function emptyOverview(): OverviewData {
 }
 
 export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
-  const cloud = hasCloudAgents();
-  const inactive: MetricSnapshot<CountMetric> = { state: 'idle' };
   const invitationPromise = (async (): Promise<
     MetricSnapshot<Invitation[]>
   > => {
@@ -525,45 +446,22 @@ export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
     }
   })();
 
-  const [
-    members,
-    nodes,
-    instances,
-    models,
-    devices,
-    usage,
-    resources,
-    audit,
-    invitations,
-  ] = await Promise.all([
-    loadMembers(signal),
-    cloud ? inactive : loadNodes(signal),
-    cloud ? inactive : loadInstances(signal),
-    loadModels(signal),
-    loadDevices(signal),
-    loadUsage(signal),
-    loadResources(signal),
-    loadAudit(signal),
-    invitationPromise,
-  ]);
+  const [members, models, devices, usage, resources, audit, invitations] =
+    await Promise.all([
+      loadMembers(signal),
+      loadModels(signal),
+      loadDevices(signal),
+      loadUsage(signal),
+      loadResources(signal),
+      loadAudit(signal),
+      invitationPromise,
+    ]);
 
-  const todos = buildTodos(resources, invitations, nodes, instances);
-  const snapshots = [
-    members,
-    nodes,
-    instances,
-    models,
-    devices,
-    todos,
-    usage,
-    resources,
-    audit,
-  ];
+  const todos = buildTodos(resources, invitations);
+  const snapshots = [members, models, devices, todos, usage, resources, audit];
   return {
     updatedAt: new Date().toISOString(),
     members,
-    nodes,
-    instances,
     models,
     devices,
     todos,
@@ -577,32 +475,12 @@ export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
 export function runtimeRows(data: OverviewData): RuntimeRow[] {
   return [
     {
-      key: 'nodes',
-      path: '/nodes',
-      total: data.nodes.data?.total,
-      buckets: data.nodes.data?.buckets,
-      error: data.nodes.error,
-      loading: data.nodes.state === 'loading',
-    },
-    {
-      key: 'instances',
-      path: '/instances',
-      total: data.instances.data?.total,
-      buckets: data.instances.data?.buckets,
-      error: data.instances.error,
-      loading: data.instances.state === 'loading',
-    },
-    {
       key: 'devices',
       path: '/runtime/devices',
       total: data.devices.data?.total,
       buckets: data.devices.data?.buckets,
       error: data.devices.error,
       loading: data.devices.state === 'loading',
-    },
-    {
-      key: 'headquarters',
-      path: '/runtime/headquarters',
     },
   ];
 }

@@ -27,32 +27,51 @@ afterEach(() => {
 });
 
 describe('MembersView', () => {
-  it('does not mount personal placement controls in the cloud agent deployment', async () => {
-    const marker = document.createElement('meta');
-    marker.name = 'auriga-cloud-agents';
-    marker.content = '1';
-    document.head.append(marker);
-    const wrapper = mount(MembersView, {
-      attachTo: document.body,
-      global: {
-        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
-        stubs: {
-          MemberPlacement: true,
-          RouterLink: { template: '<a><slot /></a>', props: ['to'] },
+  it.each([false, true])(
+    'shows only account details and roles with the projection marker set to %s',
+    async (enabled) => {
+      vi.spyOn(adminApi, 'member').mockImplementation(
+        async (id) =>
+          ({
+            id,
+            displayName: 'Alice',
+            email: 'alice@example.com',
+            memberType: 'member',
+            status: 'active',
+            roleKeys: ['member'],
+            groupIds: [],
+            createdAt: '2026-10-01T00:00:00Z',
+          }) as Awaited<ReturnType<typeof adminApi.member>>,
+      );
+      const marker = document.createElement('meta');
+      marker.name = 'auriga-cloud-agents';
+      marker.content = '1';
+      if (enabled) document.head.append(marker);
+      const wrapper = mount(MembersView, {
+        attachTo: document.body,
+        global: {
+          plugins: [createAurigaI18n('zh-CN'), ElementPlus],
+          stubs: {
+            RouterLink: { template: '<a><slot /></a>', props: ['to'] },
+          },
         },
-      },
-    });
-    try {
-      await flushPromises();
-      await wrapper.get('.org-link-btn').trigger('click');
-      await flushPromises();
-      expect(document.body.textContent).not.toContain('运行模式');
-      expect(document.body.querySelector('member-placement-stub')).toBeNull();
-    } finally {
-      wrapper.unmount();
-      marker.remove();
-    }
-  });
+      });
+      try {
+        await flushPromises();
+        await wrapper.get('.org-link-btn').trigger('click');
+        await flushPromises();
+        expect(document.body.textContent).not.toContain('运行模式');
+        const tabs = Array.from(
+          document.body.querySelectorAll('.admin-drawer-tabs [role="tab"]'),
+          (tab) => tab.textContent?.trim(),
+        );
+        expect(tabs).toEqual(['基本信息', '角色与授权']);
+      } finally {
+        wrapper.unmount();
+        marker.remove();
+      }
+    },
+  );
   it('lists members from mock and filters', async () => {
     const wrapper = mount(MembersView, {
       global: {

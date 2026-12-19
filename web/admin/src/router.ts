@@ -6,7 +6,6 @@ import CredentialsView from './views/CredentialsView.vue';
 import DevicesView from './views/DevicesView.vue';
 import UpgradesView from './views/ops/UpgradesView.vue';
 import BackupsView from './views/ops/BackupsView.vue';
-import LifecycleView from './views/ops/LifecycleView.vue';
 import {
   createRouter,
   createWebHistory,
@@ -16,11 +15,8 @@ import AuditView from './views/AuditView.vue';
 import LoginView from './views/LoginView.vue';
 import AdminLayout from './layouts/AdminLayout.vue';
 import MembersView from './views/MembersView.vue';
-import NodesView from './views/NodesView.vue';
-import InstancesView from './views/InstancesView.vue';
 import GroupsView from './views/GroupsView.vue';
 import InvitationsView from './views/InvitationsView.vue';
-import QuotasView from './views/QuotasView.vue';
 import RolesView from './views/RolesView.vue';
 import ResourceCenterView from './views/resources/ResourceCenterView.vue';
 import ResourceDetailView from './views/resources/ResourceDetailView.vue';
@@ -37,13 +33,9 @@ import PoolDetailView from './views/models/PoolDetailView.vue';
 import KeysView from './views/models/KeysView.vue';
 import UsageView from './views/models/UsageView.vue';
 import { navigation } from './admin/navigation';
-import { adminApi } from './admin/api';
-import { hasCloudAgents, isApiError } from '@auriga/shared';
 
 import AlertsView from './views/ops/AlertsView.vue';
 import NotificationsView from './views/ops/NotificationsView.vue';
-
-const legacyRuntime = () => (hasCloudAgents() ? '/runtime/agents' : true);
 
 const existing = new Set([
   '/runtime/agents',
@@ -52,11 +44,8 @@ const existing = new Set([
   '/security/egress',
   '/security/credentials',
   '/runtime/devices',
-  '/runtime/headquarters',
-  '/runtime/maintenance',
   '/ops/upgrades',
   '/ops/backups',
-  '/ops/lifecycle',
   '/audit',
   '/ops/alerts',
   '/ops/notifications',
@@ -68,11 +57,8 @@ const existing = new Set([
   '/resources/skills',
   '/resources/taxonomy',
   '/members',
-  '/nodes',
-  '/instances',
   '/groups',
   '/invitations',
-  '/quotas',
   '/roles',
   '/providers',
   '/models/relay',
@@ -106,11 +92,6 @@ export const router = createRouter({
         { path: 'ops/upgrades', component: UpgradesView },
         { path: 'ops/desktop', component: DesktopView },
         { path: 'ops/backups', component: BackupsView },
-        {
-          path: 'ops/lifecycle',
-          component: LifecycleView,
-          beforeEnter: legacyRuntime,
-        },
         { path: 'audit', component: AuditView },
         { path: 'ops/alerts', component: AlertsView },
         { path: 'ops/notifications', component: NotificationsView },
@@ -154,52 +135,15 @@ export const router = createRouter({
         { path: 'members', component: MembersView },
         {
           path: 'members/:memberId',
-          beforeEnter: () => (hasCloudAgents() ? '/members' : true),
-          component: () => import('./views/members/MemberMigrationDetail.vue'),
-          props: true,
-        },
-        {
-          path: 'instances/migration',
-          redirect: (to) => ({
-            path: '/runtime/maintenance',
-            query: { ...to.query, panel: 'migration' },
-          }),
+          redirect: () => ({ path: '/members', query: {}, hash: '' }),
         },
         { path: 'runtime/devices', component: DevicesView },
         {
           path: 'runtime/agents',
           component: () => import('./views/AgentsView.vue'),
-          beforeEnter: () => (hasCloudAgents() ? true : '/overview'),
-        },
-        {
-          path: 'runtime/headquarters',
-          component: () => import('./views/HeadquartersView.vue'),
-          beforeEnter: async (to) => {
-            if (hasCloudAgents()) return '/runtime/agents';
-            try {
-              await adminApi.headquartersAccess();
-              return true;
-            } catch (error) {
-              if (isApiError(error) && error.status === 401)
-                return { path: '/login', query: { returnTo: to.fullPath } };
-              return '/overview';
-            }
-          },
-        },
-        {
-          path: 'runtime/maintenance',
-          beforeEnter: legacyRuntime,
-          component: () => import('./views/MaintenanceView.vue'),
-        },
-        { path: 'nodes', component: NodesView, beforeEnter: legacyRuntime },
-        {
-          path: 'instances',
-          component: InstancesView,
-          beforeEnter: legacyRuntime,
         },
         { path: 'groups', component: GroupsView },
         { path: 'invitations', component: InvitationsView },
-        { path: 'quotas', component: QuotasView },
         { path: 'roles', component: RolesView },
         { path: 'providers', component: IdentityProvidersView },
         { path: 'settings', component: SettingsView },
@@ -222,14 +166,15 @@ export const router = createRouter({
         { path: 'models/usage', component: UsageView },
         // Keep for tests that mount ProvidersView directly without the shell.
         { path: 'models/providers-legacy', component: ProvidersView },
-        {
-          path: 'models/:pathMatch(.*)*',
-          component: WorkflowUnavailableView,
-        },
         ...unavailable.map((path) => ({
           path: path.slice(1),
           component: WorkflowUnavailableView,
         })),
+        {
+          path: ':pathMatch(.*)*',
+          component: WorkflowUnavailableView,
+          meta: { missing: true },
+        },
       ],
     },
   ],
