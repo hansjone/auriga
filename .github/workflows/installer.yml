@@ -181,13 +181,13 @@ jobs:
           "sandbox=$sandbox" >> $env:GITHUB_OUTPUT
           node scripts/e2e.mjs --old $env:INSTALLER_EXE --sandbox $sandbox --disposable-windows-user true --require-native-memory true
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure() && steps.desktop_e2e.outputs.sandbox != ''
         with:
           name: desktop-e2e-diagnostics-${{ github.run_attempt }}
           path: ${{ steps.desktop_e2e.outputs.sandbox }}/result.json
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
           name: desktop-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
