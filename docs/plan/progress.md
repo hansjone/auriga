@@ -2,7 +2,7 @@
 
 > 只记任务编号、状态和结论。计划见 [roadmap.zh.md](roadmap.zh.md)。
 
-2026-12-19 [云端 DSH 第一步](../adr/0024-independent-cloud-dsh.md)支持从已加载的镜像独立部署 Linux 客户端。运维人员可以对单台实例手动升级和退回上一个镜像。管理台与门户授权入口另行接入。
+2026-12-19 [云端 DSH](../adr/0024-independent-cloud-dsh.md)支持从已加载的镜像独立部署 Linux 客户端，单台升级或退回上一镜像。[维护和门户入口](../adr/0025-cloud-dsh-entry.md)支持个人独享与团队共享。管理员在 DSH 维护页发起多用户设置，在管理台确认和授权。门户只列本人可用的实例。现场按空站首次部署，独立目录不使用旧共享池或原用户数据。
 
 2026-12-17 桌面、共享与独享 DSH 的源码基线同步到 [0.3.0-rc.3](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.3)。桌面端沿用上游的电脑操作默认设置。现场升级需要重新构建对应的客户端和运行镜像。
 

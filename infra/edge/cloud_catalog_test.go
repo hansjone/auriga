@@ -323,7 +323,7 @@ func TestCloudCatalogSignedConnection(t *testing.T) {
 			go func() { defer close(done); bridge.serveCatalog(ctx, b, a, nonce) }()
 			key := g.Signer.PublicKey()
 			challenge := strings.Repeat("1", 64)
-			if err := json.NewEncoder(peer).Encode(cloudHello{a.InstanceID, a.TenantID, a.DeploymentID, a.ImageID, challenge, []string{base64.RawURLEncoding.EncodeToString(key)}}); err != nil {
+			if err := json.NewEncoder(peer).Encode(cloudHello{InstanceID: a.InstanceID, TenantID: a.TenantID, DeploymentID: a.DeploymentID, ImageID: a.ImageID, Challenge: challenge, Keys: []string{base64.RawURLEncoding.EncodeToString(key)}}); err != nil {
 				t.Fatal(err)
 			}
 			rd := bufio.NewReader(peer)

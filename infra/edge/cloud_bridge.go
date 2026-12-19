@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,8 @@ type cloudBridge struct {
 type cloudLeaseKey struct{ route, sid, image string }
 type cloudNative struct {
 	Ready  bool   `json:"ready"`
+	Busy   bool   `json:"busy"`
+	Paused *bool  `json:"paused"`
 	Cookie string `json:"cookie"`
 	Port   int    `json:"port"`
 }
@@ -48,6 +51,21 @@ type cloudHello struct {
 	ImageID      string   `json:"imageId"`
 	Challenge    string   `json:"challenge"`
 	Keys         []string `json:"keys"`
+	Sharing      string   `json:"sharing"`
+	Paused       *bool    `json:"paused"`
+	Uncertain    *bool    `json:"uncertain"`
+}
+
+type cloudProbe struct {
+	ready, capable, paused, uncertain bool
+}
+
+func (p cloudProbe) available(audience string, shared bool) bool {
+	return p.ready && (audience == "admin" || !p.uncertain && (!shared || p.capable && p.paused))
+}
+
+func (h *cloudHello) probe() cloudProbe {
+	return cloudProbe{ready: true, capable: h.Sharing == "v1" && h.Paused != nil && h.Uncertain != nil, paused: h.Paused != nil && *h.Paused, uncertain: h.Uncertain != nil && *h.Uncertain}
 }
 
 func readCloudLine(r *bufio.Reader, value any) error {
@@ -60,12 +78,12 @@ func readCloudLine(r *bufio.Reader, value any) error {
 
 // A fresh random challenge signs one Unix connection, for exactly one
 // purpose, deployment, browser session, account, revision and audience.
-func (c *cloudBridge) hello(ctx context.Context, a cloudAgent) (net.Conn, *bufio.Reader, string, error) {
+func (c *cloudBridge) hello(ctx context.Context, a cloudAgent) (net.Conn, *bufio.Reader, *cloudHello, error) {
 	probe, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer stop()
 	conn, err := c.dial(probe, a.Socket)
 	if err != nil {
-		return nil, nil, "", errCloudUnavailable
+		return nil, nil, nil, errCloudUnavailable
 	}
 	deadline, _ := probe.Deadline()
 	_ = conn.SetDeadline(deadline)
@@ -76,28 +94,58 @@ func (c *cloudBridge) hello(ctx context.Context, a cloudAgent) (net.Conn, *bufio
 		key := base64.RawURLEncoding.EncodeToString(c.gw.Signer.PublicKey())
 		for _, x := range hello.Keys {
 			if x == key {
-				return conn, reader, hello.Challenge, nil
+				return conn, reader, &hello, nil
 			}
 		}
 	}
 	_ = conn.Close()
-	return nil, nil, "", errCloudUnavailable
+	return nil, nil, nil, errCloudUnavailable
 }
 
-func (c *cloudBridge) ready(ctx context.Context, a cloudAgent) bool {
-	conn, _, _, err := c.hello(ctx, a)
+func (c *cloudBridge) probe(ctx context.Context, a cloudAgent) cloudProbe {
+	conn, _, hello, err := c.hello(ctx, a)
 	if err != nil {
-		return false
+		return cloudProbe{}
 	}
 	_ = conn.Close()
-	return true
+	return hello.probe()
 }
 
-func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgent, op, nonce string) (net.Conn, *bufio.Reader, *cloudNative, error) {
-	if op == "CATALOG" && (b.cloud.audience != "portal" || !cloudHash.MatchString(nonce)) || op != "CATALOG" && nonce != "" {
+func (c *cloudBridge) messaging(ctx context.Context, b *InstBinding, a cloudAgent, paused bool, revision int64) error {
+	if b.cloud.audience != "admin" || revision < 0 {
+		return errCloudDenied
+	}
+	if err := c.activate(ctx, b, a); err != nil {
+		return err
+	}
+	op := "RESUME"
+	if paused {
+		op = "PAUSE"
+	}
+	conn, _, _, err := c.handshake(ctx, b, a, op, strconv.FormatInt(revision, 10))
+	if err != nil {
+		return err
+	}
+	return conn.Close()
+}
+
+func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgent, op, extra string) (net.Conn, *bufio.Reader, *cloudNative, error) {
+	control := op == "PAUSE" || op == "RESUME"
+	lease := op == "LEASE" || op == "SHARED"
+	switch {
+	case control:
+		n, err := strconv.ParseUint(extra, 10, 53)
+		if b.cloud.audience != "admin" || err != nil || strconv.FormatUint(n, 10) != extra {
+			return nil, nil, nil, errCloudDenied
+		}
+	case op == "CATALOG":
+		if b.cloud.audience != "portal" || !cloudHash.MatchString(extra) {
+			return nil, nil, nil, errCloudDenied
+		}
+	case extra != "" || !lease && op != "PROXY" || op == "SHARED" && b.cloud.audience != "portal" || lease && b.cloud.shared != (op == "SHARED"):
 		return nil, nil, nil, errCloudDenied
 	}
-	conn, reader, challenge, err := c.hello(ctx, a)
+	conn, reader, hello, err := c.hello(ctx, a)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -107,8 +155,12 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 			_ = conn.Close()
 		}
 	}()
+	state := hello.probe()
+	if !state.available(b.cloud.audience, b.cloud.shared) || control && !state.capable {
+		return nil, nil, nil, errCloudUnavailable
+	}
 	wait := 5 * time.Second
-	if op == "LEASE" {
+	if lease || control {
 		wait = 40 * time.Second
 	}
 	_ = conn.SetDeadline(time.Now().Add(wait))
@@ -118,9 +170,9 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 	if b.cloud.audience == "admin" {
 		revision = 0
 	}
-	path := fmt.Sprintf("/%s/%s/%d", challenge, b.InstanceID, revision)
-	if op == "CATALOG" {
-		path += "/" + nonce
+	path := fmt.Sprintf("/%s/%s/%d", hello.Challenge, b.InstanceID, revision)
+	if op == "CATALOG" || control {
+		path += "/" + extra
 	}
 	proof, err := c.gw.Signer.Sign(IdentityClaims{Iss: "auriga-edge", Aud: "cloud/" + a.InstanceID + "/" + a.DeploymentID,
 		Sub: b.AccountID, Tid: b.TenantID, Sid: b.SessionID, Mtyp: b.cloud.audience, Htm: op,
@@ -131,14 +183,20 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 	frame := map[string]string{"proof": proof}
 	// Older images ignore the hint. A new image talking to an older Edge
 	// must not send unsupported messages down the session control stream.
-	if op == "LEASE" && b.cloud.audience == "portal" && c.gw.resourceURL != nil {
+	if lease && b.cloud.audience == "portal" && c.gw.resourceURL != nil {
 		frame["catalog"] = "v1"
 	}
 	if json.NewEncoder(conn).Encode(frame) != nil {
 		return nil, nil, nil, errCloudUnavailable
 	}
 	var reply cloudNative
-	if readCloudLine(reader, &reply) != nil || !reply.Ready || ctx.Err() != nil {
+	if readCloudLine(reader, &reply) != nil || ctx.Err() != nil {
+		return nil, nil, nil, errCloudUnavailable
+	}
+	if control && reply.Busy {
+		return nil, nil, nil, errCloudBusy
+	}
+	if !reply.Ready || control && (reply.Paused == nil || *reply.Paused != (op == "PAUSE")) {
 		return nil, nil, nil, errCloudUnavailable
 	}
 	if op == "PROXY" {
@@ -202,7 +260,11 @@ func (c *cloudBridge) open(ctx context.Context, b *InstBinding, a cloudAgent) (n
 // The lifetime of this private control stream is also the grant lifetime
 // inside the container. It is monitored even when no browser is connected.
 func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *InstBinding, a cloudAgent, forget func()) error {
-	conn, reader, _, err := c.handshake(ctx, b, a, "LEASE", "")
+	op := "LEASE"
+	if b.cloud.shared {
+		op = "SHARED"
+	}
+	conn, reader, _, err := c.handshake(ctx, b, a, op, "")
 	if err != nil {
 		return err
 	}

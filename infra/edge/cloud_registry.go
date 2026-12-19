@@ -33,13 +33,14 @@ type cloudAgent struct {
 }
 
 type cloudCard struct {
-	InstanceID    string `json:"instanceId"`
-	Name          string `json:"name"`
-	Mode          string `json:"mode"`
-	Status        string `json:"status"`
-	AccessVersion string `json:"accessVersion"`
-	ImageID       string `json:"imageId,omitempty"`
-	MemberID      string `json:"memberId,omitempty"`
+	InstanceID      string   `json:"instanceId"`
+	Name            string   `json:"name"`
+	Mode            string   `json:"mode"`
+	Status          string   `json:"status"`
+	AccessVersion   string   `json:"accessVersion"`
+	ImageID         string   `json:"imageId,omitempty"`
+	MemberID        string   `json:"memberId,omitempty"`
+	SharedMemberIDs []string `json:"sharedMemberIds,omitempty"`
 }
 
 func (g *Gateway) enableCloudAgents(root string, rpc *iamRPC) error {
@@ -233,12 +234,15 @@ func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error
 			continue
 		}
 		card := cloudCard{InstanceID: id, Name: a.Name, Mode: "unpublished", Status: "unavailable", AccessVersion: a.version(current.GetRevision())}
-		if current.GetMemberId() != "" {
+		if current.GetMultiUser() {
+			card.Mode = "shared"
+		} else if current.GetMemberId() != "" {
 			card.Mode = "personal"
 		}
 		if s.Audience == "admin" {
 			card.ImageID = a.ImageID
 			card.MemberID = current.GetMemberId()
+			card.SharedMemberIDs = current.GetSharedMemberIds()
 		}
 		cards = append(cards, card)
 		agents = append(agents, a)
@@ -251,7 +255,7 @@ func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error
 	for range min(8, len(agents)) {
 		wg.Go(func() {
 			for i := range jobs {
-				if c.runtime.ready(probeCtx, agents[i]) {
+				if c.runtime.probe(probeCtx, agents[i]).available(s.Audience, cards[i].Mode == "shared") {
 					cards[i].Status = "ready"
 				}
 			}

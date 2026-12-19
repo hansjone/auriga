@@ -94,7 +94,7 @@ paths:
     post:
       tags: [cloud-agents]
       operationId: setCloudAgentAccess
-      summary: 指定唯一使用人或撤销门户访问
+      summary: 在未开启多用户时指定或撤销唯一使用人
       security:
         - sessionCookie: []
       x-admin-only: true
@@ -109,6 +109,83 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CloudAccessChange' }
+      responses:
+        '200':
+          description: 更新结果
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudAccessVersion' }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /admin/agents/{instanceId}/sharing:
+    post:
+      tags: [cloud-agents]
+      operationId: setCloudAgentSharing
+      summary: 切换多用户或恢复消息网络
+      security:
+        - sessionCookie: []
+      x-admin-only: true
+      x-permission: workspace.placements.write
+      x-step-up-max-age-seconds: 600
+      description: 要求同一次管理台登录已进入当前部署的维护界面。对未分配实例开启多用户时先暂停消息，初始名单为空。关闭时撤销全部共享成员并保留个人数据，消息仍暂停，须单独确认恢复。
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+        - $ref: '#/components/parameters/CloudCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloudSharingChange' }
+      responses:
+        '200':
+          description: 更新结果
+          headers:
+            Cache-Control:
+              schema: { type: string, const: no-store }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CloudAccessVersion' }
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
+        '409': { $ref: 'common.yaml#/components/responses/Conflict' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /admin/agents/{instanceId}/members:
+    post:
+      tags: [cloud-agents]
+      operationId: setCloudAgentMember
+      summary: 增加或移除一名共享成员
+      security:
+        - sessionCookie: []
+      x-admin-only: true
+      x-permission: workspace.placements.write
+      x-step-up-max-age-seconds: 600
+      description: 要求实例已开启多用户。单人增删只改变该成员的门户访问权。移除不删除持久化文件。
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+        - $ref: '#/components/parameters/CloudCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CloudMemberChange' }
       responses:
         '200':
           description: 更新结果
@@ -1107,7 +1184,7 @@ components:
       properties:
         instanceId: { $ref: 'common.yaml#/components/schemas/Uuid' }
         name: { type: string, minLength: 1, maxLength: 128 }
-        mode: { type: string, enum: [unpublished, personal] }
+        mode: { type: string, enum: [unpublished, personal, shared] }
         status: { type: string, enum: [ready, unavailable] }
         accessVersion: { $ref: '#/components/schemas/CloudVersion' }
         imageId:
@@ -1117,6 +1194,11 @@ components:
         memberId:
           description: 仅在管理入口返回指定的使用人。
           $ref: 'common.yaml#/components/schemas/Uuid'
+        sharedMemberIds:
+          description: 仅管理入口返回共享名单。无成员时省略，门户不返回。
+          type: array
+          uniqueItems: true
+          items: { $ref: 'common.yaml#/components/schemas/Uuid' }
     CloudVersion:
       type: string
       description: 绑定准确部署和授权版本，由客户端原样回传。
@@ -1138,6 +1220,21 @@ components:
           oneOf:
             - $ref: 'common.yaml#/components/schemas/Uuid'
             - type: 'null'
+    CloudSharingChange:
+      type: object
+      additionalProperties: false
+      required: [accessVersion, action]
+      properties:
+        accessVersion: { $ref: '#/components/schemas/CloudVersion' }
+        action: { type: string, enum: [enable, disable, resume] }
+    CloudMemberChange:
+      type: object
+      additionalProperties: false
+      required: [accessVersion, action, memberId]
+      properties:
+        accessVersion: { $ref: '#/components/schemas/CloudVersion' }
+        action: { type: string, enum: [add, remove] }
+        memberId: { $ref: 'common.yaml#/components/schemas/Uuid' }
     CloudOpenRequest:
       type: object
       required: [accessVersion]

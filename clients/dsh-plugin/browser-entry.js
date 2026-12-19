@@ -12669,6 +12669,20 @@ window.__ModuleLoader__.load({
       cloudEntryLabel: '访问入口',
       cloudEntryAdmin: '管理台维护',
       cloudEntryPortal: '门户用户',
+      sharingTitle: '多用户',
+      sharingOff: '未开启',
+      sharingOn: '已开启',
+      sharingCount: '授权人数',
+      sharingNetwork: '消息网络已暂停',
+      sharingUnconfirmed: '暂停状态待确认，请重试开启多用户或重启客户端。',
+      sharingAssigned: '开启前请先撤销个人授权。',
+      sharingCheck: '请在管理台确认变更。',
+      sharingEnable: '开启多用户',
+      sharingDisable: '关闭多用户',
+      sharingResume: '恢复消息网络',
+      sharingAccess: '门户访问',
+      sharingFailed: '无法读取多用户设置，请刷新重试。',
+      sharingUnsupported: '当前版本不支持多用户，请更新客户端与网关。',
       portalCatalogLabel: '个人市场',
       portalCatalogAccess: '使用门户身份',
       cloudBackAdmin: '返回管理台',
@@ -12744,6 +12758,8 @@ window.__ModuleLoader__.load({
       overviewCloudOff: '未连接',
       overviewNetworkOn: '就绪',
       overviewNetworkOff: '未就绪',
+      overviewNetworkPaused: '已暂停',
+      overviewNetworkUnknown: '待确认',
       overviewMessagingStarting: '正在准备收发',
       overviewMessagingRecovering: '正在恢复收发',
       overviewMessagingUnavailable: '收发异常',
@@ -13068,6 +13084,21 @@ window.__ModuleLoader__.load({
       cloudEntryLabel: 'Access',
       cloudEntryAdmin: 'Maintenance',
       cloudEntryPortal: 'Portal user',
+      sharingTitle: 'Team access',
+      sharingOff: 'Off',
+      sharingOn: 'On',
+      sharingCount: 'Members',
+      sharingNetwork: 'Messaging paused',
+      sharingUnconfirmed:
+        'The messaging stop is unconfirmed. Retry enabling team access or restart the client.',
+      sharingAssigned: 'Revoke personal access before sharing.',
+      sharingCheck: 'Confirm changes in the admin console.',
+      sharingEnable: 'Enable team access',
+      sharingDisable: 'Disable team access',
+      sharingResume: 'Resume messaging',
+      sharingAccess: 'Portal access',
+      sharingFailed: 'Could not load team settings. Refresh to try again.',
+      sharingUnsupported: 'Update the client and gateway to use team access.',
       portalCatalogLabel: 'Personal market',
       portalCatalogAccess: 'Using portal identity',
       cloudBackAdmin: 'Back to admin',
@@ -13152,6 +13183,8 @@ window.__ModuleLoader__.load({
       overviewCloudOff: 'Disconnected',
       overviewNetworkOn: 'Ready',
       overviewNetworkOff: 'Not ready',
+      overviewNetworkPaused: 'Paused',
+      overviewNetworkUnknown: 'Unconfirmed',
       overviewMessagingStarting: 'Starting messaging',
       overviewMessagingRecovering: 'Restoring messaging',
       overviewMessagingUnavailable: 'Messaging unavailable',
@@ -13566,6 +13599,22 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
 .auriga-home-masthead {
   display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px;
 }
+.auriga-home-sharing {
+  display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px;
+  margin-top:16px; padding-top:14px; border-top:1px solid var(--home-line);
+  font-size:13px; line-height:1.55;
+}
+.auriga-home-sharing>div:first-child { flex:1 1 200px; min-width:0; overflow-wrap:anywhere; }
+.auriga-home-sharing strong { margin-right:.75em; font-size:14px; }
+.auriga-home-sharing small { display:block; margin-top:3px; color:var(--home-muted); font-size:12px; }
+.auriga-home-sharing>div:last-child { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+.auriga-home-sharing a { font-weight:550; color:var(--home-ink); text-decoration:underline; text-underline-offset:3px; }
+.auriga-home-sharing a[data-action] {
+  text-decoration:none; padding:6px 12px; border-radius:var(--auriga-radius-md);
+  border:1px solid var(--home-line); background:var(--home-surface);
+}
+.auriga-home-sharing a[data-action=enable] { background:var(--home-ink); color:var(--home-base); }
+.auriga-home-sharing a:hover { text-decoration:underline; }
 .auriga-home-brand { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 680; }
 .auriga-home-brand svg { flex: none; }
 .auriga-home-version {
@@ -13939,6 +13988,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   portal: true,
                 })
               : undefined,
+          cloudMessagingPaused:
+            cloudMount() &&
+            body.cloudEntry === 'portal' &&
+            body.cloudMessagingPaused === true,
           cloudEntry:
             cloudMount() && ['admin', 'portal'].includes(body.cloudEntry)
               ? body.cloudEntry
@@ -18988,8 +19041,140 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           }, []);
           return { View, loadFailed, connectionUI: View ?? fallback };
         }
+        function useCloudSharing(active) {
+          const [view, setView] = React.useState();
+          const [attempt, refresh] = React.useState(0);
+          React.useEffect(() => {
+            if (!active || !cloudMount()) return;
+            const controller = new AbortController();
+            const { signal } = controller;
+            const reload = () => refresh((n) => n + 1);
+            window.addEventListener('focus', reload);
+            setView(undefined);
+            void (async () => {
+              try {
+                const response = await fetch(localURL('_auriga/sharing'), {
+                  credentials: 'same-origin',
+                  redirect: 'error',
+                  cache: 'no-store',
+                  signal,
+                });
+                if (response.status === 404) {
+                  if (!signal.aborted) setView({ capable: false });
+                  return;
+                }
+                if (!response.ok) throw failure();
+                const row = await response.json();
+                const admin = new URL(row.adminOrigin);
+                if (
+                  !['https:', 'http:'].includes(admin.protocol) ||
+                  admin.origin !== row.adminOrigin ||
+                  !/^[a-f0-9]{64}$/.test(row.accessVersion) ||
+                  !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(
+                    row.instanceId,
+                  ) ||
+                  !Number.isSafeInteger(row.memberCount) ||
+                  row.memberCount < 0 ||
+                  ![
+                    'enabled',
+                    'capable',
+                    'assigned',
+                    'messagingPaused',
+                    'uncertain',
+                  ].every((key) => typeof row[key] === 'boolean') ||
+                  (row.enabled && row.assigned)
+                )
+                  throw failure();
+                if (!signal.aborted) setView(row);
+              } catch {
+                if (!signal.aborted) setView(null);
+              }
+            })();
+            return () => {
+              controller.abort();
+              window.removeEventListener('focus', reload);
+            };
+          }, [active, attempt]);
+          return { view, refresh };
+        }
+        function CloudSharing({ view, refresh }) {
+          const link = (label, action) => {
+            const dest = new URL('/runtime/agents', view.adminOrigin);
+            dest.searchParams.set('instanceId', view.instanceId);
+            if (action) {
+              dest.searchParams.set('sharing', action);
+              dest.searchParams.set('accessVersion', view.accessVersion);
+            }
+            return h(
+              'a',
+              {
+                href: dest.href,
+                'data-action': action,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+              },
+              t(label),
+            );
+          };
+          const status =
+            view === undefined
+              ? t('loading')
+              : view === null
+                ? t('sharingFailed')
+                : !view.capable
+                  ? t('sharingUnsupported')
+                  : t(view.enabled ? 'sharingOn' : 'sharingOff');
+          const info = [];
+          if (view?.capable) {
+            if (view.enabled)
+              info.push(t('sharingCount') + ' ' + view.memberCount);
+            if (view.uncertain) info.push(t('sharingUnconfirmed'));
+            else if (view.messagingPaused) info.push(t('sharingNetwork'));
+            if (!view.enabled)
+              info.push(t(view.assigned ? 'sharingAssigned' : 'sharingCheck'));
+          }
+          return h(
+            'section',
+            {
+              className: 'auriga-home-sharing',
+              'aria-label': t('sharingTitle'),
+            },
+            h(
+              'div',
+              { role: 'status' },
+              h('strong', null, t('sharingTitle')),
+              status,
+              info.length > 0 && h('small', null, info.join(' · ')),
+            ),
+            h(
+              'div',
+              null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  disabled: view === undefined,
+                  onClick: () => refresh((n) => n + 1),
+                },
+                t('refresh'),
+              ),
+              view?.capable && link('sharingAccess'),
+              view?.capable &&
+                !view.assigned &&
+                !view.enabled &&
+                view.messagingPaused &&
+                link('sharingResume', 'resume'),
+              view?.capable &&
+                !view.assigned &&
+                (view.enabled
+                  ? link('sharingDisable', 'disable')
+                  : link('sharingEnable', 'enable')),
+            ),
+          );
+        }
         function OverviewHome({
           cloudEntry,
+          cloudMessagingPaused,
           portalCatalog,
           shell,
           uac,
@@ -19000,6 +19185,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }) {
           const locale = ctx.locale.getLocale().active;
           const local = localProfile(uac, shell);
+          const maintenance = cloudEntry === 'admin';
+          const sharing = useCloudSharing(maintenance && active);
+          const uncertain = maintenance && sharing.view?.uncertain;
+          const paused = maintenance
+            ? sharing.view?.messagingPaused
+            : cloudEntry === 'portal' && cloudMessagingPaused;
           if (!View)
             return h(
               'div',
@@ -19069,17 +19260,29 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             },
             {
               id: 'network',
-              tone: networkReady ? 'success' : networkLinked ? 'warn' : 'idle',
+              tone: uncertain
+                ? 'warn'
+                : paused
+                  ? 'idle'
+                  : networkReady
+                    ? 'success'
+                    : networkLinked
+                      ? 'warn'
+                      : 'idle',
               label: t('overviewNetwork'),
-              detail: !networkLinked
-                ? t('overviewNetworkOff')
-                : networkReady
-                  ? t('overviewNetworkOn')
-                  : messaging === 'starting'
-                    ? t('overviewMessagingStarting')
-                    : messaging === 'recovering'
-                      ? t('overviewMessagingRecovering')
-                      : t('overviewMessagingUnavailable'),
+              detail: uncertain
+                ? t('overviewNetworkUnknown')
+                : paused
+                  ? t('overviewNetworkPaused')
+                  : !networkLinked
+                    ? t('overviewNetworkOff')
+                    : networkReady
+                      ? t('overviewNetworkOn')
+                      : messaging === 'starting'
+                        ? t('overviewMessagingStarting')
+                        : messaging === 'recovering'
+                          ? t('overviewMessagingRecovering')
+                          : t('overviewMessagingUnavailable'),
             },
           ];
           return h(View.OverviewPage, {
@@ -19088,6 +19291,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             tagline: t('homeTagline'),
             version,
             items: statusItems,
+            sharing: maintenance && h(CloudSharing, sharing),
             locale,
             active,
           });
@@ -19817,6 +20021,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               'overview',
               h(OverviewHome, {
                 cloudEntry: boot?.cloudEntry,
+                cloudMessagingPaused: boot?.cloudMessagingPaused,
                 portalCatalog: boot?.portalCatalog,
                 View,
                 loadFailed,

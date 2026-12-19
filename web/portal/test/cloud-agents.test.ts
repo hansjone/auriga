@@ -72,6 +72,36 @@ async function home(fetcher: typeof fetch) {
 }
 
 describe('cloud agent portal', () => {
+  it('lists personal and shared agents in one place with no administrative actions', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (path) =>
+      String(path).endsWith('/me')
+        ? json(me)
+        : json({ items: [item, { ...second, mode: 'shared' }] }),
+    );
+    const wrapper = await home(fetcher);
+    expect(wrapper.text()).toContain('个人独享');
+    expect(wrapper.text()).toContain('团队共享');
+    expect(wrapper.findAll('[data-open-agent]')).toHaveLength(2);
+    expect(wrapper.text()).not.toMatch(
+      /管理界面|门户访问|开启多用户|关闭多用户/,
+    );
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+  it.each([
+    { memberId: id },
+    { sharedMemberIds: [id] },
+    { imageId: 'sha256:' + 'b'.repeat(64) },
+  ])('rejects a shared card with maintenance metadata %o', async (extra) => {
+    const wrapper = await home(async (path) =>
+      String(path).endsWith('/me')
+        ? json(me)
+        : json({ items: [{ ...item, mode: 'shared', ...extra }] }),
+    );
+    expect(wrapper.find('[data-open-agent]').exists()).toBe(false);
+    expect(wrapper.find('[role=alert]').exists()).toBe(true);
+    wrapper.unmount();
+  });
   it('offers a single assigned agent without opening it or rendering administrative / legacy controls', async () => {
     const fetcher = vi.fn<typeof fetch>(async (path) =>
       String(path).endsWith('/me') ? json(me) : json({ items: [item] }),

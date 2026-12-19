@@ -59,6 +59,32 @@ function configuration() {
   return { portal, parent };
 }
 
+function validAccess(agent: CloudAgent, scope: Scope) {
+  const ids = agent.sharedMemberIds;
+  if (scope === 'me')
+    return (
+      (agent.mode === 'personal' || agent.mode === 'shared') &&
+      agent.imageId === undefined &&
+      agent.memberId === undefined &&
+      ids === undefined
+    );
+  if (agent.mode === 'shared')
+    return (
+      agent.memberId === undefined &&
+      (ids === undefined ||
+        (Array.isArray(ids) &&
+          ids.every((id) => typeof id === 'string' && uuid.test(id)) &&
+          new Set(ids).size === ids.length))
+    );
+  return (
+    ids === undefined &&
+    ((agent.mode === 'personal' &&
+      typeof agent.memberId === 'string' &&
+      uuid.test(agent.memberId)) ||
+      (agent.mode === 'unpublished' && agent.memberId === undefined))
+  );
+}
+
 function validAgent(agent: CloudAgent, scope: Scope) {
   return (
     agent &&
@@ -73,12 +99,7 @@ function validAgent(agent: CloudAgent, scope: Scope) {
     typeof agent.accessVersion === 'string' &&
     version.test(agent.accessVersion) &&
     (agent.status === 'ready' || agent.status === 'unavailable') &&
-    (scope === 'me'
-      ? agent.mode === 'personal' && agent.memberId === undefined
-      : (agent.mode === 'personal' &&
-          typeof agent.memberId === 'string' &&
-          uuid.test(agent.memberId)) ||
-        (agent.mode === 'unpublished' && agent.memberId === undefined))
+    validAccess(agent, scope)
   );
 }
 
