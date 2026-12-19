@@ -70,6 +70,19 @@ async function home(fetcher: typeof fetch) {
 }
 
 describe('cloud agent portal', () => {
+  it.each(['admin', 'device', undefined])(
+    'does not query the directory for audience %s',
+    async (audience) => {
+      const fetcher = vi.fn<typeof fetch>(async () =>
+        json({ ...me, session: { audience, current: true } }),
+      );
+      const wrapper = await home(fetcher);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('[role=alert]').exists()).toBe(true);
+      wrapper.unmount();
+    },
+  );
+
   it('lists personal and shared agents in one place with no administrative actions', async () => {
     const fetcher = vi.fn<typeof fetch>(async (path) =>
       String(path).endsWith('/me')
@@ -270,44 +283,53 @@ describe('cloud agent portal', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     view.dispose();
   });
-  it('ignores legacy return and complete targets for a normal login', async () => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        { path: '/login', component: LoginView },
-        { path: '/', component: HomeView },
-        { path: '/resources', component: HomeView },
-      ],
-    });
-    await router.push('/login?returnTo=%2Finstance-login.html');
-    const provider = {
-      id,
-      connectorType: 'team-account',
-      displayName: { en: 'Team' },
-    };
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(json({ items: [provider] }))
-      .mockResolvedValueOnce(
-        json({
-          provider,
-          id,
-          purpose: 'login',
-          status: 'completed',
-          step: { type: 'complete', redirectTo: '/resources' },
-        }),
+  it.each([
+    '/instance-login.html',
+    '/account/security?tab=%25',
+    '/account/security?return=%2Faccount',
+    '/account/security?tab=' + 'a'.repeat(2048),
+    '/account/security?tab=%ZZ',
+  ])(
+    'drops invalid return and legacy complete targets before login %#',
+    async (target) => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: '/login', component: LoginView },
+          { path: '/', component: HomeView },
+          { path: '/resources', component: HomeView },
+        ],
+      });
+      await router.push({ path: '/login', query: { returnTo: target } });
+      const provider = {
+        id,
+        connectorType: 'team-account',
+        displayName: { en: 'Team' },
+      };
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ items: [provider] }))
+        .mockResolvedValueOnce(
+          json({
+            provider,
+            id,
+            purpose: 'login',
+            status: 'completed',
+            step: { type: 'complete', redirectTo: '/resources' },
+          }),
+        );
+      vi.stubGlobal('fetch', fetcher);
+      const wrapper = mount(LoginView, {
+        global: { plugins: [router, createAurigaI18n()] },
+      });
+      await flushPromises();
+      expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).returnTo).toBe(
+        '/',
       );
-    vi.stubGlobal('fetch', fetcher);
-    const wrapper = mount(LoginView, {
-      global: { plugins: [router, createAurigaI18n()] },
-    });
-    await flushPromises();
-    expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).returnTo).toBe(
-      '/',
-    );
-    expect(router.currentRoute.value.fullPath).toBe('/');
-    wrapper.unmount();
-  });
+      expect(router.currentRoute.value.fullPath).toBe('/');
+      wrapper.unmount();
+    },
+  );
   it('blocks old placement-backed resources while keeping device and security routes', async () => {
     await portalRouter.push('/resources');
     expect(portalRouter.currentRoute.value.path).toBe('/');

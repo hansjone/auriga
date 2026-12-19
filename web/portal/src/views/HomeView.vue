@@ -16,6 +16,7 @@ import {
 import CloudAgentList from './CloudAgentList.vue';
 import DesktopDownload from '../components/DesktopDownload.vue';
 import { portalMessages } from '../portal-messages';
+import { requirePortalSession } from '../portal-session';
 
 const { t, locale } = useI18n();
 const { t: portalT } = useI18n({
@@ -42,9 +43,10 @@ async function loadMe() {
   loading.value = true;
   infoMonitor?.dispose();
   loginInfo.value = undefined;
+  me.value = null;
   loadError.value = false;
   try {
-    const value = await iamApi.getMe();
+    const value = requirePortalSession(await iamApi.getMe());
     if (active) {
       me.value = value;
       infoMonitor = watchLoginInfo(value, () => iamApi.getMe(), {

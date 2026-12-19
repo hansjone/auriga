@@ -1,3 +1,4 @@
+import { requirePortalSession } from '../portal-session';
 import {
   createUacLoginView,
   type UacLoginOptions,
@@ -553,13 +554,7 @@ export function mountInstanceLogin(
     try {
       const me = await iam.getMe();
       if (!current(version)) return;
-      if (
-        me?.session?.audience !== 'portal' ||
-        me.session.current !== true ||
-        !me.account?.id ||
-        me.account.status !== 'active'
-      )
-        throw new Error('Portal session required');
+      requirePortalSession(me);
       endVerification();
       tx = undefined;
       (options.navigate ?? ((target) => win!.location.replace(target)))('/');
