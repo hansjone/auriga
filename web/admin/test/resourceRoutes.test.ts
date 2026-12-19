@@ -2,6 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
 import { createAurigaI18n } from '@auriga/shared';
+import WorkflowUnavailableView from '../src/views/WorkflowUnavailableView.vue';
 import { adminApi } from '../src/admin/api';
 import { navigation } from '../src/admin/navigation';
 import { resourceCatalogApi } from '../src/admin/resourceCatalogApi';
@@ -138,11 +139,10 @@ it('keeps the eight primary groups and existing management links', () => {
   expect(navigation).toHaveLength(8);
   for (const path of [
     '/members',
-    '/nodes',
-    '/instances',
+    '/runtime/agents',
+    '/runtime/devices',
     '/groups',
     '/invitations',
-    '/quotas',
     '/roles',
     '/providers',
     '/settings',
@@ -153,29 +153,23 @@ it('keeps the eight primary groups and existing management links', () => {
   }
 });
 
-it('shows the headquarters launch action to administrators with platform access', async () => {
-  vi.spyOn(adminApi, 'headquartersAccess').mockResolvedValue(undefined);
+it('does not mount an old controller or forward old parameters on a fresh site', async () => {
   const routes = memoryRouter();
-  await routes.push('/runtime/headquarters');
-  view = mount(RouterView, {
-    global: {
-      plugins: [routes, createAurigaI18n('zh-CN')],
-      stubs: { AdminLayout: { template: '<RouterView />' } },
-    },
-  });
-  await flushPromises();
-  expect(view.text()).toContain('打开总部 DSH');
-  expect(
-    navigation.flatMap((item) => item.children.map(([path]) => path)),
-  ).toContain('/runtime/devices');
-  expect(navigation.some((item) => item.path === '/models/relay')).toBe(true);
-});
-
-it('rejects a direct headquarters link without platform access', async () => {
-  vi.spyOn(adminApi, 'headquartersAccess').mockRejectedValue(
-    new Error('forbidden'),
-  );
-  const routes = memoryRouter();
-  await routes.push('/runtime/headquarters');
-  expect(routes.currentRoute.value.path).toBe('/overview');
+  for (const path of [
+    '/quotas',
+    '/runtime/headquarters',
+    '/runtime/maintenance',
+    '/instances/migration',
+    '/instances',
+    '/nodes',
+    '/ops/lifecycle',
+  ]) {
+    await routes.push(path + '?panel=migration');
+    expect(routes.currentRoute.value.meta.missing).toBe(true);
+    expect(routes.currentRoute.value.matched.at(-1)?.components?.default).toBe(
+      WorkflowUnavailableView,
+    );
+  }
+  await routes.push('/members/old?panel=migration');
+  expect(routes.currentRoute.value.fullPath).toBe('/members');
 });

@@ -7,7 +7,6 @@ import NotificationsView from '../src/views/ops/NotificationsView.vue';
 import DevicesView from '../src/views/DevicesView.vue';
 import UpgradesView from '../src/views/ops/UpgradesView.vue';
 import BackupsView from '../src/views/ops/BackupsView.vue';
-import LifecycleView from '../src/views/ops/LifecycleView.vue';
 
 describe('merged administration routes', () => {
   it('resolves devices and both operations pages to their implemented views', () => {
@@ -17,7 +16,6 @@ describe('merged administration routes', () => {
       ['/ops/notifications', NotificationsView],
       ['/ops/upgrades', UpgradesView],
       ['/ops/backups', BackupsView],
-      ['/ops/lifecycle', LifecycleView],
     ] as const) {
       expect(router.resolve(path).matched.at(-1)?.components?.default).toBe(
         view,
@@ -411,20 +409,6 @@ describe('unified message network', () => {
     online: 'online' as const,
     systemAddress: 'aur1:1.22.0',
   };
-  const instance = {
-    id: managed.instanceId,
-    ownerId: managed.accountId,
-    name: 'Project cloud',
-    desired: 'running',
-    phase: 'running',
-  };
-  const membership = {
-    permissions: [
-      'iam.network.manage',
-      'workspace.instances.read',
-      'workspace.instances.admin',
-    ],
-  };
   function button(label: string) {
     return Array.from(document.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === label,
@@ -450,9 +434,13 @@ describe('unified message network', () => {
     async (endpointType) => {
       const endpoint = { ...managed, endpointType, status: 'revoked' as const };
       vi.spyOn(adminApi, 'membership').mockResolvedValue({
-        permissions: ['iam.network.manage'],
+        permissions: [
+          'iam.network.manage',
+          'workspace.instances.read',
+          'workspace.instances.admin',
+        ],
       } as never);
-      const instanceRead = vi.spyOn(adminApi, 'instance');
+      const reads = vi.spyOn(apiClient, 'get');
       const del = vi.spyOn(apiClient, 'delete');
       vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [endpoint] });
       vi.spyOn(devicesApi, 'get').mockResolvedValue(endpoint);
@@ -460,7 +448,9 @@ describe('unified message network', () => {
       await flushPromises();
       await view.find('.el-table__row').trigger('click');
       await flushPromises();
-      expect(instanceRead).not.toHaveBeenCalled();
+      expect(
+        reads.mock.calls.some(([url]) => url.includes('/instances/')),
+      ).toBe(false);
       expect(button('撤销接入并注销地址')).toBeUndefined();
       expect(button('重试断开')).toBeUndefined();
       expect(button('重启')).toBeUndefined();
@@ -469,64 +459,6 @@ describe('unified message network', () => {
         'Not a field terminal',
       );
       expect(del).not.toHaveBeenCalled();
-    },
-  );
-
-  it.each([false, true])(
-    'targets one cloud instance after rechecking permissions (lost access %s)',
-    async (lost) => {
-      const member = vi
-        .spyOn(adminApi, 'membership')
-        .mockResolvedValue(membership as never);
-      const list = vi.spyOn(devicesApi, 'list').mockResolvedValue({
-        items: [
-          device,
-          managed,
-          {
-            ...managed,
-            id: 'other-cloud',
-            instanceId: 'instance-2',
-            systemAddress: 'aur1:1.23.0',
-          },
-        ],
-      });
-      const get = vi.spyOn(devicesApi, 'get').mockResolvedValue(managed);
-      const read = vi
-        .spyOn(adminApi, 'instance')
-        .mockResolvedValue(instance as never);
-      const operate = vi
-        .spyOn(adminApi, 'operateInstance')
-        .mockResolvedValue(instance as never);
-      const view = page();
-      await flushPromises();
-      expect(list).toHaveBeenCalledWith('', '', true);
-      expect(view.text()).toContain('共 3 条');
-      expect(view.text()).toContain('aur1:1.23.0');
-      await view.find('.el-table__row').trigger('click');
-      await flushPromises();
-      expect(get).toHaveBeenCalledWith(managed.id, true);
-      expect(read).toHaveBeenCalledWith(managed.instanceId);
-      expect(button('撤销接入并注销地址')).toBeUndefined();
-      button('重启')!.click();
-      await flushPromises();
-      expect(document.body.textContent).toContain('Project cloud · instance-1');
-      expect(document.body.textContent).toContain('系统地址可能改变');
-      expect(operate).not.toHaveBeenCalled();
-      if (lost)
-        member.mockResolvedValue({
-          permissions: ['iam.network.manage'],
-        } as never);
-      document
-        .querySelector<HTMLButtonElement>('[data-testid="confirm-action"]')!
-        .click();
-      await flushPromises();
-      if (lost) {
-        expect(operate).not.toHaveBeenCalled();
-        expect(button('重启')).toBeUndefined();
-      } else {
-        expect(operate).toHaveBeenCalledWith('instance-1', 'restart');
-        expect(list).toHaveBeenCalledTimes(2);
-      }
     },
   );
 

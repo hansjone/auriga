@@ -8,11 +8,9 @@ import {
   resourceCatalogApi as api,
   type CatalogVersion,
   type CatalogReview,
-  type CatalogDistribution,
 } from '../src/admin/resourceCatalogApi';
 import {
   publicationReady,
-  distributionApplied,
   riskOptions,
 } from '../src/admin/resourceCatalogPolicy';
 import { tarText, boundedBytes } from '../src/admin/resourceSkillPreview';
@@ -447,134 +445,17 @@ it('requires refresh after ETag conflict and retains identical retry after uncer
   expect(decide.mock.calls[1]).toEqual(decide.mock.calls[0]);
   expect(view.text()).toContain('数据已变化');
 });
-it.each([false, true])(
-  'uses exact identity and preserves other selections on 202 registration (existing=%s)',
-  async (existing) => {
-    const view = setup('distribution');
-    vi.spyOn(api, 'distributions').mockResolvedValue({ items: [] });
-    vi.spyOn(api, 'get').mockResolvedValue({
-      data: {
-        id: 'p1',
-        tenantId: 'tenant',
-        kind: 'skill',
-      } as CatalogPackageForTest,
-      etag: '"p"',
-    });
-    vi.mocked(api.version).mockResolvedValue({
-      data: { ...v, state: 'published' },
-      etag: '"v"',
-    });
-    const other = {
-      identity: {
-        tenantId: 'tenant',
-        packageId: 'other',
-        versionId: 'other-v',
-        kind: 'skill' as const,
-        version: '2.0.0',
-        manifestDigest: v.digest,
-      },
-      action: 'enable' as const,
-    };
-    vi.spyOn(api, 'distribution').mockResolvedValue({
-      data: {
-        instanceId: 'instance',
-        selections: [other],
-      } as CatalogDistribution,
-      etag: '"selection-etag"',
-    });
-    vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
-    vi.spyOn(adminApi, 'instances').mockResolvedValue({ items: [] });
-    const distribute = vi
-      .spyOn(api, 'distribute')
-      .mockResolvedValue({} as CatalogDistribution);
-    await flushPromises();
-    await view.get('[data-testid="distribution-sub-records"]').trigger('click');
-    await flushPromises();
-    await view.get('[data-testid="distribute-create"]').trigger('click');
-    await flushPromises();
-    const advanced = view.get('[data-testid="distribute-advanced"]');
-    advanced.element.setAttribute('open', '');
-    await advanced.trigger('toggle');
-    await flushPromises();
-    await view.get('[data-testid="distribute-instance"]').setValue('instance');
-    await view.get('[data-testid="assignment-package"]').setValue('p1');
-    await view.get('[data-testid="assignment-version"]').setValue('v1');
-    if (existing)
-      await view.get('[data-testid="distribute-current"]').setValue('existing');
-    await view.get('[data-testid="catalog-distribute"]').trigger('submit');
-    await flushPromises();
-    await view.get('[data-testid="confirm"]').trigger('click');
-    await flushPromises();
-    expect(distribute).toHaveBeenCalledWith(
-      {
-        instanceId: 'instance',
-        selections: [
-          ...(existing ? [other] : []),
-          {
-            identity: {
-              tenantId: 'tenant',
-              packageId: 'p1',
-              versionId: 'v1',
-              kind: 'skill',
-              version: '1.0.0',
-              manifestDigest: v.digest,
-            },
-            action: 'install',
-          },
-        ],
-      },
-      existing ? '"selection-etag"' : '"0"',
-      expect.any(String),
-    );
-  },
-);
-type CatalogPackageForTest = Awaited<ReturnType<typeof api.get>>['data'];
-it('requires matching node generation, selection revision and every resource report', () => {
-  const identity = {
-    tenantId: 't',
-    packageId: 'p1',
-    versionId: 'v1',
-    kind: 'skill' as const,
-    version: '1.0.0',
-    manifestDigest: v.digest,
-  };
-  const d: CatalogDistribution = {
-    distributionId: 'd',
-    instanceId: 'i',
-    ownerId: 'o',
-    selectionRevision: 2,
-    generation: 3,
-    selections: [{ identity, action: 'install' }],
-    state: 'applied',
-    reportSource: 'node',
-    reports: [],
-  };
-  expect(distributionApplied(d)).toBe(false);
-  const report = {
-    identity,
-    clientId: 'c',
-    installationRevision: 1,
-    selectionRevision: 2,
-    generation: 3,
-    observedGeneration: 3,
-    state: 'applied' as const,
-    reportSource: 'node' as const,
-    observedAt: v.createdAt,
-  };
-  expect(distributionApplied({ ...d, reports: [report] })).toBe(true);
-  expect(
-    distributionApplied({
-      ...d,
-      reports: [{ ...report, observedGeneration: 2 }],
-    }),
-  ).toBe(false);
-  expect(
-    distributionApplied({
-      ...d,
-      reports: [{ ...report, reportSource: 'member' }],
-    }),
-  ).toBe(false);
+it('keeps assignment rules without direct installation on old instances', async () => {
+  const view = setup('distribution');
+  await flushPromises();
+  expect(api.assignments).toHaveBeenCalled();
+  expect(view.find('[data-testid="assignment-create"]').exists()).toBe(true);
+  expect(view.find('[data-testid="distribution-sub-records"]').exists()).toBe(
+    false,
+  );
+  expect(view.find('[data-testid="distribute-create"]').exists()).toBe(false);
 });
+type CatalogPackageForTest = Awaited<ReturnType<typeof api.get>>['data'];
 it('rejects preview traversal, links, invalid UTF-8 and oversized streams', async () => {
   const tar = (name: string, type = '0', byte = 65) => {
     const b = new Uint8Array(2048);

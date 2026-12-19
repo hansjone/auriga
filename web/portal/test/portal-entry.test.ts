@@ -9,18 +9,19 @@ afterEach(() => vi.unstubAllGlobals());
 it.each([401, 200, 503])('公共入口正确处理会话状态 %i', async (status) => {
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify(
-            status === 200
-              ? { account: {} }
-              : { code: 'common.unauthenticated', status },
-          ),
-          { status, headers: { 'Content-Type': 'application/json' } },
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify(
+          status === 200
+            ? {
+                account: { id: 'member', status: 'active' },
+                session: { audience: 'portal', current: true },
+              }
+            : { code: 'common.unauthenticated', status },
         ),
+        { status, headers: { 'Content-Type': 'application/json' } },
       ),
+    ),
   );
   const router = createRouter({
     history: createMemoryHistory(),
@@ -42,6 +43,30 @@ it.each([401, 200, 503])('公共入口正确处理会话状态 %i', async (statu
   expect(navigate).not.toHaveBeenCalled();
   view.unmount();
 });
+
+it.each(['device', 'admin', undefined])(
+  '入口拒绝错误的会话身份 %s',
+  async (audience) => {
+    const fetcher = vi.fn(async () =>
+      Response.json({
+        account: { id: 'member', status: 'active' },
+        session: { audience, current: true },
+      }),
+    );
+    vi.stubGlobal('fetch', fetcher);
+    const view = mount(PortalEntry, {
+      global: {
+        plugins: [createAurigaI18n('zh-CN')],
+        stubs: { HomeView: true, LandingView: true },
+      },
+    });
+    await flushPromises();
+    expect(view.text()).toContain('重试');
+    expect(view.find('home-view-stub').exists()).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    view.unmount();
+  },
+);
 
 it('入口加载和故障状态使用英文翻译', async () => {
   let finish!: (value: Response) => void;

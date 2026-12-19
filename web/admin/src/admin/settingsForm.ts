@@ -1,11 +1,6 @@
 import type { WorkspacePolicy, WorkspaceValue } from './settingsApi';
 
 export const workspaceFields = [
-  'idleMinutes',
-  'wakeOnSchedule',
-  'alwaysOnRequiresApproval',
-  'maxConcurrentStarts',
-  'defaultDshVersion',
   'allowPersonalPlugins',
 ] as const satisfies readonly (keyof WorkspacePolicy)[];
 export type WorkspaceField = (typeof workspaceFields)[number];
@@ -13,10 +8,6 @@ export type WorkspaceDraft = Record<
   WorkspaceField,
   { enabled: boolean; value: string }
 >;
-export const numericField = (key: WorkspaceField) =>
-  key === 'idleMinutes' || key === 'maxConcurrentStarts';
-export const booleanField = (key: WorkspaceField) =>
-  !numericField(key) && key !== 'defaultDshVersion';
 export const objectValue = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -41,27 +32,14 @@ export function unsafeWorkspace(value: unknown) {
   if (!objectValue(value) || unsafeNumber(value)) return true;
   return workspaceFields.some((key) => {
     if (!Object.hasOwn(value, key)) return false;
-    const field = value[key];
-    if (numericField(key))
-      return (
-        typeof field !== 'number' ||
-        !Number.isSafeInteger(field) ||
-        field < (key === 'idleMinutes' ? 5 : 1)
-      );
-    return typeof field !== (booleanField(key) ? 'boolean' : 'string');
+    return typeof value[key] !== 'boolean';
   });
 }
 export function validWorkspaceDraft(draft: WorkspaceDraft) {
   return workspaceFields.every((key) => {
     const field = draft[key];
     if (!field.enabled) return true;
-    if (numericField(key))
-      return (
-        /^\d+$/.test(field.value) &&
-        Number.isSafeInteger(Number(field.value)) &&
-        Number(field.value) >= (key === 'idleMinutes' ? 5 : 1)
-      );
-    return !booleanField(key) || ['true', 'false'].includes(field.value);
+    return ['true', 'false'].includes(field.value);
   });
 }
 export function workspaceValue(
@@ -73,12 +51,7 @@ export function workspaceValue(
   for (const key of workspaceFields) {
     const field = draft[key];
     if (!field.enabled) delete value[key];
-    else
-      value[key] = numericField(key)
-        ? Number(field.value)
-        : booleanField(key)
-          ? field.value === 'true'
-          : field.value;
+    else value[key] = field.value === 'true';
   }
   return value as WorkspaceValue;
 }

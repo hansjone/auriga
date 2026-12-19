@@ -11,14 +11,13 @@ import {
 } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
-import { BRAND_NAME, BrandMark, hasCloudAgents, type Me } from '@auriga/shared';
+import { BRAND_NAME, BrandMark, type Me } from '@auriga/shared';
 import { apiClient, iamApi } from '../api';
 import { useAdminI18n } from '../admin/messages';
 import {
   navigation,
   navigationGroups,
   iconPaths,
-  headquartersAccessKey,
   agentAccessKey,
   manageAgentsPermission,
 } from '../admin/navigation';
@@ -31,12 +30,9 @@ const { t: adminT } = useAdminI18n();
 const router = useRouter();
 const route = useRoute();
 const me = ref<Me | null>(null);
-const cloud = hasCloudAgents();
 const signingOut = ref(false);
 const agentAccess = ref(false);
 provide(agentAccessKey, readonly(agentAccess));
-const headquartersAccess = ref(false);
-provide(headquartersAccessKey, readonly(headquartersAccess));
 
 const THEME_KEY = 'auriga.admin.theme';
 const SIDEBAR_KEY = 'auriga.admin.sidebarCollapsed';
@@ -111,7 +107,6 @@ onMounted(async () => {
 });
 
 watch([me, () => route.path], async ([session], _, onCleanup) => {
-  headquartersAccess.value = false;
   agentAccess.value = false;
   if (session?.session.audience !== 'admin') return;
   let pending = true;
@@ -119,14 +114,9 @@ watch([me, () => route.path], async ([session], _, onCleanup) => {
     pending = false;
   });
   try {
-    if (cloud) {
-      const { permissions } = await adminApi.membership();
-      if (pending && alive)
-        agentAccess.value = permissions.includes(manageAgentsPermission);
-      return;
-    }
-    await adminApi.headquartersAccess();
-    if (pending && alive) headquartersAccess.value = true;
+    const { permissions } = await adminApi.membership();
+    if (pending && alive)
+      agentAccess.value = permissions.includes(manageAgentsPermission);
   } catch {
     // The route and each backend action also check access directly.
   }
@@ -248,10 +238,8 @@ async function logout() {
             v-for="item in group.items"
             :key="item.path"
             :to="
-              cloud && item.key === 'navRuntime'
-                ? agentAccess
-                  ? '/runtime/agents'
-                  : '/runtime/devices'
+              item.key === 'navRuntime' && !agentAccess
+                ? '/runtime/devices'
                 : item.path
             "
             class="admin-navlink"
@@ -423,16 +411,14 @@ async function logout() {
             active?.children.length &&
             active.path !== '/members' &&
             active.path !== '/resources' &&
-            active.path !== '/instances' &&
+            active.key !== 'navRuntime' &&
             active.path !== '/models/relay'
           "
           class="admin-subnav"
           :aria-label="adminT(active.key)"
         >
           <RouterLink
-            v-for="[path, key] in active.children.filter(
-              ([path]) => !cloud || path !== '/ops/lifecycle',
-            )"
+            v-for="[path, key] in active.children"
             :key="path"
             :to="path"
             :aria-current="inSection(path) ? 'page' : undefined"

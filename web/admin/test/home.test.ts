@@ -34,7 +34,7 @@ describe('AdminLayout', () => {
             { path: '', component: { template: '<div>page</div>' } },
             { path: 'login', component: { template: '<div/>' } },
             { path: 'about', component: { template: '<div/>' } },
-            ...['members', 'instances', 'providers'].map((path) => ({
+            ...['members', 'runtime/devices', 'providers'].map((path) => ({
               path,
               component: { template: '<div/>' },
             })),
@@ -72,9 +72,9 @@ describe('AdminLayout', () => {
     // Members tabs live in OrgModuleShell, not AdminLayout subnav.
     expect(wrapper.find('.admin-subnav').exists()).toBe(false);
     expect(wrapper.text()).toContain('成员与权限');
-    await router.push('/instances');
+    await router.push('/runtime/devices');
     await flushPromises();
-    // Runtime pages live under 运行环境 module shell (nodes/instances tabs).
+    // The runtime shell owns the Agent and message network tabs.
     expect(wrapper.text()).toContain('运行环境');
     await router.push('/providers');
     await flushPromises();

@@ -44,7 +44,7 @@ const props = defineProps<{
 const emit = defineEmits<{ locked: [value: boolean] }>();
 const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
 
-type Scope = CatalogAssignment['scope'];
+type Scope = 'tenant' | 'member' | 'group';
 type Mode = CatalogAssignment['installationMode'];
 
 const items = shallowRef<CatalogAssignment[]>([]);
@@ -78,7 +78,6 @@ const history = ref<(string | undefined)[]>([]);
 
 const groupOptions = shallowRef<{ id: string; name: string }[]>([]);
 const memberOptions = shallowRef<{ id: string; name: string }[]>([]);
-const instanceOptions = shallowRef<{ id: string; name: string }[]>([]);
 const optionsLoading = ref(false);
 const optionsError = ref('');
 
@@ -93,7 +92,6 @@ const canCreate = computed(() => {
 function targetFieldLabel(s: Scope) {
   if (s === 'member') return t('targetMember');
   if (s === 'group') return t('targetGroup');
-  if (s === 'instance') return t('targetInstance');
   return t('targetTenant');
 }
 function compactId(value: string) {
@@ -118,7 +116,7 @@ const pageIndex = computed(() => history.value.length + 1);
 const firstLoad = computed(() => loading.value && items.value.length === 0);
 
 const modes: Mode[] = ['required', 'default', 'optional'];
-const scopes: Scope[] = ['tenant', 'member', 'group', 'instance'];
+const scopes: Scope[] = ['tenant', 'member', 'group'];
 
 const displayed = computed(() =>
   items.value.filter((r) => {
@@ -213,9 +211,6 @@ async function enrich(rows: CatalogAssignment[]) {
         } else if (r.scope === 'member') {
           const m = await adminApi.member(r.targetId);
           nextTargets[key] = m.displayName || r.targetId;
-        } else if (r.scope === 'instance') {
-          const i = await adminApi.instance(r.targetId);
-          nextTargets[key] = i.name || r.targetId;
         }
       } catch {
         /* keep id */
@@ -247,7 +242,11 @@ async function load(c?: string, direction?: 'next' | 'previous', soft = false) {
       filterMode.value || undefined,
     );
     if (!alive || e !== epoch) return;
-    items.value = page.items.filter((r) => r.identity.kind === props.kind);
+    items.value = page.items.filter(
+      (r) =>
+        r.identity.kind === props.kind &&
+        scopes.some((scope) => r.scope === scope),
+    );
     total.value = page.total;
     next.value = page.nextCursor;
     if (direction === 'next') history.value.push(cursor.value);
@@ -317,13 +316,6 @@ async function loadTargetOptions(s: Scope) {
         id: m.id,
         name: m.displayName || m.email || m.id,
       }));
-    } else if (s === 'instance') {
-      const page = await adminApi.instances();
-      if (!alive || e !== optionsEpoch) return;
-      instanceOptions.value = page.items.map((i) => ({
-        id: i.id,
-        name: i.name || i.id,
-      }));
     }
   } catch (err) {
     if (alive && e === optionsEpoch) {
@@ -354,7 +346,7 @@ async function create() {
   const targetId =
     s === 'tenant' ? props.member?.tenant?.id : target.value.trim();
   const installationMode = mode.value;
-  if (!p || !v || !targetId) {
+  if (!p || !v || !targetId || !scopes.includes(s)) {
     error.value = t('invalid');
     return;
   }
@@ -776,14 +768,6 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
                     :key="m.id"
                     :label="m.name"
                     :value="m.id"
-                  />
-                </template>
-                <template v-else>
-                  <ElOption
-                    v-for="i in instanceOptions"
-                    :key="i.id"
-                    :label="i.name"
-                    :value="i.id"
                   />
                 </template>
               </ElSelect>

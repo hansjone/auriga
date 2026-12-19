@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import { createApiClient, createIamApi, isApiError } from '@auriga/shared';
 import { useI18n } from 'vue-i18n';
 import { portalMessages } from '../portal-messages';
+import { requirePortalSession } from '../portal-session';
 import HomeView from './HomeView.vue';
 import LandingView from './LandingView.vue';
 const { t: globalT } = useI18n();
@@ -18,7 +19,7 @@ onUnmounted(() => {
 async function load() {
   state.value = 'loading';
   try {
-    await session.getMe();
+    requirePortalSession(await session.getMe());
     if (active) state.value = 'member';
   } catch (error) {
     if (active)

@@ -1,8 +1,5 @@
 import type { InjectionKey, Ref } from 'vue';
 
-export const headquartersAccessKey: InjectionKey<Readonly<Ref<boolean>>> =
-  Symbol('headquartersAccess');
-
 export const agentAccessKey: InjectionKey<Readonly<Ref<boolean>>> =
   Symbol('agentAccess');
 export const manageAgentsPermission = 'workspace.placements.write';
@@ -28,20 +25,15 @@ export const navigation = [
       ['/invitations', 'invitationTitle'],
       ['/groups', 'groupTitle'],
       ['/roles', 'roleTitle'],
-      ['/quotas', 'quotaTitle'],
     ],
   },
   {
-    path: '/instances',
+    path: '/runtime/agents',
     key: 'navRuntime',
     icon: 'runtime',
     children: [
       ['/runtime/agents', 'navAgents'],
-      ['/instances', 'instances'],
       ['/runtime/devices', 'navDevices'],
-      ['/nodes', 'nodes'],
-      ['/runtime/maintenance', 'navMaintenance'],
-      ['/runtime/headquarters', 'navHeadquarters'],
     ],
   },
   {
@@ -75,7 +67,6 @@ export const navigation = [
       ['/ops/upgrades', 'navUpgrades'],
       ['/ops/desktop', 'desktopTitle'],
       ['/ops/backups', 'navBackups'],
-      ['/ops/lifecycle', 'navLifecycle'],
       ['/ops/notifications', 'navNotifications'],
       ['/settings', 'systemSettings'],
     ],

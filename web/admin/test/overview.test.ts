@@ -16,7 +16,6 @@ import AlertsView from '../src/views/ops/AlertsView.vue';
 import NotificationsView from '../src/views/ops/NotificationsView.vue';
 import UpgradesView from '../src/views/ops/UpgradesView.vue';
 import BackupsView from '../src/views/ops/BackupsView.vue';
-import LifecycleView from '../src/views/ops/LifecycleView.vue';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -37,15 +36,9 @@ function stubDashboardApis() {
 }
 
 describe('overview snapshots', () => {
-  it('skips legacy runtime requests and links when independent agents are enabled', async () => {
+  it('does not load old runtime controls even without a projection marker', async () => {
     stubDashboardApis();
     vi.spyOn(orgApi, 'listMembers').mockResolvedValue({ items: [] });
-    const nodes = vi.spyOn(adminApi, 'nodes');
-    const instances = vi.spyOn(adminApi, 'instances');
-    const marker = document.createElement('meta');
-    marker.name = 'auriga-cloud-agents';
-    marker.content = '1';
-    document.head.append(marker);
     const wrapper = mount(OverviewView, {
       global: {
         plugins: [createAurigaI18n('zh-CN')],
@@ -54,12 +47,10 @@ describe('overview snapshots', () => {
     });
     try {
       await flushPromises();
-      expect(nodes).not.toHaveBeenCalled();
-      expect(instances).not.toHaveBeenCalled();
+      expect(wrapper.find('[data-summary="instances"]').exists()).toBe(false);
       expect(wrapper.text()).not.toMatch(/运行节点|成员实例|总部 Agent/);
       expect(wrapper.text()).toContain('现场终端');
     } finally {
-      marker.remove();
       wrapper.unmount();
     }
   });
@@ -87,9 +78,6 @@ describe('overview snapshots', () => {
     expect(
       router.resolve('/ops/backups').matched.at(-1)?.components?.default,
     ).toBe(BackupsView);
-    expect(
-      router.resolve('/ops/lifecycle').matched.at(-1)?.components?.default,
-    ).toBe(LifecycleView);
   });
 
   it('reads every page and leaves independent failures unknown', async () => {
@@ -97,8 +85,7 @@ describe('overview snapshots', () => {
     vi.spyOn(orgApi, 'listMembers')
       .mockResolvedValueOnce({ items: [], nextCursor: 'next' })
       .mockResolvedValue({ items: [] });
-    vi.spyOn(adminApi, 'nodes').mockRejectedValue(new Error('offline'));
-    vi.spyOn(adminApi, 'instances').mockResolvedValue({ items: [] });
+    vi.mocked(relayApi.providers).mockRejectedValue(new Error('offline'));
     const wrapper = mount(OverviewView, {
       global: {
         plugins: [createAurigaI18n('zh-CN')],
@@ -110,7 +97,7 @@ describe('overview snapshots', () => {
       cursor: 'next',
       limit: 100,
     });
-    expect(wrapper.get('[data-summary="nodes"]').text()).toContain(
+    expect(wrapper.get('[data-summary="models"]').text()).toContain(
       '暂时无法获取数据',
     );
     expect(wrapper.get('[data-summary="members"]').text()).toContain('0');
@@ -138,14 +125,13 @@ describe('overview snapshots', () => {
     vi.spyOn(orgApi, 'listMembers')
       .mockResolvedValueOnce({ items: [member], nextCursor: 'next' })
       .mockResolvedValue({ items: [member] });
-    vi.spyOn(adminApi, 'nodes').mockRejectedValue(
+    vi.mocked(relayApi.providers).mockRejectedValue(
       new ApiError({
         status: 403,
         code: 'common.forbidden',
         title: 'Forbidden',
       }),
     );
-    vi.spyOn(adminApi, 'instances').mockResolvedValue({ items: [] });
     const wrapper = mount(OverviewView, {
       global: {
         plugins: [createAurigaI18n('zh-CN')],
@@ -156,11 +142,11 @@ describe('overview snapshots', () => {
     expect(
       wrapper.get('[data-summary="members"] .metric-card__value').text(),
     ).toBe('2');
-    expect(wrapper.get('[data-summary="nodes"]').text()).toContain(
+    expect(wrapper.get('[data-summary="models"]').text()).toContain(
       '当前账户无此权限',
     );
     expect(
-      wrapper.find('[data-summary="nodes"] .metric-card__value').exists(),
+      wrapper.find('[data-summary="models"] .metric-card__value').exists(),
     ).toBe(false);
     wrapper.unmount();
   });
@@ -168,8 +154,6 @@ describe('overview snapshots', () => {
   it('does not claim all todos done when todo sources fail', async () => {
     stubDashboardApis();
     vi.spyOn(orgApi, 'listMembers').mockResolvedValue({ items: [] });
-    vi.spyOn(adminApi, 'nodes').mockResolvedValue({ items: [] });
-    vi.spyOn(adminApi, 'instances').mockResolvedValue({ items: [] });
     vi.spyOn(resourceCatalogApi, 'packages').mockRejectedValue(
       new ApiError({
         status: 403,

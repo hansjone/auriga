@@ -33,7 +33,7 @@ import {
 } from '../../admin/resourceSkillPreview';
 import type { CatalogKind } from '../../admin/resourceCatalogUpload';
 import ResourceUploadPanel from './ResourceUploadPanel.vue';
-import ResourceDistributionView from './ResourceDistributionView.vue';
+import ResourceAssignments from './ResourceAssignments.vue';
 import { filterCatalog } from '../../admin/resourceCatalogFilter';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
 import { resourceOperationError } from '../../admin/resourceOperationError';
@@ -1062,7 +1062,7 @@ onBeforeUnmount(() => {
           t('resetFilter')
         }}</ElButton>
       </form>
-      <ResourceDistributionView
+      <ResourceAssignments
         v-if="phase === 'distribution'"
         :kind="kind"
         :member="member"

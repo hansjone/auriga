@@ -20,14 +20,6 @@ export class CloudAgentError extends Error {
   }
 }
 
-// Only the complete absence of the new projection allows a legacy entry.
-// A broken or duplicate marker must never start a legacy instance.
-export function hasCloudAgents(doc: Document = document) {
-  return !!doc.querySelector(
-    'meta[name="auriga-cloud-agents"],meta[name="auriga-cloud-portal-origin"]',
-  );
-}
-
 function configuration() {
   function meta(name: string, optional = false) {
     const tags = document.querySelectorAll('meta[name="auriga-' + name + '"]');

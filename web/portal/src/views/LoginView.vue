@@ -8,7 +8,6 @@ import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import {
   StepContainer,
-  hasCloudAgents,
   type ClientStep,
   type LoginProvider,
   type LoginTransaction,
@@ -16,6 +15,7 @@ import {
   isApiError,
 } from '@auriga/shared';
 import { iamApi as portalIamApi } from '../api';
+import { loginReturnTo } from '../login-return';
 import type { IamApi } from '@auriga/shared';
 import {
   navigationCorrelationId,
@@ -24,14 +24,12 @@ import {
 import LoginMethods from '../../../shared/src/LoginMethods.vue';
 import LoginTopBar from '../../../shared/src/LoginTopBar.vue';
 import { pickLocalized } from '@auriga/shared';
-import { loginReturnTo } from '../login-return';
 import {
   loginPreference,
   preferredLoginProvider,
 } from '../../../shared/src/login-preference';
 
 const { t, locale } = useI18n();
-const cloud = hasCloudAgents();
 const props = defineProps<{ deviceContinuation?: boolean; authApi?: IamApi }>();
 const iamApi = props.authApi ?? portalIamApi;
 const emit = defineEmits<{ authEvent: [event: UacPageEvent]; signedIn: [] }>();
@@ -63,7 +61,6 @@ let uacView: ReturnType<typeof createUacLoginView> | undefined;
 watch(locale, (value) => uacView?.setLocale(value));
 let alive = true,
   generation = 0;
-let uacContinuation = false;
 const current = (version: number) => alive && generation === version;
 function describe(error: unknown) {
   const code = isApiError(error) ? error.problem.code : '';
@@ -146,7 +143,6 @@ async function selectProvider(provider: LoginProvider, restart = false) {
     await cancelTx(previous);
     if (!current(version)) return;
     if (provider.connectorType === 'uac' && uacRoot.value) {
-      uacContinuation = true;
       uacActive.value = true;
       const context = takeNavigationContext(document, provider.id);
       const navigation =
@@ -188,17 +184,10 @@ async function selectProvider(provider: LoginProvider, restart = false) {
       return;
     }
     uacActive.value = false;
-    uacContinuation = false;
     const value = await iamApi.createLoginTransaction({
       providerId: provider.id,
       purpose: 'login',
-      returnTo: props.deviceContinuation
-        ? route.fullPath
-        : cloud
-          ? '/'
-          : typeof route.query.returnTo === 'string'
-            ? route.query.returnTo
-            : '/',
+      returnTo: props.deviceContinuation ? route.fullPath : destination(),
       invitationCode:
         typeof route.query.invitation === 'string'
           ? route.query.invitation
@@ -238,34 +227,14 @@ async function onRetry() {
   const provider = providers.value.find((p) => p.id === tx.value?.provider.id);
   if (provider) await selectProvider(provider, true);
 }
-function onComplete(redirectTo: string) {
-  if (alive && props.deviceContinuation) {
-    emit('signedIn');
-    return;
-  }
-  if (alive && cloud) {
-    void router.replace('/');
-    return;
-  }
-  if (alive && uacContinuation) {
-    finishLogin();
-    return;
-  }
-  if (
-    alive &&
-    redirectTo.startsWith('/') &&
-    !redirectTo.startsWith('//') &&
-    !redirectTo.includes('\\')
-  )
-    void router.replace(redirectTo || '/');
+function destination() {
+  const path = loginReturnTo(route.query.returnTo);
+  return path?.split(/[?#]/, 1)[0] === '/account/security' ? path : '/';
 }
 function finishLogin() {
+  if (!alive) return;
   if (props.deviceContinuation) emit('signedIn');
-  else if (cloud) void router.replace('/');
-  else
-    globalThis.location.assign(
-      loginReturnTo(route.query.returnTo) ?? '/instance-login.html',
-    );
+  else void router.replace(destination());
 }
 const step = (): ClientStep | null =>
   (tx.value?.step as ClientStep | undefined) ?? null;
@@ -292,7 +261,7 @@ const step = (): ClientStep | null =>
           :step="step()!"
           @submit="onSubmit"
           @retry="onRetry"
-          @complete="onComplete"
+          @complete="finishLogin"
         />
       </fieldset>
       <div v-if="!loading && !tx && !uacActive" class="login-idle">

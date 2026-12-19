@@ -5,11 +5,7 @@
   devicesManaged: '云端托管',
   devicesClient: '其他客户端',
   devicesSystem: '系统 DSH',
-  devicesHQ: '总部 DSH',
-  devicesCloudConfirm:
-    '确认对「{name}」执行{action}？这会中断该实例的所有会话，重新接入消息网络时系统地址可能改变。',
   devicesInstanceId: '实例编号',
-  devicesUnavailable: '暂时无法读取云端实例详情，请刷新后重试。',
   devicesDisconnectPending: '凭据已撤销，断开连接未确认。可重试断开。',
   devicesRetryDisconnect: '重试断开',
   devicesRetryConfirm: '重试断开 {name} 的连接？',
@@ -56,12 +52,7 @@ export const devicesEn = {
   devicesManaged: 'Cloud hosted',
   devicesSystem: 'System DSH',
   devicesClient: 'Other client',
-  devicesHQ: 'Headquarters DSH',
-  devicesCloudConfirm:
-    'Confirm {action} for {name}? This interrupts all sessions on the instance. Its system address may change when it reconnects.',
   devicesInstanceId: 'Instance ID',
-  devicesUnavailable:
-    'Cloud instance details are unavailable. Refresh and try again.',
   devicesDisconnectPending:
     'Credentials revoked; connection closure is unconfirmed. Retry disconnecting.',
   devicesRetryDisconnect: 'Retry disconnect',

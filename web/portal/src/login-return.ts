@@ -9,6 +9,10 @@ function unsafePath(value: string): boolean {
 export function loginReturnTo(value: unknown): string | undefined {
   if (
     typeof value !== 'string' ||
+    // Match the IAM login transaction's return path limit and URI checks.
+    value.length > 2048 ||
+    /%(?:2f|5c|0[ad]|25|(?![a-f\d]{2}))/i.test(value) ||
+    /["<>{}|^`\s]|#.*#/.test(value) ||
     !value.startsWith('/') ||
     value.startsWith('//') ||
     unsafePath(value)

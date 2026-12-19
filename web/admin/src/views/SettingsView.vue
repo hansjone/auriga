@@ -27,7 +27,6 @@ import {
 import {
   workspaceFields,
   workspaceDraft,
-  booleanField,
   validWorkspaceDraft,
   unsafeWorkspace,
   workspaceValue,
@@ -403,9 +402,7 @@ onBeforeUnmount(() => {
           @submit.prevent="askWorkspace"
         >
           <ElFormItem v-for="key in workspaceFields" :key="key" :label="t(key)">
-            <p v-if="key === 'allowPersonalPlugins'">
-              {{ t('personalPluginsNote') }}
-            </p>
+            <p>{{ t('personalPluginsNote') }}</p>
             <ElCheckbox
               v-model="draft[key].enabled"
               :disabled="policyLocked"
@@ -413,7 +410,6 @@ onBeforeUnmount(() => {
               >{{ t('settingsPresent') }}</ElCheckbox
             >
             <select
-              v-if="booleanField(key)"
               v-model="draft[key].value"
               :aria-label="t(key)"
               :disabled="policyLocked || !draft[key].enabled"
@@ -423,12 +419,6 @@ onBeforeUnmount(() => {
               <option value="true">{{ t('yes') }}</option>
               <option value="false">{{ t('no') }}</option>
             </select>
-            <ElInput
-              v-else
-              v-model="draft[key].value"
-              :disabled="policyLocked || !draft[key].enabled"
-              :data-testid="`field-${key}`"
-            />
           </ElFormItem>
           <ElButton
             :disabled="policyLocked"

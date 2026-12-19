@@ -29,29 +29,21 @@ export const catalogMessages = {
     reviewIntro:
       '检查作者提交的内容和权限，记录审核意见；插件需两名非作者审核，含一名安全审核。',
     publishedIntro: '在这里发布已通过审核的版本，或下架、撤销已有版本。',
-    distributionIntro:
-      '将已发布的版本分配给成员、组或实例，并查看实际应用结果。',
+    distributionIntro: '选择已发布的版本，按全体成员、分组或个人设置使用范围。',
     emptyPlugin: '还没有插件，上传一个 .tgz 开始。',
     emptySkill: '还没有技能，选择含 SKILL.md 的文件夹开始。',
     emptyReview: '暂无待审核内容。作者上传并送审后会出现在这里。',
     emptyPublished: '暂无已发布内容。审核通过后，在这里完成发布。',
-    emptyDistribution: '暂无实例分发记录。登记精确版本后会出现在这里。',
     emptyAssignmentRules:
-      '暂无分发规则。发布资源后，可为租户、成员、组或实例创建分发规则。',
+      '暂无分发规则。发布资源后，可为全体成员、分组或个人创建规则。',
     emptyAssignmentFilterPage: '本页没有符合筛选条件的分发规则。',
     filterScope: '目标范围',
     filterMode: '治理方式',
-    distributionRecordsHint:
-      '登记记录不等于安装成功，最终状态以服务端回报为准。',
-    distributeRegisterNote: '本操作为登记精确版本选择，不等于节点已安装成功。',
     selectResource: '选择资源',
     selectTarget: '选择目标',
-    selectInstance: '选择实例',
-    selectDistribution: '选择现有分发记录（可选）',
     advancedConfig: '高级配置',
     targetMember: '目标成员',
     targetGroup: '目标分组',
-    targetInstance: '目标实例',
     targetTenant: '目标租户',
     registerFromRecord: '登记精确版本',
     resourceModuleTitle: '资源治理',
@@ -188,13 +180,9 @@ export const catalogMessages = {
     revokeNote:
       '紧急撤销将停止受影响的 DSH，可能中断任务。请确认资源名称、版本与原因。',
     createAssignment: '创建分发规则',
-    createDistribution: '登记精确版本',
-    scopeRules: '范围分发规则',
-    instanceDistribution: '实例分发',
     pickerLoadFailed: '无法加载候选列表，已切换为高级 ID 输入。',
     pickerUseCatalog: '使用资源目录选择',
     advancedTargetId: '高级：直接输入目标 ID',
-    advancedInstanceId: '高级：直接输入实例 ID',
     modeRequiredHint: '成员不可关闭或卸载',
     modeDefaultHint: '成员可关闭或卸载',
     modeOptionalHint: '成员自行安装、更新、关闭或卸载',
@@ -297,7 +285,6 @@ export const catalogMessages = {
       '技能快照不符合文件数量、文本、路径或压缩限制，请缩小或整理文件后重试。',
     folderManifest:
       '文件夹已冻结为上传快照。使用清单填写名称、版本及权限；制品摘要和大小按本次打包结果生成，送审以预览清单为准。',
-    distributionRevision: '选择修订 / 应用代次',
     reports: '目标回报',
     awaitingReports: '等待目标实际回报',
     reviewId: '审核记录 ID',
@@ -332,8 +319,7 @@ export const catalogMessages = {
     removeAssignment: '停用规则',
     activeRule: '有效',
     inactiveRule: '已停用',
-    assignmentAccepted: '规则已登记，目标应用结果请查看实例分发或成员安装回报',
-    distributionResult: '实例分发结果',
+    assignmentAccepted: '规则已保存。成员可在客户端查看适用的资源。',
     targetOwner: '目标成员',
     draft: '草稿',
     pending_review: '待审核',
@@ -404,9 +390,6 @@ export const catalogMessages = {
     compare: '对比',
     first: '选择同一资源的历史版本对比',
     permissions: '权限声明',
-    instance: '实例',
-    instanceId: '实例 ID',
-    currentDistribution: '现有分发 ID（首次留空）',
     action: '操作',
     install: '安装',
     enable: '启用',
@@ -524,33 +507,24 @@ export const catalogMessages = {
     publishedIntro:
       'Publish approved versions here, or withdraw and revoke existing versions.',
     distributionIntro:
-      'Assign published versions to members, groups or instances and check actual application results.',
+      'Choose a published version and set its availability for everyone, groups or individual members.',
     emptyPlugin: 'No plugins yet. Upload a .tgz to get started.',
     emptySkill:
       'No skills yet. Choose a folder containing SKILL.md to get started.',
     emptyReview: 'Nothing awaiting review. Submitted uploads will appear here.',
     emptyPublished:
       'No published resources yet. Publish approved versions here.',
-    emptyDistribution:
-      'No instance distribution records yet. Register an exact version to see them here.',
     emptyAssignmentRules:
-      'No distribution rules yet. After publishing, create rules for the tenant, members, groups, or instances.',
+      'No rules yet. Publish a resource to make it available to everyone, groups or individual members.',
     emptyAssignmentFilterPage:
       'No distribution rules on this page match the current filters.',
     filterScope: 'Target scope',
     filterMode: 'Governance mode',
-    distributionRecordsHint:
-      'Registration is not installation success; server reports remain authoritative.',
-    distributeRegisterNote:
-      'This registers an exact version selection; it does not mean the node has installed it.',
     selectResource: 'Select resource',
     selectTarget: 'Select target',
-    selectInstance: 'Select instance',
-    selectDistribution: 'Select existing distribution (optional)',
     advancedConfig: 'Advanced',
     targetMember: 'Target member',
     targetGroup: 'Target group',
-    targetInstance: 'Target instance',
     targetTenant: 'Target tenant',
     registerFromRecord: 'Register exact version',
     resourceModuleTitle: 'Resource governance',
@@ -694,14 +668,10 @@ export const catalogMessages = {
     revokeNote:
       'Emergency revocation stops affected DSH instances and may interrupt work. Confirm the resource, version, and reason.',
     createAssignment: 'Create distribution rule',
-    createDistribution: 'Register exact version',
-    scopeRules: 'Scope rules',
-    instanceDistribution: 'Instance distribution',
     pickerLoadFailed:
       'Could not load candidates; switched to advanced ID input.',
     pickerUseCatalog: 'Use catalog picker',
     advancedTargetId: 'Advanced: enter target ID',
-    advancedInstanceId: 'Advanced: enter instance ID',
     modeRequiredHint: 'Members cannot disable or uninstall',
     modeDefaultHint: 'Members may disable or uninstall',
     modeOptionalHint:
@@ -819,7 +789,6 @@ export const catalogMessages = {
       'Skill snapshot exceeds text, path, entry or compression limits. Reduce or reorganize the files.',
     folderManifest:
       'The folder is frozen as an upload snapshot. The manifest supplies name, version and permissions; artifact digest and size are generated from this archive. Review uses the previewed manifest.',
-    distributionRevision: 'Selection revision / generation',
     reports: 'Target reports',
     awaitingReports: 'Awaiting actual target reports',
     reviewId: 'Review record ID',
@@ -857,8 +826,7 @@ export const catalogMessages = {
     activeRule: 'Active',
     inactiveRule: 'Inactive',
     assignmentAccepted:
-      'Rule registered. Check instance distribution or member installation reports for application results',
-    distributionResult: 'Instance distribution result',
+      'Rule saved. Members can view available resources in their client.',
     targetOwner: 'Target member',
     draft: 'Draft',
     pending_review: 'Pending review',
@@ -933,9 +901,6 @@ export const catalogMessages = {
     compare: 'Compare',
     first: 'Choose an earlier version of the same resource',
     permissions: 'Declared permissions',
-    instance: 'Instance',
-    instanceId: 'Instance ID',
-    currentDistribution: 'Existing distribution ID (blank for first selection)',
     action: 'Action',
     install: 'Install',
     enable: 'Enable',

@@ -48,11 +48,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@container overview (min-width: 860px) {
-  .overview-metrics:not(.cloud) {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
 .overview-split {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApiClient } from './api/client';
 import {
-  hasCloudAgents,
   listCloudAgents,
   openCloudAgent,
   type CloudAgent,
@@ -83,7 +82,6 @@ describe('independent cloud agents', () => {
   it('reports incompatible sites before listing or opening on either surface', async () => {
     const { marker, client, request, controller, start, open } = setup();
     marker.content = 'incompatible-site';
-    expect(hasCloudAgents()).toBe(true);
     for (const scope of ['me', 'admin'] as const) {
       await expect(
         listCloudAgents(client, scope, controller.signal),
@@ -94,13 +92,22 @@ describe('independent cloud agents', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
-  it('keeps legacy deployments and fails closed on incomplete, duplicate or invalid configuration', async () => {
-    expect(hasCloudAgents()).toBe(false);
-    const { marker, origin, client, request, controller } = setup();
+  it('rejects missing, incomplete, duplicate or invalid configuration on both surfaces', async () => {
+    const { marker, origin, client, request, controller, start, open } =
+      setup();
     const list = () => listCloudAgents(client, 'me', controller.signal);
     marker.remove();
-    expect(hasCloudAgents()).toBe(true);
-    await expect(list()).rejects.toThrow();
+    origin.remove();
+    for (const scope of ['me', 'admin'] as const) {
+      await expect(
+        listCloudAgents(client, scope, controller.signal),
+      ).rejects.toMatchObject({ reason: 'configuration' });
+    }
+    await expect(start()).rejects.toMatchObject({ reason: 'configuration' });
+    expect(request).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    document.head.append(origin);
+    await expect(list()).rejects.toMatchObject({ reason: 'configuration' });
     document.head.append(marker);
     marker.content = '0';
     await expect(list()).rejects.toThrow();

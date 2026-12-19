@@ -13,13 +13,6 @@ const json = (body: unknown, status = 200) =>
   });
 const anonymous = () =>
   json({ status: 401, code: 'common.unauthenticated', title: 'Expired' }, 401);
-const starting = {
-  id: 'current-instance',
-  desired: 'running',
-  phase: 'starting',
-  ready: false,
-};
-const ready = { ...starting, phase: 'running', ready: true };
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 const fetcher = vi.fn<typeof fetch>();
 const navigate = vi.fn();
@@ -248,11 +241,10 @@ describe('native entry document lifecycle', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it('does not let the old login open navigate or overwrite the restored anonymous controller', async () => {
+  it('discards late identity responses after restoring an anonymous session', async () => {
     globalThis.history.replaceState(null, '', '/instance-login.html');
     const late = deferred<Response>();
     fetcher
-      .mockResolvedValueOnce(json(me))
       .mockReturnValueOnce(late.promise)
       .mockResolvedValueOnce(anonymous())
       .mockResolvedValueOnce(json({ items: [] }));
@@ -261,35 +253,33 @@ describe('native entry document lifecycle', () => {
     transition('pageshow', true);
     await flush();
     expect(root.textContent).toContain('当前没有可用的登录方式');
-    late.resolve(json({ instance: ready }));
+    late.resolve(json(me));
     await flush();
     expect(navigate).not.toHaveBeenCalled();
     expect(root.textContent).toContain('当前没有可用的登录方式');
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(3);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('keeps the normal me/open/fixed entry flow when native login resumes with a current portal session', async () => {
+  it('returns to the portal directory after restoring a signed-in session', async () => {
     globalThis.history.replaceState(null, '', '/instance-login.html');
     fetcher
       .mockResolvedValueOnce(anonymous())
       .mockResolvedValueOnce(json({ items: [] }));
     const mount = await bootLogin();
     transition('pagehide', true);
-    fetcher
-      .mockResolvedValueOnce(json(me))
-      .mockResolvedValueOnce(json({ instance: ready }));
+    fetcher.mockResolvedValueOnce(json(me));
     transition('pageshow', true);
     await flush();
-    expect(navigate).toHaveBeenCalledExactlyOnceWith('/open/current-instance');
-    expect(
-      fetcher.mock.calls.filter(([path]) =>
-        String(path).endsWith('/instance/open'),
-      ),
-    ).toHaveLength(1);
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('/');
+    expect(fetcher.mock.calls.map(([path]) => path)).toEqual([
+      '/api/iam/v1/me',
+      '/api/iam/v1/login/providers',
+      '/api/iam/v1/me',
+    ]);
     transition('pageshow', true);
     await flush();
     expect(mount).toHaveBeenCalledTimes(2);
-    expect(fetcher).toHaveBeenCalledTimes(4);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });
