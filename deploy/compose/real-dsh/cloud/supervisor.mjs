@@ -33,6 +33,7 @@ export function controller(start, shutdown, messaging, spawn = startWorker) {
     grants.delete(grant.key);
     grant.socket.destroy();
     for (const stream of grant.streams) stream.destroy();
+    for (const stream of grant.catalogStreams) stream.destroy();
     if (grant.worker?.member && grant.worker.grant === grant) {
       grant.worker.grant = null;
       grant.worker.stop();
@@ -71,6 +72,7 @@ export function controller(start, shutdown, messaging, spawn = startWorker) {
       active: true,
       worker: null,
       streams: new Set(),
+      catalogStreams: new Set(),
       requests: new Set(),
     };
     grants.set(key, grant);
@@ -196,7 +198,6 @@ export function controller(start, shutdown, messaging, spawn = startWorker) {
           !grant.worker?.catalog
         )
           throw new Error('Catalog lease unavailable');
-        grant.worker.idle?.touch();
         return grant.worker.catalog.attach(actor.nonce, grant, socket);
       }
       return actor.operation === 'LEASE' || actor.operation === 'SHARED'

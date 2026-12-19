@@ -17,13 +17,13 @@ export function catalogRelay(worker, path, fail) {
       return client.destroy();
     const nonce = randomBytes(32).toString('hex');
     clients.add(client);
-    grant.streams.add(client);
+    grant.catalogStreams.add(client);
     const timeout = setTimeout(() => client.destroy(), 8000);
     pending.set(nonce, { client, grant, timeout });
     client.once('close', () => {
       clearTimeout(timeout);
       clients.delete(client);
-      grant.streams.delete(client);
+      grant.catalogStreams.delete(client);
       pending.delete(nonce);
     });
     try {
@@ -58,10 +58,10 @@ export function catalogRelay(worker, path, fail) {
       pending.delete(nonce);
       clearTimeout(item.timeout);
       const { client } = item;
-      grant.streams.add(socket);
+      grant.catalogStreams.add(socket);
       client.once('close', () => socket.destroy());
       socket.once('close', () => {
-        grant.streams.delete(socket);
+        grant.catalogStreams.delete(socket);
         if (!socket.readableEnded) client.destroy();
       });
       send(socket, { ready: true });

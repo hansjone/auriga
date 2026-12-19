@@ -93,7 +93,9 @@ export function idleCollector(expire) {
       if (now - last > 2 * samplePeriod) since = undefined;
       last = now;
       since ??= now;
-      if (now - since >= idleLimit) {
+      // The marketplace polls even after the browser closes. Let any
+      // current transfer finish, without renewing the user's idle window.
+      if (now - since >= idleLimit && !grant.catalogStreams.size) {
         since = undefined;
         expire();
       }

@@ -298,6 +298,73 @@ test(
   },
 );
 
+test('background catalog refreshes do not count as a browser while idle', async (t) => {
+  let expired = 0,
+    worker;
+  const runner = controller(
+    undefined,
+    () => {},
+    {
+      admits: () => true,
+      paused: true,
+    },
+    async (_, member) => {
+      const done = Promise.withResolvers();
+      worker = {
+        member,
+        cookie: 'test',
+        ready: Promise.resolve(),
+        stopped: done.promise,
+        stop: () => done.resolve(),
+        idle: idleCollector(() => expired++),
+        catalog: {
+          attach: (_nonce, grant, stream) => {
+            assert.equal(grant, worker.grant);
+            const sockets = grant.catalogStreams;
+            sockets.add(stream);
+            stream.once('close', () => sockets.delete(stream));
+          },
+        },
+      };
+      return worker;
+    },
+  );
+  t.after(() => runner.stop());
+  const member = {
+    operation: 'SHARED',
+    audience: 'portal',
+    member: 'a',
+    route: 'ra',
+    session: 's',
+    revision: '2',
+    catalog: true,
+  };
+  const owner = new Channel();
+  await runner.handle(member, owner);
+  const attach = async () => {
+    const socket = new Channel();
+    await runner.handle({ ...member, operation: 'CATALOG' }, socket);
+    return socket;
+  };
+  for (let now = 0; now < idleLimit; now += samplePeriod) {
+    if (now % 60000 === 0) (await attach()).end();
+    worker.idle.sample(worker.grant, true, now);
+    assert.equal(expired, 0);
+  }
+  const open = await attach();
+  worker.idle.sample(worker.grant, true, idleLimit);
+  assert.equal(expired, 0, 'do not cut a catalog response in flight');
+  open.end();
+  worker.idle.sample(worker.grant, true, idleLimit + samplePeriod);
+  assert.equal(expired, 1, 'expire after the next quiet sample');
+  const pending = await attach();
+  owner.destroy();
+  assert(
+    pending.destroyed,
+    'revoke active catalog connections with the session',
+  );
+});
+
 test('only uninterrupted inactivity expires a shared worker', () => {
   let expired = 0;
   const collector = idleCollector(() => expired++);
@@ -305,6 +372,7 @@ test('only uninterrupted inactivity expires a shared worker', () => {
     active: true,
     ready: true,
     streams: new Set(),
+    catalogStreams: new Set(),
     requests: new Set(),
   };
   let now = 0;
