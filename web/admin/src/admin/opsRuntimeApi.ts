@@ -8,12 +8,6 @@ const base = '/api/workspace/v1/admin/ops';
 export const opsRuntimeApi = {
   upgrades: () =>
     apiClient.get<OpsUpgrades>(`${base}/upgrades`, { cache: 'no-store' }),
-  register: (targetId: string, key: string, signal: AbortSignal) =>
-    apiClient.post(
-      `${base}/upgrades`,
-      { targetId },
-      { signal, headers: { 'Idempotency-Key': key } },
-    ),
   backups: () =>
     apiClient.get<OpsBackups>(`${base}/backups`, { cache: 'no-store' }),
   plan: (value: OpsPlan, signal: AbortSignal) =>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import {
   ElButton,
   ElInput,
@@ -8,9 +8,7 @@ import {
   ElTable,
   ElTableColumn,
 } from 'element-plus';
-import { adminApi, type Instance } from '../admin/api';
 import { ApiError } from '@auriga/shared';
-import { headquartersAccessKey } from '../admin/navigation';
 import { devicesApi, isField, type AdminDevice } from '../admin/devicesApi';
 import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
@@ -28,9 +26,8 @@ import AdminDateTime from '../admin/ui/AdminDateTime.vue';
 import '../admin/org-module.css';
 import '../admin/management.css';
 
-const { t, state } = useAdminI18n();
-type Endpoint = AdminDevice & { instance?: Instance };
-const headquartersAccess = inject(headquartersAccessKey, undefined);
+const { t } = useAdminI18n();
+type Endpoint = AdminDevice;
 const typeFilter = ref('');
 const versionFilter = ref('');
 const UNREPORTED_VERSION = '__unreported__';
@@ -45,12 +42,7 @@ const typeLabel = (kind?: string) =>
           ? 'devicesClient'
           : 'devicesField',
   );
-const name = (row: Endpoint) =>
-  row.endpointType === 'system'
-    ? t('devicesHQ')
-    : row.endpointType === 'managed'
-      ? (allowWorkspace() && row.instance?.name) || t('devicesManaged')
-      : row.name;
+const name = (row: Endpoint) => row.name || typeLabel(row.endpointType);
 const subtitle = (row: Endpoint) =>
   row.instanceId
     ? row.instanceId.slice(0, 8) + '…' + row.instanceId.slice(-6)
@@ -78,7 +70,6 @@ const {
   notice,
   pending,
   canWrite,
-  permissions,
   load,
   select,
   close,
@@ -110,68 +101,11 @@ const {
         title: 'Endpoint changed',
       });
     }
-    if (row.endpointType === 'managed' && row.instanceId && allowWorkspace()) {
-      try {
-        const instance = await adminApi.instance(row.instanceId);
-        if (
-          instance.id === row.instanceId &&
-          instance.ownerId === row.accountId
-        )
-          return { ...row, instance };
-      } catch {
-        // Preserve network visibility when workspace details are unavailable.
-      }
-    }
     return row;
   },
   t,
 });
 
-function allowWorkspace(): boolean {
-  return (
-    permissions.value.includes('workspace.instances.read') &&
-    permissions.value.includes('workspace.instances.admin')
-  );
-}
-function operate(action: 'start' | 'stop' | 'restart') {
-  const endpoint = selected.value;
-  const instance = endpoint?.instance;
-  if (
-    !instance ||
-    endpoint?.endpointType !== 'managed' ||
-    !allowWorkspace() ||
-    instance.phase === 'deleting'
-  )
-    return;
-  ask({
-    message: t(action === 'start' ? 'instanceConfirm' : 'devicesCloudConfirm', {
-      name: instance.name + ' · ' + instance.id,
-      action: t(action),
-    }),
-    run: async () => {
-      // useManagement has just refreshed membership.
-      if (!allowWorkspace())
-        throw new ApiError({
-          status: 403,
-          code: 'common.forbidden',
-          title: 'Forbidden',
-        });
-      await adminApi.operateInstance(instance.id, action);
-      return endpoint;
-    },
-    success: t('accepted'),
-  });
-}
-async function confirmAction() {
-  const managed = selected.value?.endpointType === 'managed';
-  await confirm();
-  if (managed && notice.value) {
-    const accepted = notice.value;
-    page.value = 1;
-    await load(true);
-    if (!error.value) notice.value = accepted;
-  }
-}
 const versionOptions = computed(() => {
   const set = new Set<string>();
   for (const row of items.value) {
@@ -531,18 +465,6 @@ onMounted(() => void load());
               />
             </dd>
           </template>
-          <template
-            v-if="selected.endpointType === 'managed' && allowWorkspace()"
-          >
-            <dt>{{ t('phase') }}</dt>
-            <dd>
-              {{
-                selected.instance
-                  ? state(selected.instance.phase)
-                  : t('devicesUnavailable')
-              }}
-            </dd>
-          </template>
           <template v-if="isField(selected)">
             <dt>{{ t('devicesPlatform') }}</dt>
             <dd>{{ selected.platform || t('devicesUnknown') }}</dd>
@@ -609,44 +531,8 @@ onMounted(() => void load());
         </dl>
       </section>
       <template v-if="selected && canWrite" #footer>
-        <template
-          v-if="
-            selected.endpointType === 'managed' &&
-            selected.instance &&
-            allowWorkspace()
-          "
-        >
-          <ElButton
-            :disabled="
-              locked ||
-              selected.instance.desired === 'running' ||
-              selected.instance.phase === 'deleting'
-            "
-            @click="operate('start')"
-            >{{ t('start') }}</ElButton
-          >
-          <ElButton
-            :disabled="
-              locked ||
-              selected.instance.desired === 'stopped' ||
-              selected.instance.phase === 'deleting'
-            "
-            @click="operate('stop')"
-            >{{ t('stop') }}</ElButton
-          >
-          <ElButton
-            :disabled="locked || selected.instance.phase === 'deleting'"
-            @click="operate('restart')"
-            >{{ t('restart') }}</ElButton
-          >
-        </template>
-        <RouterLink
-          v-else-if="selected.endpointType === 'system' && headquartersAccess"
-          to="/runtime/headquarters"
-          >{{ t('navHeadquarters') }}</RouterLink
-        >
         <ElButton
-          v-else-if="isField(selected)"
+          v-if="isField(selected)"
           type="danger"
           :disabled="locked"
           @click="revoke"
@@ -666,7 +552,7 @@ onMounted(() => void load());
     <ActionConfirm
       :message="pending?.message"
       :busy="busy"
-      @confirm="confirmAction"
+      @confirm="confirm"
       @cancel="!busy && (pending = undefined)"
     />
   </RuntimeModuleShell>

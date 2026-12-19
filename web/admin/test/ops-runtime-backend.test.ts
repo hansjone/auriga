@@ -1,20 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createI18n } from 'vue-i18n';
-import ElementPlus, { ElSelect } from 'element-plus';
+import ElementPlus from 'element-plus';
 import { adminApi } from '../src/admin/api';
+import { ApiError } from '@auriga/shared';
 import { opsRuntimeApi } from '../src/admin/opsRuntimeApi';
 import BackupsView from '../src/views/ops/BackupsView.vue';
 import UpgradesView from '../src/views/ops/UpgradesView.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
 vi.mock('../src/admin/api', () => ({
-  INSTANCE_PAGE_SIZE: 50,
   adminApi: { membership: vi.fn() },
 }));
 vi.mock('../src/admin/opsRuntimeApi', () => ({
   opsRuntimeApi: {
     upgrades: vi.fn(),
-    register: vi.fn(),
     backups: vi.fn(),
     plan: vi.fn(),
     trigger: vi.fn(),
@@ -86,6 +85,33 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 describe('runtime backend workflows', () => {
+  it('distinguishes a site without reporting, missing inventory and a failed refresh', async () => {
+    vi.mocked(opsRuntimeApi.upgrades)
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 404,
+          code: 'common.not_found',
+          title: 'Missing',
+        }),
+      )
+      .mockResolvedValueOnce({
+        inventory: null,
+        available: [],
+        requests: [],
+      })
+      .mockRejectedValueOnce(new Error('unavailable'));
+    const w = render(UpgradesView);
+    await flushPromises();
+    expect(w.text()).toContain('此站点尚未提供服务状态');
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('尚未收到运行镜像清单');
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.find('[role="alert"]').exists()).toBe(true);
+    expect(w.text()).not.toContain('尚未收到');
+  });
   it('makes a native download rejection visible on the page', async () => {
     vi.mocked(opsRuntimeApi.download).mockImplementation(
       async (_id, _signal, failed) => {
@@ -228,20 +254,13 @@ describe('runtime backend workflows', () => {
       expect.any(Function),
     );
   });
-  it('shows actual image IDs and only queues an approved target after confirmation', async () => {
+  it('shows running image IDs without exposing upgrade controls to a writer', async () => {
     const w = render(UpgradesView);
     await flushPromises();
     expect(w.text()).toContain('sha256:actual');
-    w.getComponent(ElSelect).vm.$emit('update:modelValue', 'approved');
-    await flushPromises();
-    await w.get('[data-testid="register-upgrade"]').trigger('click');
-    expect(opsRuntimeApi.register).not.toHaveBeenCalled();
-    w.getComponent(ActionConfirm).vm.$emit('confirm');
-    await flushPromises();
-    expect(opsRuntimeApi.register).toHaveBeenCalledWith(
-      'approved',
-      expect.any(String),
-      expect.any(AbortSignal),
-    );
+    expect(w.find('[data-testid="register-upgrade"]').exists()).toBe(false);
+    expect(w.find('[data-testid="upgrade-target"]').exists()).toBe(false);
+    expect(w.findComponent(ActionConfirm).exists()).toBe(false);
+    expect(w.text()).not.toContain('approved');
   });
 });

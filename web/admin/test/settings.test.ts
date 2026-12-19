@@ -55,7 +55,7 @@ beforeEach(() => {
   policy = {
     key: 'workspace',
     version: 1,
-    value: { idleMinutes: 30, wakeOnSchedule: true } as Policy['value'],
+    value: { allowPersonalPlugins: true } as Policy['value'],
     updatedAt: timestamp,
   };
   etag = '"1"';
@@ -139,7 +139,7 @@ describe('settings profile and policy', () => {
     expect(
       wrapper!.get('[data-testid="save-team"]').attributes('disabled'),
     ).toBeDefined();
-    await input('field-idleMinutes', '40');
+    await input('field-allowPersonalPlugins', 'false');
     await click('save-workspace');
     await confirm();
     expect(writes()[0]?.method).toBe('PUT');
@@ -187,19 +187,22 @@ describe('settings profile and policy', () => {
   });
   it('preserves unknown values, omitted optional fields and exact original ETag', async () => {
     policy.value = {
-      idleMinutes: 30,
+      allowPersonalPlugins: true,
       future: { enabled: true, limits: [7] },
     } as Policy['value'];
     await render();
     etag = '"8"'; // A later server revision must not replace the draft's original tag.
-    await input('field-idleMinutes', '45');
+    await input('field-allowPersonalPlugins', 'false');
     await click('save-workspace');
     expect(wrapper!.getComponent(ActionConfirm).props('message')).toContain(
-      '30 → 45',
+      'true → false',
     );
     await confirm();
     expect(JSON.parse(String(writes()[0]!.init.body))).toEqual({
-      value: { idleMinutes: 45, future: { enabled: true, limits: [7] } },
+      value: {
+        allowPersonalPlugins: false,
+        future: { enabled: true, limits: [7] },
+      },
     });
     expect(new Headers(writes()[0]!.init.headers).get('If-Match')).toBe('"1"');
     expect(new Headers(writes()[0]!.init.headers).get('X-Auriga-CSRF')).toBe(
@@ -212,27 +215,27 @@ describe('settings profile and policy', () => {
       path === policyPath && init.method === 'PUT'
         ? Promise.resolve(problem(412, 'org.precondition_failed'))
         : undefined;
-    await input('field-idleMinutes', '45');
+    await input('field-allowPersonalPlugins', 'false');
     await click('save-workspace');
     await confirm();
     expect(wrapper!.text()).toContain('草稿已保留');
     expect(
       (
-        wrapper!.get('[data-testid="field-idleMinutes"]')
-          .element as HTMLInputElement
+        wrapper!.get('[data-testid="field-allowPersonalPlugins"]')
+          .element as HTMLSelectElement
       ).value,
-    ).toBe('45');
+    ).toBe('false');
     await click('save-workspace');
     expect(writes()).toHaveLength(1);
-    policy.value = { idleMinutes: 50 } as Policy['value'];
+    policy.value = { allowPersonalPlugins: true } as Policy['value'];
     etag = '"2"';
     await click('reload-workspace');
     expect(
       (
-        wrapper!.get('[data-testid="field-idleMinutes"]')
-          .element as HTMLInputElement
+        wrapper!.get('[data-testid="field-allowPersonalPlugins"]')
+          .element as HTMLSelectElement
       ).value,
-    ).toBe('50');
+    ).toBe('true');
     expect(
       wrapper!.getComponent(ActionConfirm).props('message'),
     ).toBeUndefined();
@@ -249,9 +252,9 @@ describe('settings profile and policy', () => {
     },
   );
   it.each([
-    { idleMinutes: 4 },
-    { wakeOnSchedule: 'yes' },
-    { maxConcurrentStarts: null },
+    { allowPersonalPlugins: 1 },
+    { allowPersonalPlugins: 'yes' },
+    { allowPersonalPlugins: null },
     { future: { n: 9007199254740992 } },
     { future: [0.5] },
   ])('blocks malformed or unsafe server value %j', async (value) => {
@@ -263,49 +266,35 @@ describe('settings profile and policy', () => {
     ).toBeDefined();
     expect(writes()).toEqual([]);
   });
-  it.each(['4', '3.5', '9007199254740992', ''])(
-    'rejects invalid draft idle minutes %s',
-    async (value) => {
-      await render();
-      await input('field-idleMinutes', value);
-      await click('save-workspace');
-      expect(wrapper!.text()).toContain('请填写有效值');
-      expect(
-        wrapper!.getComponent(ActionConfirm).props('message'),
-      ).toBeUndefined();
-    },
-  );
-  it('represents empty optional policy without inserting defaults and permits setting all six fields', async () => {
+  it('requires a definite choice when the personal plugin policy is enabled', async () => {
+    policy.value = {};
+    await render();
+    await wrapper!
+      .get('[data-testid="present-allowPersonalPlugins"] input')
+      .setValue(true);
+    await click('save-workspace');
+    expect(wrapper!.text()).toContain('请填写有效值');
+    expect(
+      wrapper!.getComponent(ActionConfirm).props('message'),
+    ).toBeUndefined();
+  });
+  it('does not insert defaults or expose instance lifecycle settings', async () => {
     policy.value = {};
     await render();
     await click('save-workspace');
     expect(writes()).toEqual([]);
-    for (const [key, value] of Object.entries({
-      idleMinutes: '5',
-      wakeOnSchedule: 'false',
-      alwaysOnRequiresApproval: 'true',
-      maxConcurrentStarts: '1',
-      defaultDshVersion: '',
-      allowPersonalPlugins: 'false',
-    })) {
-      await wrapper!.get(`[data-testid="present-${key}"] input`).setValue(true);
-      if (
-        ['idleMinutes', 'maxConcurrentStarts', 'defaultDshVersion'].includes(
-          key,
-        )
-      )
-        await input(`field-${key}`, value);
-      else await wrapper!.get(`[data-testid="field-${key}"]`).setValue(value);
-    }
+    expect(wrapper!.findAll('[data-testid^="field-"]')).toHaveLength(1);
+    expect(wrapper!.text()).not.toMatch(
+      /冷启动|到点唤醒|闲置回收|默认 DSH 版本|常驻运行/,
+    );
+    await wrapper!
+      .get('[data-testid="present-allowPersonalPlugins"] input')
+      .setValue(true);
+    await input('field-allowPersonalPlugins', 'false');
     await click('save-workspace');
     await confirm();
     expect(JSON.parse(String(writes()[0]!.init.body))).toEqual({
       value: {
-        idleMinutes: 5,
-        wakeOnSchedule: false,
-        alwaysOnRequiresApproval: true,
-        maxConcurrentStarts: 1,
-        defaultDshVersion: '',
         allowPersonalPlugins: false,
       },
     });
@@ -313,7 +302,7 @@ describe('settings profile and policy', () => {
   it('explicitly omits an existing optional value and lists its removal', async () => {
     await render();
     await wrapper!
-      .get('[data-testid="present-wakeOnSchedule"] input')
+      .get('[data-testid="present-allowPersonalPlugins"] input')
       .setValue(false);
     await click('save-workspace');
     expect(wrapper!.getComponent(ActionConfirm).props('message')).toContain(
@@ -321,7 +310,7 @@ describe('settings profile and policy', () => {
     );
     await confirm();
     expect(JSON.parse(String(writes()[0]!.init.body))).toEqual({
-      value: { idleMinutes: 30 },
+      value: {},
     });
   });
   it('blocks removed write permission at final confirmation', async () => {
@@ -332,35 +321,35 @@ describe('settings profile and policy', () => {
     await confirm();
     expect(writes()).toEqual([]);
     expect(
-      (wrapper!.get('[data-testid="team-name"]').element as HTMLInputElement)
+      (wrapper!.get('[data-testid="team-name"]').element as HTMLSelectElement)
         .value,
     ).toBe('New team');
     expect(wrapper!.text()).toContain('没有此操作所需权限');
   });
   it('clears policy draft and ETag on revoked policy read while preserving profile access', async () => {
     await render();
-    await input('field-idleMinutes', '40');
+    await input('field-allowPersonalPlugins', 'false');
     await click('save-workspace');
     permissions = ['org.tenant.write', 'org.policies.write'];
     await confirm();
     expect(writes()).toEqual([]);
-    expect(wrapper!.find('[data-testid="field-idleMinutes"]').exists()).toBe(
-      false,
-    );
+    expect(
+      wrapper!.find('[data-testid="field-allowPersonalPlugins"]').exists(),
+    ).toBe(false);
     expect(
       wrapper!.get('[data-testid="team-name"]').attributes('disabled'),
     ).toBeUndefined();
   });
   it('rechecks policy write independently while retaining read-only policy data', async () => {
     await render();
-    await input('field-idleMinutes', '45');
+    await input('field-allowPersonalPlugins', 'false');
     await click('save-workspace');
     permissions = ['org.tenant.write', 'org.policies.read'];
     await confirm();
     expect(writes()).toEqual([]);
-    expect(wrapper!.find('[data-testid="field-idleMinutes"]').exists()).toBe(
-      true,
-    );
+    expect(
+      wrapper!.find('[data-testid="field-allowPersonalPlugins"]').exists(),
+    ).toBe(true);
     expect(
       wrapper!.get('[data-testid="save-workspace"]').attributes('disabled'),
     ).toBeDefined();
@@ -376,13 +365,13 @@ describe('settings profile and policy', () => {
         path === policyPath && init.method === 'PUT'
           ? Promise.resolve(problem(status))
           : undefined;
-      await input('field-idleMinutes', '45');
+      await input('field-allowPersonalPlugins', 'false');
       await click('save-workspace');
       await confirm();
       expect(writes()).toHaveLength(1);
-      expect(wrapper!.find('[data-testid="field-idleMinutes"]').exists()).toBe(
-        false,
-      );
+      expect(
+        wrapper!.find('[data-testid="field-allowPersonalPlugins"]').exists(),
+      ).toBe(false);
       expect(wrapper!.find('[data-testid="team-name"]').exists()).toBe(
         status === 403,
       );
@@ -435,8 +424,8 @@ describe('settings profile and policy', () => {
     async (section) => {
       await render();
       await input(
-        section === 'team' ? 'team-name' : 'field-idleMinutes',
-        section === 'team' ? 'New team' : '45',
+        section === 'team' ? 'team-name' : 'field-allowPersonalPlugins',
+        section === 'team' ? 'New team' : 'false',
       );
       let failed = false;
       const pathToFail = section === 'team' ? teamPath : policyPath;
@@ -484,9 +473,9 @@ describe('settings profile and policy', () => {
     intercept = (path) =>
       path === policyPath ? Promise.resolve(problem(403)) : undefined;
     await click('reload-workspace');
-    expect(wrapper!.find('[data-testid="field-idleMinutes"]').exists()).toBe(
-      false,
-    );
+    expect(
+      wrapper!.find('[data-testid="field-allowPersonalPlugins"]').exists(),
+    ).toBe(false);
     expect(wrapper!.find('[data-testid="team-name"]').exists()).toBe(true);
     intercept = (path) =>
       path === '/api/org/v1/me'
@@ -508,9 +497,9 @@ describe('settings profile and policy', () => {
     await click('reload-team');
     resolve(json(policy, 200, '"1"'));
     await flushPromises();
-    expect(wrapper!.find('[data-testid="field-idleMinutes"]').exists()).toBe(
-      false,
-    );
+    expect(
+      wrapper!.find('[data-testid="field-allowPersonalPlugins"]').exists(),
+    ).toBe(false);
   });
   it('does not write after unmount during final authorization and prevents duplicate confirmation', async () => {
     await render();
@@ -600,8 +589,8 @@ describe('page-owned writes across IP CSRF setup', () => {
         document.head.innerHTML =
           '<meta name="auriga-access-mode" content="ip">';
         await input(
-          section === 'team' ? 'team-name' : 'field-idleMinutes',
-          section === 'team' ? 'Changed team' : '45',
+          section === 'team' ? 'team-name' : 'field-allowPersonalPlugins',
+          section === 'team' ? 'Changed team' : 'false',
         );
         await click(`save-${section}`);
         let release!: (response: Response) => void;
@@ -669,14 +658,14 @@ describe('page-owned writes across IP CSRF setup', () => {
   );
 });
 describe('workspace form boundary', () => {
-  it('preserves unknown nested data and distinguishes omitted from empty string', () => {
-    const original = { defaultDshVersion: '', future: [true, { n: 42 }] };
+  it('distinguishes explicit false from an omitted field and keeps extensions', () => {
+    const original = { allowPersonalPlugins: false, future: [true, { n: 42 }] };
     const draft = workspaceDraft(original);
     expect(validWorkspaceDraft(draft)).toBe(true);
     expect(unsafeWorkspace(original)).toBe(false);
     expect(workspaceValue(original, draft)).toEqual(original);
-    expect(draft.idleMinutes.enabled).toBe(false);
-    expect(draft.defaultDshVersion.enabled).toBe(true);
+    expect(workspaceDraft({}).allowPersonalPlugins.enabled).toBe(false);
+    expect(draft.allowPersonalPlugins.enabled).toBe(true);
   });
   it('accepts quoted long ETags and rejects arbitrary, weak and invalid tags', () => {
     expect(policyEtag('"9223372036854775807"')).toBe(true);

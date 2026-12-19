@@ -62,8 +62,6 @@ async function home(fetcher: typeof fetch) {
       plugins: [router, createAurigaI18n('zh-CN')],
       stubs: {
         DesktopDownload: true,
-        PlacementEntry: true,
-        InstanceCard: true,
       },
     },
   });
@@ -72,6 +70,19 @@ async function home(fetcher: typeof fetch) {
 }
 
 describe('cloud agent portal', () => {
+  it.each(['admin', 'device', undefined])(
+    'does not query the directory for audience %s',
+    async (audience) => {
+      const fetcher = vi.fn<typeof fetch>(async () =>
+        json({ ...me, session: { audience, current: true } }),
+      );
+      const wrapper = await home(fetcher);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(wrapper.find('[role=alert]').exists()).toBe(true);
+      wrapper.unmount();
+    },
+  );
+
   it('lists personal and shared agents in one place with no administrative actions', async () => {
     const fetcher = vi.fn<typeof fetch>(async (path) =>
       String(path).endsWith('/me')
@@ -115,9 +126,7 @@ describe('cloud agent portal', () => {
     expect(wrapper.text()).toContain('个人独享');
     expect(wrapper.text()).toContain('Lab');
     expect(wrapper.text()).not.toMatch(/管理界面|门户访问/);
-    expect(
-      wrapper.find('placement-entry-stub,instance-card-stub').exists(),
-    ).toBe(false);
+    expect(wrapper.findAll('[data-open-agent]')).toHaveLength(1);
     expect(wrapper.get('[data-open-agent]').text()).toContain('进入');
     expect(wrapper.find('a[href="/account/security"]').exists()).toBe(true);
     wrapper.unmount();
@@ -245,17 +254,23 @@ describe('cloud agent portal', () => {
     expect(tab.location.replace).not.toHaveBeenCalled();
     wrapper.unmount();
   });
-  it('stays closed on broken deployment metadata even when shared placement is enabled', async () => {
-    meta('cloud-agents', '1');
-    const fetcher = vi.fn<typeof fetch>(async () => json(me));
-    const wrapper = await home(fetcher);
-    expect(wrapper.get('[role=alert]').text()).toContain('配置');
-    expect(
-      wrapper.find('placement-entry-stub,instance-card-stub').exists(),
-    ).toBe(false);
-    expect(fetcher).toHaveBeenCalledTimes(1);
-    wrapper.unmount();
-  });
+  it.each(['missing', 'duplicate'])(
+    'shows configuration errors for %s metadata without requesting a legacy fallback',
+    async (mode) => {
+      if (mode === 'missing')
+        document
+          .querySelectorAll('meta[name^="auriga-cloud-"]')
+          .forEach((tag) => tag.remove());
+      else meta('cloud-agents', '1');
+      const fetcher = vi.fn<typeof fetch>(async () => json(me));
+      const wrapper = await home(fetcher);
+      expect(wrapper.get('[role=alert]').text()).toContain('配置');
+      expect(wrapper.find('[data-open-agent]').exists()).toBe(false);
+      expect(fetcher.mock.calls[0]?.[0]).toBe('/api/iam/v1/me');
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      wrapper.unmount();
+    },
+  );
   it('directs a verified native login to selection without preparing or opening any DSH', async () => {
     const navigate = vi.fn();
     const fetcher = vi.fn<typeof fetch>(async () => json(me));
@@ -268,44 +283,53 @@ describe('cloud agent portal', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     view.dispose();
   });
-  it('ignores legacy return and complete targets for a normal login', async () => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [
-        { path: '/login', component: LoginView },
-        { path: '/', component: HomeView },
-        { path: '/resources', component: HomeView },
-      ],
-    });
-    await router.push('/login?returnTo=%2Finstance-login.html');
-    const provider = {
-      id,
-      connectorType: 'team-account',
-      displayName: { en: 'Team' },
-    };
-    const fetcher = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(json({ items: [provider] }))
-      .mockResolvedValueOnce(
-        json({
-          provider,
-          id,
-          purpose: 'login',
-          status: 'completed',
-          step: { type: 'complete', redirectTo: '/resources' },
-        }),
+  it.each([
+    '/instance-login.html',
+    '/account/security?tab=%25',
+    '/account/security?return=%2Faccount',
+    '/account/security?tab=' + 'a'.repeat(2048),
+    '/account/security?tab=%ZZ',
+  ])(
+    'drops invalid return and legacy complete targets before login %#',
+    async (target) => {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: '/login', component: LoginView },
+          { path: '/', component: HomeView },
+          { path: '/resources', component: HomeView },
+        ],
+      });
+      await router.push({ path: '/login', query: { returnTo: target } });
+      const provider = {
+        id,
+        connectorType: 'team-account',
+        displayName: { en: 'Team' },
+      };
+      const fetcher = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(json({ items: [provider] }))
+        .mockResolvedValueOnce(
+          json({
+            provider,
+            id,
+            purpose: 'login',
+            status: 'completed',
+            step: { type: 'complete', redirectTo: '/resources' },
+          }),
+        );
+      vi.stubGlobal('fetch', fetcher);
+      const wrapper = mount(LoginView, {
+        global: { plugins: [router, createAurigaI18n()] },
+      });
+      await flushPromises();
+      expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).returnTo).toBe(
+        '/',
       );
-    vi.stubGlobal('fetch', fetcher);
-    const wrapper = mount(LoginView, {
-      global: { plugins: [router, createAurigaI18n()] },
-    });
-    await flushPromises();
-    expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body)).returnTo).toBe(
-      '/',
-    );
-    expect(router.currentRoute.value.fullPath).toBe('/');
-    wrapper.unmount();
-  });
+      expect(router.currentRoute.value.fullPath).toBe('/');
+      wrapper.unmount();
+    },
+  );
   it('blocks old placement-backed resources while keeping device and security routes', async () => {
     await portalRouter.push('/resources');
     expect(portalRouter.currentRoute.value.path).toBe('/');
@@ -316,7 +340,7 @@ describe('cloud agent portal', () => {
     document
       .querySelectorAll('meta[name^="auriga-cloud-"]')
       .forEach((el) => el.remove());
-    await portalRouter.push('/resources');
-    expect(portalRouter.currentRoute.value.path).toBe('/resources');
+    await portalRouter.push('/resources?placement=outdated#legacy');
+    expect(portalRouter.currentRoute.value.fullPath).toBe('/');
   });
 });

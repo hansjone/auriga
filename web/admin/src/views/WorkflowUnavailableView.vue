@@ -29,7 +29,13 @@ const explanation = computed(() =>
 const toolsReserved = computed(() => route.path === '/resources/tools');
 </script>
 <template>
-  <ResourceModuleShell v-if="toolsReserved">
+  <section v-if="route.meta.missing" class="resource-page">
+    <header class="resource-head">
+      <h1>{{ t('navMissing') }}</h1>
+    </header>
+    <RouterLink to="/overview">{{ t('navOverview') }}</RouterLink>
+  </section>
+  <ResourceModuleShell v-else-if="toolsReserved">
     <p class="resource-notice">{{ t('toolIntro') }}</p>
     <p>{{ t('workflowIntro') }}</p>
   </ResourceModuleShell>

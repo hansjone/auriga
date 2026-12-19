@@ -11,12 +11,7 @@ import {
   runtimeRows,
   type OverviewData,
 } from '../admin/overview/loadOverview';
-import { hasCloudAgents } from '@auriga/shared';
-import {
-  agentAccessKey,
-  headquartersAccessKey,
-  iconPaths,
-} from '../admin/navigation';
+import { agentAccessKey, iconPaths } from '../admin/navigation';
 import '../admin/overview/overview.css';
 
 const refreshIcon = 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6';
@@ -39,10 +34,7 @@ const resourceIcons: Record<string, string> = {
   tools: iconPaths.resources,
 };
 const runtimeIcons: Record<string, string> = {
-  nodes: iconPaths.runtime,
-  instances: iconPaths.runtime,
   devices: iconPaths.runtime,
-  headquarters: iconPaths.ops,
 };
 
 const { t, te, locale } = useI18n({
@@ -61,13 +53,8 @@ const { t, te, locale } = useI18n({
       unauthenticated: '会话已过期',
       partialFail: '部分数据未能刷新，已保留可读取模块',
       members: '成员总数',
-      nodes: '运行节点',
-      instances: '成员实例',
       models: '模型供应商',
       membersHint: '成员与权限',
-      nodesHint: '运行节点',
-      instancesHint: '成员实例',
-      instancesEmpty: '暂无实例',
       modelsHint: '{pools} 模型池 · {models} 路由模型',
       runtime: '运行环境',
       todos: '待处理事项',
@@ -99,7 +86,6 @@ const { t, te, locale } = useI18n({
       success: '成功',
       failure: '失败',
       denied: '拒绝',
-      headquarters: '总部 Agent · 系统 DSH',
       devices: '现场终端',
       plugins: '插件',
       skills: '技能',
@@ -108,28 +94,11 @@ const { t, te, locale } = useI18n({
       pendingPluginReviews: '待审核插件',
       pendingSkillReviews: '待审核技能',
       activeInvitations: '待处理邀请',
-      offlineNodes: '离线节点',
-      failedInstances: '异常实例',
       status: {
         active: '启用',
         disabled: '停用',
         offboarded: '已离职',
-        online: '在线',
-        offline: '离线',
-        draining: '排水中',
-        revoked: '已吊销',
         unknown: '未知',
-        running: '运行中',
-        failed: '失败',
-        pending_restart: '待重启',
-        starting: '启动中',
-        stopping: '停止中',
-        stopped: '已停止',
-        scheduling: '调度中',
-        preparing: '准备中',
-        migrating: '迁移中',
-        deleting: '删除中',
-        absent: '未部署',
       },
     },
     en: {
@@ -145,13 +114,8 @@ const { t, te, locale } = useI18n({
       unauthenticated: 'Session expired',
       partialFail: 'Some modules failed to refresh; readable data is kept',
       members: 'Members',
-      nodes: 'Runtime nodes',
-      instances: 'Member instances',
       models: 'Model providers',
       membersHint: 'Members & access',
-      nodesHint: 'Runtime nodes',
-      instancesHint: 'Member instances',
-      instancesEmpty: 'No instances',
       modelsHint: '{pools} pools · {models} routed models',
       runtime: 'Runtime environment',
       todos: 'Action items',
@@ -183,7 +147,6 @@ const { t, te, locale } = useI18n({
       success: 'Success',
       failure: 'Failure',
       denied: 'Denied',
-      headquarters: 'Headquarters Agent · System DSH',
       devices: 'Field terminals',
       plugins: 'Plugins',
       skills: 'Skills',
@@ -192,28 +155,11 @@ const { t, te, locale } = useI18n({
       pendingPluginReviews: 'Pending plugin reviews',
       pendingSkillReviews: 'Pending skill reviews',
       activeInvitations: 'Open invitations',
-      offlineNodes: 'Offline nodes',
-      failedInstances: 'Failed instances',
       status: {
         active: 'Active',
         disabled: 'Disabled',
         offboarded: 'Offboarded',
-        online: 'Online',
-        offline: 'Offline',
-        draining: 'Draining',
-        revoked: 'Revoked',
         unknown: 'Unknown',
-        running: 'Running',
-        failed: 'Failed',
-        pending_restart: 'Pending restart',
-        starting: 'Starting',
-        stopping: 'Stopping',
-        stopped: 'Stopped',
-        scheduling: 'Scheduling',
-        preparing: 'Preparing',
-        migrating: 'Migrating',
-        deleting: 'Deleting',
-        absent: 'Absent',
       },
     },
   },
@@ -249,26 +195,12 @@ function formatNumber(value: number | null | undefined) {
 
 function runtimeTitle(key: string) {
   if (key === 'devices') return t('devices');
-  if (key === 'headquarters') return t('headquarters');
   return t(key);
 }
 
-function instancesHint() {
-  const total = data.value.instances.data?.total;
-  if (total === 0) return t('instancesEmpty');
-  return t('instancesHint');
-}
-
-const cloud = hasCloudAgents();
-const headquartersAccess = inject(headquartersAccessKey, undefined);
 const agentAccess = inject(agentAccessKey, undefined);
 const rows = computed(() => {
-  const all = runtimeRows(data.value);
-  if (!cloud)
-    return all.filter(
-      (row) => row.key !== 'headquarters' || headquartersAccess?.value,
-    );
-  const active = all.filter((row) => row.key === 'devices');
+  const active = runtimeRows(data.value);
   if (agentAccess?.value)
     active.unshift({ key: 'agents', path: '/runtime/agents' });
   return active;
@@ -360,11 +292,7 @@ onBeforeUnmount(() => {
       <span>{{ notice }}</span>
     </p>
 
-    <div
-      class="overview-metrics"
-      :class="{ cloud }"
-      data-testid="overview-metrics"
-    >
+    <div class="overview-metrics" data-testid="overview-metrics">
       <MetricCard
         data-summary="members"
         :title="t('members')"
@@ -376,32 +304,6 @@ onBeforeUnmount(() => {
         :error="errText(data.members.error)"
         :icon-path="iconPaths.members"
         to="/members"
-      />
-      <MetricCard
-        v-if="!cloud"
-        data-summary="nodes"
-        :title="t('nodes')"
-        :value="data.nodes.data?.total"
-        :hint="t('nodesHint')"
-        :buckets="data.nodes.data?.buckets"
-        :bucket-label="statusLabel"
-        :loading="data.nodes.state === 'loading'"
-        :error="errText(data.nodes.error)"
-        :icon-path="iconPaths.runtime"
-        to="/nodes"
-      />
-      <MetricCard
-        v-if="!cloud"
-        data-summary="instances"
-        :title="t('instances')"
-        :value="data.instances.data?.total"
-        :hint="instancesHint()"
-        :buckets="data.instances.data?.buckets"
-        :bucket-label="statusLabel"
-        :loading="data.instances.state === 'loading'"
-        :error="errText(data.instances.error)"
-        :icon-path="iconPaths.runtime"
-        to="/instances"
       />
       <MetricCard
         data-summary="models"

@@ -76,6 +76,11 @@ it('creates exact scoped required/default/optional rules and keeps registration 
   await flushPromises();
   await view.get('[data-testid="assignment-create"]').trigger('click');
   await flushPromises();
+  expect(
+    view
+      .findAll('[data-testid="assignment-scope"] option')
+      .map((el) => el.attributes('value')),
+  ).toEqual(['tenant', 'member', 'group']);
   const advanced = view.get('[data-testid="assignment-advanced"]');
   advanced.element.setAttribute('open', '');
   await advanced.trigger('toggle');

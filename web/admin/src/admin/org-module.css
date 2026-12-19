@@ -198,13 +198,10 @@
   text-overflow: ellipsis;
 }
 /* Interactive controls inside cells must not be clipped by table overflow. */
-.org-module .el-table.quota-matrix-table,
 .org-module .el-table:has(.el-select) {
   overflow: visible;
 }
-.org-module .el-table.quota-matrix-table .el-table__body-wrapper,
 .org-module .el-table:has(.el-select) .el-table__body-wrapper,
-.org-module .el-table.quota-matrix-table .el-table__cell,
 .org-module .el-table:has(.el-select) .el-table__cell {
   overflow: visible;
 }
@@ -690,54 +687,6 @@
 .admin-table-toolbar .el-button .org-btn-icon {
   margin-right: 6px;
 }
-.quota-matrix {
-  max-width: 960px;
-  overflow: visible;
-}
-.quota-matrix__table {
-  border: 1px solid var(--auriga-border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--auriga-surface);
-}
-.quota-matrix__table .quota-matrix-table {
-  border: 0 !important;
-  border-radius: 0 !important;
-  overflow: visible;
-  --el-table-border-color: var(--auriga-border);
-}
-.quota-matrix__table .quota-matrix-table .el-table__inner-wrapper::before {
-  display: none;
-}
-.quota-matrix__table .quota-matrix-table--tail {
-  border-top: 1px solid var(--auriga-border) !important;
-  margin-top: 0;
-}
-.quota-matrix .el-table {
-  overflow: visible;
-}
-.quota-matrix .el-select {
-  width: 100%;
-  max-width: 200px;
-  min-width: 0;
-}
-.quota-matrix .el-select .el-select__wrapper {
-  min-height: 32px;
-  width: 100%;
-}
-.quota-matrix__value {
-  width: 100%;
-  max-width: 200px;
-}
-.quota-matrix__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--auriga-border);
-  max-width: 960px;
-}
 .org-attr {
   font-size: 13px;
   color: var(--auriga-text-secondary);
@@ -1090,33 +1039,6 @@
   margin: 0 0 12px;
   font-size: 13px;
   color: var(--auriga-text-secondary);
-}
-.org-quota-matrix {
-  max-width: 1080px;
-  border: 1px solid var(--auriga-border);
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--auriga-surface);
-}
-.org-quota-matrix table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.org-quota-matrix th,
-.org-quota-matrix td {
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--auriga-border);
-  text-align: left;
-  vertical-align: top;
-  font-size: 13px;
-}
-.org-quota-matrix th {
-  background: var(--admin-soft);
-  color: var(--auriga-text-secondary);
-  font-weight: 500;
-}
-.org-quota-matrix tr:last-child td {
-  border-bottom: 0;
 }
 .org-segmented {
   display: inline-flex;

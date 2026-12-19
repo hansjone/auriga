@@ -883,7 +883,8 @@ describe('group management', () => {
     await render(GroupsView);
     await click('详情');
     await click('删除分组');
-    expect(wrapper!.text()).toContain('角色绑定和配额');
+    expect(wrapper!.text()).toContain('分组角色绑定将一并删除');
+    expect(wrapper!.text()).not.toContain('配额');
     await confirm();
     expect(wrapper!.text()).toContain('org.group_not_empty');
     expect(wrapper!.text()).not.toContain('分组已删除');
