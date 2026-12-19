@@ -20,13 +20,35 @@ export function createBrokerNetworkPort({ broker, contexts }) {
     void connection?.close();
   });
   let closed = false;
+  let paused = false;
+  /** @type {Set<{confirmed:boolean}>} */
+  const unconfirmed = new Set();
+  /** @type {Set<Promise<void>>} */
+  const cancelling = new Set();
+  // Normal disposal stays best effort. A cloud pause, however, cannot
+  // acknowledge a stream whose cancellation has not been confirmed.
+  async function cancel(
+    /** @type {string} */ streamId,
+    stop = { confirmed: false },
+  ) {
+    const operation = (async () => {
+      try {
+        await broker.streamCommand({ streamId, action: 'cancel' });
+      } catch {
+        if (!stop.confirmed) unconfirmed.add(stop);
+      }
+    })();
+    cancelling.add(operation);
+    await operation;
+    cancelling.delete(operation);
+  }
   const fail = () => {
     throw Object.assign(new Error('network.unauthorized'), {
       code: 'network.unauthorized',
     });
   };
   async function open(/** @type {(bytes:Buffer)=>void} */ receive) {
-    if (closed) return fail();
+    if (closed || paused) return fail();
     const check = broker.state.fence();
     if (connection) {
       connection.listen(receive);
@@ -66,24 +88,23 @@ export function createBrokerNetworkPort({ broker, contexts }) {
           `aur1:${BigInt(registration.realm).toString(16)}.${BigInt(registration.node).toString(16)}.0`
       )
         return fail();
-      if (closed) return fail();
+      if (closed || paused) return fail();
     } catch (error) {
-      await broker
-        .streamCommand({ streamId, action: 'cancel' })
-        .catch(() => {});
+      await cancel(streamId);
       throw error;
     }
     /** @type {Set<(bytes:Buffer)=>void>} */ const receivers = new Set([
       firstReceiver,
     ]);
     /** @type {Set<()=>void>} */ const closedListeners = new Set();
+    const stop = { confirmed: false };
     let retired = false,
       sequence = 0;
     let pendingCredit = 0;
     let grantingCredit = false;
     const current = () => {
       check();
-      if (closed || retired || connection !== port) return fail();
+      if (closed || paused || retired || connection !== port) return fail();
     };
     const port = {
       takeRegistration() {
@@ -141,9 +162,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
         }
         closedListeners.clear();
         if (connection === port) connection = undefined;
-        await broker
-          .streamCommand({ streamId, action: 'cancel' })
-          .catch(() => {});
+        if (!stop.confirmed) await cancel(streamId, stop);
       },
     };
     connection = port;
@@ -174,6 +193,24 @@ export function createBrokerNetworkPort({ broker, contexts }) {
     }
     try {
       await broker.subscribeStream(streamId, (/** @type {any} */ event) => {
+        // The local broker validates the event and its subscription binding.
+        // Streams.end retires the link before delivering a terminal event and
+        // can discard queued frames. Never cancel that dead stream again.
+        // A delayed notification only settles its own racing cancellation.
+        if (
+          event &&
+          event.streamId === streamId &&
+          event.shellEpoch === snapshot.shellEpoch &&
+          event.revision === snapshot.revision &&
+          Number.isSafeInteger(event.sequence) &&
+          event.sequence >= sequence &&
+          ['end', 'closed', 'error'].includes(event.type)
+        ) {
+          stop.confirmed = true;
+          unconfirmed.delete(stop);
+          void port.close();
+          return;
+        }
         try {
           current();
           if (!event || event.sequence !== sequence++ || event.type !== 'data')
@@ -201,13 +238,22 @@ export function createBrokerNetworkPort({ broker, contexts }) {
   }
   return {
     open,
+    async setPaused(/** @type {boolean} */ value) {
+      paused = value;
+      if (!value) return;
+      // A stream may be in network_open, subscribing, already connected,
+      // or retiring after its signal was aborted. Fence all four cases.
+      await Promise.all([opening?.catch(() => {}), connection?.close()]);
+      await Promise.all(cancelling);
+      if (unconfirmed.size) throw new Error('Network stop unconfirmed');
+    },
     async submit(
       /** @type {string} */ hostSessionId,
       /** @type {Uint8Array} */ request,
       /** @type {AbortSignal|undefined} */ signal = undefined,
     ) {
       signal?.throwIfAborted();
-      if (closed || request.byteLength > 65536) return fail();
+      if (closed || paused || request.byteLength > 65536) return fail();
       parseStrictJson(Buffer.from(request));
       let dispatched = false;
       try {
@@ -218,6 +264,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
           check();
           if (
             closed ||
+            paused ||
             !contexts.validSession(hostSessionId, context.executionContextId)
           )
             fail();

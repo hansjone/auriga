@@ -87,6 +87,40 @@ test('independent DSH checks the platform proof for this connection, deployment 
     operation: 'LEASE',
   });
   const nonce = 'e'.repeat(64);
+  const shared = authenticate(
+    proof({ htm: 'SHARED' }),
+    site,
+    challenge,
+    keys,
+    501,
+  );
+  assert.deepEqual(shared, { ...portal, operation: 'SHARED' });
+  const control = {
+    mtyp: 'admin',
+    htm: 'PAUSE',
+    htu: '/' + challenge + '/' + route + '/0/0',
+  };
+  for (const op of ['PAUSE', 'RESUME']) {
+    const frame = authenticate(
+      proof({ ...control, htm: op }),
+      site,
+      challenge,
+      keys,
+      501,
+    );
+    assert.equal(frame.accessRevision, 0);
+    assert.equal(frame.audience, 'admin');
+  }
+  for (const bad of [
+    { ...control, mtyp: 'portal', htu: c.htu + '/9' },
+    { ...control, htm: 'SHARED', htu: control.htu.slice(0, -2) },
+    { ...control, htm: 'PROXY' },
+    { ...control, htu: c.htu + '/0' },
+    { ...control, htu: control.htu + '1' },
+    { ...control, htu: control.htu.slice(0, -1) + '9007199254740992' },
+    { ...control, htu: control.htu.slice(0, -2) },
+  ])
+    assert.throws(() => authenticate(proof(bad), site, challenge, keys, 501));
   const catalog = {
     htm: 'CATALOG',
     htu: c.htu + '/' + nonce,

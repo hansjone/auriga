@@ -35,7 +35,12 @@ async function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), 'mr-'));
   const path = join(dir, 'market.sock');
   const socket = new PassThrough();
-  const grant = { socket, active: true, ready: true, streams: new Set() };
+  const grant = {
+    socket,
+    active: true,
+    ready: true,
+    catalogStreams: new Set(),
+  };
   const worker = { member: 'one', grant };
   const relay = catalogRelay(worker, path, (err) => assert.fail(err));
   await relay.listen();
@@ -99,7 +104,7 @@ test(
     const closed = once(client, 'close');
     upstream.destroy();
     await closed;
-    assert.equal(grant.streams.size, 0);
+    assert.equal(grant.catalogStreams.size, 0);
   },
 );
 
@@ -122,15 +127,15 @@ test(
     for (let i = 0; i < 8; i++) requests.push(await accepted());
     assert.equal(new Set(requests.map((r) => r.nonce)).size, 8);
     await once(open(), 'close');
-    assert.equal(grant.streams.size, 8);
+    assert.equal(grant.catalogStreams.size, 8);
     // Client-side close can run one event-loop turn before the server's
     // close listeners release their slots. Observe both sides.
     const closing = [
       ...requests.map((r) => once(r.client, 'close')),
-      ...Array.from(grant.streams, (socket) => once(socket, 'close')),
+      ...Array.from(grant.catalogStreams, (socket) => once(socket, 'close')),
     ];
     relay.close();
     await Promise.all(closing);
-    assert.equal(grant.streams.size, 0);
+    assert.equal(grant.catalogStreams.size, 0);
   },
 );

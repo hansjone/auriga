@@ -110,4 +110,5 @@ export function installTaskIdentity(ctx, fetchCurrent) {
     remove?.();
     detach?.();
   });
+  return () => !closed && active.size === 0;
 }

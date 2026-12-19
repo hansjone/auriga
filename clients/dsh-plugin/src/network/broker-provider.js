@@ -19,6 +19,7 @@ export function createBrokerNetworkProvider({
   const bridge = createBrokerNetworkPort({ broker, contexts });
   return {
     kind: /** @type {const} */ ('device-connection'),
+    setPaused: bridge.setPaused,
     async prepare(/** @type {{signal:AbortSignal}} */ { signal }) {
       const check = broker.state.fence();
       const snapshot = broker.state.current();

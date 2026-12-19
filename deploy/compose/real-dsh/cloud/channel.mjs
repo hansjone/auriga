@@ -105,7 +105,9 @@ export function authenticate(
       claims.tid !== site.tenantId ||
       !uuid.test(claims.sub) ||
       !uuid.test(claims.sid) ||
-      !['LEASE', 'PROXY', 'CATALOG'].includes(claims.htm) ||
+      !['LEASE', 'SHARED', 'PROXY', 'CATALOG', 'PAUSE', 'RESUME'].includes(
+        claims.htm,
+      ) ||
       !['admin', 'portal'].includes(claims.mtyp) ||
       !Number.isSafeInteger(claims.iat) ||
       !Number.isSafeInteger(claims.exp) ||
@@ -118,8 +120,14 @@ export function authenticate(
       throw new Error();
     const path = claims.htu.split('/');
     const catalog = claims.htm === 'CATALOG';
+    const control = claims.htm === 'PAUSE' || claims.htm === 'RESUME';
     if (
-      path.length !== (catalog ? 5 : 4) ||
+      path.length !== (catalog || control ? 5 : 4) ||
+      (claims.htm === 'SHARED' && claims.mtyp !== 'portal') ||
+      (control &&
+        (claims.mtyp !== 'admin' ||
+          !/^(0|[1-9][0-9]{0,15})$/.test(path[4]) ||
+          !Number.isSafeInteger(Number(path[4])))) ||
       (catalog && (claims.mtyp !== 'portal' || !hex.test(path[4]))) ||
       path[0] !== '' ||
       path[1] !== challenge ||
@@ -138,6 +146,7 @@ export function authenticate(
       audience: claims.mtyp,
       operation: claims.htm,
       ...(catalog ? { nonce: path[4] } : {}),
+      ...(control ? { accessRevision: Number(path[4]) } : {}),
     };
   } catch {
     throw new Error('Cloud admission rejected');
