@@ -43,34 +43,44 @@ type cloudCard struct {
 	SharedMemberIDs []string `json:"sharedMemberIds,omitempty"`
 }
 
-func (g *Gateway) enableCloudAgents(root string, rpc *iamRPC) error {
-	if runtime.GOOS != "linux" || !g.Cfg.Access.Valid() || rpc == nil || g.Signer == nil {
+func (g *Gateway) configureCloudAgents(mode string, rpc *iamRPC) error {
+	// A new installation has an authenticated directory before any DSH
+	// registration. An explicitly linked site must have its actual mount.
+	root := ""
+	switch mode {
+	case "", "0":
+	case "1":
+		root = "/run/auriga-cloud"
+		info, err := os.Lstat(root)
+		if runtime.GOOS != "linux" || g.Signer == nil || err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+			return errCloudUnavailable
+		}
+	default:
 		return errCloudUnavailable
 	}
-	info, err := os.Lstat(root)
-	if err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+	if !g.Cfg.Access.Valid() || rpc == nil {
 		return errCloudUnavailable
 	}
 	g.Cloud = &cloudGateway{root: root, tickets: NewMemoryTicketStore(), authority: workspacev1.NewCloudDshServiceClient(rpc.conn), sessionContext: rpc.sessionContext, runtime: newCloudBridge(g)}
 	for _, h := range []http.Handler{g.portalStatic, g.adminStatic} {
 		if site, ok := h.(*spaFileServer); ok {
-			site.cloudPortal = g.cloudPortalPlacement()
+			site.cloudPortal = g.cloudEntry()
 		}
 	}
 	return nil
 }
 
-func (g *Gateway) cloudPortalPlacement() *sharedPortalPlacement {
+func (g *Gateway) cloudEntry() *cloudEntryMetadata {
 	if g.Cloud == nil {
 		return nil
 	}
 	portal := g.Cfg.Access.PortalOrigin()
-	return &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain(), portalOrigin: portal.Scheme + "://" + originAuthority(portal), incompatibleSite: !g.cloudSameSite()}
+	return &cloudEntryMetadata{parentDomain: g.Cfg.Access.InstanceParentDomain(), portalOrigin: portal.Scheme + "://" + originAuthority(portal), incompatibleSite: !g.cloudSameSite()}
 }
 
 // The credentialed exchange and the following navigation both depend on
 // schemeful same-site cookies. Compare registrable domains including private
-// suffixes. Keep legacy sites and unrelated platform functions available.
+// suffixes. Other platform functions remain available on incompatible sites.
 func (g *Gateway) cloudSameSite() bool {
 	access := g.Cfg.Access
 	if !access.Valid() {
@@ -129,7 +139,7 @@ func cloudRecord(file string, dst any) error {
 }
 func (c *cloudGateway) readAgent(id, tenant string) (cloudAgent, error) {
 	var a cloudAgent
-	if !cloudUUID.MatchString(id) {
+	if c.root == "" || !cloudUUID.MatchString(id) {
 		return a, errCloudMissing
 	}
 	dir := filepath.Join(c.root, id)
@@ -176,6 +186,9 @@ func (c *cloudGateway) readAgent(id, tenant string) (cloudAgent, error) {
 }
 
 func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error) {
+	if c.root == "" {
+		return []cloudCard{}, nil
+	}
 	call, cancel, err := c.rpc(ctx, s)
 	if err != nil {
 		return nil, err

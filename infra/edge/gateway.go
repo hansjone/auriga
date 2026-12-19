@@ -230,17 +230,7 @@ func NewGateway(cfg Config, sessions SessionStore, routes RouteStore, tickets Ti
 			}
 		}
 		g.portalStatic = newAccessSPAFileServer(cfg.Static.PortalRoot, cfg.Access.Mode(), staticCache)
-		if portal, ok := g.portalStatic.(*spaFileServer); ok && cfg.SharedDsh != nil {
-			portal.sharedPlacement = &sharedPortalPlacement{parentDomain: cfg.Access.InstanceParentDomain()}
-		}
 		g.adminStatic = newAccessSPAFileServer(cfg.Static.AdminRoot, cfg.Access.Mode(), staticCache)
-		if admin, ok := g.adminStatic.(*spaFileServer); ok && cfg.SharedDsh != nil {
-			portal := cfg.Access.PortalOrigin()
-			admin.sharedPlacement = &sharedPortalPlacement{
-				parentDomain: cfg.Access.InstanceParentDomain(),
-				portalOrigin: portal.Scheme + "://" + originAuthority(portal),
-			}
-		}
 		for _, handler := range []http.Handler{g.portalStatic, g.adminStatic} {
 			if site, ok := handler.(*spaFileServer); ok {
 				site.loginPreference = cfg.LoginPreference
@@ -459,6 +449,10 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// SPA static by audience
 	if audience == "admin" {
+		// Sharing confirmations contain privileged actions. Protect every
+		// admin entry document, including SPA fallback paths and deep links.
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
 		g.adminStatic.ServeHTTP(w, r)
 		return
 	}

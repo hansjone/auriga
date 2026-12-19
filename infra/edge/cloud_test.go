@@ -288,7 +288,7 @@ func TestCloudSiteCompatibility(t *testing.T) {
 			setupCloud(g, sessions, t.TempDir())
 			entry := cloudTestEntry{t, g, addrs, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, true}
 			defer entry.client.CloseIdleConnections()
-			raw, err := injectInstanceEntry([]byte("<html><head></head></html>"), g.cloudPortalPlacement(), &sharedPortalPlacement{})
+			raw, err := injectCloudEntry([]byte("<html><head></head></html>"), g.cloudEntry())
 			if err != nil || strings.Contains(string(raw), "auriga-shared-placement-enabled") || strings.Contains(string(raw), "incompatible-site") == tc.allowed {
 				t.Fatal("incorrect cloud configuration notice")
 			}
@@ -300,6 +300,35 @@ func TestCloudSiteCompatibility(t *testing.T) {
 			entry.visit("admin", "GET", cloudAdminAPI, "", "", nil, 503)
 			entry.visit("portal", "GET", cloudMemberAPI, "", "", nil, 503)
 			entry.visit("admin", "POST", cloudAdminAPI+"/"+testCloudID+"/open", "{}", "default", nil, 503)
+		})
+	}
+}
+
+func TestCloudDirectoryBeforeFirstLink(t *testing.T) {
+	for _, domain := range []bool{false, true} {
+		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
+			g, addrs, sessions := accessFixture(t, domain, http.NotFoundHandler())
+			closeAIAdminTransports(t, g)
+			setupCloud(g, sessions, t.TempDir())
+			g.Cloud = nil
+			if err := g.configureCloudAgents("yes", &iamRPC{}); err == nil || g.Cloud != nil {
+				t.Fatal("accepted an unknown registration mode")
+			}
+			e := cloudTestEntry{t, g, addrs, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, domain}
+			defer e.client.CloseIdleConnections()
+			for _, mode := range []string{"", "0"} {
+				if err := g.configureCloudAgents(mode, &iamRPC{}); err != nil || g.cloudEntry() == nil || g.Cloud.root != "" {
+					t.Fatal("missing unlinked directory", err)
+				}
+				for role, api := range map[string]string{"admin": cloudAdminAPI, "portal": cloudMemberAPI} {
+					if e.list(role, 0) == nil {
+						t.Fatal("directory must be an empty array")
+					}
+					e.visit(role, "POST", api+"/"+testCloudID+"/open", `{"accessVersion":"`+strings.Repeat("d", 64)+`"}`, "default", nil, 404)
+				}
+				e.visit("portal", "GET", cloudAdminAPI, "", "", nil, 403)
+				e.visit("admin", "GET", cloudMemberAPI, "", "", nil, 403)
+			}
 		})
 	}
 }

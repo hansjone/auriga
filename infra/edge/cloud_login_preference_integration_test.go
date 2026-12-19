@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestSharedPlacementAndTeamPreferenceCoexistInEntryDocuments(t *testing.T) {
+func TestCloudEntryAndTeamPreferenceCoexist(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"index.html", "instance-login.html"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("<html><head></head><body>entry</body></html>"), 0600); err != nil {
@@ -19,15 +19,13 @@ func TestSharedPlacementAndTeamPreferenceCoexistInEntryDocuments(t *testing.T) {
 		cfg.LoginPreference = "team"
 		cfg.Static.PortalRoot, cfg.Static.AdminRoot = root, root
 	})
-	// Compose the two independently configured entry features without starting
-	// NATS. Their authorities have separate transport/authorization regressions.
-	g.Cfg.SharedDsh = &SharedDshConfig{}
+	g.Cloud = &cloudGateway{}
 	portal := g.portalStatic.(*spaFileServer)
-	portal.sharedPlacement = &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain()}
+	portal.cloudPortal = g.cloudEntry()
 	assertMetadata := func(raw []byte) {
 		t.Helper()
 		for _, expected := range []string{
-			`name="auriga-shared-placement-enabled" content="true"`,
+			`name="auriga-cloud-agents" content="1"`,
 			`name="auriga-login-preference" content="team"`,
 		} {
 			if strings.Count(string(raw), expected) != 1 {

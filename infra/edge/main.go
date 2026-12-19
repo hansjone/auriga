@@ -102,10 +102,8 @@ func run(args []string, out, logs io.Writer) error {
 		gw.AdminCSRF = rpc
 		gw.SessionRPC = rpc
 		gw.DevicesRPC = rpc
-		if os.Getenv("AURIGA_CLOUD_AGENTS") == "1" {
-			if err := gw.enableCloudAgents("/run/auriga-cloud", rpc); err != nil {
-				return err
-			}
+		if err := gw.configureCloudAgents(os.Getenv("AURIGA_CLOUD_AGENTS"), rpc); err != nil {
+			return err
 		}
 	}
 	if value := os.Getenv("AURIGA_CLOUD_AGENTS"); value != "" && value != "0" && gw.Cloud == nil {
