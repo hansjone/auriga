@@ -44,18 +44,28 @@ export function apply(ctx) {
         toolsIdle = installTaskIdentity(child, current);
       });
     } else {
-      frames(control, async (message) => {
+      let changes = Promise.resolve();
+      frames(control, (message) => {
         if (
           typeof message?.paused !== 'boolean' ||
           !Number.isSafeInteger(message.sequence)
         )
           throw new Error();
         const { paused, sequence } = message;
-        process.env.AURIGA_CLOUD_NETWORK_PAUSED = paused ? '1' : '0';
-        const pending = [];
-        process.emit('auriga:cloud-network', paused, pending);
-        await Promise.all(pending);
-        send(control, { paused, sequence });
+        changes = changes.then(async () => {
+          process.env.AURIGA_CLOUD_NETWORK_PAUSED = paused ? '1' : '0';
+          const pending = [];
+          try {
+            process.emit('auriga:cloud-network', paused, pending);
+            await Promise.all(pending);
+          } catch {
+            process.env.AURIGA_CLOUD_NETWORK_PAUSED = '1';
+            send(control, { failed: true, sequence });
+            return;
+          }
+          send(control, { paused, sequence });
+        });
+        return changes;
       });
     }
   }
@@ -94,11 +104,17 @@ export function apply(ctx) {
       if (member) {
         send(control, { ready: true, cookie });
         if (process.env.AURIGA_CLOUD_SHARED === '1') {
-          samples = setInterval(() => {
+          let sampling = false;
+          samples = setInterval(async () => {
+            if (sampling) return;
+            sampling = true;
             try {
-              send(control, { idle: clientIdle(ctx, toolsIdle) });
+              const idle = await clientIdle(ctx, toolsIdle);
+              if (!closed) send(control, { idle });
             } catch {
               clearInterval(samples);
+            } finally {
+              sampling = false;
             }
           }, samplePeriod);
           samples.unref();

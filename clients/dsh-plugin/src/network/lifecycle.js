@@ -18,6 +18,8 @@ export function createNetworkLifecycle(options) {
   const cloud =
     process.platform === 'linux' && !!process.env.AURIGA_CLOUD_CHANNEL;
   const shared = cloud && process.env.AURIGA_CLOUD_SHARED === '1';
+  const maintenance =
+    cloud && process.env.AURIGA_CLOUD_MEMBER === '0' && !shared;
   let paused =
     shared || (cloud && process.env.AURIGA_CLOUD_NETWORK_PAUSED === '1');
   let generation = 0;
@@ -30,6 +32,17 @@ export function createNetworkLifecycle(options) {
   let controller;
   let tail = Promise.resolve();
   let cleanup = Promise.resolve();
+  let stopFailed = false;
+  /** @type {Set<Promise<void>>} */
+  const attempts = new Set();
+  const stop = async (/** @type {typeof runtime} */ candidate) => {
+    try {
+      await candidate?.close();
+    } catch (error) {
+      stopFailed = true;
+      throw error;
+    }
+  };
   let controlImporting = false;
   let controlQueue = Promise.resolve();
   let phase = paused ? 'stopped' : provider ? 'idle' : 'unconfigured';
@@ -40,7 +53,7 @@ export function createNetworkLifecycle(options) {
     controller = undefined;
     const previous = runtime;
     runtime = undefined;
-    const stopping = previous?.close();
+    const stopping = previous && stop(previous);
     // An uncooperative pending prepare owns no connection. Do not let its late
     // response block logout or a new login; valid() will retire its candidate.
     cleanup = Promise.allSettled([cleanup, stopping]).then(() => {});
@@ -157,7 +170,7 @@ export function createNetworkLifecycle(options) {
                 },
           );
           if (!valid()) {
-            await candidate.close();
+            await stop(candidate);
             return;
           }
           runtime = candidate;
@@ -170,7 +183,7 @@ export function createNetworkLifecycle(options) {
             }),
           ]);
           if (!valid()) {
-            await candidate.close();
+            await stop(candidate);
             return;
           }
           if (!ended) phase = 'running';
@@ -185,7 +198,7 @@ export function createNetworkLifecycle(options) {
           abort.signal.removeEventListener('abort', notifyClosed);
           if (!valid()) return;
           failure.fail(error);
-          await candidate?.close();
+          await stop(candidate);
           attemptController.abort();
           if (!valid()) return;
           if (
@@ -230,12 +243,16 @@ export function createNetworkLifecycle(options) {
         }
       }
     });
+    if (maintenance) {
+      const attempt = tail;
+      attempts.add(attempt);
+      const clear = () => attempts.delete(attempt);
+      void attempt.then(clear, clear);
+    }
   }
   // Only the image-owned maintenance channel receives this event. Stop every
   // live profile before acknowledging the change to the supervisor. A member
   // cannot re-enable messaging by logging in or by attaching another provider.
-  const maintenance =
-    cloud && process.env.AURIGA_CLOUD_MEMBER === '0' && !shared;
   function changeMessaging(
     /** @type {boolean} */ value,
     /** @type {Promise<unknown>[]} */ pending,
@@ -243,8 +260,18 @@ export function createNetworkLifecycle(options) {
     if (typeof value !== 'boolean' || !Array.isArray(pending) || disposed)
       return;
     paused = value;
+    for (const source of new Set([options.defaultProvider, provider])) {
+      if (source?.kind === 'device-connection' && source.setPaused)
+        pending.push(source.setPaused(value));
+    }
     begin();
-    pending.push(cleanup, controlQueue);
+    pending.push(
+      Promise.all([cleanup, controlQueue, ...(value ? attempts : [])]).then(
+        () => {
+          if (stopFailed) throw new Error('Network stop unconfirmed');
+        },
+      ),
+    );
   }
   if (maintenance) process.on('auriga:cloud-network', changeMessaging);
   return {

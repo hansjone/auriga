@@ -20,13 +20,31 @@ export function createBrokerNetworkPort({ broker, contexts }) {
     void connection?.close();
   });
   let closed = false;
+  let paused = false;
+  let cancellationFailed = false;
+  /** @type {Set<Promise<void>>} */
+  const cancelling = new Set();
+  // Normal disposal stays best effort. A cloud pause, however, cannot
+  // acknowledge a stream whose cancellation has not been confirmed.
+  async function cancel(/** @type {string} */ streamId) {
+    const operation = (async () => {
+      try {
+        await broker.streamCommand({ streamId, action: 'cancel' });
+      } catch {
+        cancellationFailed = true;
+      }
+    })();
+    cancelling.add(operation);
+    await operation;
+    cancelling.delete(operation);
+  }
   const fail = () => {
     throw Object.assign(new Error('network.unauthorized'), {
       code: 'network.unauthorized',
     });
   };
   async function open(/** @type {(bytes:Buffer)=>void} */ receive) {
-    if (closed) return fail();
+    if (closed || paused) return fail();
     const check = broker.state.fence();
     if (connection) {
       connection.listen(receive);
@@ -66,11 +84,9 @@ export function createBrokerNetworkPort({ broker, contexts }) {
           `aur1:${BigInt(registration.realm).toString(16)}.${BigInt(registration.node).toString(16)}.0`
       )
         return fail();
-      if (closed) return fail();
+      if (closed || paused) return fail();
     } catch (error) {
-      await broker
-        .streamCommand({ streamId, action: 'cancel' })
-        .catch(() => {});
+      await cancel(streamId);
       throw error;
     }
     /** @type {Set<(bytes:Buffer)=>void>} */ const receivers = new Set([
@@ -83,7 +99,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
     let grantingCredit = false;
     const current = () => {
       check();
-      if (closed || retired || connection !== port) return fail();
+      if (closed || paused || retired || connection !== port) return fail();
     };
     const port = {
       takeRegistration() {
@@ -141,9 +157,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
         }
         closedListeners.clear();
         if (connection === port) connection = undefined;
-        await broker
-          .streamCommand({ streamId, action: 'cancel' })
-          .catch(() => {});
+        await cancel(streamId);
       },
     };
     connection = port;
@@ -201,13 +215,22 @@ export function createBrokerNetworkPort({ broker, contexts }) {
   }
   return {
     open,
+    async setPaused(/** @type {boolean} */ value) {
+      paused = value;
+      if (!value) return;
+      // A stream may be in network_open, subscribing, already connected,
+      // or retiring after its signal was aborted. Fence all four cases.
+      await Promise.all([opening?.catch(() => {}), connection?.close()]);
+      await Promise.all(cancelling);
+      if (cancellationFailed) throw new Error('Network stop unconfirmed');
+    },
     async submit(
       /** @type {string} */ hostSessionId,
       /** @type {Uint8Array} */ request,
       /** @type {AbortSignal|undefined} */ signal = undefined,
     ) {
       signal?.throwIfAborted();
-      if (closed || request.byteLength > 65536) return fail();
+      if (closed || paused || request.byteLength > 65536) return fail();
       parseStrictJson(Buffer.from(request));
       let dispatched = false;
       try {
@@ -218,6 +241,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
           check();
           if (
             closed ||
+            paused ||
             !contexts.validSession(hostSessionId, context.executionContextId)
           )
             fail();

@@ -49,21 +49,29 @@ export function messagingGuard(
       closeSync(dir);
     }
   }
+  // A durable stop is safe on the next boot. It is not an acknowledgement
+  // from the running maintenance process.
   let changing = false;
+  let confirmed = true;
   return {
     get paused() {
-      return current.paused;
+      return confirmed && current.paused;
+    },
+    get uncertain() {
+      return !confirmed;
     },
     get changing() {
       return changing;
     },
     admits(actor) {
       if (actor.audience === 'admin') return true;
-      if (changing) return false;
-      if (actor.operation === 'SHARED') {
-        return current.paused && Number(actor.revision) > current.revision;
-      }
-      return !current.paused || Number(actor.revision) > current.revision;
+      if (
+        changing ||
+        !confirmed ||
+        BigInt(actor.revision) <= BigInt(current.revision)
+      )
+        return false;
+      return actor.operation !== 'SHARED' || current.paused;
     },
     async set(paused, revision, apply) {
       // A delayed resume must never undo a pause for that same revision.
@@ -76,10 +84,29 @@ export function messagingGuard(
       )
         throw new Error('Stale network change');
       changing = true;
+      confirmed = false;
+      const previous = current;
+      const next = { deploymentId, paused, revision };
       try {
-        if (current.paused !== paused || current.revision !== revision)
-          save({ deploymentId, paused, revision });
+        if (paused && (!current.paused || current.revision !== revision))
+          save(next);
         await apply(paused);
+        // Only a confirmed resume may enable networking on the next boot.
+        if (!paused) save(next);
+        confirmed = true;
+      } catch (error) {
+        if (!paused && previous.paused) {
+          // A delayed reply cannot turn the old operation into an ACK. Try
+          // to stop the live process again before admitting any member.
+          try {
+            if (current !== previous) save(previous);
+            await apply(true);
+            confirmed = true;
+          } catch {
+            // Admission stays closed until a subsequent confirmed stop or reboot.
+          }
+        }
+        throw error;
       } finally {
         changing = false;
       }

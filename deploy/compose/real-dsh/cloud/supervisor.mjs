@@ -66,6 +66,7 @@ export function controller(start, shutdown, messaging, spawn = startWorker) {
       throw new Error();
     const grant = {
       key,
+      revision: actor.revision,
       socket,
       active: true,
       worker: null,
@@ -93,7 +94,11 @@ export function controller(start, shutdown, messaging, spawn = startWorker) {
         worker = await workers.get(member);
         if (closing || !grant.active) throw new Error();
         if (!member) break;
-        if (worker.grant) release(worker.grant);
+        if (worker.grant) {
+          if (BigInt(worker.grant.revision) > BigInt(actor.revision))
+            throw new Error();
+          release(worker.grant);
+        }
         await worker.stop();
       }
       if (closing || !grant.active || !messaging.admits(actor))
@@ -223,6 +228,7 @@ export async function supervise(start) {
         keys: keys.map((k) => k.x),
         sharing: 'v1',
         paused: messaging.paused,
+        uncertain: messaging.uncertain,
       });
       frames(
         socket,

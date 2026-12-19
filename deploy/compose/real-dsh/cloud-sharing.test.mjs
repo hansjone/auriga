@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:net';
+import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { apply } from './cloud/entry.mjs';
 import { controller } from './cloud/supervisor.mjs';
@@ -62,6 +63,8 @@ test(
       get(key) {
         if (key === 'agents') return { list: () => [{ id: 'member', status }] };
         if (key === 'jobs') return { list: () => [] };
+        if (key === 'sessions' || key === 'sessionPersistence')
+          return { list: () => [] };
       },
       effect: (create) => effects.push(create()),
       inject: (_, fn) => fn(ctx),
@@ -205,41 +208,95 @@ test(
     assert.deepEqual(messages, [true, false]);
     assert.ok(!maintenance.destroyed);
     await assert.rejects(enter(b));
+    const live = await enter({
+      ...a,
+      operation: 'LEASE',
+      revision: '7',
+      session: 'new',
+    });
+    for (const revision of ['1', '5', '6']) {
+      await assert.rejects(
+        enter({ ...a, operation: 'LEASE', revision, session: 'delayed' }),
+      );
+      assert.ok(!live.destroyed);
+      assert.deepEqual(stopped, ['a', 'b']);
+    }
+    live.destroy();
     maintenance.destroy();
-    assert.deepEqual(stopped, ['a', 'b']);
+    assert.deepEqual(stopped, ['a', 'b', 'a']);
   },
 );
 
-test('a quiet browser never substitutes for an idle DSH driver, tool and job registry', () => {
-  const agents = [
-    { id: 'a', status: 'idle' },
-    { id: 'b', status: 'idle' },
-  ];
-  const jobs = new Map();
-  const services = {
-    agents: { list: () => agents },
-    jobs: { list: (id) => jobs.get(id) ?? [] },
-  };
-  const ctx = { get: (name) => services[name] };
-  const ok = () => true;
-  assert.equal(clientIdle(ctx, ok), true);
-  assert.equal(
-    clientIdle(ctx, () => false),
-    false,
-  );
-  assert.equal(clientIdle(ctx), false);
-  agents[1].status = 'running';
-  assert.equal(clientIdle(ctx, ok), false);
-  agents[1].status = 'idle';
-  for (const owner of [undefined, 'a', 'b']) {
-    jobs.set(owner, [{ status: 'running' }]);
-    assert.equal(clientIdle(ctx, ok), false);
-    jobs.set(owner, [{ status: 'completed' }]);
-  }
-  assert.equal(clientIdle(ctx, ok), true);
-  services.jobs = undefined;
-  assert.equal(clientIdle(ctx, ok), false);
-});
+test(
+  'a quiet browser never substitutes for an idle DSH driver, tool and job registry',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const agents = [
+      { id: 'a', status: 'idle' },
+      { id: 'b', status: 'idle' },
+    ];
+    const jobs = new Map();
+    const services = {
+      agents: { list: () => agents },
+      jobs: { list: (id) => jobs.get(id) ?? [] },
+      sessions: { list: () => [{ id: 'warm' }] },
+      sessionPersistence: { list: async () => [{ header: { id: 'cold' } }] },
+    };
+    const ctx = { get: (name) => services[name] };
+    const ok = () => true;
+    assert.equal(await clientIdle(ctx, ok), true);
+    assert.equal(await clientIdle(ctx, () => false), false);
+    assert.equal(await clientIdle(ctx), false);
+    agents[1].status = 'running';
+    assert.equal(await clientIdle(ctx, ok), false);
+    agents[1].status = 'idle';
+    for (const owner of [undefined, 'a', 'b', 'warm', 'cold']) {
+      jobs.set(owner, [{ status: 'running' }]);
+      assert.equal(await clientIdle(ctx, ok), false);
+      jobs.set(owner, [{ status: 'completed' }]);
+    }
+    assert.equal(await clientIdle(ctx, ok), true);
+    const owner = { pending: new Map() };
+    const terminal = { state: 'running' };
+    const backend = { kind: 'running' };
+    services.terminalController = {
+      owners: new Map([['detached', owner]]),
+      list: () => [terminal],
+    };
+    assert.equal(await clientIdle(ctx, ok), false);
+    terminal.state = 'exited';
+    owner.pending.set('starting', true);
+    assert.equal(await clientIdle(ctx, ok), false);
+    owner.pending.clear();
+    services.terminals = {
+      pendingSpawns: new Map(),
+      sessions: new Map([['pty', { session: { status: () => backend } }]]),
+    };
+    assert.equal(await clientIdle(ctx, ok), false);
+    backend.kind = 'exited';
+    assert.equal(await clientIdle(ctx, ok), true);
+    const child = spawn(process.execPath, ['-e', 'setInterval(()=>{},5000)'], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    t.after(() => {
+      if (child.exitCode === null && !child.signalCode) child.kill();
+    });
+    await once(child, 'spawn');
+    assert.equal(await clientIdle(ctx, ok), false);
+    const ended = once(child, 'exit');
+    child.kill();
+    await ended;
+    assert.equal(await clientIdle(ctx, ok), true);
+    services.sessionPersistence.list = async () => {
+      throw new Error();
+    };
+    assert.equal(await clientIdle(ctx, ok), false);
+    services.sessionPersistence.list = async () => [];
+    services.jobs = undefined;
+    assert.equal(await clientIdle(ctx, ok), false);
+  },
+);
 
 test('only uninterrupted inactivity expires a shared worker', () => {
   let expired = 0;
@@ -289,6 +346,7 @@ test(
     const barrier = Promise.withResolvers();
     const first = state.set(true, 2, () => barrier.promise);
     assert.equal(open().paused, true);
+    assert.equal(state.paused, false);
     assert.equal(state.admits(shared), false);
     await assert.rejects(state.set(false, 3, () => assert.fail()));
     barrier.resolve();
@@ -299,7 +357,22 @@ test(
     assert.throws(() => messagingGuard('b'.repeat(64), file));
     await assert.rejects(state.set(false, 2, () => assert.fail()));
     await assert.rejects(state.set(false, 1, () => assert.fail()));
-    await state.set(false, 5, (value) => assert.equal(value, false));
+    await assert.rejects(
+      state.set(false, 5, async () => {
+        throw new Error('timeout');
+      }),
+    );
+    assert.equal(open().paused, true);
+    assert.equal(state.admits(shared), false);
+    assert.equal(state.uncertain, true);
+    await state.set(true, 2, async () => {});
+    assert.equal(state.admits(shared), true);
+    const release = Promise.withResolvers();
+    const resume = state.set(false, 5, () => release.promise);
+    assert.equal(open().paused, true);
+    assert.equal(state.admits(shared), false);
+    release.resolve();
+    await resume;
     assert.equal(open().paused, false);
     assert.equal(state.admits(shared), false);
     await assert.rejects(state.set(true, 4, () => assert.fail()));
@@ -309,6 +382,9 @@ test(
       }),
     );
     assert.equal(open().paused, true);
+    assert.equal(state.paused, false);
+    assert.equal(state.admits({ ...shared, revision: '6' }), false);
+    assert.equal(open().admits({ ...shared, revision: '6' }), true);
     writeFileSync(file, '{}');
     assert.throws(open);
   },

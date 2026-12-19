@@ -188,6 +188,8 @@ export interface PreparedConnection {
 }
 export interface DeviceNetworkProvider {
   kind: 'device-connection';
+  /** Stop the broker stream, including any open request still in flight. */
+  setPaused?(value: boolean): Promise<void>;
   prepare(input: {
     diagnostics?: ReturnType<
       typeof import('./diagnostics.js').createAttemptDiagnostics

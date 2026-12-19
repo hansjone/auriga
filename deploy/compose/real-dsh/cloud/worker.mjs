@@ -151,6 +151,14 @@ export async function startWorker(
         if (
           transition &&
           row?.sequence === transition.sequence &&
+          row.failed === true
+        ) {
+          transition.reject(new Error('Network control rejected'));
+          return;
+        }
+        if (
+          transition &&
+          row?.sequence === transition.sequence &&
           row.paused === transition.paused
         )
           transition.resolve();
