@@ -21,17 +21,21 @@ export function createBrokerNetworkPort({ broker, contexts }) {
   });
   let closed = false;
   let paused = false;
-  let cancellationFailed = false;
+  /** @type {Set<{confirmed:boolean}>} */
+  const unconfirmed = new Set();
   /** @type {Set<Promise<void>>} */
   const cancelling = new Set();
   // Normal disposal stays best effort. A cloud pause, however, cannot
   // acknowledge a stream whose cancellation has not been confirmed.
-  async function cancel(/** @type {string} */ streamId) {
+  async function cancel(
+    /** @type {string} */ streamId,
+    stop = { confirmed: false },
+  ) {
     const operation = (async () => {
       try {
         await broker.streamCommand({ streamId, action: 'cancel' });
       } catch {
-        cancellationFailed = true;
+        if (!stop.confirmed) unconfirmed.add(stop);
       }
     })();
     cancelling.add(operation);
@@ -93,6 +97,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
       firstReceiver,
     ]);
     /** @type {Set<()=>void>} */ const closedListeners = new Set();
+    const stop = { confirmed: false };
     let retired = false,
       sequence = 0;
     let pendingCredit = 0;
@@ -157,7 +162,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
         }
         closedListeners.clear();
         if (connection === port) connection = undefined;
-        await cancel(streamId);
+        if (!stop.confirmed) await cancel(streamId, stop);
       },
     };
     connection = port;
@@ -188,6 +193,24 @@ export function createBrokerNetworkPort({ broker, contexts }) {
     }
     try {
       await broker.subscribeStream(streamId, (/** @type {any} */ event) => {
+        // The local broker validates the event and its subscription binding.
+        // Streams.end retires the link before delivering a terminal event and
+        // can discard queued frames. Never cancel that dead stream again.
+        // A delayed notification only settles its own racing cancellation.
+        if (
+          event &&
+          event.streamId === streamId &&
+          event.shellEpoch === snapshot.shellEpoch &&
+          event.revision === snapshot.revision &&
+          Number.isSafeInteger(event.sequence) &&
+          event.sequence >= sequence &&
+          ['end', 'closed', 'error'].includes(event.type)
+        ) {
+          stop.confirmed = true;
+          unconfirmed.delete(stop);
+          void port.close();
+          return;
+        }
         try {
           current();
           if (!event || event.sequence !== sequence++ || event.type !== 'data')
@@ -222,7 +245,7 @@ export function createBrokerNetworkPort({ broker, contexts }) {
       // or retiring after its signal was aborted. Fence all four cases.
       await Promise.all([opening?.catch(() => {}), connection?.close()]);
       await Promise.all(cancelling);
-      if (cancellationFailed) throw new Error('Network stop unconfirmed');
+      if (unconfirmed.size) throw new Error('Network stop unconfirmed');
     },
     async submit(
       /** @type {string} */ hostSessionId,

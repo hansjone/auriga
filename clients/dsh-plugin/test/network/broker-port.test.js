@@ -60,6 +60,17 @@ async function fixture(t, change = (body) => body) {
     calls,
     commands,
     streamId,
+    finish(extra) {
+      const { shellEpoch, revision } = f.connection.snapshot();
+      listener({
+        streamId,
+        shellEpoch,
+        revision,
+        sequence: 0,
+        type: 'closed',
+        ...extra,
+      });
+    },
     emit(sequence, data) {
       const s = f.connection.snapshot();
       listener({
@@ -198,6 +209,67 @@ test('closed stream notifies every consumer and cancels despite a failing consum
   assert.equal(retired, true);
   assert.equal(f.commands.filter((c) => c.action === 'cancel').length, 1);
 });
+for (const type of ['error', 'closed', 'end']) {
+  test(
+    'a retired broker stream (' +
+      type +
+      ') does not poison pause after reconnect',
+    async (t) => {
+      const next = randomUUID();
+      let first = true;
+      const f = await fixture(t, (body) => {
+        if (!first) return { ...body, streamId: next };
+        first = false;
+        return body;
+      });
+      const cancelled = [];
+      f.connection.ipc.streamCommand = async (command) => {
+        if (command.action !== 'cancel') return;
+        cancelled.push(command.streamId);
+        if (command.streamId !== next) throw new Error('common.forbidden');
+      };
+      const previous = await f.port.open(() => {});
+      let retired = 0;
+      previous.onClosed(() => retired++);
+      // On renewal the shell has already removed the stream. A terminal
+      // error can also skip the queued frames discarded by Streams.end.
+      const code = 'common.unavailable';
+      f.finish(
+        type === 'error'
+          ? { type, sequence: 3, code, error: { code, retryable: true } }
+          : { type },
+      );
+      assert.equal(retired, 1);
+      assert.notEqual(await f.port.open(() => {}), previous);
+      await f.port.setPaused(true);
+      await f.port.setPaused(true);
+      assert.deepEqual(cancelled, [next]);
+    },
+  );
+}
+
+test('a mismatched terminal event cannot confirm a rejected cancellation', async (t) => {
+  const f = await fixture(t);
+  f.connection.ipc.streamCommand = async ({ action }) => {
+    if (action === 'cancel') throw new Error('common.forbidden');
+  };
+  await f.port.open(() => {});
+  f.finish({ streamId: randomUUID() });
+  await assert.rejects(f.port.setPaused(true), /stop unconfirmed/);
+  await assert.rejects(f.port.setPaused(true), /stop unconfirmed/);
+});
+
+test('a matching terminal reply can confirm a racing failed cancellation', async (t) => {
+  const f = await fixture(t);
+  f.connection.ipc.streamCommand = async ({ action }) => {
+    if (action === 'cancel') throw new Error('common.forbidden');
+  };
+  await f.port.open(() => {});
+  await assert.rejects(f.port.setPaused(true), /stop unconfirmed/);
+  f.finish({});
+  await f.port.setPaused(true);
+});
+
 test('network bridge rejects stream reordering and cancels before releasing any payload', async (t) => {
   const f = await fixture(t),
     received = [];
