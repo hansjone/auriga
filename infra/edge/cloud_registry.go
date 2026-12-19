@@ -186,9 +186,6 @@ func (c *cloudGateway) readAgent(id, tenant string) (cloudAgent, error) {
 }
 
 func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error) {
-	if c.root == "" {
-		return []cloudCard{}, nil
-	}
 	call, cancel, err := c.rpc(ctx, s)
 	if err != nil {
 		return nil, err
@@ -215,6 +212,10 @@ func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error
 		if s.Audience == "portal" {
 			ids = append(ids, grant.Target.InstanceId)
 		}
+	}
+	// An unlinked site still requires authorization for both audiences.
+	if c.root == "" {
+		return []cloudCard{}, nil
 	}
 	if s.Audience == "admin" {
 		entries, err := os.ReadDir(c.root)

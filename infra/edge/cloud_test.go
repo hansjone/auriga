@@ -33,6 +33,7 @@ const (
 type cloudMock struct {
 	mu                    sync.Mutex
 	rows                  map[string]*wv.CloudGrant
+	listError             codes.Code
 	blocked               bool
 	stepUp                bool
 	sharing, paused, busy bool
@@ -45,6 +46,9 @@ type cloudMock struct {
 func (c *cloudMock) ListAccess(_ context.Context, r *wv.ListAccessRequest, _ ...grpc.CallOption) (*wv.ListAccessResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.listError != codes.OK {
+		return nil, status.Error(c.listError, "")
+	}
 	if c.blocked {
 		return nil, status.Error(codes.PermissionDenied, "")
 	}
@@ -309,7 +313,8 @@ func TestCloudDirectoryBeforeFirstLink(t *testing.T) {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
 			g, addrs, sessions := accessFixture(t, domain, http.NotFoundHandler())
 			closeAIAdminTransports(t, g)
-			setupCloud(g, sessions, t.TempDir())
+			auth := setupCloud(g, sessions, t.TempDir())
+			sessionContext := g.Cloud.sessionContext
 			g.Cloud = nil
 			if err := g.configureCloudAgents("yes", &iamRPC{}); err == nil || g.Cloud != nil {
 				t.Fatal("accepted an unknown registration mode")
@@ -320,7 +325,17 @@ func TestCloudDirectoryBeforeFirstLink(t *testing.T) {
 				if err := g.configureCloudAgents(mode, &iamRPC{}); err != nil || g.cloudEntry() == nil || g.Cloud.root != "" {
 					t.Fatal("missing unlinked directory", err)
 				}
+				g.Cloud.authority, g.Cloud.sessionContext = auth, sessionContext
 				for role, api := range map[string]string{"admin": cloudAdminAPI, "portal": cloudMemberAPI} {
+					for code, want := range map[codes.Code]int{codes.PermissionDenied: 403, codes.Unauthenticated: 401, codes.Unavailable: 503} {
+						auth.mu.Lock()
+						auth.listError = code
+						auth.mu.Unlock()
+						e.visit(role, "GET", api, "", "", nil, want)
+					}
+					auth.mu.Lock()
+					auth.listError = codes.OK
+					auth.mu.Unlock()
 					if e.list(role, 0) == nil {
 						t.Fatal("directory must be an empty array")
 					}
