@@ -31,12 +31,14 @@ const (
 )
 
 type cloudMock struct {
-	mu          sync.Mutex
-	rows        map[string]*wv.CloudGrant
-	blocked     bool
-	stepUp      bool
-	unavailable bool
-	observed    chan *http.Request
+	mu                    sync.Mutex
+	rows                  map[string]*wv.CloudGrant
+	blocked               bool
+	stepUp                bool
+	sharing, paused, busy bool
+	revisions             map[string]int64
+	unavailable           bool
+	observed              chan *http.Request
 }
 
 func (c *cloudMock) ListAccess(_ context.Context, r *wv.ListAccessRequest, _ ...grpc.CallOption) (*wv.ListAccessResponse, error) {
@@ -47,8 +49,8 @@ func (c *cloudMock) ListAccess(_ context.Context, r *wv.ListAccessRequest, _ ...
 	}
 	reply := &wv.ListAccessResponse{}
 	for _, g := range c.rows {
-		if r.Actor.Audience == sessionAudience("admin") || g.MemberId == r.Actor.AccountId {
-			reply.Grants = append(reply.Grants, g)
+		if visible := c.project(r.Actor, g); visible != nil {
+			reply.Grants = append(reply.Grants, visible)
 		}
 	}
 	return reply, nil
@@ -63,13 +65,10 @@ func (c *cloudMock) CheckAccess(_ context.Context, r *wv.CheckAccessRequest, _ .
 	if grant == nil {
 		grant = &wv.CloudGrant{Target: r.Target}
 	}
-	if r.Actor.Audience != sessionAudience("admin") && grant.MemberId != r.Actor.AccountId {
+	if grant = c.project(r.Actor, grant); grant == nil {
 		return nil, status.Error(codes.NotFound, "")
 	}
 	return &wv.CheckAccessResponse{Grant: grant}, nil
-}
-func (*cloudMock) SetSharing(context.Context, *wv.SetSharingRequest, ...grpc.CallOption) (*wv.SetSharingResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "")
 }
 
 func (c *cloudMock) SetAccess(_ context.Context, r *wv.SetAccessRequest, _ ...grpc.CallOption) (*wv.SetAccessResponse, error) {
@@ -88,16 +87,16 @@ func (c *cloudMock) SetAccess(_ context.Context, r *wv.SetAccessRequest, _ ...gr
 func (c *cloudMock) TaskIdentity(_ context.Context, r *wv.TaskIdentityRequest, _ ...grpc.CallOption) (*wv.TaskIdentityResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	g := c.rows[r.Target.DeploymentId]
+	g := c.project(r.Actor, c.rows[r.Target.DeploymentId])
 	if c.blocked || r.Actor.Audience != sessionAudience("portal") || r.Actor.AccountId != g.GetMemberId() || r.Revision != g.GetRevision() {
 		return nil, errCloudDenied
 	}
 	return &wv.TaskIdentityResponse{State: iamv1.SharedEnterpriseCredentialState_SHARED_ENTERPRISE_CREDENTIAL_STATE_AVAILABLE, EmpNo: "0007", Token: "test-material", ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
-func (c *cloudMock) ready(_ context.Context, _ cloudAgent) bool {
+func (c *cloudMock) probe(_ context.Context, _ cloudAgent) cloudProbe {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.unavailable
+	return cloudProbe{ready: !c.unavailable, capable: c.sharing, paused: c.paused}
 }
 func (c *cloudMock) activate(context.Context, *InstBinding, cloudAgent) error { return nil }
 func (c *cloudMock) open(_ context.Context, _ *InstBinding, _ cloudAgent) (net.Conn, *cloudNative, error) {

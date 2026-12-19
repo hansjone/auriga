@@ -17,7 +17,8 @@ import (
 // one signed actor and a single private runtime. Even WebSocket upgrades
 // retain the original browser session watcher until the socket closes.
 type cloudRuntime interface {
-	ready(context.Context, cloudAgent) bool
+	probe(context.Context, cloudAgent) cloudProbe
+	messaging(context.Context, *InstBinding, cloudAgent, bool, int64) error
 	activate(context.Context, *InstBinding, cloudAgent) error
 	open(context.Context, *InstBinding, cloudAgent) (net.Conn, *cloudNative, error)
 }
@@ -53,7 +54,7 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		fail(errCloudDenied)
 		return
 	}
-	if path != "/_auriga/health" && path != "/_auriga/return" && strings.HasPrefix(path, "/_auriga/") || r.Method == http.MethodConnect || r.Method == http.MethodTrace {
+	if path != "/_auriga/health" && path != "/_auriga/return" && path != cloudSharing && strings.HasPrefix(path, "/_auriga/") || r.Method == http.MethodConnect || r.Method == http.MethodTrace {
 		fail(errCloudMissing)
 		return
 	}
@@ -98,6 +99,12 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = http.MaxBytesReader(w, r.Body, maxInstanceBodyBytes)
 	}
+	if path == cloudSharing {
+		if err := g.sharingView(ctx, w, r, binding, fresh, a); err != nil {
+			fail(err)
+		}
+		return
+	}
 	if path == "/_auriga/return" {
 		if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.URL.ForceQuery || !instanceNavigation(r) {
 			fail(errCloudRequest)
@@ -133,7 +140,7 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 			fail(ErrSessionNotFound)
 			return
 		}
-		if !g.Cloud.runtime.ready(ctx, a) {
+		if !g.Cloud.runtime.probe(ctx, a).available(binding.cloud.audience, binding.cloud.shared) {
 			fail(errCloudUnavailable)
 			return
 		}

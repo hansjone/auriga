@@ -1,0 +1,186 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import { ElButton } from 'element-plus';
+import {
+  isApiError,
+  type CloudAgent,
+  type WorkspaceComponents,
+} from '@auriga/shared';
+import { apiClient } from '../api';
+import { requestStepUp, withStepUp } from '../admin/stepUp';
+import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
+
+type Change = WorkspaceComponents['schemas']['CloudSharingChange'];
+const props = defineProps<{
+  agent: CloudAgent;
+  action: unknown;
+  version: unknown;
+}>();
+const emit = defineEmits<{
+  close: [];
+  saved: [instanceId: string, accessVersion: string, action: Change['action']];
+}>();
+const { t } = useI18n({
+  useScope: 'local',
+  messages: {
+    'zh-CN': {
+      title: '确认多用户设置',
+      enable: '开启多用户',
+      disable: '关闭多用户',
+      resume: '恢复消息网络',
+      enableInfo:
+        '整台 Agent 将暂停消息网络，包括维护端。初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件。仅向互相信任的团队成员开放。',
+      disableInfo:
+        '将撤销全部 {count} 名成员的门户访问，并断开他们的连接。保留每个人的数据。消息网络保持暂停，可稍后在维护界面恢复。',
+      resumeInfo:
+        '这台 Agent 将恢复原来的消息网络设置，已配置的消息连接可以重新建立。此操作不授予门户访问权。',
+      cancel: '取消',
+      changed: '实例状态或授权已变化。请回到维护界面刷新后重新操作。',
+      forbidden:
+        '本次登录未进入这台 Agent 的维护界面，或维护权限已变化。请重新打开管理界面。',
+      busy: '上一次使用尚未结束。请稍候再试。',
+      verify: '请再次确认并完成二次验证。',
+      uncertain:
+        '未能确认结果，消息网络可能保持暂停。请回维护界面刷新，核实当前状态后再试。',
+    },
+    en: {
+      title: 'Confirm sharing settings',
+      enable: 'Enable team access',
+      disable: 'Disable team access',
+      resume: 'Resume messaging',
+      enableInfo:
+        'Messaging will pause for this entire agent, including maintenance. Add members after enabling team access. Each member has their own workspace, conversations and personal plugins. Only invite trusted teammates.',
+      disableInfo:
+        'Revoke portal access for all {count} members and disconnect them. Personal data will be retained. Messaging will stay paused until resumed from the admin view.',
+      resumeInfo:
+        'Allow the existing messaging connections to reconnect. This action does not grant portal access.',
+      cancel: 'Cancel',
+      changed:
+        'The deployment or permissions changed. Refresh the admin view before trying again.',
+      forbidden:
+        'Reopen this agent from the admin console. The maintenance session is missing or your permissions have changed.',
+      busy: 'The previous session is still closing. Try again shortly.',
+      verify: 'Confirm again and complete verification.',
+      uncertain:
+        'The result is unknown. Messaging may still be paused. Refresh the admin view to check the current state.',
+    },
+  },
+});
+const busy = ref(false);
+const error = ref('');
+const controller = new globalThis.AbortController();
+onBeforeUnmount(() => controller.abort());
+// A deep link may preselect an action. Only the submit button executes it.
+const change = computed<Change | undefined>(() => {
+  const { agent, action, version } = props;
+  if (agent.accessVersion !== version || agent.status !== 'ready')
+    return undefined;
+  if (
+    ((action === 'enable' || action === 'resume') &&
+      agent.mode === 'unpublished') ||
+    (action === 'disable' && agent.mode === 'shared')
+  )
+    return { accessVersion: version, action };
+  return undefined;
+});
+async function confirm() {
+  const body = change.value;
+  if (!body || busy.value) return;
+  const { signal } = controller;
+  busy.value = true;
+  error.value = '';
+  try {
+    const result = await withStepUp(apiClient, requestStepUp).post<
+      WorkspaceComponents['schemas']['CloudAccessVersion']
+    >(
+      '/api/workspace/v1/admin/agents/' + props.agent.instanceId + '/sharing',
+      body,
+      { signal, cache: 'no-store', redirect: 'error' },
+    );
+    if (signal.aborted) return;
+    if (
+      !result ||
+      typeof result.accessVersion !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(result.accessVersion)
+    ) {
+      error.value = 'uncertain';
+      return;
+    }
+    emit('saved', props.agent.instanceId, result.accessVersion, body.action);
+  } catch (e) {
+    if (signal.aborted) return;
+    if (isApiError(e)) {
+      if (e.status === 409) {
+        error.value = 'busy';
+        return;
+      }
+      if (e.status === 404 || e.status === 412) {
+        error.value = 'changed';
+        return;
+      }
+      if (e.status === 401 || e.status === 403) {
+        error.value =
+          e.problem.code === 'iam.step_up_required' ? 'verify' : 'forbidden';
+        return;
+      }
+    }
+    error.value = 'uncertain';
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+<template>
+  <AdminDetailDrawer
+    open
+    :title="t('title')"
+    :locked="busy"
+    size="min(460px, 100%)"
+    @close="emit('close')"
+  >
+    <section>
+      <h2>{{ agent.name }}</h2>
+      <code>{{ agent.instanceId }}</code>
+      <p v-if="change">
+        {{
+          t(change.action + 'Info', {
+            count: agent.sharedMemberIds?.length ?? 0,
+          })
+        }}
+      </p>
+      <p v-if="error || !change" role="alert">{{ t(error || 'changed') }}</p>
+    </section>
+    <template #footer>
+      <ElButton :disabled="busy" @click="emit('close')">{{
+        t('cancel')
+      }}</ElButton>
+      <ElButton
+        v-if="change && (!error || error === 'busy' || error === 'verify')"
+        :type="change.action === 'disable' ? 'danger' : 'primary'"
+        data-confirm-sharing
+        :disabled="busy"
+        :loading="busy"
+        @click="confirm"
+        >{{ t(change.action) }}</ElButton
+      >
+    </template>
+  </AdminDetailDrawer>
+</template>
+<style scoped>
+section {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+h2 {
+  margin: 0;
+  font-size: var(--auriga-font-lg);
+}
+code {
+  color: var(--auriga-muted);
+  font-size: var(--auriga-font-sm);
+}
+[role='alert'] {
+  color: var(--auriga-danger);
+}
+</style>

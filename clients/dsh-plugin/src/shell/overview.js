@@ -305,6 +305,7 @@ export function createOverviewUI(React) {
     title,
     tagline,
     items,
+    sharing,
     locale,
     active,
   }) {
@@ -333,6 +334,7 @@ export function createOverviewUI(React) {
           h('h1', null, title),
           h('p', null, tagline),
           h(OverviewStatus, { items, label: LABELS[language].status }),
+          sharing,
         ),
         h(FeatureCarousel, { language, active }),
       ),

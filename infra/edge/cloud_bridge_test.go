@@ -123,7 +123,7 @@ func TestCloudLeaseCredentialsAndRevocation(t *testing.T) {
 					key := g.Signer.PublicKey()
 					challenge := strings.Repeat("a", 64)
 					out := json.NewEncoder(p)
-					if out.Encode(cloudHello{a.InstanceID, a.TenantID, a.DeploymentID, a.ImageID, challenge, []string{base64.RawURLEncoding.EncodeToString(key)}}) != nil {
+					if out.Encode(cloudHello{InstanceID: a.InstanceID, TenantID: a.TenantID, DeploymentID: a.DeploymentID, ImageID: a.ImageID, Challenge: challenge, Keys: []string{base64.RawURLEncoding.EncodeToString(key)}}) != nil {
 						_ = p.Close()
 						return
 					}

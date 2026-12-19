@@ -273,6 +273,17 @@ async function fixture(http, options = {}) {
       );
       return renderSurface('home', node.type, { ...node.props, ...props });
     },
+    async renderSharing(cloudEntry) {
+      clearSurface('home');
+      const page = await this.renderHomepage({ cloudEntry, active: true });
+      const node = page.type(page.props);
+      const setting = all(node).find(
+        (item) => item.type?.name === 'CloudSharing',
+      );
+      if (!setting) return undefined;
+      clearSurface('sharing');
+      return renderSurface('sharing', setting.type, setting.props);
+    },
     renderOverview: (shell) =>
       renderSurface('overview', PlatformCard, {
         boot: { mode: 'connect' },
@@ -3254,6 +3265,105 @@ for (const terminal of [
       }
     },
   );
+
+test('only the cloud maintenance home reads sharing and links to an explicit admin confirmation', async () => {
+  const base = 'http://127.0.0.1:16080/i/ffffa7ab-1234-7000-8123-111111111111/';
+  const account = {
+    adminOrigin: 'http://127.0.0.1:16084',
+    instanceId: '019c8000-0000-7000-8000-000000000071',
+    accessVersion: 'a'.repeat(64),
+    assigned: false,
+    enabled: false,
+    capable: true,
+    messagingPaused: false,
+    uncertain: false,
+    memberCount: 0,
+  };
+  let state = account;
+  const calls = [];
+  const f = await fixture(
+    async (url, init = {}) => {
+      if (String(url).endsWith('/_auriga/sharing')) {
+        calls.push([
+          String(url),
+          init.method ?? 'GET',
+          init.credentials,
+          init.redirect,
+          init.cache,
+        ]);
+        return { ok: true, json: async () => state };
+      }
+      return { ok: true, json: async () => ({}) };
+    },
+    { url: base },
+  );
+  try {
+    assert.equal(await f.renderSharing(undefined), undefined);
+    assert.equal(await f.renderSharing('portal'), undefined);
+    const member = await f.renderHomepage({
+      active: true,
+      cloudEntry: 'portal',
+      cloudMessagingPaused: true,
+    });
+    assert.equal(
+      member.props.items.find((item) => item.id === 'network').detail,
+      '已暂停',
+    );
+    assert.deepEqual(calls, []);
+    const actions = (tree) =>
+      all(tree).filter(
+        (node) => node.type === 'a' && node.props['data-action'],
+      );
+    for (const [fields, expected, message] of [
+      [{ assigned: true }, [], /先撤销个人授权/],
+      [{}, ['enable'], /未开启/],
+      [
+        { enabled: true, messagingPaused: true, memberCount: 2 },
+        ['disable'],
+        /授权人数 2.*消息网络已暂停/,
+      ],
+      [{ messagingPaused: true }, ['resume', 'enable'], /消息网络已暂停/],
+      [{ capable: false }, [], /不支持多用户/],
+      [{ uncertain: true }, ['enable'], /暂停状态待确认/],
+      [{ adminOrigin: 'https://example.com/extra' }, [], /无法读取多用户设置/],
+      [{ enabled: true, assigned: true }, [], /无法读取多用户设置/],
+    ]) {
+      state = { ...account, ...fields };
+      const tree = await f.renderSharing('admin');
+      assert.match(text(tree), message);
+      const status = (
+        await f.renderHomepage({ active: true, cloudEntry: 'admin' })
+      ).props.items;
+      if (fields.uncertain || fields.messagingPaused)
+        assert.equal(
+          status.find((item) => item.id === 'network').detail,
+          fields.uncertain ? '待确认' : '已暂停',
+        );
+      const links = actions(tree);
+      assert.deepEqual(
+        links.map((node) => node.props['data-action']),
+        expected,
+      );
+      for (const { props } of links) {
+        const dest = new URL(props.href);
+        assert.equal(dest.origin, account.adminOrigin);
+        assert.equal(dest.pathname, '/runtime/agents');
+        assert.equal(dest.searchParams.get('instanceId'), account.instanceId);
+        assert.equal(dest.searchParams.get('sharing'), props['data-action']);
+        assert.equal(
+          dest.searchParams.get('accessVersion'),
+          account.accessVersion,
+        );
+        assert.equal(props.rel, 'noopener noreferrer');
+      }
+      assert.deepEqual(calls.splice(0), [
+        [base + '_auriga/sharing', 'GET', 'same-origin', 'error', 'no-store'],
+      ]);
+    }
+  } finally {
+    f.close();
+  }
+});
 
 test('home status distinguishes automatic recovery, local admission, and resident reconnect', async () => {
   const calls = [];

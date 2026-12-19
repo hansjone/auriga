@@ -24,6 +24,7 @@ type cloudAccess struct {
 	agent    cloudAgent
 	revision int64
 	audience string
+	shared   bool
 }
 
 type cloudGateway struct {
@@ -33,6 +34,7 @@ type cloudGateway struct {
 	sessionContext func(context.Context, string) (context.Context, context.CancelFunc, error)
 	runtime        cloudRuntime
 	transitions    [256]sync.RWMutex
+	changes        [64]sync.Mutex
 }
 
 // Serialize explicit exchanges with new connections to the same virtual
@@ -49,6 +51,7 @@ var (
 	errCloudDenied      = errors.New("cloud session rejected")
 	errCloudRequest     = errors.New("invalid agent request")
 	errCloudUnavailable = errors.New("cloud agent unavailable")
+	errCloudBusy        = errors.New("cloud client is still in use")
 )
 
 func cloudStatus(err error) (int, string) {
@@ -67,6 +70,8 @@ func cloudStatus(err error) (int, string) {
 		code, name = 404, "common.not_found"
 	case errors.Is(err, errCloudStale), status.Code(err) == codes.FailedPrecondition:
 		code, name = 412, "common.precondition_failed"
+	case errors.Is(err, errCloudBusy):
+		code, name = 409, "common.conflict"
 	}
 	return code, name
 }
@@ -116,7 +121,7 @@ func (c *cloudGateway) rpc(ctx context.Context, s *Session) (context.Context, co
 }
 
 func cloudActor(s *Session) *workspacev1.CloudActor {
-	return &workspacev1.CloudActor{TenantId: s.TenantID, AccountId: s.AccountID, SessionId: s.SessionID, Audience: sessionAudience(s.Audience)}
+	return &workspacev1.CloudActor{TenantId: s.TenantID, AccountId: s.AccountID, SessionId: s.SessionID, Audience: sessionAudience(s.Audience), SupportsShared: true}
 }
 
 func (a cloudAgent) target() *workspacev1.CloudTarget {
@@ -130,7 +135,23 @@ func validCloudGrant(s *Session, g *workspacev1.CloudGrant) bool {
 	if g.MemberId != "" && (!cloudUUID.MatchString(g.MemberId) || g.Revision == 0) {
 		return false
 	}
-	return s.Audience == "admin" || s.Audience == "portal" && g.MemberId == s.AccountID
+	if !g.MultiUser && len(g.SharedMemberIds) != 0 || g.MultiUser && g.Revision == 0 {
+		return false
+	}
+	if s.Audience == "portal" {
+		return g.MemberId != "" && g.MemberId == s.AccountID && len(g.SharedMemberIds) == 0
+	}
+	if s.Audience != "admin" || g.MultiUser && g.MemberId != "" {
+		return false
+	}
+	seen := make(map[string]bool, len(g.SharedMemberIds))
+	for _, member := range g.SharedMemberIds {
+		if seen[member] || !cloudUUID.MatchString(member) {
+			return false
+		}
+		seen[member] = true
+	}
+	return true
 }
 
 func (c *cloudGateway) check(ctx context.Context, s *Session, a cloudAgent) (*workspacev1.CloudGrant, error) {
@@ -260,7 +281,7 @@ func (g *Gateway) liveCloudGrant(ctx context.Context, b *InstBinding, catalog bo
 	if err != nil {
 		return nil, zero, err
 	}
-	if s.Audience != "admin" && grant.Revision != b.cloud.revision {
+	if s.Audience != "admin" && (grant.Revision != b.cloud.revision || grant.MultiUser != b.cloud.shared) {
 		return nil, zero, errCloudMissing
 	}
 	if catalog {

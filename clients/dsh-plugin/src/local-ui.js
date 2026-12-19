@@ -69,6 +69,10 @@ export function createLocalSurfaceHandler({
             ? {
                 cloudEntry:
                   process.env.AURIGA_CLOUD_MEMBER === '1' ? 'portal' : 'admin',
+                ...(process.env.AURIGA_CLOUD_MEMBER === '1' &&
+                process.env.AURIGA_CLOUD_NETWORK_PAUSED === '1'
+                  ? { cloudMessagingPaused: true }
+                  : {}),
                 ...(process.env.AURIGA_CLOUD_MEMBER === '1' && portalCatalog
                   ? { portalCatalog }
                   : {}),

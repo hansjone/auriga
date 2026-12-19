@@ -11,6 +11,7 @@ import RuntimeModuleShell from '../admin/ui/RuntimeModuleShell.vue';
 import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
 import AdminStatus from '../admin/ui/AdminStatus.vue';
 import AgentAccess from './AgentAccess.vue';
+import AgentSharing from './AgentSharing.vue';
 
 const { t } = useI18n({
   useScope: 'local',
@@ -25,6 +26,10 @@ const { t } = useI18n({
       open: '打开管理界面',
       access: '门户访问',
       unpublished: '未授权',
+      shared: '团队共享 · {count} 人',
+      enable: '已开启多用户。请在门户访问中添加成员。',
+      disable: '多用户已关闭，成员数据保留。消息网络仍暂停。',
+      resume: '已允许恢复消息网络。',
       empty: '尚未登记 Agent。',
       forbidden: '维护 Agent 需要 {permission} 权限。',
       missing: '找不到所选 Agent，请刷新后重新选择。',
@@ -42,6 +47,11 @@ const { t } = useI18n({
       open: 'Open admin view',
       access: 'Portal access',
       unpublished: 'Unassigned',
+      shared: 'Team access · {count}',
+      enable: 'Team access enabled. Add members under Portal access.',
+      disable:
+        'Team access disabled. Member data retained. Messaging remains paused.',
+      resume: 'Messaging can now reconnect.',
       empty: 'No agents registered yet.',
       forbidden: 'Managing agents requires {permission}.',
       missing: 'The selected agent was not found. Refresh and select again.',
@@ -110,15 +120,21 @@ function reload() {
   notice.value = '';
   return refresh();
 }
-async function saved(instanceId: string, accessVersion: string) {
+async function saved(
+  instanceId: string,
+  accessVersion: string,
+  action?: 'enable' | 'disable' | 'resume',
+) {
+  const keepOpen =
+    action === 'enable' || (!action && selected.value?.mode === 'shared');
   clear();
-  await select();
+  await select(keepOpen ? instanceId : undefined);
   await refresh();
   notice.value = items.value.some(
     (agent) =>
       agent.instanceId === instanceId && agent.accessVersion === accessVersion,
   )
-    ? 'updated'
+    ? (action ?? 'updated')
     : 'readback';
 }
 function invalidated(reason: 'forbidden' | 'changed' | 'uncertain') {
@@ -176,7 +192,10 @@ onMounted(reload);
               <span v-else>—</span>
             </td>
             <td :data-label="t('user')">
-              <span v-if="agent.memberId" :title="agent.memberId">{{
+              <span v-if="agent.mode === 'shared'">{{
+                t('shared', { count: agent.sharedMemberIds?.length ?? 0 })
+              }}</span>
+              <span v-else-if="agent.memberId" :title="agent.memberId">{{
                 names[agent.memberId] || agent.memberId
               }}</span>
               <span v-else class="org-muted">{{ t('unpublished') }}</span>
@@ -206,8 +225,17 @@ onMounted(reload);
         </tbody>
       </table>
     </template>
+    <AgentSharing
+      v-if="selected && route.query.sharing !== undefined"
+      :key="route.fullPath"
+      :agent="selected"
+      :action="route.query.sharing"
+      :version="route.query.accessVersion"
+      @close="select()"
+      @saved="saved"
+    />
     <AgentAccess
-      v-if="selected"
+      v-else-if="selected"
       :key="selected.instanceId"
       :agent="selected"
       :member-name="selected.memberId ? names[selected.memberId] : undefined"

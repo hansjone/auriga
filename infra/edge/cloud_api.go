@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"io"
 	"mime"
@@ -111,29 +112,45 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		return
 	}
 	id, op, ok := strings.Cut(strings.TrimPrefix(path, base+"/"), "/")
-	if !ok || !cloudUUID.MatchString(id) || r.Method != http.MethodPost || op != "open" && (want != "admin" || op != "access") {
+	if !ok || !cloudUUID.MatchString(id) || r.Method != http.MethodPost || op != "open" && (want != "admin" || op != "access" && op != "members" && op != "sharing") {
 		fail(errCloudMissing)
 		return
 	}
 	keys := []string{"accessVersion"}
-	if op == "access" {
+	if op == "access" || op == "members" {
 		keys = append(keys, "memberId")
+	}
+	if op == "sharing" || op == "members" {
+		keys = append(keys, "action")
 	}
 	body, err := cloudBody(r, keys...)
 	if err != nil {
 		fail(err)
 		return
 	}
-	var version, member string
+	var version, member, action string
 	if json.Unmarshal(body["accessVersion"], &version) != nil || !cloudHash.MatchString(version) {
 		fail(errCloudRequest)
 		return
 	}
-	if op == "access" && !bytes.Equal(body["memberId"], []byte("null")) {
+	if op == "members" || op == "access" && !bytes.Equal(body["memberId"], []byte("null")) {
 		if json.Unmarshal(body["memberId"], &member) != nil || !cloudUUID.MatchString(member) {
 			fail(errCloudRequest)
 			return
 		}
+	}
+	if op == "sharing" || op == "members" {
+		if json.Unmarshal(body["action"], &action) != nil || !cloudAction(op, action) {
+			fail(errCloudRequest)
+			return
+		}
+	}
+	// Order local network stops and explicit resumes with access writes.
+	// The database revision remains authoritative across different Edges.
+	if op != "open" {
+		lock := &g.Cloud.changes[sha256.Sum256([]byte(id))[0]%64]
+		lock.Lock()
+		defer lock.Unlock()
 	}
 	agent, err := g.Cloud.readAgent(id, s.TenantID)
 	if err != nil {
@@ -158,7 +175,20 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		fail(ErrSessionNotFound)
 		return
 	}
+	if op == "sharing" || op == "members" {
+		next, err := g.changeSharing(r.Context(), s, HashCookie(raw), agent, grant, action, member)
+		if err != nil {
+			fail(err)
+			return
+		}
+		cloudJSON(w, map[string]string{"accessVersion": agent.version(next.Revision)})
+		return
+	}
 	if op == "access" {
+		if grant.MultiUser {
+			fail(errCloudStale)
+			return
+		}
 		call, cancel, err := g.Cloud.rpc(r.Context(), s)
 		if err != nil {
 			fail(err)
@@ -171,18 +201,19 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 			return
 		}
 		next := result.GetGrant()
-		if !validCloudGrant(s, next) || next.MemberId != member || next.Target.InstanceId != id || next.Target.DeploymentId != agent.DeploymentID || next.Revision <= grant.Revision {
+		if !validCloudGrant(s, next) || next.MultiUser || next.MemberId != member || next.Target.InstanceId != id || next.Target.DeploymentId != agent.DeploymentID || next.Revision <= grant.Revision {
 			fail(errCloudUnavailable)
 			return
 		}
 		cloudJSON(w, map[string]string{"accessVersion": agent.version(next.Revision)})
 		return
 	}
-	if !g.Cloud.runtime.ready(r.Context(), agent) {
+	shared := want == "portal" && grant.MultiUser
+	if !g.Cloud.runtime.probe(r.Context(), agent).available(want, shared) {
 		fail(errCloudUnavailable)
 		return
 	}
-	a := &cloudAccess{agent: agent, revision: grant.Revision, audience: want}
+	a := &cloudAccess{agent: agent, revision: grant.Revision, audience: want, shared: shared}
 	route := a.route(s.AccountID)
 	target := g.instanceTarget(r, route)
 	if target.Mount == "" || target.Origin == "" {

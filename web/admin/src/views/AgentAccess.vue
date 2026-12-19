@@ -42,6 +42,19 @@ const { t } = useI18n({
       current: '当前使用人',
       none: '未授权',
       exclusive: '个人独享',
+      team: '团队共享 · {count} 人',
+      choose: '添加成员',
+      noMembers: '还没有成员可以从门户进入。',
+      add: '添加所选成员',
+      remove: '移除',
+      removeLabel: '移除 {member}',
+      added: '已授权',
+      addConfirm:
+        '允许 {member} 从门户进入“{agent}”。该成员使用自己的工作区、会话和个人插件，其他成员的授权保持不变。',
+      removeConfirm:
+        '移除 {member} 对“{agent}”的访问权限。该成员将断开连接，个人数据保留。其他成员可以继续使用。',
+      enableHint:
+        '如需多人使用，请从“打开管理界面”进入 Auriga 插件，开启多用户。开启前需撤销个人授权。',
       searchLabel: '按姓名或邮箱搜索有效账号',
       search: '搜索',
       previous: '上一页',
@@ -66,6 +79,19 @@ const { t } = useI18n({
       current: 'Current user',
       none: 'Unassigned',
       exclusive: 'Personal access',
+      team: 'Team access · {count}',
+      choose: 'Add a member',
+      noMembers: 'Nobody has portal access yet.',
+      add: 'Add selected member',
+      remove: 'Remove',
+      removeLabel: 'Remove {member}',
+      added: 'Already added',
+      addConfirm:
+        'Give {member} portal access to “{agent}” with their own workspace, conversations and personal plugins. Other members keep their access.',
+      removeConfirm:
+        'Disconnect {member} from “{agent}” and revoke their access. Their personal data will be retained. Other members can keep working.',
+      enableHint:
+        'To share this agent, revoke any personal access, then open the admin view and enable multiple users in the Auriga plugin.',
       searchLabel: 'Search active accounts by name or email',
       search: 'Search',
       previous: 'Previous page',
@@ -91,7 +117,9 @@ const { t } = useI18n({
 });
 const search = ref('');
 const selected = ref('');
-const pending = shallowRef<Member | null>();
+// A member is an addition or reassignment. An ID removes one shared
+// recipient, including a disabled account absent from the active directory.
+const pending = shallowRef<Member | string | null>();
 const busy = ref(false);
 const error = ref('');
 const controller = new globalThis.AbortController();
@@ -113,9 +141,42 @@ const members = useCursorList<Member>(
   () => 'readFailed',
 );
 const { items, loading, nextCursor, history, error: readError } = members;
+const shared = computed(() => props.agent.mode === 'shared');
+const roster = computed(() => props.agent.sharedMemberIds ?? []);
+const granted = computed(() => new Set(roster.value));
+const names = ref<Record<string, string>>({});
+watch(
+  () => [props.agent, props.canReadMembers] as const,
+  async (_, __, invalidate) => {
+    names.value = {};
+    if (!props.canReadMembers || !shared.value) return;
+    let current = true;
+    invalidate(() => {
+      current = false;
+    });
+    const ids = roster.value;
+    for (let i = 0; current && i < ids.length; i += 4) {
+      await Promise.all(
+        ids.slice(i, i + 4).map(async (id) => {
+          try {
+            const member = await adminApi.member(id);
+            if (current && member.id === id)
+              names.value[id] = member.displayName;
+          } catch {
+            // Keep the ID visible and revocable when the directory is unavailable.
+          }
+        }),
+      );
+    }
+  },
+  { immediate: true },
+);
 const candidate = computed(() =>
   items.value.find(
-    (row) => row.id === selected.value && row.id !== props.agent.memberId,
+    (row) =>
+      row.id === selected.value &&
+      row.id !== props.agent.memberId &&
+      !granted.value.has(row.id),
   ),
 );
 const currentUser = computed(() =>
@@ -126,11 +187,20 @@ const currentUser = computed(() =>
 const message = computed(() => {
   const value = pending.value;
   if (value === undefined) return undefined;
-  const action = !value
-    ? 'revokeConfirm'
-    : props.agent.memberId
-      ? 'reassignConfirm'
-      : 'grantConfirm';
+  if (typeof value === 'string')
+    return t('removeConfirm', {
+      agent: props.agent.name,
+      member: names.value[value]
+        ? names.value[value] + ' (' + value + ')'
+        : value,
+    });
+  const action = shared.value
+    ? 'addConfirm'
+    : !value
+      ? 'revokeConfirm'
+      : props.agent.memberId
+        ? 'reassignConfirm'
+        : 'grantConfirm';
   return t(action, {
     agent: props.agent.name,
     member: value
@@ -164,7 +234,7 @@ async function confirm() {
     if (signal.aborted) return;
     if (!permissions.includes(manageAgentsPermission))
       return emit('invalidated', 'forbidden');
-    if (member) {
+    if (member && typeof member !== 'string') {
       if (!permissions.includes('org.members.read'))
         return emit('invalidated', 'changed');
       const latest = await adminApi.member(member.id);
@@ -180,13 +250,27 @@ async function confirm() {
         return;
       }
     }
-    const body: WorkspaceComponents['schemas']['CloudAccessChange'] = {
-      memberId: member?.id ?? null,
-      accessVersion: agent.accessVersion,
-    };
+    const removing = typeof member === 'string';
+    if (
+      shared.value
+        ? member === null || (removing && !granted.value.has(member))
+        : removing
+    )
+      return emit('invalidated', 'changed');
+    const memberId = removing ? member : member?.id;
+    const accessVersion = agent.accessVersion;
+    const body: WorkspaceComponents['schemas'][
+      'CloudAccessChange' | 'CloudMemberChange'] =
+      shared.value && memberId
+        ? { accessVersion, memberId, action: removing ? 'remove' : 'add' }
+        : { accessVersion, memberId: memberId ?? null };
+    const path =
+      '/api/workspace/v1/admin/agents/' +
+      agent.instanceId +
+      (shared.value ? '/members' : '/access');
     const result = await withStepUp(apiClient, requestStepUp).post<
       WorkspaceComponents['schemas']['CloudAccessVersion']
-    >('/api/workspace/v1/admin/agents/' + agent.instanceId + '/access', body, {
+    >(path, body, {
       signal,
       cache: 'no-store',
     });
@@ -228,10 +312,35 @@ async function confirm() {
     <section class="assignment">
       <h2>{{ agent.name }}</h2>
       <code>{{ agent.instanceId }}</code>
-      <p>{{ t('current') }}</p>
-      <strong>{{ currentUser }}</strong>
+      <template v-if="shared">
+        <h3>{{ t('team', { count: roster.length }) }}</h3>
+        <p v-if="!roster.length">{{ t('noMembers') }}</p>
+        <ul v-else class="roster">
+          <li v-for="id in roster" :key="id">
+            <span
+              >{{ names[id] || id
+              }}<small v-if="names[id]">{{ id }}</small></span
+            >
+            <ElButton
+              plain
+              type="danger"
+              size="small"
+              data-remove-member
+              :disabled="locked"
+              :aria-label="t('removeLabel', { member: names[id] || id })"
+              @click="pending = id"
+              >{{ t('remove') }}</ElButton
+            >
+          </li>
+        </ul>
+      </template>
+      <template v-else>
+        <p>{{ t('current') }}</p>
+        <strong>{{ currentUser }}</strong>
+        <p>{{ t('enableHint') }}</p>
+      </template>
       <p v-if="error" role="alert">{{ t(error) }}</p>
-      <h3>{{ t('exclusive') }}</h3>
+      <h3>{{ t(shared ? 'choose' : 'exclusive') }}</h3>
       <p v-if="!canReadMembers">{{ t('missing') }}</p>
       <template v-else>
         <form @submit.prevent="findMembers">
@@ -256,12 +365,17 @@ async function confirm() {
             type="radio"
             data-agent-member
             :value="member.id"
-            :disabled="locked || member.id === agent.memberId"
+            :disabled="
+              locked || member.id === agent.memberId || granted.has(member.id)
+            "
           />
           <span
             >{{ member.displayName
             }}<small>{{ member.email || member.id }}</small></span
           >
+          <small v-if="granted.has(member.id)" class="already">{{
+            t('added')
+          }}</small>
         </label>
         <AdminPagination
           :page="history.length + 1"
@@ -294,7 +408,7 @@ async function confirm() {
           type="primary"
           :disabled="locked || !candidate"
           @click="pending = candidate"
-          >{{ t('grant') }}</ElButton
+          >{{ t(shared ? 'add' : 'grant') }}</ElButton
         >
       </div>
     </template>
@@ -319,6 +433,23 @@ async function confirm() {
 }
 .assignment {
   overflow-wrap: anywhere;
+}
+.roster {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.roster li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border-bottom: 1px solid var(--auriga-border);
+  padding: 0.65rem 0;
+}
+.already {
+  margin-left: auto;
+  white-space: nowrap;
 }
 h2,
 h3 {

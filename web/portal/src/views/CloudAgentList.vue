@@ -12,6 +12,7 @@ const { t } = useI18n({
       ...cloudAgentMessages['zh-CN'],
       title: '我的 Agent',
       personal: '个人独享',
+      shared: '团队共享',
       enter: '进入',
       empty: '暂时没有可用的 Agent。管理员为你开通访问后，刷新即可查看。',
     },
@@ -19,6 +20,7 @@ const { t } = useI18n({
       ...cloudAgentMessages.en,
       title: 'My agents',
       personal: 'Personal',
+      shared: 'Team access',
       enter: 'Open',
       empty:
         'No agents have been assigned to you yet. Refresh after your administrator grants access.',
@@ -44,7 +46,7 @@ onMounted(refresh);
     <ul v-else>
       <li v-for="agent in items" :key="agent.instanceId">
         <strong>{{ agent.name }}</strong>
-        <span>{{ t('personal') }}</span>
+        <span>{{ t(agent.mode === 'shared' ? 'shared' : 'personal') }}</span>
         <span class="status" :class="{ ready: agent.status === 'ready' }">{{
           t(agent.status)
         }}</span>

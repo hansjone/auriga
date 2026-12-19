@@ -104,7 +104,8 @@ function backend(permissions = [permission, 'org.members.read']) {
           },
         ],
       });
-    if (p.endsWith('/access')) return save(JSON.parse(String(init?.body)));
+    if (/\/(access|sharing|members)$/.test(p) && init?.method === 'POST')
+      return save(JSON.parse(String(init?.body)));
     if (p === base + '/' + item.instanceId + '/open')
       return json({
         ticket: globalThis.crypto.randomUUID() + globalThis.crypto.randomUUID(),
@@ -156,6 +157,132 @@ async function confirm() {
   await flushPromises();
 }
 describe('cloud agent administration', () => {
+  it('requires a fresh explicit confirmation and offers the empty member list after enabling', async () => {
+    const { wrapper, rows, save, local, calls } = await render();
+    const unassigned = { ...item, mode: 'unpublished', memberId: undefined };
+    rows.mockImplementation(() => json({ items: [unassigned] }));
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    const query = {
+      instanceId: item.instanceId,
+      sharing: 'enable',
+      accessVersion: 'b'.repeat(64),
+    };
+    await local.replace({ path, query });
+    await flushPromises();
+    expect(document.body.textContent).toContain('重新操作');
+    expect(document.body.querySelector('[data-confirm-sharing]')).toBeNull();
+    await local.replace({
+      path,
+      query: { ...query, accessVersion: item.accessVersion },
+    });
+    await flushPromises();
+    expect(document.body.textContent).toContain('暂停消息网络');
+    expect(save).not.toHaveBeenCalled();
+    rows.mockImplementation(() =>
+      json({
+        items: [
+          { ...unassigned, mode: 'shared', accessVersion: 'c'.repeat(64) },
+        ],
+      }),
+    );
+    button('[data-confirm-sharing]').click();
+    await flushPromises();
+    expect(save).toHaveBeenCalledWith({
+      action: 'enable',
+      accessVersion: item.accessVersion,
+    });
+    expect(
+      calls().filter(
+        ({ url }) => url.pathname === base + '/' + item.instanceId + '/sharing',
+      ),
+    ).toHaveLength(1);
+    expect(document.body.textContent).toContain('还没有成员');
+    expect(local.currentRoute.value.query).toEqual({
+      instanceId: item.instanceId,
+    });
+    wrapper.unmount();
+  });
+  it('adds and removes one member without granting the old personal endpoint a write', async () => {
+    const { wrapper, rows, save, local, calls } = await render();
+    const shared = { ...item, mode: 'shared', memberId: undefined };
+    rows.mockImplementation(() => json({ items: [shared] }));
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    await local.replace({ path, query: { instanceId: item.instanceId } });
+    await flushPromises();
+    button('[data-agent-member]').click();
+    await flushPromises();
+    button('[data-agent-grant]').click();
+    rows.mockImplementation(() =>
+      json({
+        items: [
+          {
+            ...shared,
+            sharedMemberIds: [member.id],
+            accessVersion: 'c'.repeat(64),
+          },
+        ],
+      }),
+    );
+    await confirm();
+    expect(save).toHaveBeenLastCalledWith({
+      action: 'add',
+      accessVersion: item.accessVersion,
+      memberId: member.id,
+    });
+    expect(button('[data-agent-member]').disabled).toBe(true);
+    button('[data-remove-member]').click();
+    await confirm();
+    expect(save).toHaveBeenLastCalledWith({
+      action: 'remove',
+      accessVersion: 'c'.repeat(64),
+      memberId: member.id,
+    });
+    expect(
+      calls().filter(
+        ({ url }) => url.pathname === base + '/' + item.instanceId + '/members',
+      ),
+    ).toHaveLength(2);
+    expect(calls().some(({ url }) => url.pathname.endsWith('/access'))).toBe(
+      false,
+    );
+    wrapper.unmount();
+  });
+  it('uses the current roster when confirming disable and prevents replay on ambiguous failure', async () => {
+    const { wrapper, rows, save, local } = await render();
+    rows.mockImplementation(() =>
+      json({
+        items: [
+          {
+            ...item,
+            mode: 'shared',
+            memberId: undefined,
+            sharedMemberIds: [member.id, other.instanceId],
+          },
+        ],
+      }),
+    );
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    await local.replace({
+      path,
+      query: {
+        instanceId: item.instanceId,
+        sharing: 'disable',
+        accessVersion: item.accessVersion,
+      },
+    });
+    await flushPromises();
+    expect(document.body.textContent).toContain('全部 2 名成员');
+    save.mockImplementationOnce(() => problem('common.unavailable', 503));
+    button('[data-confirm-sharing]').click();
+    await flushPromises();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).toContain('未能确认结果');
+    expect(document.body.querySelector('[data-confirm-sharing]')).toBeNull();
+    wrapper.unmount();
+  });
   it('keeps maintenance and usage independent and only selects the linked instance', async () => {
     const { wrapper, calls, save } = await render(item.instanceId);
     expect(wrapper.text()).toContain(item.name);

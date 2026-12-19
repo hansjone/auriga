@@ -49,10 +49,50 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * 指定唯一使用人或撤销门户访问
+     * 在未开启多用户时指定或撤销唯一使用人
      * @description 仅管理台会话。检查 Origin、CSRF 和十分钟内二次验证，按当前版本原子变更。撤销不清空个人文件。
      */
     post: operations['setCloudAgentAccess'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/agents/{instanceId}/sharing': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 切换多用户或恢复消息网络
+     * @description 要求同一次管理台登录已进入当前部署的维护界面。对未分配实例开启多用户时先暂停消息，初始名单为空。关闭时撤销全部共享成员并保留个人数据，消息仍暂停，须单独确认恢复。
+     */
+    post: operations['setCloudAgentSharing'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/admin/agents/{instanceId}/members': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 增加或移除一名共享成员
+     * @description 要求实例已开启多用户。单人增删只改变该成员的门户访问权。移除不删除持久化文件。
+     */
+    post: operations['setCloudAgentMember'];
     delete?: never;
     options?: never;
     head?: never;
@@ -962,7 +1002,7 @@ export interface components {
       instanceId: components['schemas']['Uuid'];
       name: string;
       /** @enum {string} */
-      mode: 'unpublished' | 'personal';
+      mode: 'unpublished' | 'personal' | 'shared';
       /** @enum {string} */
       status: 'ready' | 'unavailable';
       accessVersion: components['schemas']['CloudVersion'];
@@ -970,6 +1010,8 @@ export interface components {
       imageId?: string;
       /** @description 仅在管理入口返回指定的使用人。 */
       memberId?: components['schemas']['Uuid'];
+      /** @description 仅管理入口返回共享名单。无成员时省略，门户不返回。 */
+      sharedMemberIds?: components['schemas']['Uuid'][];
     };
     /** @description 绑定准确部署和授权版本，由客户端原样回传。 */
     CloudVersion: string;
@@ -980,6 +1022,17 @@ export interface components {
       accessVersion: components['schemas']['CloudVersion'];
       /** @description 同租户有效成员的账号 ID。显式 null 撤销。 */
       memberId: components['schemas']['Uuid'] | null;
+    };
+    CloudSharingChange: {
+      accessVersion: components['schemas']['CloudVersion'];
+      /** @enum {string} */
+      action: 'enable' | 'disable' | 'resume';
+    };
+    CloudMemberChange: {
+      accessVersion: components['schemas']['CloudVersion'];
+      /** @enum {string} */
+      action: 'add' | 'remove';
+      memberId: components['schemas']['Uuid'];
     };
     CloudOpenRequest: {
       accessVersion: components['schemas']['CloudVersion'];
@@ -2058,19 +2111,19 @@ export interface components {
         'application/problem+json': components['schemas']['Problem'];
       };
     };
-    /** @description 太频繁（common.rate_limited）。 */
-    RateLimited: {
+    /** @description 状态冲突（common.conflict 等）。 */
+    Conflict: {
       headers: {
-        'Retry-After': components['headers']['RetryAfter'];
         [name: string]: unknown;
       };
       content: {
         'application/problem+json': components['schemas']['Problem'];
       };
     };
-    /** @description 状态冲突（common.conflict 等）。 */
-    Conflict: {
+    /** @description 太频繁（common.rate_limited）。 */
+    RateLimited: {
       headers: {
+        'Retry-After': components['headers']['RetryAfter'];
         [name: string]: unknown;
       };
       content: {
@@ -2187,6 +2240,93 @@ export interface operations {
     requestBody: {
       content: {
         'application/json': components['schemas']['CloudAccessChange'];
+      };
+    };
+    responses: {
+      /** @description 更新结果 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CloudAccessVersion'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      412: components['responses']['PreconditionFailed'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  setCloudAgentSharing: {
+    parameters: {
+      query?: never;
+      header: {
+        'X-Auriga-CSRF': components['parameters']['CloudCsrf'];
+      };
+      path: {
+        instanceId: components['parameters']['InstanceId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CloudSharingChange'];
+      };
+    };
+    responses: {
+      /** @description 更新结果 */
+      200: {
+        headers: {
+          'Cache-Control'?: 'no-store';
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CloudAccessVersion'];
+        };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      409: components['responses']['Conflict'];
+      412: components['responses']['PreconditionFailed'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  setCloudAgentMember: {
+    parameters: {
+      query?: never;
+      header: {
+        'X-Auriga-CSRF': components['parameters']['CloudCsrf'];
+      };
+      path: {
+        instanceId: components['parameters']['InstanceId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CloudMemberChange'];
       };
     };
     responses: {
