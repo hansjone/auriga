@@ -112,7 +112,8 @@ async function confirm() {
     if (signal.aborted) return;
     if (isApiError(e)) {
       if (e.status === 409) {
-        error.value = 'busy';
+        // Resuming consumes the version before contacting the runtime.
+        error.value = body.action === 'resume' ? 'changed' : 'busy';
         return;
       }
       if (e.status === 404 || e.status === 412) {

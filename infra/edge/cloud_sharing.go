@@ -103,17 +103,27 @@ func (g *Gateway) changeSharing(ctx context.Context, s *Session, key string, a c
 		if !p.ready || !p.capable {
 			return nil, errCloudUnavailable
 		}
-		if action != "disable" {
-			// Stop first. A failed write may leave messaging paused but will
-			// never publish a shared grant while messaging is still enabled.
-			if action == "resume" && !p.paused {
+		if action == "resume" {
+			if !p.paused {
 				return nil, errCloudStale
 			}
-			if err := g.Cloud.runtime.messaging(ctx, b, a, action == "enable", before.Revision); err != nil {
+			// Reassert the empty grant with CAS. An enable that stopped the
+			// network but failed to commit may have used the current revision.
+			// The runtime must reject a resume at that same revision. Only the
+			// authority can advance it, and a racing pause still takes priority.
+			next, err := g.setCloudAccess(ctx, s, a, before, "")
+			if err != nil {
 				return nil, err
 			}
-			if action == "resume" {
-				return before, nil
+			if err := g.Cloud.runtime.messaging(ctx, b, a, false, next.Revision); err != nil {
+				return nil, err
+			}
+			return next, nil
+		}
+		if action == "enable" {
+			// Never publish a shared grant until the stop is confirmed.
+			if err := g.Cloud.runtime.messaging(ctx, b, a, true, before.Revision); err != nil {
+				return nil, err
 			}
 		}
 		req.Change = &wv.SetSharingRequest_MultiUser{MultiUser: action == "enable"}

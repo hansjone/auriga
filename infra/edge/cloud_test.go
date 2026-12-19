@@ -36,6 +36,7 @@ type cloudMock struct {
 	blocked               bool
 	stepUp                bool
 	sharing, paused, busy bool
+	pausedAt              int64
 	revisions             map[string]int64
 	unavailable           bool
 	observed              chan *http.Request
@@ -77,7 +78,7 @@ func (c *cloudMock) SetAccess(_ context.Context, r *wv.SetAccessRequest, _ ...gr
 	if r.Actor.Audience != sessionAudience("admin") || c.stepUp {
 		return nil, status.Error(codes.PermissionDenied, "iam.step_up_required")
 	}
-	if c.rows[r.Target.DeploymentId].GetRevision() != r.ExpectedRevision {
+	if current := c.rows[r.Target.DeploymentId]; current.GetRevision() != r.ExpectedRevision || current.GetMultiUser() {
 		return nil, status.Error(codes.FailedPrecondition, "")
 	}
 	grant := &wv.CloudGrant{Target: r.Target, Revision: r.ExpectedRevision + 1, MemberId: r.MemberId}

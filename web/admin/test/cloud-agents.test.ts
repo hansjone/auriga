@@ -249,6 +249,35 @@ describe('cloud agent administration', () => {
     );
     wrapper.unmount();
   });
+  it('requires a fresh maintenance view after a busy resume consumes its version', async () => {
+    const { wrapper, rows, save, local } = await render();
+    rows.mockImplementation(() =>
+      json({ items: [{ ...item, mode: 'unpublished', memberId: undefined }] }),
+    );
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    await local.replace({
+      path,
+      query: {
+        instanceId: item.instanceId,
+        sharing: 'resume',
+        accessVersion: item.accessVersion,
+      },
+    });
+    await flushPromises();
+    expect(document.body.textContent).toContain('此操作不授予门户访问权');
+    expect(save).not.toHaveBeenCalled();
+    save.mockImplementationOnce(() => problem('common.conflict', 409));
+    button('[data-confirm-sharing]').click();
+    await flushPromises();
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      action: 'resume',
+      accessVersion: item.accessVersion,
+    });
+    expect(document.body.textContent).toContain('回到维护界面刷新');
+    expect(document.body.querySelector('[data-confirm-sharing]')).toBeNull();
+    wrapper.unmount();
+  });
   it('uses the current roster when confirming disable and prevents replay on ambiguous failure', async () => {
     const { wrapper, rows, save, local } = await render();
     rows.mockImplementation(() =>

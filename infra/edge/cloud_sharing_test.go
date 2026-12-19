@@ -69,6 +69,13 @@ func (c *cloudMock) messaging(_ context.Context, b *InstBinding, a cloudAgent, p
 	if c.busy {
 		return errCloudBusy
 	}
+	// Mirror the durable guard: a delayed resume cannot undo the same
+	// revision's pause, even when the platform write never completed.
+	if paused {
+		c.pausedAt = rev
+	} else if c.paused && rev <= c.pausedAt {
+		return errCloudBusy
+	}
 	c.paused = paused
 	return nil
 }
@@ -129,7 +136,24 @@ func TestCloudSharing(t *testing.T) {
 			post(first, "sharing", "enable", "", 409)
 			c.mu.Lock()
 			c.busy = false
+			c.stepUp = true
 			c.mu.Unlock()
+			// The authority rejects the enable after the successful local pause.
+			post(first, "sharing", "enable", "", 403)
+			view(`"messagingPaused":true`)
+			post(first, "sharing", "resume", "", 403)
+			view(`"messagingPaused":true`)
+			c.mu.Lock()
+			c.stepUp = false
+			c.mu.Unlock()
+			post(first, "sharing", "resume", "", 200)
+			view(`"messagingPaused":false`)
+			e.list("portal", 0)
+			post(first, "sharing", "enable", "", 412)
+			first = list()
+			if first.Mode != "unpublished" {
+				t.Fatal("recovery must not grant access")
+			}
 			post(first, "sharing", "enable", "", 200)
 			post(first, "sharing", "enable", "", 412)
 			view(`"messagingPaused":true`)
@@ -184,6 +208,22 @@ func TestCloudSharing(t *testing.T) {
 			e.list("portal", 0)
 			e.list("other", 0)
 			view(`"messagingPaused":true`)
+			closed := list()
+			c.mu.Lock()
+			c.busy = true
+			c.mu.Unlock()
+			post(closed, "sharing", "resume", "", 409)
+			view(`"messagingPaused":true`)
+			c.mu.Lock()
+			c.busy = false
+			c.mu.Unlock()
+			post(closed, "sharing", "resume", "", 412)
+			// Another administrator could have enabled sharing in the meantime.
+			updated := list()
+			post(updated, "sharing", "enable", "", 200)
+			post(updated, "sharing", "resume", "", 412)
+			view(`"messagingPaused":true`)
+			post(list(), "sharing", "disable", "", 200)
 			post(list(), "sharing", "resume", "", 200)
 			view(`"messagingPaused":false`)
 		})

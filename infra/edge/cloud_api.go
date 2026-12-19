@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"io"
@@ -16,6 +17,26 @@ import (
 const cloudAdminAPI = "/api/workspace/v1/admin/agents"
 const cloudMemberAPI = "/api/workspace/v1/me/agents"
 const cloudExchange = "/_auriga/cloud-ticket"
+
+func (g *Gateway) setCloudAccess(ctx context.Context, s *Session, agent cloudAgent, grant *workspacev1.CloudGrant, member string) (*workspacev1.CloudGrant, error) {
+	if grant.MultiUser {
+		return nil, errCloudStale
+	}
+	call, cancel, err := g.Cloud.rpc(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	result, err := g.Cloud.authority.SetAccess(call, &workspacev1.SetAccessRequest{Actor: cloudActor(s), Target: agent.target(), ExpectedRevision: grant.Revision, MemberId: member})
+	if err != nil {
+		return nil, err
+	}
+	next := result.GetGrant()
+	if !validCloudGrant(s, next) || next.MultiUser || next.MemberId != member || next.Target.InstanceId != agent.InstanceID || next.Target.DeploymentId != agent.DeploymentID || next.Revision <= grant.Revision {
+		return nil, errCloudUnavailable
+	}
+	return next, nil
+}
 
 func cloudAPIPath(path string) bool {
 	return path == cloudAdminAPI || strings.HasPrefix(path, cloudAdminAPI+"/") || path == cloudMemberAPI || strings.HasPrefix(path, cloudMemberAPI+"/")
@@ -185,24 +206,9 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		return
 	}
 	if op == "access" {
-		if grant.MultiUser {
-			fail(errCloudStale)
-			return
-		}
-		call, cancel, err := g.Cloud.rpc(r.Context(), s)
+		next, err := g.setCloudAccess(r.Context(), s, agent, grant, member)
 		if err != nil {
 			fail(err)
-			return
-		}
-		defer cancel()
-		result, err := g.Cloud.authority.SetAccess(call, &workspacev1.SetAccessRequest{Actor: cloudActor(s), Target: agent.target(), ExpectedRevision: grant.Revision, MemberId: member})
-		if err != nil {
-			fail(err)
-			return
-		}
-		next := result.GetGrant()
-		if !validCloudGrant(s, next) || next.MultiUser || next.MemberId != member || next.Target.InstanceId != id || next.Target.DeploymentId != agent.DeploymentID || next.Revision <= grant.Revision {
-			fail(errCloudUnavailable)
 			return
 		}
 		cloudJSON(w, map[string]string{"accessVersion": agent.version(next.Revision)})
