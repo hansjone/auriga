@@ -18,7 +18,9 @@ var opsBackupTicketPath = regexp.MustCompile(opsBackupObject + `/tickets$`)
 func workspaceOperation(r *http.Request) bool {
 	const root = "/api/workspace/v1/admin/ops/"
 	switch r.URL.Path {
-	case root + "upgrades", root + "backups":
+	case root + "inventory":
+		return r.Method == http.MethodGet
+	case root + "backups":
 		return r.Method == http.MethodGet || r.Method == http.MethodPost
 	case root + "backups/plan":
 		return r.Method == http.MethodPut

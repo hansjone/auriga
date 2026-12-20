@@ -15,7 +15,9 @@ func TestWorkspaceOperationAllowlist(t *testing.T) {
 		path                   string
 		get, post, put, remove bool
 	}{
-		{"upgrades", true, true, false, false},
+		{"inventory", true, false, false, false},
+		{"inventory/", false, false, false, false},
+		{"upgrades", false, false, false, false},
 		{"backups", true, true, false, false},
 		{"backups/plan", false, false, true, false},
 		{"backups/" + testCloudID, false, false, false, true},
@@ -26,7 +28,7 @@ func TestWorkspaceOperationAllowlist(t *testing.T) {
 		{"backups/------------------------------------", false, false, false, false},
 		{"backups/" + testCloudID + "/", false, false, false, false},
 	} {
-		for method, want := range map[string]bool{"GET": tc.get, "POST": tc.post, "PUT": tc.put, "DELETE": tc.remove, "PATCH": false} {
+		for method, want := range map[string]bool{"GET": tc.get, "POST": tc.post, "PUT": tc.put, "DELETE": tc.remove, "PATCH": false, "HEAD": false, "OPTIONS": false} {
 			if workspaceOperation(httptest.NewRequest(method, base+tc.path, nil)) != want {
 				t.Errorf("unexpected platform routing for %s %s", method, tc.path)
 			}
@@ -37,19 +39,23 @@ func TestWorkspaceOperationAllowlist(t *testing.T) {
 func TestWorkspaceOperationsThroughEdge(t *testing.T) {
 	const prefix = "/api/workspace/v1/admin/ops/"
 	const key = "ops-check-00000001"
-	const upgrade = `{"targetId":"target"}`
+	const plan = `{"enabled":false}`
+	const inventory = `{"services":[]}`
 	for _, domain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
 			var calls atomic.Int32
 			g, addresses, sessions := accessFixture(t, domain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") == "" || r.Header.Get("Idempotency-Key") != key {
+				if r.Header.Get("Authorization") == "" || r.Method != "GET" && r.Header.Get("Idempotency-Key") != key {
 					t.Error("missing authentication or idempotency key")
 				}
 				switch {
-				case r.Method == "POST" && r.URL.Path == prefix+"upgrades":
+				case r.Method == "GET" && r.URL.Path == prefix+"inventory":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, inventory)
+				case r.Method == "PUT" && r.URL.Path == prefix+"backups/plan":
 					body, err := io.ReadAll(r.Body)
-					if err != nil || string(body) != upgrade || r.Header.Get("Content-Type") != "application/json" {
-						t.Error("invalid upgrade request body or content type")
+					if err != nil || string(body) != plan || r.Header.Get("Content-Type") != "application/json" {
+						t.Error("invalid backup plan body or content type")
 					}
 					w.WriteHeader(http.StatusOK)
 				case r.Method == "DELETE" && r.URL.Path == prefix+"backups/"+testCloudID:
@@ -64,11 +70,17 @@ func TestWorkspaceOperationsThroughEdge(t *testing.T) {
 			setupCloud(g, sessions, t.TempDir())
 			e := cloudTestEntry{t, g, addresses, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, domain}
 			defer e.client.CloseIdleConnections()
+			e.visit("", "GET", e.endpoint("admin")+prefix+"inventory", "", "", nil, 401)
+			e.visit("portal", "GET", prefix+"inventory", "", "default", nil, 403)
+			raw, _ := e.visit("admin", "GET", prefix+"inventory", "", "", nil, 200)
+			if raw != inventory || calls.Load() != 1 {
+				t.Fatal("inventory response or audience mismatch")
+			}
 			for _, op := range []struct {
 				method, path, body string
 				status             int
 			}{
-				{"POST", prefix + "upgrades", upgrade, http.StatusOK},
+				{"PUT", prefix + "backups/plan", plan, http.StatusOK},
 				{"DELETE", prefix + "backups/" + testCloudID, "", http.StatusAccepted},
 			} {
 				h := http.Header{"Idempotency-Key": {key}}
@@ -76,7 +88,7 @@ func TestWorkspaceOperationsThroughEdge(t *testing.T) {
 				e.visit("admin", op.method, op.path, op.body, "default", http.Header{"X-Auriga-CSRF": {"bad"}}, 403)
 				e.visit("admin", op.method, op.path, op.body, "default", h, op.status)
 			}
-			if calls.Load() != 2 {
+			if calls.Load() != 3 {
 				t.Fatalf("unexpected requests to platform: %d", calls.Load())
 			}
 		})
@@ -107,6 +119,10 @@ func TestRetiredWorkspaceRoutes(t *testing.T) {
 				{"admin", "PUT", "admin/members/" + testCloudAccount + "/dedicated-entitlement"},
 				{"admin", "GET", "admin/instances"},
 				{"admin", "GET", "admin/ops/unknown"},
+				{"admin", "GET", "admin/ops/upgrades"},
+				{"admin", "POST", "admin/ops/upgrades"},
+				{"admin", "POST", "admin/ops/inventory"},
+				{"admin", "GET", "admin/ops/inventory/details"},
 				{"admin", "DELETE", "admin/ops/backups/invalid"},
 			} {
 				_, h := e.visit(tc.role, tc.method, "/api/workspace/v1/"+tc.path, "", "default", nil, 404)
