@@ -240,15 +240,6 @@ public final class ResourceAccess {
   }
 
   public Reader target(UUID tenant, UUID account, String permission) {
-    return target(tenant, account, permission, false);
-  }
-
-  /** Null means Org confirmed that this active market owner has lost read permission. */
-  Reader targetForPendingMarket(UUID tenant, UUID account) {
-    return target(tenant, account, READ, true);
-  }
-
-  private Reader target(UUID tenant, UUID account, String permission, boolean confirmReadLoss) {
     try {
       var member = member(tenant, account);
       var permissions = inputs.permissions(tenant, account);
@@ -261,7 +252,6 @@ public final class ResourceAccess {
           || member.getMemberType() != permissions.getMemberType())
         throw new AurigaException(CommonErrors.FORBIDDEN);
       if (!permissions.getPermissionsList().contains(permission)) {
-        if (confirmReadLoss) return null;
         throw new AurigaException(CommonErrors.FORBIDDEN);
       }
       return new Reader(

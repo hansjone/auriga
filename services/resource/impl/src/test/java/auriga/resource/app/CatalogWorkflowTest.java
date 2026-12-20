@@ -587,7 +587,7 @@ class CatalogWorkflowTest {
   }
 
   @Test
-  void cleanupRechecksLiveAssignmentsInstallationsAndUnexpiredTickets() throws Exception {
+  void cleanupRechecksAssignmentsUniqueClientsAndUnexpiredTickets() throws Exception {
     TenantContext.call(
         TENANT,
         () -> {
@@ -602,10 +602,21 @@ class CatalogWorkflowTest {
                   .put("installationRevision", 1);
           ticket.set("identity", identity(u));
           d.ticket(actor(GENERAL), ticket, key(), "\"1\"");
+          d.select(actor(SECURITY), choose(client, u, "install"), key(), "\"0\"");
           nextSkillVersion(u, "1.1.0");
           var admin = actor(PUBLISHER);
           var before = catalog.cleanupPreview(admin, u.pkg);
           var rule = assign(d, u, "member", GENERAL, "required");
+          assertTrue(
+              TenantContext.call(
+                      UUID.randomUUID(),
+                      () ->
+                          tx.read(
+                              () ->
+                                  db.rows(
+                                      "SELECT id FROM resource.catalog_assignment WHERE id=:id",
+                                      db.args("id", uuid(rule, "id")))))
+                  .isEmpty());
           assertError(CommonErrors.PRECONDITION_FAILED, () -> clean(before, key(), u));
           var preview = catalog.cleanupPreview(admin, u.pkg);
           var item = cleanupItem(preview, u);

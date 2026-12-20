@@ -22,6 +22,35 @@ class ResourceRecoveryTest {
   @TempDir Path root;
 
   @Test
+  void stagingCleanupDoesNotNeedCatalogRowsAndContinuesAfterTenantFailure() {
+    var first = UUID.randomUUID();
+    var second = UUID.randomUUID();
+    var objects = org.mockito.Mockito.mock(ObjectStore.class);
+    org.mockito.Mockito.when(objects.objectTenants()).thenReturn(java.util.List.of(first, second));
+    org.mockito.Mockito.when(objects.cleanupExpiredStaging(first))
+        .thenAnswer(
+            call -> {
+              assertEquals(first, TenantContext.require());
+              throw new IllegalStateException("tenant storage unavailable");
+            });
+    org.mockito.Mockito.when(objects.cleanupExpiredStaging(second))
+        .thenAnswer(
+            call -> {
+              assertEquals(second, TenantContext.require());
+              return 1;
+            });
+    var collector =
+        new ResourceGarbageCollector(
+            org.mockito.Mockito.mock(ResourceStore.class),
+            org.mockito.Mockito.mock(ResourceWorkflowStore.class),
+            () -> objects,
+            Clock.systemUTC());
+    collector.collect();
+    org.mockito.Mockito.verify(objects).cleanupExpiredStaging(first);
+    org.mockito.Mockito.verify(objects).cleanupExpiredStaging(second);
+  }
+
+  @Test
   void upgradesDuplicateSignedListsAndCollectsOnlyOldUnreferencedObjects() throws Exception {
     var roles =
         PostgresExtension.serviceRoles(getClass(), "resource_owner", "resource_app", "resource");

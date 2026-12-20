@@ -35,11 +35,11 @@ record CatalogCleanup(
     return tx.read(() -> snapshot(reader, catalog.pkg(reader, p, false, false)));
   }
 
-  // Count active and pending member installations. Removed reports are historical.
+  // Count each client once per version, including pending installations.
   static final String REFERENCES =
       """
       WITH installations AS (
-        SELECT version_id AS id
+        SELECT DISTINCT version_id AS id,client_id
           FROM resource.catalog_installation
          WHERE tenant_id=:tenant AND package_id=:p
            AND (market_installed IS TRUE OR document->>'state' IS DISTINCT FROM 'removed')
