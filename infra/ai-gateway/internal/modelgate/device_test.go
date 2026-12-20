@@ -205,29 +205,20 @@ func TestDeviceOnlineAuthority(t *testing.T) {
 	}
 }
 
-func TestManagedModelKeyUsesExactOnlineAuthorityAndMemberAccounting(t *testing.T) {
+func TestRetiredModelKeyIsRejectedBeforeOnlineAuthority(t *testing.T) {
 	s, a, _ := controlFixture(t)
 	s.raw = "amc." + tenant + "." + account + "." + account + "." + device + "." + strings.Repeat("a", 43)
-	id, err := a.Check(t.Context(), s.raw)
-	if err != nil || id.Tenant() != tenant || id.Account() != account || id.Device() != device {
-		t.Fatalf("managed identity: %v", err)
+	_, err := a.Check(t.Context(), s.raw)
+	wantCode(t, err, "common.unauthenticated")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.calls) != 0 {
+		t.Fatal("retired credential entered the device authority")
 	}
-	s.mu.Lock()
-	s.verify.Active = false
-	s.mu.Unlock()
-	_, err = a.Check(t.Context(), s.raw)
-	wantCode(t, err, "common.unauthenticated")
-	s.mu.Lock()
-	s.verify.Active = true
-	s.verify.ExpiresAt = timestamppb.New(s.now.Add(managedMaxLease + 6*time.Second))
-	s.mu.Unlock()
-	_, err = a.Check(t.Context(), s.raw)
-	wantCode(t, err, "common.unauthenticated")
 }
 
-func TestManagedModelRelayForcesDesktopMemberUsageIdentity(t *testing.T) {
+func TestDeviceModelRelayForcesDesktopMemberUsageIdentity(t *testing.T) {
 	s, a, _ := controlFixture(t)
-	s.raw = "amc." + tenant + "." + account + "." + account + "." + device + "." + strings.Repeat("a", 43)
 	serviceKey := "sk-bf-" + rand.Text()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -239,7 +230,7 @@ func TestManagedModelRelayForcesDesktopMemberUsageIdentity(t *testing.T) {
 			return
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil || body.User != tenant+":"+account || body.Metadata["account_id"] != account || body.Metadata["device_id"] != device || r.Header.Get("X-Bf-Vk") != serviceKey {
-			t.Error("managed usage or service key mismatch")
+			t.Error("member usage or service key mismatch")
 		}
 		w.WriteHeader(http.StatusOK)
 	}))

@@ -218,11 +218,7 @@ func recordUsage(ctx context.Context, tx pgx.Tx, r *record) error {
 		delete(data, key)
 	}
 	data["revision"] = r.revision
-	if a.GetInstanceId() != "" {
-		data["instanceId"] = a.GetInstanceId()
-	} else {
-		data["deviceId"] = a.GetDeviceId()
-	}
+	data["deviceId"] = a.GetDeviceId()
 	id, err := newID(now)
 	if err != nil {
 		return err
