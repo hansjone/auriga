@@ -147,7 +147,7 @@ func TestNASRotationOfficialComposeCombination(t *testing.T) {
 				filepath.Join(r.recipe, "collab-tls-compose.yml"),
 				filepath.Join(dir, "cloud-agents.yml"),
 				filepath.Join(r.recipe, "oneclick-compose.yml"), filepath.Join(dir, "rotation.yml"),
-				filepath.Join(r.recipe, "managed-identity-compose.yml"), filepath.Join(r.recipe, "resource-downgrade-compose.yml"),
+				filepath.Join(r.recipe, "resource-downgrade-compose.yml"),
 			}
 			for id, c := range f.containers {
 				c.Config.Labels["com.docker.compose.project.config_files"] = strings.Join(files, ",")

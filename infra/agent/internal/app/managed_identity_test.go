@@ -193,58 +193,22 @@ func TestManagedOriginRequiresExactApprovedCanonicalHTTPSOrigin(t *testing.T) {
 	}
 }
 
-func TestNASManagedIdentityProjectionReachesAgentInBothCheckedModes(t *testing.T) {
+func TestNASDoesNotProvisionManagedAgent(t *testing.T) {
 	root := filepath.Join("../../../../deploy/nas")
-	type mount struct {
-		Type, Source, Target string
-		ReadOnly             bool `yaml:"read_only"`
-		Bind                 struct {
-			CreateHostPath *bool `yaml:"create_host_path"`
-		}
-	}
-	readAgent := func(name string) (map[string]string, []mount) {
-		t.Helper()
+	for _, name := range []string{"docker-compose.yml", "collab-compose.yml"} {
 		raw, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		var doc struct{ Services map[string]yaml.Node }
-		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			t.Fatal(err)
+		if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Services) == 0 {
+			t.Fatalf("invalid Compose project %s: %v", name, err)
 		}
-		var agent struct {
-			Environment map[string]string
-			Volumes     []mount
+		if _, ok := doc.Services["agent"]; ok || strings.Contains(string(raw), "AURIGA_AGENT_MANAGED_INSTALLATION_FILE") {
+			t.Fatalf("%s provisions a managed agent", name)
 		}
-		node := doc.Services["agent"]
-		if err := node.Decode(&agent); err != nil {
-			t.Fatal(err)
-		}
-		return agent.Environment, agent.Volumes
 	}
-	// Only decode env in the base recipe: its existing short-form mounts remain
-	// outside this single-file projection contract.
-	raw, err := os.ReadFile(filepath.Join(root, "docker-compose.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var base struct {
-		Services map[string]struct{ Environment map[string]string }
-	}
-	if err := yaml.Unmarshal(raw, &base); err != nil {
-		t.Fatal(err)
-	}
-	if env := base.Services["agent"].Environment; env["AURIGA_AGENT_MANAGED_PLATFORM_ORIGIN"] != "${AURIGA_MANAGED_PLATFORM_ORIGIN:-}" || env["AURIGA_LINKS_ALLOWED_ORIGINS"] != "${AURIGA_LINKS_ALLOWED_ORIGINS:-}" {
-		t.Fatal("agent lost the same approved installation inputs used by workspace and edge")
-	}
-	for _, name := range []string{"collab-compose.yml", "managed-identity-compose.yml"} {
-		env, mounts := readAgent(name)
-		if env["AURIGA_AGENT_MANAGED_INSTALLATION_FILE"] != "/etc/auriga/managed-identity.json" || len(mounts) != 1 {
-			t.Fatal("checked identity flow did not project one static file to agent")
-		}
-		m := mounts[0]
-		if m.Type != "bind" || m.Source != "${AURIGA_DATA_ROOT}/config/collab-runtime/platform/managed-network.json" || m.Target != env["AURIGA_AGENT_MANAGED_INSTALLATION_FILE"] || !m.ReadOnly || m.Bind.CreateHostPath == nil || *m.Bind.CreateHostPath {
-			t.Fatal("agent static source was not the existing read-only checked projection")
-		}
+	if _, err := os.Lstat(filepath.Join(root, "managed-identity-compose.yml")); !os.IsNotExist(err) {
+		t.Fatal("retired managed identity overlay is present")
 	}
 }

@@ -12,7 +12,7 @@ require_cmd curl
 fail=0
 log() { info "deploy-smoke: $*"; }
 
-for _svc in postgres nats registry platform edge agent bifrost egress; do
+for _svc in postgres nats platform edge bifrost egress; do
   if run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps --status running --services 2>/dev/null | tr ' ' '\n' | grep -qx "$_svc"; then
     log "PASS $_svc running"
   else

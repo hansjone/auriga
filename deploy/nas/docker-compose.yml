@@ -1,7 +1,7 @@
 # Isolated Auriga NAS test stack. Images by local id or digest — no build on the NAS.
 # Topology:
-#   internal  — internal:true; postgres/nats only; edge+platform+registry also join
-#   publish   — non-internal bridge ONLY so 127.0.0.1 host publishes work for agent
+#   internal  — private service network
+#   publish   — non-internal bridge ONLY so platform diagnostics are reachable on 127.0.0.1
 #   lan       — external; edge only (dedicated LAN IP). Backends never join lan.
 name: auriga-nas-test
 
@@ -265,24 +265,6 @@ services:
     cpus: 0.25
     pids_limit: 128
 
-  registry:
-    image: ${AURIGA_IMAGE_REGISTRY}
-    <<: *cap_drop_all
-    restart: unless-stopped
-    read_only: true
-    tmpfs:
-      - /tmp:size=16m,mode=1777
-    networks: [internal, publish]
-    expose:
-      - '5000'
-    ports:
-      - '127.0.0.1:${AURIGA_HOST_PUBLISH_REGISTRY}:5000'
-    volumes:
-      - ${AURIGA_DATA_ROOT}/data/registry:/var/lib/registry
-    mem_limit: 256m
-    cpus: 0.25
-    pids_limit: 128
-
   platform:
     image: ${AURIGA_IMAGE_PLATFORM}
     <<: *cap_drop_all
@@ -312,8 +294,6 @@ services:
       SERVER_ADDRESS: 0.0.0.0
       SERVER_SSL_ENABLED: 'true'
       AURIGA_DEPLOYMENT_ACCESS_FILE: /etc/auriga/access.json
-      AURIGA_WORKSPACE_MANAGED_PLATFORM_ORIGIN: ${AURIGA_MANAGED_PLATFORM_ORIGIN:-}
-      AURIGA_WORKSPACE_MANAGED_CA_FILE: /etc/auriga/managed-ca/ca.crt
       AURIGA_LINKS_ALLOWED_ORIGINS: ${AURIGA_LINKS_ALLOWED_ORIGINS:-}
       AURIGA_LINKS_TRUSTED_PROXIES: ${AURIGA_INTERNAL_EDGE_IP}
       AURIGA_IAM_TLS_CERT_FILE: /etc/auriga/pki/iam.crt
@@ -358,7 +338,6 @@ services:
       - egress-policies:/var/auriga-egress/policies
       - egress-reports:/var/auriga-egress/reports:ro
       - ${AURIGA_DATA_ROOT}/config/materials/edge.config.json:/etc/auriga/edge.config.json:ro
-      - ${AURIGA_DATA_ROOT}/config/managed-ca:/etc/auriga/managed-ca:ro
       - ${AURIGA_DATA_ROOT}/config/materials/platform-access.yaml:/etc/auriga/platform-access.yaml:ro
       - ${AURIGA_DATA_ROOT}/config/materials/access.json:/etc/auriga/access.json:ro
       - ${AURIGA_DATA_ROOT}/config/materials/iam-healthcheck.sh:/etc/auriga/iam-healthcheck.sh:ro
@@ -367,8 +346,6 @@ services:
       - ${AURIGA_DATA_ROOT}/config/materials/network-platform:/etc/auriga/network:ro
       - ${AURIGA_DATA_ROOT}/network-tokens:/run/auriga-network-token
       - ${AURIGA_DATA_ROOT}/config/materials/pki:/etc/auriga/pki:ro
-      - ${AURIGA_DATA_ROOT}/config/materials/templates:/etc/auriga/templates:ro
-      - ${AURIGA_DATA_ROOT}/config/materials/runtime-keys:/etc/auriga/runtime-keys:ro
       - ${AURIGA_DATA_ROOT}/config/materials/uac:/etc/auriga/uac:ro
       - ${AURIGA_DATA_ROOT}/enrollment:/var/auriga
       - ${AURIGA_DATA_ROOT}/ops-runtime:/var/auriga-ops
@@ -377,9 +354,7 @@ services:
     networks: [internal, publish, observability]
     expose:
       - '8081'
-      - '7443'
     ports:
-      - '127.0.0.1:${AURIGA_HOST_PUBLISH_NODECONTROL}:7443'
       - '127.0.0.1:${AURIGA_HOST_PUBLISH_PLATFORM_HTTP}:8081'
     healthcheck:
       test: ['CMD-SHELL', 'sh /etc/auriga/iam-healthcheck.sh']
@@ -428,9 +403,6 @@ services:
         required: true
     environment:
       AURIGA_EDGE_LOGIN_PREFERENCE: ${AURIGA_EDGE_LOGIN_PREFERENCE:-company}
-      AURIGA_EDGE_MANAGED_ORIGIN: ${AURIGA_MANAGED_PLATFORM_ORIGIN:-}
-      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt
-      AURIGA_EDGE_MANAGED_KEY_FILE: /etc/auriga/managed/server.key
       AURIGA_EDGE_LINKS_ALLOWED_ORIGINS: ${AURIGA_LINKS_ALLOWED_ORIGINS:-}
       AURIGA_EDGE_LINKS_TRUSTED_PROXIES: ${AURIGA_LINKS_TRUSTED_PROXIES:-}
       AURIGA_EDGE_STATIC_GZIP_CACHE_BYTES: ${AURIGA_STATIC_GZIP_CACHE_BYTES:-12582912}
@@ -442,13 +414,9 @@ services:
       - ${AURIGA_DATA_ROOT}/internal-tokens:/run/auriga-internal:ro
       # Only edge leaf materials — not ca.key / workspace.key (M8).
       - ${AURIGA_DATA_ROOT}/config/pki-edge:/etc/auriga/pki:ro
-      - ${AURIGA_DATA_ROOT}/config/managed-edge:/etc/auriga/managed:ro
-      # Ingress socket only — not data/agent private keys (H2).
-      - ${AURIGA_DATA_ROOT}/socket-share:${AURIGA_DATA_ROOT}/socket-share:ro
     networks:
       internal:
         ipv4_address: ${AURIGA_INTERNAL_EDGE_IP}
-        aliases: ['${AURIGA_MANAGED_PLATFORM_HOST:-auriga-managed-disabled}']
       lan:
         ipv4_address: ${AURIGA_EDGE_LAN_IP}
     expose:
@@ -546,62 +514,6 @@ services:
     cpus: 0.25
     pids_limit: 128
 
-  agent:
-    image: ${AURIGA_IMAGE_AGENT}
-    <<: *cap_drop_all
-    # Allocate instance uid/gid and update files owned by those uids. No privileged mode.
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
-    # host network + docker.sock ⇒ effective host root; see docs/dev/nas.md (M7).
-    restart: unless-stopped
-    network_mode: host
-    # Keep the HTTPS certificate name while dialing the NAS loopback publish.
-    extra_hosts:
-      platform: '127.0.0.1'
-    depends_on:
-      platform:
-        condition: service_healthy
-      registry:
-        condition: service_started
-      edge:
-        condition: service_started
-      egress:
-        condition: service_healthy
-    env_file:
-      - path: ${AURIGA_DATA_ROOT}/config/agent.env
-        required: true
-    environment:
-      AURIGA_AGENT_DATA_ROOT: ${AURIGA_DATA_ROOT}/data/agent
-      AURIGA_AGENT_JOIN_TOKEN_FILE: /run/auriga-join/token
-      AURIGA_AGENT_POLICY_FILE: /etc/auriga/agent-policy.yaml
-      AURIGA_AGENT_DRIVERS: docker
-      AURIGA_AGENT_EGRESS_CONTAINER: auriga-nas-test-egress
-      AURIGA_AGENT_PANEL_KEYS_FILE: /etc/auriga/panel-keys.json
-      AURIGA_AGENT_MANAGED_CA_FILE: ${AURIGA_MANAGED_PLATFORM_ORIGIN:+/etc/auriga/managed-ca/ca.crt}
-      AURIGA_AGENT_MANAGED_PLATFORM_ORIGIN: ${AURIGA_MANAGED_PLATFORM_ORIGIN:-}
-      AURIGA_LINKS_ALLOWED_ORIGINS: ${AURIGA_LINKS_ALLOWED_ORIGINS:-}
-      # Access and checked managed installation supply only their necessary DNS aliases.
-      AURIGA_AGENT_INGRESS_LOCAL: ${AURIGA_DATA_ROOT}/socket-share/ingress/ingress.sock
-      AURIGA_AGENT_INGRESS_LOCAL_GID: '65532'
-      AURIGA_AGENT_CAPACITY_MAX_INSTANCES: ${AURIGA_AGENT_CAPACITY_MAX_INSTANCES:-1}
-      AURIGA_AGENT_CAPACITY_CPU_MILLIS: ${AURIGA_AGENT_CAPACITY_CPU_MILLIS:-500}
-      AURIGA_AGENT_CAPACITY_MEMORY_MB: ${AURIGA_AGENT_CAPACITY_MEMORY_MB:-512}
-      AURIGA_AGENT_CAPACITY_DISK_GB: ${AURIGA_AGENT_CAPACITY_DISK_GB:-10}
-      DOCKER_HOST: unix:///var/run/docker.sock
-    volumes:
-      - ${AURIGA_DATA_ROOT}/config/managed-ca:/etc/auriga/managed-ca:ro
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ${AURIGA_DATA_ROOT}/data/agent:${AURIGA_DATA_ROOT}/data/agent
-      - ${AURIGA_DATA_ROOT}/socket-share:${AURIGA_DATA_ROOT}/socket-share
-      - ${AURIGA_DATA_ROOT}/join:/run/auriga-join
-      - ${AURIGA_DATA_ROOT}/config/materials/access.json:/etc/auriga/access.json:ro
-      - ${AURIGA_DATA_ROOT}/config/materials/identity-keys.json:/etc/auriga/identity-keys.json:ro
-      - ${AURIGA_DATA_ROOT}/config/materials/panel-keys.json:/etc/auriga/panel-keys.json:ro
-      - ${AURIGA_DATA_ROOT}/config/materials/agent-policy.yaml:/etc/auriga/agent-policy.yaml:ro
-      - ${AURIGA_DATA_ROOT}/config/materials/runtime-proofs:/etc/auriga/runtime-proofs:ro
-    mem_limit: 512m
-    cpus: 0.50
-    pids_limit: 256
-
 networks:
   egress-out:
     name: auriga-nas-test_egress-out
@@ -618,7 +530,7 @@ networks:
         - subnet: ${AURIGA_INTERNAL_SUBNET}
           ip_range: ${AURIGA_INTERNAL_DYNAMIC_RANGE:?set a dynamic CIDR inside the internal subnet excluding the fixed edge IP}
   publish:
-    # Non-internal: required for 127.0.0.1 port publishes to reach host-network agent (H1).
+    # Non-internal: loopback platform diagnostics.
     # Not attached to LAN; backends are still unreachable from the dedicated edge LAN IP path.
     name: auriga-nas-test_publish
     driver: bridge

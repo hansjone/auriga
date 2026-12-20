@@ -36,11 +36,11 @@ export AURIGA_NETWORK_ANNOUNCEMENT_CHECK="$temp/approved-consumer"
 sh "$temp/scripts/start-collab-network.sh" >"$temp/result" 2>&1 || { cat "$temp/result"; exit 1; }
 grep -q '^message_network=READY$' "$temp/result"
 grep -q 'collab network edge$' "$temp/calls"
-grep -q 'restart --no-deps agent$' "$temp/calls"
+if grep -q restart "$temp/calls"; then echo "unexpected restart after replacing edge" >&2; exit 1; fi
 printf 'PASS fixture_degraded_to_rebound_edge_and_approved_consumer\n'
 : >"$temp/calls"
 sh "$temp/scripts/start-collab-network.sh" >"$temp/result" 2>&1
-if grep -q 'restart' "$temp/calls"; then echo 'unchanged edge caused bridge restart' >&2; exit 1; fi
+if grep -q restart "$temp/calls"; then echo "unexpected restart on unchanged edge" >&2; exit 1; fi
 printf 'PASS fixture_unchanged_edge_not_restarted\n'
 for reason in foreign invalid deny announcement-denied; do
  : >"$temp/calls"; touch "$temp/$reason"

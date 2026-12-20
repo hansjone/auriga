@@ -87,7 +87,7 @@ func buildRelease(root, stage string, r release, options buildOptions) error {
 		}
 	}
 	// provenance.json 由发行目录提供并在运行时挂载，不再打进 edge 镜像（设计 D6 / 2c）。
-	for _, service := range []string{"platform", "edge", "agent", "bifrost", "operator"} {
+	for _, service := range deployServices {
 		base := b.Bases[service]
 		if !options.Offline && !immutable.MatchString(base) {
 			return fmt.Errorf("%s 装配基镜像必须固定 digest", service)
@@ -120,13 +120,10 @@ func buildRelease(root, stage string, r release, options buildOptions) error {
 	if err := copyTreeContext(ctx, filepath.Join(source, "deploy/nas"), filepath.Join(root, "deploy-nas")); err != nil {
 		return err
 	}
-	for _, name := range []string{"auriga-nas-bootstrap", "runtime-release"} {
-		target := filepath.Join(root, "deploy-nas/bin", name)
-		if err := copyFileContext(ctx, filepath.Join(output, "go", name), target, 0755); err != nil {
-			return err
-		}
-	}
 	boot := filepath.Join(root, "deploy-nas/bin/auriga-nas-bootstrap")
+	if err := copyFileContext(ctx, filepath.Join(output, "go", "auriga-nas-bootstrap"), boot, 0755); err != nil {
+		return err
+	}
 	metadata, err := captureContext(ctx, boot, "image-metadata", filepath.Join(root, "images"))
 	if err != nil {
 		return err
@@ -153,17 +150,11 @@ func buildRelease(root, stage string, r release, options buildOptions) error {
 		return err
 	}
 	manifest["source_tree"] = tree
-	for key, name := range map[string]string{"bootstrap": "auriga-nas-bootstrap", "runtime_release": "runtime-release"} {
-		file := "deploy-nas/bin/" + name
-		hash, err := digestContext(ctx, filepath.Join(root, file))
-		if err != nil {
-			return err
-		}
-		manifest[key] = map[string]string{"file": file, "sha256": hash, "os": "linux", "arch": "amd64"}
-		if key == "bootstrap" {
-			manifest[key] = map[string]string{"file": file, "sha256": hash}
-		}
+	bootstrapHash, err := digestContext(ctx, boot)
+	if err != nil {
+		return err
 	}
+	manifest["bootstrap"] = map[string]string{"file": "deploy-nas/bin/auriga-nas-bootstrap", "sha256": bootstrapHash}
 	if err := jsonFile(filepath.Join(root, "images/manifest.json"), manifest, 0644); err != nil {
 		return err
 	}
@@ -186,7 +177,7 @@ func prepareBuildImageContext(ctx context.Context, ref string, offline bool) err
 
 func writeImageSumsContext(ctx context.Context, root string) error {
 	var sums string
-	for _, name := range []string{"platform", "edge", "agent", "bifrost", "operator"} {
+	for _, name := range deployServices {
 		hash, err := digestContext(ctx, filepath.Join(root, "images", name+".tar"))
 		if err != nil {
 			return err
@@ -197,7 +188,7 @@ func writeImageSumsContext(ctx context.Context, root string) error {
 		return err
 	}
 	sums = ""
-	for _, file := range []string{"deploy-nas/bin/auriga-nas-bootstrap", "deploy-nas/bin/runtime-release", "images/manifest.json", "versions.txt"} {
+	for _, file := range []string{"deploy-nas/bin/auriga-nas-bootstrap", "images/manifest.json", "versions.txt"} {
 		hash, err := digestContext(ctx, filepath.Join(root, file))
 		if err != nil {
 			return err

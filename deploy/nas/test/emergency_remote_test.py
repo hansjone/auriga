@@ -32,8 +32,8 @@ class EmergencyPolicyTests(unittest.TestCase):
         self.stack = 'AURIGA_EDGE_LAN_IP=192.0.2.10\nAURIGA_INTERNAL_EDGE_IP=192.0.2.138\n'
         common = {'privileged': False, 'cap_drop': ['ALL'], 'security_opt': ['no-new-privileges:true']}
         services = {name: copy.deepcopy(common) for name in
-                    ('edge', 'platform', 'agent', 'panel-prepare', 'panel-renew', 'postgres', 'nats', 'registry')}
-        for name in ('edge', 'platform', 'agent'):
+                    ('edge', 'platform', 'panel-prepare', 'panel-renew', 'postgres', 'nats')}
+        for name in ('edge', 'platform'):
             services[name]['volumes'] = [{
                 'source': str(materials / 'access.json'), 'target': '/etc/auriga/access.json', 'read_only': True,
             }]
@@ -42,9 +42,9 @@ class EmergencyPolicyTests(unittest.TestCase):
                 'source': str(self.root / 'internal-tokens'), 'target': '/run/auriga-internal',
                 'read_only': name == 'edge',
             })
-        for name in ('platform', 'postgres', 'nats', 'registry'):
+        for name in ('platform', 'postgres', 'nats'):
             services[name]['networks'] = {'internal': {}}
-        for name in ('platform', 'registry'):
+        for name in ('platform',):
             services[name]['ports'] = [{'host_ip': '127.0.0.1'}]
         services['edge'].update({
             'container_name': 'auriga-nas-test-edge', 'labels': {'auriga.role': 'edge'},
@@ -55,8 +55,6 @@ class EmergencyPolicyTests(unittest.TestCase):
             services[name].update({'image': 'fixture-edge', 'network_mode': 'none', 'read_only': True,
                                    'command': [command], 'volumes': []})
         services['panel-renew'].update({'user': '10001:10001', 'restart': 'unless-stopped'})
-        services['agent'].update({'network_mode': 'host',
-                                  'environment': {'AURIGA_DEPLOYMENT_ACCESS_FILE': '/etc/auriga/access.json'}})
         native = {'ID': 'auriga-dsh', 'TENANT': access['tenantId'], 'SECRETHASH': '', 'REDIRECTURIS': '',
                   'SCOPES': 'auriga.connect', 'GRANTS': 'urn:ietf:params:oauth:grant-type:device_code,refresh_token',
                   'PLATFORM': 'true', 'NATIVECONNECT': 'false'}

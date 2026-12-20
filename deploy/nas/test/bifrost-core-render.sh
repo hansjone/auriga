@@ -28,7 +28,6 @@ load_stack_env() { :; }
 require_cmd() { :; }
 rand_alnum() { printf fixture-password-0123456789012345; }
 marker_path() { echo "$AURIGA_DATA_ROOT/marker"; }
-prepare_socket_parent() { :; }
 project_is_running() { return 0; }
 run_compose() {
  printf '%s %s\n' "$*" "$(cat "$AURIGA_DATA_ROOT/config/bifrost/edge.config.json")" >>"$NAS_ROOT/compose.log"

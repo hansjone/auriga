@@ -15,14 +15,13 @@ printf '#!/bin/sh\nexit 0\n' >"$TMP/package/bin/auriga-nas-bootstrap"
 chmod 0755 "$TMP/package/bin/auriga-nas-bootstrap"
 export NAS_ROOT="$TMP/package" AURIGA_DATA_ROOT="$TMP/container/auriga-data" INSTALL_LOG="$TMP/docker.log"
 mkdir "$TMP/export"
-for leaf in platform edge agent audit-db bifrost-audit; do printf 'FIXTURE_KEY=value\n' >"$TMP/export/$leaf.env"; done
+for leaf in platform edge audit-db bifrost-audit; do printf 'FIXTURE_KEY=value\n' >"$TMP/export/$leaf.env"; done
 printf '0\n' >"$TMP/export/collab.enabled"
 printf '0\n' >"$TMP/export/collab.v2"
 printf '0\n' >"$TMP/export/bifrost.enabled"
-printf '0\n' >"$TMP/export/managed.identity.enabled"
 : >"$TMP/export/collab.rotation.path"
 printf '1\n' >"$TMP/export/collab.rotation.available"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 export INSTALL_ARCHIVE="$TMP/export.tar" INSTALL_OVERRIDE="$TMP/override-path"
 unset NAS_ALLOW_NONROOT NAS_INSTALLER_ACTIVE AURIGA_NAS_BOOTSTRAP_BINARY INSTALL_EXIT INSTALL_PLATFORM INSTALL_COMPOSE_EXIT
 cat >"$TMP/bin/docker" <<'EOF'
@@ -44,7 +43,7 @@ case "$1 ${2:-}" in
     if [ "${INSTALL_HOST_TEST:-0}" = 1 ]; then exit 0; fi
     [ -n "$previous" ] && [ -r "$previous" ] || exit 92
     [ "$(stat -c '%a' "$(dirname "$previous")")" = 700 ] || exit 93
-    for leaf in platform edge agent audit-db bifrost-audit; do
+    for leaf in platform edge audit-db bifrost-audit; do
       [ "$(stat -c '%a' "$(dirname "$previous")/$leaf.env")" = 600 ] || exit 94
     done
     for svc in audit-db-prepare:audit-db bifrost:bifrost-audit; do
@@ -196,22 +195,22 @@ printf '#!/bin/sh\nexit 0\n' >"$TMP/package/bin/auriga-nas-bootstrap"
 rm -f "$TMP/export/cloud-agents.path"
 unset INSTALL_CLOUD_SNAPSHOT AURIGA_CLOUD_AGENTS AURIGA_CLOUD_ACCESS CLOUD_FIXTURE_DIR
 printf '1\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check compose_activated_overlay 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS compose_checked_overlay_selected\n'
 else printf 'FAIL compose_checked_overlay_selected\n'; fail=1; fi
 printf '1\n' >"$TMP/export/bifrost.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check compose_bifrost_overlay 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -Eq 'collab-compose.yml -f [^ ]*/bifrost.yml config --quiet' "$INSTALL_LOG"; then printf 'PASS bifrost_overlay_after_collab\n'
 else printf 'FAIL bifrost_overlay_after_collab\n'; fail=1; fi
 printf 'invalid\n' >"$TMP/export/bifrost.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check reject_invalid_bifrost_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 # Keep Bifrost active through degraded message/identity cases.
 printf '1\n' >"$TMP/export/bifrost.enabled"
 printf '0\n' >"$TMP/export/collab.rotation.available"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check busy_rotation_core_config_available 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q '/bifrost.yml' "$INSTALL_LOG"; then printf 'PASS busy_rotation_preserves_bifrost\n'
 else printf 'FAIL busy_rotation_lost_bifrost\n'; fail=1; fi
@@ -219,28 +218,16 @@ check busy_rotation_stop_available 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_s
 check busy_rotation_message_start_refused 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose --profile collab-network up -d collab network'
 printf '1\n' >"$TMP/export/collab.rotation.available"
 printf '0\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check rejected_message_config_core_up 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
 if grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'FAIL rejected_message_config_mounted_into_core\n'; fail=1; fi
-printf '1\n' >"$TMP/export/managed.identity.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
-check checked_identity_survives_message_failure 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-if grep -q -- "$NAS_ROOT/managed-identity-compose.yml" "$INSTALL_LOG" && grep -q '/bifrost.yml' "$INSTALL_LOG" && ! grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS independent_identity_overlay_selected\n'
-else printf 'FAIL independent_identity_overlay_selected\n'; fail=1; fi
-printf 'invalid\n' >"$TMP/export/managed.identity.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
-check reject_invalid_identity_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
-check reject_missing_identity_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-printf '0\n' >"$TMP/export/managed.identity.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
 check rejected_message_config_stop 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose stop collab network network-broker'
 if grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS rejected_message_config_retains_stop_definitions\n'
 else printf 'FAIL rejected_message_config_lost_stop_definitions\n'; fail=1; fi
 printf 'invalid\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check reject_invalid_overlay_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env
 check reject_missing_overlay_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 # A fresh installation has only the cloud directory. A retired command
 # must be rejected before starting the helper container.
@@ -250,7 +237,7 @@ for operation in shared-source-check shared-stage shared-project shared-status s
   if [ -s "$INSTALL_LOG" ]; then printf 'FAIL retired command started Docker\n'; fail=1; fi
 done
 printf '0\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 ln -s "$TMP/access.json" "$TMP/access-link.json"
 sed -i "s|^AURIGA_ACCESS_FILE=.*|AURIGA_ACCESS_FILE=$TMP/access-link.json|" "$AURIGA_DATA_ROOT/stack.env"
 check reject_input_symlink 1 sh "$NAS_ROOT/scripts/installer.sh" init
@@ -270,7 +257,7 @@ done
 # Message approval inputs cannot block core-only checks/render/export. The
 # explicit message renderer must still validate and reject the same bad path.
 printf 'AURIGA_COLLAB_INPUT_DIR=%s\n' "$TMP/missing-message-approval" >>"$AURIGA_DATA_ROOT/stack.env"
-for operation in check render-core prepare-socket export-env; do
+for operation in check render-core export-env; do
   check "core_ignores_message_approval_$operation" 0 sh "$NAS_ROOT/scripts/installer.sh" "$operation"
 done
 check message_render_rejects_missing_approval 1 sh "$NAS_ROOT/scripts/installer.sh" render-collab
@@ -307,12 +294,12 @@ for operation in activate-collab-v2-verify activate-collab-v2; do
 done
 printf '1\n' >"$TMP/export/collab.enabled"
 printf '1\n' >"$TMP/export/collab.v2"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check compose_v2_overlay_selected 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q -- "$NAS_ROOT/collab-v2-compose.yml" "$INSTALL_LOG" && grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS compose_v2_overlay_selected\n'
 else printf 'FAIL compose_v2_overlay_selected\n'; fail=1; fi
 printf 'invalid\n' >"$TMP/export/collab.v2"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check reject_invalid_collab_v2_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 # Built-in IP HTTPS/WSS proxy container boundary checks.
 : >"$AURIGA_DATA_ROOT/.auriga-initialized"
@@ -378,7 +365,7 @@ else
 fi
 chmod 0600 "$AURIGA_DATA_ROOT/stack.env"
 printf '0\n' >"$TMP/export/collab.v2"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 check compose_collab_tls_overlay_selected 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q -- "$NAS_ROOT/collab-tls-compose.yml" "$INSTALL_LOG"; then printf 'PASS compose_collab_tls_overlay_selected\n'
 else printf 'FAIL compose_collab_tls_overlay_selected\n'; fail=1; fi

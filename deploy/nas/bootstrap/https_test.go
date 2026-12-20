@@ -40,7 +40,7 @@ func nasHTTPSFixture(t *testing.T, root, mode string) []string {
 	if err := os.WriteFile(input, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	_, cfg, err := loadNASAccess(input, "192.0.2.138", "192.0.2.128/26", 15000)
+	_, cfg, err := loadNASAccess(input, "192.0.2.138", "192.0.2.128/26")
 	if err != nil {
 		t.Fatal(err)
 	}

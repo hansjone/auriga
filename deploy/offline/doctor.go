@@ -107,7 +107,7 @@ func healthyContainersWithPolicy(raw []byte, messageOffline bool) error {
 			return fmt.Errorf("服务 %s state=%s health=%s", c.Service, c.State, c.Health)
 		}
 	}
-	for _, name := range []string{"postgres", "nats", "registry", "platform", "edge", "agent", "bifrost", "egress"} {
+	for _, name := range []string{"postgres", "nats", "platform", "edge", "bifrost", "egress"} {
 		if !seen[name] {
 			return fmt.Errorf("缺少服务 %s", name)
 		}
@@ -283,7 +283,7 @@ func checkLocalDeployImages(s state) error {
 
 func checkLoadedImages(s state, r release) error {
 	boot := filepath.Join(s.Package, "deploy-nas/bin/auriga-nas-bootstrap")
-	for _, name := range []string{"platform", "edge", "agent", "bifrost", "operator"} {
+	for _, name := range deployServices {
 		id, err := captureImageResolve(context.Background(), boot, filepath.Join(s.Package, "images", name+".tar"), "auriga/"+name+":nas", s.Images[strings.ToUpper(name)])
 		if err != nil {
 			return err

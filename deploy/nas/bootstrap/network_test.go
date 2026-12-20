@@ -34,12 +34,12 @@ func TestNASNetworkSubmitConfiguration(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			raw, cfg, err := loadNASAccess(input, "192.0.2.138", "192.0.2.128/26", 15000)
+			raw, cfg, err := loadNASAccess(input, "192.0.2.138", "192.0.2.128/26")
 			if err != nil {
 				t.Fatal(err)
 			}
 			dir := t.TempDir()
-			writeNASConfig(dir, raw, cfg, "192.0.2.138", 15000, "192.0.2.10", 512)
+			writeNASConfig(dir, raw, cfg, "192.0.2.138", "192.0.2.10")
 			content, err := os.ReadFile(filepath.Join(dir, "edge.config.json"))
 			if err != nil {
 				t.Fatal(err)

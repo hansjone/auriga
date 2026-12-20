@@ -49,7 +49,7 @@ func coldBackup(s state) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := nas(s, "stop", "--with-registered-instances"); err != nil {
+	if err := nas(s, "stop"); err != nil {
 		return "", err
 	}
 	if err := stopped(s); err != nil {
@@ -340,7 +340,7 @@ func siteKeepHistory() int {
 
 func rollback(p pendingUpgrade) error {
 	s := p.State
-	stopErr := nas(s, "stop", "--with-registered-instances")
+	stopErr := nas(s, "stop")
 	if err := stopped(s); err != nil {
 		return errors.Join(stopErr, err)
 	}

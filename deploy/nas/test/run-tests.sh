@@ -45,8 +45,6 @@ else fail_msg runtime_operations_worker 'service inventory, backup archive, sche
 if sh "$ROOT/test/status-platform-mtls.sh"; then pass status_platform_mtls
 else fail_msg status_platform_mtls 'Platform mTLS diagnostics failed'; fi
 
-if sh "$ROOT/test/join-node.sh"; then pass join_node_boundary
-else fail_msg join_node_boundary 'private join token import failed'; fi
 if sh "$ROOT/test/message-edge-recovery.sh"; then pass message_edge_recovery_fixture
 else fail_msg message_edge_recovery_fixture 'edge/consumer recovery fixture failed'; fi
 if sh "$ROOT/test/announcement-hook-security.sh"; then pass announcement_hook_security_fixture
@@ -56,7 +54,7 @@ if sh "$ROOT/test/bifrost-core-render.sh"; then pass bifrost_core_message_render
 else fail_msg bifrost_core_message_render "staged Bifrost coupled core to message projections"; fi
 
 if sh "$ROOT/test/start-edge-recovery.sh"; then pass start_edge_recovery
-else fail_msg start_edge_recovery 'public start did not recover instance bridges'; fi
+else fail_msg start_edge_recovery 'public start did not keep platform startup independent'; fi
 if sh "$ROOT/test/collab-rotation-routing.sh"; then pass collab_rotation_public_routing
 else fail_msg collab_rotation_public_routing 'fixed NAS key operations routing failed'; fi
 if python3 "$ROOT/test/collab_queue_test.py"; then pass collab_weekly_offline_signer
@@ -164,7 +162,9 @@ fi
 grep -q 'auriga-nas-test_publish' "$ROOT/docker-compose.yml" || { fail_msg topo_publish "missing publish network"; }
 grep -q 'internal: true' "$ROOT/docker-compose.yml" || { fail_msg topo_internal "missing internal:true"; }
 grep -q 'pki-edge' "$ROOT/docker-compose.yml" || { fail_msg topo_pki_edge "missing pki-edge mount"; }
-grep -q '/socket-share:' "$ROOT/docker-compose.yml" || { fail_msg topo_ingress "missing socket parent mount"; }
+if grep -Eq '(^  (agent|registry):|/socket-share:|/data/agent|AURIGA_IMAGE_AGENT|AURIGA_HOST_PUBLISH_NODECONTROL)' "$ROOT/docker-compose.yml"; then
+  fail_msg no_host_agent "retired host service or node socket present"
+else pass no_host_agent; fi
 # edge service block must not mount data/agent (ignore comments)
 if awk '
   /^  edge:/ {in_edge=1; next}
@@ -218,38 +218,13 @@ AURIGA_LAN_SUBNET=192.0.2.0/26
 AURIGA_EDGE_LAN_IP=192.0.2.10
 AURIGA_IMAGE_PLATFORM=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 AURIGA_IMAGE_EDGE=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-AURIGA_IMAGE_AGENT=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 AURIGA_IMAGE_POSTGRES=postgres:17@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 AURIGA_IMAGE_NATS=nats:2.10-alpine@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-AURIGA_IMAGE_REGISTRY=registry:2@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-AURIGA_HOST_PUBLISH_NODECONTROL=17443
-AURIGA_HOST_PUBLISH_REGISTRY=15000
 AURIGA_HOST_PUBLISH_PLATFORM_HTTP=18081
 AURIGA_PLATFORM_SEED=true
-AURIGA_AGENT_CAPACITY_MAX_INSTANCES=1
 EOF
 
 if [ -x "$ROOT/bin/auriga-nas-bootstrap" ] && command -v openssl >/dev/null 2>&1; then
-  # Both public shell entry points must pass explicit empty/invalid values to Go,
-  # before init creates secrets/config or bootstrap creates its material root.
-  _budget_index=0
-  for _budget in '' 0 -1 +512 0512 ' 512' '512 ' 512.0 1e3 abc ５１２ 8796093022208 9223372036854775808; do
-    _budget_index=$((_budget_index + 1))
-    _budget_root="$TMP/srv/container/auriga-budget-$_budget_index"
-    mkdir -p "$_budget_root"
-    sed "s|^AURIGA_DATA_ROOT=.*|AURIGA_DATA_ROOT=$_budget_root|" "$DATA/stack.env" >"$_budget_root/stack.env"
-    printf 'AURIGA_INSTANCE_MAX_MEMORY_MB=%s\n' "$_budget" >>"$_budget_root/stack.env"
-    if AURIGA_DATA_ROOT="$_budget_root" sh "$ROOT/scripts/init.sh" >"$TMP/budget-init.log" 2>&1; then
-      fail_msg "budget_init_$_budget_index" "invalid memory accepted"
-    elif grep -q instance-max-memory-mb "$TMP/budget-init.log" && [ ! -e "$_budget_root/config" ] && [ ! -e "$_budget_root/secrets" ]; then
-      pass "budget_init_$_budget_index"
-    else fail_msg "budget_init_$_budget_index" "wrong error or material write"; fi
-    if AURIGA_DATA_ROOT="$_budget_root" sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; bootstrap_nas_materials' >"$TMP/budget-bootstrap.log" 2>&1; then
-      fail_msg "budget_bootstrap_$_budget_index" "invalid memory accepted"
-    elif grep -q instance-max-memory-mb "$TMP/budget-bootstrap.log" && [ ! -e "$_budget_root/config" ]; then
-      pass "budget_bootstrap_$_budget_index"
-    else fail_msg "budget_bootstrap_$_budget_index" "wrong error or material write"; fi
-  done
   export AURIGA_DATA_ROOT="$DATA"
   if sh "$ROOT/scripts/init.sh"; then
     pass init_first
@@ -271,12 +246,11 @@ if [ -x "$ROOT/bin/auriga-nas-bootstrap" ] && command -v openssl >/dev/null 2>&1
     pass resource_missing_secret_refused
   else fail_msg resource_missing_secret_refused "unexpected rejection"; fi
   mv "$TMP/resource-cursor-backup" "$DATA/secrets/resource_cursor_signing_key"
-  if [ -d "$DATA/config/materials/templates" ] && [ -d "$DATA/config/materials/runtime-keys" ] \
-    && [ -d "$DATA/config/materials/runtime-proofs" ] && [ ! -e "$DATA/config/templates" ] \
-    && grep -qx 'AURIGA_WORKSPACE_ARTIFACT_KEYS_DIRECTORY=/etc/auriga/runtime-keys' "$DATA/config/platform.env" \
-    && grep -qx 'AURIGA_AGENT_RUNTIME_PROOFS_DIR=/etc/auriga/runtime-proofs' "$DATA/config/agent.env"; then
-    pass runtime_consumer_wiring
-  else fail_msg runtime_consumer_wiring "unreceipted templates or missing consumer configuration"; fi
+  for retired in data/agent data/registry join socket-share config/agent.env config/materials/agent-policy.yaml config/managed-ca config/managed-edge; do
+    if [ -e "$DATA/$retired" ] || [ -L "$DATA/$retired" ]; then
+      fail_msg clean_install "retired path exists: $retired"
+    else pass "clean_install_$retired"; fi
+  done
   # Rendered environment must agree with the public recipe, including zero.
   if grep -qx 'AURIGA_IAM_NETWORK_SOURCE_MAX_SECONDS=3600' "$DATA/config/platform.env" \
     && grep -qx 'AURIGA_IAM_NETWORK_SOURCE_DECISION_SECONDS=60' "$DATA/config/platform.env"; then
@@ -321,10 +295,10 @@ if [ -x "$ROOT/bin/auriga-nas-bootstrap" ] && command -v openssl >/dev/null 2>&1
   else fail_msg optional_uac_missing_render "missing UAC bind source must be private before Compose"; fi
   if [ "$NAS_ALLOW_NONROOT" != 1 ]; then
     if [ "$(stat -c '%u:%a' "$DATA/config/postgres/init.sql")" = 999:600 ] \
-      && [ "$(stat -c '%u:%g:%a' "$DATA/socket-share")" = 0:65532:750 ]; then
+      && [ "$(stat -c '%u:%g:%a' "$DATA")" = 0:0:755 ]; then
       pass linux_owner_modes
     else
-      fail_msg linux_owner_modes "postgres SQL or shared parent ownership incorrect"
+      fail_msg linux_owner_modes "postgres SQL or private data root ownership incorrect"
     fi
   fi
   KEY1=$(cat "$DATA/secrets/iam_encryption_key")
@@ -334,25 +308,23 @@ if [ -x "$ROOT/bin/auriga-nas-bootstrap" ] && command -v openssl >/dev/null 2>&1
   else
     fail_msg init_idempotent "re-init failed"
   fi
-  # Default and explicit 512 share one receipt input. Changing the budget must
-  # reject without touching the sealed source or installing runtime copies.
-  find "$DATA/config/materials" -type f -exec sha256sum {} \; | sort >"$TMP/budget-before.sha256"
-  printf 'AURIGA_INSTANCE_MAX_MEMORY_MB=512\n' >>"$DATA/stack.env"
-  if sh "$ROOT/scripts/init.sh" >"$TMP/budget-same.log" 2>&1; then
-    find "$DATA/config/materials" -type f -exec sha256sum {} \; | sort >"$TMP/budget-after.sha256"
-    if cmp -s "$TMP/budget-before.sha256" "$TMP/budget-after.sha256"; then pass budget_explicit_default_reentry
-    else fail_msg budget_explicit_default_reentry "same memory changed sealed source"; fi
-  else fail_msg budget_explicit_default_reentry "explicit 512 rejected"; fi
-  sed 's/^AURIGA_INSTANCE_MAX_MEMORY_MB=512$/AURIGA_INSTANCE_MAX_MEMORY_MB=1024/' "$DATA/stack.env" >"$TMP/changed-stack.env"
+  # Re-entry must preserve all sealed inputs. Changing the edge LAN address must fail closed.
+  find "$DATA/config/materials" -type f -exec sha256sum {} \; | sort >"$TMP/platform-receipt-before.sha256"
+  cp "$DATA/stack.env" "$TMP/restored-stack.env"
+  if sh "$ROOT/scripts/init.sh" >"$TMP/platform-receipt-same.log" 2>&1; then
+    find "$DATA/config/materials" -type f -exec sha256sum {} \; | sort >"$TMP/platform-receipt-after.sha256"
+    if cmp -s "$TMP/platform-receipt-before.sha256" "$TMP/platform-receipt-after.sha256"; then pass platform_receipt_reentry
+    else fail_msg platform_receipt_reentry "re-entry changed sealed source"; fi
+  else fail_msg platform_receipt_reentry "identical inputs rejected"; fi
+  sed 's/^AURIGA_EDGE_LAN_IP=192.0.2.10$/AURIGA_EDGE_LAN_IP=192.0.2.11/' "$DATA/stack.env" >"$TMP/changed-stack.env"
   cp "$TMP/changed-stack.env" "$DATA/stack.env"
-  if sh "$ROOT/scripts/init.sh" >"$TMP/budget-changed.log" 2>&1; then
-    fail_msg budget_change_rejected "changed memory accepted"
-  elif grep -q 'input' "$TMP/budget-changed.log"; then
-    find "$DATA/config/materials" -type f -exec sha256sum {} \; | sort >"$TMP/budget-after.sha256"
-    if cmp -s "$TMP/budget-before.sha256" "$TMP/budget-after.sha256"; then pass budget_change_rejected_without_repair
-    else fail_msg budget_change_rejected "rejection changed sealed source"; fi
-  else fail_msg budget_change_rejected "wrong rejection"; fi
-  sed 's/^AURIGA_INSTANCE_MAX_MEMORY_MB=1024$/AURIGA_INSTANCE_MAX_MEMORY_MB=512/' "$DATA/stack.env" >"$TMP/restored-stack.env"
+  if sh "$ROOT/scripts/init.sh" >"$TMP/platform-receipt-changed.log" 2>&1; then
+    fail_msg platform_lan_change_rejected "changed LAN accepted"
+  elif grep -q 'input' "$TMP/platform-receipt-changed.log"; then
+    find "$DATA/config/materials" -type f -exec sha256sum {} \; | sort >"$TMP/platform-receipt-after.sha256"
+    if cmp -s "$TMP/platform-receipt-before.sha256" "$TMP/platform-receipt-after.sha256"; then pass platform_lan_change_rejected_without_repair
+    else fail_msg platform_lan_change_rejected "rejection changed sealed source"; fi
+  else fail_msg platform_lan_change_rejected "wrong rejection"; fi
   cp "$TMP/restored-stack.env" "$DATA/stack.env"
   if sh "$ROOT/test/review-regressions.sh" "$DATA"; then
     pass review_regressions
@@ -393,15 +365,10 @@ AURIGA_LAN_SUBNET=192.0.2.0/26
 AURIGA_EDGE_LAN_IP=192.0.2.10
 AURIGA_IMAGE_PLATFORM=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 AURIGA_IMAGE_EDGE=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-AURIGA_IMAGE_AGENT=sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 AURIGA_IMAGE_POSTGRES=postgres:17@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 AURIGA_IMAGE_NATS=nats:2.10-alpine@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-AURIGA_IMAGE_REGISTRY=registry:2@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-AURIGA_HOST_PUBLISH_NODECONTROL=17443
-AURIGA_HOST_PUBLISH_REGISTRY=15000
 AURIGA_HOST_PUBLISH_PLATFORM_HTTP=18081
 AURIGA_PLATFORM_SEED=false
-AURIGA_AGENT_CAPACITY_MAX_INSTANCES=1
 EOF
   export AURIGA_DATA_ROOT="$OTHER"
   if sh "$ROOT/scripts/init.sh" 2>"$TMP/init-foreign.err"; then
@@ -478,7 +445,7 @@ if python3 "$ROOT/test/migrate_relay_test.py"; then pass migrate_relay_regressio
 else fail_msg migrate_relay_regressions "relay migration failed"; fi
 
 cr=0
-for f in "$ROOT"/scripts/*.sh "$ROOT"/docker/agent-entrypoint.sh "$ROOT"/test/*.sh; do
+for f in "$ROOT"/scripts/*.sh "$ROOT"/test/*.sh; do
   [ -f "$f" ] || continue
   if od -An -tx1 "$f" 2>/dev/null | grep -q ' 0d'; then
     fail_msg "lf_$(basename "$f")" "CR found"
@@ -490,9 +457,6 @@ done
 if [ "$fail" -ne 0 ]; then
   printf 'TESTS FAILED\n'
   exit 1
-fi
-if [ "$(id -u)" = 0 ]; then
-  sh "$ROOT/test/managed.sh" "$ROOT" "$TMP"
 fi
 printf 'ALL TESTS PASSED\n'
 exit 0

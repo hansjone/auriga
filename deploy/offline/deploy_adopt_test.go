@@ -141,7 +141,6 @@ func writeAdoptFixture(t *testing.T, hostMode bool) (data, stackEnv, deployNas, 
 	putFile(t, filepath.Join(deployNas, "scripts/start.sh"), "#!/bin/sh\n", 0755)
 	putFile(t, filepath.Join(deployNas, "docker-compose.yml"), "services:\n  edge:\n    image: ${AURIGA_IMAGE_EDGE}\n", 0644)
 	putFile(t, filepath.Join(deployNas, "bin/auriga-nas-bootstrap"), "boot", 0755)
-	putFile(t, filepath.Join(deployNas, "bin/runtime-release"), "rr", 0755)
 	// load-images.sh 默认把标记写在 bundle 根（AURIGA_RELEASE_DIR 缺省为 bundle）。
 	writeAdoptMarker(t, filepath.Join(bundle, ".auriga-release"), strings.Repeat("c", 40), images)
 	return data, stackEnv, deployNas, access, images
@@ -151,11 +150,9 @@ func adoptRunningContainers() map[string]string {
 	return map[string]string{
 		"edge":           "cid-edge",
 		"platform":       "cid-platform",
-		"agent":          "cid-agent",
 		"bifrost":        "cid-bifrost",
 		"postgres":       "cid-postgres",
 		"nats":           "cid-nats",
-		"registry":       "cid-registry",
 		"ai-relay":       "cid-relay",
 		"network":        "cid-network",
 		"egress":         "cid-egress",
@@ -220,7 +217,7 @@ func TestAdoptHappyPathHostNoOneclick(t *testing.T) {
 	if err := checkReleaseDir(data, rec); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"deploy-nas/scripts/start.sh", "bin/auriga-nas-bootstrap", "bin/runtime-release", "release.json", "versions.txt", "deploy-nas/.auriga-release", "SHA256SUMS"} {
+	for _, rel := range []string{"deploy-nas/scripts/start.sh", "bin/auriga-nas-bootstrap", "release.json", "versions.txt", "deploy-nas/.auriga-release", "SHA256SUMS"} {
 		if _, err := os.Lstat(filepath.Join(rec.Release, rel)); err != nil {
 			t.Fatalf("发行目录缺 %s：%v", rel, err)
 		}
@@ -256,7 +253,7 @@ func TestAdoptHappyPathHostNoOneclick(t *testing.T) {
 		}
 	}
 	if len(tagged) != len(deployServices) || !strings.HasSuffix(tagged[0], ":r1") {
-		t.Fatalf("应给五个装配镜像打 :r1：%v", tagged)
+		t.Fatalf("应给四个装配镜像打 :r1：%v", tagged)
 	}
 	rc := run.receipt
 	if rc.Release == nil || rc.Release.Seq != 1 || rc.Orchestration != rec.Orchestration || len(rc.Images) != len(adoptImageKeys()) {

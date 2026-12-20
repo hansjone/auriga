@@ -466,6 +466,9 @@ func loadImages(root string) (map[string]string, error) {
 	if err := readJSON(filepath.Join(root, "offline-release.json"), &r); err != nil {
 		return nil, err
 	}
+	if err := validateReleaseImages(r); err != nil {
+		return nil, err
+	}
 	// Keep the original NAS checksums in a regular-file view. Image layers are
 	// hard-linked to avoid copying multi-gigabyte archives during offline load.
 	view, err := nasView(root)
@@ -484,12 +487,21 @@ func loadImages(root string) (map[string]string, error) {
 			images[strings.TrimPrefix(key, "AURIGA_IMAGE_")] = value
 		}
 	}
-	if len(images) != 5 {
+	if len(images) != len(deployServices) {
 		return nil, errors.New("NAS 镜像解析结果不完整")
+	}
+	for _, name := range deployServices {
+		if images[imageKey(name)] == "" {
+			return nil, fmt.Errorf("缺少装配镜像 %s", name)
+		}
 	}
 	for name, entry := range r.Images {
 		if !regexpName.MatchString(name) || entry.Archive != "extra-images/"+name+".tar" || entry.Tag != "auriga/offline-"+name+":"+r.Version {
 			return nil, errors.New("附加镜像元数据无效")
+		}
+		key := strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+		if _, exists := images[key]; exists {
+			return nil, fmt.Errorf("附加镜像 %s 与已有镜像重名", name)
 		}
 		archive := filepath.Join(root, entry.Archive)
 		if err := command(nil, os.Stdout, nil, "docker", "load", "-i", archive); err != nil {
@@ -502,10 +514,10 @@ func loadImages(root string) (map[string]string, error) {
 		if !immutable.MatchString(id) {
 			return nil, errors.New("镜像解析未返回精确本机 ID")
 		}
-		images[strings.ToUpper(strings.ReplaceAll(name, "-", "_"))] = id
+		images[key] = id
 	}
-	for _, name := range []string{"POSTGRES", "NATS", "REGISTRY"} {
-		if images[name] == "" {
+	for _, name := range deployExtraServices {
+		if images[imageKey(name)] == "" {
 			return nil, fmt.Errorf("缺少 %s", name)
 		}
 	}
@@ -660,7 +672,7 @@ func provisionResource(s state) error {
 	if err := readJSON(filepath.Join(root, "resource-roots.json"), &roots); err != nil {
 		return err
 	}
-	if err := ensureAgentResourceTrust(s.Data, roots); err != nil {
+	if err := validateResourceRoots(roots); err != nil {
 		return err
 	}
 	env := filepath.Join(s.Data, "stack.env")

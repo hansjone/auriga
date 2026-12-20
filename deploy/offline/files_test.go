@@ -109,7 +109,7 @@ func TestArchiveRoundTripAndSignature(t *testing.T) {
 }
 
 func TestHealthJudgments(t *testing.T) {
-	good := []byte(`[{"Service":"postgres","State":"running","Health":"healthy"},{"Service":"nats","State":"running"},{"Service":"registry","State":"running"},{"Service":"platform","State":"running","Health":"healthy"},{"Service":"edge","State":"running"},{"Service":"agent","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"},{"Service":"panel-prepare","State":"exited","ExitCode":0}]`)
+	good := []byte(`[{"Service":"postgres","State":"running","Health":"healthy"},{"Service":"nats","State":"running"},{"Service":"platform","State":"running","Health":"healthy"},{"Service":"edge","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"},{"Service":"panel-prepare","State":"exited","ExitCode":0}]`)
 	if err := healthyContainers(good); err != nil {
 		t.Fatal(err)
 	}

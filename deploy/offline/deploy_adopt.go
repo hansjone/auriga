@@ -176,7 +176,7 @@ func parseStackEnvFile(path string) (map[string]string, error) {
 	return out, nil
 }
 
-// adoptImageKeys：参与接管核对的镜像键（装配镜像 + postgres/nats/registry；可选 observability
+// adoptImageKeys：参与接管核对的镜像键（装配镜像 + postgres/nats；可选 observability
 // 的 LOKI/ALLOY 只在 stack.env 声明时核对运行容器，不进 state）。
 func adoptImageKeys() []string {
 	var keys []string
@@ -574,7 +574,7 @@ func verifyRunningImages(ctx context.Context, want, optional map[string]string, 
 
 // adoptRequiredServices：docker-compose.yml 里没有 profile、启动后常驻的服务（一次性的
 // panel-prepare/audit-db-prepare 与 collab-network profile 的 network/network-broker 不在内）。
-var adoptRequiredServices = []string{"postgres", "nats", "registry", "platform", "edge", "agent", "bifrost", "ai-relay", "egress", "panel-renew"}
+var adoptRequiredServices = []string{"postgres", "nats", "platform", "edge", "bifrost", "ai-relay", "egress", "panel-renew"}
 
 func shortID(id string) string {
 	if len(id) > 12 {
@@ -593,7 +593,7 @@ func readAdoptMigrations(data, deployNas string) (map[string]string, error) {
 }
 
 // adoptCommit：从 load-images.sh 写的发行标记（deploy-nas/.auriga-release，或默认位置即
-// bundle 根的 .auriga-release）取提交号；只有标记里五个装配镜像 ID 与核实过的运行镜像全部
+// bundle 根的 .auriga-release）取提交号；只有标记里四个装配镜像 ID 与核实过的运行镜像全部
 // 一致时才采信——deploy.mjs 之类的流程会只换 stack.env 镜像而保留旧 bundle，此时标记的提交
 // 并不是运行镜像的来源，记成它会让之后的快进与 floor 判定用错提交。provenance.json 没有镜像
 // 身份，无法对应运行镜像，不采信。
@@ -658,18 +658,17 @@ func writeAdoptReleaseDir(ctx context.Context, data string, seq int, deployNas, 
 	if err := copyTreeContext(ctx, deployNas, filepath.Join(tmp, "deploy-nas")); err != nil {
 		return fail(err)
 	}
-	for _, name := range []string{"auriga-nas-bootstrap", "runtime-release"} {
-		src := filepath.Join(tmp, "deploy-nas", "bin", name)
-		if _, err := os.Lstat(src); err != nil {
-			continue
-		}
-		dst := filepath.Join(tmp, "bin", name)
+	srcBootstrap := filepath.Join(tmp, "deploy-nas/bin/auriga-nas-bootstrap")
+	if _, err := os.Lstat(srcBootstrap); err == nil {
+		dst := filepath.Join(tmp, "bin/auriga-nas-bootstrap")
 		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 			return fail(err)
 		}
-		if err := copyFileContext(ctx, src, dst, 0755); err != nil {
+		if err := copyFileContext(ctx, srcBootstrap, dst, 0755); err != nil {
 			return fail(err)
 		}
+	} else if !os.IsNotExist(err) {
+		return fail(err)
 	}
 	orch, err := orchestrationDigest(filepath.Join(tmp, "deploy-nas"), siteData, access)
 	if err != nil {

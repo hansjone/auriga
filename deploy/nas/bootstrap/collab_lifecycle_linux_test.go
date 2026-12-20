@@ -31,7 +31,7 @@ func TestNASCollabScriptLifecycle(t *testing.T) {
 	}
 	for _, mode := range []string{"domain", "ip", "proxy"} {
 		t.Run(mode, func(t *testing.T) {
-			_, cfg, err := loadNASAccess("../access-"+mode+".example.json", "192.0.2.138", "192.0.2.128/26", 15000)
+			_, cfg, err := loadNASAccess("../access-"+mode+".example.json", "192.0.2.138", "192.0.2.128/26")
 			if err != nil {
 				t.Fatal(err)
 			}

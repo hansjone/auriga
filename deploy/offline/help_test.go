@@ -22,6 +22,26 @@ func captureHelp(t *testing.T, args []string) (string, bool, error) {
 	return b.String(), done, err
 }
 
+func TestUnknownCommandRejectsHelpBeforeDataAccess(t *testing.T) {
+	const unknown = "未知命令，运行 ./auriga --help"
+	for _, args := range [][]string{
+		{"runtime", "--help"}, {"runtime", "attach"}, {"runtime", "sync-pin"},
+		{"unregistered", "-h"}, {"unregistered", "--data", "invalid"},
+	} {
+		if _, done, err := captureHelp(t, args); done || err != nil {
+			t.Fatalf("unregistered command handled by help: %q", args)
+		}
+		if _, err := dataArgs(args[0], args[1:]); err == nil || err.Error() != unknown {
+			t.Fatalf("dataArgs(%q): %v", args, err)
+		}
+		if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" && os.Geteuid() == 0 && !currentInvocation().Sudo {
+			if err := dispatch(args); err == nil || err.Error() != unknown {
+				t.Fatalf("dispatch(%q): %v", args, err)
+			}
+		}
+	}
+}
+
 func TestTopHelpListsEveryDispatchedCommand(t *testing.T) {
 	src, err := os.ReadFile("main.go")
 	if err != nil {

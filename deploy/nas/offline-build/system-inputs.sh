@@ -2,7 +2,7 @@
 set -eu
 
 if [ "$#" -ne 2 ]; then
-    echo "usage: $0 agent|platform|bifrost|operator ABSOLUTE_EMPTY_INPUT_DIRECTORY" >&2
+    echo "usage: $0 platform|bifrost|operator ABSOLUTE_EMPTY_INPUT_DIRECTORY" >&2
     exit 2
 fi
 service=$1
@@ -41,7 +41,6 @@ collect_debs() {
 }
 
 case "$service" in
-    agent) collect_debs ca-certificates e2fsprogs util-linux xfsprogs ;;
     platform) collect_debs curl openssl ;;
     bifrost)
         apk update

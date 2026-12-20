@@ -12,7 +12,7 @@ import (
 func TestRecoveryEdgeOwnershipAndReadOnlyMount(t *testing.T) {
 	r := &nasRotation{data: "/fixture/data", recipe: "/fixture/recipe"}
 	c := nasRotationContainer{ID: strings.Repeat("a", 64), Name: "/auriga-nas-test-edge"}
-	c.Config.Labels = map[string]string{"com.docker.compose.project": nasRotationProject, "com.docker.compose.service": "edge", "com.docker.compose.project.working_dir": r.recipe, "com.docker.compose.project.config_files": filepath.Join(r.recipe, "docker-compose.yml") + "," + filepath.Join(r.recipe, "managed-identity-compose.yml")}
+	c.Config.Labels = map[string]string{"com.docker.compose.project": nasRotationProject, "com.docker.compose.service": "edge", "com.docker.compose.project.working_dir": r.recipe, "com.docker.compose.project.config_files": filepath.Join(r.recipe, "docker-compose.yml")}
 	c.Mounts = append(c.Mounts, struct {
 		Source, Destination string
 		RW                  bool

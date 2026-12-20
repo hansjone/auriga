@@ -262,11 +262,11 @@ load_stack_env() {
 
 validate_managed_tree() {
   # User workspaces may contain symlinks; only these deployment-owned trees are scanned.
-  for _rel in config secrets join results enrollment bin socket-share internal-tokens network-tokens collab-tokens data data/agent data/postgres data/nats data/registry; do
+  for _rel in config secrets results enrollment bin internal-tokens network-tokens collab-tokens data data/postgres data/nats; do
     _managed="$AURIGA_DATA_ROOT/$_rel"
     [ ! -L "$_managed" ] || die "managed path is a symlink: $_managed"
   done
-  for _rel in config secrets join results enrollment bin socket-share internal-tokens network-tokens; do
+  for _rel in config secrets results enrollment bin internal-tokens network-tokens; do
     _managed="$AURIGA_DATA_ROOT/$_rel"
     [ -d "$_managed" ] || continue
     _links=$(find "$_managed" -type l -print) || die "cannot inspect managed tree: $_managed"
@@ -274,33 +274,23 @@ validate_managed_tree() {
   done
 }
 
-validate_ingress_ancestors() {
+validate_storage_ancestors() {
   [ "${NAS_ALLOW_NONROOT:-}" != "1" ] || return 0
-  _ancestor="$AURIGA_DATA_ROOT/socket-share"
+  _ancestor="$AURIGA_DATA_ROOT"
   while :; do
-    [ -d "$_ancestor" ] && [ ! -L "$_ancestor" ] || die "unsafe ingress ancestor: $_ancestor"
-    _owner=$(stat -c '%u' "$_ancestor") || die "cannot inspect ingress owner"
-    _mode=$(stat -c '%a' "$_ancestor") || die "cannot inspect ingress mode"
-    [ "$_owner" = 0 ] || die "ingress ancestor must be root-owned: $_ancestor"
-    case "$_mode" in ''|*[!0-7]*) die "invalid ingress ancestor mode" ;; esac
+    [ -d "$_ancestor" ] && [ ! -L "$_ancestor" ] || die "unsafe storage ancestor: $_ancestor"
+    _owner=$(stat -c '%u' "$_ancestor") || die "cannot inspect storage owner"
+    _mode=$(stat -c '%a' "$_ancestor") || die "cannot inspect storage mode"
+    [ "$_owner" = 0 ] || die "storage ancestor must be root-owned: $_ancestor"
+    case "$_mode" in ''|*[!0-7]*) die "invalid storage ancestor mode" ;; esac
     if [ "$((0$_mode & 022))" -ne 0 ]; then
       # Root-owned sticky /tmp is allowed only above our private parent.
-      [ "$_ancestor" != "$AURIGA_DATA_ROOT/socket-share" ] && [ "$((0$_mode & 01000))" -ne 0 ] \
-        || die "ingress ancestor is writable by group/others: $_ancestor (choose a private root; do not loosen permissions)"
+      [ "$_ancestor" != "$AURIGA_DATA_ROOT" ] && [ "$((0$_mode & 01000))" -ne 0 ] \
+        || die "storage ancestor is writable by group/others: $_ancestor (choose a private root; do not loosen permissions)"
     fi
     [ "$_ancestor" != / ] || break
     _ancestor=$(dirname -- "$_ancestor")
   done
-}
-
-prepare_socket_parent() {
-  _socket_parent="$AURIGA_DATA_ROOT/socket-share"
-  [ ! -L "$_socket_parent" ] || die "socket-share must not be a symlink"
-  mkdir -p "$_socket_parent"
-  chown_required 0:65532 "$_socket_parent"
-  chmod 0750 "$_socket_parent" || die "chmod socket-share failed"
-  validate_ingress_ancestors
-  # Never precreate/mount the leaf: the agent publishes ingress/ by atomic rename.
 }
 
 # M3: absolute, no .., no //, no /./, depth >= 3, last component auriga-*, no symlinks on path.
@@ -423,30 +413,6 @@ collab_snapshot_required() {
 }
 
 # Identity provisioning is a core dependency even when message rendering fails.
-# Reuse only the byte-exact static installation bound by the activation receipt;
-# never admit a rejected projection or turn message readiness into authentication.
-managed_identity_available() (
-  _identity_source="$AURIGA_DATA_ROOT/config/collab-source"
-  _identity_runtime="$AURIGA_DATA_ROOT/config/collab-runtime"
-  [ -f "$_identity_source/activation.receipt" ] || return 1
-  if [ -f "$_identity_source/msgnet-v2.marker" ]; then
-    "$(bootstrap_binary)" collab-v2 -base "$AURIGA_DATA_ROOT/config/materials" \
-      -out "$_identity_source" -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" -check >&2 || return 1
-  else
-    "$(bootstrap_binary)" collab -base "$AURIGA_DATA_ROOT/config/materials" \
-      -out "$_identity_source" -public-origin "${AURIGA_COLLAB_PUBLIC_ORIGIN:-}" -check >&2 || return 1
-  fi
-  for _identity_dir in "$_identity_runtime" "$_identity_runtime/platform"; do
-    [ -d "$_identity_dir" ] && [ ! -L "$_identity_dir" ] || return 1
-  done
-  [ "$(stat -c '%u:%g:%a' "$_identity_runtime")" = 0:0:700 ] || return 1
-  [ "$(stat -c '%u:%g:%a' "$_identity_runtime/platform")" = 10001:10001:700 ] || return 1
-  _identity_file="$_identity_runtime/platform/managed-network.json"
-  [ -f "$_identity_file" ] && [ ! -L "$_identity_file" ] \
-    && [ "$(stat -c '%u:%g:%a:%h' "$_identity_file")" = 10001:10001:600:1 ] || return 1
-  cmp -s "$_identity_source/network-platform/managed-network.json" "$_identity_file"
-)
-
 collab_is_v2() {
   if [ "${AURIGA_INSTALL_MODE:-host}" = container ] && [ "${NAS_INSTALLER_ACTIVE:-}" != 1 ]; then
     [ "$(sh "$NAS_ROOT/scripts/installer.sh" collab-mode 2>/dev/null || printf 'none')" = v2 ]
@@ -536,8 +502,6 @@ run_compose() (
       *) printf '%s\n' 'message_network=degraded invalid collab renewal flag' >&2
          if collab_snapshot_required "$@"; then return 1; fi ;;
     esac
-  elif managed_identity_available; then
-    set -- -f "$NAS_ROOT/managed-identity-compose.yml" "$@"
   fi
   # shellcheck disable=SC2086
   env AURIGA_DATA_ROOT="$AURIGA_DATA_ROOT" \
@@ -566,10 +530,6 @@ services:
   edge:
     env_file: !override
       - path: '$_yaml_private/edge.env'
-        required: true
-  agent:
-    env_file: !override
-      - path: '$_yaml_private/agent.env'
         required: true
   audit-db-prepare:
     env_file: !override
@@ -629,11 +589,6 @@ EOF
          esac
        done ;;
     *) die 'invalid privileged collab Compose decision' ;;
-  esac
-  case "$(cat "$_private/managed.identity.enabled")" in
-    1) if [ "$_collab" = 0 ]; then set -- -f "$NAS_ROOT/managed-identity-compose.yml" "$@"; fi ;;
-    0) ;;
-    *) die 'invalid privileged managed identity decision' ;;
   esac
   if [ "$_collab" = 1 ]; then
     case "${AURIGA_COLLAB_RENEW_ENABLED:-false}" in
@@ -807,8 +762,6 @@ validate_nas_access() {
   "$_boot" -validate-access -access-file "$AURIGA_ACCESS_FILE" \
     -edge-peer-ip "${AURIGA_INTERNAL_EDGE_IP:?}" -internal-subnet "${AURIGA_INTERNAL_SUBNET:?}" \
     -lan-ip "${AURIGA_EDGE_LAN_IP:?}" -lan-subnet "${AURIGA_LAN_SUBNET:?}" \
-    -registry-port "${AURIGA_HOST_PUBLISH_REGISTRY:-15000}" \
-    -instance-max-memory-mb "${AURIGA_INSTANCE_MAX_MEMORY_MB-512}" \
     -https-cert-file "${AURIGA_HTTPS_CERT_FILE-}" -https-key-file "${AURIGA_HTTPS_KEY_FILE-}"
 }
 
@@ -823,8 +776,6 @@ bootstrap_nas_materials() {
   (umask 022; "$_boot" -out "$AURIGA_DATA_ROOT/config/materials" -access-file "$AURIGA_ACCESS_FILE" \
     -edge-peer-ip "${AURIGA_INTERNAL_EDGE_IP:?}" -internal-subnet "${AURIGA_INTERNAL_SUBNET:?}" \
     -lan-ip "${AURIGA_EDGE_LAN_IP:?}" -lan-subnet "${AURIGA_LAN_SUBNET:?}" \
-    -registry-port "${AURIGA_HOST_PUBLISH_REGISTRY:-15000}" \
-    -instance-max-memory-mb "${AURIGA_INSTANCE_MAX_MEMORY_MB-512}" \
     -https-cert-file "${AURIGA_HTTPS_CERT_FILE-}" -https-key-file "${AURIGA_HTTPS_KEY_FILE-}")
 }
 

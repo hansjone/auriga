@@ -45,12 +45,12 @@ fi
 probe platform 10001:10001 65532 \
   access:public:config/materials/access.json platform-config:public:config/materials/platform-access.yaml \
   healthcheck:public:config/materials/iam-healthcheck.sh installation:installation:config/materials/iam-installation \
-  pki:platform-pki:config/materials/pki "templates:tree:config/materials/templates" \
-  "runtime-keys:tree:config/materials/runtime-keys" tokens:tokens:internal-tokens enrollment:dir:enrollment "$@"
+  pki:platform-pki:config/materials/pki \
+  tokens:tokens:internal-tokens enrollment:dir:enrollment "$@"
 probe edge 65532:65532 none \
   access:public:config/materials/access.json edge-config:public:config/materials/edge.config.json \
   identity-signing:secret:config/pki-edge/identity-signing-keys.json pki:edge-pki:config/pki-edge \
-  tokens:tokens:internal-tokens ingress:dir:socket-share
+  tokens:tokens:internal-tokens
 probe nats 65532:65532 none nats-config:secret:config/nats/nats.conf data:dir:data/nats
 # The official root entrypoint prepares empty PGDATA before dropping to uid999.
 # Classify only an actually listable/traversable empty directory (hidden entries
@@ -64,13 +64,4 @@ case "$postgres_entrypoint" in
     probe postgres 999:999 none init-sql:secret:config/postgres/init.sql ;;
   *) probe postgres 999:999 none init-sql:secret:config/postgres/init.sql data:dir:data/postgres ;;
 esac
-probe agent 0:0 none \
-  access:public:config/materials/access.json identity-public:public:config/materials/identity-keys.json \
-  "policy:public:config/materials/agent-policy.yaml" "proofs:tree:config/materials/runtime-proofs" \
-  join:join:join data:dir:data/agent ingress:dir:socket-share
-# Registry has no Compose user override. Refuse an unexpected image identity
-# instead of silently checking a different uid (the packaged registry runs root).
-registry_user=$(docker image inspect --format '{{.Config.User}}' "${AURIGA_IMAGE_REGISTRY:?}")
-case "$registry_user" in ''|0|0:0|root|root:root) ;; *) die 'mount-access registry image identity differs from packaged root identity' ;; esac
-probe registry 0:0 none data:dir:data/registry
 info 'SERVICE-MOUNT-ACCESS-PASSED (read/traverse only; no write or ACL repair)'

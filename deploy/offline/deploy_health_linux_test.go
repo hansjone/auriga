@@ -14,7 +14,7 @@ import (
 func writeDeployHealthFixture(t *testing.T, s state, failedCore bool) {
 	t.Helper()
 	var records []map[string]any
-	for _, name := range []string{"postgres", "nats", "registry", "platform", "edge", "agent", "bifrost", "egress"} {
+	for _, name := range []string{"postgres", "nats", "platform", "edge", "bifrost", "egress"} {
 		status := "running"
 		if failedCore && name == "platform" {
 			status = "exited"
@@ -86,7 +86,7 @@ func TestDeployHealthNormalWithoutCollab(t *testing.T) {
 
 func TestDeployHealthMessageServiceScope(t *testing.T) {
 	var core []map[string]string
-	for _, name := range []string{"postgres", "nats", "registry", "platform", "edge", "agent", "bifrost", "egress"} {
+	for _, name := range []string{"postgres", "nats", "platform", "edge", "bifrost", "egress"} {
 		core = append(core, map[string]string{"Service": name, "State": "running"})
 	}
 	for _, name := range []string{"collab", "network", "network-broker", "collab-db", "network-projector", "collab-renew", "network-other", "edge"} {

@@ -264,12 +264,11 @@ type siteOps struct {
 var defaultSiteOps = siteOps{nas: nas, health: waitDeployHealthyFor, smoke: runDeploySmoke, stopWriters: stopDataWriters, compose: compose, collabNetwork: startCollabNetworkOffline}
 
 // dataWriterServices：按镜像列出会写库或改写数据目录的 compose 服务（docker-compose.yml、
-// collab-compose.yml）。postgres、collab-db、nats、registry 不在内：读迁移版本要用 postgres，
+// collab-compose.yml）。postgres、collab-db、nats 不在内：读迁移版本要用 postgres，
 // 它们的镜像由配方固定 digest，不随源码变化。
 var dataWriterServices = map[string][]string{
 	"PLATFORM": {"platform", "collab", "collab-renew"},
 	"EDGE":     {"edge", "panel-prepare", "panel-renew", "ai-relay", "network-broker", "network", "egress"},
-	"AGENT":    {"agent"},
 	"BIFROST":  {"bifrost"},
 }
 

@@ -41,12 +41,6 @@ if ! sh "$NAS_ROOT/scripts/render-collab.sh"; then
   printf '%s\n' 'message_network=degraded configuration_failed; continuing core startup without message projections' >&2
 fi
 
-if [ "${AURIGA_INSTALL_MODE:-host}" = container ]; then
-  sh "$NAS_ROOT/scripts/installer.sh" prepare-socket
-else
-  prepare_socket_parent
-fi
-
 if project_is_running; then
   info "project already running — compose up -d is idempotent"
 fi
@@ -58,11 +52,6 @@ run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" exec -T postgres psql -U au
 info "starting project $AURIGA_NAS_PROJECT (no build, no pull)"
 # Fail closed, including when Compose does not support --pull never.
 run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --no-build --pull never
-
-# Compose may replace edge while leaving an unchanged agent running. Its old
-# instance-network endpoints disappear with that edge. Agent startup recovers
-# only its verified instance bridges, preserving the existing DSH processes.
-run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" restart --no-deps agent
 
 # Messages are an optional availability domain. Their PG/state/key checks never
 # authorize a core login/model service or weaken the network signature guards.

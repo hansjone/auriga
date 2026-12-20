@@ -37,11 +37,9 @@ const (
 var imageComposeServices = map[string][]string{
 	"EDGE":     {"panel-prepare", "panel-renew", "ai-relay", "edge", "network-broker", "network", "egress"},
 	"PLATFORM": {"platform"},
-	"AGENT":    {"agent"},
 	"BIFROST":  {"bifrost"},
 	"POSTGRES": {"postgres", "audit-db-prepare"},
 	"NATS":     {"nats"},
-	"REGISTRY": {"registry"},
 	"LOKI":     {"loki"},
 	"ALLOY":    {"alloy-prepare", "alloy"},
 }
@@ -59,7 +57,7 @@ var collabOverlayImageServices = map[string]string{
 // 全部解析：除主 compose 与 collab overlay 外，其余文件不得引入 AURIGA 镜像插值。
 var composeCrossCheckFiles = []string{
 	"docker-compose.yml", "oneclick-compose.yml", "resource-downgrade-compose.yml",
-	"managed-identity-compose.yml", "collab-compose.yml", "collab-v2-compose.yml", "collab-tls-compose.yml",
+	"collab-compose.yml", "collab-v2-compose.yml", "collab-tls-compose.yml",
 }
 
 // edgeContainerRecreate：只换容器时重建的 edge 侧服务（跳过 panel-prepare 与 network-broker；
@@ -262,7 +260,7 @@ func digestDeployNas(root string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// digestBins：deploy-nas/bin 下的程序（auriga-nas-bootstrap、runtime-release；render 会调用）。
+// digestBins：deploy-nas/bin 下的程序（auriga-nas-bootstrap；render 会调用）。
 func digestBins(root string) (string, error) {
 	entries, err := os.ReadDir(root)
 	if os.IsNotExist(err) {
@@ -350,7 +348,7 @@ type switchPlan struct {
 	BrokerImage string
 	// MixedBroker：network-broker 运行的镜像与本条 edge 镜像不同（收据写混合版本）。
 	MixedBroker bool
-	Recreate    []string // 将 force-recreate 的服务（不含 agent restart / collab 脚本）
+	Recreate    []string // 将 force-recreate 的服务（不含 collab 脚本）
 }
 
 func collabSourcePresent(data string) bool {
@@ -423,7 +421,6 @@ func planSwitchWith(prev, rec *deployRecord, orch, data string) switchPlan {
 	p.Edge = changed["EDGE"]
 	p.Platform = changed["PLATFORM"]
 	operatorChanged := changed["OPERATOR"]
-	agentChanged := changed["AGENT"]
 	bifrostChanged := changed["BIFROST"]
 
 	// broker 程序摘要：用 2c 的产物输入指纹（输入不变则产物不变；输入变了保守按产物变处理）。
@@ -446,8 +443,8 @@ func planSwitchWith(prev, rec *deployRecord, orch, data string) switchPlan {
 		if prev != nil && prev.Orchestration == "" {
 			p.Reason = "上一版没有编排摘要记录（2d 之前的历史或签名包），按编排变化处理"
 		}
-	case agentChanged || bifrostChanged:
-		p.Mode, p.Reason = switchModeFull, "agent 或 bifrost 镜像变化"
+	case bifrostChanged:
+		p.Mode, p.Reason = switchModeFull, "bifrost 镜像变化"
 	case p.Edge && brokerChanged:
 		p.Mode, p.Reason = switchModeFull, "edge 镜像变化且 auriga-network-broker 产物指纹也变（或无法证明未变）"
 	case !p.Edge && !p.Platform && operatorChanged && !anyOtherChanged(changed, "OPERATOR"):
@@ -509,7 +506,7 @@ func onlyEdgePlatformOperator(changed map[string]bool) bool {
 		switch k {
 		case "EDGE", "PLATFORM", "OPERATOR":
 		default:
-			// postgres/nats/registry 配方固定，正常不应变；若变了走完整启动
+			// postgres/nats 配方固定，正常不应变；若变了走完整启动
 			return false
 		}
 	}
@@ -601,8 +598,8 @@ func startRecordWithReceipt(ops siteOps, s *state, r *deployRecord, timeout time
 }
 
 // recreateContainers：只换容器。compose 一律 --no-deps（不拉起、不重建依赖，尤其 network-broker）、
-// --no-build --pull never；stack.env 已在 startRecord 写好新镜像。之后照 start.sh：重启 agent 恢复
-// 实例网络端点；collab-source 存在时以离线模式运行 start-collab-network.sh（失败不影响核心，同 start.sh 的 `|| :`）。
+// --no-build --pull never；stack.env 已在 startRecord 写好新镜像。按照 start.sh，
+// collab-source 存在时以离线模式运行 start-collab-network.sh（失败不影响核心，同 start.sh 的 `|| :`）。
 func recreateContainers(ops siteOps, s state, plan switchPlan, timeout time.Duration) error {
 	c := ops.siteCompose()
 	var discard bytes.Buffer
@@ -634,10 +631,6 @@ func recreateContainers(ops siteOps, s state, plan switchPlan, timeout time.Dura
 	}
 	if err := up(rest...); err != nil {
 		return err
-	}
-	// start.sh：Compose 换掉 edge 后旧的实例网络端点随之消失；重启 agent 只恢复已核验的实例桥。
-	if err := c(s, &discard, "restart", "--no-deps", "agent"); err != nil {
-		return fmt.Errorf("重启 agent 失败：%w", err)
 	}
 	if plan.HasCollab {
 		if err := ops.siteCollabNetwork()(s); err != nil {

@@ -50,7 +50,7 @@ func nasRotationTestFixture(t *testing.T, mode string) *nasRotationFixture {
 	if os.Geteuid() != 0 {
 		t.Skip("NAS controller fixture requires Linux root")
 	}
-	_, cfg, e := loadNASAccess("../access-"+mode+".example.json", "192.0.2.138", "192.0.2.128/26", 15000)
+	_, cfg, e := loadNASAccess("../access-"+mode+".example.json", "192.0.2.138", "192.0.2.128/26")
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -15,14 +15,16 @@ func TestReviewSiteSignedUpgradeAndHealthyArchiveWarning(t *testing.T) {
 	base := t.TempDir()
 	data := filepath.Join(base, "auriga-data")
 	meta := data + ".oneclick"
+	writeGateProgram(t, filepath.Join(base, "docker"), "test \"$1\" = load && test \"$2\" = -i && test -f \"$3\"\n")
+	t.Setenv("PATH", base+":"+os.Getenv("PATH"))
 	if err := os.MkdirAll(data, 0755); err != nil {
 		t.Fatal(err)
 	}
 	s := state{Data: data, Package: filepath.Join(meta, "release"), Access: filepath.Join(meta, "access.json")}
-	healthy := `[{"Service":"postgres","State":"running"},{"Service":"nats","State":"running"},{"Service":"registry","State":"running"},{"Service":"platform","State":"running"},{"Service":"edge","State":"running"},{"Service":"agent","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"}]`
+	healthy := `[{"Service":"postgres","State":"running"},{"Service":"nats","State":"running"},{"Service":"platform","State":"running"},{"Service":"edge","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"}]`
 	makeRelease := func(root, version string, archiveFailure bool) {
 		t.Helper()
-		for _, dir := range []string{"images", "deploy-nas/scripts"} {
+		for _, dir := range []string{"images", "deploy-nas/scripts", "deploy-nas/bin", "extra-images"} {
 			if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
 				t.Fatal(err)
 			}
@@ -34,7 +36,7 @@ func TestReviewSiteSignedUpgradeAndHealthyArchiveWarning(t *testing.T) {
 		compose += "printf '%s\\n' '" + healthy + "'\n"
 		id := "sha256:" + strings.Repeat("a", 64)
 		load := ""
-		for _, name := range []string{"POSTGRES", "NATS", "REGISTRY", "PLATFORM", "EDGE"} {
+		for _, name := range []string{"PLATFORM", "EDGE", "BIFROST", "OPERATOR"} {
 			load += "echo AURIGA_IMAGE_" + name + "=" + id + "\n"
 		}
 		for name, body := range map[string]string{"stop.sh": "exit 0", "start.sh": "exit 0", "render.sh": "exit 0", "preflight.sh": "exit 0", "oneclick-compose.sh": compose, "load-images.sh": load} {
@@ -47,9 +49,24 @@ func TestReviewSiteSignedUpgradeAndHealthyArchiveWarning(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := jsonFile(filepath.Join(root, "offline-release.json"), release{Schema: 1, Version: version}, 0644); err != nil {
+		writeGateProgram(t, filepath.Join(root, "deploy-nas/bin/auriga-nas-bootstrap"), "test \"$1\" = image-extra-resolve\necho "+id+"\n")
+		extras := map[string]image{}
+		for _, name := range []string{"postgres", "nats"} {
+			entry := image{Ref: id, Archive: "extra-images/" + name + ".tar", Tag: "auriga/offline-" + name + ":" + version}
+			if err := os.WriteFile(filepath.Join(root, entry.Archive), []byte("layer"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			extras[name] = entry
+		}
+		if err := jsonFile(filepath.Join(root, "offline-release.json"), release{Schema: 1, Version: version, Images: extras}, 0644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	bad := filepath.Join(t.TempDir(), "wrong-images")
+	makeRelease(bad, "1.0", false)
+	writeGateProgram(t, filepath.Join(bad, "deploy-nas/scripts/load-images.sh"), "for key in PLATFORM EDGE BIFROST UNKNOWN; do echo AURIGA_IMAGE_$key=sha256:"+strings.Repeat("b", 64)+"; done\n")
+	if _, err := loadImages(bad); err == nil || !strings.Contains(err.Error(), "operator") {
+		t.Fatalf("应拒绝数量正确但缺少 operator 的清单，得到 %v", err)
 	}
 	makeRelease(s.Package, "1.0", false)
 	issuer, public := testSigningKeys(t)
@@ -300,7 +317,7 @@ func TestColdBackupAndRollbackRestoreDatabaseAndKeys(t *testing.T) {
 		}
 	}
 	for name, body := range map[string]string{"stop.sh": "exit 0", "start.sh": "exit 0", "oneclick-compose.sh": `if [ "$1" = config ]; then echo '{"volumes":{}}'; exit 0; fi
-printf '%s\n' '[{"Service":"postgres","State":"running"},{"Service":"nats","State":"running"},{"Service":"registry","State":"running"},{"Service":"platform","State":"running"},{"Service":"edge","State":"running"},{"Service":"agent","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"}]'`} {
+printf '%s\n' '[{"Service":"postgres","State":"running"},{"Service":"nats","State":"running"},{"Service":"platform","State":"running"},{"Service":"edge","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"}]'`} {
 		if err := os.WriteFile(filepath.Join(scripts, name), []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
 			t.Fatal(err)
 		}

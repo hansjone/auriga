@@ -7,8 +7,8 @@ load_stack_env >&2
 require_root_or_capable_chown
 if [ -e "$(marker_path)" ] || [ "${1:-}" != init ]; then
   [ "$(stat -c '%u:%g:%a' "$AURIGA_DATA_ROOT")" = 0:0:755 ] || die 'invalid existing data root metadata; refusing repair'
-  if [ -d "$AURIGA_DATA_ROOT/socket-share" ]; then validate_ingress_ancestors; fi
-  for _record in platform:10001:10001 edge:65532:65532 agent:0:0; do
+  validate_storage_ancestors
+  for _record in platform:10001:10001 edge:65532:65532; do
     _name=${_record%%:*}; _owner=${_record#*:}
     _file="$AURIGA_DATA_ROOT/config/$_name.env"
     [ -f "$_file" ] && [ ! -L "$_file" ] && [ "$(stat -c '%u:%g:%a:%h' "$_file")" = "$_owner:600:1" ] \
@@ -99,18 +99,15 @@ case "${1:-}" in
   render) exec sh "$NAS_ROOT/scripts/render.sh" ;;
   render-core) exec sh "$NAS_ROOT/scripts/render.sh" --core-only ;;
   render-collab) exec sh "$NAS_ROOT/scripts/render-collab.sh" ;;
-  prepare-socket) prepare_socket_parent ;;
   check)
     [ -f "$(marker_path)" ] || die 'not initialized'
     [ "$(stat -c '%u:%g:%a' "$AURIGA_DATA_ROOT")" = 0:0:755 ] || die 'invalid existing data root metadata; refusing repair'
-    bootstrap_nas_materials
-    validate_ingress_ancestors ;;
+    bootstrap_nas_materials ;;
   export-env)
     # The host operator cannot traverse root's private collab source. Export a
     # checked decision alongside the already protected env stream, never keys.
     _collab=0
     _collab_v2=0
-    _managed_identity=0
     _rotation=
     _rotation_available=1
     _source="$AURIGA_DATA_ROOT/config/collab-source"
@@ -119,7 +116,6 @@ case "${1:-}" in
     # Consumers still require available=1; failed material never enables an overlay.
     if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" = 1 ]; then
       _rotation_available=0
-      if managed_identity_available; then _managed_identity=1; fi
     elif [ -e "$_source" ] || [ -L "$_source" ] || [ -e "$_source.pending" ]; then
       if [ "$_collab_v2" = 1 ]; then
         if "$(bootstrap_binary)" collab-v2 -base "$AURIGA_DATA_ROOT/config/materials" \
@@ -152,7 +148,6 @@ case "${1:-}" in
     chmod 0600 "$_export/cloud-agents.path"
     printf '%s\n' "$_collab" >"$_export/collab.enabled"
     printf '%s\n' "$_collab_v2" >"$_export/collab.v2"
-    printf '%s\n' "$_managed_identity" >"$_export/managed.identity.enabled"
     _bifrost=0
     if [ -e "$AURIGA_DATA_ROOT/config/materials-upgrades" ] || [ -L "$AURIGA_DATA_ROOT/config/materials-upgrades" ]; then
       materials_upgrade check >&2
@@ -160,11 +155,10 @@ case "${1:-}" in
     fi
     printf '%s\n' "$_bifrost" >"$_export/bifrost.enabled"
     chmod 0600 "$_export/collab.enabled" "$_export/collab.v2"
-    chmod 0600 "$_export/managed.identity.enabled"
     printf '%s' "$_rotation" >"$_export/collab.rotation.path"
     printf '%s' "$_rotation_available" >"$_export/collab.rotation.available"
     chmod 0600 "$_export/collab.rotation.path" "$_export/collab.rotation.available"
-    tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env agent.env audit-db.env bifrost-audit.env \
-      -C "$_export" collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled cloud-agents.path ;;
+    tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env audit-db.env bifrost-audit.env \
+      -C "$_export" collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled cloud-agents.path ;;
   *) die 'unsupported installer operation' ;;
 esac

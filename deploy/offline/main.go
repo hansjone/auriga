@@ -214,6 +214,13 @@ func newUpgradeFlags() (*flag.FlagSet, *string, *bool) {
 }
 
 func dataArgs(cmd string, args []string) (string, error) {
+	// flag.Parse renders a successful --help for any name, so only
+	// registered state commands may construct this flag set.
+	switch cmd {
+	case "doctor", "backup", "status", "logs", "stop":
+	default:
+		return "", errors.New("未知命令，运行 ./auriga --help")
+	}
 	f := flags(cmd)
 	data := f.String("data", "/srv/auriga", "")
 	if err := f.Parse(args); err != nil {

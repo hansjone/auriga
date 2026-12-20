@@ -62,15 +62,13 @@ func buildImageRefs(r release) (map[string]string, error) {
 			return nil, fmt.Errorf("缺少固定摘要的构建工具镜像 %s", name)
 		}
 	}
-	for _, name := range []string{"platform", "edge", "agent", "bifrost", "operator"} {
+	for _, name := range deployServices {
 		if !immutable.MatchString(r.Build.Bases[name]) {
 			return nil, fmt.Errorf("缺少固定摘要的构建基础镜像 %s", name)
 		}
 	}
-	for _, name := range []string{"postgres", "nats", "registry"} {
-		if !immutable.MatchString(r.Images[name].Ref) {
-			return nil, fmt.Errorf("缺少固定摘要的服务镜像 %s", name)
-		}
+	if err := validateReleaseImages(r); err != nil {
+		return nil, err
 	}
 	refs := map[string]string{}
 	for name, entry := range r.Images {
@@ -471,8 +469,28 @@ func devkitSingleContext(ctx context.Context, args []string) error {
 	return os.WriteFile(*out+".sha256", []byte(hash+"\n"), 0644)
 }
 
-func loadDevkitImagesContext(ctx context.Context, root string, kit devkitManifest, boot string) (release, error) {
+// Only the platform roles are loaded into Docker. Validate the complete
+// manifest first, including independent DSH build inputs.
+func platformKitImages(kit devkitManifest) ([]kitImage, error) {
 	if err := validateDevkit(kit); err != nil {
+		return nil, err
+	}
+	roles := recipeImageRoles()
+	images := make([]kitImage, 0, len(roles))
+	for _, entry := range kit.Images {
+		if containsString(roles, entry.Role) {
+			images = append(images, entry)
+		}
+	}
+	if len(images) != len(roles) {
+		return nil, errors.New("套件缺少平台镜像")
+	}
+	return images, nil
+}
+
+func loadDevkitImagesContext(ctx context.Context, root string, kit devkitManifest, boot string) (release, error) {
+	images, err := platformKitImages(kit)
+	if err != nil {
 		return release{}, err
 	}
 	raw, err := json.Marshal(kit.Release)
@@ -483,7 +501,7 @@ func loadDevkitImagesContext(ctx context.Context, root string, kit devkitManifes
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return r, err
 	}
-	for _, entry := range kit.Images {
+	for _, entry := range images {
 		file := filepath.Join(root, "cache", entry.File)
 		if err := commandContext(ctx, nil, os.Stdout, nil, "docker", "load", "-i", file); err != nil {
 			return r, err

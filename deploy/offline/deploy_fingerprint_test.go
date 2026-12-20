@@ -74,14 +74,14 @@ func TestGoProgramsMatchGoInputsScript(t *testing.T) {
 }
 
 func TestParseGoDeps(t *testing.T) {
-	m, err := parseGoDeps([]byte("auriga-agent /source/infra/agent\r\nauriga-agent /usr/local/go/src/fmt\n\nbifrost /source/infra/ai-gateway/cmd/relay-backend\n"))
+	m, err := parseGoDeps([]byte("auriga-edge /source/infra/edge\r\nauriga-edge /usr/local/go/src/fmt\n\nbifrost /source/infra/ai-gateway/cmd/relay-backend\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m["auriga-agent"]) != 2 || len(m["bifrost"]) != 1 {
+	if len(m["auriga-edge"]) != 2 || len(m["bifrost"]) != 1 {
 		t.Fatalf("解析结果不对：%v", m)
 	}
-	for _, bad := range []string{"", "auriga-agent", "auriga-agent relative/dir", "auriga-agent [] /x"} {
+	for _, bad := range []string{"", "auriga-edge", "auriga-edge relative/dir", "auriga-edge [] /x"} {
 		if _, err := parseGoDeps([]byte(bad)); err == nil {
 			t.Fatalf("无效输出 %q 应被拒绝", bad)
 		}
@@ -96,7 +96,7 @@ func TestRunGoDepsInvocation(t *testing.T) {
 		for i, a := range r.Args {
 			if a == "--mount" && strings.HasSuffix(r.Args[i+1], ",dst=/output") {
 				dir := strings.TrimSuffix(strings.TrimPrefix(r.Args[i+1], "type=bind,src="), ",dst=/output")
-				return "", os.WriteFile(filepath.Join(dir, "deps.txt"), []byte("auriga-agent /source/infra/agent\n"), 0644)
+				return "", os.WriteFile(filepath.Join(dir, "deps.txt"), []byte("auriga-edge /source/infra/edge\n"), 0644)
 			}
 		}
 		return "", nil
@@ -105,7 +105,7 @@ func TestRunGoDepsInvocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m["auriga-agent"]) != 1 {
+	if len(m["auriga-edge"]) != 1 {
 		t.Fatalf("结果不对：%v", m)
 	}
 	joined := strings.Join(seen, " ")
@@ -130,38 +130,33 @@ func fingerprintFixture(t *testing.T) (string, fingerprintContext) {
 	putFile(t, filepath.Join(src, "pom.xml"), "<project/>\n", 0644)
 	putFile(t, filepath.Join(src, "go.mod"), "module example\n", 0644)
 	putFile(t, filepath.Join(src, "deploy/nas/test/admin-bootstrap-requirements.txt"), "requests==1\n", 0644)
-	putFile(t, filepath.Join(src, "pkg/agent/main.go"), "package main\n", 0644)
+	putFile(t, filepath.Join(src, "pkg/edge/main.go"), "package main\n", 0644)
 	putFile(t, filepath.Join(src, "pkg/bifrost/main.go"), "package main\n", 0644)
 	putFile(t, filepath.Join(src, "pkg/shared/lib.go"), "package shared\n", 0644)
 	putFile(t, filepath.Join(src, "pkg/shared/static/embedded.txt"), "v1\n", 0644)
 	putFile(t, filepath.Join(src, "pkg/boot/main.go"), "package main\n", 0644)
-	putFile(t, filepath.Join(src, "pkg/rr/main.go"), "package main\n", 0644)
 
 	services := &siteServices{
 		Schema: 1,
 		Images: map[string]siteImage{
-			"agent":                {Artifacts: []string{"auriga-agent"}},
 			"bifrost":              {Artifacts: []string{"bifrost"}},
-			"edge":                 {Artifacts: []string{"web"}},
+			"edge":                 {Artifacts: []string{"web", "auriga-edge"}},
 			"platform":             {Artifacts: []string{"platform.jar"}},
 			"operator":             {Artifacts: []string{"operator-runtime"}},
 			"auriga-nas-bootstrap": {Pseudo: true, Artifacts: []string{"auriga-nas-bootstrap"}},
-			"runtime-release":      {Pseudo: true, Artifacts: []string{"runtime-release"}},
 		},
 		Artifacts: map[string]siteArtifact{
-			"auriga-agent":         {InputSets: []string{"go-auriga-agent", "go-mod-files", "deps-go", "tool-go"}},
+			"auriga-edge":          {InputSets: []string{"go-auriga-edge", "go-mod-files", "deps-go", "tool-go"}},
 			"bifrost":              {InputSets: []string{"go-bifrost", "go-mod-files", "deps-go", "tool-go"}},
 			"web":                  {InputSets: []string{"web-pack", "deps-web", "tool-web"}},
 			"platform.jar":         {InputSets: []string{"java-pack", "deps-java", "tool-java"}},
 			"operator-runtime":     {InputSets: []string{"deps-python", "assemble-operator"}},
 			"auriga-nas-bootstrap": {InputSets: []string{"go-bootstrap", "go-mod-files"}},
-			"runtime-release":      {InputSets: []string{"go-runtime", "go-mod-files"}},
 		},
 		InputSets: map[string]siteInputSet{
-			"go-auriga-agent":   {Kind: "go-program", Program: "auriga-agent"},
+			"go-auriga-edge":    {Kind: "go-program", Program: "auriga-edge"},
 			"go-bifrost":        {Kind: "go-program", Program: "bifrost"},
 			"go-bootstrap":      {Kind: "go-program", Program: "auriga-nas-bootstrap"},
-			"go-runtime":        {Kind: "go-program", Program: "runtime-release"},
 			"go-mod-files":      {Kind: "go-mod-files"},
 			"web-pack":          {Kind: "pack-list", File: "deploy/site/input-sets/web-pack.list"},
 			"java-pack":         {Kind: "pack-list", File: "deploy/site/input-sets/java-pack.list"},
@@ -190,11 +185,10 @@ func fingerprintFixture(t *testing.T) (string, fingerprintContext) {
 		},
 	}
 	goDeps := map[string][]string{
-		// 共享包 pkg/shared 只被 agent 编译；GOROOT 与模块缓存目录不进源码指纹。
-		"auriga-agent":         {"/source/pkg/agent", "/source/pkg/shared", "/usr/local/go/src/fmt", "/tmp/modules/github.com/x/y@v1"},
+		// 共享包 pkg/shared 只被 edge 编译；GOROOT 与模块缓存目录不进源码指纹。
+		"auriga-edge":          {"/source/pkg/edge", "/source/pkg/shared", "/usr/local/go/src/fmt", "/tmp/modules/github.com/x/y@v1"},
 		"bifrost":              {"/source/pkg/bifrost"},
 		"auriga-nas-bootstrap": {"/source/pkg/boot"},
-		"runtime-release":      {"/source/pkg/rr"},
 	}
 	return src, fingerprintContext{
 		Source: src, Services: services, Recipe: recipe, GoDeps: goDeps,
@@ -245,21 +239,21 @@ func TestFingerprintStableAndScoped(t *testing.T) {
 	putFile(t, filepath.Join(src, "web/node_modules/x/index.js"), "changed\n", 0644)
 	expect("node_modules 与打包脚本一样排除")
 	putFile(t, filepath.Join(src, "pkg/shared/lib.go"), "package shared\n// v2\n", 0644)
-	expect("改 agent 依赖的源码树内包", "auriga-agent")
+	expect("改 edge 依赖的源码树内包", "auriga-edge")
 	putFile(t, filepath.Join(src, "pkg/shared/static/embedded.txt"), "v2\n", 0644)
-	expect("改包目录下的嵌入文件", "auriga-agent")
+	expect("改包目录下的嵌入文件", "auriga-edge")
 	putFile(t, filepath.Join(src, "pkg/boot/main.go"), "package main\n// changed\n", 0644)
 	expect("伪服务源码", "auriga-nas-bootstrap")
 	putFile(t, filepath.Join(src, "go.mod"), "module example\n\ngo 1.27\n", 0644)
-	expect("go.mod 影响全部 Go 产物", "auriga-agent", "bifrost", "auriga-nas-bootstrap", "runtime-release")
+	expect("go.mod 影响全部 Go 产物", "auriga-edge", "bifrost", "auriga-nas-bootstrap")
 	putFile(t, filepath.Join(src, "deploy/nas/offline-build/go-inputs.sh"), "#!/bin/sh\n# go -ldflags\n", 0755)
-	expect("Go 构建脚本", "auriga-agent", "bifrost")
+	expect("Go 构建脚本", "auriga-edge", "bifrost")
 	putFile(t, filepath.Join(src, "deploy/nas/offline-build/java-inputs.sh"), "#!/bin/sh\n# java v2\n", 0755)
 	expect("Java 构建脚本", "platform.jar")
 	fc.Locks["web"] = "w2"
 	expect("Web 依赖锁摘要", "web")
 	fc.Tools = map[string]string{"tool-go": "golang@sha256:" + strings.Repeat("e", 64), "tool-web": fc.Recipe.Images["tool-web"], "tool-java": fc.Recipe.Images["tool-java"]}
-	expect("Go 工具镜像", "auriga-agent", "bifrost")
+	expect("Go 工具镜像", "auriga-edge", "bifrost")
 	putFile(t, filepath.Join(src, "deploy/nas/test/admin-bootstrap-requirements.txt"), "requests==2\n", 0644)
 	expect("operator 装配源文件", "operator-runtime")
 	fc.Locks["python"] = "p2"
@@ -281,7 +275,7 @@ func TestFingerprintGoDepsErrorsAndDryRun(t *testing.T) {
 	real := fingerprintsOf(t, fc)
 	fc.GoDeps = nil
 	dry := fingerprintsOf(t, fc)
-	for _, a := range []string{"auriga-agent", "bifrost", "auriga-nas-bootstrap", "runtime-release"} {
+	for _, a := range []string{"auriga-edge", "bifrost", "auriga-nas-bootstrap"} {
 		if dry[a] == real[a] {
 			t.Fatalf("--dry-run 未展开 Go 依赖时 %s 不能显示为未变", a)
 		}
@@ -312,23 +306,23 @@ func TestExpandSelectedServicesSharedInput(t *testing.T) {
 		Images: map[string]siteImage{
 			"edge":     {Artifacts: []string{"web"}},
 			"platform": {Artifacts: []string{"platform.jar"}},
-			"agent":    {Artifacts: []string{"auriga-agent"}},
+			"bifrost":  {Artifacts: []string{"bifrost"}},
 		},
 		Artifacts: map[string]siteArtifact{
 			"web":          {InputSets: []string{"shared", "web-only"}},
 			"platform.jar": {InputSets: []string{"java-only"}},
-			"auriga-agent": {InputSets: []string{"shared", "agent-only"}},
+			"bifrost":      {InputSets: []string{"shared", "bifrost-only"}},
 		},
 	}
 	report := &fingerprintReport{Artifacts: map[string]artifactFingerprint{
 		"web":          {Digest: "web-new", InputSets: []string{"shared", "web-only"}},
 		"platform.jar": {Digest: "java-same", InputSets: []string{"java-only"}},
-		"auriga-agent": {Digest: "agent-new", InputSets: []string{"shared", "agent-only"}},
+		"bifrost":      {Digest: "bifrost-new", InputSets: []string{"shared", "bifrost-only"}},
 	}}
-	prev := map[string]string{"web": "web-old", "platform.jar": "java-same", "auriga-agent": "agent-old"}
+	prev := map[string]string{"web": "web-old", "platform.jar": "java-same", "bifrost": "bifrost-old"}
 	chosen, added := expandSelectedServices(spec, []string{"edge"}, report, prev)
-	if len(chosen) != 2 || len(added) != 1 || added[0] != "agent" {
-		t.Fatalf("应自动补上 agent：chosen=%v added=%v", chosen, added)
+	if len(chosen) != 2 || len(added) != 1 || added[0] != "bifrost" {
+		t.Fatalf("应自动补上 bifrost：chosen=%v added=%v", chosen, added)
 	}
 	for _, c := range chosen {
 		if c == "platform" {
@@ -336,7 +330,7 @@ func TestExpandSelectedServicesSharedInput(t *testing.T) {
 		}
 	}
 	// 共享输入但指纹未变的服务不补。
-	prev["auriga-agent"] = "agent-new"
+	prev["bifrost"] = "bifrost-new"
 	if _, added := expandSelectedServices(spec, []string{"edge"}, report, prev); len(added) != 0 {
 		t.Fatalf("指纹未变不应补上：%v", added)
 	}
@@ -347,20 +341,20 @@ func TestReuseArtifactsFromRelease(t *testing.T) {
 	s := deployTestSite(t, deployRecord{Seq: 1, Status: recordOK, Images: imagesFor("1")})
 	src, out := t.TempDir(), t.TempDir()
 	putFile(t, filepath.Join(src, "deploy/nas/scripts/start.sh"), "#!/bin/sh\n", 0755)
-	writeArtifactDir(t, filepath.Join(out, "go"), map[string]string{"auriga-nas-bootstrap": "boot", "runtime-release": "rr", "auriga-agent": "agent"})
+	writeArtifactDir(t, filepath.Join(out, "go"), map[string]string{"auriga-nas-bootstrap": "boot", "bifrost": "bifrost"})
 	writeArtifactDir(t, filepath.Join(out, "web"), map[string]string{"admin/index.html": "<html>", "panel/index.html": "p"})
 	if err := os.MkdirAll(filepath.Join(out, "java"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	report := &fingerprintReport{Artifacts: map[string]artifactFingerprint{
-		"auriga-nas-bootstrap": {Digest: "b"}, "runtime-release": {Digest: "r"}, "auriga-agent": {Digest: "a"},
+		"auriga-nas-bootstrap": {Digest: "b"}, "bifrost": {Digest: "a"},
 		"web": {Digest: "w"}, "platform.jar": {Digest: "j"}, "operator-runtime": {Digest: "o"},
 	}}
 	kept := recordedFingerprints(report, out)
 	if _, ok := kept.Artifacts["platform.jar"]; ok {
 		t.Fatal("本次没有的 platform.jar 不应记录指纹")
 	}
-	for _, a := range []string{"auriga-nas-bootstrap", "runtime-release", "auriga-agent", "web", "operator-runtime"} {
+	for _, a := range []string{"auriga-nas-bootstrap", "bifrost", "web", "operator-runtime"} {
 		if _, ok := kept.Artifacts[a]; !ok {
 			t.Fatalf("应记录 %s 的指纹", a)
 		}
@@ -369,14 +363,14 @@ func TestReuseArtifactsFromRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"artifacts/go/auriga-agent", "artifacts/web/admin/index.html", "provenance.json", "fingerprints.json"} {
+	for _, want := range []string{"artifacts/go/bifrost", "artifacts/web/admin/index.html", "provenance.json", "fingerprints.json"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(want))); err != nil {
 			t.Fatalf("发行目录缺少 %s", want)
 		}
 	}
 	prev := s.record(1)
 	prev.ReleaseSums = sums
-	names := []string{"auriga-agent", "auriga-nas-bootstrap", "web"}
+	names := []string{"bifrost", "auriga-nas-bootstrap", "web"}
 	reuse := func() (string, error) {
 		target := t.TempDir()
 		for _, k := range []string{"go", "web", "java"} {
@@ -390,8 +384,8 @@ func TestReuseArtifactsFromRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if raw, _ := os.ReadFile(filepath.Join(target, "go", "auriga-agent")); string(raw) != "agent" {
-		t.Fatal("未复用 auriga-agent")
+	if raw, _ := os.ReadFile(filepath.Join(target, "go", "bifrost")); string(raw) != "bifrost" {
+		t.Fatal("未复用 bifrost")
 	}
 	if raw, _ := os.ReadFile(filepath.Join(target, "web", "admin", "index.html")); string(raw) != "<html>" {
 		t.Fatal("未复用 web")
@@ -400,12 +394,12 @@ func TestReuseArtifactsFromRelease(t *testing.T) {
 		t.Fatal("artifactPresent 判断不对")
 	}
 	// 上一版产物被篡改：发行目录与 state 锚定的 releaseSums 不符，拒绝复用。
-	putFile(t, filepath.Join(dir, "artifacts/go/auriga-agent"), "evil", 0755)
+	putFile(t, filepath.Join(dir, "artifacts/go/bifrost"), "evil", 0755)
 	if _, err := reuse(); err == nil {
 		t.Fatal("篡改的上一版产物不能被复用")
 	}
 	// state 没有记录 releaseSums 时同样拒绝。
-	putFile(t, filepath.Join(dir, "artifacts/go/auriga-agent"), "agent", 0755)
+	putFile(t, filepath.Join(dir, "artifacts/go/bifrost"), "bifrost", 0755)
 	prev.ReleaseSums = ""
 	if _, err := reuse(); err == nil {
 		t.Fatal("state 未锚定发行目录摘要时不能复用")
@@ -426,41 +420,41 @@ func TestReuseArtifactsFromRelease(t *testing.T) {
 
 func TestReusableArtifacts(t *testing.T) {
 	spec := &siteServices{Images: map[string]siteImage{
-		"agent":    {Artifacts: []string{"auriga-agent"}},
+		"bifrost":  {Artifacts: []string{"bifrost"}},
 		"edge":     {Artifacts: []string{"web", "auriga-edge"}},
 		"operator": {Artifacts: []string{"operator-runtime"}},
 	}}
 	report := &fingerprintReport{Artifacts: map[string]artifactFingerprint{
-		"auriga-agent": {Digest: "a"}, "web": {Digest: "w2"}, "auriga-edge": {Digest: "e"},
-		"operator-runtime": {Digest: "o"}, "auriga-nas-bootstrap": {Digest: "b"}, "runtime-release": {Digest: "r"},
+		"bifrost": {Digest: "a"}, "web": {Digest: "w2"}, "auriga-edge": {Digest: "e"},
+		"operator-runtime": {Digest: "o"}, "auriga-nas-bootstrap": {Digest: "b"},
 	}}
-	prev := map[string]string{"auriga-agent": "a", "web": "w1", "auriga-edge": "e", "operator-runtime": "o", "auriga-nas-bootstrap": "b"}
-	got := strings.Join(reusableArtifacts(report, prev, []string{"agent", "edge", "operator"}, spec), ",")
-	if got != "auriga-agent,auriga-edge,auriga-nas-bootstrap" {
+	prev := map[string]string{"bifrost": "a", "web": "w1", "auriga-edge": "e", "operator-runtime": "o", "auriga-nas-bootstrap": "b"}
+	got := strings.Join(reusableArtifacts(report, prev, []string{"bifrost", "edge", "operator"}, spec), ",")
+	if got != "auriga-edge,auriga-nas-bootstrap,bifrost" {
 		t.Fatalf("可复用产物不对：%s", got)
 	}
 }
 
 func TestDockerfileTargetDigest(t *testing.T) {
-	base := "ARG AGENT_BASE=a\nARG EDGE_BASE=e\n\nFROM ${AGENT_BASE} AS agent\nCOPY go/auriga-agent /x\n\nFROM ${EDGE_BASE} AS edge\nCOPY web/admin /y\n"
-	agent := dockerfileTargetDigest([]byte(base), "agent")
-	if dockerfileTargetDigest([]byte(strings.Replace(base, "COPY web/admin /y", "COPY web/admin /z", 1)), "agent") != agent {
-		t.Fatal("改其它阶段不应影响 agent 目标段")
+	base := "ARG BIFROST_BASE=a\nARG EDGE_BASE=e\n\nFROM ${BIFROST_BASE} AS bifrost\nCOPY go/bifrost /x\n\nFROM ${EDGE_BASE} AS edge\nCOPY web/admin /y\n"
+	bifrost := dockerfileTargetDigest([]byte(base), "bifrost")
+	if dockerfileTargetDigest([]byte(strings.Replace(base, "COPY web/admin /y", "COPY web/admin /z", 1)), "bifrost") != bifrost {
+		t.Fatal("改其它阶段不应影响 bifrost 目标段")
 	}
-	if dockerfileTargetDigest([]byte(strings.Replace(base, "COPY go/auriga-agent /x", "COPY go/auriga-agent /w", 1)), "agent") == agent {
+	if dockerfileTargetDigest([]byte(strings.Replace(base, "COPY go/bifrost /x", "COPY go/bifrost /w", 1)), "bifrost") == bifrost {
 		t.Fatal("改目标段应变化")
 	}
-	if dockerfileTargetDigest([]byte(strings.Replace(base, "ARG AGENT_BASE=a", "ARG AGENT_BASE=b", 1)), "agent") == agent {
+	if dockerfileTargetDigest([]byte(strings.Replace(base, "ARG BIFROST_BASE=a", "ARG BIFROST_BASE=b", 1)), "bifrost") == bifrost {
 		t.Fatal("改全局 ARG 段应变化")
 	}
 	// 目标名只做整词匹配。
-	tricky := "FROM ${X} AS agent-build\nRUN a\nFROM ${AGENT_BASE} AS agent\nRUN b\n"
-	if dockerfileTargetDigest([]byte(tricky), "agent") == dockerfileTargetDigest([]byte(strings.Replace(tricky, "RUN b", "RUN c", 1)), "agent") {
-		t.Fatal("agent-build 不应被当成 agent 目标段")
+	tricky := "FROM ${X} AS bifrost-build\nRUN a\nFROM ${BIFROST_BASE} AS bifrost\nRUN b\n"
+	if dockerfileTargetDigest([]byte(tricky), "bifrost") == dockerfileTargetDigest([]byte(strings.Replace(tricky, "RUN b", "RUN c", 1)), "bifrost") {
+		t.Fatal("bifrost-build 不应被当成 bifrost 目标段")
 	}
 	// 引用其它阶段时退回整个文件。
-	multi := "FROM ${B} AS builder\nRUN x\nFROM ${AGENT_BASE} AS agent\nCOPY --from=builder /a /a\n"
-	if dockerfileTargetDigest([]byte(multi), "agent") == dockerfileTargetDigest([]byte(strings.Replace(multi, "RUN x", "RUN y", 1)), "agent") {
+	multi := "FROM ${B} AS builder\nRUN x\nFROM ${BIFROST_BASE} AS bifrost\nCOPY --from=builder /a /a\n"
+	if dockerfileTargetDigest([]byte(multi), "bifrost") == dockerfileTargetDigest([]byte(strings.Replace(multi, "RUN x", "RUN y", 1)), "bifrost") {
 		t.Fatal("目标段引用 builder 时改 builder 也应变化")
 	}
 	if dockerfileTargetDigest([]byte(base), "missing") != sha256Hex([]byte(base)) {

@@ -83,8 +83,6 @@ if [ -n "${AURIGA_E2E_HOOK:-}" ] && [ -x "${AURIGA_E2E_HOOK}" ]; then
   if EDGE_BASE="$PORTAL_URL" \
     PORTAL_HOST="$PORTAL" ADMIN_HOST="$ADMIN" \
     ENROLLMENT_FILE="$AURIGA_DATA_ROOT/enrollment/emergency-enrollment.json" \
-    JOIN_TOKEN_FILE="$AURIGA_DATA_ROOT/join/token" \
-    AGENT_VOLUME="$AURIGA_DATA_ROOT/data/agent" \
     "$AURIGA_E2E_HOOK"; then
     log "PASS e2e_hook"
   else

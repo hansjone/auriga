@@ -45,8 +45,6 @@ fi
 
 busy=0
   set -- \
-    "${AURIGA_HOST_PUBLISH_NODECONTROL:?}" \
-    "${AURIGA_HOST_PUBLISH_REGISTRY:?}" \
     "${AURIGA_HOST_PUBLISH_PLATFORM_HTTP:?}"
   for port
   do
@@ -62,17 +60,15 @@ busy=0
 [ "$busy" -eq 0 ] || die "host publish ports conflict; revise stack.env"
 if [ "${AURIGA_INSTALL_MODE:-host}" = container ]; then
   sh "$NAS_ROOT/scripts/installer.sh" check
-elif [ -d "$AURIGA_DATA_ROOT/socket-share" ]; then
-  validate_ingress_ancestors
+elif [ -d "$AURIGA_DATA_ROOT" ]; then
+  validate_storage_ancestors
 fi
 
 set -- \
   "${AURIGA_IMAGE_PLATFORM:?}" \
   "${AURIGA_IMAGE_EDGE:?}" \
-  "${AURIGA_IMAGE_AGENT:?}" \
   "${AURIGA_IMAGE_POSTGRES:?}" \
   "${AURIGA_IMAGE_NATS:?}" \
-  "${AURIGA_IMAGE_REGISTRY:?}" \
   "${AURIGA_IMAGE_BIFROST:?}" \
   "${AURIGA_IMAGE_OPERATOR:?}"
 case ",${COMPOSE_PROFILES:-}," in

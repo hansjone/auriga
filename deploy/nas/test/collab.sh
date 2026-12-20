@@ -76,6 +76,20 @@ printf 'PASS collab_%s_private_receipt_export\n' "$MODE"
 (cd "$RUNTIME/network"; setpriv --reuid=10001 --regid=10001 --clear-groups sh -ec 'test -r protocol.key; ! test -r ../collab/business.der' sh)
 (cd "$RUNTIME/edge"; setpriv --reuid=65532 --regid=65532 --clear-groups sh -ec 'test -r edge-collab.key; ! test -r ../network/protocol.key' sh)
 printf 'PASS collab_%s_idempotent_and_uid_boundaries\n' "$MODE"
+# Device clients discover public pins through IAM in the platform container.
+pins="$SOURCE/network-platform/managed-network.json"
+live="$RUNTIME/platform/managed-network.json"
+cmp -s "$pins" "$live"
+[ "$(stat -c '%u:%g:%a:%h' "$live")" = 10001:10001:600:1 ]
+grep -qxF 'auriga.workspace.managed-network-installation-file=/etc/auriga/network/managed-network.json' "$RUNTIME/platform/platform.properties"
+printf bad >"$live"
+if sh "$ROOT/scripts/render.sh" >/dev/null 2>&1; then echo 'altered IAM discovery file accepted' >&2; exit 1; fi
+cat "$pins" >"$live"
+printf bad >"$pins"
+if "$BOOT" collab -base "$DATA/config/materials" -out "$SOURCE" -public-origin https://network.example.com -check >/dev/null 2>&1; then echo 'altered IAM discovery receipt accepted' >&2; exit 1; fi
+cat "$live" >"$pins"
+sh "$ROOT/scripts/render.sh"
+printf 'PASS collab_%s_device_discovery\n' "$MODE"
 # Runtime corruption, source corruption and changed base must all fail closed.
 cp "$RUNTIME/network/protocol.key" "$PARENT/protocol-$MODE.saved"
 printf bad >"$RUNTIME/network/protocol.key"

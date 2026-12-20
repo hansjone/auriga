@@ -1,9 +1,6 @@
 {
   "schemaVersion": 1,
   "images": {
-    "agent": {
-      "artifacts": ["auriga-agent"]
-    },
     "bifrost": {
       "artifacts": ["bifrost"]
     },
@@ -27,16 +24,9 @@
     "auriga-nas-bootstrap": {
       "pseudo": true,
       "artifacts": ["auriga-nas-bootstrap"]
-    },
-    "runtime-release": {
-      "pseudo": true,
-      "artifacts": ["runtime-release"]
     }
   },
   "artifacts": {
-    "auriga-agent": {
-      "inputSets": ["go-auriga-agent", "go-mod-files", "deps-go", "tool-go", "assemble-agent"]
-    },
     "bifrost": {
       "inputSets": ["go-bifrost", "go-mod-files", "deps-go", "tool-go", "assemble-bifrost"]
     },
@@ -69,13 +59,9 @@
     },
     "auriga-nas-bootstrap": {
       "inputSets": ["go-auriga-nas-bootstrap", "go-mod-files", "deps-go", "tool-go"]
-    },
-    "runtime-release": {
-      "inputSets": ["go-runtime-release", "go-mod-files", "deps-go", "tool-go"]
     }
   },
   "inputSets": {
-    "go-auriga-agent": { "kind": "go-program", "program": "auriga-agent" },
     "go-bifrost": { "kind": "go-program", "program": "bifrost" },
     "go-auriga-edge": { "kind": "go-program", "program": "auriga-edge" },
     "go-auriga-ai-gateway": { "kind": "go-program", "program": "auriga-ai-gateway" },
@@ -84,7 +70,6 @@
     "go-auriga-network-probe": { "kind": "go-program", "program": "auriga-network-probe" },
     "go-auriga-panel": { "kind": "go-program", "program": "auriga-panel" },
     "go-auriga-nas-bootstrap": { "kind": "go-program", "program": "auriga-nas-bootstrap" },
-    "go-runtime-release": { "kind": "go-program", "program": "runtime-release" },
     "go-mod-files": { "kind": "go-mod-files" },
     "web-pack": { "kind": "pack-list", "file": "deploy/site/input-sets/web-pack.list" },
     "java-pack": { "kind": "pack-list", "file": "deploy/site/input-sets/java-pack.list" },
@@ -95,7 +80,6 @@
     "tool-go": { "kind": "tool-image", "role": "tool-go" },
     "tool-web": { "kind": "tool-image", "role": "tool-web" },
     "tool-java": { "kind": "tool-image", "role": "tool-java" },
-    "assemble-agent": { "kind": "assemble", "service": "agent" },
     "assemble-bifrost": { "kind": "assemble", "service": "bifrost" },
     "assemble-edge": { "kind": "assemble", "service": "edge" },
     "assemble-platform": { "kind": "assemble", "service": "platform" },

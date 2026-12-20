@@ -16,7 +16,7 @@ import (
 
 // Only an empty newly created source root is handed to the fixed NAS installer.
 // Existing owners/permissions are checked, never repaired.
-func runAsInstaller(out string, raw []byte, peer, subnet string, registry int, lanIP, lanSubnet string, maxMemoryMB int64, validateOnly bool, browser ...*networkdeploy.BrowserTLS) error {
+func runAsInstaller(out string, raw []byte, peer, subnet, lanIP, lanSubnet string, validateOnly bool, browser ...*networkdeploy.BrowserTLS) error {
 	if validateOnly {
 		return nil
 	}
@@ -105,7 +105,7 @@ func runAsInstaller(out string, raw []byte, peer, subnet string, registry int, l
 	if !info.Mode().IsRegular() || info.Mode().Perm() != 0o755 || info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
 		return fmt.Errorf("current NAS bootstrap must be a regular executable with mode0755")
 	}
-	args := []string{"-out", out, "-access-file", "-", "-edge-peer-ip", peer, "-internal-subnet", subnet, "-registry-port", fmt.Sprint(registry), "-lan-ip", lanIP, "-lan-subnet", lanSubnet, "-instance-max-memory-mb", fmt.Sprint(maxMemoryMB)}
+	args := []string{"-out", out, "-access-file", "-", "-edge-peer-ip", peer, "-internal-subnet", subnet, "-lan-ip", lanIP, "-lan-subnet", lanSubnet}
 	cmd := exec.Command("/proc/self/fd/3", args...)
 	cmd.ExtraFiles = []*os.File{binary}
 	if len(browser) > 0 && len(browser[0].Certificate) > 0 {

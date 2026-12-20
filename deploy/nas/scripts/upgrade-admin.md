@@ -8,7 +8,7 @@
 
 1. 核对目标发行包的精确源码提交、`SHA256SUMS`、`images/manifest.json`。
    `sh "$NEW/deploy-nas/scripts/load-images.sh" "$NEW"` 导入并核目标 Engine Id。
-   保存输出，更新 `stack.env` 时使用这些 Id。原 postgres、NATS、registry 镜像保持其现场批准值。
+   保存输出，更新 `stack.env` 时使用这些 Id。原 postgres、NATS 镜像保持其现场批准值。
 2. 记录当前服务镜像、Compose profile、实例 generation、成员数量、中转站供应商及 Key 的
    不可逆指纹、实例元数据。通过正常登录入口验证一次模型请求并记录结果。
    检查当前中转站是否已经使用 Bifrost。`materials-upgrade` 仅增加 Bifrost 秘密与配置，
@@ -23,7 +23,7 @@
    数据库迁移开始后回退服务须核对 Flyway 兼容性，需要时按批准的备份恢复流程处理。
 4. 保留访问输入、CA、identity、runtime 参数、collab 根与收据原样。保持原安装模式。
    原有 `AURIGA_PLATFORM_SEED=false`。补齐目标版本需要的
-   `AURIGA_IMAGE_BIFROST`、`AURIGA_IMAGE_OPERATOR` 和 platform/edge/agent 镜像 Id。
+   `AURIGA_IMAGE_BIFROST`、`AURIGA_IMAGE_OPERATOR` 和 platform/edge 镜像 Id。
    `AURIGA_OPS_RUNTIME_ENABLED=false` 为默认值，worker 启用另按 `OPS-RUNTIME.md`。
    新 `AURIGA_EGRESS_TENANT_ID` 应与安装 tenantId 一致，DNS endpoint 仅在现场需要时配置。
 
@@ -72,18 +72,17 @@ Compose 的普通 up 无法通过绑定文件内容变化识别这次配置更�
 sh "$NEW/deploy-nas/scripts/start.sh"
 sh "$NEW/deploy-nas/scripts/upgrade-admin.sh" migrate-relay
 run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --no-deps --no-build --pull never --force-recreate --wait edge
-run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" restart --no-deps agent
 sh "$NEW/deploy-nas/scripts/status.sh"
 sh "$NEW/deploy-nas/scripts/smoke.sh"
 ```
 
 `audit-db-prepare`、`panel-prepare` 等一次性容器应成功退出，长期服务按各自 healthcheck
 或实际协议检查。确认所有服务的真实镜像 Id，并从正常管理台入口登录。
-edge 重建使文件 bind 读取本次原子发布的派生配置，随后 agent 恢复实例桥接端点。
-逐项访问审计、运维告警、备份与升级、出网策略、现场终端、资源市场、我的资源与平台凭据。
+重建 edge 以读取本次发布的配置。独立 DSH 保持原状。
+逐项访问审计、运维告警、备份与服务状态、出网策略、现场终端、资源市场、我的资源与平台凭据。
 在浏览器核对这些页面的实际 API 请求结果，审计使用 `/api/audit/v1`，运维使用 `/api/ops`。
 `/security/egress`、`/runtime/devices`、`/resources/*` 为页面路由，页面加载与后端响应分别检查。
-出网策略初始应显示未配置并开放，重新验证旧实例模型请求和出网请求。
+确认出网策略符合现场预期，并从获权客户端验证模型请求。
 旧安装缺 presence 三份材料时应报告 `device_presence=disabled`，保留其他功能。
 核对原成员、实例元数据、中转站配置与 Key 指纹，完成一次现有实例真实请求。
 使用原调用方 Key，通过已封存的 portal Origin 请求 edge 的

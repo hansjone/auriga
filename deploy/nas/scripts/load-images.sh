@@ -28,7 +28,7 @@ _boot=${AURIGA_NAS_BOOTSTRAP_BINARY:-$BUNDLE/deploy-nas/bin/auriga-nas-bootstrap
   || die "prebuilt auriga-nas-bootstrap required; verify bundle checksums and restore its executable bit"
 "$_boot" image-check "$BUNDLE"
 
-for _image in platform edge agent bifrost operator; do
+for _image in platform edge bifrost operator; do
   info "docker load: $_image.tar" >&2
   docker load -i "$BUNDLE/images/$_image.tar" >&2
 done

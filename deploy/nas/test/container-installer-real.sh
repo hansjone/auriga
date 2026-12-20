@@ -49,7 +49,7 @@ printf 'PASS real_uid1000_reentry\n'
 caller sh "$NAS_ROOT/scripts/installer.sh" check
 printf 'PASS real_helper_check\n'
 # These files must remain inaccessible to the actual host caller.
-for leaf in platform edge agent; do
+for leaf in platform edge; do
   if caller test -r "$AURIGA_DATA_ROOT/config/$leaf.env"; then echo 'FAIL private_leaf_readable'; exit 1; fi
 done
 caller sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" config --quiet'

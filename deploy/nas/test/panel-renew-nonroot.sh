@@ -22,14 +22,13 @@ AURIGA_INSTALL_MODE=container
 AURIGA_ACCESS_FILE=$temp/access.json
 EOF
 printf '{}\n' >"$temp/access.json"
-for leaf in platform edge agent; do printf 'FIXTURE_KEY=value\n' >"$temp/export/$leaf.env"; done
+for leaf in platform edge; do printf 'FIXTURE_KEY=value\n' >"$temp/export/$leaf.env"; done
 printf '0\n' >"$temp/export/collab.enabled"
 printf '0\n' >"$temp/export/collab.v2"
 printf '0\n' >"$temp/export/bifrost.enabled"
-printf '0\n' >"$temp/export/managed.identity.enabled"
 : >"$temp/export/collab.rotation.path"
 printf '1\n' >"$temp/export/collab.rotation.available"
-tar -C "$temp/export" -cf "$temp/export.tar" platform.env edge.env agent.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled
+tar -C "$temp/export" -cf "$temp/export.tar" platform.env edge.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available bifrost.enabled
 for script in preflight network-preflight render; do printf '#!/bin/sh\nexit 0\n' >"$temp/package/scripts/$script.sh"; done
 cat >"$temp/package/scripts/installer.sh" <<'EOF'
 #!/bin/sh

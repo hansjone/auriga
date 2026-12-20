@@ -711,7 +711,7 @@ func deploySwitch(ctx context.Context, ops siteOps, cfg *siteConfig, s *state, p
 		return refuse("计算回滚切换方案失败：" + rbPlanErr.Error())
 	}
 	if rbPlan.Mode != switchModeFull {
-		// 上面为判定数据是否被触碰已停掉全部写数据服务（含 platform、agent、bifrost、network-broker），
+		// 上面为判定数据是否被触碰已停掉全部写数据服务（含 platform、bifrost、network-broker），
 		// 只换容器“其余服务保持运行”的前提不成立，只能完整启动上一版才能把它们按原样拉起。
 		rbPlan.Mode = switchModeFull
 		rbPlan.Reason += "；但自动回滚前已停止全部写数据服务，改为完整启动"
@@ -974,7 +974,7 @@ func printDeployPlan(ctx context.Context, w io.Writer, cfg *siteConfig, r *depsR
 	rc.BuildCache = bc
 	if !first && prev != nil {
 		// dry-run 时尚无新发行目录：编排按源码快照的 deploy/nas + 当前发行的 deploy-nas/bin（假定
-		// bootstrap 与 runtime-release 不变）+ 当前站点输入估算；选中镜像一律按将更换（真实装配后
+		// bootstrap 不变）+ 当前站点输入估算；选中镜像一律按将更换（真实装配后
 		// 可能因摘要未变而跳过）；broker 指纹按未变假定（--dry-run 不展开 Go 依赖图，无法确认）。
 		probe := *prev
 		probe.Seq = prev.Seq + 1

@@ -190,6 +190,35 @@ func verifyFetchedDigest(ctx context.Context, target, expectedSHA string) error 
 	return nil
 }
 
+// Service archives belong to this site's Compose recipe. Development kits
+// additionally carry the independent DSH builder and its signed inputs.
+func validateReleaseImages(r release) error {
+	for name := range r.Images {
+		if !containsString(deployExtraServices, name) {
+			return fmt.Errorf("平台不接受附加镜像 %q", name)
+		}
+	}
+	for _, name := range deployExtraServices {
+		if !immutable.MatchString(r.Images[name].Ref) {
+			return fmt.Errorf("%s 必须按仓库 digest 或镜像 ID 固定", name)
+		}
+	}
+	if r.Build != nil {
+		allowed := recipeImageRoles()
+		for name := range r.Build.Bases {
+			if !containsString(allowed, "base-"+name) {
+				return fmt.Errorf("未知基础镜像 %q", name)
+			}
+		}
+		for name := range r.Build.Tools {
+			if name != "runtime" && !containsString(allowed, "tool-"+name) {
+				return fmt.Errorf("未知工具镜像 %q", name)
+			}
+		}
+	}
+	return nil
+}
+
 func bundle(args []string) error {
 	return bundleExpected(args, "")
 }
@@ -275,10 +304,8 @@ func bundleExpectedContext(ctx context.Context, args []string, expectedCommit st
 	if r.Schema != 1 || !regexpVersion.MatchString(r.Version) {
 		return errors.New("发行版本无效")
 	}
-	for _, name := range []string{"postgres", "nats", "registry"} {
-		if !immutable.MatchString(r.Images[name].Ref) {
-			return fmt.Errorf("%s 必须按仓库 digest 固定", name)
-		}
+	if err := validateReleaseImages(r); err != nil {
+		return err
 	}
 	if err := dockerReadyContext(ctx); err != nil {
 		return err
@@ -327,7 +354,7 @@ func bundleExpectedContext(ctx context.Context, args []string, expectedCommit st
 		return err
 	}
 	// The NAS artifact retains its original, narrower manifest for the existing
-	// independently verified five-image loader.
+	// independently verified four-image loader.
 	if err := os.Rename(filepath.Join(root, "SHA256SUMS"), filepath.Join(root, "NAS-SHA256SUMS")); err != nil {
 		return err
 	}
@@ -429,6 +456,12 @@ func bundleExpectedContext(ctx context.Context, args []string, expectedCommit st
 		}
 	} else if !os.IsNotExist(err) {
 		return err
+	}
+	// DSH input digests remain in the authenticated devkit only.
+	if r.Build != nil {
+		delete(r.Build.Tools, "runtime")
+		r.Build.RuntimeDependencies = nil
+		r.Build.RuntimeTooling = nil
 	}
 	if err := jsonFile(filepath.Join(root, "offline-release.json"), r, 0644); err != nil {
 		return err

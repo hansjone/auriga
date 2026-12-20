@@ -1,5 +1,5 @@
 #!/bin/sh
-# The public start path must recover instance bridges after Compose replaces edge.
+# Starting the platform must not restart an independently deployed client.
 set -eu
 root=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 temp=$(mktemp -d)
@@ -18,7 +18,6 @@ info() { :; }
 load_stack_env() { :; }
 require_cmd() { :; }
 marker_path() { echo "$AURIGA_DATA_ROOT/marker"; }
-prepare_socket_parent() { :; }
 project_is_running() { return 0; }
 run_compose() {
   printf '%s\n' "$*" >>"$NAS_ROOT/compose.log"
@@ -29,13 +28,12 @@ for script in preflight network-preflight render render-collab emergency rotate-
   printf '#!/bin/sh\nexit 0\n' >"$temp/scripts/$script.sh"
 done
 sh "$temp/scripts/start.sh"
-grep -q ' up -d --no-build --pull never$' "$temp/compose.log"
-tail -n 1 "$temp/compose.log" | grep -q ' restart --no-deps agent$'
-[ "$(wc -l <"$temp/compose.log")" -eq 4 ]
+tail -n 1 "$temp/compose.log" | grep -q ' up -d --no-build --pull never$'
+[ "$(wc -l <"$temp/compose.log")" -eq 3 ]
 head -n 1 "$temp/compose.log" | grep -q ' up -d --no-build --pull never --wait postgres$'
 sed -n '2p' "$temp/compose.log" | grep -q ' exec -T postgres psql -U auriga_bootstrap.*01-roles.sql$'
 # PostgreSQL preparation must complete before the platform is started.
-echo 'PASS public_start_recovers_agent_after_edge_is_started'
+echo 'PASS public_start_is_independent_of_dsh'
 : >"$temp/compose.log"
 touch "$temp/fail"
 if sh "$temp/scripts/start.sh"; then exit 1; else [ "$?" -eq 73 ]; fi

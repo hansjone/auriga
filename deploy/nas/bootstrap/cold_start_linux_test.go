@@ -86,7 +86,7 @@ func TestNASColdStartWithRealBootstrap(t *testing.T) {
 			t.Fatalf("build %v: %s", e, b)
 		}
 	}
-	_, cfg, err := loadNASAccess("../access-ip.example.json", "192.0.2.138", "192.0.2.128/26", 15000)
+	_, cfg, err := loadNASAccess("../access-ip.example.json", "192.0.2.138", "192.0.2.128/26")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,12 +111,12 @@ func TestNASColdStartWithRealBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, service := range []string{"PLATFORM", "EDGE", "AGENT", "POSTGRES", "NATS", "REGISTRY", "BIFROST", "OPERATOR"} {
+	for _, service := range []string{"PLATFORM", "EDGE", "POSTGRES", "NATS", "BIFROST", "OPERATOR"} {
 		if _, err = fmt.Fprintf(f, "AURIGA_IMAGE_%s=%s\n", service, image); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err = f.WriteString("AURIGA_HOST_PUBLISH_NODECONTROL=17443\nAURIGA_HOST_PUBLISH_REGISTRY=15000\nAURIGA_HOST_PUBLISH_PLATFORM_HTTP=18081\n"); err != nil {
+	if _, err = f.WriteString("AURIGA_HOST_PUBLISH_PLATFORM_HTTP=18081\n"); err != nil {
 		t.Fatal(err)
 	}
 	if err = f.Close(); err != nil {
@@ -178,7 +178,7 @@ esac
 	if err = os.WriteFile(filepath.Join(bin, "ss"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	scenarios := []string{"stop-start", "pg-stopped", "pg-slow", "renew-lock", "lock-clears", "lock-clears-no-policy", "source-check-fails", "budget-fails", "token-check-fails", "identity-projection-fails", "renew-flag-fails"}
+	scenarios := []string{"stop-start", "pg-stopped", "pg-slow", "renew-lock", "lock-clears", "lock-clears-no-policy", "source-check-fails", "budget-fails", "token-check-fails", "renew-flag-fails"}
 	if baseline == "" {
 		scenarios = append(scenarios, "resource-downgrade", "foreign-resource-downgrade")
 	}
@@ -214,17 +214,6 @@ esac
 				}
 			}
 			// Inject failures in real message checks, not replacement scripts.
-			if scenario == "identity-projection-fails" {
-				file := filepath.Join(data, "config/collab-runtime/platform/managed-network.json")
-				original, err := os.ReadFile(file)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err = os.WriteFile(file, []byte("{}\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { _ = os.WriteFile(file, original, 0600) })
-			}
 			if scenario == "source-check-fails" || scenario == "token-check-fails" {
 				target, mode := filepath.Join(data, "config/collab-source/activation.receipt"), os.FileMode(0600)
 				if scenario == "token-check-fails" {
@@ -253,11 +242,6 @@ esac
 			networkID := strings.Repeat("c", 64)
 			pg := nasRotationContainer{ID: strings.Repeat("b", 64), Image: image}
 			pg.Config.Labels = map[string]string{"com.docker.compose.project": nasRotationProject, "com.docker.compose.service": "postgres", "com.docker.compose.project.working_dir": recipe, "com.docker.compose.project.config_files": filepath.Join(recipe, "docker-compose.yml")}
-			if scenario == "pg-slow" {
-				// A prior degraded public start created PG with this checked overlay.
-				// The production startup-check must still accept its ownership.
-				pg.Config.Labels["com.docker.compose.project.config_files"] += "," + filepath.Join(recipe, "managed-identity-compose.yml")
-			}
 			if downgrade {
 				overlayDir := recipe
 				if foreignDowngrade {
@@ -444,8 +428,8 @@ touch /run/docker.sock; mount --bind "$1" /run/docker.sock; shift; exec sh -ec "
 				t.Fatal("PG was observed before core startup")
 			}
 			cliLog, err := os.ReadFile(logPath)
-			if err != nil || !strings.Contains(string(cliLog), " restart --no-deps agent") {
-				t.Fatalf("core agent recovery was skipped: %v: %s", err, cliLog)
+			if err != nil || strings.Contains(string(cliLog), " restart --no-deps agent") || strings.Contains(string(cliLog), "managed-identity-compose.yml") {
+				t.Fatalf("core startup must leave DSH clients alone: %v: %s", err, cliLog)
 			}
 			if downgrade && !strings.Contains(string(cliLog), " -f "+filepath.Join(recipe, "resource-downgrade-compose.yml")+" ") {
 				t.Fatal("public start omitted the configured downgrade overlay")
@@ -459,10 +443,6 @@ touch /run/docker.sock; mount --bind "$1" /run/docker.sock; shift; exec sh -ec "
 				}
 			}
 			if injected {
-				identityExpected := scenario == "budget-fails" || scenario == "token-check-fails"
-				if strings.Contains(string(cliLog), "managed-identity-compose.yml") != identityExpected {
-					t.Fatal("core must retain independently checked identity installation, and reject changed identity material")
-				}
 				for _, line := range strings.Split(string(cliLog), "\n") {
 					if scenario != "renew-flag-fails" && strings.Contains(line, " up ") && !strings.Contains(line, " collab network") && strings.Contains(line, "collab-compose.yml") {
 						t.Fatal("failed message projections were still mounted into core services")
@@ -494,7 +474,10 @@ touch /run/docker.sock; mount --bind "$1" /run/docker.sock; shift; exec sh -ec "
 						if err != nil {
 							t.Fatal(err)
 						}
-						if entry.Name == "collab.enabled" || entry.Name == "collab.rotation.available" || entry.Name == "managed.identity.enabled" {
+						if entry.Name == "managed.identity.enabled" || entry.Name == "agent.env" {
+							t.Fatal("installer exported a retired host decision")
+						}
+						if entry.Name == "collab.enabled" || entry.Name == "collab.rotation.available" {
 							value, err := io.ReadAll(archive)
 							if err != nil {
 								t.Fatal(err)
@@ -504,13 +487,6 @@ touch /run/docker.sock; mount --bind "$1" /run/docker.sock; shift; exec sh -ec "
 					}
 					if decisions["collab.enabled"] != "0" || decisions["collab.rotation.available"] != "0" {
 						t.Fatalf("failed message material enabled container overlay: %v", decisions)
-					}
-					wantIdentity := "0"
-					if identityExpected {
-						wantIdentity = "1"
-					}
-					if decisions["managed.identity.enabled"] != wantIdentity {
-						t.Fatalf("privileged identity decision lost its independent validation: %v", decisions)
 					}
 				}
 			}

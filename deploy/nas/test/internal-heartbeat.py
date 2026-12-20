@@ -16,8 +16,6 @@ services = compose['services']
 edge = services['edge']
 panel = services['panel-prepare']
 renew = services.get('panel-renew', {})
-agent = services['agent']
-env = agent['environment']
 failed = []
 
 
@@ -41,14 +39,14 @@ access = json.loads((root / 'config/materials/access.json').read_text())
 check(edge.get('container_name') == edge_name, 'stable_edge_name')
 check(edge.get('labels', {}).get('auriga.role') == 'edge', 'trusted_edge_label')
 check(access['instanceControl']['edgeContainer'] == edge_name, 'matching_edge_reference')
-check('AURIGA_AGENT_INSTANCE_PLATFORM_URL' not in env and 'AURIGA_AGENT_INSTANCE_PARENT_DOMAIN' not in env and 'AURIGA_AGENT_DOCKER_EDGE_CONTAINER' not in env, 'no_legacy_origin_override')
-check(env.get('AURIGA_DEPLOYMENT_ACCESS_FILE') == '/etc/auriga/access.json', 'agent_shared_access')
+check('agent' not in services and 'registry' not in services, 'no_host_agent_or_registry')
+check(all('AURIGA_AGENT_' not in key for svc in services.values() for key in svc.get('environment', {})), 'no_host_agent_env')
 check(access['instanceControl']['dnsAlias'] != access['portalOrigin']['host'], 'browser_alias_separation')
 check(edge_config['accessConfigFile'] == '/etc/auriga/access.json', 'edge_shared_access')
 check(edge_config.get('instanceControlIngress') == {'denyLocalIPv4': [values['AURIGA_EDGE_LAN_IP']]}, 'kernel_local_lan_target_excluded')
 check(edge_config['iamHop']['serverName'] == 'platform' and edge_config['iamRpc']['address'] == 'platform:9091', 'dedicated_iam_hop_rpc')
 check(edge_config['iamRpc']['serviceTokenFile'] == '/run/auriga-internal/edge/service.jwt', 'continued_service_token')
-for service in ['edge', 'platform', 'agent']:
+for service in ['edge', 'platform']:
     matches = [v for v in services[service]['volumes'] if v['target'] == '/etc/auriga/access.json']
     check(len(matches) == 1 and matches[0]['source'] == str(root / 'config/materials/access.json') and matches[0].get('read_only'), service + '_same_access_readonly')
 for service, readonly in [('platform', False), ('edge', True)]:
@@ -60,15 +58,16 @@ check(
     'edge_network_boundary',
 )
 check(compose['networks']['internal']['internal'] is True, 'internal_network')
-check(agent['network_mode'] == 'host', 'existing_agent_host_mode')
+check(all(svc.get('network_mode') != 'host' for svc in services.values()), 'no_host_network_service')
+check(all(vol.get('source') != '/var/run/docker.sock' for svc in (edge, services['platform']) for vol in svc.get('volumes', [])), 'platform_services_without_docker_socket')
 check(
     all('lan' not in services[name]['networks']
-        for name in ['platform', 'postgres', 'nats', 'registry']),
+        for name in ['platform', 'postgres', 'nats']),
     'backends_off_lan',
 )
 check(
     all(port.get('host_ip') == '127.0.0.1'
-        for name in ['platform', 'registry']
+        for name in ['platform']
         for port in services[name]['ports']),
     'backend_loopback_publishes',
 )
@@ -127,7 +126,7 @@ check(
     'no_dev_emergency_override',
 )
 check(
-    not any('OBSERVER' in key or 'HEARTBEAT_PROXY' in key for key in env),
+    not any('OBSERVER' in key or 'HEARTBEAT_PROXY' in key for service in services.values() for key in service.get('environment', {})),
     'no_observation_proxy',
 )
 if failed:

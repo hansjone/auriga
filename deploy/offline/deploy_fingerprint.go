@@ -470,7 +470,6 @@ func kindsToBuild(spec *siteServices, report *fingerprintReport, prev map[string
 	}
 	// 伪服务始终随 go 构建进发行目录。
 	consider["auriga-nas-bootstrap"] = true
-	consider["runtime-release"] = true
 	for a := range consider {
 		kind := artifactBuildKind(a)
 		if kind == "" {
@@ -509,7 +508,7 @@ func writeFingerprintReport(path string, report *fingerprintReport) error {
 
 // reusableArtifacts 列出本次要用、且指纹与上一版记录一致（可从上一版 artifacts/ 复用）的产物。
 func reusableArtifacts(report *fingerprintReport, prev map[string]string, images []string, spec *siteServices) []string {
-	needed := map[string]bool{"auriga-nas-bootstrap": true, "runtime-release": true}
+	needed := map[string]bool{"auriga-nas-bootstrap": true}
 	for _, img := range images {
 		for _, a := range spec.Images[img].Artifacts {
 			needed[a] = true

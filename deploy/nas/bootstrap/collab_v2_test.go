@@ -52,7 +52,7 @@ func TestNASCollabV2PinSubjects(t *testing.T) {
 }
 
 func TestNASCollabV2RenderAndValidation(t *testing.T) {
-	raw, cfg, err := loadNASAccess("../access-domain.example.json", "192.0.2.138", "192.0.2.128/26", 15000)
+	raw, cfg, err := loadNASAccess("../access-domain.example.json", "192.0.2.138", "192.0.2.128/26")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,11 +340,14 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	if err := networkdeploy.Generate(filepath.Join(base, "network"), networkdeploy.Options{PlatformDirectory: filepath.Join(base, "network-platform"), Root: "/etc/auriga/network", SubmitListen: "0.0.0.0:18443", BrokerHost: "0.0.0.0", BrokerURL: "tls://network-broker:14224", BrokerPort: 14224, WebsocketPort: 18444, Audience: "auriga-network", IAM: rpc, Collab: rpc, ExportServiceToken: true}); err != nil {
 		t.Fatal(err)
 	}
-	writeNASConfig(base, raw, cfg, "192.0.2.138", 15000, "192.0.2.10", 512)
+	writeNASConfig(base, raw, cfg, "192.0.2.138", "192.0.2.10")
 
-	if err := writeCollabV2From(out, base, v2, cfg, cfg.PortalURL()); err != nil {
+	const publicOrigin = "https://network.example.com"
+	if err := writeCollabV2From(out, base, v2, cfg, publicOrigin); err != nil {
 		t.Fatalf("writeCollabV2From failed: %v", err)
 	}
+
+	checkDeviceDiscovery(t, out, publicOrigin, v2.Spec.Realm, v2.Spec.RootKid, v2.RootPublicDER)
 
 	projectorCert, err := os.ReadFile(filepath.Join(out, "projector", "projector.crt"))
 	if err != nil {

@@ -265,30 +265,30 @@ func TestImageResolveRejectsWrongLoadedImageWithoutPartialOutput(t *testing.T) {
 			inspect := func(_ context.Context, tag string) (imageInspection, error) {
 				current = strings.TrimSuffix(strings.TrimPrefix(tag, "auriga/"), ":nas")
 				r := imageInspection{imageTestDigest([]byte(current)), "linux", "amd64"}
-				if current == "agent" {
+				if current == "operator" {
 					switch failure {
 					case "wrong-platform":
 						r.Arch = "arm64"
 					case "inspect-failure":
 						return r, errors.New("inspect failed")
 					case "invalid-id":
-						r.ID = "auriga/agent:nas"
+						r.ID = "auriga/operator:nas"
 					}
 				}
 				return r, nil
 			}
 			export := func(_ context.Context, _ string, verify func(io.Reader) error) error {
 				raw := archives[current]
-				if current == "agent" {
+				if current == "operator" {
 					switch failure {
 					case "export-failure":
 						return errors.New("save failed")
 					case "truncated-export":
 						raw = raw[:600]
 					case "wrong-config":
-						raw = imageTestArchive(t, "auriga/agent:nas", false, func(f map[string][]byte) { f["config.json"] = append([]byte(" "), f["config.json"]...) })
+						raw = imageTestArchive(t, "auriga/operator:nas", false, func(f map[string][]byte) { f["config.json"] = append([]byte(" "), f["config.json"]...) })
 					case "wrong-layer":
-						raw = imageTestArchive(t, "auriga/agent:nas", false, func(f map[string][]byte) { f["layer.tar"] = []byte("changed") })
+						raw = imageTestArchive(t, "auriga/operator:nas", false, func(f map[string][]byte) { f["layer.tar"] = []byte("changed") })
 					}
 				}
 				return verify(bytes.NewReader(raw))
@@ -331,9 +331,8 @@ func imageTestBundle(t *testing.T) string {
 	write("images/SHA256SUMS", []byte(sums.String()))
 	tool := []byte("prebuilt tool fixture")
 	write("deploy-nas/bin/auriga-nas-bootstrap", tool)
-	write("deploy-nas/bin/runtime-release", tool)
 	write("versions.txt", []byte("fixture"))
-	manifest := map[string]any{"commit": strings.Repeat("a", 40), "source_tree": strings.Repeat("b", 40), "images": images, "bootstrap": map[string]string{"file": "deploy-nas/bin/auriga-nas-bootstrap", "sha256": strings.TrimPrefix(imageTestDigest(tool), "sha256:")}, "runtime_release": map[string]string{"file": "deploy-nas/bin/runtime-release", "sha256": strings.TrimPrefix(imageTestDigest(tool), "sha256:"), "os": "linux", "arch": "amd64"}}
+	manifest := map[string]any{"commit": strings.Repeat("a", 40), "source_tree": strings.Repeat("b", 40), "images": images, "bootstrap": map[string]string{"file": "deploy-nas/bin/auriga-nas-bootstrap", "sha256": strings.TrimPrefix(imageTestDigest(tool), "sha256:")}}
 	raw, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -346,7 +345,7 @@ func imageTestBundle(t *testing.T) string {
 func imageTestRootSums(t *testing.T, dir string) {
 	t.Helper()
 	var sums strings.Builder
-	for _, name := range []string{"deploy-nas/bin/auriga-nas-bootstrap", "deploy-nas/bin/runtime-release", "images/manifest.json", "versions.txt"} {
+	for _, name := range []string{"deploy-nas/bin/auriga-nas-bootstrap", "images/manifest.json", "versions.txt"} {
 		raw, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
 			t.Fatal(err)
@@ -369,7 +368,7 @@ func TestImageBundleRejectsMissingChecksumsMetadataAndTampering(t *testing.T) {
 		{"missing root sums", func(d string) { _ = os.Remove(filepath.Join(d, "SHA256SUMS")) }, "SHA256SUMS"},
 		{"missing archive sums", func(d string) { _ = os.Remove(filepath.Join(d, "images/SHA256SUMS")) }, "SHA256SUMS"},
 		{"wrong tar", func(d string) {
-			f, e := os.OpenFile(filepath.Join(d, "images/agent.tar"), os.O_APPEND|os.O_WRONLY, 0)
+			f, e := os.OpenFile(filepath.Join(d, "images/operator.tar"), os.O_APPEND|os.O_WRONLY, 0)
 			if e != nil {
 				t.Fatal(e)
 			}
@@ -388,7 +387,7 @@ func TestImageBundleRejectsMissingChecksumsMetadataAndTampering(t *testing.T) {
 			raw, _ := os.ReadFile(file)
 			var m map[string]any
 			_ = json.Unmarshal(raw, &m)
-			m["images"].(map[string]any)["agent"].(map[string]any)["config_id"] = imageTestDigest([]byte("wrong"))
+			m["images"].(map[string]any)["operator"].(map[string]any)["config_id"] = imageTestDigest([]byte("wrong"))
 			raw, _ = json.Marshal(m)
 			_ = os.WriteFile(file, raw, 0644)
 			imageTestRootSums(t, d)
@@ -401,10 +400,10 @@ func TestImageBundleRejectsMissingChecksumsMetadataAndTampering(t *testing.T) {
 		{"unknown sum path", func(d string) {
 			file := filepath.Join(d, "images/SHA256SUMS")
 			raw, _ := os.ReadFile(file)
-			raw = bytes.ReplaceAll(raw, []byte("./agent.tar"), []byte("../agent.tar"))
+			raw = bytes.ReplaceAll(raw, []byte("./operator.tar"), []byte("../operator.tar"))
 			_ = os.WriteFile(file, raw, 0644)
 		}, "checksum path"},
-		{"missing tar", func(d string) { _ = os.Remove(filepath.Join(d, "images/agent.tar")) }, "agent.tar"},
+		{"missing tar", func(d string) { _ = os.Remove(filepath.Join(d, "images/operator.tar")) }, "operator.tar"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := imageTestBundle(t)
@@ -452,7 +451,7 @@ func TestImageInputPathsRejectLinksAndDotSegmentCleaning(t *testing.T) {
 	if _, err := verifyImageBundle(context.Background(), link, defaultImageLimits); err == nil || !strings.Contains(err.Error(), "symlink") {
 		t.Fatalf("linked source directory accepted: %v", err)
 	}
-	file := filepath.Join(dir, "images", "agent.tar")
+	file := filepath.Join(dir, "images", "operator.tar")
 	if err := os.Remove(file); err != nil {
 		t.Fatal(err)
 	}

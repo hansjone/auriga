@@ -7,7 +7,7 @@ trap 'rm -rf -- "$temp"' EXIT INT TERM
 export NAS_ROOT="$temp/package" AURIGA_DATA_ROOT="$temp/install/auriga-fixture"
 export FIXTURE_LOG="$temp/actions"
 mkdir -p "$NAS_ROOT/scripts" "$NAS_ROOT/bin" "$temp/bin" "$AURIGA_DATA_ROOT/config/materials" \
-  "$AURIGA_DATA_ROOT/data/agent/agent" "$AURIGA_DATA_ROOT/secrets"
+  "$AURIGA_DATA_ROOT/secrets"
 cp "$root/"*compose.yml "$NAS_ROOT/"
 for script in lib oneclick-compose start installer mount-access mount-access-entry; do
   cp "$root/scripts/$script.sh" "$NAS_ROOT/scripts/"
@@ -17,9 +17,7 @@ for script in preflight network-preflight render render-collab emergency; do
   printf '#!/bin/sh\nexit 0\n' >"$NAS_ROOT/scripts/$script.sh"
 done
 touch "$AURIGA_DATA_ROOT/.auriga-initialized" "$temp/access.json"
-printf '%s\n' '{"schemaVersion":1,"origin":"https://resources.example.com","keys":[]}' >"$temp/trust.json"
-cp "$temp/trust.json" "$AURIGA_DATA_ROOT/data/agent/agent/resource-trust.json"
-for leaf in platform edge agent audit-db bifrost-audit; do
+for leaf in platform edge audit-db bifrost-audit; do
   : >"$AURIGA_DATA_ROOT/config/$leaf.env"
 done
 printf '#!/bin/sh\nexit 91\n' >"$NAS_ROOT/bin/auriga-nas-bootstrap"
@@ -35,10 +33,9 @@ case "$1 ${2:-}" in
   'run '*)
     case " $* " in
       *' export-env '*)
-        tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env agent.env audit-db.env bifrost-audit.env \
-          -C "$AURIGA_DATA_ROOT" bifrost.enabled collab.enabled collab.v2 managed.identity.enabled \
+        tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env audit-db.env bifrost-audit.env \
+          -C "$AURIGA_DATA_ROOT" bifrost.enabled collab.enabled collab.v2 \
           collab.rotation.path collab.rotation.available ;;
-      *' prepare-socket '*) ;;
       *' /probe-entry.sh platform '*)
         case " $* " in
           *" type=bind,src=$AURIGA_DATA_ROOT/secrets/resource-downgrade,dst=/probe/resource-downgrade,readonly "*)
@@ -76,7 +73,7 @@ chmod 0755 "$temp/bin/docker"
 export PATH="$temp/bin:$PATH"
 unset NAS_INSTALLER_ACTIVE AURIGA_NAS_BOOTSTRAP_BINARY
 export AURIGA_RESOURCE_DOWNGRADE_KID=inherited-fixture-kid
-for leaf in bifrost.enabled collab.enabled collab.v2 managed.identity.enabled; do
+for leaf in bifrost.enabled collab.enabled collab.v2; do
   printf '0\n' >"$AURIGA_DATA_ROOT/$leaf"
 done
 : >"$AURIGA_DATA_ROOT/collab.rotation.path"
@@ -98,7 +95,6 @@ AURIGA_ACCESS_FILE=$temp/access.json
 AURIGA_INSTALL_MODE=$mode
 AURIGA_INSTALLER_IMAGE=sha256:$(printf '%064d' 1)
 AURIGA_IMAGE_PLATFORM=sha256:$(printf '%064d' 2)
-AURIGA_IMAGE_REGISTRY=sha256:$(printf '%064d' 3)
 AURIGA_HOST_PUBLISH_PLATFORM_HTTP=28081
 AURIGA_ONECLICK_PUBLISH=$oneclick
 EOF
@@ -127,6 +123,6 @@ EOF
   printf 'AURIGA_RESOURCE_DOWNGRADE_KID=invalid kid\n' >>"$stack"
   if sh "$NAS_ROOT/scripts/oneclick-compose.sh" config --quiet >"$temp/invalid.log" 2>&1; then exit 1; fi
   grep -q 'invalid resource downgrade signing kid' "$temp/invalid.log"
-  cmp "$temp/trust.json" "$AURIGA_DATA_ROOT/data/agent/agent/resource-trust.json"
+  [ ! -e "$AURIGA_DATA_ROOT/data/agent" ]
   echo "PASS resource Compose projection: $mode, default, start and disable"
 done

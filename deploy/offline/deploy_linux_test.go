@@ -293,7 +293,7 @@ func TestReleaseStageAndCopyTreeNormalizePermissionsUnderUmask0077(t *testing.T)
 		t.Fatal(err)
 	}
 	goSrc := filepath.Join(base, "artifacts", "go")
-	for _, bin := range []string{"auriga-nas-bootstrap", "runtime-release", "auriga-edge", "auriga-ai-gateway", "auriga-egress", "auriga-network-broker", "auriga-network-probe", "auriga-panel"} {
+	for _, bin := range []string{"auriga-nas-bootstrap", "auriga-edge", "auriga-ai-gateway", "auriga-egress", "auriga-network-broker", "auriga-network-probe", "auriga-panel"} {
 		mk(filepath.Join(goSrc, bin), "bin-"+bin, 0700)
 	}
 	if err := writeSumsContext(ctx, goSrc); err != nil {
@@ -349,12 +349,9 @@ func TestReleaseStageAndCopyTreeNormalizePermissionsUnderUmask0077(t *testing.T)
 	}
 	execFiles := map[string]fs.FileMode{
 		"bin/auriga-nas-bootstrap":            0755,
-		"bin/runtime-release":                 0755,
 		"deploy-nas/bin/auriga-nas-bootstrap": 0755,
-		"deploy-nas/bin/runtime-release":      0755,
 		"deploy-nas/scripts/start.sh":         0755,
 		"artifacts/go/auriga-nas-bootstrap":   0755,
-		"artifacts/go/runtime-release":        0755,
 		"artifacts/go/auriga-edge":            0755,
 		"artifacts/go/auriga-ai-gateway":      0755,
 		"artifacts/go/auriga-egress":          0755,
