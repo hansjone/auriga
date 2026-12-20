@@ -201,7 +201,7 @@ class AuditCombinedIntegrationTest {
   void auditAndOpsRemainUsableWithSeparateRolesAndSharedNats() throws Exception {
     assertEquals(1, context.getBeansOfType(Connection.class).size());
     assertTrue(auditEventConsumer.isRunning());
-    assertTrue(context.getBean("opsInstanceConsumer", NatsEventConsumer.class).isRunning());
+    assertFalse(context.containsBean("opsInstanceConsumer"));
     var opsSource = context.getBean("opsDataSource", DataSource.class);
     assertEquals(
         "merge_ops_app",
@@ -209,7 +209,7 @@ class AuditCombinedIntegrationTest {
     String subject = "merge-" + UuidV7.next();
     context
         .getBean(auriga.ops.api.OpsSignals.class)
-        .observe(TENANT, "instance_failed", subject, "critical", true);
+        .observe(TENANT, "iam_uac", subject, "critical", true);
     var uri = URI.create("http://127.0.0.1:" + port + "/api/ops/v1/admin/alerts");
     var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     var allowed =

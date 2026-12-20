@@ -59,8 +59,8 @@ describe('ops pages', () => {
       items: [
         {
           id: 'a',
-          source: 'node_offline',
-          subject: 'node-a',
+          source: 'iam_uac',
+          subject: 'provider-a',
           severity: 'critical',
           first_seen: '2026-11-11T00:00:00Z',
           last_seen: '2026-11-11T00:00:00Z',
@@ -72,7 +72,9 @@ describe('ops pages', () => {
     });
     const w = mount(AlertsView, { global: { plugins: plugins() } });
     await flushPromises();
-    expect(w.text()).toContain('node-a');
+    expect(w.text()).toContain('provider-a');
+    expect(w.text()).toContain('UAC 身份源');
+    expect(w.text()).not.toContain('节点离线');
     const delivery = vi.spyOn(opsApi, 'deliveries').mockResolvedValue({
       items: [
         {
@@ -98,7 +100,7 @@ describe('ops pages', () => {
         .every((b) => b.attributes('disabled') !== undefined),
     ).toBe(true);
     await w.findAll('select')[1]!.setValue('resolved');
-    expect(w.text()).not.toContain('node-a');
+    expect(w.text()).not.toContain('provider-a');
     w.unmount();
   });
   it('shows channel metadata and clears secret fields on cancel', async () => {

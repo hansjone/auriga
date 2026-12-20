@@ -73,40 +73,4 @@ public class PlatformOpsConfiguration {
   TenantTransactionManager opsTransactionManager(@Qualifier("opsDataSource") DataSource source) {
     return new TenantTransactionManager(source);
   }
-
-  @Bean
-  @org.springframework.boot.autoconfigure.condition.ConditionalOnExpression(
-      "'${auriga.events.nats-url:}' != ''")
-  auriga.common.events.NatsEventConsumer opsInstanceConsumer(
-      @Qualifier("opsDataSource") DataSource source,
-      @Qualifier("opsTransactionManager") TenantTransactionManager manager,
-      @Qualifier("opsInstanceEvents") auriga.common.events.EventHandler handler,
-      io.nats.client.Connection connection,
-      auriga.common.observability.EventMetrics metrics,
-      java.time.Clock clock) {
-    var inbox =
-        new auriga.common.events.InboxProcessor(
-            manager,
-            new JdbcTemplate(source),
-            "ops",
-            metrics,
-            clock,
-            5,
-            auriga.common.events.EventProducers.of(java.util.Map.of()));
-    return new auriga.common.events.NatsEventConsumer(
-        connection,
-        "ops",
-        handler,
-        inbox,
-        java.time.Duration.ofSeconds(30),
-        java.time.Duration.ofSeconds(1));
-  }
-
-  @Bean
-  PlatformOpsNodeSignals opsNodeSignals(
-      org.springframework.beans.factory.ObjectProvider<auriga.workspace.app.WorkspaceService>
-          workspace,
-      auriga.ops.api.OpsSignals signals) {
-    return new PlatformOpsNodeSignals(workspace, signals);
-  }
 }

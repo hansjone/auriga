@@ -45,8 +45,7 @@ class PlatformOpsConfigurationTest {
                   "platform_ops_app", jdbc.queryForObject("SELECT current_user", String.class));
               assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ops.alert", Integer.class));
               var t = UUID.randomUUID();
-              ctx.getBean(OpsSignals.class)
-                  .observe(t, "instance_failed", "instance-a", "critical", true);
+              ctx.getBean(OpsSignals.class).observe(t, "iam_uac", "provider-a", "critical", true);
               var tx =
                   new TransactionTemplate(
                       ctx.getBean("opsTransactionManager", TenantTransactionManager.class));
@@ -72,92 +71,9 @@ class PlatformOpsConfigurationTest {
                                     "SELECT count(*) FROM ops.alert", Integer.class));
                             return null;
                           }));
-              var handler =
-                  ctx.getBean("opsInstanceEvents", auriga.common.events.EventHandler.class);
-              var inbox =
-                  new auriga.common.events.InboxProcessor(
-                      ctx.getBean("opsTransactionManager", TenantTransactionManager.class),
-                      jdbc,
-                      "ops",
-                      new auriga.common.observability.EventMetrics(
-                          new io.micrometer.core.instrument.simple.SimpleMeterRegistry(), "ops"),
-                      java.time.Clock.systemUTC(),
-                      5,
-                      auriga.common.events.EventProducers.of(Map.of()));
-              UUID instance = UUID.randomUUID();
-              var event =
-                  tools.jackson.databind.json.JsonMapper.builder()
-                      .build()
-                      .createObjectNode()
-                      .put("id", UUID.randomUUID().toString())
-                      .put("tenantid", t.toString())
-                      .put("source", "auriga/workspace")
-                      .put("subject", instance.toString())
-                      .put("type", "instance.failed")
-                      .put("time", java.time.Instant.now().toString());
-              var data = event.putObject("data").put("code", "START_FAILED");
-              data.putObject("instance")
-                  .put("instanceId", instance.toString())
-                  .put("ownerId", UUID.randomUUID().toString())
-                  .putNull("nodeId")
-                  .put("generation", 1L);
-              var bytes = event.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-              assertEquals(
-                  auriga.common.events.InboxProcessor.Outcome.PROCESSED,
-                  inbox.process(
-                      "ops-instance-alerts", handler, "auriga.evt.instance.failed", bytes, 1));
-              assertEquals(
-                  auriga.common.events.InboxProcessor.Outcome.DUPLICATE,
-                  inbox.process(
-                      "ops-instance-alerts", handler, "auriga.evt.instance.failed", bytes, 2));
-              event.put("id", UUID.randomUUID().toString()).put("type", "instance.started");
-              data.remove("code");
-              data.put("reason", "user");
-              assertEquals(
-                  auriga.common.events.InboxProcessor.Outcome.PROCESSED,
-                  inbox.process(
-                      "ops-instance-alerts",
-                      handler,
-                      "auriga.evt.instance.started",
-                      event.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                      1));
-              var invalidEvent =
-                  tools.jackson.databind.json.JsonMapper.builder()
-                      .build()
-                      .createObjectNode()
-                      .put("id", UUID.randomUUID().toString())
-                      .put("tenantid", t.toString())
-                      .put("source", "auriga/workspace")
-                      .put("subject", "not-a-uuid")
-                      .put("type", "instance.failed")
-                      .put("time", java.time.Instant.now().toString());
-              invalidEvent.putObject("data").put("code", "START_FAILED");
-              assertEquals(
-                  auriga.common.events.InboxProcessor.Outcome.PROCESSED,
-                  inbox.process(
-                      "ops-instance-alerts",
-                      handler,
-                      "auriga.evt.instance.failed",
-                      invalidEvent.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
-                      1));
-              TenantContext.run(
-                  t,
-                  () ->
-                      tx.execute(
-                          status -> {
-                            assertEquals(
-                                1,
-                                jdbc.queryForObject(
-                                    "SELECT count(*) FROM ops.alert WHERE subject=? AND resolved_at IS NOT NULL",
-                                    Integer.class,
-                                    instance.toString()));
-                            assertEquals(
-                                2,
-                                jdbc.queryForObject(
-                                    "SELECT count(*) FROM ops.alert", Integer.class));
-                            return null;
-                          }));
-              assertNotNull(ctx.getBean("opsNodeSignals"));
+              assertFalse(ctx.containsBean("opsNodeSignals"));
+              assertFalse(ctx.containsBean("opsInstanceEvents"));
+              assertFalse(ctx.containsBean("opsInstanceConsumer"));
               assertNotNull(ctx.getBean("opsDeliveryWorker"));
             });
   }

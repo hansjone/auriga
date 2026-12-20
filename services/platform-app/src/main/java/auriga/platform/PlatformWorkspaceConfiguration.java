@@ -6,12 +6,10 @@ import auriga.common.observability.EventMetrics;
 import auriga.common.persistence.*;
 import auriga.contracts.org.v1.*;
 import auriga.org.OrgService;
-import auriga.org.web.model.WorkspacePolicy;
 import auriga.workspace.api.WorkspaceInputs;
 import com.zaxxer.hikari.HikariDataSource;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
 import org.springframework.beans.factory.ObjectProvider;
@@ -27,53 +25,6 @@ import tools.jackson.databind.json.JsonMapper;
 @ConditionalOnExpression(
     "${auriga.platform.combined:false} && ${auriga.services.workspace.enabled:false}")
 public class PlatformWorkspaceConfiguration {
-  @Bean(initMethod = "start", destroyMethod = "close")
-  auriga.workspace.app.WorkspaceUnifiedResources workspaceUnifiedResources(
-      auriga.workspace.app.WorkspaceService service,
-      WorkspaceInputs inputs,
-      ObjectProvider<auriga.resource.api.UnifiedResourceResolution> resolver,
-      Environment env) {
-    return new auriga.workspace.app.WorkspaceUnifiedResources(
-        service,
-        inputs,
-        request -> {
-          var current = resolver.getIfAvailable();
-          if (current == null)
-            throw new auriga.common.error.AurigaException(
-                auriga.common.error.CommonErrors.UNAVAILABLE);
-          return current.resolve(request);
-        },
-        env.getProperty("auriga.services.resource.enabled", Boolean.class, true));
-  }
-
-  @Bean
-  auriga.resource.api.UnifiedResourceWorkspace unifiedResourceWorkspace(
-      auriga.workspace.app.WorkspaceUnifiedResources resources) {
-    return new PlatformResourceWorkspace.Unified(resources);
-  }
-
-  @Bean
-  @ConditionalOnExpression("'${auriga.events.nats-url:}' != ''")
-  NatsEventConsumer workspaceUnifiedResourceConsumer(
-      @Qualifier("workspaceDataSource") DataSource source,
-      @Qualifier("workspaceTransactionManager") TenantTransactionManager manager,
-      auriga.workspace.app.WorkspaceUnifiedResources handler,
-      io.nats.client.Connection connection,
-      EventMetrics metrics,
-      Clock clock) {
-    var inbox =
-        new InboxProcessor(
-            manager,
-            new JdbcTemplate(source),
-            "workspace",
-            metrics,
-            clock,
-            5,
-            EventProducers.of(java.util.Map.of("resource.*", java.util.List.of("resource"))));
-    return new NatsEventConsumer(
-        connection, "workspace", handler, inbox, Duration.ofSeconds(30), Duration.ofSeconds(1));
-  }
-
   @Bean(destroyMethod = "close")
   DataSource workspaceDataSource(Environment env) {
     String url = env.getRequiredProperty("auriga.platform.workspace.jdbc-url");
@@ -154,10 +105,8 @@ public class PlatformWorkspaceConfiguration {
 
   @Bean
   WorkspaceInputs combinedWorkspaceInputs(OrgService org) {
-    return new WorkspaceInputs() {
-      @Override
-      public Member member(UUID tenant, UUID owner) {
-        return TenantContext.call(
+    return (tenant, owner) ->
+        TenantContext.call(
             tenant,
             () -> {
               var json = org.memberJson(owner);
@@ -178,34 +127,5 @@ public class PlatformWorkspaceConfiguration {
                           : MemberType.MEMBER_TYPE_MEMBER)
                   .build();
             });
-      }
-
-      @Override
-      public InstanceQuota quota(UUID tenant, UUID owner) {
-        return TenantContext.call(
-            tenant,
-            () -> {
-              var json = org.getEffectiveQuota(owner).path("instance");
-              var quota = InstanceQuota.newBuilder();
-              if (json.hasNonNull("cpuMillis")) quota.setCpuMillis(json.path("cpuMillis").asLong());
-              if (json.hasNonNull("memoryMb")) quota.setMemoryMb(json.path("memoryMb").asLong());
-              if (json.hasNonNull("diskGb")) quota.setDiskGb(json.path("diskGb").asLong());
-              if (json.hasNonNull("maxInstances"))
-                quota.setMaxInstances(json.path("maxInstances").asLong());
-              quota.setAlwaysOnAllowed(json.path("alwaysOnAllowed").asBoolean());
-              return quota.build();
-            });
-      }
-
-      @Override
-      public WorkspacePolicy policy(UUID tenant) {
-        return TenantContext.call(
-            tenant,
-            () ->
-                JsonMapper.builder()
-                    .build()
-                    .treeToValue(org.getPolicy("workspace").path("value"), WorkspacePolicy.class));
-      }
-    };
   }
 }

@@ -21,11 +21,6 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
 @Import(OpsController.class)
 public class OpsRuntimeConfiguration {
   @Bean
-  auriga.common.events.EventHandler opsInstanceEvents(OpsStore store) {
-    return new OpsInstanceEvents(store, store.instanceEventsSince());
-  }
-
-  @Bean
   OpsStore opsStore(ListableBeanFactory beans, Environment env) {
     DataSource ds;
     TenantTransactionManager tx;
