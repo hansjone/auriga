@@ -19,7 +19,11 @@ class EgressStartupTest(unittest.TestCase):
                     if name not in seen:
                         seen.add(name)
                         pending.extend(services[name].get("depends_on", {}))
-                self.assertEqual(services["agent"]["depends_on"]["egress"]["condition"], "service_healthy")
+                if path == "deploy/nas/docker-compose.yml":
+                    self.assertEqual(services["agent"]["depends_on"]["egress"]["condition"], "service_healthy")
+                else:
+                    self.assertNotIn("agent", services)
+                    self.assertNotIn("registry", services)
                 self.assertFalse(services["egress"].get("ports"))
 
     def test_relay_preserves_inherited_proxy_settings(self):

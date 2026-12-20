@@ -400,8 +400,9 @@ async function openAgent(card, source, sourceJar, jar, mode) {
     });
   expectStatus(await exchange(), 204, 'exchange');
   expectMode(await req('/', { host, jar }), mode);
-  if ((await exchange()).status < 400)
-    fail('ticket', 'one-use exchange accepted twice');
+  const replay = expectStatus(await exchange(), 403, 'ticket replay');
+  if (replay?.code !== 'common.forbidden')
+    fail('ticket', 'unexpected rejection on second exchange');
   expectMode(await req('/', { host, jar }), mode);
   return { route, host, jar };
 }
@@ -624,6 +625,10 @@ async function revokeDualSession(personal, shared) {
       fail(label, 'transport already closed before liveness probe');
     return ws.probe(10_000);
   }
+  await probe(wsA, 'revoke-A-initial-ws');
+  await probe(wsB, 'revoke-B-initial-ws');
+  // Exercise a full idle timer tick before attributing closure to DELETE.
+  await sleep(oldOptionsA.keepAliveMs + 100);
   // B is the positive control, then A is checked immediately before DELETE.
   expectMode(await req('/', entryB), 'shared');
   await probe(wsB, 'revoke-B-before-ws');

@@ -196,6 +196,22 @@ func TestPlatformStartsWithoutClients(t *testing.T) {
 	}
 }
 
+func TestBrowserCanUseReleasedPort(t *testing.T) {
+	const edge = "auriga-m2-edge"
+	for _, port := range []int32{5000, 4222} {
+		a := composeAccess(edge)
+		a.AdminOrigin.Port = port
+		a.Listeners.Admin.Port = port
+		_, cfg, err := marshalAccess(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := validateComposeAccess(cfg, edge); (err == nil) != (port == 5000) {
+			t.Fatalf("unexpected access check for port %d: %v", port, err)
+		}
+	}
+}
+
 func TestAccessRejectsConflictingInstallation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

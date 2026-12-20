@@ -1,3 +1,4 @@
 **
 !deploy/compose/real-dsh/cloud/**
 !e2e/cloud/client.mjs
+!e2e/cloud/probe.mjs

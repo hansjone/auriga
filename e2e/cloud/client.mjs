@@ -1,12 +1,13 @@
 // CI only. Real cloud supervisor, socket handshake and worker lifecycle.
 // Substitute the upstream web app only, so platform CI does not build a DSH release.
 import { spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { supervise } from './cloud/supervisor.mjs';
 import { apply } from './cloud/entry.mjs';
+import { acceptProbe } from './probe.mjs';
 
 if (process.argv[2] === 'cloud') {
   await supervise((home, _patch, env) => {
@@ -66,31 +67,7 @@ function startClient() {
     const key = request.headers['sec-websocket-key'];
     if (!authenticated(request) || request.url !== '/ws' || !key)
       return socket.destroy();
-    const accept = createHash('sha1')
-      .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
-      .digest('base64');
-    socket.write(
-      'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' +
-        accept +
-        '\r\n\r\n',
-    );
-    // The transport probe only sends masked, unfragmented pings.
-    let data = Buffer.alloc(0);
-    function ping(chunk) {
-      data = Buffer.concat([data, chunk]);
-      while (data.length >= 2) {
-        const len = data[1] & 127;
-        if (data[0] !== 0x89 || !(data[1] & 128) || len > 125)
-          return socket.destroy();
-        if (data.length < 6 + len) return;
-        const reply = Buffer.from(data.subarray(6, 6 + len));
-        for (let i = 0; i < len; i++) reply[i] ^= data[2 + (i % 4)];
-        socket.write(Buffer.concat([Buffer.from([0x8a, len]), reply]));
-        data = data.subarray(6 + len);
-      }
-    }
-    socket.on('data', ping);
-    ping(head);
+    acceptProbe(key, socket, head);
   });
   server.listen(port, '127.0.0.1', () => {
     apply({

@@ -23,7 +23,10 @@ done
   cd "$COMPOSE/bootstrap"
   go run . -validate-access -edge-container "${COMPOSE_PROJECT_NAME:-auriga-m2}-edge" "${ACCESS_ARGS[@]}"
 )
-mkdir -p "$VAR/enrollment"
+if [ -L "$VAR/enrollment" ] || { [ -e "$VAR/enrollment" ] && [ ! -d "$VAR/enrollment" ]; }; then
+  echo "invalid enrollment directory" >&2
+  exit 1
+fi
 OBSERVER_ARGS=()
 if [ "${AURIGA_M2_HEARTBEAT_OBSERVER:-0}" = 1 ]; then
   OBSERVER_ARGS=(-heartbeat-observer)
@@ -96,6 +99,9 @@ fi
 chmod 644 "$VAR/pki/"*.crt "$VAR/pki/edge.key" \
   "$VAR/identity-signing-keys.json" "$VAR/identity-keys.json" \
   "$VAR/edge.config.json" || true
+if [ ! -d "$VAR/enrollment" ]; then
+  mkdir "$VAR/enrollment"
+fi
 chmod 777 "$VAR/enrollment"
 
 if [ -e "$VAR/panel" ] || [ -L "$VAR/panel" ]; then

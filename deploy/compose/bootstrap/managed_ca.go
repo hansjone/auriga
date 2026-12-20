@@ -16,7 +16,7 @@ import (
 const (
 	managedCAFile   = "managed-ca.pem"
 	managedCARecipe = "managed-ca.yml"
-	managedCALimit  = 64 << 10 // Workspace and the agent renderer share this limit.
+	managedCALimit  = 64 << 10 // Keep the public bundle within the platform reader limit.
 )
 
 func readManagedCA(path string, access deploymentconfig.Config, browserChain []byte) ([]byte, error) {
@@ -144,18 +144,12 @@ func managedCACompose(access deploymentconfig.Config) []byte {
       AURIGA_WORKSPACE_MANAGED_PLATFORM_ORIGIN: %q
       AURIGA_WORKSPACE_MANAGED_CA_FILE: /etc/auriga/managed-ca.pem
     volumes:
-      - &managed-ca
-        type: bind
+      - type: bind
         source: ./var/managed-ca.pem
         target: /etc/auriga/managed-ca.pem
         read_only: true
         bind:
           create_host_path: false
-  agent:
-    environment:
-      AURIGA_AGENT_MANAGED_CA_FILE: /etc/auriga/managed-ca.pem
-    volumes:
-      - *managed-ca
   collab:
     extra_hosts:
       - %q

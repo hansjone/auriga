@@ -179,26 +179,10 @@ func preflightInstallation(out string) (bool, error) {
 	} else if !os.IsNotExist(err) {
 		return false, err
 	}
-	for _, name := range identityMaterialFiles {
-		if _, err := os.Lstat(filepath.Join(out, filepath.FromSlash(name))); err == nil {
-			return false, fmt.Errorf("existing installation lacks complete receipt; use a fresh directory")
-		} else if !os.IsNotExist(err) {
-			return false, err
-		}
-	}
-	for _, name := range []string{"pki", "iam-installation", "network", "network-platform", "browser-tls", "collab-installation"} {
-		path := filepath.Join(out, name)
-		info, err := os.Lstat(path)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return false, fmt.Errorf("invalid unreceipted installation directory")
-		}
-		entries, err := os.ReadDir(path)
-		if err != nil || len(entries) != 0 {
-			return false, fmt.Errorf("unreceipted materials require a fresh directory")
-		}
+	// Only a sealed installation may reuse state, including the first-login file.
+	entries, err := os.ReadDir(out)
+	if err != nil || len(entries) != 0 {
+		return false, fmt.Errorf("unreceipted installation requires a fresh empty directory")
 	}
 	return false, nil
 }
@@ -274,7 +258,7 @@ func validateComposeAccess(cfg deploymentconfig.Config, edgeContainer string) er
 		}
 	}
 	for _, origin := range []deployment.Origin{cfg.PortalOrigin(), cfg.AdminOrigin()} {
-		for _, reserved := range []int32{15432, 4222, 8222, 5000, iamPort, observerPort, 7443, iamRPCPort, 8085, 9092} {
+		for _, reserved := range []int32{15432, 4222, 8222, iamPort, observerPort, 7443, iamRPCPort, 8085, 9092} {
 			if origin.Port == reserved {
 				return fmt.Errorf("compose access: browser port conflicts with a fixed combined host service")
 			}

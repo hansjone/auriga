@@ -287,9 +287,9 @@ func TestPartialInstallationCLI(t *testing.T) {
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, output)
 	}
-	cases := []string{"pki-subdirectory", "pki-file", "unknown-pki", "unknown-network"}
+	cases := []string{"pki-subdirectory", "pki-file", "unknown-pki", "unknown-network", "enrollment", "templates", "runtime-proofs", "runtime-keys", "agent-policy.yaml", "unrecognized"}
 	if runtime.GOOS == "linux" {
-		cases = append(cases, "network-empty-directory-symlink", "pki-empty-directory-symlink")
+		cases = append(cases, "network-empty-directory-symlink", "pki-empty-directory-symlink", "enrollment-empty-directory-symlink")
 	}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -300,29 +300,35 @@ func TestPartialInstallationCLI(t *testing.T) {
 			}
 			dir := filepath.Join(out, "pki")
 			switch name {
-			case "network-empty-directory-symlink", "pki-empty-directory-symlink":
+			case "network-empty-directory-symlink", "pki-empty-directory-symlink", "enrollment-empty-directory-symlink":
 				external := filepath.Join(caseRoot, "external")
 				if err := os.Mkdir(external, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if name == "network-empty-directory-symlink" {
-					dir = filepath.Join(out, "network")
-				}
+				dir = filepath.Join(out, strings.TrimSuffix(name, "-empty-directory-symlink"))
 				if err := os.Symlink(external, dir); err != nil {
 					t.Fatal(err)
 				}
-			case "pki-file":
+			case "pki-file", "agent-policy.yaml", "unrecognized":
+				if name != "pki-file" {
+					dir = filepath.Join(out, name)
+				}
 				if err := os.WriteFile(dir, []byte("retained"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			default:
 				if name == "unknown-network" {
 					dir = filepath.Join(out, "network")
+				} else if name != "pki-subdirectory" && name != "unknown-pki" {
+					dir = filepath.Join(out, name)
 				}
 				if err := os.MkdirAll(dir, 0o755); err != nil {
 					t.Fatal(err)
 				}
 				file := "unknown.material"
+				if name == "enrollment" {
+					file = "emergency-enrollment.json"
+				}
 				if name == "pki-subdirectory" {
 					if err := os.Mkdir(filepath.Join(dir, "unknown"), 0o700); err != nil {
 						t.Fatal(err)

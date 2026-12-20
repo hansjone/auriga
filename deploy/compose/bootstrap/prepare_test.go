@@ -86,8 +86,21 @@ exec "$PREPARE_TEST_BOOTSTRAP" "$@"
 	if log, err := run(); err != nil {
 		t.Fatalf("platform bootstrap: %v\n%s", err, log)
 	}
+	assertAccessMaterials(t, out, false)
+	if route := readResourceRouteConfig(t, out).Upstreams["resource"]; route != resourcePlatformOrigin {
+		t.Fatalf("public prepare did not forward the development resource option: %q", route)
+	}
+	if runtime.GOOS == "linux" && !matchesPanelComposeEnvironment(out, read("iam-installation/compose.keys"), read("iam-installation/ops.key"), read("access.env"), read("compose.env")) {
+		t.Error("rotation rejected the environment written by prepare.sh")
+	}
+	observed := filepath.Join(root, "observed")
+	if log, err := exec.Command(bootstrap, "-out", observed, "-heartbeat-observer").CombinedOutput(); err != nil {
+		t.Fatalf("observer bootstrap: %v\n%s", err, log)
+	}
+	assertAccessMaterials(t, observed, true)
+	write(filepath.Join(out, "enrollment", "emergency-enrollment.json"), "already enrolled")
 	files := map[string][]byte{}
-	for _, name := range []string{"identity-keys.json", "identity-signing-keys.json", "iam-installation/bootstrap.receipt", "compose.env"} {
+	for _, name := range []string{"identity-keys.json", "identity-signing-keys.json", "iam-installation/bootstrap.receipt", "compose.env", "enrollment/emergency-enrollment.json"} {
 		files[name] = read(name)
 	}
 	if log, err := run(); err != nil || !strings.Contains(log, "existing installation") {
@@ -101,6 +114,20 @@ exec "$PREPARE_TEST_BOOTSTRAP" "$@"
 	for _, name := range []string{"agent-policy.yaml", "templates", "runtime-proofs", "runtime-keys", "join", "real-dsh.json"} {
 		if _, err := os.Lstat(filepath.Join(out, name)); !os.IsNotExist(err) {
 			t.Errorf("unexpected client artifact %s", name)
+		}
+	}
+	if runtime.GOOS == "linux" {
+		external := t.TempDir()
+		enrollment := filepath.Join(out, "enrollment")
+		if err := os.Rename(enrollment, enrollment+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(external, enrollment); err != nil {
+			t.Fatal(err)
+		}
+		before := safeInstallationFiles(t, external)
+		if _, err := run(); err == nil || before != safeInstallationFiles(t, external) {
+			t.Error("prepare accepted a symlinked enrollment directory or changed its target")
 		}
 	}
 	for _, flag := range []string{"-image", "-fixture", "-runtime-proofs", "-real-dsh-metadata"} {
