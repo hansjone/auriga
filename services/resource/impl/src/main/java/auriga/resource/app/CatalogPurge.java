@@ -38,7 +38,6 @@ record CatalogPurge(
       SELECT (SELECT count(*) FROM installations) AS installs,
              (SELECT count(*) FROM resource.catalog_assignment
                WHERE tenant_id=:tenant AND package_id=:p AND active) AS assignments,
-             EXISTS (SELECT 1 FROM grants) AS granted,
              EXISTS (SELECT 1 FROM resource.catalog_review
                       WHERE tenant_id=:tenant AND package_id=:p AND status='pending') AS review,
              EXISTS (SELECT 1 FROM resource.catalog_ticket
@@ -51,7 +50,7 @@ record CatalogPurge(
       throw new AurigaException(CommonErrors.NOT_FOUND);
     var p = (UUID) pack.get("id");
     var now = clock.instant();
-    var args = db.args("p", p, "now", Timestamp.from(now), "epoch", now.getEpochSecond());
+    var args = db.args("p", p, "now", Timestamp.from(now));
     var live = db.row(LIVE, args);
     var versions =
         db.rows(
@@ -76,7 +75,6 @@ record CatalogPurge(
     if (number(live, "assignments") > 0) reasons.add("assignment");
     if (number(live, "installs") > 0) reasons.add("installation");
     if (Boolean.TRUE.equals(live.get("ticket"))) reasons.add("ticket");
-    if (Boolean.TRUE.equals(live.get("granted"))) reasons.add("grant");
     if (versions.stream()
         .anyMatch(v -> v.get("cleanup_state") != null && !"cleaned".equals(v.get("cleanup_state"))))
       reasons.add("cleanup");
@@ -184,17 +182,10 @@ record CatalogPurge(
         (SELECT id FROM resource.catalog_review WHERE tenant_id=:tenant AND package_id=:p)
       """,
         args);
-    // Mixed distributions and signed views are immutable snapshots shared by other packages.
-    // Drop their obsolete per-package grants and selections, never the whole distribution.
     for (String table :
         List.of(
-            "node_grant",
             "ticket",
             "installation",
-            "instance_installation",
-            "instance_counter",
-            "shared_installation",
-            "placement_selection",
             "assignment_failure",
             "assignment",
             "plugin_star",

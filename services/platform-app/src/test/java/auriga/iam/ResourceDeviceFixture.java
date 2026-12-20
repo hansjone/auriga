@@ -99,10 +99,6 @@ public final class ResourceDeviceFixture {
       public boolean desktopSessionActive(UUID tenant, String account, String device) {
         return authority(tenant).desktopSessionActive(tenant, account, device);
       }
-
-      public Optional<UUID> installationInstance(UUID tenant, String account, String device) {
-        return authority(tenant).installationInstance(tenant, account, device);
-      }
     };
   }
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createPublicKey, verify } from 'node:crypto';
+import { createPublicKey } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -11,9 +11,6 @@ if (!vectorsFile || !clientVerifyFile)
   );
 const { verifyResourceArchive } = await import(
   pathToFileURL(resolve(clientVerifyFile)).href
-);
-const { canonicalize } = await import(
-  new URL('../network/trust/jcs.js', pathToFileURL(resolve(clientVerifyFile)))
 );
 const vectors = JSON.parse(await readFile(vectorsFile, 'utf8'));
 for (const vector of vectors) {
@@ -36,15 +33,7 @@ for (const vector of vectors) {
     },
   );
   assert.equal(verified.statement.issuedAt, envelope.statement.issuedAt);
-  assert(
-    verify(
-      null,
-      Buffer.from(canonicalize(vector.legacyBody)),
-      key,
-      Buffer.from(vector.legacySignature, 'base64'),
-    ),
-  );
 }
 console.log(
-  `Java envelope and legacy signatures verified by MARKET-CLIENT for ${vectors.length} time vectors`,
+  `Java envelope signatures verified by MARKET-CLIENT for ${vectors.length} time vectors`,
 );

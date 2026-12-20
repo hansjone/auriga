@@ -32,9 +32,7 @@ public final class CatalogEvents implements EventPublisher {
             "resource.catalog_version_published",
             registry.getSchema(SchemaLocation.of(base + "UnifiedResourceVersionPublished")),
             "resource.catalog_version_withdrawn",
-            registry.getSchema(SchemaLocation.of(base + "UnifiedResourceVersionWithdrawn")),
-            "resource.catalog_distribution_requested",
-            registry.getSchema(SchemaLocation.of(base + "UnifiedResourceDistributionRequested")));
+            registry.getSchema(SchemaLocation.of(base + "UnifiedResourceVersionWithdrawn")));
   }
 
   @Override

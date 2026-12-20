@@ -22,7 +22,7 @@ public final class ResourceMembers {
   private final ResourceWorkflowStore db;
   private final ResourceAccess access;
   private final ResourceOperations operations;
-  private final ResourceDistributions distributions;
+  private final ResourceMemberDelivery delivery;
   private final Supplier<ObjectStore> objects;
   private final Clock clock;
 
@@ -31,14 +31,14 @@ public final class ResourceMembers {
       ResourceWorkflowStore db,
       ResourceAccess access,
       ResourceOperations operations,
-      ResourceDistributions distributions,
+      ResourceMemberDelivery delivery,
       Supplier<ObjectStore> objects,
       Clock clock) {
     this.resources = resources;
     this.db = db;
     this.access = access;
     this.operations = operations;
-    this.distributions = distributions;
+    this.delivery = delivery;
     this.objects = objects;
     this.clock = clock;
   }
@@ -140,7 +140,7 @@ public final class ResourceMembers {
                   .put("clientId", client.toString())
                   .put("expiresAt", ResourceSigning.time(expiry));
           result.set("resourceEnvelope", envelope);
-          result.set("revocations", distributions.revocations());
+          result.set("revocations", delivery.revocations());
           operations.recorded(r, "resource.member.ticket", version);
           return result;
         },
@@ -148,7 +148,7 @@ public final class ResourceMembers {
   }
 
   private JsonNode admit(ResourceAccess.Reader r, UUID pkg, UUID version, String digest) {
-    var envelope = distributions.memberEnvelope(r, pkg, version);
+    var envelope = delivery.memberEnvelope(r, pkg, version);
     if (!envelope.path("statement").path("digest").asString().equals(digest))
       throw new AurigaException(CommonErrors.CONFLICT);
     return envelope;

@@ -147,11 +147,6 @@ public final class DeviceAccessAuthority {
         && !row.has("managedVersion");
   }
 
-  Optional<UUID> installationInstance(String tenant, String account, String device) {
-    if (credential(tenant, account, device) == null) throw forbidden();
-    return Optional.empty();
-  }
-
   boolean desktopSessionActive(String tenant, String account, String device) {
     return store.tx(
         () -> {

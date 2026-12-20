@@ -235,28 +235,13 @@ class DeviceResourcePermissionsTest {
     TenantContext.run(
         tenant,
         () -> {
-          assertEquals(
-              CommonErrors.FORBIDDEN,
-              assertThrows(
-                      AurigaException.class,
-                      () -> authority.installationInstance(tenant.toString(), account, device))
-                  .errorCode());
+          assertNull(authority.credential(tenant.toString(), account, device));
           row.remove(List.of("deviceType", "managedInstance", "managedVersion"));
-          assertEquals(
-              CommonErrors.FORBIDDEN,
-              assertThrows(
-                      AurigaException.class,
-                      () -> authority.installationInstance(tenant.toString(), account, device))
-                  .errorCode());
+          assertNull(authority.credential(tenant.toString(), account, device));
           session.remove(List.of("kind", "managedInstance", "managedVersion"));
-          assertTrue(authority.installationInstance(tenant.toString(), account, device).isEmpty());
+          assertNotNull(authority.credential(tenant.toString(), account, device));
           when(sessions.activeById(sessionId)).thenReturn(null);
-          assertEquals(
-              CommonErrors.FORBIDDEN,
-              assertThrows(
-                      AurigaException.class,
-                      () -> authority.installationInstance(tenant.toString(), account, device))
-                  .errorCode());
+          assertNull(authority.credential(tenant.toString(), account, device));
         });
   }
 }

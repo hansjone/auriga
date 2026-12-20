@@ -9,17 +9,10 @@ import org.junit.jupiter.api.Test;
 
 class CatalogManifestTest {
   @Test
-  void acceptsSupportedPluginPlatformsAndRejectsWindowsForCloudActivation() {
+  void acceptsSupportedPluginPlatforms() {
     for (String os : List.of("any", "linux", "windows")) {
       var manifest = parsePlugin(os, "any");
       assertEquals(os, manifest.path("artifacts").path(0).path("os").asString());
-      if (os.equals("windows")) {
-        var error =
-            assertThrows(AurigaException.class, () -> CatalogManifest.requireLinux(manifest));
-        assertEquals("resource.platform_incompatible", error.errorCode().code());
-      } else {
-        assertDoesNotThrow(() -> CatalogManifest.requireLinux(manifest));
-      }
     }
   }
 

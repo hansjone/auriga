@@ -41,12 +41,9 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
   ResourceController.class,
   auriga.resource.web.CatalogController.class,
   auriga.resource.web.CatalogDeliveryController.class,
-  auriga.resource.web.CatalogNodeController.class,
   ResourceMetadataController.class,
   ResourceAdministrationController.class,
   ResourceWorkflowController.class,
-  auriga.resource.web.ResourceDistributionController.class,
-  auriga.resource.web.ResourceNodeDownloadController.class,
   auriga.resource.web.ResourceRevocationController.class,
   auriga.resource.web.ResourceMemberController.class
 })
@@ -284,9 +281,7 @@ public class ResourceRuntimeConfiguration {
       ResourceWorkflowStore db,
       ResourceAccess access,
       CatalogWorkflow catalog,
-      ResourceDistributions distributions,
-      ObjectProvider<auriga.resource.api.UnifiedResourceWorkspace> workspace,
-      ObjectProvider<auriga.resource.api.ResourceWorkspace> tenants,
+      ResourceMemberDelivery delivery,
       ObjectProvider<ObjectStore> objects,
       ListableBeanFactory beans,
       Clock clock,
@@ -302,17 +297,7 @@ public class ResourceRuntimeConfiguration {
                 clock,
                 () -> {}));
     return new CatalogDelivery(
-        store,
-        db,
-        access,
-        catalog,
-        distributions,
-        workspace::getIfAvailable,
-        events,
-        clock,
-        cursors,
-        tenants::getIfAvailable,
-        objects::getIfAvailable);
+        store, db, access, catalog, delivery, events, clock, cursors, objects::getIfAvailable);
   }
 
   @Bean
@@ -321,11 +306,11 @@ public class ResourceRuntimeConfiguration {
       ResourceWorkflowStore db,
       ResourceAccess access,
       ResourceOperations operations,
-      ResourceDistributions distributions,
+      ResourceMemberDelivery delivery,
       ObjectProvider<ObjectStore> objects,
       Clock clock) {
     return new ResourceMembers(
-        store, db, access, operations, distributions, () -> required(objects), clock);
+        store, db, access, operations, delivery, () -> required(objects), clock);
   }
 
   @Bean
@@ -338,32 +323,16 @@ public class ResourceRuntimeConfiguration {
   }
 
   @Bean
-  ResourceDistributions resourceDistributions(
+  ResourceMemberDelivery resourceMemberDelivery(
       ResourceStore store,
       ResourceWorkflowStore db,
       ResourceAccess access,
       ResourceWorkflow workflow,
-      ResourceOperations operations,
-      ObjectProvider<auriga.resource.api.ResourceWorkspace> workspace,
       ObjectProvider<ResourceSigning> signing,
-      ObjectProvider<ObjectStore> objects,
-      Environment env,
-      ResourceCursor cursors,
       ListableBeanFactory beans,
       Clock clock) {
-    return new ResourceDistributions(
-        store,
-        db,
-        access,
-        workflow,
-        operations,
-        workspace::getIfAvailable,
-        () -> required(signing),
-        () -> required(objects),
-        () -> env.getRequiredProperty("auriga.resource.download-base-url"),
-        cursors,
-        resourceEvents(beans, clock),
-        clock);
+    return new ResourceMemberDelivery(
+        store, db, access, workflow, () -> required(signing), resourceEvents(beans, clock), clock);
   }
 
   static <T> T required(ObjectProvider<T> provider) {

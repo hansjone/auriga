@@ -1961,11 +1961,8 @@ public final class CatalogWorkflow {
                   SELECT 1 FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p
                   UNION ALL SELECT 1 FROM resource.catalog_installation WHERE tenant_id=:tenant AND package_id=:p
                   UNION ALL SELECT 1 FROM resource.catalog_ticket WHERE tenant_id=:tenant AND package_id=:p
-                  UNION ALL SELECT 1 FROM resource.catalog_node_grant WHERE tenant_id=:tenant AND package_id=:p
-                  UNION ALL SELECT 1 FROM resource.catalog_instance_installation WHERE tenant_id=:tenant AND package_id=:p
                   UNION ALL SELECT 1 FROM resource.catalog_assignment_failure WHERE tenant_id=:tenant AND package_id=:p
                   UNION ALL SELECT 1 FROM resource.catalog_plugin_star WHERE tenant_id=:tenant AND package_id=:p
-                  UNION ALL SELECT 1 FROM resource.catalog_placement_selection WHERE tenant_id=:tenant AND package_id=:p
                   LIMIT 1
                   """,
                   db.args("p", p));
@@ -2024,7 +2021,6 @@ public final class CatalogWorkflow {
                   SELECT 1 FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
                   UNION ALL SELECT 1 FROM resource.catalog_installation WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
                   UNION ALL SELECT 1 FROM resource.catalog_ticket WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
-                  UNION ALL SELECT 1 FROM resource.catalog_node_grant WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v
                   LIMIT 1
                   """,
                   db.args("p", p, "v", v));
@@ -2277,19 +2273,6 @@ public final class CatalogWorkflow {
                           + " AND COALESCE(market_installed, document->'report'->>'state' IN ('applied','disabled'))",
                       v != null ? db.args("p", p, "v", v) : db.args("p", p)),
                   "total");
-          long cloudInstalls =
-              number(
-                  db.row(
-                      "SELECT COUNT(*)::bigint AS total FROM resource.catalog_instance_installation WHERE tenant_id=:tenant AND package_id=:p AND market_installed",
-                      db.args("p", p)),
-                  "total");
-          long placementInstalls =
-              number(
-                  db.row(
-                      "SELECT COUNT(DISTINCT placement_id)::bigint AS total FROM resource.catalog_placement_selection WHERE tenant_id=:tenant AND package_id=:p AND desired_state IN ('ENABLED','DISABLED')"
-                          + (v != null ? " AND identity->>'versionId'=:vid" : ""),
-                      v != null ? db.args("p", p, "vid", v.toString()) : db.args("p", p)),
-                  "total");
           var out =
               JSON.createObjectNode()
                   .put("packageId", p.toString())
@@ -2298,7 +2281,7 @@ public final class CatalogWorkflow {
                   .put("requiredAssignmentCount", req)
                   .put("defaultAssignmentCount", def)
                   .put("optionalAssignmentCount", opt)
-                  .put("installationCount", desktopInstalls + cloudInstalls + placementInstalls);
+                  .put("installationCount", desktopInstalls);
           if (v == null) out.putNull("versionId");
           else out.put("versionId", v.toString());
           return out;
@@ -2330,14 +2313,6 @@ public final class CatalogWorkflow {
               .put("digest", row.get("digest").toString()));
     if (all.size() > 8192) throw conflict();
     db.saveRevocations(signing.get().sign(list, true));
-    db.enqueueRevocations(revision);
-    for (var row :
-        db.rows(
-            "SELECT DISTINCT instance_id FROM resource.catalog_distribution WHERE tenant_id=:tenant",
-            db.args()))
-      db.update(
-          "INSERT INTO resource.catalog_revocation_delivery(id,tenant_id,instance_id,revision) VALUES(:id,:tenant,:instance,:rev) ON CONFLICT(tenant_id,instance_id) DO UPDATE SET revision=EXCLUDED.revision",
-          db.args("id", UuidV7.next(), "instance", row.get("instance_id"), "rev", revision));
   }
 
   public InputStream download(
@@ -2373,30 +2348,5 @@ public final class CatalogWorkflow {
                   r.tenant(),
                   new ObjectStore.ObjectInfo(a.get("digest").toString(), number(a, "size_bytes")));
         });
-  }
-
-  InputStream nodeArtifact(
-      ResourceAccess.Reader reader, Map<String, Object> version, String artifact) {
-    return nodeArtifact(reader, version, artifact, null, 0);
-  }
-
-  InputStream nodeArtifact(
-      ResourceAccess.Reader reader,
-      Map<String, Object> version,
-      String artifact,
-      String digest,
-      long size) {
-    if (version.get("cleanup_state") != null) throw missing();
-    var a =
-        db.row(
-            "SELECT * FROM resource.catalog_artifact WHERE tenant_id=:tenant AND package_id=:p AND version_id=:v AND artifact_id=:a",
-            db.args("p", version.get("package_id"), "v", version.get("id"), "a", artifact));
-    if (digest != null && (!digest.equals(a.get("digest")) || size != number(a, "size_bytes")))
-      throw missing();
-    return objects
-        .get()
-        .open(
-            reader.tenant(),
-            new ObjectStore.ObjectInfo(a.get("digest").toString(), number(a, "size_bytes")));
   }
 }

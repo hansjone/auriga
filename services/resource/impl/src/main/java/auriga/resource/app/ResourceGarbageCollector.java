@@ -53,5 +53,13 @@ public final class ResourceGarbageCollector {
         org.slf4j.LoggerFactory.getLogger(getClass()).warn("Resource object collection will retry");
       }
     }
+    // Staging exists before a catalog entry or a committed object does.
+    for (var tenant : store.objectTenants()) {
+      try {
+        TenantContext.run(tenant, () -> store.cleanupExpiredStaging(tenant));
+      } catch (RuntimeException e) {
+        org.slf4j.LoggerFactory.getLogger(getClass()).warn("Resource staging cleanup will retry");
+      }
+    }
   }
 }

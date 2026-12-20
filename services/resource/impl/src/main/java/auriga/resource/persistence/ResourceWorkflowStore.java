@@ -163,48 +163,10 @@ public final class ResourceWorkflowStore {
         args("id", UuidV7.next(), "rev", body.path("revision").asLong(), "body", body.toString()));
   }
 
-  public void enqueueRevocations(long revision) {
-    update(
-        "INSERT INTO resource.resource_revocation_delivery(tenant_id,instance_id,revision) SELECT DISTINCT tenant_id,instance_id,:rev FROM resource.resource_distribution WHERE tenant_id=:tenant ON CONFLICT(tenant_id,instance_id) DO UPDATE SET revision=greatest(resource.resource_revocation_delivery.revision,excluded.revision)",
-        args("rev", revision));
-  }
-
   public boolean needsRevocationSignature() {
     return !rows(
             "SELECT id FROM resource.resource_revocations WHERE tenant_id=:tenant AND needs_resign",
             args())
         .isEmpty();
-  }
-
-  public List<Map<String, Object>> distributions(UUID after, int limit) {
-    return jdbc.queryForList(
-        "SELECT * FROM resource.resource_distribution WHERE tenant_id=:tenant AND id>:after ORDER BY id LIMIT :limit",
-        args("after", after, "limit", limit));
-  }
-
-  public Map<String, Object> distribution(UUID id) {
-    return row(
-        "SELECT * FROM resource.resource_distribution WHERE tenant_id=:tenant AND id=:id FOR UPDATE",
-        args("id", id));
-  }
-
-  public ObjectNode distributionJson(Map<String, Object> row) {
-    var out =
-        JSON.createObjectNode()
-            .put("id", row.get("id").toString())
-            .put("instanceId", row.get("instance_id").toString())
-            .put("ownerId", row.get("owner_id").toString())
-            .put("selectionRevision", number(row, "selection_revision"))
-            .put("state", row.get("state").toString())
-            .put("revision", number(row, "revision"));
-    out.set("selections", json(row, "selections"));
-    if (row.get("applied_generation") != null)
-      out.put("appliedGeneration", number(row, "applied_generation"));
-    if (row.get("generation") != null) out.put("generation", number(row, "generation"));
-    if (row.get("observed_generation") != null)
-      out.put("observedGeneration", number(row, "observed_generation"));
-    if (row.get("ready") != null) out.put("ready", (Boolean) row.get("ready"));
-    if (row.get("error_code") != null) out.put("errorCode", row.get("error_code").toString());
-    return out;
   }
 }

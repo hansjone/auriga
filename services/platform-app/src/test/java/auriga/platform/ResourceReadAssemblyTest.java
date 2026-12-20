@@ -125,9 +125,6 @@ class ResourceReadAssemblyTest {
     registry.add("auriga.platform.resource.migration-password", () -> "");
     registry.add("auriga.resource.cursor-signing-key", ResourceReadAssemblyTest::randomKey);
     registry.add("auriga.resource.catalog-writes-enabled", CATALOG_WRITES::get);
-    registry.add(
-        "auriga.resource.download-base-url",
-        () -> "https://resource.example.com/internal/resource/v1/downloads/");
   }
 
   // Explicit lite configuration: not a scanned component or a discoverable Boot application root.
@@ -235,7 +232,7 @@ class ResourceReadAssemblyTest {
             PostgresExtension.database(getClass()).dataSource().getConnection(), true);
     admin = new JdbcTemplate(adminConnection);
     admin.execute(
-        "TRUNCATE resource.resource_revoked_artifact, resource.resource_revocation_delivery, resource.outbox_event, resource.resource_operation, resource.resource_distribution, resource.resource_download, resource.resource_revocations, resource.resource_package_creation, resource.resource_package_group, resource.resource_package, resource.resource_version CASCADE");
+        "TRUNCATE resource.resource_revoked_artifact, resource.outbox_event, resource.resource_operation, resource.resource_download, resource.resource_revocations, resource.resource_package_creation, resource.resource_package_group, resource.resource_package, resource.resource_version CASCADE");
     admin.execute("TRUNCATE resource.catalog_package CASCADE");
     admin.execute("TRUNCATE iam.rate_limit");
     admin.execute(
@@ -666,7 +663,6 @@ class ResourceReadAssemblyTest {
     for (String path :
         List.of(
             "/packages",
-            "/distributions",
             "/packages/" + pkg + "/versions/" + version + "/submissions",
             "/admin/reviews/" + UUID.randomUUID() + "/decisions",
             "/admin/packages/" + pkg + "/versions/" + version + "/publications")) {
@@ -674,9 +670,6 @@ class ResourceReadAssemblyTest {
       deviceStatus(403, denied);
       assertEquals("common.forbidden", JSON.readTree(denied.body()).path("code").asString());
     }
-    var distribution = deviceRequest("/distributions/" + UUID.randomUUID(), grant.token(), null);
-    deviceStatus(403, distribution);
-    assertEquals("common.forbidden", JSON.readTree(distribution.body()).path("code").asString());
     String multipart =
         "--device-resource\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\r\n{}\r\n--device-resource--\r\n";
     for (String path : List.of("/packages/" + pkg + "/versions")) {

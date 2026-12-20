@@ -63,7 +63,7 @@ class ResourceSigningTest {
   }
 
   @Test
-  void shortestTimestampMappingAndLegacySignatureUseTheSameInstant() throws Exception {
+  void shortestTimestampMappingPreservesTheSignedTime() throws Exception {
     var json = JsonMapper.builder().build();
     var release = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
     var revoke = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -103,27 +103,19 @@ class ResourceSigningTest {
               .put("notAfter", ResourceSigning.time(instant.plusSeconds(86400)));
       envelope.set("statement", statement);
       var signed = signing.sign(envelope, false);
-      var plugin =
-          auriga.resource.app.ResourceProtocol.plugin(
-              signed, "l3", "https://example.com/", "id", signing);
-      // The old protobuf Timestamp is reconstructed by verify.js using its shortest decimal.
-      var legacyBody = statement.deepCopy().put("issuedAt", shortest);
+      assertEquals(time, signed.path("statement").path("issuedAt").asString());
       var verifier = Signature.getInstance("Ed25519");
       verifier.initVerify(release.getPublic());
-      verifier.update(ResourceSigning.canonical(legacyBody).getBytes(StandardCharsets.UTF_8));
-      assertTrue(verifier.verify(plugin.getSigned().getSignature().toByteArray()));
-      assertEquals(time, plugin.getResourceEnvelope().getStatement().getIssuedAt());
+      verifier.update(ResourceSigning.canonical(envelope).getBytes(StandardCharsets.UTF_8));
+      assertTrue(
+          verifier.verify(
+              Base64.getUrlDecoder().decode(signed.path("signature").path("value").asString())));
       var vector =
           json.createObjectNode()
               .put(
                   "publicKey", Base64.getEncoder().encodeToString(release.getPublic().getEncoded()))
-              .put("archive", Base64.getEncoder().encodeToString(archive))
-              .put(
-                  "legacySignature",
-                  Base64.getEncoder()
-                      .encodeToString(plugin.getSigned().getSignature().toByteArray()));
+              .put("archive", Base64.getEncoder().encodeToString(archive));
       vector.set("envelope", signed);
-      vector.set("legacyBody", legacyBody);
       vectors.add(vector);
     }
     java.nio.file.Files.writeString(

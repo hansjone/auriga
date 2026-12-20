@@ -4,12 +4,10 @@ import static auriga.resource.web.ResourceBody.*;
 
 import auriga.common.error.*;
 import auriga.contracts.resource.v1.*;
-import auriga.resource.api.UnifiedResourceWorkspace.Snapshot;
 import com.networknt.schema.*;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Frozen K2 dispatch/CAS/acknowledgement semantics, shared by member and node paths. */
 public final class CatalogStatePolicy {
   private static final Schema DISPATCH =
       SchemaRegistry.withDefaultDialect(
@@ -45,16 +43,6 @@ public final class CatalogStatePolicy {
     String value = resource.path("desiredState").asString();
     if (!java.util.Set.of("ENABLED", "DISABLED", "REMOVED").contains(value)) throw invalid();
     return value;
-  }
-
-  public static String desired(UnifiedResourceRef resource) {
-    if (!resource.hasDesiredState()) return resource.getEnabled() ? "ENABLED" : "DISABLED";
-    return switch (resource.getDesiredState()) {
-      case UNIFIED_RESOURCE_DESIRED_STATE_ENABLED -> "ENABLED";
-      case UNIFIED_RESOURCE_DESIRED_STATE_DISABLED -> "DISABLED";
-      case UNIFIED_RESOURCE_DESIRED_STATE_REMOVED -> "REMOVED";
-      default -> throw invalid();
-    };
   }
 
   public static String stateForAction(String action) {
@@ -112,50 +100,6 @@ public final class CatalogStatePolicy {
     return tuple(resource, selection, generation, report, channel)
         && generation == report.path("observedGeneration").asLong()
         && success(desired(resource)).equals(report.path("state").asString());
-  }
-
-  public static boolean acknowledged(
-      UnifiedResourceRef resource,
-      long selection,
-      long generation,
-      UnifiedInstallationReport report,
-      String channel) {
-    return resource.getInstallationRevision() > 0
-        && resource.getIdentity().equals(report.getIdentity())
-        && resource.getInstallationRevision() == report.getInstallationRevision()
-        && selection == report.getSelectionRevision()
-        && generation == report.getGeneration()
-        && generation == report.getObservedGeneration()
-        && channel.equals(report.getReportSource())
-        && success(desired(resource)).equals(report.getState());
-  }
-
-  /** Workspace has checked the authenticated node and filtered the effective execution spec. */
-  static boolean currentNodeReport(
-      UnifiedResourceRef resource, Snapshot snapshot, UnifiedInstallationReport report) {
-    return snapshot.observedGeneration() == snapshot.generation()
-        && snapshot.instance().toString().equals(report.getClientId())
-        && "node".equals(report.getReportSource())
-        && resource.getIdentity().equals(report.getIdentity())
-        && resource.getInstallationRevision() > 0
-        && resource.getInstallationRevision() == report.getInstallationRevision()
-        && snapshot.selectionRevision() == report.getSelectionRevision()
-        && snapshot.generation() == report.getGeneration()
-        && snapshot.generation() == report.getObservedGeneration()
-        && switch (report.getState()) {
-          case "applied" -> snapshot.ready() && desired(resource).equals("ENABLED");
-          case "disabled" -> desired(resource).equals("DISABLED");
-          case "removed" -> desired(resource).equals("REMOVED");
-          case "applying",
-              "failed",
-              "pending_restart",
-              "superseded",
-              "overridden",
-              "expired",
-              "revoked" ->
-              true;
-          default -> false;
-        };
   }
 
   public static boolean removal(

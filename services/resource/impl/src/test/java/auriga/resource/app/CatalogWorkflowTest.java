@@ -96,11 +96,6 @@ class CatalogWorkflowTest {
     now.updateAndGet(value -> value.plusSeconds(seconds));
   }
 
-  void reconcile(CatalogDelivery delivery) {
-    advance(6);
-    delivery.reconcile();
-  }
-
   @BeforeAll
   static void migrate() {
     roles =
@@ -412,7 +407,7 @@ class CatalogWorkflowTest {
           String digest = CatalogManifest.digest(u.payload);
           assertEquals(u.payload.length, store.stat(TENANT, digest).sizeBytes());
           advance(61);
-          delivery(null).retryCleanup();
+          delivery().retryCleanup();
           assertError(CommonErrors.NOT_FOUND, () -> store.stat(TENANT, digest));
           return null;
         });
@@ -425,7 +420,7 @@ class CatalogWorkflowTest {
         () -> {
           var u = upload(false);
           approvePublish(u);
-          var d = delivery(null);
+          var d = delivery();
           var client = UUID.randomUUID();
           d.select(actor(GENERAL), choose(client, u, "install"), key(), "\"0\"");
           var ticket =
@@ -582,7 +577,7 @@ class CatalogWorkflowTest {
           }
           assertEquals(u.payload.length, store.stat(TENANT, digest).sizeBytes());
           advance(61);
-          delivery(null).retryCleanup();
+          delivery().retryCleanup();
           var after = catalog.cleanupPreview(admin, u.pkg);
           assertEquals("cleaned", cleanupItem(after, u).path("status").asString());
           assertEquals(0, after.path("totalBytes").asLong());
@@ -592,61 +587,13 @@ class CatalogWorkflowTest {
   }
 
   @Test
-  void cleanupIgnoresDedicatedChoicesOnlyAfterANewerEpochIsKnown() throws Exception {
+  void cleanupRechecksAssignmentsUniqueClientsAndUnexpiredTickets() throws Exception {
     TenantContext.call(
         TENANT,
         () -> {
           var u = upload(false);
           approvePublish(u);
-          nextSkillVersion(u, "1.1.0");
-          var admin = actor(PUBLISHER);
-          var args =
-              db.args(
-                  "placement",
-                  UUID.randomUUID(),
-                  "member",
-                  GENERAL,
-                  "id",
-                  u.pkg,
-                  "identity",
-                  identity(u).toString());
-          tx.write(
-              () ->
-                  db.update(
-                      """
-              INSERT INTO resource.catalog_placement_selection
-              (tenant_id,placement_id,package_id,owner_id,epoch,revision,release_sequence,desired_state,identity)
-              VALUES (:tenant,:placement,:id,:member,1,1,1,'ENABLED',CAST(:identity AS jsonb))
-              """,
-                      args));
-          assertEquals(
-              "blocked",
-              cleanupItem(catalog.cleanupPreview(admin, u.pkg), u).path("status").asString());
-          tx.write(
-              () ->
-                  db.update(
-                      """
-              INSERT INTO resource.catalog_shared_view
-              (tenant_id,placement_id,member_id,pool_id,mode,epoch,revision,view_id,authorization_digest,revocation_revision,expires_at,document)
-              VALUES (:tenant,:placement,:member,:placement,'shared',2,2,:placement,'sha256:'||repeat('a',64),1,1,'{}')
-              """,
-                      args));
-          var preview = catalog.cleanupPreview(admin, u.pkg);
-          assertEquals("available", cleanupItem(preview, u).path("status").asString());
-          assertEquals(
-              "cleaned", cleanupItem(clean(preview, key(), u), u).path("status").asString());
-          return null;
-        });
-  }
-
-  @Test
-  void cleanupRechecksLiveAssignmentsInstallationsAndUnexpiredTickets() throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          var u = upload(false);
-          approvePublish(u);
-          var d = delivery(null);
+          var d = delivery();
           UUID client = UUID.randomUUID();
           d.select(actor(GENERAL), choose(client, u, "install"), key(), "\"0\"");
           var ticket =
@@ -655,10 +602,21 @@ class CatalogWorkflowTest {
                   .put("installationRevision", 1);
           ticket.set("identity", identity(u));
           d.ticket(actor(GENERAL), ticket, key(), "\"1\"");
+          d.select(actor(SECURITY), choose(client, u, "install"), key(), "\"0\"");
           nextSkillVersion(u, "1.1.0");
           var admin = actor(PUBLISHER);
           var before = catalog.cleanupPreview(admin, u.pkg);
           var rule = assign(d, u, "member", GENERAL, "required");
+          assertTrue(
+              TenantContext.call(
+                      UUID.randomUUID(),
+                      () ->
+                          tx.read(
+                              () ->
+                                  db.rows(
+                                      "SELECT id FROM resource.catalog_assignment WHERE id=:id",
+                                      db.args("id", uuid(rule, "id")))))
+                  .isEmpty());
           assertError(CommonErrors.PRECONDITION_FAILED, () -> clean(before, key(), u));
           var preview = catalog.cleanupPreview(admin, u.pkg);
           var item = cleanupItem(preview, u);
@@ -682,7 +640,7 @@ class CatalogWorkflowTest {
         () -> {
           var upload = upload(false);
           approvePublish(upload);
-          var delivery = delivery(null);
+          var delivery = delivery();
           var rule = assign(delivery, upload, "member", GENERAL, "required");
           assertEquals(rule, delivery.assignment(actor(PUBLISHER), uuid(rule, "id")));
           assertEquals(
@@ -733,7 +691,7 @@ class CatalogWorkflowTest {
           var good = upload(false);
           approvePublish(bad);
           approvePublish(good);
-          var delivery = delivery(null);
+          var delivery = delivery();
           UUID client = UUID.randomUUID();
           if (installed)
             delivery.select(actor(GENERAL), choose(client, bad, "install"), key(), "\"0\"");
@@ -821,7 +779,7 @@ class CatalogWorkflowTest {
                   })
               .when(catalog)
               .envelope(any(), anyMap(), anyLong());
-          var delivery = delivery(null);
+          var delivery = delivery();
           UUID client = UUID.randomUUID();
           assign(delivery, first, "member", GENERAL, "default");
           var original =
@@ -864,84 +822,13 @@ class CatalogWorkflowTest {
   }
 
   @Test
-  void cloudFailureRetriesOnlyTheFailedPackageWhileHealthyResourcesAdvance() throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          var bad = upload(false);
-          var good = upload(false);
-          approvePublish(bad);
-          approvePublish(good);
-          catalog = spy(catalog);
-          var failing = new AtomicBoolean(true);
-          doAnswer(
-                  call -> {
-                    Map<String, Object> version = call.getArgument(1);
-                    if (bad.version.equals(version.get("id")) && failing.get())
-                      throw new AurigaException(CommonErrors.UNAVAILABLE);
-                    return call.callRealMethod();
-                  })
-              .when(catalog)
-              .envelope(any(), anyMap(), anyLong());
-          UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-          var workspace = mock(UnifiedResourceWorkspace.class);
-          when(workspace.snapshot(TENANT, instance))
-              .thenReturn(
-                  new UnifiedResourceWorkspace.Snapshot(
-                      instance, GENERAL, node, 0, 1, 0, false, List.of(), List.of()));
-          var delivery = delivery(workspace);
-          assign(delivery, bad, "instance", instance, "required");
-          assign(delivery, good, "instance", instance, "required");
-          var request =
-              auriga.contracts.resource.v1.ResolveUnifiedResourcesRequest.newBuilder()
-                  .setTenantId(TENANT.toString())
-                  .setOwnerId(GENERAL.toString())
-                  .setInstanceId(instance.toString())
-                  .setNodeId(node.toString())
-                  .setSynchronizeAssignments(true)
-                  .build();
-          var plan = delivery.resolve(request);
-          assertTrue(plan.getAssignmentRetryRequired());
-          assertEquals(1, plan.getResourcesCount());
-          assertEquals(identity(good), identityFromRef(plan.getResources(0)));
-          when(workspace.snapshot(TENANT, instance))
-              .thenReturn(
-                  new UnifiedResourceWorkspace.Snapshot(
-                      instance, GENERAL, node, 1, 2, 0, false, List.of(), plan.getResourcesList()));
-          var retry = delivery.resolve(request.toBuilder().setSelectionRevision(1).build());
-          assertTrue(retry.getAssignmentRetryRequired());
-          assertEquals(1, retry.getSelectionRevision());
-          failing.set(false);
-          var recovered = delivery.resolve(request.toBuilder().setSelectionRevision(1).build());
-          assertFalse(recovered.getAssignmentRetryRequired());
-          assertEquals(2, recovered.getResourcesCount());
-          assertEquals(1, recovered.getSelectionsCount());
-          assertEquals(
-              identity(bad),
-              identityFromRef(
-                  recovered.getResourcesList().stream()
-                      .filter(ref -> ref.getIdentity().getPackageId().equals(bad.pkg.toString()))
-                      .findFirst()
-                      .orElseThrow()));
-          assertTrue(
-              tx.read(
-                      () ->
-                          db.rows(
-                              "SELECT package_id FROM resource.catalog_assignment_failure WHERE tenant_id=:tenant AND target_id=:target",
-                              db.args("target", instance)))
-                  .isEmpty());
-          return null;
-        });
-  }
-
-  @Test
   void unchangedInstallationListDoesNotWaitForTenantOrPackageWriters() throws Exception {
     TenantContext.call(
         TENANT,
         () -> {
           var upload = upload(false);
           approvePublish(upload);
-          var delivery = delivery(null);
+          var delivery = delivery();
           UUID client = UUID.randomUUID();
           assign(delivery, upload, "member", GENERAL, "default");
           delivery.installations(actor(GENERAL), client, "skill", 50, null);
@@ -998,7 +885,7 @@ class CatalogWorkflowTest {
           var first = upload(false);
           approvePublish(first);
           var second = nextSkillVersion(first, "1.1.0");
-          var delivery = delivery(null);
+          var delivery = delivery();
           UUID client = UUID.randomUUID();
           delivery.select(actor(GENERAL), choose(client, second, "install"), key(), "\"0\"");
           advance(86401);
@@ -1059,13 +946,13 @@ class CatalogWorkflowTest {
 
   @ParameterizedTest
   @CsvSource({
-    "false,required,malicious", "true,required,malicious",
-    "false,default,malicious", "true,default,malicious",
-    "false,default,withdrawn", "true,default,withdrawn",
-    "false,required,removed", "true,required,removed",
-    "false,default,removedWithdrawn", "true,default,removedWithdrawn"
+    "required,malicious",
+    "default,malicious",
+    "default,withdrawn",
+    "required,removed",
+    "default,removedWithdrawn"
   })
-  void mandatoryRulesRecoverAfterUnavailableHighVersion(boolean cloud, String mode, String scenario)
+  void mandatoryRulesRecoverAfterUnavailableHighVersion(String mode, String scenario)
       throws Exception {
     TenantContext.call(
         TENANT,
@@ -1096,82 +983,15 @@ class CatalogWorkflowTest {
                   etag(catalog.detail(actor(AUTHOR), first.pkg, null, false)));
           var third = new Upload(first.pkg, uuid(uploaded, "id"), uploaded, raw, payload);
           approvePublish(third);
-          UUID target = UUID.randomUUID(), node = UUID.randomUUID();
-          var workspace = mock(UnifiedResourceWorkspace.class);
-          when(workspace.snapshot(TENANT, target))
-              .thenReturn(
-                  new UnifiedResourceWorkspace.Snapshot(
-                      target, GENERAL, node, 0, 1, 0, false, List.of(), List.of()));
-          var delivery = delivery(cloud ? workspace : null);
-          long selection = 0;
-          var request =
-              auriga.contracts.resource.v1.ResolveUnifiedResourcesRequest.newBuilder()
-                  .setTenantId(TENANT.toString())
-                  .setOwnerId(GENERAL.toString())
-                  .setInstanceId(target.toString())
-                  .setNodeId(node.toString());
-          if (cloud) {
-            delivery.distribute(
-                actor(PUBLISHER),
-                distributionBody(target, selection(third, "install")),
-                key(),
-                "\"0\"");
-            var initial =
-                delivery.resolve(
-                    request
-                        .setSelectionRevision(1)
-                        .addSelections(CatalogProtocol.selection(selection(third, "install")))
-                        .build());
-            var installed = initial.getResources(0);
-            selection = 1;
-            when(workspace.snapshot(TENANT, target))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        target,
-                        GENERAL,
-                        node,
-                        selection,
-                        2,
-                        0,
-                        false,
-                        List.of(),
-                        List.of(installed)));
-            if (scenario.startsWith("removed")) {
-              delivery.distribute(
-                  actor(PUBLISHER),
-                  distributionBody(target, selection(third, "remove")),
-                  key(),
-                  "\"1\"");
-              var removal =
-                  delivery.resolve(
-                      request
-                          .clearSelections()
-                          .setSelectionRevision(2)
-                          .addSelections(CatalogProtocol.selection(selection(third, "remove")))
-                          .build());
-              selection = 2;
-              when(workspace.snapshot(TENANT, target))
-                  .thenReturn(
-                      new UnifiedResourceWorkspace.Snapshot(
-                          target,
-                          GENERAL,
-                          node,
-                          selection,
-                          3,
-                          0,
-                          false,
-                          List.of(),
-                          removal.getResourcesList()));
-            }
-          } else {
-            delivery.select(actor(GENERAL), choose(target, third, "install"), key(), "\"0\"");
-            if (scenario.startsWith("removed"))
-              delivery.select(actor(GENERAL), choose(target, third, "remove"), key(), "\"1\"");
-          }
+          UUID target = UUID.randomUUID();
+          var delivery = delivery();
+          delivery.select(actor(GENERAL), choose(target, third, "install"), key(), "\"0\"");
+          if (scenario.startsWith("removed"))
+            delivery.select(actor(GENERAL), choose(target, third, "remove"), key(), "\"1\"");
           // Keep the package enabled independently of v3: withdrawing the current default disables
           // the entire package, in which case no version is available and recovery is forbidden.
           nextSkillVersion(first, "1.3.0");
-          assign(delivery, first, cloud ? "instance" : "member", cloud ? target : GENERAL, mode);
+          assign(delivery, first, "member", GENERAL, mode);
           if (!scenario.equals("removed"))
             catalog.withdraw(
                 actor(PUBLISHER),
@@ -1180,226 +1000,71 @@ class CatalogWorkflowTest {
                 reason().put("mode", scenario.equals("malicious") ? "malicious" : "withdrawn"),
                 key(),
                 etag(catalog.detail(actor(AUTHOR), third.pkg, third.version, false)));
-          if (cloud) {
-            var restored =
-                delivery.resolve(
-                    request
-                        .clearSelections()
-                        .setSelectionRevision(selection)
-                        .setSynchronizeAssignments(true)
-                        .build());
-            if (mode.equals("default") && scenario.startsWith("removed")) {
-              assertFalse(restored.getAssignmentRetryRequired());
-              assertTrue(
-                  restored.getResourcesList().stream()
-                      .allMatch(
-                          ref ->
-                              CatalogStatePolicy.desired(ref).equals("REMOVED")
-                                  && !ref.hasDowngradeAuthorization()));
-              return null;
-            }
-            if (!scenario.equals("malicious")) {
-              assertTrue(restored.getAssignmentRetryRequired());
-              assertTrue(
-                  restored.getResourcesList().stream()
-                      .noneMatch(ref -> ref.hasDowngradeAuthorization()));
-              return null;
-            }
-            assertFalse(restored.getAssignmentRetryRequired());
-            assertEquals(identity(first), identityFromRef(restored.getResources(0)));
-            assertEquals(mode, restored.getResources(0).getInstallationMode());
-            assertEquals("ENABLED", CatalogStatePolicy.desired(restored.getResources(0)));
-            var authorization = restored.getResources(0).getDowngradeAuthorization();
-            assertEquals("revocation", authorization.getReason());
-            assertEquals(GENERAL.toString(), authorization.getOwnerId());
-            assertEquals(target.toString(), authorization.getInstanceId());
-            assertEquals(1, authorization.getToReleaseSequence());
-            assertEquals(3, authorization.getFromReleaseSequence());
-            when(workspace.snapshot(TENANT, target))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        target,
-                        GENERAL,
-                        node,
-                        restored.getSelectionRevision(),
-                        3,
-                        0,
-                        false,
-                        List.of(),
-                        restored.getResourcesList()));
-            advance(601);
-            signing =
-                new ResourceSigning(
-                    "release", releaseKey.getPrivate(), "revoke", revocationKey.getPrivate());
-            catalog.withdraw(
-                actor(PUBLISHER),
-                first.pkg,
-                first.version,
-                reason().put("mode", "malicious"),
-                key(),
-                etag(catalog.detail(actor(AUTHOR), first.pkg, first.version, false)));
-            var disabled =
-                delivery.resolve(
-                    request
-                        .clearSelections()
-                        .setSynchronizeAssignments(false)
-                        .setSelectionRevision(restored.getSelectionRevision())
-                        .addSelections(CatalogProtocol.selection(selection(first, "install")))
-                        .build());
-            assertFalse(
-                disabled.getResources(0).getEnabled(),
-                "missing downgrade root must never block safety disable");
-          } else {
-            var page = delivery.installations(actor(GENERAL), target, "skill", 50, null);
-            if (mode.equals("default") && scenario.startsWith("removed")) {
-              assertTrue(page.path("assignmentFailures").isEmpty());
-              assertEquals(
-                  "REMOVED",
-                  page.path("items").get(0).path("resource").path("desiredState").asString());
-              return null;
-            }
-            if (!scenario.equals("malicious")) {
-              assertFalse(page.path("assignmentFailures").isEmpty());
-              assertTrue(
-                  java.util.stream.StreamSupport.stream(page.path("items").spliterator(), false)
-                      .noneMatch(item -> item.path("resource").has("downgradeAuthorization")));
-              return null;
-            }
+          var page = delivery.installations(actor(GENERAL), target, "skill", 50, null);
+          if (mode.equals("default") && scenario.startsWith("removed")) {
             assertTrue(page.path("assignmentFailures").isEmpty());
-            var resource = page.path("items").get(0).path("resource");
-            assertEquals(identity(first), resource.path("identity"));
-            assertEquals(mode, resource.path("installationMode").asString());
-            assertEquals("ENABLED", resource.path("desiredState").asString());
-            var authorization = resource.path("downgradeAuthorization");
-            assertEquals("revocation", authorization.path("reason").asString());
-            assertEquals(GENERAL.toString(), authorization.path("ownerId").asString());
-            assertEquals(target.toString(), authorization.path("instanceId").asString());
-            var trust = JSON.createObjectNode();
-            trust.set(
-                "downgrade",
-                JSON.createObjectNode()
-                    .put("kid", "downgrade")
-                    .put(
-                        "publicKeySpkiBase64",
-                        Base64.getEncoder().encodeToString(downgradeKey.getPublic().getEncoded())));
-            var input = (ObjectNode) authorization.deepCopy();
-            input.set("authorization", authorization);
-            input.put("now", clock.instant().toString());
-            input.putArray("usedAuthorizationIds");
-            var verifier = new CatalogTrust(trust);
-            verifier.verify("downgrade", input);
-            input.put("ownerId", UUID.randomUUID().toString());
             assertEquals(
-                "downgrade_scope",
-                assertThrows(
-                        IllegalArgumentException.class, () -> verifier.verify("downgrade", input))
-                    .getMessage());
-            input.put("ownerId", GENERAL.toString());
-            input.withArray("usedAuthorizationIds").add(authorization.path("authorizationId"));
-            assertEquals(
-                "downgrade_replay",
-                assertThrows(
-                        IllegalArgumentException.class, () -> verifier.verify("downgrade", input))
-                    .getMessage());
-            if (mode.equals("default")) {
-              long revision = page.path("items").get(0).path("installationRevision").asLong();
-              delivery.select(
-                  actor(GENERAL), choose(target, first, "disable"), key(), "\"" + revision + "\"");
-              var enabled =
-                  delivery.select(
-                      actor(GENERAL),
-                      choose(target, first, "enable"),
-                      key(),
-                      "\"" + (revision + 1) + "\"");
-              assertNotEquals(
-                  authorization.path("authorizationId"),
-                  enabled.path("resource").path("downgradeAuthorization").path("authorizationId"));
-            }
+                "REMOVED",
+                page.path("items").get(0).path("resource").path("desiredState").asString());
+            return null;
           }
-          return null;
-        });
-  }
-
-  @Test
-  void cloudHighWaterAndPendingPlanFollowRuleReplacement() throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          var first = upload(false);
-          approvePublish(first);
-          var second = nextSkillVersion(first, "1.1.0");
-          UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-          var workspace = mock(UnifiedResourceWorkspace.class);
-          when(workspace.snapshot(TENANT, instance))
-              .thenReturn(
-                  new UnifiedResourceWorkspace.Snapshot(
-                      instance, GENERAL, node, 0, 1, 0, false, List.of(), List.of()));
-          var delivery = delivery(workspace);
-          delivery.distribute(
-              actor(PUBLISHER),
-              distributionBody(instance, selection(second, "install")),
-              key(),
-              "\"0\"");
-          var request =
-              auriga.contracts.resource.v1.ResolveUnifiedResourcesRequest.newBuilder()
-                  .setTenantId(TENANT.toString())
-                  .setOwnerId(GENERAL.toString())
-                  .setInstanceId(instance.toString())
-                  .setNodeId(node.toString())
-                  .setSelectionRevision(1)
-                  .addSelections(CatalogProtocol.selection(selection(second, "install")))
-                  .build();
-          var initial = delivery.resolve(request);
-          when(workspace.snapshot(TENANT, instance))
-              .thenReturn(
-                  new UnifiedResourceWorkspace.Snapshot(
-                      instance,
-                      GENERAL,
-                      node,
-                      1,
-                      2,
-                      0,
-                      false,
-                      List.of(),
-                      initial.getResourcesList()));
-          var rule = assign(delivery, first, "instance", instance, "required");
-          var third = nextSkillVersion(first, "1.2.0");
-          assign(delivery, third, "member", GENERAL, "optional");
-          var sync = request.toBuilder().clearSelections().setSynchronizeAssignments(true).build();
-          var plan = delivery.resolve(sync);
-          assertEquals(identity(second), identityFromRef(plan.getResources(0)));
-          assertEquals("required", plan.getResources(0).getInstallationMode());
-          assertEquals(plan, delivery.resolve(sync), "unchanged pending plan is idempotent");
-          delivery.removeAssignment(actor(PUBLISHER), uuid(rule, "id"), key(), "\"1\"");
+          if (!scenario.equals("malicious")) {
+            assertFalse(page.path("assignmentFailures").isEmpty());
+            assertTrue(
+                java.util.stream.StreamSupport.stream(page.path("items").spliterator(), false)
+                    .noneMatch(item -> item.path("resource").has("downgradeAuthorization")));
+            return null;
+          }
+          assertTrue(page.path("assignmentFailures").isEmpty());
+          var resource = page.path("items").get(0).path("resource");
+          assertEquals(identity(first), resource.path("identity"));
+          assertEquals(mode, resource.path("installationMode").asString());
+          assertEquals("ENABLED", resource.path("desiredState").asString());
+          var authorization = resource.path("downgradeAuthorization");
+          assertEquals("revocation", authorization.path("reason").asString());
+          assertEquals(GENERAL.toString(), authorization.path("ownerId").asString());
+          assertEquals(target.toString(), authorization.path("instanceId").asString());
+          var trust = JSON.createObjectNode();
+          trust.set(
+              "downgrade",
+              JSON.createObjectNode()
+                  .put("kid", "downgrade")
+                  .put(
+                      "publicKeySpkiBase64",
+                      Base64.getEncoder().encodeToString(downgradeKey.getPublic().getEncoded())));
+          var input = (ObjectNode) authorization.deepCopy();
+          input.set("authorization", authorization);
+          input.put("now", clock.instant().toString());
+          input.putArray("usedAuthorizationIds");
+          var verifier = new CatalogTrust(trust);
+          verifier.verify("downgrade", input);
+          input.put("ownerId", UUID.randomUUID().toString());
           assertEquals(
-              1,
-              delivery.resolve(sync).getSelectionRevision(),
-              "removed rule supersedes unapplied required intent");
-          var def = assign(delivery, first, "instance", instance, "default");
-          var replacement = delivery.resolve(sync);
-          assertTrue(replacement.getSelectionRevision() > plan.getSelectionRevision());
-          assertEquals(identity(second), identityFromRef(replacement.getResources(0)));
-          assertEquals("default", replacement.getResources(0).getInstallationMode());
-          when(workspace.snapshot(TENANT, instance))
-              .thenReturn(
-                  new UnifiedResourceWorkspace.Snapshot(
-                      instance,
-                      GENERAL,
-                      node,
-                      replacement.getSelectionRevision(),
-                      3,
-                      0,
-                      false,
-                      List.of(),
-                      replacement.getResourcesList()));
-          delivery.removeAssignment(actor(PUBLISHER), uuid(def, "id"), key(), "\"1\"");
-          var restored =
-              delivery.resolve(
-                  sync.toBuilder()
-                      .setSelectionRevision(replacement.getSelectionRevision())
-                      .build());
-          assertEquals("optional", restored.getResources(0).getInstallationMode());
-          assertEquals(identity(second), identityFromRef(restored.getResources(0)));
+              "downgrade_scope",
+              assertThrows(
+                      IllegalArgumentException.class, () -> verifier.verify("downgrade", input))
+                  .getMessage());
+          input.put("ownerId", GENERAL.toString());
+          input.withArray("usedAuthorizationIds").add(authorization.path("authorizationId"));
+          assertEquals(
+              "downgrade_replay",
+              assertThrows(
+                      IllegalArgumentException.class, () -> verifier.verify("downgrade", input))
+                  .getMessage());
+          if (mode.equals("default")) {
+            long revision = page.path("items").get(0).path("installationRevision").asLong();
+            delivery.select(
+                actor(GENERAL), choose(target, first, "disable"), key(), "\"" + revision + "\"");
+            var enabled =
+                delivery.select(
+                    actor(GENERAL),
+                    choose(target, first, "enable"),
+                    key(),
+                    "\"" + (revision + 1) + "\"");
+            assertNotEquals(
+                authorization.path("authorizationId"),
+                enabled.path("resource").path("downgradeAuthorization").path("authorizationId"));
+          }
           return null;
         });
   }
@@ -1413,7 +1078,7 @@ class CatalogWorkflowTest {
           try {
             var first = upload(false, kind);
             approvePublish(first);
-            var delivery = delivery(null);
+            var delivery = delivery();
             UUID client = UUID.randomUUID();
             assign(delivery, first, "member", GENERAL, "default");
             delivery.installations(actor(GENERAL), client, kind, 50, null);
@@ -1509,7 +1174,7 @@ class CatalogWorkflowTest {
           try {
             var upload = upload(false, kind);
             approvePublish(upload);
-            var delivery = delivery(null);
+            var delivery = delivery();
             UUID client = UUID.randomUUID();
             assign(delivery, upload, "tenant", TENANT, mode);
             personalAllowed.set(false);
@@ -1632,7 +1297,7 @@ class CatalogWorkflowTest {
           try {
             var upload = upload(false, kind);
             var published = approvePublish(upload);
-            var delivery = delivery(null);
+            var delivery = delivery();
             UUID group = UUID.randomUUID(), client = UUID.randomUUID();
             knownGroups.add(group);
             groups.put(GENERAL, Set.of(group));
@@ -1689,7 +1354,7 @@ class CatalogWorkflowTest {
             var visible = upload(false);
             approvePublish(hidden);
             approvePublish(visible);
-            var delivery = delivery(null);
+            var delivery = delivery();
             var hiddenRule = assign(delivery, hidden, "member", GENERAL, "optional");
             var visibleRule = assign(delivery, visible, "member", GENERAL, "default");
             tx.write(
@@ -1732,20 +1397,14 @@ class CatalogWorkflowTest {
   }
 
   @Test
-  void assignmentTargetsRequireTenantAndVisibilityAndCloudBootstrapPinsModes() {
+  void assignmentTargetsRequireTenantAndVisibilityAndRejectInstanceScope() {
     TenantContext.run(
         TENANT,
         () -> {
           try {
             var upload = upload(false, "plugin");
             approvePublish(upload);
-            UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-            var workspace = mock(UnifiedResourceWorkspace.class);
-            when(workspace.snapshot(TENANT, instance))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance, GENERAL, node, 0, 1, 0, false, List.of(), List.of()));
-            var delivery = delivery(workspace);
+            var delivery = delivery();
             assertError(
                 CommonErrors.NOT_FOUND,
                 () -> assign(delivery, upload, "tenant", UUID.randomUUID(), "required"));
@@ -1766,127 +1425,13 @@ class CatalogWorkflowTest {
                     db.update(
                         "UPDATE resource.catalog_package SET visibility='tenant' WHERE tenant_id=:tenant AND id=:p",
                         db.args("p", upload.pkg)));
-            var rule = assign(delivery, upload, "instance", instance, "required");
-            for (String action : List.of("disable", "remove"))
-              assertEquals(
-                  "resource.installation_required",
-                  assertThrows(
-                          AurigaException.class,
-                          () ->
-                              delivery.distribute(
-                                  actor(PUBLISHER),
-                                  distributionBody(instance, selection(upload, action)),
-                                  key(),
-                                  "\"0\""))
-                      .errorCode()
-                      .code());
-            assertTrue(
-                TenantContext.call(
-                        UUID.randomUUID(),
-                        () ->
-                            tx.read(
-                                () ->
-                                    db.rows(
-                                        "SELECT id FROM resource.catalog_assignment WHERE id=:id",
-                                        db.args("id", uuid(rule, "id")))))
-                    .isEmpty());
-            personalAllowed.set(false);
-            var request =
-                auriga.contracts.resource.v1.ResolveUnifiedResourcesRequest.newBuilder()
-                    .setTenantId(TENANT.toString())
-                    .setOwnerId(GENERAL.toString())
-                    .setInstanceId(instance.toString())
-                    .setNodeId(node.toString())
-                    .setSelectionRevision(0)
-                    .setSynchronizeAssignments(true)
-                    .build();
-            var plan = delivery.resolve(request);
-            assertEquals(1, plan.getSelectionRevision());
-            assertEquals(identity(upload), identityFromRef(plan.getResources(0)));
-            assertEquals("required", plan.getResources(0).getInstallationMode());
-            assertFalse(plan.getAllowPersonalPlugins());
-            assertEquals(plan, delivery.resolve(request));
             assertError(
-                CommonErrors.CONFLICT,
-                () -> delivery.resolve(request.toBuilder().setOwnerId(AUTHOR.toString()).build()));
-            assertTrue(
-                delivery
-                    .installations(actor(AUTHOR), UUID.randomUUID(), "plugin", 50, null)
-                    .path("items")
-                    .isEmpty());
-            when(workspace.snapshot(TENANT, instance))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance,
-                        GENERAL,
-                        node,
-                        1,
-                        2,
-                        0,
-                        false,
-                        List.of(),
-                        plan.getResourcesList()));
-            assertEquals(
-                1,
-                delivery
-                    .resolve(request.toBuilder().setSelectionRevision(1).build())
-                    .getSelectionRevision());
-            var current = catalog.detail(actor(AUTHOR), upload.pkg, upload.version, false);
-            catalog.withdraw(
-                actor(PUBLISHER),
-                upload.pkg,
-                upload.version,
-                reason().put("mode", "malicious"),
-                key(),
-                etag(current));
-            var disabled =
-                delivery.resolve(
-                    request.toBuilder()
-                        .setSynchronizeAssignments(false)
-                        .setSelectionRevision(1)
-                        .addAllSelections(plan.getSelectionsList())
-                        .build());
-            assertEquals("DISABLED", CatalogStatePolicy.desired(disabled.getResources(0)));
-            assertEquals("optional", disabled.getResources(0).getInstallationMode());
-            when(workspace.snapshot(TENANT, instance))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance,
-                        GENERAL,
-                        node,
-                        1,
-                        3,
-                        0,
-                        false,
-                        List.of(),
-                        disabled.getResourcesList()));
-            var removal = delivery.resolve(request.toBuilder().setSelectionRevision(1).build());
-            assertEquals(2, removal.getSelectionRevision());
-            assertEquals("remove", removal.getSelections(0).getAction());
-            assertEquals("optional", removal.getResources(0).getInstallationMode());
-            var resolvedRemoval =
-                delivery.resolve(
-                    request.toBuilder()
-                        .setSynchronizeAssignments(false)
-                        .setSelectionRevision(2)
-                        .addAllSelections(removal.getSelectionsList())
-                        .build());
-            assertEquals("REMOVED", CatalogStatePolicy.desired(resolvedRemoval.getResources(0)));
+                CommonErrors.VALIDATION_FAILED,
+                () -> assign(delivery, upload, "instance", UUID.randomUUID(), "required"));
           } catch (Exception e) {
             throw new RuntimeException(e);
           }
         });
-  }
-
-  ObjectNode identityFromRef(auriga.contracts.resource.v1.UnifiedResourceRef ref) {
-    var id = ref.getIdentity();
-    return JSON.createObjectNode()
-        .put("tenantId", id.getTenantId())
-        .put("packageId", id.getPackageId())
-        .put("versionId", id.getVersionId())
-        .put("kind", id.getKind())
-        .put("version", id.getVersion())
-        .put("manifestDigest", id.getManifestDigest());
   }
 
   static void assertError(ErrorCode expected, org.junit.jupiter.api.function.Executable action) {
@@ -1974,7 +1519,7 @@ class CatalogWorkflowTest {
                       TENANT,
                       first.version,
                       second.version));
-          var d = delivery(null);
+          var d = delivery();
           var client = UUID.randomUUID();
           var otherClient = UUID.randomUUID();
           var installed =
@@ -2060,7 +1605,7 @@ class CatalogWorkflowTest {
           approvePublish(liked);
           var reader = actor(GENERAL);
           var client = UUID.randomUUID();
-          var delivery = delivery(null);
+          var delivery = delivery();
           var installed =
               delivery.select(
                   reader, memberSelection(downloaded, client, "install"), key(), "\"0\"");
@@ -2706,7 +2251,7 @@ class CatalogWorkflowTest {
             var otherMember = marketRequest(mvc, search, starred, 200);
             assertNotEquals(starred, otherMember);
 
-            var d = delivery(null);
+            var d = delivery();
             var installed =
                 d.select(
                     actor(SECURITY),
@@ -3502,13 +3047,10 @@ class CatalogWorkflowTest {
       assertError(CommonErrors.VALIDATION_FAILED, () -> CatalogManifest.url(url));
   }
 
-  CatalogDelivery delivery(auriga.resource.api.UnifiedResourceWorkspace workspace) {
-    return delivery(workspace, TENANT);
-  }
-
-  CatalogDelivery delivery(UnifiedResourceWorkspace workspace, UUID tenant) {
-    var distributions = mock(ResourceDistributions.class);
-    when(distributions.revocations())
+  CatalogDelivery delivery() {
+    var tenant = TENANT;
+    var delivery = mock(ResourceMemberDelivery.class);
+    when(delivery.revocations())
         .thenAnswer(
             call -> {
               var existing = db.revocations();
@@ -3531,20 +3073,16 @@ class CatalogWorkflowTest {
                   existing == null ? JSON.createArrayNode() : existing.path("revokedArtifacts"));
               return signing.sign(n, true);
             });
-    var directory = mock(ResourceWorkspace.class);
-    when(directory.tenants()).thenReturn(List.of(tenant));
     return new CatalogDelivery(
         tx,
         db,
         access,
         catalog,
-        distributions,
-        () -> workspace,
+        delivery,
         new CatalogEvents(
             new OutboxEventPublisher(jdbc, "resource", "resource", null, JSON, clock, () -> {})),
         clock,
         new ResourceCursor(new byte[32], clock),
-        () -> workspace == null ? null : directory,
         () -> store);
   }
 
@@ -3569,7 +3107,7 @@ class CatalogWorkflowTest {
             var review = decide(submit(u), GENERAL, "general");
             if (kind.equals("plugin")) review = decide(review, SECURITY, "security");
             publish(u, review);
-            var d = delivery(null);
+            var d = delivery();
             UUID client = UUID.randomUUID();
             var selection = JSON.createObjectNode().put("clientId", client.toString());
             selection.set(
@@ -3662,103 +3200,6 @@ class CatalogWorkflowTest {
             assertError(
                 CommonErrors.NOT_FOUND,
                 () -> catalog.download(actor(AUTHOR), u.pkg, u.version, "payload", false));
-            return null;
-          } catch (Exception e) {
-            throw new RuntimeException(e);
-          }
-        });
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"skill", "plugin"})
-  void distributionPinsBytesAndWaitsForTrustedNodeObservation(String kind) throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          try {
-            var u = upload(false, kind);
-            var review = decide(submit(u), GENERAL, "general");
-            if (kind.equals("plugin")) review = decide(review, SECURITY, "security");
-            publish(u, review);
-            UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-            var workspace = mock(UnifiedResourceWorkspace.class);
-            when(workspace.snapshot(TENANT, instance))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance, GENERAL, node, 1, 2, 1, false, List.of(), List.of()));
-            var d = delivery(workspace);
-            var body = JSON.createObjectNode().put("instanceId", instance.toString());
-            body.putArray("selections")
-                .add(JSON.createObjectNode().put("action", "install").set("identity", identity(u)));
-            String key = key();
-            var intent = d.distribute(actor(PUBLISHER), body, key, "\"1\"");
-            assertEquals("applying", intent.path("state").asString());
-            assertEquals(
-                ResourceSigning.canonical(intent),
-                ResourceSigning.canonical(d.distribute(actor(PUBLISHER), body, key, "\"1\"")));
-            var request =
-                auriga.contracts.resource.v1.ResolveUnifiedResourcesRequest.newBuilder()
-                    .setTenantId(TENANT.toString())
-                    .setOwnerId(GENERAL.toString())
-                    .setInstanceId(instance.toString())
-                    .setNodeId(node.toString())
-                    .setSelectionRevision(2)
-                    .addSelections(CatalogProtocol.selection(body.path("selections").get(0)))
-                    .build();
-            var resolution = d.resolve(request);
-            assertEquals(
-                CatalogManifest.digest(u.manifest),
-                resolution.getResources(0).getIdentity().getManifestDigest());
-            assertEquals(resolution, d.resolve(request));
-            var report =
-                auriga.contracts.resource.v1.UnifiedInstallationReport.newBuilder()
-                    .setIdentity(resolution.getResources(0).getIdentity())
-                    .setClientId(instance.toString())
-                    .setInstallationRevision(1)
-                    .setSelectionRevision(2)
-                    .setGeneration(3)
-                    .setObservedGeneration(2)
-                    .setState("applied")
-                    .setReportSource("node")
-                    .setObservedAt(clock.instant().toString())
-                    .build();
-            when(workspace.snapshot(TENANT, instance))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance,
-                        GENERAL,
-                        node,
-                        2,
-                        3,
-                        2,
-                        true,
-                        List.of(report),
-                        List.of(resolution.getResources(0))));
-            assertEquals(
-                "applying",
-                d.distribution(
-                        actor(PUBLISHER), UUID.fromString(intent.path("distributionId").asString()))
-                    .path("state")
-                    .asString());
-            report = report.toBuilder().setObservedGeneration(3).build();
-            when(workspace.snapshot(TENANT, instance))
-                .thenReturn(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance,
-                        GENERAL,
-                        node,
-                        2,
-                        3,
-                        3,
-                        true,
-                        List.of(report),
-                        List.of(resolution.getResources(0))));
-            assertEquals(
-                "applied",
-                d.distribution(
-                        actor(PUBLISHER), UUID.fromString(intent.path("distributionId").asString()))
-                    .path("state")
-                    .asString());
             return null;
           } catch (Exception e) {
             throw new RuntimeException(e);
@@ -3950,7 +3391,7 @@ class CatalogWorkflowTest {
           try {
             var u = upload(false, "plugin");
             approvePublish(u);
-            var d = delivery(null);
+            var d = delivery();
             UUID client = UUID.randomUUID();
             var initial =
                 d.select(actor(GENERAL), memberSelection(u, client, "install"), key(), "\"0\"");
@@ -4056,7 +3497,7 @@ class CatalogWorkflowTest {
           try {
             var u = upload(false);
             publish(u, decide(submit(u), GENERAL, "general"));
-            var d = delivery(null);
+            var d = delivery();
             UUID client = UUID.randomUUID();
             var installed =
                 d.select(actor(GENERAL), memberSelection(u, client, "install"), key(), "\"0\"");
@@ -4110,406 +3551,6 @@ class CatalogWorkflowTest {
                 d.report(actor(GENERAL), memberReport(reinstalled, "applied"), key(), "\"3\"")
                     .path("state")
                     .asString());
-            return null;
-          } catch (Exception e) {
-            throw new RuntimeException(e);
-          }
-        });
-  }
-
-  auriga.contracts.resource.v1.ResolveUnifiedResourcesRequest resolveRequest(
-      UUID instance, UUID node, long revision, JsonNode selections) {
-    var request =
-        auriga.contracts.resource.v1.ResolveUnifiedResourcesRequest.newBuilder()
-            .setTenantId(TENANT.toString())
-            .setOwnerId(GENERAL.toString())
-            .setInstanceId(instance.toString())
-            .setNodeId(node.toString())
-            .setSelectionRevision(revision);
-    selections.forEach(selection -> request.addSelections(CatalogProtocol.selection(selection)));
-    return request.build();
-  }
-
-  ObjectNode distributionBody(UUID instance, ObjectNode... selections) {
-    var body = JSON.createObjectNode().put("instanceId", instance.toString());
-    var values = body.putArray("selections");
-    for (var s : selections) values.add(s);
-    return body;
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"optional", "default"})
-  void cloudTombstonesRequireExpectedRevisionAndRetireOnlyNextGeneration(String mode)
-      throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          try {
-            var u = upload(false);
-            publish(u, decide(submit(u), GENERAL, "general"));
-            UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-            var workspace = mock(UnifiedResourceWorkspace.class);
-            var current =
-                new java.util.concurrent.atomic.AtomicReference<>(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance, GENERAL, node, 1, 2, 2, true, List.of(), List.of()));
-            when(workspace.snapshot(TENANT, instance)).thenAnswer(call -> current.get());
-            var d = delivery(workspace);
-            if (mode.equals("default")) assign(d, u, "instance", instance, mode);
-            var install = distributionBody(instance, selection(u, "install"));
-            d.distribute(actor(PUBLISHER), install, key(), "\"1\"");
-            var initial = d.resolve(resolveRequest(instance, node, 2, install.path("selections")));
-            current.set(
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance, GENERAL, node, 2, 3, 3, true, List.of(), initial.getResourcesList()));
-            var remove = distributionBody(instance, selection(u, "remove"));
-            String removalKey = key();
-            var intent = d.distribute(actor(PUBLISHER), remove, removalKey, "\"2\"");
-            var removal = d.resolve(resolveRequest(instance, node, 3, remove.path("selections")));
-            var tombstone = removal.getResources(0);
-            assertEquals(2, tombstone.getInstallationRevision());
-            assertEquals("REMOVED", CatalogStatePolicy.desired(tombstone));
-            assertEquals(mode, tombstone.getInstallationMode());
-            var report =
-                auriga.contracts.resource.v1.UnifiedInstallationReport.newBuilder()
-                    .setIdentity(tombstone.getIdentity())
-                    .setClientId(instance.toString())
-                    .setInstallationRevision(2)
-                    .setSelectionRevision(3)
-                    .setGeneration(4)
-                    .setObservedGeneration(4)
-                    .setState("applied")
-                    .setReportSource("node")
-                    .setObservedAt(clock.instant().toString())
-                    .build();
-            current.set(
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance, GENERAL, node, 3, 4, 4, true, List.of(report), List.of(tombstone)));
-            if (mode.equals("default")) {
-              var unchanged =
-                  d.resolve(
-                      resolveRequest(instance, node, 3, remove.path("selections")).toBuilder()
-                          .setSynchronizeAssignments(true)
-                          .build());
-              assertEquals(3, unchanged.getSelectionRevision());
-              assertEquals(0, unchanged.getResourcesCount());
-            }
-            assertEquals(
-                "applying",
-                d.distribution(
-                        actor(PUBLISHER), UUID.fromString(intent.path("distributionId").asString()))
-                    .path("state")
-                    .asString());
-            // Leave the next intent unapplied while the current tombstone is acknowledged.
-            d.distribute(actor(PUBLISHER), distributionBody(instance), key(), "\"3\"");
-            reconcile(d);
-            verify(workspace, never()).refresh(any(), any(), any(), anyLong(), any());
-            report = report.toBuilder().setState("removed").build();
-            current.set(
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance, GENERAL, node, 3, 4, 4, true, List.of(report), List.of()));
-            assertEquals(
-                "applying",
-                d.distribution(
-                        actor(PUBLISHER), UUID.fromString(intent.path("distributionId").asString()))
-                    .path("state")
-                    .asString());
-            reconcile(d);
-            verify(workspace, never())
-                .refresh(
-                    any(),
-                    any(),
-                    any(),
-                    anyLong(),
-                    argThat(
-                        (auriga.contracts.resource.v1.ResolveUnifiedResourcesResponse response) ->
-                            response.getResourcesCount() == 0));
-            var acknowledged =
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance, GENERAL, node, 3, 4, 4, true, List.of(report), List.of(tombstone));
-            var installationKey =
-                db.args(
-                    "instance",
-                    instance,
-                    "packageId",
-                    UUID.fromString(tombstone.getIdentity().getPackageId()));
-            tx.write(
-                () ->
-                    db.update(
-                        "UPDATE resource.catalog_instance_installation SET market_installed=true"
-                            + " WHERE tenant_id=:tenant AND instance_id=:instance AND package_id=:packageId",
-                        installationKey));
-            assertEquals(1L, installationCount(u.pkg));
-            current.set(acknowledged);
-            when(workspace.refresh(eq(TENANT), eq(instance), eq(GENERAL), eq(3L), any()))
-                .thenAnswer(
-                    call -> {
-                      var resolution =
-                          (auriga.contracts.resource.v1.ResolveUnifiedResourcesResponse)
-                              call.getArgument(4);
-                      assertEquals(0, resolution.getResourcesCount());
-                      var next =
-                          new UnifiedResourceWorkspace.Snapshot(
-                              instance,
-                              GENERAL,
-                              node,
-                              3,
-                              5,
-                              5,
-                              true,
-                              List.of(),
-                              resolution.getResourcesList());
-                      current.set(next);
-                      return next;
-                    });
-            reconcile(d);
-            assertEquals(1, acknowledged.resources().size());
-            assertEquals(
-                Boolean.FALSE,
-                tx.write(
-                    () ->
-                        db.row(
-                                "SELECT market_installed FROM resource.catalog_instance_installation"
-                                    + " WHERE tenant_id=:tenant AND instance_id=:instance AND package_id=:packageId",
-                                installationKey)
-                            .get("market_installed")));
-            assertEquals(0L, installationCount(u.pkg));
-            assertEquals(4, acknowledged.generation());
-            assertEquals(
-                0,
-                d.resolve(resolveRequest(instance, node, 3, remove.path("selections")))
-                    .getResourcesCount());
-            assertEquals(
-                "removed",
-                d.distribution(
-                        actor(PUBLISHER), UUID.fromString(intent.path("distributionId").asString()))
-                    .path("state")
-                    .asString());
-            if (mode.equals("default")) {
-              var reconciled =
-                  d.resolve(
-                      resolveRequest(instance, node, 3, remove.path("selections")).toBuilder()
-                          .setSynchronizeAssignments(true)
-                          .build());
-              assertEquals(0, reconciled.getResourcesCount());
-              assertEquals(3, reconciled.getSelectionRevision());
-            }
-            var reinstall = distributionBody(instance, selection(u, "install"));
-            d.distribute(actor(PUBLISHER), reinstall, key(), "\"3\"");
-            var again = d.resolve(resolveRequest(instance, node, 5, reinstall.path("selections")));
-            assertEquals(3, again.getResources(0).getInstallationRevision());
-            current.set(
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance,
-                    GENERAL,
-                    node,
-                    5,
-                    6,
-                    6,
-                    true,
-                    List.of(report),
-                    again.getResourcesList()));
-            var other = upload(false);
-            publish(other, decide(submit(other), GENERAL, "general"));
-            var batch =
-                distributionBody(instance, selection(u, "enable"), selection(other, "install"));
-            d.distribute(actor(PUBLISHER), batch, key(), "\"5\"");
-            var resources =
-                d.resolve(resolveRequest(instance, node, 6, batch.path("selections")))
-                    .getResourcesList();
-            assertEquals(2, resources.size());
-            assertEquals(
-                4,
-                resources.stream()
-                    .filter(x -> x.getIdentity().getPackageId().equals(u.pkg.toString()))
-                    .findFirst()
-                    .orElseThrow()
-                    .getInstallationRevision());
-            assertEquals(
-                1,
-                resources.stream()
-                    .filter(x -> x.getIdentity().getPackageId().equals(other.pkg.toString()))
-                    .findFirst()
-                    .orElseThrow()
-                    .getInstallationRevision());
-            return null;
-          } catch (Exception e) {
-            throw new RuntimeException(e);
-          }
-        });
-  }
-
-  @Test
-  void withdrawnReferenceDoesNotPoisonResolution() throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          try {
-            var healthy = upload(false);
-            publish(healthy, decide(submit(healthy), GENERAL, "general"));
-            var withdrawn = upload(false);
-            publish(withdrawn, decide(submit(withdrawn), GENERAL, "general"));
-            UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-            var workspace = mock(UnifiedResourceWorkspace.class);
-            var current =
-                new java.util.concurrent.atomic.AtomicReference<>(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance, GENERAL, node, 1, 2, 2, true, List.of(), List.of()));
-            when(workspace.snapshot(TENANT, instance)).thenAnswer(call -> current.get());
-            var d = delivery(workspace);
-            var install =
-                distributionBody(
-                    instance, selection(healthy, "install"), selection(withdrawn, "install"));
-            d.distribute(actor(PUBLISHER), install, key(), "\"1\"");
-            var request = resolveRequest(instance, node, 2, install.path("selections"));
-            var before = d.resolve(request);
-            current.set(
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance, GENERAL, node, 2, 3, 3, true, List.of(), before.getResourcesList()));
-            var version = catalog.detail(actor(AUTHOR), withdrawn.pkg, withdrawn.version, false);
-            catalog.withdraw(
-                actor(PUBLISHER),
-                withdrawn.pkg,
-                withdrawn.version,
-                reason().put("mode", "withdrawn"),
-                key(),
-                etag(version));
-            advance(86200);
-            var after = d.resolve(request);
-            assertTrue(
-                Instant.parse(
-                        after.getResourcesList().stream()
-                            .filter(
-                                x -> x.getIdentity().getPackageId().equals(healthy.pkg.toString()))
-                            .findFirst()
-                            .orElseThrow()
-                            .getLease()
-                            .getExpiresAt())
-                    .isAfter(clock.instant().plusSeconds(300)));
-            assertEquals(2, after.getResourcesCount());
-            assertEquals(
-                "ENABLED",
-                CatalogStatePolicy.desired(
-                    after.getResourcesList().stream()
-                        .filter(x -> x.getIdentity().getPackageId().equals(healthy.pkg.toString()))
-                        .findFirst()
-                        .orElseThrow()));
-            assertEquals(
-                "DISABLED",
-                CatalogStatePolicy.desired(
-                    after.getResourcesList().stream()
-                        .filter(
-                            x -> x.getIdentity().getPackageId().equals(withdrawn.pkg.toString()))
-                        .findFirst()
-                        .orElseThrow()));
-            return null;
-          } catch (Exception e) {
-            throw new RuntimeException(e);
-          }
-        });
-  }
-
-  @Test
-  void pendingDistributionKeepsActiveResolutionAndCanBeReplaced() throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          try {
-            var active = upload(false);
-            publish(active, decide(submit(active), GENERAL, "general"));
-            var pending = upload(false);
-            publish(pending, decide(submit(pending), GENERAL, "general"));
-            UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-            var workspace = mock(UnifiedResourceWorkspace.class);
-            var current =
-                new java.util.concurrent.atomic.AtomicReference<>(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance, GENERAL, node, 1, 2, 2, true, List.of(), List.of()));
-            when(workspace.snapshot(TENANT, instance)).thenAnswer(call -> current.get());
-            var d = delivery(workspace);
-            var install = distributionBody(instance, selection(active, "install"));
-            d.distribute(actor(PUBLISHER), install, key(), "\"1\"");
-            var request = resolveRequest(instance, node, 2, install.path("selections"));
-            var applied = d.resolve(request);
-            current.set(
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance, GENERAL, node, 2, 3, 3, true, List.of(), applied.getResourcesList()));
-            var next = distributionBody(instance, selection(pending, "install"));
-            d.distribute(actor(PUBLISHER), next, key(), "\"2\"");
-            assertEquals(
-                1,
-                tx.read(
-                    () ->
-                        db.rows(
-                                "SELECT * FROM resource.catalog_instance_installation WHERE tenant_id=:tenant AND instance_id=:instance AND selection_revision=2",
-                                db.args("instance", instance))
-                            .size()));
-            assertEquals(
-                0,
-                tx.read(
-                    () ->
-                        db.rows(
-                                "SELECT * FROM resource.catalog_instance_installation WHERE tenant_id=:tenant AND instance_id=:instance AND package_id=:pkg",
-                                db.args("instance", instance, "pkg", pending.pkg))
-                            .size()));
-            assertEquals(applied.getResourcesList(), d.resolve(request).getResourcesList());
-            advance(86200);
-            var renewedCurrent = d.resolve(request);
-            assertEquals(
-                applied.getResources(0).getInstallationRevision(),
-                renewedCurrent.getResources(0).getInstallationRevision());
-            assertTrue(
-                Instant.parse(renewedCurrent.getResources(0).getLease().getExpiresAt())
-                    .isAfter(clock.instant().plusSeconds(300)));
-            tx.write(
-                () ->
-                    db.update(
-                        "UPDATE resource.catalog_package SET visibility='groups',group_ids=CAST(:groups AS uuid[]) WHERE tenant_id=:tenant AND id=:pkg",
-                        db.args("pkg", pending.pkg, "groups", "{" + UUID.randomUUID() + "}")));
-            var denied = d.resolve(resolveRequest(instance, node, 3, next.path("selections")));
-            var deniedItem =
-                denied.getResourcesList().stream()
-                    .filter(ref -> ref.getIdentity().getPackageId().equals(pending.pkg.toString()))
-                    .findFirst()
-                    .orElseThrow();
-            assertEquals("DISABLED", CatalogStatePolicy.desired(deniedItem));
-            assertEquals("optional", deniedItem.getInstallationMode());
-            assertTrue(
-                denied.getResourcesList().stream()
-                    .anyMatch(
-                        ref ->
-                            ref.getIdentity().getPackageId().equals(active.pkg.toString())
-                                && CatalogStatePolicy.desired(ref).equals("ENABLED")));
-            var cancel = distributionBody(instance);
-            var replacement = d.distribute(actor(PUBLISHER), cancel, key(), "\"2\"");
-            assertEquals(4, replacement.path("selectionRevision").asLong());
-            assertError(
-                CommonErrors.CONFLICT,
-                () -> d.resolve(resolveRequest(instance, node, 3, next.path("selections"))));
-            var resolution =
-                d.resolve(resolveRequest(instance, node, 4, cancel.path("selections")));
-            assertEquals(1, resolution.getResourcesCount());
-            assertEquals(
-                active.pkg.toString(), resolution.getResources(0).getIdentity().getPackageId());
-            tx.write(
-                () ->
-                    db.update(
-                        "UPDATE resource.catalog_instance_counter SET revision=:maximum WHERE tenant_id=:tenant AND instance_id=:instance AND package_id=:pkg",
-                        db.args(
-                            "instance",
-                            instance,
-                            "pkg",
-                            active.pkg,
-                            "maximum",
-                            ResourceOperations.MAX)));
-            assertError(
-                CatalogStatePolicy.conflict().errorCode(),
-                () ->
-                    d.distribute(
-                        actor(PUBLISHER),
-                        distributionBody(instance, selection(active, "enable")),
-                        key(),
-                        "\"2\""));
             return null;
           } catch (Exception e) {
             throw new RuntimeException(e);
@@ -4593,123 +3634,8 @@ class CatalogWorkflowTest {
   }
 
   @Test
-  void maliciousPeerDoesNotPoisonRetainedDistribution() throws Exception {
-    TenantContext.call(
-        TENANT,
-        () -> {
-          try {
-            var healthy = upload(false);
-            publish(healthy, decide(submit(healthy), GENERAL, "general"));
-            var malicious = upload(false);
-            publish(malicious, decide(submit(malicious), GENERAL, "general"));
-            UUID instance = UUID.randomUUID(), node = UUID.randomUUID();
-            var workspace = mock(UnifiedResourceWorkspace.class);
-            var current =
-                new java.util.concurrent.atomic.AtomicReference<>(
-                    new UnifiedResourceWorkspace.Snapshot(
-                        instance, GENERAL, node, 1, 2, 2, true, List.of(), List.of()));
-            when(workspace.snapshot(TENANT, instance)).thenAnswer(call -> current.get());
-            var d = delivery(workspace);
-            var install =
-                distributionBody(
-                    instance, selection(healthy, "install"), selection(malicious, "install"));
-            d.distribute(actor(PUBLISHER), install, key(), "\"1\"");
-            var before = d.resolve(resolveRequest(instance, node, 2, install.path("selections")));
-            current.set(
-                new UnifiedResourceWorkspace.Snapshot(
-                    instance, GENERAL, node, 2, 3, 3, true, List.of(), before.getResourcesList()));
-            var version = catalog.detail(actor(AUTHOR), malicious.pkg, malicious.version, false);
-            catalog.withdraw(
-                actor(PUBLISHER),
-                malicious.pkg,
-                malicious.version,
-                reason().put("mode", "malicious"),
-                key(),
-                etag(version));
-            var retain = distributionBody(instance);
-            d.distribute(actor(PUBLISHER), retain, key(), "\"2\"");
-            var result = d.resolve(resolveRequest(instance, node, 3, retain.path("selections")));
-            assertEquals(2, result.getResourcesCount());
-            assertEquals(
-                "ENABLED",
-                CatalogStatePolicy.desired(
-                    result.getResourcesList().stream()
-                        .filter(x -> x.getIdentity().getPackageId().equals(healthy.pkg.toString()))
-                        .findFirst()
-                        .orElseThrow()));
-            assertEquals(
-                "DISABLED",
-                CatalogStatePolicy.desired(
-                    result.getResourcesList().stream()
-                        .filter(
-                            x -> x.getIdentity().getPackageId().equals(malicious.pkg.toString()))
-                        .findFirst()
-                        .orElseThrow()));
-            assertTrue(result.getRevocations().getRevokedArtifactsCount() > 0);
-            return null;
-          } catch (Exception e) {
-            throw new RuntimeException(e);
-          }
-        });
-  }
-
-  @Test
-  void reconciliationIsBoundedAndSkipsHistoricalAndCompletedIntents() {
-    UUID tenant = UUID.randomUUID(), owner = UUID.randomUUID(), node = UUID.randomUUID();
-    var workspace = mock(UnifiedResourceWorkspace.class);
-    Set<UUID> pending = new HashSet<>(), history = new HashSet<>(), visited = new HashSet<>();
-    when(workspace.snapshot(eq(tenant), any()))
-        .thenAnswer(
-            call -> {
-              UUID instance = call.getArgument(1);
-              assertFalse(history.contains(instance));
-              visited.add(instance);
-              return new UnifiedResourceWorkspace.Snapshot(
-                  instance, owner, node, 2, 3, 3, true, List.of(), List.of());
-            });
-    var d = delivery(workspace, tenant);
-    TenantContext.run(
-        tenant,
-        () ->
-            tx.write(
-                () -> {
-                  for (int i = 0; i < 500; i++) {
-                    UUID instance = UUID.randomUUID();
-                    boolean old = i < 250;
-                    (old ? history : pending).add(instance);
-                    db.update(
-                        "INSERT INTO resource.catalog_distribution(id,tenant_id,actor_id,instance_id,owner_id,node_id,selection_revision,fingerprint,document,resolution,lifecycle,next_reconcile_at) VALUES(:id,:tenant,:owner,:instance,:owner,:node,2,'fixture','{\"selections\":[]}', '{\"resources\":[]}',:state,:due)",
-                        db.args(
-                            "id",
-                            UUID.randomUUID(),
-                            "owner",
-                            owner,
-                            "instance",
-                            instance,
-                            "node",
-                            node,
-                            "state",
-                            old ? "superseded" : "pending",
-                            "due",
-                            java.sql.Timestamp.from(clock.instant())));
-                  }
-                  return true;
-                }));
-    for (int i = 0; i < 3; i++) {
-      int before = visited.size();
-      d.reconcile();
-      assertTrue(visited.size() - before <= 100);
-    }
-    assertEquals(pending, visited);
-    clearInvocations(workspace);
-    advance(10);
-    d.reconcile();
-    verifyNoInteractions(workspace);
-  }
-
-  @Test
   void concurrentDownloadsConsumeExactlyOneTicket() throws Exception {
-    var d = delivery(null);
+    var d = delivery();
     UUID client = UUID.randomUUID();
     var download =
         TenantContext.call(
@@ -4762,56 +3688,6 @@ class CatalogWorkflowTest {
         if (attempt.get(20, java.util.concurrent.TimeUnit.SECONDS)) success++;
       assertEquals(1, success);
     }
-  }
-
-  @Test
-  void failedRevocationBatchDoesNotStarveOtherInstances() {
-    UUID tenant = UUID.randomUUID();
-    var workspace = mock(UnifiedResourceWorkspace.class);
-    var failed = new HashSet<UUID>();
-    doAnswer(
-            call -> {
-              UUID instance = call.getArgument(1);
-              if (failed.contains(instance)) throw new IllegalStateException("offline fixture");
-              return null;
-            })
-        .when(workspace)
-        .revoke(eq(tenant), any(), any());
-    var d = delivery(workspace, tenant);
-    TenantContext.run(
-        tenant,
-        () ->
-            tx.write(
-                () -> {
-                  for (int i = 0; i < 200; i++) {
-                    UUID instance = UUID.randomUUID();
-                    if (i < 100) failed.add(instance);
-                    db.update(
-                        "INSERT INTO resource.catalog_revocation_delivery(id,tenant_id,instance_id,revision) VALUES(:id,:tenant,:instance,1)",
-                        db.args(
-                            "id", auriga.common.persistence.UuidV7.next(), "instance", instance));
-                  }
-                  return true;
-                }));
-    d.reconcile();
-    verify(workspace, times(100)).revoke(eq(tenant), any(), any());
-    clearInvocations(workspace);
-    d.reconcile();
-    verify(workspace, times(100)).revoke(eq(tenant), any(), any());
-    assertEquals(
-        100,
-        TenantContext.call(
-            tenant,
-            () ->
-                tx.read(
-                    () ->
-                        db.rows(
-                                "SELECT id FROM resource.catalog_revocation_delivery WHERE tenant_id=:tenant AND completed_revision=revision",
-                                db.args())
-                            .size())));
-    clearInvocations(workspace);
-    d.reconcile();
-    verifyNoInteractions(workspace);
   }
 
   @Test
@@ -5069,8 +3945,7 @@ class CatalogWorkflowTest {
     TenantContext.call(
         TENANT,
         () -> {
-          var workspace = mock(UnifiedResourceWorkspace.class);
-          var d = delivery(workspace, TENANT);
+          var d = delivery();
           var u = upload(false, "skill");
           approvePublish(u);
           assign(d, u, "tenant", TENANT, "required");
