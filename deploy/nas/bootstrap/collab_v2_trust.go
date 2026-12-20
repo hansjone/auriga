@@ -27,7 +27,7 @@ func verifyCollabV2Trust(spec collabV2InstallationSpec, files map[string][]byte,
 			Payload   json.RawMessage     `json:"payload"`
 			Signature msgnetapi.Signature `json:"root_auth"`
 		}
-		if sharedUniqueJSON(raw) != nil || json.Unmarshal(raw, &envelope) != nil || json.Unmarshal(raw, target) != nil || envelope.Signature.Kid != spec.RootKid || envelope.Signature.Alg != "Ed25519" {
+		if nasUniqueJSON(raw) != nil || json.Unmarshal(raw, &envelope) != nil || json.Unmarshal(raw, target) != nil || envelope.Signature.Kid != spec.RootKid || envelope.Signature.Alg != "Ed25519" {
 			return false
 		}
 		sig, err := base64.RawURLEncoding.Strict().DecodeString(envelope.Signature.Signature)
@@ -85,7 +85,7 @@ func decodeV2Manifest(raw []byte) (collabV2InstallationSpec, error) {
 	var spec collabV2InstallationSpec
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	if sharedUniqueJSON(raw) != nil || decoder.Decode(&spec) != nil || spec.Version != 1 ||
+	if nasUniqueJSON(raw) != nil || decoder.Decode(&spec) != nil || spec.Version != 1 ||
 		!v2TokenIDRe.MatchString(spec.RootKid) || !v2FpRe.MatchString(spec.RootFingerprint) ||
 		!v2TokenIDRe.MatchString(spec.KekID) || !v2TokenIDRe.MatchString(spec.ProjectorIdentityID) {
 		return spec, fmt.Errorf("msgnet v2 installation.json fields invalid")

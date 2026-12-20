@@ -108,7 +108,7 @@ func selectV2Projector(spec collabV2InstallationSpec, files map[string][]byte) (
 	var authority msgnetapi.SignedRuntimeAuthority
 	var doc msgnetapi.InstallationPins
 	raw := files["identities.json"]
-	if sharedUniqueJSON(raw) != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &doc) != nil || len(doc.AdditionalProperties) != 0 || doc.SchemaVersion != float64(2) || doc.TenantId != spec.TenantID || doc.Realm != spec.Realm || len(doc.Pins) == 0 || len(doc.Pins) > 65536 || json.Unmarshal(files["authority.json"], &authority) != nil {
+	if nasUniqueJSON(raw) != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &doc) != nil || len(doc.AdditionalProperties) != 0 || doc.SchemaVersion != float64(2) || doc.TenantId != spec.TenantID || doc.Realm != spec.Realm || len(doc.Pins) == 0 || len(doc.Pins) > 65536 || json.Unmarshal(files["authority.json"], &authority) != nil {
 		return nil, invalid
 	}
 	allowed := map[string]string{}
@@ -150,7 +150,7 @@ func selectV2Projector(spec collabV2InstallationSpec, files map[string][]byte) (
 	if spec.NodeControlPins != nil {
 		var nodes msgnetapi.NodeControlPins
 		raw := files["node-control-pins.json"]
-		if sharedUniqueJSON(raw) != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &nodes) != nil || len(nodes.AdditionalProperties) != 0 || nodes.SchemaVersion != float64(2) || nodes.TenantId != spec.TenantID || nodes.Realm != spec.Realm || nodes.Pins == nil || len(nodes.Pins) > 65536 {
+		if nasUniqueJSON(raw) != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &nodes) != nil || len(nodes.AdditionalProperties) != 0 || nodes.SchemaVersion != float64(2) || nodes.TenantId != spec.TenantID || nodes.Realm != spec.Realm || nodes.Pins == nil || len(nodes.Pins) > 65536 {
 			return nil, invalid
 		}
 		seen := map[string]bool{}

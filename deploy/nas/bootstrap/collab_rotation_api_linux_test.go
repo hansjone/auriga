@@ -144,7 +144,7 @@ func TestNASRotationOfficialComposeCombination(t *testing.T) {
 			files := []string{
 				filepath.Join(r.recipe, "docker-compose.yml"), filepath.Join(dir, "override.yml"),
 				filepath.Join(r.recipe, "collab-compose.yml"), filepath.Join(dir, "runtime.yml"),
-				filepath.Join(r.recipe, "shared-runtime-compose.yml"), filepath.Join(dir, "shared.yml"),
+				filepath.Join(dir, "cloud-agents.yml"),
 				filepath.Join(r.recipe, "oneclick-compose.yml"), filepath.Join(dir, "rotation.yml"),
 				filepath.Join(r.recipe, "managed-identity-compose.yml"), filepath.Join(r.recipe, "resource-downgrade-compose.yml"),
 			}
@@ -153,10 +153,10 @@ func TestNASRotationOfficialComposeCombination(t *testing.T) {
 				f.containers[id] = c
 			}
 			if _, err := r.engine.database(r); err != nil {
-				t.Fatalf("official shared/oneclick PG rejected: %v", err)
+				t.Fatalf("official cloud/oneclick PG rejected: %v", err)
 			}
 			if err := r.engine.checkRecoveryEdge(r); err != nil {
-				t.Fatalf("official shared/oneclick recovery edge rejected: %v", err)
+				t.Fatalf("official cloud/oneclick recovery edge rejected: %v", err)
 			}
 			var c nasRotationContainer
 			for _, item := range f.containers {
@@ -167,12 +167,13 @@ func TestNASRotationOfficialComposeCombination(t *testing.T) {
 			}
 			original := c.Config.Labels["com.docker.compose.project.config_files"]
 			for _, bad := range []string{
-				filepath.Join(parent, "foreign", "shared-runtime-compose.yml"),
+				filepath.Join(r.recipe, "shared-runtime-compose.yml"), filepath.Join(dir, "shared.yml"),
+				filepath.Join(parent, "foreign", "cloud-agents.yml"),
 				filepath.Join(r.recipe, "shared-runtime-compose.yml.bak"), filepath.Join(r.recipe, "oneclick-compose.yml.evil"),
-				r.recipe + "/../recipe/oneclick-compose.yml", filepath.Join(dir, "shared.yml.bak"),
-				filepath.Join(dir, "nested", "shared.yml"), dir + "/../foreign/shared.yml",
-				filepath.Join(parent, ".auriga-compose.", "shared.yml"), filepath.Join(parent, "foreign", prefix+"ABC123", "shared.yml"),
-				filepath.Join(dir, "arbitrary.yml"), dir + "/./shared.yml",
+				r.recipe + "/../recipe/oneclick-compose.yml", filepath.Join(dir, "cloud-agents.yml.bak"),
+				filepath.Join(dir, "nested", "cloud-agents.yml"), dir + "/../foreign/cloud-agents.yml",
+				filepath.Join(parent, ".auriga-compose.", "cloud-agents.yml"), filepath.Join(parent, "foreign", prefix+"ABC123", "cloud-agents.yml"),
+				filepath.Join(dir, "arbitrary.yml"), dir + "/./cloud-agents.yml",
 			} {
 				c.Config.Labels["com.docker.compose.project.config_files"] = original + "," + bad
 				err := r.engine.owned(r, c)

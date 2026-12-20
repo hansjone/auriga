@@ -4,7 +4,7 @@
 
 公网预算、时钟容差、断线工具行为与 join 日志定位见 [网络运维说明](../../docs/operations/network-timing.zh.md)。
 
-常驻共享 DSH 安装源、XFS 后端与可观测性见 [共享安装源说明](SHARED-INSTALL-SOURCE.zh.md) 与 [常驻共享运行态说明](SHARED-RUNTIME.zh.md)。
+每台云端 DSH 客户端独立部署。初次安装不创建共享池或分配成员。用 `auriga dsh` 完成客户端登记后，在管理台打开维护界面，按需启用多用户并逐一授权。
 
 ## 首次安装：装 → 看应急账号 → 登录管理台 → 邀请成员
 
@@ -299,9 +299,9 @@ NAS 首次激活入口不接受带历史的 next/retired 输入；轮换使用�
 
 rotation 通过本机 Engine 的 `/version` 在 API 1.41–1.52 范围内协商并缓存版本，
 协商失败、版本区间不相容或响应异常时停止，不回退固定版本；协议失败与本地镜像缺失分别诊断。
-Compose 来源检查接受固定配方的 shared-runtime/oneclick overlay，以及安装父目录下规范的
-`.auriga-compose.<suffix>` / `.auriga-runtime-compose.<suffix>` 临时目录里的官方 `shared.yml`；
-仍拒绝任意 YAML、嵌套目录和路径逃逸，诊断包含被拒文件路径。
+Compose 来源检查接受固定配方和 oneclick 覆盖文件。启用独立客户端时，安装父目录下的
+`.auriga-compose.<suffix>` 或 `.auriga-runtime-compose.<suffix>` 使用 `cloud-agents.yml`。
+任意 YAML、嵌套目录和路径逃逸仍被拒绝，诊断包含被拒文件路径。
 
 Compose 自动选入 `collab-compose.yml`。独立 collab 使用同一 platform 镜像、uid10002，
 容器安装模式由离线 helper 校验私有激活收据，并在既有受保护 env 导出流中附带启用标记；

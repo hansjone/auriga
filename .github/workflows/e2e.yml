@@ -33,16 +33,11 @@ jobs:
         with:
           node-version: '24.22.3'
 
-      - name: Verify shared bootstrap and public NAS install regressions
+      - name: Verify bootstrap and public NAS install regressions
         run: |
           set -euo pipefail
           for module in deploy/bootstrap deploy/compose/bootstrap deploy/nas/bootstrap; do
-            test_filter=()
-            if [ "$module" = deploy/nas/bootstrap ]; then
-              # Go CI runs these exact private-metadata fixtures with an env-i root ELF.
-              test_filter=(-skip '^(TestSharedInstallationLinuxMetadataRejectsLinksOwnersModesAndUnknownLeaves|TestSharedInstallationEnrolledNodeBindingSurvivesRenewalAndRejectsWrongAuthority)$')
-            fi
-            (cd "$module" && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 "${test_filter[@]}" ./...)
+            (cd "$module" && test -z "$(gofmt -l .)" && go vet ./... && go test -count=1 ./...)
           done
           (cd deploy/nas/bootstrap && mkdir -p ../bin && go build -o ../bin/auriga-nas-bootstrap .)
           sudo env PATH="$PATH" GOMODCACHE="$(go env GOMODCACHE)" GOTOOLCHAIN=local \

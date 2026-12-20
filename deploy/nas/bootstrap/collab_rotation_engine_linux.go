@@ -218,7 +218,6 @@ func (e *nasRotationEngine) owned(r *nasRotation, c nasRotationContainer) error 
 			main = true
 			continue
 		case filepath.Join(r.recipe, "collab-compose.yml"),
-			filepath.Join(r.recipe, "shared-runtime-compose.yml"),
 			filepath.Join(r.recipe, "oneclick-compose.yml"),
 			filepath.Join(r.recipe, "managed-identity-compose.yml"),
 			filepath.Join(r.recipe, "resource-downgrade-compose.yml"):
@@ -231,7 +230,7 @@ func (e *nasRotationEngine) owned(r *nasRotation, c nasRotationContainer) error 
 			continue
 		}
 		dir := filepath.Dir(f)
-		if filepath.IsAbs(f) && filepath.Clean(f) == f && filepath.Dir(dir) == filepath.Dir(r.data) && nasRotationComposeDirectory.MatchString(filepath.Base(dir)) && (filepath.Base(f) == "override.yml" || filepath.Base(f) == "runtime.yml" || filepath.Base(f) == "rotation.yml" || filepath.Base(f) == "shared.yml") {
+		if filepath.IsAbs(f) && filepath.Clean(f) == f && filepath.Dir(dir) == filepath.Dir(r.data) && nasRotationComposeDirectory.MatchString(filepath.Base(dir)) && (filepath.Base(f) == "override.yml" || filepath.Base(f) == "runtime.yml" || filepath.Base(f) == "rotation.yml" || filepath.Base(f) == "cloud-agents.yml") {
 			continue
 		}
 		return fmt.Errorf("NAS rotation foreign Compose file refused: %q", f)
