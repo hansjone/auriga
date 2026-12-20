@@ -49,7 +49,7 @@ func TestSPAInstallationModeIsUniqueAndOnlyInIndex(t *testing.T) {
 }
 
 func TestAccessConfigEntryDominatesLegacyEnvironment(t *testing.T) {
-	cfg, _, _, _, _, _ := testEnv(t)
+	cfg, _, _, _ := testEnv(t)
 	raw, err := os.ReadFile("../../contracts/deployment/fixtures/ip-http.json")
 	if err != nil {
 		t.Fatal(err)

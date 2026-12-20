@@ -265,11 +265,6 @@ func main() {
 		"identityKeysFile": "/etc/auriga/identity-signing-keys.json",
 		"sessionStore":     "nats",
 		"natsUrl":          "nats://sessions:e2e_nats_sessions@host.docker.internal:4222",
-		"nodeTLS": map[string]string{
-			"certFile": "/etc/auriga/pki/edge.crt",
-			"keyFile":  "/etc/auriga/pki/edge.key",
-			"caFile":   "/etc/auriga/pki/ca.crt",
-		},
 	}
 	if access.PortalOrigin().Scheme == "https" {
 		edgeCfg["tls"] = map[string]string{"mode": "files", "certFile": "/etc/auriga/https/browser.crt", "keyFile": "/etc/auriga/https/browser.key"}
@@ -405,12 +400,6 @@ func generateIdentityMaterials(out string) {
 	// Leaf+CA chain: agent pins CA SPKI and requires the CA to appear in the peer chain.
 	writeFile(filepath.Join(pki, "workspace.crt"), append(wsCert, caPEM...), 0o644)
 	writeFile(filepath.Join(pki, "workspace.key"), wsKey, 0o400)
-
-	edgeCert, edgeKey := mustIssue(caKey, caCert, "edge-compose", "auriga://edge/compose-e2e",
-		nil, nil,
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
-	writeFile(filepath.Join(pki, "edge.crt"), edgeCert, 0o644)
-	writeFile(filepath.Join(pki, "edge.key"), edgeKey, 0o400)
 
 	iamCert, iamKey := mustIssue(caKey, caCert, "iam-compose", "auriga://iam/compose-e2e",
 		[]string{iamServerName}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})

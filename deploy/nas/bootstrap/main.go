@@ -225,13 +225,6 @@ func mustPKI(pki string) {
 	writeFile(filepath.Join(pki, "workspace.crt"), append(wsCert, caPEM...), 0o644)
 	writeFile(filepath.Join(pki, "workspace.key"), wsKey, 0o600)
 
-	edgeCert, edgeKey := mustIssue(caKey, caCert, "edge-nas-test", "auriga://edge/nas-test",
-		nil, nil,
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
-	writeFile(filepath.Join(pki, "edge.crt"), edgeCert, 0o644)
-	// 0600 + chown 65532 by init.sh so distroless edge can read without world-readable keys.
-	writeFile(filepath.Join(pki, "edge.key"), edgeKey, 0o600)
-
 	iamCert, iamKey := mustIssue(caKey, caCert, "iam-nas", "auriga://iam/nas-test", []string{"platform"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	writeFile(filepath.Join(pki, "iam.crt"), append(iamCert, caPEM...), 0o644)
 	writeFile(filepath.Join(pki, "iam.key"), iamKey, 0o600)

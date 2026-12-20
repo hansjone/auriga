@@ -14,7 +14,7 @@ import (
 
 func uacNavFixture(t *testing.T, upstream http.Handler) *Gateway {
 	t.Helper()
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	server := httptest.NewServer(upstream)
 	t.Cleanup(server.Close)
 	raw, err := os.ReadFile("../../contracts/deployment/fixtures/ip-http.json")
@@ -38,7 +38,7 @@ func uacNavFixture(t *testing.T, upstream http.Handler) *Gateway {
 			t.Fatal(err)
 		}
 	}
-	return newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	return newTestGateway(t, cfg, sessions, signer)
 }
 
 func TestUACK2DeviceNavigationAndCSRF(t *testing.T) {

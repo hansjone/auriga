@@ -28,7 +28,6 @@ func run(args []string, out, logs io.Writer) error {
 	showVersion := flags.Bool("version", false, "print version")
 	configPath := flags.String("config", "", "path to JSON config file")
 	accessPath := flags.String("access-config", "", "path to trusted deployment access configuration")
-	routeMode := flags.String("instance-routes", "nats", "instance route store: nats or explicit local memory")
 	sessionKV := flags.String("session-kv-config", "", "private local Beta PostgreSQL session projection configuration")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -48,10 +47,6 @@ func run(args []string, out, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if cfg.NodeTLS.CAFile == "" {
-		return fmt.Errorf("nodeTLS is required for instance ingress")
-	}
-
 	signer, err := LoadIdentitySigner(cfg.IdentityKeysFile)
 	if err != nil {
 		return err
@@ -66,25 +61,10 @@ func run(args []string, out, logs io.Writer) error {
 	if err != nil {
 		return err
 	}
-	routes, closeRoutes, err := openInstanceRoutes(cfg, *routeMode)
+	gw, err := NewGateway(cfg, sessions, signer, logger)
 	if err != nil {
 		return err
 	}
-	defer closeRoutes()
-	tickets := NewMemoryTicketStore()
-
-	gw, err := NewGateway(cfg, sessions, routes, tickets, signer, logger)
-	if err != nil {
-		return err
-	}
-	shared, closeShared, err := openSharedEntry(cfg, routes, signer)
-	if err != nil {
-		return err
-	}
-	defer closeShared()
-	gw.Shared = shared
-
-	defer gw.Ingress.Close()
 	if transport, ok := gw.IAMTransport.(interface{ CloseIdleConnections() }); ok {
 		defer transport.CloseIdleConnections()
 	}
@@ -115,26 +95,6 @@ func run(args []string, out, logs io.Writer) error {
 	srv := &Server{Cfg: cfg, Handler: gw.Handler(), Log: logger}
 	logger.Info("edge starting", "version", version, "listen", cfg.Listen, "tls", cfg.TLS.Mode)
 	return srv.Run(ctx)
-}
-
-func openInstanceRoutes(cfg Config, mode string) (RouteStore, func(), error) {
-	switch mode {
-	case "memory":
-		// No routes are seeded: instance access continues to fail closed.
-		return NewMemoryRouteStore(), func() {}, nil
-	case "nats", "":
-		creds := cfg.RoutesNATSCredsFile
-		if creds == "" {
-			creds = cfg.NATSCredsFile
-		}
-		routes, err := NewNATSRouteStore(cfg.NATSURL, creds)
-		if err != nil {
-			return nil, nil, err
-		}
-		return routes, routes.Close, nil
-	default:
-		return nil, nil, fmt.Errorf("unknown instance route store")
-	}
 }
 
 func openSessionStore(cfg Config, log *slog.Logger) (SessionStore, error) {

@@ -59,8 +59,8 @@ for spec; do
       for leaf in ca.key iam.key workspace.key; do secret "$path/$leaf"; done ;;
     edge-pki)
       directory "$path"
-      for leaf in ca.crt edge.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do public "$path/$leaf"; done
-      for leaf in edge.key edge-iam.key proxy-edge.key; do secret "$path/$leaf"; done ;;
+      for leaf in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do public "$path/$leaf"; done
+      for leaf in edge-iam.key proxy-edge.key; do secret "$path/$leaf"; done ;;
     installation)
       directory "$path"
       for leaf in internal.properties edge.secret; do secret "$path/$leaf"; done ;;

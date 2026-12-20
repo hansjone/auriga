@@ -3,11 +3,22 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"net"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/Microsoft/go-winio"
 )
+
+func dialLocalIngress(ctx context.Context, u *url.URL) (net.Conn, error) {
+	if u.Scheme != "npipe" {
+		return nil, fmt.Errorf("unix sockets require Unix")
+	}
+	return winio.DialPipeContext(ctx, strings.ReplaceAll(u.Path, "/", `\`))
+}
 
 func localTestListener(t *testing.T) (net.Listener, string) {
 	t.Helper()

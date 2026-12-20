@@ -178,7 +178,7 @@ func TestControlIngressNetnsChildContext(t *testing.T) {
 }
 
 func testControlIngressNamespaces(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var calls atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer ait_control_netns_test" {
@@ -225,7 +225,7 @@ func testControlIngressNamespaces(t *testing.T) {
 	}
 	cfg.PortalHost = originAuthority(cfg.Access.PortalOrigin())
 	cfg.AdminHost = originAuthority(cfg.Access.AdminOrigin())
-	gateway := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gateway := newTestGateway(t, cfg, sessions, signer)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	server := &Server{Cfg: cfg, Handler: gateway.Handler(), Listen: func(_, address string) (net.Listener, error) {
@@ -279,17 +279,17 @@ finally: c.close()
 			t.Fatalf("client result: %s", b)
 		}
 		t.Logf("PROBE %s upstream=%d", b, calls.Load())
-		if (wantHTTP && result.Status != 204) || (!wantHTTP && result.Error == "") || calls.Load() != wantCalls {
+		if (wantHTTP && result.Status != 404) || (!wantHTTP && result.Error == "") || calls.Load() != wantCalls {
 			t.Fatalf("incorrect route isolation: %s calls=%d want=%d", b, calls.Load(), wantCalls)
 		}
 	}
 	self, heartbeat := "/api/workspace/v1/instance/self", "/api/workspace/v1/instance/heartbeat"
-	probe(private, "192.0.2.138", "", self, "GET", true, 1)
-	probe(lan, "192.0.2.10", "192.0.2.20", self, "GET", false, 1)
-	probe(lan, "192.0.2.138", "192.0.2.20", self, "GET", false, 1)
-	probe(lan, "192.0.2.138", "192.0.2.20", heartbeat, "POST", false, 1)
-	probe(lan, "192.0.2.138", "198.51.100.20", self, "GET", false, 1)
-	probe(lan, "192.0.2.138", "198.51.100.20", heartbeat, "POST", false, 1)
+	probe(private, "192.0.2.138", "", self, "GET", true, 0)
+	probe(lan, "192.0.2.10", "192.0.2.20", self, "GET", false, 0)
+	probe(lan, "192.0.2.138", "192.0.2.20", self, "GET", false, 0)
+	probe(lan, "192.0.2.138", "192.0.2.20", heartbeat, "POST", false, 0)
+	probe(lan, "192.0.2.138", "198.51.100.20", self, "GET", false, 0)
+	probe(lan, "192.0.2.138", "198.51.100.20", heartbeat, "POST", false, 0)
 	// Add a real interface after Server.Run; the policy has no startup-only cache.
 	run("ip", "link", "add", "dyn0", "type", "veth", "peer", "name", "dynpeer")
 	defer run("ip", "link", "del", "dyn0")
@@ -298,10 +298,10 @@ finally: c.close()
 	run("ip", "link", "set", "dyn0", "up")
 	run("nsenter", "-t", private, "-n", "ip", "addr", "add", "203.0.113.20/26", "dev", "dynpeer")
 	run("nsenter", "-t", private, "-n", "ip", "link", "set", "dynpeer", "up")
-	probe(private, "203.0.113.10", "203.0.113.20", self, "GET", true, 2)
-	probe(lan, "203.0.113.10", "192.0.2.20", heartbeat, "POST", false, 2)
-	probe(lan, "203.0.113.10", "198.51.100.20", self, "GET", false, 2)
-	probe(private, "203.0.113.10", "192.0.2.148", self, "GET", false, 2)
+	probe(private, "203.0.113.10", "203.0.113.20", self, "GET", true, 0)
+	probe(lan, "203.0.113.10", "192.0.2.20", heartbeat, "POST", false, 0)
+	probe(lan, "203.0.113.10", "198.51.100.20", self, "GET", false, 0)
+	probe(private, "203.0.113.10", "192.0.2.148", self, "GET", false, 0)
 	run("ip", "addr", "del", "203.0.113.10/26", "dev", "dyn0")
 	snapshot, err := controlInterfaces()
 	if err != nil {
@@ -316,13 +316,13 @@ finally: c.close()
 	}
 	t.Log("removed interface address rejected using fresh kernel snapshot")
 	run("ip", "addr", "add", "192.0.2.150/26", "dev", "dyn0")
-	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", false, 2)
+	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", false, 0)
 	run("ip", "addr", "del", "192.0.2.150/26", "dev", "dyn0")
-	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", true, 3)
+	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", true, 0)
 	run("ip", "addr", "del", "192.0.2.10/26", "dev", "lan0")
-	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", false, 3)
+	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", false, 0)
 	run("ip", "addr", "add", "192.0.2.10/26", "dev", "lan0")
-	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", true, 4)
+	probe(private, "192.0.2.138", "192.0.2.148", self, "GET", true, 0)
 	t.Log("PASS actual routed external sources rejected before HTTP; dynamic interface add/remove, overlap and missing LAN fail closed")
 }
 

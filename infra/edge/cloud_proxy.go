@@ -40,6 +40,22 @@ func (c *cloudGateway) openBound(ctx context.Context, b *InstBinding, a cloudAge
 	return c.runtime.open(ctx, b, a)
 }
 
+func (g *Gateway) cloudBrowserSource(r *http.Request, target InstanceTarget) bool {
+	if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) != 0 {
+		if len(sites) != 1 {
+			return false
+		}
+		switch sites[0] {
+		case "same-origin", "same-site", "none":
+		default:
+			return false
+		}
+	}
+	origins := r.Header.Values("Origin")
+	return len(origins) == 0 || (len(origins) == 1 && origins[0] != "" &&
+		(origins[0] == target.Origin || g.trustedPathAliasOrigin(r, target)))
+}
+
 func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id, path string) {
 	var accepted *InstBinding
 	fail := func(err error) { g.cloudEntryProblem(w, r, path, accepted, err) }
@@ -49,7 +65,7 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		return
 	}
 	if target.Origin == "" || target.Mount == "" || !strictInstancePath(r.URL.Path, r.URL.RawPath) ||
-		!g.sharedBrowserSource(r, target) || g.checkUpgradeOriginInstance(r, id) != nil ||
+		!g.cloudBrowserSource(r, target) || g.checkUpgradeOriginInstance(r, id) != nil ||
 		(isWriteMethod(r.Method) || isUpgradeRequest(r)) && len(r.Header.Values("Origin")) != 1 {
 		fail(errCloudDenied)
 		return
@@ -57,6 +73,14 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 	if path != "/_auriga/health" && path != "/_auriga/return" && path != cloudSharing && strings.HasPrefix(path, "/_auriga/") || r.Method == http.MethodConnect || r.Method == http.MethodTrace {
 		fail(errCloudMissing)
 		return
+	}
+	// These names were reserved by the retired managed-client protocol.
+	if rest, ok := strings.CutPrefix(path, "/auriga/"); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		if name == "shared" || name == "dedicated" {
+			fail(errCloudMissing)
+			return
+		}
 	}
 	// The browser has no native bearer, launch token or platform bearer here.
 	// Reject native login overrides; a plugin cannot set a browser credential.
@@ -195,9 +219,12 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		resp.Header.Set("Referrer-Policy", "no-referrer")
 		resp.Header.Set("Cache-Control", "private, no-store")
 		resp.Header.Set("X-Frame-Options", "DENY")
+		if len(resp.Header.Values("Location")) > 1 {
+			return errCloudDenied
+		}
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.Header.Get("Location") != "" {
 			if target.Mount != "/" {
-				return mapInstanceResponse(resp, target, path, r.URL.RawQuery, g.requestSecureCookies(r))
+				return mapInstanceRedirect(resp, target, path, r.URL.RawQuery)
 			}
 			redirect, e := url.Parse(resp.Header.Get("Location"))
 			if e != nil || redirect.Host != "" || redirect.IsAbs() || !strictInstancePath(redirect.Path, redirect.RawPath) {

@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,36 +99,33 @@ func TestUACProjectionDeleteClosesEveryEdgeInstanceStreamAndAllowsRecovery(t *te
 		stores = append(stores, store)
 		pulse := make(chan struct{}, 1)
 		pulses = append(pulses, pulse)
-		var node *httptest.Server
-		gw, addrs, mem := accessFixtureConfigured(t, false, http.NotFoundHandler(), func(cfg *Config, _ map[string]any) {
-			node = testNode(t, cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/ws") {
-					ws := websocket.Server{Handshake: func(*websocket.Config, *http.Request) error { return nil }, Handler: func(c *websocket.Conn) {
-						defer func() { _ = c.Close() }()
-						for {
-							var value string
-							if websocket.Message.Receive(c, &value) != nil || websocket.Message.Send(c, value) != nil {
-								return
-							}
+		gw, addrs, mem := accessFixture(t, false, http.NotFoundHandler())
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/ws") {
+				ws := websocket.Server{Handshake: func(*websocket.Config, *http.Request) error { return nil }, Handler: func(c *websocket.Conn) {
+					defer func() { _ = c.Close() }()
+					for {
+						var value string
+						if websocket.Message.Receive(c, &value) != nil || websocket.Message.Send(c, value) != nil {
+							return
 						}
-					}}
-					ws.ServeHTTP(w, r)
-					return
-				}
-				w.Header().Set("Content-Type", "text/event-stream")
-				_, _ = w.Write([]byte("x"))
-				w.(http.Flusher).Flush()
-				for {
-					select {
-					case <-r.Context().Done():
-						return
-					case <-pulse:
-						_, _ = w.Write([]byte("y"))
-						w.(http.Flusher).Flush()
 					}
+				}}
+				ws.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("x"))
+			w.(http.Flusher).Flush()
+			for {
+				select {
+				case <-r.Context().Done():
+					return
+				case <-pulse:
+					_, _ = w.Write([]byte("y"))
+					w.(http.Flusher).Flush()
 				}
-			}), testNodeID)
-			t.Cleanup(node.Close)
+			}
 		})
 		gw.Sessions = store
 		s := putPortalSession(mem, raw, testUACSecret(t), testUACSecret(t))
@@ -156,13 +152,8 @@ func TestUACProjectionDeleteClosesEveryEdgeInstanceStreamAndAllowsRecovery(t *te
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		id := "019a0000-0000-7000-8000-000000000001"
-		gw.Routes.(*MemoryRouteStore).Put(&InstanceRoute{InstanceID: id, TenantID: s.TenantID, OwnerID: s.AccountID, NodeID: testNodeID, Ingress: node.URL, State: "running", Generation: 1, UpdatedAt: time.Now()})
-		origin, mount := gw.Cfg.Access.PortalURL(), instanceMount(id)
-		binding, err := gw.Tickets.BindInstance(s.SessionID, key, s.AccountID, s.TenantID, id, s.ExpiresAt, InstanceTarget{Origin: origin, Mount: mount})
-		if err != nil {
-			t.Fatal(err)
-		}
+		binding := bindStreamCloud(t, gw, s, key, handler)
+		origin, mount := binding.Target.Origin, binding.Target.Mount
 		tr := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, addrs["portal"])
 		}}

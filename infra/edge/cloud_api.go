@@ -226,8 +226,7 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		fail(errCloudUnavailable)
 		return
 	}
-	// Separate store, JSON-only POST and an exact origin in place of the
-	// legacy GET flow's nonce cookie. Never put this ticket in a URL.
+	// Exchange only by JSON POST from this exact origin. Never put a ticket in a URL.
 	ticket, err := g.Cloud.tickets.issue(a, s.SessionID, HashCookie(raw), s.AccountID, s.TenantID, route, HashCookie(r.Header.Get("Origin")), 60*time.Second, s.ExpiresAt, target)
 	if err != nil {
 		fail(err)
@@ -302,7 +301,7 @@ func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id strin
 	lock.Lock()
 	defer lock.Unlock()
 	t, err := g.Cloud.tickets.Redeem(token, flow)
-	if err != nil || t.cloud == nil || t.NonceHash != HashCookie(origin) || t.InstanceID != id || t.Target != target ||
+	if err != nil || t.cloud == nil || t.OriginHash != HashCookie(origin) || t.InstanceID != id || t.Target != target ||
 		t.cloud.audience == "admin" && origin != adminOrigin || t.cloud.audience == "portal" && origin != portalOrigin {
 		fail(errCloudDenied)
 		return

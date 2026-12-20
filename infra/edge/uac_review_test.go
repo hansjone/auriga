@@ -220,12 +220,12 @@ func TestUACReviewBadBrowserCSRFIsReinitialized(t *testing.T) {
 func TestUACReviewSSOCookieNamesFailStartup(t *testing.T) {
 	for _, names := range [][]string{{""}, {"auriga_session"}, {"__Host-auriga_csrf"}, {"company token"}, {"token;other"}, {"token=other"}, {"company_token", "company_token"}} {
 		t.Run(fmt.Sprint(names), func(t *testing.T) {
-			cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+			cfg, sessions, signer, _ := testEnv(t)
 			cfg.UacSSOCookieNames = names
 			if err := cfg.validate(); err == nil || !strings.Contains(err.Error(), "uacSsoCookieNames") {
 				t.Fatal("configuration did not fail validation")
 			}
-			if _, err := NewGateway(cfg, sessions, routes, tickets, signer, nil); err == nil || !strings.Contains(err.Error(), "uacSsoCookieNames") {
+			if _, err := NewGateway(cfg, sessions, signer, nil); err == nil || !strings.Contains(err.Error(), "uacSsoCookieNames") {
 				t.Fatal("gateway accepted invalid configuration")
 			}
 		})

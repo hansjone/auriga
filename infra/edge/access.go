@@ -224,14 +224,7 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 		if role == "portal" && g.Cloud != nil {
 			e.cloudCatalog = readCloudCatalogIntent(r.Header)
 		}
-		var profileProof []string
-		if g.sharedProfileRequest(r) {
-			profileProof = append(profileProof, r.Header.Values(sharedProfileHeader)...)
-		}
 		stripUntrustedEntryHeaders(r.Header)
-		if len(profileProof) != 0 {
-			r.Header[http.CanonicalHeaderKey(sharedProfileHeader)] = profileProof
-		}
 		if role == "managed" {
 			e.role = "portal"
 		}
@@ -246,7 +239,7 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 		}
 		// A browser write carrying any Auriga session cookie must never escape
 		// Origin validation through an additional Bearer or Fetch Metadata header.
-		cookieWrite := isWriteMethod(r.Method) && hasAurigaCookie(r) && !g.sharedTicketRequest(r) && !g.cloudTicketRequest(r)
+		cookieWrite := isWriteMethod(r.Method) && hasAurigaCookie(r) && !g.cloudTicketRequest(r)
 		loginWrite := isWriteMethod(r.Method) && strings.HasPrefix(r.URL.Path, "/api/iam/v1/login/")
 		// A registered provider's form callback is authenticated by IAM's
 		// protocol state/signature and only creates a short-lived resume.
@@ -301,24 +294,5 @@ func (g *Gateway) serveInstanceControl(w http.ResponseWriter, r *http.Request) {
 	if ok && g.servePanelStatic(w, r, path) {
 		return
 	}
-	allowed := r.Method == "GET" && path == "/api/workspace/v1/instance/self" || r.Method == "POST" && path == "/api/workspace/v1/instance/heartbeat"
-	if !ok || !allowed {
-		writeProblem(w, problem(404, "common.not_found", "Not Found", "", requestID(r)))
-		return
-	}
-	auth := r.Header.Values("Authorization")
-	if len(auth) != 1 || !strings.HasPrefix(auth[0], "Bearer ait_") || len(auth[0]) <= len("Bearer ait_") {
-		writeProblem(w, problem(401, "common.unauthenticated", "Unauthorized", "", requestID(r)))
-		return
-	}
-	r.Header.Del("Cookie")
-	r.Header.Del("X-Auriga-CSRF")
-	r.Header.Del("X-Auriga-CSRF-Bootstrap")
-	transport := g.APITransports[g.workspaceURL]
-	if transport == nil {
-		writeProblem(w, problem(503, "common.unavailable", "Service Unavailable", "workspace transport unavailable", requestID(r)))
-		return
-	}
-	proxy := newReverseProxy(g.workspaceURL, transport, false)
-	proxy.ServeHTTP(w, r)
+	writeProblem(w, problem(404, "common.not_found", "Not Found", "", requestID(r)))
 }

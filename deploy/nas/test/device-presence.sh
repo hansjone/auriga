@@ -28,7 +28,7 @@ EOF
 for script in render-collab render-managed; do
   printf '#!/bin/sh\nexit 0\n' >"$temp/scripts/$script.sh"
 done
-for leaf in ca.crt edge.crt edge-iam.crt proxy-ca.crt proxy-edge.crt edge.key edge-iam.key proxy-edge.key; do
+for leaf in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt edge-iam.key proxy-edge.key; do
   printf fixture >"$temp/data/config/materials/pki/$leaf"
 done
 for leaf in server-ca.pem edge.pem edge.key; do

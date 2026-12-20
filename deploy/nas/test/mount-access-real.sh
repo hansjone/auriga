@@ -36,8 +36,8 @@ for leaf in access.json platform-access.yaml iam-healthcheck.sh edge.config.json
 done
 for leaf in ca.crt iam.crt workspace.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
 for leaf in ca.key iam.key workspace.key; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
-for leaf in ca.crt edge.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
-for leaf in edge.key edge-iam.key proxy-edge.key identity-signing-keys.json; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
+for leaf in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
+for leaf in edge-iam.key proxy-edge.key identity-signing-keys.json; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
 for leaf in internal.properties edge.secret; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/iam-installation/$leaf"; done
 for leaf in config/materials/templates/template.pb config/materials/runtime-keys/root.json config/materials/runtime-proofs/nested/proof.json; do
   printf 'public fixture\n' >"$AURIGA_DATA_ROOT/$leaf"
@@ -121,9 +121,9 @@ cp -p "$TMP/pki-backup/"* "$AURIGA_DATA_ROOT/config/pki-edge/"
 check inherited_acl_755_edge_denied fail 'service=edge uid:gid=65532:65532 supplementary=none path-category=pki operation=traverse'
 rm -rf -- "$AURIGA_DATA_ROOT/config/pki-edge"
 mv "$TMP/pki-backup" "$AURIGA_DATA_ROOT/config/pki-edge"
-chmod 0000 "$AURIGA_DATA_ROOT/config/pki-edge/edge.key"
+chmod 0000 "$AURIGA_DATA_ROOT/config/pki-edge/edge-iam.key"
 check edge_secret_open_denied fail 'service=edge.*path-category=pki operation=secret-open'
-chmod 0600 "$AURIGA_DATA_ROOT/config/pki-edge/edge.key"
+chmod 0600 "$AURIGA_DATA_ROOT/config/pki-edge/edge-iam.key"
 chmod 0000 "$AURIGA_DATA_ROOT/config/materials/edge.config.json"
 check edge_public_read_denied fail 'service=edge.*path-category=edge-config operation=public-read'
 chmod 0644 "$AURIGA_DATA_ROOT/config/materials/edge.config.json"

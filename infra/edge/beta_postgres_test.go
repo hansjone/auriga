@@ -105,8 +105,12 @@ func TestBetaPostgresProjectionReadsRevocationAndRejectsOtherTenants(t *testing.
 		t.Fatal(err)
 	}
 	manifest, _ := json.Marshal(map[string]any{"database": database, "roles": map[string]string{"iam": owner, "edgeKv": reader}})
-	generator := `const fs=require('fs'),{pathToFileURL}=require('url'); import(pathToFileURL(process.argv[1]).href).then(m=>fs.writeFileSync(process.argv[2],m.sessionProjectionDDL(JSON.parse(process.argv[3])))).catch(()=>process.exit(1));`
-	if err := exec.Command("node", "-e", generator, installer, ddl, string(manifest)).Run(); err != nil {
+	// With node -e, argv[1] identifies the main script to runner.mjs. Keep
+	// the imported module out of that slot so its CLI does not run.
+	generator := `const fs=require('fs'),{pathToFileURL}=require('url');
+const [source,out,manifest]=process.argv.slice(2);
+import(pathToFileURL(source).href).then(m=>fs.writeFileSync(out,m.sessionProjectionDDL(JSON.parse(manifest)))).catch(()=>process.exit(1));`
+	if err := exec.Command("node", "-e", generator, "projection-test", installer, ddl, string(manifest)).Run(); err != nil {
 		t.Fatal(err)
 	}
 	view, err := os.ReadFile(ddl)

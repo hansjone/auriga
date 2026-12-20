@@ -15,7 +15,6 @@ import (
 
 // Config drives auriga-edge. Values may come from a JSON file and/or environment.
 type Config struct {
-	SharedDsh              *SharedDshConfig              `json:"sharedDsh,omitempty"`
 	LoginPreference        string                        `json:"loginPreference,omitempty"`
 	UacProviderID          string                        `json:"uacProviderId,omitempty"`
 	UacSSOCookieNames      []string                      `json:"uacSsoCookieNames,omitempty"`
@@ -45,9 +44,6 @@ type Config struct {
 	SessionStore           string                        `json:"sessionStore"` // memory | nats
 	NATSURL                string                        `json:"natsUrl"`
 	NATSCredsFile          string                        `json:"natsCredsFile"`
-	RoutesNATSCredsFile    string                        `json:"routesNatsCredsFile"`
-	AllowLocalIngress      bool                          `json:"allowLocalIngress"`
-	NodeTLS                NodeTLSConfig                 `json:"nodeTLS"`
 	PublicPathPrefixes     []string                      `json:"publicPathPrefixes"`
 	NetworkWSS             NetworkWSSConfig              `json:"networkWss"`
 	DevicePresence         DevicePresenceConfig          `json:"devicePresence"`
@@ -159,13 +155,6 @@ func applyEnv(cfg *Config) {
 	set("AURIGA_EDGE_MANAGED_KEY_FILE", &cfg.ManagedIngress.KeyFile)
 	set("AURIGA_EDGE_LISTEN", &cfg.Listen)
 	set("AURIGA_EDGE_ACCESS_CONFIG", &cfg.AccessConfigFile)
-	set("AURIGA_EDGE_NODE_CERT_FILE", &cfg.NodeTLS.CertFile)
-	set("AURIGA_EDGE_NODE_KEY_FILE", &cfg.NodeTLS.KeyFile)
-	set("AURIGA_EDGE_NODE_CA_FILE", &cfg.NodeTLS.CAFile)
-	set("AURIGA_EDGE_ROUTES_NATS_CREDS_FILE", &cfg.RoutesNATSCredsFile)
-	if v := os.Getenv("AURIGA_EDGE_ALLOW_LOCAL_INGRESS"); v != "" {
-		cfg.AllowLocalIngress = v == "1" || strings.EqualFold(v, "true")
-	}
 	set("AURIGA_EDGE_PORTAL_HOST", &cfg.PortalHost)
 	set("AURIGA_EDGE_ADMIN_HOST", &cfg.AdminHost)
 	set("AURIGA_EDGE_INSTANCE_PARENT_DOMAIN", &cfg.InstanceParentDomain)
@@ -349,13 +338,6 @@ func (c Config) validate() error {
 		}
 		if ah == parent || strings.HasSuffix(ah, suffix) {
 			return fmt.Errorf("instanceParentDomain %q would capture adminHost %q as an instance host", c.InstanceParentDomain, c.AdminHost)
-		}
-		// Nonce Domain cookie must cover the portal host or browsers drop it.
-		cookieDomain := openNonceCookieDomain(parent)
-		if cookieDomain != "" {
-			if ph != cookieDomain && !strings.HasSuffix(ph, "."+cookieDomain) {
-				return fmt.Errorf("portalHost %q is not under open-nonce cookie Domain %q derived from instanceParentDomain %q", c.PortalHost, cookieDomain, c.InstanceParentDomain)
-			}
 		}
 	}
 	for _, p := range c.TrustedProxies {

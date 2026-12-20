@@ -263,7 +263,7 @@ services:
       AURIGA_IAM_EMERGENCY_REMOTE_ENABLED: 'true'
       # combined uses IAM's local public JWKSource, with the configured issuer.
       AURIGA_EVENTS_NATS_URL: nats://platform:e2e_nats_platform@127.0.0.1:4222
-      AURIGA_NATS_URL: nats://sessions:e2e_nats_sessions@127.0.0.1:4222
+      AURIGA_NATS_URL: nats://platform:e2e_nats_platform@127.0.0.1:4222
       AURIGA_WORKSPACE_ROUTES_NATS_URL: nats://routes_rw:e2e_nats_routes_rw@127.0.0.1:4222
       AURIGA_ENROLLMENT_FILE: /var/auriga/emergency-enrollment.json
       AURIGA_WORKSPACE_CA_CERTIFICATE_FILE: /etc/auriga/pki/ca.crt

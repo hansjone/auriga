@@ -271,7 +271,7 @@ func TestCloudCatalogSignedConnection(t *testing.T) {
 			}
 			scope := &cloudAccess{agent: a, revision: 2, audience: "portal"}
 			auth.rows[a.DeploymentID] = &wv.CloudGrant{Target: a.target(), MemberId: s.AccountID, Revision: 2}
-			b, err := g.Cloud.tickets.bind(scope, s.SessionID, HashCookie("portal"), s.AccountID, s.TenantID, scope.route(s.AccountID), s.ExpiresAt)
+			b, err := g.Cloud.tickets.bind(scope, s.SessionID, HashCookie("portal"), s.AccountID, s.TenantID, scope.route(s.AccountID), s.ExpiresAt, InstanceTarget{Origin: g.Cfg.Access.PortalURL(), Mount: instanceMount(scope.route(s.AccountID))})
 			if err != nil {
 				t.Fatal(err)
 			}

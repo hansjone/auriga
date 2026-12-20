@@ -348,6 +348,89 @@ func TestCloudDirectoryBeforeFirstLink(t *testing.T) {
 	}
 }
 
+func TestCloudOpenFlowLimitAndMismatch(t *testing.T) {
+	g, addresses, sessions := accessFixture(t, true, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := t.TempDir()
+	setupCloud(g, sessions, root)
+	writeCloudFixture(t, root, testCloudID, g.Cfg.Access.TenantID(), strings.Repeat("d", 64))
+	e := cloudTestEntry{t, g, addresses, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, true}
+	defer e.client.CloseIdleConnections()
+	card := e.list("admin", 1)[0]
+	var bodies []string
+	var endpoint string
+	for i := 0; i <= maxOpenFlows; i++ {
+		url, body := e.ticket("admin", card)
+		if i > 0 && url != endpoint {
+			t.Fatal("same entry has different routing")
+		}
+		endpoint = url
+		bodies = append(bodies, body)
+	}
+	redeem := func(body string, want int) {
+		t.Helper()
+		e.visit("", "POST", endpoint, body, e.endpoint("admin"), nil, want)
+	}
+	redeem(bodies[0], 403)
+	wrong, _, _ := strings.Cut(bodies[1], ".")
+	_, other, _ := strings.Cut(bodies[2], ".")
+	redeem(wrong+"."+other, 403)
+	for _, body := range bodies[1:] {
+		redeem(body, 204)
+		redeem(body, 403)
+	}
+}
+
+func TestCloudRegisteredDirectoryOutage(t *testing.T) {
+	g, addrs, sessions := accessFixture(t, true, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := filepath.Join(t.TempDir(), "access")
+	if err := os.Mkdir(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	c := setupCloud(g, sessions, root)
+	e := cloudTestEntry{t, g, addrs, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, true}
+	defer e.client.CloseIdleConnections()
+	writeCloudFixture(t, root, testCloudID, g.Cfg.Access.TenantID(), strings.Repeat("d", 64))
+	card := e.list("admin", 1)[0]
+	e.visit("admin", "POST", cloudAdminAPI+"/"+testCloudID+"/access", `{"accessVersion":"`+card.AccessVersion+`","memberId":"`+testCloudAccount+`"}`, "default", nil, 200)
+	e.list("portal", 1)
+	move := func(src, dst string) {
+		t.Helper()
+		if err := os.Rename(src, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Deregistering one agent hides just that entry.
+	client := filepath.Join(root, testCloudID)
+	move(client, client+".off")
+	e.list("admin", 0)
+	e.list("portal", 0)
+	move(client+".off", client)
+	e.list("portal", 1)
+
+	// Losing the linked mount must not turn a failed lookup into an empty list.
+	move(root, root+".off")
+	for _, role := range []string{"portal", "other", "admin"} {
+		api := cloudMemberAPI
+		if role == "admin" {
+			api = cloudAdminAPI
+		}
+		e.visit(role, "GET", api, "", "", nil, 503)
+		c.mu.Lock()
+		c.listError = codes.PermissionDenied
+		c.mu.Unlock()
+		e.visit(role, "GET", api, "", "", nil, 403)
+		c.mu.Lock()
+		c.listError = codes.OK
+		c.mu.Unlock()
+	}
+	move(root+".off", root)
+	e.list("admin", 1)
+	e.list("portal", 1)
+	e.list("other", 0)
+}
+
 func TestCloudAssignment(t *testing.T) {
 	for _, domain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
@@ -396,6 +479,14 @@ func TestCloudAssignment(t *testing.T) {
 			}
 			e.visit("", "GET", managed, "", "", pc, 401)
 			e.visit("", "GET", personal, "", "", mc, 401)
+			entry, err := url.Parse(personal)
+			if err != nil || entry.Host == "" {
+				t.Fatal("invalid personal entry URL")
+			}
+			for _, retired := range []string{"auriga/shared/browser/rpc", "auriga/dedicated", "auriga/shared", "auriga/dedicated/bootstrap"} {
+				e.visit("", "GET", personal+retired, "", "", pc, 404)
+				e.visit("", "POST", personal+retired, "{}", entry.Scheme+"://"+entry.Host, pc, 404)
+			}
 			e.visit("", "GET", personal+"?token=override", "", "", pc, 403)
 			bad := pc.Clone()
 			bad.Add("Cookie", pc.Get("Cookie"))

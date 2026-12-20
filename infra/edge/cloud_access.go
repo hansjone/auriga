@@ -81,8 +81,7 @@ func cloudProblem(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, problem(code, name, http.StatusText(code), "Agent access unavailable", requestID(r)))
 }
 
-// Browser recovery stays at the original entry. Never feed a virtual
-// browser ID to the old auto-placement path, even after an Edge restart.
+// Recovery returns to the original audience. A route ID alone never opens a client.
 func (g *Gateway) cloudEntryProblem(w http.ResponseWriter, r *http.Request, path string, b *InstBinding, err error) {
 	code, _ := cloudStatus(err)
 	if code == 401 || code == 403 || code == 404 {

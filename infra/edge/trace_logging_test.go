@@ -17,8 +17,8 @@ import (
 )
 
 func TestTraceRequestLogsHideCredentialPaths(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	cfg, sessions, signer, _ := testEnv(t)
+	g := newTestGateway(t, cfg, sessions, signer)
 	var logs bytes.Buffer
 	g.Log = newLogLogger(&logs)
 	for _, path := range []string{"/api/org/v1/invitations/preview/secret-invite", "/api/iam/v1/device/secret-user-code/approve", "/api/iam/v1/device/secret-user-code/deny", "/unmatched/secret-other"} {
@@ -44,7 +44,7 @@ func TestTraceMaskLongTokensBounded(t *testing.T) {
 }
 
 func TestTraceCrossProxyAndResponse(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	parent := "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 	child := "00-4bf92f3577b34da6a3ce929d0e0e4736-1d8271a3a565c037-01"
 	seen := make(chan string, 1)
@@ -57,7 +57,7 @@ func TestTraceCrossProxyAndResponse(t *testing.T) {
 	defer backend.Close()
 	cfg.Upstreams["iam"] = backend.URL
 	cfg.PublicPathPrefixes = []string{"/api/iam/v1/login/"}
-	g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	g := newTestGateway(t, cfg, sessions, signer)
 	var logs bytes.Buffer
 	g.Log = newLogLogger(&logs)
 	req := httptest.NewRequest("GET", "http://portal.example.com/api/iam/v1/login/providers", nil)
@@ -189,10 +189,10 @@ func TestTraceProxyResponseWire(t *testing.T) {
 				target := backend.URL
 				var entry *httptest.Server
 				for range segments {
-					cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+					cfg, sessions, signer, _ := testEnv(t)
 					cfg.Upstreams["iam"] = target
 					cfg.PublicPathPrefixes = []string{"/api/iam/v1/login/"}
-					entry = httptest.NewServer(newTestGateway(t, cfg, sessions, routes, tickets, signer).Handler())
+					entry = httptest.NewServer(newTestGateway(t, cfg, sessions, signer).Handler())
 					t.Cleanup(entry.Close)
 					target = entry.URL
 				}
@@ -310,8 +310,8 @@ func TestTraceProxyErrorsAndLocalReject(t *testing.T) {
 		}
 	})
 	t.Run("local-path-reject-and-request-validation", func(t *testing.T) {
-		cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-		g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+		cfg, sessions, signer, _ := testEnv(t)
+		g := newTestGateway(t, cfg, sessions, signer)
 		entry := httptest.NewServer(g.Handler())
 		t.Cleanup(entry.Close)
 		request := httptest.NewRequest("GET", entry.URL+"/../denied", nil)

@@ -5,18 +5,14 @@ set -eu
 root=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
 node_image=${PANEL_TEST_NODE_IMAGE:-node:22.19.0-bookworm-slim}
 id="auriga-panel-renew-test-$$"
-temp=$(mktemp -d)
 cleanup() {
   result=$?
   if [ "$result" -ne 0 ]; then docker logs "$id-edge" 2>/dev/null || :; fi
   docker rm -f "$id-edge" >/dev/null 2>&1 || :
   for name in keys public dist config; do docker volume rm "$id-$name" >/dev/null 2>&1 || :; done
   docker image rm "$id:local" >/dev/null 2>&1 || :
-  rm -rf -- "$temp"
 }
 trap cleanup EXIT HUP INT TERM
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=panel-test \
-  -keyout "$temp/edge.key" -out "$temp/ca.crt" >/dev/null 2>&1
 docker build --pull=false -t "$id:local" -f - "$root" <<'EOF'
 FROM scratch
 COPY auriga-panel-test /auriga-panel
@@ -26,7 +22,7 @@ for name in keys public dist config; do docker volume create "$id-$name" >/dev/n
 port=$(shuf -i 20000-60000 -n 1)
 fixture() {
   docker run --rm --network none -v "$id-keys:/keys" -v "$id-public:/out" \
-    -v "$id-dist:/dist" -v "$id-config:/config" -v "$temp:/input:ro" \
+    -v "$id-dist:/dist" -v "$id-config:/config" \
     -v "$root/docker-fixture.mjs:/fixture.mjs:ro" "$node_image" node /fixture.mjs "$@"
 }
 sign() {
@@ -49,7 +45,7 @@ health
 fixture hide
 docker run -d --name "$id-edge" --user 65532:65532 --cap-drop ALL --read-only \
   --entrypoint /auriga-edge -v "$id-public:/out:ro" -v "$id-config:/config:ro" \
-  "$id:local" -config /config/edge.json -instance-routes memory >/dev/null
+  "$id:local" -config /config/edge.json >/dev/null
 probe() {
 docker run --rm --network "container:$id-edge" "$node_image" node -e '
   const http=await import("node:http");

@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"golang.org/x/net/websocket"
+
 	"io"
 	"net"
 	"net/http"
@@ -10,9 +10,57 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	wv "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
+	"golang.org/x/net/websocket"
 )
 
-// Real HTTP and WebSocket through the browser listener, with only IAM/node
+// Keep the real Edge session, revocation, proxy and WebSocket paths. Only the
+// DSH connection and the platform grant authority are test doubles.
+type streamCloudRuntime struct {
+	*cloudMock
+	address string
+}
+
+func (s *streamCloudRuntime) open(ctx context.Context, _ *InstBinding, _ cloudAgent) (net.Conn, *cloudNative, error) {
+	c, err := (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, "tcp", s.address)
+	if err != nil {
+		return nil, nil, err
+	}
+	return c, &cloudNative{Ready: true, Port: 23145, Cookie: "dsh-auth-p=private"}, nil
+}
+
+func bindStreamCloud(t *testing.T, g *Gateway, s *Session, key string, handler http.Handler) *InstBinding {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	root := t.TempDir()
+	mock := setupCloud(g, NewMemorySessionStore(), root)
+	g.Cloud.runtime = &streamCloudRuntime{mock, server.Listener.Addr().String()}
+	deployment := strings.Repeat("b", 64)
+	writeCloudFixture(t, root, testCloudID, s.TenantID, deployment)
+	agent, err := g.Cloud.readAgent(testCloudID, s.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.rows[deployment] = &wv.CloudGrant{Target: agent.target(), Revision: 1, MemberId: s.AccountID}
+	access := &cloudAccess{agent: agent, revision: 1, audience: "portal"}
+	id := access.route(s.AccountID)
+	target := InstanceTarget{Origin: g.Cfg.Access.PortalURL(), Mount: instanceMount(id)}
+	if g.Cfg.InstanceParentDomain != "" {
+		o := g.Cfg.Access.PortalOrigin()
+		o.Host = id + "." + g.Cfg.Access.InstanceParentDomain()
+		target.Origin = o.Scheme + "://" + originAuthority(o)
+		target.Mount = "/"
+	}
+	binding, err := g.Cloud.tickets.bind(access, s.SessionID, key, s.AccountID, s.TenantID, id, s.ExpiresAt, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return binding
+}
+
+// Real HTTP and WebSocket through the browser listener, with only IAM/DSH
 // replaced. Revocation is committed by the IAM substitute before logout returns.
 func TestUACK2LogoutClosesInstanceHTTPAndWebSocket(t *testing.T) {
 	for _, domain := range []bool{false, true} {
@@ -21,7 +69,6 @@ func TestUACK2LogoutClosesInstanceHTTPAndWebSocket(t *testing.T) {
 			reference, _ := navigationRequestID()
 			var sessions *MemorySessionStore
 			var sid string
-			var node *httptest.Server
 			var receivedSuppression bool
 			iam := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/api/iam/v1/logout" {
@@ -50,34 +97,20 @@ func TestUACK2LogoutClosesInstanceHTTPAndWebSocket(t *testing.T) {
 					}
 				}
 			}}
-			g, addresses, store := accessFixtureConfigured(t, domain, iam, func(cfg *Config, _ map[string]any) {
-				node = testNode(t, cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if strings.HasSuffix(r.URL.Path, "/ws") {
-						ws.ServeHTTP(w, r)
-						return
-					}
-					_, _ = w.Write([]byte("instance"))
-				}), testNodeID)
-				t.Cleanup(node.Close)
-			})
+			g, addresses, store := accessFixture(t, domain, iam)
 			sessions = store
 			sess := putPortalSession(sessions, sessionCookie, csrf, testUACSecret(t))
 			sess.TenantID = g.Cfg.Access.TenantID()
 			sessions.Put(sessionCookie, sess)
 			sid = sess.SessionID
-			id := "019a0000-0000-7000-8000-000000000001"
-			g.Routes.(*MemoryRouteStore).Put(&InstanceRoute{InstanceID: id, TenantID: sess.TenantID, OwnerID: sess.AccountID, NodeID: testNodeID, Ingress: node.URL, State: "running", Generation: 1, UpdatedAt: time.Now()})
-			origin, mount := g.Cfg.Access.PortalURL(), instanceMount(id)
-			if domain {
-				o := g.Cfg.Access.PortalOrigin()
-				o.Host = id + "." + g.Cfg.Access.InstanceParentDomain()
-				origin = o.Scheme + "://" + originAuthority(o)
-				mount = "/"
-			}
-			binding, err := g.Tickets.BindInstance(sid, HashCookie(sessionCookie), sess.AccountID, sess.TenantID, id, sess.ExpiresAt, InstanceTarget{Origin: origin, Mount: mount})
-			if err != nil {
-				t.Fatal(err)
-			}
+			binding := bindStreamCloud(t, g, sess, HashCookie(sessionCookie), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/ws") {
+					ws.ServeHTTP(w, r)
+					return
+				}
+				_, _ = w.Write([]byte("instance"))
+			}))
+			origin, mount := binding.Target.Origin, binding.Target.Mount
 			instanceCookie := instanceCookieName(false, "/i/") + "=" + binding.CookieRaw
 			base := origin + mount
 			client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {

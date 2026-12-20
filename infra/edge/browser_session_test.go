@@ -529,19 +529,6 @@ func TestBrowserRejectedCSRFAndStaticNeverTouch(t *testing.T) {
 	}
 }
 
-func TestBrowserOpenTouchInactiveUsesUnauthenticatedCode(t *testing.T) {
-	g, _, store := accessFixture(t, false, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
-	backend, _ := browserRPCFixture(t, g, store)
-	row := putBrowserSession(g, backend, "cookie", "portal")
-	const instanceID = "019a0000-0000-7000-8000-000000000001"
-	g.Routes.(*MemoryRouteStore).Put(&InstanceRoute{InstanceID: instanceID, TenantID: row.TenantID, OwnerID: row.AccountID, State: "running"})
-	backend.inactiveTouch = true
-	w := browserRequest(g, "portal", "GET", "/open/"+instanceID, "cookie")
-	if w.Code != 401 || !strings.Contains(w.Body.String(), `"code":"common.unauthenticated"`) {
-		t.Fatalf("status/code: %d %s", w.Code, w.Body.String())
-	}
-}
-
 func TestBrowserPublicLinkAndStepupKeepRenewedPrincipal(t *testing.T) {
 	for _, purpose := range []string{"link", "stepup"} {
 		t.Run(purpose, func(t *testing.T) {
@@ -586,45 +573,6 @@ func TestBrowserPublicLinkAndStepupKeepRenewedPrincipal(t *testing.T) {
 				t.Fatal("public login purpose touched idle deadline")
 			}
 		})
-	}
-}
-
-func TestBrowserOpenKVMissDoesNotTouchBeforeOwnership(t *testing.T) {
-	for _, domain := range []bool{false, true} {
-		for _, routeCase := range []string{"non-owner", "wrong-tenant", "owner"} {
-			t.Run(fmt.Sprintf("domain=%v/%s", domain, routeCase), func(t *testing.T) {
-				g, _, store := accessFixture(t, domain, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
-				backend, _ := browserRPCFixture(t, g, store)
-				row := putBrowserSession(g, backend, "cookie", "portal")
-				backend.clock.Add(120)
-				originalIdle := row.IdleExpiresAt
-				store.Delete("cookie")
-				const instanceID = "019a0000-0000-7000-8000-000000000001"
-				route := &InstanceRoute{InstanceID: instanceID, TenantID: row.TenantID, OwnerID: row.AccountID, State: "running"}
-				if routeCase == "non-owner" {
-					route.OwnerID = "another-account"
-				}
-				if routeCase == "wrong-tenant" {
-					route.TenantID = "another-tenant"
-				}
-				g.Routes.(*MemoryRouteStore).Put(route)
-				w := browserRequest(g, "portal", "GET", "/open/"+instanceID, "cookie")
-				if w.Code != 503 || backend.touches != 0 || !row.IdleExpiresAt.Equal(originalIdle) || len(g.Activity.attempts) != 0 {
-					t.Fatalf("early open side effect: status=%d touch=%d idle_delta=%s", w.Code, backend.touches, row.IdleExpiresAt.Sub(originalIdle))
-				}
-				if w = browserRequest(g, "portal", "GET", "/api/org/v1/me", "cookie"); w.Code != 204 || backend.touches != 1 {
-					t.Fatalf("normal GET recovery: %d touch=%d", w.Code, backend.touches)
-				}
-				want := 403
-				if routeCase == "owner" {
-					want = 302
-				}
-				w = browserRequest(g, "portal", "GET", "/open/"+instanceID, "cookie")
-				if w.Code != want || backend.touches != 1 {
-					t.Fatalf("recovered open: %d want=%d touch=%d", w.Code, want, backend.touches)
-				}
-			})
-		}
 	}
 }
 

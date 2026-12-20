@@ -23,7 +23,7 @@ func accessFixture(t *testing.T, domain bool, upstream http.Handler) (*Gateway, 
 
 func accessFixtureConfigured(t *testing.T, domain bool, upstream http.Handler, configure func(*Config, map[string]any)) (*Gateway, map[string]string, *MemorySessionStore) {
 	t.Helper()
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	server := httptest.NewServer(upstream)
 	t.Cleanup(server.Close)
 	cfg.Upstreams = map[string]string{"iam": server.URL, "org": server.URL, "workspace": server.URL}
@@ -88,7 +88,7 @@ func accessFixtureConfigured(t *testing.T, domain bool, upstream http.Handler, c
 	cfg.SecureCookies = cfg.Access.PortalOrigin().Scheme == "https"
 	cfg.TrustedProxies = nil
 	cfg.InstanceParentDomain = cfg.Access.InstanceParentDomain()
-	g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	g := newTestGateway(t, cfg, sessions, signer)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	s := &Server{Cfg: cfg, Handler: g.Handler(), Listen: func(_, addr string) (net.Listener, error) {
@@ -188,21 +188,20 @@ func TestAccessControlListenerAndTrustedHopCookies(t *testing.T) {
 	sessions.Put("admin", admin)
 	authority := originAuthority(g.Cfg.Access.InstanceControl().Origin)
 	requireEntryProblem(t, addresses["instanceControl"], "GET", "/", authority, nil, 404, "common.not_found")
-	requireEntryProblem(t, addresses["instanceControl"], "GET", "/api/workspace/v1/instance/self", authority, http.Header{"Authorization": {"Bearer user-jwt"}}, 401, "common.unauthenticated")
-	status, _ := entryRequest(t, addresses["instanceControl"], "GET", "/api/workspace/v1/instance/self", authority, http.Header{"Authorization": {"Bearer ait_actual"}, "Cookie": {"auriga_admin_session=secret"}, "X-Auriga-Tenant": {"forged"}})
-	if status != 204 {
-		t.Fatalf("self: %d", status)
+	for _, auth := range []string{"Bearer user-jwt", "Bearer ait_actual"} {
+		h := http.Header{"Authorization": {auth}, "Cookie": {"auriga_admin_session=secret"}}
+		requireEntryProblem(t, addresses["instanceControl"], "GET", "/api/workspace/v1/instance/self", authority, h, 404, "common.not_found")
+		requireEntryProblem(t, addresses["instanceControl"], "POST", "/api/workspace/v1/instance/heartbeat", authority, h, 404, "common.not_found")
 	}
-	request := <-seen
-	if request.Header.Get("Cookie") != "" || request.Header.Get("X-Auriga-Tenant") != "" {
-		t.Fatal("control credential leak")
+	if len(seen) != 0 {
+		t.Fatal("retired agent control reached upstream")
 	}
 	headers := http.Header{"Cookie": {"auriga_admin_session=admin; auriga_session=portal; auriga_csrf=oldcsrf; auriga_admin_login_tx=tx"}, "Origin": {g.Cfg.Access.AdminURL()}, "Content-Type": {"application/json"}, "X-Auriga-CSRF-Bootstrap": {"admin-session-v1"}, "X-Auriga-Entry-Origin": {"http://forged"}, "Forwarded": {"proto=https"}}
 	status, body := entryRequest(t, addresses["admin"], "POST", adminCSRFBootstrapPath, g.Cfg.AdminHost, headers)
 	if status != 204 {
 		t.Fatalf("bootstrap %d %s", status, body)
 	}
-	request = <-seen
+	request := <-seen
 	if request.Header.Get("Cookie") != "auriga_admin_session=admin" || request.Header.Get("X-Auriga-Entry-Origin") != g.Cfg.Access.AdminURL() || request.Header.Get("X-Auriga-Entry-Role") != "admin" || request.Header.Get("Forwarded") != "" || request.Host != g.Cfg.AdminHost || request.Header.Get("Authorization") != "Bearer admin-jwt" {
 		t.Fatalf("bad authenticated hop: %v host=%s", request.Header, request.Host)
 	}

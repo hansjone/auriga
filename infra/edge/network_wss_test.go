@@ -245,13 +245,13 @@ func TestGatewayRoutesNetworkWSSOnPortalOnly(t *testing.T) {
 	}))
 	t.Cleanup(up.Close)
 
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	cfg.NetworkWSS = NetworkWSSConfig{
 		Enabled:        true,
 		UpstreamURL:    up.URL,
 		AllowedOrigins: []string{"https://" + cfg.PortalHost},
 	}
-	g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	g := newTestGateway(t, cfg, sessions, signer)
 	h := g.Handler()
 
 	req := httptest.NewRequest(http.MethodGet, DefaultNetworkWSSPath, nil)

@@ -79,7 +79,7 @@ func TestResourceDeviceConfiguration(t *testing.T) {
 		for _, raw := range []string{"http://example.com", "http://localhost:8080", "https://user@example.com", "https://example.com/path", "https://example.com?", "https://example.com#", "https://example.com:0", "https://example.com:65536"} {
 			cfg := g.Cfg
 			cfg.Upstreams = map[string]string{"iam": g.Cfg.Upstreams["iam"], "org": g.Cfg.Upstreams["org"], "workspace": g.Cfg.Upstreams["workspace"], key: raw}
-			if _, err := NewGateway(cfg, g.Sessions, g.Routes, g.Tickets, g.Signer, nil); err == nil {
+			if _, err := NewGateway(cfg, g.Sessions, g.Signer, nil); err == nil {
 				t.Errorf("accepted %s origin %s", key, raw)
 			}
 		}
