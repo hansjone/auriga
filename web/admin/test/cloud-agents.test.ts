@@ -32,7 +32,7 @@ const other = {
   memberId: undefined,
   name: 'Writing',
 };
-const permission = 'workspace.placements.write';
+const permission = 'workspace.agents.write';
 const base = '/api/workspace/v1/admin/agents';
 const path = '/runtime/agents';
 const changes = (id: string) => base + '/' + id + '/access';

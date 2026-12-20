@@ -159,8 +159,7 @@ public final class CloudDshAuthorization {
     if (actor.getAudience() == SESSION_AUDIENCE_ADMIN
         && !permissions
             .resolve(TenantContext.require(), actor.getAccountId(), audience)
-            .contains("workspace.placements.write"))
-      throw new AurigaException(CommonErrors.FORBIDDEN);
+            .contains("workspace.agents.write")) throw new AurigaException(CommonErrors.FORBIDDEN);
     return row;
   }
 

@@ -242,7 +242,7 @@ class CloudDshCombinedPostgresTest {
                 tenant.equals(tid)
                         && admin.getAccountId().equals(account)
                         && "admin".equals(audience)
-                    ? Set.of("workspace.placements.write")
+                    ? Set.of("workspace.agents.write")
                     : Set.of(),
             new CredentialInstallationScope(tenant),
             clock);

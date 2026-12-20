@@ -27,7 +27,7 @@ const all = [
   'org.roles.grant',
   'org.members.read',
   'org.groups.read',
-  'workspace.nodes.read',
+  'workspace.agents.write',
 ];
 const member: Member = {
   id: memberId,
@@ -84,7 +84,7 @@ beforeEach(() => {
       name: { en: 'Operations reader', zh: '运维只读' },
       description: { en: 'Example description', zh: '示例说明' },
       builtin: false,
-      permissions: ['workspace.nodes.read'],
+      permissions: ['workspace.agents.write'],
       bindingCount: 0,
     },
     {
@@ -98,9 +98,9 @@ beforeEach(() => {
   ];
   catalog = [
     {
-      key: 'workspace.nodes.read',
+      key: 'workspace.agents.write',
       service: 'workspace',
-      description: { en: 'View nodes', zh: '查看节点' },
+      description: { en: 'Manage cloud agents', zh: '管理云端 Agent' },
       sensitive: true,
     },
     {
@@ -303,7 +303,7 @@ describe('role definition workflows', () => {
       true,
     );
     await click('权限目录');
-    expect(wrapper!.text()).toContain('查看节点');
+    expect(wrapper!.text()).toContain('管理云端 Agent');
     await click('角色管理');
     await click('详情');
     expect(wrapper!.text()).toContain(roleId);
@@ -316,17 +316,17 @@ describe('role definition workflows', () => {
     await goPermissionStep();
     wrapper!
       .getComponent({ name: 'ElCheckboxGroup' })
-      .vm.$emit('update:modelValue', ['workspace.nodes.read']);
+      .vm.$emit('update:modelValue', ['workspace.agents.write']);
     await flushPromises();
     await submit();
     expect(writes()).toHaveLength(0);
-    expect(wrapper!.text()).toContain('敏感权限：workspace.nodes.read');
+    expect(wrapper!.text()).toContain('敏感权限：workspace.agents.write');
     await confirm();
     expect(JSON.parse(String(writes()[0].init.body))).toEqual({
       key: 'example_role',
       name: { en: 'Example role', zh: '示例角色' },
       description: { en: '', zh: '' },
-      permissions: ['workspace.nodes.read'],
+      permissions: ['workspace.agents.write'],
     });
     expect(new Headers(writes()[0].init.headers).get('X-Auriga-CSRF')).toBe(
       'example-csrf',
@@ -894,7 +894,7 @@ describe('role page state boundaries', () => {
     await confirm();
     expect(writes()).toHaveLength(0);
     expect(wrapper!.text()).not.toContain('运维只读');
-    expect(wrapper!.text()).not.toContain('查看节点');
+    expect(wrapper!.text()).not.toContain('管理云端 Agent');
     expect(wrapper!.text()).toContain('common.forbidden');
   });
   it('clears stale role data on server-side 403', async () => {

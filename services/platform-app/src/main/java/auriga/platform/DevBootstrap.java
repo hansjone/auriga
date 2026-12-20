@@ -59,14 +59,6 @@ public class DevBootstrap implements ApplicationRunner {
   static final UUID DEFAULT_TENANT = UUID.fromString("00000000-0000-0000-0000-000000000001");
 
   private static final UUID ROLE_OWNER = UUID.fromString("00000000-0000-7000-8000-000000000001");
-  private static final String[] WORKSPACE_PERMS = {
-    "workspace.instances.read",
-    "workspace.instances.admin",
-    "workspace.nodes.read",
-    "workspace.nodes.admin",
-    "workspace.runtimes.read",
-    "workspace.runtimes.write"
-  };
 
   private final SigningKeys keys;
   private final EmergencyAccounts emergency;
@@ -199,7 +191,7 @@ public class DevBootstrap implements ApplicationRunner {
     }
   }
 
-  /** Promote emergency account to org owner and grant workspace admin perms (M2 compose/e2e). */
+  /** Bind the emergency account to the seeded owner role. */
   private void seedOrgOwner(UUID accountId) {
     DataSource ds = orgDataSource.getIfAvailable();
     TenantTransactionManager tx = orgTx.getIfAvailable();
@@ -246,24 +238,6 @@ public class DevBootstrap implements ApplicationRunner {
                         Timestamp.from(clock.instant()));
                     log.info("Emergency account seeded as org owner");
                   }
-                  for (String perm : WORKSPACE_PERMS) {
-                    jdbc.update(
-                        "UPDATE role SET permissions = CASE"
-                            + " WHEN ? = ANY(permissions) THEN permissions"
-                            + " ELSE array_append(permissions, ?::text) END"
-                            + " WHERE tenant_id=? AND id=?",
-                        perm,
-                        perm,
-                        DEFAULT_TENANT,
-                        ROLE_OWNER);
-                  }
-                  jdbc.update(
-                      "UPDATE policy SET value = jsonb_set(value, '{idleMinutes}', '5'::jsonb, true),"
-                          + " version = version + 1, updated_at = ?"
-                          + " WHERE tenant_id=? AND key='workspace'"
-                          + " AND COALESCE((value->>'idleMinutes')::int, 30) > 5",
-                      Timestamp.from(clock.instant()),
-                      DEFAULT_TENANT);
                 }));
   }
 

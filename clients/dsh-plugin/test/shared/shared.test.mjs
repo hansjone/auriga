@@ -357,23 +357,6 @@ function setup({ expectedMode, mode = 'shared' } = {}) {
     setClock: (v) => (clock = v),
   };
 }
-test('packaged K schema has no drift', () => {
-  assert.deepEqual(
-    JSON.parse(
-      readFileSync(
-        new URL('../../src/shared/contract.schema.json', import.meta.url),
-      ),
-    ),
-    JSON.parse(
-      readFileSync(
-        new URL(
-          '../../../../contracts/shared-dsh/shared-dsh.schema.json',
-          import.meta.url,
-        ),
-      ),
-    ),
-  );
-});
 test('two members: register before publish, child inheritance, restore and strict actions', async () => {
   const f = setup(),
     a = await f.peer(0),

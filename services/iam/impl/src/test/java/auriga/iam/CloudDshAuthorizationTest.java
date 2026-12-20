@@ -89,7 +89,7 @@ class CloudDshAuthorizationTest {
     when(store.byId("session", sid, true)).thenReturn(session);
     when(store.get("account", account, false)).thenReturn(user);
     when(permissions.resolve(tenant, account, "admin"))
-        .thenReturn(Set.of("workspace.placements.write"));
+        .thenReturn(Set.of("workspace.agents.write"));
     when(grants.withGrant(eq(task), any())).thenAnswer(i -> i.<Supplier<?>>getArgument(1).get());
     when(grants.set(any()))
         .thenReturn(CloudGrant.newBuilder().setTarget(target).setRevision(1).build());
@@ -273,7 +273,7 @@ class CloudDshAuthorizationTest {
           verify(grants).set(set);
           grpc.setAccess(set.toBuilder().clearMemberId().build(), observer());
           when(permissions.resolve(tenant, account, "admin"))
-              .thenReturn(Set.of("workspace.placements.read"));
+              .thenReturn(Set.of("org.members.read"));
           denied(CommonErrors.FORBIDDEN, () -> list(admin));
           denied(
               CommonErrors.FORBIDDEN,
@@ -316,7 +316,7 @@ class CloudDshAuthorizationTest {
           assigned.put("status", "active");
           grpc.setSharing(add, observer());
           when(permissions.resolve(tenant, account, "admin"))
-              .thenReturn(Set.of("workspace.placements.read"));
+              .thenReturn(Set.of("org.members.read"));
           denied(CommonErrors.FORBIDDEN, () -> grpc.setSharing(remove, observer()));
           verify(grants).setSharing(toggle);
           verify(grants).setSharing(remove);
@@ -454,7 +454,7 @@ class CloudDshAuthorizationTest {
         null,
         null,
         List.of("admin"),
-        Set.of("workspace.placements.write"),
+        Set.of("workspace.agents.write"),
         null,
         null,
         id());

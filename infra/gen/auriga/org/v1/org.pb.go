@@ -741,7 +741,7 @@ type GetEffectivePermissionsResponse struct {
 	MemberType MemberType             `protobuf:"varint,1,opt,name=member_type,json=memberType,proto3,enum=auriga.org.v1.MemberType" json:"member_type,omitempty"`
 	Status     MemberStatus           `protobuf:"varint,2,opt,name=status,proto3,enum=auriga.org.v1.MemberStatus" json:"status,omitempty"`
 	RoleKeys   []string               `protobuf:"bytes,3,rep,name=role_keys,json=roleKeys,proto3" json:"role_keys,omitempty"`
-	// 权限 key，例如 `org.members.write`、`workspace.instances.admin`。
+	// 权限 key，例如 `org.members.write`、`workspace.agents.write`。
 	Permissions   []string `protobuf:"bytes,4,rep,name=permissions,proto3" json:"permissions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
