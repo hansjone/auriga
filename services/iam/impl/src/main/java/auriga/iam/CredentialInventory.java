@@ -7,6 +7,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** Explicit metadata projection: encrypted credentials and private keys never leave IAM. */
 public final class CredentialInventory {
+  private static final Set<String> TYPES = Set.of("signing", "service", "keyset");
   private final IamStore store;
   private final Clock clock;
   private final auriga.iam.api.CredentialInstallationScope installation;
@@ -24,7 +25,7 @@ public final class CredentialInventory {
   }
 
   public ObjectNode list(String type, String status, boolean expiring) {
-    IamError.validate(type == null || Set.of("signing", "service", "keyset").contains(type));
+    IamError.validate(type == null || TYPES.contains(type));
     IamError.validate(
         status == null
             || Set.of("active", "revoked", "expired", "next", "retiring").contains(status));
@@ -53,6 +54,7 @@ public final class CredentialInventory {
         var snapshot = source.snapshot();
         gaps.addAll(snapshot.gaps());
         for (var entry : snapshot.entries()) {
+          if (entry.type() == null || !TYPES.contains(entry.type())) continue;
           if (!platform
               && (entry.type().equals("service")
                   || entry.type().equals("signing")

@@ -3769,7 +3769,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Tenant devices and installation signing metadata; expiry window is seven days */
+      /** @description Signing, service and keyset metadata with a seven-day expiry window */
       200: {
         headers: {
           [name: string]: unknown;

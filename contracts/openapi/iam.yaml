@@ -1016,14 +1016,14 @@ paths:
       operationId: listCredentials
       summary: List credential metadata without secret values
       x-admin-only: true
-      x-permission: iam.keys.write
+      x-permission: iam.credentials.read
       parameters:
         - { name: type, in: query, schema: { type: string, enum: [signing, service, keyset] } }
         - { name: status, in: query, schema: { type: string, enum: [active, revoked, expired, next, retiring] } }
         - { name: expiringSoon, in: query, schema: { type: boolean, default: false } }
       responses:
         '200':
-          description: Tenant devices and installation signing metadata; expiry window is seven days
+          description: Signing, service and keyset metadata with a seven-day expiry window
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CredentialList' }

@@ -50,7 +50,7 @@ async function load() {
   try {
     const membership = await adminApi.membership();
     if (!alive) return;
-    if (!membership.permissions.includes('iam.keys.write')) {
+    if (!membership.permissions.includes('iam.credentials.read')) {
       error.value = t('forbidden');
       return;
     }

@@ -40,7 +40,7 @@ class CredentialInventoryPostgresTest {
   }
 
   @Test
-  void authorizationRequiresAdminAudienceAndKeyPermission() throws Exception {
+  void authorizationRequiresAdminAudienceAndCredentialReadPermission() throws Exception {
     var list =
         auriga.common.security.AuthorizationRules.of(
             CredentialAdminController.class.getMethod(
@@ -76,10 +76,12 @@ class CredentialInventoryPostgresTest {
             null,
             null,
             List.of(),
-            Set.of("iam.keys.write"),
+            auriga.iam.api.M3PermissionCatalog.forRole("owner"),
             clock.instant(),
             null,
             "test");
+    assertTrue(admin.permissions().contains("iam.credentials.read"));
+    assertFalse(admin.permissions().contains("iam.keys.write"));
     list.check(admin, clock);
     var portal =
         new auriga.common.security.AurigaPrincipal(
@@ -184,6 +186,31 @@ class CredentialInventoryPostgresTest {
     assertEquals("v1", result.path("items").get(0).path("versionLabel").asString());
     assertEquals("identity-header", result.path("sourceGaps").get(0).path("source").asString());
     assertFalse(result.toString().contains("private"));
+  }
+
+  @Test
+  void unfilteredInventoryRejectsUnknownSourceTypesAndPreservesValidEntries() {
+    var source = mock(auriga.iam.api.CredentialMetadataSource.class);
+    when(source.name()).thenReturn("fixture");
+    var entries =
+        java.util.stream.Stream.of("managed", "node", "unknown", null, "keyset")
+            .map(
+                type ->
+                    new auriga.iam.api.CredentialMetadataSource.Entry(
+                        "entry:" + type, type, "fixture", "v1", clock.instant(), null, "active"))
+            .toList();
+    when(source.snapshot())
+        .thenReturn(new auriga.iam.api.CredentialMetadataSource.Snapshot(entries, List.of()));
+    var inventory =
+        new CredentialInventory(
+            store,
+            clock,
+            () -> List.of(source),
+            new auriga.iam.api.CredentialInstallationScope(UUID.randomUUID()));
+    var result = TenantContext.call(tenant, () -> inventory.list(null, null, false));
+    assertEquals(1, result.path("items").size());
+    assertEquals("entry:keyset", result.path("items").get(0).path("id").asString());
+    assertFalse(result.path("serviceMetadataAvailable").asBoolean());
   }
 
   @Test

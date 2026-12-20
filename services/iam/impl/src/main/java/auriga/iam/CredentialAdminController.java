@@ -13,7 +13,7 @@ import tools.jackson.databind.node.ObjectNode;
     name = "issuer")
 @RequestMapping("/api/iam/v1/admin/credentials")
 @AdminOnly
-@RequiresPermission("iam.keys.write")
+@RequiresPermission("iam.credentials.read")
 public class CredentialAdminController {
   private final CredentialInventory inventory;
 

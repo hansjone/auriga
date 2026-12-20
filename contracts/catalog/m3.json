@@ -38,6 +38,15 @@
         "admin"
       ]
     },
+    "iam.credentials.read": {
+      "description": {
+        "en": "View credential metadata",
+        "zh-CN": "查看凭据元数据"
+      },
+      "adminOnly": true,
+      "sensitive": true,
+      "builtinRoles": ["owner"]
+    },
     "iam.providers.read": {
       "description": {
         "en": "Read identity providers",

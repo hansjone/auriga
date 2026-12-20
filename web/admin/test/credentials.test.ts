@@ -11,7 +11,7 @@ const row = {
   status: 'active' as const,
   expiringSoon: true,
 };
-function setup(permissions = ['iam.keys.write']) {
+function setup(permissions = ['iam.credentials.read']) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({ permissions } as Awaited<
     ReturnType<typeof adminApi.membership>
   >);
@@ -30,13 +30,20 @@ function setup(permissions = ['iam.keys.write']) {
   });
 }
 afterEach(() => vi.restoreAllMocks());
-it('denies missing permission before loading metadata', async () => {
-  const w = setup([]);
-  await flushPromises();
-  expect(credentialsApi.list).not.toHaveBeenCalled();
-  expect(w.text()).toContain('\u6743\u9650');
-  w.unmount();
-});
+it.each(
+  [[], ['iam.keys.write'], ['iam.network.manage']].map((permissions) => ({
+    permissions,
+  })),
+)(
+  'denies missing read permission before loading metadata ($permissions)',
+  async ({ permissions }) => {
+    const w = setup(permissions);
+    await flushPromises();
+    expect(credentialsApi.list).not.toHaveBeenCalled();
+    expect(w.text()).toContain('\u6743\u9650');
+    w.unmount();
+  },
+);
 it('shows missing metadata sources and forwards filters', async () => {
   const w = setup();
   await flushPromises();
