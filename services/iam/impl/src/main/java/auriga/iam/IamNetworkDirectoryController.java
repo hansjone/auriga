@@ -25,8 +25,8 @@ public class IamNetworkDirectoryController {
     var page = directory.list(limit, cursor);
     var response = Json.object();
     var items = response.putArray("items");
-    for (var item : page.getItemsList()) {
-      var entry =
+    for (var item : page.getItemsList())
+      items.add(
           Json.object(
               "systemAddress",
               item.getSystemAddress(),
@@ -39,17 +39,7 @@ public class IamNetworkDirectoryController {
               "onlineState",
               item.getOnlineState().isEmpty() ? "unknown" : item.getOnlineState(),
               "statusObservedAt",
-              item.hasStatusObservedAt() ? item.getStatusObservedAt() : null);
-      if (item.hasRole()) entry.put("role", item.getRole());
-      if (item.hasProfileVersion()) {
-        entry.put("profileVersion", item.getProfileVersion());
-        entry.put("publicId", item.getPublicId());
-        entry.put("department", item.getDepartment());
-        entry.put("clientLabel", item.getClientLabel());
-        entry.put("description", item.getDescription());
-      }
-      items.add(entry);
-    }
+              item.hasStatusObservedAt() ? item.getStatusObservedAt() : null));
     if (!page.getNextCursor().isEmpty()) response.put("nextCursor", page.getNextCursor());
     return response;
   }

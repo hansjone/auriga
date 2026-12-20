@@ -433,13 +433,6 @@ final class IamNetworkSources {
   }
 
   private void ownership(Anchor a, boolean allowHistorical) {
-    if (SystemNetwork.owns(
-        jdbc,
-        a.connection().getRealm(),
-        a.connection().getNode(),
-        a.owner(),
-        a.device(),
-        a.session())) return;
     check(a != null, FORBIDDEN);
     var s = store.byId("session", a.session().toString(), true);
     var d = store.byId("device", a.device().toString(), true);

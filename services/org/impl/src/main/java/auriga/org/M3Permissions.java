@@ -2,7 +2,6 @@ package auriga.org;
 
 import auriga.common.persistence.UuidV7;
 import auriga.iam.api.M3PermissionCatalog;
-import auriga.iam.api.PlacementAuthorization;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -24,11 +23,7 @@ final class M3Permissions {
     if (registered.contains(tenant)) return;
     var permissions =
         M3PermissionCatalog.all().stream()
-            .filter(
-                p ->
-                    tenant.equals(platformTenant)
-                        || !Set.of("audit.events.read", PlacementAuthorization.HEADQUARTERS_ACCESS)
-                            .contains(p.key()))
+            .filter(p -> tenant.equals(platformTenant) || !p.key().equals("audit.events.read"))
             .toList();
     for (var permission : permissions) {
       store

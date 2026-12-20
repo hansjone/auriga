@@ -24,10 +24,6 @@ import tools.jackson.databind.node.ObjectNode;
 public final class IamNetworkAuthority implements NetworkAuthority {
   private static final BigInteger MAX = new BigInteger("18446744073709551615");
   private final IamStore store;
-
-  @org.springframework.beans.factory.annotation.Autowired(required = false)
-  private SystemNetwork systems;
-
   private final JdbcTemplate jdbc;
   private final IamNetworkPolicyRevision policyRevision;
   private final IamNetworkConnectionAnchors connectionAnchors;
@@ -59,42 +55,19 @@ public final class IamNetworkAuthority implements NetworkAuthority {
 
   @Override
   public RegistrationOutcome registerWithOutcome(String accessToken) {
-    return registerDesktopOrSystem(accessToken, null, null);
+    return registerDevice(accessToken, null, null);
   }
 
   @Override
   public RegistrationOutcome registerInstallation(String token, String key, String signature) {
     if (key == null || signature == null) return denied();
-    return registerDesktopOrSystem(token, key, signature);
+    return registerDevice(token, key, signature);
   }
 
-  private RegistrationOutcome registerDesktopOrSystem(
-      String accessToken, String key, String signature) {
+  private RegistrationOutcome registerDevice(String accessToken, String key, String signature) {
     store.requireTransactionReleased();
     if (TenantContext.PLATFORM_TENANT.equals(TenantContext.require())) return denied();
-    var identity = devices.access(accessToken);
-    if (identity == null) {
-      if (key != null) return denied();
-      var lease = systems == null ? null : systems.access(accessToken, false);
-      if (lease == null) return denied();
-      return transaction(
-          () -> {
-            enabled();
-            if (!lease.current(clock) || !lease.equals(systems.find(lease.node().node())))
-              return denied();
-            int inserted =
-                jdbc.update(
-                    "UPDATE iam.platform_system_network_address SET registered=true WHERE tenant_id=? AND agent_id=? AND NOT registered AND NOT revoked",
-                    TenantContext.require(),
-                    UUID.fromString(lease.node().account()));
-            if (inserted == 1) {
-              policyRevision.bump();
-            }
-            record("register", lease.node().node(), Map.of("system", lease.node().account()));
-            return new RegistrationOutcome(lease.node(), inserted == 1);
-          });
-    }
-    require(identity);
+    var identity = require(devices.access(accessToken));
     if (key != null) NetworkInstallationProof.verify(identity, key, signature);
     // No device/session locks may survive into the independent reservation transaction.
     String reserved =
@@ -202,9 +175,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
   public Ticket prepare(String accessToken, String nodeId, String audience) {
     store.requireTransactionReleased();
     if (TenantContext.PLATFORM_TENANT.equals(TenantContext.require())) return denied();
-    var device = devices.access(accessToken);
-    var lease = device == null && systems != null ? systems.access(accessToken, true) : null;
-    var identity = require(lease == null ? device : lease.transport());
+    var identity = require(devices.access(accessToken));
     if (!validNumber(nodeId, false) || audience == null || !servers.contains(audience))
       return denied();
     return transaction(
@@ -213,16 +184,10 @@ public final class IamNetworkAuthority implements NetworkAuthority {
           Node node = node(nodeId);
           if (node == null
               || node.revoked()
-              || node.system() != (lease != null)
               || !node.device().equals(identity.device())
               || !node.account().equals(identity.account())) return denied();
           var current =
-              require(
-                  lease == null
-                      ? devices.credential(identity.tenant(), node.account(), node.device())
-                      : lease.transport());
-          if (lease != null && (!lease.node().equals(node) || !lease.equals(systems.find(nodeId))))
-            return denied();
+              require(devices.credential(identity.tenant(), node.account(), node.device()));
           Instant expiry =
               min(clock.instant().plusSeconds(30), min(identity.expiresAt(), current.expiresAt()));
           Instant connectionExpiry =
@@ -263,14 +228,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                   audience,
                   "connectionExpiresAt",
                   connectionExpiry.toString(),
-                  "systemHost",
-                  lease == null ? "" : lease.host().toString(),
-                  "systemBootstrap",
-                  lease == null ? "" : lease.bootstrap(),
-                  "placementEpoch",
-                  lease == null ? 0 : lease.epoch(),
-                  "placementRevision",
-                  lease == null ? 0 : lease.revision(),
                   "expiresAt",
                   expiry.toString()),
               expiry);
@@ -314,13 +271,8 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                   || !node.device().equals(device)
                   || !node.account().equals(ticket.path("account").asString())
                   || !node.realm().equals(ticket.path("realm").asString())) return null;
-              var lease = system(node);
-              if (node.system() && (!systems.usable(lease) || !lease.matches(ticket))) return null;
               var credential =
-                  lease != null
-                      ? lease.transport()
-                      : devices.credential(
-                          TenantContext.require().toString(), node.account(), device);
+                  devices.credential(TenantContext.require().toString(), node.account(), device);
               if (credential == null
                   || !TenantContext.require().toString().equals(credential.tenant())
                   || !node.account().equals(credential.account())
@@ -353,11 +305,9 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                   java.sql.Timestamp.from(clock.instant()));
               // credential() already holds session/device locks in this transaction. Persist the
               // real redeem backing-session; delivery must never attach old ingress to a new login.
-              ObjectNode backingDevice = lease == null ? store.get("device", device, false) : null;
+              ObjectNode backingDevice = store.get("device", device, false);
               String backingSession =
-                  lease != null
-                      ? lease.runtime().toString()
-                      : backingDevice == null ? "" : backingDevice.path("sessionId").asString();
+                  backingDevice == null ? "" : backingDevice.path("sessionId").asString();
               ObjectNode ingress =
                   store.insert(
                       "network_ingress",
@@ -371,14 +321,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                           device,
                           "sessionId",
                           backingSession,
-                          "systemHost",
-                          lease == null ? "" : lease.host().toString(),
-                          "systemBootstrap",
-                          lease == null ? "" : lease.bootstrap(),
-                          "placementEpoch",
-                          lease == null ? 0 : lease.epoch(),
-                          "placementRevision",
-                          lease == null ? 0 : lease.revision(),
                           "serverId",
                           binding.serverId(),
                           "clientId",
@@ -522,12 +464,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                 result.put(candidate.key(), true);
                 if (!candidate.standard()) verifiedInBatch.add(candidate.key());
               }
-              if (systems != null) {
-                var lease = systems.find(null);
-                if (systems.usable(lease))
-                  result.replace(
-                      new NodeReference(lease.node().realm(), lease.node().node()), true);
-              }
               return result;
             });
     store.requireTransactionReleased();
@@ -580,25 +516,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
       String account) {}
 
   record TargetSnapshot(
-      Node node,
-      ObjectNode ingress,
-      ObjectNode device,
-      ObjectNode session,
-      ObjectNode account,
-      SystemNetwork.Lease system) {
-    TargetSnapshot(
-        Node node, ObjectNode ingress, ObjectNode device, ObjectNode session, ObjectNode account) {
-      this(node, ingress, device, session, account, null);
-    }
-
-    String sessionId() {
-      return system == null ? session.path("sessionId").asString() : system.runtime().toString();
-    }
-  }
-
-  boolean online(SystemNetwork.Lease lease) {
-    return systems != null && systems.usable(lease) && systems.online(lease);
-  }
+      Node node, ObjectNode ingress, ObjectNode device, ObjectNode session, ObjectNode account) {}
 
   record ResolvedTarget(Instant expiresAt, NetworkConnectionAnchor anchor) {}
 
@@ -641,15 +559,11 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         || !binding.ingress().matches("[a-z2-7]{26}")) return null;
     TargetSnapshot before = store.tx(() -> targetSnapshot(binding, false));
     if (before == null) return null;
-    if (before.system() != null ? !online(before.system()) : !online(before.node())) return null;
+    if (!online(before.node())) return null;
     // credential() reuses the canonical owner/device/backing-session checks, without idle touch.
     var credential =
-        before.system() != null
-            ? before.system().transport()
-            : devices.credential(
-                TenantContext.require().toString(),
-                before.node().account(),
-                before.node().device());
+        devices.credential(
+            TenantContext.require().toString(), before.node().account(), before.node().device());
     if (credential == null
         || !TenantContext.require().toString().equals(credential.tenant())
         || !before.node().account().equals(credential.account())
@@ -670,7 +584,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                       UUID.fromString(after.ingress().path("id").asString()),
                       UUID.fromString(after.node().account()),
                       UUID.fromString(after.node().device()),
-                      UUID.fromString(after.sessionId()));
+                      UUID.fromString(after.session().path("sessionId").asString()));
               return new ResolvedTarget(expiry, anchor);
             });
     // Commit and lock release consume time too; never return an already expired grant.
@@ -684,9 +598,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     // Fetch the complete exact ingress after identity locks; never return an earlier unlocked copy.
     ObjectNode ingress = store.get("network_ingress", b.ingress(), lock);
     if (ingress == null
-        || identity.system() != null
-            && (!identity.system().matches(ingress)
-                || !identity.sessionId().equals(ingress.path("sessionId").asString()))
         || !b.realm().equals(ingress.path("realm").asString())
         || !b.node().equals(ingress.path("node").asString())
         || !n.device().equals(ingress.path("device").asString())
@@ -700,15 +611,12 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         || !clock.instant().isBefore(Instant.parse(ingress.path("expiresAt").asString())))
       return null;
     return new TargetSnapshot(
-        n, ingress, identity.device(), identity.session(), identity.account(), identity.system());
+        n, ingress, identity.device(), identity.session(), identity.account());
   }
 
   private TargetSnapshot targetIdentity(TargetBinding b, boolean lock) {
     Node n = node(b.node());
     if (n == null || n.revoked() || !n.realm().equals(b.realm())) return null;
-    var lease = system(n);
-    if (n.system())
-      return systems.usable(lease) ? new TargetSnapshot(n, null, null, null, null, lease) : null;
     // Shared identity -> ingress order also used by source transactions and device refresh.
     // Read the device without a lock only to locate the backing session, then re-read under locks.
     ObjectNode device = store.get("device", n.device(), false);
@@ -746,7 +654,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
       var identity = targetIdentity(binding, false);
       if (identity == null) return null;
       identities.add(identity);
-      if (identity.system() != null) continue;
       sessionIds.add(identity.session().path("sessionId").asString());
       deviceIds.add(identity.node().device());
       accountIds.add(identity.node().account());
@@ -767,8 +674,9 @@ public final class IamNetworkAuthority implements NetworkAuthority {
       if (snapshot == null
           || !snapshot
               .target()
-              .sessionId()
-              .equals(snapshot.target().ingress().path("sessionId").asString())) return null;
+              .session()
+              .path("sessionId")
+              .equals(snapshot.target().ingress().path("sessionId"))) return null;
     }
     return new DeliverySnapshots(sender, receiver);
   }
@@ -778,25 +686,23 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     var identity = targetIdentity(binding, lock);
     if (identity == null) return null;
     var identityExpiries =
-        identity.system() != null
-            ? List.of(identity.system().until())
-            : jdbc.queryForObject(
-                "SELECT s.expires_at,d.expires_at,a.expires_at FROM iam.session s"
-                    + " JOIN iam.device d ON d.tenant_id=s.tenant_id AND d.id=?"
-                    + " JOIN iam.account a ON a.tenant_id=s.tenant_id AND a.id=? WHERE s.tenant_id=? AND s.id=?",
-                (rs, i) -> {
-                  var values = new ArrayList<Instant>();
-                  for (int column = 1; column <= 3; column++)
-                    values.add(
-                        rs.getTimestamp(column) == null
-                            ? Instant.MAX
-                            : rs.getTimestamp(column).toInstant());
-                  return List.copyOf(values);
-                },
-                UUID.fromString(identity.node().device()),
-                UUID.fromString(identity.node().account()),
-                TenantContext.require(),
-                UUID.fromString(identity.session().path("id").asString()));
+        jdbc.queryForObject(
+            "SELECT s.expires_at,d.expires_at,a.expires_at FROM iam.session s"
+                + " JOIN iam.device d ON d.tenant_id=s.tenant_id AND d.id=?"
+                + " JOIN iam.account a ON a.tenant_id=s.tenant_id AND a.id=? WHERE s.tenant_id=? AND s.id=?",
+            (rs, i) -> {
+              var values = new ArrayList<Instant>();
+              for (int column = 1; column <= 3; column++)
+                values.add(
+                    rs.getTimestamp(column) == null
+                        ? Instant.MAX
+                        : rs.getTimestamp(column).toInstant());
+              return List.copyOf(values);
+            },
+            UUID.fromString(identity.node().device()),
+            UUID.fromString(identity.node().account()),
+            TenantContext.require(),
+            UUID.fromString(identity.session().path("id").asString()));
     ObjectNode configuration = store.get("network_config", "organization", lock);
     BigInteger revision = policyRevision.current();
     TargetSnapshot target = targetSnapshot(binding, lock);
@@ -1015,10 +921,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     transaction(
         () -> {
           jdbc.update(
-              "UPDATE iam.platform_system_network_address SET revoked=true WHERE tenant_id=? AND node=?",
-              TenantContext.require(),
-              number(nodeId));
-          jdbc.update(
               "UPDATE iam.network_node SET revoked=true WHERE tenant_id=? AND node=?",
               TenantContext.require(),
               number(nodeId));
@@ -1074,23 +976,12 @@ public final class IamNetworkAuthority implements NetworkAuthority {
 
   private boolean live(Node node, String realm) {
     if (node == null || node.revoked() || !node.realm().equals(realm)) return false;
-    var lease = system(node);
-    if (node.system()) return systems.usable(lease);
     var credential =
         devices.credential(TenantContext.require().toString(), node.account(), node.device());
     return credential != null && clock.instant().isBefore(credential.expiresAt());
   }
 
-  private SystemNetwork.Lease system(Node node) {
-    if (systems == null || node == null || !node.system()) return null;
-    var lease = systems.find(node.node());
-    return lease != null && node.equals(lease.node()) ? lease : null;
-  }
-
   private boolean online(Node node) {
-    if (node != null && node.system()) {
-      return online(store.tx(() -> system(node)));
-    }
     return node != null
         && (!devices.standard(node.device())
             || devices.standardOnline(
@@ -1099,10 +990,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
 
   private Node node(String id) {
     if (!validNumber(id, false)) return null;
-    var row = loadNode("n.node=?", number(id));
-    if (row != null || systems == null) return row;
-    var lease = systems.find(id);
-    return lease != null && lease.registered() ? lease.node() : null;
+    return loadNode("n.node=?", number(id));
   }
 
   private String installationNode(DeviceAccessAuthority.Identity identity, String key) {
