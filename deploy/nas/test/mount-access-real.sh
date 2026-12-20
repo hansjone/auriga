@@ -67,6 +67,14 @@ for base, dirs, files in os.walk(sys.argv[1]):
 print(json.dumps(sorted(rows)))
 PY
 }
+# Compare each probe identity. A duplicate must not mask a missing service.
+cat >"$TMP/identities" <<'EOF'
+mount-access OK service=platform uid:gid=10001:10001 supplementary=65532
+mount-access OK service=edge uid:gid=65532:65532 supplementary=none
+mount-access OK service=nats uid:gid=65532:65532 supplementary=none
+mount-access OK service=postgres-entrypoint uid:gid=0:0 supplementary=none
+mount-access OK service=postgres uid:gid=999:999 supplementary=none
+EOF
 check() {
   name=$1; expected=$2; diagnostic=$3
   snapshot >"$TMP/before"
@@ -75,7 +83,8 @@ check() {
   cmp -s "$TMP/before" "$TMP/after" || { echo "FAIL $name modified fixture"; exit 1; }
   ! grep -q SECRET_MUST_NOT_APPEAR "$TMP/output" || { echo 'FAIL secret disclosure'; exit 1; }
   if [ "$expected" = pass ]; then
-    [ "$result" = 0 ] && [ "$(grep -c '^mount-access OK ' "$TMP/output")" = 7 ] || { cat "$TMP/output"; exit 1; }
+    [ "$result" = 0 ] && grep '^mount-access OK ' "$TMP/output" >"$TMP/actual" &&
+      cmp -s "$TMP/identities" "$TMP/actual" || { cat "$TMP/output"; exit 1; }
     [ -z "$diagnostic" ] || grep -qx "$diagnostic" "$TMP/output" || { cat "$TMP/output"; exit 1; }
   else
     [ "$result" != 0 ] && grep -q "$diagnostic" "$TMP/output" || { cat "$TMP/output"; exit 1; }
@@ -85,7 +94,8 @@ check() {
 check all_service_identities_and_supplementary_group pass ''
 downgrade="$AURIGA_DATA_ROOT/secrets/resource-downgrade"
 printf 'AURIGA_RESOURCE_DOWNGRADE_KID=test-only-downgrade\n' >>"$AURIGA_DATA_ROOT/stack.env"
-install -d -o 10001 -g 10001 -m 0700 "$downgrade"
+mkdir -m 0700 "$downgrade"
+chown 10001:10001 "$downgrade"
 check missing_downgrade_key fail 'service=platform.*path-category=resource-downgrade operation=secret-metadata'
 printf 'SECRET_MUST_NOT_APPEAR\n' >"$downgrade/downgrade.pk8"
 chown 10001:10001 "$downgrade/downgrade.pk8"
