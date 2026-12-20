@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -35,15 +36,21 @@ func TestWorkspaceOperationAllowlist(t *testing.T) {
 
 func TestWorkspaceOperationsThroughEdge(t *testing.T) {
 	const prefix = "/api/workspace/v1/admin/ops/"
+	const key = "ops-check-00000001"
+	const upgrade = `{"targetId":"target"}`
 	for _, domain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
 			var calls atomic.Int32
 			g, addresses, sessions := accessFixture(t, domain, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Header.Get("Authorization") == "" || r.Header.Get("Idempotency-Key") != "ops-check" {
+				if r.Header.Get("Authorization") == "" || r.Header.Get("Idempotency-Key") != key {
 					t.Error("missing authentication or idempotency key")
 				}
 				switch {
 				case r.Method == "POST" && r.URL.Path == prefix+"upgrades":
+					body, err := io.ReadAll(r.Body)
+					if err != nil || string(body) != upgrade || r.Header.Get("Content-Type") != "application/json" {
+						t.Error("invalid upgrade request body or content type")
+					}
 					w.WriteHeader(http.StatusOK)
 				case r.Method == "DELETE" && r.URL.Path == prefix+"backups/"+testCloudID:
 					w.WriteHeader(http.StatusAccepted)
@@ -61,10 +68,10 @@ func TestWorkspaceOperationsThroughEdge(t *testing.T) {
 				method, path, body string
 				status             int
 			}{
-				{"POST", prefix + "upgrades", `{"targetId":"target"}`, http.StatusOK},
+				{"POST", prefix + "upgrades", upgrade, http.StatusOK},
 				{"DELETE", prefix + "backups/" + testCloudID, "", http.StatusAccepted},
 			} {
-				h := http.Header{"Idempotency-Key": {"ops-check"}}
+				h := http.Header{"Idempotency-Key": {key}}
 				e.visit("portal", op.method, op.path, op.body, "default", h, 403)
 				e.visit("admin", op.method, op.path, op.body, "default", http.Header{"X-Auriga-CSRF": {"bad"}}, 403)
 				e.visit("admin", op.method, op.path, op.body, "default", h, op.status)

@@ -479,8 +479,13 @@ func TestCloudAssignment(t *testing.T) {
 			}
 			e.visit("", "GET", managed, "", "", pc, 401)
 			e.visit("", "GET", personal, "", "", mc, 401)
+			entry, err := url.Parse(personal)
+			if err != nil || entry.Host == "" {
+				t.Fatal("invalid personal entry URL")
+			}
 			for _, retired := range []string{"auriga/shared/browser/rpc", "auriga/dedicated", "auriga/shared", "auriga/dedicated/bootstrap"} {
 				e.visit("", "GET", personal+retired, "", "", pc, 404)
+				e.visit("", "POST", personal+retired, "{}", entry.Scheme+"://"+entry.Host, pc, 404)
 			}
 			e.visit("", "GET", personal+"?token=override", "", "", pc, 403)
 			bad := pc.Clone()
