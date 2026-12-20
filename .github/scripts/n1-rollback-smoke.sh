@@ -29,7 +29,8 @@ dc() {
 wait_platform() {
   local label="$1"
   for _ in $(seq 1 90); do
-    if sh var/iam-healthcheck.sh >/dev/null 2>&1; then
+    if sh var/iam-healthcheck.sh >/dev/null 2>&1 &&
+        dc exec -T platform sh /etc/auriga/iam-healthcheck.sh >/dev/null 2>&1; then
       echo "$label：platform 健康"
       return 0
     fi
@@ -71,12 +72,41 @@ smoke_commit() {
     return 1
   fi
   docker build -t "auriga-n1-$label:local" -f "$wt/deploy/compose/Dockerfile.platform" "$wt"
+  # Keep the migrated databases, service credentials and public origins from HEAD.
+  # An image validates access.json against the schema bundled with that image.
+  local access="$ROOT/deploy/compose/var/access.json"
+  if ! cmp -s "$ROOT/contracts/deployment/access.schema.json" "$wt/contracts/deployment/access.schema.json"; then
+    local target="$TMP/config-$label"
+    (
+      cd "$wt/deploy/compose/bootstrap"
+      go run . -out "$target" -edge-container "${COMPOSE_PROJECT_NAME:-auriga-m2}-edge"
+    )
+    # Only the public file may cross into the stack. Never copy target keys or
+    # replace the HEAD data volume to get a successful health check.
+    python3 - "$access" "$target/access.json" <<'PY'
+import json
+import sys
+
+def identity(path):
+    with open(path, encoding="utf-8") as stream:
+        config = json.load(stream)
+    keys = ("tenantId", "mode", "portalOrigin", "adminOrigin", "issuerOrigin",
+            "instances", "ingress", "insecureHttpAcknowledged")
+    return [config[k] for k in keys] + [config["listeners"][k] for k in ("portal", "admin")]
+
+if identity(sys.argv[1]) != identity(sys.argv[2]):
+    sys.exit("回退目标与当前站点的租户或公开入口不一致")
+PY
+    access="$target/access.json"
+  fi
   git worktree remove --force "$wt"
   cat >"$TMP/override-$label.yml" <<EOF
 services:
   platform:
     image: auriga-n1-$label:local
     pull_policy: never
+    volumes:
+      - "$access:/etc/auriga/access.json:ro"
 EOF
   dc -f docker-compose.yml -f "$TMP/override-$label.yml" up -d --no-build --force-recreate platform
   wait_platform "$label"

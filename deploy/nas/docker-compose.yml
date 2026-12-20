@@ -348,6 +348,9 @@ services:
       - ${AURIGA_DATA_ROOT}/config/materials/pki/ca.crt:/etc/auriga/pki/ca.crt:ro
       - ${AURIGA_DATA_ROOT}/config/materials/pki/iam.crt:/etc/auriga/pki/iam.crt:ro
       - ${AURIGA_DATA_ROOT}/config/materials/pki/iam.key:/etc/auriga/pki/iam.key:ro
+      # Local mTLS health probe uses its own client identity.
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/iam-health.crt:/etc/auriga/pki/iam-health.crt:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/iam-health.key:/etc/auriga/pki/iam-health.key:ro
       - ${AURIGA_DATA_ROOT}/config/materials/uac:/etc/auriga/uac:ro
       - ${AURIGA_DATA_ROOT}/enrollment:/var/auriga
       - ${AURIGA_DATA_ROOT}/ops-runtime:/var/auriga-ops

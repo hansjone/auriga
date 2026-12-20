@@ -48,6 +48,15 @@ check(edge_config['iamRpc']['serviceTokenFile'] == '/run/auriga-internal/edge/se
 for service in ['edge', 'platform']:
     matches = [v for v in services[service]['volumes'] if v['target'] == '/etc/auriga/access.json']
     check(len(matches) == 1 and matches[0]['source'] == str(root / 'config/materials/access.json') and matches[0].get('read_only'), service + '_same_access_readonly')
+platform_pki = {v['target']: v for v in services['platform']['volumes'] if v['target'].startswith('/etc/auriga/pki')}
+required = {'ca.crt', 'iam.crt', 'iam.key', 'iam-health.crt', 'iam-health.key'}
+check(set(platform_pki) == {'/etc/auriga/pki/' + leaf for leaf in required}, 'platform_exact_credentials')
+for leaf in required:
+    mount = platform_pki.get('/etc/auriga/pki/' + leaf, {})
+    check(mount.get('source') == str(root / 'config/materials/pki' / leaf) and mount.get('read_only'), 'platform_readonly_' + leaf)
+probe = (root / 'config/materials/iam-healthcheck.sh').read_text()
+check(all('/etc/auriga/pki/' + leaf in probe for leaf in ('ca.crt', 'iam-health.crt', 'iam-health.key')) and 'edge-iam.' not in probe, 'platform_health_identity')
+check(not any((root / 'config/pki-edge' / leaf).exists() for leaf in ('iam-health.key', 'iam.key', 'ca.key')), 'edge_has_no_platform_keys')
 for service, readonly in [('platform', False), ('edge', True)]:
     matches = [v for v in services[service]['volumes'] if v['target'] == '/run/auriga-internal']
     check(len(matches) == 1 and matches[0]['source'] == str(root / 'internal-tokens') and bool(matches[0].get('read_only')) == readonly, service + '_token_directory_mount')

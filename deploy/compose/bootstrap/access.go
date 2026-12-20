@@ -19,7 +19,7 @@ import (
 
 var identityMaterialFiles = []string{
 	"pki/ca.crt", "pki/ca.key",
-	"pki/iam.crt", "pki/iam.key", "pki/edge-iam.crt", "pki/edge-iam.key",
+	"pki/iam.crt", "pki/iam.key", "pki/iam-health.crt", "pki/iam-health.key", "pki/edge-iam.crt", "pki/edge-iam.key",
 	"identity-signing-keys.json", "identity-keys.json", "panel-keys.json", "panel-signing.key", "ca-sha256.txt",
 	"access.json", "iam-healthcheck.sh", "iam-client.json",
 	"edge.config.json", "access.env",
@@ -315,8 +315,8 @@ if [ "${AURIGA_IAM_EDGE_TOKEN_EXPORT_ENABLED:-false}" = true ]; then
 fi
 exec curl --fail --silent --show-error --noproxy '*' \
   --cacert "$material_dir/pki/ca.crt" \
-  --cert "$material_dir/pki/edge-iam.crt" \
-  --key "$material_dir/pki/edge-iam.key" \
+  --cert "$material_dir/pki/iam-health.crt" \
+  --key "$material_dir/pki/iam-health.key" \
   --resolve '%s:%d:127.0.0.1' 'https://%s:%d/actuator/health'
 `, iamServerName, iamPort, iamServerName, iamPort)
 }

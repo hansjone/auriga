@@ -188,6 +188,11 @@ func mustPKI(pki string) {
 	iamCert, iamKey := mustIssue(caKey, caCert, "iam-nas", "auriga://iam/nas-test", []string{"platform"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	writeFile(filepath.Join(pki, "iam.crt"), append(iamCert, caPEM...), 0o644)
 	writeFile(filepath.Join(pki, "iam.key"), iamKey, 0o600)
+	// Health checks authenticate to TLS without assuming the Edge identity.
+	healthCert, healthKey := mustIssue(caKey, caCert, "iam-health-nas", "auriga://health/nas",
+		[]string{"health.auriga.internal"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	writeFile(filepath.Join(pki, "iam-health.crt"), healthCert, 0o644)
+	writeFile(filepath.Join(pki, "iam-health.key"), healthKey, 0o600)
 	hopCert, hopKey := mustIssue(caKey, caCert, "edge-iam-nas", "auriga://edge/iam-nas-test", []string{"edge.auriga.internal"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
 	writeFile(filepath.Join(pki, "edge-iam.crt"), hopCert, 0o644)
 	writeFile(filepath.Join(pki, "edge-iam.key"), hopKey, 0o600)

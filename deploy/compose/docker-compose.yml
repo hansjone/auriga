@@ -273,6 +273,9 @@ services:
       - ./var/pki/ca.crt:/etc/auriga/pki/ca.crt:ro
       - ./var/pki/iam.crt:/etc/auriga/pki/iam.crt:ro
       - ./var/pki/iam.key:/etc/auriga/pki/iam.key:ro
+      # Local mTLS health probe uses its own client identity.
+      - ./var/pki/iam-health.crt:/etc/auriga/pki/iam-health.crt:ro
+      - ./var/pki/iam-health.key:/etc/auriga/pki/iam-health.key:ro
       - ./var/uac:/etc/auriga/uac:ro
       - ./var/enrollment:/var/auriga
       - ./var/iam-installation:/run/auriga-installation:ro

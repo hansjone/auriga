@@ -30,8 +30,8 @@ issue_leaf() {
 }
 issue_leaf platform 'subjectAltName=DNS:platform'
 issue_leaf other 'subjectAltName=DNS:other'
-issue_leaf edge-iam 'extendedKeyUsage=clientAuth'
-cp ca.crt edge-iam.crt edge-iam.key "$pki/"
+issue_leaf iam-health 'extendedKeyUsage=clientAuth'
+cp ca.crt iam-health.crt iam-health.key "$pki/"
 echo 200 > response
 
 python3 - <<'PY' &
@@ -146,6 +146,6 @@ mv "$pki" "$AURIGA_DATA_ROOT/config/pki"
 check_status host 503 "$normal_path"
 mv "$AURIGA_DATA_ROOT/config/pki" "$FIXTURE_CONTAINER_PKI"
 check_status container 503 "$openssl_path"
-rm "$FIXTURE_CONTAINER_PKI/edge-iam.crt"
+rm "$FIXTURE_CONTAINER_PKI/iam-health.crt"
 check_status container 'unavailable (mTLS files unreadable)' "$normal_path"
 echo 'PASS status_platform_real_mtls'

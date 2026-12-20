@@ -359,6 +359,11 @@ func generateIdentityMaterials(out string) {
 		[]string{iamServerName}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	writeFile(filepath.Join(pki, "iam.crt"), append(iamCert, caPEM...), 0o644)
 	writeFile(filepath.Join(pki, "iam.key"), iamKey, 0o400)
+	// Health checks authenticate to TLS without assuming the Edge identity.
+	healthCert, healthKey := mustIssue(caKey, caCert, "iam-health-compose", "auriga://health/compose",
+		[]string{"health.auriga.internal"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	writeFile(filepath.Join(pki, "iam-health.crt"), healthCert, 0o644)
+	writeFile(filepath.Join(pki, "iam-health.key"), healthKey, 0o400)
 	hopCert, hopKey := mustIssue(caKey, caCert, "edge-iam-compose", "auriga://edge/iam-compose-e2e",
 		[]string{edgeHopDNSName}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
 	writeFile(filepath.Join(pki, "edge-iam.crt"), hopCert, 0o644)

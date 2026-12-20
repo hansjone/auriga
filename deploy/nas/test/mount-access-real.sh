@@ -31,8 +31,8 @@ mkdir -p "$AURIGA_DATA_ROOT/config/materials/pki" "$AURIGA_DATA_ROOT/config/pki-
 for leaf in access.json platform-access.yaml iam-healthcheck.sh edge.config.json identity-keys.json; do
   printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/$leaf"
 done
-for leaf in ca.crt iam.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
-printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/pki/iam.key"
+for leaf in ca.crt iam.crt iam-health.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
+for leaf in iam.key iam-health.key; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
 for leaf in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
 for leaf in edge-iam.key proxy-edge.key identity-signing-keys.json; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
 for leaf in internal.properties edge.secret; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/iam-installation/$leaf"; done
@@ -113,6 +113,9 @@ cp -p "$TMP/pki-backup/"* "$AURIGA_DATA_ROOT/config/pki-edge/"
 check inherited_acl_755_edge_denied fail 'service=edge uid:gid=65532:65532 supplementary=none path-category=pki operation=traverse'
 rm -rf -- "$AURIGA_DATA_ROOT/config/pki-edge"
 mv "$TMP/pki-backup" "$AURIGA_DATA_ROOT/config/pki-edge"
+chmod 0000 "$AURIGA_DATA_ROOT/config/materials/pki/iam-health.key"
+check platform_health_key_denied fail 'service=platform.*path-category=pki operation=secret-open'
+chmod 0600 "$AURIGA_DATA_ROOT/config/materials/pki/iam-health.key"
 chmod 0000 "$AURIGA_DATA_ROOT/config/pki-edge/edge-iam.key"
 check edge_secret_open_denied fail 'service=edge.*path-category=pki operation=secret-open'
 chmod 0600 "$AURIGA_DATA_ROOT/config/pki-edge/edge-iam.key"

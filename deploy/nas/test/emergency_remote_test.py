@@ -36,6 +36,13 @@ class EmergencyPolicyTests(unittest.TestCase):
             services[name]['volumes'] = [{
                 'source': str(materials / 'access.json'), 'target': '/etc/auriga/access.json', 'read_only': True,
             }]
+        (materials / 'iam-healthcheck.sh').write_text(
+            'curl --cacert /etc/auriga/pki/ca.crt --cert /etc/auriga/pki/iam-health.crt --key /etc/auriga/pki/iam-health.key\n'
+        )
+        for leaf in ('ca.crt', 'iam.crt', 'iam.key', 'iam-health.crt', 'iam-health.key'):
+            services['platform']['volumes'].append({
+                'source': str(materials / 'pki' / leaf), 'target': '/etc/auriga/pki/' + leaf, 'read_only': True,
+            })
         for name in ('platform', 'edge'):
             services[name]['volumes'].append({
                 'source': str(self.root / 'internal-tokens'), 'target': '/run/auriga-internal',
@@ -67,6 +74,17 @@ class EmergencyPolicyTests(unittest.TestCase):
         })
         services['platform'].update({'environment': self.environment, 'user': '10001:10001', 'group_add': ['65532']})
         self.compose = {'services': services, 'networks': {'internal': {'internal': True}}}
+
+    def test_platform_health_requires_its_own_read_only_credentials(self):
+        volumes = self.compose['services']['platform']['volumes']
+        key = next(v for v in volumes if v['target'] == '/etc/auriga/pki/iam-health.key')
+        key['read_only'] = False
+        self.assertIn('FAIL installation_config_platform_readonly_iam-health.key', self.run_checker()[1])
+        key['read_only'] = True
+        volumes.remove(key)
+        self.assertIn('FAIL installation_config_platform_exact_credentials', self.run_checker()[1])
+        volumes.append(dict(key, target='/etc/auriga/pki/edge-iam.key'))
+        self.assertIn('FAIL installation_config_platform_exact_credentials', self.run_checker()[1])
 
     def run_checker(self):
         (self.root / 'stack.env').write_text(self.stack)

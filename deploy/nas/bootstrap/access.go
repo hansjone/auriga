@@ -69,7 +69,7 @@ func loadNASAccess(path, peerIP, subnet string) ([]byte, deploymentconfig.Config
 func nasMaterialSet(https ...bool) materials.MaterialSet {
 	set := materials.MaterialSet{PrivateFiles: []string{"edge.secret", "internal.properties"}, ManagedDirectories: []string{"pki", "templates", "runtime-keys", "runtime-proofs", "network", "network-platform", "browser-tls", "bifrost"}, PublicFiles: []string{
 		"pki/proxy-ca.crt", "pki/proxy-ca.key", "pki/proxy-edge.crt", "pki/proxy-edge.key", "pki/proxy-client.crt", "pki/proxy-client.key",
-		"pki/ca.crt", "pki/ca.key", "pki/iam.crt", "pki/iam.key", "pki/edge-iam.crt", "pki/edge-iam.key",
+		"pki/ca.crt", "pki/ca.key", "pki/iam.crt", "pki/iam.key", "pki/iam-health.crt", "pki/iam-health.key", "pki/edge-iam.crt", "pki/edge-iam.key",
 		"identity-signing-keys.json", "identity-keys.json", "panel-keys.json", "panel-signing.key", "ca-sha256.txt", "access.json", "access.env", "edge.config.json", "platform-access.yaml", "iam-healthcheck.sh",
 		"pki/gateway.crt", "pki/gateway.key", "bifrost-runtime.json",
 		"bifrost/admin_password", "bifrost/member_password", "bifrost/encryption_key", "bifrost/pg_password", "bifrost/pg_migration_password",
@@ -149,6 +149,6 @@ func writeNASConfig(out string, raw []byte, cfg deploymentconfig.Config, peer st
 	writeFile(filepath.Join(out, "iam-healthcheck.sh"), []byte(`#!/bin/sh
 set -eu
 test -s /run/auriga-internal/edge/service.jwt
-exec curl --fail --silent --show-error --noproxy '*' --cacert /etc/auriga/pki/ca.crt --cert /etc/auriga/pki/edge-iam.crt --key /etc/auriga/pki/edge-iam.key --resolve platform:8081:127.0.0.1 https://platform:8081/actuator/health
+exec curl --fail --silent --show-error --noproxy '*' --cacert /etc/auriga/pki/ca.crt --cert /etc/auriga/pki/iam-health.crt --key /etc/auriga/pki/iam-health.key --resolve platform:8081:127.0.0.1 https://platform:8081/actuator/health
 `), 0o644)
 }

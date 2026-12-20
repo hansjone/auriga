@@ -128,6 +128,7 @@ func assertAccessMaterials(t *testing.T, out string) {
 	}{
 		{"iam", iamServerName, x509.ExtKeyUsageServerAuth},
 		{"edge-iam", edgeHopDNSName, x509.ExtKeyUsageClientAuth},
+		{"iam-health", "health.auriga.internal", x509.ExtKeyUsageClientAuth},
 	} {
 		leaf := cert(tc.name)
 		if len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != tc.dns || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != tc.eku {
@@ -157,7 +158,9 @@ func assertAccessMaterials(t *testing.T, out string) {
 		client.CertFile != "pki/edge-iam.crt" || client.KeyFile != "pki/edge-iam.key" || client.CAFile != "pki/ca.crt" {
 		t.Fatal("e2e TLS client differs from installation")
 	}
-	if !strings.Contains(string(read("iam-healthcheck.sh")), "https://platform:8081/actuator/health") ||
+	health := string(read("iam-healthcheck.sh"))
+	if !strings.Contains(health, "https://platform:8081/actuator/health") ||
+		!strings.Contains(health, "pki/iam-health.crt") || !strings.Contains(health, "pki/iam-health.key") || strings.Contains(health, "edge-iam.") ||
 		!strings.Contains(string(read("access.env")), "AURIGA_IAM_ISSUER='"+access.Issuer()+"'") {
 		t.Fatal("health/issuer materials differ from access")
 	}
@@ -169,16 +172,22 @@ func TestPlatformStartsWithoutClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, service := range []string{"platform", "edge"} {
+	for service, credentials := range map[string][]string{
+		"platform": {"ca.crt", "iam.crt", "iam.key", "iam-health.crt", "iam-health.key"},
+		"edge":     {"ca.crt", "edge-iam.crt", "edge-iam.key"},
+	} {
 		_, section, ok := strings.Cut(text, "\n  "+service+":\n")
 		section, _, _ = strings.Cut(section, "\n\n")
 		if !ok || !strings.Contains(section, "./var/access.json:/etc/auriga/access.json:ro") {
 			t.Errorf("missing shared read-only access file on %s", service)
 		}
-	}
-	for _, name := range []string{"ca.crt", "iam.crt", "iam.key", "edge-iam.crt", "edge-iam.key"} {
-		if !strings.Contains(text, "./var/pki/"+name+":/etc/auriga/pki/"+name+":ro") {
-			t.Errorf("missing read-only credential mount %s", name)
+		if strings.Count(section, ":/etc/auriga/pki/") != len(credentials) {
+			t.Errorf("unexpected credential mounts on %s", service)
+		}
+		for _, name := range credentials {
+			if !strings.Contains(section, "./var/pki/"+name+":/etc/auriga/pki/"+name+":ro\n") {
+				t.Errorf("missing read-only credential mount %s on %s", name, service)
+			}
 		}
 	}
 	for _, obsolete := range []string{"\n  agent:", "\n  registry:", "AURIGA_AGENT_", "/etc/auriga/templates", "/etc/auriga/runtime-keys", "AURIGA_M2_DATA_ROOT", "AURIGA_WORKSPACE_TEMPLATES_DIRECTORY", "AURIGA_WORKSPACE_ARTIFACT_KEYS_DIRECTORY", "AURIGA_WORKSPACE_NODE_", "AURIGA_WORKSPACE_CONTROL_ENDPOINT", "AURIGA_WORKSPACE_CA_", "AURIGA_WORKSPACE_TLS_", "pki:/etc/auriga/pki", "pki/ca.key:"} {

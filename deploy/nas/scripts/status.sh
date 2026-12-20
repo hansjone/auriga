@@ -54,7 +54,7 @@ port=$1
 shift
 readable_file() { [ -f "$1" ] && [ -r "$1" ]; }
 for pki do
-  if readable_file "$pki/ca.crt" && readable_file "$pki/edge-iam.crt" && readable_file "$pki/edge-iam.key"; then
+  if readable_file "$pki/ca.crt" && readable_file "$pki/iam-health.crt" && readable_file "$pki/iam-health.key"; then
     break
   fi
   pki=
@@ -62,7 +62,7 @@ done
 if [ -z "$pki" ]; then echo 'unavailable (mTLS files unreadable)'; exit 0; fi
 if command -v curl >/dev/null 2>&1; then
   exec curl -q --silent --noproxy '*' --max-time 3 --output /dev/null --write-out '%{http_code}' \
-    --cacert "$pki/ca.crt" --cert "$pki/edge-iam.crt" --key "$pki/edge-iam.key" \
+    --cacert "$pki/ca.crt" --cert "$pki/iam-health.crt" --key "$pki/iam-health.key" \
     --resolve "platform:$port:127.0.0.1" "https://platform:$port/actuator/health"
 fi
 if ! command -v openssl >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
@@ -73,7 +73,7 @@ fi
 # complete HTTP header from the verified stream, never diagnostic text or body.
 printf 'GET /actuator/health HTTP/1.0\r\nHost: platform:%s\r\nConnection: close\r\n\r\n' "$port" |
   timeout 3 openssl s_client -quiet -verify_return_error -verify_hostname platform -servername platform \
-    -connect "127.0.0.1:$port" -CAfile "$pki/ca.crt" -cert "$pki/edge-iam.crt" -key "$pki/edge-iam.key" 2>/dev/null |
+    -connect "127.0.0.1:$port" -CAfile "$pki/ca.crt" -cert "$pki/iam-health.crt" -key "$pki/iam-health.key" 2>/dev/null |
   awk '{ sub(/\r$/, "") }
        NR == 1 && /^HTTP\/1\.[01] [2-5][0-9][0-9]( |$)/ { code = $2 }
        /^$/ { if (code) print code; exit }'
