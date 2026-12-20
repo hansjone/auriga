@@ -72,6 +72,36 @@ fi
 printf 'AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=retired\n' >>"$TMP/container/auriga-data/stack.env"
 check retired_archive_not_required 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env'
 sed -i '/^AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=/d' "$TMP/container/auriga-data/stack.env"
+# Stale settings must not add helper flags or binds, even when only
+# one of the old, mutually dependent values is present.
+stack="$TMP/container/auriga-data/stack.env"
+cp "$stack" "$TMP/clean.env"
+for source in example stack; do
+  for preset in BUNDLE ROOT IMAGE all; do
+    config="$stack"
+    if [ "$source" = example ]; then config="$NAS_ROOT/env.example"; fi
+    cp "$TMP/clean.env" "$config"
+    for key in BUNDLE ROOT IMAGE; do
+      if [ "$preset" = all ] || [ "$preset" = "$key" ]; then
+        printf 'AURIGA_RUNTIME_%s=%s/unavailable-client-%s\n' "$key" "$TMP" "$key" >>"$config"
+      fi
+    done
+    for operation in init render check; do
+      label="retired_runtime_${source}_${preset}_$operation"
+      if [ "$source" = example ]; then
+        check "$label" 0 env -u AURIGA_DATA_ROOT NAS_ALLOW_EXAMPLE_ENV=1 sh "$NAS_ROOT/scripts/installer.sh" "$operation"
+      else
+        check "$label" 0 sh "$NAS_ROOT/scripts/installer.sh" "$operation"
+      fi
+      if ! grep -F "src=$TMP/access.json,dst=$TMP/access.json,readonly" "$INSTALL_LOG" |
+             grep -qF "installer-entry.sh $operation" ||
+         grep -Eq 'unavailable-client-|RUNTIME_(BUNDLE|ROOT|IMAGE)|-runtime-(bundle|root|image)' "$INSTALL_LOG"; then
+        printf 'FAIL %s helper arguments\n' "$label"; fail=1
+      fi
+    done
+  done
+done
+cp "$TMP/clean.env" "$stack"
 check helper_boundary 0 sh "$NAS_ROOT/scripts/installer.sh" init
 if grep -q -- '--network none --user 0:0 --cap-drop ALL' "$INSTALL_LOG" &&
    grep -q -- '--pull never' "$INSTALL_LOG" &&

@@ -141,13 +141,13 @@ agent 读取节点信任文件。启用降级签发的配方需配套使用识�
 宿主默认使用 `AURIGA_INSTALL_MODE=host`，原 root 和祖先权限要求继续适用。
 共享目录部署可以明确选择 `container` 模式：operator 必须管理宿主 bind 源路径，
 先用 `readlink -f` 解析共享路径别名，将规范绝对路径写入配置。脚本拒绝任何叶软链、
-非规范输入，以及 package/access/bootstrap/runtime 输入与 RW 数据根互相包含。
-此模式不宣称防御拥有宿主存储写权限的人；容器中的 root755 祖先不代表宿主共享目录可信。
+非规范输入和配置目录重叠。安装包、访问配置及引导程序均需位于数据根以外。
+操作者负责管理宿主目录的写权限。容器中的路径权限无法证明宿主共享目录可信。
 
-布局例子：共享父目录下并列放 `package/`、`release/`、`operator-approved/root.pb`、
-`access.json`、`auriga-data/`，把数据根作为唯一 RW bind。包内 bootstrap 必须已核对摘要且
-恢复 0755；access、公开 runtime 和包外独立根保留稳定 locator，并供固定 uid10001 读取。
-不得挂载整个共享目录、宿主 `/` 或 Docker socket 给 helper。
+安装包、访问配置和新数据根可分别放在共享父目录的 `package/`、`access.json` 和
+`auriga-data/`。先核对包内 bootstrap 摘要并恢复 0755 执行权限，再确认安装器可读访问配置。
+初始化只将指定数据根挂为可写。不要向初始化容器挂载整个共享目录、宿主根或 Docker socket。
+平台首装无需客户端镜像或客户端发布材料，完成平台初始化后可单独部署 DSH。
 
 ```sh
 # SHARED_PARENT 由 operator 先创建；可包含宿主软链别名。
@@ -215,7 +215,7 @@ Compose 失败时保留非零退出码；应修正准备步骤或 Compose 版本
 ```sh
 sha256sum -c SHA256SUMS
 (cd images && sha256sum -c SHA256SUMS)
-chmod 0755 deploy-nas/bin/auriga-nas-bootstrap deploy-nas/bin/runtime-release
+chmod 0755 deploy-nas/bin/auriga-nas-bootstrap
 # 在解包目录载入三组件；只采用 loader 核验完成后输出的目标 Engine 本地 ID。
 sh deploy-nas/scripts/load-images.sh "$PWD"
 mkdir -p /srv/container/auriga-test
@@ -223,8 +223,6 @@ cp deploy-nas/env.example /srv/container/auriga-test/stack.env
 cp deploy-nas/access-ip.example.json /srv/container/auriga-access.json
 # 将 loader 输出的三条 AURIGA_IMAGE_* 和上面已准备的三个基础镜像引用填入 stack.env；另预载 Bifrost 与 operator 的审核镜像。
 # 再编辑上述两份文件，七项镜像都必须已经在本机且为 linux/amd64。
-# 若正式 runtime image 的已批准 locator 使用 127.0.0.1:50123，
-# 签发/审批前就把 AURIGA_HOST_PUBLISH_REGISTRY 设为 50123（示例默认15000）。
 # 数据根预置内容只能有 stack.env。
 export AURIGA_DATA_ROOT=/srv/container/auriga-test
 sh deploy-nas/scripts/init.sh
@@ -251,8 +249,7 @@ sh deploy-nas/scripts/stop.sh
 仅三镜像全部成功后才写原制品 manifest 的 release marker 并输出目标 Engine 的三条镜像建议。
 CI 的 `images.*.id` 保持原制品身份，不能直接用于另一种 store；`config_id` 也不是通用 Engine Id。
 loader 不改 env、不创建数据根或安装身份、不依赖现场 Python／Go，失败不删除已加载镜像和旧 tag。
-缺新元数据／校验和应重新获取完整新包，不能退回只信 tag 的加载方式。运输身份核验不替代正式 runtime
-签名授权；归档和子进程的具体预算、只读入口见 [NAS README](../../deploy/nas/README.md)。
+校验和或镜像元数据不完整时重新获取包。镜像的运输校验和访问配置的校验独立进行，详见 [NAS 安装说明](../../deploy/nas/README.md)。
 
 Linux root只从固定 `/proc/self/exe` 打开当前0755普通可执行文件，将该只读FD单独传为子进程fd3并通过 `/proc/self/fd/3` 以10001身份执行，因此bundle可在0700私有目录；材料根的祖先信任与实际可遍历要求仍独立强制，不复制binary或修改bundle目录权限。
 
@@ -346,7 +343,7 @@ Windows 使用该环境的 `Scripts/python.exe`；解密器在写入前移除新
 
 ## 材料与持续服务票据
 
-源材料在 `config/materials/`，包括 `pki/`、identity 签名 key、生产 access、派生配置与 `iam-installation/`。源根、`pki/`、`templates/`、`runtime-keys/`、`runtime-proofs/` 及启用时的精确 proof 子目录均为10001:10001/0755；固定源叶子必须是10001:10001的单链接普通文件，所有PKI私钥及identity签名key为0600，其余固定公开材料为0644。NAS用持有的目录FD和no-follow打开验证这些元数据，拒绝未知叶/目录，并在receipt复用、生成封存前后复核。私密安装目录另为0700、文件0600、单链接；所有祖先只信 root/installer且不可组/其它写（root sticky临时祖先例外）。普通重入不修复源文件权限。`config/pki-edge/` 是单独的精确 runtime 叶副本，归65532，私钥0600，绝不包含 CA key、workspace key、IAM server key或proxy client key；identity签名key也独立复制，源文件不chown。
+源材料在 `config/materials/`，包括 `pki/`、identity 签名 key、生产 access、派生配置与 `iam-installation/`。源根、`pki/`、`templates/`、`runtime-keys/`、`runtime-proofs/` 均为10001:10001/0755；固定源叶子必须是10001:10001的单链接普通文件，所有PKI私钥及identity签名key为0600，其余固定公开材料为0644。NAS用持有的目录FD和no-follow打开验证这些元数据，拒绝未知叶/目录，并在receipt复用、生成封存前后复核。私密安装目录另为0700、文件0600、单链接；所有祖先只信 root/installer且不可组/其它写（root sticky临时祖先例外）。普通重入不修复源文件权限。`config/pki-edge/` 是单独的精确 runtime 叶副本，归65532，私钥0600，绝不包含 CA key、workspace key、IAM server key或proxy client key；identity签名key也独立复制，源文件不chown。
 
 IAM 的 HTTPS HTTP-hop 使用专门 `iam` server 证书（DNS SAN `platform`）和 `edge-iam` client 证书（DNS SAN `edge.auriga.internal`），与节点mTLS和前置代理证书分开。platform 只认可固定 edge 组件网络 IP 和本地健康探针。gRPC 9091 使用同一专用hop mTLS，租户委派固定 `svc:edge`；edge不拿实例Ed25519 key伪造服务JWT。
 
@@ -364,13 +361,13 @@ platform维持uid10001，并加入reader group65532以给新JWT正确设gid。�
 
 容器继续cap-drop ALL、no-new-privileges、非privileged。agent自身因Docker socket+host网络相当于宿主root，只补CHOWN/DAC_OVERRIDE/FOWNER以管理实例；它不是生产多租户强隔离模型。registry无认证但只在宿主loopback发布；前缀白名单不替代镜像摘要/签名信任。platform.env暂仍包含DB/NATS口令和加密key，Docker inspect权限意味着可以看到这些环境。
 
-保留基础预算约3.5–4GiB、约2CPU；实例默认500m CPU、512MiB、128PIDs，容量MAX_INSTANCES=1。未启用runtime时保留原本地registry前缀policy，但没有可创建实例的模板；启用时改为上述独立批准的完整repository与唯一精确image限制。
+为平台预留约 3.5–4 GiB 内存和 2 个 CPU。另按每个独立 DSH 的实际工作负载预留资源。
 
 operator 在 `stack.env` 设置 `AURIGA_INSTANCE_MAX_MEMORY_MB`，生成每实例 `agent-policy.yaml` 的 `maxMemoryMB`；直接调用 bootstrap 对应字符串参数 `-instance-max-memory-mb`。缺省和显式 `512` 都得到512MiB；确认宿主实际可用容量后可明确选择 `1024`。仅接受无前导零的正ASCII十进制整数，范围1–8796093022207MiB（`MaxInt64/(1024*1024)`），防止Docker字节换算溢出；显式空值、0、正负号、空白、小数、指数、非ASCII数字及越界在写材料前拒绝。该输入通过校验、root到固定uid10001子进程及生成使用同一规范值，不放入派生九字段 `access.env`。
 
-每实例上限、节点总容量 `AURIGA_AGENT_CAPACITY_MEMORY_MB` 和 agent 容器自身的 cgroup 内存限制是三个独立配置；本参数不会自动提高后两者，也不调整CPU/PID或实例数。NAS正式模板请求使用同一预算值，默认/显式512请求512MiB，选择1024请求1024MiB；agent继续取min(规格请求,本地上限)，生产容量检查仍独立执行。512/1024都不是已验证的最低需求；生成参数成功不代表真实DSH在该预算下可用，不能把截断后的启动或未测场景记为完整生命周期通过。
-
-规范内存值纳入receipt输入摘要；同值重入保留材料与receipt，变值拒绝且不修复原件。旧bootstrap生成的receipt不包含该输入，即使本次使用缺省或显式512也会拒绝。升级前应保留完整材料，另走独立受控迁移；本变更不提供旧receipt迁移、不删除receipt重建信任。现场预算仍须按真实可用容量选择和验收。
+平台安装回执绑定内存输入。节点容量、服务进程的内存限制和独立客户端资源互不替代。
+这里仅支持新站及其原样重入。旧版封存目录不在支持范围内。使用新目录首装，保留原封存目录和回执，
+不要删除回执、覆写密钥或手工修改材料。
 
 数据库仍PostgreSQL17 Debian uid999；workspace迁移/运行角色分开，iam/org combined仍沿既有限制单角色，RLS不变。NATS无匿名、监控只容器loopback；平台事件/审计、routes写、edge routes只读+sessions及撤销consumer ACL不扩权，JetStream保留内存/磁盘限制。
 
@@ -378,7 +375,7 @@ operator 在 `stack.env` 设置 `AURIGA_INSTANCE_MAX_MEMORY_MB`，生成每实�
 
 `ls -l` 显示的 POSIX mode（包括0755）不等于服务身份的有效访问权限。共享文件夹的继承 ACL、命名用户条目及 ACL mask 都可能使固定 UID 无法遍历目录或读取文件；宿主 root 能读取也不能证明 uid10001、uid65532 或 uid999 能读取。
 
-已有 bootstrap 在清空补充组后以10001:10001真实读取并验证安装源材料、公开 runtime bundle 和独立根；`installer.sh check` 继续执行这条校验。新增的 `mount-access.sh` 补查 Compose 服务的运行挂载边界，`preflight.sh` 在安装完成且 Compose 配置校验成功后自动调用，`start.sh` 因而在启动服务前失败关闭。也可由具有本机 Docker 使用权限的部署者单独运行：
+`installer.sh check` 核对站点安装材料。`mount-access.sh` 检查 Compose 服务实际挂载的路径和读取权限，`preflight.sh` 在安装及 Compose 配置检查完成后自动调用。独立客户端由部署命令核对镜像和挂载。具有 Docker 使用权限的部署者也可单独运行站点挂载检查。
 
 ```sh
 AURIGA_DATA_ROOT=/srv/container/auriga-test sh deploy-nas/scripts/mount-access.sh
@@ -392,33 +389,7 @@ PostgreSQL 的 PGDATA 分阶段检查：仅当丢弃全部 capability 的 root �
 
 部署者应在自己新建的专用挂载目录上，先核对`stat`/`namei -l`显示的目录链和所有者，再用可用的`getfacl -p`或NAS厂商的共享文件夹ACL界面检查有效/继承规则、命名UID和mask。分别检查材料目录、edge副本目录及其实际挂载叶；宿主父目录的继承规则也影响新建子目录。保留只读诊断结果，确认是哪个服务身份、哪个目录或叶文件被拒绝，再在该专用目录按厂商支持的流程授予该身份必要访问，或另选权限已正确配置的新专用位置按正式流程安装。不要删除共享上级ACL、递归放宽整个共享目录、使用`chmod 777`，也不要把秘密文件改为公开可读。探针和安装重入不会自动修ACL；元数据或receipt不符仍按原规则拒绝，修复后重跑预检。
 
-## 节点 label 与模板匹配
-
-首次启动后，在内网管理台“节点”生成一次性加入材料；将 token 单独保存到 NAS operator
-自己的规范私有文件（当前 UID、0600、单硬链接，所在目录建议0700），不要把令牌放在命令行或日志。
-普通共享目录的 operator 可通过无网络、最小挂载的公开 helper 交付给既有 root-owned agent 文件：
-
-```sh
-AURIGA_DATA_ROOT=/srv/container/auriga-test sh deploy-nas/scripts/join-node.sh /srv/operator-private/join-token
-```
-
-helper只使用已批准且本地存在的 `AURIGA_INSTALLER_IMAGE`，input文件只读，join目录为唯一可写挂载，
-无Docker socket或宿主网络；root UID只加DAC_OVERRIDE以读取operator的0600输入。
-它检查原join目录0:0/0750、token叶0:0/0600/单链接/空文件，不修权限、不覆盖非空令牌、不重签身份。
-agent按原正式TLS+CA pin流程消费一次性令牌。未入网时agent等待超时可能重启，running不能代替online。
-若已存在非空文件，先核实际加入状态及令牌有效期，不能直接重复导入覆盖。
-
-统一浏览器验收用于NAS时可显式设置 `nodeTemplateLabel:"real-dsh"` 和 `nodeJoinTokenFile`（既有空的私有输入文件），
-`shared:false` 时正常在管理台签发并写该文件；operator随后执行上述helper，脚本继续等待节点online。
-共享部署 `shared:true` 只复用匹配标签的在线节点，不修改它。默认仍为开发模板 `real-dsh-e2e` 及原composeDir路径。
-
-正式NAS模板的调度标签为`template=real-dsh`。节点已经入网、在线或有足够容量仍可能因label不匹配而无法调度；还需核对驱动、OS/架构、可调度状态及剩余容量。管理台的节点详情支持编辑名称、标签及是否调度；标签变更需确认并刷新服务端状态。没有该页面的旧版本也可使用正式管理API调整。在正式管理入口以具备`workspace.nodes.read`/`workspace.nodes.admin`权限的管理员调用`GET /api/workspace/v1/admin/nodes`及`PATCH /api/workspace/v1/admin/nodes/{nodeId}`，PATCH使用`application/merge-patch+json`，示例请求体：
-
-```json
-{ "labels": { "template": "real-dsh" }, "schedulable": true }
-```
-
-`labels`更新替换整份标签映射：先读取当前值，将其他需要保留的标签一并带回；仅在节点确实可承载该正式模板且准备接收实例时设置上述值。浏览器管理写入仍走正式会话、完整管理Origin和CSRF流程（包括IP模式的内存CSRF token）；不要通过直接改数据库、修改封存模板/receipt或绕过管理权限排障。更新后重新读取节点确认，再通过正常门户重试实例申请，并检查正式调度诊断。
+## 停止与备份
 
 停止只操作固定项目及严格核对标签/绑定路径的登记实例，不prune、不down -v、不remove-orphans。升级换精确镜像Id/摘要；DB迁移不能假设换旧镜像即可回退。备份 `secrets/`、`config/materials/`、data/postgres、data/agent、enrollment、stack.env与原access输入；停止前后保持材料，不依赖手工修权限。证书叶约825天，CA约10年，轮换应另行受审并滚动服务，不用普通重入自动换key。
 

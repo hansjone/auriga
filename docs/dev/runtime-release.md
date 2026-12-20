@@ -3,10 +3,10 @@
 `infra/agent/cmd/runtime-release` 为发布者准备公开根元数据、签发 Docker-only 的正式发行材料，并为装配者严格导入公开材料。
 它直接调用生产 `releasetrust.Merge`、`releaseverify.Verify` 和 `VerifyOCI`，签名正文仅调用生产
 `CanonicalReleaseBody`。本工具没有另一套签名格式、JCS 或 OCI 解析器。`publisher-root` 只编码已存在的公钥与明确批准的元数据，不生成密钥、身份或部署配置。
-规范见 [RT0](../../contracts/runtime/README.md)，生产启用流程见 [agent](agent.md)。
+发布工具的数据格式见 [RT0](../../contracts/runtime/README.md)。
 
 `sign` 交付声明、公开根及单平台原始 manifest/config；`stage-layout` 可另行验证并复制完整离线 OCI 载体，**仍不是完整可部署发行包**。Linux 上的 `import-layout` 从同一输入新建严格快照，随后复制到批准的本地 registry 并逐对象读回。
-NAS 通过[公开安装配方](nas.md#消费独立审核的正式运行时)复用严格导入，装配受 receipt 保护的正式模板、公开根和原始 proof。
+站点首装只消耗平台安装材料。云端 DSH 使用[独立容器部署流程](../../deploy/offline/README-OFFLINE.md#单独运维云端-dsh-容器)，无需向安装器传入此处的材料。
 仅签名通过不代表镜像层已经到位。`import-layout` 仅支持本机匿名 HTTP registry，不管理认证或生产启用。
 不支持 native、归档混合声明、背书链管理或根自动轮换。
 
