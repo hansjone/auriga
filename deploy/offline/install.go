@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -27,7 +26,6 @@ type installOptions struct {
 	DesktopConfirmFingerprint                        string
 	Fingerprint                                      string
 	AllowUnsigned                                    bool
-	Runtime                                          installRuntimeOptions
 	UACMaterialsDir                                  string
 }
 type state struct {
@@ -41,7 +39,6 @@ type state struct {
 	ResourceReady               bool              `json:"resourceReady"`
 	DesktopPublicKeyFingerprint string            `json:"desktopPublicKeyFingerprint,omitempty"`
 	DesktopPublisherTenant      string            `json:"desktopPublisherTenant,omitempty"`
-	Runtime                     *installRuntime   `json:"runtime,omitempty"`
 	// Source 是安装来源（设计 D10）：signed-package（签名包 install，旧 state 缺省即此值）、
 	// local-deploy（auriga deploy 本机构建）、adopted（2e）。
 	Source string `json:"source,omitempty"`
@@ -79,29 +76,11 @@ func parseInstall(args []string) (installOptions, error) {
 	f.StringVar(&o.DesktopPublicKey, "desktop-public-key", "", "")
 	f.StringVar(&o.DesktopPublisherTenant, "desktop-publisher-tenant", "", "")
 	f.StringVar(&o.DesktopConfirmFingerprint, "desktop-confirm-fingerprint", "", "")
-	f.StringVar(&o.Runtime.Bundle, "runtime-bundle", "", "approved signed runtime bundle directory")
-	f.StringVar(&o.Runtime.Root, "runtime-root", "", "independently approved external runtime root protobuf")
-	f.StringVar(&o.Runtime.Image, "runtime-image", "", "approved exact runtime repo@sha256 locator")
-	if err := uniqueRuntimeFlags(args); err != nil {
-		return o, err
-	}
 	if err := f.Parse(args); err != nil {
 		return o, err
 	}
 	if f.NArg() != 0 {
 		return o, errors.New("多余安装参数")
-	}
-	if err := o.Runtime.validate(); err != nil {
-		return o, err
-	}
-	runtimeFlags := 0
-	f.Visit(func(item *flag.Flag) {
-		if strings.HasPrefix(item.Name, "runtime-") {
-			runtimeFlags++
-		}
-	})
-	if runtimeFlags > 0 && !o.Runtime.enabled() {
-		return o, errors.New("runtime 首装参数不得显式留空")
 	}
 	count := 0
 	if (o.DesktopPublicKey == "") != (o.DesktopPublisherTenant == "") || (o.DesktopPublicKey == "") != (o.DesktopConfirmFingerprint == "") {
@@ -255,13 +234,6 @@ func install(o installOptions) error {
 			}
 		}
 	}
-	prepared, err := prepareInstallRuntime(root, o, unsigned)
-	if err != nil {
-		return err
-	}
-	if prepared != nil {
-		defer func() { _ = os.RemoveAll(prepared.directory) }()
-	}
 	if err := dockerReady(); err != nil {
 		return err
 	}
@@ -278,12 +250,6 @@ func install(o installOptions) error {
 			}
 			storedUnsigned, err := verifyStatePackage(s, s.Package, "", o.AllowUnsigned)
 			if err != nil {
-				return err
-			}
-			if s.Runtime != nil && (unsigned || storedUnsigned) {
-				return errors.New("runtime 首装或恢复需要已验签的外层安装包，不能使用 --allow-unsigned 缺签名例外")
-			}
-			if err := resumeInstallRuntime(s, o.Runtime, prepared); err != nil {
 				return err
 			}
 			if unsigned || storedUnsigned {
@@ -346,7 +312,7 @@ func install(o installOptions) error {
 				return err
 			}
 		}
-		return installSteps(&s, o, key != "", prepared, func(s state) (map[string]string, error) { return loadImages(s.Package) }, 5*time.Minute)
+		return installSteps(&s, o, key != "", func(s state) (map[string]string, error) { return loadImages(s.Package) }, 5*time.Minute)
 	})
 }
 
@@ -355,7 +321,7 @@ func install(o installOptions) error {
 // 最后 finishInstall（首启 seed 翻转与二次 start）。调用前 s.Package 已是完整发行目录，
 // 信任已按各自规则钉定；register 表示已钉定发行钥、同时登记本机站点构建公钥。
 // images 给出本次安装使用的全部镜像（install 从包里载入，deploy 用本机构建结果）。
-func installSteps(s *state, o installOptions, register bool, prepared *preparedInstallRuntime, images func(state) (map[string]string, error), timeout time.Duration) error {
+func installSteps(s *state, o installOptions, register bool, images func(state) (map[string]string, error), timeout time.Duration) error {
 	meta := s.Data + ".oneclick"
 	if err := generateSiteKey(filepath.Join(meta, "site-build-key")); err != nil {
 		return err
@@ -383,9 +349,6 @@ func installSteps(s *state, o installOptions, register bool, prepared *preparedI
 		return err
 	}
 	if err := os.MkdirAll(o.Data, 0755); err != nil {
-		return err
-	}
-	if err := pinInstallRuntime(s, prepared); err != nil {
 		return err
 	}
 	if err := makeEnv(*s); err != nil {
@@ -604,9 +567,6 @@ func makeEnv(s state) error {
 		"AURIGA_LAN_NETWORK": "auriga-offline-lan", "AURIGA_LAN_SUBNET": "192.0.2.0/26", "AURIGA_EDGE_LAN_IP": "192.0.2.10",
 		"AURIGA_INTERNAL_SUBNET": "192.0.2.128/26", "AURIGA_INTERNAL_EDGE_IP": "192.0.2.138", "AURIGA_INTERNAL_DYNAMIC_RANGE": "192.0.2.160/27",
 		"AURIGA_ONECLICK_PUBLISH": "true",
-	}
-	for key, value := range installRuntimeEnv(s) {
-		values[key] = value
 	}
 	for key, value := range s.Images {
 		values["AURIGA_IMAGE_"+key] = value

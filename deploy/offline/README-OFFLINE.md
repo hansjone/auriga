@@ -6,17 +6,13 @@
 
 新基线发行提供完整 devkit。同一基线的后续版本提供精确上版可用的 delta，同页仍可下载完整套件。Windows 客户端开发需要签名源码和独立 Windows 输入套件。发行附件另带 `auriga.exe`（Windows amd64 薄壳，见 `SHA256SUMS`）：现场用它跑 `auriga deps … --client`、`deps baseline --client` 与 `auriga client build`，再转调 `scripts/client-release`。新发布者或未签名时 SmartScreen 可能提示已阻止——先用 `Get-FileHash` 对照 `SHA256SUMS` 中的 `auriga.exe` 摘要，核对无误后再在提示中选“更多信息”→“仍要运行”。DSH 上游源码归档、许可证及来源清单供只读参考。Windows 与 DSH 的附件选择、整包摘要及分卷说明见同页 `DOWNLOADS.txt`。
 
-包含 dedicated 运行配方的新 Linux devkit 还必须携带 `build.runtimeTooling` 指定的原始 pnpm 11.28.5 TGZ，存入 `cache/runtime-tooling.tgz` 或对应累积 blob。它复用 installer 的同一固定版本/SHA512，并另以发行索引 SHA256、套件签名和依赖锁键登记；缺失或篡改明确失败。现场仍先运行 `./auriga devkit verify`，real-dsh checked context 会从对应版本自动定位此输入，按固定配方离线安装至只读 `/opt/auriga-tools/pnpm`。维护者输入准备、原始 TGZ 校验与镜像命令见 [real-dsh 配方](../compose/real-dsh/README.md)。旧已签套件不修改，使用与新源码锁匹配的新套件。
+包含云端 DSH 客户端构建配方的 Linux devkit 还必须携带 `build.runtimeTooling` 指定的原始 pnpm 11.28.5 TGZ，存入 `cache/runtime-tooling.tgz` 或对应累积 blob。它复用 installer 的同一固定版本/SHA512，并另以发行索引 SHA256、套件签名和依赖锁键登记；缺失或篡改明确失败。现场仍先运行 `./auriga devkit verify`，real-dsh checked context 会从对应版本自动定位此输入，按固定配方离线安装至只读 `/opt/auriga-tools/pnpm`。维护者输入准备、原始 TGZ 校验与镜像命令见 [real-dsh 配方](../compose/real-dsh/README.md)。旧已签套件不修改，使用与新源码锁匹配的新套件。
 
 完整 DSH 冷构建还使用 `build.runtimeDependencies` 的四项固定 artifact（manifest/corepack/webCache/npmCache）及 `build.tools.runtime` 固定 Node 工具镜像。它们沿既有 devkit 签名、依赖 identity 和累积 blob 收录；缓存缺失或源码锁不符时不在线补包。DSH 权威入口仍是公开 `build-real-dsh.mjs`，默认从匹配已签套件离线构建，项目 broker 按当前源码重新生成；具体准备和使用见上述配方。原 source-only 的签名、版本选择和服务端五镜像装配流程不变。
 
 已核验的发行引导程序可直接 `sudo ./auriga install --package <tar或part001> --address 192.0.2.10 --verify-key /secure/release-public.pem`。升级同样接受分卷并沿用固定公钥；其他维护命令请在解包安装目录使用。
 
 > **⚠ 安装完成后立即按源码归档里的 `docs/site/keep-list.zh.md`（必备参数与保管清单）导出并离线保管：应急口令和 TOTP、资源公钥根、离线降级私钥、站点构建私钥和备份。** 该文档也列出安装前必须自己准备的输入。常见报错见 `docs/site/troubleshooting.zh.md`。
-
-首次安装已有签名 Docker DSH 运行时，给同一命令同时加 `--runtime-bundle /media/runtime/release-1 --runtime-root /secure/operator-approved/root.pb --runtime-image '127.0.0.1:15000/auriga/dsh@sha256:<原manifest摘要>'`。三个参数完整提供，根由维护者独立批准，镜像先按[原运行时流程](../../docs/dev/runtime-release.md)导入精确 registry。安装器在已核外层发行信任后使用原 `runtime-release verify`，固定公开快照到 `<数据目录>.oneclick/runtime-inputs` 并将同一输入传给原 `init`；原资源密钥和对象目录继续自动装配。运行时路径要求已签名外层包，不能用 `--allow-unsigned` 绕过。
-
-中断重跑可以省略三个参数复用固定快照；显式重传必须是相同路径、image 和字节。不同请求或固定配置漂移拒绝，不换根或清现场。原 `init` 因残缺目录拒绝时保留诊断，不覆盖材料。旧无 runtime 首装记录的安装不能通过此参数补根；升级仍用原受保护流程。此安装接线不代表镜像已导入、Node 已入网、共享 DSH 或资源市场已通过正常入口验收。
 
 1. 从独立受信渠道取得外层 tar 的 SHA-256，核对后解包到 root 管理的物理目录。包内 `SHA256SUMS` 覆盖全部文件。必须独立核准发行方 Ed25519 SPKI PEM 公钥或 SHA256(SPKI DER) 指纹。
 2. 在私密交互 TTY 执行 `sudo ./auriga install --address 192.0.2.10 --verify-key /secure/release-public.pem`。数据默认放 `/srv/auriga/auriga-data`。自定义父目录加 `--data /srv/auriga`。必须加 `--verify-key /secure/release-public.pem`，或从独立批准的Release正文核对的 `--trust-fingerprint <64位指纹>`。全程无下载、无构建。
@@ -205,20 +201,8 @@ sudo auriga deploy <40 位提交号> --json        # 工作流：运行器账户
 - **日志与收据**：每次 deploy/rollback 写 `<logs.dir>/<时间>-<命令>.log` 与同名 `.json` 收据（默认 `/var/log/auriga`，必须 root 所有、组和其他用户不可写），内容脱敏。`--json` 让标准输出只打印收据。退出码：0 成功；1 未切换就失败；2 切换失败已自动回滚；3 需要人工。
 - **deploy 与 upgrade 互通**：签名包安装的站点可以直接 `deploy`——第一次 deploy 前，当前安装包（核验签名后）登记为一条 install 历史并打 `:r<序号>` 标签，切换失败时可以自动回滚到它；deploy / adopt 建立的站点可以接收签名包 `upgrade`（发行钥未钉定时先 `trust add-*`）。`history` 列出每条历史的种类（deploy、upgrade、install、adopt），`rollback` 能退回其中任一条，检查规则相同；切过去后 state 的 `source` 随之变化。
 
-## 站点 DSH 运行时与 UAC 部署后置配置
+## 站点 UAC 部署后置配置
 
-- **在 `site.json` 中声明 DSH 运行时**：在 `server.install.runtime` 下提供 `bundle`、`root`、`image`（均须与 `install --runtime-*` 同等严格格式校验）：
-  - `auriga deploy` 干净首装时自动调用 `runtime-release verify` 校验并登记运行时，将公开快照固定到 `<data>.oneclick/runtime-inputs` 并写入 `state.json`。
-  - 对**已安装且尚未登记运行时**的站点，不会修改已封存的 `config/materials` 及其 `bootstrap.receipt`（避免 `unknown NAS source leaf`）：
-    - 可直接执行 `sudo ./auriga runtime attach --bundle <目录> --root <root.pb> --image <repo@sha256:...> [--data <数据目录>]`；
-    - 或在 `site.json` 的 `server.install.runtime` 中补充后运行 `auriga deploy`，CLI 会自动先经 `runtime-release verify` 校验，再通过 `auriga-nas-bootstrap runtime-upgrade -action attach` 写入独立的 `config/runtime-source`，同步持久化 `runtime-inputs` 与 `state.json` 并完整启动生效。
-  - 已登记运行时的站点不能通过 `attach` 或 `deploy` 替换信任根，后续运行时升级继续使用受控 `runtime-upgrade.sh` 流程；**`auriga deploy` 不会自动升级 DSH 运行时**。
-  - **运行时升级后的安装钉定同步（`runtime sync-pin`）**：通过 `runtime-upgrade.sh` 升级并提交后，实际生效运行时由 `<data>/config/runtime-source/active.json` 指向的新槽位决定，但 `site.json`（`server.install.runtime`）、`stack.env`（`AURIGA_RUNTIME_*`）与 `state.json` 仍保留首装钉定值（若直接改 `site.json` 会被下次 `deploy` 拒绝，若按旧 `site.json` 干净重装则会装回旧运行时）。升级提交完成后，可执行：
-    ```sh
-    sudo ./auriga runtime sync-pin --bundle <新发布目录> --root <root.pb> --image <新repo@sha256:...> [--data <数据目录>]
-    ```
-    该命令在站点锁内核对 `active.json` 已提交、生效镜像与 `--image` 一致且输入 `root.pb`/`runtime.pb` 同当前激活槽位逐字节一致（防止换根），经 `runtime-release verify` 严格验签后原子更新 `<data>.oneclick/runtime-inputs`、`state.json` 与 `stack.env`（保持权限与其它行不变）；执行完成后再将 `site.json` 的 `server.install.runtime` 更新为相同参数，使后续 `deploy` 与干净重装保持一致。
-  - **运行时一致性体检（`doctor` / `status`）**：`sudo ./auriga doctor` 与 `sudo ./auriga status` 会清晰区分“安装钉定运行时（install pinned）”与“当前生效运行时（active runtime）”。离线发布包与 `auriga deploy` 发行目录会随包写入 `runtime-expected.json`（预期 DSH 与 `auriga-dsh` 插件版本）；当安装钉定与生效运行时不一致，或生效运行时的版本与预期版本（`runtime-expected.json`、`deploy/compose/real-dsh/versions.json`、`clients/dsh-plugin/package.json`）不一致时，输出明确 `WARN` 并提示运行 `runtime-upgrade.sh` 或 `runtime sync-pin`；历史旧包缺少预期版本清单时明确输出 `INFO` 说明未完成版本漂移比对，不静默报 `PASS`（无 runtime 站点优雅跳过）。`status` 仅做快速只读元数据检查（不启临时容器），内嵌 `auriga-dsh` 插件版本（从本地镜像 `/opt/fixture/manifest.json` 读取）的漂移核对以 `doctor` 为准。
 - **部署时自动启用 UAC 身份源（`uacMaterialsDir` + `postDeployHook`）**：
   - `server.install.uacMaterialsDir`：可选规范绝对路径（root 所有、组和其他用户不可写，目录内仅允许 `uac.properties`、`adapter.json`、`members.json`）。`auriga deploy` 首次安装/干净重装时自动按 `10001:10001` `0640` 同步到 `<data>/config/materials/uac/`（不覆盖已有文件，满足 `nasMaterialGuard` 校验，不触发 `unknown NAS source leaf`）。
   - `server.postDeployHook`：可选规范绝对路径，指向部署后置脚本（普通文件、非符号链接、root 所有、不可被组或其他用户写、属主可执行如 `0700`、祖先目录受信）。`auriga deploy` 在首次安装与后续升级的服务健康检查通过后自动执行该脚本，并通过只读环境变量传入 `AURIGA_DATA`、`AURIGA_DEPLOY_PHASE`（`install` 或 `upgrade`）、`AURIGA_PACKAGE`、`AURIGA_ACCESS_FILE`（不向环境变量或日志泄露任何凭据）；脚本返回非零退出码时部署清晰报错。
@@ -232,12 +216,7 @@ sudo auriga deploy <40 位提交号> --json        # 工作流：运行器账户
     "postDeployHook": "/etc/auriga/hooks/post-deploy-uac.sh",
     "install": {
       "domain": "site.example",
-      "uacMaterialsDir": "/etc/auriga/uac-materials",
-      "runtime": {
-        "bundle": "/srv/auriga/runtime/release-1",
-        "root": "/etc/auriga/runtime/root.pb",
-        "image": "127.0.0.1:15000/auriga/dsh@sha256:0000000000000000000000000000000000000000000000000000000000000000"
-      }
+      "uacMaterialsDir": "/etc/auriga/uac-materials"
     }
   }
 }

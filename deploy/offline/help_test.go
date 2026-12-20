@@ -84,8 +84,7 @@ func TestSubcommandHelpExitsCleanlyWithFlagsAndDefaults(t *testing.T) {
 		{[]string{"deploy", "--help"}, []string{"--full", "--services", "--dry-run", "--json", "--config", "--source", "--accept-new-deps", "--memory-mib", "4096", "退出码"}},
 		{[]string{"rollback", "--help"}, []string{"--to", "--json", "--config", "退出码 3"}},
 		{[]string{"history", "--help"}, []string{"--json", "--config"}},
-		{[]string{"runtime", "--help"}, []string{"attach", "sync-pin"}},
-		{[]string{"runtime", "sync-pin", "--help"}, []string{"--bundle", "--root", "--image", "--data", "active.json"}},
+		{[]string{"dsh", "--help"}, []string{"dsh deploy", "dsh link", "dsh upgrade", "rollback", "--id", "--image"}},
 	}
 	for _, c := range cases {
 		out, done, err := captureHelp(t, c.args)
@@ -102,6 +101,16 @@ func TestSubcommandHelpExitsCleanlyWithFlagsAndDefaults(t *testing.T) {
 		}
 		if strings.Contains(out, "（无说明）") {
 			t.Errorf("%v has undocumented flag:\n%s", c.args, out)
+		}
+	}
+}
+
+func TestInstallDoesNotAcceptRuntimeFlags(t *testing.T) {
+	old := flagFailure
+	defer func() { flagFailure = old }()
+	for _, name := range []string{"--runtime-bundle", "--runtime-root", "--runtime-image"} {
+		if _, err := parseInstall([]string{"--address", "192.0.2.12", name, "stale"}); err == nil || !strings.Contains(err.Error(), "flag provided but not defined") {
+			t.Errorf("install %s: %v", name, err)
 		}
 	}
 }
