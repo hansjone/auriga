@@ -1,13 +1,46 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { runtimeInputs } from './runtime.mjs';
 
 const bytes = (name) => readFileSync(new URL(name, import.meta.url));
 const read = (name) => JSON.parse(bytes(name));
 const pin = read('./versions.json');
 const lock = read('./package-lock.json');
+
+test('full and incremental images have one independent client entry', () => {
+  for (const recipe of ['Dockerfile', 'Dockerfile.incremental']) {
+    const text = bytes(recipe).toString();
+    assert.match(
+      text,
+      /ENTRYPOINT \["node", "\/opt\/fixture\/start\.mjs"\]\r?\nCMD \["cloud"\]\s*$/,
+    );
+    assert.doesNotMatch(text, /^EXPOSE\b/m);
+  }
+});
+
+test('retired and ambiguous starts stop before reading any client state', () => {
+  const main = fileURLToPath(new URL('./start.mjs', import.meta.url));
+  for (const [args, mode] of [
+    [[], ''],
+    [['managed'], ''],
+    [['cloud', 'extra'], ''],
+    [['cloud'], 'managed'],
+    [['cloud'], 'standalone'],
+  ]) {
+    const run = spawnSync(process.execPath, [main, ...args], {
+      env: { AURIGA_MODE: mode },
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Expected an independent cloud client/);
+    assert.doesNotMatch(run.stderr, /ENOENT|Cannot find module/);
+  }
+});
+
 const plugin = read('../../../clients/dsh-plugin/package.json');
 const inputs = (data) =>
   runtimeInputs(read('./package.json'), data, pin, plugin);

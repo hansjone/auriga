@@ -119,7 +119,7 @@ jobs:
           done
 
       - name: E2E library regression tests
-        run: node --test e2e/lib/*.test.mjs
+        run: node --test e2e/lib/*.test.mjs deploy/compose/real-dsh/baseline.test.mjs
 
       - name: Verify empty platform (no registry, no agent deployment)
         run: |
