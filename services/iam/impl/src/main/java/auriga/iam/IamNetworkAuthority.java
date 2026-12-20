@@ -88,16 +88,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                     TenantContext.require(),
                     UUID.fromString(lease.node().account()));
             if (inserted == 1) {
-              // Retire previously issued per-session contexts under the same authority lock.
-              jdbc.update(
-                  """
-                UPDATE iam.shared_message_context SET data=jsonb_set(data,'{revoked}','true'::jsonb)
-                WHERE tenant_id=? AND data->'binding'->>'memberId'=? AND data->'binding'->>'placementId'=?
-                  AND data->>'revoked'='false'
-                """,
-                  TenantContext.require(),
-                  lease.node().account(),
-                  lease.placement().toString());
               policyRevision.bump();
             }
             record("register", lease.node().node(), Map.of("system", lease.node().account()));
@@ -579,46 +569,6 @@ public final class IamNetworkAuthority implements NetworkAuthority {
 
   boolean permitsDelivery(Check request, boolean desktopPair) {
     return permitted(request, limits(), desktopPair);
-  }
-
-  /** Shared HTTP identities are checked by SharedMessages, never disguised as device nodes. */
-  boolean sharedMessagePolicy(
-      auriga.contracts.iam.v1.CheckNetworkRequest r, Map<Limit, Long> limits) {
-    var op = r.getOperation();
-    if (!validNumber(r.getRealm(), false)
-        || !validNumber(r.getSourceNode(), false)
-        || !validNumber(r.getLocal(), true)
-        || !Set.of(
-                auriga.contracts.iam.v1.NetworkAuthorityOperation
-                    .NETWORK_AUTHORITY_OPERATION_CONNECT,
-                auriga.contracts.iam.v1.NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_SEND,
-                auriga.contracts.iam.v1.NetworkAuthorityOperation
-                    .NETWORK_AUTHORITY_OPERATION_RECEIVE)
-            .contains(op)
-        || r.getBodyBytes() < 0
-        || r.getBodyBytes() > limits.get(Limit.BODY_BYTES)
-        || r.getBodyBytes() > limits.get(Limit.PAYLOAD_BYTES)
-        || !config().path("enabled").asBoolean(true)) return false;
-    boolean connect =
-        op == auriga.contracts.iam.v1.NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_CONNECT;
-    boolean receive =
-        op == auriga.contracts.iam.v1.NetworkAuthorityOperation.NETWORK_AUTHORITY_OPERATION_RECEIVE;
-    if (r.getSender()
-            != auriga.contracts.iam.v1.NetworkAuthoritySender.NETWORK_AUTHORITY_SENDER_AGENT
-        && (r.getSender()
-                != auriga.contracts.iam.v1.NetworkAuthoritySender.NETWORK_AUTHORITY_SENDER_HUMAN
-            || !"0".equals(r.getLocal())
-            || !(connect || receive && r.getSourceNode().equals(r.getTargetNode())))) return false;
-    if (connect)
-      return r.getTargetNodes() >= 0
-          && r.getTargetNodes() <= 1
-          && r.getTargetLocals() >= 0
-          && r.getTargetLocals() <= 1;
-    if (!validNumber(r.getTargetNode(), false)
-        || r.getTargetNodes() != 1
-        || r.getTargetLocals() != 1) return false;
-    var policy = store.get("network_policy", r.getSourceNode() + ":" + r.getTargetNode(), false);
-    return policy == null || policy.path("allowed").asBoolean();
   }
 
   record TargetBinding(

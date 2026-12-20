@@ -3,16 +3,12 @@ package auriga.iam;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import auriga.common.context.RequestContext;
 import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
-import auriga.contracts.iam.v1.FinishSharedTaskRequest;
-import auriga.iam.api.CredentialInstallationScope;
 import auriga.iam.api.InternalTokenIssuer;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jwt.SignedJWT;
-import io.grpc.stub.StreamObserver;
 import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
@@ -61,7 +57,7 @@ class AgentTokenFilePublisherTest {
   }
 
   @Test
-  void realIssuerKeepsSubjectAudienceAndInstallationTenantAuthority() throws Exception {
+  void realIssuerKeepsSubjectAudienceAndPlatformTenant() throws Exception {
     var time = new EdgeTokenFilePublisherTest.Time();
     var key = new ECKeyGenerator(Curve.P_256).keyID("agent-installation").generate();
     String credential = Secrets.random();
@@ -78,30 +74,6 @@ class AgentTokenFilePublisherTest {
     for (String service : List.of("edge", "ai-gateway", "svc:agent", "workspace"))
       assertThrows(AurigaException.class, () -> issuer.issue(service, credential));
     assertThrows(AurigaException.class, () -> issuer.issue("agent", Secrets.random()));
-
-    UUID installation = UUID.randomUUID();
-    var tasks = mock(SharedTasks.class);
-    var rpc =
-        new IamGrpcSharedTasks(
-            tasks, new CredentialInstallationScope(installation), mock(SharedOutbound.class));
-    var request = FinishSharedTaskRequest.getDefaultInstance();
-    var observer = mock(StreamObserver.class);
-    RequestContext.start("agent-export-test", null)
-        .withPrincipal(principal)
-        .run(() -> TenantContext.run(installation, () -> rpc.finishSharedTask(request, observer)));
-    verify(tasks).finish(request);
-    for (UUID wrong : List.of(TenantContext.PLATFORM_TENANT, UUID.randomUUID()))
-      RequestContext.start("agent-export-test", null)
-          .withPrincipal(principal)
-          .run(
-              () ->
-                  TenantContext.run(
-                      wrong,
-                      () ->
-                          assertThrows(
-                              AurigaException.class,
-                              () -> rpc.finishSharedTask(request, observer))));
-    verifyNoMoreInteractions(tasks);
   }
 
   @Test

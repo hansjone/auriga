@@ -501,9 +501,8 @@ public class IamRuntimeConfiguration {
       IamNetworkAuthority authority,
       IamGrpcSessions transportGuard,
       Clock clock,
-      IamNetworkSourceAuthority sources,
-      org.springframework.beans.factory.ObjectProvider<SharedMessages> shared) {
-    return new IamGrpcNetworkAuthority(authority, clock, sources, shared.getIfAvailable());
+      IamNetworkSourceAuthority sources) {
+    return new IamGrpcNetworkAuthority(authority, clock, sources);
   }
 
   @Bean

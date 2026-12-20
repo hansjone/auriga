@@ -2,6 +2,7 @@ package auriga.collab;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import auriga.collab.app.NetworkErrors;
 import auriga.collab.grpc.NetworkAuthorityClient;
 import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
@@ -19,6 +20,28 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class NetworkAuthorityGrpcTest {
+  @Test
+  void mailboxAcceptsOnlyBoundDeviceConnections() {
+    var tenant = UUID.randomUUID();
+    var valid = connection(tenant);
+    var mixed = valid.toBuilder().setSharedContextId(UUID.randomUUID().toString()).build();
+    var contextOnly =
+        mixed.toBuilder()
+            .clearIngress()
+            .clearServerId()
+            .clearClientId()
+            .clearClientAccount()
+            .build();
+    TenantContext.run(
+        tenant,
+        () -> {
+          NetworkAuthorityClient.binding(valid);
+          denied(() -> NetworkAuthorityClient.binding(mixed), NetworkErrors.UNAUTHORIZED.code());
+          denied(
+              () -> NetworkAuthorityClient.binding(contextOnly), NetworkErrors.UNAUTHORIZED.code());
+        });
+  }
+
   @Test
   void delegatesTenantAndMapsAllChecksWithoutCaching() throws Exception {
     UUID tenant = UUID.randomUUID();
