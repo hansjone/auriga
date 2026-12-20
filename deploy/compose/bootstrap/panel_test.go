@@ -21,9 +21,8 @@ func TestPanelInstallationIsIndependentAndReceipted(t *testing.T) {
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, output)
 	}
-	proofs, image := runtimeProofFixture(t, "fake")
 	out := filepath.Join(root, "installation")
-	args := []string{"-out", out, "-image", image, "-fixture", "fake", "-runtime-proofs", proofs}
+	args := []string{"-out", out}
 	invoke := func() error { return exec.Command(binary, args...).Run() }
 	if err := invoke(); err != nil {
 		t.Fatal(err)

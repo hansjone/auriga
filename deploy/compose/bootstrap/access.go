@@ -11,15 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/hansjone/auriga/deploy/bootstrap/materials"
 	networkdeploy "github.com/hansjone/auriga/deploy/bootstrap/network"
-	nodev1 "github.com/hansjone/auriga/infra/gen/auriga/node/v1"
 	"github.com/hansjone/auriga/infra/gen/deployment"
 	"github.com/hansjone/auriga/infra/gen/deploymentconfig"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 var identityMaterialFiles = []string{
@@ -27,8 +23,7 @@ var identityMaterialFiles = []string{
 	"pki/edge.crt", "pki/edge.key", "pki/iam.crt", "pki/iam.key", "pki/edge-iam.crt", "pki/edge-iam.key",
 	"identity-signing-keys.json", "identity-keys.json", "panel-keys.json", "panel-signing.key", "ca-sha256.txt",
 	"access.json", "iam-healthcheck.sh", "iam-client.json", "heartbeat-observer.json",
-	"edge.config.json", "access.env", "agent-policy.yaml",
-	"runtime-keys/root.pb",
+	"edge.config.json", "access.env",
 	"pki/gateway.crt", "pki/gateway.key",
 	"bifrost-runtime.json",
 }
@@ -102,8 +97,8 @@ func validateComposeKeys(raw []byte) error {
 	return nil
 }
 
-func composeMaterialSet(out string, requireTemplate bool) (materials.MaterialSet, error) {
-	set := materials.MaterialSet{PublicFiles: append([]string{}, identityMaterialFiles...), PrivateFiles: []string{"edge.secret", "internal.properties", "compose.keys"}, ManagedDirectories: []string{"pki", "templates", "runtime-keys", "network", "network-platform", "browser-tls"}}
+func composeMaterialSet(out string) (materials.MaterialSet, error) {
+	set := materials.MaterialSet{PublicFiles: append([]string{}, identityMaterialFiles...), PrivateFiles: []string{"edge.secret", "internal.properties", "compose.keys"}, ManagedDirectories: []string{"pki", "network", "network-platform", "browser-tls"}}
 	access, err := os.ReadFile(filepath.Join(out, "access.json"))
 	if err != nil {
 		return set, fmt.Errorf("read managed access")
@@ -144,56 +139,21 @@ func composeMaterialSet(out string, requireTemplate bool) (materials.MaterialSet
 	if err := networkdeploy.ValidateBrowserSource(out, cfg.PortalOrigin().Scheme == "https"); err != nil {
 		return set, err
 	}
-	entries, err := os.ReadDir(filepath.Join(out, "templates"))
-	if err != nil {
-		return set, err
-	}
-	if len(entries) == 0 && !requireTemplate {
-		return set, nil
-	}
-	if len(entries) != 1 || (entries[0].Name() != "fake-dsh.pb" && entries[0].Name() != "real-dsh.pb") {
-		return set, fmt.Errorf("incomplete fixture template")
-	}
-	set.PublicFiles = append(set.PublicFiles, "templates/"+entries[0].Name())
-	raw, err := readProofFile(filepath.Join(out, "templates", entries[0].Name()))
-	if err != nil {
-		return set, err
-	}
-	var spec nodev1.InstanceSpec
-	if proto.Unmarshal(raw, &spec) != nil || !fixtureImagePattern.MatchString(spec.GetDsh().GetImage()) {
-		return set, fmt.Errorf("invalid runtime proof locator")
-	}
-	leaf := strings.TrimPrefix(digestOf(spec.GetDsh().GetImage()), "sha256:")
-	proofRoot := filepath.Join(out, "runtime-proofs")
-	proofEntries, err := os.ReadDir(proofRoot)
-	if err != nil || len(proofEntries) != 1 || proofEntries[0].Name() != leaf {
-		return set, fmt.Errorf("invalid runtime proof root")
-	}
-	files, err := os.ReadDir(filepath.Join(proofRoot, leaf))
-	if err != nil || len(files) != 2 || files[0].Name() != "config.json" || files[1].Name() != "manifest.json" {
-		return set, fmt.Errorf("incomplete runtime proof files")
-	}
-	set.ManagedDirectories = append(set.ManagedDirectories, "runtime-proofs")
 	set.PublicFileLimits = map[string]int64{}
 	if present {
 		set.PublicFileLimits[managedCAFile] = managedCALimit
 	}
-	for _, name := range []string{"manifest.json", "config.json"} {
-		path := "runtime-proofs/" + leaf + "/" + name
-		set.PublicFiles = append(set.PublicFiles, path)
-		set.PublicFileLimits[path] = maxProofBytes
-	}
 	return set, nil
 }
 func writeIdentityManifest(out, inputDigest string) error {
-	set, err := composeMaterialSet(out, true)
+	set, err := composeMaterialSet(out)
 	if err != nil {
 		return err
 	}
 	return materials.SealReceipt(out, inputDigest, set)
 }
 func existingIdentityMaterials(out, inputDigest string) (ed25519.PublicKey, string, bool, error) {
-	set, err := composeMaterialSet(out, false)
+	set, err := composeMaterialSet(out)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -201,81 +161,46 @@ func existingIdentityMaterials(out, inputDigest string) (ed25519.PublicKey, stri
 	if err != nil || !reuse {
 		return nil, "", false, err
 	}
-	if err := validateRuntimeTemplate(out); err != nil {
-		return nil, "", false, err
-	}
-	if err := validateRuntimeRoot(out); err != nil {
-		return nil, "", false, err
-	}
 	return readIdentityPublic(out)
 }
 
-var runtimeRootExpiry = time.Date(2031, time.January, 1, 0, 0, 0, 0, time.UTC)
-
-// An old installation never receives a new root directory as an implicit repair.
-func prepareRuntimeRootDirectory(out string) error {
-	path := filepath.Join(out, "runtime-keys")
-	if _, err := os.Lstat(path); err == nil {
-		return nil
-	} else if !os.IsNotExist(err) {
-		return err
+// Existing installations must reach the receipt check without mkdir, key
+// generation or material repair. Unreceipted leftovers also fail without writes.
+func preflightInstallation(out string) (bool, error) {
+	info, err := os.Lstat(out)
+	if os.IsNotExist(err) {
+		return false, nil
 	}
-	for _, name := range append(append([]string{}, identityMaterialFiles...), "iam-installation/bootstrap.receipt", "iam-installation/edge.secret", "iam-installation/internal.properties", "iam-installation/compose.keys") {
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("invalid installation directory")
+	}
+	if _, err := os.Lstat(filepath.Join(out, "iam-installation", "bootstrap.receipt")); err == nil {
+		return true, nil
+	} else if !os.IsNotExist(err) {
+		return false, err
+	}
+	for _, name := range identityMaterialFiles {
 		if _, err := os.Lstat(filepath.Join(out, filepath.FromSlash(name))); err == nil {
-			return fmt.Errorf("existing installation lacks runtime root material; use a fresh installation directory")
+			return false, fmt.Errorf("existing installation lacks complete receipt; use a fresh directory")
 		} else if !os.IsNotExist(err) {
-			return err
+			return false, err
 		}
 	}
-	return os.Mkdir(path, 0o755)
-}
-
-func generateRuntimeRootSigner(out string) (ed25519.PrivateKey, error) {
-	if !time.Now().Before(runtimeRootExpiry) {
-		return nil, fmt.Errorf("M2 runtime root fixture expiry reached; update fixture explicitly")
+	for _, name := range []string{"pki", "iam-installation", "network", "network-platform", "browser-tls", "collab-installation"} {
+		path := filepath.Join(out, name)
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("invalid unreceipted installation directory")
+		}
+		entries, err := os.ReadDir(path)
+		if err != nil || len(entries) != 0 {
+			return false, fmt.Errorf("unreceipted materials require a fresh directory")
+		}
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		clear(priv)
-		return nil, err
-	}
-	k := &nodev1.ArtifactSigningKey{Kid: "e2e-runtime-root", PublicKey: pub, NotAfter: timestamppb.New(runtimeRootExpiry)}
-	raw, err := proto.Marshal(k)
-	if err != nil {
-		clear(priv)
-		return nil, err
-	}
-	f, err := os.OpenFile(filepath.Join(out, "runtime-keys", "root.pb"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		clear(priv)
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.Write(raw); err != nil {
-		clear(priv)
-		return nil, err
-	}
-	if err := f.Sync(); err != nil {
-		clear(priv)
-		return nil, err
-	}
-	return priv, nil
-}
-
-func validateRuntimeRoot(out string) error {
-	entries, err := os.ReadDir(filepath.Join(out, "runtime-keys"))
-	if err != nil || len(entries) != 1 || entries[0].Name() != "root.pb" {
-		return fmt.Errorf("invalid M2 runtime root directory")
-	}
-	raw, err := os.ReadFile(filepath.Join(out, "runtime-keys", "root.pb"))
-	if err != nil {
-		return err
-	}
-	var k nodev1.ArtifactSigningKey
-	if proto.Unmarshal(raw, &k) != nil || len(k.ProtoReflect().GetUnknown()) != 0 || k.Kid != "e2e-runtime-root" || len(k.PublicKey) != ed25519.PublicKeySize || k.NotAfter == nil || len(k.NotAfter.ProtoReflect().GetUnknown()) != 0 || k.NotAfter.CheckValid() != nil || !k.NotAfter.AsTime().Equal(runtimeRootExpiry) || !time.Now().Before(k.NotAfter.AsTime()) || k.EndorsedByKid != "" || len(k.Endorsement) != 0 {
-		return fmt.Errorf("invalid or expired M2 runtime root; use a fresh installation after explicit fixture update")
-	}
-	return nil
+	return false, nil
 }
 
 func readIdentityPublic(out string) (ed25519.PublicKey, string, bool, error) {

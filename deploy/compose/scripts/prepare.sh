@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build fake-dsh, push to local registry, generate PKI/template/edge config.
+# Prepare only the platform. A DSH client has its own image and data root.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 COMPOSE="$ROOT/deploy/compose"
@@ -19,70 +19,20 @@ while [ "$#" -gt 0 ]; do
   ACCESS_ARGS+=("-${1#--}" "$ACCESS_FILE")
   shift 2
 done
-FIXTURE="${DSH_FIXTURE:-fake}"
-case "$FIXTURE" in fake|real) ;; *) echo 'DSH_FIXTURE must be fake or real' >&2; exit 1 ;; esac
 (
   cd "$COMPOSE/bootstrap"
   go run . -validate-access -edge-container "${COMPOSE_PROJECT_NAME:-auriga-m2}-edge" "${ACCESS_ARGS[@]}"
 )
-mkdir -p "$VAR/enrollment" "$VAR/join"
-
-# Keep build metadata and public raw proofs outside the installation until the
-# bootstrap receipt has accepted its original materials and exact inputs.
-PREPARE_TMP="$(mktemp -d)"
-PROOF_TMP="$PREPARE_TMP/proofs"
-trap 'rm -rf -- "$PREPARE_TMP"' EXIT
-
-echo "==> start local registry if needed"
-bash "$COMPOSE/scripts/compose.sh" bootstrap-registry
-sleep 2
-
-FIXTURE_ARGS=()
-case "$FIXTURE" in
-  fake)
-    echo "==> build and push fake-dsh"
-    docker build --platform=linux/amd64 --provenance=false --sbom=false -t 127.0.0.1:5000/auriga/fake-dsh:e2e "$COMPOSE/fake-dsh"
-    docker push 127.0.0.1:5000/auriga/fake-dsh:e2e
-    DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' 127.0.0.1:5000/auriga/fake-dsh:e2e)"
-    ;;
-  real)
-    echo "==> build and push pinned real DSH (S4 inputs)"
-    node "$COMPOSE/scripts/build-real-dsh.mjs" --metadata-out "$PREPARE_TMP/real-dsh.json"
-    # The full build metadata includes a file inventory larger than bootstrap's proof limit.
-    DIGEST="$(node -e '
-      const fs = require("node:fs");
-      const { image, dshVersion } = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      fs.writeFileSync(process.argv[2], JSON.stringify({ image, dshVersion }) + "\n");
-      process.stdout.write(image);
-    ' "$PREPARE_TMP/real-dsh.json" "$PREPARE_TMP/real-dsh-release-input.json")"
-    FIXTURE_ARGS=(-real-dsh-metadata "$PREPARE_TMP/real-dsh-release-input.json")
-    ;;
-  *) echo "DSH_FIXTURE must be fake or real" >&2; exit 1 ;;
-esac
-echo "image digest: $DIGEST"
-
-# Public raw registry bytes are collected outside the installation. Existing
-# installations are validated by bootstrap before any material can be changed.
-node "$COMPOSE/scripts/collect-runtime-proofs.mjs" "$DIGEST" "$PROOF_TMP"
-echo "==> bootstrap materials"
+mkdir -p "$VAR/enrollment"
 OBSERVER_ARGS=()
 if [ "${AURIGA_M2_HEARTBEAT_OBSERVER:-0}" = 1 ]; then
   OBSERVER_ARGS=(-heartbeat-observer)
 fi
 (
   cd "$COMPOSE/bootstrap"
-  go run . -out "$VAR" -image "$DIGEST" -fixture "$FIXTURE" -runtime-proofs "$PROOF_TMP" \
-    -edge-container "${COMPOSE_PROJECT_NAME:-auriga-m2}-edge" "${FIXTURE_ARGS[@]}" "${OBSERVER_ARGS[@]}" "${ACCESS_ARGS[@]}"
+  go run . -out "$VAR" -edge-container "${COMPOSE_PROJECT_NAME:-auriga-m2}-edge" \
+    "${OBSERVER_ARGS[@]}" "${ACCESS_ARGS[@]}"
 )
-
-if [ "$FIXTURE" = real ]; then
-  mv -fT -- "$PREPARE_TMP/real-dsh.json" "$VAR/real-dsh.json"
-fi
-rm -rf -- "$PREPARE_TMP"
-trap - EXIT
-
-# Bootstrap strictly validates and preserves the two private Java keys.
-CA_SHA="$(tr -d '\n' < "$VAR/ca-sha256.txt")"
 
 # Write a private new inode and atomically replace the run file; never follow an
 # existing compose.env symlink or truncate another file through it.
@@ -91,7 +41,6 @@ trap 'rm -f -- "$COMPOSE_ENV_TMP"' EXIT
 cat "$VAR/iam-installation/compose.keys" > "$COMPOSE_ENV_TMP"
 printf 'AURIGA_OPS_NOTIFICATION_KEY=%s\n' "$(cat "$VAR/iam-installation/ops.key")" >> "$COMPOSE_ENV_TMP"
 cat >> "$COMPOSE_ENV_TMP" <<EOF
-AURIGA_AGENT_CA_SHA256=$CA_SHA
 AURIGA_PANEL_UID=$(stat -c '%u' "$VAR/panel-signing.key")
 AURIGA_PANEL_GID=$(stat -c '%g' "$VAR/panel-signing.key")
 EOF
@@ -99,11 +48,9 @@ cat "$VAR/access.env" >> "$COMPOSE_ENV_TMP"
 mv -fT -- "$COMPOSE_ENV_TMP" "$VAR/compose.env"
 trap - EXIT
 
-# Empty join token until e2e writes it (agent waits).
-: > "$VAR/join/token"
 # Platform (root) needs CA/workspace private keys; edge runs as distroless nonroot and must
 # traverse pki/ and read edge.key + identity-signing-keys.json from the bind mount.
-chmod 755 "$VAR/pki" "$VAR/templates" || true
+chmod 755 "$VAR/pki"
 chmod 600 "$VAR/pki/ca.key" "$VAR/pki/workspace.key" || true
 # Dedicated IAM HTTP-hop key: owner (runner/health probe) + distroless edge group.
 # This changes only this run's generated file, never host trust or global ACLs.
@@ -149,7 +96,7 @@ fi
 chmod 644 "$VAR/pki/"*.crt "$VAR/pki/edge.key" \
   "$VAR/identity-signing-keys.json" "$VAR/identity-keys.json" \
   "$VAR/edge.config.json" || true
-chmod 777 "$VAR/enrollment" "$VAR/join" || true
+chmod 777 "$VAR/enrollment"
 
 if [ -e "$VAR/panel" ] || [ -L "$VAR/panel" ]; then
   [ -d "$VAR/panel" ] && [ ! -L "$VAR/panel" ] || { echo 'invalid panel output directory' >&2; exit 1; }

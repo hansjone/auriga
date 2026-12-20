@@ -32,8 +32,6 @@ func TestComposeDirectHTTPSCLI(t *testing.T) {
 	if b, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, b)
 	}
-	proofs, image := runtimeProofFixture(t, "real")
-	metadata := realFixtureMetadata(t, image)
 	for _, mode := range []string{"domain", "ip"} {
 		t.Run(mode, func(t *testing.T) {
 			a := customAccess(mode)
@@ -86,7 +84,7 @@ func TestComposeDirectHTTPSCLI(t *testing.T) {
 			if err := os.Chmod(out, 0755); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"-out", out, "-access-file", input, "-edge-container", "public-test-edge", "-image", image, "-fixture", "real", "-runtime-proofs", proofs, "-real-dsh-metadata", metadata, "-https-cert-file", certFile, "-https-key-file", keyFile}
+			args := []string{"-out", out, "-access-file", input, "-edge-container", "public-test-edge", "-https-cert-file", certFile, "-https-key-file", keyFile}
 			for i := 0; i < 2; i++ {
 				if b, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
 					t.Fatalf("HTTPS generation/reentry: %v %s", err, b)
@@ -215,7 +213,7 @@ func TestComposeDirectHTTPSCLI(t *testing.T) {
 				t.Fatal(err)
 			}
 			browserDigest := browser.Digest()
-			legacy := sha256.Sum256(append(accessJSON, []byte(fmt.Sprintf("\nnetwork-wss-v2-https\n%s\nreal\nfalse\ntrue\n%s", image, browserDigest))...))
+			legacy := sha256.Sum256(append(accessJSON, []byte(fmt.Sprintf("\nnetwork-wss-v2-https\nplatform-only\nfalse\ntrue\n%s", browserDigest))...))
 			browser.Clear()
 			if err := os.WriteFile(receipt, append([]byte(fmt.Sprintf("%x", legacy)), sealed[64:]...), 0600); err != nil {
 				t.Fatal(err)
@@ -228,7 +226,7 @@ func TestComposeDirectHTTPSCLI(t *testing.T) {
 				t.Fatal("old receipt repaired")
 			}
 			for _, oldRecipe := range []string{"network-wss-v3-https-native-client-litellm-ui-v2", "network-wss-v4-managed-device", "network-wss-v3-https-bifrost", "network-wss-v6-https-native-client-managed-device-panel-bifrost"} {
-				oldInput := sha256.Sum256(append(append([]byte{}, accessJSON...), []byte(fmt.Sprintf("\n%s\n%s\nreal\nfalse\ntrue\n%s\n%s", oldRecipe, image, browserDigest, "legacy-relay-ui"))...))
+				oldInput := sha256.Sum256(append(append([]byte{}, accessJSON...), []byte(fmt.Sprintf("\n%s\nplatform-only\nfalse\ntrue\n%s\n%s", oldRecipe, browserDigest, "legacy-relay-ui"))...))
 				if err := os.WriteFile(receipt, append([]byte(fmt.Sprintf("%x", oldInput)), sealed[64:]...), 0600); err != nil {
 					t.Fatal(err)
 				}

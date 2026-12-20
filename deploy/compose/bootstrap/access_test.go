@@ -176,23 +176,22 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 	}
 }
 
-func TestAgentUsesOnlySharedAccessFile(t *testing.T) {
+func TestPlatformStartsWithoutClients(t *testing.T) {
 	raw, err := os.ReadFile("../docker-compose.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	start := strings.Index(text, "  agent:")
-	if start < 0 {
-		t.Fatal("agent service absent")
+	for _, service := range []string{"platform", "edge"} {
+		_, section, ok := strings.Cut(text, "\n  "+service+":\n")
+		section, _, _ = strings.Cut(section, "\n\n")
+		if !ok || !strings.Contains(section, "./var/access.json:/etc/auriga/access.json:ro") {
+			t.Errorf("missing shared read-only access file on %s", service)
+		}
 	}
-	agent := text[start:]
-	if !strings.Contains(agent, "AURIGA_DEPLOYMENT_ACCESS_FILE: /etc/auriga/access.json") || !strings.Contains(agent, "./var/access.json:/etc/auriga/access.json:ro") {
-		t.Fatal("agent did not mount the shared read-only file")
-	}
-	for _, key := range []string{"AURIGA_AGENT_INSTANCE_PLATFORM_URL", "AURIGA_AGENT_INSTANCE_PARENT_DOMAIN", "AURIGA_AGENT_DOCKER_EDGE_CONTAINER"} {
-		if strings.Contains(agent, key) {
-			t.Fatalf("legacy agent input remains: %s", key)
+	for _, obsolete := range []string{"\n  agent:", "\n  registry:", "AURIGA_AGENT_", "/etc/auriga/templates", "/etc/auriga/runtime-keys", "AURIGA_M2_DATA_ROOT", "AURIGA_WORKSPACE_TEMPLATES_DIRECTORY", "AURIGA_WORKSPACE_ARTIFACT_KEYS_DIRECTORY"} {
+		if strings.Contains(text, obsolete) {
+			t.Errorf("platform still depends on client provisioning: %s", obsolete)
 		}
 	}
 }

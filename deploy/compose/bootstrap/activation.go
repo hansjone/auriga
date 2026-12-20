@@ -51,7 +51,7 @@ func activationBase(out, expectedReceipt, expectedIdentity string) (deploymentco
 	if _, _, reuse, err := existingIdentityMaterials(out, lines[0]); err != nil || !reuse {
 		return empty, fmt.Errorf("activation base seal invalid")
 	}
-	set, err := composeMaterialSet(out, true)
+	set, err := composeMaterialSet(out)
 	if err != nil {
 		return empty, err
 	}

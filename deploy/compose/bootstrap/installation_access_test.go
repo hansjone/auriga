@@ -26,8 +26,6 @@ func TestPublicAccessCLI(t *testing.T) {
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, output)
 	}
-	proofRoot, image := runtimeProofFixture(t, "real")
-	metadata := realFixtureMetadata(t, image)
 	for _, mode := range []string{"domain", "ip"} {
 		t.Run(mode, func(t *testing.T) {
 			a := customAccess(mode)
@@ -39,8 +37,8 @@ func TestPublicAccessCLI(t *testing.T) {
 			if err := os.WriteFile(input, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"-access-file", input, "-edge-container", "public-test-edge", "-image", image, "-out", out, "-fixture", "real", "-runtime-proofs", proofRoot, "-heartbeat-observer"}
-			if output, err := exec.Command(binary, append(args, "-real-dsh-metadata", metadata)...).CombinedOutput(); err != nil {
+			args := []string{"-access-file", input, "-edge-container", "public-test-edge", "-out", out, "-heartbeat-observer"}
+			if output, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
 				t.Fatalf("bootstrap: %v: %s", err, output)
 			}
 			got, err := os.ReadFile(filepath.Join(out, "access.json"))
@@ -79,7 +77,7 @@ func TestPublicAccessCLI(t *testing.T) {
 			}
 			wholeBefore := installationSnapshot(t, out)
 			if output, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
-				t.Fatalf("repeat without first-install metadata: %v: %s", err, output)
+				t.Fatalf("repeat platform initialization: %v: %s", err, output)
 			}
 			after, err := os.ReadFile(filepath.Join(out, "iam-installation", "edge.secret"))
 			if err != nil || !bytes.Equal(before, after) {
@@ -122,17 +120,13 @@ func TestPublicAccessCLI(t *testing.T) {
 					})
 				}
 			}
-			for _, failure := range []string{"image", "fixture", "observer", "access", "damaged public", "missing public", "missing private", "missing receipt", "damaged private", "old WSS receipt"} {
+			for _, failure := range []string{"observer", "access", "damaged public", "missing public", "missing private", "missing receipt", "damaged private", "old WSS receipt"} {
 				t.Run("repeat rejects/"+failure, func(t *testing.T) {
 					badArgs := append([]string{}, args...)
 					changed := ""
 					var restore []byte
 					var fileMode os.FileMode
 					switch failure {
-					case "image":
-						badArgs[5] = "127.0.0.1:5000/auriga/real-dsh@sha256:" + strings.Repeat("b", 64)
-					case "fixture":
-						badArgs[9] = "fake"
 					case "observer":
 						badArgs = badArgs[:len(badArgs)-1]
 					case "access":
@@ -172,7 +166,7 @@ func TestPublicAccessCLI(t *testing.T) {
 						if strings.HasPrefix(failure, "missing") {
 							err = os.Remove(changed)
 						} else if failure == "old WSS receipt" {
-							old := sha256.Sum256(append(append([]byte{}, raw...), []byte(fmt.Sprintf("\nnetwork-harden1-platform-dir\n%s\nreal\ntrue\ntrue", image))...))
+							old := sha256.Sum256(append(append([]byte{}, raw...), []byte("\nnetwork-harden1-platform-dir")...))
 							legacy := fmt.Sprintf("%x%s", old, restore[strings.IndexByte(string(restore), '\n'):])
 							err = os.WriteFile(changed, []byte(legacy), fileMode)
 						} else {
@@ -242,7 +236,7 @@ func TestPublicAccessCLI(t *testing.T) {
 			if err := os.WriteFile(input, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			output, err := exec.Command(binary, "-access-file", input, "-edge-container", "public-test-edge", "-image", image, "-out", out).CombinedOutput()
+			output, err := exec.Command(binary, "-access-file", input, "-edge-container", "public-test-edge", "-out", out).CombinedOutput()
 			if err == nil || !strings.Contains(string(output), "compose access:") {
 				t.Fatalf("invalid input accepted or wrong failure: %v: %s", err, output)
 			}
@@ -293,9 +287,9 @@ func TestPartialInstallationCLI(t *testing.T) {
 	if output, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, output)
 	}
-	cases := []string{"fake-template", "real-template", "unknown-template", "template-subdirectory", "templates-file", "unknown-pki"}
+	cases := []string{"pki-subdirectory", "pki-file", "unknown-pki", "unknown-network"}
 	if runtime.GOOS == "linux" {
-		cases = append(cases, "templates-empty-directory-symlink", "pki-empty-directory-symlink")
+		cases = append(cases, "network-empty-directory-symlink", "pki-empty-directory-symlink")
 	}
 	for _, name := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -304,40 +298,32 @@ func TestPartialInstallationCLI(t *testing.T) {
 			if err := os.MkdirAll(out, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			fixture := "fake"
-			dir := filepath.Join(out, "templates")
+			dir := filepath.Join(out, "pki")
 			switch name {
-			case "templates-empty-directory-symlink", "pki-empty-directory-symlink":
+			case "network-empty-directory-symlink", "pki-empty-directory-symlink":
 				external := filepath.Join(caseRoot, "external")
 				if err := os.Mkdir(external, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if name == "pki-empty-directory-symlink" {
-					dir = filepath.Join(out, "pki")
+				if name == "network-empty-directory-symlink" {
+					dir = filepath.Join(out, "network")
 				}
 				if err := os.Symlink(external, dir); err != nil {
 					t.Fatal(err)
 				}
-			case "templates-file":
+			case "pki-file":
 				if err := os.WriteFile(dir, []byte("retained"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			default:
-				if name == "unknown-pki" {
-					dir = filepath.Join(out, "pki")
+				if name == "unknown-network" {
+					dir = filepath.Join(out, "network")
 				}
 				if err := os.MkdirAll(dir, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				file := "fake-dsh.pb"
-				if name == "real-template" {
-					file = "real-dsh.pb"
-					fixture = "real"
-				}
-				if name == "unknown-template" || name == "unknown-pki" {
-					file = "unknown.material"
-				}
-				if name == "template-subdirectory" {
+				file := "unknown.material"
+				if name == "pki-subdirectory" {
 					if err := os.Mkdir(filepath.Join(dir, "unknown"), 0o700); err != nil {
 						t.Fatal(err)
 					}
@@ -346,8 +332,7 @@ func TestPartialInstallationCLI(t *testing.T) {
 				}
 			}
 			before := safeInstallationFiles(t, caseRoot)
-			image := "127.0.0.1:5000/auriga/real-dsh@sha256:" + strings.Repeat("a", 64)
-			output, err := exec.Command(binary, "-out", out, "-fixture", fixture, "-image", image).CombinedOutput()
+			output, err := exec.Command(binary, "-out", out).CombinedOutput()
 			if err == nil {
 				t.Errorf("partial installation accepted: %s", output)
 			}
