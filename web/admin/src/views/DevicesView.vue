@@ -31,23 +31,19 @@ type Endpoint = AdminDevice;
 const typeFilter = ref('');
 const versionFilter = ref('');
 const UNREPORTED_VERSION = '__unreported__';
-const types = ['field', 'managed', 'system', 'client'] as const;
+const types = ['field', 'system', 'client'] as const;
 const typeLabel = (kind?: string) =>
   t(
-    kind === 'managed'
-      ? 'devicesManaged'
-      : kind === 'system'
-        ? 'devicesSystem'
-        : kind === 'client'
-          ? 'devicesClient'
-          : 'devicesField',
+    kind === 'system'
+      ? 'devicesSystem'
+      : kind === 'client'
+        ? 'devicesClient'
+        : 'devicesField',
   );
 const name = (row: Endpoint) => row.name || typeLabel(row.endpointType);
 const subtitle = (row: Endpoint) =>
-  row.instanceId
-    ? row.instanceId.slice(0, 8) + '…' + row.instanceId.slice(-6)
-    : row.platform ||
-      (isField(row) ? t('devicesUnknown') : typeLabel(row.endpointType));
+  row.platform ||
+  (isField(row) ? t('devicesUnknown') : typeLabel(row.endpointType));
 const versionText = (row: Endpoint) => {
   const version = row.clientVersion?.trim();
   if (version) return version;
@@ -92,8 +88,7 @@ const {
     const row = await devicesApi.get(device.id, true);
     if (
       row.id !== device.id ||
-      (row.endpointType ?? 'field') !== (device.endpointType ?? 'field') ||
-      row.instanceId !== device.instanceId
+      (row.endpointType ?? 'field') !== (device.endpointType ?? 'field')
     ) {
       throw new ApiError({
         status: 409,
@@ -455,16 +450,6 @@ onMounted(() => void load());
           </dd>
           <dt>{{ t('devicesType') }}</dt>
           <dd>{{ typeLabel(selected.endpointType) }}</dd>
-          <template v-if="selected.instanceId">
-            <dt>{{ t('devicesInstanceId') }}</dt>
-            <dd>
-              <AdminCopyableId
-                :value="selected.instanceId"
-                :copy-label="t('devicesCopy')"
-                :copied-label="t('devicesCopied')"
-              />
-            </dd>
-          </template>
           <template v-if="isField(selected)">
             <dt>{{ t('devicesPlatform') }}</dt>
             <dd>{{ selected.platform || t('devicesUnknown') }}</dd>

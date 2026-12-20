@@ -21,7 +21,6 @@ public final class SessionManager implements Sessions {
   private final Clock clock;
   private final EventPublisher events;
   private final AuditLogger audit;
-  private java.util.function.Predicate<ObjectNode> managedValidator = row -> false;
   private java.util.function.Predicate<ObjectNode> uacValidator =
       row -> !row.has("uacCredentialId") && !row.has("uacSessionBinding");
   private java.util.function.BiFunction<ObjectNode, String, java.util.function.Consumer<Boolean>>
@@ -44,10 +43,6 @@ public final class SessionManager implements Sessions {
       java.util.function.Predicate<ObjectNode> unavailable) {
     this.uacUnavailable = Objects.requireNonNull(unavailable);
     this.uacValidator = Objects.requireNonNull(validator);
-  }
-
-  public void managedValidator(java.util.function.Predicate<ObjectNode> validator) {
-    managedValidator = Objects.requireNonNull(validator);
   }
 
   public SessionManager(
@@ -214,9 +209,7 @@ public final class SessionManager implements Sessions {
       clearInvalid(row);
       return null;
     }
-    return !row.has("managedInstance") && row.path("audience").asString().equals(audience)
-        ? row
-        : null;
+    return row.path("audience").asString().equals(audience) ? row : null;
   }
 
   public ObjectNode activeById(String id) {
@@ -237,13 +230,16 @@ public final class SessionManager implements Sessions {
     kv.delete(row.path("cookieHash").asString());
   }
 
+  // Retired instance sessions cannot be treated as member sessions.
+  static boolean userSession(ObjectNode row) {
+    return !"managed_device".equals(row.path("kind").asString())
+        && !row.has("managedInstance")
+        && !row.has("managedVersion");
+  }
+
   public List<ObjectNode> userSessions(String account) {
     return store.all("session").stream()
-        .filter(
-            row ->
-                account.equals(row.path("accountId").asString())
-                    && !"managed_device".equals(row.path("kind").asString())
-                    && !row.has("managedInstance"))
+        .filter(row -> account.equals(row.path("accountId").asString()) && userSession(row))
         .toList();
   }
 
@@ -282,7 +278,7 @@ public final class SessionManager implements Sessions {
         || row.path("revoked").asBoolean()
         || !clock.instant().isBefore(Instant.parse(row.path("expiresAt").asString()))
         || !clock.instant().isBefore(Instant.parse(row.path(idleField).asString()))) return false;
-    if (row.has("managedInstance") && !managedValidator.test(row)) return false;
+    if (!userSession(row)) return false;
     ObjectNode account = store.get("account", row.path("accountId").asString(), false);
     return account != null && account.path("status").asString().equals("active");
   }
@@ -334,7 +330,7 @@ public final class SessionManager implements Sessions {
           for (ObjectNode candidate : store.all("session"))
             if (candidate.path("accountId").asString().equals(accountId)) {
               ObjectNode row = store.byId("session", candidate.path("id").asString(), true);
-              if (row.has("managedInstance") || !valid(row)) continue;
+              if (!valid(row)) continue;
               row.put("accessTokenExpiresAt", Instant.EPOCH.toString());
               store.save("session", row);
               cache(row);

@@ -362,6 +362,12 @@ class IamFlowTest {
             .startsWith("https://portal.example.com/device?user_code="));
     assertEquals(
         tokens.issuer() + "/oauth2/token", oauth.metadata().path("token_endpoint").asString());
+    assertFalse(
+        oauth
+            .metadata()
+            .path("grant_types_supported")
+            .toString()
+            .contains("urn:auriga:params:oauth:grant-type:managed-device"));
   }
 
   @Test
@@ -380,11 +386,16 @@ class IamFlowTest {
                 tenant,
                 () ->
                     tokens
-                        .managedDevice(
-                            tenant,
-                            UUID.randomUUID().toString(),
-                            UUID.randomUUID(),
-                            clock.instant().plusSeconds(300),
+                        .standardDevice(
+                            new DeviceAccessAuthority.Identity(
+                                tenant.toString(),
+                                UUID.randomUUID().toString(),
+                                UUID.randomUUID().toString(),
+                                clock.instant().plusSeconds(300)),
+                            Json.object("authTime", clock.instant().toString()),
+                            "auriga",
+                            "auriga.connect",
+                            java.util.Set.of("auriga.connect.collab.use"),
                             "member")
                         .accessToken());
     String alias = links.call(request, issue::get);

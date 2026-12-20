@@ -26,7 +26,7 @@ public final class DeviceAccessAuthority {
     return store.tx(
         () -> {
           var row = store.get("device", device, false);
-          return row != null
+          return memberDevice(row)
               && StandardDevices.MODE.equals(row.path("authorizationMode").asString());
         });
   }
@@ -102,7 +102,7 @@ public final class DeviceAccessAuthority {
     return store.tx(
         () -> {
           ObjectNode initial = store.get("device", device, false);
-          if (initial == null
+          if (!memberDevice(initial)
               || !initial.path("accountId").asString().equals(account)
               || !initial.has("sessionId")) return null;
           // Same order as refresh: backing session first, device second. Re-read after locks.
@@ -110,10 +110,11 @@ public final class DeviceAccessAuthority {
           ObjectNode session =
               business ? store.byId("session", sid, true) : sessions.activeById(sid);
           if (session == null
+              || !SessionManager.userSession(session)
               || !session.path("audience").asString().equals("portal")
               || !session.path("accountId").asString().equals(account)) return null;
           ObjectNode current = store.get("device", device, true);
-          if (current == null
+          if (!memberDevice(current)
               || current.path("revoked").asBoolean()
               || !UacSessions.boundTo(current, session)
               || !current.path("accountId").asString().equals(account)
@@ -139,45 +140,16 @@ public final class DeviceAccessAuthority {
 
   record CredentialSnapshot(Identity identity, String session) {}
 
-  Optional<UUID> installationInstance(String tenant, String account, String device) {
-    return store.tx(
-        () -> {
-          if (credential(tenant, account, device) == null) throw forbidden();
-          var row = store.get("device", device, false);
-          if (row == null) throw forbidden();
-          boolean managed = "managed".equals(row.path("deviceType").asString());
-          var session = store.byId("session", row.path("sessionId").asString(), false);
-          boolean managedSession =
-              session != null
-                  && ("managed_device".equals(session.path("kind").asString())
-                      || session.has("managedInstance")
-                      || session.has("managedVersion"));
-          if (!managed
-              && !managedSession
-              && !row.has("managedInstance")
-              && !row.has("managedVersion")) return Optional.empty();
+  static boolean memberDevice(ObjectNode row) {
+    return row != null
+        && !"managed".equals(row.path("deviceType").asString())
+        && !row.has("managedInstance")
+        && !row.has("managedVersion");
+  }
 
-          String instance = row.path("managedInstance").asString();
-          long version = row.path("managedVersion").asLong();
-          if (!managed
-              || !managedSession
-              || !"managed_device".equals(session.path("kind").asString())
-              || !uuid(instance)
-              || version < 1
-              || !device.equals(row.path("deviceId").asString())
-              || !instance.equals(session.path("managedInstance").asString())
-              || version != session.path("managedVersion").asLong()) throw forbidden();
-          // credential() has checked the backing session against the live Workspace binding.
-          // Match the current IAM lineage too, without taking the rotation lock after the session.
-          var lineage = store.get("managed_device", instance, false);
-          if (lineage == null
-              || lineage.path("revoked").asBoolean()
-              || !account.equals(lineage.path("owner").asString())
-              || !device.equals(lineage.path("device").asString())
-              || !lineage.path("expiresAt").equals(session.path("expiresAt"))
-              || version != lineage.path("version").asLong()) throw forbidden();
-          return Optional.of(UUID.fromString(instance));
-        });
+  Optional<UUID> installationInstance(String tenant, String account, String device) {
+    if (credential(tenant, account, device) == null) throw forbidden();
+    return Optional.empty();
   }
 
   boolean desktopSessionActive(String tenant, String account, String device) {
@@ -187,17 +159,12 @@ public final class DeviceAccessAuthority {
           if (snapshot == null) return false;
           var row = store.get("device", device, false);
           var source = store.byId("session", snapshot.session(), false);
-          if (row == null
+          if (!memberDevice(row)
               || source == null
+              || !SessionManager.userSession(source)
               || !"dsh_connect".equals(row.path("kind").asString())
               || !Set.of(StandardDevices.MODE, "native_tx")
                   .contains(row.path("authorizationMode").asString())
-              || row.has("managedInstance")
-              || row.has("managedVersion")
-              || "managed".equals(row.path("deviceType").asString())
-              || "managed_device".equals(source.path("kind").asString())
-              || source.has("managedInstance")
-              || source.has("managedVersion")
               || !source.path("providerId").equals(row.path("providerId"))) return false;
           var provider = store.get("idp_provider", source.path("providerId").asString(), false);
           return provider != null && provider.path("enabled").asBoolean();

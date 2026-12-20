@@ -62,17 +62,14 @@ public class IamAdminDevices {
         });
   }
 
-  // The current managed lineage owns the endpoint. Rotated credentials are history,
-  // not extra installations.
   private static final String ENDPOINTS =
       """
       WITH endpoints AS (
         SELECT d.tenant_id, d.id, d.data->>'accountId' AS owner, d.data->>'name' AS name,
-               CASE WHEN m.id IS NOT NULL THEN 'managed'
-                    WHEN d.data->>'kind'='dsh_connect' AND d.data->>'scope'='auriga.connect'
+               CASE WHEN d.data->>'kind'='dsh_connect' AND d.data->>'scope'='auriga.connect'
                       THEN 'field' ELSE 'client' END AS kind,
-               m.lookup_key AS instance, n.node,
-               (d.data->>'revoked'='true' OR m.data->>'revoked'='true') IS TRUE AS inactive,
+               n.node,
+               (d.data->>'revoked'='true') IS TRUE AS inactive,
                COALESCE(n.revoked,false) AS retired, n.installation_key IS NOT NULL AS retained,
                d.data->>'authorizationMode' AS mode, d.data->>'platform' AS platform,
                d.data->>'clientVersion' AS version, d.data->>'createdAt' AS created,
@@ -80,13 +77,10 @@ public class IamAdminDevices {
         FROM iam.device d
         LEFT JOIN iam.network_node n ON n.tenant_id=d.tenant_id AND n.device_id=d.id
           AND n.account_id::text=d.data->>'accountId'
-        LEFT JOIN iam.managed_device m ON m.tenant_id=d.tenant_id
-          AND d.data->>'deviceType'='managed' AND m.lookup_key=d.data->>'managedInstance'
-          AND m.data->>'device'=d.id::text AND m.data->>'owner'=d.data->>'accountId'
-          AND m.data->>'version'=d.data->>'managedVersion'
         WHERE d.tenant_id=? AND d.data->>'scope' ~ '(^| )auriga[.]connect( |$)'
-          AND (m.id IS NOT NULL OR (COALESCE(d.data->>'deviceType','')<>'managed'
-            AND (n.node IS NOT NULL OR (d.data->>'kind'='dsh_connect' AND d.data->>'scope'='auriga.connect'))))
+          AND d.data->>'deviceType' IS DISTINCT FROM 'managed'
+          AND d.data->'managedInstance' IS NULL AND d.data->'managedVersion' IS NULL
+          AND (n.node IS NOT NULL OR (d.data->>'kind'='dsh_connect' AND d.data->>'scope'='auriga.connect'))
       )
       """;
 
@@ -118,7 +112,7 @@ public class IamAdminDevices {
                       "memberName",
                       member == null ? account : member,
                       "name",
-                      "managed".equals(kind) ? "Managed DSH" : name == null ? "DSH" : name,
+                      name == null ? "DSH" : name,
                       "endpointType",
                       kind,
                       "status",
@@ -127,7 +121,6 @@ public class IamAdminDevices {
                       "unknown",
                       "accessMode",
                       "native_tx".equals(mode) || "manual".equals(mode) ? mode : "unknown");
-              if (rs.getString("instance") != null) row.put("instanceId", rs.getString("instance"));
               if ("field".equals(kind)) {
                 if (rs.getString("platform") != null) row.put("platform", rs.getString("platform"));
                 if (rs.getString("version") != null)
@@ -219,7 +212,7 @@ public class IamAdminDevices {
 
   private boolean field(ObjectNode d) {
     return "dsh_connect".equals(d.path("kind").asString())
-        && !"managed".equals(d.path("deviceType").asString())
+        && DeviceAccessAuthority.memberDevice(d)
         && "auriga.connect".equals(d.path("scope").asString());
   }
 

@@ -400,12 +400,10 @@ describe('field terminals page', () => {
   });
 });
 describe('unified message network', () => {
-  const managed = {
+  const connected = {
     ...device,
-    id: 'cloud',
-    endpointType: 'managed' as const,
-    instanceId: 'instance-1',
-    name: 'Managed DSH',
+    id: 'endpoint',
+    name: 'DSH',
     online: 'online' as const,
     systemAddress: 'aur1:1.22.0',
   };
@@ -429,16 +427,16 @@ describe('unified message network', () => {
     );
   });
 
-  it.each(['managed', 'system', 'client'] as const)(
+  it.each(['system', 'client'] as const)(
     'does not allow terminal revocation for %s',
     async (endpointType) => {
-      const endpoint = { ...managed, endpointType, status: 'revoked' as const };
+      const endpoint = {
+        ...connected,
+        endpointType,
+        status: 'revoked' as const,
+      };
       vi.spyOn(adminApi, 'membership').mockResolvedValue({
-        permissions: [
-          'iam.network.manage',
-          'workspace.instances.read',
-          'workspace.instances.admin',
-        ],
+        permissions: ['iam.network.manage'],
       } as never);
       const reads = vi.spyOn(apiClient, 'get');
       const del = vi.spyOn(apiClient, 'delete');
@@ -446,6 +444,7 @@ describe('unified message network', () => {
       vi.spyOn(devicesApi, 'get').mockResolvedValue(endpoint);
       const view = page();
       await flushPromises();
+      expect(view.text()).not.toContain('云端托管');
       await view.find('.el-table__row').trigger('click');
       await flushPromises();
       expect(

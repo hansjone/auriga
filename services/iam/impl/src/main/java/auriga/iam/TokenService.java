@@ -12,7 +12,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 public final class TokenService
     implements InternalTokenIssuer, auriga.iam.api.CredentialMetadataSource {
-  /** Max platform/AI access JWT and managed-model verification lease; capped by backing expiry. */
+  /** Max platform/AI access JWT lifetime; capped by backing expiry. */
   static final long ACCESS_TTL_SECONDS = Duration.ofDays(3).toSeconds();
 
   /** Installation/service JWT TTL; publishers still refresh periodically for rotation. */
@@ -351,37 +351,6 @@ public final class TokenService
     claims.set("perms", Json.MAPPER.valueToTree(granted.stream().sorted().toList()));
     if (session.has("uacSessionBinding"))
       claims.set("uacSessionBinding", session.path("uacSessionBinding"));
-    return new IssuedToken(signAccess(claims), expiry);
-  }
-
-  IssuedToken managedDevice(
-      UUID tenant, String owner, UUID device, Instant expiresAt, String memberType) {
-    return managedDevice(
-        tenant, owner, device, expiresAt, memberType, Set.of("auriga.connect.collab.use"));
-  }
-
-  IssuedToken managedDevice(
-      UUID tenant,
-      String owner,
-      UUID device,
-      Instant expiresAt,
-      String memberType,
-      Set<String> effective) {
-    ObjectNode claims = base(tenant, owner, "auriga", "device", "device");
-    claims.put("did", device.toString());
-    claims.put("scope", "auriga.connect");
-    claims.put("mtyp", memberType);
-    // The managed model credential remains separate from the platform credential.
-    var granted = new HashSet<>(effective);
-    granted.removeIf(
-        p ->
-            allowedPermission(p, "device")
-                && !Set.of("auriga.connect.collab.use", "auriga.connect.resources.use")
-                    .contains(p));
-    claims.set(
-        "perms", Json.MAPPER.valueToTree(devicePermissions(granted).stream().sorted().toList()));
-    Instant expiry = clampAccessExpiry(clock.instant().plusSeconds(ACCESS_TTL_SECONDS), expiresAt);
-    claims.put("exp", expiry.getEpochSecond());
     return new IssuedToken(signAccess(claims), expiry);
   }
 

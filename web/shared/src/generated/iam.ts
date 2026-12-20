@@ -1957,9 +1957,7 @@ export interface components {
       lastHeartbeatAt?: string;
       revokedAt?: string;
       /** @enum {string} */
-      endpointType?: 'field' | 'managed' | 'system' | 'client';
-      /** Format: uuid */
-      instanceId?: string;
+      endpointType?: 'field' | 'system' | 'client';
       networkNode?: string;
       systemAddress?: string;
       /** @enum {string} */
@@ -3785,7 +3783,7 @@ export interface operations {
   listAdminDevices: {
     parameters: {
       query?: {
-        /** @description Include current managed instances and registered system and client endpoints for network management */
+        /** @description Include registered system and client endpoints for network management */
         network?: boolean;
         member?: string;
         online?: 'unknown' | 'online' | 'offline';
@@ -3813,7 +3811,7 @@ export interface operations {
   getAdminDevice: {
     parameters: {
       query?: {
-        /** @description Include current managed instances and registered system and client endpoints for network management */
+        /** @description Include registered system and client endpoints for network management */
         network?: boolean;
       };
       header?: never;
