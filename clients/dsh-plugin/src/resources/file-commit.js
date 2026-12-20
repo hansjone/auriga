@@ -108,6 +108,7 @@ export function commitMoves(moves) {
                 : 'EIO';
       throw Object.assign(new Error('resource durable replacement failed'), {
         code,
+        ...(Number.isInteger(win32) ? { win32 } : {}),
       });
     }
     return;

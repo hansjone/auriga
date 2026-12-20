@@ -120,3 +120,77 @@ test('reconnect does not initiate local proof admission without a resident platf
   assert.equal(proofs, 0);
   assert.equal(f.opened.length, 0);
 });
+
+test('refresh failure logs structured failureKind, refreshStep, httpStatus and transportCode', async (t) => {
+  const f = fixture();
+  t.after(() => f.broker.close());
+  await login(f);
+  const cases = [
+    {
+      error: Object.assign(new Error('bad gateway'), {
+        status: 502,
+        code: 'common.unavailable',
+      }),
+      expected: {
+        refreshStep: 'token_refresh',
+        failureKind: 'http_error',
+        httpStatus: 502,
+        code: 'common.unavailable',
+      },
+    },
+    {
+      error: Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('unable to verify'), {
+          code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+        }),
+      }),
+      expected: {
+        refreshStep: 'token_refresh',
+        failureKind: 'tls_error',
+        transportCode: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      },
+    },
+    {
+      error: Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('connect refused'), {
+          code: 'ECONNREFUSED',
+        }),
+      }),
+      expected: {
+        refreshStep: 'token_refresh',
+        failureKind: 'network_error',
+        transportCode: 'ECONNREFUSED',
+      },
+    },
+    {
+      error: Object.assign(new Error('The operation timed out'), {
+        name: 'TimeoutError',
+      }),
+      expected: {
+        refreshStep: 'token_refresh',
+        failureKind: 'timeout',
+        transportCode: 'TIMEOUT_ERR',
+      },
+    },
+  ];
+  for (const { error, expected } of cases) {
+    f.logs.length = 0;
+    f.platform.refresh = async () => {
+      throw error;
+    };
+    const reply = await f.broker.command(command(f.broker, 'reconnect'), OWNER);
+    assert.equal(reply.snapshot.state, 'unreachable');
+    const event = f.logs.find(
+      (entry) =>
+        entry.stage === 'session_revalidate' && entry.result === 'failure',
+    );
+    assert.ok(event, 'expected session_revalidate failure diagnostic event');
+    assert.equal(event.chain, 'revalidation');
+    assert.equal(event.refreshStep, expected.refreshStep);
+    assert.equal(event.failureKind, expected.failureKind);
+    assert.equal(event.httpStatus, expected.httpStatus);
+    assert.equal(event.code, expected.code);
+    assert.equal(event.transportCode, expected.transportCode);
+    assert.equal(typeof event.durationMs, 'number');
+  }
+});

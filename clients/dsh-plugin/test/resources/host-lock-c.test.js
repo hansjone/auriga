@@ -213,6 +213,32 @@ test('acquireHostLock still refuses live, unexpired, fresh-orphan, and same-boot
   });
 });
 
+test('acquireHostLock cleans empty host.lock.d when owner persistence fails before landing', (t) => {
+  const home = realpathSync.native(
+    mkdtempSync(join(tmpdir(), 'auriga-clock-c-cleanup-')),
+  );
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const lockDir = join(home, 'auriga', 'guardian', 'host.lock.d');
+  const cyclic = {};
+  cyclic.self = cyclic;
+  assert.throws(
+    () =>
+      acquireHostLock(home, 'C', () => ({
+        bootId: /** @type {any} */ (cyclic),
+        monotonicMillis: 1000,
+      })),
+    /lock owner persistence failed; empty lock directory cleaned/,
+  );
+  assert.equal(existsSync(lockDir), false);
+  const lock = acquireHostLock(home, 'C', () => ({
+    bootId: '2026-12-06T00:00:00.0000000Z',
+    monotonicMillis: 1000,
+  }));
+  assert.ok(existsSync(join(lockDir, 'owner.json')));
+  lock.release();
+  assert.equal(existsSync(lockDir), false);
+});
+
 test(
   'Windows durably creates and replaces JSON with long Unicode paths',
   { skip: process.platform !== 'win32' },

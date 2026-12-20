@@ -33,6 +33,7 @@ const transportFailureCodes = new Set([
   'UND_ERR_DESTROYED',
   'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_SOCKET',
+  'ERR_TLS_HANDSHAKE_TIMEOUT',
 ]);
 
 const deterministicTlsCodes = new Set([
@@ -40,8 +41,96 @@ const deterministicTlsCodes = new Set([
   'DEPTH_ZERO_SELF_SIGNED_CERT',
   'SELF_SIGNED_CERT_IN_CHAIN',
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
   'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
 ]);
+
+const timeoutTransportCodes = new Set([
+  'ETIMEDOUT',
+  'TIMEOUT_ERR',
+  'ERR_TLS_HANDSHAKE_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+]);
+
+function classifyRefreshFailure(error, step) {
+  const queue = [error];
+  const seen = new Set();
+  let httpStatus;
+  let code;
+  let transportCode;
+  let correlationId;
+  let sawFetchFailure = false;
+  let sawProxyHint = false;
+  for (let i = 0; i < queue.length && seen.size < 16; i++) {
+    const failure = queue[i];
+    if (!failure || typeof failure !== 'object' || seen.has(failure)) continue;
+    seen.add(failure);
+    if (
+      httpStatus === undefined &&
+      Number.isInteger(failure.status) &&
+      failure.status >= 100 &&
+      failure.status <= 599
+    )
+      httpStatus = failure.status;
+    if (
+      !correlationId &&
+      typeof failure.correlationId === 'string' &&
+      /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
+        failure.correlationId,
+      )
+    )
+      correlationId = failure.correlationId;
+    if (typeof failure.code === 'string') {
+      if (!code && /^[a-z][a-z0-9_.-]{0,127}$/.test(failure.code))
+        code = failure.code;
+      else if (!transportCode && /^[A-Z][A-Z0-9_]{1,63}$/.test(failure.code))
+        transportCode = failure.code;
+    }
+    if (!transportCode) {
+      if (failure.name === 'TimeoutError') transportCode = 'TIMEOUT_ERR';
+      else if (failure.name === 'AbortError') transportCode = 'ABORT_ERR';
+    }
+    const msg = String(failure.message ?? '');
+    if (failure instanceof TypeError && /fetch failed/i.test(msg))
+      sawFetchFailure = true;
+    if (/proxy/i.test(msg)) sawProxyHint = true;
+    if (failure.cause) queue.push(failure.cause);
+    if (Array.isArray(failure.errors)) {
+      for (const nested of failure.errors) queue.push(nested);
+    }
+  }
+  let failureKind = 'unknown';
+  if (
+    step === 'flush_rotation' ||
+    step === 'checkpoint_rotation' ||
+    step === 'save_vault'
+  ) {
+    failureKind = 'vault_error';
+  } else if (httpStatus !== undefined) {
+    failureKind = 'http_error';
+  } else if (transportCode && timeoutTransportCodes.has(transportCode)) {
+    failureKind = 'timeout';
+  } else if (
+    transportCode &&
+    (deterministicTlsCodes.has(transportCode) ||
+      /(?:CERT|TLS|SSL)/.test(transportCode))
+  ) {
+    failureKind = 'tls_error';
+  } else if (transportCode === 'ERR_PROXY_CONNECTION_FAILED' || sawProxyHint) {
+    failureKind = 'proxy_error';
+  } else if (
+    (transportCode && transportFailureCodes.has(transportCode)) ||
+    sawFetchFailure
+  ) {
+    failureKind = 'network_error';
+  } else if (step === 'validate_tokens') {
+    failureKind = 'credential_invalid';
+  }
+  return { failureKind, httpStatus, code, transportCode, correlationId };
+}
 
 function transientHealthFailure(error) {
   // Fetch can wrap transport errors in cause chains or AggregateError.errors
@@ -1664,10 +1753,13 @@ export class Broker extends EventEmitter {
         return linkGraceVersion !== this.linkGraceVersion;
       };
       const linkAtStart = this.linkHealth;
+      const startedMono = this.mono();
+      let step = 'token_refresh';
       let next;
       let saveAttempted = false;
       try {
         if (this.uncommittedRotation === old) {
+          step = 'flush_rotation';
           saveAttempted = true;
           await this.flushRotation();
           if (generation !== this.generation || this.closed)
@@ -1681,6 +1773,7 @@ export class Broker extends EventEmitter {
           this.mono() >= this.tokenMonoUntil - refreshMargin ||
           this.state === 'unreachable' ||
           this.state === 'reauth_required';
+        step = 'token_refresh';
         next = refresh
           ? await this.platform.refresh(old.refresh_token, old.client_id)
           : old;
@@ -1690,6 +1783,7 @@ export class Broker extends EventEmitter {
           return { rotated: false, generation };
         }
         if (next !== old) {
+          step = 'checkpoint_rotation';
           saveAttempted = true;
           await this.checkpointRotation(old, next);
         }
@@ -1698,6 +1792,7 @@ export class Broker extends EventEmitter {
             toRevoke = next;
           return { rotated: false, generation };
         }
+        step = 'validate_tokens';
         const verified = await this.validateTokens(next, this.claims);
         // An unchanged credential deadline must not gain monotonic lifetime
         // when a no-rotation probe follows a backward wall-clock jump.
@@ -1723,6 +1818,7 @@ export class Broker extends EventEmitter {
         this.record.tokens = next;
         this.record.tokensIssuer = issuer;
         if (needsSave) {
+          step = 'save_vault';
           saveAttempted = true;
           await this.save();
         }
@@ -1749,6 +1845,24 @@ export class Broker extends EventEmitter {
       } catch (error) {
         if (generation !== this.generation || this.closed)
           return { rotated: false, generation };
+        const classified = classifyRefreshFailure(error, step);
+        this.log({
+          stage: 'session_revalidate',
+          phase: 'end',
+          result: 'failure',
+          chain: 'revalidation',
+          refreshStep: step,
+          failureKind: classified.failureKind,
+          ...(classified.httpStatus !== undefined
+            ? { httpStatus: classified.httpStatus }
+            : {}),
+          ...(classified.code ? { code: classified.code } : {}),
+          ...(classified.transportCode
+            ? { transportCode: classified.transportCode }
+            : {}),
+          durationMs: Math.max(0, Math.floor(this.mono() - startedMono)),
+          correlationId: classified.correlationId ?? randomUUID(),
+        });
         if (credentialRejected(error)) {
           this.advanceGeneration();
           delete this.record.tokens;
