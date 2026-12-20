@@ -420,6 +420,26 @@ function withHostLockGate(parent, fn) {
   }
 }
 
+/** @param {unknown} error */
+function formatPersistenceCause(error) {
+  /** @type {string[]} */
+  const parts = [];
+  let cur = error;
+  for (let depth = 0; depth < 3 && cur && typeof cur === 'object'; depth++) {
+    const anyCur = /** @type {any} */ (cur);
+    if (typeof anyCur.code === 'string' && anyCur.code) parts.push(anyCur.code);
+    if (Number.isInteger(anyCur.win32)) parts.push(`win32=${anyCur.win32}`);
+    if (
+      typeof anyCur.message === 'string' &&
+      anyCur.message &&
+      !parts.includes(anyCur.message)
+    )
+      parts.push(anyCur.message.slice(0, 120));
+    cur = anyCur.cause;
+  }
+  return parts.length ? `: ${parts.join(' / ')}` : '';
+}
+
 /** @param {string} dataHome @param {'C'} [role] @param {typeof hostTime} [time] */
 export function acquireHostLock(dataHome, role = 'C', time = hostTime) {
   assertLocalPath(dataHome);
@@ -474,8 +494,26 @@ export function acquireHostLock(dataHome, role = 'C', time = hostTime) {
     try {
       durableJson(join(lock, 'owner.json'), owner);
     } catch (error) {
+      // Still under withHostLockGate and we just created `lock`. If owner.json
+      // never landed and the directory is empty, clean up the empty dir so
+      // retries do not self-block for 60s waiting for orphan reclaim.
+      let cleaned = false;
+      try {
+        if (
+          !existsSync(join(lock, 'owner.json')) &&
+          readdirSync(lock).length === 0
+        ) {
+          rmdirSync(lock);
+          cleaned = true;
+        }
+      } catch {
+        // Non-empty or removal failed: retain for guardian recovery.
+      }
+      const detail = formatPersistenceCause(error);
       throw new Error(
-        'lock owner persistence failed; retained for guardian recovery',
+        cleaned
+          ? `lock owner persistence failed; empty lock directory cleaned${detail}`
+          : `lock owner persistence failed; retained for guardian recovery${detail}`,
         { cause: error },
       );
     }

@@ -620,6 +620,23 @@ export function reclaimStaleHostLock(dataHome, time = hostTime) {
   );
 }
 
+function formatPersistenceCause(error) {
+  const parts = [];
+  let cur = error;
+  for (let depth = 0; depth < 3 && cur && typeof cur === 'object'; depth++) {
+    if (typeof cur.code === 'string' && cur.code) parts.push(cur.code);
+    if (Number.isInteger(cur.win32)) parts.push(`win32=${cur.win32}`);
+    if (
+      typeof cur.message === 'string' &&
+      cur.message &&
+      !parts.includes(cur.message)
+    )
+      parts.push(cur.message.slice(0, 120));
+    cur = cur.cause;
+  }
+  return parts.length ? `: ${parts.join(' / ')}` : '';
+}
+
 export function acquireHostLock(dataHome, role = 'E', time = hostTime) {
   assertLocalPath(dataHome);
   const parent = join(dataHome, 'auriga', 'guardian');
@@ -655,8 +672,23 @@ export function acquireHostLock(dataHome, role = 'E', time = hostTime) {
     try {
       durableJson(join(lock, 'owner.json'), owner);
     } catch (error) {
+      let cleaned = false;
+      try {
+        if (
+          !existsSync(join(lock, 'owner.json')) &&
+          readdirSync(lock).length === 0
+        ) {
+          rmdirSync(lock);
+          cleaned = true;
+        }
+      } catch {
+        // Non-empty or removal failed: retain for guardian recovery.
+      }
+      const detail = formatPersistenceCause(error);
       throw new Error(
-        'lock owner persistence failed; retained for guardian recovery',
+        cleaned
+          ? `lock owner persistence failed; empty lock directory cleaned${detail}`
+          : `lock owner persistence failed; retained for guardian recovery${detail}`,
         { cause: error },
       );
     }

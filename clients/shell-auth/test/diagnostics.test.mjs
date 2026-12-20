@@ -43,6 +43,41 @@ test('recursive secret and personal data are absent from positive diagnostic pro
     handshakeReject: 'pid_not_controlled',
   });
   assert.deepEqual(redact({ handshakeReject: secret }), {});
+  assert.deepEqual(
+    redact({
+      stage: 'session_revalidate',
+      result: 'failure',
+      refreshStep: 'token_refresh',
+      failureKind: 'tls_error',
+      transportCode: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      httpStatus: 502,
+      code: 'common.unavailable',
+    }),
+    {
+      stage: 'session_revalidate',
+      result: 'failure',
+      refreshStep: 'token_refresh',
+      failureKind: 'tls_error',
+      transportCode: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+      httpStatus: 502,
+      code: 'common.unavailable',
+    },
+  );
+  assert.deepEqual(
+    redact({
+      stage: 'shell_identity_keepalive',
+      result: 'degraded',
+      failures: 2,
+      refreshStep: secret,
+      failureKind: secret,
+      transportCode: secret,
+    }),
+    {
+      stage: 'shell_identity_keepalive',
+      result: 'degraded',
+      failures: 2,
+    },
+  );
 });
 test(
   'installed export creates independently readable ZIP, checks hashes and reports missing sources',

@@ -106,9 +106,13 @@ export function commitMoves(moves) {
               : win32 === 2 || win32 === 3
                 ? 'ENOENT'
                 : 'EIO';
-      throw Object.assign(new Error('resource durable replacement failed'), {
-        code,
-      });
+      throw Object.assign(
+        new Error('resource durable replacement failed', { cause: error }),
+        {
+          code,
+          ...(win32 !== undefined ? { win32 } : {}),
+        },
+      );
     }
     return;
   }
