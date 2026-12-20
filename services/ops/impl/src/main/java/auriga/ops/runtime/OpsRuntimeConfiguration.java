@@ -1,4 +1,4 @@
-package auriga.ops.upgrade;
+package auriga.ops.runtime;
 
 import auriga.common.security.*;
 import java.nio.file.Path;
@@ -16,7 +16,7 @@ import org.springframework.security.web.SecurityFilterChain;
  * Optional installation control bridge, routed through the existing authenticated workspace
  * upstream.
  */
-@Configuration(value = "opsUpgradeRuntimeConfiguration", proxyBeanMethods = false)
+@Configuration(value = "opsWorkerConfiguration", proxyBeanMethods = false)
 @ConditionalOnExpression("${auriga.ops.runtime.enabled:false}")
 public class OpsRuntimeConfiguration {
   @Bean
@@ -25,16 +25,16 @@ public class OpsRuntimeConfiguration {
   }
 
   @Bean
-  OpsUpgradeService opsUpgradeService(OpsRuntimeStore store, Environment env) {
-    return new OpsUpgradeService(
+  OpsRuntimeService opsRuntimeService(OpsRuntimeStore store, Environment env) {
+    return new OpsRuntimeService(
         store,
         UUID.fromString(env.getRequiredProperty("auriga.ops.runtime.tenant-id")),
         Clock.systemUTC());
   }
 
   @Bean
-  auriga.ops.backup.OpsBackupService opsBackupService(OpsUpgradeService upgrades) {
-    return new auriga.ops.backup.OpsBackupService(upgrades);
+  auriga.ops.backup.OpsBackupService opsBackupService(OpsRuntimeService operations) {
+    return new auriga.ops.backup.OpsBackupService(operations);
   }
 
   @Bean

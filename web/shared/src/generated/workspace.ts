@@ -572,16 +572,16 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/admin/ops/upgrades': {
+  '/admin/ops/inventory': {
     parameters: {
       query?: never;
       header?: never;
       path?: never;
       cookie?: never;
     };
-    get: operations['getOpsUpgrades'];
+    get: operations['getOpsInventory'];
     put?: never;
-    post: operations['registerOpsUpgrade'];
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -1768,7 +1768,7 @@ export interface components {
        */
       filePolicy: 'archive-and-reset';
     };
-    OpsUpgradeInventory: {
+    OpsInventory: {
       /** Format: date-time */
       reportedAt: string;
       items: {
@@ -1779,30 +1779,8 @@ export interface components {
         version: string;
       }[];
     };
-    OpsUpgradeTarget: {
-      id: string;
-      label: string;
-      image: string;
-    };
-    OpsUpgradeItem: {
-      id: string;
-      targetId: string;
-      actor?: string;
-      key?: string;
-      status: string;
-      createdAt: string;
-      startedAt?: string;
-      finishedAt?: string;
-      reason?: string;
-      exitCode?: number;
-    };
-    OpsUpgradeStatus: {
-      inventory: components['schemas']['OpsUpgradeInventory'] | null;
-      available: components['schemas']['OpsUpgradeTarget'][];
-      requests: components['schemas']['OpsUpgradeItem'][];
-    };
-    OpsUpgradeInput: {
-      targetId: string;
+    OpsInventoryStatus: {
+      inventory: components['schemas']['OpsInventory'] | null;
     };
     /** @description Retention days times 24 must be at least intervalHours; minimumSuccesses must not exceed retentionCount. Automatic cleanup keeps at least the latest minimumSuccesses successful backups (default one), even if expired. Explicit manual deletion is a separate administrator action. */
     OpsBackupPlanInput: {
@@ -1858,7 +1836,7 @@ export interface components {
     OpsBackupStatus: {
       plan: components['schemas']['OpsBackupPlan'];
       items: components['schemas']['OpsBackupItem'][];
-      worker: components['schemas']['OpsUpgradeInventory'] | null;
+      worker: components['schemas']['OpsInventory'] | null;
       alerts?: string[];
       audit?: components['schemas']['OpsBackupAudit'][];
     };
@@ -3783,7 +3761,7 @@ export interface operations {
       };
     };
   };
-  getOpsUpgrades: {
+  getOpsInventory: {
     parameters: {
       query?: never;
       header?: never;
@@ -3798,33 +3776,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['OpsUpgradeStatus'];
-        };
-      };
-    };
-  };
-  registerOpsUpgrade: {
-    parameters: {
-      query?: never;
-      header: {
-        'Idempotency-Key': string;
-      };
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['OpsUpgradeInput'];
-      };
-    };
-    responses: {
-      /** @description Success */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['OpsUpgradeItem'];
+          'application/json': components['schemas']['OpsInventoryStatus'];
         };
       };
     };

@@ -1,4 +1,4 @@
-package auriga.ops.upgrade;
+package auriga.ops.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -27,6 +27,6 @@ class OpsRuntimeAssemblyTest {
         beans.getBeanDefinition("opsRuntimeConfiguration").getBeanClassName());
     assertEquals(
         OpsRuntimeConfiguration.class.getName(),
-        beans.getBeanDefinition("opsUpgradeRuntimeConfiguration").getBeanClassName());
+        beans.getBeanDefinition("opsWorkerConfiguration").getBeanClassName());
   }
 }

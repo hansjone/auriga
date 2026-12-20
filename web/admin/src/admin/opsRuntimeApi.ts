@@ -1,13 +1,15 @@
 import { apiClient } from '../api';
 import type { components } from './runtimeContract';
 type S = components['schemas'];
-export type OpsUpgrades = S['OpsUpgradeStatus'];
+export type OpsInventoryStatus = S['OpsInventoryStatus'];
 export type OpsBackups = S['OpsBackupStatus'];
 export type OpsPlan = S['OpsBackupPlanInput'];
 const base = '/api/workspace/v1/admin/ops';
 export const opsRuntimeApi = {
-  upgrades: () =>
-    apiClient.get<OpsUpgrades>(`${base}/upgrades`, { cache: 'no-store' }),
+  inventory: () =>
+    apiClient.get<OpsInventoryStatus>(`${base}/inventory`, {
+      cache: 'no-store',
+    }),
   backups: () =>
     apiClient.get<OpsBackups>(`${base}/backups`, { cache: 'no-store' }),
   plan: (value: OpsPlan, signal: AbortSignal) =>

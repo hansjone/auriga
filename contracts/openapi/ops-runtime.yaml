@@ -5,9 +5,7 @@ info:
   license:
     name: AGPL-3.0-only
     identifier: AGPL-3.0-only
-  description: Installation-local deployment receipts and PG backups. Administrators
-    in the configured installation tenant only. Upgrade execution stays in the host
-    deployment worker. No restore endpoint.
+  description: Read-only service inventory and database backups for the installation tenant.
 servers:
 - url: /api/workspace/v1
 security:
@@ -15,48 +13,20 @@ security:
 tags:
 - name: ops-runtime
 paths:
-  /admin/ops/upgrades:
+  /admin/ops/inventory:
     get:
       tags:
       - ops-runtime
-      operationId: getOpsUpgrades
+      operationId: getOpsInventory
       x-admin-only: true
-      x-permission: ops.upgrades.read
+      x-permission: ops.inventory.read
       responses:
         '200':
           description: Success
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/OpsUpgradeStatus'
-    post:
-      tags:
-      - ops-runtime
-      operationId: registerOpsUpgrade
-      x-admin-only: true
-      x-permission: ops.upgrades.write
-      responses:
-        '200':
-          description: Success
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/OpsUpgradeItem'
-      x-step-up-required: true
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/OpsUpgradeInput'
-      parameters:
-      - &id001
-        in: header
-        name: Idempotency-Key
-        required: true
-        schema:
-          type: string
-          pattern: ^[A-Za-z0-9_-]{16,100}$
+                $ref: '#/components/schemas/OpsInventoryStatus'
   /admin/ops/backups:
     get:
       tags:
@@ -86,7 +56,12 @@ paths:
                 $ref: '#/components/schemas/OpsBackupItem'
       x-step-up-required: true
       parameters:
-      - *id001
+      - in: header
+        name: Idempotency-Key
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{16,100}$
   /admin/ops/backups/plan:
     put:
       tags:
@@ -181,56 +156,7 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
-    OpsUpgradeInput:
-      type: object
-      properties:
-        targetId:
-          type: string
-          pattern: ^[A-Za-z0-9._-]{1,80}$
-      required:
-      - targetId
-    OpsUpgradeTarget:
-      type: object
-      properties:
-        id:
-          type: string
-        label:
-          type: string
-        image:
-          type: string
-      required:
-      - id
-      - label
-      - image
-    OpsUpgradeItem:
-      type: object
-      properties:
-        id:
-          type: string
-        targetId:
-          type: string
-        actor:
-          type: string
-        key:
-          type: string
-        status:
-          type: string
-        createdAt:
-          type: string
-        startedAt:
-          type: string
-        finishedAt:
-          type: string
-        reason:
-          type: string
-        exitCode:
-          type: integer
-      required:
-      - id
-      - targetId
-      - status
-      - createdAt
-    OpsUpgradeInventory:
+    OpsInventory:
       type: object
       properties:
         reportedAt:
@@ -260,25 +186,15 @@ components:
       required:
       - reportedAt
       - items
-    OpsUpgradeStatus:
+    OpsInventoryStatus:
       type: object
       properties:
         inventory:
           oneOf:
-          - $ref: '#/components/schemas/OpsUpgradeInventory'
+          - $ref: '#/components/schemas/OpsInventory'
           - type: 'null'
-        available:
-          type: array
-          items:
-            $ref: '#/components/schemas/OpsUpgradeTarget'
-        requests:
-          type: array
-          items:
-            $ref: '#/components/schemas/OpsUpgradeItem'
       required:
       - inventory
-      - available
-      - requests
     OpsBackupPlanInput:
       type: object
       properties:
@@ -390,7 +306,7 @@ components:
             $ref: '#/components/schemas/OpsBackupItem'
         worker:
           oneOf:
-          - $ref: '#/components/schemas/OpsUpgradeInventory'
+          - $ref: '#/components/schemas/OpsInventory'
           - type: 'null'
         alerts:
           type: array

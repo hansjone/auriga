@@ -100,16 +100,29 @@ class ReviewRegressionTest(unittest.TestCase):
             self.assertEqual('queued', state['backups'][0]['status'])
             self.assertEqual([], state['tickets'])
 
-    def test_upgrade_timeout_terminates_process_group_before_kill(self):
+    def test_backup_timeout_terminates_process_group_before_kill(self):
         import signal
         import subprocess
         from unittest.mock import Mock, call
         process = Mock(pid=12345)
-        process.wait.side_effect = [subprocess.TimeoutExpired('sh',900), subprocess.TimeoutExpired('sh',150), 0]
-        settings = {'nasRoot':'/approved', 'targets':{'approved':{'bundle':'/approved/bundle','image':'example.com/runtime@sha256:'+'a'*64}}}
-        with patch.object(worker.subprocess,'Popen',return_value=process), patch.object(worker.os,'killpg') as kill:
-            self.assertEqual('deployment_outcome_unknown',worker.upgrade(settings,{'targetId':'approved'})['reason'])
-        self.assertEqual([call(12345,signal.SIGTERM),call(12345,signal.SIGKILL)],kill.call_args_list)
+        process.wait.side_effect = [subprocess.TimeoutExpired('sh', 150), 0]
+        with patch.object(worker.os, 'killpg') as kill:
+            worker.stop(process)
+        self.assertEqual([call(12345, signal.SIGTERM), call(12345, signal.SIGKILL)], kill.call_args_list)
+        self.assertEqual([call(timeout=150), call(timeout=30)], process.wait.call_args_list)
+
+    def test_retired_upgrade_requests_cannot_launch_commands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            request = {'id': worker.uuid7(), 'targetId': 'approved', 'status': 'queued'}
+            worker.write(root, {'upgrades': [request]}, {})
+            with patch.object(worker, 'inventory', return_value={'items': []}), \
+                    patch.object(worker.subprocess, 'Popen') as launch, \
+                    patch.object(worker.subprocess, 'run') as run:
+                worker.tick(root, {'tenantId': worker.uuid7()})
+            launch.assert_not_called()
+            run.assert_not_called()
+            self.assertEqual({'items': []}, worker.read(root)['inventory'])
 
     def test_low_space_never_starts_database_command(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -134,7 +147,7 @@ class ReviewRegressionTest(unittest.TestCase):
             self.assertEqual(b'unchanged', outside.read_bytes())
 
     def test_null_env_container_does_not_break_inventory(self):
-        outputs = ['a', 'b', json.dumps([{'Id': 'a', 'Name': '/platform', 'Config': {'Image': 'actual'}, 'Image': 'id', 'State': {'Status': 'running'}}, {'Id': 'b', 'Config': {'Env': None}}])]
+        outputs = ['a', json.dumps([{'Name': '/platform', 'Config': {'Image': 'actual', 'Env': None, 'Labels': None}, 'Image': 'id', 'State': {'Status': 'running'}}])]
         with patch.object(worker.subprocess, 'run', side_effect=lambda *a, **k: type('R', (), {'stdout': outputs.pop(0)})()):
             self.assertEqual(1, len(worker.inventory({'compose': [], 'tenantId': 'tenant'})['items']))
 

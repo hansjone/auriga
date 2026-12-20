@@ -14,7 +14,7 @@ import { aiUsageApi } from '../src/admin/aiUsageApi';
 import AuditView from '../src/views/AuditView.vue';
 import AlertsView from '../src/views/ops/AlertsView.vue';
 import NotificationsView from '../src/views/ops/NotificationsView.vue';
-import UpgradesView from '../src/views/ops/UpgradesView.vue';
+import ServiceStatusView from '../src/views/ops/ServiceStatusView.vue';
 import BackupsView from '../src/views/ops/BackupsView.vue';
 
 afterEach(() => vi.restoreAllMocks());
@@ -73,8 +73,8 @@ describe('overview snapshots', () => {
       AuditView,
     );
     expect(
-      router.resolve('/ops/upgrades').matched.at(-1)?.components?.default,
-    ).toBe(UpgradesView);
+      router.resolve('/ops/inventory').matched.at(-1)?.components?.default,
+    ).toBe(ServiceStatusView);
     expect(
       router.resolve('/ops/backups').matched.at(-1)?.components?.default,
     ).toBe(BackupsView);

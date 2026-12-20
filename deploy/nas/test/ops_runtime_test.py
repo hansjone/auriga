@@ -20,14 +20,17 @@ class RuntimeWorkerTest(unittest.TestCase):
         probe.start()
         self.addCleanup(probe.stop)
 
-    def test_managed_instance_inventory_is_tenant_scoped_and_has_no_secrets(self):
-        tenant = '00000000-0000-0000-0000-000000000001'
-        def container(identifier, owner):
-            return {'Id': identifier, 'Name': '/' + identifier, 'Config': {'Image': 'example.com/runtime:actual', 'Env': ['AURIGA_TENANT_ID=' + owner, 'SECRET=never-return']}, 'Image': 'sha256:actual', 'State': {'Status': 'running'}}
-        outputs = ['platform\n', 'instance\nother\n', json.dumps([container('platform', ''), container('instance', tenant), container('other', 'other-tenant')])]
-        with patch.object(worker.subprocess, 'run', side_effect=lambda *args, **kwargs: type('Result', (), {'stdout': outputs.pop(0)})()):
-            result = worker.inventory({'compose': ['docker', 'compose'], 'tenantId': tenant})
-        self.assertEqual(['platform', 'instance'], [item['name'] for item in result['items']])
+    def test_inventory_only_inspects_the_configured_project_and_omits_secrets(self):
+        outputs = ['platform\n', json.dumps([{
+            'Id': 'platform', 'Name': '/platform', 'Image': 'sha256:actual',
+            'Config': {'Image': 'platform:1', 'Env': ['SECRET=never-return']},
+            'State': {'Status': 'running'},
+        }])]
+        with patch.object(worker.subprocess, 'run', side_effect=lambda *args, **kwargs: type('Result', (), {'stdout': outputs.pop(0)})()) as run:
+            result = worker.inventory({'compose': ['docker', 'compose'], 'tenantId': 'tenant'})
+        self.assertEqual([['docker', 'compose', 'ps', '-q'], ['docker', 'inspect', 'platform']],
+                         [call.args[0] for call in run.call_args_list])
+        self.assertEqual(['platform'], [item['name'] for item in result['items']])
         self.assertNotIn('never-return', json.dumps(result))
 
     @unittest.skipUnless(os.name == 'posix', 'POSIX host worker locks')
@@ -35,17 +38,25 @@ class RuntimeWorkerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             tenant = '00000000-0000-0000-0000-000000000001'
-            settings = {'tenantId': tenant, 'targets': {}}
-            worker.write(root, {'upgrades': [{'id': 'queued', 'targetId': 'gone', 'status': 'queued'}, {'id': 'interrupted', 'status': 'running'}]}, settings)
-            with patch.object(worker, 'inventory', return_value={'reportedAt': worker.stamp(), 'items': []}), patch.object(worker, 'upgrade', return_value={'status': 'succeeded', 'reason': 'deployment_committed'}) as execute:
+            settings = {'tenantId': tenant}
+            worker.write(root, {'backups': [
+                {'id': worker.uuid7(), 'status': 'queued', 'createdAt': worker.stamp()},
+                {'id': worker.uuid7(), 'status': 'running', 'createdAt': worker.stamp()},
+            ]}, settings)
+            with patch.object(worker, 'inventory', return_value={'reportedAt': worker.stamp(), 'items': []}), \
+                    patch.object(worker, 'cancel_dump', return_value=True) as cancel, \
+                    patch.object(worker, 'backup', return_value={'status': 'succeeded'}) as execute:
                 worker.tick(root, settings)
                 worker.tick(root, settings)
+            cancel.assert_called_once()
             execute.assert_called_once()
             state = worker.read(root)
             self.assertEqual(tenant, state['tenantId'])
-            self.assertEqual('succeeded', state['upgrades'][0]['status'])
-            self.assertEqual('worker_interrupted', state['upgrades'][1]['reason'])
-            self.assertIn('finishedAt', state['upgrades'][0])
+            self.assertEqual('succeeded', state['backups'][0]['status'])
+            self.assertEqual('worker_interrupted', state['backups'][1]['reason'])
+            self.assertIn('finishedAt', state['backups'][0])
+            self.assertNotIn('available', state)
+            self.assertNotIn('upgrades', state)
             with patch.object(worker, 'inventory', return_value={}):
                 with self.assertRaises(ValueError):
                     worker.tick(root, {'tenantId': '00000000-0000-0000-0000-000000000002'})
@@ -89,23 +100,6 @@ class RuntimeWorkerTest(unittest.TestCase):
         with patch.object(worker.subprocess, 'run', side_effect=run):
             inventory = worker.inventory({'compose': ['docker', 'compose']})
         self.assertEqual('sha256:actual-id', inventory['items'][0]['imageId'])
-
-    def test_rejects_unknown_upgrade_and_never_executes_browser_fields(self):
-        with patch.object(worker.subprocess, 'run') as run:
-            receipt = worker.upgrade({'targets': {}}, {'targetId': 'unapproved', 'command': 'bad'})
-        self.assertEqual('failed', receipt['status'])
-        run.assert_not_called()
-
-    def test_approved_upgrade_uses_fixed_deployer_and_reports_failure_or_unknown(self):
-        image = 'example.com/runtime@sha256:' + 'a' * 64
-        settings = {'nasRoot': '/approved/nas', 'targets': {'approved': {'bundle': '/approved/bundle', 'image': image}}}
-        with patch.object(worker.subprocess, 'Popen', return_value=type('Result', (), {'returncode': 73, 'wait': lambda self, **kwargs: None})()) as run:
-            receipt = worker.upgrade(settings, {'targetId': 'approved', 'command': 'ignored'})
-        self.assertEqual('deployment_failed', receipt['reason'])
-        self.assertEqual(['sh', '/approved/nas/scripts/runtime-upgrade.sh', '/approved/bundle', image], run.call_args.args[0])
-        with patch.object(worker.subprocess, 'Popen', side_effect=OSError('unavailable')):
-            receipt = worker.upgrade(settings, {'targetId': 'approved'})
-        self.assertEqual('deployment_outcome_unknown', receipt['reason'])
 
     def test_schedule_advances_and_avoids_duplicate_active_backup(self):
         state = {'plan': {'enabled': True, 'intervalHours': 24, 'nextAt': '2020-01-01T00:00:00Z'}, 'backups': []}

@@ -709,8 +709,8 @@ paths:
     $ref: 'shared-dsh.yaml#/paths/~1admin~1placement-switches~1{operationId}'
   /admin/ops/backups/{id}:
     $ref: 'ops-runtime.yaml#/paths/~1admin~1ops~1backups~1{id}'
-  /admin/ops/upgrades:
-    $ref: 'ops-runtime.yaml#/paths/~1admin~1ops~1upgrades'
+  /admin/ops/inventory:
+    $ref: 'ops-runtime.yaml#/paths/~1admin~1ops~1inventory'
   /admin/ops/backups:
     $ref: 'ops-runtime.yaml#/paths/~1admin~1ops~1backups'
   /admin/ops/backups/plan:

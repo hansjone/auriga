@@ -1,7 +1,7 @@
 package auriga.ops.backup;
 
 import auriga.common.security.*;
-import auriga.ops.upgrade.OpsUpgradeController;
+import auriga.ops.runtime.OpsInventoryController;
 import java.util.UUID;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.*;
@@ -23,7 +23,7 @@ public class OpsBackupController {
   @GetMapping
   @RequiresPermission("ops.backups.read")
   public ObjectNode status() {
-    return service.status(OpsUpgradeController.actor());
+    return service.status(OpsInventoryController.actor());
   }
 
   @PutMapping("/plan")
@@ -32,7 +32,7 @@ public class OpsBackupController {
   public ObjectNode plan(
       @jakarta.validation.Valid @RequestBody auriga.workspace.web.model.OpsBackupPlanInput body) {
     return service.configure(
-        OpsUpgradeController.actor(),
+        OpsInventoryController.actor(),
         body.getEnabled(),
         body.getIntervalHours(),
         body.getRevision(),
@@ -46,7 +46,7 @@ public class OpsBackupController {
   @RequiresPermission("ops.backups.write")
   @RequiresRecentStepUp
   public ObjectNode trigger(@RequestHeader("Idempotency-Key") String key) {
-    return service.trigger(OpsUpgradeController.actor(), key);
+    return service.trigger(OpsInventoryController.actor(), key);
   }
 
   @PostMapping("/{id}/tickets")
@@ -55,7 +55,7 @@ public class OpsBackupController {
   public ResponseEntity<ObjectNode> ticket(
       @PathVariable UUID id,
       @RequestHeader(value = "X-Auriga-CSRF", required = false) String csrf) {
-    ObjectNode response = service.ticket(OpsUpgradeController.actor(), id);
+    ObjectNode response = service.ticket(OpsInventoryController.actor(), id);
     response.put("csrf", csrf == null ? "" : csrf);
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
   }
@@ -65,20 +65,21 @@ public class OpsBackupController {
   @RequiresRecentStepUp
   public ResponseEntity<InputStreamResource> download(
       @PathVariable UUID id, @RequestParam("ticket") String ticket) {
-    String filename = service.filename(OpsUpgradeController.actor(), id);
+    String filename = service.filename(OpsInventoryController.actor(), id);
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
         .header("Content-Disposition", "attachment; filename=\"" + filename + "\"")
         .header("X-Content-Type-Options", "nosniff")
         .contentType(MediaType.APPLICATION_OCTET_STREAM)
-        .body(new InputStreamResource(service.download(OpsUpgradeController.actor(), id, ticket)));
+        .body(
+            new InputStreamResource(service.download(OpsInventoryController.actor(), id, ticket)));
   }
 
   @DeleteMapping("/{id}")
   @RequiresPermission("ops.backups.write")
   @RequiresRecentStepUp
   public ResponseEntity<Void> delete(@PathVariable UUID id) {
-    service.delete(OpsUpgradeController.actor(), id);
+    service.delete(OpsInventoryController.actor(), id);
     return ResponseEntity.accepted().build();
   }
 }

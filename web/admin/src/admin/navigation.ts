@@ -64,7 +64,7 @@ export const navigation = [
     icon: 'ops',
     children: [
       ['/ops/alerts', 'navAlerts'],
-      ['/ops/upgrades', 'navUpgrades'],
+      ['/ops/inventory', 'navServiceStatus'],
       ['/ops/desktop', 'desktopTitle'],
       ['/ops/backups', 'navBackups'],
       ['/ops/notifications', 'navNotifications'],

@@ -1,4 +1,4 @@
-package auriga.ops.upgrade;
+package auriga.ops.runtime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -47,7 +47,7 @@ class OpsRuntimeHttpTest {
   }
 
   @EnableAutoConfiguration
-  @Import({OpsRuntimeConfiguration.class, OpsUpgradeController.class, OpsBackupController.class})
+  @Import({OpsRuntimeConfiguration.class, OpsInventoryController.class, OpsBackupController.class})
   static class App {
     // Signature verification belongs to the shared decoder tests; keep real filters/advisors here.
     @Bean
@@ -71,8 +71,7 @@ class OpsRuntimeHttpTest {
                           "ops.backups.read",
                           "ops.backups.write",
                           "ops.backups.download",
-                          "ops.upgrades.read",
-                          "ops.upgrades.write"))
+                          "ops.inventory.read"))
               .claim(
                   "stepup_time",
                   Instant.now().minusSeconds(token.equals("stale") ? 601 : 0).getEpochSecond())
@@ -102,6 +101,21 @@ class OpsRuntimeHttpTest {
     try (var client = HttpClient.newHttpClient()) {
       return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
+  }
+
+  @Test
+  void onlyTenantAdministratorsCanReadInventory() throws Exception {
+    assertEquals(401, request("GET", "/inventory", null, null, null).statusCode());
+    for (String denied : List.of("portal", "other-tenant", "no-permission"))
+      assertEquals(403, request("GET", "/inventory", denied, null, null).statusCode());
+    var response = request("GET", "/inventory", "admin", null, null);
+    assertEquals(200, response.statusCode());
+    assertEquals(
+        OpsRuntimeStore.JSON.createObjectNode().putNull("inventory"),
+        OpsRuntimeStore.JSON.readTree(response.body()));
+    assertEquals(405, request("POST", "/inventory", "admin", "{}", null).statusCode());
+    assertEquals(
+        404, request("POST", "/upgrades", "admin", "{}", "request-key-00001").statusCode());
   }
 
   @Test

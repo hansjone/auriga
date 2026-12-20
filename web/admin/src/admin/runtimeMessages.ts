@@ -35,7 +35,7 @@ export const runtimeZh = {
   opsBackupConfirm: '确认触发 PG 备份？备份将消耗数据库和磁盘资源。',
   opsDownloadConfirm:
     '确认下载数据库归档？需近期验证，授权仅限本会话一次使用、60 秒有效。',
-  opsUpgrades: '服务状态',
+  opsServiceStatus: '服务状态',
   opsBackups: '备份与恢复',
   runtimeImages: '镜像',
   backupMissing:
@@ -93,7 +93,7 @@ export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
   opsDownloadConfirm:
     'Download the database archive? Recent verification is required. The grant is single-use, bound to this session, and expires in 60 seconds.',
 
-  opsUpgrades: 'Service status',
+  opsServiceStatus: 'Service status',
   opsBackups: 'Backup and restore',
   runtimeImages: 'Image',
   backupMissing:
