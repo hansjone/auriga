@@ -1528,14 +1528,7 @@ public class NetworkMailboxWireService {
   }
 
   static String bindingJson(NetworkAuthorityConnection c) {
-    if (!c.getSharedContextId().isEmpty())
-      return NetworkJson.canonical(
-          NetworkJson.object()
-              .put("transport", "shared_node_http")
-              .put("tenant", c.getTenantId())
-              .put("realm", c.getRealm())
-              .put("node", c.getNode())
-              .put("context_id", c.getSharedContextId()));
+    require(c.getSharedContextId().isEmpty(), NetworkErrors.UNAUTHORIZED);
     return NetworkJson.canonical(
         NetworkJson.object()
             .put("tenant", c.getTenantId())
@@ -1555,15 +1548,11 @@ public class NetworkMailboxWireService {
             .setTenantId(binding.path("tenant").asString())
             .setRealm(binding.path("realm").asString())
             .setNode(binding.path("node").asString());
-    if ("shared_node_http".equals(binding.path("transport").asString())) {
-      builder.setSharedContextId(binding.path("context_id").asString());
-    } else {
-      builder
-          .setIngress(binding.path("ingress").asString())
-          .setServerId(binding.path("server").asString())
-          .setClientId(binding.path("client").asString())
-          .setClientAccount(binding.path("account").asString());
-    }
+    builder
+        .setIngress(binding.path("ingress").asString())
+        .setServerId(binding.path("server").asString())
+        .setClientId(binding.path("client").asString())
+        .setClientAccount(binding.path("account").asString());
     var connection = builder.build();
     require(bindingJson(connection).equals(json), NetworkErrors.UNAUTHORIZED);
     NetworkAuthorityClient.binding(connection);

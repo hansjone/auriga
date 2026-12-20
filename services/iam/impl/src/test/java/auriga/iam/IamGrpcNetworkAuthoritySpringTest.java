@@ -35,17 +35,14 @@ class IamGrpcNetworkAuthoritySpringTest {
     }
 
     @Bean
-    IamGrpcNetworkAuthority service(
-        IamNetworkAuthority authority,
-        Clock clock,
-        org.springframework.beans.factory.ObjectProvider<SharedMessages> shared) {
+    IamGrpcNetworkAuthority service(IamNetworkAuthority authority, Clock clock) {
       var sources = mock(IamNetworkSourceAuthority.class);
       when(sources.authorizeDelivery(any()))
           .thenThrow(
               new auriga.common.error.AurigaException(
                   auriga.common.error.CommonErrors.UNAVAILABLE));
       return new IamRuntimeConfiguration()
-          .iamGrpcNetworkAuthority(authority, mock(IamGrpcSessions.class), clock, sources, shared);
+          .iamGrpcNetworkAuthority(authority, mock(IamGrpcSessions.class), clock, sources);
     }
 
     @Bean

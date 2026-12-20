@@ -17,22 +17,12 @@ public class IamGrpcNetworkAuthority
   private final IamNetworkAuthority authority;
   private final Clock clock;
   private final IamNetworkSourceAuthority sources;
-  private final SharedMessages shared;
 
   IamGrpcNetworkAuthority(
       IamNetworkAuthority authority, Clock clock, IamNetworkSourceAuthority sources) {
-    this(authority, clock, sources, null);
-  }
-
-  IamGrpcNetworkAuthority(
-      IamNetworkAuthority authority,
-      Clock clock,
-      IamNetworkSourceAuthority sources,
-      SharedMessages shared) {
     this.authority = authority;
     this.clock = clock;
     this.sources = sources;
-    this.shared = shared;
   }
 
   private static void collab() {
@@ -81,16 +71,6 @@ public class IamGrpcNetworkAuthority
               || request.getTargetNodes() < 0
               || request.getTargetLocals() < 0)
             throw new AurigaException(CommonErrors.VALIDATION_FAILED);
-          if (shared != null
-              && (shared.registered(request.getRealm(), request.getSourceNode())
-                  || operation != NetworkAuthority.Operation.CONNECT
-                      && shared.registered(request.getRealm(), request.getTargetNode()))) {
-            boolean allowed = shared.permits(request, authority.effectiveLimits());
-            return CheckNetworkResponse.newBuilder()
-                .setAllowed(allowed)
-                .setReason(allowed ? "allowed" : "network_denied")
-                .build();
-          }
           var result =
               authority.check(
                   new NetworkAuthority.Check(
@@ -120,10 +100,7 @@ public class IamGrpcNetworkAuthority
         () -> {
           positive(request.getRealm());
           positive(request.getNode());
-          boolean active =
-              shared != null && shared.registered(request.getRealm(), request.getNode())
-                  ? shared.active(request.getRealm(), request.getNode())
-                  : authority.active(request.getRealm(), request.getNode());
+          boolean active = authority.active(request.getRealm(), request.getNode());
           return NetworkAuthorityActiveResponse.newBuilder().setActive(active).build();
         });
   }
@@ -156,18 +133,6 @@ public class IamGrpcNetworkAuthority
     respond(
         observer,
         () -> {
-          if (shared != null && !request.getConnection().getSharedContextId().isEmpty()) {
-            if (!"0".equals(request.getLocal()))
-              throw new AurigaException(CommonErrors.VALIDATION_FAILED);
-            var target = shared.requireConnection(request.getConnection());
-            return ResolveNetworkTargetResponse.newBuilder()
-                .setAllowed(true)
-                .setConnection(request.getConnection())
-                .setTargetType("system")
-                .setLocal("0")
-                .setValidUntil(target.getExpiresAt())
-                .build();
-          }
           tenant(request.getConnection());
           if (!"0".equals(request.getLocal()))
             throw new AurigaException(CommonErrors.VALIDATION_FAILED);
@@ -243,11 +208,8 @@ public class IamGrpcNetworkAuthority
     respond(
         observer,
         () -> {
-          if (request.getConnection().getSharedContextId().isEmpty() || shared == null)
-            tenant(request.getConnection());
-          return shared == null
-              ? sources.authorizeDelivery(request)
-              : sources.authorizeDelivery(request, shared);
+          tenant(request.getConnection());
+          return sources.authorizeDelivery(request);
         });
   }
 
