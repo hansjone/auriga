@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyPluginEntry } from './runtime.mjs';
 import {
   findToolingTarball,
   installedTooling,
@@ -207,6 +208,39 @@ test('production recipe copies the verified offline tool into manifest scope, wh
   );
 });
 
+test('the installed cloud plugin loads by its public package entry', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'auriga-plugin-entry-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const [id, contents, error] of [
+    ['valid', "export const name = 'auriga-dsh'; export function apply() {}"],
+    [
+      'wrong',
+      "export const name = 'different'; export function apply() {}",
+      /entry is invalid/,
+    ],
+    ['missing', "export const name = 'auriga-dsh';", /entry is invalid/],
+    ['broken', "import './absent.mjs';", { code: 'ERR_MODULE_NOT_FOUND' }],
+  ]) {
+    const base = join(directory, id);
+    const plugin = join(base, 'node_modules/auriga-dsh');
+    mkdirSync(plugin, { recursive: true });
+    writeFileSync(
+      join(plugin, 'package.json'),
+      JSON.stringify({ main: './plugin.mjs' }),
+    );
+    writeFileSync(join(plugin, 'plugin.mjs'), contents);
+    if (error) await assert.rejects(verifyPluginEntry(base, plugin), error);
+    else await verifyPluginEntry(base, plugin);
+  }
+  await assert.rejects(
+    verifyPluginEntry(
+      join(directory, 'valid'),
+      join(directory, 'wrong/node_modules/auriga-dsh'),
+    ),
+    /outside the installed entry/,
+  );
+});
+
 test('full builds keep the pinned client and tools out of plugin updates', () => {
   const docker = readFileSync(join(recipe, 'Dockerfile'), 'utf8').replace(
     /\\\r?\n/g,
@@ -237,7 +271,11 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
   );
   assert.ok(runtime.includes('ENTRYPOINT ["node", "/opt/fixture/start.mjs"]'));
   const layers = runtime.split(/\r?\n/).filter((s) => /^(COPY|RUN) /.test(s));
-  assert.equal(layers.length, 4);
+  assert.equal(layers.length, 5);
+  assert.match(
+    runtime,
+    /USER 200000:200000\s+RUN --network=none node \/opt\/fixture\/runtime.mjs/,
+  );
   for (const [i, name] of ['dsh', 'auriga-tools'].entries()) {
     const dir = '/opt/' + name;
     const mount = i === 0 ? '/from-dsh' : '/from-tools';
@@ -251,6 +289,7 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
   assert.deepEqual(layers.slice(2), [
     'COPY --from=build /opt/auriga-dsh /opt/auriga-dsh',
     'COPY --from=build /opt/fixture /opt/fixture',
+    'RUN --network=none node /opt/fixture/runtime.mjs',
   ]);
 });
 

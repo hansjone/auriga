@@ -13,13 +13,13 @@
 
 完整构建使用 `../scripts/build-real-dsh.mjs` 和匹配的已签 Linux 开发套件。Docker 构建固定 Node 镜像，断网运行，使用已缓存的 Corepack、pnpm 11.28.6 和 workspace lock 离线构建面板。云端 DSH 直接加载 Auriga 插件，身份由入口和成员会话确定。桌面版继续独立构建和校验本地凭据代理。
 
-连接外网只发生在维护者准备固定输入时。现场缺缓存、签名、对应源码锁或实际镜像时明确失败，不回退到在线 npm/Corepack。运行镜像不带入 面板构建目录、编译依赖或 npm/pnpm 内容缓存。Corepack 的 pnpm 11.28.6 保留既有 workspace 构建用途，云端客户端按下文的固定路径和版本调用运行工具。
+连接外网只发生在维护者准备固定输入时。现场缺缓存、签名、对应源码锁或实际镜像时明确失败，不回退到在线 npm/Corepack。运行镜像不带入面板构建目录、编译依赖或 npm/pnpm 内容缓存。Corepack 的 pnpm 11.28.6 保留既有 workspace 构建用途，云端客户端按下文的固定路径和版本调用运行工具。
 
 固定 Node24.22.3 内的 Corepack0.36.0 使用 `install -g --cache-only` 时只导入缓存，不设置默认版本。toolchain 导入已验归档后，再用 `corepack install -g pnpm@11.28.6` 从该缓存激活精确构建版本，随后启用 shim 并核 `pnpm --version`。这一步保持 `COREPACK_ENABLE_NETWORK=0` 和 RUN 断网；缺缓存仍失败，不查询或采用 latest。仅导入缓存会让无项目目录下的裸 pnpm 命令尝试查询默认版本，不能据此判断归档未导入。
 
 ## 完整镜像的同锁开发输入
 
-现有 `deploy/offline/build.go` 负责 platform/edge/bifrost/operator，DSH 上游源码附件供只读参考；它没有另一个 DSH 冷构建实现。DSH 的权威入口仍是本目录 Dockerfile 与公开 `build-real-dsh.mjs`（compose prepare 也调用它），本批不更改服务端发布、签发或版本选择。
+平台安装和客户端镜像独立构建。平台的 Compose 准备脚本不构建 DSH。需要制作客户端镜像时，从仓库根目录单独调用 `deploy/compose/scripts/build-real-dsh.mjs`，它使用本目录的 Dockerfile。
 
 新增 `build.runtimeDependencies` 是固定四项 artifact，每项沿原 `{url,sha256}` 格式：`manifest`、`corepack`、`webCache`、`npmCache`，文件分别为 `runtime-dependencies.json`、`corepack.tgz`、`web-cache.tar.gz`、`npm-cache.tar.gz`。前两个归档直接复用现有 Web 输入原字节；npm cache 按当前 0.3.0-rc.3 和插件生产 lock 补齐，只封装 `_cacache`。系统依赖包和 SDK npm 缓存分别准备。
 
@@ -74,20 +74,20 @@ Linux 发行索引 `build.runtimeTooling` 填 `{ "url": "<原始TGZ绝对路径�
 
 构建器可能为 `FROM <仓库>@sha256:…` 重新向镜像仓库请求清单。即使本机已经有完整镜像，也要确认构建器能按摘要访问现场的 OCI 镜像仓库（例如 Gitea 的容器镜像库）。只有离线开发套件、仓库不可达时，使用上面的完整构建流程。已经导入的成品镜像仍可直接用于部署、升级和回退。
 
-先用原根验证上一份运行时签发包及实际镜像摘要，确认它是没有用户 home、现场配置或秘密的干净构建制品。将已验证的镜像固定为完整 digest，再从仓库根执行：
+核验上一份签发包、镜像来源和摘要，确认镜像不含用户主目录、现场配置或秘密。下面以本机回环仓库为例。从仓库根目录执行，替换完整摘要。
 
 ```sh
 node deploy/compose/scripts/build-real-dsh-incremental.mjs \
-  --base-runtime-image "registry.example.com/auriga/real-dsh@sha256:<完整摘要>" \
-  --image-tag registry.example.com/auriga/real-dsh:plugin-update
+  --base-runtime-image "127.0.0.1:5000/auriga/real-dsh@sha256:<完整摘要>" \
+  --image-tag 127.0.0.1:5000/auriga/real-dsh:plugin-update
 ```
 
 增量入口在复制前检查工作树根、白名单输入的每级路径及源码树中的链接，然后交给 Docker 使用私有临时上下文。此前以仓库根为上下文直接运行 `docker build -f deploy/compose/real-dsh/Dockerfile.incremental .` 的调用需迁移到上面的脚本，配方的 `COPY` 路径现在以脚本生成的上下文为准。脚本构建并标记本地镜像，仍由运营者按下一步流程推送和签发。
 
 增量构建先校验基础镜像清单和实际文件，检查 DSH、插件、运行工具的包与锁文件，核对 Node、npm、DSH、pnpm 的实际版本和构建脚本。插件的生产锁文件由原始输入重新推导并逐字比对。`client-source.sha256` 还覆盖构建配方、面板、技能、云端启动器、信任配置和参与构建的依赖声明。任一固定输入变化或缺少校验信息时，需要先完整构建一次。
 
-旧插件 `src` 会整体删除后复制新快照，已删除源码不会残留。构建仍调用原 `build.mjs manifest`，执行真实公开 API/native 模块检查并重新生成文件清单。全量和增量均用 UID/GID 200000 在断网下加载真实托管入口，并确认走到预期不存在的占位凭据路径；不会读取实例凭据或启动 DSH。仅增量命令预加载一个幂等权限适配：已为 `0755` 的普通文件不重复 chmod，以免 overlay 将未变的大二进制复制进新层；需要修改的权限仍交原函数处理。默认完整构建不加载该适配。增量配方只复用已验证的基础层，不修改运行中的实例；基础镜像来源验证仍由运营者负责。
+增量构建会整体替换镜像内的插件 `src`，移除已删除的源码，重新生成文件清单。完整和增量构建都会以 UID/GID 200000 在断网环境校验运行工具、DSH 原生模块和 Auriga 插件公开入口。这里只加载入口，不启动 DSH，也不使用现场凭据。增量命令仅对已为 `0755` 的普通文件省略重复的 chmod，避免把未改动的大文件复制进新层。
 
-构建完成后仍按原流程推送并固定新摘要，运行 `collect-runtime-proofs.mjs`、以原根签发更高序号、严格导入并公开激活。增量构建不替代这些门禁，也不代表正常用户页面已经验收。
+若需要发布签发包，先推送镜像并固定新摘要。现有 `collect-runtime-proofs.mjs` 使用获准的本机回环仓库，不能直接读取远端 Gitea。按签发流程在该仓库核验实际制品，再签发和导入。向其他仓库分发时还要核对镜像摘要。构建或导入完成后，仍需单独执行 `./auriga dsh upgrade`，并从管理台和门户分别验证。
 
 纯 fixture 验证：`node --test deploy/compose/real-dsh/incremental.test.mjs`。实际 Docker 构建、层复用、运行时证明和 NAS 验收另行串行执行。

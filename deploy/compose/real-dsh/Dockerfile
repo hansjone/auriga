@@ -84,5 +84,6 @@ ENV HOME=/home/dsh DSH_TELEMETRY_DISABLED=1 DSH_TELEMETRY_MODE=DISABLED
 WORKDIR /home/dsh
 # The independent client runs as this user in both image recipes.
 USER 200000:200000
+RUN --network=none node /opt/fixture/runtime.mjs
 ENTRYPOINT ["node", "/opt/fixture/start.mjs"]
 CMD ["cloud"]

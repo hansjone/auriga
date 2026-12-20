@@ -116,6 +116,22 @@ export function installedRuntime(directory, versions, plugin) {
   return { dshVersion: pkg.version, packages, publicCLI: declaredBin, bin };
 }
 
+// Load the installed public entry as the runtime user, without creating a
+// host, opening credentials, or starting a DSH session.
+export async function verifyPluginEntry(directory, pluginDirectory) {
+  const require = createRequire(join(directory, 'package.json'));
+  const entry = require.resolve('auriga-dsh');
+  const expected = join(
+    pluginDirectory,
+    json(join(pluginDirectory, 'package.json')).main,
+  );
+  if (realpathSync(entry) !== realpathSync(expected))
+    throw new Error('Auriga plugin resolved outside the installed entry');
+  const plugin = await import(pathToFileURL(entry).href);
+  if (plugin.name !== 'auriga-dsh' || typeof plugin.apply !== 'function')
+    throw new Error('Auriga plugin public entry is invalid');
+}
+
 export async function runtimeChecks(directory, versions, plugin) {
   const runtime = installedRuntime(directory, versions, plugin);
   const require = createRequire(join(directory, 'package.json'));
@@ -160,6 +176,7 @@ if (
   const versions = json('/opt/fixture/versions.json');
   const plugin = json('/opt/auriga-dsh/package.json');
   const result = await runtimeChecks('/opt/dsh', versions, plugin);
+  await verifyPluginEntry('/opt/dsh', '/opt/auriga-dsh');
   const manifest = json('/opt/fixture/manifest.json');
   const tooling = installedTooling(
     '/opt/auriga-tools/pnpm',
