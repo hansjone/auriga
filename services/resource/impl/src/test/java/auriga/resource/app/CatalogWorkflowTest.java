@@ -3544,7 +3544,8 @@ class CatalogWorkflowTest {
             new OutboxEventPublisher(jdbc, "resource", "resource", null, JSON, clock, () -> {})),
         clock,
         new ResourceCursor(new byte[32], clock),
-        () -> directory);
+        () -> workspace == null ? null : directory,
+        () -> store);
   }
 
   ObjectNode identity(Upload u) {

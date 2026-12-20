@@ -73,7 +73,9 @@ describe('ops pages', () => {
     const w = mount(AlertsView, { global: { plugins: plugins() } });
     await flushPromises();
     expect(w.text()).toContain('provider-a');
-    expect(w.text()).toContain('UAC 身份源');
+    expect(w.get('tbody tr:first-child td:first-child').text()).toBe(
+      'UAC 身份源',
+    );
     expect(w.text()).not.toContain('节点离线');
     const delivery = vi.spyOn(opsApi, 'deliveries').mockResolvedValue({
       items: [

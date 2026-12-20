@@ -11,6 +11,7 @@ import auriga.common.persistence.UuidV7;
 import auriga.common.security.AurigaPrincipal;
 import auriga.contracts.resource.v1.*;
 import auriga.resource.api.*;
+import auriga.resource.objectstore.ObjectStore;
 import auriga.resource.persistence.*;
 import com.networknt.schema.*;
 import java.io.InputStream;
@@ -36,6 +37,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
   private final Clock clock;
   private final ResourceCursor cursors;
   private final Supplier<ResourceWorkspace> tenants;
+  private final Supplier<ObjectStore> objects;
   private final SchemaRegistry schemas =
       SchemaRegistry.withDefaultDialect(
           SpecificationVersion.DRAFT_2020_12,
@@ -58,7 +60,8 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
       EventPublisher events,
       Clock clock,
       ResourceCursor cursors,
-      Supplier<ResourceWorkspace> tenants) {
+      Supplier<ResourceWorkspace> tenants,
+      Supplier<ObjectStore> objects) {
     this.tx = tx;
     this.db = db;
     this.access = access;
@@ -69,6 +72,7 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
     this.clock = clock;
     this.cursors = cursors;
     this.tenants = tenants;
+    this.objects = objects;
     this.assignments = new CatalogAssignments(db, access, catalog, workspace, events, clock);
   }
 
@@ -2340,9 +2344,9 @@ public final class CatalogDelivery implements UnifiedResourceResolution {
   @org.springframework.scheduling.annotation.Scheduled(
       fixedDelayString = "${auriga.resource.catalog-cleanup-ms:60000}")
   public void retryCleanup() {
-    var directory = tenants.get();
-    if (directory == null) return;
-    for (UUID tenant : directory.tenants())
+    var store = objects.get();
+    if (store == null) return;
+    for (UUID tenant : store.objectTenants())
       try {
         TenantContext.run(tenant, catalog::retryCleanup);
       } catch (RuntimeException failure) {

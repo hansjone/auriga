@@ -287,6 +287,7 @@ public class ResourceRuntimeConfiguration {
       ResourceDistributions distributions,
       ObjectProvider<auriga.resource.api.UnifiedResourceWorkspace> workspace,
       ObjectProvider<auriga.resource.api.ResourceWorkspace> tenants,
+      ObjectProvider<ObjectStore> objects,
       ListableBeanFactory beans,
       Clock clock,
       ResourceCursor cursors) {
@@ -310,7 +311,8 @@ public class ResourceRuntimeConfiguration {
         events,
         clock,
         cursors,
-        tenants::getIfAvailable);
+        tenants::getIfAvailable,
+        objects::getIfAvailable);
   }
 
   @Bean

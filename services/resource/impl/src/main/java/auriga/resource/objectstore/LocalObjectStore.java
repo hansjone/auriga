@@ -248,6 +248,37 @@ public final class LocalObjectStore implements ObjectStore {
   }
 
   @Override
+  public List<UUID> objectTenants() {
+    return operation(
+        () -> {
+          var result = new ArrayList<UUID>();
+          try {
+            checkedDirectory(root);
+            Path namespace = root.resolve(NAMESPACE);
+            checkedDirectory(namespace);
+            try (var tenants = Files.newDirectoryStream(namespace)) {
+              for (Path path : tenants) {
+                if (!Files.isDirectory(path, NOFOLLOW_LINKS)) continue;
+                String name = path.getFileName().toString();
+                UUID id;
+                try {
+                  id = UUID.fromString(name);
+                } catch (IllegalArgumentException ignored) {
+                  continue;
+                }
+                if (!id.toString().equals(name)) continue;
+                checkedDirectory(path);
+                result.add(id);
+              }
+            }
+            return result;
+          } catch (IOException e) {
+            throw storage(e);
+          }
+        });
+  }
+
+  @Override
   public List<GarbageCandidate> expiredObjects(Instant cutoff) {
     return operation(
         () -> {

@@ -19,6 +19,24 @@ import org.junit.jupiter.api.io.TempDir;
 
 class LocalObjectStoreTest {
   @Test
+  void cleanupFindsOnlyCanonicalTenantDirectoriesAfterRestart() throws Exception {
+    try (var store = new LocalObjectStore(root)) {
+      assertTrue(store.objectTenants().isEmpty());
+      for (UUID id : List.of(TENANT, OTHER)) {
+        var pending = stage(store, id);
+        store.commitIfAbsent(id, pending.id(), pending.object());
+      }
+    }
+    Path namespace = tenant(TENANT).getParent();
+    Files.createDirectory(namespace.resolve("unknown"));
+    Files.createDirectory(namespace.resolve("1-2-3-4-5"));
+    Files.createFile(namespace.resolve(UUID.randomUUID().toString()));
+    try (var store = new LocalObjectStore(root)) {
+      assertEquals(Set.of(TENANT, OTHER), Set.copyOf(store.objectTenants()));
+    }
+  }
+
+  @Test
   void garbageCollectionRequiresAgeAndRechecksReferencesUnderTheCallerLock() throws Exception {
     try (var store = new LocalObjectStore(root)) {
       var stage = stage(store, TENANT);

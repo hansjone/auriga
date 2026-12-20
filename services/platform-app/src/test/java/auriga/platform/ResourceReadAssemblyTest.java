@@ -1096,6 +1096,9 @@ class ResourceReadAssemblyTest {
         "{\"mode\":\"withdrawn\",\"reason\":\"Retired\"}",
         "\"4\"",
         200);
+    assertEquals(
+        404,
+        request("/" + pkg + "/versions/" + id + "/content", token(T1, BOB, true)).statusCode());
     workflowRequest(
         adminBase + "/withdrawals",
         BOB,
