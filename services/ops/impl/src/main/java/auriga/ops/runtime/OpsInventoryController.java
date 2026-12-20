@@ -1,4 +1,4 @@
-package auriga.ops.upgrade;
+package auriga.ops.runtime;
 
 import auriga.common.error.*;
 import auriga.common.security.*;
@@ -9,11 +9,11 @@ import tools.jackson.databind.node.ObjectNode;
 @org.springframework.boot.autoconfigure.condition.ConditionalOnExpression(
     "${auriga.ops.runtime.enabled:false}")
 @AdminOnly
-@RequestMapping("/api/workspace/v1/admin/ops/upgrades")
-public class OpsUpgradeController {
-  private final OpsUpgradeService service;
+@RequestMapping("/api/workspace/v1/admin/ops/inventory")
+public class OpsInventoryController {
+  private final OpsRuntimeService service;
 
-  public OpsUpgradeController(OpsUpgradeService service) {
+  public OpsInventoryController(OpsRuntimeService service) {
     this.service = service;
   }
 
@@ -24,18 +24,8 @@ public class OpsUpgradeController {
 
   @GetMapping
   @ResponseBody
-  @RequiresPermission("ops.upgrades.read")
+  @RequiresPermission("ops.inventory.read")
   public ObjectNode status() {
     return service.status(actor());
-  }
-
-  @PostMapping
-  @ResponseBody
-  @RequiresPermission("ops.upgrades.write")
-  @RequiresRecentStepUp
-  public ObjectNode register(
-      @jakarta.validation.Valid @RequestBody auriga.workspace.web.model.OpsUpgradeInput body,
-      @RequestHeader("Idempotency-Key") String key) {
-    return service.register(actor(), body.getTargetId(), key);
   }
 }

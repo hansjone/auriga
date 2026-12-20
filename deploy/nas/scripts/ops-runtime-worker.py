@@ -101,39 +101,13 @@ def write(root, state, settings):
 def inventory(settings):
     compose = settings['compose']
     identifiers = subprocess.run(compose + ['ps', '-q'], capture_output=True, text=True, check=True, timeout=30).stdout.split()
-    compose_ids = set(identifiers)
-    if settings.get('tenantId'):
-        managed = subprocess.run(['docker', 'ps', '-a', '-q', '--filter', 'label=auriga.managed=true'], capture_output=True, text=True, check=True, timeout=30).stdout.split()
-        identifiers = list(dict.fromkeys(identifiers + managed))
     items = []
     if identifiers:
         containers = json.loads(subprocess.run(['docker', 'inspect', *identifiers], capture_output=True, text=True, check=True, timeout=30).stdout)
         for container in containers:
-            if container.get('Id') not in compose_ids and not any(
-                container.get('Id', '').startswith(identifier) for identifier in compose_ids
-            ) and settings.get('tenantId'):
-                if 'AURIGA_TENANT_ID=' + settings['tenantId'] not in (container['Config'].get('Env') or []):
-                    continue
             # Never serialize Env, mounts, or the rest of inspect (may contain secrets).
             items.append({'name': container['Name'].lstrip('/'), 'image': container['Config']['Image'], 'imageId': container['Image'], 'state': container['State']['Status'], 'version': (container['Config'].get('Labels') or {}).get('org.opencontainers.image.version', '')})
     return {'reportedAt': stamp(), 'items': items}
-
-
-def upgrade(settings, request):
-    target = settings.get('targets', {}).get(request['targetId'])
-    if not target:
-        return {'status': 'failed', 'reason': 'target_not_approved'}
-    if not re.fullmatch(r'[^\s]+@sha256:[a-f0-9]{64}', target['image']) or not Path(target['bundle']).is_absolute():
-        return {'status': 'failed', 'reason': 'invalid_target'}
-    try:
-        result = subprocess.Popen(['sh', str(Path(settings['nasRoot']) / 'scripts/runtime-upgrade.sh'), target['bundle'], target['image']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        result.wait(timeout=900)
-        return {'status': 'succeeded' if result.returncode == 0 else 'failed', 'exitCode': result.returncode, 'reason': 'deployment_committed' if result.returncode == 0 else 'deployment_failed'}
-    except (OSError, subprocess.TimeoutExpired):
-        if 'result' in locals():
-            stop(result)
-        # Never retry automatically: the script may have crossed its commit point.
-        return {'status': 'failed', 'reason': 'deployment_outcome_unknown'}
 
 
 def stop(process):
@@ -360,44 +334,38 @@ def tick_anchored(root, settings):
                 raise ValueError('Operations installation tenant mismatch')
             state['tenantId'] = tenant
             state['alerts'] = []
-            for kind in ['upgrades', 'backups']:
-                for item in state.get(kind, []):
-                    if kind == 'backups' and item['id'] in cancelled:
-                        if cancelled[item['id']]:
-                            item.pop('cancelPending', None)
-                            item.update(status='failed', reason='worker_interrupted', finishedAt=stamp())
-                        else:
-                            item.update(status='failed', reason='pg_cancel_failed', cancelPending=True, finishedAt=stamp())
-                            state['alerts'].append('backup_cancel_failed')
-                    elif item['status'] == 'running':
+            for item in state.get('backups', []):
+                if item['id'] in cancelled:
+                    if cancelled[item['id']]:
+                        item.pop('cancelPending', None)
                         item.update(status='failed', reason='worker_interrupted', finishedAt=stamp())
+                    else:
+                        item.update(status='failed', reason='pg_cancel_failed', cancelPending=True, finishedAt=stamp())
+                        state['alerts'].append('backup_cancel_failed')
             state['inventory'] = observed
-            state['available'] = [{'id': key, 'label': value['label'], 'image': value['image']} for key, value in settings.get('targets', {}).items()]
             retain(root, state)
             schedule(state)
-            work = []
-            for kind in ['upgrades', 'backups']:
-                if kind == 'backups' and any(item.get('cancelPending') for item in state.get('backups', [])):
-                    continue
-                for item in state.get(kind, []):
+            work = None
+            if not any(item.get('cancelPending') for item in state.get('backups', [])):
+                for item in state.get('backups', []):
                     if item['status'] == 'queued':
                         item.update(status='running', startedAt=stamp())
-                        work.append((kind, dict(item)))
+                        work = dict(item)
                         break
             write(root, state, settings)
-        for kind, item in work:
-            receipt = upgrade(settings, item) if kind == 'upgrades' else backup(root, {**settings, 'minFreeMiB': state.get('plan', {}).get('minFreeMiB', 1024)}, item['id'])
+        if work is not None:
+            receipt = backup(root, {**settings, 'minFreeMiB': state.get('plan', {}).get('minFreeMiB', 1024)}, work['id'])
             with locked(root, 'state.lock'):
                 state = read(root)
-                for entry in state[kind]:
-                    if entry['id'] == item['id']:
+                for entry in state['backups']:
+                    if entry['id'] == work['id']:
                         entry.update(receipt, finishedAt=stamp())
                 if receipt.get('reason') == 'backup_storage_low':
                     state.setdefault('alerts', []).append('backup_storage_low')
                 if receipt.get('cancelPending'):
                     state.setdefault('alerts', []).append('backup_cancel_failed')
                 retain(root, state)
-                # Report actual containers after deployment, not requested images.
+                # Long backups may outlive the previous inventory report.
                 try:
                     state['inventory'] = inventory(settings)
                 except (OSError, subprocess.SubprocessError, ValueError):

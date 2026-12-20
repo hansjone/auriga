@@ -4,7 +4,7 @@ import EntriesView from './views/security/EntriesView.vue';
 import EgressView from './views/security/EgressView.vue';
 import CredentialsView from './views/CredentialsView.vue';
 import DevicesView from './views/DevicesView.vue';
-import UpgradesView from './views/ops/UpgradesView.vue';
+import ServiceStatusView from './views/ops/ServiceStatusView.vue';
 import BackupsView from './views/ops/BackupsView.vue';
 import {
   createRouter,
@@ -44,7 +44,7 @@ const existing = new Set([
   '/security/egress',
   '/security/credentials',
   '/runtime/devices',
-  '/ops/upgrades',
+  '/ops/inventory',
   '/ops/backups',
   '/audit',
   '/ops/alerts',
@@ -89,7 +89,7 @@ export const router = createRouter({
         { path: 'overview', component: OverviewView },
         { path: 'security/entries', component: EntriesView },
         { path: 'security/egress', component: EgressView },
-        { path: 'ops/upgrades', component: UpgradesView },
+        { path: 'ops/inventory', component: ServiceStatusView },
         { path: 'ops/desktop', component: DesktopView },
         { path: 'ops/backups', component: BackupsView },
         { path: 'audit', component: AuditView },

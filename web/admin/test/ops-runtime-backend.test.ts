@@ -6,14 +6,14 @@ import { adminApi } from '../src/admin/api';
 import { ApiError } from '@auriga/shared';
 import { opsRuntimeApi } from '../src/admin/opsRuntimeApi';
 import BackupsView from '../src/views/ops/BackupsView.vue';
-import UpgradesView from '../src/views/ops/UpgradesView.vue';
+import ServiceStatusView from '../src/views/ops/ServiceStatusView.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
 vi.mock('../src/admin/api', () => ({
   adminApi: { membership: vi.fn() },
 }));
 vi.mock('../src/admin/opsRuntimeApi', () => ({
   opsRuntimeApi: {
-    upgrades: vi.fn(),
+    inventory: vi.fn(),
     backups: vi.fn(),
     plan: vi.fn(),
     trigger: vi.fn(),
@@ -50,14 +50,17 @@ beforeEach(() => {
     'ops.backups.read',
     'ops.backups.write',
     'ops.backups.download',
-    'ops.upgrades.read',
-    'ops.upgrades.write',
+    'ops.inventory.read',
   ];
   vi.mocked(adminApi.membership).mockImplementation(
-    async () => ({ permissions }) as never,
+    async () =>
+      ({
+        permissions,
+        member: { status: 'active', memberType: 'member', roleKeys: ['owner'] },
+      }) as never,
   );
   vi.mocked(opsRuntimeApi.backups).mockResolvedValue(backupStatus);
-  vi.mocked(opsRuntimeApi.upgrades).mockResolvedValue({
+  vi.mocked(opsRuntimeApi.inventory).mockResolvedValue({
     inventory: {
       reportedAt: '2026-11-11T00:00:00Z',
       items: [
@@ -70,14 +73,6 @@ beforeEach(() => {
         },
       ],
     },
-    available: [
-      {
-        id: 'approved',
-        label: 'Approved release',
-        image: 'example.com/platform@sha256:new',
-      },
-    ],
-    requests: [],
   });
 });
 afterEach(() => {
@@ -86,7 +81,7 @@ afterEach(() => {
 });
 describe('runtime backend workflows', () => {
   it('distinguishes a site without reporting, missing inventory and a failed refresh', async () => {
-    vi.mocked(opsRuntimeApi.upgrades)
+    vi.mocked(opsRuntimeApi.inventory)
       .mockRejectedValueOnce(
         new ApiError({
           status: 404,
@@ -96,11 +91,9 @@ describe('runtime backend workflows', () => {
       )
       .mockResolvedValueOnce({
         inventory: null,
-        available: [],
-        requests: [],
       })
       .mockRejectedValueOnce(new Error('unavailable'));
-    const w = render(UpgradesView);
+    const w = render(ServiceStatusView);
     await flushPromises();
     expect(w.text()).toContain('此站点尚未提供服务状态');
     expect(w.find('[role="alert"]').exists()).toBe(false);
@@ -254,13 +247,32 @@ describe('runtime backend workflows', () => {
       expect.any(Function),
     );
   });
-  it('shows running image IDs without exposing upgrade controls to a writer', async () => {
-    const w = render(UpgradesView);
+  it('discards the inventory when owner membership changes even if the explicit permission remains', async () => {
+    const w = render(ServiceStatusView);
+    await flushPromises();
+    expect(w.text()).toContain('sha256:actual');
+    for (const member of [
+      { status: 'active', memberType: 'member', roleKeys: ['observer'] },
+      { status: 'disabled', memberType: 'member', roleKeys: ['owner'] },
+      { status: 'active', memberType: 'external', roleKeys: ['owner'] },
+    ]) {
+      vi.mocked(adminApi.membership).mockResolvedValueOnce({
+        permissions,
+        member,
+      } as never);
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect(w.text()).not.toContain('sha256:actual');
+      expect(opsRuntimeApi.inventory).toHaveBeenCalledOnce();
+    }
+  });
+  it('shows running image IDs as read-only inventory', async () => {
+    const w = render(ServiceStatusView);
     await flushPromises();
     expect(w.text()).toContain('sha256:actual');
     expect(w.find('[data-testid="register-upgrade"]').exists()).toBe(false);
     expect(w.find('[data-testid="upgrade-target"]').exists()).toBe(false);
     expect(w.findComponent(ActionConfirm).exists()).toBe(false);
-    expect(w.text()).not.toContain('approved');
+    expect(opsRuntimeApi.inventory).toHaveBeenCalledOnce();
   });
 });

@@ -5,7 +5,7 @@ import static auriga.common.error.CommonErrors.*;
 import auriga.common.error.AurigaException;
 import auriga.common.persistence.UuidV7;
 import auriga.common.security.AurigaPrincipal;
-import auriga.ops.upgrade.*;
+import auriga.ops.runtime.*;
 import java.io.*;
 import java.nio.file.*;
 import java.security.*;
@@ -15,9 +15,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.*;
 
 public final class OpsBackupService {
-  private final OpsUpgradeService operations;
+  private final OpsRuntimeService operations;
 
-  public OpsBackupService(OpsUpgradeService operations) {
+  public OpsBackupService(OpsRuntimeService operations) {
     this.operations = operations;
   }
 
@@ -31,7 +31,9 @@ public final class OpsBackupService {
         state.path("backups").isArray()
             ? state.path("backups")
             : OpsRuntimeStore.JSON.createArrayNode());
-    result.set("worker", state.path("inventory"));
+    var reportedAt = state.path("inventory").path("reportedAt");
+    if (reportedAt.isString()) result.putObject("worker").put("reportedAt", reportedAt.asString());
+    else result.putNull("worker");
     result.set("alerts", state.withArray("alerts"));
     result.set("audit", state.withArray("audit"));
     for (JsonNode event : result.path("audit")) ((ObjectNode) event).remove("session");
@@ -124,7 +126,7 @@ public final class OpsBackupService {
 
   public ObjectNode trigger(AurigaPrincipal actor, String key) {
     operations.installation(actor);
-    OpsUpgradeService.validKey(key);
+    OpsRuntimeService.validKey(key);
     return operations.store.change(
         state -> {
           ArrayNode backups = state.withArray("backups");

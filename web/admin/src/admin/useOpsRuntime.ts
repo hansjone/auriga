@@ -25,7 +25,14 @@ export function useOpsRuntime<V>(
     const membership = await adminApi.membership();
     if (!alive) return false;
     permissions.value = membership.permissions;
-    if (!membership.permissions.includes(read)) {
+    const member = membership.member;
+    if (
+      !membership.permissions.includes(read) ||
+      (read === 'ops.inventory.read' &&
+        (member?.status !== 'active' ||
+          member.memberType !== 'member' ||
+          !member.roleKeys?.includes('owner')))
+    ) {
       value.value = undefined;
       error.value = t('forbidden');
       return false;

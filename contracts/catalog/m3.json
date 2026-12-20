@@ -113,24 +113,13 @@
         "admin"
       ]
     },
-    "ops.upgrades.read": {
+    "ops.inventory.read": {
       "description": {
-        "zh-CN": "查看部署版本及升级回执",
-        "en": "Read deployment inventory and upgrade receipts"
+        "zh-CN": "查看平台服务及运行镜像",
+        "en": "Read platform services and running images"
       },
       "adminOnly": true,
       "sensitive": false,
-      "builtinRoles": [
-        "owner"
-      ]
-    },
-    "ops.upgrades.write": {
-      "description": {
-        "zh-CN": "登记平台升级",
-        "en": "Register deployment upgrades"
-      },
-      "adminOnly": true,
-      "sensitive": true,
       "builtinRoles": [
         "owner"
       ]

@@ -9,7 +9,7 @@ import '../../admin/management.css';
 const { t } = useAdminI18n();
 async function readStatus() {
   try {
-    return await opsRuntimeApi.upgrades();
+    return await opsRuntimeApi.inventory();
   } catch (error) {
     if (isApiError(error) && error.status === 404) return null;
     throw error;
@@ -20,13 +20,13 @@ const {
   busy: opsBusy,
   error: opsError,
   load: loadOps,
-} = useOpsRuntime('ops.upgrades.read', readStatus, t);
+} = useOpsRuntime('ops.inventory.read', readStatus, t);
 onMounted(() => void loadOps());
 </script>
 <template>
   <section class="management">
     <div class="head">
-      <h1>{{ t('opsUpgrades') }}</h1>
+      <h1>{{ t('opsServiceStatus') }}</h1>
     </div>
     <section class="details">
       <div class="head">

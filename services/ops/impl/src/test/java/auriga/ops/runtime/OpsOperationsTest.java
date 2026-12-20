@@ -1,4 +1,4 @@
-package auriga.ops.upgrade;
+package auriga.ops.runtime;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -16,22 +16,22 @@ class OpsOperationsTest {
   final UUID tenant = UUID.randomUUID();
   final MutableClock clock = new MutableClock();
   OpsRuntimeStore store;
-  OpsUpgradeService upgrades;
+  OpsRuntimeService operations;
   OpsBackupService backups;
   AurigaPrincipal admin;
 
   @BeforeEach
   void setup() throws Exception {
     store = new OpsRuntimeStore(directory);
-    upgrades = new OpsUpgradeService(store, tenant, clock);
-    backups = new OpsBackupService(upgrades);
+    operations = new OpsRuntimeService(store, tenant, clock, (tid, account) -> true);
+    backups = new OpsBackupService(operations);
     admin =
         principal(
             tenant,
-            "alice",
+            "00000000-0000-0000-0000-000000000002",
             "session-one",
             TokenContext.ADMIN,
-            Set.of("ops.upgrades.write"),
+            Set.of("ops.inventory.read"),
             clock.instant());
     store.change(
         s -> {
@@ -39,11 +39,6 @@ class OpsOperationsTest {
           inventory.put("reportedAt", clock.instant().toString());
           inventory.putArray("items");
           s.set("inventory", inventory);
-          s.putArray("available")
-              .addObject()
-              .put("id", "approved")
-              .put("label", "Approved")
-              .put("image", "example.com/platform@sha256:" + "a".repeat(64));
           return null;
         });
   }
@@ -88,7 +83,8 @@ class OpsOperationsTest {
   @Test
   void installationCannotBeReboundToAnotherTenant() {
     assertThrows(
-        IllegalStateException.class, () -> new OpsUpgradeService(store, UUID.randomUUID(), clock));
+        IllegalStateException.class,
+        () -> new OpsRuntimeService(store, UUID.randomUUID(), clock, (tid, account) -> false));
   }
 
   @Test
@@ -102,16 +98,14 @@ class OpsOperationsTest {
   }
 
   @Test
-  void persistsUpgradeAndIdempotencyWithoutExecuting() throws Exception {
-    var request = upgrades.register(admin, "approved", "request-key-00001");
-    assertEquals(request, upgrades.register(admin, "approved", "request-key-00001"));
-    var restart = new OpsUpgradeService(new OpsRuntimeStore(directory), tenant, clock);
-    assertEquals(request.path("id"), restart.status(admin).path("requests").get(0).path("id"));
-    assertEquals("queued", request.path("status").asString());
-    assertThrows(
-        AurigaException.class, () -> upgrades.register(admin, "approved", "request-key-00002"));
-    assertThrows(
-        AurigaException.class, () -> upgrades.register(admin, "unapproved", "request-key-00001"));
+  void exposesOnlyObservedInventoryAfterRestart() throws Exception {
+    var restarted =
+        new OpsRuntimeService(
+            new OpsRuntimeStore(directory), tenant, clock, (tid, account) -> true);
+    var status = restarted.status(admin);
+    assertEquals(1, status.size());
+    assertEquals(
+        clock.instant().toString(), status.path("inventory").path("reportedAt").asString());
   }
 
   @Test
@@ -119,10 +113,10 @@ class OpsOperationsTest {
     assertThrows(
         AurigaException.class,
         () ->
-            upgrades.status(
+            operations.status(
                 principal(
                     UUID.randomUUID(),
-                    "alice",
+                    "00000000-0000-0000-0000-000000000002",
                     "session-one",
                     TokenContext.ADMIN,
                     Set.of(),
@@ -133,7 +127,7 @@ class OpsOperationsTest {
             backups.status(
                 principal(
                     tenant,
-                    "alice",
+                    "00000000-0000-0000-0000-000000000002",
                     "session-one",
                     TokenContext.PORTAL,
                     Set.of(),
@@ -143,8 +137,6 @@ class OpsOperationsTest {
   @Test
   void rejectsStaleWorkerAndInvalidScheduleOrRevision() {
     clock.time = clock.time.plusSeconds(181);
-    assertThrows(
-        AurigaException.class, () -> upgrades.register(admin, "approved", "request-key-00001"));
     assertThrows(AurigaException.class, () -> backups.trigger(admin, "request-key-00001"));
     for (int interval : new int[] {0, 721})
       assertThrows(AurigaException.class, () -> backups.configure(admin, true, interval, 0));
@@ -170,7 +162,7 @@ class OpsOperationsTest {
             backups.download(
                 principal(
                     tenant,
-                    "alice",
+                    "00000000-0000-0000-0000-000000000002",
                     "another-session",
                     TokenContext.ADMIN,
                     Set.of(),
@@ -208,7 +200,7 @@ class OpsOperationsTest {
     var stale =
         principal(
             tenant,
-            "alice",
+            "00000000-0000-0000-0000-000000000002",
             "session-one",
             TokenContext.ADMIN,
             Set.of("ops.backups.download"),
@@ -217,7 +209,7 @@ class OpsOperationsTest {
     rules.check(
         principal(
             tenant,
-            "alice",
+            "00000000-0000-0000-0000-000000000002",
             "session-one",
             TokenContext.ADMIN,
             Set.of("ops.backups.download"),
