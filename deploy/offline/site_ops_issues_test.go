@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-func TestSiteConfigRuntimeUACAndPostDeployHook(t *testing.T) {
+func TestSiteConfigUACAndPostDeployHook(t *testing.T) {
 	oldGOOS := siteGOOS
 	siteGOOS = "linux"
 	defer func() { siteGOOS = oldGOOS }()
 
 	img := "127.0.0.1:15000/auriga/dsh@sha256:" + strings.Repeat("a", 64)
-	validJSON := fmt.Sprintf(`{
+	validJSON := `{
   "schemaVersion": 1,
   "deps": { "cache": "/srv/auriga/cache" },
   "server": {
@@ -28,15 +28,10 @@ func TestSiteConfigRuntimeUACAndPostDeployHook(t *testing.T) {
     "postDeployHook": "/etc/auriga/hooks/post-deploy.sh",
     "install": {
       "domain": "site.example",
-      "uacMaterialsDir": "/etc/auriga/uac-materials",
-      "runtime": {
-        "bundle": "/srv/auriga/runtime/release-1",
-        "root": "/srv/auriga/runtime/root.pb",
-        "image": %q
-      }
+  "uacMaterialsDir": "/etc/auriga/uac-materials"
     }
   }
-}`, img)
+}`
 	cfg, err := parseSiteConfig([]byte(validJSON))
 	if err != nil {
 		t.Fatalf("valid site.json rejected: %v", err)
@@ -47,25 +42,19 @@ func TestSiteConfigRuntimeUACAndPostDeployHook(t *testing.T) {
 	if cfg.Server.Install.UACMaterialsDir == nil || *cfg.Server.Install.UACMaterialsDir != "/etc/auriga/uac-materials" {
 		t.Fatalf("uacMaterialsDir not parsed: %+v", cfg.Server.Install.UACMaterialsDir)
 	}
-	if cfg.Server.Install.Runtime == nil || cfg.Server.Install.Runtime.Image != img {
-		t.Fatalf("runtime not parsed: %+v", cfg.Server.Install.Runtime)
-	}
 	o, err := siteInstallOptions(cfg, "/srv/auriga/auriga-data")
 	if err != nil {
 		t.Fatalf("siteInstallOptions failed: %v", err)
 	}
-	if o.Runtime != *cfg.Server.Install.Runtime || o.UACMaterialsDir != "/etc/auriga/uac-materials" {
+	if o.UACMaterialsDir != "/etc/auriga/uac-materials" {
 		t.Fatalf("siteInstallOptions lost fields: %+v", o)
 	}
 
 	badCases := map[string]string{
-		"empty runtime object": `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","install":{"domain":"site.example","runtime":{}}}}`,
-		"partial runtime":      `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","install":{"domain":"site.example","runtime":{"bundle":"/srv/r","root":"/srv/r.pb"}}}}`,
-		"relative runtime":     fmt.Sprintf(`{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","install":{"domain":"site.example","runtime":{"bundle":"rel/r","root":"/srv/r.pb","image":%q}}}}`, img),
-		"tag runtime image":    `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","install":{"domain":"site.example","runtime":{"bundle":"/srv/r","root":"/srv/r.pb","image":"auriga/dsh:latest"}}}}`,
-		"relative uac dir":     `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","install":{"domain":"site.example","uacMaterialsDir":"etc/uac"}}}`,
-		"relative hook":        `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","postDeployHook":"hooks/post.sh"}}`,
-		"traversal hook":       `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","postDeployHook":"/etc/auriga/../post.sh"}}`,
+		"retired runtime":  fmt.Sprintf(`{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","install":{"domain":"site.example","runtime":{"bundle":"/srv/r","root":"/srv/r.pb","image":%q}}}}`, img),
+		"relative uac dir": `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","install":{"domain":"site.example","uacMaterialsDir":"etc/uac"}}}`,
+		"relative hook":    `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","postDeployHook":"hooks/post.sh"}}`,
+		"traversal hook":   `{"schemaVersion":1,"deps":{"cache":"/srv/auriga/cache"},"server":{"data":"/srv/auriga/auriga-data","postDeployHook":"/etc/auriga/../post.sh"}}`,
 	}
 	for name, raw := range badCases {
 		t.Run(name, func(t *testing.T) {
@@ -73,137 +62,6 @@ func TestSiteConfigRuntimeUACAndPostDeployHook(t *testing.T) {
 				t.Fatalf("expected error for %s", name)
 			}
 		})
-	}
-}
-
-func makeRuntimeBundleFixture(t *testing.T) (installRuntimeOptions, string) {
-	t.Helper()
-	rootDir := t.TempDir()
-	bundle := filepath.Join(rootDir, "bundle")
-	if err := os.MkdirAll(bundle, 0755); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{"runtime.pb", "manifest.json", "config.json", "signature.json"} {
-		if err := os.WriteFile(filepath.Join(bundle, f), []byte("fixture-"+f), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rootFile := filepath.Join(rootDir, "root.pb")
-	if err := os.WriteFile(rootFile, []byte("fixture-root"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	img := "127.0.0.1:15000/auriga/dsh@sha256:" + strings.Repeat("b", 64)
-	// For cross-platform tests, normalize to slash only when validating Linux paths;
-	// on Windows installRuntimeOptions.validate() checks path.IsAbs (POSIX '/').
-	return installRuntimeOptions{Bundle: bundle, Root: rootFile, Image: img}, rootDir
-}
-
-func TestRuntimeAttachFlagsAndHelp(t *testing.T) {
-	img := "127.0.0.1:15000/auriga/dsh@sha256:" + strings.Repeat("c", 64)
-	o, err := parseRuntimeAttach([]string{"--bundle", "/srv/rt/b", "--root", "/srv/rt/root.pb", "--image", img, "--data", "/srv/site/auriga-data", "--no-restart"})
-	if err != nil {
-		t.Fatalf("parseRuntimeAttach failed: %v", err)
-	}
-	if !o.NoRestart || o.Runtime.Image != img || o.Data != "/srv/site/auriga-data" {
-		t.Fatalf("unexpected parsed options: %+v", o)
-	}
-	for _, bad := range [][]string{
-		{},
-		{"--bundle", "/srv/rt/b"},
-		{"--bundle", "/srv/rt/b", "--root", "/srv/rt/root.pb", "--image", "auriga/dsh:latest"},
-		{"--bundle", "/srv/rt/b", "--root", "/srv/rt/root.pb", "--image", img, "extra"},
-	} {
-		if _, err := parseRuntimeAttach(bad); err == nil {
-			t.Fatalf("expected error for %v", bad)
-		}
-	}
-	for _, args := range [][]string{{"runtime", "--help"}, {"runtime", "attach", "--help"}} {
-		out, done, err := captureHelp(t, args)
-		if !done || err != nil {
-			t.Fatalf("help %v failed: done=%v err=%v", args, done, err)
-		}
-		if !strings.HasPrefix(out, "用法：") || strings.Contains(out, "（无说明）") {
-			t.Fatalf("bad help output for %v:\n%s", args, out)
-		}
-	}
-}
-
-func TestAttachInstalledRuntimeLifecycleAndGuards(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("installRuntimeOptions.validate requires POSIX absolute paths")
-	}
-	req, _ := makeRuntimeBundleFixture(t)
-	tmp := t.TempDir()
-	data := filepath.Join(tmp, "auriga-data")
-	meta := data + ".oneclick"
-	if err := os.MkdirAll(meta, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(data, 0755); err != nil {
-		t.Fatal(err)
-	}
-
-	oldVerify := verifyInstallRuntimeFunc
-	oldAttach := attachBootstrapRuntimeFunc
-	defer func() {
-		verifyInstallRuntimeFunc = oldVerify
-		attachBootstrapRuntimeFunc = oldAttach
-	}()
-
-	verifyCalls := 0
-	verifyInstallRuntimeFunc = func(pkg string, r installRuntimeOptions) error {
-		verifyCalls++
-		return nil
-	}
-
-	// 1. Unsigned installation is refused.
-	unsignedState := state{Data: data, Package: tmp, AllowUnsigned: true}
-	if err := attachInstalledRuntime(&unsignedState, tmp, req); err == nil || !strings.Contains(err.Error(), "未签名") {
-		t.Fatalf("expected unsigned rejection, got %v", err)
-	}
-
-	// 2. Existing runtime is refused (no root replacement).
-	withRuntime := state{Data: data, Package: tmp, Runtime: &installRuntime{Source: req, SHA256: strings.Repeat("1", 64)}}
-	if err := attachInstalledRuntime(&withRuntime, tmp, req); err == nil || !strings.Contains(err.Error(), "已登记") {
-		t.Fatalf("expected already-attached rejection, got %v", err)
-	}
-
-	// 3. Bootstrap failure cleans up runtime-inputs and leaves s.Runtime nil.
-	attachBootstrapRuntimeFunc = func(s state, pkg string, snap installRuntimeOptions) error {
-		return errors.New("bootstrap attach failed")
-	}
-	s := state{Data: data, Package: tmp, Source: sourceLocalDeploy}
-	if err := attachInstalledRuntime(&s, tmp, req); err == nil || !strings.Contains(err.Error(), "bootstrap attach failed") {
-		t.Fatalf("expected bootstrap error, got %v", err)
-	}
-	if s.Runtime != nil {
-		t.Fatalf("s.Runtime should remain nil on failure")
-	}
-	if _, err := os.Lstat(runtimeSnapshot(data)); !os.IsNotExist(err) {
-		t.Fatalf("runtime-inputs should be cleaned up on failure")
-	}
-
-	// 4. Success persists runtime-inputs and state.json without touching config/materials.
-	var gotSnap installRuntimeOptions
-	attachBootstrapRuntimeFunc = func(s state, pkg string, snap installRuntimeOptions) error {
-		gotSnap = snap
-		return nil
-	}
-	if err := attachInstalledRuntime(&s, tmp, req); err != nil {
-		t.Fatalf("attachInstalledRuntime failed: %v", err)
-	}
-	if s.Runtime == nil || s.Runtime.Source != req || !hex64.MatchString(s.Runtime.SHA256) {
-		t.Fatalf("state runtime not populated: %+v", s.Runtime)
-	}
-	if gotSnap.Bundle != filepath.Join(runtimeSnapshot(data), "bundle") || gotSnap.Root != filepath.Join(runtimeSnapshot(data), "root.pb") {
-		t.Fatalf("bootstrap did not receive pinned snapshot: %+v", gotSnap)
-	}
-	persisted, err := readState(data)
-	if err != nil || persisted.Runtime == nil || *persisted.Runtime != *s.Runtime {
-		t.Fatalf("state.json not persisted: %+v %v", persisted.Runtime, err)
-	}
-	if verifyCalls < 3 {
-		t.Fatalf("expected verifier to run on original, snapshot, and pinned state, got %d calls", verifyCalls)
 	}
 }
 
@@ -378,7 +236,7 @@ func TestDeployFirstInstallRunsPostDeployHook(t *testing.T) {
 	}()
 	deployRun = func(ctx context.Context, spec runSpec) error { return nil }
 	var capturedOpts installOptions
-	deployInstallSteps = func(s *state, o installOptions, register bool, prepared *preparedInstallRuntime, images func(state) (map[string]string, error), timeout time.Duration) error {
+	deployInstallSteps = func(s *state, o installOptions, register bool, images func(state) (map[string]string, error), timeout time.Duration) error {
 		capturedOpts = o
 		return nil
 	}

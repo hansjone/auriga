@@ -91,15 +91,14 @@ type siteServer struct {
 }
 
 type siteInstall struct {
-	Address                   *string                `json:"address"`
-	Domain                    *string                `json:"domain"`
-	Proxy                     *string                `json:"proxy"`
-	DesktopPublicKey          *string                `json:"desktopPublicKey"`
-	DesktopPublisherTenant    *string                `json:"desktopPublisherTenant"`
-	DesktopConfirmFingerprint *string                `json:"desktopConfirmFingerprint"`
-	Runtime                   *installRuntimeOptions `json:"runtime"`
-	UACMaterialsDir           *string                `json:"uacMaterialsDir"`
-	MessageNetwork            *siteMessageNetwork    `json:"messageNetwork"`
+	Address                   *string             `json:"address"`
+	Domain                    *string             `json:"domain"`
+	Proxy                     *string             `json:"proxy"`
+	DesktopPublicKey          *string             `json:"desktopPublicKey"`
+	DesktopPublisherTenant    *string             `json:"desktopPublisherTenant"`
+	DesktopConfirmFingerprint *string             `json:"desktopConfirmFingerprint"`
+	UACMaterialsDir           *string             `json:"uacMaterialsDir"`
+	MessageNetwork            *siteMessageNetwork `json:"messageNetwork"`
 }
 
 type siteSign struct {
@@ -788,14 +787,6 @@ func (s *siteServer) validate() error {
 		}
 		if !hex64.MatchString(*in.DesktopConfirmFingerprint) {
 			return errors.New("server.install.desktopConfirmFingerprint 需要 64 位小写 SHA256（SPKI DER）")
-		}
-	}
-	if in.Runtime != nil {
-		if !in.Runtime.enabled() {
-			return errors.New("server.install.runtime 必须同时提供 bundle、root、image，或设为 null")
-		}
-		if err := in.Runtime.validate(); err != nil {
-			return fmt.Errorf("server.install.runtime：%w", err)
 		}
 	}
 	if in.UACMaterialsDir != nil {
