@@ -19,7 +19,6 @@ export type V1IP0IP1IP3 = {
   listeners: {
     portal: Listener;
     admin: Listener;
-    instanceControl: Listener;
   };
   ingress:
     | {
@@ -173,14 +172,7 @@ export type V1IP0IP1IP3 = {
         scheme: 'http' | 'https';
         port: Port;
       };
-  instanceControl: {
-    dnsAlias: DnsName;
-    origin: Origin & {
-      host?: DnsName;
-      [k: string]: unknown;
-    };
-    edgeContainer: string;
-  };
+  edgeContainer: string;
 };
 /**
  * This interface was referenced by `undefined`'s JSON-Schema

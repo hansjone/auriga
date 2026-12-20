@@ -35,21 +35,20 @@ function setup(t) {
       tools.get('auriga_net_' + name).execute(args, { agent }),
   };
 }
-for (const mode of ['no headquarters', 'managed without credential file'])
-  test(`installation registers tools when ${mode}`, async (t) => {
-    const f = setup(t);
-    assert.deepEqual([...f.tools.keys()], BASE_TOOL_NAMES);
-    const status = await f.call('status');
-    assert.equal(status.headquarters.reason, 'unconfigured');
-    assert.equal(status.credential.state, 'signed_out');
-    assert.equal(status.sending.available, false);
-    assert.equal(status.sending.reason, 'unconfigured');
-    const identity = await f.call('identity');
-    assert.equal(identity.loggedIn, false);
-    assert.equal(identity.memberId, null);
-    assert.equal((await f.call('diagnose')).segments[1].reason, 'unconfigured');
-    await assert.rejects(f.call('inbox'), /network.unauthorized/);
-  });
+test('installation registers tools before network setup', async (t) => {
+  const f = setup(t);
+  assert.deepEqual([...f.tools.keys()], BASE_TOOL_NAMES);
+  const status = await f.call('status');
+  assert.equal(status.headquarters.reason, 'unconfigured');
+  assert.equal(status.credential.state, 'signed_out');
+  assert.equal(status.sending.available, false);
+  assert.equal(status.sending.reason, 'unconfigured');
+  const identity = await f.call('identity');
+  assert.equal(identity.loggedIn, false);
+  assert.equal(identity.memberId, null);
+  assert.equal((await f.call('diagnose')).segments[1].reason, 'unconfigured');
+  await assert.rejects(f.call('inbox'), /network.unauthorized/);
+});
 test('same installation registry survives configure/unconfigure and refuses calls after unload', async (t) => {
   const f = setup(t);
   const before = [...f.tools.values()];

@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf19{}
 
 // ShellAuthBusinessCallCallOneOf19 struct for ShellAuthBusinessCallCallOneOf19
 type ShellAuthBusinessCallCallOneOf19 struct {
-	Operation string                                  `json:"operation"`
-	Input     ShellAuthInputUnifiedGetResourcePackage `json:"input"`
+	Operation string                                     `json:"operation"`
+	Input     ShellAuthInputUnifiedDeleteResourcePackage `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf19 ShellAuthBusinessCallCallOneOf19
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf19 ShellAuthBusinessCallCallOneOf19
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf19(operation string, input ShellAuthInputUnifiedGetResourcePackage) *ShellAuthBusinessCallCallOneOf19 {
+func NewShellAuthBusinessCallCallOneOf19(operation string, input ShellAuthInputUnifiedDeleteResourcePackage) *ShellAuthBusinessCallCallOneOf19 {
 	this := ShellAuthBusinessCallCallOneOf19{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf19) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf19) GetInput() ShellAuthInputUnifiedGetResourcePackage {
+func (o *ShellAuthBusinessCallCallOneOf19) GetInput() ShellAuthInputUnifiedDeleteResourcePackage {
 	if o == nil {
-		var ret ShellAuthInputUnifiedGetResourcePackage
+		var ret ShellAuthInputUnifiedDeleteResourcePackage
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf19) GetInput() ShellAuthInputUnifiedGetRe
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf19) GetInputOk() (*ShellAuthInputUnifiedGetResourcePackage, bool) {
+func (o *ShellAuthBusinessCallCallOneOf19) GetInputOk() (*ShellAuthInputUnifiedDeleteResourcePackage, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf19) GetInputOk() (*ShellAuthInputUnifiedG
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf19) SetInput(v ShellAuthInputUnifiedGetResourcePackage) {
+func (o *ShellAuthBusinessCallCallOneOf19) SetInput(v ShellAuthInputUnifiedDeleteResourcePackage) {
 	o.Input = v
 }
 

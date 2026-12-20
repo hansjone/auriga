@@ -28,11 +28,6 @@
       "address": "127.0.0.1",
       "port": 18082,
       "tls": true
-    },
-    "instanceControl": {
-      "address": "0.0.0.0",
-      "port": 8081,
-      "tls": false
     }
   },
   "ingress": {
@@ -47,13 +42,5 @@
     "scheme": "https",
     "port": 443
   },
-  "instanceControl": {
-    "dnsAlias": "auriga-instance.internal",
-    "origin": {
-      "scheme": "http",
-      "host": "auriga-instance.internal",
-      "port": 8081
-    },
-    "edgeContainer": "auriga-edge"
-  }
+  "edgeContainer": "auriga-edge"
 }

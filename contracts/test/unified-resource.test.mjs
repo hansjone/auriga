@@ -17,50 +17,34 @@ const check = (file, name, value) =>
     new URL(`resource/${file}.schema.json`, root).href + '#/$defs/' + name,
   )(value);
 
-test('placement market binds only the path and portal session, never submitted member identities', () => {
-  const identity = read('resource/unified-vectors.json').cases.find(
-    (value) => value.operation === 'dispatch' && value.input?.identity,
-  )?.input.identity ?? {
-    tenantId: '019a0000-0000-7000-8000-000000000001',
-    packageId: '019a0000-0000-7000-8000-000000000002',
-    versionId: '019a0000-0000-7000-8000-000000000004',
-    kind: 'skill',
-    version: '1.0.0',
-    manifestDigest: 'sha256:' + 'a'.repeat(64),
-  };
-  const input = { selection: { identity, action: 'install' } };
-  assert(check('unified', 'PlacementInstallationInput', input));
-  for (const name of [
-    'tenantId',
-    'memberId',
-    'ownerId',
-    'deviceId',
-    'poolId',
-    'platformSessionId',
-  ])
-    assert(
-      !check('unified', 'PlacementInstallationInput', {
-        ...input,
-        [name]: identity.tenantId,
-      }),
-    );
+test('resources are installed by member clients with no node or placement dispatch', () => {
   const spec = read('openapi/resource.yaml');
-  const methods =
-    spec.paths[
-      '/api/resource/v1/catalog/placements/{placementId}/installations'
-    ];
-  for (const operation of Object.values(methods)) {
-    assert.deepEqual(operation['x-auth-context'], ['portal']);
-    assert(
-      operation['x-error-codes'].includes('resource.shared_requires_dedicated'),
+  for (const path of Object.keys(spec.paths)) {
+    assert(!path.startsWith('/internal/resource/'), path);
+    assert.doesNotMatch(
+      path,
+      /\/(placements|distributions|downgrade-authorizations)(\/|$)/,
     );
   }
-  for (const name of ['Idempotency-Key', 'If-Match'])
-    assert(
-      methods.post.parameters.some(
-        (p) => p.in === 'header' && p.name === name && p.required === true,
-      ),
-    );
+  assert(!spec.components.securitySchemes.nodeMtls);
+  const schema = read('resource/unified.schema.json').$defs;
+  for (const key of ['UnifiedInstallationReport', 'UnifiedInstallation']) {
+    const validate = ajv.compile(schema[key].properties.reportSource);
+    assert(validate('member'));
+    assert(!validate('node'));
+  }
+  for (const key of ['UnifiedAssignmentInput', 'UnifiedAssignment']) {
+    const validate = ajv.compile(schema[key].properties.scope);
+    assert(validate('member'));
+    assert(!validate('instance'));
+  }
+  for (const key of [
+    'UnifiedDistribution',
+    'PlacementInstallation',
+    'PlacementInstallationInput',
+  ]) {
+    assert(!schema[key]);
+  }
 });
 
 test('revocation fallback grants survive transport, ledger and transaction validation', () => {
@@ -461,17 +445,17 @@ test('applied observations require current immutable identity and all three revi
     ...current,
     observedGeneration: 5,
     state: 'applied',
-    reportSource: 'node',
+    reportSource: 'member',
   };
-  assert(valid(good, 'node'));
-  assert(!valid(good, 'member'));
+  assert(valid(good, 'member'));
+  assert(!valid({ ...good, reportSource: 'node' }, 'member'));
   for (const field of [
     'installationRevision',
     'selectionRevision',
     'generation',
     'observedGeneration',
   ])
-    assert(!valid({ ...good, [field]: 1 }, 'node'));
+    assert(!valid({ ...good, [field]: 1 }, 'member'));
   for (const state of [
     'applying',
     'pending_restart',
@@ -481,9 +465,12 @@ test('applied observations require current immutable identity and all three revi
     'revoked',
     'failed',
   ])
-    assert(!valid({ ...good, state }, 'node'));
+    assert(!valid({ ...good, state }, 'member'));
   assert(
-    !valid({ ...good, identity: { ...identity, versionId: 'other' } }, 'node'),
+    !valid(
+      { ...good, identity: { ...identity, versionId: 'other' } },
+      'member',
+    ),
   );
 });
 
@@ -567,44 +554,26 @@ test('versioned Unified mutations require If-Match and advertise success ETags',
           assert(response.headers?.ETag, operation.operationId);
     }
 });
-test('Unified distribution operations retain equivalent legacy privilege and step-up', () => {
-  const spec = read('openapi/resource.yaml');
-  for (const [next, method, old, oldMethod] of [
-    [
-      '/api/resource/v1/admin/catalog/distributions',
-      'post',
-      '/api/resource/v1/distributions',
-      'post',
-    ],
-    [
-      '/api/resource/v1/admin/catalog/distributions',
-      'get',
-      '/api/resource/v1/admin/distributions',
-      'get',
-    ],
-    [
-      '/api/resource/v1/admin/catalog/distributions/{distributionId}',
-      'get',
-      '/api/resource/v1/admin/distributions',
-      'get',
-    ],
+test('assignment management requires permission and recent step-up on every route', () => {
+  const { paths } = read('openapi/resource.yaml');
+  const collection = '/api/resource/v1/admin/catalog/assignments';
+  const detail = collection + '/{assignmentId}';
+  for (const op of [
+    paths[collection].get,
+    paths[collection].post,
+    paths[detail].get,
+    paths[detail].delete,
   ]) {
-    const current = spec.paths[next][method],
-      baseline = spec.paths[old][oldMethod];
-    assert.equal(current['x-permission'], baseline['x-permission']);
-    assert.equal(
-      current['x-step-up-max-age-seconds'],
-      baseline['x-step-up-max-age-seconds'],
-    );
-    assert.equal(current['x-step-up-max-age-seconds'], 600);
-    assert(current['x-error-codes'].includes('iam.step_up_required'));
+    assert.equal(op['x-permission'], 'resource.distributions.manage');
+    assert.equal(op['x-step-up-max-age-seconds'], 600);
+    assert(op['x-error-codes'].includes('iam.step_up_required'));
   }
 });
 test('pagination binds member client and exposes limits and cursors', () => {
   const spec = read('openapi/resource.yaml');
   for (const path of [
     '/api/resource/v1/catalog/member/installations',
-    '/api/resource/v1/admin/catalog/distributions',
+    '/api/resource/v1/admin/catalog/assignments',
   ]) {
     const params = spec.paths[path].get.parameters;
     for (const name of ['limit', 'cursor'])
@@ -622,13 +591,14 @@ test('same-origin locators and member report source reject hostile inputs', () =
     const validate = ajv.compile(field);
     assert(
       validate(
-        '/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000001/manifest',
+        '/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/manifest',
       ),
     );
     for (const path of [
       'https://other.example.com/manifest',
       '//other.example.com/manifest',
       '/api/resource/v1/catalog/../secret',
+      '/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000001/manifest',
       '/internal/resource/v1/catalog/downloads/%2e%2e/manifest',
     ])
       assert(!validate(path));
@@ -839,7 +809,7 @@ test('range assignments pin identities and validate installation modes for plugi
           installationMode,
         }),
       );
-      for (const scope of ['tenant', 'member', 'group', 'instance']) {
+      for (const scope of ['tenant', 'member', 'group']) {
         const input = {
           identity: { ...resource.identity, kind },
           scope,

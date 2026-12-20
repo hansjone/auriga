@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf77{}
 
 // ShellAuthBusinessCallCallOneOf77 struct for ShellAuthBusinessCallCallOneOf77
 type ShellAuthBusinessCallCallOneOf77 struct {
-	Operation string                        `json:"operation"`
-	Input     ShellAuthInputTeamReplyThread `json:"input"`
+	Operation string                         `json:"operation"`
+	Input     ShellAuthInputTeamNodeRegister `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf77 ShellAuthBusinessCallCallOneOf77
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf77 ShellAuthBusinessCallCallOneOf77
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf77(operation string, input ShellAuthInputTeamReplyThread) *ShellAuthBusinessCallCallOneOf77 {
+func NewShellAuthBusinessCallCallOneOf77(operation string, input ShellAuthInputTeamNodeRegister) *ShellAuthBusinessCallCallOneOf77 {
 	this := ShellAuthBusinessCallCallOneOf77{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf77) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf77) GetInput() ShellAuthInputTeamReplyThread {
+func (o *ShellAuthBusinessCallCallOneOf77) GetInput() ShellAuthInputTeamNodeRegister {
 	if o == nil {
-		var ret ShellAuthInputTeamReplyThread
+		var ret ShellAuthInputTeamNodeRegister
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf77) GetInput() ShellAuthInputTeamReplyThr
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf77) GetInputOk() (*ShellAuthInputTeamReplyThread, bool) {
+func (o *ShellAuthBusinessCallCallOneOf77) GetInputOk() (*ShellAuthInputTeamNodeRegister, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf77) GetInputOk() (*ShellAuthInputTeamRepl
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf77) SetInput(v ShellAuthInputTeamReplyThread) {
+func (o *ShellAuthBusinessCallCallOneOf77) SetInput(v ShellAuthInputTeamNodeRegister) {
 	o.Input = v
 }
 

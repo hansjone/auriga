@@ -39,8 +39,8 @@ func TestWorkspaceOperationAllowlist(t *testing.T) {
 func TestWorkspaceOperationsThroughEdge(t *testing.T) {
 	const prefix = "/api/workspace/v1/admin/ops/"
 	const key = "ops-check-00000001"
-	const plan = `{"enabled":false}`
-	const inventory = `{"services":[]}`
+	const plan = `{"enabled":false,"intervalHours":24,"revision":0}`
+	const inventory = `{"inventory":{"reportedAt":"2026-12-20T00:00:00Z","items":[]}}`
 	for _, domain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
 			var calls atomic.Int32
@@ -111,6 +111,7 @@ func TestRetiredWorkspaceRoutes(t *testing.T) {
 				{"portal", "GET", "me/placement"},
 				{"portal", "POST", "me/placement/open"},
 				{"portal", "POST", "me/instance/open"},
+				{"portal", "GET", "instance/self"},
 				{"portal", "POST", "instance/heartbeat"},
 				{"admin", "POST", "admin/headquarters/open"},
 				{"admin", "GET", "admin/placement-migration-candidates"},

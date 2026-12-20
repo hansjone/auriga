@@ -45,14 +45,33 @@ class CloudDshPostgresTest {
         PostgresExtension.serviceRoles(
             CloudDshPostgresTest.class, "workspace_owner", "workspace_app", "workspace");
     CommonMigrations.migrate(roles.owner().dataSource(), "workspace");
-    CommonMigrations.serviceFlyway(
+    var service =
+        CommonMigrations.serviceFlyway(
             Flyway.configure()
                 .dataSource(roles.owner().dataSource())
                 .schemas("workspace")
                 .defaultSchema("workspace")
                 .locations("classpath:db/workspace")
-                .load())
-        .migrate();
+                .load());
+    service.migrate();
+    assertEquals(0, service.migrate().migrationsExecuted);
+    var owner = new JdbcTemplate(roles.owner().dataSource());
+    assertEquals(
+        List.of(
+            "auriga_common_schema_history",
+            "cloud_dsh_grant",
+            "dead_letter_event",
+            "flyway_schema_history",
+            "outbox_event",
+            "processed_event"),
+        owner.queryForList(
+            "SELECT tablename FROM pg_tables WHERE schemaname='workspace' ORDER BY tablename",
+            String.class));
+    assertEquals(
+        List.of("28 BASELINE", "29 SQL"),
+        owner.queryForList(
+            "SELECT version || ' ' || type FROM workspace.flyway_schema_history ORDER BY installed_rank",
+            String.class));
     var ds = roles.runtime().dataSource();
     store = new WorkspaceStore(new JdbcTemplate(ds), new TenantTransactionManager(ds));
     audit =

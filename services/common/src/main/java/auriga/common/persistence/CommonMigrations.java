@@ -38,15 +38,21 @@ public final class CommonMigrations {
   }
 
   /**
-   * The service's own Flyway, adjusted so that a schema already holding common's objects counts as
-   * "baseline 0": every service migration (V1 and up) still runs. Also keeps {@link
-   * #IGNORE_FUTURE_MIGRATIONS} so N-1 回滚后旧镜像能忽略库里更新的迁移记录。
+   * Common objects already exist when the service history is first recorded. For a new workspace
+   * the first supported schema starts at V29. Recording the previous boundary lets a supported
+   * rollback image recognize the baseline without replaying retired node and shared-pool DDL.
+   * Existing histories still undergo normal checksum validation.
    */
   public static Flyway serviceFlyway(Flyway configured) {
-    return Flyway.configure(configured.getConfiguration().getClassLoader())
-        .configuration(configured.getConfiguration())
+    var configuration = configured.getConfiguration();
+    String schema = configuration.getDefaultSchema();
+    if (schema == null && configuration.getSchemas().length == 1) {
+      schema = configuration.getSchemas()[0];
+    }
+    return Flyway.configure(configuration.getClassLoader())
+        .configuration(configuration)
         .baselineOnMigrate(true)
-        .baselineVersion("0")
+        .baselineVersion("workspace".equals(schema) ? "28" : "0")
         .baselineDescription("auriga common objects")
         .ignoreMigrationPatterns(IGNORE_FUTURE_MIGRATIONS)
         .load();

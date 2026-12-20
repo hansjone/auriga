@@ -76,30 +76,6 @@ accounts {
         }
       }
       {
-        # Workspace routes publisher — JS API limited to routes KV/stream.
-        user: routes_rw
-        password: "__NATS_ROUTES_RW_PASSWORD__"
-        permissions: {
-          publish: { allow: [
-            "$KV.auriga-routes.>",
-            "$JS.API.STREAM.CREATE.KV_auriga-routes",
-            "$JS.API.STREAM.UPDATE.KV_auriga-routes",
-            "$JS.API.STREAM.INFO.KV_auriga-routes",
-            "$JS.API.STREAM.LIST",
-            "$JS.API.STREAM.NAMES",
-            "$JS.API.STREAM.MSG.GET.KV_auriga-routes",
-            "$JS.API.DIRECT.GET.KV_auriga-routes",
-            "$JS.API.DIRECT.GET.KV_auriga-routes.>",
-            "$JS.API.CONSUMER.CREATE.KV_auriga-routes",
-            "$JS.API.CONSUMER.CREATE.KV_auriga-routes.>",
-            "$JS.API.CONSUMER.DURABLE.CREATE.KV_auriga-routes.>",
-            "$JS.API.CONSUMER.INFO.KV_auriga-routes.>",
-            "$JS.API.INFO"
-          ] }
-          subscribe: { allow: ["_INBOX.>", "$KV.auriga-routes.>"] }
-        }
-      }
-      {
         # Edge only owns the sessions bucket and the session revocation consumer.
         user: edge
         password: "__NATS_EDGE_PASSWORD__"

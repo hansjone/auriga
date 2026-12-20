@@ -77,7 +77,6 @@ export class BusinessProxy {
       : new HostChannel(broker, this.streams, hostOptions);
     this.network = new NetworkProxy(broker, this.host, this.streams, {
       directory: hostOptions.networkDirectory,
-      managedFileConnection: hostOptions.managedFileConnection === true,
       config: broker.platform.config.network,
       core: hostOptions.networkCore,
       fetcher: this.fetcher,

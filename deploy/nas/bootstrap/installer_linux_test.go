@@ -38,7 +38,7 @@ func TestNASFixedInstallerAndReceipt(t *testing.T) {
 	if err := json.Unmarshal(raw, &a); err != nil {
 		t.Fatal(err)
 	}
-	a["instanceControl"].(map[string]any)["edgeContainer"] = "auriga-nas-test-edge"
+	a["edgeContainer"] = "auriga-nas-test-edge"
 	raw, _ = json.Marshal(a)
 	input := filepath.Join(root, "input.json")
 	if err := os.WriteFile(input, raw, 0o600); err != nil {

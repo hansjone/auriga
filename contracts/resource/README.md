@@ -1,7 +1,6 @@
-# R1 首批资源与签名边界
+# 成员客户端的资源安装与签名
 
-公开源码的通用契约适用于任何自托管部署，包括明示内网 IP:port 与 HTTP 前台。
-安装环境不能改变租户、权限、签名或节点身份规则。这里固定契约，服务和 agent 消费实现留给后续任务。
+云端 Linux DSH 与桌面客户端使用同一套资源目录和成员安装接口。租户、成员、客户端身份和签名校验规则在所有部署中相同。
 
 ## 资源流程、权限与对象存储
 
@@ -28,7 +27,7 @@ L2 成员可关闭不可卸载；L3 审核发布后成员可安装/关闭/卸载
 DeleteUnreferenced`，对象key只由验证digest推导。物理去重不合并租户授权，首批不承诺S3/Range。
 删除必须确认版本、分发和保留引用全部释放；下架不是立即删除对象。
 
-创建/送审/发布/分发遵循24小时幂等，作用域与请求指纹规则见 `ai/README.md`。
+创建/送审/发布/分配遵循24小时幂等，作用域与请求指纹规则见 `ai/README.md`。
 ETag/If-Match 控制管理元数据和状态变更；相同幂等键异体 `common.conflict`，
 版本唯一约束独立于幂等缓存。普通跨租户/不可见对象404，不泄漏名称/摘要。
 审核、发布、撤回、等级、降级、重签、撤销记脱敏审计；事件不得带secret/prompt/token/任意bearer下载URL。
@@ -55,14 +54,14 @@ ResourceEnvelope 绑定 tenantId/packageId/versionId/releaseSequence/notAfter �
 `statement.issuedAt <= now < notAfter`，有效期最多24小时；
 重签只能延长有效期，不改变归档、versionId、releaseSequence，并需重新授权与审计。
 每租户/包持久化最高 releaseSequence；同序号必须同versionId/digest，拒绝换字节。
-普通SemVer降级不越过高水位；显式DowngradeAuthorization绑定实例/版本/摘要、from/to安全序号、
+普通SemVer降级不越过高水位；显式DowngradeAuthorization绑定客户端/版本/摘要、from/to安全序号、
 一次性authorizationId、理由、有效期最多10分钟，from等于当前高水位且to更小。
-授权使用后持久去重，保留高水位，后续启动仅允许已授权固定实例/版本，不放开其他低版本。
+授权使用后持久去重，保留高水位，后续启动仅允许已授权固定客户端/版本，不放开其他低版本。
 
 发行、撤销、降级三类公钥独立用途，部署经受保护的**根信任配置**提供，不能从归档自证，
 也不能让被撤销的发行key自行签一份撤销清单。`ResourceTrustKey` 是公钥配置形状，
 不是允许workspace通过ApplySpec随意改根；保护部署根及未来根轮换另由AR1/部署流程实现。
-现有节点Join artifact_signing_keys须按既有独立可信路径持久化，不能因契约已有字段称实现完成。
+客户端安装时按已批准的可信来源配置签名公钥。下载返回的目录和制品本身不能建立信任。
 
 ## 撤销与离线最迟24小时
 
@@ -73,33 +72,28 @@ ResourceEnvelope 绑定 tenantId/packageId/versionId/releaseSequence/notAfter �
 ApplySpec携带新清单而不替换根。缓存命中仍检查签名、身份、有效期、ACL、撤销与高水位。
 
 普通 withdrawn 阻止新下载/安装/启用，已运行实例保留已应用版本并通知管理者。
-malicious 必须发布撤销清单、workspace显式禁用/替换，agent在收到有效新清单后立即停用受影响代码；
-插件无法热卸载时必须停止实例再安全移除，不能以正常“等空闲重启”延迟恶意停用。
+恶意版本必须发布签名撤销清单。客户端收到有效清单后应立即停用受影响代码。无法热卸载时先停止受影响的运行进程，再安全移除。
 离线或控制面不可达时，在当前可信清单expiresAt（最长24h）必须停止含受管资源的实例，
 直到拿到有效清单并重验；不得无限使用旧缓存。空/缺失清单不代表未撤销。
-这保证最迟24h停用，不能宣称全网即时清除；现场断网/重启验收由AR1/Z1负责。
+这保证最迟24h停用，不能宣称全网即时清除。
 
-## 分发与节点下载
+## 分配、选择与下载
 
-resource事务记录意图和resource.distribution_requested；workspace复核主人/策略，
-以selectionRevision锁定精确版本、增加generation，再下发agent。resource不读workspace表或直接指挥节点。
-只有目标generation=observedGeneration且ready才applied；202只表示已登记。
-乱序旧selectionRevision不能覆盖新选择，重试同revision不重新解析latest。
+管理员可对租户、组或成员配置资源分配规则。成员在客户端登录后可以查看并操作本人的安装记录。
+每次选择绑定客户端和精确版本。签发下载票据、获取清单和下载制品时均要检查当前授权。
+清单与制品地址只允许资源服务的同源相对路径。路径本身不授予访问权。
+续期使用当前成员和原安装修订，禁止直接延长客户端提交的过期时间。
 
-下载授权绑定downloadId/nodeId/tenantId/instanceId/ownerId/packageId/versionId/digest/selectionRevision/expiry，
-最多5分钟。内部URL是locator，不是bearer；每次请求和重试都认证节点mTLS URI SAN，
-在线查workspace当前调度/实例/规格和resource当前可见/撤销/下架状态，拒绝任意节点或旧调度下载。
-公网edge不路由 `/internal/resource/**`，浏览器下载另走已授权成员路径，禁止无鉴权blobs/digest入口。
-首批不支持Range，带Range返回400 common.validation_failed；断线重新下载整包并重新鉴权。
-过期授权由workspace重新解析同锁定选择续发，不能延长客户端提供的旧expiry。
+收到请求只表示服务端接受了意图。只有当前成员客户端的安装版本、选择修订、期望代次和观察结果与目标一致时，才能标为已应用。
+过期的回报不得覆盖后续的安装状态。共享客户端的成员使用各自的目录、安装记录和会话。
 
 ## 统一资源包契约
 
 统一主文档为 `docs/design/resource-package.zh.md`，skill专项为
 `docs/design/skill-market.zh.md`。本轮将第1轮Skill草案改成通用catalog命名空间，
 新增 `/api/resource/v1/catalog/**`、`/api/resource/v1/admin/catalog/**`，
-P1-K 已冻结 catalog 的目录、审核、原始清单、成员安装与分发接口，kind 筛选支持 plugin/skill/tool，实际写入开放 plugin/skill；具体操作以 OpenAPI 为准。
-统一 plugin/skill 使用范围分发 required/default/optional，同一成员命中多条规则取最严格。L0 随部署交付，统一目录不接收；平台不提供 L4/private 未审核发行。旧接口保留至第三期删除。
+P1-K 已冻结 catalog 的目录、审核、原始清单、成员安装与范围规则接口，kind 筛选支持 plugin/skill/tool，实际写入开放 plugin/skill；具体操作以 OpenAPI 为准。
+统一 plugin/skill 使用范围规则 required/default/optional，同一成员命中多条规则取最严格。L0 随部署交付，统一目录不接收；平台不提供 L4/private 未审核发行。
 
 `package.schema.json` 定义auriga-resource.json公共字段与kind专属段，tool覆盖
 online/offline/git。清单位于制品外，制品按原字节SHA-256寻址，版本digest为清单原字节摘要。
@@ -114,7 +108,7 @@ online/offline/git。清单位于制品外，制品按原字节SHA-256寻址，�
 Git锁完整commit并引用源码快照/锁文件制品，installScripts=false；在线工具无本地制品。
 installScripts仍为必填且仅允许布尔false。Schema以boolean加not true表达，避开Java生成器
 对布尔const/单值enum生成错误字符串字面量的问题；生成模型不能替代服务端Schema校验。
-共享草案不带 level；分发方式由管理员按租户/成员/组/实例设置，强制集合在创建/更新工作区时补齐。allowPersonalPlugins 控制 DSH 原生个人安装，客户端执行在第二期。
+管理员按租户、组或成员设置资源规则。`allowPersonalPlugins` 控制客户端原生个人安装。
 跨制品引用、归档路径、平台/入口关系、runtime兼容性与时间窗口需服务端语义校验。
 
 UnifiedRiskAssessment为服务端只读风险下限/有效等级及审核人数。当前共享 plugin/skill
@@ -126,17 +120,17 @@ UnifiedReviewPage/UnifiedReview提供reviewId、作者、版本风险和决定�
 UnifiedVersion.manifest仅展示，安装端从manifestDownloadPath逐次鉴权下载原始清单字节，核对digest
 及已验签Envelope后解析，禁止重序列化展示对象代替原字节。通用发布/下架使用新增
 resource.catalog_version_published/catalog_version_withdrawn，带kind、signatureVersion、manifestDigest
-和artifactDigests；旧resource.version_*的digest仍只指插件归档。通用分发使用 resource.catalog_distribution_requested，范围规则变更使用 resource.catalog_assignment_changed，不重载旧类型。
+和 artifactDigests。现有 resource.version_* 的 digest 只指插件归档。分配范围变更使用 `resource.catalog_assignment_changed`。
 
-范围规则通过 GET/POST /api/resource/v1/admin/catalog/assignments 和 DELETE /api/resource/v1/admin/catalog/assignments/{assignmentId} 管理，写入带 If-Match 与 Idempotency-Key。规则记录精确 identity、scope、targetId 与 installationMode，删除返回 inactive 规则及新修订。成员安装记录的 resource.installationMode 与 allowPersonalPlugins 供第二期客户端执行；云端 InstanceSpec 同步携带这些字段与精确安装修订。
+管理台使用 `/api/resource/v1/admin/catalog/assignments` 查询或创建规则，通过带有 `{assignmentId}` 的详情路径读取或删除规则。
+这四个操作要求 `resource.distributions.manage` 权限和 600 秒内的二次验证，写入带 If-Match 与 Idempotency-Key。
+每条规则记录精确 identity、scope、targetId 与 installationMode，删除返回停用的规则及新修订。
+门户成员无需管理权限即可使用个人安装入口。
 
-共享Skill固定挂载 `<DSH_HOME>/auriga/skills-active/current/`。K冻结路径，云端D唯一写配置与共享文件，
-Desktop E写配置、C切换内容，保留上游预置目录。超期离线先停DSH并隔离失效受管内容，确认清理后
-允许私有Skill新会话；无法隔离则拒绝启动。历史只供查看，共享恢复必须联网重新授权与验签。
+个人技能和插件保存在当前客户端的用户目录。变更本地安装时按统一协议核对签名、租约、修订与宿主来源。
+超期离线时先停止受影响的 DSH 并隔离失效内容，确认清理后才允许新会话。
+恢复受管资源前须联网重新授权与验签。
 
-P1-K 已补齐密码学向量、proto/workspace 引用、票据与制品下载、分发、安装回报、重签、runtime 目录与构建来源证明。公共契约冻结不代表对应服务已实现。
-用户2026-11-12确认D1-D11按推荐执行。D4/D5要求Skill恶意撤销或租约到期时停止受影响DSH，
-恢复使用新会话，共享Skill首期仅在具备可信guardian的云端与Desktop开放。
 D8确定Node复用Desktop自带版本，Python采用python-build-standalone、Java采用Eclipse Temurin
 21 LTS，经平台审核签名后按需下载。机器契约沿本轮已有定义，P1契约补齐与各实现线边界见主文档。
 

@@ -30,7 +30,7 @@ func accessFixtureConfigured(t *testing.T, domain bool, upstream http.Handler, c
 	cfg.IAMHop.AllowLoopbackHTTP = true
 	sockets := map[string]net.Listener{}
 	addresses := map[string]string{}
-	for _, role := range []string{"portal", "admin", "instanceControl"} {
+	for _, role := range []string{"portal", "admin"} {
 		ln, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -71,8 +71,6 @@ func accessFixtureConfigured(t *testing.T, domain bool, upstream http.Handler, c
 	for role := range sockets {
 		listeners[role] = map[string]any{"address": "127.0.0.1", "port": ports[role], "tls": false}
 	}
-	control := document["instanceControl"].(map[string]any)
-	control["origin"] = map[string]any{"scheme": "http", "host": control["dnsAlias"], "port": ports["instanceControl"]}
 	if configure != nil {
 		configure(&cfg, document)
 	}
@@ -177,7 +175,7 @@ func TestAccessRealIPv4RolesAuthorityAndOrigin(t *testing.T) {
 	requireEntryProblem(t, addresses["admin"], "GET", "/api/iam/v1/me", admin, http.Header{"Upgrade": {"websocket"}, "Origin": {g.Cfg.Access.AdminURL()}}, 403, "common.forbidden")
 }
 
-func TestAccessControlListenerAndTrustedHopCookies(t *testing.T) {
+func TestAccessTrustedHopCookies(t *testing.T) {
 	seen := make(chan *http.Request, 10)
 	g, addresses, sessions := accessFixture(t, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen <- r.Clone(context.Background())
@@ -186,16 +184,6 @@ func TestAccessControlListenerAndTrustedHopCookies(t *testing.T) {
 	admin := putPortalSession(sessions, "admin", "oldcsrf", "admin-jwt")
 	admin.Audience, admin.TenantID = "admin", g.Cfg.Access.TenantID()
 	sessions.Put("admin", admin)
-	authority := originAuthority(g.Cfg.Access.InstanceControl().Origin)
-	requireEntryProblem(t, addresses["instanceControl"], "GET", "/", authority, nil, 404, "common.not_found")
-	for _, auth := range []string{"Bearer user-jwt", "Bearer ait_actual"} {
-		h := http.Header{"Authorization": {auth}, "Cookie": {"auriga_admin_session=secret"}}
-		requireEntryProblem(t, addresses["instanceControl"], "GET", "/api/workspace/v1/instance/self", authority, h, 404, "common.not_found")
-		requireEntryProblem(t, addresses["instanceControl"], "POST", "/api/workspace/v1/instance/heartbeat", authority, h, 404, "common.not_found")
-	}
-	if len(seen) != 0 {
-		t.Fatal("retired agent control reached upstream")
-	}
 	headers := http.Header{"Cookie": {"auriga_admin_session=admin; auriga_session=portal; auriga_csrf=oldcsrf; auriga_admin_login_tx=tx"}, "Origin": {g.Cfg.Access.AdminURL()}, "Content-Type": {"application/json"}, "X-Auriga-CSRF-Bootstrap": {"admin-session-v1"}, "X-Auriga-Entry-Origin": {"http://forged"}, "Forwarded": {"proto=https"}}
 	status, body := entryRequest(t, addresses["admin"], "POST", adminCSRFBootstrapPath, g.Cfg.AdminHost, headers)
 	if status != 204 {

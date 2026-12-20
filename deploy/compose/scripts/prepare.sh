@@ -11,7 +11,7 @@ while [ "$#" -gt 0 ]; do
     shift
     continue
   fi
-  case "$1" in --access-file|--https-cert-file|--https-key-file|--managed-ca-file|--network-collab-file) ;; *) echo 'unsupported prepare input' >&2; exit 1 ;; esac
+  case "$1" in --access-file|--https-cert-file|--https-key-file|--network-collab-file) ;; *) echo 'unsupported prepare input' >&2; exit 1 ;; esac
   [ "$#" -ge 2 ] && [ -n "$2" ] || { echo 'missing prepare input' >&2; exit 1; }
   # Resolve once before changing directory; only the public Go loader parses it.
   ACCESS_DIR="$(cd -- "$(dirname -- "$2")" 2>/dev/null && pwd)" || { echo 'invalid prepare input' >&2; exit 1; }
@@ -27,14 +27,10 @@ if [ -L "$VAR/enrollment" ] || { [ -e "$VAR/enrollment" ] && [ ! -d "$VAR/enroll
   echo "invalid enrollment directory" >&2
   exit 1
 fi
-OBSERVER_ARGS=()
-if [ "${AURIGA_M2_HEARTBEAT_OBSERVER:-0}" = 1 ]; then
-  OBSERVER_ARGS=(-heartbeat-observer)
-fi
 (
   cd "$COMPOSE/bootstrap"
   go run . -out "$VAR" -edge-container "${COMPOSE_PROJECT_NAME:-auriga-m2}-edge" \
-    "${OBSERVER_ARGS[@]}" "${ACCESS_ARGS[@]}"
+    "${ACCESS_ARGS[@]}"
 )
 
 # Write a private new inode and atomically replace the run file; never follow an
@@ -51,10 +47,9 @@ cat "$VAR/access.env" >> "$COMPOSE_ENV_TMP"
 mv -fT -- "$COMPOSE_ENV_TMP" "$VAR/compose.env"
 trap - EXIT
 
-# Platform (root) needs CA/workspace private keys; edge runs as distroless nonroot and must
-# traverse pki/ and read edge-iam.key + identity-signing-keys.json from the bind mount.
+# Keep the CA signing key private to the installer. Edge needs traversal
+# to read its own leaf key as a non-root user.
 chmod 755 "$VAR/pki"
-chmod 600 "$VAR/pki/ca.key" "$VAR/pki/workspace.key" || true
 # Dedicated IAM HTTP-hop key: owner (runner/health probe) + distroless edge group.
 # This changes only this run's generated file, never host trust or global ACLs.
 if [ "$(id -u)" -eq 0 ]; then

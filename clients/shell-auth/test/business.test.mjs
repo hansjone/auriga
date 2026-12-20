@@ -916,10 +916,10 @@ test('BusinessProxy refuses stale revision self-heal after account switch and pr
   assert.equal(replayErr.error?.retryable, true);
 });
 
-test('BusinessProxy preserves 401 mapping for managed authorities without self-heal methods', async (t) => {
+test('BusinessProxy preserves 401 mapping for authorities without self-heal methods', async (t) => {
   const f = fixture();
   await login(f);
-  const managedAuthority = {
+  const authority = {
     epoch: f.broker.epoch,
     revision: f.broker.revision,
     platform: f.broker.platform,
@@ -930,7 +930,7 @@ test('BusinessProxy preserves 401 mapping for managed authorities without self-h
     tokenFor: f.broker.tokenFor.bind(f.broker),
   };
   const proxy = new BusinessProxy(
-    managedAuthority,
+    authority,
     async () =>
       new Response(
         JSON.stringify({ error: { code: 'common.unauthenticated' } }),

@@ -86,7 +86,7 @@ func edgeWSSRun() error {
 		}
 	}()
 	entries := access.Listeners()
-	for role, port := range map[string]int32{"portal": entries.Portal.Port, "admin": entries.Admin.Port, "instanceControl": entries.InstanceControl.Port} {
+	for role, port := range map[string]int32{"portal": entries.Portal.Port, "admin": entries.Admin.Port} {
 		ln, e := net.Listen("tcp", net.JoinHostPort("127.0.0.1", fmtPort(port)))
 		if e != nil {
 			return e

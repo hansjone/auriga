@@ -154,6 +154,22 @@ async function artifact(t) {
   );
   return { root, source };
 }
+test('retired target selectors are rejected before any artifact access', async () => {
+  await assert.rejects(
+    verifyBrokerPackage('not-a-directory', 'managed-linux'),
+    /broker target/,
+  );
+});
+test('desktop packaging refuses a retired host manifest', async (t) => {
+  const { source } = await artifact(t);
+  const file = join(source, 'broker-manifest.json');
+  const manifest = JSON.parse(await readFile(file, 'utf8'));
+  await writeFile(
+    file,
+    JSON.stringify({ ...manifest, target: 'managed-linux' }),
+  );
+  await assert.rejects(verifyBrokerPackage(source), /manifest invalid/);
+});
 test('plugin packaging copies the identical C artifact and manifest', async (t) => {
   const { root, source } = await artifact(t),
     destination = join(root, 'package');

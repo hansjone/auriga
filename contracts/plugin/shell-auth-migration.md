@@ -2,7 +2,7 @@
 
 `shell-auth-call-sites.json` 的 `retainedChannels` 是独立维护的保留通道白名单。每项必须有精确文件、通道名、允许的传输特征、锚定的路由模板、理由和设计章节；不接受目录通配或无理由豁免。白名单变更随 D 的实现 diff 交独审，不由业务生成器自动放行。sources 摘要仅为历史记录，不参加门禁。
 
-托管 heartbeat 只保留 `/api/workspace/v1/instance/heartbeat`；managed host-auth/keys/door/session 保留 edge 准入、受保护本地 key、HTTP/WS 服务端和连接清理。standalone owner 的身份源/OIDC 继续沿原 issuer、DNS、重定向和 owner 守卫。DSH 本地 host、生成页面和设置脚本保留同源桥接，个人模型保留宿主原生能力/流处理。安装器同源制品更新和这些通道的追踪包装不携成员平台凭据。逐文件依据位于白名单，不据此放行平台登录、刷新、Team、平台模型或资源 API 直连。
+standalone owner 的身份源/OIDC 继续沿原 issuer、DNS、重定向和 owner 守卫。DSH 本地 host、生成页面和设置脚本保留同源桥接，个人模型保留宿主原生能力/流处理。安装器同源制品更新和这些通道的追踪包装不携成员平台凭据。逐文件依据位于白名单，不据此放行平台登录、刷新、Team、平台模型或资源 API 直连。
 
 ## 两种状态
 

@@ -221,10 +221,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": true,
@@ -266,10 +266,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -311,10 +311,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "disabled",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -356,10 +356,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "failed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -401,10 +401,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": false,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -446,10 +446,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -491,10 +491,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -536,10 +536,10 @@
           "generation": 14,
           "observedGeneration": 14,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -581,10 +581,10 @@
           "generation": 15,
           "observedGeneration": 14,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -626,10 +626,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -671,10 +671,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "member"
+          "reportSource": "node"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -716,10 +716,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "accepted": false,
@@ -789,10 +789,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node",
+        "channel": "member",
         "nextGeneration": 16
       },
       "expect": {
@@ -878,10 +878,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node",
+        "channel": "member",
         "nextGeneration": 15
       },
       "expect": {
@@ -980,10 +980,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node",
+        "channel": "member",
         "nextGeneration": 16
       },
       "expect": {
@@ -1082,10 +1082,10 @@
           "generation": 15,
           "observedGeneration": 15,
           "state": "removed",
-          "reportSource": "node"
+          "reportSource": "member"
         },
         "contentCleared": true,
-        "channel": "node",
+        "channel": "member",
         "nextGeneration": 16
       },
       "expect": {

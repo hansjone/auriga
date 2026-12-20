@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { PROTOCOL_VERSION } from './managed/protocol.js';
+import { PROTOCOL_VERSION } from './protocol.js';
 
 /**
  * Local packaged UI only. It grants no Auriga identity, resource transport or session.

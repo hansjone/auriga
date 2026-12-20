@@ -2416,7 +2416,7 @@ it('does not redraw the market after leaving during diagnostics', async () => {
   await flushPromises();
 });
 
-it('keeps the managed detail open when refreshing its versions fails', async () => {
+it('keeps the connected detail open when refreshing its versions fails', async () => {
   const f = fixture('plugin');
   const pack = {
     ...f.pack,
@@ -2432,7 +2432,7 @@ it('keeps the managed detail open when refreshing its versions fails', async () 
         return json({ items: [pack], total: 1 });
       return f.fetch(path, init);
     },
-    { mode: 'managed' },
+    { mode: 'connect' },
   );
   await click(w, 'Details');
   fail = true;
@@ -2508,7 +2508,7 @@ it('ignores a late version page after the desktop session is suspended', async (
 });
 
 it.each(['open', 'retry'])(
-  'clears managed results on version access denial during %s',
+  'clears connected results on version access denial during %s',
   async (stage) => {
     const f = fixture('plugin');
     let response = stage === 'open' ? 403 : 503;
@@ -2516,7 +2516,7 @@ it.each(['open', 'retry'])(
       'plugin',
       async (path, init) =>
         path.includes('/versions?') ? json({}, response) : f.fetch(path, init),
-      { mode: 'managed' },
+      { mode: 'connect' },
     );
     await click(w, 'Details');
     if (stage === 'retry') {
@@ -4574,11 +4574,11 @@ for (const kind of ['plugin', 'skill'] as const)
       const w = await render(kind, f.fetch);
       expect(w.find('[role="alert"]').exists()).toBe(true);
     });
-    it('uses the catalog in managed mode', async () => {
+    it('uses the host catalog without invoking the legacy member port', async () => {
       const f = fixture(kind);
       const old = { list: vi.fn(), apply: vi.fn() };
       const w = await render(kind, f.fetch, {
-        mode: 'managed',
+        mode: 'connect',
         memberResources: old,
       });
       expect(w.text()).toContain(f.pack.name);

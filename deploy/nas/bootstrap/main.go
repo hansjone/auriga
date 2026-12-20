@@ -97,7 +97,7 @@ func main() {
 	validateOnly := flag.Bool("validate-access", false, "validate without writing installation materials")
 	peerIP := flag.String("edge-peer-ip", "", "fixed edge component-network IPv4")
 	subnet := flag.String("internal-subnet", "", "component-network IPv4 prefix")
-	lanIP := flag.String("lan-ip", "", "required edge LAN IPv4 excluded from instance control")
+	lanIP := flag.String("lan-ip", "", "required edge LAN IPv4")
 	lanSubnet := flag.String("lan-subnet", "", "required disjoint LAN IPv4 prefix")
 	flag.Parse()
 	if flag.NArg() != 0 {
@@ -164,7 +164,7 @@ func main() {
 		fatalf("generate network deployment: %v", err)
 	}
 	mustIdentity(*out)
-	writeNASConfig(*out, raw, cfg, *peerIP, *lanIP)
+	writeNASConfig(*out, raw, cfg, *peerIP)
 	if err := guard.Validate(false); err != nil {
 		fatalf("%v", err)
 	}
@@ -185,16 +185,14 @@ func mustPKI(pki string) {
 	writeFile(filepath.Join(pki, "ca.crt"), caPEM, 0o644)
 	writeFile(filepath.Join(pki, "ca.key"), pkcs8PEM(caKey), 0o600)
 
-	wsCert, wsKey := mustIssue(caKey, caCert, "workspace", "auriga://workspace",
-		[]string{"platform", "localhost"},
-		[]net.IP{net.ParseIP("127.0.0.1")},
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
-	writeFile(filepath.Join(pki, "workspace.crt"), append(wsCert, caPEM...), 0o644)
-	writeFile(filepath.Join(pki, "workspace.key"), wsKey, 0o600)
-
 	iamCert, iamKey := mustIssue(caKey, caCert, "iam-nas", "auriga://iam/nas-test", []string{"platform"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	writeFile(filepath.Join(pki, "iam.crt"), append(iamCert, caPEM...), 0o644)
 	writeFile(filepath.Join(pki, "iam.key"), iamKey, 0o600)
+	// Health checks authenticate to TLS without assuming the Edge identity.
+	healthCert, healthKey := mustIssue(caKey, caCert, "iam-health-nas", "auriga://health/nas",
+		[]string{"health.auriga.internal"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
+	writeFile(filepath.Join(pki, "iam-health.crt"), healthCert, 0o644)
+	writeFile(filepath.Join(pki, "iam-health.key"), healthKey, 0o600)
 	hopCert, hopKey := mustIssue(caKey, caCert, "edge-iam-nas", "auriga://edge/iam-nas-test", []string{"edge.auriga.internal"}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth})
 	writeFile(filepath.Join(pki, "edge-iam.crt"), hopCert, 0o644)
 	writeFile(filepath.Join(pki, "edge-iam.key"), hopKey, 0o600)
@@ -262,7 +260,6 @@ func mustCA() (*ecdsa.PrivateKey, *x509.Certificate, []byte) {
 	if err != nil {
 		fatalf("%v", err)
 	}
-	uri, _ := url.Parse("auriga://workspace")
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "auriga-nas-test-ca"},
@@ -274,7 +271,6 @@ func mustCA() (*ecdsa.PrivateKey, *x509.Certificate, []byte) {
 		BasicConstraintsValid: true,
 		DNSNames:              []string{"platform", "localhost"},
 		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
-		URIs:                  []*url.URL{uri},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {

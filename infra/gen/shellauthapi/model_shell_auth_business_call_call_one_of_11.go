@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf11{}
 
 // ShellAuthBusinessCallCallOneOf11 struct for ShellAuthBusinessCallCallOneOf11
 type ShellAuthBusinessCallCallOneOf11 struct {
-	Operation string                 `json:"operation"`
-	Input     map[string]interface{} `json:"input"`
+	Operation string                                            `json:"operation"`
+	Input     ShellAuthInputConsumeMemberResourceDownloadTicket `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf11 ShellAuthBusinessCallCallOneOf11
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf11 ShellAuthBusinessCallCallOneOf11
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf11(operation string, input map[string]interface{}) *ShellAuthBusinessCallCallOneOf11 {
+func NewShellAuthBusinessCallCallOneOf11(operation string, input ShellAuthInputConsumeMemberResourceDownloadTicket) *ShellAuthBusinessCallCallOneOf11 {
 	this := ShellAuthBusinessCallCallOneOf11{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf11) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf11) GetInput() map[string]interface{} {
+func (o *ShellAuthBusinessCallCallOneOf11) GetInput() ShellAuthInputConsumeMemberResourceDownloadTicket {
 	if o == nil {
-		var ret map[string]interface{}
+		var ret ShellAuthInputConsumeMemberResourceDownloadTicket
 		return ret
 	}
 
@@ -82,15 +82,15 @@ func (o *ShellAuthBusinessCallCallOneOf11) GetInput() map[string]interface{} {
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf11) GetInputOk() (map[string]interface{}, bool) {
+func (o *ShellAuthBusinessCallCallOneOf11) GetInputOk() (*ShellAuthInputConsumeMemberResourceDownloadTicket, bool) {
 	if o == nil {
-		return map[string]interface{}{}, false
+		return nil, false
 	}
-	return o.Input, true
+	return &o.Input, true
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf11) SetInput(v map[string]interface{}) {
+func (o *ShellAuthBusinessCallCallOneOf11) SetInput(v ShellAuthInputConsumeMemberResourceDownloadTicket) {
 	o.Input = v
 }
 

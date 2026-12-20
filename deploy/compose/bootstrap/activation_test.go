@@ -65,12 +65,7 @@ type activationFixtureData struct {
 	installArgs                        []string
 }
 
-func activationFixture(t *testing.T) activationFixtureData {
-	t.Helper()
-	return activationFixtureWithCA(t, false)
-}
-
-func activationFixtureWithCA(t *testing.T, managedCA bool, extraInstallArgs ...string) activationFixtureData {
+func activationFixture(t *testing.T, extraInstallArgs ...string) activationFixtureData {
 	t.Helper()
 	input, _ := collabFixture(t)
 	root, e := os.MkdirTemp("", "auriga-activation-")
@@ -99,9 +94,6 @@ func activationFixtureWithCA(t *testing.T, managedCA bool, extraInstallArgs ...s
 	a.Listeners.Admin.Tls = true
 	a.InsecureHttpAcknowledged = false
 	a.Instances.AccessInstancesSubdomain.Scheme = "https"
-	if managedCA {
-		a.Listeners.Portal.Port = a.PortalOrigin.Port
-	}
 	write := func(name string, raw []byte) string {
 		t.Helper()
 		p := filepath.Join(root, name)
@@ -112,14 +104,11 @@ func activationFixtureWithCA(t *testing.T, managedCA bool, extraInstallArgs ...s
 	}
 	raw, _ := json.Marshal(a)
 	access := write("access.json", raw)
-	ca, cert, caPEM := mustCA()
+	ca, cert, _ := mustCA()
 	chain, key := mustIssue(ca, cert, "browser", "auriga://test/browser", []string{a.PortalOrigin.Host, a.AdminOrigin.Host, "*." + a.Instances.AccessInstancesSubdomain.ParentDomain}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	certFile, keyFile := write("browser.crt", chain), write("browser.key", key)
 	out := filepath.Join(root, "var")
 	installArgs := []string{"-out", out, "-access-file", access, "-edge-container", "public-test-edge", "-https-cert-file", certFile, "-https-key-file", keyFile}
-	if managedCA {
-		installArgs = append(installArgs, "-managed-ca-file", write("local-ca.pem", caPEM))
-	}
 	installArgs = append(installArgs, extraInstallArgs...)
 	if b, e := exec.Command(binary, installArgs...).CombinedOutput(); e != nil {
 		t.Fatalf("base CLI: %v %s", e, b)
@@ -242,7 +231,7 @@ func TestActivationSealAndReentry(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux activation only")
 	}
-	f := activationFixtureWithCA(t, true, "-dev-resource-route")
+	f := activationFixture(t, "-dev-resource-route")
 	before := originalBase(t, f.out)
 	if b, e := exec.Command(f.binary, f.args...).CombinedOutput(); e == nil || !strings.Contains(string(b), "stop platform") {
 		t.Fatalf("unstopped activation: %v %s", e, b)

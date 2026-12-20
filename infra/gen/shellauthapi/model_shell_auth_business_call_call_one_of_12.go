@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf12{}
 
 // ShellAuthBusinessCallCallOneOf12 struct for ShellAuthBusinessCallCallOneOf12
 type ShellAuthBusinessCallCallOneOf12 struct {
-	Operation string                                           `json:"operation"`
-	Input     ShellAuthInputCreateMemberResourceDownloadTicket `json:"input"`
+	Operation string                                        `json:"operation"`
+	Input     ShellAuthInputListMemberResourceInstallations `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf12 ShellAuthBusinessCallCallOneOf12
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf12 ShellAuthBusinessCallCallOneOf12
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf12(operation string, input ShellAuthInputCreateMemberResourceDownloadTicket) *ShellAuthBusinessCallCallOneOf12 {
+func NewShellAuthBusinessCallCallOneOf12(operation string, input ShellAuthInputListMemberResourceInstallations) *ShellAuthBusinessCallCallOneOf12 {
 	this := ShellAuthBusinessCallCallOneOf12{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf12) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf12) GetInput() ShellAuthInputCreateMemberResourceDownloadTicket {
+func (o *ShellAuthBusinessCallCallOneOf12) GetInput() ShellAuthInputListMemberResourceInstallations {
 	if o == nil {
-		var ret ShellAuthInputCreateMemberResourceDownloadTicket
+		var ret ShellAuthInputListMemberResourceInstallations
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf12) GetInput() ShellAuthInputCreateMember
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf12) GetInputOk() (*ShellAuthInputCreateMemberResourceDownloadTicket, bool) {
+func (o *ShellAuthBusinessCallCallOneOf12) GetInputOk() (*ShellAuthInputListMemberResourceInstallations, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf12) GetInputOk() (*ShellAuthInputCreateMe
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf12) SetInput(v ShellAuthInputCreateMemberResourceDownloadTicket) {
+func (o *ShellAuthBusinessCallCallOneOf12) SetInput(v ShellAuthInputListMemberResourceInstallations) {
 	o.Input = v
 }
 

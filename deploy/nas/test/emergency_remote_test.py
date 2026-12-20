@@ -25,7 +25,6 @@ class EmergencyPolicyTests(unittest.TestCase):
         (materials / 'access.json').write_text(json.dumps(access))
         (materials / 'edge.config.json').write_text(json.dumps({
             'accessConfigFile': '/etc/auriga/access.json',
-            'instanceControlIngress': {'denyLocalIPv4': ['192.0.2.10']},
             'iamHop': {'serverName': 'platform'},
             'iamRpc': {'address': 'platform:9091', 'serviceTokenFile': '/run/auriga-internal/edge/service.jwt'},
         }))
@@ -37,6 +36,13 @@ class EmergencyPolicyTests(unittest.TestCase):
             services[name]['volumes'] = [{
                 'source': str(materials / 'access.json'), 'target': '/etc/auriga/access.json', 'read_only': True,
             }]
+        (materials / 'iam-healthcheck.sh').write_text(
+            'curl --cacert /etc/auriga/pki/ca.crt --cert /etc/auriga/pki/iam-health.crt --key /etc/auriga/pki/iam-health.key\n'
+        )
+        for leaf in ('ca.crt', 'iam.crt', 'iam.key', 'iam-health.crt', 'iam-health.key'):
+            services['platform']['volumes'].append({
+                'source': str(materials / 'pki' / leaf), 'target': '/etc/auriga/pki/' + leaf, 'read_only': True,
+            })
         for name in ('platform', 'edge'):
             services[name]['volumes'].append({
                 'source': str(self.root / 'internal-tokens'), 'target': '/run/auriga-internal',
@@ -69,15 +75,26 @@ class EmergencyPolicyTests(unittest.TestCase):
         services['platform'].update({'environment': self.environment, 'user': '10001:10001', 'group_add': ['65532']})
         self.compose = {'services': services, 'networks': {'internal': {'internal': True}}}
 
+    def test_platform_health_requires_its_own_read_only_credentials(self):
+        volumes = self.compose['services']['platform']['volumes']
+        key = next(v for v in volumes if v['target'] == '/etc/auriga/pki/iam-health.key')
+        key['read_only'] = False
+        self.assertIn('FAIL installation_config_platform_readonly_iam-health.key', self.run_checker()[1])
+        key['read_only'] = True
+        volumes.remove(key)
+        self.assertIn('FAIL installation_config_platform_exact_credentials', self.run_checker()[1])
+        volumes.append(dict(key, target='/etc/auriga/pki/edge-iam.key'))
+        self.assertIn('FAIL installation_config_platform_exact_credentials', self.run_checker()[1])
+
     def run_checker(self):
         (self.root / 'stack.env').write_text(self.stack)
         compose_file = self.root / 'compose.json'
         compose_file.write_text(json.dumps(self.compose))
         output = io.StringIO()
         result = 0
-        with mock.patch.object(sys, 'argv', ['internal-heartbeat.py', str(self.root), str(compose_file)]), contextlib.redirect_stdout(output):
+        with mock.patch.object(sys, 'argv', ['installation-config.py', str(self.root), str(compose_file)]), contextlib.redirect_stdout(output):
             try:
-                runpy.run_path(str(ROOT / 'test/internal-heartbeat.py'), run_name='__main__')
+                runpy.run_path(str(ROOT / 'test/installation-config.py'), run_name='__main__')
             except SystemExit as error:
                 result = error.code
         return result, output.getvalue()
@@ -90,7 +107,7 @@ class EmergencyPolicyTests(unittest.TestCase):
             with self.subTest(key=key):
                 original = self.environment[key]
                 self.environment[key] = value
-                self.assertEqual(self.run_checker(), (1, 'FAIL internal_heartbeat_native_public_client_exact_registration\n'))
+                self.assertEqual(self.run_checker(), (1, 'FAIL installation_config_native_public_client_exact_registration\n'))
                 self.environment[key] = original
 
     def test_only_explicit_boolean_setting_is_allowed(self):
@@ -98,14 +115,14 @@ class EmergencyPolicyTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.stack += KEY + '=' + value + '\n'
                 self.environment[KEY] = value
-                self.assertEqual(self.run_checker(), (0, 'PASS internal_heartbeat_normalized_config\n'))
+                self.assertEqual(self.run_checker(), (0, 'PASS installation_config_normalized_config\n'))
 
     def test_default_and_empty_setting_require_true(self):
         self.assertEqual(self.run_checker()[0], 0)
         self.stack += KEY + '=\n'
         self.assertEqual(self.run_checker()[0], 0)
         self.environment[KEY] = 'false'
-        self.assertEqual(self.run_checker(), (1, 'FAIL internal_heartbeat_no_dev_emergency_override\n'))
+        self.assertEqual(self.run_checker(), (1, 'FAIL installation_config_no_dev_emergency_override\n'))
 
     def test_missing_nonboolean_mismatched_and_extra_overrides_are_rejected(self):
         baseline = dict(self.environment)
@@ -117,7 +134,7 @@ class EmergencyPolicyTests(unittest.TestCase):
                 self.environment.clear()
                 self.environment.update({key: value for key, value in baseline.items() if key != KEY})
                 self.environment.update(mutation)
-                self.assertEqual(self.run_checker(), (1, 'FAIL internal_heartbeat_no_dev_emergency_override\n'))
+                self.assertEqual(self.run_checker(), (1, 'FAIL installation_config_no_dev_emergency_override\n'))
 
 
 if __name__ == '__main__':

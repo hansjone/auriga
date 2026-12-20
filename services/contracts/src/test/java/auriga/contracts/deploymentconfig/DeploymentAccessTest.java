@@ -81,8 +81,8 @@ class DeploymentAccessTest {
             Map.entry("http-unacknowledged", "/insecureHttpAcknowledged"),
             Map.entry("listener-collision", "/listeners/admin"),
             Map.entry("direct-tls-mismatch", "/listeners"),
-            Map.entry("alias-origin-mismatch", "/instanceControl/origin/host"),
-            Map.entry("internal-port-mismatch", "/instanceControl/origin"),
+            Map.entry("instance-port-drift", "/instances"),
+            Map.entry("admin-proxy-without-tls", "/listeners"),
             Map.entry("portal-captured-by-instance-host", "/portalOrigin/host"),
             Map.entry("admin-captured-by-instance-host", "/adminOrigin/host"),
             Map.entry("proxy-cidr-invalid", "/ingress/peerCidrs/0"),
@@ -276,10 +276,7 @@ class DeploymentAccessTest {
             "listeners.portal.tls",
             "instances.prefix",
             "instances.trustedTeamAcknowledged",
-            "ingress.kind",
-            "instanceControl.dnsAlias",
-            "instanceControl.origin",
-            "instanceControl.edgeContainer"));
+            "ingress.kind"));
     for (String field : fields)
       for (boolean remove : List.of(false, true)) {
         ObjectNode value = (ObjectNode) MAPPER.readTree(fixture("ip-http.json"));
@@ -319,12 +316,11 @@ class DeploymentAccessTest {
     config.portalOrigin().setHost("attacker.example.com");
     config.adminOrigin().setPort(1);
     config.listeners().getPortal().setPort(1);
-    config.instanceControl().getOrigin().setHost("attacker.internal");
     assertThrows(UnsupportedOperationException.class, () -> config.proxyPeerCidrs().clear());
     assertEquals("https://portal.example.com", config.portalUrl());
     assertEquals("https://admin.example.com", config.adminUrl());
     assertEquals(18080, config.listeners().getPortal().getPort());
-    assertEquals("auriga-instance.internal", config.instanceControl().getOrigin().getHost());
+    assertEquals("auriga-edge", config.edgeContainer());
     assertEquals("trusted_proxy", config.ingressKind());
     assertEquals("i.example.com", config.instanceParentDomain());
     assertEquals(List.of(), DeploymentAccess.load(fixture("ip-http.json")).proxyPeerCidrs());
@@ -347,16 +343,7 @@ class DeploymentAccessTest {
             "ip-http.json",
             Map.of("listeners.portal.address", "127.0.0.1", "listeners.admin.port", 8080)),
         "/listeners/admin");
-    rejected(
-        changed("ip-http.json", "listeners.instanceControl.port", 8082),
-        "/listeners/instanceControl");
     rejected(changed("domain-proxy.json", "listeners.admin.tls", false), "/listeners");
-    for (String alias : List.of("admin.example.com", "i.example.com", "child.i.example.com"))
-      rejected(
-          changed(
-              "domain-proxy.json",
-              Map.of("instanceControl.dnsAlias", alias, "instanceControl.origin.host", alias)),
-          "/instanceControl/dnsAlias");
     assertDoesNotThrow(
         () ->
             DeploymentAccess.load(
@@ -417,8 +404,7 @@ class DeploymentAccessTest {
       {"domain-proxy.json", "adminOrigin.host", "i.example.com", "/adminOrigin/host"},
       {"domain-proxy.json", "adminOrigin.host", "not-a-uuid.i.example.com", "/adminOrigin/host"},
       {"domain-proxy.json", "instances.scheme", "http", "/instances"},
-      {"domain-proxy.json", "adminOrigin.host", "xn--a.example.com", "/adminOrigin/host"},
-      {"ip-http.json", "instanceControl.origin.scheme", "https", "/instanceControl/origin"}
+      {"domain-proxy.json", "adminOrigin.host", "xn--a.example.com", "/adminOrigin/host"}
     };
     for (String[] c : cases)
       tests.add(

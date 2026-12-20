@@ -345,7 +345,12 @@ services:
       - ${AURIGA_DATA_ROOT}/internal-tokens:/run/auriga-internal
       - ${AURIGA_DATA_ROOT}/config/materials/network-platform:/etc/auriga/network:ro
       - ${AURIGA_DATA_ROOT}/network-tokens:/run/auriga-network-token
-      - ${AURIGA_DATA_ROOT}/config/materials/pki:/etc/auriga/pki:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/ca.crt:/etc/auriga/pki/ca.crt:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/iam.crt:/etc/auriga/pki/iam.crt:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/iam.key:/etc/auriga/pki/iam.key:ro
+      # Local mTLS health probe uses its own client identity.
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/iam-health.crt:/etc/auriga/pki/iam-health.crt:ro
+      - ${AURIGA_DATA_ROOT}/config/materials/pki/iam-health.key:/etc/auriga/pki/iam-health.key:ro
       - ${AURIGA_DATA_ROOT}/config/materials/uac:/etc/auriga/uac:ro
       - ${AURIGA_DATA_ROOT}/enrollment:/var/auriga
       - ${AURIGA_DATA_ROOT}/ops-runtime:/var/auriga-ops
@@ -412,7 +417,7 @@ services:
       - ${AURIGA_DATA_ROOT}/config/pki-edge/identity-signing-keys.json:/etc/auriga/identity-signing-keys.json:ro
       - ${AURIGA_DATA_ROOT}/config/materials/access.json:/etc/auriga/access.json:ro
       - ${AURIGA_DATA_ROOT}/internal-tokens:/run/auriga-internal:ro
-      # Only edge leaf materials — not ca.key / workspace.key (M8).
+      # Edge receives its own leaf credentials and public trust material.
       - ${AURIGA_DATA_ROOT}/config/pki-edge:/etc/auriga/pki:ro
     networks:
       internal:

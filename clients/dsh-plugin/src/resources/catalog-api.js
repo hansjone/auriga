@@ -3,26 +3,12 @@ import { desiredState, requireInstallation } from './selection-state.js';
 /* global AbortSignal */
 import { randomUUID } from 'node:crypto';
 import { memberIdentity } from './member-api.js';
-import { uuid, refuse } from './trust.js';
+import { refuse } from './trust.js';
 import { parseStrictJson, canonicalize } from './json.js';
 import { requireSchema } from './schema.js';
 import { diagnoseResource, resourceStage } from './diagnostics.js';
 /** @param {any} runtime */
 export function catalogIdentity(runtime) {
-  if (runtime?.resourceIdentity) {
-    const r = runtime.resourceIdentity;
-    if (![r.tenantId, r.ownerId, r.instanceId].every(uuid))
-      refuse('common.unauthenticated');
-    const verified = memberIdentity(runtime);
-    if (verified.tenantId !== r.tenantId || verified.ownerId !== r.ownerId)
-      refuse('common.unauthenticated');
-    // The broker binds the request to did. IAM resolves that device's instance server-side.
-    return {
-      tenantId: r.tenantId,
-      ownerId: r.ownerId,
-      hostId: verified.clientId,
-    };
-  }
   const r = memberIdentity(runtime);
   return { tenantId: r.tenantId, ownerId: r.ownerId, hostId: r.clientId };
 }
@@ -34,9 +20,7 @@ export function catalogApi({
   policy,
 }) {
   const who = catalogIdentity(runtime),
-    instance = runtime.resourceIdentity?.instanceId,
     generation = runtime.catalogGeneration?.(),
-    source = instance ? 'node' : 'member',
     _origin = runtime.config.platformOrigin;
   let allowPersonalPlugins = policy?.read() ?? true;
   let policyCacheUnavailable = false;
@@ -46,7 +30,6 @@ export function catalogApi({
     if (
       current() !== runtime ||
       runtime.catalogGeneration?.() !== generation ||
-      runtime.resourceIdentity?.instanceId !== instance ||
       canonicalize(catalogIdentity(runtime)) !== canonicalize(who)
     )
       refuse('common.unauthenticated');
@@ -213,23 +196,8 @@ export function catalogApi({
             row.clientId !== who.hostId ||
             row.resource.identity.tenantId !== who.tenantId ||
             !['skill', 'plugin'].includes(row.resource.identity.kind) ||
-            row.reportSource !== source ||
+            row.reportSource !== 'member' ||
             seen.has(row.resource.identity.packageId)
-          )
-            refuse('common.validation_failed');
-          if (
-            instance &&
-            (!row.report
-              ? !['applying', 'removed'].includes(row.state)
-              : row.report.clientId !== instance ||
-                row.report.reportSource !== 'node' ||
-                row.report.installationRevision !== row.installationRevision ||
-                row.report.selectionRevision !== row.selectionRevision ||
-                row.report.generation !== row.generation ||
-                row.report.observedGeneration !== row.generation ||
-                row.report.state !== row.state ||
-                canonicalize(row.report.identity) !==
-                  canonicalize(row.resource.identity))
           )
             refuse('common.validation_failed');
           seen.add(row.resource.identity.packageId);
@@ -273,8 +241,7 @@ export function catalogApi({
         canonicalize(row.resource.identity) !==
           canonicalize(selection.identity) ||
         row.clientId !== who.hostId ||
-        row.reportSource !== source ||
-        (instance && row.state !== 'applying') ||
+        row.reportSource !== 'member' ||
         desiredState(row.resource) !==
           (['install', 'enable'].includes(selection.action)
             ? 'ENABLED'

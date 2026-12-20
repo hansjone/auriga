@@ -991,62 +991,6 @@ test('remote panel discards delayed download responses after disposal', async (t
   await download;
   assert.deepEqual(downloads, []);
 });
-for (const scope of ['aurigaDedicated', 'aurigaShared']) {
-  test(
-    'remote answer remains bound to ' + scope + ' and the displayed question',
-    async (t) => {
-      const calls = [];
-      const task = remoteTask(42, 'running', {
-        question: 'Which build?',
-        questionId: 'build',
-      });
-      const rpc = {
-        async call(channel, name, { args }) {
-          calls.push({ channel, name, args: structuredClone(args) });
-          return { ok: true, value: { tasks: [task] } };
-        },
-      };
-      const f = await fixture(
-        async () => {
-          throw new Error('desktop route not permitted');
-        },
-        {
-          locale: 'en',
-          visible: true,
-          controlTimeouts: true,
-          runtime:
-            scope === 'aurigaDedicated'
-              ? {
-                  __DSH_TRANSPORT__: { rpc },
-                  __AURIGA_DEDICATED_BROWSER__: { inbox() {} },
-                }
-              : { __AURIGA_SHARED_BROWSER__: { rpc, installMessaging() {} } },
-        },
-      );
-      t.after(f.close);
-      all(await f.renderRemote())
-        .find((n) => n.props?.className === 'auriga-remote-trigger')
-        .props.onClick();
-      const open = await f.renderRemote();
-      assert.match(text(open), /Awaiting reply/);
-      panelTextareas(open)[0].props.onChange({ target: { value: 'Build 3' } });
-      await panelButton(await f.renderRemote(), 'Send reply').props.onClick();
-      const request = {
-        action: 'answer',
-        sessionId: 'parent',
-        taskId: task.taskId,
-        roundId: task.roundId,
-        questionId: 'build',
-        text: 'Build 3',
-      };
-      assert.deepEqual(calls.at(-1), {
-        channel: '/api',
-        name: scope + '/remoteTasks',
-        args: scope === 'aurigaDedicated' ? request : { request },
-      });
-    },
-  );
-}
 test('remote tool history is read only and scoped to auriga_send_message', async (t) => {
   const f = await fixture(undefined, { locale: 'en' });
   t.after(f.close);
@@ -1145,46 +1089,6 @@ test('remote session unavailable after sign-out does not request a list', async 
   assert.equal(await f.renderRemote(), null);
   assert.ok(!calls.some((p) => p.endsWith('/messaging/remote')));
 });
-for (const scope of ['aurigaShared', 'aurigaDedicated']) {
-  test(
-    'remote session uses ' +
-      scope +
-      ' RPC without falling through to desktop HTTP',
-    async (t) => {
-      const calls = [];
-      const rpc = {
-        call: async (channel, name, input) => {
-          calls.push([channel, name, JSON.parse(JSON.stringify(input))]);
-          return { ok: true, value: { tasks: [remoteTask(1, 'completed')] } };
-        },
-      };
-      const f = await fixture(
-        async () => {
-          throw new Error('unexpected desktop request');
-        },
-        {
-          runtime:
-            scope === 'aurigaDedicated'
-              ? {
-                  __DSH_TRANSPORT__: { rpc },
-                  __AURIGA_DEDICATED_BROWSER__: { inbox() {} },
-                }
-              : { __AURIGA_SHARED_BROWSER__: { rpc, installMessaging() {} } },
-        },
-      );
-      t.after(f.close);
-      assert.match(text(await f.renderRemote()), /远程子 Agent 1/);
-      const request = { sessionId: 'parent', action: 'list' };
-      assert.deepEqual(calls, [
-        [
-          '/api',
-          scope + '/remoteTasks',
-          { args: scope === 'aurigaDedicated' ? request : { request } },
-        ],
-      ]);
-    },
-  );
-}
 
 test('a missing Home module does not block Team reconnect', async (t) => {
   const calls = [];

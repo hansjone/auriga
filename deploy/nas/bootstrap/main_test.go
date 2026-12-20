@@ -43,9 +43,7 @@ func TestNASPublicAccessCLI(t *testing.T) {
 				v.(map[string]any)["tls"] = false
 				v.(map[string]any)["address"] = "0.0.0.0"
 			}
-			control := a["instanceControl"].(map[string]any)
-			control["edgeContainer"] = "auriga-nas-test-edge"
-			control["origin"].(map[string]any)["scheme"] = "http"
+			a["edgeContainer"] = "auriga-nas-test-edge"
 			a["tenantId"] = "ffffffff-ffff-4fff-8fff-ffffffffffff"
 			raw, _ = json.Marshal(a)
 			path := filepath.Join(root, mode+".json")

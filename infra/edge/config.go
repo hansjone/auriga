@@ -15,39 +15,37 @@ import (
 
 // Config drives auriga-edge. Values may come from a JSON file and/or environment.
 type Config struct {
-	LoginPreference        string                        `json:"loginPreference,omitempty"`
-	UacProviderID          string                        `json:"uacProviderId,omitempty"`
-	UacSSOCookieNames      []string                      `json:"uacSsoCookieNames,omitempty"`
-	AccessConfigFile       string                        `json:"accessConfigFile"`
-	Access                 deploymentconfig.Config       `json:"-"`
-	ProxyTLS               ProxyTLSConfig                `json:"proxyTLS"`
-	InstanceControlIngress *InstanceControlIngressConfig `json:"instanceControlIngress,omitempty"`
-	IAMRPC                 IAMRPCConfig                  `json:"iamRpc"`
-	IAMHop                 IAMHopConfig                  `json:"iamHop"`
-	Relay                  *RelayConfig                  `json:"relay,omitempty"`
-	DeviceHop              IAMHopConfig                  `json:"deviceHop"`
-	CollabHop              IAMHopConfig                  `json:"collabHop"`
-	NetworkSubmitHop       IAMHopConfig                  `json:"networkSubmitHop"`
-	Listen                 string                        `json:"listen"`
-	PortalHost             string                        `json:"portalHost"`
-	AdminHost              string                        `json:"adminHost"`
-	InstanceParentDomain   string                        `json:"instanceParentDomain"`
-	SecureCookies          bool                          `json:"secureCookies"`
-	TrustedProxies         []string                      `json:"trustedProxies"`
-	LinkOrigins            []string                      `json:"linkOrigins,omitempty"`
-	LinkTrustedProxies     []string                      `json:"linkTrustedProxies,omitempty"`
-	Upstreams              map[string]string             `json:"upstreams"`
-	Static                 StaticConfig                  `json:"static"`
-	TLS                    TLSConfig                     `json:"tls"`
-	RateLimit              RateLimitConfig               `json:"rateLimit"`
-	IdentityKeysFile       string                        `json:"identityKeysFile"`
-	SessionStore           string                        `json:"sessionStore"` // memory | nats
-	NATSURL                string                        `json:"natsUrl"`
-	NATSCredsFile          string                        `json:"natsCredsFile"`
-	PublicPathPrefixes     []string                      `json:"publicPathPrefixes"`
-	NetworkWSS             NetworkWSSConfig              `json:"networkWss"`
-	DevicePresence         DevicePresenceConfig          `json:"devicePresence"`
-	ManagedIngress         ManagedIngressConfig          `json:"managedIngress"`
+	LoginPreference      string                  `json:"loginPreference,omitempty"`
+	UacProviderID        string                  `json:"uacProviderId,omitempty"`
+	UacSSOCookieNames    []string                `json:"uacSsoCookieNames,omitempty"`
+	AccessConfigFile     string                  `json:"accessConfigFile"`
+	Access               deploymentconfig.Config `json:"-"`
+	ProxyTLS             ProxyTLSConfig          `json:"proxyTLS"`
+	IAMRPC               IAMRPCConfig            `json:"iamRpc"`
+	IAMHop               IAMHopConfig            `json:"iamHop"`
+	Relay                *RelayConfig            `json:"relay,omitempty"`
+	DeviceHop            IAMHopConfig            `json:"deviceHop"`
+	CollabHop            IAMHopConfig            `json:"collabHop"`
+	NetworkSubmitHop     IAMHopConfig            `json:"networkSubmitHop"`
+	Listen               string                  `json:"listen"`
+	PortalHost           string                  `json:"portalHost"`
+	AdminHost            string                  `json:"adminHost"`
+	InstanceParentDomain string                  `json:"instanceParentDomain"`
+	SecureCookies        bool                    `json:"secureCookies"`
+	TrustedProxies       []string                `json:"trustedProxies"`
+	LinkOrigins          []string                `json:"linkOrigins,omitempty"`
+	LinkTrustedProxies   []string                `json:"linkTrustedProxies,omitempty"`
+	Upstreams            map[string]string       `json:"upstreams"`
+	Static               StaticConfig            `json:"static"`
+	TLS                  TLSConfig               `json:"tls"`
+	RateLimit            RateLimitConfig         `json:"rateLimit"`
+	IdentityKeysFile     string                  `json:"identityKeysFile"`
+	SessionStore         string                  `json:"sessionStore"` // memory | nats
+	NATSURL              string                  `json:"natsUrl"`
+	NATSCredsFile        string                  `json:"natsCredsFile"`
+	PublicPathPrefixes   []string                `json:"publicPathPrefixes"`
+	NetworkWSS           NetworkWSSConfig        `json:"networkWss"`
+	DevicePresence       DevicePresenceConfig    `json:"devicePresence"`
 }
 
 type StaticConfig struct {
@@ -150,9 +148,6 @@ func applyEnv(cfg *Config) {
 			*dst = v
 		}
 	}
-	set("AURIGA_EDGE_MANAGED_ORIGIN", &cfg.ManagedIngress.Origin)
-	set("AURIGA_EDGE_MANAGED_CERT_FILE", &cfg.ManagedIngress.CertFile)
-	set("AURIGA_EDGE_MANAGED_KEY_FILE", &cfg.ManagedIngress.KeyFile)
 	set("AURIGA_EDGE_LISTEN", &cfg.Listen)
 	set("AURIGA_EDGE_ACCESS_CONFIG", &cfg.AccessConfigFile)
 	set("AURIGA_EDGE_PORTAL_HOST", &cfg.PortalHost)
@@ -277,9 +272,6 @@ func (c Config) validate() error {
 		return err
 	}
 	if _, err := c.parseCollabUpstream(); err != nil {
-		return err
-	}
-	if _, err := c.parseControlIngress(); err != nil {
 		return err
 	}
 	if c.NetworkWSS.Enabled {

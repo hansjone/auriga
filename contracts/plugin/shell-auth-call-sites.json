@@ -87,42 +87,6 @@
       "sha256": "74587532ed6a676e716187e0e06738d68e00bc887ce26989510c4aabbf111dcc"
     },
     {
-      "file": "managed/door.js",
-      "sha256": "1b84ee0f0486ab57d090819e9df407d1a712bf4a3aaa6a9228e4e73ec277dbf8"
-    },
-    {
-      "file": "managed/file-connection.js",
-      "sha256": "0f9dc86e335a3135e0f943e4d9cf82665c38f00108254864a995412766225827"
-    },
-    {
-      "file": "managed/guards.js",
-      "sha256": "4fc3b17ac4ce69d3b9fe6c2c0ee616dc85f0b8397ee1fd11770d5c72217bbaa2"
-    },
-    {
-      "file": "managed/heartbeat.js",
-      "sha256": "ba95419674cf4cca99863bcdd4941b2d76fa9b3896dc6bbde2dcfc4607b5f449"
-    },
-    {
-      "file": "managed/host-auth.js",
-      "sha256": "3cca6c701503754311ff572fb785d0861330df8a7c8be71fd64096e747bbcd94"
-    },
-    {
-      "file": "managed/keys.js",
-      "sha256": "3e888a7e73085eea96032bac1f6025bb0dc4e6e175ce016b8d88a88a3d35b9e7"
-    },
-    {
-      "file": "managed/panel.js",
-      "sha256": "9b63ae93c9d364b86f077b6224043a045a86bccba2b10de313aee6f92299c448"
-    },
-    {
-      "file": "managed/session.js",
-      "sha256": "053568e3251d3e3c93a51ca5f8c88143fc415a0ca681763c7b57047fd7a71ad8"
-    },
-    {
-      "file": "modes/managed.js",
-      "sha256": "3c67cd93b643c7305216c61822c6a0a3393bea1b970dc206b8796d2ac6bef77d"
-    },
-    {
       "file": "network/base-tools.js",
       "sha256": "57a51ede2ae9605d3d609f3883702b818e4d5a76576d44eee1bc20fb8b7703da"
     },
@@ -137,10 +101,6 @@
     {
       "file": "network/device-provider.js",
       "sha256": "c94b98fcf0769796017137b27c893533339a2a5446aeaf3a5138f9f8ce98120f"
-    },
-    {
-      "file": "network/managed-device.js",
-      "sha256": "1c1b63e6e1685e336ab6bf13890c8c2d3fb01e09a7abb1ea2db602edbe571cbe"
     },
     {
       "file": "network/transport/ws-socket.js",
@@ -288,62 +248,6 @@
       "design": "docs/design/auth-shell.zh.md §3.3"
     },
     {
-      "file": "managed/heartbeat.js",
-      "channel": "managed-instance-heartbeat",
-      "transports": ["call:traceFetch"],
-      "routePatterns": ["^/api/workspace/v1/instance/heartbeat$"],
-      "reason": "托管实例以既有instance凭据向固定心跳端点报活动，不替代成员平台代理。",
-      "design": "docs/design/auth-shell.zh.md §3.3"
-    },
-    {
-      "file": "managed/host-auth.js",
-      "channel": "managed-edge-admission",
-      "transports": ["import:node:net"],
-      "routePatterns": [],
-      "reason": "保留edge身份头、来源及Host核验；node:net仅isIP，无网络请求授权。",
-      "design": "docs/design/auth-shell.zh.md §3.3"
-    },
-    {
-      "file": "managed/keys.js",
-      "channel": "managed-local-keys",
-      "transports": [],
-      "routePatterns": [],
-      "reason": "保留受保护本地identity keys文件读取与验签，禁止远程取key。",
-      "design": "docs/design/auth-shell.zh.md §3.3"
-    },
-    {
-      "file": "managed/door.js",
-      "channel": "managed-door",
-      "transports": [],
-      "routePatterns": [],
-      "reason": "保留托管HTTP/WS准入，不是插件直连平台的WS客户端。",
-      "design": "docs/design/auth-shell.zh.md §3.3"
-    },
-    {
-      "file": "managed/guards.js",
-      "channel": "managed-native-guards",
-      "transports": [],
-      "routePatterns": [],
-      "reason": "保留本地原生设置/插件操作守卫。",
-      "design": "docs/design/auth-shell.zh.md §3.3"
-    },
-    {
-      "file": "managed/session.js",
-      "channel": "managed-browser-session",
-      "transports": [],
-      "routePatterns": [],
-      "reason": "保留已准入浏览器连接的撤销和清理，不持平台设备票。",
-      "design": "docs/design/auth-shell.zh.md §3.3"
-    },
-    {
-      "file": "managed/panel.js",
-      "channel": "managed-signed-panel",
-      "transports": ["call:traceFetch"],
-      "routePatterns": [],
-      "reason": "保留同源签名面板manifest/静态加载与完整性校验，不能借此直连成员API。",
-      "design": "docs/design/auth-shell.zh.md §3.3"
-    },
-    {
       "file": "local/desktop.js",
       "channel": "desktop-signed-update",
       "transports": ["call:fetch"],
@@ -403,8 +307,8 @@
       "file": "resources/channel.js",
       "channel": "fixed-resource-operation-selector",
       "transports": [],
-      "routePatterns": ["^/api/resource/v1(?:/[^#\\\\]*)?$"],
-      "reason": "Existing resource paths select only frozen broker operations. No HTTP transport is permitted; ownership and signature checks remain in the adapters.",
+      "routePatterns": ["^/api/resource/v1/packages$"],
+      "reason": "Only package and version reads are selected here. The server adapter validates the full path before dispatching to the broker.",
       "design": "docs/design/auth-shell.zh.md section 4.2"
     },
     {
@@ -440,20 +344,20 @@
       "design": "docs/design/auth-shell.zh.md section 3.3"
     },
     {
-      "file": "managed/file-connection.js",
-      "channel": "managed-device-fixed-operations",
-      "transports": [],
-      "routePatterns": ["^/oauth2/token$", "^/ai/v1$"],
-      "reason": "Trusted managed-device file and verified short-lived JWT authenticate the shared fixed operation executor. The model-only key is separate and bound to the same instance; URLs and tokens cannot come from browser or model input.",
-      "design": "docs/design/auth-shell.zh.md section 3.3; PR349 rework 1"
-    },
-    {
       "file": "local/legacy-revocation.js",
       "channel": "legacy-credential-migration-revocation",
       "transports": ["call:fetch"],
       "routePatterns": ["^/oauth2/revoke$"],
       "reason": "Bounded one-pass revocation of encrypted legacy credentials at their stored issuer. Failed entries remain encrypted for the next startup; no reusable platform HTTP client is exported.",
       "design": "docs/design/auth-shell.zh.md section 7; PR349 rework 1"
+    },
+    {
+      "file": "browser-origin.js",
+      "channel": "client-browser-origin",
+      "transports": ["import:node:net"],
+      "routePatterns": [],
+      "reason": "The client checks canonical IP literals using isIP. This module has no network requests.",
+      "design": "docs/design/auth-shell.zh.md §3.3"
     }
   ]
 }

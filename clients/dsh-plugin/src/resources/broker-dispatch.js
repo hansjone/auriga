@@ -18,10 +18,6 @@ export function dispatchResource(broker, operation, input) {
       return broker.call('getResourceVersion', input);
     case 'submitResourceVersion':
       return broker.call('submitResourceVersion', input);
-    case 'requestResourceDistribution':
-      return broker.call('requestResourceDistribution', input);
-    case 'getResourceDistribution':
-      return broker.call('getResourceDistribution', input);
     case 'downloadResourceContent':
       return broker.call('downloadResourceContent', input);
     case 'getResourceRevocations':

@@ -86,18 +86,23 @@ exec "$PREPARE_TEST_BOOTSTRAP" "$@"
 	if log, err := run(); err != nil {
 		t.Fatalf("platform bootstrap: %v\n%s", err, log)
 	}
-	assertAccessMaterials(t, out, false)
+	assertAccessMaterials(t, out)
 	if route := readResourceRouteConfig(t, out).Upstreams["resource"]; route != resourcePlatformOrigin {
 		t.Fatalf("public prepare did not forward the development resource option: %q", route)
 	}
 	if runtime.GOOS == "linux" && !matchesPanelComposeEnvironment(out, read("iam-installation/compose.keys"), read("iam-installation/ops.key"), read("access.env"), read("compose.env")) {
 		t.Error("rotation rejected the environment written by prepare.sh")
 	}
-	observed := filepath.Join(root, "observed")
-	if log, err := exec.Command(bootstrap, "-out", observed, "-heartbeat-observer").CombinedOutput(); err != nil {
-		t.Fatalf("observer bootstrap: %v\n%s", err, log)
+	for _, name := range []string{"heartbeat-observer.json", "managed-ca.pem", "managed-ca.yml"} {
+		if _, err := os.Lstat(filepath.Join(out, name)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected installation file %s: %v", name, err)
+		}
 	}
-	assertAccessMaterials(t, observed, true)
+	for _, arg := range []string{"-heartbeat-observer", "-managed-ca-file", "-print-compose-recipe"} {
+		if log, err := exec.Command(bootstrap, "-out", out, arg).CombinedOutput(); err == nil || !strings.Contains(string(log), "flag provided but not defined") {
+			t.Fatalf("retired argument %s: %v %s", arg, err, log)
+		}
+	}
 	write(filepath.Join(out, "enrollment", "emergency-enrollment.json"), "already enrolled")
 	files := map[string][]byte{}
 	for _, name := range []string{"identity-keys.json", "identity-signing-keys.json", "iam-installation/bootstrap.receipt", "compose.env", "enrollment/emergency-enrollment.json"} {

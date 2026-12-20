@@ -24,7 +24,7 @@ if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 \
   umask 077
   docker compose -f "$ROOT/docker-compose.yml" --env-file "$DATA/stack.env" \
     config --format json >"$TMP/compose.json"
-  python3 "$ROOT/test/internal-heartbeat.py" "$DATA" "$TMP/compose.json"
+  python3 "$ROOT/test/installation-config.py" "$DATA" "$TMP/compose.json"
   AURIGA_LINKS_ALLOWED_ORIGINS='http://192.0.2.10:8080,https://portal.example.com' \
     AURIGA_LINKS_TRUSTED_PROXIES='192.0.2.20/32' \
     docker compose -f "$ROOT/docker-compose.yml" --env-file "$DATA/stack.env" \
@@ -49,7 +49,7 @@ PY
   printf 'PASS access_input_change_refused\n'
 
 else
-  printf 'SKIP internal_heartbeat_normalized_config (need Docker Compose and Python 3)\n'
+  printf 'SKIP installation_config_normalized_config (need Docker Compose and Python 3)\n'
 fi
 
 mkdir "$TMP/outside"

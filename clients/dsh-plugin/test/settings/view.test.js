@@ -204,69 +204,6 @@ test('只在明确点击接收开关打开时提交远程执行授权，保留�
   assert.equal(Object.hasOwn(posts[2], 'receiveConsent'), false);
 });
 
-test('总部专享客户端在消息网络设置收件，并明确工作区和模型只读', async (t) => {
-  const f = harness(
-    async (url) => {
-      if (url.endsWith('/network-preferences'))
-        return Response.json({
-          revision: '',
-          receiveRevision: 'pref-1',
-          editable: true,
-          options: { preset: [] },
-          preferences: {
-            displayName: '总部助手',
-            workspace: '',
-            model: '',
-            receiveMessages: true,
-          },
-        });
-      if (url.endsWith('/auriga/shell/status'))
-        return Response.json({
-          ...signedIn,
-          mode: 'managed',
-          network: {
-            ...signedIn.network,
-            role: 'headquarters',
-            systemAddress: 'aur1:1.4.0',
-          },
-        });
-      if (url.endsWith('/messaging/snapshot'))
-        return Response.json({ receivePreferenceRevision: 'pref-1' });
-      return Response.json({
-        ...settings,
-        mode: 'managed',
-        messagingConfigured: false,
-      });
-    },
-    'zh',
-    undefined,
-    undefined,
-    { dedicatedClient: true },
-  );
-  t.after(() => f.dispose());
-  f.render();
-  await setImmediate();
-  nodes(f.render())
-    .find((n) => n.type === 'button' && n.props.key === 'network')
-    .props.onClick();
-  f.render();
-  await setImmediate();
-  const tree = f.render();
-  assert.ok(nodes(tree).some((n) => n.props['aria-label'] === '接收网络消息'));
-  assert.ok(
-    nodes(tree).some((n) => n.type === 'input' && n.props.value === '总部助手'),
-  );
-  assert.match(text(tree), /当前独享工作区/);
-  assert.match(text(tree), /宿主默认模型/);
-  assert.ok(
-    !nodes(tree).some(
-      (n) =>
-        n.type === 'input' &&
-        ['工作区 ID', '模型 ID'].includes(n.props['aria-label']),
-    ),
-  );
-});
-
 for (const [messagingState, expected] of [
   ['starting', '已连接，正在准备收发'],
   ['recovering', '已连接，正在恢复收发'],
@@ -303,33 +240,6 @@ for (const [messagingState, expected] of [
     if (messagingState !== 'ready') assert.doesNotMatch(content, /就绪/);
   });
 }
-
-test('专享客户端不会显示桌面节点收件开关', async (t) => {
-  const f = harness(
-    async (url) => {
-      if (url.endsWith('/network-preferences'))
-        return Response.json({ revision: '', preferences: {} });
-      if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
-      return Response.json(settings);
-    },
-    'zh',
-    undefined,
-    undefined,
-    { dedicatedClient: true },
-  );
-  t.after(() => f.dispose());
-  f.render();
-  await setImmediate();
-  nodes(f.render())
-    .find((n) => n.type === 'button' && n.props.key === 'network')
-    .props.onClick();
-  f.render();
-  await setImmediate();
-  assert.equal(
-    nodes(f.render()).some((n) => n.props['aria-label'] === '接收网络消息'),
-    false,
-  );
-});
 
 test('diagnostics shows paths, recent failures and export loading, success and error', async (t) => {
   const id = '00000000-0000-4000-8000-000000000011';
@@ -867,74 +777,6 @@ test('ordinary settings reads still time out when the status service stalls', as
     fixture.dispose();
   }
 });
-for (const locale of ['zh', 'en'])
-  test(
-    'managed model status directs native manual synchronization without claiming invocation readiness: ' +
-      locale,
-    async () => {
-      const f = harness(
-        async (url) =>
-          Response.json(
-            url.endsWith('/status')
-              ? {
-                  ...signedIn,
-                  mode: 'managed',
-                  session: { available: true },
-                  models: { state: 'stopped', available: false },
-                }
-              : { ...settings, mode: 'managed' },
-          ),
-        locale,
-      );
-      try {
-        f.render();
-        await setImmediate();
-        const content = text(f.render());
-        assert.match(
-          content,
-          locale === 'zh'
-            ? /原生模型设置中获取并保存目录/
-            : /Fetch and save the catalog in native Models settings/,
-        );
-        assert.doesNotMatch(content, /中转站未就绪|Relay unavailable|stopped/);
-      } finally {
-        f.dispose();
-      }
-    },
-  );
-for (const phase of ['signed-out', 'unavailable', 'pending'])
-  test(
-    'R7 managed identity never falls back to signed out: ' + phase,
-    async () => {
-      const fixture = harness(async (url) =>
-        Response.json(
-          url.endsWith('/status')
-            ? {
-                loggedIn: phase !== 'signed-out',
-                session: { available: false },
-                account: { subject: 'member-id' },
-              }
-            : { ...settings, mode: 'managed' },
-        ),
-      );
-      try {
-        fixture.render();
-        await setImmediate();
-        const tree = fixture.render();
-        const content = text(
-          nodes(tree).find(
-            (n) =>
-              n.type === 'section' && n.props?.['aria-label'] === '身份信息',
-          ),
-        );
-        assert.doesNotMatch(content, /未登录/);
-        assert.match(text(tree), /系统托管/);
-        assert.match(text(tree), /实例会话已失效，请从门户重新进入/);
-      } finally {
-        fixture.dispose();
-      }
-    },
-  );
 for (const consent of [false, true, undefined])
   test(
     'R2 settings only mount first-contact controls for an advertised capability: ' +
@@ -959,65 +801,60 @@ for (const consent of [false, true, undefined])
       }
     },
   );
-for (const managed of [false, true])
-  test(
-    'status fix: missing names and optional facts never produce UUID or empty rows: ' +
-      managed,
-    async () => {
-      const fixture = harness(async (url) =>
-        Response.json(
-          url.endsWith('/status')
-            ? {
-                ...signedIn,
-                account: { subject: '00000000-0000-4000-8000-000000000002' },
-                deviceName: null,
-                loginTime: null,
-                connection: null,
-              }
-            : {
-                ...settings,
-                deviceName: null,
-                mode: managed ? 'managed' : 'connect',
-              },
-        ),
-      );
-      try {
-        fixture.render();
-        await setImmediate();
-        const tree = fixture.render();
-        const diagnostics = nodes(tree).find(
-          (n) => n.type === 'section' && n.props?.['aria-label'] === '诊断',
-        );
-        assert.match(text(diagnostics), /00000000/);
-        assert.match(text(diagnostics), /诊断信息/);
-        assert.ok(
-          nodes(diagnostics).some(
-            (n) => n.type === 'button' && /复制全部/.test(text(n)),
-          ),
-        );
-        assert.equal(
-          nodes(diagnostics).filter(
-            (n) => n.type === 'h2' && text(n).includes('诊断信息'),
-          ).length,
-          0,
-        );
-        assert.match(
-          text(diagnostics),
-          /成员 ID[\s\S]*协议版本[\s\S]*插件版本[\s\S]*界面来源[\s\S]*模型[\s\S]*原因/,
-        );
-        const account = nodes(tree).find(
-          (n) => n.type === 'section' && n.props?.['aria-label'] === '身份信息',
-        );
-        assert.doesNotMatch(
-          text(account),
-          /00000000|设备名|登录时间|本机端点|未提供姓名|当前凭据未提供/,
-        );
-        assert.match(text(account), /姓名|Name/);
-      } finally {
-        fixture.dispose();
-      }
-    },
+test('missing names and optional facts never produce UUID or empty rows', async () => {
+  const fixture = harness(async (url) =>
+    Response.json(
+      url.endsWith('/status')
+        ? {
+            ...signedIn,
+            account: { subject: '00000000-0000-4000-8000-000000000002' },
+            deviceName: null,
+            loginTime: null,
+            connection: null,
+          }
+        : {
+            ...settings,
+            deviceName: null,
+            mode: 'connect',
+          },
+    ),
   );
+  try {
+    fixture.render();
+    await setImmediate();
+    const tree = fixture.render();
+    const diagnostics = nodes(tree).find(
+      (n) => n.type === 'section' && n.props?.['aria-label'] === '诊断',
+    );
+    assert.match(text(diagnostics), /00000000/);
+    assert.match(text(diagnostics), /诊断信息/);
+    assert.ok(
+      nodes(diagnostics).some(
+        (n) => n.type === 'button' && /复制全部/.test(text(n)),
+      ),
+    );
+    assert.equal(
+      nodes(diagnostics).filter(
+        (n) => n.type === 'h2' && text(n).includes('诊断信息'),
+      ).length,
+      0,
+    );
+    assert.match(
+      text(diagnostics),
+      /成员 ID[\s\S]*协议版本[\s\S]*插件版本[\s\S]*界面来源[\s\S]*模型[\s\S]*原因/,
+    );
+    const account = nodes(tree).find(
+      (n) => n.type === 'section' && n.props?.['aria-label'] === '身份信息',
+    );
+    assert.doesNotMatch(
+      text(account),
+      /00000000|设备名|登录时间|本机端点|未提供姓名|当前凭据未提供/,
+    );
+    assert.match(text(account), /姓名|Name/);
+  } finally {
+    fixture.dispose();
+  }
+});
 for (const locale of ['zh', 'en'])
   test(
     'R4 saved device offline is recovering, not signed out: ' + locale,
@@ -1061,142 +898,130 @@ for (const locale of ['zh', 'en'])
     },
   );
 for (const locale of ['zh', 'en'])
-  for (const mode of ['connect', 'managed'])
-    for (const phase of [
-      'unconfigured',
-      'signed-out',
-      'ready',
-      'offline',
-      'expired',
-      'invalid',
-    ])
-      test('R2 settings ' + locale + ' ' + mode + ' ' + phase, async () => {
-        const state = {
-          ...settings,
-          mode,
-          ...(phase === 'unconfigured'
-            ? { platformOrigin: '', activeOrigin: '' }
-            : {}),
-        };
-        const status =
-          phase === 'invalid'
-            ? { loggedIn: 'false' }
-            : phase === 'signed-out' ||
-                phase === 'unconfigured' ||
-                phase === 'expired'
-              ? {
-                  loggedIn: false,
-                  connected: false,
-                  models: { reauthenticationRequired: phase === 'expired' },
-                }
-              : {
-                  ...signedIn,
-                  ...(phase === 'offline'
-                    ? {
-                        connected: false,
-                        communication: 'unavailable',
-                        network: { connected: false, state: 'reconnecting' },
-                      }
-                    : {}),
-                };
-        const fixture = harness(
-          async (url) =>
-            Response.json(url.endsWith('/status') ? status : state),
-          locale,
+  for (const phase of [
+    'unconfigured',
+    'signed-out',
+    'ready',
+    'offline',
+    'expired',
+    'invalid',
+  ])
+    test('settings ' + locale + ' connect ' + phase, async () => {
+      const state = {
+        ...settings,
+        mode: 'connect',
+        ...(phase === 'unconfigured'
+          ? { platformOrigin: '', activeOrigin: '' }
+          : {}),
+      };
+      const status =
+        phase === 'invalid'
+          ? { loggedIn: 'false' }
+          : phase === 'signed-out' ||
+              phase === 'unconfigured' ||
+              phase === 'expired'
+            ? {
+                loggedIn: false,
+                connected: false,
+                models: { reauthenticationRequired: phase === 'expired' },
+              }
+            : {
+                ...signedIn,
+                ...(phase === 'offline'
+                  ? {
+                      connected: false,
+                      communication: 'unavailable',
+                      network: { connected: false, state: 'reconnecting' },
+                    }
+                  : {}),
+              };
+      const fixture = harness(
+        async (url) => Response.json(url.endsWith('/status') ? status : state),
+        locale,
+      );
+      try {
+        fixture.render();
+        await setImmediate();
+        const tree = fixture.render(),
+          content = text(tree);
+        assert.equal(
+          nodes(tree).some(
+            (n) =>
+              n.type === 'input' &&
+              n.props['aria-label'] ===
+                (locale === 'zh' ? '云平台地址' : 'Cloud platform address'),
+          ),
+          true,
         );
-        try {
-          fixture.render();
-          await setImmediate();
-          const tree = fixture.render(),
-            content = text(tree);
-          const managed = mode === 'managed';
-          assert.equal(
-            nodes(tree).some(
-              (n) =>
-                n.type === 'input' &&
-                n.props['aria-label'] ===
-                  (locale === 'zh' ? '云平台地址' : 'Cloud platform address'),
-            ),
-            !managed,
-          );
-          assert.equal(
-            !!button(tree, locale === 'zh' ? '测试连接' : 'Test connection'),
-            !managed,
-          );
-          assert.equal(
-            !!button(tree, locale === 'zh' ? '退出登录' : 'Sign out'),
-            !managed && phase === 'ready',
-          );
-          assert.equal(
-            !!button(tree, locale === 'zh' ? '重新连接' : 'Reconnect'),
-            !managed && phase === 'offline',
-          );
-          assert.equal(
-            !!button(tree, locale === 'zh' ? '连接' : 'Connect'),
-            !managed && phase === 'signed-out',
-          );
-          assert.equal(
-            !!button(tree, locale === 'zh' ? '重新认证' : 'Reauthenticate'),
-            !managed && phase === 'expired',
-          );
-          assert.ok(
-            nodes(tree).some(
-              (n) =>
-                n.type === 'section' &&
-                n.props?.['aria-label'] ===
-                  (locale === 'zh' ? '诊断' : 'Diagnostics'),
-            ),
-          );
-          assert.doesNotMatch(
+        assert.equal(
+          !!button(tree, locale === 'zh' ? '测试连接' : 'Test connection'),
+          true,
+        );
+        assert.equal(
+          !!button(tree, locale === 'zh' ? '退出登录' : 'Sign out'),
+          phase === 'ready',
+        );
+        assert.equal(
+          !!button(tree, locale === 'zh' ? '重新连接' : 'Reconnect'),
+          phase === 'offline',
+        );
+        assert.equal(
+          !!button(tree, locale === 'zh' ? '连接' : 'Connect'),
+          phase === 'signed-out',
+        );
+        assert.equal(
+          !!button(tree, locale === 'zh' ? '重新认证' : 'Reauthenticate'),
+          phase === 'expired',
+        );
+        assert.ok(
+          nodes(tree).some(
+            (n) =>
+              n.type === 'section' &&
+              n.props?.['aria-label'] ===
+                (locale === 'zh' ? '诊断' : 'Diagnostics'),
+          ),
+        );
+        assert.doesNotMatch(
+          content,
+          /应急账号|emergency account|总部连接|Team connected|Team 已连接/,
+        );
+        if (['ready', 'offline'].includes(phase))
+          assert.match(content, /Alice/);
+        if (phase === 'offline')
+          assert.match(
             content,
-            /应急账号|emergency account|总部连接|Team connected|Team 已连接/,
+            locale === 'zh'
+              ? /本地功能仍可用|云平台相关功能暂不可用/
+              : /Local features remain available|cloud features are temporarily unavailable/,
           );
-          if (['ready', 'offline'].includes(phase))
-            assert.match(content, /Alice/);
-          if (phase === 'offline' && !managed)
-            assert.match(
-              content,
-              locale === 'zh'
-                ? /本地功能仍可用|云平台相关功能暂不可用/
-                : /Local features remain available|cloud features are temporarily unavailable/,
-            );
-          if (phase === 'invalid')
-            assert.match(
-              content,
-              locale === 'zh' ? /状态响应格式无效/ : /Invalid status response/,
-            );
-          const sections = nodes(tree)
-            .filter(
-              (n) =>
-                n.type === 'section' &&
-                n.props['aria-label'] &&
-                [
-                  'Auriga DSH status',
-                  locale === 'zh' ? '身份信息' : 'Profile',
-                  locale === 'zh' ? '平台' : 'Platform',
-                  locale === 'zh' ? '消息网络' : 'Message network',
-                ].includes(n.props['aria-label']),
-            )
-            .map((n) => n.props['aria-label']);
-          assert.deepEqual(
-            sections,
-            managed
-              ? [
-                  'Auriga DSH status',
-                  locale === 'zh' ? '身份信息' : 'Profile',
-                  locale === 'zh' ? '消息网络' : 'Message network',
-                ]
-              : [
-                  'Auriga DSH status',
-                  locale === 'zh' ? '身份信息' : 'Profile',
-                  locale === 'zh' ? '平台' : 'Platform',
-                  locale === 'zh' ? '消息网络' : 'Message network',
-                ],
+        if (phase === 'invalid')
+          assert.match(
+            content,
+            locale === 'zh' ? /状态响应格式无效/ : /Invalid status response/,
           );
-        } finally {
-          fixture.dispose();
-        }
-      });
+        const sections = nodes(tree)
+          .filter(
+            (n) =>
+              n.type === 'section' &&
+              n.props['aria-label'] &&
+              [
+                'Auriga DSH status',
+                locale === 'zh' ? '身份信息' : 'Profile',
+                locale === 'zh' ? '平台' : 'Platform',
+                locale === 'zh' ? '消息网络' : 'Message network',
+              ].includes(n.props['aria-label']),
+          )
+          .map((n) => n.props['aria-label']);
+        assert.deepEqual(sections, [
+          'Auriga DSH status',
+          locale === 'zh' ? '身份信息' : 'Profile',
+          locale === 'zh' ? '平台' : 'Platform',
+          locale === 'zh' ? '消息网络' : 'Message network',
+        ]);
+      } finally {
+        fixture.dispose();
+      }
+    });
 
 for (const locale of ['zh', 'en'])
   test(`settings sign-in opens the platform login overlay: ${locale}`, async (t) => {

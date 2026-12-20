@@ -3,7 +3,6 @@ package auriga.resource.app;
 import static auriga.resource.web.ResourceBody.*;
 
 import auriga.common.error.*;
-import auriga.contracts.resource.v1.*;
 import com.networknt.schema.*;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -92,6 +91,7 @@ public final class CatalogStatePolicy {
         && revision == report.path("installationRevision").asLong()
         && selection == report.path("selectionRevision").asLong()
         && generation == report.path("generation").asLong()
+        && "member".equals(channel)
         && channel.equals(report.path("reportSource").asString());
   }
 

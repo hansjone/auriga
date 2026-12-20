@@ -24,12 +24,12 @@ type ShellAuthresourceUnifiedSchemaJsonDefsUnifiedResourceRef struct {
 	Identity ShellAuthresourceUnifiedSchemaJsonDefsUnifiedResourceIdentity `json:"identity"`
 	Envelope ShellAuthresourcePackageSchemaJsonDefsEnvelope                `json:"envelope"`
 	// Same-origin path only. Reject absolute URLs, authority paths, query, fragments, percent escapes, redirects and dot segments.
-	ManifestDownloadPath string                                                          `json:"manifestDownloadPath" validate:"regexp=^/(api/resource/v1/catalog/packages/[0-9a-f-]{36}/versions/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+)|internal/resource/v1/catalog/downloads/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+))$"`
+	ManifestDownloadPath string                                                          `json:"manifestDownloadPath" validate:"regexp=^/api/resource/v1/catalog/packages/[0-9a-f-]{36}/versions/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+)$"`
 	Artifacts            []ShellAuthresourceUnifiedSchemaJsonDefsUnifiedArtifactDownload `json:"artifacts"`
 	Lease                ShellAuthresourceUnifiedSchemaJsonDefsUnifiedLease              `json:"lease"`
 	ReleaseSequence      int64                                                           `json:"releaseSequence"`
 	Enabled              bool                                                            `json:"enabled"`
-	// Resource-assigned persisted per-installation CAS revision. Preserved by signature renewal and echoed by node/Desktop reports. Omission is transport-compatible only: never accept applied without a positive expected revision.
+	// Resource-assigned persisted per-installation CAS revision. Preserved by signature renewal and echoed by member clients. Omission is transport-compatible only: never accept applied without a positive expected revision.
 	InstallationRevision *int64 `json:"installationRevision,omitempty"`
 	// Preferred desired state when present. If absent on legacy data, derive ENABLED/DISABLED from enabled. REMOVED is an uninstall tombstone carrying the new installationRevision, retained until a matching removed acknowledgement and retired in the next generation. Reject unknown or unspecified values.
 	DesiredState           *string                                                              `json:"desiredState,omitempty"`

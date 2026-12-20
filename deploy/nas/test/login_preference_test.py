@@ -50,15 +50,17 @@ class LoginPreferenceTest(unittest.TestCase):
 
     def test_correct_pin_never_bypasses_structure_duplicate_or_mixed_newline_guards(self):
         raw = self.custom_recipe()
+        entry = b"      AURIGA_EDGE_STATIC_GZIP_CACHE_BYTES: ${AURIGA_STATIC_GZIP_CACHE_BYTES:-12582912}\n"
+        self.assertEqual(raw.count(entry), 1)
         bad_inputs = [
             raw + MODULE.MAPPING.encode(),
             raw.replace(b"    environment:\n", b"    environment:\n    'environment': {}\n"),
             raw + b"\n  'edge': {}\n",
             raw + b"\n'services': {}\n",
-            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n" * 2),
-            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", b"      <<: *unknown\n"),
-            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", b"      AURIGA_EDGE_MANAGED_CERT_FILE: {nested: true}\n"),
-            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", ("      '" + MODULE.KEY + "': team\n").encode()),
+            raw.replace(entry, entry * 2),
+            raw.replace(entry, b"      <<: *unknown\n"),
+            raw.replace(entry, b"      AURIGA_EDGE_STATIC_GZIP_CACHE_BYTES: {nested: true}\n"),
+            raw.replace(entry, ("      '" + MODULE.KEY + "': team\n").encode()),
             raw.replace(b"\n", b"\r\n", 1),
         ]
         for bad in bad_inputs:

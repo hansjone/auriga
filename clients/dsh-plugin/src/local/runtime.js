@@ -173,7 +173,6 @@ export async function createConnectRuntime({
     operations: installed?.operations,
     diagnostics,
     validate: installed?.validate ?? (() => refuse()),
-    stateFactory: installed?.stateFactory,
     checkBusinessAccess() {
       if (desktopStarting?.()) return refuse('common.unavailable');
       if (desktop?.()?.status().required)
@@ -352,7 +351,7 @@ export async function createConnectRuntime({
         });
     },
   });
-  if (installed && (installed.stateFactory || broker.state.ipcReady?.()))
+  if (installed && broker.state.ipcReady?.())
     diagnostics.record('INFO', 'runtime', 'broker_ready', {
       state: 'connected',
       duration_ms: elapsedMs(startup),

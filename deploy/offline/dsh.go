@@ -24,7 +24,7 @@ const dshHelp = `用法：./auriga dsh deploy --data <目录> --id <UUID> --tena
   deploy    同一实例只允许以相同参数重试。更换镜像用 upgrade，包括首次部署未成功的情况。
   link      可在部署前后绑定同一平台，只接受 config/materials/identity-keys.json 的公开密钥。
             --identity-keys 只绑定公钥。改用 --site 可同时登记到同宿主平台，下一次平台编排时生效。
-            不调用 Docker，不重启实例，不授予访问权限。只允许同一组公钥重试，旧实例需显式 upgrade。
+            不调用 Docker，不重启实例，不授予访问权限。只允许同一组公钥重试。
   rollback  切回上一版，换版未成功时恢复最近一次成功版本。只切镜像，不还原数据。
   logs      显示最近 100 行原始日志，可能含敏感信息，请勿直接分享。
 其余命令成功时输出 JSON。健康仅代表运行时可达，仍须单独验证登录和业务功能。
@@ -46,12 +46,12 @@ type dshImage struct {
 
 type dshState struct {
 	dshAgent
-	Data     string    `json:"data"`
-	Owner    string    `json:"owner"`
-	Current  *dshImage `json:"current"`
-	Previous *dshImage `json:"previous,omitempty"`
-	Pending  *dshImage `json:"pending,omitempty"`
-	legacy   bool      // 本次操作沿用旧版容器规格，不写进登记文件。
+	Data           string    `json:"data"`
+	Owner          string    `json:"owner"`
+	Current        *dshImage `json:"current"`
+	Previous       *dshImage `json:"previous,omitempty"`
+	Pending        *dshImage `json:"pending,omitempty"`
+	releaseMissing bool      // 私有登记已确认，但公开版本文件尚未发布。只用于本次对账。
 }
 
 func (s dshState) deploymentID() string {

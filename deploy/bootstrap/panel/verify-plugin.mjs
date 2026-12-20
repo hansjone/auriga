@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import {
-  verifyManifest,
-  signingInput,
-  sriDigest,
-} from '../../../clients/dsh-plugin/src/managed/panel.js';
-import { canonicalize } from '../../../clients/dsh-plugin/src/managed/jcs.js';
+import { verifyManifest, signingInput, sriDigest } from './panel-manifest.mjs';
+import { canonicalize } from './jcs.mjs';
 
 const [root, output, epoch] = process.argv.slice(2);
 const keys = JSON.parse(await readFile(`${root}/panel-keys.json`, 'utf8'));

@@ -28,18 +28,11 @@
       "address": "0.0.0.0",
       "port": 18082,
       "tls": true
-    },
-    "instanceControl": {
-      "address": "0.0.0.0",
-      "port": 8081,
-      "tls": false
     }
   },
   "ingress": {
     "kind": "trusted_proxy",
-    "peerCidrs": [
-      "192.0.2.1/32"
-    ],
+    "peerCidrs": ["192.0.2.1/32"],
     "requireMtls": true,
     "preserveAuthority": true
   },
@@ -49,13 +42,5 @@
     "scheme": "https",
     "port": 443
   },
-  "instanceControl": {
-    "dnsAlias": "auriga-instance.internal",
-    "origin": {
-      "scheme": "http",
-      "host": "auriga-instance.internal",
-      "port": 8081
-    },
-    "edgeContainer": "auriga-nas-test-edge"
-  }
+  "edgeContainer": "auriga-nas-test-edge"
 }

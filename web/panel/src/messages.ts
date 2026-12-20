@@ -34,16 +34,12 @@ export const messages = {
     setup: '无法读取受保护的资源信任配置或本机清单，请检查部署配置。',
     conflict: '资源选择或修订已变化，请刷新后确认操作。',
     stepup: '平台要求近期身份验证，请先在平台完成身份验证后重试。',
-    managedDistributionUnavailable:
-      '托管资源由平台分发，本页展示本机状态；不通过桌面成员接口变更云端实例。L0/L1 仍由平台管理。',
     action_enable: '启用',
     action_disable: '关闭',
     action_remove: '卸载',
     action_install: '安装',
     confirm: '确认',
     cancel: '取消',
-    distribution_unknown:
-      '请求结果未知。重试将复用本次操作标识，不另建分发意图。',
     permissions: '权限声明',
     permissionsUnavailable: '暂时无法读取权限声明，请联系管理员确认。',
     level: '资源级别',
@@ -70,7 +66,6 @@ export const messages = {
     installHint: '当前显示宿主配置的插件；连接平台后可管理市场资源。',
     mineHint:
       '暂时无法读取本机安装清单。这里不会把未知状态显示为未安装，也不会从市场推断已安装资源。',
-    managed: '当前托管环境尚未开放资源访问，请等待平台接通。',
     disconnected: '尚未连接资源服务，请先完成宿主连接。',
     protocol: '当前面板协议不受支持，请升级插件。',
     retry: '重试',
@@ -132,16 +127,12 @@ export const messages = {
       'The resource selection or revision changed. Refresh before confirming an operation.',
     stepup:
       'The platform requires recent identity verification. Complete it on the platform before retrying.',
-    managedDistributionUnavailable:
-      'Managed resources are distributed by the platform. This page shows local status; desktop member operations do not modify cloud instances. L0/L1 remain platform managed.',
     action_enable: 'Enable',
     action_disable: 'Disable',
     action_remove: 'Uninstall',
     action_install: 'Install',
     confirm: 'Confirm',
     cancel: 'Cancel',
-    distribution_unknown:
-      'The request outcome is unknown. Retry reuses this operation identifier.',
     permissions: 'Permissions',
     permissionsUnavailable:
       'Permission declarations are unavailable. Contact your administrator.',
@@ -172,8 +163,6 @@ export const messages = {
       'Showing host-configured plugins. Connect to the platform to manage market resources.',
     mineHint:
       'The local installation inventory is unavailable. Unknown status is not treated as uninstalled, and market entries do not imply local installations.',
-    managed:
-      'Resource access is not yet available in this managed environment.',
     disconnected:
       'No resource connection is available. Complete the host connection first.',
     protocol: 'This panel protocol is unsupported. Upgrade the plugin.',

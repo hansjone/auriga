@@ -46,7 +46,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -76,9 +76,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": true,
@@ -129,7 +129,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -212,7 +212,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -242,9 +242,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -295,7 +295,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -325,9 +325,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -378,7 +378,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -408,9 +408,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -461,7 +461,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -491,9 +491,9 @@
           "generation": 11,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -544,7 +544,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -574,9 +574,9 @@
           "generation": 12,
           "observedGeneration": 11,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -627,7 +627,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -657,9 +657,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -710,7 +710,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -740,9 +740,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "member"
+          "reportSource": "node"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -793,7 +793,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -822,9 +822,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -875,7 +875,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -905,9 +905,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -957,7 +957,7 @@
               "artifactId": "payload",
               "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
               "sizeBytes": 33,
-              "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+              "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
             }
           ],
           "lease": {
@@ -1009,7 +1009,7 @@
               "artifactId": "payload",
               "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
               "sizeBytes": 33,
-              "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+              "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
             }
           ],
           "lease": {
@@ -1071,7 +1071,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -1101,9 +1101,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": true,
@@ -1154,7 +1154,7 @@
                 "artifactId": "payload",
                 "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
                 "sizeBytes": 33,
-                "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+                "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
               }
             ],
             "lease": {
@@ -1184,9 +1184,9 @@
           "generation": 12,
           "observedGeneration": 12,
           "state": "applied",
-          "reportSource": "node"
+          "reportSource": "member"
         },
-        "channel": "node"
+        "channel": "member"
       },
       "expect": {
         "applied": false,
@@ -1359,7 +1359,7 @@
             "artifactId": "payload",
             "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
             "sizeBytes": 33,
-            "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+            "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
           }
         ],
         "lease": {
@@ -1416,7 +1416,7 @@
             "artifactId": "payload",
             "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
             "sizeBytes": 33,
-            "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+            "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
           }
         ],
         "lease": {
@@ -1472,7 +1472,7 @@
             "artifactId": "payload",
             "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
             "sizeBytes": 33,
-            "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+            "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
           }
         ],
         "lease": {
@@ -1529,7 +1529,7 @@
             "artifactId": "payload",
             "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
             "sizeBytes": 33,
-            "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+            "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
           }
         ],
         "lease": {
@@ -1586,7 +1586,7 @@
             "artifactId": "payload",
             "digest": "sha256:b5c31d441a62d00e0683849154a53d1be2657742cbf582aa7f82702ea31ac8f2",
             "sizeBytes": 33,
-            "downloadPath": "/internal/resource/v1/catalog/downloads/019a0000-0000-7000-8000-000000000013/artifacts/payload"
+            "downloadPath": "/api/resource/v1/catalog/packages/019a0000-0000-7000-8000-000000000002/versions/019a0000-0000-7000-8000-000000000004/artifacts/payload"
           }
         ],
         "lease": {

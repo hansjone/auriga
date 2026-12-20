@@ -294,7 +294,7 @@ func runDSH(o dshOptions, out io.Writer, d dshDocker) error {
 			if err != nil {
 				return err
 			}
-			s.legacy = !exists
+			s.releaseMissing = !exists
 		}
 		if err := dshEdge(private, nil); err != nil {
 			return err
@@ -316,7 +316,7 @@ func runDSH(o dshOptions, out io.Writer, d dshDocker) error {
 			_, err := next.reconcileRelease(false)
 			return err
 		}
-		if next.Pending == nil && !next.legacy {
+		if next.Pending == nil {
 			_, err := next.reconcileRelease(true)
 			return err
 		}

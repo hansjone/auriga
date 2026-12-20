@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf53{}
 
 // ShellAuthBusinessCallCallOneOf53 struct for ShellAuthBusinessCallCallOneOf53
 type ShellAuthBusinessCallCallOneOf53 struct {
-	Operation string                               `json:"operation"`
-	Input     ShellAuthInputCreateAiChatCompletion `json:"input"`
+	Operation string                         `json:"operation"`
+	Input     ShellAuthInputListMailContacts `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf53 ShellAuthBusinessCallCallOneOf53
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf53 ShellAuthBusinessCallCallOneOf53
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf53(operation string, input ShellAuthInputCreateAiChatCompletion) *ShellAuthBusinessCallCallOneOf53 {
+func NewShellAuthBusinessCallCallOneOf53(operation string, input ShellAuthInputListMailContacts) *ShellAuthBusinessCallCallOneOf53 {
 	this := ShellAuthBusinessCallCallOneOf53{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf53) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf53) GetInput() ShellAuthInputCreateAiChatCompletion {
+func (o *ShellAuthBusinessCallCallOneOf53) GetInput() ShellAuthInputListMailContacts {
 	if o == nil {
-		var ret ShellAuthInputCreateAiChatCompletion
+		var ret ShellAuthInputListMailContacts
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf53) GetInput() ShellAuthInputCreateAiChat
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf53) GetInputOk() (*ShellAuthInputCreateAiChatCompletion, bool) {
+func (o *ShellAuthBusinessCallCallOneOf53) GetInputOk() (*ShellAuthInputListMailContacts, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf53) GetInputOk() (*ShellAuthInputCreateAi
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf53) SetInput(v ShellAuthInputCreateAiChatCompletion) {
+func (o *ShellAuthBusinessCallCallOneOf53) SetInput(v ShellAuthInputListMailContacts) {
 	o.Input = v
 }
 

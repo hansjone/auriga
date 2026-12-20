@@ -99,15 +99,11 @@ _v=$(rand_alnum 32); write_secret pg_ws_owner_password "$_v"
 _v=$(rand_alnum 32); write_secret pg_ws_app_password "$_v"
 _v=$(rand_alnum 32); write_secret nats_sys_password "$_v"
 _v=$(rand_alnum 32); write_secret nats_platform_password "$_v"
-_v=$(rand_alnum 32); write_secret nats_routes_rw_password "$_v"
 _v=$(rand_alnum 32); write_secret nats_edge_password "$_v"
 _v=$(rand_alnum 32); write_secret nats_audit_password "$_v"
 _v=$(openssl rand -base64 32 | tr -d '\n') || die "openssl rand failed"
 [ -n "$_v" ] || die "empty iam encryption key"
 write_secret iam_encryption_key "$_v"
-_v=$(openssl rand -base64 32 | tr -d '\n') || die "openssl rand failed"
-[ -n "$_v" ] || die "empty workspace encryption key"
-write_secret workspace_encryption_key "$_v"
 
 bootstrap_nas_materials
 # Source materials/receipt stay installer-owned. Edge receives only exact leaf copies.

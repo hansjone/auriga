@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf28{}
 
 // ShellAuthBusinessResultOneOf28 struct for ShellAuthBusinessResultOneOf28
 type ShellAuthBusinessResultOneOf28 struct {
-	RequestId string                                     `json:"requestId"`
-	Operation string                                     `json:"operation"`
-	Output    ShellAuthOutputUnifiedCreateDownloadTicket `json:"output"`
+	RequestId string                                  `json:"requestId"`
+	Operation string                                  `json:"operation"`
+	Output    ShellAuthOutputUnifiedListInstallations `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf28 ShellAuthBusinessResultOneOf28
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf28 ShellAuthBusinessResultOneOf28
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf28(requestId string, operation string, output ShellAuthOutputUnifiedCreateDownloadTicket) *ShellAuthBusinessResultOneOf28 {
+func NewShellAuthBusinessResultOneOf28(requestId string, operation string, output ShellAuthOutputUnifiedListInstallations) *ShellAuthBusinessResultOneOf28 {
 	this := ShellAuthBusinessResultOneOf28{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf28) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf28) GetOutput() ShellAuthOutputUnifiedCreateDownloadTicket {
+func (o *ShellAuthBusinessResultOneOf28) GetOutput() ShellAuthOutputUnifiedListInstallations {
 	if o == nil {
-		var ret ShellAuthOutputUnifiedCreateDownloadTicket
+		var ret ShellAuthOutputUnifiedListInstallations
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf28) GetOutput() ShellAuthOutputUnifiedCreat
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf28) GetOutputOk() (*ShellAuthOutputUnifiedCreateDownloadTicket, bool) {
+func (o *ShellAuthBusinessResultOneOf28) GetOutputOk() (*ShellAuthOutputUnifiedListInstallations, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf28) GetOutputOk() (*ShellAuthOutputUnifiedC
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf28) SetOutput(v ShellAuthOutputUnifiedCreateDownloadTicket) {
+func (o *ShellAuthBusinessResultOneOf28) SetOutput(v ShellAuthOutputUnifiedListInstallations) {
 	o.Output = v
 }
 

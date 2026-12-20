@@ -355,15 +355,14 @@
     },
     "resource.distributions.manage": {
       "description": {
-        "zh-CN": "申请本人实例允许的资源变更",
-        "en": "Request permitted resource changes on own instances"
+        "zh-CN": "管理租户、成员和组的资源分配",
+        "en": "Manage tenant, member and group resource assignments"
       },
-      "adminOnly": false,
-      "sensitive": false,
+      "adminOnly": true,
+      "sensitive": true,
       "builtinRoles": [
         "owner",
-        "admin",
-        "member"
+        "admin"
       ]
     },
     "audit.events.read": {
@@ -542,14 +541,6 @@
         "zh-CN": "此资源版本已由分发策略锁定",
         "en": "The version is fixed by distribution policy"
       }
-    },
-    "resource.shared_requires_dedicated": {
-      "http": 409,
-      "grpc": "FAILED_PRECONDITION",
-      "message": {
-        "zh-CN": "共享模式只允许平台受控企业技能；插件或个人选装请由管理员授权并切换独立实例",
-        "en": "Shared mode supports controlled enterprise skills only; ask an administrator to authorize and switch to a dedicated instance for plugins or personal selections"
-      }
     }
   },
   "events": {
@@ -582,16 +573,6 @@
       ],
       "publish": "auriga.evt.resource.version_withdrawn"
     },
-    "resource.distribution_requested": {
-      "source": "auriga/resource",
-      "subject": "instanceId",
-      "schema": "../events/resource.schema.json#/$defs/ResourceDistributionRequested",
-      "consumers": [
-        "workspace",
-        "audit"
-      ],
-      "publish": "auriga.evt.resource.distribution_requested"
-    },
     "resource.catalog_version_published": {
       "source": "auriga/resource",
       "subject": "versionId",
@@ -611,16 +592,6 @@
         "audit"
       ],
       "publish": "auriga.evt.resource.catalog_version_withdrawn"
-    },
-    "resource.catalog_distribution_requested": {
-      "source": "auriga/resource",
-      "subject": "instanceId",
-      "schema": "../events/resource.schema.json#/$defs/UnifiedResourceDistributionRequested",
-      "consumers": [
-        "workspace",
-        "audit"
-      ],
-      "publish": "auriga.evt.resource.catalog_distribution_requested"
     },
     "resource.catalog_assignment_changed": {
       "source": "auriga/resource",

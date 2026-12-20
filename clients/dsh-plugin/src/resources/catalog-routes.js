@@ -24,14 +24,13 @@ import {
 
 /** Owner identity changes must clear the old complete active view even without an HTTP request.
  * This is a content observer only; it neither runs a guardian nor recovers another writer's lock.
- * @param {{current:()=>any,home?:string,managed?:boolean,onChange?:(event:{changed:boolean})=>Promise<any>}} options */
+ * @param {{current:()=>any,home?:string,onChange?:(event:{changed:boolean})=>Promise<any>}} options */
 export function watchCatalogIdentity({
   current,
   home = process.env.DSH_HOME,
-  managed = process.env.AURIGA_MODE === 'managed',
   onChange,
 }) {
-  if (managed || !home) return () => {};
+  if (!home) return () => {};
   const fence = createCatalogIdentityFence({ home });
   const state = join(home, 'auriga/guardian/state.json');
   let closed = false,
@@ -70,7 +69,7 @@ export function watchCatalogIdentity({
   const tick = () => {
     if (closed || running) return;
     const runtime = current();
-    if (!runtime || runtime.resourceIdentity) return;
+    if (!runtime) return;
     const fingerprint = guardianFingerprint();
     const changed = runtime !== runtimeSeen || fingerprint !== previous;
     runtimeSeen = runtime;
@@ -134,7 +133,7 @@ function requestSkillRestart(request) {
 
 /** Native admission has already bound the request to this DSH owner.
  * Local routes never forward browser cookies, tokens, client IDs or filesystem roots.
- * @param {{current:()=>any,ctx?:any,managed?:boolean,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
+ * @param {{current:()=>any,ctx?:any,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
 export function catalogRoutes(options) {
   const services = new WeakMap();
   const host = catalogHost(options.ctx);
@@ -241,7 +240,6 @@ export function catalogRoutes(options) {
     // Local inventory is strictly local and must remain visible even when
     // cloud authentication or platform connectivity is unavailable.
     if (!write && path === 'local-inventory') {
-      if (options.managed || runtime?.resourceIdentity) return send(404, {});
       const snapshot = await inventory(
         req.headers?.['x-auriga-inventory-refresh'] === '1',
       );
@@ -250,13 +248,10 @@ export function catalogRoutes(options) {
     if (
       !write &&
       path === 'installations' &&
-      !options.managed &&
-      !runtime?.resourceIdentity &&
       (!runtime || !runtime.resolve(req))
     ) {
       const snapshot = await inventory();
       return send(200, {
-        cloud: false,
         items: [],
         offline: true,
         cloudUnavailable: true,
@@ -275,9 +270,8 @@ export function catalogRoutes(options) {
           !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])))
     )
       return send(403, { code: 'common.forbidden' });
-    // The native managed adapter already verifies browserFence; local admission owns its origin.
     // Custom JSON header requires a CORS preflight; this handler never allows cross-origin requests.
-    if (write && req.headers.origin && !runtime.resourceIdentity) {
+    if (write && req.headers.origin) {
       try {
         const origin = new URL(req.headers.origin);
         if (
@@ -434,7 +428,7 @@ export function catalogRoutes(options) {
               pathname,
             )) &&
           req.headers?.['x-auriga-catalog-view'] === 'summary';
-        if (!runtime.resourceIdentity && !summary) {
+        if (!summary) {
           const snapshot = await inventory();
           const rows = Array.isArray(value.items) ? value.items : [value];
           const byId = new Map(
@@ -452,11 +446,10 @@ export function catalogRoutes(options) {
           delete row.upgradeFromVersion;
           delete row.upgradeOverwriteConfirm;
         }
-        if (!options.managed && !runtime.resourceIdentity)
-          await service(runtime, api.who).annotatePluginUpgrades?.(
-            value,
-            pathname,
-          );
+        await service(runtime, api.who).annotatePluginUpgrades?.(
+          value,
+          pathname,
+        );
         api.check();
         return send(200, value);
       }
@@ -472,14 +465,12 @@ export function catalogRoutes(options) {
       if (!write && path === 'installations') {
         // A cold scan should not delay the independent platform ledger request.
         const [snapshot, result] = await Promise.all([
-          runtime.resourceIdentity ? undefined : inventory(),
+          inventory(),
           Promise.resolve()
             .then(() => s.list({ reconcile: false }))
             .catch((error) => {
-              if (runtime.resourceIdentity) throw error;
               return {
                 identity: api.who,
-                cloud: false,
                 items: [],
                 offline: true,
                 sharedAvailable: false,
@@ -496,16 +487,12 @@ export function catalogRoutes(options) {
           ...result,
           items: s.panelInstallations?.(result.items) ?? result.items,
           ...(result.offline === true ? { cloudUnavailable: true } : {}),
-          inventoryRevision,
           ...snapshot,
         });
       }
       if (!write) return send(404, {});
       const personal = path === 'private-skills';
-      if (
-        personal &&
-        (!runtime.catalogSession || options.managed || runtime.resourceIdentity)
-      )
+      if (personal && !runtime.catalogSession)
         return send(403, { code: 'common.forbidden' });
       const limit = personal ? 1048576 : 65536;
       const chunks = [];
@@ -553,7 +540,6 @@ export function catalogRoutes(options) {
         return send(200, { updated: true });
       }
       if (path === 'skill-restart') {
-        if (options.managed || runtime.resourceIdentity) return send(404, {});
         if (
           !exact(input, ['requestId', 'decision']) ||
           !uuid(input.requestId) ||
@@ -602,9 +588,7 @@ export function catalogRoutes(options) {
             'key',
             'confirmation',
           ]) ||
-          (!options.managed &&
-            !runtime.resourceIdentity &&
-            input.upgrade === true &&
+          (input.upgrade === true &&
             exact(input, [
               'packageId',
               'versionId',
@@ -664,12 +648,10 @@ export function catalogRoutes(options) {
       if (
         !write &&
         path === 'installations' &&
-        !runtime?.resourceIdentity &&
         /** @type {any} */ (error)?.catalogScopeMismatch !== true
       ) {
         const snapshot = await inventory();
         return send(200, {
-          cloud: false,
           items: [],
           offline: true,
           cloudUnavailable: true,
@@ -689,7 +671,7 @@ export function catalogRoutes(options) {
     warmInventory: inventory,
     /** Reuse the current member catalogue for desktop tools. @param {any} runtime */
     memberService(runtime) {
-      if (options.current() !== runtime || runtime?.resourceIdentity)
+      if (options.current() !== runtime)
         return refuse('common.unauthenticated');
       return service(runtime, catalogIdentity(runtime));
     },
@@ -697,7 +679,7 @@ export function catalogRoutes(options) {
     async reconcile(event) {
       if (event?.changed) invalidateInventory();
       const runtime = options.current();
-      if (!runtime || runtime.resourceIdentity) return;
+      if (!runtime) return;
       if (!runtime.identity?.()) {
         services.delete(runtime);
         return;

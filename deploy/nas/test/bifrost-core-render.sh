@@ -14,7 +14,7 @@ printf '{"source":"sealed-message"}\n' >"$temp/data/config/collab-source/edge.co
 printf 'sealed-identity\n' >"$temp/data/config/collab-source/activation.receipt"
 printf 'sealed-upgrade\n' >"$temp/data/config/materials-upgrades/upgrade.receipt"
 printf 'fixture-ca\n' >"$temp/data/config/materials/ca-sha256.txt"
-for leaf in pg_bootstrap_password pg_iam_password pg_org_password pg_ws_owner_password pg_ws_app_password nats_sys_password nats_platform_password nats_routes_rw_password nats_edge_password iam_encryption_key workspace_encryption_key; do printf fixture >"$temp/data/secrets/$leaf"; done
+for leaf in pg_bootstrap_password pg_iam_password pg_org_password pg_ws_owner_password pg_ws_app_password nats_sys_password nats_platform_password nats_edge_password iam_encryption_key; do printf fixture >"$temp/data/secrets/$leaf"; done
 : >"$temp/postgres/init.sql.tmpl"; cp "$root/postgres/audit.sql.tmpl" "$temp/postgres/audit.sql.tmpl"; : >"$temp/nats/nats.conf.tmpl"
 cat >"$temp/scripts/lib.sh" <<'EOF'
 set -eu

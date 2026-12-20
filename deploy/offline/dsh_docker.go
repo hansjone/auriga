@@ -98,16 +98,16 @@ func (d dshDocker) compose(data string, s dshState, imageID string, out io.Write
 		return map[string]any{"type": "bind", "source": src, "target": dst, "bind": map[string]bool{"create_host_path": false}}
 	}
 	labels := map[string]string{dshOwnerLabel: s.Owner}
-	env := map[string]string{"AURIGA_INSTANCE_ID": s.InstanceID, "AURIGA_TENANT_ID": s.TenantID}
+	env := map[string]string{
+		"AURIGA_INSTANCE_ID": s.InstanceID, "AURIGA_TENANT_ID": s.TenantID,
+		dshDeploymentEnv: s.deploymentID(), dshImageEnv: imageID,
+	}
+	edge := bind(path.Join(data, ".auriga-dsh", "edge"), dshEdgeMount)
+	edge["read_only"] = true
 	mounts := []map[string]any{
 		bind(path.Join(data, "homes", s.InstanceID), "/home/dsh"),
 		bind(path.Join(data, "access", s.InstanceID, "socket"), "/run/auriga/cloud"),
-	}
-	if !s.legacy {
-		edge := bind(path.Join(data, ".auriga-dsh", "edge"), dshEdgeMount)
-		edge["read_only"] = true
-		mounts = append(mounts, edge)
-		env[dshDeploymentEnv], env[dshImageEnv] = s.deploymentID(), imageID
+		edge,
 	}
 	service := map[string]any{
 		"image": imageID, "platform": "linux/amd64", "pull_policy": "never", "command": []string{"cloud"},

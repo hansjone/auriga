@@ -21,17 +21,17 @@ var _ MappedNullable = &Access{}
 
 // Access 安装者提供的输入，不从 Host、Forwarded、实例 profile 或心跳派生。结构校验之后仍须执行 README.md 的启动语义验证；本 schema 不表示现有程序已加载这些字段。
 type Access struct {
-	SchemaVersion            int32                 `json:"schemaVersion"`
-	Mode                     string                `json:"mode"`
-	TenantId                 string                `json:"tenantId"`
-	PortalOrigin             Origin                `json:"portalOrigin"`
-	AdminOrigin              Origin                `json:"adminOrigin"`
-	IssuerOrigin             Origin                `json:"issuerOrigin"`
-	InsecureHttpAcknowledged bool                  `json:"insecureHttpAcknowledged"`
-	Listeners                AccessListeners       `json:"listeners"`
-	Ingress                  AccessIngress         `json:"ingress"`
-	Instances                AccessInstances       `json:"instances"`
-	InstanceControl          AccessInstanceControl `json:"instanceControl"`
+	SchemaVersion            int32           `json:"schemaVersion"`
+	Mode                     string          `json:"mode"`
+	TenantId                 string          `json:"tenantId"`
+	PortalOrigin             Origin          `json:"portalOrigin"`
+	AdminOrigin              Origin          `json:"adminOrigin"`
+	IssuerOrigin             Origin          `json:"issuerOrigin"`
+	InsecureHttpAcknowledged bool            `json:"insecureHttpAcknowledged"`
+	Listeners                AccessListeners `json:"listeners"`
+	Ingress                  AccessIngress   `json:"ingress"`
+	Instances                AccessInstances `json:"instances"`
+	EdgeContainer            string          `json:"edgeContainer" validate:"regexp=^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"`
 }
 
 type _Access Access
@@ -40,7 +40,7 @@ type _Access Access
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewAccess(schemaVersion int32, mode string, tenantId string, portalOrigin Origin, adminOrigin Origin, issuerOrigin Origin, insecureHttpAcknowledged bool, listeners AccessListeners, ingress AccessIngress, instances AccessInstances, instanceControl AccessInstanceControl) *Access {
+func NewAccess(schemaVersion int32, mode string, tenantId string, portalOrigin Origin, adminOrigin Origin, issuerOrigin Origin, insecureHttpAcknowledged bool, listeners AccessListeners, ingress AccessIngress, instances AccessInstances, edgeContainer string) *Access {
 	this := Access{}
 	this.SchemaVersion = schemaVersion
 	this.Mode = mode
@@ -52,7 +52,7 @@ func NewAccess(schemaVersion int32, mode string, tenantId string, portalOrigin O
 	this.Listeners = listeners
 	this.Ingress = ingress
 	this.Instances = instances
-	this.InstanceControl = instanceControl
+	this.EdgeContainer = edgeContainer
 	return &this
 }
 
@@ -304,28 +304,28 @@ func (o *Access) SetInstances(v AccessInstances) {
 	o.Instances = v
 }
 
-// GetInstanceControl returns the InstanceControl field value
-func (o *Access) GetInstanceControl() AccessInstanceControl {
+// GetEdgeContainer returns the EdgeContainer field value
+func (o *Access) GetEdgeContainer() string {
 	if o == nil {
-		var ret AccessInstanceControl
+		var ret string
 		return ret
 	}
 
-	return o.InstanceControl
+	return o.EdgeContainer
 }
 
-// GetInstanceControlOk returns a tuple with the InstanceControl field value
+// GetEdgeContainerOk returns a tuple with the EdgeContainer field value
 // and a boolean to check if the value has been set.
-func (o *Access) GetInstanceControlOk() (*AccessInstanceControl, bool) {
+func (o *Access) GetEdgeContainerOk() (*string, bool) {
 	if o == nil {
 		return nil, false
 	}
-	return &o.InstanceControl, true
+	return &o.EdgeContainer, true
 }
 
-// SetInstanceControl sets field value
-func (o *Access) SetInstanceControl(v AccessInstanceControl) {
-	o.InstanceControl = v
+// SetEdgeContainer sets field value
+func (o *Access) SetEdgeContainer(v string) {
+	o.EdgeContainer = v
 }
 
 func (o Access) MarshalJSON() ([]byte, error) {
@@ -348,7 +348,7 @@ func (o Access) ToMap() (map[string]interface{}, error) {
 	toSerialize["listeners"] = o.Listeners
 	toSerialize["ingress"] = o.Ingress
 	toSerialize["instances"] = o.Instances
-	toSerialize["instanceControl"] = o.InstanceControl
+	toSerialize["edgeContainer"] = o.EdgeContainer
 	return toSerialize, nil
 }
 
@@ -367,7 +367,7 @@ func (o *Access) UnmarshalJSON(data []byte) (err error) {
 		"listeners",
 		"ingress",
 		"instances",
-		"instanceControl",
+		"edgeContainer",
 	}
 
 	allProperties := make(map[string]interface{})

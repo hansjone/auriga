@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf45{}
 
 // ShellAuthBusinessCallCallOneOf45 struct for ShellAuthBusinessCallCallOneOf45
 type ShellAuthBusinessCallCallOneOf45 struct {
-	Operation string                                          `json:"operation"`
-	Input     ShellAuthInputUnifiedGovernanceDeprecateVersion `json:"input"`
+	Operation string                                        `json:"operation"`
+	Input     ShellAuthInputUnifiedGovernanceArchivePackage `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf45 ShellAuthBusinessCallCallOneOf45
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf45 ShellAuthBusinessCallCallOneOf45
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf45(operation string, input ShellAuthInputUnifiedGovernanceDeprecateVersion) *ShellAuthBusinessCallCallOneOf45 {
+func NewShellAuthBusinessCallCallOneOf45(operation string, input ShellAuthInputUnifiedGovernanceArchivePackage) *ShellAuthBusinessCallCallOneOf45 {
 	this := ShellAuthBusinessCallCallOneOf45{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf45) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf45) GetInput() ShellAuthInputUnifiedGovernanceDeprecateVersion {
+func (o *ShellAuthBusinessCallCallOneOf45) GetInput() ShellAuthInputUnifiedGovernanceArchivePackage {
 	if o == nil {
-		var ret ShellAuthInputUnifiedGovernanceDeprecateVersion
+		var ret ShellAuthInputUnifiedGovernanceArchivePackage
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf45) GetInput() ShellAuthInputUnifiedGover
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf45) GetInputOk() (*ShellAuthInputUnifiedGovernanceDeprecateVersion, bool) {
+func (o *ShellAuthBusinessCallCallOneOf45) GetInputOk() (*ShellAuthInputUnifiedGovernanceArchivePackage, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf45) GetInputOk() (*ShellAuthInputUnifiedG
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf45) SetInput(v ShellAuthInputUnifiedGovernanceDeprecateVersion) {
+func (o *ShellAuthBusinessCallCallOneOf45) SetInput(v ShellAuthInputUnifiedGovernanceArchivePackage) {
 	o.Input = v
 }
 

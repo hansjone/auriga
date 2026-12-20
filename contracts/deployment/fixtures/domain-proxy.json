@@ -20,8 +20,7 @@
   "insecureHttpAcknowledged": false,
   "listeners": {
     "portal": { "address": "127.0.0.1", "port": 18080, "tls": true },
-    "admin": { "address": "127.0.0.1", "port": 18082, "tls": true },
-    "instanceControl": { "address": "0.0.0.0", "port": 8081, "tls": false }
+    "admin": { "address": "127.0.0.1", "port": 18082, "tls": true }
   },
   "ingress": {
     "kind": "trusted_proxy",
@@ -35,13 +34,5 @@
     "scheme": "https",
     "port": 443
   },
-  "instanceControl": {
-    "dnsAlias": "auriga-instance.internal",
-    "origin": {
-      "scheme": "http",
-      "host": "auriga-instance.internal",
-      "port": 8081
-    },
-    "edgeContainer": "auriga-edge"
-  }
+  "edgeContainer": "auriga-edge"
 }

@@ -109,12 +109,6 @@ export async function runDualDsh() {
       tls: true,
     };
     entry.listeners.admin = { address: '127.0.0.1', port: 1, tls: true };
-    entry.listeners.instanceControl = {
-      address: '127.0.0.1',
-      port: 2,
-      tls: false,
-    };
-    entry.instanceControl.origin.port = 2;
     const accessFile = join(artifacts, 'access.json');
     await save(accessFile, entry);
     phase = 'Java normal-login assembly';

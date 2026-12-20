@@ -57,7 +57,7 @@ class SecurityEntriesTest {
     var value = TenantContext.call(UUID.fromString(access.tenantId()), svc::securityEntries);
     assertEquals(access.adminUrl(), value.path("adminOrigin").asString());
     assertFalse(value.has("listeners"));
-    assertFalse(value.has("instanceControl"));
+    assertFalse(value.has("edgeContainer"));
     error("common.unavailable", () -> TenantContext.call(UUID.randomUUID(), svc::securityEntries));
   }
 

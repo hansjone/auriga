@@ -150,7 +150,6 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 	case "status":
 		return encode(before)
 	case "logs", "stop":
-		s.legacy = !before.hasEdgeConfig
 		if before.State == "missing" {
 			if o.action == "stop" {
 				return encode(before)
@@ -218,12 +217,6 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 			return errors.New("实际镜像与登记版本不符，请检查 status 后显式换版或回退")
 		}
 	}
-	// 旧版没有 release.json。也可能在首次写入 current 与公开版本之间中断，
-	// 此时仅凭实际容器上完整的新版挂载和身份，才可在重试时补发。
-	repair := s.legacy && before.hasEdgeConfig && s.Current != nil && s.Pending == nil && before.ImageID == s.Current.ID
-	if o.action == "upgrade" || repair {
-		s.legacy = false
-	}
 	// 先写待验证版本，再允许 Compose 改容器。只有确实运行在目标镜像且健康后才切换
 	// current。重试和回退只需要所选本地镜像，不依赖失败版本的容器或仓库引用。
 	if o.action == "deploy" && s.Current == nil || o.action == "upgrade" {
@@ -232,12 +225,12 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 			return err
 		}
 	}
-	if o.action == "restart" && before.State != "missing" {
+	if o.action == "restart" && before.hasEdgeConfig {
 		if err := d.compose(o.data, s, target.ID, io.Discard, "restart", "dsh"); err != nil {
 			return err
 		}
 	}
-	recreate := !s.legacy && before.ImageID == target.ID && !before.hasEdgeConfig
+	recreate := before.ImageID == target.ID && !before.hasEdgeConfig
 	if !before.ready(target.ID) || o.action == "restart" || recreate {
 		if err := d.up(o.data, s, target.ID, recreate); err != nil {
 			return fmt.Errorf("DSH 启动失败，请检查 status 和 logs，未自动回滚：%w", err)
@@ -247,10 +240,10 @@ func (d dshDocker) operate(o dshOptions, s dshState, out io.Writer, save func(ds
 	if err != nil {
 		return err
 	}
-	if !after.ready(target.ID) || !s.legacy && !after.hasEdgeConfig {
+	if !after.ready(target.ID) || !after.hasEdgeConfig {
 		return errors.New("DSH 未在目标镜像上健康运行或公钥挂载、部署身份不符，未自动回滚")
 	}
-	if s.Pending != nil || o.action == "rollback" || repair {
+	if s.Pending != nil || o.action == "rollback" || s.releaseMissing {
 		if s.Current != nil && s.Current.ID != target.ID {
 			s.Previous = s.Current
 		}

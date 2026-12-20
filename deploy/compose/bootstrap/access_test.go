@@ -14,7 +14,7 @@ import (
 	"github.com/hansjone/auriga/infra/gen/deploymentconfig"
 )
 
-func assertAccessMaterials(t *testing.T, out string, observer bool) {
+func assertAccessMaterials(t *testing.T, out string) {
 	t.Helper()
 	read := func(name string) []byte {
 		t.Helper()
@@ -40,8 +40,8 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 		t.Fatal(err)
 	}
 	if access.TenantID() != composeTenant || access.Issuer() != "http://portal.example.com:8080" ||
-		access.AdminURL() != "http://admin.example.com:8084" || access.InstanceControl().Origin.Port != controlPort {
-		t.Fatal("generated access differs from fixed seed and external/internal origins")
+		access.AdminURL() != "http://admin.example.com:8084" || access.EdgeContainer() == "" {
+		t.Fatal("generated access differs from fixed seed, browser origins or edge identity")
 	}
 	var edge struct {
 		AccessConfigFile string            `json:"accessConfigFile"`
@@ -97,25 +97,9 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 		t.Fatal("incomplete network runtime configuration")
 	}
 	for _, service := range []string{"iam", "org", "workspace"} {
-		port := iamPort
-		if observer {
-			port = observerPort
-		}
-		if edge.Upstreams[service] != fmt.Sprintf("https://host.docker.internal:%d", port) {
+		if edge.Upstreams[service] != fmt.Sprintf("https://host.docker.internal:%d", iamPort) {
 			t.Fatalf("%s is not the authenticated combined origin", service)
 		}
-	}
-	var observation struct {
-		Enabled                             bool
-		ListenPort                          int
-		Upstream, ServerName, ClientDNSName string
-	}
-	if err := json.Unmarshal(read("heartbeat-observer.json"), &observation); err != nil {
-		t.Fatal(err)
-	}
-	if observation.Enabled != observer || observation.ListenPort != observerPort || observation.Upstream != "https://127.0.0.1:8081" ||
-		observation.ServerName != iamServerName || observation.ClientDNSName != edgeHopDNSName {
-		t.Fatal("observer installation differs from authenticated combined origin")
 	}
 	if edge.IAMHop["serverName"] != iamServerName || edge.IAMHop["certFile"] != "/etc/auriga/pki/edge-iam.crt" || edge.IAMHop["keyFile"] != "/etc/auriga/pki/edge-iam.key" {
 		t.Fatal("IAM HTTP hop must have its own fixed DNS identity")
@@ -144,6 +128,7 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 	}{
 		{"iam", iamServerName, x509.ExtKeyUsageServerAuth},
 		{"edge-iam", edgeHopDNSName, x509.ExtKeyUsageClientAuth},
+		{"iam-health", "health.auriga.internal", x509.ExtKeyUsageClientAuth},
 	} {
 		leaf := cert(tc.name)
 		if len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != tc.dns || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != tc.eku {
@@ -160,13 +145,10 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 			t.Fatalf("%s permits the wrong TLS role", tc.name)
 		}
 	}
-	for _, name := range []string{"pki/edge.crt", "pki/edge.key"} {
+	for _, name := range []string{"pki/edge.crt", "pki/edge.key", "pki/workspace.crt", "pki/workspace.key"} {
 		if _, err := os.Lstat(filepath.Join(out, name)); !os.IsNotExist(err) {
 			t.Fatalf("obsolete node credential: %s", name)
 		}
-	}
-	if ids := cert("workspace").URIs; len(ids) != 1 || ids[0].String() != "auriga://workspace" {
-		t.Fatal("workspace PKI identity changed")
 	}
 	var client struct{ BaseURL, ServerName, CAFile, CertFile, KeyFile string }
 	if err := json.Unmarshal(read("iam-client.json"), &client); err != nil {
@@ -176,7 +158,9 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 		client.CertFile != "pki/edge-iam.crt" || client.KeyFile != "pki/edge-iam.key" || client.CAFile != "pki/ca.crt" {
 		t.Fatal("e2e TLS client differs from installation")
 	}
-	if !strings.Contains(string(read("iam-healthcheck.sh")), "https://platform:8081/actuator/health") ||
+	health := string(read("iam-healthcheck.sh"))
+	if !strings.Contains(health, "https://platform:8081/actuator/health") ||
+		!strings.Contains(health, "pki/iam-health.crt") || !strings.Contains(health, "pki/iam-health.key") || strings.Contains(health, "edge-iam.") ||
 		!strings.Contains(string(read("access.env")), "AURIGA_IAM_ISSUER='"+access.Issuer()+"'") {
 		t.Fatal("health/issuer materials differ from access")
 	}
@@ -188,14 +172,25 @@ func TestPlatformStartsWithoutClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	for _, service := range []string{"platform", "edge"} {
+	for service, credentials := range map[string][]string{
+		"platform": {"ca.crt", "iam.crt", "iam.key", "iam-health.crt", "iam-health.key"},
+		"edge":     {"ca.crt", "edge-iam.crt", "edge-iam.key"},
+	} {
 		_, section, ok := strings.Cut(text, "\n  "+service+":\n")
 		section, _, _ = strings.Cut(section, "\n\n")
 		if !ok || !strings.Contains(section, "./var/access.json:/etc/auriga/access.json:ro") {
 			t.Errorf("missing shared read-only access file on %s", service)
 		}
+		if strings.Count(section, ":/etc/auriga/pki/") != len(credentials) {
+			t.Errorf("unexpected credential mounts on %s", service)
+		}
+		for _, name := range credentials {
+			if !strings.Contains(section, "./var/pki/"+name+":/etc/auriga/pki/"+name+":ro\n") {
+				t.Errorf("missing read-only credential mount %s on %s", name, service)
+			}
+		}
 	}
-	for _, obsolete := range []string{"\n  agent:", "\n  registry:", "AURIGA_AGENT_", "/etc/auriga/templates", "/etc/auriga/runtime-keys", "AURIGA_M2_DATA_ROOT", "AURIGA_WORKSPACE_TEMPLATES_DIRECTORY", "AURIGA_WORKSPACE_ARTIFACT_KEYS_DIRECTORY"} {
+	for _, obsolete := range []string{"\n  agent:", "\n  registry:", "AURIGA_AGENT_", "/etc/auriga/templates", "/etc/auriga/runtime-keys", "AURIGA_M2_DATA_ROOT", "AURIGA_WORKSPACE_TEMPLATES_DIRECTORY", "AURIGA_WORKSPACE_ARTIFACT_KEYS_DIRECTORY", "AURIGA_WORKSPACE_NODE_", "AURIGA_WORKSPACE_CONTROL_ENDPOINT", "AURIGA_WORKSPACE_CA_", "AURIGA_WORKSPACE_TLS_", "pki:/etc/auriga/pki", "pki/ca.key:"} {
 		if strings.Contains(text, obsolete) {
 			t.Errorf("platform still depends on client provisioning: %s", obsolete)
 		}
@@ -224,17 +219,8 @@ func TestAccessRejectsConflictingInstallation(t *testing.T) {
 		mutate func(*deployment.Access)
 	}{
 		{"shared portal/admin socket", func(a *deployment.Access) { a.Listeners.Admin.Port = a.Listeners.Portal.Port }},
-		{"shared control/portal socket", func(a *deployment.Access) {
-			a.Listeners.InstanceControl.Port = a.Listeners.Portal.Port
-			a.InstanceControl.Origin.Port = a.Listeners.Portal.Port
-		}},
 		{"issuer drift", func(a *deployment.Access) { a.IssuerOrigin.Port = adminPort }},
 		{"missing HTTP acknowledgement", func(a *deployment.Access) { a.InsecureHttpAcknowledged = false }},
-		{"browser alias collision", func(a *deployment.Access) {
-			a.InstanceControl.DnsAlias = portalHost
-			a.InstanceControl.Origin.Host = portalHost
-		}},
-		{"wrong internal port", func(a *deployment.Access) { a.InstanceControl.Origin.Port = portalPort }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := composeAccess("auriga-m2-edge")

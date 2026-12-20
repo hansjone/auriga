@@ -25,7 +25,7 @@ func TestNASNATSPolicy(t *testing.T) {
 	}
 	dir := t.TempDir()
 	text := string(raw)
-	for _, name := range []string{"SYS", "PLATFORM", "ROUTES_RW", "EDGE", "AUDIT"} {
+	for _, name := range []string{"SYS", "PLATFORM", "EDGE", "AUDIT"} {
 		text = strings.ReplaceAll(text, "__NATS_"+name+"_PASSWORD__", "test-only-password")
 	}
 	text = strings.Replace(text, "store_dir: /data", "store_dir: "+strconv.Quote(filepath.Join(dir, "js")), 1)
@@ -40,6 +40,13 @@ func TestNASNATSPolicy(t *testing.T) {
 	dev, err := natsserver.ProcessConfigFile(filepath.Join("..", "..", "compose", "nats", "nats.conf"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, conf := range []*natsserver.Options{opts, dev} {
+		for _, user := range conf.Users {
+			if user.Username == "routes_rw" {
+				t.Fatal("obsolete routes account is still enabled")
+			}
+		}
 	}
 	permissions := func(o *natsserver.Options, user string) *natsserver.Permissions {
 		t.Helper()
@@ -86,7 +93,6 @@ func TestNASNATSPolicy(t *testing.T) {
 		return nc, js, errors
 	}
 	platformConn, platform, _ := connect("platform")
-	_, routes, _ := connect("routes_rw")
 	edgeConn, edge, edgeErrors := connect("edge")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -157,13 +163,6 @@ func TestNASNATSPolicy(t *testing.T) {
 	}
 	if _, err := edgeSessions.Get(ctx, "cookiehash"); err != nil {
 		t.Fatalf("edge session read: %v", err)
-	}
-	routeKV, err := routes.CreateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "auriga-routes"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := routeKV.Put(ctx, "instance1", []byte("route")); err != nil {
-		t.Fatal(err)
 	}
 	for _, stream := range []string{"AURIGA_EVENTS", "AURIGA_AUDIT"} {
 		consumer, err := platform.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{

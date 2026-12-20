@@ -78,9 +78,8 @@
 | `/api/iam/v1/`、`/oauth2/`、`/.well-known/`、`/userinfo` | iam |
 | `/api/org/v1/` | org |
 | `/api/workspace/v1/` | 云端 Agent 由 Edge 校验入口、Workspace 实时授权，状态与备份由 Ops 提供 |
-| `/api/ai/v1/`、`/ai/v1/` | ai-gateway；管理/数据audience及内部instance入口分别校验 |
-| `/api/resource/v1/` | resource；`/internal/resource/**`只在内部节点mTLS入口，公网不路由 |
-| `/open/<实例 id>` | edge：校验门户会话和主人，签一次性票据，302 到实例地址 |
+| `/api/ai/v1/`、`/ai/v1/` | ai-gateway 按管理与数据访问权限分别校验 |
+| `/api/resource/v1/` | resource 处理成员和管理台的资源请求 |
 | `/panel/` | 团队面板静态文件（见 `plugin/README.md`） |
 | 其他 | 门户 / 管理台静态文件 |
 
@@ -92,10 +91,8 @@
 
 管理台用独立的源（例如 `admin.example.com`），`/api/*/v1/admin/**` 只接受管理台源上的会话（edge 检查）和 `ctx=admin` 的令牌（服务检查）。
 
-纯IP具体边界见[部署入口契约](deployment/README.md)及[ADR0022](../docs/adr/0022-ip-access-boundaries.md)：
-同IPv4门户/实例固定端口、管理台另一端口；实例兑票回`/i/<id>/`，每实例Path cookie不使用`__Host-`。
-公开浏览器Origin与仅self/heartbeat的内部Docker DNS alias入口解耦，保留alias不得为IP及内部网络隔离。
-HTTP首验口令/TOTP，Passkey首批不支持；配置schema通过不等于安装、登录、真实浏览器HTTP/WS或心跳已验收。
+纯 IP 部署的细节见[部署入口契约](deployment/README.md)。门户和 DSH 共用一个 IPv4 地址和端口，管理台使用另一端口。
+浏览器通过获权的客户端入口换取会话。首次 HTTP 验证使用口令和 TOTP，不能据此推断 Passkey 可用。
 
 单机安装、在 localhost 访问时，平台对 loopback 来源**不返回** `Access-Control-Allow-Credentials`，只放行带设备 Bearer 令牌的跨源请求。
 

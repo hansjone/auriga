@@ -182,51 +182,6 @@
       "scope": "auriga.connect"
     },
     {
-      "operation": "requestResourceDistribution",
-      "method": "post",
-      "route": "/api/resource/v1/distributions",
-      "source": "openapi/resource.yaml",
-      "permission": "resource.distributions.manage",
-      "audience": "auriga",
-      "stream": false,
-      "requestHeaders": [
-        "idempotency-key",
-        "if-match"
-      ],
-      "responseHeaders": [
-        "etag",
-        "content-type",
-        "content-length",
-        "content-range",
-        "retry-after"
-      ],
-      "retry": "explicit_idempotency_only",
-      "input": "ShellAuthInput_requestResourceDistribution",
-      "output": "ShellAuthOutput_requestResourceDistribution",
-      "scope": "auriga.connect"
-    },
-    {
-      "operation": "getResourceDistribution",
-      "method": "get",
-      "route": "/api/resource/v1/distributions/{distributionId}",
-      "source": "openapi/resource.yaml",
-      "permission": "resource.distributions.manage",
-      "audience": "auriga",
-      "stream": false,
-      "requestHeaders": [],
-      "responseHeaders": [
-        "etag",
-        "content-type",
-        "content-length",
-        "content-range",
-        "retry-after"
-      ],
-      "retry": "read_only",
-      "input": "ShellAuthInput_getResourceDistribution",
-      "output": "ShellAuthOutput_getResourceDistribution",
-      "scope": "auriga.connect"
-    },
-    {
       "operation": "downloadResourceContent",
       "method": "get",
       "route": "/api/resource/v1/packages/{packageId}/versions/{versionId}/content",

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -19,10 +18,10 @@ import (
 )
 
 var identityMaterialFiles = []string{
-	"pki/ca.crt", "pki/ca.key", "pki/workspace.crt", "pki/workspace.key",
-	"pki/iam.crt", "pki/iam.key", "pki/edge-iam.crt", "pki/edge-iam.key",
+	"pki/ca.crt", "pki/ca.key",
+	"pki/iam.crt", "pki/iam.key", "pki/iam-health.crt", "pki/iam-health.key", "pki/edge-iam.crt", "pki/edge-iam.key",
 	"identity-signing-keys.json", "identity-keys.json", "panel-keys.json", "panel-signing.key", "ca-sha256.txt",
-	"access.json", "iam-healthcheck.sh", "iam-client.json", "heartbeat-observer.json",
+	"access.json", "iam-healthcheck.sh", "iam-client.json",
 	"edge.config.json", "access.env",
 	"pki/gateway.crt", "pki/gateway.key",
 	"bifrost-runtime.json",
@@ -37,6 +36,8 @@ func init() {
 	}
 }
 
+const composeIAMKey = "AURIGA_IAM_ENCRYPTION_KEY"
+
 func writeComposeKeys(out string) error {
 	if err := writeComposeOpsKey(out); err != nil {
 		return err
@@ -48,20 +49,16 @@ func writeComposeKeys(out string) error {
 	defer p.Close()
 	raw, err := p.Read("compose.keys")
 	if os.IsNotExist(err) {
-		var b strings.Builder
-		for _, key := range []string{"AURIGA_IAM_ENCRYPTION_KEY", "AURIGA_WORKSPACE_ENCRYPTION_KEY"} {
-			value := os.Getenv(key)
-			if value == "" {
-				secret := make([]byte, 32)
-				if _, err := rand.Read(secret); err != nil {
-					return fmt.Errorf("generate compose key")
-				}
-				value = base64.StdEncoding.EncodeToString(secret)
-				clear(secret)
+		value := os.Getenv(composeIAMKey)
+		if value == "" {
+			secret := make([]byte, 32)
+			if _, err := rand.Read(secret); err != nil {
+				return fmt.Errorf("generate compose key")
 			}
-			fmt.Fprintf(&b, "%s=%s\n", key, value)
+			value = base64.StdEncoding.EncodeToString(secret)
+			clear(secret)
 		}
-		raw = []byte(b.String())
+		raw = []byte(composeIAMKey + "=" + value + "\n")
 		if err := validateComposeKeys(raw); err != nil {
 			return err
 		}
@@ -79,20 +76,18 @@ func writeComposeKeys(out string) error {
 }
 
 func validateComposeKeys(raw []byte) error {
-	lines := strings.Split(string(raw), "\n")
-	if len(lines) != 3 || lines[2] != "" {
+	line, ok := strings.CutSuffix(string(raw), "\n")
+	if !ok {
 		return fmt.Errorf("invalid compose keys")
 	}
-	for i, key := range []string{"AURIGA_IAM_ENCRYPTION_KEY", "AURIGA_WORKSPACE_ENCRYPTION_KEY"} {
-		value, ok := strings.CutPrefix(lines[i], key+"=")
-		decoded, err := base64.StdEncoding.Strict().DecodeString(value)
-		clear(decoded)
-		if !ok || err != nil || len(value) != 44 || len(decoded) != 32 {
-			return fmt.Errorf("invalid compose keys")
-		}
-		if supplied := os.Getenv(key); supplied != "" && supplied != value {
-			return fmt.Errorf("compose key input differs from existing installation")
-		}
+	value, ok := strings.CutPrefix(line, composeIAMKey+"=")
+	decoded, err := base64.StdEncoding.Strict().DecodeString(value)
+	clear(decoded)
+	if !ok || err != nil || len(value) != 44 || len(decoded) != 32 {
+		return fmt.Errorf("invalid compose keys")
+	}
+	if supplied := os.Getenv(composeIAMKey); supplied != "" && supplied != value {
+		return fmt.Errorf("compose key input differs from existing installation")
 	}
 	return nil
 }
@@ -110,20 +105,6 @@ func composeMaterialSet(out string) (materials.MaterialSet, error) {
 	if cfg.PortalOrigin().Scheme == "https" {
 		set.PublicFiles = append(set.PublicFiles, "browser-tls/browser.crt", "browser-tls/browser.key")
 	}
-	present, err := hasManagedCA(out)
-	if err != nil {
-		return set, err
-	}
-	if present {
-		if _, err := collabRead(filepath.Join(out, managedCAFile), managedCALimit, false); err != nil {
-			return set, fmt.Errorf("invalid managed CA source metadata")
-		}
-		recipe, err := collabRead(filepath.Join(out, managedCARecipe), 65536, false)
-		if err != nil || validateManagedCAAccess(cfg) != nil || !bytes.Equal(recipe, managedCACompose(cfg)) {
-			return set, fmt.Errorf("invalid managed CA Compose recipe")
-		}
-		set.PublicFiles = append(set.PublicFiles, managedCAFile, managedCARecipe)
-	}
 	if _, err := os.Lstat(filepath.Join(out, "collab-installation")); err == nil {
 		if !validateCollabSource(out) {
 			return set, fmt.Errorf("invalid managed collab source metadata")
@@ -138,10 +119,6 @@ func composeMaterialSet(out string) (materials.MaterialSet, error) {
 	}
 	if err := networkdeploy.ValidateBrowserSource(out, cfg.PortalOrigin().Scheme == "https"); err != nil {
 		return set, err
-	}
-	set.PublicFileLimits = map[string]int64{}
-	if present {
-		set.PublicFileLimits[managedCAFile] = managedCALimit
 	}
 	return set, nil
 }
@@ -238,7 +215,7 @@ func validateComposeAccess(cfg deploymentconfig.Config, edgeContainer string) er
 	if cfg.TenantID() != composeTenant {
 		return fmt.Errorf("compose access: tenantId must match the combined dev seed")
 	}
-	if cfg.InstanceControl().EdgeContainer != edgeContainer {
+	if cfg.EdgeContainer() != edgeContainer {
 		return fmt.Errorf("compose access: edgeContainer must match -edge-container and Compose project")
 	}
 	project, suffix := strings.CutSuffix(edgeContainer, "-edge")
@@ -248,17 +225,17 @@ func validateComposeAccess(cfg deploymentconfig.Config, edgeContainer string) er
 	if cfg.PortalOrigin().Port == cfg.AdminOrigin().Port {
 		return fmt.Errorf("compose access: this recipe requires distinct external portal and admin ports")
 	}
-	if cfg.IngressKind() != "direct" || cfg.PortalOrigin().Scheme != cfg.AdminOrigin().Scheme || cfg.InstanceControl().Origin.Scheme != "http" || cfg.Listeners().InstanceControl.Tls {
-		return fmt.Errorf("compose access: direct browser ingress and isolated HTTP instance-control required")
+	if cfg.IngressKind() != "direct" || cfg.PortalOrigin().Scheme != cfg.AdminOrigin().Scheme {
+		return fmt.Errorf("compose access: direct browser ingress with a common scheme required")
 	}
 	ls := cfg.Listeners()
-	for _, listener := range []deployment.Listener{ls.Portal, ls.Admin, ls.InstanceControl} {
+	for _, listener := range []deployment.Listener{ls.Portal, ls.Admin} {
 		if listener.Address != "0.0.0.0" {
 			return fmt.Errorf("compose access: container listeners require 0.0.0.0")
 		}
 	}
 	for _, origin := range []deployment.Origin{cfg.PortalOrigin(), cfg.AdminOrigin()} {
-		for _, reserved := range []int32{15432, 4222, 8222, iamPort, observerPort, 7443, iamRPCPort, 8085, 9092} {
+		for _, reserved := range []int32{15432, 4222, 8222, iamPort, iamRPCPort, 8085, 9092} {
 			if origin.Port == reserved {
 				return fmt.Errorf("compose access: browser port conflicts with a fixed combined host service")
 			}
@@ -279,7 +256,7 @@ func composeAccessEnv(cfg deploymentconfig.Config, supplied bool) []byte {
 		}
 	}
 	return []byte(fmt.Sprintf("COMPOSE_PROJECT_NAME='%s'\nAURIGA_IAM_ISSUER='%s'\nAURIGA_TEAM_ORIGIN='%s'\nAURIGA_TEAM_RP_ID='%s'\nAURIGA_ACCESS_BIND='%s'\nAURIGA_PORTAL_PORT='%d'\nAURIGA_ADMIN_PORT='%d'\nAURIGA_PORTAL_TARGET_PORT='%d'\nAURIGA_ADMIN_TARGET_PORT='%d'\nAURIGA_EGRESS_DENY_HOSTS='%s,%s'\n",
-		strings.TrimSuffix(cfg.InstanceControl().EdgeContainer, "-edge"), cfg.Issuer(), cfg.PortalURL(), cfg.PortalOrigin().Host, bind,
+		strings.TrimSuffix(cfg.EdgeContainer(), "-edge"), cfg.Issuer(), cfg.PortalURL(), cfg.PortalOrigin().Host, bind,
 		cfg.PortalOrigin().Port, cfg.AdminOrigin().Port, cfg.Listeners().Portal.Port, cfg.Listeners().Admin.Port, cfg.PortalOrigin().Host, cfg.AdminOrigin().Host))
 }
 
@@ -289,11 +266,8 @@ const (
 	portalHost     = "portal.example.com"
 	adminHost      = "admin.example.com"
 	instanceParent = "i.example.com"
-	controlAlias   = "auriga-instance.internal"
 	portalPort     = 8080
 	adminPort      = 8084
-	observerPort   = 8082
-	controlPort    = 8083
 	iamPort        = 8081
 	iamServerName  = "platform"
 	edgeHopDNSName = "edge.auriga.internal"
@@ -307,19 +281,14 @@ func composeAccess(edgeContainer string) deployment.Access {
 		AdminOrigin:  deployment.Origin{Scheme: "http", Host: adminHost, Port: adminPort},
 		IssuerOrigin: portal, InsecureHttpAcknowledged: true,
 		Listeners: deployment.AccessListeners{
-			Portal:          deployment.Listener{Address: "0.0.0.0", Port: portalPort, Tls: false},
-			Admin:           deployment.Listener{Address: "0.0.0.0", Port: adminPort, Tls: false},
-			InstanceControl: deployment.Listener{Address: "0.0.0.0", Port: controlPort, Tls: false},
+			Portal: deployment.Listener{Address: "0.0.0.0", Port: portalPort, Tls: false},
+			Admin:  deployment.Listener{Address: "0.0.0.0", Port: adminPort, Tls: false},
 		},
 		Ingress: deployment.AccessIngressDirectAsAccessIngress(&deployment.AccessIngressDirect{Kind: "direct"}),
 		Instances: deployment.AccessInstancesSubdomainAsAccessInstances(&deployment.AccessInstancesSubdomain{
 			Mode: "subdomain", ParentDomain: instanceParent, Scheme: "http", Port: portalPort,
 		}),
-		InstanceControl: deployment.AccessInstanceControl{
-			DnsAlias:      controlAlias,
-			Origin:        deployment.Origin{Scheme: "http", Host: controlAlias, Port: controlPort},
-			EdgeContainer: edgeContainer,
-		},
+		EdgeContainer: edgeContainer,
 	}
 }
 
@@ -346,8 +315,8 @@ if [ "${AURIGA_IAM_EDGE_TOKEN_EXPORT_ENABLED:-false}" = true ]; then
 fi
 exec curl --fail --silent --show-error --noproxy '*' \
   --cacert "$material_dir/pki/ca.crt" \
-  --cert "$material_dir/pki/edge-iam.crt" \
-  --key "$material_dir/pki/edge-iam.key" \
+  --cert "$material_dir/pki/iam-health.crt" \
+  --key "$material_dir/pki/iam-health.key" \
   --resolve '%s:%d:127.0.0.1' 'https://%s:%d/actuator/health'
 `, iamServerName, iamPort, iamServerName, iamPort)
 }

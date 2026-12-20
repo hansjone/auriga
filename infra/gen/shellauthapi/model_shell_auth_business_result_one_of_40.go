@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf40{}
 
 // ShellAuthBusinessResultOneOf40 struct for ShellAuthBusinessResultOneOf40
 type ShellAuthBusinessResultOneOf40 struct {
-	RequestId string                                       `json:"requestId"`
-	Operation string                                       `json:"operation"`
-	Output    ShellAuthOutputUnifiedGovernanceDecideReview `json:"output"`
+	RequestId string                                     `json:"requestId"`
+	Operation string                                     `json:"operation"`
+	Output    ShellAuthOutputUnifiedGovernanceGetPackage `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf40 ShellAuthBusinessResultOneOf40
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf40 ShellAuthBusinessResultOneOf40
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf40(requestId string, operation string, output ShellAuthOutputUnifiedGovernanceDecideReview) *ShellAuthBusinessResultOneOf40 {
+func NewShellAuthBusinessResultOneOf40(requestId string, operation string, output ShellAuthOutputUnifiedGovernanceGetPackage) *ShellAuthBusinessResultOneOf40 {
 	this := ShellAuthBusinessResultOneOf40{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf40) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf40) GetOutput() ShellAuthOutputUnifiedGovernanceDecideReview {
+func (o *ShellAuthBusinessResultOneOf40) GetOutput() ShellAuthOutputUnifiedGovernanceGetPackage {
 	if o == nil {
-		var ret ShellAuthOutputUnifiedGovernanceDecideReview
+		var ret ShellAuthOutputUnifiedGovernanceGetPackage
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf40) GetOutput() ShellAuthOutputUnifiedGover
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf40) GetOutputOk() (*ShellAuthOutputUnifiedGovernanceDecideReview, bool) {
+func (o *ShellAuthBusinessResultOneOf40) GetOutputOk() (*ShellAuthOutputUnifiedGovernanceGetPackage, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf40) GetOutputOk() (*ShellAuthOutputUnifiedG
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf40) SetOutput(v ShellAuthOutputUnifiedGovernanceDecideReview) {
+func (o *ShellAuthBusinessResultOneOf40) SetOutput(v ShellAuthOutputUnifiedGovernanceGetPackage) {
 	o.Output = v
 }
 

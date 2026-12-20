@@ -12495,7 +12495,6 @@ window.__ModuleLoader__.load({
       tools: '工具',
       about: '关于',
       mode: '运行模式',
-      managed: '系统托管',
       standalone: '独立模式',
       connect: '连接模式',
       unconfigured: '尚未配置总部连接',
@@ -12510,15 +12509,9 @@ window.__ModuleLoader__.load({
       packageHint: '当前界面随插件安装包提供。尚未接通总部认证与资源服务。',
       uiSource: '界面来源',
       package: '插件安装包',
-      signed: '已验证的平台清单',
       protocol: '协议版本',
       pluginVersion: '插件版本',
       panelVersion: '界面版本',
-      ready: '已读取托管配置与已验证的界面清单',
-      managedHint:
-        '连接由系统提供，无法在此修改。此状态不代表资源读写或安装已获授权。',
-      unavailableHint:
-        '当前无法读取托管状态。连接模式与独立模式尚未接入宿主设置。',
       deployment: '默认部署位置',
       notWired: '尚未接入',
       toolsHint: '新建工具的默认部署位置将在工具创建能力接入后提供。',
@@ -12526,8 +12519,8 @@ window.__ModuleLoader__.load({
       securityHint:
         '账号资料、认证关联、安全与协作偏好尚未接入 Auriga DSH 设置；需迁移原有功能。',
       auth: '登录状态已失效，请重新登录后重试。',
-      forbidden: '没有读取托管状态的权限。',
-      missing: '当前宿主尚未接入 Auriga DSH 托管设置。',
+      forbidden: '没有读取客户端状态的权限。',
+      missing: '当前宿主无法提供 Auriga 客户端状态。',
       unsupported: '协议不受支持，请升级插件。',
       verification: '界面清单验证未通过，请检查受信发行配置。',
       unavailable: '暂时无法加载，请稍后重试。',
@@ -12699,7 +12692,6 @@ window.__ModuleLoader__.load({
       reference: '关联编号',
       cancel: '取消',
       platformCard: '平台连接',
-      platform_managed: '系统托管',
       platform_unconfigured: '未配置平台',
       platform_authenticating: '正在登录平台',
       platform_unreachable: '平台不可达',
@@ -12708,7 +12700,6 @@ window.__ModuleLoader__.load({
       platform_signedOut: '未登录平台',
       platform_connected: '平台已连接',
       platform_degraded: '已登录，平台连接不可用',
-      platformHint_managed: '连接由系统提供，无法在此修改。',
       platformHint_unconfigured: '在“设置”中填写团队平台地址后即可登录平台。',
       platformHint_authenticating: '请完成当前登录和设备确认。',
       platformHint_unreachable: '本机 DSH 照常可用；网络恢复后可重新连接。',
@@ -12895,7 +12886,6 @@ window.__ModuleLoader__.load({
       tools: 'Tools',
       about: 'About',
       mode: 'Runtime mode',
-      managed: 'System managed',
       standalone: 'Standalone',
       connect: 'Connect',
       unconfigured: 'Headquarters connection is not configured',
@@ -12911,15 +12901,9 @@ window.__ModuleLoader__.load({
         'This UI ships with the plugin package. Headquarters authentication and resource services are not connected yet.',
       uiSource: 'UI source',
       package: 'Plugin package',
-      signed: 'Verified platform manifest',
       protocol: 'Protocol version',
       pluginVersion: 'Plugin version',
       panelVersion: 'UI version',
-      ready: 'Managed configuration and verified UI manifest loaded',
-      managedHint:
-        'The system supplies this connection. Resource access and installation require their own authorization.',
-      unavailableHint:
-        'Managed status is unavailable. Connect and standalone modes are not wired to host settings yet.',
       deployment: 'Default deployment location',
       notWired: 'Not connected yet',
       toolsHint:
@@ -12928,8 +12912,8 @@ window.__ModuleLoader__.load({
       securityHint:
         'Account details, identity linking, security and collaboration preferences still require migration into Auriga DSH settings.',
       auth: 'Your sign-in has expired. Sign in again and retry.',
-      forbidden: 'You do not have permission to read managed status.',
-      missing: 'This host has not connected Auriga DSH managed settings.',
+      forbidden: 'You do not have permission to read client status.',
+      missing: 'Auriga client status is unavailable on this host.',
       unsupported: 'Unsupported protocol. Upgrade the plugin.',
       verification:
         'UI manifest verification failed. Check the trusted release configuration.',
@@ -13115,7 +13099,6 @@ window.__ModuleLoader__.load({
       reference: 'Reference',
       cancel: 'Cancel',
       platformCard: 'Platform connection',
-      platform_managed: 'System managed',
       platform_unconfigured: 'Platform not configured',
       platform_authenticating: 'Signing in to platform',
       platform_unreachable: 'Platform unreachable',
@@ -13124,7 +13107,6 @@ window.__ModuleLoader__.load({
       platform_signedOut: 'Not signed in to platform',
       platform_connected: 'Platform connected',
       platform_degraded: 'Signed in; platform connection unavailable',
-      platformHint_managed: 'The system supplies this connection.',
       platformHint_unconfigured:
         'Enter your team platform address in Settings, then sign in.',
       platformHint_authenticating:
@@ -13940,116 +13922,63 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
       }
     }
     function bootstrapView(body) {
-      if (!['managed', 'standalone', 'connect'].includes(body?.mode))
+      if (!['standalone', 'connect'].includes(body?.mode))
         throw failure('missing');
       if (body.protocol !== 1) throw failure('unsupported');
-      const manifest = body.manifest;
       const version = (value) =>
         typeof value === 'string' &&
         /^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/.test(value);
-      if (body.mode !== 'managed') {
-        const panel = body.localPanel;
-        if (
-          !['unconfigured', 'connected', 'disconnected'].includes(
-            body.status,
-          ) ||
-          (body.status !== 'unconfigured' &&
-            typeof body.connection?.connected !== 'boolean') ||
-          panel?.source !== 'package' ||
-          panel.entry !== 'auriga/local-panel.js' ||
-          !version(body.pluginVersion) ||
-          !version(panel.version) ||
-          !/^sha384-[A-Za-z0-9+/=]+$/.test(panel.integrity)
-        )
-          throw failure('verification');
-        return {
-          mode: body.mode,
-          protocol: body.protocol,
-          pluginVersion: body.pluginVersion,
-          panelVersion: panel.version,
-          source: 'package',
-          entry: localURL(panel.entry).href,
-          integrity: panel.integrity,
-          connection: body.connection,
-          memberResourcesAvailable: body.memberResourcesAvailable === true,
-          portalCatalog:
-            cloudMount() &&
-            body.cloudEntry === 'portal' &&
-            body.mode === 'connect' &&
-            typeof body.portalCatalog?.ownerId === 'string' &&
-            /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
-              body.portalCatalog.ownerId,
-            ) &&
-            typeof body.portalCatalog.generation === 'string' &&
-            /^[a-f0-9]{64}$/.test(body.portalCatalog.generation)
-              ? Object.freeze({
-                  ownerId: body.portalCatalog.ownerId,
-                  generation: body.portalCatalog.generation,
-                  portal: true,
-                })
-              : undefined,
-          cloudMessagingPaused:
-            cloudMount() &&
-            body.cloudEntry === 'portal' &&
-            body.cloudMessagingPaused === true,
-          cloudEntry:
-            cloudMount() && ['admin', 'portal'].includes(body.cloudEntry)
-              ? body.cloudEntry
-              : undefined,
-          fetch:
-            body.mode === 'connect'
-              ? makeFetch({ fetchBase: localURL('auriga/resources/').href })
-              : undefined,
-        };
-      }
+      const panel = body.localPanel;
       if (
+        !['unconfigured', 'connected', 'disconnected'].includes(body.status) ||
+        (body.status !== 'unconfigured' &&
+          typeof body.connection?.connected !== 'boolean') ||
+        panel?.source !== 'package' ||
+        panel.entry !== 'auriga/local-panel.js' ||
         !version(body.pluginVersion) ||
-        !version(manifest?.version) ||
-        typeof body.panelBase !== 'string' ||
-        typeof body.fetchBase !== 'string' ||
-        !/^[A-Za-z0-9._/-]+$/.test(manifest?.entry) ||
-        manifest.entry
-          .split('/')
-          .some((part) => !part || part === '.' || part === '..')
+        !version(panel.version) ||
+        !/^sha384-[A-Za-z0-9+/=]+$/.test(panel.integrity)
       )
         throw failure('verification');
-      const integrity = manifest.integrity?.[manifest.entry];
-      if (
-        typeof integrity !== 'string' ||
-        !/^sha(256|384|512)-[A-Za-z0-9+/=]+$/.test(integrity)
-      )
-        throw failure('verification');
-      const view = {
+      return {
         mode: body.mode,
         protocol: body.protocol,
         pluginVersion: body.pluginVersion,
-        panelVersion: manifest.version,
-        entry: localURL(body.panelBase + manifest.entry).href,
-        integrity,
-        fetchBase: localURL(body.fetchBase).href,
-        source: 'signed',
-        resourceDistributionAvailable:
-          body.resourceDistributionAvailable === true,
+        panelVersion: panel.version,
+        source: 'package',
+        entry: localURL(panel.entry).href,
+        integrity: panel.integrity,
+        connection: body.connection,
+        memberResourcesAvailable: body.memberResourcesAvailable === true,
+        portalCatalog:
+          cloudMount() &&
+          body.cloudEntry === 'portal' &&
+          body.mode === 'connect' &&
+          typeof body.portalCatalog?.ownerId === 'string' &&
+          /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
+            body.portalCatalog.ownerId,
+          ) &&
+          typeof body.portalCatalog.generation === 'string' &&
+          /^[a-f0-9]{64}$/.test(body.portalCatalog.generation)
+            ? Object.freeze({
+                ownerId: body.portalCatalog.ownerId,
+                generation: body.portalCatalog.generation,
+                portal: true,
+              })
+            : undefined,
+        cloudMessagingPaused:
+          cloudMount() &&
+          body.cloudEntry === 'portal' &&
+          body.cloudMessagingPaused === true,
+        cloudEntry:
+          cloudMount() && ['admin', 'portal'].includes(body.cloudEntry)
+            ? body.cloudEntry
+            : undefined,
+        fetch:
+          body.mode === 'connect'
+            ? makeFetch({ fetchBase: localURL('auriga/resources/').href })
+            : undefined,
       };
-      if (body.resourceIdentity !== undefined) {
-        const identity = body.resourceIdentity;
-        const uuid =
-          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-        if (
-          !identity ||
-          ![identity.instanceId, identity.tenantId, identity.ownerId].every(
-            (id) => typeof id === 'string' && uuid.test(id),
-          )
-        )
-          throw failure('verification');
-        view.resourceIdentity = {
-          instanceId: identity.instanceId,
-          tenantId: identity.tenantId,
-          ownerId: identity.ownerId,
-        };
-      }
-      view.fetch = makeFetch(view);
-      return view;
     }
     function makeFetch(boot) {
       const base = new URL(boot.fetchBase);
@@ -14072,7 +14001,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         return fetch(url, {
           ...init,
-          credentials: boot.mode === 'managed' ? 'omit' : 'same-origin',
+          credentials: 'same-origin',
           redirect: 'manual',
         });
       };
@@ -14443,63 +14372,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
     return {
       inject: ['slots', 'locale', 'theme'],
       apply(ctx) {
-        const dedicatedHost = globalThis.__AURIGA_DEDICATED_BROWSER__;
-        const DedicatedInbox = dedicatedHost?.inbox(ctx, React, primitives);
-        const hostFetch = async (input, options) => {
-          if (!dedicatedHost) return fetch(input, options);
-          const url = localURL(input).href;
-          if (url === localURL('auriga/settings/network-preferences').href) {
-            const result = await dedicatedHost.messagePreferences(
-              options?.body ? JSON.parse(options.body) : undefined,
-              options?.signal,
-            );
-            if (result.ok) return Response.json(result.value);
-            const status = result.error?.code === 'common.conflict' ? 409 : 503;
-            return Response.json({ reason: result.error?.code }, { status });
-          }
-          if ((options?.method ?? 'GET') !== 'GET')
-            return fetch(input, options);
-          if (url === localURL('auriga/shell/messaging/snapshot').href) {
-            const state = await dedicatedHost.readStatus(options?.signal);
-            return Response.json({
-              receivePreferenceRevision: state.receivePreferenceRevision,
-            });
-          }
-          const shell = url === localURL('auriga/shell/status').href;
-          if (!shell && url !== localURL('auriga/settings/state').href)
-            return fetch(input, options);
-          const status = await dedicatedHost.readStatus(options?.signal);
-          if (shell)
-            return Response.json({
-              mode: 'managed',
-              configured: true,
-              loggedIn: true,
-              connected: true,
-              account: {
-                subject: status.subject,
-                displayName: 'Auriga 托管身份',
-              },
-              network: {
-                connected: status.messagingReady === true,
-                role: status.role,
-                systemAddress: status.systemAddress,
-              },
-              capabilities: { consent: false },
-            });
-          return Response.json({
-            mode: 'managed',
-            deployment: 'cloud',
-            platformOrigin: window.location.origin,
-            activeOrigin: window.location.origin,
-            messagingConfigured: status.messagingConfigured,
-            exportAvailable: false,
-          });
-        };
-        globalThis.__AURIGA_SHARED_BROWSER__?.installMessaging(
-          ctx,
-          React,
-          primitives,
-        );
         // Resolve optional RPC services by their full names. Reading a property
         // on the remote namespace still requires a Cordis inject declaration.
         const getPluginManager = () => ctx.get?.('remote.pluginManager');
@@ -14975,15 +14847,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return nativePending;
         };
         const requestBootstrap = async (signal) => {
-          if (dedicatedHost) {
-            const status = await dedicatedHost.readStatus(signal);
-            return {
-              mode: 'managed',
-              source: 'native',
-              connection: { connected: true },
-              messagingConfigured: status.messagingConfigured,
-            };
-          }
           const controller = new AbortController();
           controllers.add(controller);
           const abort = () => controller.abort();
@@ -15138,7 +15001,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             requestBootstrap(controller.signal)
               .then(async (boot) => {
                 currentBoot = boot;
-                if (panel && boot.source !== 'native' && alive && !disposed) {
+                if (panel && alive && !disposed) {
                   setPhase({ status: 'loading', boot });
                   await ensurePanel(boot, controller.signal);
                   if (alive && !disposed) readyBoot = boot;
@@ -15175,13 +15038,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 phase.status === 'loading'
                   ? 'loading'
                   : phase.status === 'ready'
-                    ? phase.boot.source === 'package'
-                      ? phase.boot.connection
-                        ? phase.boot.connection.connected
-                          ? 'connected'
-                          : 'disconnected'
-                        : 'unconfigured'
-                      : 'ready'
+                    ? phase.boot.connection
+                      ? phase.boot.connection.connected
+                        ? 'connected'
+                        : 'disconnected'
+                      : 'unconfigured'
                     : phase.reason,
               ),
             ),
@@ -15204,10 +15065,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               if (!write) return null;
               throw failure('auth');
             }
-            if (
-              write &&
-              (!state.loggedIn || (state.mode !== 'managed' && !state.csrf))
-            )
+            if (write && (!state.loggedIn || !state.csrf))
               throw failure('auth');
             csrf = state.csrf;
           }
@@ -15946,12 +15804,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   setView(() =>
                     module.createSettingsView(React, {
                       localURL,
-                      fetcher: hostFetch,
+                      fetcher: fetch,
                       openLogin: (mode) => openPlatformLogin(mode),
                       subscribeIdentity,
                       identityChanged,
                       useLocalStatus,
-                      dedicatedClient: Boolean(dedicatedHost),
                       beginShellSignOut,
                       navigate: (url) => window.location.assign(url),
                     }),
@@ -16169,7 +16026,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           fetch: boot.fetch,
           listInstalled,
           nativePluginManager:
-            boot.mode !== 'managed' &&
             typeof getPluginManager()?.listBundles === 'function'
               ? nativePluginManager
               : undefined,
@@ -16177,8 +16033,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             boot.mode === 'connect' && boot.memberResourcesAvailable
               ? memberResources
               : undefined,
-          resourceIdentity: boot.resourceIdentity,
-          resourceDistributionAvailable: boot.resourceDistributionAvailable,
           catalogSession,
         });
         let prefetchTimer;
@@ -16261,8 +16115,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             : undefined;
         const updateDesktopCatalog = (status) => {
           if (readyBoot?.portalCatalog) return;
-          if (status?.mode === 'managed' || readyBoot?.mode === 'managed')
-            return;
           if (
             typeof status?.loggedIn !== 'boolean' ||
             (shellSignOutFence && status.loggedIn)
@@ -16474,7 +16326,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             request = active;
             const timeout = later(() => active.abort(), 5000);
             const readStatus = async () => {
-              const response = await hostFetch(localURL(path), {
+              const response = await fetch(localURL(path), {
                 credentials: 'same-origin',
                 cache: 'no-store',
                 redirect: 'error',
@@ -17303,8 +17155,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         // Platform session projection from the shell status route.
         const platformView = (boot, shell) => {
-          if (boot?.mode === 'managed')
-            return { kind: 'managed', tone: 'done' };
           if (boot?.mode === 'standalone' || shell?.configured === false)
             return { kind: 'unconfigured', tone: 'idle' };
           if (!shell) return { kind: 'unreachable', tone: 'warning' };
@@ -19592,29 +19442,21 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           // Desktop is a loopback DSH host. Start its identity route even
           // when the resource bundle is missing or has failed integrity checks.
           const local =
-            !dedicatedHost &&
-            (phase.boot
-              ? phase.boot.mode !== 'managed'
-              : ['127.0.0.1', '[::1]', 'localhost'].includes(
-                  window.location.hostname,
-                ));
+            !!phase.boot ||
+            ['127.0.0.1', '[::1]', 'localhost'].includes(
+              window.location.hostname,
+            );
           const [shell, reloadShell] = useLocalStatus(
             'auriga/shell/status',
             4000,
-            // Managed instances also expose platform status on Home.
-            local || phase.boot?.mode === 'managed',
+            local,
           );
           const [uac] = useLocalStatus('auriga/uac/status', 15000, local);
-          // The dedicated per-session panel requires the legacy messaging capability.
-          // A headquarters operator controls node receipt in Network settings instead.
-          const showInbox =
-            !dedicatedHost || boot?.messagingConfigured === true;
+          const showInbox = !boot?.cloudMessagingPaused;
           React.useEffect(() => {
             if (boot && !showInbox && tab === 'inbox') setTab('settings');
           }, [boot, showInbox, tab]);
-          const nativeDesktop =
-            !!dedicatedHost ||
-            (phase.boot ? phase.boot.mode !== 'managed' : !!desktop);
+          const nativeDesktop = !!phase.boot || !!desktop;
           const nativeMine = nativeDesktop && tab === 'mine';
           React.useEffect(() => {
             if (nativeDesktop && !desktop?.required) void readNativeInventory();
@@ -19634,11 +19476,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               ? desktopCatalog
               : undefined);
           const resourcesReady =
-            !!boot &&
-            boot.source !== 'native' &&
-            (boot.mode === 'managed' ||
-              (boot.mode === 'connect' &&
-                (!!catalogSession || shell?.loggedIn === true)));
+            boot?.mode === 'connect' &&
+            (!!catalogSession || shell?.loggedIn === true);
           const managementReady =
             (!!boot?.portalCatalog && !authRequired) ||
             (boot?.mode === 'connect' &&
@@ -19888,10 +19727,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             );
           const cloudPage = (page) => {
             const team = page === 'team';
-            const connected =
-              platform.kind === 'managed'
-                ? boot?.connection?.connected === true
-                : cloud?.label === 'platformConnected';
+            const connected = cloud?.label === 'platformConnected';
             const ready = team && connected;
             const hint = !configured
               ? t('cloudConfigure')
@@ -20108,9 +19944,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                         ),
                       )
                     : cloudPage('inbox')
-                  : DedicatedInbox
-                    ? h(DedicatedInbox)
-                    : h(ConsentSection),
+                  : h(ConsentSection),
               ),
             panel(
               'appearance',
@@ -20392,7 +20226,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             String(seconds % 60).padStart(2, '0'),
           ].join(':');
         }
-        const sharedHost = globalThis.__AURIGA_SHARED_BROWSER__;
         function remoteState(owner, generation) {
           const state = statusChannels[shellStatusPath].get().value;
           if (
@@ -20407,21 +20240,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return state;
         }
         async function remoteRead(input, signal, owner, generation) {
-          if (dedicatedHost || sharedHost) {
-            const rpc = dedicatedHost
-              ? globalThis.__DSH_TRANSPORT__?.rpc
-              : sharedHost.rpc;
-            const result = await rpc.call(
-              '/api',
-              dedicatedHost
-                ? 'aurigaDedicated/remoteTasks'
-                : 'aurigaShared/remoteTasks',
-              { args: dedicatedHost ? input : { request: input } },
-              signal,
-            );
-            if (!result.ok) throw failure();
-            return result.value;
-          }
           const state = remoteState(owner, generation);
           const response = await fetch(
             localURL('auriga/shell/messaging/remote'),
@@ -20731,31 +20549,26 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         function activeView(sessionId) {
           const entry = remoteHeaders.get(sessionId);
           if (!entry || disposed) return;
-          if (!sharedHost && !dedicatedHost) {
-            try {
-              remoteState(entry.owner, entry.generation);
-            } catch {
-              return;
-            }
+          try {
+            remoteState(entry.owner, entry.generation);
+          } catch {
+            return;
           }
           return entry;
         }
         async function lookupRemote(sessionId, query, signal) {
-          const desktop = !sharedHost && !dedicatedHost;
           const account = statusChannels[shellStatusPath].get().value?.account;
           const owner = account?.subject,
             generation = catalogGenerationOf(account);
-          const result = desktop
-            ? await remoteRead(
-                { sessionId, action: 'directory', query },
-                signal,
-                owner,
-                generation,
-              ).catch(() => ({ items: [] }))
-            : { items: [] };
+          const result = await remoteRead(
+            { sessionId, action: 'directory', query },
+            signal,
+            owner,
+            generation,
+          ).catch(() => ({ items: [] }));
           signal.throwIfAborted();
           if (disposed) throw failure();
-          if (desktop) remoteState(owner, generation);
+          remoteState(owner, generation);
           return {
             items: result.items,
             tasks: activeView(sessionId)?.tasks ?? [],
@@ -21005,20 +20818,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         function RemoteTab({ useTabInfo }) {
           const params = useTabInfo().tab.navigation.params;
-          const [shell] = useLocalStatus(
-            shellStatusPath,
-            15000,
-            !sharedHost && !dedicatedHost,
-          );
+          const [shell] = useLocalStatus(shellStatusPath, 15000, true);
           if (!params || !remoteId(params.taskId) || !params.sessionId)
             return null;
           if (
-            !sharedHost &&
-            !dedicatedHost &&
-            (!shell?.loggedIn ||
-              shell.statusStale ||
-              shell.account?.subject !== params.owner ||
-              catalogGenerationOf(shell.account) !== params.generation)
+            !shell?.loggedIn ||
+            shell.statusStale ||
+            shell.account?.subject !== params.owner ||
+            catalogGenerationOf(shell.account) !== params.generation
           )
             return h('p', null, t('remoteError'));
           return h(RemoteList, {
@@ -21271,7 +21078,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 pending.current !== request
               )
                 throw failure();
-              if (!sharedHost && !dedicatedHost) remoteState(owner, generation);
+              remoteState(owner, generation);
             };
             try {
               const result = await remoteRead(
@@ -21383,14 +21190,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             summary?.questionId,
           ]);
           React.useEffect(() => {
-            if (
-              !panel ||
-              sharedHost ||
-              dedicatedHost ||
-              detail ||
-              !groups.length
-            )
-              return;
+            if (!panel || detail || !groups.length) return;
             return watchRemote(sessionId, owner, generation, bump);
           }, [panel, detail, sessionId, owner, generation, !!groups.length]);
           const active =
@@ -21398,13 +21198,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             locals.some((row) => row.status === 'running');
           const attention = groups.some((rounds) => rounds.some(hasQuestion));
           React.useEffect(() => {
-            const managed =
-              panel &&
-              !error &&
-              (detail ? !!summary : !sharedHost && !dedicatedHost);
+            const watching = panel && !error && (!detail || !!summary);
             if (
               busy ||
-              (!managed &&
+              (!watching &&
                 !active &&
                 !open &&
                 !error &&
@@ -21423,7 +21220,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     ? 2000
                     : 5000
                   : 15000
-                : managed
+                : watching
                   ? 60000
                   : open
                     ? active
@@ -21975,11 +21772,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         }
         function RemoteHeader({ sessionId, useSessions, useSessionStatus }) {
-          const [shell] = useLocalStatus(
-            shellStatusPath,
-            15000,
-            !sharedHost && !dedicatedHost,
-          );
+          const [shell] = useLocalStatus(shellStatusPath, 15000, true);
           const revision = useSessions(
             (state) =>
               state.projectionsBySession[sessionId]?.values?.subagentCatalog
@@ -21990,9 +21783,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
           if (
             !sessionId ||
-            (!sharedHost &&
-              !dedicatedHost &&
-              (!shell?.loggedIn || !shell.csrf || shell.statusStale))
+            !shell?.loggedIn ||
+            !shell.csrf ||
+            shell.statusStale
           )
             return null;
           const owner = shell?.account?.subject;

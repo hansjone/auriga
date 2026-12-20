@@ -6,7 +6,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   surfaceHost,
-  boot as managedBoot,
+  boot as connectedBoot,
+  portalUrl,
+  portalBoot,
   flush,
   response,
   openSettings,
@@ -448,15 +450,15 @@ test('Mine recovers local inventory, then shows the unified signed panel only wh
   }
 });
 
-test('managed Mine stays on the signed resource panel and never requests desktop inventory, even on loopback', async () => {
+test('a portal member sees personal inventory inside the member mount and no inbox', async () => {
   const reads = [];
   const host = surfaceHost(
     async (url) => {
       const path = new URL(url).pathname;
       reads.push(path);
-      return response(200, managedBoot());
+      return response(200, portalBoot());
     },
-    { url: 'http://127.0.0.1:12345/', accountLauncher: true },
+    { url: portalUrl, accountLauncher: true },
   );
   let main, launcher;
   try {
@@ -467,9 +469,17 @@ test('managed Mine stays on the signed resource panel and never requests desktop
     assert.equal(mine.querySelector('.auriga-local-inventory'), null);
     assert.equal(
       mine.querySelector('auriga-team-panel')?.context?.mode,
-      'managed',
+      'connect',
     );
-    assert.equal(reads.includes(localInventoryPath), false);
+    assert.ok(reads.some((path) => path.endsWith(localInventoryPath)));
+    assert.ok(
+      reads.every((path) => path.startsWith(new URL(portalUrl).pathname)),
+    );
+    assert.equal(
+      mine.querySelector('auriga-team-panel')?.context?.catalogSession?.portal,
+      true,
+    );
+    assert.equal(main.root.querySelector('#auriga-tab-inbox'), null);
   } finally {
     main?.close();
     launcher?.close();
@@ -1013,12 +1023,12 @@ for (const consent of [false, undefined])
     },
   );
 
-test('managed consent children use independent hooks and the authenticated HTTP bridge without replacing the main panel', async () => {
+test('the consent bridge submits a task decision without replacing the main panel', async () => {
   let snapshot = {
     ...defaultConsentSnapshot,
     pending: [
       {
-        request: { layer: 'conversation', requestId: 'contact-1' },
+        request: { layer: 'execution', requestId: 'tool-1' },
         source: { realm: '2', node: '63', userId: 'alice' },
         preview: '<script>untrusted</script>',
       },
@@ -1031,14 +1041,14 @@ test('managed consent children use independent hooks and the authenticated HTTP 
         200,
         new URL(url).pathname.endsWith('/status')
           ? {
-              mode: 'managed',
+              mode: 'connect',
               loggedIn: true,
               connected: true,
               account: { subject: 'alice' },
               capabilities: { consent: true },
               csrf: 'native-csrf',
             }
-          : managedBoot(),
+          : connectedBoot(),
       ),
     {
       async consentFetch(_url, init) {
@@ -1058,17 +1068,6 @@ test('managed consent children use independent hooks and the authenticated HTTP 
     await flush();
     const panel = main.root.querySelector('auriga-team-panel');
     const context = panel.context;
-    const inboxTab = main.root.querySelector('#auriga-tab-inbox');
-    assert.ok(inboxTab);
-    inboxTab.click();
-    await flush();
-    const inbox = main.root.querySelector('.auriga-consent');
-    assert.match(inbox.textContent, /<script>untrusted<\/script>/);
-    assert.equal(inbox.querySelector('script'), null);
-    // Settings unmounts when the activity tab leaves; reopen before nav asserts.
-    main.root.querySelector('#auriga-tab-settings')?.click();
-    await flush();
-    await flush();
     const consentNav = [...settings.root.querySelectorAll('button')].find(
       (button) => button.textContent === '同意策略',
     );
@@ -1076,12 +1075,11 @@ test('managed consent children use independent hooks and the authenticated HTTP 
     consentNav.click();
     await flush();
     await flush();
-    assert.equal(
-      settings.root.querySelectorAll('.auriga-consent .auriga-setting-select')
-        .length,
-      2,
-    );
-    const allow = [...inbox.querySelectorAll('button')].find(
+    const consentPanel = settings.root.querySelector('.auriga-consent');
+    assert.ok(consentPanel);
+    assert.match(consentPanel.textContent, /<script>untrusted<\/script>/);
+    assert.equal(consentPanel.querySelector('script'), null);
+    const allow = [...consentPanel.querySelectorAll('button')].find(
       (element) => element.textContent === '允许本次',
     );
     await allow.onclick();
@@ -1090,15 +1088,12 @@ test('managed consent children use independent hooks and the authenticated HTTP 
     assert.equal(writes[0].headers['X-Auriga-CSRF'], 'native-csrf');
     assert.equal(writes[0].credentials, 'same-origin');
     assert.deepEqual(JSON.parse(writes[0].body), {
-      layer: 'conversation',
-      requestId: 'contact-1',
+      layer: 'execution',
+      requestId: 'tool-1',
       choice: 'allow_once',
       expectedRevision: 1,
     });
-    assert.match(
-      main.root.querySelector('.auriga-consent').textContent,
-      /暂无待处理请求/,
-    );
+    assert.doesNotMatch(settings.root.textContent, /untrusted/);
     settings.close();
     assert.equal(main.root.querySelector('auriga-team-panel'), panel);
     assert.equal(panel.context, context);
@@ -1111,12 +1106,12 @@ test('managed consent children use independent hooks and the authenticated HTTP 
   }
 });
 
-test('managed settings retain conversation policy when panel bootstrap is unavailable', async () => {
+test('connected settings retain task policy when panel bootstrap is unavailable', async () => {
   const host = surfaceHost(
     async (url) =>
       new URL(url).pathname.endsWith('/auriga/shell/status')
         ? response(200, {
-            mode: 'managed',
+            mode: 'connect',
             loggedIn: true,
             connected: true,
             account: { subject: 'alice' },
@@ -1129,9 +1124,9 @@ test('managed settings retain conversation policy when panel bootstrap is unavai
           ...defaultConsentSnapshot,
           pending: [
             {
-              request: { layer: 'execution', requestId: 'managed-tool' },
+              request: { layer: 'execution', requestId: 'connected-tool' },
               source: { realm: '2', node: '63', userId: 'alice' },
-              preview: '托管执行待办',
+              preview: '个人执行待办',
             },
           ],
         }),
@@ -1149,9 +1144,9 @@ test('managed settings retain conversation policy when panel bootstrap is unavai
     consent.click();
     await flush();
     await flush();
-    assert.match(settings.root.textContent, /是否允许对方建立对话/);
+    assert.doesNotMatch(settings.root.textContent, /是否允许对方建立对话/);
     assert.match(settings.root.textContent, /是否允许自动执行工具/);
-    assert.doesNotMatch(settings.root.textContent, /托管执行待办/);
+    assert.match(settings.root.textContent, /执行待办/);
     main.close();
     host.dispose();
   } finally {

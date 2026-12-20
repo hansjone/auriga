@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { validateBrowserOrigin } from '../managed/host-auth.js';
+import { validateBrowserOrigin } from '../browser-origin.js';
 
 const ASSETS = new Map([
   ['/auriga/shell-ui/overview.js', './overview.js'],

@@ -375,39 +375,6 @@ test('tampered original manifest and logout during download never create shared 
   );
   assert.equal(existsSync(f.active), false);
 });
-test('cloud selection never calls roots, Desktop writer, manifest or artifact downloads', async (t) => {
-  const f = catalogFixture(t);
-  f.runtime.resourceIdentity = {
-    tenantId: f.who.tenantId,
-    ownerId: f.who.ownerId,
-    instanceId: '019a0000-0000-7000-8000-000000000021',
-  };
-  f.setRow({ ...f.getRow(), reportSource: 'node' });
-  const options = {
-    ...f,
-    roots: async () => {
-      throw new Error('cloud roots forbidden');
-    },
-    privateSkills: {},
-    host: {},
-  };
-  Object.defineProperty(options, 'desktop', {
-    get() {
-      throw new Error('cloud writer forbidden');
-    },
-  });
-  const s = catalogService(options);
-  const accepted = await s.apply(action(f));
-  assert.equal(accepted.cloud, true);
-  assert.equal(accepted.installation.clientId, f.who.hostId);
-  assert.equal(accepted.installation.reportSource, 'node');
-  assert.deepEqual((await s.list()).items, [accepted.installation]);
-  assert.equal(
-    f.requests.some((r) => /download|manifest/.test(r.path)),
-    false,
-  );
-  assert.equal(existsSync(f.directory), false);
-});
 test('disable and remove clear the actual view before terminal reports and need no new downloads', async (t) => {
   const f = catalogFixture(t),
     s = service(f);

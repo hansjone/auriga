@@ -102,17 +102,15 @@ export async function waitForHostAvailability(available, check, timing = {}) {
 }
 /** @param {{runtime:any,current:()=>any,home?:string,privateSkills:any,host:any,pluginHost?:any,invalidateInventory?:()=>void,trustFile?:string,roots?:()=>Promise<any>,fetchImpl?:typeof fetch,desktop?:ReturnType<typeof desktopSkills>,now?:()=>number}} options */
 export function catalogService(options) {
-  const who = catalogIdentity(options.runtime),
-    cloud = !!options.runtime.resourceIdentity;
+  const who = catalogIdentity(options.runtime);
   const portal = !!options.runtime.catalogSession;
-  const policy =
-    !cloud && options.home
-      ? nativePluginPolicy({
-          home: options.home,
-          who,
-          origin: options.runtime.config.platformOrigin,
-        })
-      : undefined;
+  const policy = options.home
+    ? nativePluginPolicy({
+        home: options.home,
+        who,
+        origin: options.runtime.config.platformOrigin,
+      })
+    : undefined;
   const api = catalogApi({
     runtime: options.runtime,
     current: options.current,
@@ -121,22 +119,19 @@ export function catalogService(options) {
   });
   /** @type {ReturnType<typeof desktopSkills>|undefined} */ let desktop;
   /** @type {string|undefined} */ let storageReason;
-  if (!cloud) {
-    try {
-      desktop =
-        options.desktop ??
-        (options.home
-          ? desktopSkills({ home: options.home, perPackage: portal })
-          : undefined);
-    } catch {
-      storageReason = 'local_storage_path';
-    }
+  try {
+    desktop =
+      options.desktop ??
+      (options.home
+        ? desktopSkills({ home: options.home, perPackage: portal })
+        : undefined);
+  } catch {
+    storageReason = 'local_storage_path';
   }
   const confirmations = new Map();
-  const plugins =
-    !cloud && options.home
-      ? pluginState({ home: options.home, who })
-      : undefined;
+  const plugins = options.home
+    ? pluginState({ home: options.home, who })
+    : undefined;
   const now = options.now ?? (() => performance.now());
   /** @type {{packageId:string,versionId:string,phase:string,attempt?:{index:number,total:number}}|undefined} */
   let activePlugin;
@@ -254,127 +249,124 @@ export function catalogService(options) {
    * @param {any[]} items @param {boolean} [reconcile] */
   async function syncReports(items, reconcile = true) {
     let reportPending = false;
-    if (!cloud) {
-      /** @type {any[] | undefined} */
-      let discovered;
-      const local = items.some((row) => row.resource.identity.kind !== 'plugin')
-        ? reconcile
-          ? desktop?.read(who)
-          : desktop?.readSnapshot?.(who)
-        : undefined;
-      for (const row of items) {
-        if (reconcile && row.resource.identity.kind !== 'plugin')
-          delete row.nativeResourceId;
-        if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
+    /** @type {any[] | undefined} */
+    let discovered;
+    const local = items.some((row) => row.resource.identity.kind !== 'plugin')
+      ? reconcile
+        ? desktop?.read(who)
+        : desktop?.readSnapshot?.(who)
+      : undefined;
+    for (const row of items) {
+      if (reconcile && row.resource.identity.kind !== 'plugin')
+        delete row.nativeResourceId;
+      if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
+        continue;
+      const recorded = local?.installations.find(
+        (/** @type {any} */ i) =>
+          i.resource.identity.packageId === row.resource.identity.packageId &&
+          i.installationRevision === row.installationRevision &&
+          i.selectionRevision === row.selectionRevision &&
+          i.generation === row.generation &&
+          canonicalize(i.resource.identity) ===
+            canonicalize(row.resource.identity),
+      );
+      if (
+        !recorded ||
+        ![
+          'applied',
+          'expired',
+          'revoked',
+          'disabled',
+          'removed',
+          'superseded',
+          'failed',
+          'pending_restart',
+        ].includes(recorded.state)
+      )
+        continue;
+      let state = recorded.state;
+      if (state === 'applied') {
+        if (!['applying', 'pending_restart', 'applied'].includes(row.state))
           continue;
-        const recorded = local?.installations.find(
-          (/** @type {any} */ i) =>
-            i.resource.identity.packageId === row.resource.identity.packageId &&
-            i.installationRevision === row.installationRevision &&
-            i.selectionRevision === row.selectionRevision &&
-            i.generation === row.generation &&
-            canonicalize(i.resource.identity) ===
-              canonicalize(row.resource.identity),
-        );
-        if (
-          !recorded ||
-          ![
-            'applied',
-            'expired',
-            'revoked',
-            'disabled',
-            'removed',
-            'superseded',
-            'failed',
-            'pending_restart',
-          ].includes(recorded.state)
-        )
-          continue;
-        let state = recorded.state;
-        if (state === 'applied') {
-          if (!['applying', 'pending_restart', 'applied'].includes(row.state))
-            continue;
-          const name = recorded.resource.envelope.statement.name;
-          if (portal) {
-            // A directory swap does not prove the running DSH discovered it.
-            // Read the host once for this batch without creating a session.
-            if (!discovered) {
-              try {
-                const snapshot = await options.host.list();
-                discovered = Array.isArray(snapshot?.skills)
-                  ? snapshot.skills
-                  : [];
-              } catch {
-                discovered = [];
-              }
-              api.check();
+        const name = recorded.resource.envelope.statement.name;
+        if (portal) {
+          // A directory swap does not prove the running DSH discovered it.
+          // Read the host once for this batch without creating a session.
+          if (!discovered) {
+            try {
+              const snapshot = await options.host.list();
+              discovered = Array.isArray(snapshot?.skills)
+                ? snapshot.skills
+                : [];
+            } catch {
+              discovered = [];
             }
-            const expected =
-              options.home &&
-              join(
-                options.home,
-                'auriga/skills-active/current',
-                name,
-                'SKILL.md',
-              );
-            const found = discovered?.find((skill) => skill.name === name);
-            if (
-              !expected ||
-              found?.provider !== 'auriga-shared' ||
-              typeof found.path !== 'string' ||
-              resolve(found.path) !== resolve(expected)
-            )
-              state = 'pending_restart';
+            api.check();
           }
-          if (state === 'applied') row.nativeResourceId = 'skill:' + name;
-          if (!reconcile) {
-            reportPending ||= row.state !== state;
-            row.state = state;
-            continue;
-          }
-        } else if (!reconcile) continue;
-        if (recorded.state === 'disabled')
-          row.nativeResourceId =
-            'skill:' + recorded.resource.envelope.statement.name;
-        if (
-          recorded.state === 'pending_restart' &&
-          !['applying', 'pending_restart'].includes(row.state)
-        )
-          continue;
-        if (
-          ['disabled', 'removed'].includes(recorded.state) &&
-          !desktop?.confirmDisabled(who, row)
-        )
-          continue;
-        if (row.state !== state) {
-          try {
-            await api.report({
-              clientId: who.hostId,
-              identity: row.resource.identity,
-              installationRevision: row.installationRevision,
-              selectionRevision: row.selectionRevision,
-              generation: row.generation,
-              observedGeneration: row.generation,
-              state,
-              reportSource: 'member',
-              observedAt: new Date().toISOString(),
-              ...(['failed', 'expired', 'revoked'].includes(state)
-                ? {
-                    errorCode:
-                      state === 'revoked'
-                        ? 'resource.signature_invalid'
-                        : 'resource.apply_failed',
-                  }
-                : {}),
-            });
-          } catch (error) {
-            if (/** @type {any} */ (error)?.code === 'common.conflict')
-              continue;
-            reportPending = true;
-          }
+          const expected =
+            options.home &&
+            join(
+              options.home,
+              'auriga/skills-active/current',
+              name,
+              'SKILL.md',
+            );
+          const found = discovered?.find((skill) => skill.name === name);
+          if (
+            !expected ||
+            found?.provider !== 'auriga-shared' ||
+            typeof found.path !== 'string' ||
+            resolve(found.path) !== resolve(expected)
+          )
+            state = 'pending_restart';
         }
-        row.state = state;
+        if (state === 'applied') row.nativeResourceId = 'skill:' + name;
+        if (!reconcile) {
+          reportPending ||= row.state !== state;
+          row.state = state;
+          continue;
+        }
+      } else if (!reconcile) continue;
+      if (recorded.state === 'disabled')
+        row.nativeResourceId =
+          'skill:' + recorded.resource.envelope.statement.name;
+      if (
+        recorded.state === 'pending_restart' &&
+        !['applying', 'pending_restart'].includes(row.state)
+      )
+        continue;
+      if (
+        ['disabled', 'removed'].includes(recorded.state) &&
+        !desktop?.confirmDisabled(who, row)
+      )
+        continue;
+      if (row.state !== state) {
+        try {
+          await api.report({
+            clientId: who.hostId,
+            identity: row.resource.identity,
+            installationRevision: row.installationRevision,
+            selectionRevision: row.selectionRevision,
+            generation: row.generation,
+            observedGeneration: row.generation,
+            state,
+            reportSource: 'member',
+            observedAt: new Date().toISOString(),
+            ...(['failed', 'expired', 'revoked'].includes(state)
+              ? {
+                  errorCode:
+                    state === 'revoked'
+                      ? 'resource.signature_invalid'
+                      : 'resource.apply_failed',
+                }
+              : {}),
+          });
+        } catch (error) {
+          if (/** @type {any} */ (error)?.code === 'common.conflict') continue;
+          reportPending = true;
+        }
       }
+      row.state = state;
     }
     return { items, reportPending };
   }
@@ -443,7 +435,7 @@ export function catalogService(options) {
    * falling back to an unconfirmed/unknown status in the UI.
    * @param {any[]} rows */
   function attachPluginFailures(rows) {
-    if (cloud || !plugins) return rows;
+    if (!plugins) return rows;
     return rows.map((row) => {
       if (
         row.resource.identity.kind !== 'plugin' ||
@@ -468,7 +460,6 @@ export function catalogService(options) {
   /** Attach guardian/timeout failure diagnostics to failed skill rows.
    * @param {any[]} rows */
   function attachSkillFailures(rows) {
-    if (cloud) return rows;
     const guardianReason = desktop?.readGuardianDiagnostic?.();
     const guardianDetail = desktop?.readGuardianDiagnosticDetail?.();
     return rows.map((row) => {
@@ -683,7 +674,6 @@ export function catalogService(options) {
   const pluginNames = new Map();
   /** @param {any[]} rows @param {{allowInstalling?:boolean,check?:()=>void,checkReport?:()=>void,batch?:any}} [optionsOverride] */
   async function syncPlugins(rows, optionsOverride = {}) {
-    if (cloud) return;
     const guard = optionsOverride.check ?? api.check;
     const batch = optionsOverride.batch;
     const allowInstalling = optionsOverride.allowInstalling === true;
@@ -936,7 +926,6 @@ export function catalogService(options) {
   }
   /** @param {any[]} items */
   function pluginSnapshot(items) {
-    if (cloud) return items;
     const rows = pluginRows(items);
     if (!rows.length) return items;
     const cached = pluginSyncResult;
@@ -1583,7 +1572,6 @@ export function catalogService(options) {
   }
   return {
     who,
-    cloud,
     invalidatePluginSync,
     pluginOperation() {
       api.check();
@@ -1666,7 +1654,7 @@ export function catalogService(options) {
     async annotatePluginUpgrades(value, pathname) {
       const [, routePackageId, versions] = pathname.split('/');
       const rows = Array.isArray(value.items) ? value.items : [value];
-      if (cloud || !options.pluginHost) return;
+      if (!options.pluginHost) return;
       let versionPack;
       if (versions === 'versions' && uuid(routePackageId)) {
         try {
@@ -1792,13 +1780,11 @@ export function catalogService(options) {
           items = await api.list();
         } catch (error) {
           if (
-            !cloud &&
             !api.personalPluginsAllowed() &&
             /** @type {any} */ (error).code === 'common.unavailable'
           ) {
             return {
               identity: who,
-              cloud: false,
               items: [],
               sharedAvailable: false,
               sharedUnavailableReason: 'platform_offline',
@@ -1830,7 +1816,7 @@ export function catalogService(options) {
             items.filter((r) => r.resource.identity.kind !== 'plugin'),
           );
           try {
-            waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
+            waiting = desktop?.awaitingGuardian(who, candidates);
           } catch (error) {
             if (!(/** @type {any} */ (error).guardianWaitExpired)) throw error;
             const waitFailure = desktop?.failGuardianWait(who, candidates);
@@ -1873,7 +1859,6 @@ export function catalogService(options) {
                 pendingRestart = true;
               }
               if (
-                !cloud &&
                 !pendingRestart &&
                 candidates.length &&
                 desktop?.needsPreparation(who, candidates)
@@ -1883,8 +1868,8 @@ export function catalogService(options) {
                 pendingRestart = false;
                 if (candidates.length) await finish();
               }
-              waiting = !cloud && desktop?.awaitingGuardian(who, candidates);
-            } else if (!cloud && candidates.length) {
+              waiting = desktop?.awaitingGuardian(who, candidates);
+            } else if (candidates.length) {
               // Keep GET /installations lock-free: never acquire host.lock.d on UI reads.
               // Trigger background reconciliation asynchronously when local state lags.
               const snapshot = desktop?.readSnapshot
@@ -1991,11 +1976,9 @@ export function catalogService(options) {
         }
         return {
           identity: who,
-          cloud,
-          sharedAvailable: cloud || !!desktop,
+          sharedAvailable: !!desktop,
           sharedUnavailableReason:
-            storageReason ??
-            (!cloud && !desktop ? 'guardian_missing' : undefined),
+            storageReason ?? (!desktop ? 'guardian_missing' : undefined),
           pendingRestart,
           hostBusy,
           allowPersonalPlugins: api.personalPluginsAllowed(),
@@ -2019,7 +2002,6 @@ export function catalogService(options) {
     },
     /** @param {{changed?:boolean}} [event] */
     async reconcile({ changed = false } = {}) {
-      if (cloud) return;
       if (now() < retryAfter) {
         if (!changed || backoffBypassed) return;
         backoffBypassed = true;
@@ -2054,7 +2036,7 @@ export function catalogService(options) {
           !uuid(input.versionId) ||
           !['install', 'enable', 'disable', 'remove'].includes(input.action) ||
           (input.upgrade !== undefined &&
-            (input.upgrade !== true || input.action !== 'install' || cloud)) ||
+            (input.upgrade !== true || input.action !== 'install')) ||
           !Number.isSafeInteger(input.revision) ||
           input.revision < 0 ||
           !/^[A-Za-z0-9_-]{1,64}$/.test(input.key)
@@ -2093,7 +2075,7 @@ export function catalogService(options) {
           if (version.kind === 'plugin')
             requirePluginPlatform(
               version.manifest?.artifacts?.[0]?.os,
-              cloud ? 'linux' : localPluginPlatform,
+              localPluginPlatform,
             );
           const name = version.manifest?.name;
           if (typeof name !== 'string') refuse('common.validation_failed');
@@ -2163,7 +2145,7 @@ export function catalogService(options) {
           refuse('common.forbidden');
         if (input.upgrade === true && identity.kind !== 'plugin')
           refuse('common.forbidden');
-        if (!cloud && identity.kind === 'plugin') {
+        if (identity.kind === 'plugin') {
           if (installingPlugins.has(input.packageId))
             refuse('resource.state_conflict');
           const name = targetVersion?.manifest?.plugin?.packageName;
@@ -2190,7 +2172,7 @@ export function catalogService(options) {
             if (!row) refuse('resource.state_conflict');
             await syncPlugins([row]);
             api.check();
-            return { installation: row, accepted: true, cloud: false };
+            return { installation: row, accepted: true };
           }
           if (input.upgrade === true) {
             const { value: pack } = await api.request(
@@ -2220,19 +2202,18 @@ export function catalogService(options) {
           }
         }
         if (identity.kind !== 'plugin') {
-          if (!cloud && !desktop)
+          if (!desktop)
             throw resourceFailure(
               'resource.storage_unavailable',
               'guardian_missing',
               'storage',
             );
-          if (!cloud)
-            await resourceStage('storage', () =>
-              waitForHostAvailability(
-                () => desktop?.available(),
-                () => api.check(),
-              ),
-            );
+          await resourceStage('storage', () =>
+            waitForHostAvailability(
+              () => desktop?.available(),
+              () => api.check(),
+            ),
+          );
         }
         requireSchema('UnifiedResourceIdentity', identity);
         const row = await api.select(
@@ -2244,7 +2225,6 @@ export function catalogService(options) {
         // must not delay this new installation's guardian follow-up.
         failures = 0;
         retryAfter = 0;
-        if (cloud) return { installation: row, accepted: true, cloud: true }; // D alone downloads and materializes cloud files.
         if (identity.kind === 'plugin') {
           if (deferPlugin) {
             // Return 202 immediately after platform selection; download & install
@@ -2297,12 +2277,12 @@ export function catalogService(options) {
                     activePlugin = undefined;
                 }
               });
-            return { installation: row, accepted: true, cloud: false };
+            return { installation: row, accepted: true };
           }
           await installPlugin(row, upgrade);
           const rows = [row];
           await syncPlugins(rows);
-          return { installation: row, accepted: true, cloud: false };
+          return { installation: row, accepted: true };
         }
         const rows = await api.list();
         if (
@@ -2329,7 +2309,6 @@ export function catalogService(options) {
             return {
               installation: selected?.pluginFailure ? selected : row,
               accepted: true,
-              cloud: false,
             };
           await finish();
         } catch (error) {
@@ -2359,7 +2338,6 @@ export function catalogService(options) {
           return {
             installation: { ...row, state: 'pending_restart' },
             accepted: true,
-            cloud: false,
           };
         } finally {
           if (identity.kind !== 'plugin') options.invalidateInventory?.();
@@ -2374,7 +2352,6 @@ export function catalogService(options) {
               (r) => r.resource.identity.packageId === input.packageId,
             ) ?? row,
           accepted: true,
-          cloud: false,
           reportPending: synchronized.reportPending,
         };
       });
@@ -2398,21 +2375,18 @@ export function catalogService(options) {
           typeof observed.path === 'string' &&
           resolve(observed.path) === resolve(expected) &&
           observed.provider === 'auriga-shared';
-        const disk = cloud ? undefined : desktop?.read(who),
+        const disk = desktop?.read(who),
           local = disk?.installations.find(
             (/** @type {any} */ i) =>
               i.resource.identity.packageId === packageId,
           );
-        const byteProof = cloud ? undefined : desktop?.confirm(who, row);
+        const byteProof = desktop?.confirm(who, row);
         const confirmed =
           matches &&
-          (cloud
-            ? row.report?.reportSource === 'node' &&
-              row.report?.state === 'applied'
-            : local &&
-              local.installationRevision === row.installationRevision &&
-              ['pending_restart', 'applied'].includes(local.state) &&
-              byteProof?.contentDigest === observed.contentDigest);
+          local &&
+          local.installationRevision === row.installationRevision &&
+          ['pending_restart', 'applied'].includes(local.state) &&
+          byteProof?.contentDigest === observed.contentDigest;
         const state =
           observed.state === 'observed'
             ? confirmed
@@ -2421,7 +2395,6 @@ export function catalogService(options) {
                 ? 'pending_restart'
                 : 'overridden'
             : 'pending_restart';
-        if (cloud) return { state, source: observed };
         const report = {
           clientId: who.hostId,
           identity: row.resource.identity,
@@ -3013,7 +2986,7 @@ export function catalogService(options) {
       const home = options.home;
       let localPathOk = true;
       let localPathReason;
-      if (!cloud && home) {
+      if (home) {
         try {
           assertLocalPath(home);
         } catch (error) {
@@ -3064,7 +3037,7 @@ export function catalogService(options) {
         }
       }
       let guardianInfo = /** @type {any} */ ({ available: false });
-      if (!cloud && !portal && home) {
+      if (!portal && home) {
         try {
           const stateFile = join(home, 'auriga', 'guardian', 'state.json');
           if (existsSync(stateFile)) {
@@ -3090,7 +3063,7 @@ export function catalogService(options) {
       }
       let hostLock = /** @type {any} */ ({ occupied: false, stale: false });
       let privateLock = /** @type {any} */ ({ occupied: false, stale: false });
-      if (!cloud && home) {
+      if (home) {
         try {
           const rawLock = inspectHostLock(home);
           hostLock = {
@@ -3129,7 +3102,7 @@ export function catalogService(options) {
       let stagingCount = 0;
       let tempPluginCount = 0;
       let recoveredCount = 0;
-      if (!cloud && home) {
+      if (home) {
         const scopedSkillsDir = join(
           home,
           'auriga',
@@ -3182,7 +3155,6 @@ export function catalogService(options) {
         checkedAt,
         environment: {
           platform: process.platform,
-          cloud,
           desktopAvailable: !!desktop,
           localPathOk,
           ...(localPathReason ? { localPathReason } : {}),
@@ -3221,7 +3193,7 @@ export function catalogService(options) {
         const started = performance.now();
         const home = options.home;
         if (action === 'reclaim_stale_lock') {
-          if (cloud || !home)
+          if (!home)
             return { action, ok: true, changed: false, detail: 'cloud_mode' };
           const hostResult = reclaimStaleHostLock(home);
           let privateReclaimed = false;
@@ -3257,8 +3229,7 @@ export function catalogService(options) {
           };
         }
         if (action === 'clean_orphans') {
-          if (cloud || !home)
-            return { action, ok: true, changed: false, removed: 0 };
+          if (!home) return { action, ok: true, changed: false, removed: 0 };
           const cutoff = Date.now() - 10 * 60 * 1000;
           let removed = 0;
           const sweepDir = async (
@@ -3329,8 +3300,7 @@ export function catalogService(options) {
           return { action, ok: true, changed: true, trustReloaded };
         }
         if (action === 'clear_stale_failures') {
-          if (cloud || !home)
-            return { action, ok: true, changed: false, cleared: 0 };
+          if (!home) return { action, ok: true, changed: false, cleared: 0 };
           let cleared = 0;
           const failDir = join(
             home,

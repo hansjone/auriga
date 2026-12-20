@@ -42,20 +42,6 @@
     "rule": 3
   },
   {
-    "name": "alias-origin-mismatch",
-    "base": "ip-http.json",
-    "pointer": "instanceControl.origin.host",
-    "value": "other.internal",
-    "rule": 5
-  },
-  {
-    "name": "internal-port-mismatch",
-    "base": "ip-http.json",
-    "pointer": "instanceControl.origin.port",
-    "value": 8080,
-    "rule": 5
-  },
-  {
     "name": "portal-captured-by-instance-host",
     "base": "domain-proxy.json",
     "pointer": "portalOrigin.host",
@@ -87,6 +73,20 @@
     "base": "domain-proxy.json",
     "pointer": "ingress.peerCidrs",
     "value": ["0.0.0.0/0"],
+    "rule": 3
+  },
+  {
+    "name": "instance-port-drift",
+    "base": "domain-proxy.json",
+    "pointer": "instances.port",
+    "value": 444,
+    "rule": 2
+  },
+  {
+    "name": "admin-proxy-without-tls",
+    "base": "domain-proxy.json",
+    "pointer": "listeners.admin.tls",
+    "value": false,
     "rule": 3
   }
 ]

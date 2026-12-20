@@ -23,7 +23,7 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf56{}
 type ShellAuthBusinessResultOneOf56 struct {
 	RequestId string                  `json:"requestId"`
 	Operation string                  `json:"operation"`
-	Output    ShellAuthOutputListMail `json:"output"`
+	Output    ShellAuthOutputReadMail `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf56 ShellAuthBusinessResultOneOf56
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf56 ShellAuthBusinessResultOneOf56
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf56(requestId string, operation string, output ShellAuthOutputListMail) *ShellAuthBusinessResultOneOf56 {
+func NewShellAuthBusinessResultOneOf56(requestId string, operation string, output ShellAuthOutputReadMail) *ShellAuthBusinessResultOneOf56 {
 	this := ShellAuthBusinessResultOneOf56{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf56) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf56) GetOutput() ShellAuthOutputListMail {
+func (o *ShellAuthBusinessResultOneOf56) GetOutput() ShellAuthOutputReadMail {
 	if o == nil {
-		var ret ShellAuthOutputListMail
+		var ret ShellAuthOutputReadMail
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf56) GetOutput() ShellAuthOutputListMail {
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf56) GetOutputOk() (*ShellAuthOutputListMail, bool) {
+func (o *ShellAuthBusinessResultOneOf56) GetOutputOk() (*ShellAuthOutputReadMail, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf56) GetOutputOk() (*ShellAuthOutputListMail
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf56) SetOutput(v ShellAuthOutputListMail) {
+func (o *ShellAuthBusinessResultOneOf56) SetOutput(v ShellAuthOutputReadMail) {
 	o.Output = v
 }
 

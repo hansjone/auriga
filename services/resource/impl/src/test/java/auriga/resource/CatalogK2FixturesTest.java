@@ -190,7 +190,7 @@ class CatalogK2FixturesTest {
           var report = (ObjectNode) incoming.path("resource").deepCopy();
           report.set("selectionRevision", incoming.path("selectionRevision"));
           report.set("generation", incoming.path("generation"));
-          report.put("reportSource", "node");
+          report.put("reportSource", "member");
           boolean execute =
               CatalogStatePolicy.desired(incoming.path("resource")).equals("REMOVED")
                   && CatalogStatePolicy.desired(current.path("resource")).equals("REMOVED")
@@ -199,7 +199,7 @@ class CatalogK2FixturesTest {
                       current.path("selectionRevision").asLong(),
                       current.path("generation").asLong(),
                       report,
-                      "node");
+                      "member");
           result = JSON.createObjectNode().put("execute", execute);
         }
         default -> throw new AssertionError("Unknown fixture operation");

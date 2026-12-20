@@ -39,9 +39,6 @@ type rotationCurrent struct {
 
 func (r *rotation) composeArgs() []string {
 	args := []string{"compose", "--project-name", r.project, "--project-directory", r.compose, "--env-file", filepath.Join(r.out, "compose.env"), "-f", filepath.Join(r.compose, "docker-compose.yml"), "--profile", "network-collab"}
-	if r.managedCA {
-		args = append(args, "-f", filepath.Join(r.out, managedCARecipe))
-	}
 	overlay := "collab-required.yml"
 	if r.source != r.out {
 		overlay = "collab-activation.yml"

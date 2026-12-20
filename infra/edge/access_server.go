@@ -15,25 +15,11 @@ import (
 )
 
 func (s *Server) runAccess(ctx context.Context) error {
-	controlPolicy, err := s.Cfg.prepareControlIngress()
-	if err != nil {
-		return err
-	}
 	listeners := s.Cfg.Access.Listeners()
 	entries := []struct {
 		role   string
 		config deployment.Listener
-	}{{"portal", listeners.Portal}, {"admin", listeners.Admin}, {"instanceControl", listeners.InstanceControl}}
-	if s.Cfg.ManagedIngress.Origin != "" {
-		entry, err := s.Cfg.managedEntry()
-		if err != nil {
-			return err
-		}
-		entries = append(entries, struct {
-			role   string
-			config deployment.Listener
-		}{"managed", deployment.Listener{Address: "0.0.0.0", Port: int32(entry.port), Tls: true}})
-	}
+	}{{"portal", listeners.Portal}, {"admin", listeners.Admin}}
 	var sockets []net.Listener
 	var servers []*http.Server
 	defer func() {
@@ -53,15 +39,12 @@ func (s *Server) runAccess(ctx context.Context) error {
 		var tlsConfig *tls.Config
 		if entry.config.Tls {
 			certFile, keyFile := s.Cfg.TLS.CertFile, s.Cfg.TLS.KeyFile
-			if entry.role == "managed" {
-				certFile, keyFile = s.Cfg.ManagedIngress.CertFile, s.Cfg.ManagedIngress.KeyFile
-			}
 			cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 			if err != nil {
 				return fmt.Errorf("listener TLS material: %w", err)
 			}
 			tlsConfig = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}
-			if s.Cfg.Access.IngressKind() == "trusted_proxy" && entry.role != "instanceControl" && entry.role != "managed" {
+			if s.Cfg.Access.IngressKind() == "trusted_proxy" {
 				if s.Cfg.ProxyTLS.IdentityURI == "" {
 					return fmt.Errorf("proxyTLS.identityUri is required")
 				}
@@ -80,14 +63,6 @@ func (s *Server) runAccess(ctx context.Context) error {
 		socket, err := listen("tcp", net.JoinHostPort(entry.config.Address, strconv.Itoa(int(entry.config.Port))))
 		if err != nil {
 			return err
-		}
-		if entry.role == "instanceControl" && controlPolicy != nil {
-			socket = &controlIngressListener{Listener: socket, policy: controlPolicy}
-		}
-		if entry.role == "managed" {
-			policy := *controlPolicy
-			policy.port = int(entry.config.Port)
-			socket = &controlIngressListener{Listener: socket, policy: &policy}
 		}
 		if tlsConfig != nil {
 			socket = tls.NewListener(socket, tlsConfig)

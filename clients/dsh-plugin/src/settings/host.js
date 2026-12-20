@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { createSettingsStore, probe } from './store.js';
 import { networkSettingsForm } from './network-options.js';
 import { createNetworkPreferences } from './network-preferences.js';
-import { validateBrowserOrigin } from '../managed/host-auth.js';
+import { validateBrowserOrigin } from '../browser-origin.js';
 import { createPrivateSkills } from '../resources/private-skills.js';
 import {
   createDiagnosticBundle,
@@ -81,7 +81,7 @@ function watchCatalogs(scope) {
 /** Public host service adapter. Business preferences do not modify loader config
  * or reuse credentials when an origin changes.
  * @param {any} ctx @param {any} config
- * @param {{uiOrigin?:string,activeOrigin?:()=>string,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,mode?:string,nativeAuth?:{requestRejection:(req:any)=>number|undefined},diagnosticRuntime?:()=>DiagnosticRuntime|undefined}} [installation] Trusted process configuration. */
+ * @param {{uiOrigin?:string,activeOrigin?:()=>string,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,nativeAuth?:{requestRejection:(req:any)=>number|undefined},diagnosticRuntime?:()=>DiagnosticRuntime|undefined}} [installation] Trusted process configuration. */
 export function installSettings(
   ctx,
   config,
@@ -94,7 +94,6 @@ export function installSettings(
     broker,
     nativeAuth,
     diagnosticRuntime,
-    mode = 'connect',
   } = {},
 ) {
   /** @type {Map<string,ReturnType<typeof createSettingsStore>>} */
@@ -113,7 +112,7 @@ export function installSettings(
     );
   };
   if (typeof ctx.inject !== 'function') return { getStore };
-  // Managed browserOrigin is renderer-owned (the existing managed contract).
+  // The client may pin the browser origin in trusted startup configuration.
   // A local reverse proxy can instead pin its external origin at process start.
   const browser =
     config?.browserOrigin && validateBrowserOrigin(config.browserOrigin);
@@ -143,7 +142,6 @@ export function installSettings(
             networkControl,
             broker,
             diagnosticRuntime,
-            mode,
             privateSkills: createPrivateSkills({
               home: process.env.DSH_HOME || join(homedir(), '.dsh'),
             }),
@@ -164,7 +162,7 @@ export function installSettings(
   return { getStore };
 }
 
-/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,networkPreferences?:ReturnType<typeof networkSettingsForm>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,mode?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void,diagnosticRuntime?:()=>DiagnosticRuntime|undefined,diagnosticPaths?:Parameters<typeof diagnosticDirectories>[0]}} options */
+/** @param {{store:Awaited<ReturnType<typeof createSettingsStore>>,networkPreferences?:ReturnType<typeof networkSettingsForm>,auth:any,activeOrigin:string|(()=>string),deviceName?:string|null,desktop?:()=>any,proxy?:()=>any,networkControl?:()=>any,broker?:()=>any,uiOrigin?:string,privateSkills?:ReturnType<typeof createPrivateSkills>,onPrivateSkillsChanged?:()=>void,diagnosticRuntime?:()=>DiagnosticRuntime|undefined,diagnosticPaths?:Parameters<typeof diagnosticDirectories>[0]}} options */
 export function createSettingsHandler({
   store,
   networkPreferences,
@@ -174,7 +172,6 @@ export function createSettingsHandler({
   activeOrigin,
   deviceName = null,
   uiOrigin,
-  mode = 'connect',
   privateSkills,
   onPrivateSkillsChanged,
   networkControl,
@@ -223,8 +220,8 @@ export function createSettingsHandler({
     return {
       ...store.snapshot(),
       ...(desktop?.() ? { desktop: desktop().status() } : {}),
-      ...(mode !== 'managed' && proxy?.() ? { proxy: proxy().snapshot() } : {}),
-      mode,
+      ...(proxy?.() ? { proxy: proxy().snapshot() } : {}),
+      mode: 'connect',
       activeOrigin:
         typeof activeOrigin === 'function' ? activeOrigin() : activeOrigin,
       deviceName,
@@ -374,7 +371,7 @@ export function createSettingsHandler({
         )
           return json(403, { reason: 'forbidden' });
         if (handoff !== undefined) {
-          if (mode === 'managed' || !handoffReasons.has(handoff))
+          if (!handoffReasons.has(handoff))
             return json(404, { reason: 'missing' });
           diagnosticRuntime?.()?.reportHandoff(handoff);
           return json(200, {});
@@ -408,7 +405,7 @@ export function createSettingsHandler({
                   },
                   platform: process.platform,
                   arch: process.arch,
-                  mode,
+                  mode: 'connect',
                 },
               }),
             )
@@ -558,7 +555,6 @@ export function createSettingsHandler({
           );
         }
       }
-      if (mode === 'managed') return json(403, { reason: 'managed' });
       const proxyPath = [
         '/auriga/settings/proxy',
         '/auriga/settings/proxy/reset',

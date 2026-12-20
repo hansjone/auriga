@@ -2,7 +2,6 @@ package auriga.contracts.deploymentconfig;
 
 import auriga.contracts.deploymentconfig.model.Access;
 import auriga.contracts.deploymentconfig.model.AccessIngressTrustedProxy;
-import auriga.contracts.deploymentconfig.model.AccessInstanceControl;
 import auriga.contracts.deploymentconfig.model.AccessInstancesSubdomain;
 import auriga.contracts.deploymentconfig.model.AccessListeners;
 import auriga.contracts.deploymentconfig.model.Listener;
@@ -108,8 +107,8 @@ public final class DeploymentAccess {
     return copy(access.getListeners(), AccessListeners.class);
   }
 
-  public AccessInstanceControl instanceControl() {
-    return copy(access.getInstanceControl(), AccessInstanceControl.class);
+  public String edgeContainer() {
+    return access.getEdgeContainer();
   }
 
   public String ingressKind() {
@@ -297,9 +296,6 @@ public final class DeploymentAccess {
     canonicalHost("/portalOrigin/host", access.getPortalOrigin().getHost(), mode().equals("ip"));
     canonicalHost("/adminOrigin/host", access.getAdminOrigin().getHost(), mode().equals("ip"));
     canonicalHost("/issuerOrigin/host", access.getIssuerOrigin().getHost(), mode().equals("ip"));
-    var control = access.getInstanceControl();
-    canonicalHost("/instanceControl/dnsAlias", control.getDnsAlias(), false);
-    canonicalHost("/instanceControl/origin/host", control.getOrigin().getHost(), false);
     Origin portal = access.getPortalOrigin();
     Origin admin = access.getAdminOrigin();
     if (!portal.equals(access.getIssuerOrigin()))
@@ -324,9 +320,8 @@ public final class DeploymentAccess {
         throw invalid("/instances", "scheme and port must equal portalOrigin");
     }
     var listeners = access.getListeners();
-    List<Listener> roles =
-        List.of(listeners.getPortal(), listeners.getAdmin(), listeners.getInstanceControl());
-    List<String> names = List.of("portal", "admin", "instanceControl");
+    List<Listener> roles = List.of(listeners.getPortal(), listeners.getAdmin());
+    List<String> names = List.of("portal", "admin");
     for (int i = 0; i < roles.size(); i++) {
       Listener left = roles.get(i);
       canonicalHost("/listeners/" + names.get(i) + "/address", left.getAddress(), true);
@@ -354,18 +349,6 @@ public final class DeploymentAccess {
             || access.getInstances() instanceof AccessInstancesSubdomain sub
                 && sub.getScheme().getValue().equals("http")))
       throw invalid("/insecureHttpAcknowledged", "browser HTTP requires explicit acknowledgement");
-    if (!control.getOrigin().getHost().equals(control.getDnsAlias()))
-      throw invalid("/instanceControl/origin/host", "must equal dnsAlias");
-    if (!control.getOrigin().getPort().equals(listeners.getInstanceControl().getPort())
-        || (control.getOrigin().getScheme() == Origin.SchemeEnum.HTTPS)
-            != listeners.getInstanceControl().getTls())
-      throw invalid("/instanceControl/origin", "port and TLS must match instanceControl listener");
-    if (control.getDnsAlias().equals(portal.getHost())
-        || control.getDnsAlias().equals(admin.getHost())
-        || !instanceParentDomain().isEmpty()
-            && inNamespace(control.getDnsAlias(), instanceParentDomain()))
-      throw invalid(
-          "/instanceControl/dnsAlias", "conflicts with browser or reserved instance host");
   }
 
   private static boolean inNamespace(String host, String parent) {
