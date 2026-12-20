@@ -2,7 +2,7 @@ import type { InjectionKey, Ref } from 'vue';
 
 export const agentAccessKey: InjectionKey<Readonly<Ref<boolean>>> =
   Symbol('agentAccess');
-export const manageAgentsPermission = 'workspace.placements.write';
+export const manageAgentsPermission = 'workspace.agents.write';
 export const navigation = [
   { path: '/overview', key: 'navOverview', icon: 'overview', children: [] },
   {

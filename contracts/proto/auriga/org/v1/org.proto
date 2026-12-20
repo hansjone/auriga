@@ -115,7 +115,7 @@ message GetEffectivePermissionsResponse {
   MemberType member_type = 1;
   MemberStatus status = 2;
   repeated string role_keys = 3;
-  // 权限 key，例如 `org.members.write`、`workspace.instances.admin`。
+  // 权限 key，例如 `org.members.write`、`workspace.agents.write`。
   repeated string permissions = 4;
 }
 

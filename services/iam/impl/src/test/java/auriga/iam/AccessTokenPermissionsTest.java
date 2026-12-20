@@ -97,6 +97,7 @@ class AccessTokenPermissionsTest {
                 ""));
     Set<String> portalPerms =
         Set.copyOf(Json.MAPPER.convertValue(portal.path("perms"), List.class));
+    assertFalse(portalPerms.contains("workspace.agents.write"));
     for (var permission : M3PermissionCatalog.all()) {
       assertEquals(
           !permission.adminOnly(), portalPerms.contains(permission.key()), permission.key());
@@ -136,6 +137,7 @@ class AccessTokenPermissionsTest {
                 null,
                 null,
                 ""));
+    assertTrue(effective.contains("workspace.agents.write"));
     assertEquals(effective, Set.copyOf(Json.MAPPER.convertValue(admin.path("perms"), List.class)));
   }
 }

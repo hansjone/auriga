@@ -19,11 +19,6 @@ components:
       in: cookie
       name: auriga_session
       description: 门户会话 cookie，只在 edge 上校验。管理台用 auriga_admin_session。
-    instanceToken:
-      type: http
-      scheme: bearer
-      bearerFormat: opaque
-      description: 实例令牌（`ait_` 开头），只能调用 `/api/workspace/v1/instance/**`。
     aiDataAuth:
       type: http
       scheme: bearer

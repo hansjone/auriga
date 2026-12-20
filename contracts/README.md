@@ -9,18 +9,17 @@
 | `openapi/common.yaml` | 公共组件：错误、分页、鉴权方式 | OpenAPI 3.1 |
 | `openapi/iam.yaml` | iam 对外接口：登录事务、会话、本人的身份 / 多因素 / 设备、身份源管理、服务账号 | OpenAPI 3.1 |
 | `openapi/org.yaml` | org 对外接口：租户、成员、组、角色、策略、配额、邀请 | OpenAPI 3.1 |
-| `openapi/workspace.yaml` | workspace 对外接口：实例、节点、入网令牌；实例和连接模式插件调用的接口 | OpenAPI 3.1 |
+| `openapi/workspace.yaml` | 云端 Agent 列表、维护入口、门户入口、成员授权、服务清单和备份 | OpenAPI 3.1 |
 | `openapi/ai.yaml`、`openapi/resource.yaml` | M3首批模型管理/JSON/SSE及资源目录/审签/分发/节点下载 | OpenAPI 3.1 |
 | `ai/README.md`、`resource/` | AI身份通道/预算、资源签名与撤销/降级JSONSchema及共享JCS向量 | Markdown、JSON Schema、JSON |
 | `catalog/m3.json` | M3新增权限/域错误/事件生产方与ACL的单一定义 | JSON |
-| `proto/auriga/node/v1` | workspace ↔ 节点代理：入网、NodeControl 双向流、实例规格 | protobuf（buf） |
 | `proto/auriga/iam/v1`、`proto/auriga/org/v1` | iam、org 的内部 gRPC 接口 | protobuf |
-| `proto/auriga/ai/v1`、`proto/auriga/resource/v1`、`proto/auriga/workspace/v1` | M3模型目录、原子准入消息、资源锁定解析与签名、实例AI绑定/资源应用状态 | protobuf |
-| `events/` | NATS 事件：信封和 `user.*`、`identity.*`、`instance.*`、`audit.*` | JSON Schema 2020-12 |
+| `proto/auriga/ai/v1`、`proto/auriga/resource/v1`、`proto/auriga/workspace/v1` | 模型、资源和云端 Agent 的服务间调用 | protobuf（buf） |
+| `events/` | 身份、审计、用量和资源事件 | JSON Schema |
 | `identity/` | 身份源步骤协议、连接器描述、远程连接器 HTTP 接口 | JSON Schema、OpenAPI |
 | `plugin/` | 插件协议：身份头、身份头公钥文件、实例环境变量、心跳、设备登录、面板加载 | Markdown、JSON Schema |
 | `auth/` | 访问令牌（JWT）声明 | JSON Schema |
-| `kv/` | NATS KV 里跨服务共享的数据（会话缓存、实例路由） | JSON Schema |
+| `kv/` | 跨服务会话缓存 | JSON Schema |
 | `deployment/` | domain/单IPv4受信入口schema、启动语义、cookie/CSRF/实例路径及双模式验收矩阵（IP0，待IP1–IP3接线） | JSON Schema、JSON、Markdown |
 | `runtime/` | 正式 DSH 发行/standalone/背书/根/高水位契约及 Java→Go 向量（RT0，生产待 RT1/RT2） | JSON Schema、JSON、Markdown |
 | `network/` | 通信网络 v1（N0，未实施）：aur1 地址、总部盖章信封与 Ed25519/JCS 服务器签名、NATS 私有应用帧、`network.*` 错误码、硬上限及签名向量/fixtures，见 network/README.md | JSON Schema、JSON、Markdown |
@@ -63,15 +62,11 @@
 | edge → 业务服务 | `Authorization: Bearer <访问令牌>` | edge 校验会话后换成 iam 签发的访问令牌（JWT，最长 3 天，见 `auth/access-token.schema.json`）。业务服务只认 Bearer，不认 cookie |
 | 服务账号、外部系统 | OAuth 2.0 client credentials 换到的访问令牌 | `ptyp=service_account`、`ctx=service`；角色由 org 的角色绑定管理 |
 | 服务 → 服务（gRPC） | 元数据 `authorization: Bearer <内部服务令牌>` | 内部服务令牌：`aud` 只有 `auriga.internal`、`ptyp=internal_service`、`ctx=service`、`sub=svc:<服务名>`，iam 只发给平台内置服务（安装时配置的凭据，不经 org 的服务账号）。gRPC 只接受这种令牌，外部 client credentials 令牌一律拒绝。代租户调用用元数据 `auriga-tenant-id`，被调方按配置的 `sub` 白名单决定谁可以代哪些租户。合并部署时是本地调用，不经过网络；分开部署时必须 mTLS，没配 TLS 只能绑回环地址 |
-| DSH 实例 → 平台 | `Authorization: Bearer ait_…`（实例令牌） | 不透明，每实例一个，可吊销；edge 原样转给 workspace 校验 |
-| 平台 → DSH 实例 | 请求头 `Auriga-Identity`（edge 签名的身份头） | 见 `plugin/README.md` |
+| 云端 DSH | 浏览器会话换取单次票据 | Edge 校验当前账号、租户、入口和 Agent 授权 |
 | 用户电脑上的插件 | 设备凭据：设备授权流程（RFC 8628）换到的刷新令牌 | 访问令牌 `ptyp=device`、`ctx=device`、带 `did`，权限只限 `auriga.connect` 范围；调 ai-gateway 时另换 `aud=auriga.ai-gateway` 的令牌。见 `plugin/README.md` |
-| 节点代理、edge、workspace 之间 | 证书 URI SAN | 内置 CA 签发的证书用 SAN 区分身份：`auriga://node/<id>`、`auriga://edge/<id>`、`auriga://workspace`。节点代理的 ingress 只接受 edge 的 SAN；workspace 以证书 SAN 为准认定节点 id |
-| 节点代理 | 节点证书（mTLS） | 入网时用一次性令牌换取，见 `proto/auriga/node/v1/enrollment.proto` |
 
 - 访问令牌按 RFC 9068：JOSE 头 `typ: at+jwt`，ES256；iam 在 `/.well-known/openid-configuration` 和 `/oauth2/jwks` 发布公钥；服务自行校验 typ、iss、aud、exp，不回调 iam。发给第三方 OIDC 客户端的令牌 `aud` 只有客户端 id，平台服务拒绝。
-- 访问令牌的 `ctx` 区分来源（portal / admin / device / service / instance）。instance仅用于受认证内部AI通道，普通业务服务和公网拒收，不能与ait_混淆；详见ai/README.md及ADR0021。OpenAPI 里所有 `/admin/**` 操作都标了 `x-admin-only: true`，只接受 `ctx=admin`；"近期做过二次验证"用令牌的 `stepup_time` 判断（默认 10 分钟）。
-- 身份头用 Ed25519（EdDSA），密钥由 iam 管理、edge 签名、节点代理把公钥写进实例。
+- 访问令牌的 `ctx` 区分 portal、admin、device、service。管理台入口只接受管理员会话。角色权限不改变门户入口的身份。
 - OIDC 和 OAuth 2.0 的标准端点（`/oauth2/authorize`、`/oauth2/token`、`/oauth2/device_authorization`、`/oauth2/jwks`、`/userinfo`、`/.well-known/openid-configuration`）由 iam 提供，按标准实现，不在 OpenAPI 里重复定义。
 - 租户：令牌里的`tid`决定租户。登录前先验证完整入口authority/受信listener再按安装映射取租户；domain可调用org `TenantService.ResolveTenantByHost`，IP首批明确固定单租户。未知入口不能落到默认租户。
 - 登录事务使用portal/admin分名cookie并绑定规范Origin/tenant/audience，TLS的`__Host-`均Path=/、Secure、无Domain，HTTP去此前缀。两入口可并行登录/分别登出；详见iam OpenAPI和deployment/README.md（IP0，接线待IP1）。
@@ -82,18 +77,18 @@
 |---|---|
 | `/api/iam/v1/`、`/oauth2/`、`/.well-known/`、`/userinfo` | iam |
 | `/api/org/v1/` | org |
-| `/api/workspace/v1/` | workspace |
+| `/api/workspace/v1/` | 云端 Agent 由 Edge 校验入口、Workspace 实时授权，状态与备份由 Ops 提供 |
 | `/api/ai/v1/`、`/ai/v1/` | ai-gateway；管理/数据audience及内部instance入口分别校验 |
 | `/api/resource/v1/` | resource；`/internal/resource/**`只在内部节点mTLS入口，公网不路由 |
 | `/open/<实例 id>` | edge：校验门户会话和主人，签一次性票据，302 到实例地址 |
 | `/panel/` | 团队面板静态文件（见 `plugin/README.md`） |
 | 其他 | 门户 / 管理台静态文件 |
 
-**实例用独立的源**（ADR 0020）：实例地址是 `https://<实例 id>.<实例域>/`（例如实例域 `i.example.com`，需要通配符 DNS 和通配符证书），edge 按 Host 把请求经节点代理 ingress 转给实例并加身份头。
-- 进入实例：门户打开 `/open/<实例 id>` → edge 校验门户会话、确认是主人 → 签一次性票据（60 秒、只能用一次、绑定会话 sid 和实例 id）→ 302 到 `https://<实例 id>.<实例域>/_auriga/ticket?t=<票据>` → edge 换成实例 cookie `__Host-auriga_inst`（HttpOnly、Secure、SameSite=Lax、只对这个实例的源有效，内容绑定 sid 和实例 id）→ 302 到 `/`。
-- edge每次请求都检查实例cookie对应的门户会话仍有效；会话吊销后实例cookie失效。domain分源时实例host拿不到门户/管理台host-only cookie；IP共享host时浏览器可能发送两者，edge必须剥离全部Auriga凭据再转实例，不能声称端口隔离cookie。
-- domain平台CORS永不放行实例来源；写请求仍校CSRF/完整Origin。IP实例与门户同源，不能依赖CORS隔离门户；独立管理Origin不开实例CORS，管理CSRF只内存交付。
-- 只有 IP、没有域名的部署无法做子域：退回同源路径 `/i/<实例 id>/`，实例里的代码可以借用户的门户会话调非管理接口——这是已知的弱隔离，和 Windows 原生隔离一样只面向互相信任的团队，安装向导和文档里要写明。
+**访问云端 Agent**
+
+- 管理台从 `/admin/agents` 进入维护环境，要求 `workspace.agents.write`。门户从 `/me/agents` 选择获权的独享或共享客户端。路径均相对 `/api/workspace/v1`。
+- 浏览器向所选入口提交打开请求。Edge 校验会话、来源、CSRF 和访问版本后签发单次票据。浏览器按 `exchangeUrl` 提交票据，不把票据放入地址或持久存储。
+- 域名模式使用独立实例源。IP 模式的入口在门户 `/i/<路由>/` 下，与门户同源，适用于互信团队。会话失效或访问授权撤销后，旧访问凭据不能继续使用。
 
 管理台用独立的源（例如 `admin.example.com`），`/api/*/v1/admin/**` 只接受管理台源上的会话（edge 检查）和 `ctx=admin` 的令牌（服务检查）。
 
@@ -111,7 +106,6 @@ HTTP首验口令/TOTP，Passkey首批不支持；配置schema通过不等于安�
 | `AURIGA_EVENTS` | JetStream 流，主题 `auriga.evt.>` | 各服务（经 outbox） | 各服务 | 业务事件，见 `events/README.md` |
 | `AURIGA_AUDIT` | JetStream 流，主题 `auriga.audit.>` | 各服务（经 outbox） | audit | 审计记录 |
 | `auriga-sessions` | KV | iam | edge | 会话缓存，键是 cookie 值的 SHA-256（小写十六进制），见 `kv/session.schema.json` |
-| `auriga-routes` | KV | workspace | edge | 实例路由，键是实例 id，见 `kv/route.schema.json` |
 
 ## 代码生成
 

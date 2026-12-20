@@ -2,22 +2,10 @@
   "schemaVersion": 1,
   "description": "M3权限、域错误和新增事件来源的单一定义；OpenAPI x-permission/x-error-codes/x-events 仅为引用。现有common.*与iam.step_up_required复用既有契约和common映射，不在此重定义。",
   "permissions": {
-    "workspace.placements.read": {
+    "workspace.agents.write": {
       "description": {
-        "zh-CN": "查看本租户成员的 DSH 分配切换结果",
-        "en": "Read tenant member DSH placement switch results"
-      },
-      "adminOnly": true,
-      "sensitive": false,
-      "builtinRoles": [
-        "owner",
-        "admin"
-      ]
-    },
-    "workspace.placements.write": {
-      "description": {
-        "zh-CN": "切换本租户成员的共享或独立 DSH 分配",
-        "en": "Switch tenant members between shared and dedicated DSH placements"
+        "zh-CN": "从管理台查看和维护本租户的云端 Agent，配置独享和共享访问权限",
+        "en": "View and maintain cloud agents in the admin console and manage personal and shared access"
       },
       "adminOnly": true,
       "sensitive": true,
@@ -539,46 +527,6 @@
         "en": "The resource object store is unavailable"
       }
     },
-    "shared.binding_mismatch": {
-      "http": 403,
-      "grpc": "PERMISSION_DENIED",
-      "message": {
-        "zh-CN": "共享归属不匹配",
-        "en": "Shared binding mismatch"
-      }
-    },
-    "shared.expired": {
-      "http": 401,
-      "grpc": "UNAUTHENTICATED",
-      "message": {
-        "zh-CN": "共享授权已过期",
-        "en": "Shared authorization expired"
-      }
-    },
-    "shared.revoked": {
-      "http": 403,
-      "grpc": "PERMISSION_DENIED",
-      "message": {
-        "zh-CN": "共享授权已撤销",
-        "en": "Shared authorization revoked"
-      }
-    },
-    "shared.signature_invalid": {
-      "http": 401,
-      "grpc": "UNAUTHENTICATED",
-      "message": {
-        "zh-CN": "共享签名无效",
-        "en": "Invalid shared signature"
-      }
-    },
-    "shared.stop_unconfirmed": {
-      "http": 409,
-      "grpc": "FAILED_PRECONDITION",
-      "message": {
-        "zh-CN": "尚未确认执行树停止",
-        "en": "Execution tree stop unconfirmed"
-      }
-    },
     "resource.installation_required": {
       "http": 403,
       "grpc": "PERMISSION_DENIED",
@@ -605,24 +553,6 @@
     }
   },
   "events": {
-    "placement.switched": {
-      "source": "auriga/workspace",
-      "subject": "placementId",
-      "schema": "../events/placement.schema.json#/$defs/PlacementSwitched",
-      "consumers": [
-        "audit"
-      ],
-      "publish": "auriga.evt.placement.switched"
-    },
-    "placement.switch_failed": {
-      "source": "auriga/workspace",
-      "subject": "placementId",
-      "schema": "../events/placement.schema.json#/$defs/PlacementSwitchFailed",
-      "consumers": [
-        "audit"
-      ],
-      "publish": "auriga.evt.placement.switch_failed"
-    },
     "usage.recorded": {
       "source": "auriga/ai-gateway",
       "subject": "requestId",
@@ -662,16 +592,6 @@
       ],
       "publish": "auriga.evt.resource.distribution_requested"
     },
-    "instance.ai_credential_revoked": {
-      "source": "auriga/workspace",
-      "subject": "instanceId",
-      "schema": "../events/instance.schema.json#/$defs/InstanceAiCredentialRevoked",
-      "consumers": [
-        "ai-gateway",
-        "audit"
-      ],
-      "publish": "auriga.evt.instance.ai_credential_revoked"
-    },
     "resource.catalog_version_published": {
       "source": "auriga/resource",
       "subject": "versionId",
@@ -702,35 +622,6 @@
       ],
       "publish": "auriga.evt.resource.catalog_distribution_requested"
     },
-    "placement.revoked": {
-      "source": "auriga/workspace",
-      "subject": "placementId",
-      "schema": "../shared-dsh/shared-dsh.schema.json#/$defs/Revocation",
-      "consumers": [
-        "edge",
-        "ai-gateway",
-        "audit"
-      ],
-      "publish": "auriga.evt.placement.revoked"
-    },
-    "placement.resource_reported": {
-      "source": "auriga/workspace",
-      "subject": "binding.placementId",
-      "schema": "../shared-dsh/shared-dsh.schema.json#/$defs/ResourceReport",
-      "consumers": [
-        "audit"
-      ],
-      "publish": "auriga.evt.placement.resource_reported"
-    },
-    "placement.guardian_impact": {
-      "source": "auriga/workspace",
-      "subject": "physicalInstanceId",
-      "schema": "../shared-dsh/shared-dsh.schema.json#/$defs/GuardianImpact",
-      "consumers": [
-        "audit"
-      ],
-      "publish": "auriga.evt.placement.guardian_impact"
-    },
     "resource.catalog_assignment_changed": {
       "source": "auriga/resource",
       "subject": "id",
@@ -751,5 +642,5 @@
       "ai.usage.read"
     ]
   },
-  "roleRules": "这些是新增权限的内置角色映射；不改变既有角色。external默认无新增权限，授权仍受有效权限上限、模型ACL/资源可见范围制约。ctx=instance只取ai.models.invoke/ai.usage.read交集；portal剔除adminOnly；device平台令牌含connect范围及deviceMappings目标与账号有效权限的交集，资源访问须在线复查设备、成员与映射权限；专用AI令牌保持原有权限边界。"
+  "roleRules": "内置角色按权限目录授予权限。外部成员默认无额外权限。门户令牌排除管理权限。设备令牌按 connect 范围、设备授权和成员有效权限的交集签发，访问资源时在线复查授权。"
 }

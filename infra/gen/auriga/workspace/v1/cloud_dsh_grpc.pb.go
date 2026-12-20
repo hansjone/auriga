@@ -34,7 +34,7 @@ const (
 // the actor from its authenticated browser session and the target from the
 // read-only host registry. Neither browser input nor a DSH can assert identity.
 // Every call rechecks the live IAM session, account and audience. Admin access
-// requires current workspace.placements.write. Portal access is personal.
+// requires current workspace.agents.write. Portal access is personal.
 type CloudDshServiceClient interface {
 	// Edge intersects the returned rows with the current deployment registry.
 	ListAccess(ctx context.Context, in *ListAccessRequest, opts ...grpc.CallOption) (*ListAccessResponse, error)
@@ -119,7 +119,7 @@ func (c *cloudDshServiceClient) TaskIdentity(ctx context.Context, in *TaskIdenti
 // the actor from its authenticated browser session and the target from the
 // read-only host registry. Neither browser input nor a DSH can assert identity.
 // Every call rechecks the live IAM session, account and audience. Admin access
-// requires current workspace.placements.write. Portal access is personal.
+// requires current workspace.agents.write. Portal access is personal.
 type CloudDshServiceServer interface {
 	// Edge intersects the returned rows with the current deployment registry.
 	ListAccess(context.Context, *ListAccessRequest) (*ListAccessResponse, error)

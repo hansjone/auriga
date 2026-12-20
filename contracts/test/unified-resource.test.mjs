@@ -794,15 +794,17 @@ test('resource refs carry positive safe installation revisions with additive tra
   const { installationRevision, ...legacy } = value;
   assert.equal(installationRevision, 4);
   assert(check('unified', 'UnifiedResourceRef', legacy));
-  for (const file of ['resource', 'workspace']) {
-    const spec = parseYaml(
-      readFileSync(new URL('openapi/' + file + '.yaml', root), 'utf8'),
-    );
-    assert.equal(
-      spec.components.schemas.UnifiedResourceRef.$ref,
-      '../resource/unified.schema.json#/$defs/UnifiedResourceRef',
-    );
-  }
+  const spec = parseYaml(
+    readFileSync(new URL('openapi/resource.yaml', root), 'utf8'),
+  );
+  assert.equal(
+    spec.components.schemas.UnifiedResourceRef.$ref,
+    '../resource/unified.schema.json#/$defs/UnifiedResourceRef',
+  );
+  const workspace = parseYaml(
+    readFileSync(new URL('openapi/workspace.yaml', root), 'utf8'),
+  );
+  assert(!Object.hasOwn(workspace.components.schemas, 'UnifiedResourceRef'));
 });
 
 test('desired state schema accepts additive legacy refs and rejects unknown states', () => {
