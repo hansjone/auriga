@@ -12,14 +12,4 @@ export const credentialsApi = {
     if (expiringSoon) query.set('expiringSoon', 'true');
     return apiClient.get<List>(`${base}?${query}`);
   },
-  revoke(instanceId: string, version: number) {
-    const body: IAMComponents['schemas']['CredentialRevoke'] = {
-      version,
-      confirm: true,
-    };
-    return apiClient.post<Credential>(
-      `${base}/${encodeURIComponent(instanceId)}/revoke`,
-      body,
-    );
-  },
 };

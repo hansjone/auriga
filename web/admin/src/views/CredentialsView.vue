@@ -9,35 +9,27 @@ import {
 } from '../admin/credentialsApi';
 import { adminApi } from '../admin/api';
 import { useAdminI18n } from '../admin/messages';
-import ActionConfirm from '../admin/ActionConfirm.vue';
 import '../admin/management.css';
 const { t, te } = useAdminI18n();
 const rows = shallowRef<Credential[]>([]);
-const pending = shallowRef<Credential>();
 const type = ref(''),
   status = ref(''),
   soon = ref(false);
 const loading = ref(false),
-  busy = ref(false),
   allowed = ref(false);
 const gaps = shallowRef<CredentialGap[]>([]);
-const error = ref(''),
-  notice = ref('');
+const error = ref('');
 let alive = true;
 onBeforeUnmount(() => {
   alive = false;
 });
 function failure(e: unknown) {
-  if (isApiError(e) && e.problem.code === 'iam.step_up_required')
-    return t('credentialVerification');
   return isApiError(e) && e.status === 403 ? t('forbidden') : t('failed');
 }
 function typeName(value: string) {
   const labels: Record<string, string> = {
-    managed: 'credentialManaged',
     signing: 'credentialSigning',
     service: 'credentialService',
-    node: 'credentialNode',
     keyset: 'credentialKeyset',
   };
   return t(labels[value] ?? 'credentialUnknown');
@@ -49,15 +41,16 @@ function sourceName(value: string) {
   return te(key) ? t(key) : value;
 }
 async function load() {
-  if (loading.value || busy.value || pending.value) return;
+  if (loading.value) return;
   loading.value = true;
   error.value = '';
   rows.value = [];
+  gaps.value = [];
   allowed.value = false;
   try {
     const membership = await adminApi.membership();
     if (!alive) return;
-    if (!membership.permissions.includes('iam.keys.write')) {
+    if (!membership.permissions.includes('iam.credentials.read')) {
       error.value = t('forbidden');
       return;
     }
@@ -76,52 +69,6 @@ async function load() {
     if (alive) loading.value = false;
   }
 }
-function ask(id: string) {
-  if (!allowed.value || busy.value || loading.value || pending.value) return;
-  pending.value = rows.value.find(
-    (row) =>
-      row.id === id &&
-      row.type === 'managed' &&
-      !row.replacementVersion &&
-      !(row.instanceDeleted && row.status === 'revoked'),
-  );
-}
-async function confirm() {
-  const row = pending.value;
-  if (!row?.instanceId || !row.version || busy.value) return;
-  let succeeded = false;
-  busy.value = true;
-  error.value = '';
-  notice.value = '';
-  try {
-    const result = await credentialsApi.revoke(row.instanceId, row.version);
-    succeeded = true;
-    if (alive)
-      notice.value = result.instanceDeleted
-        ? t('credentialRevokedOnly')
-        : t('credentialRevoked', {
-            version: result.replacementVersion ?? '',
-          });
-  } catch (e) {
-    if (alive) {
-      error.value = failure(e);
-      if (
-        isApiError(e) &&
-        e.status === 403 &&
-        e.problem.code !== 'iam.step_up_required'
-      ) {
-        rows.value = [];
-        allowed.value = false;
-      }
-    }
-  } finally {
-    if (alive) {
-      busy.value = false;
-      pending.value = undefined;
-      if (succeeded) await load();
-    }
-  }
-}
 onMounted(load);
 </script>
 <template>
@@ -133,26 +80,16 @@ onMounted(load);
     <div class="label-row">
       <label
         >{{ t('credentialType') }}
-        <select
-          v-model="type"
-          name="credentialType"
-          :disabled="loading || busy || !!pending"
-        >
+        <select v-model="type" name="credentialType" :disabled="loading">
           <option value="">{{ t('credentialAll') }}</option>
-          <option value="managed">{{ t('credentialManaged') }}</option>
           <option value="signing">{{ t('credentialSigning') }}</option>
           <option value="service">{{ t('credentialService') }}</option>
-          <option value="node">{{ t('credentialNode') }}</option>
           <option value="keyset">{{ t('credentialKeyset') }}</option>
         </select></label
       >
       <label
         >{{ t('credentialStatus') }}
-        <select
-          v-model="status"
-          name="credentialStatus"
-          :disabled="loading || busy || !!pending"
-        >
+        <select v-model="status" name="credentialStatus" :disabled="loading">
           <option value="">{{ t('credentialAll') }}</option>
           <option
             v-for="value in [
@@ -161,7 +98,6 @@ onMounted(load);
               'expired',
               'next',
               'retiring',
-              'instance_deleted',
             ]"
             :key="value"
             :value="value"
@@ -175,18 +111,14 @@ onMounted(load);
           v-model="soon"
           type="checkbox"
           name="expiringSoon"
-          :disabled="loading || busy || !!pending"
+          :disabled="loading"
         />{{ t('credentialSoon') }}</label
       >
-      <ElButton
-        data-testid="refresh"
-        :disabled="loading || busy || !!pending"
-        @click="load"
-        >{{ t('refresh') }}</ElButton
-      >
+      <ElButton data-testid="refresh" :disabled="loading" @click="load">{{
+        t('refresh')
+      }}</ElButton>
     </div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
     <template v-if="allowed">
       <ElTable :data="rows" :empty-text="t('credentialEmpty')">
@@ -202,27 +134,13 @@ onMounted(load);
         >
         <ElTableColumn prop="id" :label="t('credentialId')" min-width="260" />
         <ElTableColumn :label="t('credentialVersion')" width="100"
-          ><template #default="{ row }"
-            >{{ row.versionLabel ?? row.version ?? row.id
-            }}<span
-              v-if="row.replacementVersion"
-              data-testid="replacement-version"
-              >{{
-                t('credentialReplacement', { version: row.replacementVersion })
-              }}</span
-            ></template
-          ></ElTableColumn
+          ><template #default="{ row }">{{
+            row.versionLabel ?? row.id
+          }}</template></ElTableColumn
         >
         <ElTableColumn :label="t('credentialStatus')" width="120"
           ><template #default="{ row }">
             {{ row.status ? t(`credentialStates.${row.status}`) : '' }}
-            <div
-              v-if="row.instanceDeleted"
-              class="muted"
-              data-testid="instance-deleted"
-            >
-              {{ t('credentialStates.instance_deleted') }}
-            </div>
           </template></ElTableColumn
         >
         <ElTableColumn :label="t('credentialIssued')" min-width="180"
@@ -234,29 +152,6 @@ onMounted(load);
           ><template #default="{ row }">{{
             row.expiresAt ?? t('credentialUnknown')
           }}</template></ElTableColumn
-        >
-        <ElTableColumn width="220"
-          ><template #default="{ row }"
-            ><ElButton
-              v-if="row.type === 'managed'"
-              data-testid="revoke"
-              :disabled="
-                loading ||
-                busy ||
-                !!pending ||
-                !!row.replacementVersion ||
-                (row.instanceDeleted && row.status === 'revoked')
-              "
-              @click="ask(row.id)"
-              >{{
-                t(
-                  row.instanceDeleted
-                    ? 'credentialRevokeOnly'
-                    : 'credentialRevoke',
-                )
-              }}</ElButton
-            ></template
-          ></ElTableColumn
         >
       </ElTable>
       <p
@@ -279,20 +174,6 @@ onMounted(load);
         </p>
       </aside>
     </template>
-    <ActionConfirm
-      :message="
-        pending
-          ? t(
-              pending.instanceDeleted
-                ? 'credentialConfirmRevokeOnly'
-                : 'credentialConfirm',
-            )
-          : undefined
-      "
-      :busy="busy"
-      @confirm="confirm"
-      @cancel="pending = undefined"
-    />
   </section>
 </template>
 <style scoped>

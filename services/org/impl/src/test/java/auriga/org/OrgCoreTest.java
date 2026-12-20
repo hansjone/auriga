@@ -673,6 +673,9 @@ class OrgCoreTest {
             insertMember(user, "member");
             bindRole(role.getValue(), "member", user, owner);
             Set<String> permissions = Set.copyOf(svc.getEffectivePermissions(user).permissions());
+            assertEquals(
+                role.getKey().equals("owner"), permissions.contains("iam.credentials.read"));
+            assertFalse(permissions.contains("iam.keys.write"));
             for (var permission : M3PermissionCatalog.all())
               assertEquals(
                   permission.builtinRoles().contains(role.getKey()),

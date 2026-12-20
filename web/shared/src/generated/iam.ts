@@ -293,26 +293,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/admin/credentials/{instanceId}/revoke': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Revoke a managed credential and rotate its workspace version
-     * @description Commits IAM device and session revocation before requesting workspace version rotation. Retries return the existing successor version. New material is issued on the existing startup or renewal reconciliation workflow.
-     */
-    post: operations['revokeCredential'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/admin/devices': {
     parameters: {
       query?: never;
@@ -1862,37 +1842,14 @@ export interface components {
       /** @default 7200 */
       sinceSeconds: number;
     };
-    CredentialRevoke: {
-      /** Format: int64 */
-      version: number;
-      /** @description Must be true to acknowledge revocation */
-      confirm: boolean;
-    };
     CredentialMetadata: {
       id: string;
       /** @enum {string} */
-      type: 'managed' | 'signing' | 'service' | 'node' | 'keyset';
+      type: 'signing' | 'service' | 'keyset';
       /** @enum {string} */
-      status:
-        | 'active'
-        | 'revoked'
-        | 'expired'
-        | 'next'
-        | 'retiring'
-        | 'instance_deleted';
+      status: 'active' | 'revoked' | 'expired' | 'next' | 'retiring';
       source?: string;
       versionLabel?: string;
-      /** @description Instance absent in workspace; status still reflects the IAM credential */
-      instanceDeleted?: boolean;
-      /**
-       * Format: int64
-       * @description Authoritative workspace version scheduled for issuance
-       */
-      replacementVersion?: number;
-      /** Format: uuid */
-      instanceId?: string;
-      /** Format: int64 */
-      version?: number;
       /** Format: date-time */
       issuedAt?: string;
       /** Format: date-time */
@@ -1913,7 +1870,7 @@ export interface components {
     };
     CredentialList: {
       items: components['schemas']['CredentialMetadata'][];
-      /** @description Whether service and node credential metadata is connected */
+      /** @description Whether service credential metadata is available */
       serviceMetadataAvailable: boolean;
       sourceGaps?: components['schemas']['CredentialSourceGap'][];
     };
@@ -3802,14 +3759,8 @@ export interface operations {
   listCredentials: {
     parameters: {
       query?: {
-        type?: 'managed' | 'signing' | 'service' | 'node' | 'keyset';
-        status?:
-          | 'active'
-          | 'revoked'
-          | 'expired'
-          | 'next'
-          | 'retiring'
-          | 'instance_deleted';
+        type?: 'signing' | 'service' | 'keyset';
+        status?: 'active' | 'revoked' | 'expired' | 'next' | 'retiring';
         expiringSoon?: boolean;
       };
       header?: never;
@@ -3818,7 +3769,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Tenant devices and installation signing metadata; expiry window is seven days */
+      /** @description Signing, service and keyset metadata with a seven-day expiry window */
       200: {
         headers: {
           [name: string]: unknown;
@@ -3829,36 +3780,6 @@ export interface operations {
       };
       400: components['responses']['BadRequest'];
       403: components['responses']['Forbidden'];
-    };
-  };
-  revokeCredential: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        instanceId: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['CredentialRevoke'];
-      };
-    };
-    responses: {
-      /** @description Revoked metadata */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['CredentialMetadata'];
-        };
-      };
-      400: components['responses']['BadRequest'];
-      403: components['responses']['Forbidden'];
-      404: components['responses']['NotFound'];
-      409: components['responses']['Conflict'];
     };
   };
   listAdminDevices: {
