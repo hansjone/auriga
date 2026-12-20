@@ -147,7 +147,7 @@ func (r accessCapabilitiesReport) DoctorLine() string {
 	if len(r.DisabledCapabilities) > 0 {
 		disabled := strings.Join(r.DisabledCapabilities, "、")
 		return fmt.Sprintf(
-			"WARN 访问形态与可选能力 — mode=%s portal=%s，managedNetworkState=%s（%s）；未启用能力：%s（共享模式核心能力不依赖托管网络/HTTPS）",
+			"WARN 访问形态与可选能力 — mode=%s portal=%s，managedNetworkState=%s（%s），未启用 %s",
 			r.Mode,
 			r.PortalScheme,
 			r.ManagedNetworkState,

@@ -218,6 +218,7 @@ func (e *nasRotationEngine) owned(r *nasRotation, c nasRotationContainer) error 
 			main = true
 			continue
 		case filepath.Join(r.recipe, "collab-compose.yml"),
+			filepath.Join(r.recipe, "collab-tls-compose.yml"),
 			filepath.Join(r.recipe, "oneclick-compose.yml"),
 			filepath.Join(r.recipe, "managed-identity-compose.yml"),
 			filepath.Join(r.recipe, "resource-downgrade-compose.yml"):

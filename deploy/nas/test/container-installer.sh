@@ -66,6 +66,13 @@ check() {
   if [ "$result" = "$expected" ]; then printf 'PASS %s\n' "$name"
   else printf 'FAIL %s (exit %s expected %s)\n' "$name" "$result" "$expected"; cat "$TMP/out"; fail=1; fi
 }
+if grep -q '^AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=' "$ROOT/env.example"; then
+  printf 'FAIL retired_archive_in_example\n'
+  fail=1
+fi
+printf 'AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=retired\n' >>"$TMP/container/auriga-data/stack.env"
+check retired_archive_not_required 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env'
+sed -i '/^AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=/d' "$TMP/container/auriga-data/stack.env"
 check helper_boundary 0 sh "$NAS_ROOT/scripts/installer.sh" init
 if grep -q -- '--network none --user 0:0 --cap-drop ALL' "$INSTALL_LOG" &&
    grep -q -- '--pull never' "$INSTALL_LOG" &&

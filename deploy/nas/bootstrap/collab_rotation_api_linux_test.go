@@ -144,6 +144,7 @@ func TestNASRotationOfficialComposeCombination(t *testing.T) {
 			files := []string{
 				filepath.Join(r.recipe, "docker-compose.yml"), filepath.Join(dir, "override.yml"),
 				filepath.Join(r.recipe, "collab-compose.yml"), filepath.Join(dir, "runtime.yml"),
+				filepath.Join(r.recipe, "collab-tls-compose.yml"),
 				filepath.Join(dir, "cloud-agents.yml"),
 				filepath.Join(r.recipe, "oneclick-compose.yml"), filepath.Join(dir, "rotation.yml"),
 				filepath.Join(r.recipe, "managed-identity-compose.yml"), filepath.Join(r.recipe, "resource-downgrade-compose.yml"),
@@ -167,6 +168,8 @@ func TestNASRotationOfficialComposeCombination(t *testing.T) {
 			}
 			original := c.Config.Labels["com.docker.compose.project.config_files"]
 			for _, bad := range []string{
+				filepath.Join(dir, "collab-tls-compose.yml"), filepath.Join(r.recipe, "collab-tls-compose.yml.bak"),
+				filepath.Join(parent, "foreign", "collab-tls-compose.yml"), filepath.Join(r.recipe, "collab-v2-compose.yml"),
 				filepath.Join(r.recipe, "shared-runtime-compose.yml"), filepath.Join(dir, "shared.yml"),
 				filepath.Join(parent, "foreign", "cloud-agents.yml"),
 				filepath.Join(r.recipe, "shared-runtime-compose.yml.bak"), filepath.Join(r.recipe, "oneclick-compose.yml.evil"),

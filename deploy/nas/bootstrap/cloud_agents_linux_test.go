@@ -94,6 +94,25 @@ func TestCloudAgentsProjection(t *testing.T) {
 	render(false)
 	must(os.WriteFile(source, public, 0644))
 	render(true)
+	// 公钥内容未变也须逐项验证原文件和材料目录的元数据。
+	must(os.Link(source, source+".hard"))
+	render(false)
+	must(os.Remove(source + ".hard"))
+	must(os.Chmod(source, 0664))
+	render(false)
+	must(os.Chmod(source, 0644))
+	must(os.Chown(source, 0, 0))
+	render(false)
+	must(os.Chown(source, 10001, 10001))
+	render(true)
+	for _, path := range []string{source, materials} {
+		must(os.Rename(path, path+".old"))
+		must(os.Symlink(path+".old", path))
+		render(false)
+		must(os.Remove(path))
+		must(os.Rename(path+".old", path))
+		render(true)
+	}
 	must(os.Remove(marker))
 	render(false)
 }
