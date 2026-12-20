@@ -31,7 +31,9 @@ public final class OpsBackupService {
         state.path("backups").isArray()
             ? state.path("backups")
             : OpsRuntimeStore.JSON.createArrayNode());
-    result.set("worker", state.path("inventory"));
+    var reportedAt = state.path("inventory").path("reportedAt");
+    if (reportedAt.isString()) result.putObject("worker").put("reportedAt", reportedAt.asString());
+    else result.putNull("worker");
     result.set("alerts", state.withArray("alerts"));
     result.set("audit", state.withArray("audit"));
     for (JsonNode event : result.path("audit")) ((ObjectNode) event).remove("session");

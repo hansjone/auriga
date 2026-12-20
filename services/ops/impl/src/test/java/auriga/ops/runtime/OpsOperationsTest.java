@@ -23,12 +23,12 @@ class OpsOperationsTest {
   @BeforeEach
   void setup() throws Exception {
     store = new OpsRuntimeStore(directory);
-    operations = new OpsRuntimeService(store, tenant, clock);
+    operations = new OpsRuntimeService(store, tenant, clock, (tid, account) -> true);
     backups = new OpsBackupService(operations);
     admin =
         principal(
             tenant,
-            "alice",
+            "00000000-0000-0000-0000-000000000002",
             "session-one",
             TokenContext.ADMIN,
             Set.of("ops.inventory.read"),
@@ -83,7 +83,8 @@ class OpsOperationsTest {
   @Test
   void installationCannotBeReboundToAnotherTenant() {
     assertThrows(
-        IllegalStateException.class, () -> new OpsRuntimeService(store, UUID.randomUUID(), clock));
+        IllegalStateException.class,
+        () -> new OpsRuntimeService(store, UUID.randomUUID(), clock, (tid, account) -> false));
   }
 
   @Test
@@ -98,7 +99,9 @@ class OpsOperationsTest {
 
   @Test
   void exposesOnlyObservedInventoryAfterRestart() throws Exception {
-    var restarted = new OpsRuntimeService(new OpsRuntimeStore(directory), tenant, clock);
+    var restarted =
+        new OpsRuntimeService(
+            new OpsRuntimeStore(directory), tenant, clock, (tid, account) -> true);
     var status = restarted.status(admin);
     assertEquals(1, status.size());
     assertEquals(
@@ -113,7 +116,7 @@ class OpsOperationsTest {
             operations.status(
                 principal(
                     UUID.randomUUID(),
-                    "alice",
+                    "00000000-0000-0000-0000-000000000002",
                     "session-one",
                     TokenContext.ADMIN,
                     Set.of(),
@@ -124,7 +127,7 @@ class OpsOperationsTest {
             backups.status(
                 principal(
                     tenant,
-                    "alice",
+                    "00000000-0000-0000-0000-000000000002",
                     "session-one",
                     TokenContext.PORTAL,
                     Set.of(),
@@ -159,7 +162,7 @@ class OpsOperationsTest {
             backups.download(
                 principal(
                     tenant,
-                    "alice",
+                    "00000000-0000-0000-0000-000000000002",
                     "another-session",
                     TokenContext.ADMIN,
                     Set.of(),
@@ -197,7 +200,7 @@ class OpsOperationsTest {
     var stale =
         principal(
             tenant,
-            "alice",
+            "00000000-0000-0000-0000-000000000002",
             "session-one",
             TokenContext.ADMIN,
             Set.of("ops.backups.download"),
@@ -206,7 +209,7 @@ class OpsOperationsTest {
     rules.check(
         principal(
             tenant,
-            "alice",
+            "00000000-0000-0000-0000-000000000002",
             "session-one",
             TokenContext.ADMIN,
             Set.of("ops.backups.download"),

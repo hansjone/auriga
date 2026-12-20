@@ -579,6 +579,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /** @description Requires active owner membership in the installation tenant in addition to the admin permission. */
     get: operations['getOpsInventory'];
     put?: never;
     post?: never;
@@ -1836,7 +1837,10 @@ export interface components {
     OpsBackupStatus: {
       plan: components['schemas']['OpsBackupPlan'];
       items: components['schemas']['OpsBackupItem'][];
-      worker: components['schemas']['OpsInventory'] | null;
+      worker: {
+        /** Format: date-time */
+        reportedAt: string;
+      } | null;
       alerts?: string[];
       audit?: components['schemas']['OpsBackupAudit'][];
     };

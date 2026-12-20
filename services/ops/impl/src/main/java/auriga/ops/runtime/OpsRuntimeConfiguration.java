@@ -25,11 +25,15 @@ public class OpsRuntimeConfiguration {
   }
 
   @Bean
-  OpsRuntimeService opsRuntimeService(OpsRuntimeStore store, Environment env) {
+  OpsRuntimeService opsRuntimeService(
+      OpsRuntimeStore store,
+      Environment env,
+      java.util.Optional<OpsRuntimeService.InventoryAccess> access) {
     return new OpsRuntimeService(
         store,
         UUID.fromString(env.getRequiredProperty("auriga.ops.runtime.tenant-id")),
-        Clock.systemUTC());
+        Clock.systemUTC(),
+        access.orElse((tenant, account) -> false));
   }
 
   @Bean

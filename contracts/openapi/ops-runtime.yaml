@@ -18,6 +18,7 @@ paths:
       tags:
       - ops-runtime
       operationId: getOpsInventory
+      description: Requires active owner membership in the installation tenant in addition to the admin permission.
       x-admin-only: true
       x-permission: ops.inventory.read
       responses:
@@ -306,7 +307,14 @@ components:
             $ref: '#/components/schemas/OpsBackupItem'
         worker:
           oneOf:
-          - $ref: '#/components/schemas/OpsInventory'
+          - type: object
+            additionalProperties: false
+            properties:
+              reportedAt:
+                type: string
+                format: date-time
+            required:
+            - reportedAt
           - type: 'null'
         alerts:
           type: array

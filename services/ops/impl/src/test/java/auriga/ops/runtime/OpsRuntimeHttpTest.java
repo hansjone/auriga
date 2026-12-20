@@ -17,6 +17,7 @@ import org.springframework.context.annotation.*;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.*;
+import tools.jackson.databind.node.ObjectNode;
 
 /** Actual HTTP routing, validation, authorization advisor and single-use streaming download. */
 @SpringBootTest(
@@ -49,13 +50,23 @@ class OpsRuntimeHttpTest {
   @EnableAutoConfiguration
   @Import({OpsRuntimeConfiguration.class, OpsInventoryController.class, OpsBackupController.class})
   static class App {
+    @Bean
+    OpsRuntimeService.InventoryAccess inventoryAccess() {
+      return (tenant, account) ->
+          TENANT.equals(tenant)
+              && account.equals(UUID.fromString("00000000-0000-0000-0000-000000000002"));
+    }
+
     // Signature verification belongs to the shared decoder tests; keep real filters/advisors here.
     @Bean
     JwtDecoder decoder() {
       return token ->
           Jwt.withTokenValue(token)
               .header("alg", "test")
-              .subject("alice")
+              .subject(
+                  token.equals("delegated") || token.equals("backup-reader")
+                      ? "00000000-0000-0000-0000-000000000003"
+                      : "00000000-0000-0000-0000-000000000002")
               .claim(
                   "tid",
                   token.equals("other-tenant") ? UUID.randomUUID().toString() : TENANT.toString())
@@ -67,11 +78,13 @@ class OpsRuntimeHttpTest {
                   "perms",
                   token.equals("no-permission")
                       ? List.of()
-                      : List.of(
-                          "ops.backups.read",
-                          "ops.backups.write",
-                          "ops.backups.download",
-                          "ops.inventory.read"))
+                      : token.equals("backup-reader")
+                          ? List.of("ops.backups.read")
+                          : List.of(
+                              "ops.backups.read",
+                              "ops.backups.write",
+                              "ops.backups.download",
+                              "ops.inventory.read"))
               .claim(
                   "stepup_time",
                   Instant.now().minusSeconds(token.equals("stale") ? 601 : 0).getEpochSecond())
@@ -104,15 +117,34 @@ class OpsRuntimeHttpTest {
   }
 
   @Test
-  void onlyTenantAdministratorsCanReadInventory() throws Exception {
+  void onlyActiveTenantOwnersCanReadInventory() throws Exception {
     assertEquals(401, request("GET", "/inventory", null, null, null).statusCode());
-    for (String denied : List.of("portal", "other-tenant", "no-permission"))
+    for (String denied :
+        List.of("portal", "other-tenant", "no-permission", "delegated", "backup-reader"))
       assertEquals(403, request("GET", "/inventory", denied, null, null).statusCode());
     var response = request("GET", "/inventory", "admin", null, null);
     assertEquals(200, response.statusCode());
     assertEquals(
         OpsRuntimeStore.JSON.createObjectNode().putNull("inventory"),
         OpsRuntimeStore.JSON.readTree(response.body()));
+    store.change(
+        state -> {
+          ObjectNode snapshot =
+              OpsRuntimeStore.JSON.createObjectNode().put("reportedAt", "2026-12-20T01:00:00Z");
+          snapshot.putArray("items").addObject().put("imageId", "sha256:restricted");
+          state.set("inventory", snapshot);
+          return null;
+        });
+    assertTrue(
+        request("GET", "/inventory", "admin", null, null).body().contains("sha256:restricted"));
+    for (String subject : List.of("backup-reader", "admin")) {
+      var res = request("GET", "/backups", subject, null, null);
+      assertEquals(200, res.statusCode());
+      assertEquals(
+          OpsRuntimeStore.JSON.createObjectNode().put("reportedAt", "2026-12-20T01:00:00Z"),
+          OpsRuntimeStore.JSON.readTree(res.body()).path("worker"));
+      assertFalse(res.body().contains("sha256:restricted"));
+    }
     assertEquals(405, request("POST", "/inventory", "admin", "{}", null).statusCode());
     assertEquals(
         404, request("POST", "/upgrades", "admin", "{}", "request-key-00001").statusCode());

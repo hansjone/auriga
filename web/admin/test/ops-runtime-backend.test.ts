@@ -53,7 +53,11 @@ beforeEach(() => {
     'ops.inventory.read',
   ];
   vi.mocked(adminApi.membership).mockImplementation(
-    async () => ({ permissions }) as never,
+    async () =>
+      ({
+        permissions,
+        member: { status: 'active', memberType: 'member', roleKeys: ['owner'] },
+      }) as never,
   );
   vi.mocked(opsRuntimeApi.backups).mockResolvedValue(backupStatus);
   vi.mocked(opsRuntimeApi.inventory).mockResolvedValue({
@@ -242,6 +246,25 @@ describe('runtime backend workflows', () => {
       expect.any(AbortSignal),
       expect.any(Function),
     );
+  });
+  it('discards the inventory when owner membership changes even if the explicit permission remains', async () => {
+    const w = render(ServiceStatusView);
+    await flushPromises();
+    expect(w.text()).toContain('sha256:actual');
+    for (const member of [
+      { status: 'active', memberType: 'member', roleKeys: ['observer'] },
+      { status: 'disabled', memberType: 'member', roleKeys: ['owner'] },
+      { status: 'active', memberType: 'external', roleKeys: ['owner'] },
+    ]) {
+      vi.mocked(adminApi.membership).mockResolvedValueOnce({
+        permissions,
+        member,
+      } as never);
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect(w.text()).not.toContain('sha256:actual');
+      expect(opsRuntimeApi.inventory).toHaveBeenCalledOnce();
+    }
   });
   it('shows running image IDs as read-only inventory', async () => {
     const w = render(ServiceStatusView);

@@ -13,10 +13,19 @@ public final class OpsRuntimeService {
   public final Clock clock;
   private final UUID tenant;
 
-  public OpsRuntimeService(OpsRuntimeStore store, UUID tenant, Clock clock) {
+  @FunctionalInterface
+  public interface InventoryAccess {
+    boolean canRead(UUID tenant, UUID account);
+  }
+
+  private final InventoryAccess access;
+
+  public OpsRuntimeService(
+      OpsRuntimeStore store, UUID tenant, Clock clock, InventoryAccess access) {
     this.store = store;
     this.tenant = tenant;
     this.clock = clock;
+    this.access = access;
     store.change(
         state -> {
           String installed = state.path("tenantId").asString();
@@ -34,6 +43,15 @@ public final class OpsRuntimeService {
 
   public ObjectNode status(AurigaPrincipal actor) {
     installation(actor);
+    UUID account;
+    try {
+      account = UUID.fromString(actor.subject());
+    } catch (IllegalArgumentException invalid) {
+      throw new AurigaException(FORBIDDEN);
+    }
+    if (!account.toString().equals(actor.subject())
+        || !actor.permissions().contains("ops.inventory.read")
+        || !access.canRead(tenant, account)) throw new AurigaException(FORBIDDEN);
     ObjectNode state = store.read();
     ObjectNode response = OpsRuntimeStore.JSON.createObjectNode();
     response.set("inventory", state.get("inventory"));
