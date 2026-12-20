@@ -1018,8 +1018,8 @@ paths:
       x-admin-only: true
       x-permission: iam.keys.write
       parameters:
-        - { name: type, in: query, schema: { type: string, enum: [managed, signing, service, node, keyset] } }
-        - { name: status, in: query, schema: { type: string, enum: [active, revoked, expired, next, retiring, instance_deleted] } }
+        - { name: type, in: query, schema: { type: string, enum: [signing, service, keyset] } }
+        - { name: status, in: query, schema: { type: string, enum: [active, revoked, expired, next, retiring] } }
         - { name: expiringSoon, in: query, schema: { type: boolean, default: false } }
       responses:
         '200':
@@ -1029,32 +1029,6 @@ paths:
               schema: { $ref: '#/components/schemas/CredentialList' }
         '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
         '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
-  /admin/credentials/{instanceId}/revoke:
-    post:
-      tags: [admin-keys]
-      operationId: revokeCredential
-      summary: Revoke a managed credential and rotate its workspace version
-      description: Commits IAM device and session revocation before requesting workspace version rotation. Retries return the existing successor version. New material is issued on the existing startup or renewal reconciliation workflow.
-      x-admin-only: true
-      x-permission: iam.keys.write
-      x-step-up: true
-      parameters:
-        - { name: instanceId, in: path, required: true, schema: { type: string, format: uuid } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CredentialRevoke' }
-      responses:
-        '200':
-          description: Revoked metadata
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/CredentialMetadata' }
-        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
-        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
-        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
-        '409': { $ref: 'common.yaml#/components/responses/Conflict' }
   /admin/devices:
     get:
       tags: [device]
@@ -2532,27 +2506,16 @@ components:
           minimum: 1
           maximum: 86400
           default: 7200
-    CredentialRevoke:
-      type: object
-      additionalProperties: false
-      required: [version, confirm]
-      properties:
-        version: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
-        confirm: { type: boolean, description: Must be true to acknowledge revocation }
     CredentialMetadata:
       type: object
       additionalProperties: false
       required: [id, type, status, expiringSoon]
       properties:
         id: { type: string }
-        type: { type: string, enum: [managed, signing, service, node, keyset] }
-        status: { type: string, enum: [active, revoked, expired, next, retiring, instance_deleted] }
+        type: { type: string, enum: [signing, service, keyset] }
+        status: { type: string, enum: [active, revoked, expired, next, retiring] }
         source: { type: string }
         versionLabel: { type: string }
-        instanceDeleted: { type: boolean, description: Instance absent in workspace; status still reflects the IAM credential }
-        replacementVersion: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Authoritative workspace version scheduled for issuance }
-        instanceId: { type: string, format: uuid }
-        version: { type: integer, format: int64 }
         issuedAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
         expiringSoon: { type: boolean }
@@ -2569,7 +2532,7 @@ components:
       required: [items, serviceMetadataAvailable]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/CredentialMetadata' } }
-        serviceMetadataAvailable: { type: boolean, description: Whether service and node credential metadata is connected }
+        serviceMetadataAvailable: { type: boolean, description: Whether service credential metadata is available }
         sourceGaps: { type: array, items: { $ref: '#/components/schemas/CredentialSourceGap' } }
     DesktopDeviceReport:
       type: object
