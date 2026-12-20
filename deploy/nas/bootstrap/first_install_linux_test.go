@@ -1,29 +1,27 @@
-package policy_test
+package main
 
 import (
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Verify the platform producer no longer provisions a host agent. The Linux
 // Go CI job runs this test; Windows cannot exercise the POSIX init/render chain.
-func TestNASRenderedAgentPolicy(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("the real deployment init/render scripts require Linux/POSIX tools")
-	}
+func TestNASFirstInstallWithoutHostAgent(t *testing.T) {
 	if os.Geteuid() != 0 {
 		if os.Getenv("AURIGA_NAS_REQUIRE_ROOT_TEST") == "1" {
-			t.Fatal("required NAS producer/consumer test must run as Linux root")
+			t.Fatal("required NAS first installation test must run as Linux root")
 		}
-		t.Skip("NAS fixed uid10001 installation requires the explicit root producer/consumer CI step")
+		t.Skip("NAS fixed uid10001 installation requires the explicit root first installation CI step")
 	}
-	nasRoot, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "deploy", "nas"))
+	nasRoot, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +32,7 @@ func TestNASRenderedAgentPolicy(t *testing.T) {
 	}
 	for _, access := range []string{"domain", "ip", "proxy"} {
 		t.Run(access, func(t *testing.T) {
-			base, err := os.MkdirTemp("", "auriga-policy-")
+			base, err := os.MkdirTemp("", "auriga-first-install-")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -42,7 +40,7 @@ func TestNASRenderedAgentPolicy(t *testing.T) {
 			if err := os.Chmod(base, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			dataRoot := filepath.Join(base, "srv", "container", "auriga-policy-test")
+			dataRoot := filepath.Join(base, "srv", "container", "auriga-first-install-test")
 			if err := os.MkdirAll(dataRoot, 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -101,4 +99,26 @@ func deploymentTestEnv(nasRoot, dataRoot string) []string {
 		env = append(env, value)
 	}
 	return append(env, "NAS_ROOT="+nasRoot, "AURIGA_DATA_ROOT="+dataRoot, "NAS_ALLOW_NONROOT=0", "GOWORK=off")
+}
+
+func TestNASDoesNotProvisionManagedAgent(t *testing.T) {
+	root := ".."
+	for _, name := range []string{"docker-compose.yml", "collab-compose.yml"} {
+		raw, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct{ Services map[string]yaml.Node }
+		if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Services) == 0 {
+			t.Fatalf("invalid Compose project %s: %v", name, err)
+		}
+		_, host := doc.Services["agent"]
+		_, registry := doc.Services["registry"]
+		if host || registry || strings.Contains(string(raw), "AURIGA_AGENT_MANAGED_INSTALLATION_FILE") {
+			t.Fatalf("%s provisions a retired host service", name)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(root, "managed-identity-compose.yml")); !os.IsNotExist(err) {
+		t.Fatal("retired managed identity overlay is present")
+	}
 }

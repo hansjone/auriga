@@ -63,7 +63,7 @@ try {
       !args.some((arg) => arg.startsWith('--test-concurrency'))
         ? ['--test-concurrency=2']
         : []),
-      ...(args.length ? args : ['test/**/*.test.js', 'test/shared/*.test.mjs']),
+      ...(args.length ? args : ['test/**/*.test.js']),
     ],
     {
       cwd: fileURLToPath(source),

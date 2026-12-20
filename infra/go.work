@@ -2,7 +2,6 @@ go 1.27.3
 
 use (
 	../third_party/bifrost/core
-	./agent
 	./ai-gateway
 	./ctl
 	./edge

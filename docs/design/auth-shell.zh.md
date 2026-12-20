@@ -241,7 +241,7 @@ C构建版本化broker制品，Desktop构建放入versions/<id>/auriga/shell-aut
 
 独立安装的分发位置、helper及打包归属按第3.2.1节执行，插件动作通过IPC请求broker拉起浏览器登录页。
 
-共享云端宿主另保留 `shared/node-transport.js` 与 `shared/ports-plugin.js` 这一对有限节点通道。它仅在 Linux 读取节点挂载的固定只读池配置，经 `/var/lib/auriga/pools/<UUID>/control/shared-node.sock` 发固定 `POST /_auriga/shared-rpc/<operation>`；不接收 TCP 主机、URL、代理、内部服务 token 或身份覆盖请求头。节点按真实会话和任务权威调用 W/IAM/N，企业 outbound 在 IAM 内取本人材料并脱敏返回，raw 关闭仍可代发。AUTH-K 同时核固定请求选项、闭集操作、无 request 别名及唯一受信 provider 的路径/权限/socket 检查；只登记保留通道不能绕过这组结构断言。该通道不改变 Desktop broker 的平台业务边界，也不赋予浏览器直接调用节点的权限。
+云端 DSH 由管理台或门户进入。维护会话和门户会话分别核验入口，开启多用户后，门户成员各用自己的进程和个人目录。桌面 broker 的职责保持不变。具体边界见[普通共享设计](shared-dsh.zh.md)。
 
 ## 4. ShellAuth 本地通道契约
 

@@ -369,9 +369,9 @@ start/render 重入、network 健康探针及 `sh deploy/nas/scripts/status.sh` 
 (cd deploy/compose/bootstrap && go test -count=1 ./...)
 (cd deploy/nas/bootstrap && go test -count=1 ./... && go build -o ../bin/auriga-nas-bootstrap .)
 NAS_ALLOW_NONROOT=0 sh deploy/nas/test/run-tests.sh
-# Linux root 和已核对的本机 Docker，使用本地已加载的平台镜像 ID。
-AURIGA_MOUNT_TEST_IMAGE=sha256:<platform-image-id> sh deploy/nas/test/mount-access-real.sh
-(cd infra/agent && AURIGA_NAS_REQUIRE_ROOT_TEST=1 go test -count=1 -run '^TestNASRenderedAgentPolicy$' ./internal/policy)
+# 在 Linux root 环境中核对本机 Docker，将已加载的平台镜像 ID 设为环境变量 AURIGA_MOUNT_TEST_IMAGE。
+sh deploy/nas/test/mount-access-real.sh
+(cd deploy/nas/bootstrap && AURIGA_NAS_REQUIRE_ROOT_TEST=1 go test -count=1 -run '^TestNAS(FirstInstallWithoutHostAgent|DoesNotProvisionManagedAgent)$' .)
 (cd infra/edge && go test -count=1 ../../deploy/nas/test/nats_policy_test.go)
 ```
 
