@@ -180,7 +180,6 @@ func doctor(s state) error {
 		}
 	}
 	fmt.Println(accessCapabilities(s).DoctorLine())
-	fmt.Println(checkSharedRuntime(s).DoctorLine())
 	fmt.Println(doctorMessageNetworkLine(s))
 	fmt.Printf("doctor 结束，失败项 %d。输出不含凭据。\n", failures)
 	if failures > 0 {

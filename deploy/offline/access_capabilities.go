@@ -9,13 +9,12 @@ import (
 )
 
 type accessCapabilitiesReport struct {
-	Mode                    string
-	PortalScheme            string
-	ManagedNetworkState     string
-	ManagedNetworkReason    string
-	CollabConfigured        bool
-	SharedRuntimeConfigured bool
-	DisabledCapabilities    []string
+	Mode                 string
+	PortalScheme         string
+	ManagedNetworkState  string
+	ManagedNetworkReason string
+	CollabConfigured     bool
+	DisabledCapabilities []string
 }
 
 func accessCapabilities(s state) accessCapabilitiesReport {
@@ -53,7 +52,6 @@ func accessCapabilities(s state) accessCapabilitiesReport {
 		})
 		managedOrigin = strings.TrimSpace(envVals["AURIGA_MANAGED_PLATFORM_ORIGIN"])
 		report.CollabConfigured = pathExists(filepath.Join(s.Data, "config/collab-source"))
-		report.SharedRuntimeConfigured = pathExists(filepath.Join(s.Data, "config/shared-runtime"))
 	}
 
 	managedFilePresent := s.Data != "" && pathExists(filepath.Join(s.Data, "config/collab-runtime/platform/managed-network.json"))
@@ -87,7 +85,7 @@ func accessCapabilities(s state) accessCapabilitiesReport {
 		report.DisabledCapabilities = append(report.DisabledCapabilities, "托管网络（managed network）")
 	}
 	if !report.CollabConfigured {
-		report.DisabledCapabilities = append(report.DisabledCapabilities, "collab 消息网络", "共享模式跨成员消息（sharedMessages）")
+		report.DisabledCapabilities = append(report.DisabledCapabilities, "collab 消息网络")
 	}
 	return report
 }
@@ -149,7 +147,7 @@ func (r accessCapabilitiesReport) DoctorLine() string {
 	if len(r.DisabledCapabilities) > 0 {
 		disabled := strings.Join(r.DisabledCapabilities, "、")
 		return fmt.Sprintf(
-			"WARN 访问形态与可选能力 — mode=%s portal=%s，managedNetworkState=%s（%s）；未启用能力：%s（共享模式核心能力不依赖托管网络/HTTPS）",
+			"WARN 访问形态与可选能力 — mode=%s portal=%s，managedNetworkState=%s（%s），未启用 %s",
 			r.Mode,
 			r.PortalScheme,
 			r.ManagedNetworkState,

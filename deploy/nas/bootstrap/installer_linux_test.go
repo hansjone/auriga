@@ -45,7 +45,11 @@ func TestNASFixedInstallerAndReceipt(t *testing.T) {
 	if err := os.WriteFile(input, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Run("shared-source", func(t *testing.T) { testNASSharedSourceLifecycle(t, root, binary, input) })
+	for _, retired := range []string{"shared-runtime", "shared-replay-prepare"} {
+		if body, err := exec.Command(binary, retired, "-action", "check").CombinedOutput(); err == nil || !strings.Contains(string(body), "unexpected positional arguments") {
+			t.Fatalf("retired installer command still recognized: %s", retired)
+		}
+	}
 	t.Run("memory-budget-and-receipt", func(t *testing.T) {
 		testNASMemoryBudgetAndReceipt(t, root, binary, input, raw)
 	})

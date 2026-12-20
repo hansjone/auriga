@@ -35,7 +35,10 @@ func TestAccessCapabilities_HTTPAndIPModeWarns(t *testing.T) {
 		t.Fatalf("unexpected managed network state: %+v", r)
 	}
 	docLine := r.DoctorLine()
-	for _, want := range []string{"WARN 访问形态与可选能力", "mode=ip", "portal=http", "managedNetworkState=unconfigured", "托管网络", "collab 消息网络", "共享模式核心能力不依赖托管网络/HTTPS"} {
+	if strings.Contains(docLine, "共享模式") {
+		t.Fatal("旧共享模式提示仍出现在诊断中")
+	}
+	for _, want := range []string{"WARN 访问形态与可选能力", "mode=ip", "portal=http", "managedNetworkState=unconfigured", "托管网络", "collab 消息网络"} {
 		if !strings.Contains(docLine, want) {
 			t.Fatalf("DoctorLine %q missing %q", docLine, want)
 		}

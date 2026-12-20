@@ -19,15 +19,12 @@ for leaf in platform edge agent audit-db bifrost-audit; do printf 'FIXTURE_KEY=v
 printf '0\n' >"$TMP/export/collab.enabled"
 printf '0\n' >"$TMP/export/collab.v2"
 printf '0\n' >"$TMP/export/bifrost.enabled"
-: >"$TMP/export/shared.path"
-printf '1\n' >"$TMP/export/shared.ready"
-: >"$TMP/export/shared-ai-relay.env"
 printf '0\n' >"$TMP/export/managed.identity.enabled"
 : >"$TMP/export/collab.rotation.path"
 printf '1\n' >"$TMP/export/collab.rotation.available"
 printf '%s\n' "$AURIGA_DATA_ROOT/config/materials" >"$TMP/export/runtime.path"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
-export INSTALL_ARCHIVE="$TMP/export.tar" INSTALL_OVERRIDE="$TMP/override-path" INSTALL_SHARED_SNAPSHOT="$TMP/shared-snapshot.yml"
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
+export INSTALL_ARCHIVE="$TMP/export.tar" INSTALL_OVERRIDE="$TMP/override-path"
 unset NAS_ALLOW_NONROOT NAS_INSTALLER_ACTIVE AURIGA_NAS_BOOTSTRAP_BINARY INSTALL_EXIT INSTALL_PLATFORM INSTALL_COMPOSE_EXIT
 cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
@@ -43,7 +40,6 @@ case "$1 ${2:-}" in
     previous=''
     for arg; do
       case "$arg" in */override.yml) printf '%s\n' "$arg" >"$INSTALL_OVERRIDE"; previous=$arg ;; esac
-      case "$arg" in */shared.yml) cp "$arg" "$INSTALL_SHARED_SNAPSHOT" ;; esac
       case "$arg" in */cloud-agents.yml) cp "$arg" "$INSTALL_CLOUD_SNAPSHOT" ;; esac
     done
     if [ "${INSTALL_HOST_TEST:-0}" = 1 ]; then exit 0; fi
@@ -70,6 +66,13 @@ check() {
   if [ "$result" = "$expected" ]; then printf 'PASS %s\n' "$name"
   else printf 'FAIL %s (exit %s expected %s)\n' "$name" "$result" "$expected"; cat "$TMP/out"; fail=1; fi
 }
+if grep -q '^AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=' "$ROOT/env.example"; then
+  printf 'FAIL retired_archive_in_example\n'
+  fail=1
+fi
+printf 'AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=retired\n' >>"$TMP/container/auriga-data/stack.env"
+check retired_archive_not_required 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env'
+sed -i '/^AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=/d' "$TMP/container/auriga-data/stack.env"
 check helper_boundary 0 sh "$NAS_ROOT/scripts/installer.sh" init
 if grep -q -- '--network none --user 0:0 --cap-drop ALL' "$INSTALL_LOG" &&
    grep -q -- '--pull never' "$INSTALL_LOG" &&
@@ -164,22 +167,22 @@ printf '#!/bin/sh\nexit 0\n' >"$TMP/package/bin/auriga-nas-bootstrap"
 rm -f "$TMP/export/cloud-agents.path"
 unset INSTALL_CLOUD_SNAPSHOT AURIGA_CLOUD_AGENTS AURIGA_CLOUD_ACCESS CLOUD_FIXTURE_DIR
 printf '1\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check compose_activated_overlay 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS compose_checked_overlay_selected\n'
 else printf 'FAIL compose_checked_overlay_selected\n'; fail=1; fi
 printf '1\n' >"$TMP/export/bifrost.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check compose_bifrost_overlay 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -Eq 'collab-compose.yml -f [^ ]*/bifrost.yml config --quiet' "$INSTALL_LOG"; then printf 'PASS bifrost_overlay_after_collab\n'
 else printf 'FAIL bifrost_overlay_after_collab\n'; fail=1; fi
 printf 'invalid\n' >"$TMP/export/bifrost.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check reject_invalid_bifrost_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 # Keep Bifrost active through degraded message/identity cases.
 printf '1\n' >"$TMP/export/bifrost.enabled"
 printf '0\n' >"$TMP/export/collab.rotation.available"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check busy_rotation_core_config_available 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q '/bifrost.yml' "$INSTALL_LOG"; then printf 'PASS busy_rotation_preserves_bifrost\n'
 else printf 'FAIL busy_rotation_lost_bifrost\n'; fail=1; fi
@@ -187,78 +190,38 @@ check busy_rotation_stop_available 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_s
 check busy_rotation_message_start_refused 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose --profile collab-network up -d collab network'
 printf '1\n' >"$TMP/export/collab.rotation.available"
 printf '0\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check rejected_message_config_core_up 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
 if grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'FAIL rejected_message_config_mounted_into_core\n'; fail=1; fi
 printf '1\n' >"$TMP/export/managed.identity.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check checked_identity_survives_message_failure 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
 if grep -q -- "$NAS_ROOT/managed-identity-compose.yml" "$INSTALL_LOG" && grep -q '/bifrost.yml' "$INSTALL_LOG" && ! grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS independent_identity_overlay_selected\n'
 else printf 'FAIL independent_identity_overlay_selected\n'; fail=1; fi
 printf 'invalid\n' >"$TMP/export/managed.identity.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check reject_invalid_identity_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check reject_missing_identity_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
 printf '0\n' >"$TMP/export/managed.identity.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check rejected_message_config_stop 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose stop collab network network-broker'
 if grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS rejected_message_config_retains_stop_definitions\n'
 else printf 'FAIL rejected_message_config_lost_stop_definitions\n'; fail=1; fi
 printf 'invalid\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check reject_invalid_overlay_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env
 check reject_missing_overlay_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
-# Only the dedicated fixed replay network operations receive the internal network.
-for operation in shared-replay-provision shared-replay-verify-final; do
-  check "fixed_replay_network_$operation" 0 sh "$NAS_ROOT/scripts/installer.sh" "$operation"
-  if grep -q -- '--network auriga-nas-test_internal --user 0:0 --cap-drop ALL' "$INSTALL_LOG" && ! grep -q docker.sock "$INSTALL_LOG"; then printf 'PASS replay_network_has_no_socket\n'
-  else printf 'FAIL replay_network_boundary\n'; fail=1; fi
+# A fresh installation has only the cloud directory. A retired command
+# must be rejected before starting the helper container.
+for operation in shared-source-check shared-stage shared-project shared-status shared-replay-provision shared-replay-verify-final; do
+  : >"$INSTALL_LOG"
+  check "retired_$operation" 1 sh "$NAS_ROOT/scripts/installer.sh" "$operation"
+  if [ -s "$INSTALL_LOG" ]; then printf 'FAIL retired command started Docker\n'; fail=1; fi
 done
-check reject_replay_extra_endpoint 1 sh "$NAS_ROOT/scripts/installer.sh" shared-replay-provision nats://outside:4222
-check committed_shared_source_uses_offline_helper 0 sh "$NAS_ROOT/scripts/installer.sh" shared-source-check
-if grep -q -- '--network none --user 0:0 --cap-drop ALL' "$INSTALL_LOG" && ! grep -q docker.sock "$INSTALL_LOG"; then printf 'PASS source_check_has_no_network_or_socket\n'
-else printf 'FAIL source_check_boundary\n'; fail=1; fi
 printf '0\n' >"$TMP/export/collab.enabled"
-printf '%s' "$AURIGA_DATA_ROOT/config/shared-runtime/g-$(printf '%064d' 1)" >"$TMP/export/shared.path"
-printf '0\n' >"$TMP/export/shared.ready"
-: >"$TMP/export/shared-ai-relay.env"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
-check shared_missing_ai_dsn_refused 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
-printf 'AURIGA_AI_PG_DSN=postgres://auriga_bifrost:test@postgres:5432/bifrost?sslmode=disable\nAURIGA_AI_MIGRATION_PG_DSN=postgres://auriga_bifrost_owner:test@postgres:5432/bifrost?sslmode=disable\n' >"$TMP/export/shared-ai-relay.env"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
-check shared_closed_config_available 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
-check shared_closed_up_refused 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-check shared_service_stop_cannot_bypass_up 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up stop'
-check shared_closed_stop_available 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose stop edge'
-printf '1\n' >"$TMP/export/shared.ready"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
-check shared_ready_up_uses_overlay 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-if grep -qx '      AURIGA_GRPC_SERVER_TENANT_DELEGATES: svc:edge,svc:ai-gateway,svc:agent' "$INSTALL_SHARED_SNAPSHOT" \
-  && grep -qx '      AURIGA_GRPC_SERVER_TENANT_DELEGATES: svc:edge,svc:ai-gateway' "$ROOT/docker-compose.yml" \
-  && grep -Fq '/agent-tokens:/run/auriga-agent-token:ro' "$INSTALL_SHARED_SNAPSHOT" \
-  && grep -Fq '/platform:/etc/auriga/shared:ro' "$INSTALL_SHARED_SNAPSHOT" \
-  && grep -Fq "/shared-ai-relay.env'" "$INSTALL_SHARED_SNAPSHOT"; then
-  printf 'PASS shared_adds_only_existing_agent_delegate_and_keeps_dedicated_readonly_consumer_mount\n'
-else printf 'FAIL shared_authentication_or_mount_boundary\n'; fail=1; fi
-if grep -Eq 'bifrost.yml -f [^ ]*shared-runtime-compose.yml -f [^ ]*/shared.yml up' "$INSTALL_LOG"; then printf 'PASS shared_projection_overrides_original_edge_paths\n'
-else printf 'FAIL shared_overlay_order\n'; fail=1; fi
-printf '1\n' >"$TMP/export/collab.enabled"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
-check shared_and_collab_ready_up 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-if grep -Eq 'collab-compose.yml .*shared-runtime-compose.yml -f [^ ]*/shared.yml up' "$INSTALL_LOG" \
-  && grep -qx '      AURIGA_GRPC_SERVER_TENANT_DELEGATES: svc:edge,svc:ai-gateway,svc:agent,svc:collab' "$INSTALL_SHARED_SNAPSHOT"; then
-  printf 'PASS shared_override_preserves_collab_delegate\n'
-else printf 'FAIL shared_override_loses_collab_delegate\n'; fail=1; fi
-printf '0\n' >"$TMP/export/collab.enabled"
-printf '2\n' >"$TMP/export/shared.ready"
-: >"$TMP/export/shared.path"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
-check shared_invalid_refuses_personal_fallback 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose up -d'
-check shared_invalid_stop_available 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose stop edge'
-printf '1\n' >"$TMP/export/shared.ready"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 ln -s "$TMP/access.json" "$TMP/access-link.json"
 sed -i "s|^AURIGA_ACCESS_FILE=.*|AURIGA_ACCESS_FILE=$TMP/access-link.json|" "$AURIGA_DATA_ROOT/stack.env"
 check reject_input_symlink 1 sh "$NAS_ROOT/scripts/installer.sh" init
@@ -315,12 +278,12 @@ for operation in activate-collab-v2-verify activate-collab-v2; do
 done
 printf '1\n' >"$TMP/export/collab.enabled"
 printf '1\n' >"$TMP/export/collab.v2"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check compose_v2_overlay_selected 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q -- "$NAS_ROOT/collab-v2-compose.yml" "$INSTALL_LOG" && grep -q -- "$NAS_ROOT/collab-compose.yml" "$INSTALL_LOG"; then printf 'PASS compose_v2_overlay_selected\n'
 else printf 'FAIL compose_v2_overlay_selected\n'; fail=1; fi
 printf 'invalid\n' >"$TMP/export/collab.v2"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check reject_invalid_collab_v2_decision 1 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 # Built-in IP HTTPS/WSS proxy container boundary checks.
 : >"$AURIGA_DATA_ROOT/.auriga-initialized"
@@ -386,7 +349,7 @@ else
 fi
 chmod 0600 "$AURIGA_DATA_ROOT/stack.env"
 printf '0\n' >"$TMP/export/collab.v2"
-tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled shared.path shared.ready shared-ai-relay.env
+tar -C "$TMP/export" -cf "$TMP/export.tar" platform.env edge.env agent.env audit-db.env bifrost-audit.env collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled
 check compose_collab_tls_overlay_selected 0 sh -c '. "$NAS_ROOT/scripts/lib.sh"; load_stack_env; run_compose config --quiet'
 if grep -q -- "$NAS_ROOT/collab-tls-compose.yml" "$INSTALL_LOG"; then printf 'PASS compose_collab_tls_overlay_selected\n'
 else printf 'FAIL compose_collab_tls_overlay_selected\n'; fail=1; fi

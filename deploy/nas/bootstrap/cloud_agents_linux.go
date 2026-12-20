@@ -24,14 +24,14 @@ func nasCloudAgents(args []string, out io.Writer) error {
 	site := args[0]
 	config := filepath.Join(site, "config")
 	if !cloudAgentRoot.MatchString(site) || !strings.HasPrefix(filepath.Base(site), "auriga-") || strings.Count(site, "/") < 3 ||
-		checkNASCollabParent(site) != nil || sharedRoleDirectory(site, 0, 0755) != nil || sharedRoleDirectory(config, 0, 0755) != nil {
+		checkNASCollabParent(site) != nil || cloudRegistrationDir(site, 0, 0755) != nil || cloudRegistrationDir(config, 0, 0755) != nil {
 		return refused
 	}
-	marker, err := sharedRoleReadLeaf(filepath.Join(site, ".auriga-initialized"), 0, 0644, 16<<10)
+	marker, err := cloudRegistrationFile(filepath.Join(site, ".auriga-initialized"), 0, 0644, 16<<10)
 	if err != nil || !bytes.Contains(marker, []byte("\ndata_root="+site+"\n")) {
 		return refused
 	}
-	raw, err := sharedRoleReadLeaf(filepath.Join(config, "cloud-agents.json"), 0, 0600, 16<<10)
+	raw, err := cloudRegistrationFile(filepath.Join(config, "cloud-agents.json"), 0, 0600, 16<<10)
 	if err != nil {
 		return refused
 	}
@@ -51,7 +51,7 @@ func nasCloudAgents(args []string, out io.Writer) error {
 		strings.HasPrefix(site+"/", data+"/") || strings.HasPrefix(data+"/", site+"/") {
 		return refused
 	}
-	keys, err := sharedBasePublic(filepath.Join(config, "materials"), "identity-keys.json")
+	keys, err := cloudSigningKeys(filepath.Join(config, "materials"))
 	if err != nil || len(keys) > 16<<10 {
 		return refused
 	}

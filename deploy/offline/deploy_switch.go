@@ -59,7 +59,7 @@ var collabOverlayImageServices = map[string]string{
 // 全部解析：除主 compose 与 collab overlay 外，其余文件不得引入 AURIGA 镜像插值。
 var composeCrossCheckFiles = []string{
 	"docker-compose.yml", "oneclick-compose.yml", "resource-downgrade-compose.yml",
-	"shared-runtime-compose.yml", "managed-identity-compose.yml", "collab-compose.yml", "collab-v2-compose.yml", "collab-tls-compose.yml",
+	"managed-identity-compose.yml", "collab-compose.yml", "collab-v2-compose.yml", "collab-tls-compose.yml",
 }
 
 // edgeContainerRecreate：只换容器时重建的 edge 侧服务（跳过 panel-prepare 与 network-broker；

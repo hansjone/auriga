@@ -37,7 +37,7 @@ func (v *collabV2Input) verifyMigrationProof(r io.Reader) error {
 	const limit = 65536
 	raw, err := io.ReadAll(io.LimitReader(r, limit+1))
 	var row migrationProof
-	if err != nil || len(raw) > limit || sharedUniqueJSON(raw) != nil || json.Unmarshal(raw, &row) != nil || row.Binding != v.migrationBinding() {
+	if err != nil || len(raw) > limit || nasUniqueJSON(raw) != nil || json.Unmarshal(raw, &row) != nil || row.Binding != v.migrationBinding() {
 		return invalid
 	}
 	var authority msgnetapi.SignedRuntimeAuthority
@@ -59,7 +59,7 @@ func (v *collabV2Input) verifyMigrationProof(r io.Reader) error {
 	}
 	var encrypted msgnetapi.EncryptedPrivateKey
 	blob := []byte(row.Encrypted)
-	if sharedUniqueJSON(blob) != nil || json.Unmarshal(blob, &encrypted) != nil || len(encrypted.AdditionalProperties) != 0 || encrypted.Alg != "AES-256-GCM" || encrypted.KekId != v.Spec.KekID {
+	if nasUniqueJSON(blob) != nil || json.Unmarshal(blob, &encrypted) != nil || len(encrypted.AdditionalProperties) != 0 || encrypted.Alg != "AES-256-GCM" || encrypted.KekId != v.Spec.KekID {
 		return invalid
 	}
 	var actual msgnetapi.PrivateKeyAad

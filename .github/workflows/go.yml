@@ -103,11 +103,9 @@ jobs:
           exec > >(tee "$RUNNER_TEMP/auriga-nas-pure.log") 2>&1
           test -z "$(gofmt -l .)"
           go vet ./...
-          go test -count=1 -run '^(TestSharedMaterialsExistingKeyEncodingsAndPurposeSeparation|TestSharedMaterialsRejectMissingExtraDriftAndCrossPurposeReuse|TestSharedReplayNATSUserHasNoGlobalOrForeignPermissions|TestSharedEnterpriseProjectionUsesOnlyApprovedPublicFields|TestSharedRuntimeProjectionPreservesFullSpecAndRejectsSealedOrUnknown|TestSharedInstallationReceiptHistoryRejectsBrokenAndCommittedRollback|TestSharedInstallationClosedSourceDigestIncludesAllPrivateAndPublicLeaves|TestSharedNATSProjectionPreservesPasswordUsersAndAddsOnlyTheDedicatedAuthority|TestSharedReplayPrepareCreatesOnlyTheMissingFixedBucketAndPreservesItsIdentity|TestSharedReplayPrepareAuthorityExistsOnlyInTheSeparateConfiguration|TestSharedServiceProjectionKeepsCredentialsInTheirRequiredRoles|TestSharedMissingOutboundPolicyDeniesAllDestinationsAndPreservesApprovedAdapter|TestSharedEmptyAdapterCannotShadowLegacyUACIdentitySources)$' -json .
-          AURIGA_SHARED_NATS_FIXTURE="$RUNNER_TEMP/auriga-shared-nats-fixture" go test -count=1 -run '^TestSharedNATSProjectionPreservesPasswordUsersAndAddsOnlyTheDedicatedAuthority$' .
-          (cd ../../../infra/edge && GOWORK="$GITHUB_WORKSPACE/infra/go.work" AURIGA_SHARED_NATS_FIXTURE="$RUNNER_TEMP/auriga-shared-nats-fixture" go test -count=1 -run '^TestSharedReplayNATSServerConfigUsesOnlyDedicatedUserAndBucket$' -v .)
+          go test -count=1 -run '^TestNASUniqueJSON$' .
           go build -o "$RUNNER_TEMP/auriga-nas-bootstrap" .
-          go test -c -o "$RUNNER_TEMP/auriga-nas-shared.test" .
+          go test -c -o "$RUNNER_TEMP/auriga-nas-bootstrap.test" .
       - name: Verify NAS private metadata as root
         working-directory: deploy/nas/bootstrap
         run: |
@@ -118,8 +116,8 @@ jobs:
           trap 'sudo rm -rf -- "$root_fixture"' EXIT
           sudo install -d -m 0700 -o root -g root "$root_fixture/home" "$root_fixture/tmp"
           sudo env -i PATH=/usr/bin:/bin HOME="$root_fixture/home" TMPDIR="$root_fixture/tmp" \
-            GOMAXPROCS=2 GOMEMLIMIT=512MiB "$RUNNER_TEMP/auriga-nas-shared.test" \
-            '-test.run=^(TestSharedInstallationLinuxMetadataRejectsLinksOwnersModesAndUnknownLeaves|TestSharedInstallationEnrolledNodeBindingSurvivesRenewalAndRejectsWrongAuthority|TestNASV2RecoverUnusedSeed)$' \
+            GOMAXPROCS=2 GOMEMLIMIT=512MiB "$RUNNER_TEMP/auriga-nas-bootstrap.test" \
+            '-test.run=^(TestCloudAgentsProjection|TestNASV2RecoverUnusedSeed|TestNASRotationOfficialComposeCombination)$' \
             -test.v -test.parallel=1 -test.timeout=2m
       - name: Upload NAS installation failure logs
         if: failure()
