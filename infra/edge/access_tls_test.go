@@ -185,7 +185,7 @@ func TestAccessCombinedConnectorMTLSWithoutCookieOrIdentityLeak(t *testing.T) {
 		path := "/api/" + component + "/v1/me"
 		role, host := "portal", g.Cfg.PortalHost
 		if component == "workspace" {
-			path, role, host = "/api/workspace/v1/admin/ops/upgrades", "admin", g.Cfg.AdminHost
+			path, role, host = "/api/workspace/v1/admin/ops/inventory", "admin", g.Cfg.AdminHost
 		}
 		headers := http.Header{"Cookie": {"auriga_session=portal; auriga_admin_session=admin; auriga_portal_login_tx=tx; auriga_csrf=csrf"}, "Forwarded": {"host=forged"}, "X-Auriga-Entry-Role": {"admin"}, "X-Auriga-Tenant": {"forged"}}
 		status, body := entryRequest(t, addresses[role], "GET", path, host, headers)
