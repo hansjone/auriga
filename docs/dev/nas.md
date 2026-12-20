@@ -369,41 +369,9 @@ start/render 重入、network 健康探针及 `sh deploy/nas/scripts/status.sh` 
 (cd deploy/compose/bootstrap && go test -count=1 ./...)
 (cd deploy/nas/bootstrap && go test -count=1 ./... && go build -o ../bin/auriga-nas-bootstrap .)
 NAS_ALLOW_NONROOT=0 sh deploy/nas/test/run-tests.sh
-# Linux root 和已核对的本机 Docker，使用本地已加载的平台镜像 ID。
-AURIGA_MOUNT_TEST_IMAGE=sha256:<platform-image-id> sh deploy/nas/test/mount-access-real.sh
-(cd deploy/nas/bootstrap && AURIGA_NAS_REQUIRE_ROOT_TEST=1 go test -count=1 -run '^TestNAS(FirstInstallWithoutHostAgent|DoesNotProvisionManagedAgent)
-(cd infra/edge && go test -count=1 ../../deploy/nas/test/nats_policy_test.go)
-```
-
-真实权限和安装测试在独立 Linux root 环境运行。普通 Go 测试遇到固定 UID 要求会跳过，须另行核对 root 测试结果。真实验收须由管理台和门户进入服务，验证客户端授权、消息与登录。保留 smoke 的 `PARTIAL` 结果，直到实际浏览器验收通过。
-
-模型、外部 Key 与用量配置见 [Bifrost 中转站](../architecture/relay-bifrost.zh.md)。
-
-## 已有数据库卷接入中转站
-
-不依赖 postgres entrypoint 的首次初始化。先核验安装材料中五份 Bifrost 秘密和审核镜像，确认原 PostgreSQL 健康，然后运行 `sh scripts/upgrade-bifrost.sh`（在 NAS 发布包根目录）。它以一次性 helper 连接原库，幂等创建角色/库/schema，保留既有数据与密码，并撤销运行账号对迁移历史表的写权限。错误 owner 或特权角色立即失败，不能通过清卷绕过。再按原部署流程更新服务。原测试中转库、角色、秘密和旧发布材料不自动删除，由主控按保留证据另行批准清理。
-
-已有 LiteLLM 安装必须先显式升级材料，不能直接运行新版本的首次安装生成器。使用已审核的新 bundle（含新 bootstrap、Bifrost/operator/edge 镜像），保留原 `stack.env`、账号、实例、PG卷与旧 bundle。以下命令在新 bundle 的 `deploy-nas` 下执行，数据根仍指向原安装：
-
-先备份原 `stack.env`；将其中显式固定的 `AURIGA_NAS_BOOTSTRAP_BINARY` 更新为新 bundle 的预编译工具路径，并核对新镜像引用。旧环境里的显式工具路径优先于 bundle 默认路径，不能把旧 bootstrap 拒绝新子命令误认为材料损坏。容器安装器给独占 `/tmp` 指定 `exec`，用于固定 uid 校验子进程；只复制当前运行的公开工具到独占临时目录，不放宽原私有 bundle 或材料目录权限，结束即清理。
-
-```sh
-# status 验证原材料并显示原 bootstrap.receipt 的 SHA256，不输出秘密。
-sh scripts/materials-upgrade.sh status
-sh scripts/materials-upgrade.sh stage ORIGINAL_RECEIPT_SHA256
-sh scripts/render.sh
-sh scripts/upgrade-bifrost.sh
-# 按原公开启动流程切换，检查健康、管理员登录、成员和外部 Key 真实调用。
-sh scripts/start.sh
-sh scripts/materials-upgrade.sh commit ORIGINAL_RECEIPT_SHA256
-```
-
-`config/materials` 的原 identity、TLS、IAM及collab封存内容不改写。新材料位于独立的 `config/materials-upgrades/v-00000000000000000001`，升级收据绑定原收据与五份秘密/运行配置摘要；其中 collab 哈希只记录 stage 当时的历史快照，不固定后续激活状态。当前 collab 收据及源材料仍由 collab 自己的封存校验负责，因此可先升级 Bifrost、后激活 collab，而不重写升级收据。激活事件只追加，校验哈希链、版本和状态；已提交后禁止回退。domain、IP直连和trusted proxy均使用原访问配置与证书。渲染时先校验原封存与升级链，再将 Bifrost 代理配置合并到已核验的当前 collab edge 投影；不覆盖原 edge 配置。
-
-stage 普通失败会清理新建的待发布目录，原材料保持不变。切换或验收失败时，在 commit 前执行 `sh scripts/materials-upgrade.sh rollback ORIGINAL_RECEIPT_SHA256`，并从保留的旧 bundle/原 stack.env 恢复服务；不要使用新配方重新生成原身份。失败的升级收据和秘密保留供核查，后续 stage 复用同一批秘密并追加恢复事件。进程异常留下的未知待发布目录会失败关闭，需保留证据后人工核查，不自动清除。新建的空隔离数据库可保留，不能清卷或删除旧库、角色与秘密来“回滚”。模型主密钥不因此轮换；此命令只支持首次从旧配方增加 Bifrost，不是通用密钥轮换或网络参数修改命令。
-
-本机 Compose 对应入口是 `sh deploy/compose/scripts/upgrade-bifrost.sh`。它通过 Bash 调用固定的 `upgrade-bifrost` 生命周期操作，不接受额外参数，也不开放通用 `run`。原安装和密钥轮换安装均沿用封存项目、配方及状态门禁；轮换安装还须通过历史、安装收据和权威状态检查。先确认原 PostgreSQL 正常运行，升级 helper 不会自动启动或重建数据库。
- .)
+# 在 Linux root 环境中核对本机 Docker，将已加载的平台镜像 ID 设为环境变量 AURIGA_MOUNT_TEST_IMAGE。
+sh deploy/nas/test/mount-access-real.sh
+(cd deploy/nas/bootstrap && AURIGA_NAS_REQUIRE_ROOT_TEST=1 go test -count=1 -run '^TestNAS(FirstInstallWithoutHostAgent|DoesNotProvisionManagedAgent)$' .)
 (cd infra/edge && go test -count=1 ../../deploy/nas/test/nats_policy_test.go)
 ```
 
