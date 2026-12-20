@@ -18,6 +18,7 @@ test('full and incremental images have one independent client entry', () => {
       text,
       /ENTRYPOINT \["node", "\/opt\/fixture\/start\.mjs"\]\r?\nCMD \["cloud"\]\s*$/,
     );
+    assert.equal(text.match(/^USER .+$/gm)?.at(-1), 'USER 200000:200000');
     assert.doesNotMatch(text, /^EXPOSE\b/m);
   }
 });
@@ -25,20 +26,58 @@ test('full and incremental images have one independent client entry', () => {
 test('retired and ambiguous starts stop before reading any client state', () => {
   const main = fileURLToPath(new URL('./start.mjs', import.meta.url));
   for (const [args, mode] of [
-    [[], ''],
-    [['managed'], ''],
-    [['cloud', 'extra'], ''],
+    [[]],
+    [['managed']],
+    [['cloud', 'extra']],
+    [['cloud'], ''],
+    [['cloud'], 'connect'],
     [['cloud'], 'managed'],
     [['cloud'], 'standalone'],
   ]) {
     const run = spawnSync(process.execPath, [main, ...args], {
-      env: { AURIGA_MODE: mode },
+      env: mode === undefined ? {} : { AURIGA_MODE: mode },
       encoding: 'utf8',
     });
     assert.equal(run.status, 1);
     assert.match(run.stderr, /Expected an independent cloud client/);
     assert.doesNotMatch(run.stderr, /ENOENT|Cannot find module/);
   }
+});
+
+test('cloud with no mode hands the pinned runtime to the launcher', () => {
+  const main = new URL('./start.mjs', import.meta.url);
+  // Run the entry as written, replacing just the three image-only dependencies.
+  const preload = `
+    import { registerHooks } from "node:module";
+    const entry = ${JSON.stringify(main.href)};
+    const provided = new Map([
+      ['node:fs', 'export function readFileSync() { return "{}"; }'],
+      ['./runtime.mjs', 'export function installedRuntime() { return "pinned"; }'],
+      ['./cloud/launch.mjs', 'export function launch(value) { process.stdout.write(value); }'],
+    ]);
+    registerHooks({
+      resolve(specifier, context, next) {
+        if (context.parentURL === entry && provided.has(specifier))
+          return {
+            url: 'data:text/javascript,' + encodeURIComponent(provided.get(specifier)),
+            shortCircuit: true,
+          };
+        return next(specifier, context);
+      },
+    });
+  `;
+  const run = spawnSync(
+    process.execPath,
+    [
+      '--import',
+      'data:text/javascript,' + encodeURIComponent(preload),
+      fileURLToPath(main),
+      'cloud',
+    ],
+    { env: {}, encoding: 'utf8' },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, 'pinned');
 });
 
 const plugin = read('../../../clients/dsh-plugin/package.json');

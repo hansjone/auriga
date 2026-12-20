@@ -67,7 +67,7 @@ export async function launch(runtime) {
     !process.getuid() ||
     !uuid.test(process.env.AURIGA_INSTANCE_ID) ||
     !uuid.test(process.env.AURIGA_TENANT_ID) ||
-    process.env.AURIGA_MODE
+    process.env.AURIGA_MODE !== undefined
   )
     throw new Error('Invalid independent DSH launch');
   const home = '/home/dsh/maintenance';

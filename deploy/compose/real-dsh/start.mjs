@@ -5,7 +5,7 @@ import { launch } from './cloud/launch.mjs';
 if (
   process.argv.length !== 3 ||
   process.argv[2] !== 'cloud' ||
-  process.env.AURIGA_MODE
+  process.env.AURIGA_MODE !== undefined
 )
   throw new Error('Expected an independent cloud client');
 
