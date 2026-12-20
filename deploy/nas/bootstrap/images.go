@@ -30,7 +30,7 @@ var imageHex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var imageCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // Extra archives (database and broker) use the same
-// config/layer verification as the five NAS service archives. The caller first
+// config/layer verification as the four NAS service archives. The caller first
 // authenticates the complete offline package and loads this exact archive.
 func extraImageCommand(ctx context.Context, args []string, stdout io.Writer) error {
 	if (len(args) != 2 && len(args) != 3) || args[1] == "" || strings.HasPrefix(args[1], "-") {

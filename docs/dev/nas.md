@@ -20,7 +20,7 @@ edge 配置 `upstreams.network-submit=https://network:18443`，固定服务端�
 - trusted_proxy HTTPS：外部浏览器访问 HTTPS；前置代理到 edge 的 portal/admin 两个 socket 仍必须 TLS+mTLS，保留完整 authority。独立的代理 CA、`proxy-client` 证书与唯一 URI SAN `auriga://proxy/nas-test` 绑定代理身份，access 的规范 `peerCidrs` 再绑定真实 TCP 来源。转发头不能选择 scheme、tenant、audience。旧版「TLS在VPS终止后明文8080+X-Forwarded-*」配方应迁移，不能继续套用。
 - 容器中的 listener 按访问配置分别绑定 `0.0.0.0`，内部地址与浏览器 Origin 分开。不要将内部监听端口暴露给用户。
 
-`config/materials/access.json` 只读挂载给 edge 和平台服务，作为 issuer、team Origin 和 RP host 的共同来源。使用非默认端口时写入完整地址。将访问配置的 tenant 与实际 IAM 组织对应。combined 首装创建演示租户 `00000000-0000-0000-0000-000000000001`。应急远程登录须另行显式启用。
+`config/materials/access.json` 只读挂载给 edge 和平台服务，作为 issuer、team Origin 和 RP host 的共同来源。使用非默认端口时写入完整地址。将访问配置的 tenant 与实际 IAM 组织对应。combined 首装创建演示租户 `00000000-0000-0000-0000-000000000001`。默认允许远程应急登录。需要仅限回环访问时显式设置 `AURIGA_IAM_EMERGENCY_REMOTE_ENABLED=false`，重新渲染并使平台服务加载新配置。
 
 ## 桌面原生登录客户端
 

@@ -466,6 +466,9 @@ func loadImages(root string) (map[string]string, error) {
 	if err := readJSON(filepath.Join(root, "offline-release.json"), &r); err != nil {
 		return nil, err
 	}
+	if err := validateReleaseImages(r); err != nil {
+		return nil, err
+	}
 	// Keep the original NAS checksums in a regular-file view. Image layers are
 	// hard-linked to avoid copying multi-gigabyte archives during offline load.
 	view, err := nasView(root)

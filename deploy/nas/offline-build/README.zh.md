@@ -43,11 +43,17 @@ Web 与 Java 分别改用 node:22-bookworm 和 eclipse-temurin:25-jdk，并将�
 
 Java 重建会将已核验的官方 Node Linux 发行包解开到临时构建目录。原 Maven 插件再校验 Node 版本，按 POM 和 lock 文件运行离线 npm 安装与契约生成。
 
-把系统输入放进 rebuild-output/system/SERVICE，再从已校验的本地基镜像装配。Go 脚本默认编译全部目标，也可在 build /output 后追加程序名，例如 auriga-edge。示例中的 `edge_base` 为对应基础镜像的本地不可变 ID。
+把系统输入放入 `rebuild-output/system/SERVICE`，将 `artifacts` 设为重建输出的绝对路径。Go 脚本默认编译全部目标，也可在 `build /output` 后追加 `auriga-edge` 等程序名。先将 `edge_base` 设置为经批准的本地基础镜像完整 ID。核对该 ID，再用摘要派生的本地标签交给 BuildKit，避免构建器将裸 ID 解析成仓库名。
 
 ```sh
+set -eu
+printf '%s\n' "$edge_base" | grep -Eq '^sha256:[0-9a-f]{64}$'
+test "$(docker image inspect --format '{{.Id}}' "$edge_base")" = "$edge_base"
+edge_base_tag="auriga-local/edge-base:${edge_base#sha256:}"
+docker image tag "$edge_base" "$edge_base_tag"
+test "$(docker image inspect --format '{{.Id}}' "$edge_base_tag")" = "$edge_base"
 sh deploy/nas/offline-build/assemble-image.sh edge auriga/edge:site-rebuild \
-  "$edge_base" "$artifacts"
+  "$edge_base_tag" "$artifacts"
 docker image inspect --format '{{.Id}}' auriga/edge:site-rebuild
 ```
 

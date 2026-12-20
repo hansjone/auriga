@@ -342,9 +342,12 @@ func TestNASCollabV2RenderAndValidation(t *testing.T) {
 	}
 	writeNASConfig(base, raw, cfg, "192.0.2.138", "192.0.2.10")
 
-	if err := writeCollabV2From(out, base, v2, cfg, cfg.PortalURL()); err != nil {
+	const publicOrigin = "https://network.example.com"
+	if err := writeCollabV2From(out, base, v2, cfg, publicOrigin); err != nil {
 		t.Fatalf("writeCollabV2From failed: %v", err)
 	}
+
+	checkDeviceDiscovery(t, out, publicOrigin, v2.Spec.Realm, v2.Spec.RootKid, v2.RootPublicDER)
 
 	projectorCert, err := os.ReadFile(filepath.Join(out, "projector", "projector.crt"))
 	if err != nil {

@@ -427,7 +427,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 	}
 	var team strings.Builder
 	team.Write(platform)
-	team.WriteString("\nauriga.platform.team-token-export.enabled=true\nauriga.iam.ai-gateway-token-export.enabled=false\n")
+	team.WriteString("\nauriga.workspace.managed-network-installation-file=/etc/auriga/network/managed-network.json\nauriga.platform.team-token-export.enabled=true\nauriga.iam.ai-gateway-token-export.enabled=false\n")
 	for _, svc := range []string{"ai-gateway", "collab"} {
 		s, leaf, token, gid := gateway, "gateway.secret", "/run/auriga-network-token/gateway/service.jwt", 65533
 		if svc == "collab" {
@@ -437,6 +437,18 @@ ALTER DEFAULT PRIVILEGES FOR ROLE auriga_collab_owner IN SCHEMA collab GRANT USA
 		fmt.Fprintf(&team, "auriga.iam.internal-secret-hashes.%s=%x\nauriga.platform.team-token-export.%s.installation-secret-file=/etc/auriga/network/%s\nauriga.platform.team-token-export.%s.token-file=%s\nauriga.platform.team-token-export.%s.reader-group=%d\nauriga.platform.team-token-export.%s.installation-owner=10001\n", svc, hash, svc, leaf, svc, token, svc, gid, svc)
 	}
 	writeFile(filepath.Join(out, "network-platform", "platform.properties"), []byte(team.String()), 0600)
+	writeJSON(filepath.Join(out, "network-platform", "managed-network.json"), map[string]any{
+		"platformOrigin": publicOrigin,
+		"issuer":         publicOrigin,
+		"network": map[string]any{
+			"realm":  v.Spec.Realm,
+			"wssUrl": strings.Replace(publicOrigin, "https://", "wss://", 1) + "/net/v1/ws",
+			"roots": []map[string]string{{
+				"kid":             v.Spec.RootKid,
+				"public_key_spki": base64.RawURLEncoding.EncodeToString(v.RootPublicDER),
+			}},
+		},
+	}, 0600)
 
 	// Dedicated projector configuration and private keys (never mounted into network gateway).
 	writeFile(filepath.Join(out, "projector", "ca.crt"), caPEM, 0600)

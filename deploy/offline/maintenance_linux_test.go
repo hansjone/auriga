@@ -52,7 +52,7 @@ func TestReviewSiteSignedUpgradeAndHealthyArchiveWarning(t *testing.T) {
 		writeGateProgram(t, filepath.Join(root, "deploy-nas/bin/auriga-nas-bootstrap"), "test \"$1\" = image-extra-resolve\necho "+id+"\n")
 		extras := map[string]image{}
 		for _, name := range []string{"postgres", "nats"} {
-			entry := image{Archive: "extra-images/" + name + ".tar", Tag: "auriga/offline-" + name + ":" + version}
+			entry := image{Ref: id, Archive: "extra-images/" + name + ".tar", Tag: "auriga/offline-" + name + ":" + version}
 			if err := os.WriteFile(filepath.Join(root, entry.Archive), []byte("layer"), 0644); err != nil {
 				t.Fatal(err)
 			}
