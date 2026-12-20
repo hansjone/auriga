@@ -28,5 +28,5 @@ ENV HOME=/home/dsh DSH_TELEMETRY_DISABLED=1 DSH_TELEMETRY_MODE=DISABLED
 WORKDIR /home/dsh
 USER 200000:200000
 RUN --network=none node /opt/fixture/runtime.mjs
-EXPOSE 7860
 ENTRYPOINT ["node", "/opt/fixture/start.mjs"]
+CMD ["cloud"]

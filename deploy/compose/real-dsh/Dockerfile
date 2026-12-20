@@ -86,7 +86,7 @@ COPY --from=build /opt/auriga-dsh /opt/auriga-dsh
 COPY --from=build /opt/fixture /opt/fixture
 ENV HOME=/home/dsh DSH_TELEMETRY_DISABLED=1 DSH_TELEMETRY_MODE=DISABLED
 WORKDIR /home/dsh
-# Agent overrides this with the allocated uid >= 200000; never depend on root.
+# The independent client runs as this user in both image recipes.
 USER 200000:200000
-EXPOSE 7860
 ENTRYPOINT ["node", "/opt/fixture/start.mjs"]
+CMD ["cloud"]
