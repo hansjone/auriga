@@ -20,7 +20,7 @@ class NetworkSourceFenceTransportTest {
     var store = mock(IamStore.class);
     var network = mock(IamNetworkAuthority.class);
     var devices = mock(DeviceAccessAuthority.class);
-    var org = mock(auriga.iam.api.InstanceAiAuthorization.class);
+    var org = mock(auriga.iam.api.EffectivePermissionsProvider.class);
     var authority =
         new IamNetworkSourceAuthority(
             store,

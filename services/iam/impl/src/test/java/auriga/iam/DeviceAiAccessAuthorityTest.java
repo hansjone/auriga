@@ -6,7 +6,7 @@ import static org.mockito.Mockito.*;
 import auriga.common.context.TenantContext;
 import auriga.common.error.*;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jose.jwk.*;
@@ -22,7 +22,7 @@ class DeviceAiAccessAuthorityTest {
   final UUID tenant = UUID.randomUUID(), account = UUID.randomUUID(), device = UUID.randomUUID();
   final AdminCsrfPostgresTest.Time clock = new AdminCsrfPostgresTest.Time();
   final DeviceAccessAuthority devices = mock(DeviceAccessAuthority.class);
-  final InstanceAiAuthorization authorization = mock(InstanceAiAuthorization.class);
+  final EffectivePermissionsProvider authorization = mock(EffectivePermissionsProvider.class);
   ECKey key;
   TokenService tokens;
   DeviceAiAccessAuthority authority;
@@ -177,11 +177,15 @@ class DeviceAiAccessAuthorityTest {
     assertNull(access(sign(claims(), key, "JWT", key.getKeyID())));
     assertNull(access(sign(claims(), key, "at+jwt", "unknown")));
     assertNull(access(sign(claims(), key, "at+jwt", null)));
-    assertNull(
-        access(
-            tokens
-                .instanceAi(tenant, account, device, 1, Set.of("ai.models.invoke"))
-                .accessToken()));
+    var retired = claims();
+    retired.remove("did");
+    retired
+        .put("ptyp", "user")
+        .put("ctx", "instance")
+        .put("instanceId", device.toString())
+        .put("credentialVersion", 1);
+    retired.set("perms", Json.MAPPER.valueToTree(List.of("ai.models.invoke")));
+    assertNull(access(sign(retired)));
     assertNull(
         access(
             tokens.access(

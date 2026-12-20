@@ -750,7 +750,7 @@ class OrgCoreTest {
   }
 
   @Test
-  void instanceAiAuthorizationChecksActualMembershipAndTenant() {
+  void effectivePermissionsCheckActualMembershipAndTenant() {
     UUID owner = seedOwner();
     var resolver = new OrgPermissionResolver(svc);
     var request =

@@ -6,7 +6,7 @@ import static org.mockito.Mockito.*;
 import auriga.common.context.TenantContext;
 import auriga.common.error.*;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import auriga.iam.api.M3PermissionCatalog;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -149,7 +149,7 @@ class DeviceResourcePermissionsTest {
     UUID tenant = UUID.randomUUID();
     String account = UUID.randomUUID().toString(), device = UUID.randomUUID().toString();
     var devices = mock(DeviceAccessAuthority.class);
-    var org = mock(InstanceAiAuthorization.class);
+    var org = mock(EffectivePermissionsProvider.class);
     var authority = new IamDevicePermissionAuthority(devices, org);
     var identity =
         new DeviceAccessAuthority.Identity(

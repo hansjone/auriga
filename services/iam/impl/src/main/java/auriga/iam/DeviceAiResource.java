@@ -3,7 +3,7 @@ package auriga.iam;
 import auriga.common.error.AurigaException;
 import auriga.common.error.CommonErrors;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import java.time.Instant;
 import java.util.Set;
 import tools.jackson.databind.node.ObjectNode;
@@ -16,10 +16,12 @@ final class DeviceAiResource {
   static final String INVOKE = "auriga.connect.models.invoke";
   private final DeviceAccessAuthority devices;
   private final TokenService tokens;
-  private final InstanceAiAuthorization authorization;
+  private final EffectivePermissionsProvider authorization;
 
   DeviceAiResource(
-      DeviceAccessAuthority devices, TokenService tokens, InstanceAiAuthorization authorization) {
+      DeviceAccessAuthority devices,
+      TokenService tokens,
+      EffectivePermissionsProvider authorization) {
     this.devices = devices;
     this.tokens = tokens;
     this.authorization = authorization;

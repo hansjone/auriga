@@ -11,7 +11,7 @@ import auriga.common.error.*;
 import auriga.common.security.*;
 import auriga.contracts.iam.v1.*;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import auriga.testsupport.PostgresExtension;
 import com.nimbusds.jose.jwk.*;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -30,7 +30,7 @@ class StandardDevicePostgresTest {
   static IamStore store;
 
   /** Existing real OAuth/network fixtures now use the public standard-device registration. */
-  static InstanceAiAuthorization networkAuthorization() {
+  static EffectivePermissionsProvider networkAuthorization() {
     return request -> {
       assertFalse(
           org.springframework.transaction.support.TransactionSynchronizationManager
@@ -55,7 +55,7 @@ class StandardDevicePostgresTest {
     final SigningKeys signing = mock(SigningKeys.class);
     final SessionManager.Issued browser;
     final OAuthProvider oauth;
-    final InstanceAiAuthorization authorization = mock(InstanceAiAuthorization.class);
+    final EffectivePermissionsProvider authorization = mock(EffectivePermissionsProvider.class);
     final String sid;
     final Set<String> effective =
         new HashSet<>(

@@ -10,7 +10,7 @@ import auriga.common.events.EventPublisher;
 import auriga.common.persistence.*;
 import auriga.contracts.iam.v1.*;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import auriga.testsupport.PostgresExtension;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.jwk.*;
@@ -34,7 +34,7 @@ class DeviceAiResourcePostgresTest {
       device = UUID.randomUUID(),
       provider = UUID.randomUUID();
   final AdminCsrfPostgresTest.Time clock = new AdminCsrfPostgresTest.Time();
-  final InstanceAiAuthorization authorization = mock(InstanceAiAuthorization.class);
+  final EffectivePermissionsProvider authorization = mock(EffectivePermissionsProvider.class);
   final Set<String> effective =
       new HashSet<>(
           Set.of(
@@ -706,7 +706,9 @@ class DeviceAiResourcePostgresTest {
   }
 
   void withRpc(
-      String externalToken, InstanceAiAuthorization auth, java.util.function.Consumer<Rpc> work) {
+      String externalToken,
+      EffectivePermissionsProvider auth,
+      java.util.function.Consumer<Rpc> work) {
     var provider = new org.springframework.beans.factory.support.StaticListableBeanFactory();
     if (auth != null) provider.addBean("authorization", auth);
     var service =
@@ -717,7 +719,7 @@ class DeviceAiResourcePostgresTest {
                 tokens,
                 new IamGrpcSessions(sessions),
                 clock,
-                provider.getBeanProvider(InstanceAiAuthorization.class));
+                provider.getBeanProvider(EffectivePermissionsProvider.class));
     var settings =
         new auriga.common.security.AccessTokenSettings(
             tokens.issuer(),

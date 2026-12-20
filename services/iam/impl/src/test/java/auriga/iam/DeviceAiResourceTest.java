@@ -7,7 +7,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.jwk.*;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -44,7 +44,7 @@ class DeviceAiResourceTest {
             "https://portal.example.com",
             Map.of());
     var devices = mock(DeviceAccessAuthority.class);
-    var authorization = mock(InstanceAiAuthorization.class);
+    var authorization = mock(EffectivePermissionsProvider.class);
     when(authorization.getEffectivePermissions(any()))
         .thenReturn(
             GetEffectivePermissionsResponse.newBuilder()
@@ -131,7 +131,7 @@ class DeviceAiResourceTest {
   void onlineDenialAndControlPlaneFailureCannotReachSigner() {
     var devices = mock(DeviceAccessAuthority.class);
     var tokens = mock(TokenService.class);
-    var authorization = mock(InstanceAiAuthorization.class);
+    var authorization = mock(EffectivePermissionsProvider.class);
     var resource = new DeviceAiResource(devices, tokens, authorization);
     var client =
         new OAuthClient(

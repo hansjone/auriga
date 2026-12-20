@@ -106,7 +106,7 @@ class IamPostgresTest {
   }
 
   @Test
-  void instanceAiAccountLookupUsesTenantScopedRuntimeRls() {
+  void accountLookupUsesTenantScopedRuntimeRls() {
     UUID tenant = UUID.randomUUID(), other = UUID.randomUUID(), owner = UUID.randomUUID();
     store.tenant(
         tenant,

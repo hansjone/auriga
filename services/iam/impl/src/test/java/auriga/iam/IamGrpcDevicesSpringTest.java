@@ -36,7 +36,7 @@ class IamGrpcDevicesSpringTest {
               new IamGrpcSessions(sessions),
               java.time.Clock.systemUTC(),
               new org.springframework.beans.factory.support.StaticListableBeanFactory()
-                  .getBeanProvider(auriga.iam.api.InstanceAiAuthorization.class));
+                  .getBeanProvider(auriga.iam.api.EffectivePermissionsProvider.class));
     }
   }
 
@@ -88,7 +88,8 @@ class IamGrpcDevicesSpringTest {
                         fixture.tokens,
                         new IamGrpcSessions(sessions),
                         fixture.clock,
-                        provider.getBeanProvider(auriga.iam.api.InstanceAiAuthorization.class)))
+                        provider.getBeanProvider(
+                            auriga.iam.api.EffectivePermissionsProvider.class)))
         .run(
             context -> {
               assertNull(context.getStartupFailure());

@@ -239,7 +239,6 @@ public final class TokenService
         "invalid_audience",
         400);
     IamError.validate(uacSessionBinding == null || "device".equals(context));
-    // Instance tokens can only be issued after the dedicated internal workspace checks.
     IamError.validate(
         tenant != null
             && subject != null
@@ -288,8 +287,6 @@ public final class TokenService
   }
 
   static boolean allowedPermission(String permission, String context) {
-    if ("instance".equals(context))
-      return Set.of("ai.models.invoke", "ai.usage.read").contains(permission);
     if ("device".equals(context))
       return permission.equals("auriga.connect")
           || permission.startsWith("auriga.connect.")
@@ -380,25 +377,6 @@ public final class TokenService
     claims.set("perms", Json.MAPPER.valueToTree(List.of(DeviceAiResource.INVOKE)));
     if (uacSessionBinding != null) claims.set("uacSessionBinding", uacSessionBinding);
     return new IssuedToken(signAccess(claims), Instant.ofEpochSecond(expiry));
-  }
-
-  IssuedToken instanceAi(
-      UUID tenant, UUID owner, UUID instance, long version, Set<String> effective) {
-    IamError.validate(
-        tenant != null
-            && owner != null
-            && instance != null
-            && version >= 1
-            && version <= 9007199254740991L);
-    List<String> perms =
-        effective.stream().filter(p -> allowedPermission(p, "instance")).sorted().toList();
-    if (perms.isEmpty())
-      throw new auriga.common.error.AurigaException(auriga.common.error.CommonErrors.FORBIDDEN);
-    ObjectNode claims = base(tenant, owner.toString(), "auriga.ai-gateway", "user", "instance");
-    claims.put("instanceId", instance.toString());
-    claims.put("credentialVersion", version);
-    claims.set("perms", Json.MAPPER.valueToTree(perms));
-    return new IssuedToken(signAccess(claims), Instant.ofEpochSecond(claims.path("exp").asLong()));
   }
 
   private ObjectNode base(UUID tenant, String sub, String aud, String type, String context) {

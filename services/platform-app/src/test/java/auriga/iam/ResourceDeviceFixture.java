@@ -21,7 +21,7 @@ public final class ResourceDeviceFixture {
   private final IamStore store;
   private final SessionManager sessions;
   private final TokenService tokens;
-  private final InstanceAiAuthorization authorization;
+  private final EffectivePermissionsProvider authorization;
   private final Clock clock;
 
   public ResourceDeviceFixture(
@@ -30,7 +30,7 @@ public final class ResourceDeviceFixture {
       String issuer,
       Clock clock,
       PermissionResolver resolver,
-      InstanceAiAuthorization authorization) {
+      EffectivePermissionsProvider authorization) {
     store = new IamStore(new JdbcTemplate(source), new TenantTransactionManager(source));
     var keys = mock(SigningKeys.class);
     when(keys.current()).thenReturn(key);
@@ -89,7 +89,7 @@ public final class ResourceDeviceFixture {
                 sessions,
                 tokens,
                 oauth(tenant).standardDevices(),
-                beans.getBeanProvider(InstanceAiAuthorization.class));
+                beans.getBeanProvider(EffectivePermissionsProvider.class));
       }
 
       public boolean allowed(UUID tenant, String account, String device, String permission) {
