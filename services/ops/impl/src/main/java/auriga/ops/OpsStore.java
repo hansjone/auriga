@@ -44,14 +44,7 @@ public class OpsStore implements OpsSignals, auriga.ops.api.UacOpsAlerts {
   @Override
   public void observe(UUID tenant, String source, String subject, String severity, boolean active) {
     OpsError.require(
-        Set.of(
-                    "node_offline",
-                    "instance_failed",
-                    "upstream_failed",
-                    "credential_expiring",
-                    "disk_low",
-                    "iam_uac")
-                .contains(source)
+        Set.of("upstream_failed", "credential_expiring", "disk_low", "iam_uac").contains(source)
             && subject != null
             && !subject.isBlank()
             && subject.length() <= 160
@@ -191,24 +184,6 @@ public class OpsStore implements OpsSignals, auriga.ops.api.UacOpsAlerts {
                         "SELECT resource_tenant FROM ops.tenant_registry WHERE tenant_id=? ORDER BY resource_tenant",
                         UUID.class,
                         TenantContext.PLATFORM_TENANT)));
-  }
-
-  java.time.Instant instanceEventsSince() {
-    return TenantContext.call(
-        TenantContext.PLATFORM_TENANT,
-        () ->
-            fresh.execute(
-                status -> {
-                  jdbc.update(
-                      "INSERT INTO ops.instance_event_epoch(id,tenant_id) VALUES (?,?) ON CONFLICT(tenant_id) DO NOTHING",
-                      UuidV7.next(),
-                      TenantContext.PLATFORM_TENANT);
-                  return jdbc.queryForObject(
-                          "SELECT activated_at FROM ops.instance_event_epoch WHERE tenant_id=?",
-                          java.sql.Timestamp.class,
-                          TenantContext.PLATFORM_TENANT)
-                      .toInstant();
-                }));
   }
 
   ObjectNode deliveries(UUID id) {

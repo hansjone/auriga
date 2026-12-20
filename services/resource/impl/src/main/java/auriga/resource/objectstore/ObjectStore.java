@@ -47,6 +47,9 @@ public interface ObjectStore extends AutoCloseable {
 
   record GarbageCandidate(UUID tenant, String digest) {}
 
+  /** Tenants with a local resource directory, for retrying approved cleanup work. */
+  java.util.List<UUID> objectTenants();
+
   /** Only physical, recognized committed files older than the cutoff are candidates. */
   java.util.List<GarbageCandidate> expiredObjects(java.time.Instant cutoff);
 

@@ -29,15 +29,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @ConditionalOnExpression(
     "${auriga.platform.combined:false} && ${auriga.services.resource.enabled:false}")
 public class PlatformResourceConfiguration {
-  @Bean
-  @ConditionalOnExpression("${auriga.services.workspace.enabled:true}")
-  auriga.resource.api.ResourceWorkspace resourceWorkspace(
-      auriga.workspace.app.WorkspaceService workspace,
-      auriga.workspace.api.WorkspaceInputs inputs,
-      auriga.workspace.app.NodeEnrollment enrollment) {
-    return new PlatformResourceWorkspace(workspace, inputs, enrollment);
-  }
-
   @Bean(destroyMethod = "close")
   DataSource resourceDataSource(Environment env) {
     String url = env.getRequiredProperty("auriga.platform.resource.jdbc-url");

@@ -67,10 +67,10 @@ class OpsDeliveryTest {
     UUID t = UUID.randomUUID();
     channel(t, "critical");
     int before = sender.calls;
-    ops.observe(t, "node_offline", "node", "warning", true);
+    ops.observe(t, "upstream_failed", "node", "warning", true);
     assertFalse(delivery.processOne(t));
-    ops.observe(t, "node_offline", "node", "critical", true);
-    ops.observe(t, "node_offline", "node", "critical", true);
+    ops.observe(t, "upstream_failed", "node", "critical", true);
+    ops.observe(t, "upstream_failed", "node", "critical", true);
     assertTrue(delivery.processOne(t));
     assertFalse(delivery.processOne(t));
     assertEquals(before + 1, sender.calls);

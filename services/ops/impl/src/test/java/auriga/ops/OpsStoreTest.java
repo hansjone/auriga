@@ -40,8 +40,8 @@ class OpsStoreTest {
   @Test
   void deduplicatesAcknowledgesSilencesResolvesAndReopens() {
     var t = UUID.randomUUID();
-    ops.observe(t, "node_offline", "node-a", "critical", true);
-    ops.observe(t, "node_offline", "node-a", "critical", true);
+    ops.observe(t, "upstream_failed", "node-a", "critical", true);
+    ops.observe(t, "upstream_failed", "node-a", "critical", true);
     TenantContext.run(
         t,
         () -> {
@@ -56,8 +56,8 @@ class OpsStoreTest {
           ops.action(id, "unsilence", 60);
           assertTrue(ops.alerts().path("items").get(0).path("silenced_until").isNull());
         });
-    ops.observe(t, "node_offline", "node-a", "critical", false);
-    ops.observe(t, "node_offline", "node-a", "critical", true);
+    ops.observe(t, "upstream_failed", "node-a", "critical", false);
+    ops.observe(t, "upstream_failed", "node-a", "critical", true);
     TenantContext.run(t, () -> assertEquals(2, ops.alerts().path("items").size()));
   }
 
@@ -162,11 +162,5 @@ class OpsStoreTest {
           assertEquals("ops.not_found", e.errorCode().code());
         });
     assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM ops.alert", Integer.class));
-  }
-
-  @Test
-  void instanceEpochIsPersistedAcrossHandlerRestarts() {
-    var first = ops.instanceEventsSince();
-    assertEquals(first, ops.instanceEventsSince());
   }
 }

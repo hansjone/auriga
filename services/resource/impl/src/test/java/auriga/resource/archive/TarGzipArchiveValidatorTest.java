@@ -705,6 +705,11 @@ class TarGzipArchiveValidatorTest {
     }
 
     @Override
+    public java.util.List<java.util.UUID> objectTenants() {
+      throw new AssertionError("Validator cannot enumerate tenants");
+    }
+
+    @Override
     public java.util.List<GarbageCandidate> expiredObjects(java.time.Instant cutoff) {
       throw new AssertionError("Validator cannot collect");
     }

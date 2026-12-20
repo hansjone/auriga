@@ -21,7 +21,6 @@ class PlatformCloudDshConfigurationTest {
               "auriga.services.workspace.enabled=true",
               "auriga.services.iam.enabled=true",
               "auriga.grpc.server.enabled=true",
-              "auriga.workspace.shared-dsh.enabled=false",
               "auriga.grpc.server.tls-cert-chain=server.crt",
               "auriga.grpc.server.tls-private-key=server.key")
           .withBean(IamGrpcSessions.class, () -> mock(IamGrpcSessions.class))
@@ -32,7 +31,7 @@ class PlatformCloudDshConfigurationTest {
               "workspaceEventPublisher", EventPublisher.class, () -> mock(EventPublisher.class));
 
   @Test
-  void registersOnTheInternalMtlsListenerWithoutSharedDsh() {
+  void registersOnTheInternalMtlsListener() {
     context
         .withPropertyValues("auriga.grpc.server.tls-trust-cert-collection=ca.crt")
         .run(
