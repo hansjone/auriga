@@ -221,10 +221,7 @@ final class IamNetworkSourceAuthority {
                           NetworkAuthority.Operation.SEND, NetworkAuthority.Operation.RECEIVE);
               // Only the verified, short-lived empty handshake between two device identities.
               // Collab pins both node receive policies before storing or assigning it.
-              boolean desktopPair =
-                  operations.contains(NetworkAuthority.Operation.FIRST_CONTACT)
-                      && source.target().system() == null
-                      && target.target().system() == null;
+              boolean desktopPair = operations.contains(NetworkAuthority.Operation.FIRST_CONTACT);
               for (var operation : operations) {
                 require(
                     network.permitsDelivery(
@@ -327,13 +324,6 @@ final class IamNetworkSourceAuthority {
       IamNetworkAuthority.SourceSnapshot before) {
     store.requireTransactionReleased();
     var node = before.target().node();
-    if (before.target().system() != null) {
-      require(
-          before.target().system().bootstrap().isEmpty()
-              && network.online(before.target().system()),
-          FORBIDDEN);
-      return before.target().system().snapshot();
-    }
     var credential =
         devices.credentialSnapshot(
             TenantContext.require().toString(), node.account(), node.device());
@@ -382,12 +372,10 @@ final class IamNetworkSourceAuthority {
     var current = snapshot(c);
     require(before.equals(current), FORBIDDEN);
     var now =
-        current.target().system() != null
-            ? current.target().system().snapshot()
-            : devices.credentialSnapshot(
-                TenantContext.require().toString(),
-                current.target().node().account(),
-                current.target().node().device());
+        devices.credentialSnapshot(
+            TenantContext.require().toString(),
+            current.target().node().account(),
+            current.target().node().device());
     require(credential.equals(now), FORBIDDEN);
     return current;
   }
@@ -414,7 +402,7 @@ final class IamNetworkSourceAuthority {
         r,
         UUID.fromString(s.target().node().account()),
         UUID.fromString(s.target().node().device()),
-        UUID.fromString(s.target().sessionId()),
+        UUID.fromString(s.target().session().path("sessionId").asString()),
         deadline);
   }
 

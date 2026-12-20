@@ -63,7 +63,7 @@ public class IamAdminDevices {
   }
 
   // The current managed lineage owns the endpoint. Rotated credentials are history,
-  // not extra installations. System endpoints have no user device row at all.
+  // not extra installations.
   private static final String ENDPOINTS =
       """
       WITH endpoints AS (
@@ -87,12 +87,6 @@ public class IamAdminDevices {
         WHERE d.tenant_id=? AND d.data->>'scope' ~ '(^| )auriga[.]connect( |$)'
           AND (m.id IS NOT NULL OR (COALESCE(d.data->>'deviceType','')<>'managed'
             AND (n.node IS NOT NULL OR (d.data->>'kind'='dsh_connect' AND d.data->>'scope'='auriga.connect'))))
-        UNION ALL
-        SELECT a.tenant_id, s.endpoint_id, a.id::text, '总部 DSH', 'system', a.instance_id::text,
-               s.node, s.revoked, s.revoked, false, NULL, NULL, NULL, NULL, NULL, NULL
-        FROM iam.platform_system_network_address s
-        JOIN iam.platform_system_agent a ON a.tenant_id=s.tenant_id AND a.id=s.agent_id
-        WHERE a.tenant_id=? AND a.role='headquarters' AND s.registered AND s.endpoint_id IS NOT NULL
       )
       """;
 
@@ -122,7 +116,7 @@ public class IamAdminDevices {
                       "accountId",
                       account,
                       "memberName",
-                      "system".equals(kind) ? "总部" : member == null ? account : member,
+                      member == null ? account : member,
                       "name",
                       "managed".equals(kind) ? "Managed DSH" : name == null ? "DSH" : name,
                       "endpointType",
@@ -154,7 +148,6 @@ public class IamAdminDevices {
               }
               return row;
             },
-            tenant,
             tenant,
             id,
             id);
@@ -189,7 +182,6 @@ public class IamAdminDevices {
                             "ingress",
                             rs.getString(1));
                       },
-                      TenantContext.require(),
                       TenantContext.require());
           if (rows.size() > 10000)
             throw new auriga.common.error.AurigaException(

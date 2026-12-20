@@ -227,13 +227,10 @@ class AdminDevicesPostgresTest {
   }
 
   @Test
-  void unifiedInventoryUsesCurrentManagedLineageAndRegisteredSystemEndpoint() {
+  void unifiedInventoryUsesCurrentManagedLineage() {
     var tenant = UUID.randomUUID();
     var account = UUID.randomUUID();
     var instance = UUID.randomUUID();
-    var systemInstance = UUID.randomUUID();
-    var system = UUID.randomUUID();
-    var endpoint = UUID.randomUUID();
     var managed = UUID.randomUUID();
     var old = UUID.randomUUID();
     var second = UUID.randomUUID();
@@ -316,44 +313,11 @@ class AdminDevicesPostgresTest {
                         null);
                   }
                 }
-                jdbc.update(
-                    "INSERT INTO iam.platform_system_agent(tenant_id,id,role,runtime_session,placement_id,instance_id) VALUES (?,?,'headquarters',?,?,?)",
-                    tenant,
-                    system,
-                    UUID.randomUUID(),
-                    UUID.randomUUID(),
-                    systemInstance);
-                jdbc.update(
-                    """
-            INSERT INTO iam.platform_system_network_address(tenant_id,agent_id,node,endpoint_id,host_node,placement_epoch,placement_revision,expires_at,registered)
-            VALUES (?,?,17,?,?,1,1,now()+interval '1 hour',true)
-            """,
-                    tenant,
-                    system,
-                    endpoint,
-                    UUID.randomUUID());
-                store.insert(
-                    "network_ingress",
-                    "entry-17",
-                    Json.object(
-                        "device",
-                        endpoint.toString(),
-                        "node",
-                        "17",
-                        "serverId",
-                        "server",
-                        "clientId",
-                        "3",
-                        "account",
-                        "CLIENTS",
-                        "userNkey",
-                        "never-expose"),
-                    null);
                 return null;
               });
           assertEquals(0, devices.list(null, null).path("items").size());
           var all = devices.list(null, null, true);
-          assertEquals(4, all.path("items").size());
+          assertEquals(3, all.path("items").size());
           assertEquals(3, devices.list("alice", null, true).path("items").size());
           assertFalse(all.toString().contains("never-expose"));
           assertFalse(all.toString().contains(old.toString()));
@@ -362,17 +326,13 @@ class AdminDevicesPostgresTest {
           assertEquals(instance.toString(), cloud.path("instanceId").asString());
           assertEquals("aur1:1f.f.0", cloud.path("systemAddress").asString());
           assertFalse(devices.get(second.toString(), true).has("systemAddress"));
-          var hq = devices.get(endpoint.toString(), true);
-          assertEquals("system", hq.path("endpointType").asString());
-          assertEquals(systemInstance.toString(), hq.path("instanceId").asString());
-          assertEquals("aur1:1f.11.0", hq.path("systemAddress").asString());
           assertEquals(
               "client", devices.get(client.toString(), true).path("endpointType").asString());
           var bindings = devices.connectionBindings();
-          assertEquals(3, bindings.path("items").size());
+          assertEquals(2, bindings.path("items").size());
           assertFalse(bindings.toString().contains(old.toString()));
           assertFalse(bindings.toString().contains("never-expose"));
-          for (var id : java.util.List.of(managed, endpoint, client)) {
+          for (var id : java.util.List.of(managed, client)) {
             assertThrows(AurigaException.class, () -> devices.get(id.toString()));
             assertThrows(AurigaException.class, () -> devices.revoke(id.toString()));
           }
@@ -393,7 +353,6 @@ class AdminDevicesPostgresTest {
           assertEquals(0, devices.list(null, null, true).path("items").size());
           assertEquals(0, devices.connectionBindings().path("items").size());
           assertThrows(AurigaException.class, () -> devices.get(managed.toString(), true));
-          assertThrows(AurigaException.class, () -> devices.get(endpoint.toString(), true));
         });
   }
 }
