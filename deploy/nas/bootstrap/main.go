@@ -1,5 +1,4 @@
 // Bootstrap generates PKI and identity keys for the Auriga NAS test stack.
-// Optional formal templates consume independently approved signed runtime bundles.
 //
 //	go run . -out /path/to/config
 package main
@@ -61,12 +60,6 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && os.Args[1] == "runtime-upgrade" {
-		if err := nasRuntimeUpgrade(os.Args[2:], os.Stdout); err != nil {
-			fatalf("%v", err)
-		}
-		return
-	}
 	if len(os.Args) > 1 && os.Args[1] == "collab-tls-init" {
 		if err := nasCollabTLSInitCommand(os.Args[2:]); err != nil {
 			fatalf("%v", err)
@@ -108,19 +101,12 @@ func main() {
 	lanSubnet := flag.String("lan-subnet", "", "required disjoint LAN IPv4 prefix")
 	registryPort := flag.Int("registry-port", 15000, "host loopback registry port")
 	instanceMemory := flag.String("instance-max-memory-mb", "512", "per-instance memory limit in positive canonical decimal MiB")
-	runtimeBundle := flag.String("runtime-bundle", "", "public signed runtime bundle directory")
-	runtimeRoot := flag.String("runtime-root", "", "independently approved external runtime root protobuf")
-	runtimeImage := flag.String("runtime-image", "", "independently approved complete repo@sha256 locator")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fatalf("unexpected positional arguments")
 	}
 	maxMemoryMB, err := parseInstanceMaxMemoryMB(*instanceMemory)
 	if err != nil {
-		fatalf("%v", err)
-	}
-	runtime := runtimeInputs{*runtimeBundle, *runtimeRoot, *runtimeImage}
-	if err := runtime.validate(maxMemoryMB); err != nil {
 		fatalf("%v", err)
 	}
 	raw, cfg, err := loadNASAccess(*accessFile, *peerIP, *subnet, *registryPort)
@@ -143,24 +129,20 @@ func main() {
 	if !*validateOnly && *out == "" {
 		fatalf("-out is required")
 	}
-	if err := runAsInstaller(*out, raw, *peerIP, *subnet, *registryPort, *lanIP, *lanSubnet, maxMemoryMB, runtime, *validateOnly, browser); err != nil {
-		fatalf("%v", err)
-	}
-	verified, err := runtime.verify()
-	if err != nil {
+	if err := runAsInstaller(*out, raw, *peerIP, *subnet, *registryPort, *lanIP, *lanSubnet, maxMemoryMB, *validateOnly, browser); err != nil {
 		fatalf("%v", err)
 	}
 	if *validateOnly {
 		return
 	}
-	set := nasCompatibleNetworkMaterials(*out, runtimeMaterialSet(verified, directHTTPS))
+	set := nasCompatibleNetworkMaterials(*out, nasMaterialSet(directHTTPS))
 	guard, err := openNASMaterialGuard(*out, set)
 	if err != nil {
 		fatalf("%v", err)
 	}
 	defer guard.Close()
 	pki := filepath.Join(*out, "pki")
-	inputDigest := nasInputDigest(raw, *peerIP, *subnet, *registryPort, *lanIP, *lanSubnet, maxMemoryMB, runtime, verified, browser.Digest())
+	inputDigest := nasInputDigest(raw, *peerIP, *subnet, *registryPort, *lanIP, *lanSubnet, maxMemoryMB, browser.Digest())
 	reuse, err := materials.CheckReceipt(*out, inputDigest, set)
 	if err != nil {
 		fatalf("%v", err)
@@ -189,15 +171,6 @@ func main() {
 	}
 	mustIdentity(*out)
 	writeNASConfig(*out, raw, cfg, *peerIP, *registryPort, *lanIP, maxMemoryMB)
-	if err := writeRuntimeMaterials(*out, verified, maxMemoryMB); err != nil {
-		fatalf("%v", err)
-	}
-	if verified != nil {
-		if err := guard.pinRuntimeProof(runtimeProofDirectory(verified)); err != nil {
-			fatalf("%v", err)
-		}
-		writeRuntimePolicy(*out, runtime.image, maxMemoryMB)
-	}
 	if err := guard.Validate(false); err != nil {
 		fatalf("%v", err)
 	}
@@ -397,4 +370,17 @@ func fileExists(path string) bool {
 func fatalf(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, format+"\n", args...)
 	os.Exit(1)
+}
+
+func nasInputDigest(raw []byte, peer, subnet string, registry int, lanIP, lanSubnet string, memory int64, https ...string) string {
+	h := sha256.New()
+	_, _ = h.Write(raw)
+	_, _ = fmt.Fprintf(h, "\n%s\n%s\n%d\n%s\n%s\n%d", peer, subnet, registry, lanIP, lanSubnet, memory)
+	// Old receipts must not silently retain the pre-WSS edge configuration.
+	input := "http-or-proxy"
+	if len(https) > 0 {
+		input = https[0]
+	}
+	_, _ = fmt.Fprint(h, "\nnetwork-wss-v3-https-bifrost\n"+input)
+	return hex.EncodeToString(h.Sum(nil))
 }

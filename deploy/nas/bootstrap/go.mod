@@ -4,7 +4,6 @@ go 1.27.0
 
 require (
 	github.com/hansjone/auriga/deploy/bootstrap v0.0.0
-	github.com/hansjone/auriga/infra/agent v0.0.0
 	github.com/hansjone/auriga/infra/gen v0.0.0
 	golang.org/x/sys v0.48.0
 	google.golang.org/protobuf v1.36.11
@@ -24,5 +23,3 @@ require (
 replace github.com/hansjone/auriga/deploy/bootstrap => ../../bootstrap
 
 replace github.com/hansjone/auriga/infra/gen => ../../../infra/gen
-
-replace github.com/hansjone/auriga/infra/agent => ../../../infra/agent

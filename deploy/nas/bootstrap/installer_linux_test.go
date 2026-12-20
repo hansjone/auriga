@@ -17,7 +17,6 @@ func TestNASFixedInstallerAndReceipt(t *testing.T) {
 		t.Skip("requires Linux root for the real fixed uid boundary")
 	}
 	t.Run("executable-boundary", testNASFixedInstallerExecutableBoundary)
-	t.Run("runtime-upgrade", testNASRuntimeUpgradeLifecycle)
 	t.Run("materials-upgrade", testNASMaterialsUpgradeLifecycle)
 	root, err := os.MkdirTemp("", "auriga-nas-installer-")
 	if err != nil {
@@ -45,16 +44,13 @@ func TestNASFixedInstallerAndReceipt(t *testing.T) {
 	if err := os.WriteFile(input, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, retired := range []string{"shared-runtime", "shared-replay-prepare"} {
+	for _, retired := range []string{"shared-runtime", "shared-replay-prepare", "runtime-upgrade"} {
 		if body, err := exec.Command(binary, retired, "-action", "check").CombinedOutput(); err == nil || !strings.Contains(string(body), "unexpected positional arguments") {
 			t.Fatalf("retired installer command still recognized: %s", retired)
 		}
 	}
 	t.Run("memory-budget-and-receipt", func(t *testing.T) {
 		testNASMemoryBudgetAndReceipt(t, root, binary, input, raw)
-	})
-	t.Run("signed-runtime", func(t *testing.T) {
-		testNASSignedRuntime(t, root, binary, input)
 	})
 	invokeWithLAN := func(out, lanIP string) ([]byte, error) {
 		return exec.Command(binary, "-out", out, "-access-file", input, "-edge-peer-ip", "192.0.2.138", "-internal-subnet", "192.0.2.128/26", "-lan-ip", lanIP, "-lan-subnet", "192.0.2.0/26").CombinedOutput()

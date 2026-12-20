@@ -152,12 +152,12 @@ func nasMaterialsUpgrade(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
-	receiptRaw, err := runtimeReadLeaf(filepath.Join(generation, "upgrade.receipt"), 0600, 65536)
+	receiptRaw, err := readMaterialLeaf(filepath.Join(generation, "upgrade.receipt"), 0600, 65536)
 	if err != nil {
 		return err
 	}
 	var receipt materialsUpgradeReceipt
-	if err := runtimeDecode(receiptRaw, &receipt); err != nil {
+	if err := decodeMaterialRecord(receiptRaw, &receipt); err != nil {
 		return err
 	}
 	files, err := bifrostSourceDigest(generation)
@@ -171,12 +171,12 @@ func nasMaterialsUpgrade(args []string, stdout io.Writer) error {
 	previous := genHash
 	state := "staged"
 	for i, name := range events {
-		raw, err := runtimeReadLeaf(filepath.Join(*out, name), 0600, 65536)
+		raw, err := readMaterialLeaf(filepath.Join(*out, name), 0600, 65536)
 		if err != nil {
 			return err
 		}
 		var e materialsUpgradeEvent
-		if err := runtimeDecode(raw, &e); err != nil {
+		if err := decodeMaterialRecord(raw, &e); err != nil {
 			return err
 		}
 		if e.Version != 1 || e.Sequence != uint64(i+2) || name != fmt.Sprintf("e-%020d.json", e.Sequence) || e.Previous != previous || e.Generation != genHash {
@@ -311,12 +311,12 @@ func materialsAppend(out, name string, raw []byte) error {
 	if err = os.Remove(p); err != nil {
 		return err
 	}
-	return runtimeSyncDir(out)
+	return syncMaterialDir(out)
 }
 
 func materialsCollabDigest(base string) (string, error) {
 	path := filepath.Join(filepath.Dir(base), "collab-source", "activation.receipt")
-	raw, err := runtimeReadLeaf(path, 0600, 65536)
+	raw, err := readMaterialLeaf(path, 0600, 65536)
 	if os.IsNotExist(err) {
 		return "", nil
 	}
@@ -363,13 +363,13 @@ func stageBifrostMaterials(base, out, baseHash string) error {
 	if fresh, err := verifyNASCollabBase(base); err != nil || fresh != baseHash {
 		return fmt.Errorf("base changed while staging materials")
 	}
-	if err := runtimeSyncTree(stage); err != nil {
+	if err := syncMaterialTree(stage); err != nil {
 		return err
 	}
 	if err := os.Rename(stage, filepath.Join(out, bifrostGeneration)); err != nil {
 		return err
 	}
-	return runtimeSyncDir(out)
+	return syncMaterialDir(out)
 }
 
 func bifrostSourceDigest(dir string) (string, error) {
@@ -403,7 +403,7 @@ func bifrostSourceDigest(dir string) (string, error) {
 	}
 	h := sha256.New()
 	for _, n := range bifrostLeaves {
-		raw, err := runtimeReadLeaf(filepath.Join(dir, n), 0600, 1<<20)
+		raw, err := readMaterialLeaf(filepath.Join(dir, n), 0600, 1<<20)
 		if err != nil {
 			return "", err
 		}
@@ -440,7 +440,7 @@ func projectBifrostEdge(base, generation string, coreOnly bool) error {
 	for _, leaf := range []string{"edge.config.json", "bifrost-runtime.json"} {
 		body := raw
 		if leaf == "bifrost-runtime.json" {
-			body, err = runtimeReadLeaf(filepath.Join(generation, leaf), 0600, 1<<20)
+			body, err = readMaterialLeaf(filepath.Join(generation, leaf), 0600, 1<<20)
 			if err != nil {
 				return err
 			}
@@ -498,7 +498,7 @@ func bifrostEdgeProjection(source string) ([]byte, error) {
 func materialsProject(out, leaf string, raw []byte) error {
 	target := filepath.Join(out, leaf)
 	if _, err := os.Lstat(target); err == nil {
-		if _, err := runtimeReadLeaf(target, 0644, 1<<20); err != nil {
+		if _, err := readMaterialLeaf(target, 0644, 1<<20); err != nil {
 			return err
 		}
 	} else if !os.IsNotExist(err) {
@@ -526,5 +526,5 @@ func materialsProject(out, leaf string, raw []byte) error {
 	if err = os.Rename(p, target); err != nil {
 		return err
 	}
-	return runtimeSyncDir(out)
+	return syncMaterialDir(out)
 }

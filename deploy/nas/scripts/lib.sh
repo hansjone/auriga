@@ -351,18 +351,6 @@ compose_cmd() {
   fi
 }
 
-runtime_directory() {
-  if [ ! -e "$AURIGA_DATA_ROOT/config/runtime-source" ] && [ ! -L "$AURIGA_DATA_ROOT/config/runtime-source" ]; then
-    printf '%s' "$AURIGA_DATA_ROOT/config/materials"
-    return
-  fi
-  if [ "${AURIGA_INSTALL_MODE:-host}" = container ] && [ "${NAS_INSTALLER_ACTIVE:-}" != 1 ]; then
-    sh "$NAS_ROOT/scripts/installer.sh" runtime-path
-  else
-    "$(bootstrap_binary)" runtime-upgrade -action path -base "$AURIGA_DATA_ROOT/config/materials" -out "$AURIGA_DATA_ROOT/config/runtime-source"
-  fi
-}
-
 materials_upgrade() (
   _materials_action=$1
   _materials_expected=${2:-}
@@ -399,27 +387,6 @@ services:
   ai-relay:
     volumes:
       - '$_bifrost_yaml/bifrost-runtime.json:/etc/auriga/bifrost-runtime.json:ro'
-EOF
-}
-
-write_runtime_override() {
-  _runtime_path=$1
-  case "$_runtime_path" in
-    "$AURIGA_DATA_ROOT/config/materials") return ;;
-    "$AURIGA_DATA_ROOT/config/runtime-source/s-"*) ;;
-    *) die 'invalid privileged runtime path' ;;
-  esac
-  _runtime_yaml=$(printf '%s' "$_runtime_path" | sed -e "s/'/''/g" -e 's/\$/$$/g')
-  cat <<EOF
-services:
-  platform:
-    volumes:
-      - '$_runtime_yaml/templates:/etc/auriga/templates:ro'
-      - '$_runtime_yaml/runtime-keys:/etc/auriga/runtime-keys:ro'
-  agent:
-    volumes:
-      - '$_runtime_yaml/agent-policy.yaml:/etc/auriga/agent-policy.yaml:ro'
-      - '$_runtime_yaml/runtime-proofs:/etc/auriga/runtime-proofs:ro'
 EOF
 }
 
@@ -521,12 +488,12 @@ run_compose() (
     return
   fi
   _cc=$(compose_cmd)
-  _runtime_private=$(installer_private_dir runtime-compose)
-  trap 'rm -rf -- "$_runtime_private"' EXIT
+  _compose_private=$(installer_private_dir compose)
+  trap 'rm -rf -- "$_compose_private"' EXIT
   if cloud_agents_present && ! cloud_compose_stopping "$@"; then
     _cloud_root=$("$(bootstrap_binary)" cloud-agents "$AURIGA_DATA_ROOT") || die 'cloud agent registration rejected'
-    write_cloud_agents_override "$_cloud_root" >"$_runtime_private/cloud-agents.yml"
-    set -- -f "$_runtime_private/cloud-agents.yml" "$@"
+    write_cloud_agents_override "$_cloud_root" >"$_compose_private/cloud-agents.yml"
+    set -- -f "$_compose_private/cloud-agents.yml" "$@"
   fi
   _collab=0
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" != 1 ] && [ -f "$AURIGA_DATA_ROOT/config/collab-source/activation.receipt" ]; then
@@ -534,11 +501,9 @@ run_compose() (
   fi
   if [ -e "$AURIGA_DATA_ROOT/config/materials-upgrades" ] || [ -L "$AURIGA_DATA_ROOT/config/materials-upgrades" ]; then
     materials_upgrade check
-    write_bifrost_override 1 >"$_runtime_private/bifrost.yml"
-    set -- -f "$_runtime_private/bifrost.yml" "$@"
+    write_bifrost_override 1 >"$_compose_private/bifrost.yml"
+    set -- -f "$_compose_private/bifrost.yml" "$@"
   fi
-  _runtime=$(runtime_directory)
-  write_runtime_override "$_runtime" >"$_runtime_private/runtime.yml"
   _rotation=
   _collab_available=1
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" = 1 ]; then
@@ -556,9 +521,8 @@ run_compose() (
     printf '%s\n' 'message_network=degraded refusing message startup without a checked rotation snapshot' >&2
     return 1
   fi
-  write_collab_rotation_override "$_rotation" >"$_runtime_private/rotation.yml"
-  if [ -s "$_runtime_private/rotation.yml" ]; then set -- -f "$_runtime_private/rotation.yml" "$@"; fi
-  if [ -s "$_runtime_private/runtime.yml" ]; then set -- -f "$_runtime_private/runtime.yml" "$@"; fi
+  write_collab_rotation_override "$_rotation" >"$_compose_private/rotation.yml"
+  if [ -s "$_compose_private/rotation.yml" ]; then set -- -f "$_compose_private/rotation.yml" "$@"; fi
   if [ "${NAS_COLLAB_CONFIG_DEGRADED:-0}" != 1 ]; then
     if [ "$_collab" = 1 ]; then
       if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
@@ -634,7 +598,6 @@ EOF
   esac
   write_bifrost_override "$(cat "$_private/bifrost.enabled")" >"$_private/bifrost.yml"
   if [ -s "$_private/bifrost.yml" ]; then set -- -f "$_private/bifrost.yml" "$@"; fi
-  _runtime=$(cat "$_private/runtime.path")
   _rotation=$(cat "$_private/collab.rotation.path")
   case "$(cat "$_private/collab.rotation.available")" in
     1) ;;
@@ -646,8 +609,6 @@ EOF
   esac
   write_collab_rotation_override "$_rotation" >"$_private/rotation.yml"
   if [ -s "$_private/rotation.yml" ]; then set -- -f "$_private/rotation.yml" "$@"; fi
-  write_runtime_override "$_runtime" >"$_private/runtime.yml"
-  if [ -s "$_private/runtime.yml" ]; then set -- -f "$_private/runtime.yml" "$@"; fi
   _collab_v2=$(cat "$_private/collab.v2")
   case "$_collab_v2" in
     0|1) ;;
@@ -848,8 +809,6 @@ validate_nas_access() {
     -lan-ip "${AURIGA_EDGE_LAN_IP:?}" -lan-subnet "${AURIGA_LAN_SUBNET:?}" \
     -registry-port "${AURIGA_HOST_PUBLISH_REGISTRY:-15000}" \
     -instance-max-memory-mb "${AURIGA_INSTANCE_MAX_MEMORY_MB-512}" \
-    -runtime-bundle "${AURIGA_RUNTIME_BUNDLE-}" -runtime-root "${AURIGA_RUNTIME_ROOT-}" \
-    -runtime-image "${AURIGA_RUNTIME_IMAGE-}" \
     -https-cert-file "${AURIGA_HTTPS_CERT_FILE-}" -https-key-file "${AURIGA_HTTPS_KEY_FILE-}"
 }
 
@@ -866,8 +825,6 @@ bootstrap_nas_materials() {
     -lan-ip "${AURIGA_EDGE_LAN_IP:?}" -lan-subnet "${AURIGA_LAN_SUBNET:?}" \
     -registry-port "${AURIGA_HOST_PUBLISH_REGISTRY:-15000}" \
     -instance-max-memory-mb "${AURIGA_INSTANCE_MAX_MEMORY_MB-512}" \
-    -runtime-bundle "${AURIGA_RUNTIME_BUNDLE-}" -runtime-root "${AURIGA_RUNTIME_ROOT-}" \
-    -runtime-image "${AURIGA_RUNTIME_IMAGE-}" \
     -https-cert-file "${AURIGA_HTTPS_CERT_FILE-}" -https-key-file "${AURIGA_HTTPS_KEY_FILE-}")
 }
 

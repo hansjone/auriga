@@ -28,16 +28,6 @@ case "${1:-}" in
     [ "$_action" = path ] || set -- "$@" -operator-jar-sha256 "${AURIGA_COLLAB_OPERATOR_JAR_SHA256:-}"
     [ -z "${NAS_COLLAB_ROTATION_INPUT:-}" ] || set -- "$@" -input "$NAS_COLLAB_ROTATION_INPUT"
     exec "$(bootstrap_binary)" collab-rotation "$@" ;;
-  runtime-attach)
-    exec "$(bootstrap_binary)" runtime-upgrade -action attach \
-      -base "$AURIGA_DATA_ROOT/config/materials" -out "$AURIGA_DATA_ROOT/config/runtime-source" \
-      -bundle "${NAS_RUNTIME_UPGRADE_BUNDLE:?}" -root "${NAS_RUNTIME_UPGRADE_ROOT:?}" \
-      -image "${NAS_RUNTIME_UPGRADE_IMAGE:?}" -instance-max-memory-mb "${AURIGA_INSTANCE_MAX_MEMORY_MB-512}" ;;
-  runtime-path|runtime-stage|runtime-commit|runtime-rollback)
-    _action=${1#runtime-}
-    set -- -action "$_action" -base "$AURIGA_DATA_ROOT/config/materials" -out "$AURIGA_DATA_ROOT/config/runtime-source"
-    [ "$_action" = path ] || set -- "$@" -image "${NAS_RUNTIME_UPGRADE_IMAGE:?}" -bundle "${NAS_RUNTIME_UPGRADE_BUNDLE:?}"
-    exec "$(bootstrap_binary)" runtime-upgrade "$@" ;;
   init)
     if [ ! -e "$(marker_path)" ]; then
       # Only an empty directory or a single regular stack.env is adoptable.
@@ -163,7 +153,6 @@ case "${1:-}" in
     printf '%s\n' "$_collab" >"$_export/collab.enabled"
     printf '%s\n' "$_collab_v2" >"$_export/collab.v2"
     printf '%s\n' "$_managed_identity" >"$_export/managed.identity.enabled"
-    runtime_directory >"$_export/runtime.path"
     _bifrost=0
     if [ -e "$AURIGA_DATA_ROOT/config/materials-upgrades" ] || [ -L "$AURIGA_DATA_ROOT/config/materials-upgrades" ]; then
       materials_upgrade check >&2
@@ -176,6 +165,6 @@ case "${1:-}" in
     printf '%s' "$_rotation_available" >"$_export/collab.rotation.available"
     chmod 0600 "$_export/collab.rotation.path" "$_export/collab.rotation.available"
     tar -C "$AURIGA_DATA_ROOT/config" -cf - platform.env edge.env agent.env audit-db.env bifrost-audit.env \
-      -C "$_export" collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available runtime.path bifrost.enabled cloud-agents.path ;;
+      -C "$_export" collab.enabled collab.v2 managed.identity.enabled collab.rotation.path collab.rotation.available bifrost.enabled cloud-agents.path ;;
   *) die 'unsupported installer operation' ;;
 esac

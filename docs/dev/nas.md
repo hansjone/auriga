@@ -103,7 +103,7 @@ NodeControl 的 `7443`。别名只加在 agent 容器内，TLS 仍核对 `platfo
 然后在私有 `stack.env` 中持久设置 `AURIGA_RESOURCE_DOWNGRADE_KID`，例如
 `test-only-downgrade` 仅作占位。kid 和密钥均须与 release、revocation 各自独立。
 
-`start.sh` 与 `runtime-upgrade.sh` 通过同一个 Compose 入口读取该项。
+`start.sh` 通过 Compose 入口读取该项。
 启用时只有 platform 只读挂载该私密目录，环境中只有 kid 和容器内的密钥路径
 `/run/auriga-resource-downgrade/downgrade.pk8`。
 NAS 脚本只从安装配置文件读取该项，忽略启动进程继承的同名环境变量。将 `stack.env` 中
@@ -116,8 +116,6 @@ NAS 脚本只从安装配置文件读取该项，忽略启动进程继承的同�
 再对原数据根执行 `preflight.sh` 和 `start.sh`。后者会应用新的 agent 容器别名并重启
 agent 读取节点信任文件。启用降级签发的配方需配套使用识别 `resource-downgrade-compose.yml`
 的 bootstrap，消息启动、恢复和轮换据此校验既有容器的完整 Compose 文件列表。
-需要另行更新签名运行时的场景，继续使用
-`runtime-upgrade.sh` 和独立批准的运行时制品。
 
 对已经定点移植接线的 R9 开发栈，在原受信配方目录中合入本次 `scripts/lib.sh` 的
 签发配置读取修复，保留站点 Compose 扩展和既有 `resource-downgrade-compose.yml`。
@@ -342,52 +340,9 @@ Windows 使用该环境的 `Scripts/python.exe`；解密器在写入前移除新
 默认仅接受 `stage=complete`；失败恢复须显式 `--allow-partial`，只代表取回已建立步骤的凭据。
 测试凭据不是正式运营账号；用户自行登录后应按现有账号流程更换口令/MFA。不要把该私有文件提交或粘贴到报告。
 
-## 消费独立审核的正式运行时
+## 云端 DSH 客户端
 
-安装可选接收 [runtime-release](runtime-release.md) 的公开签发目录。operator 先通过可信发布渠道独立审核并固定公开根，
-再在 `stack.env` 同时设置下列三项；全空只准备基础栈，缺任何一项均在生成安装材料前拒绝：
-
-```sh
-AURIGA_RUNTIME_BUNDLE=/srv/container/releases/release-7
-AURIGA_RUNTIME_ROOT=/srv/container/operator-approved/root.pb
-AURIGA_RUNTIME_IMAGE=127.0.0.1:50123/auriga/dsh@sha256:<原始manifest的64位小写hex>
-```
-
-对应 bootstrap 参数为 `-runtime-bundle`、`-runtime-root`、`-runtime-image`。根必须位于 bundle 外，不能把包内根直接当作外部授权，
-不能每次安装新建一个发布根。目录和根须已由 operator 准备为固定 uid10001 可读取、祖先可遍历的公开只读材料；
-bootstrap 不修改输入的 owner/mode，不复制发布私钥。即使以 root 调用，预检与装配也通过清空补充组的固定 uid10001 子进程，
-直接调用生产 `runtimebundle.Verify`，固定目标 `linux/amd64`，要求与独立批准的完整 image 一致。
-验签、根独立性、原始 M/C、目录额外叶和链接检查均由生产导入器执行，失败不生成 PKI/安装身份。
-
-装配只使用成功 `Material` 的复制型快照，生成 `materials/templates/real-dsh.pb`、`runtime-keys/root.pb` 及
-`runtime-proofs/<signedMhex>/{manifest.json,config.json}`。模板保留 Docker-only 正式声明、real profile 的端口7860及
-`imBots=none`、`terminalSources=browser-only`，secrets 只含**本次安装**的 identity 公钥；没有发布私钥或安装凭据。
-资源请求为 CPU500m、PIDs128、disk1GiB，内存直接使用本次 `AURIGA_INSTANCE_MAX_MEMORY_MB`，不隐式提高默认512。
-启用时该值至少256MiB，以满足生产 `WorkspaceTemplates` 的形状检查；这不是 DSH 已验证的最低资源要求。
-基础栈准备模式仍接受原来的内存输入范围。
-
-上述模板、公开根、原字节 proof、三项原输入与内容摘要和预算一起封入安装 receipt。
-已有安装的后续发行使用 [NAS runtime-upgrade 命令](../../deploy/nas/README.md#已有-nas-的签名-runtime-升级)，
-在原封存源之外追加验签、反回滚记录与活动投影；不能直接变更本段的 bootstrap 输入。
-同本版本同输入重入逐字节无损复用，不旋转、补叶或修权限；变 image、bundle/root 路径或内容、预算、启用模式，以及坏/缺 receipt、
-未知模板或 proof、链接/硬链接和异常 owner/mode 均拒绝。首装中途 I/O 失败保留痕迹，不能删除 receipt 来补全旧信任，
-应保留材料诊断并使用全新安装目录。旧目录缺新增固定叶/目录时拒绝，不自动补写或迁移；保留无 runtime 的原 receipt 摘要字节语义不代表完成旧安装兼容迁移。
-
-platform 从 receipt 保护的模板和 artifact-keys 目录只读消费，并在既有 CA SPKI pin + TLS 首次 Join 中交付审核根；
-agent 只读挂载同一封存 proof 目录。镜像 policy 仅加入批准镜像的完整 repository 前缀值，并通过额外的
-`allowedImageRefs` 精确限制唯一批准的完整 `repo@sha256`；原前缀策略仍是并行必需条件，不自动放行其他仓库。
-没有添根 RPC、force 或明文 Join 旁路；激活仍执行生产当前根、持久高水位、防回滚和 Engine 身份检查。
-
-公开 bundle 只有签名声明与原 M/C，**不含镜像层，也不是完整离线安装包**。部署者应按下面顺序准备本地 registry；发布者须在材料签发前独立固定最终 `127.0.0.1:<规范端口>/<仓库>@sha256:<原M>`，NAS 与源构建机可使用相同的数字 loopback authority/repo。不能事后改已签包的 image 或放宽 operator 的精确批准策略。
-
-1. 核对 bundle 和三组件 tar 的 SHA-256，执行上面的 `load-images.sh .`，把输出的 platform/edge/agent 本地 image ID 写入 `stack.env`。在正式材料签发/审批前，确认已固定 locator 的数字 loopback 端口等于 `AURIGA_HOST_PUBLISH_REGISTRY`；本例两个值均为 `50123`，不能装好后再改已签 image。
-2. 从同一独立审核的正式材料执行 `init.sh`/bootstrap，生成封存的模板、公开根及原 M/C proof；保留 receipt。再运行 `preflight.sh`、`network-preflight.sh` 和 `render.sh`。材料验签成功本身不使镜像层就位。
-3. 只启动既有 registry，例如 `docker compose -f deploy-nas/docker-compose.yml -p auriga-nas-test --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --no-deps --no-build --pull never registry`（示例中 `deploy-nas` 是解包后的目录）。宿主须能在批准的 `127.0.0.1:50123` 通过匿名 HTTP 到达它；不开放新的公网 registry 入口。
-4. 将独立审核的含原 M/C/全部层的 OCI layout 与 ORAS 1.3.0 二进制交给 operator；核对二进制来源与 SHA-256。按 [runtime-release import-layout](runtime-release.md#linux-本地-registry-导入与真实读回) 给全套显式参数，在**全新**输出目录完成验签、快照、复制和逐对象实际读回。只有命令成功时，原仓库的 `repo@sha256:<原M>` 才获得当次可读证明。
-5. 再按现有公开流程启动其它服务并做登录、网络、资源、真实 DSH 创建与完整生命周期验收。导入不写 identity/keyring/receipt，也不代替生产 agent 启用检查。
-
-例如把已审核的 `AURIGA_RUNTIME_IMAGE` 设为 `127.0.0.1:50123/auriga/dsh@sha256:<原M的64位小写hex>`，然后将**同一完整值**给 `import-layout --allow-image`。不能重标 repository 或用 `docker save` 内部 JSON 冒充 proof；没有 public 官方根时，本机临时根也不能称为官方发行。本批不生成自动 NAS bundle 工作流，不在现场拉取镜像、登录 registry 或部署。全空模式的基础栈健康/static 检查不能启动真实 DSH 实例，
-不能宣称实例已就绪；即使成功装配了正式材料，也仍需另做真实资源、网络、登录和完整生命周期验收。
+先用新数据目录安装平台。平台的 `init` 和 `start` 不接收客户端镜像或模板。按[独立容器说明](../../deploy/offline/README-OFFLINE.md#单独运维云端-dsh-容器)逐台部署，绑定后管理员再配置插件与门户权限。换版、查看日志和回退均按实例 ID 单独执行。
 
 ## 材料与持续服务票据
 

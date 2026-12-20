@@ -17,9 +17,7 @@ import (
 
 	"github.com/hansjone/auriga/deploy/bootstrap/collab"
 	"github.com/hansjone/auriga/deploy/bootstrap/materials"
-	nodev1 "github.com/hansjone/auriga/infra/gen/auriga/node/v1"
 	"github.com/hansjone/auriga/infra/gen/deploymentconfig"
-	"google.golang.org/protobuf/proto"
 )
 
 type nasCollabReceipt struct {
@@ -261,24 +259,6 @@ func checkNASCollabBase(base string) (string, error) {
 		return "", err
 	}
 	set := nasBaseMaterialSet(base, cfg.IngressKind() == "direct" && cfg.PortalOrigin().Scheme == "https")
-	if raw, err := os.ReadFile(filepath.Join(base, "templates", "real-dsh.pb")); err == nil {
-		var spec nodev1.InstanceSpec
-		if proto.Unmarshal(raw, &spec) != nil {
-			return "", fmt.Errorf("NAS template refused")
-		}
-		digest := spec.GetDsh().GetReleaseEnvelope().GetImageDigest()
-		if len(digest) != 71 || !strings.HasPrefix(digest, "sha256:") {
-			return "", fmt.Errorf("NAS runtime proof refused")
-		}
-		if _, err := hex.DecodeString(digest[7:]); err != nil {
-			return "", err
-		}
-		proof := "runtime-proofs/" + digest[7:]
-		set.PublicFiles = append(set.PublicFiles, "templates/real-dsh.pb", "runtime-keys/root.pb", proof+"/manifest.json", proof+"/config.json")
-		set.PublicFileLimits = map[string]int64{proof + "/manifest.json": 4 << 20, proof + "/config.json": 4 << 20}
-	} else if !os.IsNotExist(err) {
-		return "", err
-	}
 	guard, err := openNASMaterialGuard(base, set)
 	if err != nil {
 		return "", err
