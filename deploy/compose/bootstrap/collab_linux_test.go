@@ -162,8 +162,8 @@ exec "$AURIGA_LIFECYCLE_TEST_BOOTSTRAP" "$@"
 	if b, e := run("ps"); e == nil {
 		t.Fatalf("status accepted missing env: %s", b)
 	}
-	if b, e := run("bootstrap-registry"); e != nil || !strings.Contains(b, "registry") {
-		t.Fatalf("bootstrap registry: %v %s", e, b)
+	if _, e := run("bootstrap-registry"); e == nil {
+		t.Fatal("retired registry command accepted")
 	}
 	if e = os.WriteFile(filepath.Join(vars, "compose.env"), []byte("COMPOSE_FILE=must-never-select.yml\n"), 0600); e != nil {
 		t.Fatal(e)
@@ -207,8 +207,7 @@ exec "$AURIGA_LIFECYCLE_TEST_BOOTSTRAP" "$@"
 		t.Fatal(e)
 	}
 	vars = filepath.Join(n1Root, "var")
-	proofs, image := runtimeProofFixture(t, "real")
-	args := []string{"-out", vars, "-access-file", access, "-edge-container", "public-test-edge", "-image", image, "-fixture", "real", "-runtime-proofs", proofs, "-real-dsh-metadata", realFixtureMetadata(t, image),
+	args := []string{"-out", vars, "-access-file", access, "-edge-container", "public-test-edge",
 		"-https-cert-file", filepath.Join(f.out, "browser-tls", "browser.crt"), "-https-key-file", filepath.Join(f.out, "browser-tls", "browser.key"), "-network-collab-file", f.input}
 	if b, e := exec.Command(f.binary, args...).CombinedOutput(); e != nil {
 		t.Fatalf("sealed N1 fixture: %v %s", e, b)
@@ -216,7 +215,7 @@ exec "$AURIGA_LIFECYCLE_TEST_BOOTSTRAP" "$@"
 	if e = os.WriteFile(filepath.Join(vars, "compose.env"), []byte("COMPOSE_FILE=must-never-select.yml\n"), 0600); e != nil {
 		t.Fatal(e)
 	}
-	for _, action := range []string{"ps", "up", "start", "stop", "bootstrap-registry"} {
+	for _, action := range []string{"ps", "up", "start", "stop"} {
 		b, e := run(action)
 		if e != nil || !strings.Contains(b, "collab-required.yml") || !strings.Contains(b, "network-collab") || !strings.Contains(b, "compose.env") {
 			t.Fatalf("enabled lifecycle %s: %v %s", action, e, b)

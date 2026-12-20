@@ -192,6 +192,23 @@ func TestManagedCASealedInstall(t *testing.T) {
 	if err != nil || !bytes.Equal(actual, source) {
 		t.Fatal("mounted CA does not equal the installer input")
 	}
+	recipe, err := os.ReadFile(filepath.Join(f.out, managedCARecipe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var services []string
+	for _, line := range strings.Split(string(recipe), "\n") {
+		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(line, ":") {
+			services = append(services, strings.TrimSuffix(strings.TrimSpace(line), ":"))
+		}
+	}
+	if strings.Join(services, ",") != "platform,collab" || bytes.Contains(recipe, []byte("AURIGA_AGENT_")) {
+		t.Fatalf("unexpected services in managed CA recipe: %v", services)
+	}
+	if bytes.Count(recipe, []byte("target: /etc/auriga/managed-ca.pem")) != 1 ||
+		!bytes.Contains(recipe, []byte("read_only: true")) || !bytes.Contains(recipe, []byte("create_host_path: false")) {
+		t.Fatal("managed CA must remain a read-only platform mount")
+	}
 	for _, file := range []string{managedCAFile, managedCARecipe} {
 		t.Run("reject-drift/"+file, func(t *testing.T) {
 			path := filepath.Join(f.out, file)

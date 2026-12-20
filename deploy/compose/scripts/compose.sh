@@ -10,14 +10,6 @@ if [ "$1" = --expected-project ]; then
   EXPECTED_PROJECT=$2; shift 2
 fi
 ARGS=(-f "$COMPOSE/docker-compose.yml")
-if [ "$1" = bootstrap-registry ]; then
-  shift; [ "$#" -eq 0 ] || exit 2
-  if [ ! -e "$VAR/compose.env" ] && [ ! -L "$VAR/compose.env" ]; then
-    [ -z "$EXPECTED_PROJECT" ] || exit 1
-    exec docker compose "${ARGS[@]}" up -d registry
-  fi
-  set -- up -d registry
-fi
 [ -f "$VAR/compose.env" ] && [ ! -L "$VAR/compose.env" ] || { echo 'missing compose installation env' >&2; exit 1; }
 BINDING="$(go -C "$COMPOSE/bootstrap" run . -print-compose-recipe -out "$VAR")"
 [[ "$BINDING" =~ ^([a-z0-9][a-z0-9_-]*)(\ managed-ca)?$ ]] || exit 1
@@ -86,7 +78,6 @@ done
 case "$1" in
   up|start|restart)
     case "$*" in
-      'up registry'|'up -d registry'|'start registry'|'restart registry') ;;
       # The fixed offline signer runs during prepare, before PG secret permissions.
       'up --no-deps --no-build --pull never --force-recreate --abort-on-container-exit --exit-code-from panel-prepare panel-prepare') ;;
       *)

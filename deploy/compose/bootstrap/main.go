@@ -1,7 +1,5 @@
-// Bootstrap generates PKI, identity keys, InstanceSpec template, and edge config for M2 compose.
-// Usage (from repo root):
-//
-//	go run ./deploy/compose/bootstrap -out deploy/compose/var -image 127.0.0.1:5000/auriga/fake-dsh@sha256:...
+// Bootstrap generates platform PKI, identity keys and edge configuration.
+// DSH deployments are independent and never modify the platform receipt.
 package main
 
 import (
@@ -24,21 +22,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/hansjone/auriga/deploy/bootstrap/materials"
 	networkdeploy "github.com/hansjone/auriga/deploy/bootstrap/network"
 	"github.com/hansjone/auriga/deploy/bootstrap/panel"
-	nodev1 "github.com/hansjone/auriga/infra/gen/auriga/node/v1"
-	"google.golang.org/protobuf/proto"
 )
 
 const iamRPCPort = 9091
-
-// A new real fixture must match the pin verified by the real-dsh build.
-// TestFixtureTemplates checks it against versions.json and the npm lock.
-const pinnedRealDSHVersion = "0.3.0-rc.3"
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "key-rotation" {
@@ -48,9 +39,6 @@ func main() {
 		return
 	}
 	out := flag.String("out", "deploy/compose/var", "output directory")
-	image := flag.String("image", "", "docker image ref repo@sha256:… for the selected DSH fixture")
-	fixture := flag.String("fixture", "fake", "DSH fixture: fake or real")
-	realDSHMetadata := flag.String("real-dsh-metadata", "", "trusted image and version from the verified real DSH build (required for first real installation)")
 	edgeContainer := flag.String("edge-container", "auriga-m2-edge", "trusted edge container identity (must match Compose project)")
 	accessFile := flag.String("access-file", "", "trusted deployment access JSON (default: disposable M2 domain recipe)")
 	httpsCert := flag.String("https-cert-file", "", "external direct HTTPS PEM certificate chain")
@@ -65,7 +53,6 @@ func main() {
 	printProject := flag.Bool("print-compose-project", false, "print only the project from verified sealed installation access")
 	printRecipe := flag.Bool("print-compose-recipe", false, "print the sealed project and optional fixed managed CA recipe tag")
 	validateOnly := flag.Bool("validate-access", false, "validate access and Compose support without writing materials")
-	proofs := flag.String("runtime-proofs", "", "isolated collected raw OCI proof root (first installation only)")
 	observer := flag.Bool("heartbeat-observer", false, "route IAM, Org and Workspace APIs through the local authenticated heartbeat observer")
 	devResourceRoute := flag.Bool("dev-resource-route", false, "seal the local development resource route to the combined HTTPS platform")
 	flag.Parse()
@@ -141,13 +128,7 @@ func main() {
 	if collab != nil && runtime.GOOS != "linux" {
 		fatalf("standalone collab activation requires Linux; use -validate-access")
 	}
-	if *fixture != "fake" && *fixture != "real" {
-		fatalf("-fixture must be fake or real")
-	}
-	if !fixtureImagePattern.MatchString(*image) || !strings.Contains(*image, "/"+*fixture+"-dsh@") {
-		fatalf("-image must use selected exact local fixture repository@sha256:digest")
-	}
-	input := sha256.Sum256(append(append([]byte{}, accessJSON...), []byte(fmt.Sprintf("\n%s\n%s\n%s\n%t\n%t\n%s", composeRecipe(access.PortalOrigin().Scheme == "https"), *image, *fixture, *observer, *accessFile != "", browser.Digest()))...))
+	input := sha256.Sum256(append(append([]byte{}, accessJSON...), []byte(fmt.Sprintf("\n%s\nplatform-only\n%t\n%t\n%s", composeRecipe(access.PortalOrigin().Scheme == "https"), *observer, *accessFile != "", browser.Digest()))...))
 	inputDigest := hex.EncodeToString(input[:])
 	if collab != nil {
 		combinedInput := sha256.Sum256(append(input[:], []byte(collab.Digest())...))
@@ -157,10 +138,9 @@ func main() {
 		inputDigest = digestBytes([]byte(inputDigest + "\nmanaged-ca-v1\n" + digestBytes(managedCA)))
 	}
 	if *devResourceRoute {
-		// Keep the input digest of every existing default recipe unchanged.
 		inputDigest = digestBytes([]byte(inputDigest + "\ndev-resource-route-v1"))
 	}
-	existing, err := preflightRuntimeInstallation(*out)
+	existing, err := preflightInstallation(*out)
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -184,35 +164,17 @@ func main() {
 		if err := writeComposeOpsKey(*out); err != nil {
 			fatalf("%v", err)
 		}
-		fmt.Printf("bootstrap ok out=%s ca_sha256=%s image=%s (existing installation)\n", *out, fp, *image)
+		fmt.Printf("bootstrap ok out=%s ca_sha256=%s (existing installation)\n", *out, fp)
 		return
 	}
 	if present, err := hasManagedCA(*out); err != nil || present {
 		fatalf("unreceipted managed CA files require a fresh installation directory")
 	}
-	if *fixture == "real" {
-		if *realDSHMetadata == "" {
-			fatalf("first real installation requires -real-dsh-metadata from the verified build; use deploy/compose/scripts/prepare.sh")
-		}
-		if err := validateRealDSHMetadata(*realDSHMetadata, *image); err != nil {
-			fatalf("%v", err)
-		}
-	}
-	manifest, config, err := loadRuntimeProofs(*proofs, *image)
-	if err != nil {
-		fatalf("%v", err)
-	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fatalf("%v", err)
 	}
 	pki := filepath.Join(*out, "pki")
-	tpl := filepath.Join(*out, "templates")
 	mustMkdir(pki, 0o755)
-	mustMkdir(tpl, 0o755)
-	mustMkdir(filepath.Join(*out, "join"), 0o755)
-	if err := prepareRuntimeRootDirectory(*out); err != nil {
-		fatalf("%v", err)
-	}
 	if err := materials.EnsureServiceCredentials(*out); err != nil {
 		fatalf("%v", err)
 	}
@@ -241,15 +203,10 @@ func main() {
 	if err := writeCollab(*out, collab, access.Issuer()); err != nil {
 		fatalf("%v", err)
 	}
-	pub, fp, _, err := readIdentityPublic(*out)
+	_, fp, _, err := readIdentityPublic(*out)
 	if err != nil {
 		fatalf("%v", err)
 	}
-	if err := installRuntimeProofs(*out, *image, manifest, config); err != nil {
-		fatalf("%v", err)
-	}
-	kid := "e2e-id-1"
-
 	writeFile(filepath.Join(*out, "access.json"), accessJSON, 0o644)
 	writeFile(filepath.Join(*out, "iam-healthcheck.sh"), []byte(iamHealthcheck()), 0o755)
 	writeJSON(filepath.Join(*out, "iam-client.json"), map[string]any{
@@ -263,53 +220,6 @@ func main() {
 		"caFile": "pki/ca.crt", "certFile": "pki/iam.crt", "keyFile": "pki/iam.key",
 		"clientCertFile": "pki/edge-iam.crt", "clientKeyFile": "pki/edge-iam.key",
 	}, 0o644)
-
-	name, version := "fake-dsh", "0.0.0-fake"
-	memoryMB := int64(512)
-	if *fixture == "real" {
-		name, version = "real-dsh", pinnedRealDSHVersion
-		memoryMB = 1024
-	}
-	spec := &nodev1.InstanceSpec{
-		Runtime: nodev1.RuntimeKind_RUNTIME_KIND_DOCKER,
-		Resources: &nodev1.Resources{
-			CpuMillis: 500,
-			MemoryMb:  memoryMB,
-			DiskGb:    1,
-			Pids:      128,
-		},
-		Dsh:     &nodev1.DshRuntime{Version: version, ArtifactId: name, Image: *image},
-		Profile: profileFor(*fixture),
-		Network: &nodev1.Network{EgressProxy: "http://auriga-egress.internal:3128"},
-		Secrets: &nodev1.Secrets{
-			IdentityKeys: []*nodev1.IdentityPublicKey{{
-				Kid:       kid,
-				Alg:       "EdDSA",
-				PublicKey: pub,
-			}},
-		},
-		Labels: map[string]string{"template": name + "-e2e"},
-	}
-	runtimeSigner, err := generateRuntimeRootSigner(*out)
-	if err != nil {
-		fatalf("%v", err)
-	}
-	if err := signRuntimeRelease(spec.Dsh, runtimeSigner, time.Now()); err != nil {
-		clear(runtimeSigner)
-		fatalf("%v", err)
-	}
-	clear(runtimeSigner)
-	raw, err := proto.Marshal(spec)
-	if err != nil {
-		fatalf("%v", err)
-	}
-	// Do not leave two eligible templates when switching fixture on a clean stack.
-	for _, old := range []string{"fake-dsh.pb", "real-dsh.pb"} {
-		if err := os.Remove(filepath.Join(tpl, old)); err != nil && !os.IsNotExist(err) {
-			fatalf("remove stale template: %v", err)
-		}
-	}
-	writeFile(filepath.Join(tpl, name+".pb"), raw, 0o644)
 
 	platformOrigin := fmt.Sprintf("https://host.docker.internal:%d", iamPort)
 	combinedOrigin := platformOrigin
@@ -328,10 +238,9 @@ func main() {
 		upstreams["resource"] = platformOrigin
 	}
 	edgeCfg := map[string]any{
-		"static":            map[string]string{"panelRoot": "/srv/auriga/panel"},
-		"accessConfigFile":  "/etc/auriga/access.json",
-		"allowLocalIngress": true,
-		"upstreams":         upstreams,
+		"static":           map[string]string{"panelRoot": "/srv/auriga/panel"},
+		"accessConfigFile": "/etc/auriga/access.json",
+		"upstreams":        upstreams,
 		"iamHop": map[string]string{
 			"certFile": "/etc/auriga/pki/edge-iam.crt", "keyFile": "/etc/auriga/pki/edge-iam.key",
 			"caFile": "/etc/auriga/pki/ca.crt", "serverName": iamServerName,
@@ -377,46 +286,10 @@ func main() {
 	}
 	writeFile(filepath.Join(*out, "access.env"), accessEnv, 0o644)
 
-	policy := map[string]any{
-		"allowedImageRepos": []string{"127.0.0.1:5000/auriga/", "localhost:5000/auriga/"},
-		"maxCPUMillis":      4000,
-		"maxMemoryMB":       4096,
-		"maxPIDs":           512,
-		"maxArtifactBytes":  64 << 20,
-	}
-	writeYAMLish(filepath.Join(*out, "agent-policy.yaml"), policy)
-
 	if err := writeIdentityManifest(*out, inputDigest); err != nil {
 		fatalf("%v", err)
 	}
-	fmt.Printf("bootstrap ok out=%s ca_sha256=%s image=%s\n", *out, fp, *image)
-}
-
-// The pinned web fixture has browser terminalController and no model-PTY/IM
-// plugins. Missing undeclared sources remain unknown in its heartbeats.
-func profileFor(fixture string) *nodev1.Profile {
-	p := &nodev1.Profile{ListenPort: 7860}
-	if fixture == "real" {
-		p.Patches = []*nodev1.ConfigPatch{
-			{Path: "plugins.auriga-dsh.imBots", ValueJson: `"none"`},
-			{Path: "plugins.auriga-dsh.terminalSources", ValueJson: `"browser-only"`},
-		}
-	}
-	return p
-}
-
-func digestOf(image string) string {
-	_, dig, _ := cut(image, "@")
-	return dig
-}
-
-func cut(s, sep string) (string, string, bool) {
-	for i := 0; i+len(sep) <= len(s); i++ {
-		if s[i:i+len(sep)] == sep {
-			return s[:i], s[i+len(sep):], true
-		}
-	}
-	return s, "", false
+	fmt.Printf("bootstrap ok out=%s ca_sha256=%s\n", *out, fp)
 }
 
 func mustCA() (*ecdsa.PrivateKey, *x509.Certificate, []byte) {
@@ -506,23 +379,6 @@ func writeJSON(path string, v any, mode os.FileMode) {
 		fatalf("%v", err)
 	}
 	writeFile(path, append(raw, '\n'), mode)
-}
-
-func writeYAMLish(path string, m map[string]any) {
-	// Minimal YAML for agent-policy (avoid extra deps).
-	var b []byte
-	b = append(b, []byte("allowedImageRepos:\n")...)
-	if prefs, ok := m["allowedImageRepos"].([]string); ok {
-		for _, p := range prefs {
-			b = append(b, []byte("  - "+p+"\n")...)
-		}
-	}
-	for _, k := range []string{"maxCPUMillis", "maxMemoryMB", "maxPIDs", "maxArtifactBytes"} {
-		if v, ok := m[k]; ok {
-			b = append(b, []byte(fmt.Sprintf("%s: %v\n", k, v))...)
-		}
-	}
-	writeFile(path, b, 0o644)
 }
 
 func mustMkdir(path string, mode os.FileMode) {

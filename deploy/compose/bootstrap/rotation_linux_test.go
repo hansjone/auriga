@@ -96,13 +96,7 @@ func rotationLinuxRecovery(t *testing.T) *rotationLinuxRecoveryFixture {
 	if err := os.Chown(state+".lock", 10002, 10002); err != nil {
 		t.Fatal(err)
 	}
-	keys, _ := os.ReadFile(filepath.Join(f.out, "iam-installation", "compose.keys"))
-	access, _ := os.ReadFile(filepath.Join(f.out, "access.env"))
-	ca, _ := os.ReadFile(filepath.Join(f.out, "ca-sha256.txt"))
-	env := append(append(append([]byte{}, keys...), []byte("AURIGA_AGENT_CA_SHA256="+strings.TrimSpace(string(ca))+"\n")...), access...)
-	if err := os.WriteFile(filepath.Join(f.out, "compose.env"), env, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeRotationFixtureEnvironment(t, f.out)
 	jar, jarBytes := filepath.Join(filepath.Dir(f.out), "fixture.jar"), []byte("injected executor fixture, never launched")
 	if err := os.WriteFile(jar, jarBytes, 0600); err != nil {
 		t.Fatal(err)
@@ -490,13 +484,7 @@ func TestRotationLinuxRootProjectionAndReadOnlyReentry(t *testing.T) {
 	if err := os.Chown(state+".lock", 10002, 10002); err != nil {
 		t.Fatal(err)
 	}
-	keys, _ := os.ReadFile(filepath.Join(f.out, "iam-installation", "compose.keys"))
-	access, _ := os.ReadFile(filepath.Join(f.out, "access.env"))
-	ca, _ := os.ReadFile(filepath.Join(f.out, "ca-sha256.txt"))
-	composeEnv := append(append(append([]byte{}, keys...), []byte("AURIGA_AGENT_CA_SHA256="+strings.TrimSpace(string(ca))+"\n")...), access...)
-	if err := os.WriteFile(filepath.Join(f.out, "compose.env"), composeEnv, 0600); err != nil {
-		t.Fatal(err)
-	}
+	writeRotationFixtureEnvironment(t, f.out)
 	jar := filepath.Join(filepath.Dir(f.out), "fixture.jar")
 	jarBytes := []byte("injected executor fixture; not a runnable Java artifact")
 	if err := os.WriteFile(jar, jarBytes, 0600); err != nil {
@@ -738,5 +726,31 @@ func TestRotationLinuxSystemAncestorsDoNotGrantOperations(t *testing.T) {
 				t.Fatalf("unprivileged or setuid operation passed the root gate: %v", err)
 			}
 		})
+	}
+}
+
+func writeRotationFixtureEnvironment(t *testing.T, out string) {
+	t.Helper()
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	owner, err := panelOwnerEnvironment(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := read("iam-installation/compose.keys")
+	env = append(env, "AURIGA_OPS_NOTIFICATION_KEY="...)
+	env = append(env, read("iam-installation/ops.key")...)
+	env = append(env, '\n')
+	env = append(env, owner...)
+	env = append(env, read("access.env")...)
+	defer clear(env)
+	if err := os.WriteFile(filepath.Join(out, "compose.env"), env, 0600); err != nil {
+		t.Fatal(err)
 	}
 }

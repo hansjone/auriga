@@ -160,7 +160,6 @@ func TestCollabProjectionAndReceipt(t *testing.T) {
 			t.Fatalf("build: %v %s", err, b)
 		}
 	}
-	proofs, image := runtimeProofFixture(t, "real")
 	out := filepath.Join(root, "installation")
 	a := customAccess("domain")
 	a.PortalOrigin.Scheme = "https"
@@ -188,7 +187,7 @@ func TestCollabProjectionAndReceipt(t *testing.T) {
 	if err := os.WriteFile(caFile, caPEM, 0644); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"-out", out, "-access-file", accessFile, "-edge-container", "public-test-edge", "-image", image, "-fixture", "real", "-runtime-proofs", proofs, "-real-dsh-metadata", realFixtureMetadata(t, image), "-https-cert-file", certFile, "-https-key-file", keyFile, "-managed-ca-file", caFile, "-network-collab-file", file}
+	args := []string{"-out", out, "-access-file", accessFile, "-edge-container", "public-test-edge", "-https-cert-file", certFile, "-https-key-file", keyFile, "-managed-ca-file", caFile, "-network-collab-file", file}
 	if runtime.GOOS != "linux" {
 		if b, e := exec.Command(binary, args...).CombinedOutput(); e == nil || !strings.Contains(string(b), "activation requires Linux") {
 			t.Fatalf("non-Linux activation accepted/wrong error: %v %s", e, b)

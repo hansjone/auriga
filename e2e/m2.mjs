@@ -1,55 +1,19 @@
 #!/usr/bin/env node
-/**
- * M2 e2e (strict): login → join → open → edge → idle reclaim → alarm wake →
- * dual-session revoke (HTTP + WebSocket). Failures print redacted step summaries.
- */
-import {
-  readFileSync,
-  writeFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  mkdtempSync,
-  rmSync,
-} from 'node:fs';
-import { dirname, join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { createHmac, randomBytes } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+// Platform E2E uses a newly installed, private CI site. Clients are deployed
+// separately with the same offline CLI as a production cloud installation.
+import { existsSync, readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { CookieJar, jarForHost } from './lib/cookie-jar.mjs';
 import {
   assertRevokeSuccess,
-  containerIsRunning,
-  edgeInstanceOk,
-  instanceReadyRunning,
-  phaseReached,
   safeSummary,
-  assertInstanceUnauthorized,
-  assertStoppedEvidence,
   assertRevocationClose,
-  assertAlarmWake,
 } from './lib/assert.mjs';
 import { openWebSocket } from './lib/ws-client.mjs';
-import { waitInstancePage } from './lib/instance-page.mjs';
 import { verifyStaticWeb } from './lib/static-web.mjs';
-import {
-  readRawHeartbeats,
-  assertRawHeartbeat,
-  assertRawQuiet,
-} from './lib/raw-heartbeat.mjs';
-import {
-  realDshPageOk,
-  identitySigner,
-  probeRealDoor,
-  assertRuntimeIsolation,
-  assertRealHealth,
-  realImageDigest,
-  assertRealRuntimeImage,
-} from './lib/real-dsh.mjs';
-
 const ACCESS_FILE = process.env.ACCESS_FILE || 'deploy/compose/var/access.json';
 const access = JSON.parse(readFileSync(ACCESS_FILE, 'utf8'));
 if (access.mode !== 'domain' || access.instances.mode !== 'subdomain')
@@ -69,37 +33,18 @@ const EDGE =
   process.env.EDGE_BASE || `http://127.0.0.1:${access.portalOrigin.port}`;
 const ADMIN_EDGE =
   process.env.ADMIN_EDGE_BASE || `http://127.0.0.1:${access.adminOrigin.port}`;
-const IAM_CLIENT_FILE =
-  process.env.IAM_CLIENT_FILE || 'deploy/compose/var/iam-client.json';
-const iamClient = JSON.parse(readFileSync(IAM_CLIENT_FILE, 'utf8'));
-const PLATFORM = process.env.PLATFORM_BASE || iamClient.baseURL;
-if (new URL(PLATFORM).protocol !== 'https:')
-  throw new Error('M2 combined backend requires authenticated HTTPS');
-const iamTLS = {
-  ca: readFileSync(join(dirname(IAM_CLIENT_FILE), iamClient.caFile)),
-  cert: readFileSync(join(dirname(IAM_CLIENT_FILE), iamClient.certFile)),
-  key: readFileSync(join(dirname(IAM_CLIENT_FILE), iamClient.keyFile)),
-  servername: iamClient.serverName,
-  rejectUnauthorized: true,
-};
 const ENROLLMENT =
   process.env.ENROLLMENT_FILE ||
   'deploy/compose/var/enrollment/emergency-enrollment.json';
-const JOIN_TOKEN_FILE =
-  process.env.JOIN_TOKEN_FILE || 'deploy/compose/var/join/token';
-const AGENT_DATA = process.env.AGENT_DATA_ROOT || '';
-const AGENT_VOLUME = process.env.AGENT_VOLUME || '';
-const IDLE_MINUTES = Number(process.env.IDLE_MINUTES || 5);
-const FIXTURE = process.env.DSH_FIXTURE || 'fake';
-if (!['fake', 'real'].includes(FIXTURE))
-  throw new Error('DSH_FIXTURE must be fake or real');
-const instancePageOk = FIXTURE === 'real' ? realDshPageOk : edgeInstanceOk;
-const WS_PATH = FIXTURE === 'real' ? '/api/remote.mux' : '/ws';
+if (
+  process.argv.length !== 3 ||
+  !['--empty', '--agents'].includes(process.argv[2])
+)
+  throw new Error('Select a fresh CI site with --empty or --agents');
+const WS_PATH = '/ws';
 const evidence = {
-  fixture: FIXTURE,
   entryTest: 'domain synthetic HTTP client (virtual Host), not an IP browser',
   status: 'failed',
-  lifecycleVerified: false,
   checks: [],
 };
 
@@ -111,8 +56,6 @@ const jars = {
 };
 const hosts = { admin: ADMIN_HOST, portal: PORTAL_HOST };
 
-/** Temp dirs created during the run (cleaned in finally). */
-const tempDirs = [];
 /** @type {Array<{ close: () => void }>} */
 const openSockets = [];
 
@@ -148,7 +91,7 @@ async function req(path, opts = {}) {
     ...(opts.headers || {}),
   };
   const method = opts.method || 'GET';
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method) && !opts.platform)
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method))
     headers.origin ??= `${u.protocol}//${host}`;
   const cookie = jar.cookieHeader({
     host,
@@ -193,7 +136,6 @@ async function req(path, opts = {}) {
         path: u.pathname + u.search,
         method,
         headers,
-        ...(opts.platform ? iamTLS : {}),
         signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
       },
       (res) => {
@@ -250,7 +192,8 @@ function pickCookie(header, name) {
 }
 
 /** Last emergency TOTP time-step consumed (replay rejected via lastCounter). */
-let lastTotpStep = -1;
+let lastTotpStep =
+  process.argv[2] === '--agents' ? Math.floor(Date.now() / 30000) : -1;
 
 function totpAt(secretB32, step, stepSec = 30) {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -367,784 +310,208 @@ async function loginEmergency(host, jar) {
   console.log('login ok cookieNames=', names.join(','));
 }
 
-async function setIdlePolicy() {
-  step(`set workspace idleMinutes=${IDLE_MINUTES}`);
-  const get = await req('/api/org/v1/admin/policies/workspace', {
-    host: ADMIN_HOST,
-    csrf: true,
-  });
-  if (get.status !== 200) fail('policy', `get ${get.status}`, get.body);
-  const etag = get.res.headers.get('etag');
-  const put = await req('/api/org/v1/admin/policies/workspace', {
-    host: ADMIN_HOST,
-    method: 'PUT',
-    csrf: true,
-    headers: etag ? { 'If-Match': etag } : {},
-    json: {
-      value: {
-        ...(get.body?.value || {}),
-        idleMinutes: IDLE_MINUTES,
-        wakeOnSchedule: true,
-        maxConcurrentStarts: 2,
-      },
-    },
-  });
-  if (put.status !== 200) fail('policy', `put ${put.status}`, put.body);
-  console.log('policy ok');
-}
+const adminPath = '/api/workspace/v1/admin/agents';
+const memberPath = '/api/workspace/v1/me/agents';
 
-async function createJoinTokenAndWaitNode() {
-  step('create join token');
-  const res = await req('/api/workspace/v1/admin/join-tokens', {
-    host: ADMIN_HOST,
-    method: 'POST',
-    csrf: true,
-    json: { name: 'e2e-node', ttlMinutes: 60 },
-  });
-  if (res.status !== 201 && res.status !== 200) {
-    fail('join-token', `status ${res.status}`, res.body);
-  }
-  const token = res.body?.token;
-  if (!token) fail('join-token', 'no token', res.body);
-  mkdirSync(join(JOIN_TOKEN_FILE, '..'), { recursive: true });
-  writeFileSync(JOIN_TOKEN_FILE, token + '\n', { mode: 0o600 });
-  console.log('join token written (value not logged)');
-
-  step('wait agent node online');
-  const deadline = Date.now() + 180_000;
-  while (Date.now() < deadline) {
-    const nodes = await req('/api/workspace/v1/admin/nodes', {
-      host: ADMIN_HOST,
-      csrf: true,
+function expectStatus(result, expected, label) {
+  if (result.status !== expected)
+    fail(label, 'expected ' + expected + ', got ' + result.status, {
+      code: result.body?.code,
     });
-    const items = nodes.body?.items || [];
-    if (items.length > 0) {
-      console.log('node online count=', items.length);
-      step('label node for the e2e template');
-      const nodeId = items[0].id;
-      const patch = await req(`/api/workspace/v1/admin/nodes/${nodeId}`, {
-        host: ADMIN_HOST,
-        method: 'PATCH',
-        csrf: true,
-        contentType: 'application/merge-patch+json',
-        json: {
-          labels: {
-            template: `${FIXTURE === 'real' ? 'real' : 'fake'}-dsh-e2e`,
-          },
-        },
-      });
-      if (patch.status !== 200)
-        fail('label-node', `status ${patch.status}`, patch.body);
-      return;
-    }
-    await sleep(3000);
-  }
-  fail('join', 'no node within 180s');
+  return result.body;
 }
 
-async function openInstance() {
-  step('open my instance (portal)');
-  await loginEmergency(PORTAL_HOST);
-  const open = await req('/api/workspace/v1/me/instance/open', {
-    host: PORTAL_HOST,
-    method: 'POST',
-    csrf: true,
-  });
-  if (open.status !== 200) fail('open', `status ${open.status}`, open.body);
-  const inst = open.body?.instance || open.body;
-  const id = inst?.id;
-  if (!id) fail('open', 'no instance id', open.body);
-  console.log('instance', id);
-  return id;
-}
-
-async function waitReady(instanceId) {
-  step(`wait ready ${instanceId}`);
-  await loginEmergency(ADMIN_HOST);
-  const deadline = Date.now() + 240_000;
-  while (Date.now() < deadline) {
-    const g = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-      csrf: true,
+async function directory(host, jar, count) {
+  const path = host === ADMIN_HOST ? adminPath : memberPath;
+  const body = expectStatus(await req(path, { host, jar }), 200, 'directory');
+  if (!Array.isArray(body?.items) || body.items.length !== count)
+    fail('directory', 'unexpected number of agents for ' + host, {
+      expected: count,
+      actual: body?.items?.length,
     });
-    const phase = String(g.body?.phase || '').toLowerCase();
-    console.log('  phase=', phase, 'ready=', g.body?.ready);
-    if (instanceReadyRunning(g.body)) return g.body;
-    await sleep(4000);
-  }
-  const nodes = await req('/api/workspace/v1/admin/nodes', {
-    host: ADMIN_HOST,
-    csrf: true,
-  });
-  console.log('nodes at timeout:', safeSummary(nodes.body, 800));
-  const inst = await req(`/api/workspace/v1/instances/${instanceId}`, {
-    host: ADMIN_HOST,
-    csrf: true,
-  });
-  console.log('instance at timeout:', safeSummary(inst.body, 800));
-  fail('ready', 'timeout');
+  return body.items;
 }
 
-/**
- * Redeem ticket into the instance jar and GET /.
- * @param {string} instanceId
- * @param {CookieJar} [portalJar]
- * @param {CookieJar} [instanceJar]
- */
-async function accessViaEdge(instanceId, portalJar, instanceJar, deadline) {
-  step('edge access instance');
-  const pJar = portalJar || jars.portal;
-  const iJar = instanceJar || jars.instance;
-  await loginEmergency(PORTAL_HOST, pJar);
-  const open = await req(`/open/${instanceId}`, {
-    host: PORTAL_HOST,
-    jar: pJar,
-    method: 'GET',
-  });
-  console.log(
-    'open status',
-    open.status,
-    'loc',
-    open.res.headers.get('location') ? '(set)' : '(none)',
-  );
-
-  const host = instanceAuthority(instanceId);
-  // Domain open-nonce → instance jar
-  iJar.absorbMatchingDomainCookies(pJar, host);
-  let loc = open.res.headers.get('location');
-  if (loc) {
-    const u = new URL(loc, EDGE);
-    const redeemHost = u.hostname.includes('.') ? u.host : host;
-    iJar.absorbMatchingDomainCookies(pJar, redeemHost);
-    const redeem = await req(u.pathname + u.search, {
-      host: redeemHost,
-      jar: iJar,
-    });
-    console.log('redeem', redeem.status);
-  }
-  try {
-    await waitInstancePage(
-      (timeoutMs) => req('/', { host, jar: iJar, timeoutMs }),
-      instancePageOk,
-      { deadline: Math.min(deadline ?? Infinity, Date.now() + 15_000) },
-    );
-  } catch (error) {
-    fail('edge-access', error.message);
-  }
-  console.log('edge access ok');
-  return { host, instanceJar: iJar, portalJar: pJar };
-}
-
-async function verifyRealHost(instanceId, instance) {
-  step('verify immutable real runtime and direct plugin door');
-  const metadata = JSON.parse(
-    readFileSync('deploy/compose/var/real-dsh.json', 'utf8'),
-  );
-  const container = `auriga-inst-${instanceId}`;
-  const inspected = spawnSync('docker', ['inspect', container], {
-    encoding: 'utf8',
-  });
-  if (inspected.status !== 0)
-    fail('real-runtime', 'cannot inspect real instance');
-  const info = JSON.parse(inspected.stdout)[0];
-  const netInspect = spawnSync(
-    'docker',
-    ['network', 'inspect', `auriga-net-${instanceId}`],
-    { encoding: 'utf8' },
-  );
-  const edgeInspect = spawnSync(
-    'docker',
-    ['inspect', `${process.env.COMPOSE_PROJECT_NAME || 'auriga-m2'}-edge`],
-    { encoding: 'utf8' },
-  );
-  if (netInspect.status !== 0 || edgeInspect.status !== 0)
+function expectMode(result, mode) {
+  if (
+    result.status !== 200 ||
+    !result.text.includes('__DSH_BOOT__') ||
+    !result.text.includes('data-mode="' + mode + '"') ||
+    (mode === 'shared' && !result.text.includes('data-network="paused"'))
+  )
     fail(
-      'real-isolation',
-      'cannot inspect actual instance network and trusted edge',
+      'agent page',
+      mode + ' unavailable or wrong worker, HTTP ' + result.status,
     );
-  const network = JSON.parse(netInspect.stdout)[0];
-  const edgeInfo = JSON.parse(edgeInspect.stdout)[0];
-  assertRuntimeIsolation(
-    info,
-    network,
-    edgeInfo,
-    instanceId,
-    access.instanceControl.dnsAlias,
-  );
-  evidence.isolation = {
-    internal: true,
-    network: network.Name,
-    members: Object.keys(network.Containers).length,
-    user: info.Config.User,
-    readOnlyRoot: true,
-    capDropAll: true,
-    noNewPrivileges: true,
-    metaReadOnly: true,
-    memoryBytes: info.HostConfig.Memory,
-    nanoCpus: info.HostConfig.NanoCpus,
-    pidsLimit: info.HostConfig.PidsLimit,
-  };
-  evidence.checks.push('actual-runtime-isolation');
-  const manifestDigest = realImageDigest(metadata);
-  const imageInspect = spawnSync(
-    'docker',
-    ['image', 'inspect', metadata.image],
-    { encoding: 'utf8' },
-  );
-  if (imageInspect.error || imageInspect.status !== 0)
-    fail('real-runtime', 'cannot inspect exact immutable real image');
-  const images = JSON.parse(imageInspect.stdout);
-  if (!Array.isArray(images) || images.length !== 1)
-    fail('real-runtime', 'exact real image inspect must return one image');
-  const proofDir = join(
-    'deploy/compose/var/runtime-proofs',
-    manifestDigest.slice('sha256:'.length),
-  );
-  const engineImageId = assertRealRuntimeImage(
-    metadata,
-    images[0],
-    info,
-    readFileSync(join(proofDir, 'manifest.json')),
-    readFileSync(join(proofDir, 'config.json')),
-  );
-  const runtime = spawnSync(
-    'docker',
-    [
-      'exec',
-      container,
-      'node',
-      '-e',
-      'const m=require("/opt/fixture/manifest.json");process.stdout.write(JSON.stringify({dshVersion:m.dshVersion,nodeVersion:process.versions.node,pluginVersion:m.pluginVersion,lockSha256:m.lockSha256}))',
-    ],
-    { encoding: 'utf8' },
-  );
-  if (runtime.status !== 0)
-    fail('real-runtime', 'real image manifest unavailable');
-  const actual = JSON.parse(runtime.stdout);
-  for (const field of [
-    'dshVersion',
-    'nodeVersion',
-    'pluginVersion',
-    'lockSha256',
-  ]) {
-    if (actual[field] !== metadata[field])
-      fail('real-runtime', `manifest mismatch: ${field}`);
-  }
-  evidence.runtime = { image: metadata.image, engineImageId, ...actual };
-  const published = info.NetworkSettings.Ports?.['7860/tcp']?.[0];
-  const ip =
-    info.NetworkSettings.Networks?.[`auriga-net-${instanceId}`]?.IPAddress;
-  const direct = published
-    ? `http://127.0.0.1:${published.HostPort}`
-    : ip
-      ? `http://${ip}:7860`
-      : '';
-  if (!direct) fail('real-runtime', 'no direct container endpoint');
-  const host = instanceAuthority(instanceId);
-  const directRequest = (path, options = {}) =>
-    req(path, {
-      base: direct,
+}
+
+function assertInstanceUnauthorized(page) {
+  if (
+    page.status !== 401 ||
+    page.body?.code !== 'common.unauthenticated' ||
+    page.text.includes('__DSH_BOOT__')
+  )
+    throw new Error('expected unauthenticated client, got ' + page.status);
+}
+
+async function action(
+  card,
+  operation,
+  payload,
+  host = ADMIN_HOST,
+  jar = jars.admin,
+) {
+  const base = host === ADMIN_HOST ? adminPath : memberPath;
+  const result = await req(base + '/' + card.instanceId + '/' + operation, {
+    host,
+    jar,
+    method: 'POST',
+    csrf: true,
+    json: { accessVersion: card.accessVersion, ...payload },
+  });
+  return expectStatus(result, 200, operation);
+}
+
+async function openAgent(card, source, sourceJar, jar, mode) {
+  const opened = await action(card, 'open', {}, source, sourceJar);
+  const target = new URL(opened.exchangeUrl);
+  const route = target.hostname.split('.')[0];
+  const host = instanceAuthority(route);
+  if (
+    !/^ffffa7[\da-f-]{30}$/.test(route) ||
+    target.host !== host ||
+    target.protocol !== edgeUrl().protocol ||
+    target.pathname !== '/_auriga/cloud-ticket' ||
+    target.username ||
+    target.password ||
+    target.search ||
+    target.hash ||
+    !opened.ticket
+  )
+    fail('ticket', 'invalid client exchange destination');
+  const exchange = () =>
+    req(target.pathname, {
       host,
-      jar: new CookieJar(),
-      method: options.method,
-      headers: options.identity ? { 'Auriga-Identity': options.identity } : {},
+      jar,
+      headers: { origin: target.protocol + '//' + source },
+      method: 'POST',
+      json: { ticket: opened.ticket },
+      timeoutMs: 45_000,
     });
-  const signer = identitySigner({
-    keysFile: 'deploy/compose/var/identity-signing-keys.json',
-    instanceId,
-    ownerId: instance.ownerId,
-    tenantId: instance.tenantId,
-  });
-  const doorStartedAt = Date.now();
-  evidence.door = await probeRealDoor(
-    directRequest,
-    signer,
-    actual.pluginVersion,
-  );
-  evidence.checks.push('direct-real-door-and-health');
+  expectStatus(await exchange(), 204, 'exchange');
+  expectMode(await req('/', { host, jar }), mode);
+  const replay = expectStatus(await exchange(), 403, 'ticket replay');
+  if (replay?.code !== 'common.forbidden')
+    fail('ticket', 'unexpected rejection on second exchange');
+  expectMode(await req('/', { host, jar }), mode);
+  return { route, host, jar };
+}
 
-  const rawFile = process.env.RAW_HEARTBEAT_FILE;
-  const raw = (window) => readRawHeartbeats(rawFile, instanceId, window);
-  // Settle the successful signed door request before opening the quiet window.
-  // Otherwise its delayed real heartbeat would be mistaken for health activity.
-  const settleDeadline = Date.now() + 90_000;
-  let initialRaw;
-  let initialProblem;
-  while (Date.now() < settleDeadline) {
-    const last = raw().at(-1);
-    const projected = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-    });
-    if (
-      last &&
-      Date.parse(last.activity?.lastInteractionAt) >= doorStartedAt - 1000 &&
-      Date.parse(projected.body?.lastActivityAt) >=
-        Date.parse(last.activity.lastInteractionAt)
-    ) {
-      try {
-        assertRawHeartbeat(last, actual);
-        initialRaw = last;
-        break;
-      } catch (error) {
-        initialProblem = error.message;
-      }
-    }
-    await sleep(1000);
-  }
-  if (!initialRaw)
+async function verifyDirectory() {
+  await loginEmergency(ADMIN_HOST);
+  await loginEmergency(PORTAL_HOST);
+  const me = expectStatus(
+    await req('/api/iam/v1/me', { host: PORTAL_HOST }),
+    200,
+    'portal profile',
+  );
+  const admin = expectStatus(
+    await req('/api/iam/v1/me', { host: ADMIN_HOST }),
+    200,
+    'admin profile',
+  );
+  if (
+    !me.account?.id ||
+    me.session?.audience !== 'portal' ||
+    me.account.id !== admin.account?.id ||
+    admin.session?.audience !== 'admin'
+  )
     fail(
-      'real-raw-heartbeat',
-      `signed door interaction never settled as a healthy idle actual heartbeat: ${initialProblem || 'no matching request'}`,
+      'audience',
+      'expected one account with distinct admin and portal sessions',
     );
-
-  const quietWindow = async (label, interactionAt) => {
-    const start = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-    });
-    const stable = start.body?.lastActivityAt;
-    const from = Date.now();
-    const quietUntil = from + 65_000;
-    while (Date.now() < quietUntil) {
-      assertRealHealth(
-        await directRequest('/_auriga/health'),
-        actual.pluginVersion,
-      );
-      const response = await req(`/api/workspace/v1/instances/${instanceId}`, {
-        host: ADMIN_HOST,
-      });
-      if (response.body?.lastActivityAt !== stable) {
-        fail(
-          label,
-          'activity advanced without a user request (active counts, health polling or host refresh)',
-        );
-      }
-      await sleep(3000);
-    }
-    const until = Date.now();
-    const entries = raw({ after: from, before: until });
-    assertRawQuiet(entries, actual, interactionAt, { until });
-    evidence.rawQuietWindows ??= [];
-    evidence.rawQuietWindows.push({
-      label,
-      from: new Date(from).toISOString(),
-      until: new Date(until).toISOString(),
-      acceptedHeartbeats: entries.length,
-      lastInteractionAt: interactionAt,
-    });
-    return start;
-  };
-  step('real platform activity projection must stay quiet before interaction');
-  const before = await quietWindow(
-    'real-quiet-before',
-    initialRaw.activity.lastInteractionAt,
+  await directory(PORTAL_HOST, jars.portal, 0);
+  expectStatus(
+    await req(adminPath, { host: PORTAL_HOST }),
+    403,
+    'portal is not an administrator',
   );
-  evidence.checks.push('real-quiet-before-interaction');
-
-  step(
-    'real user page request must advance the platform interaction projection',
+  expectStatus(
+    await req(memberPath, { host: ADMIN_HOST }),
+    403,
+    'admin is not a portal session',
   );
-  // Plugin timestamps have second precision; make the new action distinguishable.
-  const prior = Date.parse(before.body?.lastActivityAt);
-  const clockDeadline = Date.now() + 5000;
-  while (Date.now() <= prior + 1000 && Date.now() < clockDeadline) {
-    await sleep(100);
-  }
-  const started = Date.now();
-  const page = await req('/', { host, jar: jars.instance });
-  if (!realDshPageOk(page))
-    fail('real-interaction', 'user request did not reach DSH');
-  let observed;
-  let interactionRaw;
-  const deadline = Date.now() + 90_000;
-  while (Date.now() < deadline) {
-    const response = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-    });
-    if (
-      Date.parse(response.body?.lastActivityAt) >= started - 1000 &&
-      (Number.isNaN(prior) || Date.parse(response.body?.lastActivityAt) > prior)
-    ) {
-      const last = raw({ after: started }).at(-1);
-      if (
-        last &&
-        Date.parse(last.activity?.lastInteractionAt) >= started - 1000 &&
-        Date.parse(last.activity.lastInteractionAt) >
-          Date.parse(initialRaw.activity.lastInteractionAt)
-      ) {
-        assertRawHeartbeat(last, actual);
-        observed = response.body.lastActivityAt;
-        interactionRaw = last;
-        break;
-      }
-    }
-    await sleep(3000);
-  }
-  if (!observed)
-    fail(
-      'real-interaction',
-      'no real heartbeat interaction observed; check unknown host counters and agent platform URL; synthetic heartbeats are forbidden',
-    );
-  evidence.interaction = {
-    before: before.body.lastActivityAt,
-    after: observed,
-    source:
-      'accepted actual plugin heartbeat -> quiet health polling -> real GET / -> accepted raw lastInteractionAt -> quiet health polling',
-    rawHeartbeatVerified: false,
-    requestStartedAt: new Date(started).toISOString(),
-    rawBefore: initialRaw,
-    rawAfter: interactionRaw,
-  };
-  // Direct unauthenticated health polling must not advance the activity clock.
-  const after = await quietWindow(
-    'real-static-heartbeat',
-    interactionRaw.activity.lastInteractionAt,
+  expectStatus(
+    await req(memberPath, { host: PORTAL_HOST, jar: new CookieJar() }),
+    401,
+    'anonymous directory',
   );
-  if (after.body?.lastActivityAt !== observed)
-    fail('real-static-heartbeat', 'activity moved after the interaction');
-  evidence.interaction.rawHeartbeatVerified = true;
-  evidence.checks.push('real-interaction-projection-and-static-health');
-}
+  const empty = process.argv[2] === '--empty';
+  const cards = await directory(ADMIN_HOST, jars.admin, empty ? 0 : 2);
+  if (empty) return;
 
-function dockerInspectRunning(instanceId) {
-  const name = `auriga-inst-${instanceId}`;
-  const r = spawnSync('docker', ['inspect', '-f', '{{json .State}}', name], {
-    encoding: 'utf8',
+  step('independent deployment does not grant the deployer access');
+  const personal = cards.find((card) => card.name === 'E2E personal');
+  const shared = cards.find((card) => card.name === 'E2E shared');
+  if (
+    !personal ||
+    !shared ||
+    cards.some((card) => card.mode !== 'unpublished' || card.status !== 'ready')
+  )
+    fail('registration', 'expected two healthy, unpublished clients');
+  const memberId = me.account.id;
+  const management = await openAgent(
+    shared,
+    ADMIN_HOST,
+    jars.admin,
+    new CookieJar(),
+    'maintenance',
+  );
+  await action(personal, 'access', { memberId });
+  const [first] = await directory(PORTAL_HOST, jars.portal, 1);
+  if (first.instanceId !== personal.instanceId || first.mode !== 'personal')
+    fail('personal', 'assigned agent missing');
+
+  step('enable sharing from a live maintenance session, then grant one member');
+  const enabled = await action(shared, 'sharing', { action: 'enable' });
+  await directory(PORTAL_HOST, jars.portal, 1);
+  const granted = await action(
+    { ...shared, accessVersion: enabled.accessVersion },
+    'members',
+    { action: 'add', memberId },
+  );
+  const allowed = await directory(PORTAL_HOST, jars.portal, 2);
+  if (
+    !allowed.some(
+      (card) => card.mode === 'shared' && card.instanceId === shared.instanceId,
+    ) ||
+    allowed.some(
+      (card) =>
+        card.status !== 'ready' ||
+        card.imageId ||
+        card.memberId ||
+        card.sharedMemberIds,
+    )
+  )
+    fail('grant', 'missing ready agent or leaked administrative metadata');
+
+  const { survivor, live } = await revokeDualSession(
+    personal.instanceId,
+    shared.instanceId,
+  );
+  expectMode(await req('/', management), 'maintenance');
+  await action({ ...shared, accessVersion: granted.accessVersion }, 'members', {
+    action: 'remove',
+    memberId,
   });
-  if (r.status !== 0) {
-    const detail = (r.stderr || r.stdout || '').trim();
-    return {
-      ok: false,
-      running: false,
-      detail: safeSummary(detail.slice(0, 200)),
-    };
-  }
-  try {
-    const state = JSON.parse(r.stdout);
-    const field = String(state.Running);
-    return {
-      ok: true,
-      running: containerIsRunning(field),
-      field,
-      startedAt: state.StartedAt,
-      finishedAt: state.FinishedAt,
-    };
-  } catch {
-    return { ok: false, running: false, detail: 'invalid Docker State JSON' };
-  }
-}
-
-function readTokenFromVolume(instanceId) {
-  if (!AGENT_VOLUME) return null;
-  const script = instanceId
-    ? `cat /data/instances/${instanceId}/meta/instance.token 2>/dev/null || true`
-    : `find /data/instances -name instance.token -print -quit 2>/dev/null | head -1 | xargs -r cat`;
-  const r = spawnSync(
-    'docker',
-    [
-      'run',
-      '--rm',
-      '-v',
-      `${AGENT_VOLUME}:/data:ro`,
-      'alpine',
-      'sh',
-      '-c',
-      script,
-    ],
-    { encoding: 'utf8' },
-  );
-  const t = (r.stdout || '').trim();
-  return t || null;
-}
-
-function findInstanceToken(instanceId) {
-  const fromVol = readTokenFromVolume(instanceId);
-  if (fromVol) return fromVol;
-  if (!AGENT_DATA) return null;
-  const direct = join(
-    AGENT_DATA,
-    'instances',
-    instanceId,
-    'meta',
-    'instance.token',
-  );
-  if (existsSync(direct)) return readFileSync(direct, 'utf8').trim();
-  try {
-    for (const name of readdirSync(join(AGENT_DATA, 'instances'))) {
-      const p = join(AGENT_DATA, 'instances', name, 'meta', 'instance.token');
-      if (existsSync(p)) return readFileSync(p, 'utf8').trim();
-    }
-  } catch {
-    /* ignore */
-  }
-  return null;
-}
-
-async function heartbeatIdle(token, instanceId) {
-  const res = await req('/api/workspace/v1/instance/heartbeat', {
-    base: PLATFORM,
-    platform: true,
-    host: new URL(PLATFORM).host,
-    jar: new CookieJar(),
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-      'auriga-protocol': '1',
-    },
-    json: {
-      pluginVersion: '0.0.0-fake',
-      dshVersion: '0.0.0-fake',
-      activity: {
-        runningTurns: 0,
-        openTerminals: 0,
-        activeImBots: 0,
-        connectedClients: 0,
-      },
-      health: { ok: true },
-    },
-  });
-  if (res.status < 200 || res.status >= 300) {
-    // A known stopped phase is the only reason to tolerate a rejected trailing
-    // fake heartbeat. Transport errors and failures while running remain fatal.
-    const instance = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-    });
-    if (
-      instance.status === 200 &&
-      ['stopping', 'stopped'].includes(instance.body?.phase)
-    ) {
-      return false;
-    }
-    fail('heartbeat', `status ${res.status}`, res.text);
-  }
-  return true;
-}
-
-async function waitWakeRegistered(instanceId, wakeAt) {
-  step('wait nextWakeAt registered');
-  await loginEmergency(ADMIN_HOST);
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    const g = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-      csrf: true,
-    });
-    if (g.status === 401) await loginEmergency(ADMIN_HOST);
-    if (g.status === 200 && Date.parse(g.body?.nextWakeAt) === wakeAt) {
-      console.log('nextWakeAt', g.body.nextWakeAt);
-      return;
-    }
-    await sleep(3000);
-  }
-  if (AGENT_VOLUME) {
-    const ls = spawnSync('docker', [
-      'run',
-      '--rm',
-      '-v',
-      `${AGENT_VOLUME}:/data:ro`,
-      'alpine',
-      'sh',
-      '-c',
-      `ls -laR /data/instances/${instanceId}/home/ops-cron; cat /data/instances/${instanceId}/home/ops-cron/store.json`,
-    ]);
-    console.log(safeSummary(String(ls.stdout), 400));
-  }
-  fail('wake-registered', 'nextWakeAt not reported within 60s');
-}
-
-async function writeWakeSchedule(instanceId, nextWakeMs) {
-  const body = JSON.stringify({
-    settings: { timezone: 'UTC' },
-    jobs: [
-      {
-        enabled: true,
-        nextRunAt: nextWakeMs,
-        schedule: { kind: 'at', at: new Date(nextWakeMs).toISOString() },
-      },
-    ],
-  });
-  if (AGENT_VOLUME) {
-    const tmp = mkdtempSync(join(tmpdir(), 'auriga-wake-'));
-    tempDirs.push(tmp);
-    const local = join(tmp, 'store.json');
-    writeFileSync(local, body);
-    const dest = `/data/instances/${instanceId}/home/ops-cron`;
-    const r = spawnSync(
-      'docker',
-      [
-        'run',
-        '--rm',
-        '-v',
-        `${AGENT_VOLUME}:/data`,
-        '-v',
-        `${local}:/in/store.json:ro`,
-        'alpine',
-        'sh',
-        '-c',
-        `mkdir -p '${dest}' && cp /in/store.json '${dest}/store.json'`,
-      ],
-      { encoding: 'utf8' },
-    );
-    if (r.status !== 0) {
-      fail('wake-schedule', `docker write failed: ${r.stderr || r.stdout}`);
-    }
-    console.log(
-      'wake schedule written to volume at',
-      new Date(nextWakeMs).toISOString(),
-    );
-    return;
-  }
-  if (!AGENT_DATA) {
-    fail('wake-schedule', 'set AGENT_VOLUME or AGENT_DATA_ROOT');
-  }
-  const dir = join(AGENT_DATA, 'instances', instanceId, 'home', 'ops-cron');
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'store.json'), body);
-  console.log('wake schedule at', new Date(nextWakeMs).toISOString());
-}
-
-/**
- * Wait until actual phase matches. desired-only changes do not succeed.
- */
-async function waitPhase(instanceId, want, timeoutMs) {
-  step(`wait phase=${want} (actual only)`);
-  await loginEmergency(ADMIN_HOST);
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const g = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-      csrf: true,
-    });
-    if (g.status !== 200) {
-      console.log('  get instance status', g.status, safeSummary(g.body, 160));
-      if (g.status === 401) await loginEmergency(ADMIN_HOST);
-      await sleep(5000);
-      continue;
-    }
-    const phase = String(g.body?.phase || '').toLowerCase();
-    const desired = String(g.body?.desired || '').toLowerCase();
-    console.log(
-      '  phase=',
-      phase,
-      'desired=',
-      desired,
-      'idleStopAt=',
-      g.body?.idleStopAt,
-    );
-    if (phaseReached(g.body, want)) return g.body;
-    await sleep(5000);
-  }
-  fail('phase', `did not reach actual phase ${want}`);
-}
-
-async function waitStoppedStrict(instanceId) {
-  const body = await waitPhase(instanceId, 'stopped', 240_000);
-  const insp = dockerInspectRunning(instanceId);
-  const stoppedAt = Date.now();
-  evidence.stopped = {
-    phase: body.phase,
-    running: insp.running,
-    inspect: insp.field,
-    observedAt: stoppedAt,
-    finishedAt: insp.finishedAt,
-  };
-
-  const host = instanceAuthority(instanceId);
-  const page = await req('/', { host, jar: jars.instance });
-  try {
-    assertStoppedEvidence(insp, page);
-  } catch (error) {
-    fail('idle-stop-evidence', error.message);
-  }
-  console.log('container stopped (Running=false)');
-  console.log(
-    'edge no longer serves healthy instance (status=',
-    page.status,
-    ')',
-  );
-  evidence.stopped.edgeStatus = page.status;
-  return { body, stoppedAt };
-}
-
-async function waitWakeStrict(instanceId, wakeAt, stoppedAt) {
-  step('wait alarm wake (phase+container+edge)');
-  await loginEmergency(ADMIN_HOST);
-  const deadline = Date.now() + 480_000;
-  while (Date.now() < deadline) {
-    const g = await req(`/api/workspace/v1/instances/${instanceId}`, {
-      host: ADMIN_HOST,
-      csrf: true,
-    });
-    if (g.status === 401) await loginEmergency(ADMIN_HOST);
-    const phase = String(g.body?.phase || '').toLowerCase();
-    const desired = String(g.body?.desired || '').toLowerCase();
-    console.log(
-      '  phase=',
-      phase,
-      'desired=',
-      desired,
-      'ready=',
-      g.body?.ready,
-    );
-    if (instanceReadyRunning(g.body)) {
-      const insp = dockerInspectRunning(instanceId);
-      if (!insp.ok || !insp.running) {
-        console.log('  phase ready but container not running yet', insp);
-        await sleep(5000);
-        continue;
-      }
-      // Pre-warm is expected 120s before the alarm; the at schedule is only
-      // consumed by the observer after its actual due time. Keep both facts.
-      const startedAt = Date.parse(insp.startedAt);
-      if (
-        !Number.isFinite(startedAt) ||
-        startedAt <= stoppedAt ||
-        startedAt < wakeAt - 120_000 - 5000
-      ) {
-        fail(
-          'wake-cause',
-          'container started outside this alarm pre-warm window',
-        );
-      }
-      evidence.prewarmed = {
-        startedAt: insp.startedAt,
-        alarmAt: new Date(wakeAt).toISOString(),
-        wakeLeadSeconds: 120,
-        stoppedAt,
-      };
-      if (
-        Date.now() < wakeAt ||
-        (g.body?.nextWakeAt && Date.parse(g.body.nextWakeAt) <= wakeAt)
-      ) {
-        await sleep(5000);
-        continue;
-      }
-      try {
-        assertAlarmWake(insp, wakeAt, stoppedAt, g.body);
-      } catch (error) {
-        fail('wake-evidence', error.message);
-      }
-      // Re-redeem / access via edge after wake.
-      jars.instance.clear();
-      await accessViaEdge(instanceId, undefined, undefined, deadline);
-      evidence.woken = {
-        phase: g.body.phase,
-        ready: g.body.ready,
-        running: insp.running,
-        startedAt: insp.startedAt,
-        alarmAt: new Date(wakeAt).toISOString(),
-        nextWakeAt: g.body?.nextWakeAt ?? null,
-        scheduleConsumedObservedAt: Date.now(),
-        edge: 'page predicate passed',
-      };
-      console.log(
-        'alarm pre-warm and schedule consumption ok (phase+container+edge)',
-      );
-      return g.body;
-    }
-    await sleep(5000);
-  }
-  fail('wake', 'did not reach running+ready with container+edge');
+  await directory(PORTAL_HOST, survivor, 1);
+  const denied = await req('/', live);
+  if (
+    ![401, 403, 404].includes(denied.status) ||
+    denied.text.includes('__DSH_BOOT__')
+  )
+    fail('withdraw', 'withdrawn shared entry still accessible');
+  expectMode(await req('/', management), 'maintenance');
 }
 
 /** Send each actual audience session to the instance Host, bypassing jar routing. */
@@ -1184,15 +551,13 @@ async function rejectAudienceCookies(instanceId, portalJar = jars.portal) {
 }
 
 /** Dual sessions retain independent instance HTTP and WS access. */
-async function revokeDualSession(instanceId) {
+async function revokeDualSession(personal, shared) {
   step('iam dual-session revoke (A HTTP+WS, B deletes A)');
-  const portalA = new CookieJar();
+  const portalA = jars.portal;
   const instanceA = new CookieJar();
   const portalB = new CookieJar();
   const instanceB = new CookieJar();
-  // Finish the second TOTP login before opening either transport: no idle gap
-  // between the final A liveness probe and DELETE is attributed to revocation.
-  await loginEmergency(PORTAL_HOST, portalA);
+  // Use distinct agents: two live sessions must not compete for one member profile.
   await loginEmergency(PORTAL_HOST, portalB);
   const listA = await req('/api/iam/v1/me/sessions', {
     host: PORTAL_HOST,
@@ -1213,12 +578,28 @@ async function revokeDualSession(instanceId) {
   )?.id;
   if (listB.status !== 200 || !sessionIdB || sessionIdB === sessionIdA)
     fail('revoke-B-list', 'B must be a distinct active session');
-  await accessViaEdge(instanceId, portalA, instanceA);
-  await accessViaEdge(instanceId, portalB, instanceB);
-  await rejectAudienceCookies(instanceId, portalA);
-  const host = instanceAuthority(instanceId);
+  const [cardsA, cardsB] = await Promise.all([
+    directory(PORTAL_HOST, portalA, 2),
+    directory(PORTAL_HOST, portalB, 2),
+  ]);
+  const entryA = await openAgent(
+    cardsA.find((x) => x.instanceId === personal),
+    PORTAL_HOST,
+    portalA,
+    instanceA,
+    'personal',
+  );
+  const entryB = await openAgent(
+    cardsB.find((x) => x.instanceId === shared),
+    PORTAL_HOST,
+    portalB,
+    instanceB,
+    'shared',
+  );
+  await rejectAudienceCookies(entryA.route, portalA);
+  await rejectAudienceCookies(entryB.route, portalB);
   const edge = edgeUrl();
-  const socketOptions = (jar) => ({
+  const socketOptions = ({ host, jar }) => ({
     hostname: edge.hostname,
     port: Number(edge.port || (edge.protocol === 'https:' ? 443 : 80)),
     path: WS_PATH,
@@ -1232,31 +613,26 @@ async function revokeDualSession(instanceId) {
       }),
     },
     timeoutMs: 20_000,
-    keepAliveMs: FIXTURE === 'real' ? 1000 : 0,
+    keepAliveMs: 1000,
   });
-  const oldOptionsA = socketOptions(instanceA);
+  const oldOptionsA = socketOptions(entryA);
   const wsA = await openWebSocket(oldOptionsA);
   openSockets.push(wsA);
-  const wsB = await openWebSocket(socketOptions(instanceB));
+  const wsB = await openWebSocket(socketOptions(entryB));
   openSockets.push(wsB);
   async function probe(ws, label) {
     if (ws.closedInfo())
       fail(label, 'transport already closed before liveness probe');
-    if (FIXTURE === 'fake') {
-      const ping = `ping-${randomBytes(8).toString('hex')}`;
-      ws.sendText(ping);
-      if ((await ws.readTextFrame(10_000)) !== ping)
-        fail(label, 'echo mismatch');
-      return { at: Date.now(), kind: 'text-echo' };
-    }
     return ws.probe(10_000);
   }
+  await probe(wsA, 'revoke-A-initial-ws');
+  await probe(wsB, 'revoke-B-initial-ws');
+  // Exercise a full idle timer tick before attributing closure to DELETE.
+  await sleep(oldOptionsA.keepAliveMs + 100);
   // B is the positive control, then A is checked immediately before DELETE.
-  const pageB = await req('/', { host, jar: instanceB });
-  if (!instancePageOk(pageB)) fail('revoke-B-before', `HTTP ${pageB.status}`);
+  expectMode(await req('/', entryB), 'shared');
   await probe(wsB, 'revoke-B-before-ws');
-  const pageA = await req('/', { host, jar: instanceA });
-  if (!instancePageOk(pageA)) fail('revoke-A-before', `HTTP ${pageA.status}`);
+  expectMode(await req('/', entryA), 'personal');
   const lastAliveA = await probe(wsA, 'revoke-A-before-ws');
   if (wsA.closedInfo() || wsB.closedInfo())
     fail('revoke-before', 'a transport closed before DELETE');
@@ -1286,7 +662,7 @@ async function revokeDualSession(instanceId) {
     fail('revoke-ws-cause', error.message);
   }
   console.log('A transport closed after DELETE', evidence.revokeClose);
-  const pageAfter = await req('/', { host, jar: instanceA });
+  const pageAfter = await req('/', entryA);
   try {
     assertInstanceUnauthorized(pageAfter);
   } catch (error) {
@@ -1311,9 +687,9 @@ async function revokeDualSession(instanceId) {
   if (meA.status !== 401)
     fail('revoke-A-me', `expected 401, got ${meA.status}`);
   const meB = await req('/api/iam/v1/me', { host: PORTAL_HOST, jar: portalB });
-  const pageB2 = await req('/', { host, jar: instanceB });
-  if (meB.status !== 200 || !instancePageOk(pageB2))
-    fail('revoke-B-alive', `B portal=${meB.status} instance=${pageB2.status}`);
+  const pageB2 = await req('/', entryB);
+  expectMode(pageB2, 'shared');
+  expectStatus(meB, 200, 'revoke-B-alive');
   const aliveB = await probe(wsB, 'revoke-B-after-ws');
   const sessions = await req('/api/iam/v1/me/sessions', {
     host: PORTAL_HOST,
@@ -1340,6 +716,7 @@ async function revokeDualSession(instanceId) {
   };
   wsA.close();
   wsB.close();
+  return { survivor: portalB, live: entryB };
 }
 
 function cleanup() {
@@ -1351,18 +728,10 @@ function cleanup() {
     }
   }
   openSockets.length = 0;
-  for (const d of tempDirs) {
-    try {
-      rmSync(d, { recursive: true, force: true });
-    } catch {
-      /* ignore */
-    }
-  }
-  tempDirs.length = 0;
 }
 
 async function main() {
-  console.log('M2 e2e', { EDGE, PLATFORM, IDLE_MINUTES, FIXTURE });
+  console.log('M2 cloud E2E', process.argv[2]);
   try {
     step('portal/admin HTML and built JS/CSS');
     for (const [audience, host] of Object.entries(hosts)) {
@@ -1375,99 +744,12 @@ async function main() {
       );
     }
     evidence.checks.push('portal-admin-html-js-css');
-    await loginEmergency(ADMIN_HOST);
-    await setIdlePolicy();
-    await createJoinTokenAndWaitNode();
-    const instanceId = await openInstance();
-    const instance = await waitReady(instanceId);
-    await accessViaEdge(instanceId);
-
-    if (FIXTURE === 'real') await verifyRealHost(instanceId, instance);
-
-    step(
-      FIXTURE === 'real'
-        ? 'real plugin owns heartbeats (no synthetic idle)'
-        : 'locate instance.token',
-    );
-    let token = null;
-    const tokenDeadline = Date.now() + 120_000;
-    while (FIXTURE === 'fake' && Date.now() < tokenDeadline) {
-      token = findInstanceToken(instanceId);
-      if (token) break;
-      await sleep(3000);
-    }
-    if (FIXTURE === 'fake' && !token) {
-      fail(
-        'heartbeat',
-        'missing instance.token; set AGENT_VOLUME or AGENT_DATA_ROOT',
-      );
-    }
-
-    // Same-jar HTTP and same-daemon container positive controls precede the idle
-    // window. Repeating a user GET at the idle deadline would restart real idle.
-    const beforeIdle = await req('/', {
-      host: instanceAuthority(instanceId),
-      jar: jars.instance,
-    });
-    const runningBeforeIdle = dockerInspectRunning(instanceId);
-    if (
-      !instancePageOk(beforeIdle) ||
-      !runningBeforeIdle.ok ||
-      !runningBeforeIdle.running
-    )
-      fail(
-        'idle-positive-control',
-        'running instance HTTP/container positive control failed',
-      );
-    evidence.beforeIdle = {
-      observedAt: Date.now(),
-      edgeStatus: beforeIdle.status,
-      running: true,
-      startedAt: runningBeforeIdle.startedAt,
-    };
-
-    const wakeAt = Date.now() + (IDLE_MINUTES * 60 + 90 + 360) * 1000;
-    await writeWakeSchedule(instanceId, wakeAt);
-    await waitWakeRegistered(instanceId, wakeAt);
-
-    step(`idle heartbeats ~${IDLE_MINUTES + 1.5} min`);
-    const idleUntil = Date.now() + (IDLE_MINUTES * 60 + 90) * 1000;
-    while (Date.now() < idleUntil) {
-      if (FIXTURE === 'fake' && !(await heartbeatIdle(token, instanceId)))
-        break;
-      await sleep(15_000);
-    }
-
-    const { stoppedAt } = await waitStoppedStrict(instanceId);
-    console.log('idle reclaim ok (phase+container+edge)');
-
-    await waitWakeStrict(instanceId, wakeAt, stoppedAt);
-
-    await revokeDualSession(instanceId);
-    evidence.lifecycleVerified = true;
-    evidence.status = 'passed';
-    evidence.checks.push(
-      'idle-phase-container-edge',
-      'wake-phase-container-edge',
-      'dual-session-revoke',
-    );
-    console.log(`\nM2 e2e PASSED (${FIXTURE} DSH)`);
+    await verifyDirectory();
+    console.log('M2 cloud E2E passed', process.argv[2], evidence.checks);
   } finally {
     cleanup();
-    if (FIXTURE === 'real') {
-      if (evidence.status !== 'passed' && !evidence.failedStep) {
-        evidence.failedStep = evidence.currentStep;
-      }
-      const file =
-        process.env.W3_EVIDENCE_FILE || 'deploy/compose/var/w3-evidence.json';
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify(evidence, null, 2) + '\n', {
-        mode: 0o600,
-      });
-    }
   }
 }
-
 main().catch((e) => {
   cleanup();
   if (process.exitCode !== 1) {

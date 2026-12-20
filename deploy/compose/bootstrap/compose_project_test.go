@@ -188,7 +188,7 @@ if [ "$ps" = true ] && [ "$AURIGA_TEST_RUNNING" = 1 ] && [ "$project" = public-t
 		}
 		assertDocker(t, log)
 	})
-	for _, action := range []string{"activation-stop", "activation-running", "up", "start", "stop", "restart", "down", "ps", "logs", "config", "build", "exec", "bootstrap-registry"} {
+	for _, action := range []string{"activation-stop", "activation-running", "up", "start", "stop", "restart", "down", "ps", "logs", "config", "build", "exec"} {
 		t.Run(action, func(t *testing.T) {
 			b, log, err := run("compose.sh", false, action)
 			if err != nil {

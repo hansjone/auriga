@@ -1,0 +1,12 @@
+# Test-only binding. No socket, homes or deployment state in the platform.
+services:
+  edge:
+    environment:
+      AURIGA_CLOUD_AGENTS: '1'
+    volumes:
+      - type: bind
+        source: ${CLOUD_TEST_ACCESS:?separate test clients must be registered first}
+        target: /run/auriga-cloud
+        read_only: true
+        bind:
+          create_host_path: false

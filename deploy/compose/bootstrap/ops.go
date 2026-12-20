@@ -38,10 +38,18 @@ func writeComposeOpsKey(out string) error {
 		return err
 	}
 	defer clear(raw)
-	decoded, err := base64.StdEncoding.Strict().DecodeString(string(raw))
-	defer clear(decoded)
-	if err != nil || len(decoded) != 32 {
+	if !validOpsKey(raw) {
 		return fmt.Errorf("invalid ops notification key")
 	}
 	return p.Validate()
+}
+
+func validOpsKey(raw []byte) bool {
+	if len(raw) != base64.StdEncoding.EncodedLen(32) {
+		return false
+	}
+	decoded := make([]byte, base64.StdEncoding.DecodedLen(len(raw)))
+	defer clear(decoded)
+	n, err := base64.StdEncoding.Strict().Decode(decoded, raw)
+	return err == nil && n == 32
 }

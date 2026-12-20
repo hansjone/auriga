@@ -277,13 +277,14 @@ func (r *rotation) binding() error {
 	if err != nil {
 		return err
 	}
-	ca, err := collabRead(filepath.Join(r.out, "ca-sha256.txt"), 65536, false)
+	ops, err := rotationRead(filepath.Join(r.out, "iam-installation", "ops.key"))
+	defer clear(ops)
 	if err != nil {
 		return err
 	}
 	env, err := rotationRead(filepath.Join(r.out, "compose.env"))
 	defer clear(env)
-	if err != nil || !matchesPanelComposeEnvironment(r.out, keys, ca, access, env) {
+	if err != nil || !matchesPanelComposeEnvironment(r.out, keys, ops, access, env) {
 		return fmt.Errorf("rotation compose environment differs from sealed inputs")
 	}
 	match := regexp.MustCompile(`(?m)^COMPOSE_PROJECT_NAME='([a-z0-9][a-z0-9_-]*)'$`).FindSubmatch(access)

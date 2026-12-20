@@ -1,25 +1,20 @@
 package main
 
-import (
-	"bytes"
-	"strings"
-)
+import "bytes"
 
-// Rotation still compares every byte with trusted inputs. Only the key's real
-// UID/GID may extend the older sealed environment; caller-selected users cannot.
-func matchesPanelComposeEnvironment(out string, keys, ca, access, env []byte) bool {
-	prefix := append(append([]byte{}, keys...), []byte("AURIGA_AGENT_CA_SHA256="+strings.TrimSpace(string(ca))+"\n")...)
-	defer clear(prefix)
-	legacy := append(append([]byte{}, prefix...), access...)
-	defer clear(legacy)
-	if bytes.Equal(env, legacy) {
-		return true
-	}
+// Match the whole file emitted by prepare.sh. Nothing read from compose.env
+// itself may supply a project selector, a panel owner or a replacement key.
+func matchesPanelComposeEnvironment(out string, keys, ops, access, env []byte) bool {
 	owner, err := panelOwnerEnvironment(out)
-	if err != nil {
+	if err != nil || !validOpsKey(ops) {
 		return false
 	}
-	current := append(append(append([]byte{}, prefix...), owner...), access...)
-	defer clear(current)
-	return bytes.Equal(env, current)
+	for _, part := range [][]byte{keys, []byte("AURIGA_OPS_NOTIFICATION_KEY="), ops, {'\n'}, owner, access} {
+		rest, ok := bytes.CutPrefix(env, part)
+		if !ok {
+			return false
+		}
+		env = rest
+	}
+	return len(env) == 0
 }

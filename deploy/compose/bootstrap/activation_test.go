@@ -115,9 +115,8 @@ func activationFixtureWithCA(t *testing.T, managedCA bool, extraInstallArgs ...s
 	ca, cert, caPEM := mustCA()
 	chain, key := mustIssue(ca, cert, "browser", "auriga://test/browser", []string{a.PortalOrigin.Host, a.AdminOrigin.Host, "*." + a.Instances.AccessInstancesSubdomain.ParentDomain}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	certFile, keyFile := write("browser.crt", chain), write("browser.key", key)
-	proofs, image := runtimeProofFixture(t, "real")
 	out := filepath.Join(root, "var")
-	installArgs := []string{"-out", out, "-access-file", access, "-edge-container", "public-test-edge", "-fixture", "real", "-image", image, "-runtime-proofs", proofs, "-real-dsh-metadata", realFixtureMetadata(t, image), "-https-cert-file", certFile, "-https-key-file", keyFile}
+	installArgs := []string{"-out", out, "-access-file", access, "-edge-container", "public-test-edge", "-https-cert-file", certFile, "-https-key-file", keyFile}
 	if managedCA {
 		installArgs = append(installArgs, "-managed-ca-file", write("local-ca.pem", caPEM))
 	}
@@ -525,7 +524,7 @@ func activationLifecycleChecks(t *testing.T, f activationFixtureData, runtimeRoo
 		b, e := cmd.CombinedOutput()
 		return string(b), e
 	}
-	for _, action := range []string{"up", "start", "stop", "ps", "logs", "config", "bootstrap-registry"} {
+	for _, action := range []string{"up", "start", "stop", "ps", "logs", "config"} {
 		b, e := run(action)
 		if e != nil || !strings.Contains(b, "collab-activation.yml") || !strings.Contains(b, "network-collab") || strings.Contains(b, "foreign.yml") {
 			t.Fatalf("actual lifecycle %s: %v %s", action, e, b)

@@ -52,10 +52,10 @@ jobs:
           "$RUNNER_TEMP/nas-admin-python/bin/pip" install --disable-pip-version-check -r deploy/nas/test/admin-bootstrap-requirements.txt
           "$RUNNER_TEMP/nas-admin-python/bin/python" deploy/nas/test/admin-bootstrap_test.py
 
-      - name: Prepare materials (registry + PKI + template)
+      - name: Prepare platform materials
         working-directory: deploy/compose
         run: |
-          chmod +x scripts/prepare.sh scripts/agent-entrypoint.sh
+          chmod +x scripts/prepare.sh
           ./scripts/prepare.sh
           set -a
           # shellcheck disable=SC1091
@@ -67,7 +67,6 @@ jobs:
           done
           echo "AURIGA_IAM_ENCRYPTION_KEY=$AURIGA_IAM_ENCRYPTION_KEY" >> "$GITHUB_ENV"
           echo "AURIGA_WORKSPACE_ENCRYPTION_KEY=$AURIGA_WORKSPACE_ENCRYPTION_KEY" >> "$GITHUB_ENV"
-          echo "AURIGA_AGENT_CA_SHA256=$AURIGA_AGENT_CA_SHA256" >> "$GITHUB_ENV"
 
       # Warm the default Docker builder's cache before Compose resolves the platform bases.
       # Retry only upstream image acquisition, never the build or the tests.
@@ -86,7 +85,6 @@ jobs:
         working-directory: deploy/compose
         run: |
           docker compose --env-file var/compose.env build
-          sudo mkdir -p /var/lib/auriga
           docker compose --env-file var/compose.env up -d
           # Wait for platform health
           for i in $(seq 1 90); do
@@ -119,33 +117,44 @@ jobs:
               exit 1
             fi
           done
-          # Agent data lives at the same host path the agent uses (see compose).
-          echo "AGENT_VOLUME=/var/lib/auriga" >> "$GITHUB_ENV"
 
       - name: E2E library regression tests
         run: node --test e2e/lib/*.test.mjs
 
-      - name: Run e2e
-        env:
-          EDGE_BASE: http://127.0.0.1:8080
-          PLATFORM_BASE: https://127.0.0.1:8081
-          ENROLLMENT_FILE: deploy/compose/var/enrollment/emergency-enrollment.json
-          JOIN_TOKEN_FILE: deploy/compose/var/join/token
-          IDLE_MINUTES: '5'
+      - name: Verify empty platform (no registry, no agent deployment)
         run: |
-          # Re-assert enrollment readability (platform may recreate the file).
-          sudo chmod -R a+rX deploy/compose/var/enrollment 2>/dev/null || true
-          # AGENT_VOLUME (from previous step) lets e2e read instance.token and
-          # write ops-cron/store.json into the live agent data volume.
-          export AGENT_VOLUME
-          node e2e/m2.mjs
+          node e2e/m2.mjs --empty
+
+      - name: Deploy two independent clients and verify grants and session revocation
+        run: |
+          set -euo pipefail
+          node_image=$(node -p "require('./deploy/compose/real-dsh/versions.json').nodeImage")
+          docker build --platform linux/amd64 --build-arg "NODE_IMAGE=$node_image" \
+            --iidfile "$RUNNER_TEMP/client.id" -f e2e/cloud/Dockerfile .
+          image=$(cat "$RUNNER_TEMP/client.id")
+          (cd deploy/offline && go build -o "$RUNNER_TEMP/auriga" .)
+          root=$(sudo mktemp -d /srv/auriga-m2.XXXXXXXX)
+          sudo install -m 0644 deploy/compose/var/identity-keys.json "$root/identity-keys.json"
+          client() { sudo "$RUNNER_TEMP/auriga" dsh "$1" --data "$root/clients" "${@:2}"; }
+          client link --identity-keys "$root/identity-keys.json"
+          personal=$(node -p 'crypto.randomUUID()')
+          shared=$(node -p 'crypto.randomUUID()')
+          tenant=$(node -p "require('./deploy/compose/var/access.json').tenantId")
+          trap 'client stop --id "$personal" || true; client stop --id "$shared" || true' EXIT
+          client deploy --id "$personal" --tenant "$tenant" --name "E2E personal" --image "$image"
+          client deploy --id "$shared" --tenant "$tenant" --name "E2E shared" --image "$image"
+          export CLOUD_TEST_ACCESS="$root/clients/access"
+          docker compose --env-file deploy/compose/var/compose.env \
+            -f deploy/compose/docker-compose.yml -f e2e/cloud/edge.yml \
+            up -d --no-deps --no-build --pull never --wait --wait-timeout 120 edge
+          node e2e/m2.mjs --agents
 
       - name: Dump logs on failure
         if: failure()
         working-directory: deploy/compose
         run: |
           docker compose ps || true
-          for s in postgres nats platform edge agent registry bifrost ai-relay; do
+          for s in postgres nats platform edge bifrost ai-relay; do
             echo "===== logs $s ====="
             docker compose logs --tail=200 "$s" || true
           done
