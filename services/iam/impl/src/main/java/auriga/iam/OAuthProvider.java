@@ -47,12 +47,6 @@ public final class OAuthProvider {
         || grant.has("authorizationMode");
   }
 
-  private IamManagedDevices managedDevices;
-
-  public void managedDevices(IamManagedDevices managed) {
-    managedDevices = managed;
-  }
-
   public OAuthProvider(
       IamStore store,
       SessionManager sessions,
@@ -115,12 +109,7 @@ public final class OAuthProvider {
         "response_types_supported",
         List.of("code"),
         "grant_types_supported",
-        List.of(
-            "authorization_code",
-            "refresh_token",
-            "client_credentials",
-            DEVICE,
-            IamManagedDevices.GRANT),
+        List.of("authorization_code", "refresh_token", "client_credentials", DEVICE),
         "code_challenge_methods_supported",
         List.of("S256"),
         "subject_types_supported",
@@ -332,19 +321,7 @@ public final class OAuthProvider {
     return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
   }
 
-  public ObjectNode managedToken(Map<String, String> input, String trustedSource) {
-    if (managedDevices == null
-        || !IamManagedDevices.GRANT.equals(input.get("grant_type"))
-        || !"auriga-managed-network".equals(input.get("client_id"))) return error("invalid_client");
-    return managedDevices.exchange(input, trustedSource);
-  }
-
   public ObjectNode token(Map<String, String> input) {
-    if (IamManagedDevices.GRANT.equals(input.get("grant_type"))) {
-      if (managedDevices == null || !"auriga-managed-network".equals(input.get("client_id")))
-        return error("invalid_client");
-      return managedDevices.exchange(input);
-    }
     OAuthClient registered = client(input.get("client_id"));
     if (standardToken(input)) {
       if (input.containsKey("client_secret")) return error("invalid_client");

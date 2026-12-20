@@ -273,7 +273,7 @@ class NetworkAuthorityPostgresTest {
   }
 
   @Test
-  void desktopBatchUsesConstantQueriesAndStillChecksManagedCredentials() {
+  void desktopBatchUsesConstantQueriesAndExcludesRetiredCredentials() {
     TenantContext.run(
         tenant,
         () -> {
@@ -346,9 +346,6 @@ class NetworkAuthorityPostgresTest {
                 store.save("device", d);
                 return null;
               });
-          assertTrue(network.activeBatch(List.of(refs.getFirst())).get(refs.getFirst()));
-          when(devices.credential(tenant.toString(), account.toString(), device.toString()))
-              .thenReturn(null);
           assertEquals(
               Map.of(refs.get(0), false, refs.get(1), true),
               network.activeBatch(List.of(refs.get(0), refs.get(1), refs.get(0))));

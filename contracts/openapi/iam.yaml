@@ -1037,7 +1037,7 @@ paths:
       x-admin-only: true
       x-permission: iam.network.manage
       parameters:
-        - { name: network, in: query, schema: { type: boolean, default: false }, description: Include current managed instances and registered system and client endpoints for network management }
+        - { name: network, in: query, schema: { type: boolean, default: false }, description: Include registered system and client endpoints for network management }
         - { name: member, in: query, schema: { type: string, maxLength: 128 } }
         - { name: online, in: query, schema: { type: string, enum: [unknown, online, offline] } }
       responses:
@@ -1059,7 +1059,7 @@ paths:
       operationId: getAdminDevice
       summary: Read a terminal or network endpoint
       parameters:
-        - { name: network, in: query, schema: { type: boolean, default: false }, description: Include current managed instances and registered system and client endpoints for network management }
+        - { name: network, in: query, schema: { type: boolean, default: false }, description: Include registered system and client endpoints for network management }
       x-admin-only: true
       x-permission: iam.network.manage
       responses:
@@ -2578,8 +2578,7 @@ components:
         lastSeenAt: { type: string }
         lastHeartbeatAt: { type: string, format: date-time, description: Actual client PING/PONG observed on the edge WSS connection; absent until observed }
         revokedAt: { type: string }
-        endpointType: { type: string, enum: [field, managed, system, client] }
-        instanceId: { type: string, format: uuid }
+        endpointType: { type: string, enum: [field, system, client] }
         networkNode: { type: string }
         systemAddress: { type: string }
         disconnectStatus: { type: string, enum: [pending, confirmed] }

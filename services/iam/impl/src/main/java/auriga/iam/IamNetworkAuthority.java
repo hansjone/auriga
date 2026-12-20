@@ -100,9 +100,8 @@ public final class IamNetworkAuthority implements NetworkAuthority {
           enabled();
           if (key != null) {
             var device = store.get("device", identity.device(), false);
-            if (device == null
-                || !"dsh_connect".equals(device.path("kind").asString())
-                || "managed".equals(device.path("deviceType").asString())) return denied();
+            if (!DeviceAccessAuthority.memberDevice(device)
+                || !"dsh_connect".equals(device.path("kind").asString())) return denied();
             String bound = installationNode(identity, key);
             if (bound != null) {
               Node previous = node(bound);
@@ -398,8 +397,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     // Never carry its result across calls. Other identities still need the online check after
     // releasing the transaction (including any identities supplied outside the device join).
     var verifiedInBatch = new HashSet<NodeReference>();
-    record BatchDevice(
-        NodeReference key, String account, String device, boolean managed, boolean standard) {}
+    record BatchDevice(NodeReference key, boolean standard) {}
     var checked =
         store.tx(
             () -> {
@@ -422,8 +420,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
               for (var id : ids) args.add(number(id));
               String sql =
                   """
-          SELECT r.realm::text,n.node::text,n.account_id::text,n.device_id::text,
-                 d.data->>'deviceType',d.data->>'authorizationMode'
+          SELECT r.realm::text,n.node::text,d.data->>'authorizationMode'
           FROM iam.network_node n
           JOIN iam.network_realm r USING(tenant_id)
           JOIN iam.device d ON d.tenant_id=n.tenant_id AND d.id=n.device_id AND d.lookup_key=n.device_id::text
@@ -431,6 +428,10 @@ public final class IamNetworkAuthority implements NetworkAuthority {
           JOIN iam.account a ON a.tenant_id=n.tenant_id AND a.id=n.account_id
           WHERE n.tenant_id=? AND NOT n.revoked
             AND d.data->>'accountId'=n.account_id::text
+            AND d.data->>'deviceType' IS DISTINCT FROM 'managed'
+            AND d.data->'managedInstance' IS NULL AND d.data->'managedVersion' IS NULL
+            AND s.data->>'kind' IS DISTINCT FROM 'managed_device'
+            AND s.data->'managedInstance' IS NULL AND s.data->'managedVersion' IS NULL
             AND NOT COALESCE((d.data->>'revoked')::boolean,false)
             AND d.data->>'scope' ~ '(^| )auriga[.]connect( |$)'
             AND s.data->>'tenantId'=n.tenant_id::text
@@ -449,18 +450,9 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                       (rs, i) ->
                           new BatchDevice(
                               new NodeReference(rs.getString(1), rs.getString(2)),
-                              rs.getString(3),
-                              rs.getString(4),
-                              "managed".equals(rs.getString(5)),
-                              StandardDevices.MODE.equals(rs.getString(6))),
+                              StandardDevices.MODE.equals(rs.getString(3))),
                       args.toArray())) {
                 if (!result.containsKey(candidate.key())) continue;
-                if (candidate.managed()
-                    && devices.credential(
-                            TenantContext.require().toString(),
-                            candidate.account(),
-                            candidate.device())
-                        == null) continue;
                 result.put(candidate.key(), true);
                 if (!candidate.standard()) verifiedInBatch.add(candidate.key());
               }

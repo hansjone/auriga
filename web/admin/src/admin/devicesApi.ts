@@ -7,8 +7,7 @@ import {
 import { apiClient } from '../api';
 export type AdminDevice = IAMComponents['schemas']['AdminDevicesDevice'];
 export const isField = (device: AdminDevice) =>
-  (device.endpointType === undefined || device.endpointType === 'field') &&
-  !device.instanceId;
+  device.endpointType === undefined || device.endpointType === 'field';
 const base = '/api/iam/v1/admin/devices';
 export const devicesApi = {
   list(member?: string, online?: string, network = false) {

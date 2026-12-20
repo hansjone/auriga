@@ -6,11 +6,8 @@ import auriga.common.audit.AuditLogger;
 import auriga.common.context.TenantContext;
 import auriga.common.events.EventPublisher;
 import auriga.common.persistence.TenantTransactionManager;
-import auriga.contracts.iam.v1.IssueManagedDeviceRequest;
 import auriga.contracts.org.v1.*;
-import auriga.contracts.workspace.v1.*;
 import auriga.iam.api.*;
-import auriga.workspace.api.ManagedInstanceBindings;
 import com.nimbusds.jose.jwk.ECKey;
 import java.time.*;
 import java.util.*;
@@ -19,20 +16,13 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Real IAM signing, PostgreSQL lineage and OAuth exchanges for resource HTTP tests. */
 public final class ResourceDeviceFixture {
-  public record Grant(String token, UUID device, UUID instance) {
-    Grant(String token, UUID device) {
-      this(token, device, null);
-    }
-  }
+  public record Grant(String token, UUID device) {}
 
   private final IamStore store;
   private final SessionManager sessions;
   private final TokenService tokens;
   private final InstanceAiAuthorization authorization;
   private final Clock clock;
-  private final IamManagedDevices managed;
-  private final Map<String, GetManagedInstanceBindingResponse> bindings =
-      new java.util.concurrent.ConcurrentHashMap<>();
 
   public ResourceDeviceFixture(
       DataSource source,
@@ -57,19 +47,6 @@ public final class ResourceDeviceFixture {
             mock(AuditLogger.class));
     this.authorization = authorization;
     this.clock = clock;
-    byte[] encryptionKey = new byte[32];
-    new java.security.SecureRandom().nextBytes(encryptionKey);
-    ManagedInstanceBindings binding = request -> bindings.get(request.getInstanceId());
-    managed =
-        new IamManagedDevices(
-            store,
-            sessions,
-            tokens,
-            new Secrets(Base64.getEncoder().encodeToString(encryptionKey)),
-            binding,
-            authorization,
-            clock);
-    sessions.managedValidator(managed::validSession);
   }
 
   private OAuthProvider oauth(UUID tenant) {
@@ -174,7 +151,6 @@ public final class ResourceDeviceFixture {
                             Duration.ofHours(1))
                         .session();
                   });
-          if (kind.equals("managed")) return managed(tenant, account, UUID.randomUUID(), 1);
           var oauth = oauth(tenant);
           if (kind.equals("standard")) {
             var challenge =
@@ -293,43 +269,6 @@ public final class ResourceDeviceFixture {
                         memberType),
                     device);
               });
-        });
-  }
-
-  public Grant managed(UUID tenant, UUID account, UUID instance, long version) {
-    bindings.put(
-        instance.toString(),
-        GetManagedInstanceBindingResponse.newBuilder()
-            .setTenantId(tenant.toString())
-            .setOwnerId(account.toString())
-            .setInstanceId(instance.toString())
-            .setCredentialVersion(version)
-            .setActive(true)
-            .build());
-    return TenantContext.call(
-        tenant,
-        () -> {
-          var issued =
-              managed.issue(
-                  IssueManagedDeviceRequest.newBuilder()
-                      .setTenantId(tenant.toString())
-                      .setOwnerId(account.toString())
-                      .setInstanceId(instance.toString())
-                      .setCredentialVersion(version)
-                      .build());
-          String token =
-              managed
-                  .exchange(
-                      Map.of(
-                          "instance_id",
-                          instance.toString(),
-                          "owner_id",
-                          account.toString(),
-                          "credential",
-                          issued.getCredential()))
-                  .path("access_token")
-                  .asString();
-          return new Grant(token, UUID.fromString(issued.getDeviceId()), instance);
         });
   }
 

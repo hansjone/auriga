@@ -54,11 +54,16 @@ class IssuerOriginsConfigurationTest {
           links.call(
               request,
               () ->
-                  signer.managedDevice(
-                      UUID.randomUUID(),
-                      UUID.randomUUID().toString(),
-                      UUID.randomUUID(),
-                      java.time.Instant.now().plusSeconds(300),
+                  signer.standardDevice(
+                      new DeviceAccessAuthority.Identity(
+                          UUID.randomUUID().toString(),
+                          UUID.randomUUID().toString(),
+                          UUID.randomUUID().toString(),
+                          java.time.Instant.now().plusSeconds(300)),
+                      Json.object("authTime", java.time.Instant.now().toString()),
+                      "auriga",
+                      "auriga.connect",
+                      java.util.Set.of("auriga.connect.collab.use"),
                       "member"));
       assertNotNull(verifier.verify(issued.accessToken()));
       assertEquals(alias, signer.verify(issued.accessToken()).path("iss").asString());

@@ -147,19 +147,6 @@ public class IamGrpcDevices extends DeviceAccessServiceGrpc.DeviceAccessServiceI
 
   @Override
   @AuthenticatedOnly
-  public void verifyWorkspaceDevice(
-      VerifyWorkspaceDeviceRequest request,
-      StreamObserver<VerifyWorkspaceDeviceResponse> observer) {
-    caller("svc:workspace");
-    var identity =
-        authority.businessCredential(
-            request.getTenantId(), request.getAccountId(), request.getDeviceId());
-    observer.onNext(VerifyWorkspaceDeviceResponse.newBuilder().setActive(identity != null).build());
-    observer.onCompleted();
-  }
-
-  @Override
-  @AuthenticatedOnly
   public void verifyOrgDevice(
       VerifyOrgDeviceRequest request, StreamObserver<VerifyOrgDeviceResponse> observer) {
     caller("svc:org");

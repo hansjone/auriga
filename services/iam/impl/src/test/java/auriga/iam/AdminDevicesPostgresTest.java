@@ -227,13 +227,10 @@ class AdminDevicesPostgresTest {
   }
 
   @Test
-  void unifiedInventoryUsesCurrentManagedLineage() {
+  void networkInventoryExcludesRetiredEndpoints() {
     var tenant = UUID.randomUUID();
     var account = UUID.randomUUID();
-    var instance = UUID.randomUUID();
-    var managed = UUID.randomUUID();
-    var old = UUID.randomUUID();
-    var second = UUID.randomUUID();
+    var retired = UUID.randomUUID();
     var client = UUID.randomUUID();
     var devices = new IamAdminDevices(store, Clock.systemUTC(), mock(AuditLogger.class));
     TenantContext.run(
@@ -245,8 +242,7 @@ class AdminDevicesPostgresTest {
                 store.insert(
                     "account", account.toString(), Json.object("displayName", "Cloud Alice"), null);
                 jdbc.update("INSERT INTO iam.network_realm(tenant_id,realm) VALUES (?,31)", tenant);
-                var secondInstance = UUID.randomUUID();
-                for (var id : java.util.List.of(old, managed, second, client)) {
+                for (var id : java.util.List.of(retired, client)) {
                   boolean standard = id.equals(client);
                   var device =
                       Json.object(
@@ -263,80 +259,56 @@ class AdminDevicesPostgresTest {
                   if (standard) {
                     device.put("kind", "dsh_connect").put("authorizationMode", "standard_device");
                   } else {
-                    var current = id.equals(second) ? secondInstance : instance;
-                    device
-                        .put("deviceType", "managed")
-                        .put("managedInstance", current.toString())
-                        .put("managedVersion", id.equals(old) ? 1 : 2);
-                    if (!id.equals(old))
-                      store.insert(
-                          "managed_device",
-                          current.toString(),
-                          Json.object(
-                              "device",
-                              id.toString(),
-                              "owner",
-                              account.toString(),
-                              "version",
-                              2,
-                              "credential",
-                              "never-expose",
-                              "revoked",
-                              false),
-                          null);
+                    device.put("deviceType", "managed");
                   }
                   store.insert("device", id.toString(), device, null);
-                  int node = id.equals(old) ? 14 : id.equals(managed) ? 15 : 16;
-                  if (!id.equals(second)) {
-                    jdbc.update(
-                        "INSERT INTO iam.network_node(tenant_id,node,account_id,device_id) VALUES (?,?,?,?)",
-                        tenant,
-                        node,
-                        account,
-                        id);
-                    store.insert(
-                        "network_ingress",
-                        "entry-" + node,
-                        Json.object(
-                            "device",
-                            id.toString(),
-                            "node",
-                            String.valueOf(node),
-                            "serverId",
-                            "server",
-                            "clientId",
-                            String.valueOf(node),
-                            "account",
-                            "CLIENTS",
-                            "userNkey",
-                            "never-expose"),
-                        null);
-                  }
+                  int node = standard ? 16 : 14;
+                  jdbc.update(
+                      "INSERT INTO iam.network_node(tenant_id,node,account_id,device_id) VALUES (?,?,?,?)",
+                      tenant,
+                      node,
+                      account,
+                      id);
+                  store.insert(
+                      "network_ingress",
+                      "entry-" + node,
+                      Json.object(
+                          "device",
+                          id.toString(),
+                          "node",
+                          String.valueOf(node),
+                          "serverId",
+                          "server",
+                          "clientId",
+                          String.valueOf(node),
+                          "account",
+                          "CLIENTS",
+                          "userNkey",
+                          "never-expose"),
+                      null);
                 }
                 return null;
               });
           assertEquals(0, devices.list(null, null).path("items").size());
           var all = devices.list(null, null, true);
-          assertEquals(3, all.path("items").size());
-          assertEquals(3, devices.list("alice", null, true).path("items").size());
+          assertEquals(1, all.path("items").size());
+          assertEquals(1, devices.list("alice", null, true).path("items").size());
           assertFalse(all.toString().contains("never-expose"));
-          assertFalse(all.toString().contains(old.toString()));
-          var cloud = devices.get(managed.toString(), true);
-          assertEquals("managed", cloud.path("endpointType").asString());
-          assertEquals(instance.toString(), cloud.path("instanceId").asString());
-          assertEquals("aur1:1f.f.0", cloud.path("systemAddress").asString());
-          assertFalse(devices.get(second.toString(), true).has("systemAddress"));
+          assertFalse(all.toString().contains(retired.toString()));
+          assertEquals(
+              "aur1:1f.10.0",
+              devices.get(client.toString(), true).path("systemAddress").asString());
           assertEquals(
               "client", devices.get(client.toString(), true).path("endpointType").asString());
           var bindings = devices.connectionBindings();
-          assertEquals(2, bindings.path("items").size());
-          assertFalse(bindings.toString().contains(old.toString()));
+          assertEquals(1, bindings.path("items").size());
+          assertFalse(bindings.toString().contains(retired.toString()));
           assertFalse(bindings.toString().contains("never-expose"));
-          for (var id : java.util.List.of(managed, client)) {
+          for (var id : java.util.List.of(retired, client)) {
             assertThrows(AurigaException.class, () -> devices.get(id.toString()));
             assertThrows(AurigaException.class, () -> devices.revoke(id.toString()));
           }
-          assertThrows(AurigaException.class, () -> devices.get(old.toString(), true));
+          assertThrows(AurigaException.class, () -> devices.get(retired.toString(), true));
           store.tx(
               () ->
                   store
@@ -344,15 +316,15 @@ class AdminDevicesPostgresTest {
                       .update(
                           "UPDATE iam.network_node SET revoked=true WHERE tenant_id=? AND device_id=?",
                           tenant,
-                          managed));
-          assertFalse(devices.get(managed.toString(), true).has("systemAddress"));
+                          client));
+          assertFalse(devices.get(client.toString(), true).has("systemAddress"));
         });
     TenantContext.run(
         UUID.randomUUID(),
         () -> {
           assertEquals(0, devices.list(null, null, true).path("items").size());
           assertEquals(0, devices.connectionBindings().path("items").size());
-          assertThrows(AurigaException.class, () -> devices.get(managed.toString(), true));
+          assertThrows(AurigaException.class, () -> devices.get(client.toString(), true));
         });
   }
 }

@@ -100,8 +100,6 @@ class DeviceResourcePermissionsTest {
             clock.instant(),
             null,
             "auriga.connect");
-    var managed =
-        tokens.managedDevice(tenant, account.toString(), device, expiry, "member", effective);
     var expected =
         Set.of(
             "auriga.connect",
@@ -110,18 +108,10 @@ class DeviceResourcePermissionsTest {
             USE,
             READ,
             MESSAGE_READ);
-    for (var issued :
-        Map.of(
-                standard.accessToken(),
-                expected,
-                nativeToken,
-                expected,
-                managed.accessToken(),
-                Set.of("auriga.connect.collab.use", USE, READ, MESSAGE_READ))
-            .entrySet()) {
+    for (var issued : List.of(standard.accessToken(), nativeToken)) {
       var actual = new HashSet<String>();
-      tokens.verify(issued.getKey()).path("perms").forEach(p -> actual.add(p.asString()));
-      assertEquals(issued.getValue(), actual, role);
+      tokens.verify(issued).path("perms").forEach(p -> actual.add(p.asString()));
+      assertEquals(expected, actual, role);
     }
   }
 
@@ -196,7 +186,7 @@ class DeviceResourcePermissionsTest {
   }
 
   @Test
-  void installationTargetRequiresTheCurrentManagedLineageOrProvenDesktop() {
+  void rejectsRetiredDeviceAndSessionInsteadOfTreatingThemAsDesktop() {
     var tenant = UUID.randomUUID();
     String account = UUID.randomUUID().toString(), device = UUID.randomUUID().toString();
     String instance = UUID.randomUUID().toString(), sessionId = UUID.randomUUID().toString();
@@ -239,27 +229,12 @@ class DeviceResourcePermissionsTest {
             instance,
             "managedVersion",
             1);
-    var lineage =
-        Json.object("owner", account, "device", device, "version", 1, "expiresAt", expiry);
     when(store.get(eq("device"), eq(device), anyBoolean())).thenReturn(row);
-    when(store.byId("session", sessionId, false)).thenReturn(session);
     when(sessions.activeById(sessionId)).thenReturn(session);
-    when(store.get("managed_device", instance, false)).thenReturn(lineage);
     var authority = new DeviceAccessAuthority(store, sessions, null);
     TenantContext.run(
         tenant,
         () -> {
-          assertEquals(
-              Optional.of(UUID.fromString(instance)),
-              authority.installationInstance(tenant.toString(), account, device));
-          lineage.put("version", 2);
-          assertEquals(
-              CommonErrors.FORBIDDEN,
-              assertThrows(
-                      AurigaException.class,
-                      () -> authority.installationInstance(tenant.toString(), account, device))
-                  .errorCode());
-          lineage.put("version", 1).put("revoked", true);
           assertEquals(
               CommonErrors.FORBIDDEN,
               assertThrows(
