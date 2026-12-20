@@ -123,20 +123,20 @@ jobs:
           retention-days: 7
       - name: Vet, test, and build every workspace module
         run: |
-          for module in gen edge ai-gateway egress agent ctl; do
+          for module in gen edge ai-gateway egress ctl; do
             (cd "$module" && go vet ./... && go test -race -count=1 -timeout=10m ./... && go build ./...) || exit 1
           done
-      - name: Verify NAS producer and agent policy as root
-        working-directory: infra/agent
+      - name: Verify clean NAS installation without host agents as root
+        working-directory: deploy/nas/bootstrap
         run: |
-          sudo env PATH="$PATH" GOMODCACHE="$(go env GOMODCACHE)" GOTOOLCHAIN=local AURIGA_NAS_REQUIRE_ROOT_TEST=1 \
-            go test -count=1 -run '^TestNASRenderedAgentPolicy$' -v ./internal/policy
+          sudo env PATH="$PATH" GOWORK=off GOMODCACHE="$(go env GOMODCACHE)" GOTOOLCHAIN=local AURIGA_NAS_REQUIRE_ROOT_TEST=1 \
+            go test -count=1 -run '^TestNAS(FirstInstallWithoutHostAgent|DoesNotProvisionManagedAgent)$' -v .
   lint:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        module: [gen, edge, ai-gateway, egress, agent, ctl]
+        module: [gen, edge, ai-gateway, egress, ctl]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
