@@ -40,12 +40,12 @@ await withRealDshContext(
       pathToFileURL(join(recipe, 'incremental.mjs')).href
     );
     assertIncrementalBaseImage(baseImage);
-    const { brokerSourceSha256 } = await import(
-      pathToFileURL(join(recipe, 'broker-inputs.mjs')).href
+    const { clientSourceSha256 } = await import(
+      pathToFileURL(join(recipe, 'client-inputs.mjs')).href
     );
     writeFileSync(
-      join(recipe, 'broker-source.sha256'),
-      brokerSourceSha256(payload) + '\n',
+      join(recipe, 'client-source.sha256'),
+      clientSourceSha256(payload) + '\n',
     );
     const result = spawnSync(
       'docker',

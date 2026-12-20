@@ -4,7 +4,7 @@ import { lstatSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { productionInputs } from './inputs.mjs';
-import { installedRuntime, verifyManagedBroker } from './runtime.mjs';
+import { installedRuntime } from './runtime.mjs';
 import { installedTooling } from './tooling.mjs';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -83,20 +83,15 @@ export async function prepareIncremental({
   opt = resolve(opt);
   expected = resolve(expected);
   verifyManifest(opt);
-  const brokerKey = join(opt, 'fixture/broker-source.sha256');
-  if (
-    !lstatSync(brokerKey, { throwIfNoEntry: false })?.isFile() ||
-    !lstatSync(join(opt, 'auriga-dsh/shell-auth/broker-manifest.json'), {
-      throwIfNoEntry: false,
-    })?.isFile()
-  )
+  const clientKey = join(opt, 'fixture/client-source.sha256');
+  if (!lstatSync(clientKey, { throwIfNoEntry: false })?.isFile())
     throw new Error(
-      'Incremental base lacks the managed broker; use full build',
+      'Incremental base lacks the client source lock; use full build',
     );
   same(
-    brokerKey,
-    join(expected, 'recipe/broker-source.sha256'),
-    'broker source/lock',
+    clientKey,
+    join(expected, 'recipe/client-source.sha256'),
+    'client source/lock',
   );
   for (const name of ['package.json', 'package-lock.json'])
     same(join(opt, 'dsh', name), join(expected, 'recipe', name), `dsh/${name}`);
@@ -166,14 +161,6 @@ export async function prepareIncremental({
         `Incremental installed plugin ${name} differs; use full build`,
       );
   installedRuntime(join(opt, 'dsh'), versions, production.pkg);
-  try {
-    await verifyManagedBroker(join(opt, 'auriga-dsh'));
-  } catch (cause) {
-    throw new Error(
-      'Incremental base managed broker is invalid; use full build',
-      { cause },
-    );
-  }
   // Docker COPY merges directories; explicitly removing this fixed image path
   // first ensures files deleted in the new source cannot survive from the base.
   const source = join(opt, 'auriga-dsh/src');

@@ -195,7 +195,7 @@ test('production recipe copies the verified offline tool into manifest scope, wh
   );
   const stage = docker
     .split('FROM ${NODE_IMAGE} AS runtime-tooling')[1]
-    .split('FROM toolchain AS broker')[0];
+    .split('FROM toolchain AS client')[0];
   assert.doesNotMatch(stage, /corepack|npm install|https?:\/\//);
   assert(
     commonInputs.includes('deploy/compose/real-dsh/tooling/package-lock.json'),
@@ -232,7 +232,7 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
     'RUN --network=none ln -s /opt/auriga-dsh ' +
       link +
       ' && node /opt/fixture/build.mjs manifest' +
-      ' && touch -h -d @0 /opt/dsh /opt/dsh/auriga-managed-entry.json /opt/dsh/node_modules ' +
+      ' && touch -h -d @0 /opt/dsh /opt/dsh/node_modules ' +
       link,
   );
   assert.ok(runtime.includes('ENTRYPOINT ["node", "/opt/fixture/start.mjs"]'));

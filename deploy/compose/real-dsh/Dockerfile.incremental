@@ -12,7 +12,7 @@ RUN if ! node /opt/fixture/tooling.mjs installed; then \
 COPY real-dsh-inputs/deploy/compose/real-dsh/ /tmp/auriga-incremental/recipe/
 COPY real-dsh-inputs/clients/dsh-plugin/package*.json /tmp/auriga-incremental/plugin/
 COPY real-dsh-inputs/clients/installer/upstream.json /tmp/auriga-incremental/runtime-pins.json
-# Refuse changed foundations and verify the managed broker before deleting src.
+# Refuse changed client assets and runtime inputs before deleting src.
 RUN node /tmp/auriga-incremental/recipe/incremental.mjs
 COPY real-dsh-inputs/clients/dsh-plugin/src /opt/auriga-dsh/src
 COPY real-dsh-inputs/clients/dsh-plugin/browser-entry.js /opt/auriga-dsh/browser-entry.js

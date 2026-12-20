@@ -8,8 +8,7 @@ import { installedTooling } from './tooling.mjs';
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-// Package metadata is consumed by DSH's native plugin manager even when this
-// recipe activates the plugin through the agent's separate managed overlay.
+// DSH reads package metadata when it activates the bundled client plugin.
 export function pluginPackageFiles(directory) {
   const pkg = json(join(directory, 'package.json'));
   const patch = pkg.dsh?.bundle?.patch;
@@ -41,32 +40,6 @@ export function pluginPackageFiles(directory) {
     files.add(rel.replaceAll('\\', '/'));
   }
   return [...files].sort();
-}
-
-export async function verifyManagedBroker(directory) {
-  const { verifyBrokerPackage } = await import(
-    pathToFileURL(join(directory, 'src/local/broker-package.js')).href
-  );
-  return verifyBrokerPackage(join(directory, 'shell-auth'), 'managed-linux');
-}
-
-// Load the real packaged managed entry on a read-only filesystem. The verified
-// artifact cannot contain the sentinel, and no credential or network is needed.
-export async function managedBrokerChecks(directory) {
-  await verifyManagedBroker(directory);
-  const { createManagedFileConnection } = await import(
-    pathToFileURL(join(directory, 'src/managed/file-connection.js')).href
-  );
-  const file = join(directory, 'shell-auth/.artifact-check-no-credential');
-  try {
-    await createManagedFileConnection({ file });
-  } catch (error) {
-    if (error.code === 'ENOENT' && error.path === file) return;
-    throw error;
-  }
-  throw new Error(
-    'Managed broker artifact check did not reject missing credential',
-  );
 }
 
 // This recipe pins the already selected public host minimum, not an upstream
@@ -187,7 +160,6 @@ if (
   const versions = json('/opt/fixture/versions.json');
   const plugin = json('/opt/auriga-dsh/package.json');
   const result = await runtimeChecks('/opt/dsh', versions, plugin);
-  await managedBrokerChecks('/opt/auriga-dsh');
   const manifest = json('/opt/fixture/manifest.json');
   const tooling = installedTooling(
     '/opt/auriga-tools/pnpm',

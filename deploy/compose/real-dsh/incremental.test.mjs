@@ -15,7 +15,6 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { productionInputs } from './inputs.mjs';
 import { prepareIncremental } from './incremental.mjs';
-import { brokerInputs } from './broker-inputs.mjs';
 import { runtimePnpmEntry } from './tooling.mjs';
 
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -160,52 +159,10 @@ function fixture(t) {
   put(join(opt, 'auriga-dsh/src/removed.js'), 'old removed source');
   put(join(opt, 'auriga-dsh/src/entry.js'), 'old source');
   put(
-    join(expected, 'recipe/broker-source.sha256'),
-    hash('broker sources') + '\n',
+    join(expected, 'recipe/client-source.sha256'),
+    hash('client sources') + '\n',
   );
-  put(join(opt, 'fixture/broker-source.sha256'), hash('broker sources') + '\n');
-  const pluginPrefix = 'clients/dsh-plugin/';
-  for (const path of brokerInputs.filter((name) =>
-    name.startsWith(pluginPrefix + 'src/local/'),
-  )) {
-    put(
-      join(opt, 'auriga-dsh', path.slice(pluginPrefix.length)),
-      readFileSync(join(repository, path), 'utf8'),
-    );
-  }
-  const broker = join(opt, 'auriga-dsh/shell-auth');
-  const brokerFiles = [
-    ...[
-      'business',
-      'host',
-      'network',
-      'platform',
-      'schema',
-      'streams',
-      'team',
-      'vault',
-      'network-core.bundle',
-    ].map((name) => name + '.mjs'),
-    'vendor-ajv.cjs',
-    ...brokerInputs
-      .filter((name) => name.startsWith('contracts/'))
-      .map((name) => name.replace('contracts/', 'schemas/')),
-    ...[
-      'ajv',
-      'fast-deep-equal',
-      'fast-uri',
-      'json-schema-traverse',
-      'require-from-string',
-    ].map((name) => 'licenses/' + name + '.txt'),
-  ];
-  put(join(broker, 'broker-manifest.json'), {
-    version: 1,
-    target: 'managed-linux',
-    files: brokerFiles.map((path) => {
-      put(join(broker, path), 'fixture bytes');
-      return { path, sha256: hash('fixture bytes') };
-    }),
-  });
+  put(join(opt, 'fixture/client-source.sha256'), hash('client sources') + '\n');
   put(join(opt, 'dsh/node_modules/@deepseek-ai/dsh/package.json'), {
     name: '@deepseek-ai/dsh',
     version: '0.3.0-rc.3',
@@ -329,33 +286,22 @@ test('actual toolchain mismatch refuses reuse', async (t) => {
   );
 });
 
-test('pre-broker base, changed source lock and resealed bad broker all require a full build', async (t) => {
+test('missing or changed client inputs require a full build before source replacement', async (t) => {
   const old = fixture(t);
-  rmSync(join(old.opt, 'fixture/broker-source.sha256'));
-  rmSync(join(old.opt, 'auriga-dsh/shell-auth/broker-manifest.json'));
+  rmSync(join(old.opt, 'fixture/client-source.sha256'));
   old.seal();
-  await assert.rejects(old.run(), /lacks the managed broker; use full build/);
+  await assert.rejects(
+    old.run(),
+    /lacks the client source lock; use full build/,
+  );
 
   const drift = fixture(t);
   drift.put(
-    join(drift.expected, 'recipe/broker-source.sha256'),
+    join(drift.expected, 'recipe/client-source.sha256'),
     hash('new source') + '\n',
   );
-  await assert.rejects(drift.run(), /broker source\/lock; use full build/);
-
-  const tampered = fixture(t);
-  tampered.put(
-    join(tampered.opt, 'auriga-dsh/shell-auth/network-core.bundle.mjs'),
-    'new bytes',
-  );
-  tampered.seal();
-  await assert.rejects(
-    tampered.run(),
-    (error) =>
-      /managed broker is invalid; use full build/.test(error.message) &&
-      error.cause?.message === 'broker digest mismatch',
-  );
-  for (const f of [old, drift, tampered])
+  await assert.rejects(drift.run(), /client source\/lock; use full build/);
+  for (const f of [old, drift])
     assert.ok(existsSync(join(f.opt, 'auriga-dsh/src/entry.js')));
 });
 

@@ -23,22 +23,19 @@ RUN --network=none node /opt/fixture/tooling.mjs input /opt/runtime-input/pnpm.t
     && node /opt/fixture/tooling.mjs installed \
     && find /opt/auriga-tools -exec touch -h -d @0 {} +
 
-FROM toolchain AS broker
+FROM toolchain AS client
 WORKDIR /build
 COPY package.json pnpm-workspace.yaml .npmrc ./
 COPY web/pnpm-lock.yaml ./web/
 COPY clients/dsh-plugin/package.json ./clients/dsh-plugin/
 RUN --network=none --mount=type=bind,source=runtime-dependencies,target=/offline \
-    mkdir /tmp/broker-cache && tar -xzf /offline/web-cache.tar.gz -C /tmp/broker-cache \
-    && CI=true XDG_CACHE_HOME=/tmp/broker-cache/policy-cache \
-       pnpm --filter auriga --filter auriga-dsh install --offline --frozen-lockfile --ignore-scripts --store-dir /tmp/broker-cache/store \
-    && rm -rf /tmp/broker-cache
+    mkdir /tmp/client-cache && tar -xzf /offline/web-cache.tar.gz -C /tmp/client-cache \
+    && CI=true XDG_CACHE_HOME=/tmp/client-cache/policy-cache \
+       pnpm --filter auriga --filter auriga-dsh install --offline --frozen-lockfile --ignore-scripts --store-dir /tmp/client-cache/store \
+    && rm -rf /tmp/client-cache
 RUN --network=none --mount=type=bind,target=/source \
-    node /source/deploy/compose/real-dsh/broker-inputs.mjs /source /build /broker-package/broker-source.sha256 \
-    && node clients/dsh-plugin/scripts/package-ui.mjs \
-    && node clients/shell-auth/build.mjs /broker-artifact --managed-linux \
-    && node clients/dsh-plugin/scripts/package-broker.mjs /broker-artifact --managed-linux \
-    && mv clients/dsh-plugin/shell-auth /broker-package/shell-auth
+    node /source/deploy/compose/real-dsh/client-inputs.mjs /source /build /client-package/client-source.sha256 \
+    && node clients/dsh-plugin/scripts/package-ui.mjs
 
 FROM ${NODE_IMAGE} AS build
 WORKDIR /opt/dsh
@@ -67,12 +64,11 @@ COPY clients/dsh-plugin/browser-entry.js ./browser-entry.js
 COPY clients/dsh-plugin/LICENSE ./LICENSE
 COPY clients/dsh-plugin/cordis.patch.yml ./cordis.patch.yml
 COPY clients/dsh-plugin/skills ./skills
-COPY --from=broker /build/clients/dsh-plugin/ui ./ui
+COPY --from=client /build/clients/dsh-plugin/ui ./ui
 COPY deploy/compose/real-dsh/cloud /opt/fixture/cloud
-COPY --from=broker /broker-package/shell-auth ./shell-auth
-COPY --from=broker /broker-package/broker-source.sha256 /opt/fixture/
+COPY --from=client /client-package/client-source.sha256 /opt/fixture/
 RUN --network=none ln -s /opt/auriga-dsh /opt/dsh/node_modules/auriga-dsh && node /opt/fixture/build.mjs manifest \
-    && touch -h -d @0 /opt/dsh /opt/dsh/auriga-managed-entry.json /opt/dsh/node_modules /opt/dsh/node_modules/auriga-dsh
+    && touch -h -d @0 /opt/dsh /opt/dsh/node_modules /opt/dsh/node_modules/auriga-dsh
 
 FROM toolchain
 LABEL io.auriga.dsh.cloud="1"
