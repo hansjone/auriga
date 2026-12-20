@@ -71,7 +71,7 @@ public final class OAuthProvider {
       TokenService tokens,
       Clock clock,
       Collection<OAuthClient> clients,
-      auriga.iam.api.InstanceAiAuthorization authorization) {
+      auriga.iam.api.EffectivePermissionsProvider authorization) {
     this.store = store;
     this.sessions = sessions;
     this.tokens = tokens;

@@ -9,10 +9,10 @@ import java.util.*;
 /** Rechecks IAM lineage around the current Org snapshot without retaining IAM locks. */
 public final class IamDevicePermissionAuthority implements DevicePermissionAuthority {
   private final DeviceAccessAuthority devices;
-  private final InstanceAiAuthorization authorization;
+  private final EffectivePermissionsProvider authorization;
 
   public IamDevicePermissionAuthority(
-      DeviceAccessAuthority devices, InstanceAiAuthorization authorization) {
+      DeviceAccessAuthority devices, EffectivePermissionsProvider authorization) {
     this.devices = devices;
     this.authorization = authorization;
   }

@@ -7,7 +7,7 @@ import auriga.common.error.AurigaException;
 import auriga.common.error.ErrorCode;
 import auriga.contracts.iam.v1.*;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import auriga.iam.api.NetworkAuthority;
 import java.math.BigInteger;
 import java.time.*;
@@ -50,7 +50,7 @@ final class IamNetworkSourceAuthority {
   private final JdbcTemplate jdbc;
   private final IamNetworkAuthority network;
   private final DeviceAccessAuthority devices;
-  private final InstanceAiAuthorization org;
+  private final EffectivePermissionsProvider org;
   private final IamNetworkSources kernel;
   private final Clock clock;
   private final Policy policy;
@@ -59,7 +59,7 @@ final class IamNetworkSourceAuthority {
       IamStore store,
       IamNetworkAuthority network,
       DeviceAccessAuthority devices,
-      InstanceAiAuthorization org,
+      EffectivePermissionsProvider org,
       Clock clock,
       Policy policy) {
     this.store = store;

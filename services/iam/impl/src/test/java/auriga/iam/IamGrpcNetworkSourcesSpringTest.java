@@ -23,7 +23,7 @@ class IamGrpcNetworkSourcesSpringTest {
     var store = mock(IamStore.class);
     var network = mock(IamNetworkAuthority.class);
     var devices = mock(DeviceAccessAuthority.class);
-    var org = mock(auriga.iam.api.InstanceAiAuthorization.class);
+    var org = mock(auriga.iam.api.EffectivePermissionsProvider.class);
     var authority =
         new IamNetworkSourceAuthority(
             store,
@@ -71,7 +71,7 @@ class IamGrpcNetworkSourcesSpringTest {
             invocation -> ((java.util.function.Supplier<?>) invocation.getArgument(0)).get());
     var network = mock(IamNetworkAuthority.class);
     var devices = mock(DeviceAccessAuthority.class);
-    var organization = mock(auriga.iam.api.InstanceAiAuthorization.class);
+    var organization = mock(auriga.iam.api.EffectivePermissionsProvider.class);
     String owner = UUID.randomUUID().toString(),
         device = UUID.randomUUID().toString(),
         session = UUID.randomUUID().toString();

@@ -2,13 +2,14 @@ package auriga.org;
 
 import auriga.common.context.TenantContext;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import auriga.iam.api.PermissionResolver;
 import java.util.Set;
 import java.util.UUID;
 
 /** Resolves access-token permissions from org role bindings. */
-public final class OrgPermissionResolver implements PermissionResolver, InstanceAiAuthorization {
+public final class OrgPermissionResolver
+    implements PermissionResolver, EffectivePermissionsProvider {
   private final OrgService org;
 
   public OrgPermissionResolver(OrgService org) {

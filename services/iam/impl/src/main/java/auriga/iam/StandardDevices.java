@@ -3,7 +3,7 @@ package auriga.iam;
 import auriga.common.context.TenantContext;
 import auriga.common.error.*;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import java.time.*;
 import java.util.*;
 import tools.jackson.databind.node.ObjectNode;
@@ -20,7 +20,7 @@ final class StandardDevices {
   private final TokenService tokens;
   private final Clock clock;
   private final Map<String, OAuthClient> clients;
-  private final InstanceAiAuthorization authorization;
+  private final EffectivePermissionsProvider authorization;
 
   StandardDevices(
       IamStore store,
@@ -28,7 +28,7 @@ final class StandardDevices {
       TokenService tokens,
       Clock clock,
       Map<String, OAuthClient> clients,
-      InstanceAiAuthorization authorization) {
+      EffectivePermissionsProvider authorization) {
     this.store = store;
     this.sessions = sessions;
     this.tokens = tokens;

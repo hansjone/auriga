@@ -450,7 +450,8 @@ public class IamRuntimeConfiguration {
       TokenService tokens,
       IamGrpcSessions transportGuard,
       Clock clock,
-      org.springframework.beans.factory.ObjectProvider<InstanceAiAuthorization> authorization) {
+      org.springframework.beans.factory.ObjectProvider<EffectivePermissionsProvider>
+          authorization) {
     var devices = new DeviceAccessAuthority(store, sessions, tokens);
     return new IamGrpcDevices(
         devices,
@@ -491,7 +492,8 @@ public class IamRuntimeConfiguration {
       SessionManager sessions,
       TokenService tokens,
       StandardDevices standard,
-      org.springframework.beans.factory.ObjectProvider<InstanceAiAuthorization> authorization) {
+      org.springframework.beans.factory.ObjectProvider<EffectivePermissionsProvider>
+          authorization) {
     return new IamDevicePermissionAuthority(
         new DeviceAccessAuthority(store, sessions, tokens).standardDevices(standard),
         authorization.getIfAvailable(
@@ -510,7 +512,7 @@ public class IamRuntimeConfiguration {
       TokenService tokens,
       Clock clock,
       Environment env,
-      org.springframework.beans.factory.ObjectProvider<InstanceAiAuthorization> authorization,
+      org.springframework.beans.factory.ObjectProvider<EffectivePermissionsProvider> authorization,
       StandardDevices standard) {
     return new IamNetworkSourceAuthority(
         store,
@@ -606,22 +608,6 @@ public class IamRuntimeConfiguration {
   @Bean
   IamAccounts iamAccounts(IamStore store) {
     return new IamAccounts(store);
-  }
-
-  @Bean
-  IamInstanceAiTokens iamInstanceAiTokens(
-      TokenService tokens,
-      IamAccounts accounts,
-      org.springframework.beans.factory.ObjectProvider<InstanceAiAuthorization> authorization) {
-    return new IamInstanceAiTokens(
-        tokens,
-        accounts,
-        authorization.getIfAvailable(
-            () ->
-                request -> {
-                  throw new auriga.common.error.AurigaException(
-                      auriga.common.error.CommonErrors.UNAVAILABLE);
-                }));
   }
 
   @Bean
@@ -771,7 +757,8 @@ public class IamRuntimeConfiguration {
       TokenService tokens,
       Clock clock,
       Environment env,
-      org.springframework.beans.factory.ObjectProvider<InstanceAiAuthorization> authorization) {
+      org.springframework.beans.factory.ObjectProvider<EffectivePermissionsProvider>
+          authorization) {
     return new OAuthProvider(
         store,
         sessions,

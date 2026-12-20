@@ -45,7 +45,7 @@ class NetworkSourceAuthorityPostgresTest {
   long transportClient = 42;
   ECKey key;
   IamNetworkSourceAuthority sources;
-  auriga.iam.api.InstanceAiAuthorization organization =
+  auriga.iam.api.EffectivePermissionsProvider organization =
       request -> {
         store.requireTransactionReleased();
         assertEquals(tenant.toString(), request.getTenantId());

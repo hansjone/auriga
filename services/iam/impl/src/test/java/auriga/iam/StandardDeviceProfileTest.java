@@ -6,7 +6,7 @@ import static org.mockito.Mockito.*;
 
 import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import java.time.*;
 import java.util.*;
 import java.util.function.Supplier;
@@ -53,7 +53,7 @@ class StandardDeviceProfileTest {
                 mock(TokenService.class),
                 clock,
                 Map.of(client.id(), client),
-                mock(InstanceAiAuthorization.class)));
+                mock(EffectivePermissionsProvider.class)));
     doReturn(new DeviceAccessAuthority.Identity(tenant.toString(), account, deviceId, expires))
         .when(devices)
         .access("platform-device", "auriga", null);

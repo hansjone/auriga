@@ -4,7 +4,7 @@ import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
 import auriga.common.error.CommonErrors;
 import auriga.contracts.org.v1.*;
-import auriga.iam.api.InstanceAiAuthorization;
+import auriga.iam.api.EffectivePermissionsProvider;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Set;
@@ -15,13 +15,13 @@ import tools.jackson.databind.node.ObjectNode;
 public final class DeviceAiAccessAuthority {
   private final DeviceAccessAuthority devices;
   private final TokenService tokens;
-  private final InstanceAiAuthorization authorization;
+  private final EffectivePermissionsProvider authorization;
   private final Clock clock;
 
   public DeviceAiAccessAuthority(
       DeviceAccessAuthority devices,
       TokenService tokens,
-      InstanceAiAuthorization authorization,
+      EffectivePermissionsProvider authorization,
       Clock clock) {
     this.devices = devices;
     this.tokens = tokens;
