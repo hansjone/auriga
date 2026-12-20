@@ -286,11 +286,7 @@ func (g *Gateway) uacPageHTML(r *http.Request) ([]byte, error) {
 			return nil, err
 		}
 	}
-	var shared *sharedPortalPlacement
-	if g.Cfg.SharedDsh != nil {
-		shared = &sharedPortalPlacement{parentDomain: g.Cfg.Access.InstanceParentDomain()}
-	}
-	html, err = injectInstanceEntry(html, g.cloudPortalPlacement(), shared)
+	html, err = injectCloudEntry(html, g.cloudEntry())
 	if err != nil {
 		return nil, err
 	}

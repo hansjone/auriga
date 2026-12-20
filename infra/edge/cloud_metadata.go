@@ -9,46 +9,28 @@ import (
 	"golang.org/x/net/html"
 )
 
-type sharedPortalPlacement struct {
+type cloudEntryMetadata struct {
 	parentDomain     string
 	portalOrigin     string
 	incompatibleSite bool
 }
 
-// Both static login shells and UAC-generated pages must select the same
-// entry. An explicit cloud directory supersedes legacy auto-placement.
-func injectInstanceEntry(raw []byte, cloud, shared *sharedPortalPlacement) ([]byte, error) {
-	if cloud != nil {
-		mode := "1"
-		if cloud.incompatibleSite {
-			mode = "incompatible-site"
-		}
-		return injectEntryMetadata(raw, map[string]string{
-			"auriga-cloud-agents":           mode,
-			"auriga-cloud-portal-origin":    cloud.portalOrigin,
-			"auriga-instance-parent-domain": cloud.parentDomain,
-		})
+// Static shells and UAC documents use only the validated cloud directory.
+// Without a directory the portal displays a configuration notice.
+func injectCloudEntry(raw []byte, cloud *cloudEntryMetadata) ([]byte, error) {
+	if cloud == nil {
+		return raw, nil
 	}
-	if shared != nil {
-		return injectPlacementOrigins(raw, shared.parentDomain, shared.portalOrigin)
+	mode := "1"
+	if cloud.incompatibleSite {
+		mode = "incompatible-site"
 	}
-	return raw, nil
-}
-
-// Values come only from the validated installation and enabled server adapter.
-// Query strings, browser headers, and pre-existing HTML never choose them.
-func injectSharedPlacementMetadata(raw []byte, parent string) ([]byte, error) {
-	return injectPlacementOrigins(raw, parent, "")
-}
-
-func injectPlacementOrigins(raw []byte, parent, portal string) ([]byte, error) {
 	return injectEntryMetadata(raw, map[string]string{
-		"auriga-shared-placement-enabled": "true",
-		"auriga-instance-parent-domain":   parent,
-		"auriga-placement-portal-origin":  portal,
+		"auriga-cloud-agents":           mode,
+		"auriga-cloud-portal-origin":    cloud.portalOrigin,
+		"auriga-instance-parent-domain": cloud.parentDomain,
 	})
 }
-
 func injectEntryMetadata(raw []byte, values map[string]string) ([]byte, error) {
 	document, err := html.Parse(bytes.NewReader(raw))
 	if err != nil {
@@ -80,7 +62,7 @@ func injectEntryMetadata(raw []byte, values map[string]string) ([]byte, error) {
 	}
 	visit(document)
 	if head == nil || ambiguous {
-		return nil, fmt.Errorf("ambiguous shared placement metadata")
+		return nil, fmt.Errorf("ambiguous cloud entry metadata")
 	}
 	// Stable order also makes the generated static shell straightforward to inspect.
 	for _, name := range slices.Sorted(maps.Keys(values)) {
