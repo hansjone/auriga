@@ -20,19 +20,14 @@ const maxInstanceBodyBytes = 64 << 20  // 64 MiB, aligned with agent uploads.
 // Gateway is the edge HTTP handler.
 type Gateway struct {
 	Cloud         *cloudGateway
-	Shared        *SharedEntry
 	Cfg           Config
 	Log           *slog.Logger
 	Trusted       *TrustedProxies
 	Sessions      SessionStore
-	Routes        RouteStore
-	Owners        OwnerChecker
-	Tickets       TicketStore
 	Signer        IdentitySigner
 	Limiter       *TokenBucketLimiter
 	Conns         *SessionConnHub
 	Now           func() time.Time
-	Ingress       *NodeIngress
 	AdminCSRF     AdminCSRFVerifier
 	SessionRPC    BrowserSessionRPC
 	DevicesRPC    DeviceBindingsReader
@@ -58,7 +53,7 @@ type Gateway struct {
 	networkWSS *NetworkWSS
 }
 
-func NewGateway(cfg Config, sessions SessionStore, routes RouteStore, tickets TicketStore, signer IdentitySigner, log *slog.Logger) (*Gateway, error) {
+func NewGateway(cfg Config, sessions SessionStore, signer IdentitySigner, log *slog.Logger) (*Gateway, error) {
 	if err := cfg.validateUacCookieNames(); err != nil {
 		return nil, err
 	}
@@ -120,13 +115,6 @@ func NewGateway(cfg Config, sessions SessionStore, routes RouteStore, tickets Ti
 		}
 	}
 	hub := NewSessionConnHub()
-	ingress, err := loadNodeIngress(cfg.NodeTLS)
-	if err != nil {
-		return nil, err
-	}
-	if ingress != nil {
-		ingress.allowLocal = cfg.AllowLocalIngress
-	}
 	activity := newSessionActivity()
 	wireSessionRevoke(sessions, func(sid string) {
 		activity.revoke(sid)
@@ -148,15 +136,11 @@ func NewGateway(cfg Config, sessions SessionStore, routes RouteStore, tickets Ti
 		Log:          log,
 		Trusted:      trusted,
 		Sessions:     sessions,
-		Routes:       routes,
-		Owners:       RouteOwnerChecker{Routes: routes},
-		Tickets:      tickets,
 		Signer:       signer,
 		Limiter:      NewTokenBucketLimiter(cfg.RateLimit.RequestsPerSecond, cfg.RateLimit.Burst, cfg.RateLimit.PathPrefix),
 		Conns:        hub,
 		Activity:     activity,
 		Now:          time.Now,
-		Ingress:      ingress,
 		iamURL:       iamURL,
 		orgURL:       orgURL,
 		workspaceURL: wsURL,
@@ -291,7 +275,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if panelPath, ok := sanitizeRequestPath(r); ok && g.servePanelStatic(w, r, panelPath) {
 			return
 		}
-		g.serveInstance(w, r, instID, "", clientIP, rid)
+		g.serveInstance(w, r, instID, r.URL.Path)
 		return
 	}
 
@@ -328,7 +312,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(parts) == 2 {
 			suffix = "/" + parts[1]
 		}
-		if !canonicalInstanceID(instID) {
+		if g.Cloud == nil || !cloudRoute(instID) {
 			writeProblem(w, problem(http.StatusNotFound, "edge.not_found", "Not Found", "", rid))
 			return
 		}
@@ -346,17 +330,12 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, location, http.StatusPermanentRedirect)
 			return
 		}
-		g.serveInstance(w, r, instID, suffix, clientIP, rid)
+		g.serveInstance(w, r, instID, suffix)
 		return
 	}
 
-	// /open/<instanceId>
-	if strings.HasPrefix(path, "/open/") {
-		if !knownHost || audience != "portal" {
-			writeProblem(w, problem(http.StatusForbidden, "edge.forbidden", "Forbidden", "open only on portal host", rid))
-			return
-		}
-		g.handleOpen(w, r, strings.TrimPrefix(path, "/open/"), clientIP, rid)
+	if path == "/open" || strings.HasPrefix(path, "/open/") {
+		writeProblem(w, problem(404, "common.not_found", "Not Found", "", rid))
 		return
 	}
 
@@ -386,6 +365,19 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if g.Cloud != nil && cloudAPIPath(path) {
 		g.serveCloudAPI(w, r, path, audience)
+		return
+	}
+
+	// Agent access terminates at Edge. Only the platform operations below
+	// still have HTTP handlers under the workspace namespace.
+	if path == "/api/workspace" || strings.HasPrefix(path, "/api/workspace/") {
+		if !workspaceOperation(r) {
+			writeProblem(w, problem(404, "common.not_found", "Not Found", "", rid))
+		} else if g.workspaceURL == nil {
+			writeProblem(w, problem(503, "common.unavailable", "Service Unavailable", "platform unavailable", rid))
+		} else {
+			g.proxyAPI(w, r, g.workspaceURL, audience, clientIP, rid)
+		}
 		return
 	}
 
@@ -480,8 +472,6 @@ func (g *Gateway) matchUpstream(path string) *url.URL {
 		return g.iamURL
 	case strings.HasPrefix(path, "/api/org/v1/"):
 		return g.orgURL
-	case strings.HasPrefix(path, "/api/workspace/v1/"):
-		return g.workspaceURL
 	default:
 		return nil
 	}
@@ -665,106 +655,6 @@ type errString string
 
 func (e errString) Error() string { return string(e) }
 
-func (g *Gateway) handleOpen(w http.ResponseWriter, r *http.Request, rest, clientIP, rid string) {
-	_ = clientIP
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		writeProblem(w, problem(http.StatusMethodNotAllowed, "edge.method_not_allowed", "Method Not Allowed", "", rid))
-		return
-	}
-	instanceID := strings.Trim(rest, "/")
-	if instanceID == "" || strings.Contains(instanceID, "/") {
-		writeProblem(w, problem(http.StatusNotFound, "edge.not_found", "Not Found", "", rid))
-		return
-	}
-	if g.Cfg.InstanceParentDomain == "" && !canonicalInstanceID(instanceID) {
-		writeProblem(w, problem(http.StatusNotFound, "edge.not_found", "Not Found", "", rid))
-		return
-	}
-	sessKey := g.sessionKey(r, "portal")
-	// Ownership and route tenant are not known yet. A missing projection must
-	// be recovered by a normal authenticated API GET, without an early Touch.
-	sess, err := g.loadSession(r, "portal", false)
-	if errors.Is(err, errIAMUnavailable) {
-		writeProblem(w, problem(http.StatusServiceUnavailable, "common.unavailable", "Service Unavailable", "session unavailable", rid))
-		return
-	}
-	if err != nil || sess.Valid(g.Now().UTC(), "portal") != nil {
-		writeProblem(w, problem(http.StatusUnauthorized, "edge.unauthorized", "Unauthorized", "portal session required", rid))
-		return
-	}
-	ok, err := g.Owners.Owns(r.Context(), sess.AccountID, instanceID)
-	if errors.Is(err, ErrRouteUnavailable) {
-		g.routeUnavailable(w, rid)
-		return
-	}
-	if err != nil || !ok {
-		writeProblem(w, problem(http.StatusForbidden, "edge.not_owner", "Forbidden", "not instance owner", rid))
-		return
-	}
-	route, err := g.Routes.Get(r.Context(), instanceID)
-	if errors.Is(err, ErrRouteUnavailable) {
-		g.routeUnavailable(w, rid)
-		return
-	}
-	if err != nil || route.InstanceID != instanceID || route.TenantID != sess.TenantID {
-		writeProblem(w, problem(http.StatusForbidden, "edge.not_owner", "Forbidden", "not instance owner", rid))
-		return
-	}
-	// Workspace READY is committed before its asynchronous route projection.
-	// Do not send the browser to an instance which edge cannot route yet.
-	if route.State != "running" {
-		instanceNotRunning(w, r, route.State, rid, true)
-		return
-	}
-	if sess, err = g.touchBrowserSession(r.Context(), getCookie(r, cookieName(g.requestSecureCookies(r), sessionCookieBase("portal"))), sess); err != nil {
-		status := http.StatusServiceUnavailable
-		code := "common.unavailable"
-		if errors.Is(err, errIAMUnauthenticated) {
-			status = http.StatusUnauthorized
-			code = "common.unauthenticated"
-		}
-		writeProblem(w, problem(status, code, http.StatusText(status), "session unavailable", rid))
-		return
-	}
-	nonce, err := randomID(24)
-	if err != nil {
-		writeProblem(w, problem(http.StatusInternalServerError, "edge.ticket_error", "Internal Server Error", "cannot issue nonce", rid))
-		return
-	}
-	sum := sha256.Sum256([]byte(nonce))
-	nonceHash := hex.EncodeToString(sum[:])
-	target := g.instanceTarget(r, instanceID)
-	if target.Origin == "" || target.Mount == "" {
-		writeProblem(w, problem(http.StatusBadRequest, "edge.bad_origin", "Bad Request", "invalid instance target", rid))
-		return
-	}
-	ticket, err := g.Tickets.Issue(sess.SessionID, sessKey, sess.AccountID, sess.TenantID, instanceID, nonceHash, 60*time.Second, sess.ExpiresAt, target)
-	if err != nil {
-		writeProblem(w, problem(http.StatusInternalServerError, "edge.ticket_error", "Internal Server Error", "cannot issue ticket", rid))
-		return
-	}
-	domain := openNonceCookieDomain(g.Cfg.InstanceParentDomain)
-	setOpenNonceCookie(w, g.requestSecureCookies(r), domain, instanceID, ticket.FlowID, nonce, 60, target.Mount)
-	for _, old := range ticket.EvictedFlows {
-		clearOpenNonceCookie(w, g.requestSecureCookies(r), domain, instanceID, old, target.Mount)
-	}
-	g.logOpenNonce(r, rid, "issued", openNonceCookieName(g.requestSecureCookies(r), domain, instanceID, ticket.FlowID, target.Mount))
-	loc := g.ticketRedirectURL(r, instanceID, ticket.FlowID+"."+ticket.Token)
-	http.Redirect(w, r, loc, http.StatusFound)
-}
-
-func (g *Gateway) ticketRedirectURL(r *http.Request, instanceID, token string) string {
-	target := g.instanceTarget(r, instanceID)
-	// Only the browser-facing URL follows the approved presentation alias. The
-	// ticket/instance binding retains the validated installation origin.
-	if g.Cfg.Access.Valid() && g.Cfg.Access.Mode() == "ip" {
-		if origin, _ := r.Context().Value(linkOriginKey{}).(string); origin != "" {
-			target.Origin = origin
-		}
-	}
-	return target.Origin + target.Mount + "_auriga/ticket?t=" + url.QueryEscape(token)
-}
-
 func (g *Gateway) instanceIDFromHost(host string) (string, bool) {
 	parent := strings.ToLower(strings.TrimSpace(g.Cfg.InstanceParentDomain))
 	if parent == "" {
@@ -782,237 +672,12 @@ func (g *Gateway) instanceIDFromHost(host string) (string, bool) {
 	return id, true
 }
 
-func catalogWritePath(path string) bool {
-	const prefix = "/auriga/resources/catalog/"
-	// Match the literal write routes in clients/dsh-plugin/src/resources/catalog-routes.js.
-	switch path {
-	case prefix + "actions", prefix + "observe", prefix + "submission-targets", prefix + "submissions":
-		return true
-	default:
-		return false
-	}
-}
-
-func (g *Gateway) serveInstance(w http.ResponseWriter, r *http.Request, instanceID, pathSuffix, clientIP, rid string) {
-	instPath := r.URL.Path
-	if pathSuffix != "" {
-		instPath = pathSuffix
-		if instPath == "" {
-			instPath = "/"
-		}
-	}
-
-	if g.Cloud != nil && cloudRoute(instanceID) {
-		g.serveCloudInstance(w, r, instanceID, instPath)
+func (g *Gateway) serveInstance(w http.ResponseWriter, r *http.Request, id, path string) {
+	if g.Cloud == nil || !cloudRoute(id) {
+		writeProblem(w, problem(404, "common.not_found", "Not Found", "", requestID(r)))
 		return
 	}
-	if g.serveShared(w, r, instanceID, instPath, clientIP, rid) {
-		return
-	}
-
-	if instPath == "/_auriga/ticket" {
-		g.redeemTicket(w, r, instanceID, rid)
-		return
-	}
-
-	if err := g.checkUpgradeOriginInstance(r, instanceID); err != nil {
-		writeProblem(w, problem(http.StatusForbidden, "edge.bad_origin", "Forbidden", err.Error(), rid))
-		return
-	}
-
-	binding, err := g.lookupInstBinding(r)
-	if err != nil || binding.InstanceID != instanceID {
-		g.instanceEntryRequired(w, r, instanceID, instPath, rid)
-		return
-	}
-	target := g.instanceTarget(r, instanceID)
-	if (pathSuffix != "" || binding.Target.Origin != "") && binding.Target != target {
-		writeProblem(w, problem(http.StatusUnauthorized, "edge.unauthorized", "Unauthorized", "instance target mismatch", rid))
-		return
-	}
-	sess, err := g.boundSession(r.Context(), binding.SessionKey, binding.SessionID)
-	if err != nil || sess.Valid(g.Now().UTC(), "portal") != nil {
-		writeProblem(w, problem(http.StatusUnauthorized, "edge.unauthorized", "Unauthorized", "portal session invalid", rid))
-		return
-	}
-	route, err := g.Routes.Get(r.Context(), instanceID)
-	if errors.Is(err, ErrRouteUnavailable) {
-		g.routeUnavailable(w, rid)
-		return
-	}
-	if err != nil {
-		writeProblem(w, problem(http.StatusForbidden, "edge.not_owner", "Forbidden", "not instance owner", rid))
-		return
-	}
-	if route.InstanceID != instanceID || sess.AccountID != route.OwnerID || sess.AccountID != binding.AccountID || sess.TenantID != route.TenantID || sess.TenantID != binding.TenantID {
-		writeProblem(w, problem(http.StatusForbidden, "edge.not_owner", "Forbidden", "not instance owner", rid))
-		return
-	}
-
-	if route.State != "running" {
-		instanceNotRunning(w, r, route.State, rid, instPath == "/")
-		return
-	}
-
-	identityPath := r.URL.EscapedPath()
-	if pathSuffix != "" {
-		identityPath = "/" + strings.TrimPrefix(identityPath, target.Mount)
-	}
-	claims := IdentityClaims{
-		Iss: "auriga-edge",
-		Aud: instanceID,
-		Sub: sess.AccountID,
-		Tid: sess.TenantID,
-		Sid: sess.SessionID,
-		Htm: r.Method,
-		Htu: identityPath,
-		Pv:  1,
-	}
-	token, err := g.Signer.Sign(claims)
-	if err != nil {
-		writeProblem(w, problem(http.StatusInternalServerError, "edge.identity_sign_failed", "Internal Server Error", "cannot sign identity", rid))
-		return
-	}
-
-	ingress, transport, err := g.Ingress.target(route)
-	if err != nil {
-		writeProblem(w, problem(http.StatusBadGateway, "edge.bad_ingress", "Bad Gateway", "invalid ingress", rid))
-		return
-	}
-
-	deadline := sess.ExpiresAt
-	if !sess.IdleExpiresAt.IsZero() && (deadline.IsZero() || sess.IdleExpiresAt.Before(deadline)) {
-		deadline = sess.IdleExpiresAt
-	}
-	ctx, stop, watchErr := g.Conns.attachSession(r.Context(), sess, deadline)
-	if watchErr != nil {
-		writeProblem(w, problem(http.StatusServiceUnavailable, "common.unavailable", "Unavailable", "session updates unavailable", rid))
-		return
-	}
-	defer stop()
-	r = r.WithContext(ctx)
-	// A revoke between the first lookup and Attach must not leave an untracked upgrade.
-	freshSession, err := g.boundSession(ctx, binding.SessionKey, binding.SessionID)
-	if err != nil || freshSession.Valid(g.Now().UTC(), "portal") != nil || ctx.Err() != nil {
-		writeProblem(w, problem(http.StatusUnauthorized, "edge.unauthorized", "Unauthorized", "portal session invalid", rid))
-		return
-	}
-	if r.ContentLength > maxInstanceBodyBytes {
-		writeProblem(w, problem(http.StatusRequestEntityTooLarge, "common.validation_failed", "Payload Too Large", "instance request body too large", rid))
-		return
-	}
-	if r.Body != nil && r.Body != http.NoBody {
-		r.Body = http.MaxBytesReader(w, r.Body, maxInstanceBodyBytes)
-	}
-
-	proxy := newReverseProxy(ingress, transport, false)
-	baseError := proxy.ErrorHandler
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeProblem(w, problem(http.StatusRequestEntityTooLarge, "common.validation_failed", "Payload Too Large", "instance request body too large", rid))
-			return
-		}
-		baseError(w, r, err)
-	}
-	tp := ensureTraceparent(r)
-	base := proxy.Rewrite
-	entry, _ := r.Context().Value(accessEntryKey{}).(accessEntry)
-	forwardCatalogWrite := entry.catalogWriteMarker && r.URL.RawQuery == "" && !r.URL.ForceQuery && catalogWritePath(identityPath)
-	proxy.Rewrite = func(pr *httputil.ProxyRequest) {
-		base(pr)
-		pr.Out.URL.Path = "/i/" + instanceID + instPath
-		pr.Out.URL.RawPath = ""
-		if pathSuffix == "" && r.URL.RawPath != "" {
-			pr.Out.URL.RawPath = "/i/" + instanceID + r.URL.RawPath
-		} else if pathSuffix != "" && r.URL.RawPath != "" {
-			pr.Out.URL.RawPath = "/i/" + instanceID + "/" + strings.TrimPrefix(r.URL.RawPath, target.Mount)
-		}
-		rewriteOutboundInstance(pr.Out, clientIP, token, rid, tp)
-		if forwardCatalogWrite {
-			pr.Out.Header.Set(catalogWriteHeader, "1")
-		}
-	}
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		resp.Header.Del(instanceEntryHeader)
-		if pathSuffix != "" {
-			return mapInstanceResponse(resp, target, identityPath, r.URL.RawQuery, g.requestSecureCookies(r))
-		}
-		return stripInstanceSetCookie(resp)
-	}
-	proxy.ServeHTTP(w, r)
-}
-
-func (g *Gateway) redeemTicket(w http.ResponseWriter, r *http.Request, instanceID, rid string) {
-	query, queryErr := url.ParseQuery(r.URL.RawQuery)
-	flow, t, hasFlow := strings.Cut(query.Get("t"), ".")
-	if r.Method != http.MethodGet || queryErr != nil || len(query) != 1 || len(query["t"]) != 1 || t == "" || !hasFlow || !validOpenFlow(flow) {
-		g.logOpenNonce(r, rid, "invalid_query", "")
-		writeProblem(w, problem(http.StatusBadRequest, "edge.bad_ticket", "Bad Request", "missing ticket", rid))
-		return
-	}
-	target := g.instanceTarget(r, instanceID)
-	secure := g.requestSecureCookies(r)
-	domain := openNonceCookieDomain(g.Cfg.InstanceParentDomain)
-	nonceName := openNonceCookieName(secure, domain, instanceID, flow, target.Mount)
-	outcome := "rejected"
-	defer func() { g.logOpenNonce(r, rid, outcome, nonceName) }()
-	nonce, nonceErr := uniqueInstanceCookie(r, nonceName)
-	if nonceErr != nil {
-		clearOpenNonceCookie(w, secure, domain, instanceID, flow, target.Mount)
-		writeProblem(w, problem(http.StatusForbidden, "edge.bad_ticket_nav", "Forbidden", "open nonce cookie required", rid))
-		return
-	}
-	ticket, err := g.Tickets.Redeem(t, flow)
-	// A mismatched query must not consume another flow or delete its nonce.
-	if !errors.Is(err, errTicketFlow) {
-		clearOpenNonceCookie(w, secure, domain, instanceID, flow, target.Mount)
-	}
-	if err != nil {
-		writeProblem(w, problem(http.StatusUnauthorized, "edge.bad_ticket", "Unauthorized", err.Error(), rid))
-		return
-	}
-	sum := sha256.Sum256([]byte(nonce))
-	got := hex.EncodeToString(sum[:])
-	if ticket.FlowID != flow || ticket.NonceHash == "" || !strings.EqualFold(got, ticket.NonceHash) {
-		outcome = "mismatch"
-		writeProblem(w, problem(http.StatusForbidden, "edge.bad_ticket_nav", "Forbidden", "open nonce mismatch", rid))
-		return
-	}
-	if ticket.InstanceID != instanceID || ticket.Target != target {
-		writeProblem(w, problem(http.StatusForbidden, "edge.bad_ticket", "Forbidden", "ticket instance mismatch", rid))
-		return
-	}
-	sess, sessionErr := g.boundSession(r.Context(), ticket.SessionKey, ticket.SessionID)
-	if sessionErr != nil || sess.Valid(g.Now().UTC(), "portal") != nil || sess.AccountID != ticket.AccountID || sess.TenantID != ticket.TenantID {
-		writeProblem(w, problem(http.StatusUnauthorized, "edge.bad_ticket", "Unauthorized", "portal session invalid", rid))
-		return
-	}
-	expiresAt := sess.ExpiresAt
-	if !ticket.SessionExpiresAt.IsZero() && ticket.SessionExpiresAt.Before(expiresAt) {
-		expiresAt = ticket.SessionExpiresAt
-	}
-	binding, err := g.Tickets.BindInstance(ticket.SessionID, ticket.SessionKey, ticket.AccountID, ticket.TenantID, ticket.InstanceID, expiresAt, target)
-	if err != nil {
-		writeProblem(w, problem(http.StatusInternalServerError, "edge.ticket_error", "Internal Server Error", "", rid))
-		return
-	}
-	outcome = "redeemed"
-	setInstanceCookie(w, secure, binding.CookieRaw, 0, target.Mount)
-	http.Redirect(w, r, target.Mount, http.StatusFound)
-}
-
-func (g *Gateway) lookupInstBinding(r *http.Request) (*InstBinding, error) {
-	mount := "/"
-	if g.Cfg.InstanceParentDomain == "" {
-		mount = "/i/"
-	}
-	name := instanceCookieName(g.requestSecureCookies(r), mount)
-	raw, err := uniqueInstanceCookie(r, name)
-	if err != nil {
-		return nil, ErrSessionNotFound
-	}
-	return g.Tickets.LookupInstance(raw)
+	g.serveCloudInstance(w, r, id, path)
 }
 
 func (g *Gateway) checkUpgradeOriginAPI(r *http.Request, audience string) error {
@@ -1099,31 +764,4 @@ func (g *Gateway) requestSecureCookies(r *http.Request) bool {
 		return entry.scheme == "https"
 	}
 	return g.Cfg.SecureCookies
-}
-
-func stripInstanceSetCookie(resp *http.Response) error {
-	vals := resp.Header.Values("Set-Cookie")
-	if len(vals) == 0 {
-		return nil
-	}
-	resp.Header.Del("Set-Cookie")
-	for _, c := range vals {
-		name := c
-		if i := strings.IndexByte(c, '='); i >= 0 {
-			name = c[:i]
-		}
-		lname := strings.ToLower(strings.TrimSpace(name))
-		if strings.Contains(lname, "auriga_") || strings.HasPrefix(lname, "__host-") || strings.HasPrefix(lname, "__secure-") {
-			continue
-		}
-		resp.Header.Add("Set-Cookie", c)
-	}
-	return nil
-}
-
-func (g *Gateway) routeUnavailable(w http.ResponseWriter, rid string) {
-	if g.Log != nil {
-		g.Log.Warn("instance route service unavailable", "request_id", rid)
-	}
-	writeProblem(w, problem(http.StatusServiceUnavailable, "common.unavailable", "Service Unavailable", "route service unavailable", rid))
 }

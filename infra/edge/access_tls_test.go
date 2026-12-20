@@ -178,15 +178,22 @@ func TestAccessCombinedConnectorMTLSWithoutCookieOrIdentityLeak(t *testing.T) {
 	s := putPortalSession(sessions, "portal", "csrf", "portal-jwt")
 	s.TenantID = g.Cfg.Access.TenantID()
 	sessions.Put("portal", s)
+	admin := putPortalSession(sessions, "admin", "csrf", "admin-jwt")
+	admin.TenantID, admin.Audience = g.Cfg.Access.TenantID(), "admin"
+	sessions.Put("admin", admin)
 	for _, component := range []string{"iam", "org", "workspace"} {
 		path := "/api/" + component + "/v1/me"
+		role, host := "portal", g.Cfg.PortalHost
+		if component == "workspace" {
+			path, role, host = "/api/workspace/v1/admin/ops/upgrades", "admin", g.Cfg.AdminHost
+		}
 		headers := http.Header{"Cookie": {"auriga_session=portal; auriga_admin_session=admin; auriga_portal_login_tx=tx; auriga_csrf=csrf"}, "Forwarded": {"host=forged"}, "X-Auriga-Entry-Role": {"admin"}, "X-Auriga-Tenant": {"forged"}}
-		status, body := entryRequest(t, addresses["portal"], "GET", path, g.Cfg.PortalHost, headers)
+		status, body := entryRequest(t, addresses[role], "GET", path, host, headers)
 		if status != 204 {
 			t.Fatalf("%s %d %s", component, status, body)
 		}
 		r := <-seen
-		if r.Header.Get("Cookie") != "" || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Auriga-Tenant") != "" || r.Header.Get("Authorization") != "Bearer portal-jwt" {
+		if r.Header.Get("Cookie") != "" || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Auriga-Tenant") != "" || r.Header.Get("Authorization") != "Bearer "+role+"-jwt" {
 			t.Fatalf("%s leaked credentials: %v", component, r.Header)
 		}
 		if component == "iam" {

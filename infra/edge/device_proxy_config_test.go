@@ -55,7 +55,7 @@ func TestNetworkSubmitConfiguration(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&cfg)
 			}
-			if _, err := NewGateway(cfg, access.Sessions, access.Routes, access.Tickets, access.Signer, nil); err == nil {
+			if _, err := NewGateway(cfg, access.Sessions, access.Signer, nil); err == nil {
 				t.Fatal("invalid network submit configuration accepted")
 			}
 		})
@@ -68,7 +68,7 @@ func TestNetworkSubmitConfiguration(t *testing.T) {
 		if err := cfg.validate(); err != nil {
 			t.Fatal(err)
 		}
-		g, err := NewGateway(cfg, access.Sessions, access.Routes, access.Tickets, access.Signer, nil)
+		g, err := NewGateway(cfg, access.Sessions, access.Signer, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

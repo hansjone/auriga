@@ -32,6 +32,9 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 		t.Fatal("platform installation owner differs from generator uid")
 	}
 	read("network-platform/gateway.secret")
+	if strings.Contains(string(read("network-platform/platform.properties")), "auriga.iam.clients") {
+		t.Fatal("default HTTP recipe gained a native registration")
+	}
 	access, err := deploymentconfig.Load(read("access.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +58,6 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 			Address, ServerName, ServiceTokenFile string
 			TimeoutMillis                         int
 		} `json:"iamRpc"`
-		NodeTLS map[string]string `json:"nodeTLS"`
 	}
 	if err := json.Unmarshal(read("edge.config.json"), &edge); err != nil {
 		t.Fatal(err)
@@ -115,7 +117,7 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 		observation.ServerName != iamServerName || observation.ClientDNSName != edgeHopDNSName {
 		t.Fatal("observer installation differs from authenticated combined origin")
 	}
-	if edge.IAMHop["serverName"] != iamServerName || edge.IAMHop["certFile"] == edge.NodeTLS["certFile"] {
+	if edge.IAMHop["serverName"] != iamServerName || edge.IAMHop["certFile"] != "/etc/auriga/pki/edge-iam.crt" || edge.IAMHop["keyFile"] != "/etc/auriga/pki/edge-iam.key" {
 		t.Fatal("IAM HTTP hop must have its own fixed DNS identity")
 	}
 	if edge.IAMRPC.Address != fmt.Sprintf("host.docker.internal:%d", iamRPCPort) || edge.IAMRPC.ServerName != iamServerName || edge.IAMRPC.ServiceTokenFile != "/run/auriga-internal/edge/service.jwt" || edge.IAMRPC.TimeoutMillis != 2000 {
@@ -158,9 +160,13 @@ func assertAccessMaterials(t *testing.T, out string, observer bool) {
 			t.Fatalf("%s permits the wrong TLS role", tc.name)
 		}
 	}
-	if len(cert("edge").DNSNames) != 0 || cert("edge").URIs[0].String() != "auriga://edge/compose-e2e" ||
-		cert("workspace").URIs[0].String() != "auriga://workspace" {
-		t.Fatal("original node PKI identity changed")
+	for _, name := range []string{"pki/edge.crt", "pki/edge.key"} {
+		if _, err := os.Lstat(filepath.Join(out, name)); !os.IsNotExist(err) {
+			t.Fatalf("obsolete node credential: %s", name)
+		}
+	}
+	if ids := cert("workspace").URIs; len(ids) != 1 || ids[0].String() != "auriga://workspace" {
+		t.Fatal("workspace PKI identity changed")
 	}
 	var client struct{ BaseURL, ServerName, CAFile, CertFile, KeyFile string }
 	if err := json.Unmarshal(read("iam-client.json"), &client); err != nil {

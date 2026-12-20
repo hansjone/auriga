@@ -29,10 +29,8 @@ if (mode === 'seed') {
   fs.writeFileSync(`/out/${entry}`, oldCode);
   fs.writeFileSync('/dist/auriga-team-panel.js', 'export const panel = 1;');
   fs.writeFileSync('/config/identity.json', JSON.stringify({ keys: [{ ...jwk, kid: 'fixture', state: 'CURRENT' }] }));
-  for (const file of ['ca.crt', 'edge.key']) fs.copyFileSync(`/input/${file}`, `/config/${file}`);
-  fs.chmodSync('/config/edge.key', 0o644);
   const port = Number(process.argv[3]);
-  fs.writeFileSync('/config/edge.json', JSON.stringify({ listen: `0.0.0.0:${port}`, portalHost: 'portal.example.com', adminHost: 'admin.example.com', secureCookies: false, upstreams: { iam: 'http://127.0.0.1:1', org: 'http://127.0.0.1:1', workspace: 'http://127.0.0.1:1' }, static: { panelRoot: '/out' }, identityKeysFile: '/config/identity.json', nodeTLS: { caFile: '/config/ca.crt', certFile: '/config/ca.crt', keyFile: '/config/edge.key' } }));
+  fs.writeFileSync('/config/edge.json', JSON.stringify({ listen: `0.0.0.0:${port}`, portalHost: 'portal.example.com', adminHost: 'admin.example.com', secureCookies: false, upstreams: { iam: 'http://127.0.0.1:1', org: 'http://127.0.0.1:1', workspace: 'http://127.0.0.1:1' }, static: { panelRoot: '/out' }, identityKeysFile: '/config/identity.json' }));
   for (const dir of ['/keys', '/out', '/dist']) {
     fs.chownSync(dir, 10001, 10001);
     for (const name of fs.readdirSync(dir)) fs.chownSync(`${dir}/${name}`, 10001, 10001);

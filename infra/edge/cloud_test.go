@@ -348,6 +348,56 @@ func TestCloudDirectoryBeforeFirstLink(t *testing.T) {
 	}
 }
 
+func TestCloudRegisteredDirectoryOutage(t *testing.T) {
+	g, addrs, sessions := accessFixture(t, true, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := filepath.Join(t.TempDir(), "access")
+	if err := os.Mkdir(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	c := setupCloud(g, sessions, root)
+	e := cloudTestEntry{t, g, addrs, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, true}
+	defer e.client.CloseIdleConnections()
+	writeCloudFixture(t, root, testCloudID, g.Cfg.Access.TenantID(), strings.Repeat("d", 64))
+	card := e.list("admin", 1)[0]
+	e.visit("admin", "POST", cloudAdminAPI+"/"+testCloudID+"/access", `{"accessVersion":"`+card.AccessVersion+`","memberId":"`+testCloudAccount+`"}`, "default", nil, 200)
+	e.list("portal", 1)
+	move := func(src, dst string) {
+		t.Helper()
+		if err := os.Rename(src, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Deregistering one agent hides just that entry.
+	client := filepath.Join(root, testCloudID)
+	move(client, client+".off")
+	e.list("admin", 0)
+	e.list("portal", 0)
+	move(client+".off", client)
+	e.list("portal", 1)
+
+	// Losing the linked mount must not turn a failed lookup into an empty list.
+	move(root, root+".off")
+	for _, role := range []string{"portal", "other", "admin"} {
+		api := cloudMemberAPI
+		if role == "admin" {
+			api = cloudAdminAPI
+		}
+		e.visit(role, "GET", api, "", "", nil, 503)
+		c.mu.Lock()
+		c.listError = codes.PermissionDenied
+		c.mu.Unlock()
+		e.visit(role, "GET", api, "", "", nil, 403)
+		c.mu.Lock()
+		c.listError = codes.OK
+		c.mu.Unlock()
+	}
+	move(root+".off", root)
+	e.list("admin", 1)
+	e.list("portal", 1)
+	e.list("other", 0)
+}
+
 func TestCloudAssignment(t *testing.T) {
 	for _, domain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {

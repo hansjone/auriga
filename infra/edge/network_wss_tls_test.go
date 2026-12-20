@@ -241,9 +241,9 @@ func TestNetworkWSSTLSConfigFields(t *testing.T) {
 }
 
 func TestNetworkWSSTLSGatewayStartupFailure(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	cfg.NetworkWSS = NetworkWSSConfig{Enabled: true, UpstreamURL: "wss://broker.example.com:9443", CAFile: filepath.Join(t.TempDir(), "missing-ca.pem")}
-	g, err := NewGateway(cfg, sessions, routes, tickets, signer, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	g, err := NewGateway(cfg, sessions, signer, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if g != nil || err == nil || err.Error() != "networkWss.caFile must be a readable regular file" {
 		t.Fatalf("gateway must reject missing CA before serving: gateway=%v err=%v", g, err)
 	}
@@ -269,9 +269,9 @@ func TestNetworkWSSTLSGatewayGates(t *testing.T) {
 	up.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pki.server}}
 	up.StartTLS()
 	t.Cleanup(up.Close)
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	cfg.NetworkWSS = NetworkWSSConfig{Enabled: true, UpstreamURL: up.URL, CAFile: pki.hop.CAFile, ServerName: pki.hop.ServerName, MaxConcurrent: 1, AllowedOrigins: []string{"https://" + cfg.PortalHost}}
-	g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	g := newTestGateway(t, cfg, sessions, signer)
 	t.Cleanup(g.networkWSS.proxy.Transport.(*http.Transport).CloseIdleConnections)
 	edge := httptest.NewServer(g.Handler())
 	t.Cleanup(edge.Close)

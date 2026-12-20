@@ -327,7 +327,7 @@ func TestNetworkKeysConfiguration(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&cfg)
 			}
-			if _, err := NewGateway(cfg, g.Sessions, g.Routes, g.Tickets, g.Signer, nil); err == nil {
+			if _, err := NewGateway(cfg, g.Sessions, g.Signer, nil); err == nil {
 				t.Fatal("invalid optional collab configuration accepted")
 			}
 			if _, err := cfg.parseCollabUpstream(); err == nil && tc.name != "bad-ca" && tc.name != "missing-file" && tc.name != "mismatched-key" {
@@ -340,7 +340,7 @@ func TestNetworkKeysConfiguration(t *testing.T) {
 		cfg.Upstreams = map[string]string{"iam": cfg.Upstreams["iam"], "org": cfg.Upstreams["org"], "workspace": cfg.Upstreams["workspace"], "collab": raw}
 		cfg.CollabHop = pki.hop
 		cfg.CollabHop.AllowLoopbackHTTP = true
-		created, err := NewGateway(cfg, g.Sessions, g.Routes, g.Tickets, g.Signer, nil)
+		created, err := NewGateway(cfg, g.Sessions, g.Signer, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

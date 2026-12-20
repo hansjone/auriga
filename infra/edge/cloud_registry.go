@@ -43,6 +43,11 @@ type cloudCard struct {
 	SharedMemberIDs []string `json:"sharedMemberIds,omitempty"`
 }
 
+func cloudRootAvailable(root string) bool {
+	info, err := os.Lstat(root)
+	return err == nil && info.IsDir() && (runtime.GOOS == "windows" || info.Mode().Perm()&0022 == 0)
+}
+
 func (g *Gateway) configureCloudAgents(mode string, rpc *iamRPC) error {
 	// A new installation has an authenticated directory before any DSH
 	// registration. An explicitly linked site must have its actual mount.
@@ -51,8 +56,7 @@ func (g *Gateway) configureCloudAgents(mode string, rpc *iamRPC) error {
 	case "", "0":
 	case "1":
 		root = "/run/auriga-cloud"
-		info, err := os.Lstat(root)
-		if runtime.GOOS != "linux" || g.Signer == nil || err != nil || !info.IsDir() || info.Mode().Perm()&0022 != 0 {
+		if runtime.GOOS != "linux" || g.Signer == nil || !cloudRootAvailable(root) {
 			return errCloudUnavailable
 		}
 	default:
@@ -142,6 +146,9 @@ func (c *cloudGateway) readAgent(id, tenant string) (cloudAgent, error) {
 	if c.root == "" || !cloudUUID.MatchString(id) {
 		return a, errCloudMissing
 	}
+	if !cloudRootAvailable(c.root) {
+		return a, errCloudUnavailable
+	}
 	dir := filepath.Join(c.root, id)
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -216,6 +223,9 @@ func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error
 	// An unlinked site still requires authorization for both audiences.
 	if c.root == "" {
 		return []cloudCard{}, nil
+	}
+	if !cloudRootAvailable(c.root) {
+		return nil, errCloudUnavailable
 	}
 	if s.Audience == "admin" {
 		entries, err := os.ReadDir(c.root)

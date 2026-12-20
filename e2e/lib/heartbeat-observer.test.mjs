@@ -254,14 +254,14 @@ test('observer authenticates both TLS hops and preserves entry metadata without 
     'upstream rejection must not become evidence',
   );
   assert.equal(
-    await send({ cert: read('edge.crt'), key: read('edge.key') }),
+    await send({ cert: read('gateway.crt'), key: read('gateway.key') }),
     403,
     'same CA and clientAuth without the fixed edge DNS identity must fail',
   );
   assert.equal(received.length, 2, 'wrong client SAN must never reach IAM');
   await assert.rejects(send({ cert: undefined, key: undefined }));
   await assert.rejects(send({ servername: 'wrong.internal' }));
-  await assert.rejects(send({ ca: read('edge.crt') }));
+  await assert.rejects(send({ ca: read('gateway.crt') }));
   const wrongServer = await makeObserver({
     ...tls,
     serverName: 'wrong.internal',

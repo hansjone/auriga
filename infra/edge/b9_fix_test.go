@@ -24,30 +24,6 @@ func TestB9_InstancePathAllowsDotDotInFilename(t *testing.T) {
 	}
 }
 
-func TestB9_OpenNonceCookieNameIsPerInstance(t *testing.T) {
-	a := openNonceCookieName(false, "example.com", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", "flow")
-	b := openNonceCookieName(false, "example.com", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "flow")
-	if a == b {
-		t.Fatalf("expected distinct nonce cookie names, got %q", a)
-	}
-	if a == openNonceCookieBase() || b == openNonceCookieBase() {
-		t.Fatal("instance suffix required")
-	}
-}
-
-func TestB9_ConfigRequiresPortalUnderNonceDomain(t *testing.T) {
-	cfg, _, _, _, _, _ := testEnv(t)
-	cfg.InstanceParentDomain = "i.example.com"
-	cfg.PortalHost = "portal.other.test"
-	if err := cfg.validate(); err == nil {
-		t.Fatal("portal outside cookie Domain should fail")
-	}
-	cfg.PortalHost = "portal.example.com"
-	if err := cfg.validate(); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestB9_CachingStoreRevokeCancelsAttachedConn(t *testing.T) {
 	mem := NewMemorySessionStore()
 	wrapped := CachingSessionStore{Primary: mem, Introspect: FailIntrospector{}}

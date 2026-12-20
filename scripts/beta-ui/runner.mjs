@@ -191,11 +191,6 @@ export function configuration(state, manifest, secrets) {
       caFile: p('network/server-ca.pem'),
       serverName: 'submit.network.internal',
     },
-    nodeTLS: {
-      certFile: p('tls/edge.pem'),
-      keyFile: p('tls/edge.key'),
-      caFile: p('tls/ca.pem'),
-    },
     upstreams: {
       iam: `http://127.0.0.1:${ports.platform}`,
       org: `http://127.0.0.1:${ports.platform}`,
@@ -774,8 +769,6 @@ export async function startServices(state, manifest) {
     launch('edge', path.join(state, 'bin/edge.exe'), [
       '--config',
       path.join(state, 'edge.json'),
-      '--instance-routes',
-      'memory',
       '--session-kv-config',
       path.join(state, 'sessionKV.json'),
     ]);

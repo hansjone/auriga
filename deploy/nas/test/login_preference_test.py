@@ -55,10 +55,10 @@ class LoginPreferenceTest(unittest.TestCase):
             raw.replace(b"    environment:\n", b"    environment:\n    'environment': {}\n"),
             raw + b"\n  'edge': {}\n",
             raw + b"\n'services': {}\n",
-            raw.replace(b"      AURIGA_EDGE_ALLOW_LOCAL_INGRESS: 'true'\n", b"      AURIGA_EDGE_ALLOW_LOCAL_INGRESS: 'true'\n" * 2),
-            raw.replace(b"      AURIGA_EDGE_ALLOW_LOCAL_INGRESS: 'true'\n", b"      <<: *unknown\n"),
-            raw.replace(b"      AURIGA_EDGE_ALLOW_LOCAL_INGRESS: 'true'\n", b"      AURIGA_EDGE_ALLOW_LOCAL_INGRESS: {nested: true}\n"),
-            raw.replace(b"      AURIGA_EDGE_ALLOW_LOCAL_INGRESS: 'true'\n", ("      '" + MODULE.KEY + "': team\n").encode()),
+            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n" * 2),
+            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", b"      <<: *unknown\n"),
+            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", b"      AURIGA_EDGE_MANAGED_CERT_FILE: {nested: true}\n"),
+            raw.replace(b"      AURIGA_EDGE_MANAGED_CERT_FILE: /etc/auriga/managed/server.crt\n", ("      '" + MODULE.KEY + "': team\n").encode()),
             raw.replace(b"\n", b"\r\n", 1),
         ]
         for bad in bad_inputs:

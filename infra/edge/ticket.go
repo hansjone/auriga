@@ -53,14 +53,6 @@ type InstBinding struct {
 	Target     InstanceTarget
 }
 
-// TicketStore issues one-time tickets and instance cookie bindings.
-type TicketStore interface {
-	Issue(sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash string, ttl time.Duration, sessionExpiresAt time.Time, target ...InstanceTarget) (*Ticket, error)
-	Redeem(token, flow string) (*Ticket, error)
-	BindInstance(sessionID, sessionKey, accountID, tenantID, instanceID string, expiresAt time.Time, target ...InstanceTarget) (*InstBinding, error)
-	LookupInstance(cookieRaw string) (*InstBinding, error)
-}
-
 type MemoryTicketStore struct {
 	mu        sync.Mutex
 	tickets   map[string]*Ticket
@@ -78,11 +70,7 @@ func NewMemoryTicketStore() *MemoryTicketStore {
 	}
 }
 
-func (m *MemoryTicketStore) Issue(sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash string, ttl time.Duration, sessionExpiresAt time.Time, target ...InstanceTarget) (*Ticket, error) {
-	return m.issue(nil, sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash, ttl, sessionExpiresAt, target...)
-}
-
-func (m *MemoryTicketStore) issue(cloud *cloudAccess, sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash string, ttl time.Duration, sessionExpiresAt time.Time, target ...InstanceTarget) (*Ticket, error) {
+func (m *MemoryTicketStore) issue(cloud *cloudAccess, sessionID, sessionKey, accountID, tenantID, instanceID, nonceHash string, ttl time.Duration, sessionExpiresAt time.Time, target InstanceTarget) (*Ticket, error) {
 	tok, err := randomID(24)
 	if err != nil {
 		return nil, err
@@ -104,9 +92,7 @@ func (m *MemoryTicketStore) issue(cloud *cloudAccess, sessionID, sessionKey, acc
 		SessionExpiresAt: sessionExpiresAt,
 		ExpiresAt:        m.now().UTC().Add(ttl),
 	}
-	if len(target) == 1 {
-		t.Target = target[0]
-	}
+	t.Target = target
 	m.mu.Lock()
 	m.flowOrder++
 	t.issuedOrder = m.flowOrder
@@ -164,11 +150,7 @@ func (m *MemoryTicketStore) Redeem(token, flow string) (*Ticket, error) {
 	return &cp, nil
 }
 
-func (m *MemoryTicketStore) BindInstance(sessionID, sessionKey, accountID, tenantID, instanceID string, expiresAt time.Time, target ...InstanceTarget) (*InstBinding, error) {
-	return m.bind(nil, sessionID, sessionKey, accountID, tenantID, instanceID, expiresAt, target...)
-}
-
-func (m *MemoryTicketStore) bind(cloud *cloudAccess, sessionID, sessionKey, accountID, tenantID, instanceID string, expiresAt time.Time, target ...InstanceTarget) (*InstBinding, error) {
+func (m *MemoryTicketStore) bind(cloud *cloudAccess, sessionID, sessionKey, accountID, tenantID, instanceID string, expiresAt time.Time, target InstanceTarget) (*InstBinding, error) {
 	raw, err := randomID(24)
 	if err != nil {
 		return nil, err
@@ -187,9 +169,7 @@ func (m *MemoryTicketStore) bind(cloud *cloudAccess, sessionID, sessionKey, acco
 		CookieRaw:  raw,
 		ExpiresAt:  expiresAt.UTC(),
 	}
-	if len(target) == 1 {
-		b.Target = target[0]
-	}
+	b.Target = target
 	m.mu.Lock()
 	if cloud != nil && cloud.audience == "portal" {
 		// Only a successful explicit exchange can change the session owning

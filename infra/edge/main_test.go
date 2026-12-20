@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,7 +37,7 @@ func TestMissingConfigRejected(t *testing.T) {
 	}
 }
 
-func testEnv(t *testing.T) (Config, *MemorySessionStore, *MemoryRouteStore, *MemoryTicketStore, *FileIdentitySigner, ed25519.PublicKey) {
+func testEnv(t *testing.T) (Config, *MemorySessionStore, *FileIdentitySigner, ed25519.PublicKey) {
 	t.Helper()
 	dir := t.TempDir()
 	keys := filepath.Join(dir, "identity-signing-keys.json")
@@ -73,12 +72,12 @@ func testEnv(t *testing.T) (Config, *MemorySessionStore, *MemoryRouteStore, *Mem
 		"org":       "http://127.0.0.1:9",
 		"workspace": "http://127.0.0.1:9",
 	}
-	return cfg, NewMemorySessionStore(), NewMemoryRouteStore(), NewMemoryTicketStore(), signer, pub
+	return cfg, NewMemorySessionStore(), signer, pub
 }
 
-func newTestGateway(t *testing.T, cfg Config, sessions *MemorySessionStore, routes *MemoryRouteStore, tickets *MemoryTicketStore, signer *FileIdentitySigner) *Gateway {
+func newTestGateway(t *testing.T, cfg Config, sessions *MemorySessionStore, signer *FileIdentitySigner) *Gateway {
 	t.Helper()
-	gw, err := NewGateway(cfg, sessions, routes, tickets, signer, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	gw, err := NewGateway(cfg, sessions, signer, slog.New(slog.NewJSONHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +104,7 @@ func putPortalSession(store *MemorySessionStore, cookieRaw, csrfRaw, accessToken
 }
 
 func TestClientIPTrustedAndForged(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var seen string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.Header.Get("X-Auriga-Client-IP")
@@ -114,7 +113,7 @@ func TestClientIPTrustedAndForged(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	cfg.Upstreams["iam"] = upstream.URL
 	cfg.PublicPathPrefixes = []string{"/api/iam/v1/login/"}
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/iam/v1/login/providers", nil)
 	req.Host = "portal.example.com"
@@ -136,8 +135,8 @@ func TestClientIPTrustedAndForged(t *testing.T) {
 }
 
 func TestAdminHostIsolation(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	cfg, sessions, signer, _ := testEnv(t)
+	gw := newTestGateway(t, cfg, sessions, signer)
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/org/v1/admin/members", nil)
 	req.Host = "portal.example.com"
 	req.RemoteAddr = "192.0.2.10:1"
@@ -154,7 +153,7 @@ func TestAdminHostIsolation(t *testing.T) {
 }
 
 func TestCSRFFailureAndBearerInjection(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var gotAuth, gotCookie string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
@@ -163,7 +162,7 @@ func TestCSRFFailureAndBearerInjection(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	cfg.Upstreams["org"] = upstream.URL
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	cookieRaw := "portal-session-cookie-value"
 	csrfRaw := "csrf-token-value"
@@ -209,7 +208,7 @@ func TestCSRFFailureAndBearerInjection(t *testing.T) {
 }
 
 func TestAPIProxyPreservesVirtualHost(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var gotHost string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotHost = r.Host
@@ -218,7 +217,7 @@ func TestAPIProxyPreservesVirtualHost(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	cfg.Upstreams["iam"] = upstream.URL
 	cfg.PublicPathPrefixes = []string{"/api/iam/v1/login/"}
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	req := httptest.NewRequest(http.MethodPost, "http://admin.example.com/api/iam/v1/login/transactions", nil)
 	req.Host = "admin.example.com"
@@ -234,8 +233,8 @@ func TestAPIProxyPreservesVirtualHost(t *testing.T) {
 }
 
 func TestMissingSession(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	cfg, sessions, signer, _ := testEnv(t)
+	gw := newTestGateway(t, cfg, sessions, signer)
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/org/v1/groups", nil)
 	req.Host = "portal.example.com"
 	req.RemoteAddr = "192.0.2.10:1"
@@ -247,14 +246,14 @@ func TestMissingSession(t *testing.T) {
 }
 
 func TestRateLimit(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	// Tiny refill so burst=1 is exhausted immediately on the second call.
 	cfg.RateLimit = RateLimitConfig{RequestsPerSecond: 0.0001, Burst: 1}
 	cfg.PublicPathPrefixes = []string{"/api/iam/v1/login/"}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 	t.Cleanup(upstream.Close)
 	cfg.Upstreams["iam"] = upstream.URL
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	mk := func() *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/iam/v1/login/providers", nil)
@@ -271,127 +270,6 @@ func TestRateLimit(t *testing.T) {
 	gw.Handler().ServeHTTP(rr, mk())
 	if rr.Code != http.StatusTooManyRequests {
 		t.Fatalf("second %d", rr.Code)
-	}
-}
-
-func TestIdentitySignAndTicketOnce(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	cfg.SecureCookies = false
-
-	var gotIdentity, gotAuth, gotCookie string
-	upstream := testNode(t, &cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotIdentity = r.Header.Get("Auriga-Identity")
-		gotAuth = r.Header.Get("Authorization")
-		gotCookie = r.Header.Get("Cookie")
-		_, _ = w.Write([]byte("ok"))
-	}), testNodeID)
-	t.Cleanup(upstream.Close)
-
-	instID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	host := instID + ".i.example.com"
-	routes.Put(&InstanceRoute{
-		InstanceID: instID,
-		TenantID:   "33333333-3333-3333-3333-333333333333",
-		OwnerID:    "22222222-2222-2222-2222-222222222222",
-		NodeID:     "44444444-4444-4444-4444-444444444444",
-		Host:       &host,
-		Ingress:    upstream.URL,
-		State:      "running",
-		Generation: 1,
-		UpdatedAt:  time.Now(),
-	})
-	cookieRaw := "portal-sess"
-	csrfRaw := "csrf"
-	putPortalSession(sessions, cookieRaw, csrfRaw, "tok")
-
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
-
-	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/open/"+instID, nil)
-	req.Host = "portal.example.com"
-	req.RemoteAddr = "192.0.2.10:1"
-	req.AddCookie(&http.Cookie{Name: "auriga_session", Value: cookieRaw})
-	rr := httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusFound {
-		t.Fatalf("open %d %s", rr.Code, rr.Body.String())
-	}
-	loc := rr.Header().Get("Location")
-	u, err := url.Parse(loc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ticket := u.Query().Get("t")
-	if ticket == "" {
-		t.Fatalf("location %s", loc)
-	}
-
-	nonceName := openNonceCookieName(false, openNonceCookieDomain(cfg.InstanceParentDomain), instID, strings.SplitN(u.Query().Get("t"), ".", 2)[0])
-	nonce := ""
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == nonceName {
-			nonce = c.Value
-		}
-	}
-	if nonce == "" {
-		t.Fatalf("missing open nonce cookie %q", nonceName)
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "http://"+host+"/_auriga/ticket?t="+url.QueryEscape(ticket), nil)
-	req.Host = host
-	req.RemoteAddr = "192.0.2.10:1"
-	req.AddCookie(&http.Cookie{Name: nonceName, Value: nonce})
-	rr = httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusFound {
-		t.Fatalf("redeem %d %s", rr.Code, rr.Body.String())
-	}
-	instCookie := ""
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == "auriga_inst" {
-			instCookie = c.Value
-		}
-	}
-	if instCookie == "" {
-		t.Fatal("missing inst cookie")
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "http://"+host+"/_auriga/ticket?t="+url.QueryEscape(ticket), nil)
-	req.Host = host
-	req.RemoteAddr = "192.0.2.10:1"
-	req.AddCookie(&http.Cookie{Name: nonceName, Value: nonce})
-	rr = httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("reuse %d", rr.Code)
-	}
-
-	req = httptest.NewRequest(http.MethodGet, "http://"+host+"/app", nil)
-	req.Host = host
-	req.RemoteAddr = "192.0.2.10:1"
-	req.AddCookie(&http.Cookie{Name: "auriga_inst", Value: instCookie})
-	req.Header.Set("Auriga-Identity", "forged")
-	req.Header.Set("Authorization", "Bearer forged")
-	req.AddCookie(&http.Cookie{Name: "auriga_session", Value: "should-strip"})
-	rr = httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != 200 {
-		t.Fatalf("instance %d %s", rr.Code, rr.Body.String())
-	}
-	if gotAuth != "" {
-		t.Fatalf("auth should be stripped, got %q", gotAuth)
-	}
-	if strings.Contains(gotCookie, "auriga_") {
-		t.Fatalf("auriga cookies leaked: %q", gotCookie)
-	}
-	claims, hdr, err := VerifyIdentityToken(gotIdentity, signer.PublicKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if hdr.Kid != "test-kid-1" || claims.Iss != "auriga-edge" || claims.Aud != instID || claims.Htm != "GET" || claims.Htu != "/app" || claims.Pv != 1 {
-		t.Fatalf("claims=%+v hdr=%+v", claims, hdr)
-	}
-	if claims.Exp > claims.Iat+60 {
-		t.Fatalf("exp too long")
 	}
 }
 

@@ -389,10 +389,10 @@ if [ -x "$ROOT/bin/auriga-nas-bootstrap" ] && command -v openssl >/dev/null 2>&1
   elif grep -q 'AURIGA_ACCESS_FILE is required' "$TMP/legacy.log" && [ ! -e "$LEGACY/config" ]; then pass legacy_policy_caller_rejected
   else fail_msg legacy_policy_caller "wrong error or material write"; fi
   # An existing runtime leaf must never be silently repaired on render.
-  chmod 0644 "$DATA/config/pki-edge/edge.key"
+  chmod 0644 "$DATA/config/pki-edge/edge-iam.key"
   if sh "$ROOT/scripts/render.sh" >"$TMP/runtime-leaf.log" 2>&1; then
     fail_msg runtime_leaf_mode "unsafe leaf repaired/accepted"
-  elif [ "$(stat -c '%a' "$DATA/config/pki-edge/edge.key")" = 644 ]; then pass runtime_leaf_mode_rejected_without_repair
+  elif [ "$(stat -c '%a' "$DATA/config/pki-edge/edge-iam.key")" = 644 ]; then pass runtime_leaf_mode_rejected_without_repair
   else fail_msg runtime_leaf_mode "rejection changed existing leaf"; fi
   # Non-empty foreign root without marker
   OTHER="$TMP/srv/container/auriga-other"

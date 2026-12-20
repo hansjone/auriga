@@ -9,7 +9,23 @@ import (
 	"regexp"
 )
 
-var opsBackupDownloadPath = regexp.MustCompile(`^/api/workspace/v1/admin/ops/backups/[0-9a-fA-F-]{36}/download$`)
+const opsBackupObject = `^/api/workspace/v1/admin/ops/backups/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}`
+
+var opsBackupDownloadPath = regexp.MustCompile(opsBackupObject + `/download$`)
+var opsBackupTicketPath = regexp.MustCompile(opsBackupObject + `/tickets$`)
+
+func workspaceOperation(r *http.Request) bool {
+	const root = "/api/workspace/v1/admin/ops/"
+	switch r.URL.Path {
+	case root + "upgrades":
+		return r.Method == http.MethodGet
+	case root + "backups":
+		return r.Method == http.MethodGet || r.Method == http.MethodPost
+	case root + "backups/plan":
+		return r.Method == http.MethodPut
+	}
+	return r.Method == http.MethodPost && (opsBackupTicketPath.MatchString(r.URL.Path) || opsBackupDownloadPath.MatchString(r.URL.Path))
+}
 
 // Native browser downloads stream to disk without JS buffering or ticket URLs.
 // Only this exact form can supply a CSRF nonce in the body; the existing domain

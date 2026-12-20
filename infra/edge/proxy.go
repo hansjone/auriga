@@ -119,32 +119,6 @@ func rewriteOutboundAPI(req *http.Request, clientIP, bearer, requestID, tracepar
 	}
 }
 
-func rewriteOutboundInstance(req *http.Request, clientIP, identity, requestID, traceparent string) {
-	stripUntrustedEntryHeaders(req.Header)
-	req.Header.Del("X-Auriga-CSRF")
-	req.Header.Del("X-Auriga-CSRF-Bootstrap")
-	req.Header.Del("Auriga-Identity")
-	req.Header.Del("Authorization")
-	if c := req.Header.Get("Cookie"); c != "" {
-		stripped := stripAurigaCookies(c, false)
-		if stripped == "" {
-			req.Header.Del("Cookie")
-		} else {
-			req.Header.Set("Cookie", stripped)
-		}
-	} else {
-		req.Header.Del("Cookie")
-	}
-	req.Header.Set("Auriga-Identity", identity)
-	SetClientIPHeader(req.Header, clientIP)
-	if requestID != "" {
-		req.Header.Set("X-Request-Id", requestID)
-	}
-	if traceparent != "" {
-		req.Header.Set("traceparent", traceparent)
-	}
-}
-
 func parseUpstream(raw string) (*url.URL, error) {
 	return url.Parse(raw)
 }

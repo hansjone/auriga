@@ -19,9 +19,9 @@ func TestInternalUACNeverProxied(t *testing.T) {
 	hits := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++; w.WriteHeader(201) }))
 	defer upstream.Close()
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	cfg.Upstreams["iam"] = upstream.URL
-	g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	g := newTestGateway(t, cfg, sessions, signer)
 	for _, host := range []string{cfg.PortalHost, cfg.AdminHost, "192.0.2.10"} {
 		for _, method := range []string{"GET", "POST", "PUT", "OPTIONS", "DELETE"} {
 			for _, path := range []string{"/api/iam/v1/internal/uac/navigation-proofs", "/api/iam/v1/internal/uac/device-navigation-proofs", "/api/iam/v1/internal/uac/navigation-proofs/", "/api/iam/v1/%69nternal/uac/navigation-proofs", "/api/iam/v1/%69nternal/uac/device-navigation-proofs"} {
@@ -105,7 +105,7 @@ func TestUACNavigationHTML(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"ttlSeconds": 120, "transactionCookie": txSecret, "csrfCookie": csrfSecret, "context": map[string]any{"navigationProof": proof, "expiresAt": time.Now().Add(120 * time.Second), "transactionId": "11111111-1111-4111-8111-111111111111", "purpose": "portal", "autoEligible": true, "autoSuppressed": false, "unexpectedSecret": "MUST-NOT-ENTER-HTML"}})
 			}))
 			defer upstream.Close()
-			cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+			cfg, sessions, signer, _ := testEnv(t)
 			raw, err := os.ReadFile(filepath.Join("../../contracts/deployment/fixtures", fixture))
 			if err != nil {
 				t.Fatal(err)
@@ -125,7 +125,7 @@ func TestUACNavigationHTML(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(cfg.Static.PortalRoot, "index.html"), []byte("<html><head></head><body>portal</body></html>"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			g := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+			g := newTestGateway(t, cfg, sessions, signer)
 			r := httptest.NewRequest("GET", cfg.Access.PortalURL()+"/login", nil)
 			r.Header.Set("Sec-Fetch-Dest", "document")
 			r.Header.Set("Sec-Fetch-Mode", "navigate")

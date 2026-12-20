@@ -52,7 +52,7 @@ mv -fT -- "$COMPOSE_ENV_TMP" "$VAR/compose.env"
 trap - EXIT
 
 # Platform (root) needs CA/workspace private keys; edge runs as distroless nonroot and must
-# traverse pki/ and read edge.key + identity-signing-keys.json from the bind mount.
+# traverse pki/ and read edge-iam.key + identity-signing-keys.json from the bind mount.
 chmod 755 "$VAR/pki"
 chmod 600 "$VAR/pki/ca.key" "$VAR/pki/workspace.key" || true
 # Dedicated IAM HTTP-hop key: owner (runner/health probe) + distroless edge group.
@@ -96,7 +96,7 @@ if [ "$(id -u)" -eq 0 ]; then
 else
   sudo -n sh "$COMPOSE/scripts/collab-materials.sh" "$VAR"
 fi
-chmod 644 "$VAR/pki/"*.crt "$VAR/pki/edge.key" \
+chmod 644 "$VAR/pki/"*.crt \
   "$VAR/identity-signing-keys.json" "$VAR/identity-keys.json" \
   "$VAR/edge.config.json" || true
 if [ ! -d "$VAR/enrollment" ]; then

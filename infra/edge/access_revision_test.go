@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -65,7 +63,11 @@ func TestAccessConsumedCSRFCookieIsUnambiguous(t *testing.T) {
 			if entry.role == "admin" {
 				origin, authority = g.Cfg.Access.AdminURL(), g.Cfg.AdminHost
 			}
-			for _, path := range []string{"/api/org/v1/members", "/api/workspace/v1/instances"} {
+			paths := []string{"/api/org/v1/members"}
+			if entry.role == "admin" {
+				paths = append(paths, "/api/workspace/v1/admin/ops/backups")
+			}
+			for _, path := range paths {
 				headers := http.Header{"Origin": {origin}, "Cookie": {sessionCookieBase(entry.role) + "=session; auriga_csrf=correct; auriga_csrf=conflicting"}, "X-Auriga-Csrf": {"correct"}}
 				requireEntryProblem(t, addresses[entry.role], "POST", path, authority, headers, 400, "common.validation_failed")
 				if calls.Load() != 0 {
@@ -85,65 +87,5 @@ func TestAccessConsumedCSRFCookieIsUnambiguous(t *testing.T) {
 				t.Fatalf("unused cookie affected ordinary write: status=%d calls=%d", status, calls.Load())
 			}
 		})
-	}
-}
-
-func TestAccessDomainOpenPreservesExternalPortThroughRedemption(t *testing.T) {
-	g, addresses, sessions := accessFixture(t, true, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
-	session := putPortalSession(sessions, "portal", "csrf", "jwt")
-	session.TenantID = g.Cfg.Access.TenantID()
-	sessions.Put("portal", session)
-	instanceID := "019a0000-0000-7000-8000-000000000099"
-	g.Routes.(*MemoryRouteStore).Put(&InstanceRoute{InstanceID: instanceID, TenantID: session.TenantID, OwnerID: session.AccountID, State: "running", Generation: 1, UpdatedAt: time.Now()})
-	transport := &http.Transport{Proxy: nil, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "tcp", addresses["portal"])
-	}}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 3 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequest("GET", g.Cfg.Access.PortalURL()+"/open/"+instanceID, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.AddCookie(&http.Cookie{Name: "auriga_session", Value: "portal"})
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != 302 {
-		t.Fatalf("open status=%d", resp.StatusCode)
-	}
-	location, err := url.Parse(resp.Header.Get("Location"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if location.Scheme != "http" || location.Hostname() != instanceID+".i.example.com" || location.Port() != fmt.Sprint(g.Cfg.Access.PortalOrigin().Port) {
-		t.Fatal("ticket Location differs from complete installation origin")
-	}
-	// Keep the generated authority unchanged; only route TCP to the test socket.
-	redeem, err := http.NewRequest("GET", location.String(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, cookie := range resp.Cookies() {
-		redeem.AddCookie(cookie)
-	}
-	rr, err := client.Do(redeem)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = rr.Body.Close() }()
-	if rr.StatusCode != 302 || rr.Header.Get("Location") != "/" {
-		t.Fatalf("generated URL redemption failed: status=%d", rr.StatusCode)
-	}
-	var instanceCookie string
-	for _, cookie := range rr.Cookies() {
-		if cookie.Name == instCookieBase() {
-			instanceCookie = cookie.Value
-		}
-	}
-	binding, err := g.Tickets.LookupInstance(instanceCookie)
-	if err != nil || binding.InstanceID != instanceID || binding.SessionID != session.SessionID {
-		t.Fatal("successful redemption did not bind the expected session and instance")
 	}
 }

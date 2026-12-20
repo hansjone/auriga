@@ -25,7 +25,7 @@ func TestControlIngressActualLocalDestination(t *testing.T) {
 }
 
 func testControlIngressActualLocalDestination(t *testing.T, mode string) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var upstreamCalls atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer ait_control_ingress_test" {
@@ -96,7 +96,7 @@ func testControlIngressActualLocalDestination(t *testing.T, mode string) {
 	}
 	cfg.PortalHost, cfg.AdminHost = originAuthority(cfg.Access.PortalOrigin()), originAuthority(cfg.Access.AdminOrigin())
 	cfg.SecureCookies = mode == "proxy"
-	gateway := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gateway := newTestGateway(t, cfg, sessions, signer)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	server := &Server{Cfg: cfg, Handler: gateway.Handler(), Listen: func(_, address string) (net.Listener, error) {
@@ -168,7 +168,7 @@ func testControlIngressActualLocalDestination(t *testing.T, mode string) {
 
 func controlIngressValidationConfig(t *testing.T) Config {
 	t.Helper()
-	cfg, _, _, _, _, _ := testEnv(t)
+	cfg, _, _, _ := testEnv(t)
 	raw, err := os.ReadFile("../../contracts/deployment/fixtures/ip-http.json")
 	if err != nil {
 		t.Fatal(err)

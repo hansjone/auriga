@@ -50,10 +50,10 @@ if [ -e "$CONFIG/materials-upgrades" ] || [ -L "$CONFIG/materials-upgrades" ]; t
   else materials_upgrade project; fi
 fi
 
-for _name in ca.crt edge.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do
+for _name in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do
   install_edge_material "$CONFIG/materials/pki/$_name" "$CONFIG/pki-edge/$_name" 644
 done
-for _name in edge.key edge-iam.key proxy-edge.key; do
+for _name in edge-iam.key proxy-edge.key; do
   install_edge_material "$CONFIG/materials/pki/$_name" "$CONFIG/pki-edge/$_name" 600
 done
 install_edge_material "$CONFIG/materials/identity-signing-keys.json" "$CONFIG/pki-edge/identity-signing-keys.json" 600

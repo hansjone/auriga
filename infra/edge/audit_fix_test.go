@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -14,17 +13,9 @@ import (
 // Negative tests for post-merge B7 audit findings (auriga-B7-audit.md).
 
 func TestAudit1_PathInstanceDisabledOnAdminAndWhenParentDomainSet(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	instID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	routes.Put(&InstanceRoute{
-		InstanceID: instID,
-		TenantID:   "33333333-3333-3333-3333-333333333333",
-		OwnerID:    "22222222-2222-2222-2222-222222222222",
-		Ingress:    "http://127.0.0.1:9",
-		State:      "running",
-		UpdatedAt:  time.Now(),
-	})
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	// Parent domain configured → /i/ must 404 even on portal.
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/i/"+instID+"/", nil)
@@ -47,71 +38,9 @@ func TestAudit1_PathInstanceDisabledOnAdminAndWhenParentDomainSet(t *testing.T) 
 	}
 }
 
-func TestAudit1_InstanceSetCookieStripped(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	cfg.SecureCookies = false
-	instID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	host := instID + ".i.example.com"
-	upstream := testNode(t, &cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Set-Cookie", "__Host-auriga_admin_session=evil; Path=/; Secure; HttpOnly")
-		w.Header().Add("Set-Cookie", "auriga_session=evil2; Path=/")
-		w.Header().Add("Set-Cookie", "app_theme=dark; Path=/")
-		w.WriteHeader(200)
-	}), testNodeID)
-	t.Cleanup(upstream.Close)
-	routes.Put(&InstanceRoute{
-		InstanceID: instID,
-		TenantID:   "33333333-3333-3333-3333-333333333333",
-		OwnerID:    "22222222-2222-2222-2222-222222222222",
-		NodeID:     testNodeID,
-		Host:       &host,
-		Ingress:    upstream.URL,
-		State:      "running",
-		UpdatedAt:  time.Now(),
-	})
-	cookieRaw := "portal-sess"
-	putPortalSession(sessions, cookieRaw, "csrf", "tok")
-	binding, err := tickets.BindInstance(
-		"11111111-1111-1111-1111-111111111111",
-		"",
-		"22222222-2222-2222-2222-222222222222",
-		"33333333-3333-3333-3333-333333333333",
-		instID,
-		time.Now().Add(time.Hour),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
-	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/app", nil)
-	req.Host = host
-	req.RemoteAddr = "192.0.2.10:1"
-	req.AddCookie(&http.Cookie{Name: "auriga_inst", Value: binding.CookieRaw})
-	rr := httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != 200 {
-		t.Fatalf("status %d", rr.Code)
-	}
-	for _, c := range rr.Result().Cookies() {
-		lname := strings.ToLower(c.Name)
-		if strings.Contains(lname, "auriga_") || strings.HasPrefix(lname, "__host-") {
-			t.Fatalf("dangerous Set-Cookie leaked: %s", c.Name)
-		}
-	}
-	foundTheme := false
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == "app_theme" {
-			foundTheme = true
-		}
-	}
-	if !foundTheme {
-		t.Fatal("non-auriga Set-Cookie should pass through")
-	}
-}
-
 func TestAudit2_PathTraversalRejected(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	cfg, sessions, signer, _ := testEnv(t)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	cases := []string{
 		"/api/iam/v1/x/../admin/members",
@@ -150,7 +79,7 @@ func TestAudit2_PathTraversalRejected(t *testing.T) {
 }
 
 func TestAudit3_PublicWriteNoSessionBearer(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var gotAuth string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
@@ -158,7 +87,7 @@ func TestAudit3_PublicWriteNoSessionBearer(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	cfg.Upstreams["iam"] = upstream.URL
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	cookieRaw := "portal-session-cookie-value"
 	csrfRaw := "csrf-token-value"
@@ -204,7 +133,7 @@ func TestAudit3_PublicWriteNoSessionBearer(t *testing.T) {
 }
 
 func TestAudit4_IgnoreClientIPHeadersFromTrustedProxy(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var seen string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen = r.Header.Get("X-Auriga-Client-IP")
@@ -213,7 +142,7 @@ func TestAudit4_IgnoreClientIPHeadersFromTrustedProxy(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	cfg.Upstreams["iam"] = upstream.URL
 	cfg.PublicPathPrefixes = []string{"/api/iam/v1/login/"}
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/iam/v1/login/providers", nil)
 	req.Host = "portal.example.com"
@@ -227,106 +156,13 @@ func TestAudit4_IgnoreClientIPHeadersFromTrustedProxy(t *testing.T) {
 	}
 }
 
-func TestAudit5_TicketRedeemWithoutNonceRejected(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	cfg.SecureCookies = false
-	instID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	host := instID + ".i.example.com"
-	routes.Put(&InstanceRoute{
-		InstanceID: instID,
-		TenantID:   "33333333-3333-3333-3333-333333333333",
-		OwnerID:    "22222222-2222-2222-2222-222222222222",
-		Host:       &host,
-		Ingress:    "http://127.0.0.1:9",
-		State:      "running",
-		UpdatedAt:  time.Now(),
-	})
-	putPortalSession(sessions, "portal-sess", "csrf", "tok")
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
-
-	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/open/"+instID, nil)
-	req.Host = "portal.example.com"
-	req.RemoteAddr = "192.0.2.10:1"
-	req.AddCookie(&http.Cookie{Name: "auriga_session", Value: "portal-sess"})
-	rr := httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusFound {
-		t.Fatalf("open %d", rr.Code)
-	}
-	loc, _ := url.Parse(rr.Header().Get("Location"))
-	ticket := loc.Query().Get("t")
-
-	req = httptest.NewRequest(http.MethodGet, "http://"+host+"/_auriga/ticket?t="+url.QueryEscape(ticket), nil)
-	req.Host = host
-	req.RemoteAddr = "192.0.2.10:1"
-	req.Header.Set("Sec-Fetch-Site", "same-site") // alone is not enough
-	rr = httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("redeem without nonce: %d", rr.Code)
-	}
-	var prob Problem
-	_ = json.Unmarshal(rr.Body.Bytes(), &prob)
-	if prob.Code != "edge.bad_ticket_nav" {
-		t.Fatalf("%+v", prob)
-	}
-}
-
-func TestAudit5_SameSiteMaliciousInstanceNavRejected(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	cfg.SecureCookies = false
-	instA := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	instB := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
-	hostA := instA + ".i.example.com"
-	hostB := instB + ".i.example.com"
-	for _, id := range []string{instA, instB} {
-		h := id + ".i.example.com"
-		routes.Put(&InstanceRoute{
-			InstanceID: id,
-			TenantID:   "33333333-3333-3333-3333-333333333333",
-			OwnerID:    "22222222-2222-2222-2222-222222222222",
-			Host:       &h,
-			Ingress:    "http://127.0.0.1:9",
-			State:      "running",
-			UpdatedAt:  time.Now(),
-		})
-	}
-	putPortalSession(sessions, "portal-sess", "csrf", "tok")
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
-
-	// Attacker issues ticket for their instance (nonce lands in attacker's browser only).
-	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/open/"+instA, nil)
-	req.Host = "portal.example.com"
-	req.RemoteAddr = "192.0.2.10:1"
-	req.AddCookie(&http.Cookie{Name: "auriga_session", Value: "portal-sess"})
-	rr := httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusFound {
-		t.Fatalf("open %d", rr.Code)
-	}
-	loc, _ := url.Parse(rr.Header().Get("Location"))
-	ticket := loc.Query().Get("t")
-
-	// Victim is navigated from another same-site instance page (has same-site, no attacker nonce).
-	req = httptest.NewRequest(http.MethodGet, "http://"+hostA+"/_auriga/ticket?t="+url.QueryEscape(ticket), nil)
-	req.Host = hostA
-	req.RemoteAddr = "192.0.2.10:1"
-	req.Header.Set("Sec-Fetch-Site", "same-site")
-	req.Header.Set("Referer", "https://"+hostB+"/")
-	rr = httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("same-site malicious nav: %d %s", rr.Code, rr.Body.String())
-	}
-}
-
 func TestAudit6_TicketAndBindingSweep(t *testing.T) {
 	store := NewMemoryTicketStore()
 	fixed := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 	store.now = func() time.Time { return fixed }
 	sessExp := fixed.Add(30 * time.Minute)
 
-	tok, err := store.Issue("s", "", "a", "t", "i", "noncehash", time.Second, sessExp)
+	tok, err := store.issue(&cloudAccess{audience: "portal"}, "s", "", "a", "t", "i", "noncehash", time.Second, sessExp, InstanceTarget{Origin: "http://example.test", Mount: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +177,7 @@ func TestAudit6_TicketAndBindingSweep(t *testing.T) {
 	store.mu.Unlock()
 
 	store.now = func() time.Time { return fixed }
-	b, err := store.BindInstance("s", "", "a", "t", "i", sessExp)
+	b, err := store.bind(&cloudAccess{audience: "portal"}, "s", "", "a", "t", "i", sessExp, InstanceTarget{Origin: "http://example.test", Mount: "/"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +191,7 @@ func TestAudit6_TicketAndBindingSweep(t *testing.T) {
 }
 
 func TestAudit8_UpgradeBadOriginRejected(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 	}))
@@ -364,7 +200,7 @@ func TestAudit8_UpgradeBadOriginRejected(t *testing.T) {
 	cookieRaw := "portal-session-cookie-value"
 	csrfRaw := "csrf-token-value"
 	putPortalSession(sessions, cookieRaw, csrfRaw, "access-token-abc")
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/org/v1/groups", nil)
 	req.Host = "portal.example.com"
@@ -381,7 +217,7 @@ func TestAudit8_UpgradeBadOriginRejected(t *testing.T) {
 }
 
 func TestAudit8_UpgradeFromOtherInstanceRejected(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 	}))
@@ -390,7 +226,7 @@ func TestAudit8_UpgradeFromOtherInstanceRejected(t *testing.T) {
 	cookieRaw := "portal-session-cookie-value"
 	csrfRaw := "csrf-token-value"
 	putPortalSession(sessions, cookieRaw, csrfRaw, "access-token-abc")
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	otherInst := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/org/v1/groups", nil)
@@ -418,67 +254,18 @@ func TestAudit8_SessionRevokeCancelsAttachedConn(t *testing.T) {
 	}
 }
 
-func TestAuditN1_InstanceAllowsEncodedSlash(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
-	cfg.SecureCookies = false
-	instID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
-	host := instID + ".i.example.com"
-	var sawPath string
-	upstream := testNode(t, &cfg, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sawPath = r.URL.RequestURI()
-		w.WriteHeader(200)
-	}), testNodeID)
-	t.Cleanup(upstream.Close)
-	routes.Put(&InstanceRoute{
-		InstanceID: instID,
-		TenantID:   "33333333-3333-3333-3333-333333333333",
-		OwnerID:    "22222222-2222-2222-2222-222222222222",
-		NodeID:     testNodeID,
-		Host:       &host,
-		Ingress:    upstream.URL,
-		State:      "running",
-		UpdatedAt:  time.Now(),
-	})
-	putPortalSession(sessions, "portal-sess", "csrf", "tok")
-	binding, err := tickets.BindInstance(
-		"11111111-1111-1111-1111-111111111111",
-		"",
-		"22222222-2222-2222-2222-222222222222",
-		"33333333-3333-3333-3333-333333333333",
-		instID,
-		time.Now().Add(time.Hour),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
-	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/files/a%2Fb", nil)
-	req.Host = host
-	req.RemoteAddr = "192.0.2.10:1"
-	req.URL.Path = "/files/a/b"
-	req.URL.RawPath = "/files/a%2Fb"
-	req.RequestURI = "/files/a%2Fb"
-	req.AddCookie(&http.Cookie{Name: "auriga_inst", Value: binding.CookieRaw})
-	rr := httptest.NewRecorder()
-	gw.Handler().ServeHTTP(rr, req)
-	if rr.Code != 200 {
-		t.Fatalf("instance encoded slash: %d %s", rr.Code, rr.Body.String())
-	}
-	_ = sawPath
-}
-
 func TestAudit9_ConfigRejectsDangerousValues(t *testing.T) {
-	cfg, _, _, _, _, _ := testEnv(t)
+	cfg, _, _, _ := testEnv(t)
 	cfg.RateLimit.RequestsPerSecond = 0
 	if err := cfg.validate(); err == nil {
 		t.Fatal("rps=0 should fail")
 	}
-	cfg, _, _, _, _, _ = testEnv(t)
+	cfg, _, _, _ = testEnv(t)
 	cfg.TrustedProxies = []string{"0.0.0.0/0"}
 	if err := cfg.validate(); err == nil {
 		t.Fatal("0.0.0.0/0 should fail")
 	}
-	cfg, _, _, _, _, _ = testEnv(t)
+	cfg, _, _, _ = testEnv(t)
 	cfg.InstanceParentDomain = "example.com"
 	if err := cfg.validate(); err == nil {
 		t.Fatal("parent capturing portal host should fail")
@@ -486,7 +273,7 @@ func TestAudit9_ConfigRejectsDangerousValues(t *testing.T) {
 }
 
 func TestAudit9_RequestIDAndTraceparentSanitized(t *testing.T) {
-	cfg, sessions, routes, tickets, signer, _ := testEnv(t)
+	cfg, sessions, signer, _ := testEnv(t)
 	var seenID, seenTP string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenID = r.Header.Get("X-Request-Id")
@@ -496,7 +283,7 @@ func TestAudit9_RequestIDAndTraceparentSanitized(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	cfg.Upstreams["iam"] = upstream.URL
 	cfg.PublicPathPrefixes = []string{"/api/iam/v1/login/"}
-	gw := newTestGateway(t, cfg, sessions, routes, tickets, signer)
+	gw := newTestGateway(t, cfg, sessions, signer)
 
 	req := httptest.NewRequest(http.MethodGet, "http://portal.example.com/api/iam/v1/login/providers", nil)
 	req.Host = "portal.example.com"
