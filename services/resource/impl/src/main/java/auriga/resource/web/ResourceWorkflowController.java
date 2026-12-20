@@ -20,13 +20,10 @@ import tools.jackson.databind.JsonNode;
 public class ResourceWorkflowController {
   private final ResourceWorkflow workflow;
   private final ResourceQueries queries;
-  private final ResourceDistributions distributions;
 
-  public ResourceWorkflowController(
-      ResourceWorkflow workflow, ResourceQueries queries, ResourceDistributions distributions) {
+  public ResourceWorkflowController(ResourceWorkflow workflow, ResourceQueries queries) {
     this.workflow = workflow;
     this.queries = queries;
-    this.distributions = distributions;
   }
 
   static AurigaPrincipal actor() {
@@ -182,7 +179,6 @@ public class ResourceWorkflowController {
             read(request, Set.of("mode", "reason"), Set.of("mode", "reason")),
             header(request, "Idempotency-Key"),
             header(request, "If-Match"));
-    distributions.propagateNow();
     return response(result, 200);
   }
 

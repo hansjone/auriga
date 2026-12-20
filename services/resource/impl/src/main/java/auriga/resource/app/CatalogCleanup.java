@@ -35,38 +35,14 @@ record CatalogCleanup(
     return tx.read(() -> snapshot(reader, catalog.pkg(reader, p, false, false)));
   }
 
-  // Count both applied and in-flight intent. A removed desktop report or a collected cloud
-  // tombstone is history. A dedicated choice and its materialization denote one installation.
+  // Count active and pending member installations. Removed reports are historical.
   static final String REFERENCES =
       """
       WITH installations AS (
-        SELECT version_id AS id, 'desktop' AS kind, client_id AS target
+        SELECT version_id AS id
           FROM resource.catalog_installation
          WHERE tenant_id=:tenant AND package_id=:p
            AND (market_installed IS TRUE OR document->>'state' IS DISTINCT FROM 'removed')
-        UNION
-        SELECT (resource#>>'{identity,versionId}')::uuid, 'cloud', instance_id
-          FROM resource.catalog_instance_installation
-         WHERE tenant_id=:tenant AND package_id=:p
-           AND (market_installed IS TRUE OR collected_generation IS NULL)
-        UNION
-        SELECT (s.identity->>'versionId')::uuid, 'placement', s.placement_id
-          FROM resource.catalog_placement_selection s
-         WHERE s.tenant_id=:tenant AND s.package_id=:p AND s.desired_state <> 'REMOVED'
-           AND NOT EXISTS (SELECT 1 FROM resource.catalog_shared_view w
-                            WHERE w.tenant_id=s.tenant_id AND w.placement_id=s.placement_id
-                              AND w.epoch>s.epoch)
-        UNION
-        SELECT (s.selection#>>'{identity,versionId}')::uuid, 'placement', s.placement_id
-          FROM resource.catalog_shared_installation s
-          JOIN resource.catalog_shared_view w USING (tenant_id,placement_id)
-         WHERE s.tenant_id=:tenant AND s.package_id=:p AND s.active AND w.expires_at>:epoch
-      ), grants AS (
-        SELECT DISTINCT g.version_id FROM resource.catalog_node_grant g
-          JOIN resource.catalog_distribution d ON d.tenant_id=g.tenant_id AND d.id=g.distribution_id
-         WHERE g.tenant_id=:tenant AND g.package_id=:p AND d.lifecycle IN ('pending','active')
-           AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.resolution->'resources') r
-                        WHERE r#>>'{identity,versionId}'=g.version_id::text)
       )
       """;
 
@@ -74,7 +50,7 @@ record CatalogCleanup(
       REFERENCES
           + """
       SELECT v.id, v.state, v.revision, v.release_sequence, v.cleanup_state,
-             COALESCE(i.n,0) AS installs, g.version_id IS NOT NULL AS granted,
+             COALESCE(i.n,0) AS installs,
              EXISTS (SELECT 1 FROM resource.catalog_review rev
                       WHERE rev.tenant_id=:tenant AND rev.package_id=:p AND rev.status='pending'
                         AND rev.previous_published_version_id=v.id) AS under_review,
@@ -86,7 +62,6 @@ record CatalogCleanup(
                         AND t.consumed_at IS NULL AND t.expires_at>:now) AS ticket
         FROM resource.catalog_version v
         LEFT JOIN (SELECT id,count(*) AS n FROM installations GROUP BY id) i ON i.id=v.id
-        LEFT JOIN grants g ON g.version_id=v.id
        WHERE v.tenant_id=:tenant AND v.package_id=:p
          AND (v.release_sequence IS NOT NULL OR v.author_id=:actor)
        ORDER BY v.id
@@ -113,16 +88,7 @@ record CatalogCleanup(
     if (!Set.of("plugin", "skill").contains(pack.get("kind")))
       throw new AurigaException(CommonErrors.NOT_FOUND);
     Instant now = clock.instant();
-    var args =
-        db.args(
-            "p",
-            p,
-            "actor",
-            r.account(),
-            "now",
-            Timestamp.from(now),
-            "epoch",
-            now.getEpochSecond());
+    var args = db.args("p", p, "actor", r.account(), "now", Timestamp.from(now));
     var result = JSON.createObjectNode();
     var items = result.putArray("items");
     var versions = new HashMap<UUID, ObjectNode>();
@@ -159,7 +125,6 @@ record CatalogCleanup(
       if (Boolean.TRUE.equals(v.get("assigned"))) reasons.add("assignment");
       if (number(v, "installs") > 0) reasons.add("installation");
       if (Boolean.TRUE.equals(v.get("ticket"))) reasons.add("ticket");
-      if (Boolean.TRUE.equals(v.get("granted"))) reasons.add("grant");
       String status = (String) v.get("cleanup_state");
       if (status == null || "failed".equals(status) && !reasons.isEmpty())
         status = reasons.isEmpty() ? "available" : "blocked";

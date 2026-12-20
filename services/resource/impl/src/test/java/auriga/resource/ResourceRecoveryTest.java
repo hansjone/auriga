@@ -34,10 +34,7 @@ class ResourceRecoveryTest {
             .locations("classpath:db/resource");
     CommonMigrations.serviceFlyway(config.target("3").load()).migrate();
     var admin = new JdbcTemplate(PostgresExtension.database(getClass()).dataSource());
-    UUID tenant = UUID.randomUUID(),
-        pkg = UUID.randomUUID(),
-        version = UUID.randomUUID(),
-        instance = UUID.randomUUID();
+    UUID tenant = UUID.randomUUID(), pkg = UUID.randomUUID(), version = UUID.randomUUID();
     String item =
         "{\"packageId\":\""
             + pkg
@@ -51,13 +48,6 @@ class ResourceRecoveryTest {
         UUID.randomUUID(),
         tenant,
         "{\"revision\":7,\"revokedArtifacts\":[" + item + "," + item + "],\"revokedKids\":[]}");
-    admin.update(
-        "INSERT INTO resource.resource_distribution(id,tenant_id,actor_id,instance_id,owner_id,selection_revision,selections,state,created_at) VALUES(?,?,?,?,?,1,'[]','applied',now())",
-        UUID.randomUUID(),
-        tenant,
-        UUID.randomUUID(),
-        instance,
-        UUID.randomUUID());
     admin.update(
         "INSERT INTO resource.resource_operation(id,tenant_id,actor_id,operation,request_key,fingerprint,response,expires_at) VALUES(?,?,?,'member-ticket/example','legacy','fingerprint',CAST(? AS jsonb),now()+interval '1 day')",
         UUID.randomUUID(),
@@ -90,11 +80,6 @@ class ResourceRecoveryTest {
         1,
         admin.queryForObject(
             "SELECT count(*) FROM resource.resource_revoked_artifact", Integer.class));
-    assertEquals(
-        7L,
-        admin.queryForObject(
-            "SELECT revision FROM resource.resource_revocation_delivery WHERE completed_revision=0",
-            Long.class));
     var jdbc = new JdbcTemplate(roles.runtime().dataSource());
     var resources =
         new ResourceStore(jdbc, new TenantTransactionManager(roles.runtime().dataSource()));
@@ -105,22 +90,16 @@ class ResourceRecoveryTest {
     var signing =
         new auriga.resource.app.ResourceSigning(
             "release", release.getPrivate(), "revoke", revocation.getPrivate());
-    var workspace = org.mockito.Mockito.mock(auriga.resource.api.ResourceWorkspace.class);
-    var distributions =
-        new auriga.resource.app.ResourceDistributions(
+    var delivery =
+        new auriga.resource.app.ResourceMemberDelivery(
             resources,
             db,
             org.mockito.Mockito.mock(auriga.resource.app.ResourceAccess.class),
             org.mockito.Mockito.mock(auriga.resource.app.ResourceWorkflow.class),
-            org.mockito.Mockito.mock(auriga.resource.app.ResourceOperations.class),
-            () -> workspace,
             () -> signing,
-            () -> null,
-            () -> "",
-            new auriga.resource.app.ResourceCursor(new byte[32], Clock.systemUTC()),
             org.mockito.Mockito.mock(auriga.common.events.EventPublisher.class),
             Clock.systemUTC());
-    var repaired = TenantContext.call(tenant, () -> distributions.revocationDocument(null));
+    var repaired = TenantContext.call(tenant, () -> delivery.revocationDocument(null));
     assertEquals(8, repaired.path("revision").asLong());
     var unsigned = (tools.jackson.databind.node.ObjectNode) repaired.deepCopy();
     unsigned.remove("signature");
@@ -137,43 +116,6 @@ class ResourceRecoveryTest {
         false,
         admin.queryForObject(
             "SELECT needs_resign FROM resource.resource_revocations", Boolean.class));
-    UUID nextInstance = UUID.randomUUID();
-    admin.update(
-        "INSERT INTO resource.resource_revocation_delivery(tenant_id,instance_id,revision) VALUES(?,?,8)",
-        tenant,
-        nextInstance);
-    admin.execute(
-        "CREATE FUNCTION resource.test_delivery_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.instance_id='"
-            + instance
-            + "'::uuid THEN RAISE EXCEPTION 'test delivery failure'; END IF; RETURN NEW; END $$");
-    admin.execute(
-        "CREATE TRIGGER test_delivery_failure BEFORE UPDATE ON resource.resource_revocation_delivery FOR EACH ROW EXECUTE FUNCTION resource.test_delivery_failure()");
-    TenantContext.run(tenant, distributions::propagate);
-    assertEquals(
-        0L,
-        admin.queryForObject(
-            "SELECT completed_revision FROM resource.resource_revocation_delivery WHERE instance_id=?",
-            Long.class,
-            instance));
-    assertEquals(
-        8L,
-        admin.queryForObject(
-            "SELECT completed_revision FROM resource.resource_revocation_delivery WHERE instance_id=?",
-            Long.class,
-            nextInstance));
-    org.mockito.Mockito.verify(workspace)
-        .revoke(
-            org.mockito.ArgumentMatchers.eq(tenant),
-            org.mockito.ArgumentMatchers.eq(nextInstance),
-            org.mockito.ArgumentMatchers.any());
-    admin.execute("DROP TRIGGER test_delivery_failure ON resource.resource_revocation_delivery");
-    admin.execute("DROP FUNCTION resource.test_delivery_failure()");
-    TenantContext.run(tenant, distributions::propagate);
-    assertEquals(
-        0,
-        admin.queryForObject(
-            "SELECT count(*) FROM resource.resource_revocation_delivery WHERE completed_revision<revision",
-            Integer.class));
     assertEquals(
         true,
         admin.queryForObject(

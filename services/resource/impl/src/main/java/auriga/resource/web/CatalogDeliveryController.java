@@ -146,35 +146,4 @@ public class CatalogDeliveryController {
     return response(
         delivery.assignments(actor(), limit, cursor, kind, scope, installationMode), 200);
   }
-
-  @PostMapping("/admin/catalog/distributions")
-  @RequiresPermission("resource.distributions.manage")
-  @RequiresRecentStepUp
-  public ResponseEntity<JsonNode> distribute(HttpServletRequest r) {
-    var n =
-        delivery.distribute(
-            actor(), read(r, null, Set.of()), header(r, "Idempotency-Key"), header(r, "If-Match"));
-    return ResponseEntity.status(202)
-        .cacheControl(CacheControl.noStore())
-        .eTag("\"" + n.path("selectionRevision").asLong() + "\"")
-        .body(n);
-  }
-
-  @GetMapping("/admin/catalog/distributions")
-  @RequiresPermission("resource.distributions.manage")
-  @RequiresRecentStepUp
-  public ResponseEntity<JsonNode> distributions(
-      @RequestParam(required = false) UUID instanceId,
-      @RequestParam(required = false) String kind,
-      @RequestParam(defaultValue = "50") int limit,
-      @RequestParam(required = false) String cursor) {
-    return response(delivery.distributions(actor(), instanceId, kind, limit, cursor), 200);
-  }
-
-  @GetMapping("/admin/catalog/distributions/{id}")
-  @RequiresPermission("resource.distributions.manage")
-  @RequiresRecentStepUp
-  public ResponseEntity<JsonNode> distribution(@PathVariable UUID id) {
-    return response(delivery.distribution(actor(), id), 200);
-  }
 }

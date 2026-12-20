@@ -499,7 +499,6 @@ public final class ResourceWorkflow {
             list.set("revokedKids", old == null ? JSON.createArrayNode() : old.get("revokedKids"));
             list.set("revokedArtifacts", revoked);
             db.saveRevocations(signing.get().sign(list, true));
-            db.enqueueRevocations(revision);
           }
           state(p, v, "withdrawn");
           db.update(

@@ -7,13 +7,11 @@ import static auriga.resource.web.ResourceBody.*;
 import auriga.common.error.*;
 import auriga.common.events.EventPublisher;
 import auriga.common.persistence.UuidV7;
-import auriga.resource.api.UnifiedResourceWorkspace;
 import auriga.resource.persistence.ResourceWorkflowStore;
 import io.grpc.Status;
 import java.sql.Timestamp;
 import java.time.Clock;
 import java.util.*;
-import java.util.function.Supplier;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -24,7 +22,6 @@ final class CatalogAssignments {
   private final ResourceWorkflowStore db;
   private final ResourceAccess access;
   private final CatalogWorkflow catalog;
-  private final Supplier<UnifiedResourceWorkspace> workspace;
   private final EventPublisher events;
   private final Clock clock;
 
@@ -32,13 +29,11 @@ final class CatalogAssignments {
       ResourceWorkflowStore db,
       ResourceAccess access,
       CatalogWorkflow catalog,
-      Supplier<UnifiedResourceWorkspace> workspace,
       EventPublisher events,
       Clock clock) {
     this.db = db;
     this.access = access;
     this.catalog = catalog;
-    this.workspace = workspace;
     this.events = events;
     this.clock = clock;
   }
@@ -144,12 +139,6 @@ final class CatalogAssignments {
           }
         }
       }
-      case "instance" -> {
-        var service = workspace.get();
-        if (service == null) throw new AurigaException(CommonErrors.UNAVAILABLE);
-        var snapshot = service.snapshot(r.tenant(), target);
-        version(access.target(r.tenant(), snapshot.owner()), id);
-      }
       default -> throw invalid();
     }
     UUID rule = UuidV7.next();
@@ -220,23 +209,19 @@ final class CatalogAssignments {
         .set("identity", identity(r, v));
   }
 
-  Map<UUID, Effective> effective(ResourceAccess.Reader r, UUID instance, boolean cloud) {
+  Map<UUID, Effective> effective(ResourceAccess.Reader r) {
     var result = new LinkedHashMap<UUID, Effective>();
     var rows =
         db.rows(
             "SELECT v.*,a.installation_mode FROM resource.catalog_assignment a JOIN resource.catalog_package p ON p.tenant_id=a.tenant_id AND p.id=a.package_id JOIN resource.catalog_version v ON v.tenant_id=a.tenant_id AND v.id=a.version_id WHERE a.tenant_id=:tenant AND a.active AND v.state='published' AND p.enabled"
                 + catalog.visible(r)
-                + " AND (a.scope='tenant' OR (a.scope='member' AND a.target_id=:owner) OR (a.scope='group' AND a.target_id=ANY(CAST(:groups AS uuid[]))) OR (a.scope='instance' AND a.target_id=:instance AND :cloud)) ORDER BY a.package_id,a.id",
+                + " AND (a.scope='tenant' OR (a.scope='member' AND a.target_id=:owner) OR (a.scope='group' AND a.target_id=ANY(CAST(:groups AS uuid[])))) ORDER BY a.package_id,a.id",
             catalog.args(
                 r,
                 "owner",
                 r.account(),
                 "groups",
-                "{" + String.join(",", r.groups().stream().map(UUID::toString).toList()) + "}",
-                "instance",
-                instance,
-                "cloud",
-                cloud));
+                "{" + String.join(",", r.groups().stream().map(UUID::toString).toList()) + "}"));
     for (var row : rows) {
       UUID p = (UUID) row.get("package_id");
       var v = row;
