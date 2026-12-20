@@ -171,7 +171,7 @@ bootstrap 复用现有测试 CA，额外生成以下两份独立证书和私钥�
 - `pki/iam.crt`：仅 serverAuth，唯一 DNS SAN 为 `platform`。
 - `pki/edge-iam.crt`：仅 clientAuth，唯一 DNS SAN 为 `edge.auriga.internal`。
 
-旧 `workspace.crt` 与 URI SAN 的 `edge.crt` 继续用于原节点链路，不借它们认证 IAM。
+IAM 通道使用独立的 `edge-iam.crt` 和 `edge-iam.key`。客户端入口通过只读登记目录及本地套接字接入。
 IAM、org、workspace 三个 upstream 全部指向同一 `https://host.docker.internal:8081`，
 edge `iamHop.serverName=platform` 固定验证服务证书 DNS。CA、EKU、有效期及客户端证书
 校验保持启用；不使用 `-k`、代理环境或 `InsecureSkipVerify`。

@@ -4,9 +4,11 @@ package main
 
 import (
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestCloudDialOnlySocketInOwnedDirectory(t *testing.T) {
@@ -44,4 +46,30 @@ func TestCloudDialOnlySocketInOwnedDirectory(t *testing.T) {
 			t.Error("accepted a link or a non-socket")
 		}
 	}
+}
+
+// Run the permission cases using an ordinary Linux process, as in the Edge image.
+func TestCloudRegisteredDirectoryPermissions(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires a non-root process")
+	}
+	root := t.TempDir()
+	g, addresses, sessions := accessFixture(t, true, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	setupCloud(g, sessions, root)
+	e := cloudTestEntry{t, g, addresses, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, true}
+	defer e.client.CloseIdleConnections()
+	defer func() { _ = os.Chmod(root, 0700) }()
+	for _, mode := range []os.FileMode{0000, 0400, 0100} {
+		if err := os.Chmod(root, mode); err != nil {
+			t.Fatal(err)
+		}
+		e.visit("portal", "GET", cloudMemberAPI, "", "", nil, 503)
+		e.visit("admin", "GET", cloudAdminAPI, "", "", nil, 503)
+	}
+	if err := os.Chmod(root, 0500); err != nil {
+		t.Fatal(err)
+	}
+	e.list("portal", 0)
+	e.list("admin", 0)
 }

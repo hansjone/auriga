@@ -74,6 +74,14 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		fail(errCloudMissing)
 		return
 	}
+	// These names were reserved by the retired managed-client protocol.
+	if rest, ok := strings.CutPrefix(path, "/auriga/"); ok {
+		name, _, _ := strings.Cut(rest, "/")
+		if name == "shared" || name == "dedicated" {
+			fail(errCloudMissing)
+			return
+		}
+	}
 	// The browser has no native bearer, launch token or platform bearer here.
 	// Reject native login overrides; a plugin cannot set a browser credential.
 	query, err := url.ParseQuery(r.URL.RawQuery)

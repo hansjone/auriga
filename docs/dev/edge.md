@@ -1,6 +1,6 @@
 # Edge 接入网关
 
-`infra/edge` 是对外唯一入口的骨架（任务 B7）。进程名 `auriga-edge`。
+`infra/edge` 提供门户、管理台和云端客户端的统一入口。进程名为 `auriga-edge`。
 
 IP1 增加受信入口模式：`--access-config <access.json>`（或基础配置 `accessConfigFile`、
 `AURIGA_EDGE_ACCESS_CONFIG`）通过正式 `deploymentconfig.Load` 校验安装配置，再一次性绑定
@@ -10,8 +10,7 @@ host、secureCookies、trustedProxies 环境值不能覆盖安装身份。下文
 基础配置仍提供 upstream、静态目录、NATS、PKI。direct 根据实际 TLS 选择传输；HTTPS listener
 使用现 `tls.certFile/keyFile`。trusted_proxy 的 portal/admin 强制实际 TLS+mTLS，额外固定
 `proxyTLS.caFile` 与 `proxyTLS.identityUri`，同时校已验证证书的唯一 URI SAN 和实际 TCP peer CIDR；
-Forwarded/X-Forwarded 不能决定角色、scheme 或租户。内控 listener 仅精确 self/heartbeat，
-要求 `Bearer ait_...` 后仍由 workspace 验真实令牌，其余路由 404。
+Forwarded/X-Forwarded 不能决定角色、scheme 或租户。内控监听器只提供签名面板的公开静态文件，其余路由返回 404。
 
 NAS 生成的 JSON 强制 `instanceControlIngress.denyLocalIPv4`，列出本安装的 LAN IPv4；该字段没有环境覆盖。启用时要求经验证的 wildcard 内控 listener、非空且不重复的规范 IPv4，并在任何服务绑定前核每个 LAN IP 在当前网络命名空间中唯一归属一个 UP 接口；不同活跃接口的 IPv4 直连前缀重叠则拒绝。
 
@@ -35,20 +34,19 @@ Introspect 不包含原 `csrfHash`，edge 必须重新取得绑定匹配的 KV �
 节流调用 Touch 重建投影；缺失 CSRF 投影的写请求返回 503，先通过 GET 恢复后再写。
 IAM 的 NATS 投影可能异步可见，未取到投影的本次请求仍返回 503；不轮询等待、不自造 CSRF。
 公共登录不会因旧 cookie 无效或续换 RPC 不可用而阻断重新登录。
-`/open` 在取得会话前尚不能校验实例 ownership/tenant，缺投影时不 Touch，返回 503；
+打开客户端前须先取得完整的会话投影。缺失时返回 503，
 先通过正常受保护 GET 恢复后，再打开实例。撤销标记只作用于同 sid 的已有限流项，
 另一会话的撤销不会被缓存成当前会话五分钟 RPC 故障。
 
-通过入口、会话及适用 Origin/CSRF/ownership 校验的门户/管理 API 和 `/open` 请求才调用
+门户和管理 API 请求通过入口、会话、Origin 及适用的 CSRF 校验后才调用
 `TouchSession`，按 tenant+audience+sid 合并并发、每 5 分钟最多尝试一次（失败也占用间隔）。
 节流表上限 8192 项，只清理已过间隔且无在途 RPC 的项；满时新会话请求返回 503，
 不会逐出仍在限流窗口内的项。表内无 cookie、JWT 或 CSRF；每次仍复查 KV，撤销事件继续取消原连接。
-health、匿名、纯心跳、实例 cookie 请求不续期。实例路径没有门户 cookie 原值时只校原会话 KV，
+健康检查、匿名请求和实例 cookie 请求不续期。实例路径没有门户 cookie 原值时只校验原会话 KV，
 不做反向 cookie 索引，因此仅实例活动不能延长门户闲置期限；原长连接的闲置截止不会因其他请求顺延。
 
 门户/管理 index 注入经校验的 `domain|ip`，使用 no-store；静态资产不注入。
-IP2 的实例 mount/cookiePath、上游 Location/Service Worker 边界与 IP3 真实浏览器双模式验收仍未完成，
-本入口/RPC 单元和真实 socket 回归不能作为“纯 IP 已可用”的结论。
+域名与 IP 模式都要检查独立来源、cookie 的作用路径、Location 和 Service Worker 范围。
 
 详细契约见 `contracts/README.md`（鉴权、路由、KV）与 `contracts/plugin/README.md` §2（身份头）。
 实例源隔离见 ADR 0020；令牌模型见 ADR 0014。
@@ -110,12 +108,7 @@ JSON 文件 + 环境变量覆盖。公开仓示例一律用 `example.com` / `192
   "rateLimit": { "requestsPerSecond": 50, "burst": 100 },
   "identityKeysFile": "./var/identity-signing-keys.json",
   "sessionStore": "memory",
-  "natsUrl": "nats://127.0.0.1:4222",
-  "nodeTLS": {
-    "certFile": "./var/edge.crt",
-    "keyFile": "./var/edge.key",
-    "caFile": "./var/platform-ca.crt"
-  }
+  "natsUrl": "nats://127.0.0.1:4222"
 }
 ```
 
@@ -125,7 +118,7 @@ JSON 文件 + 环境变量覆盖。公开仓示例一律用 `example.com` / `192
 - Host = `adminHost` → 读管理台会话（`__Host-auriga_admin_session` / `auriga_admin_session`）。
 - `/api/*/v1/admin/**` **只**接受管理台 Host；门户访问返回 **403**（`edge.admin_host_required`）。
 - 不接受客户端用头/查询覆盖 tenant 或 audience。
-- 实例：`<instanceId>.<instanceParentDomain>`；仅当**未**配置 `instanceParentDomain` 且 Host 为门户时，才启用同源 `/i/<instanceId>/…`（弱隔离，见 ADR 0020）。管理台 Host 上 `/i/` 一律 404。
+- 独立客户端使用网关生成的虚拟路由。域名模式通过实例子域名访问，IP 模式使用 `/i/<routeId>/`。路由按入口和客户端绑定，浏览器不得自行选择目标。
 - 路由前会拒绝含 `..`、`//`、`;`、编码斜杠（`%2f`/`%5c`）等未规范化路径（400 `edge.bad_path`）。
 
 ## 会话与 CSRF
@@ -149,7 +142,7 @@ KV 未命中：预留 `SessionIntrospector`（默认失败，不假造成功）�
 
 ## 身份头密钥文件
 
-B2 的 `IdentityHeaderKeyService` 尚未实现；本任务从本地文件读私钥（安装器后续可改为调 iam）。
+网关从安装目录读取签名私钥。配置时只给客户端登记目录提供对应的公钥。
 
 JWKS 子集（含 `d` 私钥种子，选 `state=CURRENT`）：
 
@@ -173,39 +166,19 @@ JWKS 子集（含 `d` 私钥种子，选 `state=CURRENT`）：
 签发 `Auriga-Identity`：`iss=auriga-edge`，`exp≤iat+60`，含 `htm`/`htu`/`pv=1` 等（见 `identity-token.schema.json`）。
 转发实例上游前删除客户端 `Auriga-Identity`、`Authorization`、含 `auriga_` 的 cookie。
 
-## `/open` 与实例骨架
+## 独立客户端入口
 
-1. 门户 `GET|POST /open/<instanceId>`：校验门户会话 + 所有权 → 下发一次性 `auriga_open_nonce_<instance>_<flow>` cookie（有父域时 Domain 覆盖 portal+实例）→ 票据存 nonce 哈希及独立 flow → 302 到实例 `/_auriga/ticket?t=…`。
-2. 兑换票据：校验 flow 与票据绑定、nonce cookie 与票据哈希一致（不能只靠 Sec-Fetch-Site）→ binding 有效期对齐会话 `ExpiresAt` → 设置实例 cookie → 302 `/`。
-3. 实例 Host（或无父域时的门户 `/i/<id>/…`）：验实例 cookie + 门户会话仍有效 → 签身份头 → 反代；剥 `auriga_*` / `__Host-*` Set-Cookie。实例路径只拒 `..`，不套用 portal 的严格规范化（允许 `%2f` 等应用路径）。
-4. WebSocket：`Upgrade: websocket` 才做 Origin 检查；portal/admin API 只接受自身 Origin；实例只接受该实例自己的 Origin。会话附着到长连接，吊销/到期会 cancel。
+平台首次启动时可以没有任何客户端。未设置 `AURIGA_CLOUD_AGENTS` 或值为 `0` 时，两个入口都先校验登录和权限，再返回空目录。独立部署见 [云端客户端 ADR](../adr/0024-independent-cloud-dsh.md)。
 
-内存票据用完即删；限流 bucket 定期/满额淘汰，IPv6 按 /64 归并。`ReadTimeout` 不设（大上传）；实例反代无短 `ResponseHeaderTimeout`；1MiB body 上限仅 `/api/`。
+接入客户端后，把登记目录只读挂载至 `/run/auriga-cloud`，在 Edge 设置 `AURIGA_CLOUD_AGENTS=1`。网关运行身份须能读取和遍历该目录，目录与登记文件不可对组或其他用户开放写权限。不要挂载客户端数据目录或 Docker 套接字。挂载不可用时返回 503，单个客户端被撤下时只隐藏对应记录。
 
-实例生产链路已接入 E2 的节点 mTLS 和 `auriga-routes`。
+- 管理台使用 `/api/workspace/v1/admin/agents`，用于查看、授权和进入维护会话。
+- 门户使用 `/api/workspace/v1/me/agents`，仅显示当前成员获准使用的个人和共享客户端。管理员在门户也使用成员身份。
+- 页面向所选记录的 `/{id}/open` 发起 POST，携带当前授权版本。网关校验会话、来源及授权后签发有效期 60 秒的一次性票据。浏览器按响应中的兑换地址对 `/_auriga/cloud-ticket` 发起 JSON POST，票据不进 URL。
+- 同一浏览器会话对同一虚拟目标最多保留 8 张待兑换票据。新的票据按签发顺序淘汰最早的一张。流标识错配不会消耗其他票据，已用票据不能再次兑换。
+- 兑换后网关通过客户端的本地套接字接入对应进程。连接随身份和授权失效而撤销。入口与会话检查见 `cloud_api.go`、`cloud_access.go` 和 `cloud_proxy.go`。
 
-### READY 与入口路由投影
-
-workspace 的 NodeControl 状态处理先提交实例 `ready/phase`；门户的实例卡片和云端登录页
-依据 workspace 返回的 `ready=true` 且 `running|pending_restart` 跳到 `/open/<id>`。
-`WorkspaceRoutes` 在独立 worker 中每秒将已提交状态对账到 NATS KV `auriga-routes`。
-两者之间存在数据库已 READY、KV 仍为 `starting` 的窗口。edge 的 `NATSRouteStore.Get`
-逐请求读取 KV revision；解码缓存会随 revision 更新，因此该窗口不靠清空 edge 缓存解决。
-
-`/open` 现在校验当前路由为 `running` 后才签发 nonce/票据。在 `starting` 时，接受
-HTML 的浏览器文档 GET 返回 HTTP 200 准备页，每秒刷新同一个 URL；每次重新校验会话、
-所有权、租户及实时 KV，只有读到 `running` 才跳转。页面使用 `Cache-Control: no-store`，
-不签发票据、不向实例发送请求，不根据等待时长放行。刷新不会主动创建或启动实例。
-若投影始终不追上，页面持续提示准备中并提供手动重试。
-
-实例根页的文档 GET 也处理 `starting`，覆盖票据签发与首次根页访问之间状态改变的窗口。
-其他实例路径、API/fetch、写请求及 WebSocket 保留原 Problem 503；`starting` 响应带
-`Retry-After: 1`。`stopped/failed` 仍返回 `edge.instance_not_running`；路由缺失、
-KV 故障、未登录、会话撤销、跨租户或非主人仍走原拒绝路径，不能借准备页进入实例。
-
-确定性回归见 `instance_ready_test.go`：测试显式将内存路由从 `starting` 推进到
-`running`，验证等待期间无票据/反代、投影追上后的票据兑换及首次根页成功，并覆盖
-域名、路径模式和真实 IP Access socket。该证据不等于真实数据库/NATS/DSH 部署验收。
+平台会话和撤销事件继续使用 NATS。Edge 账号只需会话 KV 与固定撤销消费者的权限，部署配方见 `deploy/nas/nats/nats.conf.tmpl` 和 `deploy/compose/nats/nats.conf`。网关到平台的 IAM 通道使用独立 mTLS 材料。
 
 ## TLS
 
@@ -214,16 +187,6 @@ KV 故障、未登录、会话撤销、跨租户或非主人仍走原拒绝路�
 | `off` | 纯 HTTP；本地或外置反代终止 TLS |
 | `files` | 证书/私钥路径 |
 | `certmagic` | 配置校验需要 `domains`；本骨架**不**在 CI 外网申请证书。生产有域名时优先外置反代或安装器接入 CertMagic DNS-01；启用占位需 `AURIGA_EDGE_CERTMAGIC_ENABLE=1`（仍会提示未捆绑 ACME） |
-
-## 与 B2 / E2 边界
-
-以下为 B7 阶段分工；E2 当前实现与配置见文末 E2 节。
-
-| 本任务（B7） | B2（iam） | E2 |
-|---|---|---|
-| 会话读取接口、cookie→Bearer、CSRF | 写会话 KV、签发 accessToken、csrfHash | 真节点 ingress、WebSocket、吊销关连 |
-| 身份头签发（本地密钥文件） | `IdentityHeaderKeyService`（未实现） | 密钥改从 iam 拉取/轮换 |
-| `/open` + 假上游反代 | — | 路由 KV、冷启动、mTLS |
 
 ## 测试
 
@@ -235,39 +198,8 @@ go test -count=1 -timeout=10m ./...
 go build ./...
 ```
 
-覆盖：可信代理 IP、伪造客户端 IP、portal/admin Host 隔离、CSRF、会话缺失、Bearer 注入、限流、身份头验签、票据单次使用、剥 cookie。测试只用随机/`httptest` 端口，不启常驻进程。
+覆盖双入口、可信代理、CSRF、独立客户端挂载、票据隔离和撤权。另用 `go test -count=1 ../../deploy/nas/test/nats_policy_test.go` 检查开发环境与 NAS 的会话权限。
 
-## E2：节点实例入口
-
-edge 启动必须配置 `natsUrl`（或 `AURIGA_EDGE_NATS_URL`）以及 `nodeTLS.certFile`、`nodeTLS.keyFile`、`nodeTLS.caFile`。环境变量分别是 `AURIGA_EDGE_NODE_CERT_FILE`、`AURIGA_EDGE_NODE_KEY_FILE`、`AURIGA_EDGE_NODE_CA_FILE`。客户端证书必须由平台 CA 签发，带 clientAuth 和 `auriga://edge/<id>` URI SAN；安装器负责签发与更新材料，换证后重启 edge。读取前拒绝链接和非普通文件；POSIX 收紧为 0600，Windows 设置仅当前服务用户、SYSTEM、Administrators 可访问的受保护 DACL。
-
-edge 只读 workspace 发布的 NATS KV `auriga-routes`，不创建 bucket。路由使用独立的 NATS 用户，凭据由 `routesNatsCredsFile` / `AURIGA_EDGE_ROUTES_NATS_CREDS_FILE` 指定；未设置时才回落到 `natsCredsFile`，生产部署必须配置独立凭据，不能复用拥有会话写权限的用户。只有 workspace 可发布路由。未找到、已删除或格式错误时拒绝实例访问；NATS 连接／超时／bucket 不可用返回 503 `common.unavailable` 并记录日志，不用陈旧缓存授权。先验证实例绑定与会话才查路由，未登录统一 401；已登录的不存在／非主人统一 403。每次访问读取当前 KV revision，相同 revision 复用解码缓存；迁移更新 revision，删除会清除对应缓存。此实现没有只靠本地 watch 的断线陈旧窗口，代价是每个请求需要查询 KV。
-
-路由用户权限应只放行以下读取 API 和回复 inbox（NATS 用户配置中的 permissions 示例；凭据由部署流程生成，不在公开配置中填写密码）。不要授予 `$KV.auriga-routes.>` 发布权限或 `$JS.API.>` 通配权限：
-
-```conf
-permissions: {
-  publish: { allow: [
-    "$JS.API.STREAM.INFO.KV_auriga-routes",
-    "$JS.API.STREAM.MSG.GET.KV_auriga-routes",
-    "$JS.API.DIRECT.GET.KV_auriga-routes",
-    "$JS.API.DIRECT.GET.KV_auriga-routes.>"
-  ] }
-  subscribe: { allow: ["_INBOX.>"] }
-}
-```
-
-第二轮主控已决定：地址只用于定位，信任以平台 CA 和目标节点证书为准，不另建地址白名单。入口只允许 `https://host:port`、`unix:///absolute/path`、`npipe:////./pipe/name`，拒绝明文 HTTP、userinfo、query、fragment、HTTPS 路径。所有通道都跑 TLS；校验完整证书链、有效期、serverAuth，且叶证书只有一个 URI SAN、精确等于 `auriga://node/<route.nodeId>`。不以 DNS SAN 代替节点身份，也不依赖环境 HTTP 代理。HTTP 请求和身份头只在 TLS 验证完成后发送。URI 身份验证同时支持没有 DNS 名称的本机 socket。
-
-第三轮补充出站限制：`allowLocalIngress` 默认 false（环境变量 `AURIGA_EDGE_ALLOW_LOCAL_INGRESS`），此时不连接 Unix socket／命名管道，也不连接 HTTPS 回环地址。单机部署由 ctl／安装器显式启用该开关后才允许本机入口；ctl 接线不在本任务范围。HTTPS 每次新建连接时解析 DNS，检查全部解析结果，拒绝未指定、链路本地（含云元数据地址）、组播及带 zone 的地址；IPv4-mapped IPv6 先转换为 IPv4 再判断。全部结果通过后只拨号到已验证的数值 IP，不再次解析域名，避免 DNS 重绑定。允许单机模式也不会放开链路本地／未指定地址。完整解析与拨号共用 10 秒期限。私有单播节点地址仍受允许，并须通过节点证书验证。
-
-节点证书现在由 workspace 的 NodeCa 同时签发 clientAuth 和 serverAuth：前者用于控制通道，后者用于实例入口。旧的仅 clientAuth 节点证书必须通过续期／重新入网换证，并重启 agent 入口以重新加载证书；不能放宽 edge 的 serverAuth 校验来兼容。
-
-转发路径统一为 `/i/<instanceId>/<应用路径>`，身份头 `aud` 为实例 ID，`sub/tid/sid` 来自当前门户会话，`htu` 仍是实例最终看到的应用路径，不含查询串。每次检查路由主人、会话账号、实例绑定账号一致，并检查三者租户一致。契约当前只允许主人，没有信息支持的委派访问一律拒绝。WebSocket 与普通 HTTP 使用相同 mTLS Transport；SessionConnHub 在吊销／到期时取消连接，并在登记后再次校验会话以避免登记前的吊销竞态。
-
-实例请求体总体上限 64 MiB（已知长度和未知长度都限制，超限 413），允许超过 1 MiB 的上传；API 的 1 MiB 上限保持原样。拨号／TLS 握手上限 10 秒，不设置实例短响应头超时和服务器整体 ReadTimeout。Transport 按节点 ID 和入口复用并限制池数量，地址变化和进程退出关闭空闲连接。
-
-E2 测试见 `ingress*_test.go`、`local_*_test.go`：正常身份与路径、越权／跨租户、错误节点／CA、非法 scheme、WebSocket 吊销断连、路由迁移删除、2 MiB 上传及未知长度超限、本机 TLS。Windows 假节点使用随机命名管道上的真实 TLS，避开本机 HTTPS 扫描对 loopback TCP 证书的替换；Linux 使用 httptest 随机 TCP 端口，并另测 Unix socket。
 ## 中转站管理代理
 
 门户 `/ai/v1` 保持数据入口。管理员来源 `/api/ai/v1/admin/relay` 经实时平台会话、权限、同源、CSRF 和近期二次验证代理到内网 Bifrost 服务；不再有独立 UI listener、relay 域名或 UI handoff。配置使用 `relay.origin` 和 `relay.adminPasswordFile`，由安装器生成。详见 [Bifrost 架构与部署](../architecture/relay-bifrost.zh.md)。
@@ -339,21 +271,3 @@ Java NetworkKeysController、真实 IAM、生产 provider 或双 DSH 验收。
 规范门户来源；通过入口校验的内部 HTTPS 来源则保留在清洗后的 `X-Forwarded-Host/Proto`
 中，供 IAM 按允许来源列表派生 issuer。内部入口不会成为新的浏览器入口，客户端自带的
 转发头不能覆盖此来源，设备凭据及 IAM 在线授权检查保持不变。
-
-### 并发 open 的 nonce 隔离
-
-每次签发生成独立的 96 bit 随机 flow（16 个 base64url 字符），不是 bearer/JWT，
-单独持有不能授权。仍只使用一个查询参数：`t=<flow>.<opaque-ticket>`；
-服务器先核格式，再原子核 flow 绑定并单次消费票据，保留主人、租户、会话、实例与规范目标绑定。
-nonce cookie 名含实例及 flow；Path 保持原实例 mount（domain 模式保持原根路径），
-HttpOnly、Secure、SameSite=Lax 和 60 秒 TTL 均不变。正常成功及失败仅清当前 flow，
-错配的 flow/ticket 不消费票据也不清另一个 flow。格式错误无法选择可信 cookie 名，不执行清理。
-
-同一门户会话对同实例最多保留 8 个未兑换票据；第 9 次签发原子淘汰最早签发者，
-随响应清其 cookie。其他会话、其他实例独立。浏览器响应乱序时可能暂留已淘汰 cookie，
-其票据已失效，cookie 在原 60 秒 TTL 内自然过期；不把客户端 cookie 数当授权依据。
-
-`Open nonce exchange` 结构化日志仅带 request_id/trace_id、nonce_state
-（missing/empty/duplicate/single）、nonce_count、nonce_name 及 outcome
-（issued/redeemed/mismatch/rejected/invalid_query）；不记录 cookie 值、票据 query 或完整 URL。
-nonce_name 内的 flow 只用于诊断，不作为凭据；缺失或重复 cookie 仍失败封闭。

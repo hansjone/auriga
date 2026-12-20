@@ -301,7 +301,7 @@ func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id strin
 	lock.Lock()
 	defer lock.Unlock()
 	t, err := g.Cloud.tickets.Redeem(token, flow)
-	if err != nil || t.cloud == nil || t.NonceHash != HashCookie(origin) || t.InstanceID != id || t.Target != target ||
+	if err != nil || t.cloud == nil || t.OriginHash != HashCookie(origin) || t.InstanceID != id || t.Target != target ||
 		t.cloud.audience == "admin" && origin != adminOrigin || t.cloud.audience == "portal" && origin != portalOrigin {
 		fail(errCloudDenied)
 		return

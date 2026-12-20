@@ -100,8 +100,7 @@ accounts {
         }
       }
       {
-        # Edge: sessions + routes read + revoke. Shared natsUrl (password auth).
-        # Revoke consumer is fixed to the edge durable; route KV remains read-only.
+        # Edge only owns the sessions bucket and the session revocation consumer.
         user: edge
         password: "__NATS_EDGE_PASSWORD__"
         permissions: {
@@ -112,10 +111,6 @@ accounts {
             "$JS.API.CONSUMER.MSG.NEXT.AURIGA_EVENTS.edge-session-revoke",
             "$JS.ACK.AURIGA_EVENTS.edge-session-revoke.>",
             "$KV.auriga-sessions.>",
-            "$JS.API.STREAM.INFO.KV_auriga-routes",
-            "$JS.API.STREAM.MSG.GET.KV_auriga-routes",
-            "$JS.API.DIRECT.GET.KV_auriga-routes",
-            "$JS.API.DIRECT.GET.KV_auriga-routes.>",
             "$JS.API.STREAM.INFO.KV_auriga-sessions",
             "$JS.API.STREAM.MSG.GET.KV_auriga-sessions",
             "$JS.API.DIRECT.GET.KV_auriga-sessions",
@@ -132,7 +127,6 @@ accounts {
           subscribe: { allow: [
             "_INBOX.>",
             "$KV.auriga-sessions.>",
-            "$KV.auriga-routes.>",
             "auriga.evt.identity.session_revoked"
           ] }
         }

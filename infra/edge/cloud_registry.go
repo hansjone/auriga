@@ -45,7 +45,16 @@ type cloudCard struct {
 
 func cloudRootAvailable(root string) bool {
 	info, err := os.Lstat(root)
-	return err == nil && info.IsDir() && (runtime.GOOS == "windows" || info.Mode().Perm()&0022 == 0)
+	if err != nil || !info.IsDir() || (runtime.GOOS != "windows" && info.Mode().Perm()&0022 != 0) {
+		return false
+	}
+	// Opening the directory itself only requires read access. Resolving a
+	// literal dot also checks search permission, without enumerating agents.
+	dir, err := os.Open(root + string(os.PathSeparator) + ".")
+	if err != nil {
+		return false
+	}
+	return dir.Close() == nil
 }
 
 func (g *Gateway) configureCloudAgents(mode string, rpc *iamRPC) error {

@@ -83,7 +83,7 @@ edge 显式使用 --session-kv-config 指定 sessionKV.json。Beta 适配器无�
 
 build 生成正式 platform-app jar、edge 和 AI 网关二进制，并复制构建后的 admin/portal 静态文件。日志在 StateDir/logs，不回显构建和服务日志；不要把私有目录加入仓库。重建前先 stop。start/stop 支持重复执行；start 检查端口占用，失败时清理本次已登记进程；stop 同时核对 PID 和 Windows 启动时间，拒绝终止被复用的 PID，也不会按端口杀进程。
 
-使用的进程和端口：platform HTTP 18081、gRPC mTLS 19090、AI 管理网关 18084、network Broker 18085/WSS 18086、network submit HTTPS 18087、edge 门户 18080/管理台 18082/实例控制监听 18083，全部绑定 127.0.0.1。实例路由显式 `--instance-routes memory`，无路由时拒绝访问，不创建伪实例；不传此选项的 edge 仍要求独立的会话/路由 NATS，不能复用 network Broker 账号。
+本机测试进程全部绑定 127.0.0.1。平台 HTTP 使用 18081，gRPC mTLS 使用 19090，AI 管理网关使用 18084，network Broker、WSS 和提交 HTTPS 分别使用 18085、18086、18087。Edge 门户、管理台、内控监听器分别使用 18080、18082、18083。该套件使用内存会话，默认不登记客户端。
 
 platform 使用 `combined,dev,beta-ui` 和真实 PostgreSQL SessionKv。仅正式 DevBootstrap 创建签名密钥、应急管理员和团队身份源；账号、口令、TOTP 秘钥仅位于私有 `enrollment.json`。edge/AI 服务票据由真实 TokenService 验证各自独立安装秘密后签发，每分钟续发，停止时清理；启动等待真实票据，不从脚本签造 JWT。AI 所用公钥从运行中的 IAM 获取，不使用测试签名夹具。
 

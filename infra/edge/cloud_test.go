@@ -348,6 +348,39 @@ func TestCloudDirectoryBeforeFirstLink(t *testing.T) {
 	}
 }
 
+func TestCloudOpenFlowLimitAndMismatch(t *testing.T) {
+	g, addresses, sessions := accessFixture(t, true, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := t.TempDir()
+	setupCloud(g, sessions, root)
+	writeCloudFixture(t, root, testCloudID, g.Cfg.Access.TenantID(), strings.Repeat("d", 64))
+	e := cloudTestEntry{t, g, addresses, &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}, true}
+	defer e.client.CloseIdleConnections()
+	card := e.list("admin", 1)[0]
+	var bodies []string
+	var endpoint string
+	for i := 0; i <= maxOpenFlows; i++ {
+		url, body := e.ticket("admin", card)
+		if i > 0 && url != endpoint {
+			t.Fatal("same entry has different routing")
+		}
+		endpoint = url
+		bodies = append(bodies, body)
+	}
+	redeem := func(body string, want int) {
+		t.Helper()
+		e.visit("", "POST", endpoint, body, e.endpoint("admin"), nil, want)
+	}
+	redeem(bodies[0], 403)
+	wrong, _, _ := strings.Cut(bodies[1], ".")
+	_, other, _ := strings.Cut(bodies[2], ".")
+	redeem(wrong+"."+other, 403)
+	for _, body := range bodies[1:] {
+		redeem(body, 204)
+		redeem(body, 403)
+	}
+}
+
 func TestCloudRegisteredDirectoryOutage(t *testing.T) {
 	g, addrs, sessions := accessFixture(t, true, http.NotFoundHandler())
 	closeAIAdminTransports(t, g)
@@ -446,6 +479,9 @@ func TestCloudAssignment(t *testing.T) {
 			}
 			e.visit("", "GET", managed, "", "", pc, 401)
 			e.visit("", "GET", personal, "", "", mc, 401)
+			for _, retired := range []string{"auriga/shared/browser/rpc", "auriga/dedicated", "auriga/shared", "auriga/dedicated/bootstrap"} {
+				e.visit("", "GET", personal+retired, "", "", pc, 404)
+			}
 			e.visit("", "GET", personal+"?token=override", "", "", pc, 403)
 			bad := pc.Clone()
 			bad.Add("Cookie", pc.Get("Cookie"))

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,6 +36,23 @@ func TestNASNATSPolicy(t *testing.T) {
 	opts, err := natsserver.ProcessConfigFile(config)
 	if err != nil {
 		t.Fatal(err)
+	}
+	dev, err := natsserver.ProcessConfigFile(filepath.Join("..", "..", "compose", "nats", "nats.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	permissions := func(o *natsserver.Options, user string) *natsserver.Permissions {
+		t.Helper()
+		for _, u := range o.Users {
+			if u.Username == user && u.Permissions != nil {
+				return u.Permissions
+			}
+		}
+		t.Fatalf("missing NATS user permissions: %s", user)
+		return nil
+	}
+	if !reflect.DeepEqual(permissions(opts, "edge"), permissions(dev, "sessions")) {
+		t.Fatal("development Edge must have the same session and revocation permissions as NAS")
 	}
 	opts.Host, opts.Port, opts.HTTPPort = "127.0.0.1", -1, 0
 	opts.NoLog, opts.NoSigs = true, true
@@ -147,13 +165,6 @@ func TestNASNATSPolicy(t *testing.T) {
 	if _, err := routeKV.Put(ctx, "instance1", []byte("route")); err != nil {
 		t.Fatal(err)
 	}
-	edgeRoutes, err := edge.KeyValue(ctx, "auriga-routes")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := edgeRoutes.Get(ctx, "instance1"); err != nil {
-		t.Fatalf("edge route read: %v", err)
-	}
 	for _, stream := range []string{"AURIGA_EVENTS", "AURIGA_AUDIT"} {
 		consumer, err := platform.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
 			Durable: "platform-test", AckPolicy: jetstream.AckExplicitPolicy,
@@ -221,6 +232,10 @@ func TestNASNATSPolicy(t *testing.T) {
 	deny("$JS.API.STREAM.CREATE.UNRELATED")
 	deny("$JS.API.CONSUMER.CREATE.AURIGA_EVENTS.foreign")
 	deny("$KV.auriga-routes.instance1")
+	deny("$JS.API.STREAM.INFO.KV_auriga-routes")
+	deny("$JS.API.STREAM.MSG.GET.KV_auriga-routes")
+	deny("$JS.API.DIRECT.GET.KV_auriga-routes")
+	deny("$JS.API.DIRECT.GET.KV_auriga-routes.instance1")
 	// A fixed durable name alone is not a filter boundary: bare/legacy CREATE
 	// let the caller replace the filter and consume unrelated business events.
 	changeFilter := []byte(`{"stream_name":"AURIGA_EVENTS","config":{"durable_name":"edge-session-revoke","name":"edge-session-revoke","filter_subject":"auriga.evt.private.changed","ack_policy":"explicit","deliver_policy":"new"}}`)
