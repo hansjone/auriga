@@ -610,7 +610,7 @@ test('the preparation script emits the actual production-only npm input with val
   );
   assert.doesNotMatch(script, /package-broker\.mjs|shell-auth\/build\.mjs/);
 });
-test('full recipe and public caller have no network install fallback and always rebuild the current broker source', () => {
+test('full recipe and public caller have no network install fallback and build the current panel without packaging a device broker', () => {
   const docker = readFileSync(
     join(repository, 'deploy/compose/real-dsh/Dockerfile'),
     'utf8',
@@ -634,7 +634,11 @@ test('full recipe and public caller have no network install fallback and always 
   );
   assert.match(docker, /install --offline --frozen-lockfile --ignore-scripts/);
   assert.equal((docker.match(/npm ci --offline/g) ?? []).length, 3);
-  assert.match(docker, /node clients\/shell-auth\/build.mjs/);
+  assert.match(docker, /node clients\/dsh-plugin\/scripts\/package-ui\.mjs/);
+  assert.doesNotMatch(
+    docker,
+    /shell-auth|package-broker|managed-linux|managed-entry/,
+  );
   const caller = readFileSync(
     join(repository, 'deploy/compose/scripts/build-real-dsh.mjs'),
     'utf8',

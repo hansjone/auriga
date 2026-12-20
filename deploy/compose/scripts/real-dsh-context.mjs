@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 const pluginSource = 'clients/dsh-plugin/src';
 export const recipePath = 'deploy/compose/real-dsh';
 const modeScript = `${recipePath}/source-modes.mjs`;
-const brokerScript = `${recipePath}/broker-inputs.mjs`;
+const clientScript = `${recipePath}/client-inputs.mjs`;
 export const commonInputs = [
   `${recipePath}/package.json`,
   `${recipePath}/package-lock.json`,
@@ -78,17 +78,11 @@ function checkSourceTree(directory) {
 export async function withRealDshContext(root, inputs, build, prefix = '') {
   const modeModule = sourcePath(root, modeScript);
   const { normalizeSourceModes } = await import(pathToFileURL(modeModule).href);
-  const brokerModule = sourcePath(root, brokerScript);
-  const { brokerInputs, clientTrees } = await import(
-    pathToFileURL(brokerModule).href
+  const clientModule = sourcePath(root, clientScript);
+  const { clientInputs, clientTrees } = await import(
+    pathToFileURL(clientModule).href
   );
-  // Broker trees are already covered by the checked plugin source snapshot.
-  const sources = [
-    ...new Set([
-      ...inputs,
-      ...brokerInputs.filter((path) => !path.startsWith(pluginSource + '/')),
-    ]),
-  ].map((relative) => {
+  const sources = [...new Set([...inputs, ...clientInputs])].map((relative) => {
     const directory =
       relative === pluginSource || clientTrees.includes(relative);
     const path = sourcePath(root, relative, directory);

@@ -16,7 +16,6 @@ import { createBroker } from '../src/local/broker.js';
 import { verifyBrokerPackage } from '../src/local/broker-package.js';
 import { packageBroker } from '../scripts/package-broker.mjs';
 import { buildBroker } from '../../shell-auth/build.mjs';
-import { managedBrokerChecks } from '../../../deploy/compose/real-dsh/runtime.mjs';
 import { testRoots } from './network/trust/keyset-fixtures.js';
 
 async function fixture(t, patch = {}, connect = createManagedFileConnection) {
@@ -173,11 +172,16 @@ test('verified managed-linux artifact runs the fixed executor from an isolated p
     await packageBroker(artifact, packaged, 'managed-linux'),
     manifest,
   );
-  await managedBrokerChecks(plugin);
+  assert.deepEqual(
+    (await verifyBrokerPackage(packaged, 'managed-linux')).manifest,
+    manifest,
+  );
 
   const { createManagedFileConnection: connect } = await import(
     pathToFileURL(join(plugin, 'src/managed/file-connection.js')).href
   );
+  const file = join(packaged, '.artifact-check-no-credential');
+  await assert.rejects(connect({ file }), { code: 'ENOENT', path: file });
   const f = await fixture(t, {}, connect);
   assert.equal(f.broker.state.current().state, 'authenticated');
   assert.equal(

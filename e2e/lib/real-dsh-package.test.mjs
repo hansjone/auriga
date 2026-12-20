@@ -22,9 +22,9 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as runtime from '../../deploy/compose/real-dsh/runtime.mjs';
 import {
-  brokerInputs,
-  brokerSourceSha256,
-} from '../../deploy/compose/real-dsh/broker-inputs.mjs';
+  clientInputs,
+  clientSourceSha256,
+} from '../../deploy/compose/real-dsh/client-inputs.mjs';
 import { normalizeSourceModes } from '../../deploy/compose/real-dsh/source-modes.mjs';
 import { commonInputs } from '../../deploy/compose/scripts/real-dsh-context.mjs';
 import {
@@ -173,12 +173,10 @@ test('real DSH image contains every declared Auriga package entry and overlay', 
     assert.ok(files.includes('cordis.patch.yml'));
     assert.ok(files.includes('src/plugin.js'));
     assert.ok(files.includes('browser-entry.js'));
-    const { createManagedFileConnection } = await import(
-      pathToFileURL(join(image, 'src/managed/file-connection.js')).href
+    const { createLocalSurfaceHandler } = await import(
+      pathToFileURL(join(image, 'src/local-ui.js')).href
     );
-    await assert.rejects(createManagedFileConnection({}), {
-      code: 'common.unavailable',
-    });
+    assert.equal(typeof createLocalSurfaceHandler, 'function');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -325,7 +323,7 @@ function sourceFixture(t, { actualPlugin = false } = {}) {
       recursive: true,
     });
   else put(join(plugin, 'src/network/entry.js'), pluginBytes);
-  for (const path of brokerInputs) {
+  for (const path of clientInputs) {
     const destination = join(root, path);
     if (existsSync(destination)) continue;
     const original = join(repository, path);
@@ -385,8 +383,8 @@ const linkedInputs = {
     outside,
     replaceWithLink,
   }) => replaceWithLink(join(plugin, 'cordis.patch.yml'), outside, 'junction'),
-  'new broker schema directory': ({ root, outside, replaceWithLink }) =>
-    replaceWithLink(join(root, 'contracts/plugin'), outside, 'junction'),
+  'client trust schema directory': ({ root, outside, replaceWithLink }) =>
+    replaceWithLink(join(root, 'contracts/network'), outside, 'junction'),
   'direct input file symlink': ({ plugin, outside, replaceWithLink }) =>
     replaceWithLink(
       join(plugin, 'cordis.patch.yml'),
@@ -423,10 +421,10 @@ for (const incremental of [false, true]) {
           }
           assert.equal(
             readFileSync(
-              join(payload, 'deploy/compose/real-dsh/broker-source.sha256'),
+              join(payload, 'deploy/compose/real-dsh/client-source.sha256'),
               'utf8',
             ),
-            brokerSourceSha256(payload) + '\n',
+            clientSourceSha256(payload) + '\n',
           );
         }
         for (const path of [
@@ -434,6 +432,12 @@ for (const incremental of [false, true]) {
           'var',
           'clients/dsh-plugin/node_modules',
           'outside',
+        ])
+          assert.equal(existsSync(join(payload, path)), false, path);
+        for (const path of [
+          'clients/shell-auth',
+          'contracts/plugin',
+          'clients/dsh-plugin/scripts/package-broker.mjs',
         ])
           assert.equal(existsSync(join(payload, path)), false, path);
         assert.deepEqual(readdirSync(payload).sort(), [
@@ -513,34 +517,45 @@ test('incremental builder refuses a tag as the base before starting Docker', asy
   });
 });
 
-test('broker source lock covers the bundled plugin sources and workspace lock', () => {
-  const fixture = mkdtempSync(join(tmpdir(), 'auriga-broker-lock-'));
+test('client input lock covers UI, skills, cloud launch, trust and workspace inputs', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'auriga-client-lock-'));
   try {
-    for (const path of brokerInputs) {
+    for (const path of clientInputs) {
       const input = join(repository, path);
       const copy = join(fixture, path);
       mkdirSync(dirname(copy), { recursive: true });
       cpSync(input, copy, { recursive: lstatSync(input).isDirectory() });
     }
-    const original = brokerSourceSha256(fixture);
+    const original = clientSourceSha256(fixture);
+    mkdirSync(join(fixture, 'clients/dsh-plugin/src'), { recursive: true });
     writeFileSync(
       join(fixture, 'clients/dsh-plugin/src/unbundled.js'),
       '// ignored',
     );
-    assert.equal(brokerSourceSha256(fixture), original);
-    const bundled = join(
-      fixture,
-      'clients/dsh-plugin/src/network/transport/nats-link.js',
-    );
-    fs.appendFileSync(bundled, '\n// changed');
-    assert.notEqual(brokerSourceSha256(fixture), original);
-    cpSync(
-      join(repository, 'clients/dsh-plugin/src/network/transport/nats-link.js'),
-      bundled,
-    );
-    assert.equal(brokerSourceSha256(fixture), original);
+    assert.equal(clientSourceSha256(fixture), original);
+    for (const path of [
+      'clients/dsh-plugin/scripts/package-ui.mjs',
+      'contracts/network/auto-renewal-v2.schema.json',
+      'web/panel/src',
+      'clients/dsh-plugin/skills',
+      'deploy/compose/real-dsh/cloud',
+      '.npmrc',
+    ]) {
+      const target = join(fixture, path);
+      if (lstatSync(target).isDirectory()) {
+        const extra = join(target, 'probe-test');
+        writeFileSync(extra, 'new content');
+        assert.notEqual(clientSourceSha256(fixture), original, path);
+        rmSync(extra);
+      } else {
+        fs.appendFileSync(target, '\n// changed');
+        assert.notEqual(clientSourceSha256(fixture), original, path);
+        cpSync(join(repository, path), target);
+      }
+      assert.equal(clientSourceSha256(fixture), original);
+    }
     fs.appendFileSync(join(fixture, 'web/pnpm-lock.yaml'), '\n# changed');
-    assert.notEqual(brokerSourceSha256(fixture), original);
+    assert.notEqual(clientSourceSha256(fixture), original);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
