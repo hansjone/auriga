@@ -16,7 +16,7 @@ import (
 func TestNASCollabProjectionModes(t *testing.T) {
 	for _, mode := range []string{"domain", "ip", "proxy"} {
 		t.Run(mode, func(t *testing.T) {
-			raw, cfg, err := loadNASAccess("../access-"+mode+".example.json", "192.0.2.138", "192.0.2.128/26", 15000)
+			raw, cfg, err := loadNASAccess("../access-"+mode+".example.json", "192.0.2.138", "192.0.2.128/26")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -32,7 +32,7 @@ func TestNASCollabProjectionModes(t *testing.T) {
 			if err := networkdeploy.Generate(filepath.Join(base, "network"), networkdeploy.Options{PlatformDirectory: filepath.Join(base, "network-platform"), Root: "/etc/auriga/network", SubmitListen: "0.0.0.0:18443", BrokerHost: "0.0.0.0", BrokerURL: "tls://network-broker:14224", BrokerPort: 14224, WebsocketPort: 18444, Audience: "auriga-network", IAM: rpc, Collab: rpc, ExportServiceToken: true}); err != nil {
 				t.Fatal(err)
 			}
-			writeNASConfig(base, raw, cfg, "192.0.2.138", 15000, "192.0.2.10", 512)
+			writeNASConfig(base, raw, cfg, "192.0.2.138", "192.0.2.10")
 			if err := writeNASCollab(out, base, input, cfg, strings.Replace(cfg.PortalURL(), "http://", "https://", 1)); err != nil {
 				t.Fatal(err)
 			}
@@ -67,25 +67,18 @@ func TestNASCollabProjectionModes(t *testing.T) {
 			if gateway["collab"].(map[string]any)["Target"] != "collab:9092" {
 				t.Fatal("collab RPC missing")
 			}
-			if !strings.Contains(read("network-platform/platform.properties"), "managed-network-installation-file") {
-				t.Fatal("managed network absent")
+			if strings.Contains(read("network-platform/platform.properties"), "managed-network-installation-file") {
+				t.Fatal("retired managed identity reference")
 			}
-			var managed struct {
-				Network struct {
-					WssURL string `json:"wssUrl"`
-				}
-			}
-			_ = json.Unmarshal([]byte(read("network-platform/managed-network.json")), &managed)
-			want := strings.Replace(strings.Replace(cfg.PortalURL(), "http://", "https://", 1), "https://", "wss://", 1) + "/net/v1/ws"
-			if managed.Network.WssURL != want {
-				t.Fatalf("WSS mismatch: %s", managed.Network.WssURL)
+			if _, err := os.Lstat(filepath.Join(out, "network-platform", "managed-network.json")); !os.IsNotExist(err) {
+				t.Fatal("retired managed identity created")
 			}
 		})
 	}
 }
 
 func TestNASCollabPresentationOrigin(t *testing.T) {
-	_, cfg, err := loadNASAccess("../access-ip.example.json", "192.0.2.138", "192.0.2.128/26", 15000)
+	_, cfg, err := loadNASAccess("../access-ip.example.json", "192.0.2.138", "192.0.2.128/26")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = ('platform', 'edge', 'agent', 'bifrost', 'operator')
+SERVICES = ('platform', 'edge', 'bifrost', 'operator')
 
 
 def run(*args, **kwargs):
@@ -47,8 +47,6 @@ def exercise(directory):
         path.write_bytes(path.read_bytes().replace(b'\r\n', b'\n'))
     boot = recipe / 'bin/auriga-nas-bootstrap'
     boot.chmod(0o755)
-    runtime = recipe / 'bin/runtime-release'
-    write(runtime, '#!/bin/sh\nexit 0\n', 0o755)
     images = nas / 'images'
     images.mkdir()
     for service in SERVICES:
@@ -59,13 +57,12 @@ def exercise(directory):
     for name, record in metadata.items():
         record.update(id=run('docker', 'image', 'inspect', '--format', '{{.Id}}', f'auriga/{name}:nas'), tar=f'{name}.tar')
     manifest = dict(commit='a' * 40, source_tree='b' * 40, images=metadata,
-                    bootstrap=dict(file='deploy-nas/bin/auriga-nas-bootstrap', sha256=sha(boot)),
-                    runtime_release=dict(file='deploy-nas/bin/runtime-release', sha256=sha(runtime), os='linux', arch='amd64'))
+                    bootstrap=dict(file='deploy-nas/bin/auriga-nas-bootstrap', sha256=sha(boot)))
     write(images / 'manifest.json', json.dumps(manifest))
     write(images / 'SHA256SUMS', ''.join(f'{sha(images / (name + ".tar"))}  ./{name}.tar\n' for name in SERVICES))
     write(nas / 'versions.txt', 'commit=' + 'a' * 40 + '\n')
     write(nas / 'SHA256SUMS', ''.join(f'{sha(nas / name)}  {name}\n' for name in
-          ('deploy-nas/bin/auriga-nas-bootstrap', 'deploy-nas/bin/runtime-release', 'images/manifest.json', 'versions.txt')))
+          ('deploy-nas/bin/auriga-nas-bootstrap', 'images/manifest.json', 'versions.txt')))
     # Explicit fixtures substitute service orchestration. The real image loader,
     # package verifier, config/key generator and object-write probe remain active.
     write(recipe / 'scripts/init.sh', '''#!/bin/sh
@@ -77,7 +74,7 @@ docker run --rm --pull never --network none --mount "type=bind,src=$AURIGA_DATA_
     for name in ('render', 'preflight', 'start', 'stop'):
         write(recipe / f'scripts/{name}.sh', '#!/bin/sh\nexit 0\n', 0o755)
     health = json.dumps([dict(Service=name, State='running') for name in
-                         ('postgres', 'nats', 'registry', 'platform', 'edge', 'agent', 'bifrost', 'egress')])
+                         ('postgres', 'nats', 'platform', 'edge', 'bifrost', 'egress')])
     write(recipe / 'scripts/oneclick-compose.sh', f"#!/bin/sh\nif [ \"$1\" = config ]; then echo '{{\"volumes\":{{}}}}'; exit 0; fi\nprintf '%s\\n' '{health}'\n", 0o755)
     artifact = directory / 'nas.tar'
     with tarfile.open(artifact, 'w') as archive:
@@ -88,7 +85,7 @@ docker run --rm --pull never --network none --mount "type=bind,src=$AURIGA_DATA_
     index = directory / 'release.json'
     identity = run('docker', 'image', 'inspect', '--format', '{{.Id}}', base)
     write(index, json.dumps(dict(schemaVersion=1, version='fixture', nas=dict(url=str(artifact), sha256=sha(artifact)),
-          images={name: dict(ref=identity, tag='', archive='') for name in ('postgres', 'nats', 'registry')})))
+          images={name: dict(ref=identity, tag='', archive='') for name in ('postgres', 'nats')})))
     private, public = directory / 'transport-private.pem', directory / 'transport-public.pem'
     run('openssl', 'genpkey', '-algorithm', 'ED25519', '-out', private)
     run('openssl', 'pkey', '-in', private, '-pubout', '-out', public)
@@ -146,7 +143,7 @@ def main():
     finally:
         for name in SERVICES:
             subprocess.run(['docker', 'image', 'rm', f'auriga/{name}:nas'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for name in ('postgres', 'nats', 'registry'):
+        for name in ('postgres', 'nats'):
             subprocess.run(['docker', 'image', 'rm', f'auriga/offline-{name}:fixture'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         subprocess.run(['docker', 'image', 'rm', f'auriga/offline-fixture:{os.getpid()}'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not had_network:

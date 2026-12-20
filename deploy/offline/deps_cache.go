@@ -53,8 +53,8 @@ var depsImageRole = regexp.MustCompile(`^(tool|base|service)-[a-z0-9]+$`)
 // depsImageRoles 是 deps status 列出的镜像用途（与 buildImageRefs 的用途命名一致）。
 var depsImageRoles = []string{
 	"tool-go", "tool-web", "tool-java",
-	"base-platform", "base-edge", "base-agent", "base-bifrost", "base-operator",
-	"service-postgres", "service-nats", "service-registry",
+	"base-platform", "base-edge", "base-bifrost", "base-operator",
+	"service-postgres", "service-nats",
 }
 
 // depsOrigin 记录条目来源，写在条目目录的 auriga-origin.json。

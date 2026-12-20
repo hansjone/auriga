@@ -14,10 +14,10 @@ bash deploy/nas/offline-build/export-base.sh golang:1.27.3 /outputs/go-linux-amd
 
 - 在 golang:1.27.3 中执行 go-inputs.sh prepare /outputs/go。输入由 NAS 的实际 Go 构建目标解析，包含 Go workspace 与独立 bootstrap 模块的公共代理文件、源码锁哈希和逐文件哈希。
 - 在 node:22-bookworm 中执行 web-inputs.sh prepare /outputs/web。脚本保存钉定版本的 Corepack 工具包、pnpm store 和 workspace 锁文件哈希。
-- DSH 运行镜像使用另一份同锁封装：在已核 Node22.19.0/npm10.9.3 镜像内用 `dsh-inputs.sh prepare /outputs/runtime-dependencies`，复用上述 Web 的 corepack/store/policy 原件，只补 rc.3 与插件生产锁的 npm `_cacache`。设置 `AURIGA_DSH_WEB_INPUTS_DIR` 和已核 `AURIGA_DSH_NODE_IMAGE_CONFIG`（可选 `AURIGA_DSH_NPM_REGISTRY` 覆盖默认 `https://registry.npmjs.org`）；可用带独立 SHA256 的原 npm cache 续做。输入、四项 artifact 和公开完整离线构建入口详见 [real-dsh 配方](../../compose/real-dsh/README.md)。它不读取 system/agent 的 deb 输入冒 SDK，也不携旧项目 broker。
+- DSH 运行镜像使用另一份同锁封装：在已核 Node22.19.0/npm10.9.3 镜像内用 `dsh-inputs.sh prepare /outputs/runtime-dependencies`，复用上述 Web 的 corepack/store/policy 原件，只补 rc.3 与插件生产锁的 npm `_cacache`。设置 `AURIGA_DSH_WEB_INPUTS_DIR` 和已核 `AURIGA_DSH_NODE_IMAGE_CONFIG`（可选 `AURIGA_DSH_NPM_REGISTRY` 覆盖默认 `https://registry.npmjs.org`）；可用带独立 SHA256 的原 npm cache 续做。输入、四项 artifact 和公开完整离线构建入口详见 [real-dsh 配方](../../compose/real-dsh/README.md)。
 - 在具有 curl 的 node:22-bookworm 中执行 java-tools.sh /outputs/java-tools。它从 Maven Wrapper 配置和契约工具的 POM 读取版本，校验 Maven 发行 ZIP、Wrapper JAR，以及 Linux amd64 Node 发行包。这个工具包可单独下载和校验。
 - 在 eclipse-temurin:25-jdk 中执行 java-inputs.sh prepare /outputs/java。它按生产的 Maven reactor 构建，保留 Wrapper 发行缓存、公共 Maven 依赖和契约工具的 npm 内容缓存。在线生成的应用 JAR 不进入输入包。已冻结的 Maven 发布索引、源码锁覆盖及整栈验收范围见[Forgejo 构建说明](../../../docs/dev/forgejo-only-build.zh.md)。
-- 在对应的运行基镜像中执行 system-inputs.sh SERVICE /outputs/system/SERVICE。agent 用 debian:bookworm-slim，platform 用 eclipse-temurin:25-jre，bifrost 用官方 Dockerfile 固定的 alpine:3.22 摘要，operator 用 python:3.13.8-slim-bookworm。edge 直接使用 gcr.io/distroless/static-debian12:nonroot。
+- 在对应的运行基镜像中执行 system-inputs.sh SERVICE /outputs/system/SERVICE。platform 用 eclipse-temurin:25-jre，bifrost 用官方 Dockerfile 固定的 alpine:3.22 摘要，operator 用 python:3.13.8-slim-bookworm。edge 直接使用 gcr.io/distroless/static-debian12:nonroot。
 
 以上脚本在本目录。容器的 /outputs 应映射到发布目录，源码绑定为只读。Java 和 Web 脚本将必要源码复制到新建临时目录。归档每个输出目录，登记包版本、精确源码提交、架构、基镜像摘要、归档校验和及锁清单。
 
@@ -43,18 +43,17 @@ Web 与 Java 分别改用 node:22-bookworm 和 eclipse-temurin:25-jdk，并将�
 
 Java 重建会将已核验的官方 Node Linux 发行包解开到临时构建目录。原 Maven 插件再校验 Node 版本，按 POM 和 lock 文件运行离线 npm 安装与契约生成。
 
-把系统输入放进 rebuild-output/system/SERVICE，再从已校验的本地基镜像装配。Go 脚本默认编译全部目标，也可在 build /output 后追加程序名，例如 auriga-agent。
+把系统输入放进 rebuild-output/system/SERVICE，再从已校验的本地基镜像装配。Go 脚本默认编译全部目标，也可在 build /output 后追加程序名，例如 auriga-edge。示例中的 `edge_base` 为对应基础镜像的本地不可变 ID。
 
 ```sh
-sh deploy/nas/offline-build/assemble-image.sh agent auriga/agent:site-rebuild \
-  debian:bookworm-slim "$artifacts"
-docker run --rm --pull never --network none \
-  --entrypoint /usr/local/bin/auriga-agent auriga/agent:site-rebuild --version
+sh deploy/nas/offline-build/assemble-image.sh edge auriga/edge:site-rebuild \
+  "$edge_base" "$artifacts"
+docker image inspect --format '{{.Id}}' auriga/edge:site-rebuild
 ```
 
-edge 需要 Go 与 Web 输出，platform 需要 Java 与 system/platform，agent 和 bifrost 需要各自的 Go 和系统包，operator 需要 python 依赖输入（`python-inputs.sh`，布局与昔日 system/operator 相同，装配时挂为 `system/`）。两个 Go 辅助程序 auriga-nas-bootstrap 和 runtime-release 与其他 Go 程序一起生成，按公开 NAS 打包配方装入发行目录。
+edge 需要 Go 与 Web 输出，platform 需要 Java 与 system/platform，bifrost 需要 Go 和 system/bifrost，operator 需要 `python-inputs.sh` 生成的 Python 依赖。引导程序 auriga-nas-bootstrap 随其他 Go 程序一起构建，装入平台发行目录。
 
-Docker build 的 --network=none 限制 Dockerfile 的运行步骤。验收整台机器的访问范围时，需在目标网络中限制 Docker daemon 的出站，再照发布索引安装和重建。公开 [NAS 装配文档](../README.md) 的安装、启动和运行时验签门禁仍适用。
+Docker build 的 --network=none 限制 Dockerfile 的运行步骤。验收整台机器的访问范围时，需在目标网络中限制 Docker daemon 的出站，再照发布索引安装和重建。公开 [NAS 装配文档](../README.md) 的安装、启动和镜像校验要求仍适用。
 
 ## 现场在线收集（bundle --online）用到的脚本接口
 

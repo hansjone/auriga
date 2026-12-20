@@ -309,7 +309,7 @@ func checkNASCollabParent(path string) error {
 }
 
 func nasCollabFiles() []string {
-	files := []string{"edge.config.json", "roles.sql", "pki/ca.crt", "pki/edge-collab.crt", "pki/edge-collab.key", "network/runtime.json", "network/protocol.key", "network-platform/platform.properties", "network-platform/gateway.secret", "network-platform/collab.secret", "network-platform/managed-network.json"}
+	files := []string{"edge.config.json", "roles.sql", "pki/ca.crt", "pki/edge-collab.crt", "pki/edge-collab.key", "network/runtime.json", "network/protocol.key", "network-platform/platform.properties", "network-platform/gateway.secret", "network-platform/collab.secret"}
 	for _, name := range collab.Leaves {
 		files = append(files, "collab-installation/"+name)
 	}

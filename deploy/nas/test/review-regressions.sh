@@ -14,8 +14,8 @@ sed 's/AURIGA_PLATFORM_SEED=true/AURIGA_PLATFORM_SEED=false/' "$DATA/stack.env" 
 cp "$TMP/env" "$DATA/stack.env"
 sh "$ROOT/scripts/render.sh" >/dev/null
 grep -qx 'SPRING_PROFILES_ACTIVE=combined' "$DATA/config/platform.env"
-[ -d "$DATA/socket-share" ] && [ ! -e "$DATA/socket-share/ingress" ]
-printf 'PASS seed_profiles_and_socket_parent\n'
+[ ! -e "$DATA/socket-share" ] && [ ! -e "$DATA/config/agent.env" ]
+printf 'PASS seed_profiles_without_host_agent\n'
 
 # Normalize the actual Compose model: aliases must resolve to the same stable
 # trusted edge while all existing network and privilege boundaries stay intact.
@@ -68,7 +68,7 @@ else
   printf 'SKIP managed_child_symlink_rejected (filesystem lacks symlinks)\n'
 fi
 
-mkdir -p "$TMP/bin" "$DATA/data/agent/instances/inst_one/home" "$DATA/results"
+mkdir -p "$TMP/bin" "$DATA/results"
 export TEST_NAS_DATA="$DATA" TEST_DOCKER_LOG="$TMP/docker.log"
 cat >"$TMP/bin/docker" <<'EOF'
 #!/bin/sh
@@ -91,29 +91,21 @@ case "$1" in
     printf 'probe\n' >>"$TEST_DOCKER_LOG"
     ;;
   compose)
-    case " $* " in *' up '*) printf '%s\n' "$*" >>"$TEST_DOCKER_LOG" ;; esac
+    case " $* " in *' up '*|*' stop '*|*' down '*) printf '%s\n' "$*" >>"$TEST_DOCKER_LOG" ;; esac
     exit 0 ;;
   ps)
     case " $* " in
       *' publish='*) printf '%s\n' "${TEST_PORT_OWNER:-aaaaaaaaaaaa}" ;;
-      *' label=auriga.managed=true '*) printf '%s\n' aaaaaaaaaaaa bbbbbbbbbbbb cccccccccccc ;;
+      *' label=auriga.managed=true '*) echo legacy-discovery >>"$TEST_DOCKER_LOG"; exit 2 ;;
       *) printf '%s\n' aaaaaaaaaaaa ;;
     esac
     ;;
   inspect)
     format=$3; cid=$4
     case "$format" in
-      *auriga.managed*) [ "$cid" = bbbbbbbbbbbb ] && echo false || echo true ;;
-      *auriga.instance*) echo inst_one ;;
       *com.docker.compose.project*) [ "$cid" = bbbbbbbbbbbb ] && echo other-project || echo auriga-nas-test ;;
       *com.docker.compose.service*) echo edge ;;
       *NetworkSettings.Ports*) echo '127.0.0.1 17443' ;;
-      *.Mounts*)
-        case "$cid" in
-          cccccccccccc) printf '/foreign%s/instances/inst_one/home\n' "$TEST_NAS_DATA/data/agent" ;;
-          *) printf '%s/data/agent/instances/inst_one/home\n' "$TEST_NAS_DATA" ;;
-        esac
-        ;;
       *) exit 1 ;;
     esac
     ;;
@@ -163,13 +155,15 @@ exit 0
 EOF
 chmod +x "$TMP/bin/docker" "$TMP/bin/ss" "$TMP/bin/crontab" "$TMP/bin/pgrep" "$TMP/bin/ip"
 export PATH="$TMP/bin:$PATH"
-# All registration entries receive the same label AND path checks as discovery.
+# A stale registration file must not cause discovery, stop or removal outside the project.
 printf '%s\n' bbbbbbbbbbbb cccccccccccc unrelated-name >"$DATA/results/registered-instances.txt"
-sh "$ROOT/scripts/stop.sh" --with-registered-instances >"$TMP/stop.log"
-grep -qx 'stop aaaaaaaaaaaa' "$TEST_DOCKER_LOG"
-grep -qx 'rm aaaaaaaaaaaa' "$TEST_DOCKER_LOG"
+if sh "$ROOT/scripts/stop.sh" --with-registered-instances >"$TMP/stop.log" 2>&1; then exit 1; fi
+[ ! -s "$TEST_DOCKER_LOG" ]
+sh "$ROOT/scripts/stop.sh" >"$TMP/stop.log"
 [ "$(wc -l <"$TEST_DOCKER_LOG" | tr -d ' ')" = 2 ]
-printf 'PASS stop_labels_and_exact_mount_boundary\n'
+head -n 1 "$TEST_DOCKER_LOG" | grep -q ' stop$'
+tail -n 1 "$TEST_DOCKER_LOG" | grep -q ' down$'
+printf 'PASS stop_only_current_compose_project\n'
 
 TEST_PORT_OWNER=aaaaaaaaaaaa; export TEST_PORT_OWNER
 if sh -c '. "$NAS_ROOT/scripts/lib.sh"; host_port_busy_foreign 17443'; then

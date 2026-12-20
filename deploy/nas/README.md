@@ -60,48 +60,17 @@ helper 使用 bundle 内已校验的独立 operator 镜像，以固定 UID10001�
 
 保留独立根的 root:root 0700 权限和 `access` 的 root:root 0755 权限。登记损坏、公钥变化或目录丢失时，停止操作仍可用。请先核对路径和备份，恢复原受信文件及目录后用同一命令重试。不要通过修改 `stack.env`、手工填写登记或放宽权限切换接入源。
 
-## Managed instances on isolated networks
+平台启动只管理本项目的服务。站点使用独立 Linux DSH 镜像，按上面的步骤显式登记和授权。
+管理台进入维护端，门户进入个人会话。共享模式下暂停该客户端的消息网络。
+停机只处理平台 Compose 项目。变更平台服务或恢复消息网络不会要求独立客户端重启。
+首次安装使用新目录，无需旧节点、实例注册表、镜像仓库或共享用户目录。
 
-Managed device registration, tickets, keys, WSS and native model calls can use
-an installation-owned internal HTTPS origin, without public DNS or egress.
-Set `AURIGA_MANAGED_PLATFORM_HOST` to the exact `instanceControl.dnsAlias` in
-`access.json`, and `AURIGA_MANAGED_PLATFORM_ORIGIN` to
-`https://<that-alias>:<unused-port>` (for example port `18446`). Add that exact
-origin to `AURIGA_LINKS_ALLOWED_ORIGINS`. These values belong in `stack.env`.
-When bootstrapping `collab` on an IP + HTTP baseline without an external HTTPS reverse proxy, set `AURIGA_COLLAB_PUBLIC_ORIGIN` to the same `https://<instanceControl.dnsAlias>:<unused-port>` (distinct from portal/admin/instance-control ports and port `443`). Alternatively, `mode: "ip"` also supports Direct HTTPS with an IP SAN certificate (`portalOrigin`/`adminOrigin`/`issuerOrigin` using `https`, `AURIGA_HTTPS_CERT_FILE`/`AURIGA_HTTPS_KEY_FILE`), in which case `AURIGA_MANAGED_PLATFORM_ORIGIN` may remain empty and both managed instances and external desktop clients can connect over HTTPS/WSS.
-The internal bridge gets the same edge alias already used on instance networks;
-the NAS resolver, public ingress and instance isolation are unchanged.
-
-Run normal `scripts/render.sh` and `scripts/start.sh` using updated platform,
-edge, agent and real DSH images. The root installer uses its bundled OpenSSL to
-issue a separate one-year TLS server leaf from the existing installation TLS CA.
-It keeps the leaf in `config/managed-source`, projects only its leaf/key to edge,
-and projects only the public CA to platform and managed instances. The original
-sealed materials and all identity/network signing roots remain unchanged.
-Repeated render verifies the original source, key pair, CA, SAN, expiry and file
-permissions; it refuses origin changes, widened keys or interrupted preparation.
-Rotation/expiry requires an explicit operator procedure; render never replaces
-these materials silently.
-
-The listener reuses instance control's private-interface source/destination
-restrictions, excludes the LAN interface, checks exact Host and Origin and serves
-only native device/network/model paths. Browser cookies, admin APIs, login pages,
-instance pages and unapproved origins are denied. Normal authorization remains
-in force. Device JWT issuer, network URL and model URL use the internal origin.
-Node trusts the public CA through a renderer-owned, digest-bound file and reserved
-`NODE_EXTRA_CA_CERTS`; a profile cannot override it. TLS verification stays enabled.
-
-Existing material is versioned: after deployment, use the normal member stop/open
-workflow to rotate and deliver it. Confirm the new private file's origin without
-printing credentials, network READY, and a real native provider call with relay
-usage attributed to the member. Page health or a transport-only probe is not
-network/message acceptance.
 
 Public deployment templates for a separate NAS test stack (`auriga-nas-test`).
 
 普通 NAS 共享路径可显式设置 `AURIGA_INSTALL_MODE=container`，以预先审核并加载的不可变
 `AURIGA_INSTALLER_IMAGE` 初始化新数据目录，无须宿主 sudo 或更改共享上级权限。
-先解析安装包、访问配置和数据根的规范路径。包和访问配置均放在数据根之外。
+数据根、包和 access 输入必须先解析为规范路径，数据根与输入互不包含。
 helper 只挂一个数据根为 RW，其它输入 RO，无网络或 Docker socket；原 bootstrap 的
 UID、祖先、receipt 和硬链接检查在容器内照常执行。宿主源目录由 operator 管理，
 此模式不防御拥有宿主存储写权限的人。完整步骤见[操作指南](../../docs/dev/nas.md#普通共享路径的容器初始化)。
@@ -112,7 +81,7 @@ UID、祖先、receipt 和硬链接检查在容器内照常执行。宿主源目
 内部 bridge 必须设置 `AURIGA_INTERNAL_DYNAMIC_RANGE`，为 `AURIGA_INTERNAL_SUBNET` 内
 且不含固定 `AURIGA_INTERNAL_EDGE_IP` 的动态 CIDR；示例将 /26 的后半 /27 留给自动地址。
 否则新增服务可能在 edge 重建期间先占用其固定 IP，导致 Docker 返回 Address already in use。
-已有栈先保留数据备份并在 `stack.env` 设置范围，再执行本包 `stop.sh`（不加实例清理参数），
+已有栈先保留数据备份并在 `stack.env` 设置范围，再执行本包 `stop.sh`，
 最后执行 `start.sh`；只重建固定 Auriga 项目的私有 bridge，数据卷、安装根和外部 LAN 网络保留。
 
 ## 启用 collab 网络与已有 NAS 升级
@@ -173,7 +142,7 @@ sh deploy-nas/scripts/start.sh
 
 全新数据根：按原流程执行 `init.sh`，它会封存原安装材料后生成独立 collab 激活材料；
 然后执行 `start.sh`。已有 NAS：备份原安装根、数据库、审批材料及 uid/gid/mode，换入
-本次精确提交构建并核对 SHA 的公开 NAS 包与镜像，保留原访问配置。
+本次精确提交构建并核 SHA 的公开 NAS 包与镜像，保持原访问配置。
 
 **msgnet v2 首配**（`installation.json` finalize 闭包，同时支持 `AURIGA_INSTALL_MODE=host` 与 `container`）：先由 IAM
 `POST /api/iam/v1/admin/network/realm` 取得权威 tenant/realm，离线 prepare/sign/finalize 后：
@@ -226,7 +195,7 @@ NAS 首次激活入口不接受带历史的 next/retired 输入；轮换使用�
 rotation 通过本机 Engine 的 `/version` 在 API 1.41–1.52 范围内协商并缓存版本，
 协商失败、版本区间不相容或响应异常时停止，不回退固定版本；协议失败与本地镜像缺失分别诊断。
 Compose 来源检查接受固定配方和 oneclick 覆盖文件。启用独立客户端时，安装父目录下的
-`.auriga-compose.<suffix>` 或 `.auriga-runtime-compose.<suffix>` 使用 `cloud-agents.yml`。
+`.auriga-compose.<suffix>` 使用 `cloud-agents.yml`。
 任意 YAML、嵌套目录和路径逃逸仍被拒绝，诊断包含被拒文件路径。
 
 Compose 自动选入 `collab-compose.yml`。独立 collab 使用同一 platform 镜像、uid10002，
@@ -237,10 +206,9 @@ Compose 自动选入 `collab-compose.yml`。独立 collab 使用同一 platform 
 JWKS 固定走 `https://platform:8081/oauth2/jwks`，进程内客户端证书/信任库保持 mTLS；
 公共 issuer 及已批准别名沿 NAS 允许来源配置验证。edge、网关、platform、collab 分别仅挂所需副本。
 
-现场需要新的 `linux/amd64` 引导程序、配套 NAS 脚本和经批准的 platform、edge、agent、
-PostgreSQL、NATS、registry、Bifrost 和 operator 镜像。保持平台 registry 的安装端口不变。
-普通桌面和启用消息网络的独享客户端使用同一现行 Auriga 插件，按网络安装指南配置可信来源。
-共享客户端不参与该项验收。
+现场需要新的 `linux/amd64` 安装程序、配套 NAS 脚本和通过批准的 platform、edge、PostgreSQL、
+NATS、Bifrost、operator 镜像。普通桌面和启用消息网络的独享客户端使用同一现行 Auriga 插件，
+按网络安装指南配置可信来源。共享客户端不参与该项验收。
 
 验收分别记录实际门户 `/api/collab/v1/network/keys` 的返回与根签验证结果、独享客户端和桌面插件的
 登录及入网状态、双方实际收件与回复。公开消息恢复会重新应用 edge 的 collab 配置。
@@ -286,45 +254,44 @@ Bifrost 四份原秘密保存在 `config/materials/bifrost/`（安装 UID10001�
 
 GitHub Actions 工件不会保留文件执行位（见 [Permission Loss](https://github.com/actions/upload-artifact#permission-loss)）。
 在解包后的工件根目录，先确认 `images/manifest.json` 的 `commit`、`source_tree` 对应独立核对的精确源码提交，
-并核对 `bootstrap`、`runtime_release` 的包内相对路径及 SHA-256（后者目标为 `linux/amd64`）。
-再验证工件根 `SHA256SUMS` 中的两个二进制、manifest、versions 摘要，以及 `images/SHA256SUMS` 中的镜像归档摘要，恢复两个工具的执行位：
+核对 `bootstrap` 的包内相对路径及 SHA-256。再验证包根 `SHA256SUMS` 中的二进制、清单和版本记录，以及 `images/SHA256SUMS` 的镜像归档摘要。恢复引导程序执行位后加载镜像。
 
 ```sh
 sha256sum -c SHA256SUMS
 (cd images && sha256sum -c SHA256SUMS)
-chmod 0755 deploy-nas/bin/auriga-nas-bootstrap deploy-nas/bin/runtime-release
+chmod 0755 deploy-nas/bin/auriga-nas-bootstrap
 sh deploy-nas/scripts/load-images.sh "$PWD"
 ```
 
 部分 NAS 共享目录给新解包文件继承命名 ACL；即使显示 `0755`，仍可能显式拒绝固定
 installer UID10001，表现为降权执行或挂载探针 `permission denied`。先用 `getfacl` 核对
 已验 SHA 的**新发布包公开配方**。若存在这种继承拒绝，在新包根仅对 `deploy-nas` 的
-公开目录和文件去除继承命名 ACL，再恢复两个工具的 `0755`（脚本等文件保持包内模式）：
+公开目录和文件去除继承命名 ACL，再恢复引导程序的 `0755`（脚本等文件保持包内模式）：
 
 ```sh
 find deploy-nas -type d -exec setfacl -b -k {} \;
 find deploy-nas -type f -exec setfacl -b {} \;
-chmod 0755 deploy-nas/bin/auriga-nas-bootstrap deploy-nas/bin/runtime-release
+chmod 0755 deploy-nas/bin/auriga-nas-bootstrap
 ```
 
 不更改共享目录/NAS 系统 ACL，不对安装数据根、封存材料、外部审批根或私钥使用此步骤。
 升级器只对本次新建的公开投影目录去除继承 ACL，不修复现有目录或改变原封存源。
 
 `load-images.sh` 是公开包的应用镜像加载入口。它先用已核对的静态 bootstrap 验证根和镜像校验和、
-固定三份 tar 的 tag、原 config 摘要 `config_id`、唯一 `linux/amd64` 与实际层字节的有序 diffID 链，
-再只加载 `platform.tar`、`edge.tar`、`agent.tar`。加载后从目标 Engine 结构化 inspect 得到精确本地 Id，
+固定四份 tar 的 tag、原 config 摘要 `config_id`、唯一 `linux/amd64` 与实际层字节的有序 diffID 链，
+再只加载 `platform.tar`、`edge.tar`、`bifrost.tar`、`operator.tar`。加载后从目标 Engine 结构化 inspect 得到精确本地 Id，
 只按该不可变 Id 导出并再次核对原 config 字节及层链；不会再次用可变 tag 选择导出对象。
-三项全部成功后才复制原 `images/manifest.json` 为 release marker，输出三条 `AURIGA_IMAGE_*` 建议。
+四项全部成功后才复制原 `images/manifest.json` 为 release marker，输出四条 `AURIGA_IMAGE_*` 建议。
 将这些建议手工填入 `stack.env`；脚本不会改写 `stack.env`／`STACK_ENV`，不会创建或认领数据根。
 默认 marker 位于包根；`AURIGA_RELEASE_DIR` 可指向已存在的独立目录，同时接收原 `versions.txt`。
 失败会保留已加载镜像和原有 tag，不自动删除、修复或回退。
 
-另外，operator 须从可信发布者独立批准并固定 PostgreSQL、NATS、registry 三个基础镜像的精确
+另外，operator 须从可信发布者独立批准并固定 PostgreSQL、NATS 两个基础镜像的精确
 digest，逐个执行 `docker pull --platform linux/amd64 'name@sha256:<已批准摘要>'`，再用
 `docker image inspect --format '{{json .RepoDigests}} {{.Os}}/{{.Architecture}} {{.Id}}' 'name@sha256:<已批准摘要>'`
 核对摘要与 `linux/amd64` 平台，并把完整引用写入 `stack.env`。
-完整三镜像在线示例见 [操作指南](../../docs/dev/nas.md#初始化启动停止)。
-全零占位不允许启动；预检只读核验七项镜像（包括 digest 引用）都在本机，启动只执行一次
+在线安装示例见 [操作指南](../../docs/dev/nas.md#初始化启动停止)。
+全零占位不允许启动；预检只读核验六项必需镜像（包括 digest 引用）都在本机，启动只执行一次
 `up -d --no-build --pull never`，失败保留非零退出码，不隐式拉取或重试放宽策略。
 
 离线运输的 `docker save` / `docker load` 不保证 RepoDigests 保留。加载后应独立核对运输关联、
@@ -333,23 +300,20 @@ digest，逐个执行 `docker pull --platform linux/amd64 'name@sha256:<已批�
 
 `images.*.id` 保留构建时 CI Engine 的原身份；不同 Docker store 的实际本地 Id 可能是 config、manifest
 或 index 摘要，不能直接把 CI 值或 `config_id` 当成目标 Engine 值。新增 `config_id`、`os`、`arch` 来自真实
-docker-save 归档；这些是运输关联元数据，不是正式 runtime 签名、官方可信根或独立发布授权。
+docker-save 归档；这些元数据用于核对运输内容。发布授权和可信根要从独立渠道取得。
 缺少新元数据或任一校验和的旧包会明确失败，应重新获取新 workflow 生成的完整包。
 
 bootstrap 的 `image-metadata IMAGES_DIR`、`image-check BUNDLE_DIR`、`image-resolve BUNDLE_DIR` 三个入口均只读，
 在安装参数校验之前分派，不需要 access／PKI／identity／数据根，也不需要 NAS 安装 Python 或 Go。
-元数据入口供 CI 使用；check 无成功输出，resolve 仅在三镜像核验完后输出本地 Id 建议，错误走 stderr。
+元数据入口供 CI 使用；check 无成功输出，resolve 仅在四份镜像核验完后输出本地 Id 建议，错误走 stderr。
 解析不解包到文件系统，拒绝重复 JSON／tar 条目、链接、不可信路径、截断和多可运行候选；允许有序重复层，
 OCI attestation 必须绑定唯一的可运行 manifest。每份 tar 原字节上限 8 GiB、展开字节总量上限 16 GiB、
 条目上限 32768，单 JSON 上限 2 MiB、保留元数据总量上限 32 MiB；单次命令总时限 10 分钟，
 inspect 各 30 秒、每次不可变 Id 导出各 3 分钟，失败取消并回收 Docker 子进程。
 
-两个工具均由 workflow 从同一精确 checkout 使用 Go 1.27.3、`CGO_ENABLED=0` 预构建为 Linux/amd64 二进制。
-源代码 checkout 的对应路径为 `deploy/nas/bin/auriga-nas-bootstrap` 和 `deploy/nas/bin/runtime-release`。
-操作脚本使用 `sh deploy-nas/scripts/<操作>.sh`，脚本不要求执行位。bootstrap 准备好后再按操作指南配置数据根并初始化。
-平台安装只调用站点引导程序。先核对镜像和安装材料，再从正常管理台完成登录与成员邀请。
-独立部署云端 DSH 时，按[客户端运维流程](../offline/README-OFFLINE.md#单独运维云端-dsh-容器)选择经批准的镜像。
-客户端的数据根、镜像记录和换版节奏独立于平台。
+工作流在同一份源码上使用 Go 1.27.3 和 `CGO_ENABLED=0` 构建 Linux/amd64 引导程序 `deploy/nas/bin/auriga-nas-bootstrap`。在发行目录中执行 `sh deploy-nas/scripts/<操作>.sh`，脚本无需执行位。
+
+本包只负责平台服务。独立 DSH 镜像由管理员指定并单独部署，见[接入步骤](#接入同宿主机的独立云端-dsh)。站点登录和服务可用性需要从真实入口另行检查。
 
 模型接入、成员预算和外部 Key 见 [Bifrost 架构](../../docs/architecture/relay-bifrost.zh.md)；中文管理页面在第二步交付。
 
@@ -408,7 +372,7 @@ prepare 命令并验证可持久写入；结束时仅清理标签匹配的测试
 
 不依赖 postgres entrypoint 的首次初始化。先核验安装材料中五份 Bifrost 秘密和审核镜像，确认原 PostgreSQL 健康，然后运行 `sh scripts/upgrade-bifrost.sh`（在 NAS 发布包根目录）。它以一次性 helper 连接原库，幂等创建角色/库/schema，保留既有数据与密码，并撤销运行账号对迁移历史表的写权限。错误 owner 或特权角色立即失败，不能通过清卷绕过。再按原部署流程更新服务。原测试中转库、角色、秘密和旧发布材料不自动删除，由主控按保留证据另行批准清理。
 
-旧 LiteLLM 安装先运行 `sh scripts/materials-upgrade.sh status` 核对原收据 SHA256，再执行 `stage SHA256`、`render.sh`、上述建库步骤及服务切换；健康和真实调用验收后执行 `commit SHA256`。原封存目录、identity/TLS/runtime根及collab收据不改写，新秘密和版本收据独立追加。commit 前可用 `rollback SHA256` 标记回退并从保留的旧 bundle/stack.env 恢复服务；失败后 stage 复用原批秘密。不能删除旧收据或重建身份绕过校验。完整步骤与限制见 [NAS 开发说明](../../docs/dev/nas.md#已有数据库卷接入中转站)。
+旧 LiteLLM 安装先运行 `sh scripts/materials-upgrade.sh status` 核对原收据 SHA256，再执行 `stage SHA256`、`render.sh`、上述建库步骤及服务切换；健康和真实调用验收后执行 `commit SHA256`。原封存目录、identity/TLS 及 collab 收据不改写，新秘密和版本收据独立追加。commit 前可用 `rollback SHA256` 标记回退并从保留的旧 bundle/stack.env 恢复服务；失败后 stage 复用原批秘密。不能删除旧收据或重建身份绕过校验。完整步骤与限制见 [NAS 开发说明](../../docs/dev/nas.md#已有数据库卷接入中转站)。
 
 安装材料边界：此数据库脚本不迁移已封存的安装收据。旧配方的 bootstrap.receipt 与新配方/文件集合不一致时，render 会拒绝自动轮换。须由主控准备经过审核的材料升级或独立测试部署切换，保留原 IAM/网络身份及现场证据；不能删除收据、重建 CA 或覆盖旧身份材料来绕过。该条件满足前，不应把建库成功视为整套 NAS 升级成功。
 

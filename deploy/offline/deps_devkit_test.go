@@ -79,8 +79,8 @@ func fixtureDevkitDeps(t *testing.T, src, version string) devkitDepsFixture {
 	}
 	writeEntry("go", byEco["go"].Raw, map[string]string{"download/m/@v/v1.zip": "zip"})
 	writeEntry("web", []byte("other web locks\n"), map[string]string{"web-cache.tar.gz": "w"})
-	writeTestFileAt(t, filepath.Join(inputs, "system", "agent", "packages.txt"), "pkg 1\n")
-	writeTestFileAt(t, filepath.Join(inputs, "system", "agent", "packages", "a.apk"), "apk")
+	writeTestFileAt(t, filepath.Join(inputs, "system", "bifrost", "packages.txt"), "pkg 1\n")
+	writeTestFileAt(t, filepath.Join(inputs, "system", "bifrost", "packages", "a.apk"), "apk")
 	// 第 8 步前的套件：operator 的 pip 包在 system/operator/（布局同 python 条目），没有 python/。
 	writeEntry("system/operator", byEco["python"].Raw, map[string]string{"packages/a.whl": "whl", "packages.txt": "./a.whl\n"})
 	recipes := filepath.Join(stage, "recipes")

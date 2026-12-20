@@ -102,16 +102,6 @@ case "$HP" in
     ;;
 esac
 
-_managed_origin=${AURIGA_MANAGED_PLATFORM_ORIGIN:-}
-_managed_file="$AURIGA_DATA_ROOT/config/collab-runtime/platform/managed-network.json"
-if [ -z "$_managed_origin" ]; then
-  info "managed_network_state=unconfigured (AURIGA_MANAGED_PLATFORM_ORIGIN empty)"
-elif [ ! -f "$_managed_file" ]; then
-  info "managed_network_state=unconfigured (collab/managed-network.json absent)"
-else
-  info "managed_network_state=configured"
-fi
-
 _msg_status="$AURIGA_DATA_ROOT/config/message-network/status.json"
 _msg_intent="$AURIGA_DATA_ROOT/config/message-network/intent.json"
 if [ -f "$_msg_status" ] && command -v python3 >/dev/null 2>&1; then

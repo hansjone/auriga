@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,29 +60,16 @@ func TestNASPublicAccessCLI(t *testing.T) {
 			if _, err := os.Lstat(out); !os.IsNotExist(err) {
 				t.Fatal("validation wrote installation output")
 			}
-			for _, memory := range []string{"512", "1024", "8796093022207"} {
-				t.Run("memory_"+memory, func(t *testing.T) {
-					memoryArgs := append(append([]string{}, args...), "-instance-max-memory-mb", memory)
-					if b, err := exec.Command(binary, memoryArgs...).CombinedOutput(); err != nil {
-						t.Fatalf("valid memory %s: %v %s", memory, err, b)
+			for _, flag := range []string{"-instance-max-memory-mb", "-registry-port"} {
+				for _, base := range [][]string{args, args[1:]} {
+					retired := append(append([]string{}, base...), flag, "15000")
+					if b, err := exec.Command(binary, retired...).CombinedOutput(); err == nil || !strings.Contains(string(b), "flag provided but not defined") {
+						t.Fatalf("retired flag %s: err=%v output=%s", flag, err, b)
 					}
-				})
-			}
-			for i, memory := range invalidInstanceMemoryInputs() {
-				t.Run("invalid_memory_"+strconv.Itoa(i), func(t *testing.T) {
-					for _, validateOnly := range []bool{true, false} {
-						memoryArgs := append(append([]string{}, args...), "-instance-max-memory-mb", memory)
-						if !validateOnly {
-							memoryArgs = memoryArgs[1:]
-						}
-						if b, err := exec.Command(binary, memoryArgs...).CombinedOutput(); err == nil || !strings.Contains(string(b), "instance-max-memory-mb") {
-							t.Fatalf("invalid memory %q: err=%v output=%s", memory, err, b)
-						}
-						if _, err := os.Lstat(out); !os.IsNotExist(err) {
-							t.Fatal("invalid memory created installation output")
-						}
+					if _, err := os.Lstat(out); !os.IsNotExist(err) {
+						t.Fatal("retired flag created installation output")
 					}
-				})
+				}
 			}
 			if b, err := exec.Command(binary, args[:len(args)-4]...).CombinedOutput(); err == nil {
 				t.Fatalf("missing LAN isolation input accepted: %s", b)
@@ -131,7 +117,7 @@ func TestNASPublicProxyAndDirectExamples(t *testing.T) {
 		if err := os.WriteFile(file, raw, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cfgRaw, cfg, err := loadNASAccess(file, "192.0.2.138", "192.0.2.128/26", 15000)
+		cfgRaw, cfg, err := loadNASAccess(file, "192.0.2.138", "192.0.2.128/26")
 		if err != nil || len(cfgRaw) == 0 || !cfg.Valid() {
 			t.Fatalf("%s: %v", mode, err)
 		}
@@ -145,7 +131,7 @@ func TestNASPublicProxyAndDirectExamples(t *testing.T) {
 			if err := os.WriteFile(file, bad, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := loadNASAccess(file, "192.0.2.138", "192.0.2.128/26", 15000); err == nil {
+			if _, _, err := loadNASAccess(file, "192.0.2.138", "192.0.2.128/26"); err == nil {
 				t.Fatal("trusted proxy plaintext hop accepted")
 			}
 		}

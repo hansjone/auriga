@@ -1,6 +1,6 @@
 # NAS 离线制品的现场安装和重建
 
-本说明供发布手册引用。平台为 Linux amd64，目标 Docker Engine 为 26.1.4。当前源码重建已在 Docker Engine 29.1.3 的断网容器中验证 Go 目标、改码后的 agent 镜像和前端三项构建。完整安装及发布组合须在目标 Engine、随包 Compose 和只允许 Forgejo 的网络中验收。
+本说明供发布手册引用。平台为 Linux amd64，目标 Docker Engine 为 26.1.4。完整安装及发布组合须在目标 Engine、随包 Compose 和只允许 Forgejo 的网络中验收。
 
 ## 目录与版本
 
@@ -20,7 +20,7 @@
 
 ## 首装检查
 
-1. 导入该发行的 PostgreSQL、NATS、registry 及其他经批准的基础镜像。在服务端包内运行已验摘要的 `load-images.sh`，保存它输出的目标 Engine 镜像 ID。
+1. 导入该发行的 PostgreSQL 和 NATS 基础镜像。在服务端包内运行已验摘要的 `load-images.sh`，保存它输出的目标 Engine 镜像 ID。
 2. 选择 domain、ip 或 proxy 网络模式，填写 `stack.env` 中的镜像引用和数据根。新站点的数据根只预置 `stack.env`。访问配置放在数据根之外。
 3. 按[站点首装说明](../../../docs/dev/nas.md#初始化启动停止)运行下列命令，随后通过私密终端取得应急凭据，登录管理台并验证成员邀请。在创建云端客户端前，门户中应无默认 Agent。记录脱敏的验收结果。
 4. 需要云端客户端时，按[独立部署说明](../../offline/README-OFFLINE.md#单独运维云端-dsh-容器)运行 `dsh link --site` 登记独立数据根，再用 `dsh deploy` 部署实例。管理员从管理台维护，获授权成员从门户选择客户端。
@@ -41,7 +41,7 @@ sh "$release/deploy-nas/scripts/start.sh"
 
 从 Forgejo 检出与依赖清单同版的源码，在自己的分支记录改动。用独立输出目录，按构建说明恢复和校验工具链镜像、依赖归档、系统包。源代码编译容器只挂只读源码和依赖，以及独立输出目录，使用 `--network none --pull never`。完全禁网前预装已审核的基镜像并核对身份。
 
-- agent/bifrost 由 Go 程序及其系统包组装。edge 同时需要 Go 与前端输出。platform 需要 Maven 产生的平台 JAR 和系统包。operator 使用锁定 Python wheel。
+- Bifrost 由 Go 程序及其系统包组装。edge 同时需要 Go 与前端输出。platform 需要 Maven 产生的平台 JAR 和系统包。operator 使用锁定 Python wheel。
 - 修改锁文件或上游镜像配方时，制品维护机重新采集输入并发布新的清单。只改 `.go`、前端或 Java 源码时在原锁的依赖归档上重建，记录新提交、镜像摘要和正常使用入口的验证结果。
 - 装配后按公开服务端工作流重新生成归档、`images/manifest.json` 和 SHA-256，走服务端 `image-check`、`load-images.sh` 和目标机验证。生产启动使用此次经审核的整套发行。[重建配方](README.zh.md)
 

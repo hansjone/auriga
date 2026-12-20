@@ -99,17 +99,11 @@ func main() {
 	subnet := flag.String("internal-subnet", "", "component-network IPv4 prefix")
 	lanIP := flag.String("lan-ip", "", "required edge LAN IPv4 excluded from instance control")
 	lanSubnet := flag.String("lan-subnet", "", "required disjoint LAN IPv4 prefix")
-	registryPort := flag.Int("registry-port", 15000, "host loopback registry port")
-	instanceMemory := flag.String("instance-max-memory-mb", "512", "per-instance memory limit in positive canonical decimal MiB")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fatalf("unexpected positional arguments")
 	}
-	maxMemoryMB, err := parseInstanceMaxMemoryMB(*instanceMemory)
-	if err != nil {
-		fatalf("%v", err)
-	}
-	raw, cfg, err := loadNASAccess(*accessFile, *peerIP, *subnet, *registryPort)
+	raw, cfg, err := loadNASAccess(*accessFile, *peerIP, *subnet)
 	if err != nil {
 		fatalf("%v", err)
 	}
@@ -129,7 +123,7 @@ func main() {
 	if !*validateOnly && *out == "" {
 		fatalf("-out is required")
 	}
-	if err := runAsInstaller(*out, raw, *peerIP, *subnet, *registryPort, *lanIP, *lanSubnet, maxMemoryMB, *validateOnly, browser); err != nil {
+	if err := runAsInstaller(*out, raw, *peerIP, *subnet, *lanIP, *lanSubnet, *validateOnly, browser); err != nil {
 		fatalf("%v", err)
 	}
 	if *validateOnly {
@@ -142,7 +136,7 @@ func main() {
 	}
 	defer guard.Close()
 	pki := filepath.Join(*out, "pki")
-	inputDigest := nasInputDigest(raw, *peerIP, *subnet, *registryPort, *lanIP, *lanSubnet, maxMemoryMB, browser.Digest())
+	inputDigest := nasInputDigest(raw, *peerIP, *subnet, *lanIP, *lanSubnet, browser.Digest())
 	reuse, err := materials.CheckReceipt(*out, inputDigest, set)
 	if err != nil {
 		fatalf("%v", err)
@@ -170,7 +164,7 @@ func main() {
 		fatalf("generate network deployment: %v", err)
 	}
 	mustIdentity(*out)
-	writeNASConfig(*out, raw, cfg, *peerIP, *registryPort, *lanIP, maxMemoryMB)
+	writeNASConfig(*out, raw, cfg, *peerIP, *lanIP)
 	if err := guard.Validate(false); err != nil {
 		fatalf("%v", err)
 	}
@@ -372,15 +366,15 @@ func fatalf(format string, args ...any) {
 	os.Exit(1)
 }
 
-func nasInputDigest(raw []byte, peer, subnet string, registry int, lanIP, lanSubnet string, memory int64, https ...string) string {
+func nasInputDigest(raw []byte, peer, subnet, lanIP, lanSubnet string, https ...string) string {
 	h := sha256.New()
 	_, _ = h.Write(raw)
-	_, _ = fmt.Fprintf(h, "\n%s\n%s\n%d\n%s\n%s\n%d", peer, subnet, registry, lanIP, lanSubnet, memory)
-	// Old receipts must not silently retain the pre-WSS edge configuration.
+	_, _ = fmt.Fprintf(h, "\n%s\n%s\n%s\n%s", peer, subnet, lanIP, lanSubnet)
+	// Only a fresh platform installation may issue the current receipt.
 	input := "http-or-proxy"
 	if len(https) > 0 {
 		input = https[0]
 	}
-	_, _ = fmt.Fprint(h, "\nnetwork-wss-v3-https-bifrost\n"+input)
+	_, _ = fmt.Fprint(h, "\nnas-platform-v4\n"+input)
 	return hex.EncodeToString(h.Sum(nil))
 }

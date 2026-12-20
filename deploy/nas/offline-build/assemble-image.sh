@@ -40,12 +40,6 @@ if [ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$base")" != l
     exit 2
 fi
 case "$service" in
-    agent)
-        build_arg=AGENT_BASE
-        stage_go auriga-agent
-        stage_system
-        cp -- "$src/deploy/nas/docker/agent-entrypoint.sh" "$scratch/"
-        ;;
     bifrost)
         build_arg=BIFROST_BASE
         stage_go bifrost

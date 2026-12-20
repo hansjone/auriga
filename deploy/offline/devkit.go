@@ -62,12 +62,12 @@ func buildImageRefs(r release) (map[string]string, error) {
 			return nil, fmt.Errorf("缺少固定摘要的构建工具镜像 %s", name)
 		}
 	}
-	for _, name := range []string{"platform", "edge", "agent", "bifrost", "operator"} {
+	for _, name := range deployServices {
 		if !immutable.MatchString(r.Build.Bases[name]) {
 			return nil, fmt.Errorf("缺少固定摘要的构建基础镜像 %s", name)
 		}
 	}
-	for _, name := range []string{"postgres", "nats", "registry"} {
+	for _, name := range deployExtraServices {
 		if !immutable.MatchString(r.Images[name].Ref) {
 			return nil, fmt.Errorf("缺少固定摘要的服务镜像 %s", name)
 		}

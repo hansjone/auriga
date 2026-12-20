@@ -3,8 +3,8 @@
 set -eu
 . "$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)/lib.sh"
 case "${1:-}" in
-  init|render|render-core|render-collab|check|prepare-socket|export-env|activate-collab|activate-collab-v2-verify|activate-collab-v2|stage-msgnet|collab-mode|collab-tls-init|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
-  *) die 'Usage: sh installer.sh init|render|check|prepare-socket|export-env|activate-collab|activate-collab-v2|stage-msgnet|collab-tls-init' ;;
+  init|render|render-core|render-collab|check|export-env|activate-collab|activate-collab-v2-verify|activate-collab-v2|stage-msgnet|collab-mode|collab-tls-init|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
+  *) die 'Usage: sh installer.sh init|render|check|export-env|activate-collab|activate-collab-v2|stage-msgnet|collab-tls-init' ;;
 esac
 materials_expected=
 rotation_input=

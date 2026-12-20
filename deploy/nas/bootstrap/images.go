@@ -24,12 +24,12 @@ import (
 	"time"
 )
 
-var imageNames = []string{"platform", "edge", "agent", "bifrost", "operator"}
+var imageNames = []string{"platform", "edge", "bifrost", "operator"}
 var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 var imageHex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var imageCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
-// Extra archives (database, broker, registry and optional runtime) use the same
+// Extra archives (database and broker) use the same
 // config/layer verification as the five NAS service archives. The caller first
 // authenticates the complete offline package and loads this exact archive.
 func extraImageCommand(ctx context.Context, args []string, stdout io.Writer) error {
@@ -181,11 +181,10 @@ func verifyImageBundle(ctx context.Context, bundle string, limits imageLimits) (
 		return nil, err
 	}
 	var manifest struct {
-		Commit    string                                  `json:"commit"`
-		Tree      string                                  `json:"source_tree"`
-		Images    map[string]imageRecord                  `json:"images"`
-		Bootstrap struct{ File, SHA256 string }           `json:"bootstrap"`
-		Runtime   struct{ File, SHA256, OS, Arch string } `json:"runtime_release"`
+		Commit    string                        `json:"commit"`
+		Tree      string                        `json:"source_tree"`
+		Images    map[string]imageRecord        `json:"images"`
+		Bootstrap struct{ File, SHA256 string } `json:"bootstrap"`
 	}
 	if err := imageJSON(raw, &manifest); err != nil {
 		return nil, err
@@ -193,9 +192,7 @@ func verifyImageBundle(ctx context.Context, bundle string, limits imageLimits) (
 	if !imageCommit.MatchString(manifest.Commit) || !imageCommit.MatchString(manifest.Tree) || len(manifest.Images) != len(imageNames) {
 		return nil, errors.New("missing commit/source_tree or the required image records")
 	}
-	if manifest.Bootstrap.File != "deploy-nas/bin/auriga-nas-bootstrap" || !imageHex.MatchString(manifest.Bootstrap.SHA256) ||
-		manifest.Runtime.File != "deploy-nas/bin/runtime-release" || !imageHex.MatchString(manifest.Runtime.SHA256) ||
-		manifest.Runtime.OS != "linux" || manifest.Runtime.Arch != "amd64" {
+	if manifest.Bootstrap.File != "deploy-nas/bin/auriga-nas-bootstrap" || !imageHex.MatchString(manifest.Bootstrap.SHA256) {
 		return nil, errors.New("invalid bundled tool metadata")
 	}
 	for _, name := range imageNames {
@@ -204,11 +201,11 @@ func verifyImageBundle(ctx context.Context, bundle string, limits imageLimits) (
 			return nil, fmt.Errorf("missing or invalid %s config_id/platform/tar metadata", name)
 		}
 	}
-	rootSums, err := imageChecksums(filepath.Join(bundle, "SHA256SUMS"), []string{manifest.Bootstrap.File, manifest.Runtime.File, "images/manifest.json", "versions.txt"})
+	rootSums, err := imageChecksums(filepath.Join(bundle, "SHA256SUMS"), []string{manifest.Bootstrap.File, "images/manifest.json", "versions.txt"})
 	if err != nil {
 		return nil, err
 	}
-	if rootSums[manifest.Bootstrap.File] != manifest.Bootstrap.SHA256 || rootSums[manifest.Runtime.File] != manifest.Runtime.SHA256 {
+	if rootSums[manifest.Bootstrap.File] != manifest.Bootstrap.SHA256 {
 		return nil, errors.New("tool metadata/checksum mismatch")
 	}
 	for file, want := range rootSums {
@@ -220,7 +217,7 @@ func verifyImageBundle(ctx context.Context, bundle string, limits imageLimits) (
 			return nil, fmt.Errorf("root checksum mismatch: %s", file)
 		}
 	}
-	sums, err := imageChecksums(filepath.Join(bundle, "images", "SHA256SUMS"), []string{"platform.tar", "edge.tar", "agent.tar", "bifrost.tar", "operator.tar"})
+	sums, err := imageChecksums(filepath.Join(bundle, "images", "SHA256SUMS"), []string{"platform.tar", "edge.tar", "bifrost.tar", "operator.tar"})
 	if err != nil {
 		return nil, err
 	}

@@ -30,7 +30,7 @@ func TestNamedVolumeColdBackupAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := `{"volumes":{"state":{"name":"` + name + `"},"alias":{"name":"` + name + `"}}}`
-	health := `[{"Service":"postgres","State":"running"},{"Service":"nats","State":"running"},{"Service":"registry","State":"running"},{"Service":"platform","State":"running"},{"Service":"edge","State":"running"},{"Service":"agent","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"}]`
+	health := `[{"Service":"postgres","State":"running"},{"Service":"nats","State":"running"},{"Service":"platform","State":"running"},{"Service":"edge","State":"running"},{"Service":"bifrost","State":"running"},{"Service":"egress","State":"running"}]`
 	for script, body := range map[string]string{"stop": "exit 0", "start": "exit 0", "oneclick-compose": `if [ "$1" = config ]; then printf '%s\n' '` + config + `'; else printf '%s\n' '` + health + `'; fi`} {
 		if err := os.WriteFile(filepath.Join(scripts, script+".sh"), []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
 			t.Fatal(err)

@@ -275,7 +275,7 @@ func bundleExpectedContext(ctx context.Context, args []string, expectedCommit st
 	if r.Schema != 1 || !regexpVersion.MatchString(r.Version) {
 		return errors.New("发行版本无效")
 	}
-	for _, name := range []string{"postgres", "nats", "registry"} {
+	for _, name := range deployExtraServices {
 		if !immutable.MatchString(r.Images[name].Ref) {
 			return fmt.Errorf("%s 必须按仓库 digest 固定", name)
 		}

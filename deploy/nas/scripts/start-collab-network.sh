@@ -63,7 +63,6 @@ if [ "$_is_v2" = 0 ]; then
   sh "$NAS_ROOT/scripts/rotate-collab-keys.sh" startup-check || degraded readiness_failed
 fi
 sh "$NAS_ROOT/scripts/render-collab.sh" || degraded render_failed
-_edge_before=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps -q edge) || degraded edge_inspection_failed
 # A degraded core start uses the base edge configuration. Recover its actual
 # consumer as well as the message producers; Compose leaves an unchanged edge alone.
 if [ "$_is_v2" = 1 ]; then
@@ -88,11 +87,6 @@ else
 fi
 _edge_after=$(run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" ps -q edge) || degraded edge_inspection_failed
 [ -n "$_edge_after" ] || degraded edge_missing
-if [ "$_edge_before" != "$_edge_after" ]; then
-  # Edge replacement removes its instance bridges. Reuse the public agent
-  # bridge recovery; do not restart any DSH instance or rotate its credentials.
-  run_compose --env-file "$AURIGA_DATA_ROOT/stack.env" restart --no-deps agent || degraded instance_bridge_recovery_failed
-fi
 # An internal service JWT cannot impersonate a member/device for this check.
 # The named acceptance hook owns its existing short-lived user authorization;
 # it must check the actual edge announcement HTTP200 and installation root.

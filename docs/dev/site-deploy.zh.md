@@ -21,7 +21,7 @@
 
 已有（`deploy/offline`、`deploy/nas/offline-build`、`scripts/client-release`）：
 
-- `auriga bundle --build`：以下载的 NAS 发行制品为骨架（`bundle.go` 先对骨架 `image-check`），用发行索引或开发套件里**审核过的配方**覆盖源码中的 `deploy/nas/offline-build`（`build.go:50-56`），构建五个镜像和 `auriga-nas-bootstrap`、`runtime-release`、`auriga-cli`，打成签名离线包。
+- `auriga bundle --build`：以下载的 NAS 发行制品为骨架（`bundle.go` 先对骨架 `image-check`），用发行索引或开发套件里**审核过的配方**覆盖源码中的 `deploy/nas/offline-build`（`build.go:50-56`），构建四个镜像和 `auriga-nas-bootstrap`、`auriga-cli`，打成签名离线包。
 - `--install` 接 `upgrade`：冷备份整站，激活新发行；成功后上一版发行被移到 `auriga-backups/release-*`；失败从冷备份恢复。
 - 依赖输入按生态**按锁摘要整套封闭**（build 时 `cmp source-locks`）。Go 由 `go.sum` 保证完整性，pnpm 由 lock 的 `integrity` 保证；Maven 由 `services/maven-deps.sha256` 钉定，Python（operator）由 requirements 的 `--hash=sha256` 钉定。
 - 客户端 `auriga-client build` 必须有 `--devkit`；`--online` 分两段：先联网派生现场套件，再断网构建，产出 `offline-evidence.json` 和空的 `network-denials.log` 作为证据；签名要人工 `sign --review-only` 核对。
@@ -41,7 +41,7 @@
 ### D1 部署的永远是镜像，回滚就是退回镜像
 
 - 业务数据都在挂载目录，`deploy` 不做数据备份，回滚只把服务切回上一版镜像和上一版发行目录。
-- **不可变发行目录**：每次成功部署写一份 `<data>/../auriga-releases/<序号>/`，含 `deploy-nas/`（编排与脚本）、`bin/auriga-nas-bootstrap`、`bin/runtime-release` 和本地清单 `SHA256SUMS`。`current` 指针（state 字段，切换时原子写 state）指向当前序号。保留最近 N 份（默认 3）。
+- **不可变发行目录**：每次成功部署写一份 `<data>/../auriga-releases/<序号>/`，含 `deploy-nas/`（编排与脚本）、`bin/auriga-nas-bootstrap` 和本地清单 `SHA256SUMS`。`current` 指针（state 字段，切换时原子写 state）指向当前序号。保留最近 N 份（默认 3）。
 - **不可变镜像标签**：每个镜像除了 `auriga/<svc>:nas`，再打 `auriga/<svc>:r<序号>`。淘汰历史前先用 `docker ps -a --format '{{.Image}}'` 确认没有容器在用。`docker image prune` 不会删掉带标签的镜像。
 - 冷备份保留为独立命令 `auriga backup`。签名包 `upgrade` 的冷备份语义不变，供跨机器场景使用。
 
@@ -68,7 +68,7 @@
   - git 远端模式：快照来自 `git archive <提交>`，`dirty=false` 由来源决定，收据记提交号和 `SnapshotSHA256`；
   - 人工源码目录模式：仍按原函数检查 git 状态，记录 dirty 标志（`sourceTreeContext` 只取 `HEAD^{tree}`，不含未提交改动，不再用作信任依据）。
 - 可选的提交签名校验使用配置里的 `source.git.trustedSigners`（独立的受信签名者公钥列表），不依赖 root 的全局 keyring。
-- **不再依赖 NAS 骨架**：`deploy-nas`、`auriga-nas-bootstrap`、`runtime-release` 全部从同一份源码快照构建。
+- **不再依赖 NAS 骨架**：`deploy-nas`、`auriga-nas-bootstrap` 全部从同一份源码快照构建。
 - 跨机器仍用 `auriga bundle` 生成签名离线包，目标机 `upgrade`。
 
 ### D4 配方属于源码，强制约束挪进 Go CLI
@@ -109,11 +109,11 @@
 - **指纹输入从配方声明生成，不手写路径**：
   - Go：`go list -deps -f '{{.Dir}} {{.EmbedFiles}}'` 得到每个程序的包目录和嵌入文件，加上 `go.mod`、`go.sum`、`go.work`、`go.work.sum`；
   - Web 和 Java：把 `web-inputs.sh`、`java-inputs.sh` 里的打包清单抽成共享常量（配方和 CLI 共用）；
-  - 各镜像的装配输入：取自 `assemble-image.sh` 的声明（如 agent 的 `agent-entrypoint.sh`，bifrost 的 `config.json` 与 `third_party/bifrost/*`，operator 的 requirements 与 `inputs/python/<锁摘要>`，第 8 步前为 `inputs/system/operator`）；
+  - 各镜像的装配输入：取自 `assemble-image.sh` 的声明（如 bifrost 的 `config.json` 与 `third_party/bifrost/*`，operator 的 requirements 与 `inputs/python/<锁摘要>`，第 8 步前为 `inputs/system/operator`）；
   - 再加依赖输入锁摘要、工具镜像、基础镜像。
 - `deploy/site/services.json` 只声明“镜像 → 产物”和“产物 → 配方输入集”的对应关系，不列路径。CI 覆盖测试：每个受跟踪文件要么属于某个输入集，要么在显式 `ignore` 里。
 - **双保险**：指纹变了才构建；构建后按该镜像的**装配摘要**决定是否切换。装配摘要 = 该镜像全部产物摘要（Go 二进制已用 `-trimpath`，可复现；jar 设置 `project.build.outputTimestamp`；web 产物）+ 基础镜像 digest + 该服务的系统输入摘要（`inputs/system/<svc>`）+ `Dockerfile.assembly` 对应目标段与暂存清单摘要。任何一项与当前版本不同就切换，收据写明是哪一项触发的。这样基础镜像安全更新这类“产物不变、镜像要变”的情况不会漏掉；漏判“要构建”只会多构建，不会漏切换。
-- **伪服务**：`auriga-nas-bootstrap`、`runtime-release` 也有指纹，变化时进入新发行目录。
+- **伪服务**：`auriga-nas-bootstrap` 也有指纹，变化时进入新发行目录。
 - **provenance**：`web/admin/provenance.json`（含提交号和构建时间）改为运行时由 edge 从挂载文件读取，不打进镜像，这样不会让 edge 每次都重建，About 页面也能显示当前提交。`bundle` 跨机器路径同样改为由发行目录提供该文件，两条路径行为一致。
 - `--full` 强制全部重建；`--services a,b` 手工指定，指纹检查会补上共享输入变化的服务并提示。
 
@@ -128,9 +128,8 @@
 - **只换容器路径**（编排摘要不变时）第一版只对 edge 和 platform 开放：
   - edge：重建集合为 `edge`、`ai-relay`、`egress`、`panel-renew`、`network`；`panel-prepare` 是一次性准备任务，只换容器路径跳过它（它的输入属于编排摘要，变化时走完整启动）。network-broker（NATS 安装角色）不在只换容器路径内重建。edge 镜像变化时如果 broker 程序（`auriga-network-broker`）的产物摘要也变了，就走完整启动；否则 broker 继续用旧镜像，收据如实写明“混合版本：network-broker 仍为 r<旧序号>”。后续可把 broker 拆为独立镜像键 `AURIGA_IMAGE_NETWORK_BROKER` 再放开。
   - platform：collab overlay 存在时，切换途中以离线维护模式调用 `start-collab-network.sh`，不直接 `up --no-deps collab`。
-  - 按公开启动逻辑重启 agent，恢复实例网络端点。
 - operator 镜像变化：只改 `stack.env` 并跑一次 preflight。
-- 其余情况（agent、bifrost 变化，编排变化，首装）一律走完整流程 `render` → `preflight` → `start --network-offline`。
+- 其余情况（bifrost 变化，编排变化，首装）一律走完整流程 `render` → `preflight` → `start --network-offline`。
 - 切换后等待核心健康检查（默认 10 分钟）；冒烟用只读部署冒烟脚本，可关闭。核心健康后按 `server.install.messageNetwork` 自动恢复消息网络（显式 `maintenanceOffline` / `enabled:false` 优先；普通消息失败不挡核心，激活停机后核心恢复失败则部署失败）。只改站点意图、只切指针或仅 operator 也会同步消息意图。收据含 `messageNetwork` 六态与 `evidenceAt`。
 - 写入与 `load-images.sh` 等价的发行标记和 `versions.txt`，`status.sh` 显示消息网络状态。
 
@@ -210,7 +209,7 @@ auriga bundle ...                                  不变：跨机器用的签�
 auriga client build                                Windows 客户端，见 D13
 ```
 
-- `deploy` 没有 state 时执行首次安装：复用 `install()` 的步骤（站点构建钥登记、首启 seed 翻转与二次 start 即 `finishInstall`），只把“镜像来源”换成本机构建；postgres、nats、registry 镜像来自套件或按 digest 从 `registry` 拉取。
+- `deploy` 没有 state 时执行首次安装：复用 `install()` 的步骤（站点构建钥登记、首启 seed 翻转与二次 start 即 `finishInstall`），只把“镜像来源”换成本机构建；postgres 和 nats 镜像来自套件或按 digest 从 `registry` 拉取。
 - **首装的发行钥钉定**：没有签名包，`pinInitialTrust` 不会执行。配置了带 `trustFingerprint` 的套件时，用它钉定发行钥；没有就不钉定，state 标记未钉定。和 adopted 一样，之后第一次签名包 `upgrade` 前必须先 `trust add-*`。
 - `--dry-run` 打印：会构建和切换哪些镜像及原因（哪些输入变了）、走只换容器还是完整启动、要补哪些依赖、迁移和格式版本情况。
 - `adopt` 为已用 `deploy-nas` 脚本部署的站点建立 state，标记 `source=adopted`，记录当前镜像、编排摘要和数据目录，不伪造信任；之后第一次跨机器签名包 `upgrade` 前要求 `trust add-*`。支持 `AURIGA_INSTALL_MODE=host`、没有 `.oneclick` 的站点。
@@ -348,39 +347,6 @@ auriga client build                                Windows 客户端，见 D13
 | P5 | edge 只换容器时 `network` 新镜像与 broker 旧镜像的组合要有测试；未测通前 broker 产物变化一律走完整启动 | 2d |
 | P6 | 签名包（`bundle`）同样写入 `schemaCompatFloor` 与格式上限声明，否则 `upgrade` 产生的历史只能人工回滚 | 2b |
 
-## 8. 排障与恢复：未决 release intent（`recover-runtime`）
-
-当 `auriga-agent` 在执行真实 Docker Engine 变更（如拉取镜像、创建或启动容器）期间意外崩溃或失去应答时，会在本地 `state.db` 中保留 `release_intent_v1`（fail-closed 保护）。重启后，该 runtime partition 下的实例检查与启动都会被拒绝，日志或实例错误中会看到 `unresolved release execution`（`runtime release has unresolved execution; protected recovery required`）及恢复提示。
-
-**禁止**直接删除 `state.db` 绕过保护性恢复；请按以下两步执行离线恢复：
-
-1. **停止原 agent 与受影响实例容器，并记下原 agent 容器完整 64 位 ID**：
-   ```bash
-   docker ps -a --no-trunc --filter label=com.docker.compose.service=agent
-   docker stop <agent-container-id>
-   docker stop auriga-inst-<instance-id>
-   ```
-   确认原 `agent` 容器与受影响实例容器均已处于 `exited`（或 `created`）状态，且没有其他未登记的 `auriga.managed=true` 容器。
-
-2. **先以 inspect-only 模式核对并获取 `expectation`**：
-   ```bash
-   auriga-agent recover-runtime \
-     --data-root <agent-data-root> \
-     --instance <instance-id> \
-     --stopped-agent <agent-container-id>
-   ```
-   该步骤只校验离线 `state.db` 与 Docker Engine 现状，不做任何修改，输出 JSON 中包含 `expectation` 摘要以及 `"applied": false`。
-
-3. **确认无误后，传入 `--expect` 执行恢复并重启 agent**：
-   ```bash
-   auriga-agent recover-runtime \
-     --data-root <agent-data-root> \
-     --instance <instance-id> \
-     --stopped-agent <agent-container-id> \
-     --expect <上一步输出的 expectation>
-   ```
-   输出中 `"applied": true` 表示 `release_intent_v1` 已在核对一致后安全清除；随后按正常编排启动 `agent` 容器即可恢复实例。
-
-## 9. 独立运维云端 DSH
+## 8. 独立运维云端 DSH
 
 先完成平台部署。每台云端 DSH 使用独立的标识、配置和数据目录。按[离线运维说明](../../deploy/offline/README-OFFLINE.md#单独运维云端-dsh-容器)单独部署、绑定站点和核验访问。换版由维护者运行 `auriga dsh upgrade`，需要时手动回到上一个镜像。平台的 `install`、`deploy`、`upgrade` 和 `rollback` 不处理这些实例。

@@ -62,20 +62,13 @@ mkdir -p \
   "$AURIGA_DATA_ROOT/network-tokens" \
   "$DATA/postgres" \
   "$DATA/nats" \
-  "$DATA/registry" \
-  "$DATA/agent/agent" \
-  "$DATA/agent/instances" \
-  "$DATA/agent/artifacts" \
-  "$DATA/agent/backups" \
-  "$AURIGA_DATA_ROOT/socket-share" \
   "$AURIGA_DATA_ROOT/enrollment" \
-  "$AURIGA_DATA_ROOT/join" \
   "$AURIGA_DATA_ROOT/results" \
   "$AURIGA_DATA_ROOT/bin"
 
-chmod_strict 0700 "$SECRETS" "$DATA/agent"
-chmod_strict 0750 "$AURIGA_DATA_ROOT/enrollment" "$AURIGA_DATA_ROOT/join"
-prepare_socket_parent
+chmod_strict 0700 "$SECRETS"
+chmod_strict 0750 "$AURIGA_DATA_ROOT/enrollment"
+validate_storage_ancestors
 chmod_strict 0755 "$CONFIG" "$CONFIG/pki-edge"
 chown_required 10001:65532 "$AURIGA_DATA_ROOT/internal-tokens"
 chmod 0750 "$AURIGA_DATA_ROOT/internal-tokens"
@@ -135,9 +128,6 @@ if [ -f "$CONFIG/materials/browser-tls/browser.key" ]; then
 fi
 chown_required 10001:10001 "$AURIGA_DATA_ROOT/enrollment"
 chown_required 65532:65532 "$AURIGA_DATA_ROOT/data/nats"
-
-: >"$AURIGA_DATA_ROOT/join/token"
-chmod 0600 "$AURIGA_DATA_ROOT/join/token"
 
 sh "$NAS_ROOT/scripts/render-collab.sh" --initialize
 sh "$NAS_ROOT/scripts/render.sh" || die "render failed after secrets created — fix and re-run render.sh (marker not written)"

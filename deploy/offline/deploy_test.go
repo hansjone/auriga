@@ -90,7 +90,7 @@ func TestDirectorySnapshotMatchesGitSnapshot(t *testing.T) {
 }
 
 // validDockerfile 是能通过检查的最小 Dockerfile.assembly（与仓库里的写法同构）。
-const validDockerfile = "ARG AGENT_BASE=debian:bookworm-slim\nFROM ${AGENT_BASE} AS agent\nRUN --mount=type=bind,source=system,target=/inputs,readonly \\\n    echo ok\nCOPY go/x /x\n"
+const validDockerfile = "ARG BIFROST_BASE=debian:bookworm-slim\nFROM ${BIFROST_BASE} AS bifrost\nRUN --mount=type=bind,source=system,target=/inputs,readonly \\\n    echo ok\nCOPY go/x /x\n"
 
 func TestDockerfileSyntaxDirectiveRejected(t *testing.T) {
 	for _, bad := range []string{
@@ -138,35 +138,35 @@ func TestDockerfileInstructionRules(t *testing.T) {
 	pinned := "debian@sha256:" + strings.Repeat("a", 64)
 	for _, ok := range []string{
 		validDockerfile,
-		"FROM " + pinned + " AS tools\nFROM tools AS agent\n",
+		"FROM " + pinned + " AS tools\nFROM tools AS bifrost\n",
 		"FROM --platform=linux/amd64 " + pinned + " AS tools\nFROM ${EDGE_BASE} AS edge\nCOPY --from=tools /x /x\n",
-		"FROM " + pinned + " AS tools\nFROM $AGENT_BASE AS agent\nRUN --mount=type=bind,from=tools,source=/a,target=/b true\n",
-		"FROM ${AGENT_BASE} AS agent\nADD local.tar /x\nRUN --network=none true\n",
-		"FROM ${AGENT_BASE} AS agent\nRUN echo a \\\n# 续行中的注释\n  && echo b\n",
+		"FROM " + pinned + " AS tools\nFROM $BIFROST_BASE AS bifrost\nRUN --mount=type=bind,from=tools,source=/a,target=/b true\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nADD local.tar /x\nRUN --network=none true\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nRUN echo a \\\n# 续行中的注释\n  && echo b\n",
 	} {
 		if err := checkDockerfile([]byte(ok)); err != nil {
 			t.Fatalf("误拒 %q：%v", ok, err)
 		}
 	}
 	for _, bad := range []string{
-		"FROM debian:bookworm-slim AS agent\n",              // 未固定 digest
-		"FROM ${EDGE_BASE} AS agent\n",                      // 构建参数与阶段名不符（默认值未固定）
-		"FROM ${AGENT_BASE}\n",                              // 构建参数用在无名阶段
-		"FROM ${FOO_BASE} AS foo\n",                         // 未知服务
-		"FROM ${AGENT_BASE} AS agent\nFROM agent AS edge\n", // 引用构建参数阶段
-		"FROM ${AGENT_BASE} AS agent\nFROM ${EDGE_BASE} AS edge\nCOPY --from=agent /x /x\n",
-		"FROM ${AGENT_BASE} AS agent\nCOPY --from=alpine:3.22 /x /x\n", // 外部镜像
-		"FROM ${AGENT_BASE} AS agent\nCOPY --FROM=" + pinned + " /x /x\n",
-		"FROM ${AGENT_BASE} AS agent\nADD https://example.com/x.tar /x\n",
-		"FROM ${AGENT_BASE} AS agent\nADD git@example.com:a/b.git /x\n",
-		"FROM ${AGENT_BASE} AS agent\nRUN --mount=type=bind,from=alpine,target=/a true\n",
-		"FROM ${AGENT_BASE} AS agent\nRUN --network=host true\n",
-		"FROM ${AGENT_BASE} AS agent\nRUN --security=insecure true\n",
-		"FROM ${AGENT_BASE} AS agent\nONBUILD RUN true\n",
-		"FROM ${AGENT_BASE} AS agent\nRUN <<EOF\necho\nEOF\n",
-		"FROM --platform=$BUILDPLATFORM ${AGENT_BASE} AS agent\n",
-		"FROM \\\n  debian:12 AS agent\n", // 续行
-		"from debian:12 as agent\n",       // 关键字小写
+		"FROM debian:bookworm-slim AS bifrost\n",                  // 未固定 digest
+		"FROM ${EDGE_BASE} AS bifrost\n",                          // 构建参数与阶段名不符（默认值未固定）
+		"FROM ${BIFROST_BASE}\n",                                  // 构建参数用在无名阶段
+		"FROM ${FOO_BASE} AS foo\n",                               // 未知服务
+		"FROM ${BIFROST_BASE} AS bifrost\nFROM bifrost AS edge\n", // 引用构建参数阶段
+		"FROM ${BIFROST_BASE} AS bifrost\nFROM ${EDGE_BASE} AS edge\nCOPY --from=bifrost /x /x\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nCOPY --from=alpine:3.22 /x /x\n", // 外部镜像
+		"FROM ${BIFROST_BASE} AS bifrost\nCOPY --FROM=" + pinned + " /x /x\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nADD https://example.com/x.tar /x\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nADD git@example.com:a/b.git /x\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nRUN --mount=type=bind,from=alpine,target=/a true\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nRUN --network=host true\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nRUN --security=insecure true\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nONBUILD RUN true\n",
+		"FROM ${BIFROST_BASE} AS bifrost\nRUN <<EOF\necho\nEOF\n",
+		"FROM --platform=$BUILDPLATFORM ${BIFROST_BASE} AS bifrost\n",
+		"FROM \\\n  debian:12 AS bifrost\n", // 续行
+		"from debian:12 as bifrost\n",       // 关键字小写
 	} {
 		if err := checkDockerfile([]byte(bad)); err == nil {
 			t.Fatalf("未拒绝 %q", bad)
@@ -185,15 +185,15 @@ func repoRoot(t *testing.T) string {
 }
 
 func TestDeployRecipeInSourceIsValid(t *testing.T) {
-	if deployCLICapability != 2 {
-		t.Fatalf("deployCLICapability 应为 2，当前 %d", deployCLICapability)
+	if deployCLICapability != 3 {
+		t.Fatalf("deployCLICapability 应为 3，当前 %d", deployCLICapability)
 	}
 	r, err := loadDeployRecipe(repoRoot(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.CLICapability != 2 {
-		t.Fatalf("源码配方 cliCapability 应为 2，当前 %d", r.CLICapability)
+	if r.CLICapability != 3 {
+		t.Fatalf("源码配方 cliCapability 应为 3，当前 %d", r.CLICapability)
 	}
 	builds, inputs := r.needs([]string{"operator"})
 	if !builds["go"] || builds["web"] || builds["java"] || !inputs["python"] || inputs["system"] {
@@ -223,9 +223,9 @@ func fakeRecipeSource(t *testing.T, mutate func(m map[string]any), dockerfile st
 	out, _ := json.Marshal(m)
 	putFile(t, filepath.Join(src, filepath.FromSlash(deployRecipeRel)), string(out), 0644)
 	putFile(t, filepath.Join(src, filepath.FromSlash(deployDockerfile)), dockerfile, 0644)
-	putFile(t, filepath.Join(src, "deploy/nas/docker/Dockerfile.agent"), "FROM a\n", 0644)
-	sum, _ := digest(filepath.Join(src, "deploy/nas/docker/Dockerfile.agent"))
-	putFile(t, filepath.Join(src, filepath.FromSlash(deployUpstreamRel)), sum+"  deploy/nas/docker/Dockerfile.agent\n", 0644)
+	putFile(t, filepath.Join(src, "deploy/nas/docker/Dockerfile.edge"), "FROM a\n", 0644)
+	sum, _ := digest(filepath.Join(src, "deploy/nas/docker/Dockerfile.edge"))
+	putFile(t, filepath.Join(src, filepath.FromSlash(deployUpstreamRel)), sum+"  deploy/nas/docker/Dockerfile.edge\n", 0644)
 	return src
 }
 
@@ -237,7 +237,7 @@ func TestDeployRecipeRejections(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "先升级") {
 		t.Fatalf("能力版本不匹配应提示先升级 CLI：%v", err)
 	}
-	_, err = loadDeployRecipe(fakeRecipeSource(t, func(m map[string]any) { m["cliCapability"] = 1 }, validDockerfile))
+	_, err = loadDeployRecipe(fakeRecipeSource(t, func(m map[string]any) { m["cliCapability"] = 2 }, validDockerfile))
 	if err == nil || !strings.Contains(err.Error(), "先升级") {
 		t.Fatalf("旧版 cliCapability=1 应被拒绝：%v", err)
 	}
@@ -249,13 +249,13 @@ func TestDeployRecipeRejections(t *testing.T) {
 		t.Fatalf("未固定 digest 的镜像未被拒绝：%v", err)
 	}
 	_, err = loadDeployRecipe(fakeRecipeSource(t, func(m map[string]any) {
-		m["services"].(map[string]any)["agent"] = map[string]any{"stage": []any{map[string]any{"kind": "script", "files": []string{"x"}}}}
+		m["services"].(map[string]any)["bifrost"] = map[string]any{"stage": []any{map[string]any{"kind": "script", "files": []string{"x"}}}}
 	}, validDockerfile))
 	if err == nil || !strings.Contains(err.Error(), "未知暂存种类") {
 		t.Fatalf("未知暂存种类未被拒绝：%v", err)
 	}
 	src := fakeRecipeSource(t, nil, validDockerfile)
-	putFile(t, filepath.Join(src, "deploy/nas/docker/Dockerfile.agent"), "FROM changed\n", 0644)
+	putFile(t, filepath.Join(src, "deploy/nas/docker/Dockerfile.edge"), "FROM changed\n", 0644)
 	if _, err := loadDeployRecipe(src); err == nil || !strings.Contains(err.Error(), "upstream-recipes") {
 		t.Fatalf("上游配方摘要不符未被拒绝：%v", err)
 	}
@@ -297,22 +297,24 @@ func TestStageServiceAndAssemblyDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := t.TempDir()
-	putFile(t, filepath.Join(src, "deploy/nas/docker/agent-entrypoint.sh"), "#!/bin/sh\n", 0755)
+	for _, input := range []string{"third_party/bifrost/LICENSE", "third_party/bifrost/THIRD_PARTY_NOTICES.md", "deploy/nas/bifrost/config.json"} {
+		putFile(t, filepath.Join(src, input), "fixture\n", 0644)
+	}
 	artifacts, system := t.TempDir(), t.TempDir()
 	inputs := map[string]string{"system": system}
-	writeArtifactDir(t, filepath.Join(artifacts, "go"), map[string]string{"auriga-agent": "agent-v1"})
-	writeArtifactDir(t, filepath.Join(system, "agent"), map[string]string{"packages.txt": "ca-certificates\n"})
+	writeArtifactDir(t, filepath.Join(artifacts, "go"), map[string]string{"bifrost": "bifrost-v1"})
+	writeArtifactDir(t, filepath.Join(system, "bifrost"), map[string]string{"packages.txt": "ca-certificates\n"})
 	stage := func() string {
 		scratch := t.TempDir()
-		if err := stageService(context.Background(), "agent", r.Services["agent"], src, artifacts, inputs, scratch); err != nil {
+		if err := stageService(context.Background(), "bifrost", r.Services["bifrost"], src, artifacts, inputs, scratch); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"go/auriga-agent", "system/packages.txt", "system/SHA256SUMS", "agent-entrypoint.sh"} {
+		for _, want := range []string{"go/bifrost", "system/packages.txt", "system/SHA256SUMS", "LICENSE", "THIRD_PARTY_NOTICES.md", "config.json"} {
 			if _, err := os.Stat(filepath.Join(scratch, filepath.FromSlash(want))); err != nil {
 				t.Fatalf("暂存缺少 %s", want)
 			}
 		}
-		d, err := assemblyDigest(context.Background(), "agent", r, scratch)
+		d, err := assemblyDigest(context.Background(), "bifrost", r, scratch)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,27 +324,27 @@ func TestStageServiceAndAssemblyDigest(t *testing.T) {
 	if stage() != first {
 		t.Fatal("同样输入的装配摘要不稳定")
 	}
-	writeArtifactDir(t, filepath.Join(artifacts, "go"), map[string]string{"auriga-agent": "agent-v2"})
+	writeArtifactDir(t, filepath.Join(artifacts, "go"), map[string]string{"bifrost": "bifrost-v2"})
 	if stage() == first {
 		t.Fatal("产物变化后装配摘要不变")
 	}
 	r2 := *r
 	r2.Images = cloneImages(r.Images)
-	r2.Images["base-agent"] = "debian@sha256:" + strings.Repeat("1", 64)
+	r2.Images["base-bifrost"] = "debian@sha256:" + strings.Repeat("1", 64)
 	scratch := t.TempDir()
-	if err := stageService(context.Background(), "agent", r.Services["agent"], src, artifacts, inputs, scratch); err != nil {
+	if err := stageService(context.Background(), "bifrost", r.Services["bifrost"], src, artifacts, inputs, scratch); err != nil {
 		t.Fatal(err)
 	}
-	a, _ := assemblyDigest(context.Background(), "agent", r, scratch)
-	b, _ := assemblyDigest(context.Background(), "agent", &r2, scratch)
+	a, _ := assemblyDigest(context.Background(), "bifrost", r, scratch)
+	b, _ := assemblyDigest(context.Background(), "bifrost", &r2, scratch)
 	if a.Total == b.Total {
 		t.Fatal("基础镜像变化后装配摘要不变")
 	}
 	if reason := assemblyChangeReason(a.Total, &a, b); !strings.Contains(reason, "基础镜像") {
 		t.Fatalf("触发项应含基础镜像：%s", reason)
 	}
-	putFile(t, filepath.Join(artifacts, "go", "auriga-agent"), "tampered", 0755)
-	if err := stageService(context.Background(), "agent", r.Services["agent"], src, artifacts, inputs, t.TempDir()); err == nil {
+	putFile(t, filepath.Join(artifacts, "go", "bifrost"), "tampered", 0755)
+	if err := stageService(context.Background(), "bifrost", r.Services["bifrost"], src, artifacts, inputs, t.TempDir()); err == nil {
 		t.Fatal("产物与 SHA256SUMS 不符未被拒绝")
 	}
 }
@@ -514,7 +516,7 @@ func TestReleaseDirAndRetention(t *testing.T) {
 	s := deployTestSite(t, recs...)
 	src, goOut := t.TempDir(), t.TempDir()
 	putFile(t, filepath.Join(src, "deploy/nas/scripts/start.sh"), "#!/bin/sh\n", 0755)
-	writeArtifactDir(t, goOut, map[string]string{"auriga-nas-bootstrap": "boot", "runtime-release": "rr"})
+	writeArtifactDir(t, goOut, map[string]string{"auriga-nas-bootstrap": "boot"})
 	for _, r := range recs {
 		dir, sums, err := writeReleaseDir(context.Background(), s.Data, r.Seq, src, goOut, "", releaseManifest{Images: r.Images}, nil, nil, nil)
 		if err != nil {
@@ -527,7 +529,7 @@ func TestReleaseDirAndRetention(t *testing.T) {
 		if err := checkReleaseDir(s.Data, s.record(r.Seq)); err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"bin/auriga-nas-bootstrap", "bin/runtime-release", "deploy-nas/bin/auriga-nas-bootstrap", "deploy-nas/scripts/start.sh", "deploy-nas/.auriga-release", "release.json", "SHA256SUMS"} {
+		for _, want := range []string{"bin/auriga-nas-bootstrap", "deploy-nas/bin/auriga-nas-bootstrap", "deploy-nas/scripts/start.sh", "deploy-nas/.auriga-release", "release.json", "SHA256SUMS"} {
 			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(want))); err != nil {
 				t.Fatalf("发行目录缺少 %s", want)
 			}
@@ -555,7 +557,7 @@ func TestReleaseDirAndRetention(t *testing.T) {
 		t.Fatalf("清单与文件一并改写未被发现：%v", err)
 	}
 	// go 产物与其 SHA256SUMS 不符时不写发行目录。
-	putFile(t, filepath.Join(goOut, "runtime-release"), "changed", 0755)
+	putFile(t, filepath.Join(goOut, "auriga-nas-bootstrap"), "changed", 0755)
 	if _, _, err := writeReleaseDir(context.Background(), s.Data, 9, src, goOut, "", releaseManifest{}, nil, nil, nil); err == nil {
 		t.Fatal("go 产物被篡改时应拒绝写发行目录")
 	}
@@ -886,21 +888,17 @@ func TestDoDeployRejectsServicesAndRebuildsWhenPrevFailed(t *testing.T) {
   "images": {
     "platform": {"artifacts": ["platform.jar"]},
     "edge": {"artifacts": ["auriga-edge", "web"]},
-    "agent": {"artifacts": ["auriga-agent"]},
     "bifrost": {"artifacts": ["bifrost"]},
     "operator": {"artifacts": ["operator-runtime"]},
-    "auriga-nas-bootstrap": {"pseudo": true, "artifacts": ["auriga-nas-bootstrap"]},
-    "runtime-release": {"pseudo": true, "artifacts": ["runtime-release"]}
+    "auriga-nas-bootstrap": {"pseudo": true, "artifacts": ["auriga-nas-bootstrap"]}
   },
   "artifacts": {
     "platform.jar": {"inputSets": ["java-lock"]},
     "auriga-edge": {"inputSets": ["go-lock"]},
     "web": {"inputSets": ["web-lock"]},
-    "auriga-agent": {"inputSets": ["go-lock"]},
     "bifrost": {"inputSets": ["go-lock"]},
     "operator-runtime": {"inputSets": ["py-lock"]},
-    "auriga-nas-bootstrap": {"inputSets": ["go-lock"]},
-    "runtime-release": {"inputSets": ["go-lock"]}
+    "auriga-nas-bootstrap": {"inputSets": ["go-lock"]}
   },
   "inputSets": {
     "go-lock": {"kind": "deps-lock", "ecosystem": "go"},

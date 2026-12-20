@@ -58,12 +58,10 @@ write_env() {
   cat >"$AURIGA_DATA_ROOT/stack.env" <<EOF
 AURIGA_DATA_ROOT=$AURIGA_DATA_ROOT
 AURIGA_ACCESS_FILE=$TMP/access.json
-AURIGA_HOST_PUBLISH_NODECONTROL=17443
-AURIGA_HOST_PUBLISH_REGISTRY=15000
 AURIGA_HOST_PUBLISH_PLATFORM_HTTP=18081
 EOF
   i=0
-  for fixture_service in PLATFORM EDGE AGENT POSTGRES NATS REGISTRY BIFROST OPERATOR; do
+  for fixture_service in PLATFORM EDGE POSTGRES NATS BIFROST OPERATOR; do
     i=$((i + 1))
     hash=$(printf '%064d' 0 | tr 0 "$i")
     if [ "${NAS_READY_DIGEST_APPS:-0}" = 1 ] || [ "$i" -ge 4 ]; then
@@ -83,13 +81,13 @@ check_preflight() {
   : >"$NAS_READY_LOG"
   if sh "$NAS_ROOT/scripts/preflight.sh" >"$TMP/output" 2>&1; then result=0; else result=$?; fi
   if [ "$2" = pass ]; then
-    if [ "$result" = 0 ] && [ "$(grep -c '^image inspect ' "$NAS_READY_LOG")" = "${NAS_READY_IMAGE_COUNT:-8}" ]; then pass "$1"; else bad "$1"; fi
+    if [ "$result" = 0 ] && [ "$(grep -c '^image inspect ' "$NAS_READY_LOG")" = "${NAS_READY_IMAGE_COUNT:-6}" ]; then pass "$1"; else bad "$1"; fi
   elif [ "$result" != 0 ] && grep -q "$3" "$TMP/output"; then pass "$1"; else bad "$1"; fi
   if grep -Eq '(^| )pull( |$)| up ' "$NAS_READY_LOG"; then bad preflight_must_be_read_only; fi
 }
 write_env
-check_preflight eight_local_images pass ''
-for service in PLATFORM EDGE AGENT POSTGRES NATS REGISTRY BIFROST OPERATOR; do
+check_preflight six_local_images pass ''
+for service in PLATFORM EDGE POSTGRES NATS BIFROST OPERATOR; do
   NAS_READY_MISSING=$(sed -n "s/^AURIGA_IMAGE_$service=//p" "$AURIGA_DATA_ROOT/stack.env")
   export NAS_READY_MISSING
   check_preflight "missing_$service" fail 'image not available locally'
@@ -100,7 +98,7 @@ export NAS_READY_MISSING
 NAS_READY_MISSING=$(sed -n 's/^AURIGA_IMAGE_PLATFORM=//p' "$AURIGA_DATA_ROOT/stack.env")
 check_preflight missing_application_digest fail 'image not available locally'
 unset NAS_READY_MISSING
-for service in PLATFORM EDGE AGENT POSTGRES NATS REGISTRY BIFROST OPERATOR; do
+for service in PLATFORM EDGE POSTGRES NATS BIFROST OPERATOR; do
   export NAS_READY_BAD_REF NAS_READY_OUTPUT=linux/arm64
   NAS_READY_BAD_REF=$(sed -n "s/^AURIGA_IMAGE_$service=//p" "$AURIGA_DATA_ROOT/stack.env")
   check_preflight "wrong_arch_$service" fail 'expected linux/amd64'
@@ -114,7 +112,7 @@ linux/amd64'; do
   check_preflight invalid_inspect_output fail 'expected linux/amd64'
 done
 unset NAS_READY_BAD_REF NAS_READY_OUTPUT
-for service in PLATFORM EDGE AGENT POSTGRES NATS REGISTRY BIFROST OPERATOR; do
+for service in PLATFORM EDGE POSTGRES NATS BIFROST OPERATOR; do
   write_env
   sed "s|^AURIGA_IMAGE_$service=.*|AURIGA_IMAGE_$service=sha256:$(printf '%064d' 0)|" "$AURIGA_DATA_ROOT/stack.env" >"$TMP/zero.env"
   cp "$TMP/zero.env" "$AURIGA_DATA_ROOT/stack.env"
@@ -145,8 +143,8 @@ check_preflight observability_requires_explicit_images fail 'AURIGA_IMAGE_LOKI'
 for service in LOKI ALLOY; do
   printf 'AURIGA_IMAGE_%s=example.com/%s@sha256:%s\n' "$service" "$service" "$(printf '%064d' 0 | tr 0 8)" >>"$AURIGA_DATA_ROOT/stack.env"
 done
-NAS_READY_IMAGE_COUNT=10
-check_preflight observability_ten_local_images pass ''
+NAS_READY_IMAGE_COUNT=8
+check_preflight observability_eight_local_images pass ''
 for service in LOKI ALLOY; do
   NAS_READY_MISSING=$(sed -n "s/^AURIGA_IMAGE_$service=//p" "$AURIGA_DATA_ROOT/stack.env")
   export NAS_READY_MISSING

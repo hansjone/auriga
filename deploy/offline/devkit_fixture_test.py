@@ -50,7 +50,7 @@ def exercise(directory):
     run('git', '-C', source, 'tag', '0.2.0')
     recipes = directory / 'fixture-recipes/deploy/nas/offline-build'
     recipes.mkdir(parents=True)
-    write(recipes / 'go-inputs.sh', '#!/bin/sh\nset -eu\nprintf fixture-cgroup-memory=; cat /sys/fs/cgroup/memory.max\nprintf fixture-net-interfaces=; ls /sys/class/net | tr "\\n" ","; echo\nif [ -f /source/edited-new.sh ]; then test -x /source/edited-new.sh; /source/edited-new.sh; fi\ncp /inputs/auriga-nas-bootstrap /inputs/runtime-release "$2/"\n', 0o755)
+    write(recipes / 'go-inputs.sh', '#!/bin/sh\nset -eu\nprintf fixture-cgroup-memory=; cat /sys/fs/cgroup/memory.max\nprintf fixture-net-interfaces=; ls /sys/class/net | tr "\\n" ","; echo\nif [ -f /source/edited-new.sh ]; then test -x /source/edited-new.sh; /source/edited-new.sh; fi\ncp /inputs/auriga-nas-bootstrap "$2/"\n', 0o755)
     write(recipes / 'web-inputs.sh', '#!/bin/sh\nset -eu\nmkdir -p "$2/admin" "$2/portal" "$2/panel"\nprintf html >"$2/admin/index.html"\n', 0o755)
     write(recipes / 'java-inputs.sh', '#!/bin/sh\nset -eu\nprintf fixture >"$2/platform.jar"\n', 0o755)
     write(recipes / 'assemble-image.sh', '''#!/bin/sh
@@ -66,8 +66,7 @@ docker build --platform linux/amd64 --network none --pull=false --provenance=fal
     for name in ('go', 'web', 'java', 'system'):
         (inputs / name).mkdir(parents=True)
         write(inputs / name / 'fixture-input', 'offline only\n')
-    for name in ('auriga-nas-bootstrap', 'runtime-release'):
-        shutil.copy2(directory / 'nas/deploy-nas/bin' / name, inputs / 'go' / name)
+    shutil.copy2(directory / 'nas/deploy-nas/bin/auriga-nas-bootstrap', inputs / 'go/auriga-nas-bootstrap')
     inputs_tar = directory / 'inputs.tar'
     archive_tree(inputs, inputs_tar)
     release = json.loads(index.read_text())

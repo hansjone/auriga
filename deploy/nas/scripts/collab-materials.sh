@@ -49,7 +49,7 @@ if [ -f "$SOURCE/msgnet-v2.marker" ]; then
     project "$SOURCE/projector/$name" "$RUNTIME/projector/$name" 10001 10001 600
   done
   for name in runtime.json root-public.der; do project "$SOURCE/network/$name" "$RUNTIME/network/$name" 10001 10001 600; done
-  for name in platform.properties gateway.secret collab.secret managed-network.json; do project "$SOURCE/network-platform/$name" "$RUNTIME/platform/$name" 10001 10001 600; done
+  for name in platform.properties gateway.secret collab.secret; do project "$SOURCE/network-platform/$name" "$RUNTIME/platform/$name" 10001 10001 600; done
   project "$SOURCE/roles.sql" "$RUNTIME/db/roles.sql" 0 0 600
   exit 0
 fi
@@ -68,5 +68,5 @@ project "$SOURCE/edge.config.json" "$RUNTIME/edge/edge.config.json" 0 65532 640
 if [ "${3:-}" != --rotated ]; then
   for name in runtime.json protocol.key; do project "$SOURCE/network/$name" "$RUNTIME/network/$name" 10001 10001 600; done
 fi
-for name in platform.properties gateway.secret collab.secret managed-network.json; do project "$SOURCE/network-platform/$name" "$RUNTIME/platform/$name" 10001 10001 600; done
+for name in platform.properties gateway.secret collab.secret; do project "$SOURCE/network-platform/$name" "$RUNTIME/platform/$name" 10001 10001 600; done
 project "$SOURCE/roles.sql" "$RUNTIME/db/roles.sql" 0 0 600

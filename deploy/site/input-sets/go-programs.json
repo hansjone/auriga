@@ -26,16 +26,6 @@
       "workspace": "infra/go.work",
       "packages": ["."]
     },
-    "auriga-agent": {
-      "directory": "infra/agent",
-      "workspace": "infra/go.work",
-      "packages": ["."]
-    },
-    "runtime-release": {
-      "directory": "infra",
-      "workspace": "infra/go.work",
-      "packages": ["./agent/cmd/runtime-release"]
-    },
     "auriga-network-probe": {
       "directory": "deploy/bootstrap",
       "workspace": "off",

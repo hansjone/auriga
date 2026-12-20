@@ -35,7 +35,6 @@ fi
 # start owns a separate, non-fatal message configuration boundary. Direct
 # render/init/activation retain their strict material checks.
 if [ "$_core_only" != 1 ]; then sh "$NAS_ROOT/scripts/render-collab.sh"; fi
-sh "$NAS_ROOT/scripts/render-managed.sh"
 if [ -e "$CONFIG/panel" ] || [ -L "$CONFIG/panel" ]; then
   [ -d "$CONFIG/panel" ] && [ ! -L "$CONFIG/panel" ] || die "invalid panel output directory"
   [ "$(stat -c '%u:%g:%a' "$CONFIG/panel")" = "10001:10001:755" ] || die "invalid panel output ownership"
@@ -151,7 +150,6 @@ NATS_ROUTES_RW=$(read_secret nats_routes_rw_password)
 NATS_EDGE=$(read_secret nats_edge_password)
 IAM_KEY=$(read_secret iam_encryption_key)
 WS_KEY=$(read_secret workspace_encryption_key)
-CA_SHA=$(tr -d '\r\n' <"$CONFIG/materials/ca-sha256.txt")
 
 ISSUER=$AURIGA_NAS_ISSUER
 ORIGIN=$AURIGA_NAS_PORTAL_URL
@@ -162,8 +160,6 @@ case "$SEED" in
   false) PROFILES=combined ;;
   *) die "AURIGA_PLATFORM_SEED must be true or false" ;;
 esac
-HOST_NC=${AURIGA_HOST_PUBLISH_NODECONTROL:-17443}
-HOST_REG=${AURIGA_HOST_PUBLISH_REGISTRY:-15000}
 
 
 
@@ -278,15 +274,6 @@ AURIGA_WORKSPACE_ROUTES_NATS_URL=nats://routes_rw:$NATS_ROUTES_RW@nats:4222
 AURIGA_ENROLLMENT_FILE=/var/auriga/emergency-enrollment.json
 AURIGA_TEAM_RP_ID=$RP_ID
 AURIGA_TEAM_ORIGIN=$ORIGIN
-AURIGA_WORKSPACE_CA_CERTIFICATE_FILE=/etc/auriga/pki/ca.crt
-AURIGA_WORKSPACE_CA_PRIVATE_KEY_FILE=/etc/auriga/pki/ca.key
-AURIGA_WORKSPACE_TLS_CERTIFICATE_FILE=/etc/auriga/pki/workspace.crt
-AURIGA_WORKSPACE_TLS_PRIVATE_KEY_FILE=/etc/auriga/pki/workspace.key
-AURIGA_WORKSPACE_CONTROL_ENDPOINT=https://127.0.0.1:${HOST_NC}
-AURIGA_WORKSPACE_NODE_SERVER_HOST=0.0.0.0
-AURIGA_WORKSPACE_NODE_SERVER_PORT=7443
-AURIGA_WORKSPACE_TEMPLATES_DIRECTORY=/etc/auriga/templates
-AURIGA_WORKSPACE_ARTIFACT_KEYS_DIRECTORY=/etc/auriga/runtime-keys
 AURIGA_PLATFORM_SEED=$SEED
 EOF
 if [ -n "$_desktop_tenant" ]; then
@@ -303,15 +290,6 @@ chown_required 10001:10001 "$CONFIG/platform.env"
 printf 'AURIGA_EDGE_NATS_URL=nats://edge:%s@nats:4222\n' "$NATS_EDGE" >"$CONFIG/edge.env"
 chmod 0600 "$CONFIG/edge.env"
 chown_required 65532:65532 "$CONFIG/edge.env"
-
-cat >"$CONFIG/agent.env" <<EOF
-AURIGA_AGENT_SERVER=https://127.0.0.1:${HOST_NC}
-AURIGA_AGENT_CA_SHA256=$CA_SHA
-AURIGA_AGENT_ALLOW_INSECURE=false
-AURIGA_DEPLOYMENT_ACCESS_FILE=/etc/auriga/access.json
-AURIGA_AGENT_RUNTIME_PROOFS_DIR=/etc/auriga/runtime-proofs
-EOF
-chmod 0600 "$CONFIG/agent.env"
 
 printf '%s' "$PG_BOOT" >"$SECRETS/pg_bootstrap_password"
 chmod 0600 "$SECRETS/pg_bootstrap_password"

@@ -149,7 +149,7 @@ func TestReleaseDirOrchestrationStableAcrossReleases(t *testing.T) {
 	src := t.TempDir()
 	putFile(t, filepath.Join(src, "deploy/nas/scripts/start.sh"), "#!/bin/sh\n", 0755)
 	goOut := t.TempDir()
-	writeArtifactDir(t, goOut, map[string]string{"auriga-nas-bootstrap": "boot", "runtime-release": "rr"})
+	writeArtifactDir(t, goOut, map[string]string{"auriga-nas-bootstrap": "boot"})
 	in := &orchInputs{Data: s.Data, Access: s.Access}
 	var sums []string
 	for seq, tag := range map[int]string{1: "1", 2: "2"} {
@@ -262,8 +262,8 @@ func TestPlanSwitchMixedBrokerSeqAcrossDeploys(t *testing.T) {
 		t.Fatalf("r4 应仍报 r1：%+v", p4)
 	}
 	r4.Status, r4.Orchestration, r4.BrokerSeq, r4.BrokerImage = recordOK, p4.Orchestration, p4.BrokerSeq, p4.BrokerImage
-	// r5：agent 变 → 完整启动，broker 跟上
-	r5 := containerRecords(t, s, &r4, "AGENT")
+	// r5：bifrost 变 → 完整启动，broker 跟上
+	r5 := containerRecords(t, s, &r4, "BIFROST")
 	p5, _ := planSwitch(&r4, &r5, s.Data, s.Access)
 	if p5.Mode != switchModeFull || p5.MixedBroker || mixedVersionsNote(p5) != "无" || p5.BrokerSeq != 5 {
 		t.Fatalf("完整启动后不应再混合：%+v", p5)
@@ -306,7 +306,6 @@ func TestPlanSwitchModes(t *testing.T) {
 		{[]string{"PLATFORM"}, switchModeContainers},
 		{[]string{"EDGE", "PLATFORM", "OPERATOR"}, switchModeContainers},
 		{[]string{"OPERATOR"}, switchModeOperator},
-		{[]string{"AGENT"}, switchModeFull},
 		{[]string{"BIFROST"}, switchModeFull},
 		{[]string{"EDGE", "BIFROST"}, switchModeFull},
 		{[]string{"POSTGRES"}, switchModeFull},
@@ -396,7 +395,6 @@ func TestDeploySwitchEdgeContainerSequence(t *testing.T) {
 	}
 	want := []string{
 		"up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 600 edge ai-relay egress panel-renew network",
-		"restart --no-deps agent",
 	}
 	if strings.Join(site.compose, "|") != strings.Join(want, "|") {
 		t.Fatalf("compose 序列不对：\n%v", strings.Join(site.compose, "\n"))
@@ -439,7 +437,6 @@ func TestDeploySwitchPlatformWithCollab(t *testing.T) {
 	want := []string{
 		"up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 600 platform",
 		"up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 600 edge ai-relay egress panel-renew",
-		"restart --no-deps agent",
 	}
 	if strings.Join(site.compose, "|") != strings.Join(want, "|") {
 		t.Fatalf("compose 序列不对：\n%v", strings.Join(site.compose, "\n"))
@@ -464,8 +461,8 @@ func TestDeploySwitchPlatformWithoutCollab(t *testing.T) {
 	if err := deploySwitch(context.Background(), site.ops(), cfg, &s, prev, rec, run, nil); err != nil {
 		t.Fatal(err)
 	}
-	if site.collab != 0 || len(site.compose) != 2 || !strings.HasSuffix(site.compose[0], " platform") || run.receipt.MixedVersions != "无" {
-		t.Fatalf("无 collab 时只重建 platform 并重启 agent：%v %d %s", site.compose, site.collab, run.receipt.MixedVersions)
+	if site.collab != 0 || len(site.compose) != 1 || !strings.HasSuffix(site.compose[0], " platform") || run.receipt.MixedVersions != "无" {
+		t.Fatalf("无 collab 时只重建 platform：%v %d %s", site.compose, site.collab, run.receipt.MixedVersions)
 	}
 }
 
@@ -517,7 +514,7 @@ func TestDeploySwitchOperatorAndSmokeOffAndWaitHealthyTimeout(t *testing.T) {
 	}
 }
 
-// 前向完整启动失败（含 agent 变化）→ 自动回滚完整启动。
+// 前向完整启动失败（含编排变化）→ 自动回滚完整启动。
 func TestDeploySwitchRollbackFull(t *testing.T) {
 	s, prev, rec, cfg := switchFixture(t)
 	site := &recordingSite{healthy: func(n int) error {
@@ -556,7 +553,7 @@ func TestDeploySwitchContainersFailRollsBackFull(t *testing.T) {
 	if exitCodeOf(err) != 2 || !run.receipt.RolledBack {
 		t.Fatalf("应自动回滚：%v", err)
 	}
-	if strings.Join(site.nasOps, ",") != "render,preflight,start --network-offline" || len(site.compose) != 2 {
+	if strings.Join(site.nasOps, ",") != "render,preflight,start --network-offline" || len(site.compose) != 1 || !strings.HasSuffix(site.compose[0], " edge ai-relay egress panel-renew network") {
 		t.Fatalf("前向只换容器、回滚完整启动：%v %v", site.compose, site.nasOps)
 	}
 	got, _ := readState(s.Data)

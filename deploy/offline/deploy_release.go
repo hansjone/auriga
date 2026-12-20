@@ -6,7 +6,6 @@ package main
 //	    deploy-nas/                编排与脚本（源码快照的 deploy/nas），含 deploy-nas/bin/*
 //	                               （脚本按 $NAS_ROOT/bin 找 bootstrap，与 bin/ 下为同一文件的硬链接）
 //	    bin/auriga-nas-bootstrap
-//	    bin/runtime-release
 //	    release.json               序号、源码、镜像 ID、装配摘要、schemaCompatFloor 与 formatMax
 //	    SHA256SUMS                 本地清单（不签名）
 //
@@ -15,7 +14,7 @@ package main
 // 目录内是完整的签名离线包，同样在 auriga-releases/<序号>/）、install（签名包安装的旧布局
 // <数据目录>.oneclick/release，第一次 deploy 或 upgrade 前登记为基线）。三种都用 releaseSums
 // 锚定发行目录的 SHA256SUMS。
-// 五个装配镜像除 auriga/<svc>:nas 外再打 auriga/<svc>:r<序号>；淘汰历史前确认没有容器在用。
+// 四个装配镜像除 auriga/<svc>:nas 外再打 auriga/<svc>:r<序号>；淘汰历史前确认没有容器在用。
 
 import (
 	"context"
@@ -187,20 +186,18 @@ func writeReleaseDir(ctx context.Context, data string, seq int, source, goOut, a
 	if err := copyTreeContext(ctx, filepath.Join(source, "deploy", "nas"), filepath.Join(tmp, "deploy-nas")); err != nil {
 		return fail(err)
 	}
-	for _, name := range []string{"auriga-nas-bootstrap", "runtime-release"} {
-		target := filepath.Join(tmp, "bin", name)
-		if err := copyFileContext(ctx, filepath.Join(goOut, name), target, 0755); err != nil {
-			return fail(fmt.Errorf("发行目录缺少 %s：%w", name, err))
-		}
-		link := filepath.Join(tmp, "deploy-nas", "bin", name)
-		if err := mkdirAllExact(filepath.Dir(link), 0755); err != nil {
+	bootstrap := filepath.Join(tmp, "bin/auriga-nas-bootstrap")
+	if err := copyFileContext(ctx, filepath.Join(goOut, "auriga-nas-bootstrap"), bootstrap, 0755); err != nil {
+		return fail(fmt.Errorf("发行目录缺少 auriga-nas-bootstrap：%w", err))
+	}
+	link := filepath.Join(tmp, "deploy-nas/bin/auriga-nas-bootstrap")
+	if err := mkdirAllExact(filepath.Dir(link), 0755); err != nil {
+		return fail(err)
+	}
+	_ = os.Remove(link)
+	if err := os.Link(bootstrap, link); err != nil {
+		if err := copyFileContext(ctx, bootstrap, link, 0755); err != nil {
 			return fail(err)
-		}
-		_ = os.Remove(link)
-		if err := os.Link(target, link); err != nil {
-			if err := copyFileContext(ctx, target, link, 0755); err != nil {
-				return fail(err)
-			}
 		}
 	}
 	if artifactsOut != "" {

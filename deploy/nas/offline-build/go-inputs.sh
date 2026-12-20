@@ -21,7 +21,7 @@ case "$mode" in
         ;;
     build)
         case "$program" in
-            all|auriga-edge|auriga-ai-gateway|auriga-network-broker|bifrost|auriga-egress|auriga-agent|runtime-release|auriga-network-probe|auriga-panel|auriga-nas-bootstrap) ;;
+            all|auriga-edge|auriga-ai-gateway|auriga-network-broker|bifrost|auriga-egress|auriga-network-probe|auriga-panel|auriga-nas-bootstrap) ;;
             *) echo "unknown NAS Go program: $program" >&2; exit 2 ;;
         esac
         ;;
@@ -128,8 +128,6 @@ record_run infra/ai-gateway "$work" auriga-ai-gateway .
 record_run infra/ai-gateway "$work" auriga-network-broker github.com/nats-io/nats-server/v2
 record_run infra/ai-gateway "$work" bifrost ./cmd/relay-backend
 record_run infra/egress "$work" auriga-egress .
-record_run infra/agent "$work" auriga-agent .
-record_run infra "$work" runtime-release ./agent/cmd/runtime-release
 record_run deploy/bootstrap off auriga-network-probe ./cmd/network-probe
 record_run deploy/bootstrap off auriga-panel ./cmd/panel
 record_run deploy/nas/bootstrap off auriga-nas-bootstrap .
@@ -151,7 +149,7 @@ if [ "$mode" = prepare ]; then
         sha256sum source-locks.sha256 >> SHA256SUMS)
 elif [ "$mode" = build ]; then
     if [ "$program" = all ]; then
-        (cd "$out" && sha256sum auriga-* bifrost runtime-release > SHA256SUMS)
+        (cd "$out" && sha256sum auriga-* bifrost > SHA256SUMS)
     else
         (cd "$out" && sha256sum "$program" > SHA256SUMS)
     fi

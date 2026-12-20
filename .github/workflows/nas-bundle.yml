@@ -84,28 +84,18 @@ jobs:
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o ../bin/auriga-nas-bootstrap .
           chmod 0755 ../bin/auriga-nas-bootstrap
 
-      - name: Build runtime-release binary (linux/amd64)
-        working-directory: infra
-        run: |
-          set -euo pipefail
-          mkdir -p ../deploy/nas/bin
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o ../deploy/nas/bin/runtime-release ./agent/cmd/runtime-release
-          chmod 0755 ../deploy/nas/bin/runtime-release
-
       - name: Build images (linux/amd64)
         run: |
           set -euo pipefail
           mkdir -p out/images
           docker build --platform=linux/amd64 -f deploy/nas/docker/Dockerfile.platform -t auriga/platform:nas "$GITHUB_WORKSPACE"
           docker build --platform=linux/amd64 -f deploy/nas/docker/Dockerfile.edge -t auriga/edge:nas "$GITHUB_WORKSPACE"
-          docker build --platform=linux/amd64 -f deploy/nas/docker/Dockerfile.agent -t auriga/agent:nas "$GITHUB_WORKSPACE"
           docker build --platform=linux/amd64 -f deploy/compose/Dockerfile.bifrost -t auriga/bifrost:nas "$GITHUB_WORKSPACE"
           docker build --platform=linux/amd64 -f deploy/nas/docker/Dockerfile.operator -t auriga/operator:nas "$GITHUB_WORKSPACE"
           docker save auriga/bifrost:nas -o out/images/bifrost.tar
           docker save auriga/operator:nas -o out/images/operator.tar
           docker save auriga/platform:nas -o out/images/platform.tar
           docker save auriga/edge:nas -o out/images/edge.tar
-          docker save auriga/agent:nas -o out/images/agent.tar
 
       - name: Verify first-admin protocol and encrypted handoff
         run: |
@@ -126,11 +116,10 @@ jobs:
           set -euo pipefail
           id_platform=$(docker image inspect --format '{{.Id}}' auriga/platform:nas)
           id_edge=$(docker image inspect --format '{{.Id}}' auriga/edge:nas)
-          id_agent=$(docker image inspect --format '{{.Id}}' auriga/agent:nas)
           id_bifrost=$(docker image inspect --format '{{.Id}}' auriga/bifrost:nas)
           id_operator=$(docker image inspect --format '{{.Id}}' auriga/operator:nas)
           export ID_BIFROST="$id_bifrost" ID_OPERATOR="$id_operator"
-          export ID_PLATFORM="$id_platform" ID_EDGE="$id_edge" ID_AGENT="$id_agent"
+          export ID_PLATFORM="$id_platform" ID_EDGE="$id_edge"
           export SOURCE_TREE=$(git rev-parse HEAD^{tree})
           # The same bounded, read-only parser is used before and after public load.
           deploy/nas/bin/auriga-nas-bootstrap image-metadata out/images > out/image-metadata.json
@@ -148,18 +137,11 @@ jobs:
               "commit": os.environ["commit"],
               "source_tree": os.environ["SOURCE_TREE"],
               "bootstrap": {"file": "deploy-nas/bin/auriga-nas-bootstrap", "sha256": hashlib.sha256(open("deploy/nas/bin/auriga-nas-bootstrap", "rb").read()).hexdigest()},
-              "runtime_release": {
-                  "file": "deploy-nas/bin/runtime-release",
-                  "sha256": hashlib.sha256(open("deploy/nas/bin/runtime-release", "rb").read()).hexdigest(),
-                  "os": "linux",
-                  "arch": "amd64",
-              },
               "images": {
                   "bifrost": {"id": os.environ["ID_BIFROST"], "tar": "bifrost.tar", **image_metadata["bifrost"]},
                   "operator": {"id": os.environ["ID_OPERATOR"], "tar": "operator.tar", **image_metadata["operator"]},
                   "platform": {"id": os.environ["ID_PLATFORM"], "tar": "platform.tar", **image_metadata["platform"]},
                   "edge": {"id": os.environ["ID_EDGE"], "tar": "edge.tar", **image_metadata["edge"]},
-                  "agent": {"id": os.environ["ID_AGENT"], "tar": "agent.tar", **image_metadata["agent"]},
               },
               "tools": tools,
               "stack_env_hint": {
@@ -177,8 +159,7 @@ jobs:
           rm -rf out/deploy-nas/bin
           mkdir -p out/deploy-nas/bin
           cp deploy/nas/bin/auriga-nas-bootstrap out/deploy-nas/bin/
-          cp deploy/nas/bin/runtime-release out/deploy-nas/bin/
-          (cd out && sha256sum deploy-nas/bin/auriga-nas-bootstrap deploy-nas/bin/runtime-release images/manifest.json versions.txt > SHA256SUMS)
+          (cd out && sha256sum deploy-nas/bin/auriga-nas-bootstrap images/manifest.json versions.txt > SHA256SUMS)
           deploy/nas/bin/auriga-nas-bootstrap image-check out
 
       - name: Validate compose config (placeholder env, quiet)
@@ -187,10 +168,8 @@ jobs:
           tmp=$(mktemp -d)
           id_platform=$(docker image inspect --format '{{.Id}}' auriga/platform:nas)
           id_edge=$(docker image inspect --format '{{.Id}}' auriga/edge:nas)
-          id_agent=$(docker image inspect --format '{{.Id}}' auriga/agent:nas)
           mkdir -p "$tmp/data/secrets" "$tmp/data/config"
           : >"$tmp/data/config/platform.env"
-          : >"$tmp/data/config/agent.env"
           : >"$tmp/data/config/edge.env"
           echo placeholder >"$tmp/data/secrets/pg_bootstrap_password"
           {
@@ -209,15 +188,10 @@ jobs:
             echo "AURIGA_IMAGE_OPERATOR=sha256:0000000000000000000000000000000000000000000000000000000000000005"
             echo "AURIGA_IMAGE_PLATFORM=$id_platform"
             echo "AURIGA_IMAGE_EDGE=$id_edge"
-            echo "AURIGA_IMAGE_AGENT=$id_agent"
             echo "AURIGA_IMAGE_POSTGRES=postgres:17@sha256:0000000000000000000000000000000000000000000000000000000000000001"
             echo "AURIGA_IMAGE_NATS=nats:2.10-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000002"
-            echo "AURIGA_IMAGE_REGISTRY=registry:2@sha256:0000000000000000000000000000000000000000000000000000000000000003"
-            echo "AURIGA_HOST_PUBLISH_NODECONTROL=17443"
-            echo "AURIGA_HOST_PUBLISH_REGISTRY=15000"
             echo "AURIGA_HOST_PUBLISH_PLATFORM_HTTP=18081"
             echo "AURIGA_PLATFORM_SEED=false"
-            echo "AURIGA_AGENT_CAPACITY_MAX_INSTANCES=1"
           } >"$tmp/stack.env"
           docker network create --driver bridge --subnet 192.0.2.0/24 auriga-ci-lan-check || true
           docker compose --env-file "$tmp/stack.env" -f deploy/nas/docker-compose.yml -p auriga-nas-test config --quiet

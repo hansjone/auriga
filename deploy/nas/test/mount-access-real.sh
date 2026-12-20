@@ -4,7 +4,6 @@ set -eu
 ROOT=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 [ "$(id -u)" = 0 ] || { echo 'real mount fixture requires Linux root'; exit 1; }
 : "${AURIGA_MOUNT_TEST_IMAGE:?set to a preloaded immutable platform image}"
-: "${AURIGA_MOUNT_TEST_REGISTRY_IMAGE:?set to the preloaded immutable registry image}"
 [ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" = unix:///var/run/docker.sock ] || exit 1
 TMP=$(mktemp -d /tmp/auriga-mount-access.XXXXXX)
 cleanup() { rm -rf -- "$TMP"; }
@@ -19,19 +18,17 @@ cat >"$AURIGA_DATA_ROOT/stack.env" <<EOF
 AURIGA_DATA_ROOT=$AURIGA_DATA_ROOT
 AURIGA_ACCESS_FILE=$TMP/access.json
 AURIGA_IMAGE_PLATFORM=$AURIGA_MOUNT_TEST_IMAGE
-AURIGA_IMAGE_REGISTRY=$AURIGA_MOUNT_TEST_REGISTRY_IMAGE
 EOF
 chmod 0600 "$AURIGA_DATA_ROOT/stack.env"
 touch "$AURIGA_DATA_ROOT/.auriga-initialized"
 mkdir -p "$AURIGA_DATA_ROOT/config/materials/pki" "$AURIGA_DATA_ROOT/config/pki-edge" \
-  "$AURIGA_DATA_ROOT/config/materials/iam-installation" "$AURIGA_DATA_ROOT/config/materials/templates" \
-  "$AURIGA_DATA_ROOT/config/materials/runtime-keys" "$AURIGA_DATA_ROOT/config/materials/runtime-proofs/nested" \
+  "$AURIGA_DATA_ROOT/config/materials/iam-installation" \
   "$AURIGA_DATA_ROOT/config/nats" "$AURIGA_DATA_ROOT/config/postgres" \
   "$AURIGA_DATA_ROOT/internal-tokens/edge" "$AURIGA_DATA_ROOT/enrollment" \
-  "$AURIGA_DATA_ROOT/socket-share" "$AURIGA_DATA_ROOT/join" "$AURIGA_DATA_ROOT/secrets" \
-  "$AURIGA_DATA_ROOT/data/agent" "$AURIGA_DATA_ROOT/data/nats" \
-  "$AURIGA_DATA_ROOT/data/postgres" "$AURIGA_DATA_ROOT/data/registry"
-for leaf in access.json platform-access.yaml iam-healthcheck.sh edge.config.json identity-keys.json agent-policy.yaml; do
+  "$AURIGA_DATA_ROOT/secrets" \
+  "$AURIGA_DATA_ROOT/data/nats" \
+  "$AURIGA_DATA_ROOT/data/postgres"
+for leaf in access.json platform-access.yaml iam-healthcheck.sh edge.config.json identity-keys.json; do
   printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/$leaf"
 done
 for leaf in ca.crt iam.crt workspace.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
@@ -39,10 +36,7 @@ for leaf in ca.key iam.key workspace.key; do printf 'SECRET_MUST_NOT_APPEAR\n' >
 for leaf in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
 for leaf in edge-iam.key proxy-edge.key identity-signing-keys.json; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
 for leaf in internal.properties edge.secret; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/iam-installation/$leaf"; done
-for leaf in config/materials/templates/template.pb config/materials/runtime-keys/root.json config/materials/runtime-proofs/nested/proof.json; do
-  printf 'public fixture\n' >"$AURIGA_DATA_ROOT/$leaf"
-done
-for leaf in config/nats/nats.conf config/postgres/init.sql secrets/pg_bootstrap_password join/token internal-tokens/edge/service.jwt; do
+for leaf in config/nats/nats.conf config/postgres/init.sql secrets/pg_bootstrap_password internal-tokens/edge/service.jwt; do
   printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/$leaf"
 done
 chown -R 10001:10001 "$AURIGA_DATA_ROOT/config/materials"
@@ -52,15 +46,13 @@ chown -R 65532:65532 "$AURIGA_DATA_ROOT/config/pki-edge" "$AURIGA_DATA_ROOT/conf
 chmod 0600 "$AURIGA_DATA_ROOT/config/pki-edge/"*.key "$AURIGA_DATA_ROOT/config/pki-edge/identity-signing-keys.json" "$AURIGA_DATA_ROOT/config/nats/nats.conf"
 chown -R 999:999 "$AURIGA_DATA_ROOT/config/postgres" "$AURIGA_DATA_ROOT/data/postgres"
 chmod 0600 "$AURIGA_DATA_ROOT/config/postgres/init.sql"
-chmod 0700 "$AURIGA_DATA_ROOT/data/postgres" "$AURIGA_DATA_ROOT/data/agent" "$AURIGA_DATA_ROOT/secrets"
-chmod 0600 "$AURIGA_DATA_ROOT/secrets/pg_bootstrap_password" "$AURIGA_DATA_ROOT/join/token"
+chmod 0700 "$AURIGA_DATA_ROOT/data/postgres" "$AURIGA_DATA_ROOT/secrets"
+chmod 0600 "$AURIGA_DATA_ROOT/secrets/pg_bootstrap_password"
 chown -R 10001:65532 "$AURIGA_DATA_ROOT/internal-tokens"
 chmod 0750 "$AURIGA_DATA_ROOT/internal-tokens" "$AURIGA_DATA_ROOT/internal-tokens/edge"
 chmod 0640 "$AURIGA_DATA_ROOT/internal-tokens/edge/service.jwt"
 # A different owner makes platform's read require its real supplementary group.
 chown 65532:65532 "$AURIGA_DATA_ROOT/internal-tokens/edge/service.jwt"
-chown 0:65532 "$AURIGA_DATA_ROOT/socket-share"
-chmod 0750 "$AURIGA_DATA_ROOT/socket-share"
 snapshot() {
   python3 - "$AURIGA_DATA_ROOT" <<'PY'
 import hashlib, json, os, stat, sys
@@ -127,9 +119,9 @@ chmod 0600 "$AURIGA_DATA_ROOT/config/pki-edge/edge-iam.key"
 chmod 0000 "$AURIGA_DATA_ROOT/config/materials/edge.config.json"
 check edge_public_read_denied fail 'service=edge.*path-category=edge-config operation=public-read'
 chmod 0644 "$AURIGA_DATA_ROOT/config/materials/edge.config.json"
-chmod 0000 "$AURIGA_DATA_ROOT/config/materials/templates/template.pb"
-check platform_public_tree_denied fail 'service=platform uid:gid=10001:10001.*path-category=templates operation=public-read'
-chmod 0644 "$AURIGA_DATA_ROOT/config/materials/templates/template.pb"
+chmod 0000 "$AURIGA_DATA_ROOT/config/materials/platform-access.yaml"
+check platform_public_config_denied fail 'service=platform uid:gid=10001:10001.*path-category=platform-config operation=public-read'
+chmod 0644 "$AURIGA_DATA_ROOT/config/materials/platform-access.yaml"
 chmod 0000 "$AURIGA_DATA_ROOT/config/nats/nats.conf"
 check nats_secret_open_denied fail 'service=nats.*path-category=nats-config operation=secret-open'
 chmod 0600 "$AURIGA_DATA_ROOT/config/nats/nats.conf"
@@ -179,7 +171,6 @@ cat >>"$AURIGA_DATA_ROOT/stack.env" <<EOF
 AURIGA_DATA_ROOT=$AURIGA_DATA_ROOT
 AURIGA_ACCESS_FILE=$TMP/access.json
 AURIGA_IMAGE_PLATFORM=$AURIGA_MOUNT_TEST_IMAGE
-AURIGA_IMAGE_REGISTRY=$AURIGA_MOUNT_TEST_REGISTRY_IMAGE
 EOF
 chmod 0600 "$AURIGA_DATA_ROOT/stack.env"
 if ! (umask 077; sh "$ROOT/scripts/init.sh") >"$TMP/init-output" 2>&1; then

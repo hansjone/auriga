@@ -24,7 +24,7 @@ import (
 
 // deployCLICapability 是本 CLI 的 deploy 能力版本；源码配方声明的 cliCapability 必须相等，
 // 否则提示先升级 CLI（deploy 不替换自己，设计 D10）。
-const deployCLICapability = 2
+const deployCLICapability = 3
 
 const (
 	deployRecipeRel   = "deploy/nas/offline-build/deploy-recipe.json"
@@ -32,11 +32,11 @@ const (
 	deployUpstreamRel = "deploy/nas/offline-build/upstream-recipes.sha256"
 )
 
-// deployServices 是五个装配镜像；镜像键（stack.env 的 AURIGA_IMAGE_<键>）由 CLI 固定。
-var deployServices = []string{"platform", "edge", "agent", "bifrost", "operator"}
+// deployServices 是四个装配镜像；镜像键（stack.env 的 AURIGA_IMAGE_<键>）由 CLI 固定。
+var deployServices = []string{"platform", "edge", "bifrost", "operator"}
 
 // deployExtraServices 是 compose 需要、但不由本机构建的镜像。
-var deployExtraServices = []string{"postgres", "nats", "registry"}
+var deployExtraServices = []string{"postgres", "nats"}
 
 func imageKey(svc string) string { return strings.ToUpper(svc) }
 
@@ -234,7 +234,7 @@ func checkArtifactSums(dir string) error {
 
 // recipeNeeds 返回装配这些服务需要的构建（go、web、java）与依赖输入生态（system、python）。
 func (r *deployRecipe) needs(services []string) (builds map[string]bool, needInputs map[string]bool) {
-	builds = map[string]bool{"go": true} // go 总要构建：bootstrap 与 runtime-release 进发行目录
+	builds = map[string]bool{"go": true} // go 总要构建：bootstrap 进入发行目录
 	needInputs = map[string]bool{}
 	for _, svc := range services {
 		for _, it := range r.Services[svc].Stage {

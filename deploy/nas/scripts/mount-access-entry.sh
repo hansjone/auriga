@@ -17,14 +17,6 @@ secret() {
   # Only open; never consume or print secret bytes, even on failure.
   ( : <"$1" ) 2>/dev/null || failure secret-open
 }
-tree() (
-  directory "$1"
-  [ -r "$1" ] || failure public-list
-  for leaf in "$1"/* "$1"/.[!.]* "$1"/..?*; do
-    [ -e "$leaf" ] || [ -L "$leaf" ] || continue
-    if [ -d "$leaf" ] && [ ! -L "$leaf" ]; then tree "$leaf"; else public "$leaf"; fi
-  done
-)
 postgres_data_phase() (
   # Root may only classify an empty first-start directory, never certify uid999
   # access. If it cannot list/traverse, the runtime identity must still check it.
@@ -52,7 +44,6 @@ for spec; do
       [ "$(stat -c '%u:%g:%a' "$path" 2>/dev/null)" = 10001:10001:700 ] || failure secret-directory-metadata
       [ "$(stat -c '%u:%g:%a:%h' "$path/downgrade.pk8" 2>/dev/null)" = 10001:10001:600:1 ] || failure secret-metadata
       secret "$path/downgrade.pk8" ;;
-    tree) tree "$path" ;;
     platform-pki)
       directory "$path"
       for leaf in ca.crt iam.crt workspace.crt; do public "$path/$leaf"; done
@@ -64,7 +55,6 @@ for spec; do
     installation)
       directory "$path"
       for leaf in internal.properties edge.secret; do secret "$path/$leaf"; done ;;
-    join) directory "$path"; secret "$path/token" ;;
     tokens)
       directory "$path"
       # JWT is first published at platform startup; do not require it on init.

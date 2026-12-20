@@ -251,7 +251,6 @@ func nasCollabV2Files(hasNodePins bool) []string {
 		"msgnet-v2.marker",
 		"network-platform/collab.secret",
 		"network-platform/gateway.secret",
-		"network-platform/managed-network.json",
 		"network-platform/platform.properties",
 		"network/root-public.der",
 		"network/runtime.json",

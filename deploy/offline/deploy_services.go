@@ -72,7 +72,7 @@ func (s *siteServices) validate() error {
 	if s.Schema != 1 {
 		return fmt.Errorf("services.json schemaVersion 必须是 1（当前 %d）", s.Schema)
 	}
-	wantImages := append(append([]string{}, deployServices...), "auriga-nas-bootstrap", "runtime-release")
+	wantImages := append(append([]string{}, deployServices...), "auriga-nas-bootstrap")
 	if len(s.Images) != len(wantImages) {
 		return fmt.Errorf("services.json images 必须恰好是 %s", strings.Join(wantImages, "、"))
 	}
@@ -81,7 +81,7 @@ func (s *siteServices) validate() error {
 		if !ok {
 			return fmt.Errorf("services.json 缺少镜像 %s", name)
 		}
-		pseudo := name == "auriga-nas-bootstrap" || name == "runtime-release"
+		pseudo := name == "auriga-nas-bootstrap"
 		if img.Pseudo != pseudo {
 			return fmt.Errorf("services.json 镜像 %s 的 pseudo 应为 %v", name, pseudo)
 		}
