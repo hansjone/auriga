@@ -64,7 +64,7 @@ func (l *Ledger) snapshot(s TrustedSnapshot, now time.Time) (*ai.BudgetAdmission
 	if !identifiers.ValidUUID(a.TenantId) || !identifiers.ValidUUID(a.AccountId) || !identifiers.ValidUUID(a.ProviderId) || !identifiers.ValidUUID(a.CredentialId) || !modelPattern.MatchString(a.ModelId) || a.Currency != l.currency || a.Currency != s.Price.Currency || a.PriceVersion != s.Price.Version || len(s.Price.Version) < 1 || len(s.Price.Version) > 128 || s.Price.EffectiveAt.IsZero() || s.Price.EffectiveAt.After(now) || !s.ValidUntil.After(now) || a.TokenExpiresAt == nil || a.TokenExpiresAt.CheckValid() != nil || !a.TokenExpiresAt.AsTime().After(now) || a.InputTokenUpperBound <= 0 || a.MaxOutputTokens <= 0 {
 		return nil, failure("ai.budget_unavailable")
 	}
-	if (a.GetInstanceId() == "") == (a.GetDeviceId() == "") || !identifiers.ValidUUID(a.GetInstanceId()+a.GetDeviceId()) {
+	if !identifiers.ValidUUID(a.GetDeviceId()) {
 		return nil, failure("ai.budget_unavailable")
 	}
 	var err error

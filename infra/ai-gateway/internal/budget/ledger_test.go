@@ -31,6 +31,23 @@ func id(t *testing.T) string {
 	}
 	return n
 }
+func TestAdmissionRequiresActiveDeviceOrigin(t *testing.T) {
+	l := &Ledger{currency: "USD", policy: api.AdmissionPolicy{MaxActiveRequestsPerSubject: 2, MaxInFlightPercent: 25}}
+	s := snapshot(t)
+	now := time.Now()
+	if _, err := l.snapshot(s, now); err != nil {
+		t.Fatalf("device origin: %v", err)
+	}
+	s.Admission.Origin = &ai.BudgetAdmission_InstanceId{InstanceId: id(t)}
+	if _, err := l.snapshot(s, now); err == nil {
+		t.Fatal("retired instance origin was accepted")
+	}
+	s.Admission.Origin = nil
+	if _, err := l.snapshot(s, now); err == nil {
+		t.Fatal("missing device origin was accepted")
+	}
+}
+
 func snapshot(t *testing.T) TrustedSnapshot {
 	t.Helper()
 	n := int64(10000)

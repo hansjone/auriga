@@ -8,6 +8,20 @@ import (
 	"testing"
 )
 
+func TestBifrostRejectsRetiredListenersBeforeStarting(t *testing.T) {
+	for _, field := range []string{"sharedModel", "sharedMessages"} {
+		t.Run(field, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "gateway.json")
+			if err := os.WriteFile(file, []byte("{\""+field+"\":{}}"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := serveBifrost(file); err == nil || err.Error() != "invalid Bifrost runtime configuration" {
+				t.Fatalf("unrecognized configuration expected, got %v", err)
+			}
+		})
+	}
+}
+
 func TestVersionAndMissingRuntimeConfiguration(t *testing.T) {
 	var out, logs bytes.Buffer
 	if err := run([]string{"--version"}, &out, &logs); err != nil {

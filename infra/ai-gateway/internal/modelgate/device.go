@@ -22,13 +22,8 @@ import (
 )
 
 var uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-var managedSecret = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
 const platformTenant = "00000000-0000-0000-0000-000000000000"
-
-// IAM owns the AI access lease (3d); permit bounded cross-host clock skew, never expired leases.
-const managedMaxLease = 3 * 24 * time.Hour
-const managedLeaseClockSkew = 5 * time.Second
 
 type fault string
 
@@ -81,7 +76,7 @@ func (a *Authority) Check(ctx context.Context, raw string) (_ *Identity, resultE
 	started := time.Now()
 	stage, reason, rpcStatus, detail := "credential", "invalid_credential", "not_called", ""
 	active, leaseValid := false, false
-	tenant, account, device, instance := "", "", "", ""
+	tenant, account, device := "", "", ""
 	defer func() {
 		if raw != "" {
 			detail = strings.ReplaceAll(detail, raw, "****")
@@ -94,22 +89,14 @@ func (a *Authority) Check(ctx context.Context, raw string) (_ *Identity, resultE
 		slog.InfoContext(ctx, "Managed model access check", "stage", stage, "reason", reason,
 			"code", code, "grpc_status", rpcStatus, "error", detail, "active", active,
 			"lease_valid", leaseValid, "tenant_id", tenant, "account_id", account,
-			"device_id", device, "instance_id", instance, "elapsed_ms", time.Since(started).Milliseconds())
+			"device_id", device, "elapsed_ms", time.Since(started).Milliseconds())
 	}()
 
 	if len(raw) == 0 || len(raw) > 16384 || strings.ContainsAny(raw, " \t\r\n") {
 		return nil, fault("common.unauthenticated")
 	}
 	claims := new(routeClaims)
-	managed := strings.HasPrefix(raw, "amc.")
-	if managed {
-		parts := strings.Split(raw, ".")
-		if len(parts) != 6 || !uuid.MatchString(parts[3]) || !managedSecret.MatchString(parts[5]) {
-			return nil, fault("common.unauthenticated")
-		}
-		claims.Tenant, claims.Subject, claims.Device = parts[1], parts[2], parts[4]
-		instance = parts[3]
-	} else if _, _, e := jwt.NewParser().ParseUnverified(raw, claims); e != nil || claims.ExpiresAt == nil {
+	if _, _, e := jwt.NewParser().ParseUnverified(raw, claims); e != nil || claims.ExpiresAt == nil {
 		return nil, fault("common.unauthenticated")
 	}
 	if !uuid.MatchString(claims.Tenant) || claims.Tenant == platformTenant || !uuid.MatchString(claims.Subject) || !uuid.MatchString(claims.Device) {
@@ -145,7 +132,7 @@ func (a *Authority) Check(ctx context.Context, raw string) (_ *Identity, resultE
 		return nil, fault("common.unauthenticated")
 	}
 	reason = "lease_window_invalid"
-	if managed && end.AsTime().After(a.now().Add(managedMaxLease+managedLeaseClockSkew)) || !managed && end.AsTime().After(claims.ExpiresAt.Time) {
+	if end.AsTime().After(claims.ExpiresAt.Time) {
 		return nil, fault("common.unauthenticated")
 	}
 	leaseValid = true
