@@ -33,6 +33,7 @@ const transportFailureCodes = new Set([
   'UND_ERR_DESTROYED',
   'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_SOCKET',
+  'ERR_TLS_HANDSHAKE_TIMEOUT',
 ]);
 
 const deterministicTlsCodes = new Set([
@@ -42,13 +43,13 @@ const deterministicTlsCodes = new Set([
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
   'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
   'ERR_TLS_CERT_ALTNAME_INVALID',
-  'ERR_TLS_HANDSHAKE_TIMEOUT',
   'ERR_SSL_WRONG_VERSION_NUMBER',
 ]);
 
 const timeoutTransportCodes = new Set([
   'ETIMEDOUT',
   'TIMEOUT_ERR',
+  'ERR_TLS_HANDSHAKE_TIMEOUT',
   'UND_ERR_CONNECT_TIMEOUT',
   'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_BODY_TIMEOUT',
@@ -110,6 +111,8 @@ function classifyRefreshFailure(error, step) {
     failureKind = 'vault_error';
   } else if (httpStatus !== undefined) {
     failureKind = 'http_error';
+  } else if (transportCode && timeoutTransportCodes.has(transportCode)) {
+    failureKind = 'timeout';
   } else if (
     transportCode &&
     (deterministicTlsCodes.has(transportCode) ||
@@ -118,8 +121,6 @@ function classifyRefreshFailure(error, step) {
     failureKind = 'tls_error';
   } else if (transportCode === 'ERR_PROXY_CONNECTION_FAILED' || sawProxyHint) {
     failureKind = 'proxy_error';
-  } else if (transportCode && timeoutTransportCodes.has(transportCode)) {
-    failureKind = 'timeout';
   } else if (
     (transportCode && transportFailureCodes.has(transportCode)) ||
     sawFetchFailure

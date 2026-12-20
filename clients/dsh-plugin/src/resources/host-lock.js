@@ -427,14 +427,16 @@ function formatPersistenceCause(error) {
   let cur = error;
   for (let depth = 0; depth < 3 && cur && typeof cur === 'object'; depth++) {
     const anyCur = /** @type {any} */ (cur);
-    if (typeof anyCur.code === 'string' && anyCur.code) parts.push(anyCur.code);
-    if (Number.isInteger(anyCur.win32)) parts.push(`win32=${anyCur.win32}`);
     if (
-      typeof anyCur.message === 'string' &&
-      anyCur.message &&
-      !parts.includes(anyCur.message)
+      typeof anyCur.code === 'string' &&
+      /^[A-Za-z0-9_.-]{1,64}$/.test(anyCur.code) &&
+      !parts.includes(anyCur.code)
     )
-      parts.push(anyCur.message.slice(0, 120));
+      parts.push(anyCur.code);
+    if (Number.isInteger(anyCur.win32)) {
+      const token = `win32=${anyCur.win32}`;
+      if (!parts.includes(token)) parts.push(token);
+    }
     cur = anyCur.cause;
   }
   return parts.length ? `: ${parts.join(' / ')}` : '';
