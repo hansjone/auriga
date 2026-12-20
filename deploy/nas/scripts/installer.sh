@@ -3,12 +3,9 @@
 set -eu
 . "$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)/lib.sh"
 case "${1:-}" in
-  init|render|render-core|render-collab|check|prepare-socket|export-env|activate-collab|activate-collab-v2-verify|activate-collab-v2|stage-msgnet|collab-mode|collab-tls-init|runtime-path|runtime-attach|runtime-stage|runtime-commit|runtime-rollback|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
+  init|render|render-core|render-collab|check|prepare-socket|export-env|activate-collab|activate-collab-v2-verify|activate-collab-v2|stage-msgnet|collab-mode|collab-tls-init|collab-publish|collab-install|collab-status|collab-history-check|collab-history-check-pg|collab-startup-check|collab-path|collab-check|collab-stop|collab-prepare|collab-renew|collab-prepare-recovery|collab-recover-expired|collab-queue-prepare|collab-queue-export|collab-queue-import|collab-recover-pending|collab-pause|collab-resume|materials-stage|materials-commit|materials-rollback|materials-status|materials-check|materials-path|materials-project|materials-project-core) operation=$1 ;;
   *) die 'Usage: sh installer.sh init|render|check|prepare-socket|export-env|activate-collab|activate-collab-v2|stage-msgnet|collab-tls-init' ;;
 esac
-upgrade_bundle=
-upgrade_root=
-upgrade_image=
 materials_expected=
 rotation_input=
 stage_msgnet_input=
@@ -18,12 +15,6 @@ case "$operation" in
   collab-publish|collab-install|collab-recover-expired|collab-queue-import)
     [ "$#" = 2 ] || die 'collab rotation requires an approved directory'
     rotation_input=$2 ;;
-  runtime-attach)
-    [ "$#" = 4 ] || die 'runtime attach requires bundle, root and exact image'
-    upgrade_bundle=$2; upgrade_root=$3; upgrade_image=$4 ;;
-  runtime-stage|runtime-commit|runtime-rollback)
-    [ "$#" = 3 ] || die 'runtime operation requires bundle and exact image'
-    upgrade_bundle=$2; upgrade_image=$3 ;;
   stage-msgnet)
     [ "$#" = 2 ] || die 'stage-msgnet requires a finalized installation directory'
     stage_msgnet_input=$2 ;;
@@ -72,19 +63,11 @@ set -- --mount "type=bind,src=$AURIGA_DATA_ROOT,dst=$AURIGA_DATA_ROOT" \
 case "$_boot" in "$NAS_ROOT/"*) ;; *) set -- "$@" --mount "type=bind,src=$_boot,dst=$_boot,readonly" ;; esac
 _collab_input=
 case "$operation" in init|render|render-collab|activate-collab) _collab_input=${AURIGA_COLLAB_INPUT_DIR:-} ;; esac
-for _input in "${AURIGA_RUNTIME_BUNDLE:-}" "${AURIGA_RUNTIME_ROOT:-}" "${AURIGA_HTTPS_CERT_FILE:-}" "${AURIGA_HTTPS_KEY_FILE:-}" "$_collab_input"; do
+for _input in "${AURIGA_HTTPS_CERT_FILE:-}" "${AURIGA_HTTPS_KEY_FILE:-}" "$_collab_input"; do
   [ -n "$_input" ] || continue
   validate_input_path "$_input"
   set -- "$@" --mount "type=bind,src=$_input,dst=$_input,readonly"
 done
-if [ -n "$upgrade_bundle" ]; then
-  validate_input_path "$upgrade_bundle"
-  set -- "$@" --mount "type=bind,src=$upgrade_bundle,dst=$upgrade_bundle,readonly"
-fi
-if [ -n "$upgrade_root" ]; then
-  validate_input_path "$upgrade_root"
-  set -- "$@" --mount "type=bind,src=$upgrade_root,dst=$upgrade_root,readonly"
-fi
 if [ -n "$stage_msgnet_input" ]; then
   validate_input_path "$stage_msgnet_input"
   set -- "$@" --mount "type=bind,src=$stage_msgnet_input,dst=$stage_msgnet_input,readonly"
@@ -150,7 +133,6 @@ esac
     --security-opt no-new-privileges:true --read-only --tmpfs /tmp:mode=1777,exec \
     "$@" --env "NAS_ROOT=$NAS_ROOT" --env "AURIGA_DATA_ROOT=$AURIGA_DATA_ROOT" \
     --env "AURIGA_NAS_BOOTSTRAP_BINARY=$_boot" --env NAS_INSTALLER_ACTIVE=1 \
-    --env "NAS_RUNTIME_UPGRADE_BUNDLE=$upgrade_bundle" --env "NAS_RUNTIME_UPGRADE_ROOT=$upgrade_root" --env "NAS_RUNTIME_UPGRADE_IMAGE=$upgrade_image" \
     --env "NAS_MATERIALS_EXPECTED_BASE=$materials_expected" \
     --env "NAS_COLLAB_ROTATION_INPUT=$rotation_input" \
     --env "NAS_MSGNET_STAGE_DIR=$stage_msgnet_input" \

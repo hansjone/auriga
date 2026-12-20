@@ -40,7 +40,7 @@ then pass internal_dynamic_pool_excludes_edge
 else fail_msg internal_dynamic_pool_excludes_edge 'dynamic allocation must not consume the fixed peer address'; fi
 
 if python3 -m unittest discover -s "$ROOT/test" -p 'ops_runtime*test.py'; then pass runtime_operations_worker
-else fail_msg runtime_operations_worker 'upgrade receipts, backup archive, schedule or locking failed'; fi
+else fail_msg runtime_operations_worker 'service inventory, backup archive, schedule or locking failed'; fi
 
 if sh "$ROOT/test/status-platform-mtls.sh"; then pass status_platform_mtls
 else fail_msg status_platform_mtls 'Platform mTLS diagnostics failed'; fi
@@ -83,8 +83,6 @@ else fail_msg panel_renewal_nonroot_regressions "container-mode non-root startup
 
 if sh "$ROOT/test/image-readiness.sh"; then pass image_readiness_regressions
 else fail_msg image_readiness_regressions "local images or no-pull start failed"; fi
-if sh "$ROOT/test/runtime-upgrade.sh"; then pass runtime_upgrade_transaction
-else fail_msg runtime_upgrade_transaction "runtime activation or rollback failed"; fi
 if sh "$ROOT/test/resource-wiring.sh"; then pass resource_wiring_projection
 else fail_msg resource_wiring_projection 'NAS resource projection differs across supported entry points'; fi
 if sh "$ROOT/test/materials-upgrade.sh"; then pass materials_upgrade_boundary
@@ -232,20 +230,6 @@ AURIGA_AGENT_CAPACITY_MAX_INSTANCES=1
 EOF
 
 if [ -x "$ROOT/bin/auriga-nas-bootstrap" ] && command -v openssl >/dev/null 2>&1; then
-  # Partial runtime opt-in must fail in the actual preflight before secrets/PKI.
-  _runtime_index=0
-  for _runtime_key in AURIGA_RUNTIME_BUNDLE AURIGA_RUNTIME_ROOT AURIGA_RUNTIME_IMAGE; do
-    _runtime_index=$((_runtime_index + 1))
-    _runtime_root="$TMP/srv/container/auriga-runtime-$_runtime_index"
-    mkdir -p "$_runtime_root"
-    sed "s|^AURIGA_DATA_ROOT=.*|AURIGA_DATA_ROOT=$_runtime_root|" "$DATA/stack.env" >"$_runtime_root/stack.env"
-    printf '%s=%s\n' "$_runtime_key" /public/example >>"$_runtime_root/stack.env"
-    if AURIGA_DATA_ROOT="$_runtime_root" sh "$ROOT/scripts/init.sh" >"$TMP/runtime-init.log" 2>&1; then
-      fail_msg "runtime_partial_$_runtime_index" "partial runtime inputs accepted"
-    elif grep -q 'must be supplied together' "$TMP/runtime-init.log" && [ ! -e "$_runtime_root/config" ] && [ ! -e "$_runtime_root/secrets" ]; then
-      pass "runtime_partial_$_runtime_index"
-    else fail_msg "runtime_partial_$_runtime_index" "wrong rejection or material write"; fi
-  done
   # Both public shell entry points must pass explicit empty/invalid values to Go,
   # before init creates secrets/config or bootstrap creates its material root.
   _budget_index=0

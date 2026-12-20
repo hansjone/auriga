@@ -38,7 +38,7 @@ func checkNASBifrostEdge(config string, allowCore bool) error {
 	if err := materialsPrivateDirectory(projection); err != nil {
 		return err
 	}
-	raw, err := runtimeReadLeaf(filepath.Join(projection, "edge.config.json"), 0644, 1<<20)
+	raw, err := readMaterialLeaf(filepath.Join(projection, "edge.config.json"), 0644, 1<<20)
 	if err != nil {
 		return err
 	}

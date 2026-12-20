@@ -14,9 +14,6 @@ func openNASMaterialGuard(string, ...materials.MaterialSet) (*nasMaterialGuard, 
 }
 
 func (*nasMaterialGuard) Close() {}
-func (*nasMaterialGuard) pinRuntimeProof(string) error {
-	return fmt.Errorf("NAS material activation requires Linux metadata enforcement")
-}
 func (*nasMaterialGuard) Validate(bool) error {
 	return fmt.Errorf("NAS material activation requires Linux metadata enforcement")
 }

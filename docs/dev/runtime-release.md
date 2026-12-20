@@ -3,10 +3,10 @@
 `infra/agent/cmd/runtime-release` 为发布者准备公开根元数据、签发 Docker-only 的正式发行材料，并为装配者严格导入公开材料。
 它直接调用生产 `releasetrust.Merge`、`releaseverify.Verify` 和 `VerifyOCI`，签名正文仅调用生产
 `CanonicalReleaseBody`。本工具没有另一套签名格式、JCS 或 OCI 解析器。`publisher-root` 只编码已存在的公钥与明确批准的元数据，不生成密钥、身份或部署配置。
-规范见 [RT0](../../contracts/runtime/README.md)，生产启用流程见 [agent](agent.md)。
+发布工具的数据格式见 [RT0](../../contracts/runtime/README.md)。
 
 `sign` 交付声明、公开根及单平台原始 manifest/config；`stage-layout` 可另行验证并复制完整离线 OCI 载体，**仍不是完整可部署发行包**。Linux 上的 `import-layout` 从同一输入新建严格快照，随后复制到批准的本地 registry 并逐对象读回。
-NAS 通过[公开安装配方](nas.md#消费独立审核的正式运行时)复用严格导入，装配受 receipt 保护的正式模板、公开根和原始 proof。
+站点首装只消耗平台安装材料。云端 DSH 使用[独立容器部署流程](../../deploy/offline/README-OFFLINE.md#单独运维云端-dsh-容器)，无需向安装器传入此处的材料。
 仅签名通过不代表镜像层已经到位。`import-layout` 仅支持本机匿名 HTTP registry，不管理认证或生产启用。
 不支持 native、归档混合声明、背书链管理或根自动轮换。
 
@@ -217,81 +217,6 @@ Windows 支持普通本地盘符路径，拒绝 UNC、设备路径、ADS、symli
 这些限制保守拒绝复杂但可能有效的 DACL，也不声称防御管理员、同一受信账号或受控发布目录被攻破后的竞争修改。
 公开输入的内容真实性最终由原字节摘要与生产签名校验决定。
 
-## 安装信任与启用边界
+## 现场部署
 
-operator 审核的初始根通过既有 **CA SPKI pin + TLS 校验的首次 Join** 固定到生产身份/keyring，
-公开目录的 `root.pb` 不能直接替代该流程。入网 token、明文 Join、ApplySpec、Renew、丢库、`--force` 或此工具均不能添根。
-不修改既有 wire 契约，不通过远端请求注册根，不自动轮换。根到期后的受保护重新 bootstrap 仍遵守生产限制。
-
-部署装配须将公开 M/C 按 [agent 文档](agent.md)的目录约定交付，向生产控制流程传递已签 `DshRuntime`；
-激活仍经过现有生产 S 的当前 key 检查、持久高水位、防回滚、intent 及真实 Engine 身份/启动闭窗。
-本工具的 sign/verify 成功不更新这些状态，也不承诺部署就绪或现场可用。
-
-## 运行时升级后切换已有实例
-
-执行 `deploy/nas/scripts/runtime-upgrade.sh` 成功 commit 后，仅更新了 `config/runtime-source/active.json` 与 `platform`/`agent` 消费的默认运行时模板；已有实例的持久化 `spec` 仍保留升级前的镜像 digest，不会自动切换。唯一受支持的在线切换入口是管理台 Workspace Admin API：
-
-1. **获取目标实例 `{id}` 与当前 `generation`**：
-   使用具备 `workspace.instances.read` 权限的管理台会话调用 `GET /api/workspace/v1/admin/instances`（支持 `ownerId`、`nodeId`、`phase`、`limit`、`cursor` 查询参数），从返回的 `items[]` 中读取每个实例的 `id` 与 `generation`；也可调用 `GET /api/workspace/v1/instances/{id}`（响应体包含 `generation`，响应头同时带 `ETag: "<generation>"`；注意该单实例接口要求实例主人或具备 `workspace.instances.admin` 权限的管理台会话，仅有 `workspace.instances.read` 会返回 `404`）。
-2. **发送 Merge Patch 重新解析默认运行时**：
-   使用具备 `workspace.instances.admin` 权限的管理台会话调用：
-
-   ```http
-   PATCH /api/workspace/v1/admin/instances/{id}
-   Content-Type: application/merge-patch+json
-   If-Match: "<generation>"
-
-   {"dshVersionPin": null}
-   ```
-
-   示例命令（浏览器管理台会话 Cookie 调用写接口时必须同时携带与管理台入口精确匹配的同源 `Origin` 头和当前会话的 `X-Auriga-CSRF` 头，域名模式下 Cookie Jar 中须包含对应的 `auriga_csrf` Cookie，否则会被 edge 拦截返回 `403 common.forbidden` / `entry rejected` 或 `request rejected`）：
-
-   ```sh
-   curl -fsS -X PATCH -b admin.cookies \
-     -H "Origin: https://<admin-origin>" \
-     -H "Content-Type: application/merge-patch+json" \
-     -H 'If-Match: "<generation>"' \
-     -H "X-Auriga-CSRF: <csrf-token>" \
-     -d '{"dshVersionPin": null}' \
-     "https://<admin-origin>/api/workspace/v1/admin/instances/<instance-id>"
-   ```
-
-   - `If-Match` 必须带双引号匹配当前 `generation`，否则返回 `412 common.precondition_failed`。
-   - 请求体中的 `{"dshVersionPin": null}` 会让服务端按当前生效的默认运行时模板重新解析 `spec.dsh` 与 `spec.network`、递增 `generation` 并立即向 agent 分发，触发 agent 重新执行 `Prepare → Ensure` 换用新镜像。
-3. **权限与 `401`/`403` 排障说明**：
-   - 该接口要求管理台上下文（`@AdminOnly`）及 `workspace.instances.admin` 权限。
-   - 会话过期或未登录时，edge 返回 `401 common.unauthenticated`，重新登录管理台即可。
-   - **遇到 `403 common.forbidden`（`request rejected` / `entry rejected`）时不要误判为单纯缺少权限**：写请求缺少/错配 `X-Auriga-CSRF`、沿用过期会话对应的旧 CSRF 令牌或域名模式下 `auriga_csrf` Cookie 失配时，edge 返回 `403 request rejected`（`common.forbidden`）；缺少或不匹配同源 `Origin`（或请求打到非管理台入口）时返回 `403 entry rejected`（`common.forbidden`）。优先核对请求入口、同源 `Origin` 与当前有效管理台会话的 `X-Auriga-CSRF` / Cookie（必要时重新登录管理台获取新会话与 CSRF 令牌）；确认无误后再核对管理台上下文（`@AdminOnly`）与 `workspace.instances.admin` 权限。
-4. **观察 `Prepare → Ensure` 与就绪验收**：
-   - 通过 `GET /api/workspace/v1/admin/instances`、`GET /api/workspace/v1/instances/{id}` 或 SSE `GET /api/workspace/v1/instances/{id}/events` 跟踪实例状态。若运行中实例标记了 `pendingRestart=true`，再经公开入口 `POST /api/workspace/v1/instances/{id}/restart`（或成员正常重开）完成重启。
-   - 确认同实例 `observedGeneration == generation`、`pendingRestart=false`、`phase="running"`、`ready=true`，并核对实际容器镜像/插件版本与网络 `READY`（如 `managedNetworkState="ready"`）。
-
-## 已提交运行时中断后的离线恢复
-
-如果 agent 在启动或 Recover 过程中中断，持久 intent 会阻止后续启动并报
-`runtime release has unresolved execution; protected recovery required`。
-正常启动不会自动清除此记录。对于**原实际执行与 intent、已提交高水位完全相同**的候选，
-可以显式使用 `auriga-agent recover-runtime`；其它候选、缺失原执行记录或无法证明的现场仍拒绝恢复。
-
-先通过正式管理操作将实例停止，确认观测到 stopped；停止原 agent，并确认该运行时分区的实例容器均已停止。
-保留原 state、实例目录、身份、签名根和 OCI proofs。恢复进程必须持有原 state.db 的独占锁，
-并能只读查询原 Docker Engine。使用原 agent 的 `DOCKER_HOST`、`AURIGA_AGENT_POLICY_FILE`、
-`AURIGA_AGENT_RUNTIME_PROOFS_DIR`，把原 agent data root 按**原绝对路径**挂载；不创建新空目录替代原库。
-
-```sh
-# 先检查；只输出公开候选和 expectation 摘要，不输出 intent token 或账本正文。
-auriga-agent recover-runtime --data-root /original/agent-data \
-  --instance INSTANCE_ID --stopped-agent ORIGINAL_AGENT_FULL_CONTAINER_ID
-
-# 核对上一步输出后，以同一个摘要显式执行；不使用 force。
-auriga-agent recover-runtime --data-root /original/agent-data \
-  --instance INSTANCE_ID --stopped-agent ORIGINAL_AGENT_FULL_CONTAINER_ID \
-  --expect sha256:EXPECTATION_FROM_INSPECT
-```
-
-命令重新验证原执行签名、当前信任与 OCI proof，检查原 compose agent 已停且绑定该 data root，
-逐一核对实际容器不可变身份和停止状态，并拒绝未登记或变化的 managed 容器清单。
-同分区其它已停旧版本只核原实际身份，不要求升级为目标候选，也不会修改它。
-执行时重新核对相同摘要和 Engine 证明，只原子移除该分区的这一个未完成 intent；
-高水位、执行记录、其它分区、身份和 home 都保持。命令不创建、启动或删除 Docker 对象。
-之后正常启动 agent，再通过正常实例启动流程重新 Ensure；恢复命令成功本身不等于实例 READY。
+云端 DSH 以独立客户端为单位创建、换版和手动回退。操作步骤见[独立容器说明](../../deploy/offline/README-OFFLINE.md#单独运维云端-dsh-容器)。平台安装命令不接收运行包。

@@ -13,9 +13,7 @@ import (
 
 	"github.com/hansjone/auriga/deploy/bootstrap/collab/testfixture"
 	"github.com/hansjone/auriga/deploy/bootstrap/materials"
-	nodev1 "github.com/hansjone/auriga/infra/gen/auriga/node/v1"
 	"github.com/hansjone/auriga/infra/gen/deploymentconfig"
-	"google.golang.org/protobuf/proto"
 )
 
 // Build an exact historical receipt in a disposable installation as its real
@@ -57,15 +55,6 @@ func TestMaterialsUpgradeLegacyFixture(t *testing.T) {
 	portal := access["portalOrigin"].(map[string]any)
 	direct := access["ingress"].(map[string]any)["kind"] == "direct" && portal["scheme"] == "https"
 	set := legacyNASMaterialSet(direct)
-	if b, err := os.ReadFile(filepath.Join(base, "templates/real-dsh.pb")); err == nil {
-		var spec nodev1.InstanceSpec
-		if err := proto.Unmarshal(b, &spec); err != nil {
-			t.Fatal(err)
-		}
-		proof := "runtime-proofs/" + strings.TrimPrefix(spec.GetDsh().GetReleaseEnvelope().GetImageDigest(), "sha256:")
-		set.PublicFiles = append(set.PublicFiles, "templates/real-dsh.pb", "runtime-keys/root.pb", proof+"/manifest.json", proof+"/config.json")
-		set.PublicFileLimits = map[string]int64{proof + "/manifest.json": 4 << 20, proof + "/config.json": 4 << 20}
-	}
 	if err := materials.SealReceipt(base, strings.Repeat("a", 64), set); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +89,6 @@ func testNASMaterialsUpgradeLifecycle(t *testing.T) {
 				args = append([]string{"-out", base}, nasHTTPSFixture(t, root, mode)...)
 				access = args[3]
 			}
-			r, _ := runtimeTestFixture(t, root)
-			args = append(args, "-runtime-bundle", r.bundle, "-runtime-root", r.root, "-runtime-image", r.image)
 			if b, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
 				t.Fatalf("initial install: %v %s", err, b)
 			}

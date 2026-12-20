@@ -119,31 +119,11 @@ func openNASMaterialGuard(path string, sets ...materials.MaterialSet) (*nasMater
 		}
 		g.dirs[name] = dir
 	}
-	if !fresh {
-		for _, name := range set.PublicFiles {
-			parent := filepath.ToSlash(filepath.Dir(name))
-			if strings.HasPrefix(parent, "runtime-proofs/") && g.dirs[parent] == nil {
-				if err := g.pinRuntimeProof(parent); err != nil {
-					g.Close()
-					return nil, err
-				}
-			}
-		}
-	}
 	if err := g.Validate(fresh); err != nil {
 		g.Close()
 		return nil, err
 	}
 	return g, nil
-}
-
-func (g *nasMaterialGuard) pinRuntimeProof(name string) error {
-	dir, err := openNASDirectory(int(g.dirs["runtime-proofs"].Fd()), filepath.Base(name), true)
-	if err != nil {
-		return err
-	}
-	g.dirs[name] = dir
-	return nil
 }
 
 func (g *nasMaterialGuard) Close() {
@@ -223,9 +203,6 @@ func (g *nasMaterialGuard) Validate(allowMissing bool) error {
 		parent, leaf := filepath.Split(name)
 		dir := g.dirs[strings.TrimSuffix(parent, "/")]
 		if dir == nil {
-			if allowMissing && strings.HasPrefix(name, "runtime-proofs/") {
-				continue
-			}
 			return fmt.Errorf("invalid fixed NAS source manifest")
 		}
 		var before, opened, after unix.Stat_t

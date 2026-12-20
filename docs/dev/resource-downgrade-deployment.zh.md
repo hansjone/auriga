@@ -91,7 +91,7 @@ printf 'GET %s HTTP/1.1\r\nHost: platform:%s\r\nConnection: close\r\n\r\n' \
 AURIGA_RESOURCE_DOWNGRADE_KID=development-resource-unique-batch-downgrade
 ```
 
-应用后只有 platform 将该目录只读挂载到 `/run/auriga-resource-downgrade`，Spring 环境使用上述 kid 和固定文件路径 `/run/auriga-resource-downgrade/downgrade.pk8`。覆盖层禁止自动创建缺失的宿主目录。`start.sh` 与 `runtime-upgrade.sh` 经同一个固定 Compose 入口消费配置，后续渲染继续沿用安装配置。核对具体实现时使用[降级覆盖层](../../deploy/nas/resource-downgrade-compose.yml)、[固定 Compose 选择](../../deploy/nas/scripts/lib.sh)、[挂载权限预检](../../deploy/nas/scripts/mount-access-entry.sh)、[平台配置装配](../../services/resource/impl/src/main/java/auriga/resource/config/ResourceRuntimeConfiguration.java)和[密钥加载器](../../services/resource/impl/src/main/java/auriga/resource/app/ResourceSigning.java)。
+应用后只有 platform 将该目录只读挂载到 `/run/auriga-resource-downgrade`，Spring 环境使用上述 kid 和固定文件路径 `/run/auriga-resource-downgrade/downgrade.pk8`。覆盖层禁止自动创建缺失的宿主目录。`start.sh` 通过固定的 Compose 入口读取配置，后续渲染继续沿用安装配置。核对具体实现时使用[降级覆盖层](../../deploy/nas/resource-downgrade-compose.yml)、[固定 Compose 选择](../../deploy/nas/scripts/lib.sh)、[挂载权限预检](../../deploy/nas/scripts/mount-access-entry.sh)、[平台配置装配](../../services/resource/impl/src/main/java/auriga/resource/config/ResourceRuntimeConfiguration.java)和[密钥加载器](../../services/resource/impl/src/main/java/auriga/resource/app/ResourceSigning.java)。
 
 ### 已有栈升级与应用配置
 
@@ -148,30 +148,11 @@ docker inspect --format '{{.Id}}|{{.State.StartedAt}}|{{.State.Health.Status}}' 
 
 平台签发端独立读取密钥，未读取节点根的有效窗。主控须在到期前复核窗口与节点时钟。在窗口失效或根撤回时，先沿所用配方停止降级签发并核实新平台进程已加载，再按受审信任更新流程处理节点文件。降级根的撤回通过受信配置移除该根，资源撤销清单的 `revokedKids` 按发行签名用途检查。获批轮换使用独立新密钥和新 kid，先分发有效公钥、验证节点加载与受信下载，再替换平台私钥并更新原 `stack.env` 的 kid、应用配置和核实新进程加载。旧站点按其属性入口切换并显式重建。随后完成新 kid 授权消费实测。旧根退役须覆盖仍有效授权和全部目标节点，历史授权消费记录与高水位持续保留。
 
-## 完整 runtime 与已有实例切换
-
-使用 `deploy/compose/scripts/build-real-dsh.mjs` 和完整 real-dsh 配方，保留锁定版本及基础镜像摘要，完成隔离制品检查。按 runtime 发行流程取得真实 registry manifest/config，沿原受信 runtime 根签发递增序号，由主控运行 `deploy/nas/scripts/runtime-upgrade.sh` 激活。记录正式 manifest 摘要、ConfigID、发行序号、签名正文摘要和激活回执。[runtime 发行流程](runtime-release.md)、[NAS 激活脚本](../../deploy/nas/scripts/runtime-upgrade.sh)给出具体入口。
-
-runtime 脚本提交模板后，管理员须在点启动或重启之前，将目标模板写入实例规格。先读取 `GET /api/workspace/v1/admin/runtimes` 确认目标版本已加载，再选择以下现有管理员操作。
-
-- 批量更新跟随默认的实例，调用 `PUT /api/workspace/v1/admin/runtimes/default`，JSON 正文为 `{"version":"<已加载目标版本>"}`。服务对 `pinned_version IS NULL` 的已有实例应用该模板，有变化时递增 generation。即使版本字符串相同，也须确认模板中的正式镜像与发行材料已更新。
-- 更新指定实例，先 `GET /api/workspace/v1/instances/{instanceId}` 取得当前 generation，再 `PATCH /api/workspace/v1/admin/instances/{instanceId}`。请求使用 `Content-Type: application/merge-patch+json` 和 `If-Match: "<当前generation>"`，正文为 `{"dshVersionPin":"<已加载目标版本>"}`。采用 `{"dshVersionPin":null}` 时按当前默认模板更新并转为跟随默认。核对返回的目标版本、generation 和待重启状态。
-
-这两项管理员动作负责重新选择模板。实例页“重启”及 `POST /api/workspace/v1/instances/{instanceId}/restart` 使用当前规格排队重启。规格确认后，对已停止实例点启动，对运行实例选择重启，并等待节点观察收敛。验收须同时核对实际实例容器的目标镜像 ConfigID、规格内正式镜像摘要/序号、`observedGeneration == generation` 和正常实例页面。[Workspace 管理逻辑](../../services/workspace/impl/src/main/java/auriga/workspace/app/WorkspaceAdmin.java)、[启停实现](../../services/workspace/impl/src/main/java/auriga/workspace/app/WorkspaceService.java)、[公开接口契约](../../contracts/openapi/workspace.yaml)支持上述顺序。
-
-## 配置恢复与 runtime 提交边界
-
-### 两端配置恢复
+## 配置恢复
 
 主控先通过同一持久配置入口停止降级签发。新版配方将原 `stack.env` 的 `AURIGA_RESOURCE_DOWNGRADE_KID` 留空或删除并按公开流程应用配置。旧站点撤回 `downgrade-kid` 和 `downgrade-key-file` 两项，按[显式重建步骤](#属性变更后的平台显式重建)重建平台。核实新进程已停止降级签发且发行/撤销签发仍可用。等待已有短期降级授权结束，或明确接受受影响安装失败关闭后，再恢复节点信任备份、重启代理并复验。原来没有信任文件时，主控先停止该批共享分发并确认受影响内容已停用，再撤回本次新增信任文件、重启代理，核验文件缺失时共享激活关闭的影响。私钥备份按原秘密保护方式保存。
 
 恢复节点信任时保留该节点之后已批准的其他根变更，核对旧根有效窗。节点 ledger、`UsedAuthorizations`、最高高水位以及已安装资源的授权绑定持续保留。先撤回签发再恢复节点信任，避免平台继续发出节点已经撤回信任的新授权。[节点信任加载](../../infra/agent/internal/runtime/unified_wiring.go)、[防重放协议](../../contracts/resource/unified-protocol.md)说明了恢复边界。
-
-### runtime 提交前后
-
-`runtime-upgrade.sh` 在 stage 后进入待提交状态。Compose 启动失败时，其退出处理尝试 rollback 到前指针并恢复控制消费者，发行序号高水位仍保留。主控须核对退出码、日志、`active.json`、原指针和控制服务实际状态。进程中断后的待提交候选须沿同一公开材料和精确镜像对账恢复。
-
-提交完成的标志为 `Pending=false`，此时显式 rollback 会返回 `only pending activation can roll back`。如果提交后实例或页面验收失败，主控应保留故障证据，准备经批准的修复镜像与真实 proof，沿原根签发更高发行序号，再走标准激活、Workspace 模板切换和实例重启流程。模板和运行时恢复均保留各自的序号高水位、已消费授权 ID 及安装历史。[runtime 指针与序号实现](../../deploy/nas/bootstrap/runtime_upgrade_linux.go)定义了提交后边界。
 
 ## 自动回落的现场验收
 

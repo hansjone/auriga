@@ -101,93 +101,19 @@ Public deployment templates for a separate NAS test stack (`auriga-nas-test`).
 
 普通 NAS 共享路径可显式设置 `AURIGA_INSTALL_MODE=container`，以预先审核并加载的不可变
 `AURIGA_INSTALLER_IMAGE` 初始化新数据目录，无须宿主 sudo 或更改共享上级权限。
-数据根、包、access 和独立 runtime 输入必须先解析为规范路径，数据根与输入互不包含。
+先解析安装包、访问配置和数据根的规范路径。包和访问配置均放在数据根之外。
 helper 只挂一个数据根为 RW，其它输入 RO，无网络或 Docker socket；原 bootstrap 的
 UID、祖先、receipt 和硬链接检查在容器内照常执行。宿主源目录由 operator 管理，
 此模式不防御拥有宿主存储写权限的人。完整步骤见[操作指南](../../docs/dev/nas.md#普通共享路径的容器初始化)。
 
 - Operator guide: [`docs/dev/nas.md`](../../docs/dev/nas.md)
-- Runtime release guide: [`docs/dev/runtime-release.md`](../../docs/dev/runtime-release.md)
+- [云端 DSH 独立部署和换版](../offline/README-OFFLINE.md#单独运维云端-dsh-容器)
 
 内部 bridge 必须设置 `AURIGA_INTERNAL_DYNAMIC_RANGE`，为 `AURIGA_INTERNAL_SUBNET` 内
 且不含固定 `AURIGA_INTERNAL_EDGE_IP` 的动态 CIDR；示例将 /26 的后半 /27 留给自动地址。
 否则新增服务可能在 edge 重建期间先占用其固定 IP，导致 Docker 返回 Address already in use。
 已有栈先保留数据备份并在 `stack.env` 设置范围，再执行本包 `stop.sh`（不加实例清理参数），
 最后执行 `start.sh`；只重建固定 Auriga 项目的私有 bridge，数据卷、安装根和外部 LAN 网络保留。
-
-## 已有 NAS 的签名 runtime 升级
-
-保留原 `stack.env` 中的 `AURIGA_RUNTIME_BUNDLE/ROOT/IMAGE` 和预算。这些输入、
-`config/materials`、bootstrap receipt、identity 和 collab 源继续按原封存规则检查，不能改写。
-先备份数据根及数据库，独立核对新发布包、原始 OCI manifest 摘要和批准的完整镜像 locator，
-沿 [runtime 发行指南](../../docs/dev/runtime-release.md) 导入 registry 全部原始层并核验。
-更新 agent 镜像仍用 `load-images.sh`，使用其目标 Engine ID 建议更新 `stack.env`；不得填运输 ConfigID。
-
-换入同一精确源码构建、已核 SHA 的 NAS 脚本和 bootstrap 后执行（host 模式须 root，
-container 模式沿既有无网络 installer，不需要宿主 sudo）：
-
-```sh
-export AURIGA_DATA_ROOT=/share/Container/auriga-test
-sh deploy-nas/scripts/runtime-upgrade.sh /absolute/approved/release-bundle \
-  registry.example.com/auriga/dsh@sha256:<independently-approved-manifest-digest>
-```
-
-命令只信原封存 `runtime-keys/root.pb`，不从候选包接受新根；独立核验签名与 OCI 证据，
-严格递增 release sequence。同 sequence 仅接受完全相同的发行声明和 locator 重入。
-`config/runtime-source/s-<sequence>` 保存完整公开投影和追加的 `upgrade.receipt`，
-绑定原 receipt 摘要、上轮记录及文件摘要。活动指针经同文件系统 rename 与 fsync 原子切换，
-只重建 platform/agent，等待两者就绪后提交；失败自动恢复前指针及服务，记录的 sequence
-高水位仍保留。原模板预算、公开身份、旧实例所需证明和精确镜像允许列表继续保留。
-`render.sh/start.sh`、容器模式 Compose 和挂载探针均读取经校验的活动投影。
-此命令更新实例 DSH runtime，不启动新 collab 镜像；无关消息历史检查失败或 PG 未就绪
-不会作为 runtime stage 的额外门禁。新 collab 镜像在 `start.sh` 消息段或
-`start-collab-network.sh` 的 Compose up 时生效，先强制核历史与 PG 当前 pair。
-消息启动的有界等待、降级与独立恢复命令见 [续期手册](../../docs/dev/nas-network-renewal.md)。
-
-自动周队列激活及中断恢复会从经收据核验的安装生成网关预算配置，保留现有操作预算，
-写入 `config/collab-operations/gateway/<version>/<sha256>.json`；该目录仍在原控制器写入范围内。
-重建 network 时，配置与同版 `installs/<version>/network/protocol.key` 一起只读绑定，
-不等待人工 start/render 来刷新签名 kid、版本和有效窗。旧收据、安装及预算源不会被覆盖；
-已存在投影的字节或权限不符时拒绝使用。公开 start 后的旧预算绑定通过原归属检查和仅停签名服务的门禁迁移。
-
-中断留下 pending 激活时，重新执行同候选命令即可继续。若需明确撤回尚未提交的激活，
-container 模式执行 `installer.sh runtime-rollback /absolute/approved/release-bundle <same-image>`，
-host root 执行 `auriga-nas-bootstrap runtime-upgrade -action rollback -base <data>/config/materials
--out <data>/config/runtime-source -bundle <same-bundle> -image <same-image>`，随后 `start.sh`。已提交版本不能用此命令降级。
-未知中间文件、源篡改或不安全权限失败封闭，保留现场供检查；不能删除 receipt 或修改活动文件来修复。
-
-### 将已有实例切换到新运行时
-
-`runtime-upgrade.sh` 成功 commit 后，仅切好了 `config/runtime-source/active.json` 以及 `platform`/`agent` 挂载的默认运行时模板；**更新默认模板不等于已有实例已升级**，已有实例的 `spec` 仍保留旧镜像 digest。须经管理台 Workspace Admin API 逐个触发已有实例重算规格并切换：
-
-1. **查询已有实例的 `{id}` 与当前 `generation`**（管理台会话需 `workspace.instances.read` 权限）：
-   调用 `GET /api/workspace/v1/admin/instances`（可选查询参数 `ownerId`、`nodeId`、`phase`、`limit`、`cursor`），从返回 `items[]` 中读取每个目标实例的 `id` 与当前 `generation`（也可调用 `GET /api/workspace/v1/instances/{id}`，其响应头同时返回 `ETag: "<generation>"`；注意该单实例接口要求实例主人或具备 `workspace.instances.admin` 权限的管理台会话，仅有 `workspace.instances.read` 会返回 `404`）。
-2. **提交 Merge Patch 触发切换**（管理台会话需 `workspace.instances.admin` 权限）：
-   向目标实例发送 `PATCH /api/workspace/v1/admin/instances/{id}`，请求头必须包含 `Content-Type: application/merge-patch+json` 与 `If-Match: "<generation>"`（带双引号；版本不匹配会返回 `412 common.precondition_failed`），请求体为 `{"dshVersionPin": null}`；使用管理台浏览器会话 Cookie 调用写接口时还须同时携带与管理台入口完全匹配的同源 `Origin` 头和当前会话的 `X-Auriga-CSRF` 头（域名模式下 Cookie Jar 中须包含对应的 `auriga_csrf` Cookie），否则会被 edge 拦截返回 `403 common.forbidden`（缺/错 `Origin` 返回 `entry rejected`，CSRF 校验失败返回 `request rejected`）。例如：
-
-   ```sh
-   # 1. 查询实例列表，获取 {id} 与当前 generation
-   curl -fsS -b admin.cookies \
-     "https://<admin-origin>/api/workspace/v1/admin/instances"
-
-   # 2. 对目标实例发送 PATCH，按当前默认运行时模板重新解析 spec.dsh 并下发 agent
-   curl -fsS -X PATCH -b admin.cookies \
-     -H "Origin: https://<admin-origin>" \
-     -H "Content-Type: application/merge-patch+json" \
-     -H 'If-Match: "<generation>"' \
-     -H "X-Auriga-CSRF: <csrf-token>" \
-     -d '{"dshVersionPin": null}' \
-     "https://<admin-origin>/api/workspace/v1/admin/instances/<instance-id>"
-   ```
-
-   该接口会清除版本固定并按当前生效默认模板重新解析实例的 `spec.dsh` 与 `spec.network`、将 `generation` 加一、保存新规格并立即向 agent 分发，触发 agent 重新执行 `Prepare → Ensure` 换用新镜像。
-3. **权限与 `401`/`403` 排障说明**：
-   - 本操作要求管理台上下文（`@AdminOnly`）及 `workspace.instances.admin` 权限。
-   - 会话过期或未登录时，edge 返回 `401 common.unauthenticated`，重新登录管理台即可。
-   - **遇到 `403 common.forbidden`（`request rejected` / `entry rejected`）时不要误判为单纯权限不足**：写请求缺少或错配 `X-Auriga-CSRF`、沿用过期会话对应的旧 CSRF 令牌或域名模式下 `auriga_csrf` Cookie 失配时，edge 会返回 `403 request rejected`（`common.forbidden`）；缺少或不匹配同源 `Origin`（或请求打到非管理台入口）时返回 `403 entry rejected`（`common.forbidden`）。优先核对请求入口、同源 `Origin` 以及当前有效管理台会话的 `X-Auriga-CSRF` / Cookie（必要时重新登录管理台获取新会话与 CSRF 令牌）；确认无误后再排查是否缺少管理台上下文或 `workspace.instances.admin` 权限。
-4. **观察切换并完成实例验收**：
-   - 通过 `GET /api/workspace/v1/admin/instances`、`GET /api/workspace/v1/instances/{id}` 或 SSE `GET /api/workspace/v1/instances/{id}/events` 观察实例完成 `Prepare → Ensure`；若运行中实例出现 `pendingRestart=true`，经公开接口 `POST /api/workspace/v1/instances/{id}/restart`（或成员正常重开流程）完成重启。
-   - 核实同实例 `observedGeneration == generation`、`pendingRestart=false`、`phase="running"`、`ready=true`，并进一步确认实际容器镜像/插件版本及 network READY（如 `managedNetworkState="ready"`）；身份/collab 未轮换、控制服务健康均不能替代这些实例验收。
 
 ## 启用 collab 网络与已有 NAS 升级
 
@@ -247,7 +173,7 @@ sh deploy-nas/scripts/start.sh
 
 全新数据根：按原流程执行 `init.sh`，它会封存原安装材料后生成独立 collab 激活材料；
 然后执行 `start.sh`。已有 NAS：备份原安装根、数据库、审批材料及 uid/gid/mode，换入
-本次精确提交构建并核 SHA 的公开 NAS 包与镜像，保持原 access 和 runtime 输入。
+本次精确提交构建并核对 SHA 的公开 NAS 包与镜像，保留原访问配置。
 
 **msgnet v2 首配**（`installation.json` finalize 闭包，同时支持 `AURIGA_INSTALL_MODE=host` 与 `container`）：先由 IAM
 `POST /api/iam/v1/admin/network/realm` 取得权威 tenant/realm，离线 prepare/sign/finalize 后：
@@ -311,17 +237,14 @@ Compose 自动选入 `collab-compose.yml`。独立 collab 使用同一 platform 
 JWKS 固定走 `https://platform:8081/oauth2/jwks`，进程内客户端证书/信任库保持 mTLS；
 公共 issuer 及已批准别名沿 NAS 允许来源配置验证。edge、网关、platform、collab 分别仅挂所需副本。
 
-现场需要：新的 `linux/amd64` bootstrap、包含上述脚本与 overlay 的完整 NAS 包、带 curl/openssl/keytool
-及现行 collab/managed-network 后端的 platform 镜像，以及原已审核的 edge、agent、PostgreSQL、
-NATS、registry、Bifrost、operator 镜像与签名 DSH runtime 包。edge/agent 没有本次二进制改动，仍须与批准
-基线相容。目标桌面用同一现行 Auriga 插件包，按网络安装指南导出可信 loader 配置；
-云端新的 managed-network 文件随托管凭据下发，已有实例由原 reconcile 机制更新，必要时经公开入口重开。
+现场需要新的 `linux/amd64` 引导程序、配套 NAS 脚本和经批准的 platform、edge、agent、
+PostgreSQL、NATS、registry、Bifrost 和 operator 镜像。保持平台 registry 的安装端口不变。
+普通桌面和启用消息网络的独享客户端使用同一现行 Auriga 插件，按网络安装指南配置可信来源。
+共享客户端不参与该项验收。
 
-验收分别记录：`/api/collab/v1/network/keys` 经实际门户返回 200 且根签正确；云端插件严格
-READY；桌面正常登录、入网并严格 READY；最后云↔桌各请求和回复均有真实收件证据。
-health、keys 200 或托管实例 READY 均不能代替插件 READY/互发。
-公开消息恢复会重新应用 edge 的 collab 配置；只有容器发生替换时才请求 agent 恢复实例桥接，
-不重启 DSH 或更换设备。`AURIGA_NETWORK_ANNOUNCEMENT_CHECK` 可指定受安装操作人控制、
+验收分别记录实际门户 `/api/collab/v1/network/keys` 的返回与根签验证结果、独享客户端和桌面插件的
+登录及入网状态、双方实际收件与回复。公开消息恢复会重新应用 edge 的 collab 配置。
+`AURIGA_NETWORK_ANNOUNCEMENT_CHECK` 可指定受安装操作人控制、
 不可由其他人写入的绝对可执行验收脚本。脚本及从 `/` 起的每级父目录须归 root 或本次
 安装操作人所有，且不可组写/其他人写；路径必须规范且无符号链接。即使末级脚本为 root/0700，
 也不接受位于 `/tmp` 等共享可写父目录的路径，避免另一 UID 在检查与执行间替换目录项。
@@ -349,7 +272,7 @@ AURIGA_NAS_COLLAB_LIVE_IMAGE=sha256:<approved-local-platform-id> \
   go -C deploy/nas/bootstrap test -count=1 -run TestNASCollabScriptLifecycle/ip -v
 ```
 
-`preflight.sh`在初始化完成后还会执行只读的`mount-access.sh`：以各服务实际UID/GID和必要补充组，检查实际挂载目录遍历、公开材料读取及必要秘密文件打开权限。它复用已pin且本地存在的platform镜像提供`sh/cat`，所有源路径只读、无网络、无额外capability、无Docker socket，不拉镜像、不修改材料或ACL。可单独运行`AURIGA_DATA_ROOT=/srv/container/auriga-test sh deploy-nas/scripts/mount-access.sh`。0755不代表继承ACL下有效可读；出现`service`/`uid:gid`/`path-category`错误时，按[公开排障指南](../../docs/dev/nas.md#挂载访问与继承-acl-排障)核查自己专用目录的有效权限。节点在线但模板无法调度时，另按[节点label指南](../../docs/dev/nas.md#节点-label-与模板匹配)经正式管理台/API核对`template=real-dsh`，禁止直接改库绕过。
+`preflight.sh`在初始化完成后还会执行只读的`mount-access.sh`：以各服务实际UID/GID和必要补充组，检查实际挂载目录遍历、公开材料读取及必要秘密文件打开权限。它复用已pin且本地存在的platform镜像提供`sh/cat`，所有源路径只读、无网络、无额外capability、无Docker socket，不拉镜像、不修改材料或ACL。可单独运行`AURIGA_DATA_ROOT=/srv/container/auriga-test sh deploy-nas/scripts/mount-access.sh`。0755不代表继承ACL下有效可读；出现`service`/`uid:gid`/`path-category`错误时，按[公开排障指南](../../docs/dev/nas.md#挂载访问与继承-acl-排障)核查自己专用目录的有效权限。
 
 PostgreSQL仅对只读探针可确认完全为空的PGDATA放行官方entrypoint准备阶段，支持`umask 077`初始化产生的`root:root/0700`空目录。非空（含隐藏项、悬空链接）或无法确认空时，仍按999:999检查数据目录；SQL始终按999:999检查。探针不执行chown/chmod。
 
@@ -424,14 +347,9 @@ inspect 各 30 秒、每次不可变 Id 导出各 3 分钟，失败取消并回�
 两个工具均由 workflow 从同一精确 checkout 使用 Go 1.27.3、`CGO_ENABLED=0` 预构建为 Linux/amd64 二进制。
 源代码 checkout 的对应路径为 `deploy/nas/bin/auriga-nas-bootstrap` 和 `deploy/nas/bin/runtime-release`。
 操作脚本使用 `sh deploy-nas/scripts/<操作>.sh`，脚本不要求执行位。bootstrap 准备好后再按操作指南配置数据根并初始化。
-在 NAS 上可直接使用 `deploy-nas/bin/runtime-release`，按 runtime release 指南运行 `verify`、`stage-layout` 等命令，无须现场安装 Go 或编译。
-
-本工件是准备包，**不是完整离线安装包**：它不提供官方可信根、已签名的真实 DSH 发行材料、DSH 全部镜像层或第三方基础镜像。
-工具不会自动生成或信任发布根；operator 必须从可信渠道独立审核并固定包外公开根、正式材料和精确允许镜像。
-仅本机匿名 HTTP import profile 的运输流程、经 operator 独立审核的 ORAS 工具及其使用路径仍需另行准备，
-遵照 runtime release 指南按原始 manifest 摘要运输与核验，并按对应精确版本的显式命令执行导入；
-工具不自动启动 registry、不管理 registry 认证，也不自动执行现场部署。
-完成摘要检查、材料验证或基础栈初始化不代表已能登录、真实实例已就绪或现场验收通过。
+平台安装只调用站点引导程序。先核对镜像和安装材料，再从正常管理台完成登录与成员邀请。
+独立部署云端 DSH 时，按[客户端运维流程](../offline/README-OFFLINE.md#单独运维云端-dsh-容器)选择经批准的镜像。
+客户端的数据根、镜像记录和换版节奏独立于平台。
 
 模型接入、成员预算和外部 Key 见 [Bifrost 架构](../../docs/architecture/relay-bifrost.zh.md)；中文管理页面在第二步交付。
 
