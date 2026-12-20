@@ -54,7 +54,6 @@ export function createCatalogIdentityFence({
   }
   /** @param {any} runtime */
   async function fromRuntime(runtime) {
-    if (runtime?.resourceIdentity) return;
     let next;
     try {
       next = runtime ? catalogIdentity(runtime) : undefined;

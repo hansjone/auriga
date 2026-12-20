@@ -561,14 +561,14 @@ export function surfaceHost(
           return response(result.status ?? 200, data);
         // Bootstrap fixtures are not status responses. Supply the independent
         // authenticated runtime projection used by the settings integration.
-        const loggedIn = ['managed', 'connect'].includes(data.mode);
+        const loggedIn = data.mode === 'connect';
         return response(200, {
           loggedIn,
           connected: data.connection?.connected === true,
-          configured: data.mode === 'connect' || data.mode === 'managed',
+          configured: loggedIn,
           brokerAvailable: true,
           csrf: 'fixture-csrf',
-          platform: loggedIn ? 'connected' : 'signed_out',
+          platform: loggedIn ? 'authenticated' : 'signed_out',
           account: loggedIn ? { subject: 'fixture-member' } : null,
           network: {
             connected: data.connection?.connected === true,
@@ -591,6 +591,7 @@ export function surfaceHost(
             return {
               hash,
               hostname: window.location.hostname,
+              origin: window.location.origin,
               assign: (url) => navigations.push(String(url)),
             };
           return Reflect.get(target, key);
@@ -846,16 +847,29 @@ export const flush = async () => {
   for (let i = 0; i < 16; i++) await Promise.resolve();
 };
 export const boot = () => ({
-  mode: 'managed',
+  mode: 'connect',
+  status: 'connected',
+  connection: { connected: true },
   protocol: 1,
   pluginVersion: '0.2.3',
-  manifest: {
+  localPanel: {
+    source: 'package',
     version: '2.4.6',
-    entry: 'panel.js',
-    integrity: { 'panel.js': 'sha384-YQ==' },
+    entry: 'auriga/local-panel.js',
+    integrity: 'sha384-YQ==',
   },
-  panelBase: '/panel/',
-  fetchBase: '/',
+  fetchBase: null,
+});
+export const portalUrl =
+  'https://instance.example.com/i/ffffa701-0000-7000-8000-000000000001/';
+export const portalBoot = () => ({
+  ...boot(),
+  cloudEntry: 'portal',
+  cloudMessagingPaused: true,
+  portalCatalog: {
+    ownerId: '01900000-0000-7000-8000-000000000003',
+    generation: 'a'.repeat(64),
+  },
 });
 export const response = (status = 200, body = boot()) => ({
   status,

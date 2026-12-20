@@ -158,23 +158,10 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 		role, _ := r.Context().Value(accessRoleKey{}).(string)
 		var origin deployment.Origin
 		switch role {
-		case "managed":
-			entry, err := g.Cfg.managedEntry()
-			if err != nil || len(r.Header.Values("Cookie")) != 0 || len(r.Header.Values("Origin")) != 0 && !strictOrigin(r, entry) {
-				fail(403, "common.forbidden")
-				return
-			}
-			if !managedPathAllowed(r) {
-				fail(404, "common.not_found")
-				return
-			}
-			origin = deployment.Origin{Scheme: entry.scheme, Host: entry.host, Port: int32(entry.port)}
 		case "portal":
 			origin = g.Cfg.Access.PortalOrigin()
 		case "admin":
 			origin = g.Cfg.Access.AdminOrigin()
-		case "instanceControl":
-			origin = g.Cfg.Access.InstanceControl().Origin
 		default:
 			fail(403, "common.forbidden")
 			return
@@ -183,7 +170,7 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		if g.Cfg.Access.IngressKind() == "trusted_proxy" && role != "instanceControl" && role != "managed" {
+		if g.Cfg.Access.IngressKind() == "trusted_proxy" {
 			if !g.authenticatedProxy(r) {
 				fail(403, "common.forbidden")
 				return
@@ -225,14 +212,7 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 			e.cloudCatalog = readCloudCatalogIntent(r.Header)
 		}
 		stripUntrustedEntryHeaders(r.Header)
-		if role == "managed" {
-			e.role = "portal"
-		}
 		r = r.WithContext(context.WithValue(r.Context(), accessEntryKey{}, e))
-		if role == "instanceControl" {
-			g.serveInstanceControl(w, r)
-			return
-		}
 		if role == "admin" && isUpgradeRequest(r) {
 			fail(403, "common.forbidden")
 			return
@@ -285,14 +265,4 @@ func (g *Gateway) authenticatedProxy(r *http.Request) bool {
 		}
 	}
 	return false
-}
-
-func (g *Gateway) serveInstanceControl(w http.ResponseWriter, r *http.Request) {
-	path, ok := sanitizeRequestPath(r)
-	// Signed panel files are public on every installation origin. This does not
-	// expose platform APIs or identity material through the control listener.
-	if ok && g.servePanelStatic(w, r, path) {
-		return
-	}
-	writeProblem(w, problem(404, "common.not_found", "Not Found", "", requestID(r)))
 }

@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * RFC 8785 JSON Canonicalization Scheme (JCS).
  * Keys sorted by UTF-16 code units; numbers/strings use JSON.stringify.

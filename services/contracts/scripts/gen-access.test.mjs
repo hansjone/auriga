@@ -30,7 +30,14 @@ test('access projection derives model fields and tagged branches without changin
       assert.deepEqual(model.properties[tag].enum, [branch.properties[tag].const]);
     }
   }
-  assert.equal(models.AccessInstanceControl.properties.origin.$ref, '#/components/schemas/Origin');
+  assert.deepEqual(
+    models.Access.properties.edgeContainer,
+    schema.properties.edgeContainer,
+  );
+  assert.deepEqual(Object.keys(models.AccessListeners.properties), [
+    'portal',
+    'admin',
+  ]);
   // Conditional, not, and narrowed allOf constraints stay in the complete raw
   // schema consumed by Go; they are not claimed as model validation.
   assert.equal(models.Access.allOf, undefined);

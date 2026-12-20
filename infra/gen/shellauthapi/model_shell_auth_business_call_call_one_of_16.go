@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf16{}
 
 // ShellAuthBusinessCallCallOneOf16 struct for ShellAuthBusinessCallCallOneOf16
 type ShellAuthBusinessCallCallOneOf16 struct {
-	Operation string                                         `json:"operation"`
-	Input     ShellAuthInputReportMemberResourceInstallation `json:"input"`
+	Operation string                                     `json:"operation"`
+	Input     ShellAuthInputUnifiedCreateResourcePackage `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf16 ShellAuthBusinessCallCallOneOf16
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf16 ShellAuthBusinessCallCallOneOf16
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf16(operation string, input ShellAuthInputReportMemberResourceInstallation) *ShellAuthBusinessCallCallOneOf16 {
+func NewShellAuthBusinessCallCallOneOf16(operation string, input ShellAuthInputUnifiedCreateResourcePackage) *ShellAuthBusinessCallCallOneOf16 {
 	this := ShellAuthBusinessCallCallOneOf16{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf16) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf16) GetInput() ShellAuthInputReportMemberResourceInstallation {
+func (o *ShellAuthBusinessCallCallOneOf16) GetInput() ShellAuthInputUnifiedCreateResourcePackage {
 	if o == nil {
-		var ret ShellAuthInputReportMemberResourceInstallation
+		var ret ShellAuthInputUnifiedCreateResourcePackage
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf16) GetInput() ShellAuthInputReportMember
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf16) GetInputOk() (*ShellAuthInputReportMemberResourceInstallation, bool) {
+func (o *ShellAuthBusinessCallCallOneOf16) GetInputOk() (*ShellAuthInputUnifiedCreateResourcePackage, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf16) GetInputOk() (*ShellAuthInputReportMe
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf16) SetInput(v ShellAuthInputReportMemberResourceInstallation) {
+func (o *ShellAuthBusinessCallCallOneOf16) SetInput(v ShellAuthInputUnifiedCreateResourcePackage) {
 	o.Input = v
 }
 

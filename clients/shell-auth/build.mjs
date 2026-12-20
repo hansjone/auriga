@@ -211,68 +211,53 @@ export function resolvePluginDependency(
 }
 export function buildBroker(
   output,
-  { managedLinux = false, skipWindowsHelper = false, cc = '/usr/bin/cc' } = {},
+  { skipWindowsHelper = false, cc = '/usr/bin/cc' } = {},
 ) {
   output = resolve(output);
   safePath(output);
   if (output === source || (existsSync(output) && readdirSync(output).length))
     throw new Error('empty broker output directory required');
   mkdirSync(output, { recursive: true });
-  const files = managedLinux
-    ? [
-        'business.mjs',
-        'host.mjs',
-        'network.mjs',
-        'platform.mjs',
-        'schema.mjs',
-        'streams.mjs',
-        'team.mjs',
-        'vault.mjs',
-      ]
-    : readdirSync(source).filter(
-        (f) =>
-          f.endsWith('.mjs') &&
-          ![
-            'build.mjs',
-            'eslint.config.mjs',
-            'network-core.mjs',
-            'device-provider.mjs',
-          ].includes(f),
-      );
-  if (!managedLinux) {
-    mkdirSync(join(output, 'public'), { recursive: true });
-    for (const file of readdirSync(join(source, 'public')))
-      files.push('public/' + file);
-  }
+  const files = readdirSync(source).filter(
+    (f) =>
+      f.endsWith('.mjs') &&
+      ![
+        'build.mjs',
+        'eslint.config.mjs',
+        'network-core.mjs',
+        'device-provider.mjs',
+      ].includes(f),
+  );
+  mkdirSync(join(output, 'public'), { recursive: true });
+  for (const file of readdirSync(join(source, 'public')))
+    files.push('public/' + file);
   for (const file of files)
     copyFileSync(join(source, file), join(output, file));
-  if (!managedLinux) {
-    if (!skipWindowsHelper) {
-      const helper = 'windows/shell-helper.exe';
-      buildHelper(join(output, helper));
-      files.push(helper);
-    }
-    // ipc.mjs statically imports the Linux Unix-socket peer; ship it in every
-    // Desktop broker so Windows packages still resolve the module graph.
-    mkdirSync(join(output, 'linux'), { recursive: true });
-    const linuxIpc = 'linux/ipc-server.mjs';
-    copyFileSync(join(source, linuxIpc), join(output, linuxIpc));
-    files.push(linuxIpc);
-    if (skipWindowsHelper) {
-      // Tiny SO_PEERCRED helper for Node builds that lack socket.getPeerCredentials.
-      const peercred = 'linux/peercred';
-      const peercredSrc = join(source, 'linux/peercred.c');
-      const peercredOut = join(output, peercred);
-      const compiled = spawnSync(cc, ['-O2', '-o', peercredOut, peercredSrc], {
-        encoding: 'utf8',
-      });
-      if (compiled.status !== 0)
-        throw new Error(
-          `linux peercred helper build failed: ${compiled.stderr || compiled.error}`,
-        );
-      chmodSync(peercredOut, 0o755);
-      files.push(peercred);
-    }
+  if (!skipWindowsHelper) {
+    const helper = 'windows/shell-helper.exe';
+    buildHelper(join(output, helper));
+    files.push(helper);
+  }
+  // ipc.mjs statically imports the Linux Unix-socket peer; ship it in every
+  // Desktop broker so Windows packages still resolve the module graph.
+  mkdirSync(join(output, 'linux'), { recursive: true });
+  const linuxIpc = 'linux/ipc-server.mjs';
+  copyFileSync(join(source, linuxIpc), join(output, linuxIpc));
+  files.push(linuxIpc);
+  if (skipWindowsHelper) {
+    // Tiny SO_PEERCRED helper for Node builds that lack socket.getPeerCredentials.
+    const peercred = 'linux/peercred';
+    const peercredSrc = join(source, 'linux/peercred.c');
+    const peercredOut = join(output, peercred);
+    const compiled = spawnSync(cc, ['-O2', '-o', peercredOut, peercredSrc], {
+      encoding: 'utf8',
+    });
+    if (compiled.status !== 0)
+      throw new Error(
+        `linux peercred helper build failed: ${compiled.stderr || compiled.error}`,
+      );
+    chmodSync(peercredOut, 0o755);
+    files.push(peercred);
   }
   const repoRoot = resolve(source, '../..');
   const esbuild = resolveEsbuild(repoRoot);
@@ -306,14 +291,7 @@ export function buildBroker(
           'uac-control',
           'standard-device',
         ]
-      : [
-          'shell-auth',
-          'shell-auth-control',
-          'shell-business',
-          'local-login',
-          'managed-device',
-          'managed-model',
-        ]) {
+      : ['shell-auth', 'shell-auth-control', 'shell-business', 'local-login']) {
       const file = `schemas/${part}/${name}.schema.json`;
       copyFileSync(
         join(source, '../../contracts', part, name + '.schema.json'),
@@ -391,11 +369,7 @@ export function buildBroker(
 
   const manifest = {
     version: 1,
-    ...(managedLinux
-      ? { target: 'managed-linux' }
-      : skipWindowsHelper
-        ? { target: 'desktop-linux' }
-        : {}),
+    ...(skipWindowsHelper ? { target: 'desktop-linux' } : {}),
     files: files.sort().map((path) => ({
       path,
       sha256: createHash('sha256')
@@ -414,7 +388,6 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const [output, ...flags] = process.argv.slice(2);
-  const managedLinux = flags.includes('--managed-linux');
   const skipWindowsHelper = flags.includes('--skip-windows-helper');
   const compiler = flags.filter((flag) => flag.startsWith('--cc='));
   const cc = compiler[0]?.slice(5);
@@ -423,15 +396,11 @@ if (
     compiler.length > 1 ||
     (cc !== undefined && (!skipWindowsHelper || !isAbsolute(cc))) ||
     flags.some(
-      (flag) =>
-        flag !== '--managed-linux' &&
-        flag !== '--skip-windows-helper' &&
-        !flag.startsWith('--cc='),
-    ) ||
-    (managedLinux && skipWindowsHelper)
+      (flag) => flag !== '--skip-windows-helper' && !flag.startsWith('--cc='),
+    )
   )
     throw new Error(
-      'usage: build.mjs <output> [--managed-linux | --skip-windows-helper [--cc=/absolute/path]]',
+      'usage: build.mjs <output> [--skip-windows-helper [--cc=/absolute/path]]',
     );
-  buildBroker(output, { managedLinux, skipWindowsHelper, cc });
+  buildBroker(output, { skipWindowsHelper, cc });
 }

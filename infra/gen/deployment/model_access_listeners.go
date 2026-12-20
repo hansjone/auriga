@@ -21,9 +21,8 @@ var _ MappedNullable = &AccessListeners{}
 
 // AccessListeners struct for AccessListeners
 type AccessListeners struct {
-	Portal          Listener `json:"portal"`
-	Admin           Listener `json:"admin"`
-	InstanceControl Listener `json:"instanceControl"`
+	Portal Listener `json:"portal"`
+	Admin  Listener `json:"admin"`
 }
 
 type _AccessListeners AccessListeners
@@ -32,11 +31,10 @@ type _AccessListeners AccessListeners
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewAccessListeners(portal Listener, admin Listener, instanceControl Listener) *AccessListeners {
+func NewAccessListeners(portal Listener, admin Listener) *AccessListeners {
 	this := AccessListeners{}
 	this.Portal = portal
 	this.Admin = admin
-	this.InstanceControl = instanceControl
 	return &this
 }
 
@@ -96,30 +94,6 @@ func (o *AccessListeners) SetAdmin(v Listener) {
 	o.Admin = v
 }
 
-// GetInstanceControl returns the InstanceControl field value
-func (o *AccessListeners) GetInstanceControl() Listener {
-	if o == nil {
-		var ret Listener
-		return ret
-	}
-
-	return o.InstanceControl
-}
-
-// GetInstanceControlOk returns a tuple with the InstanceControl field value
-// and a boolean to check if the value has been set.
-func (o *AccessListeners) GetInstanceControlOk() (*Listener, bool) {
-	if o == nil {
-		return nil, false
-	}
-	return &o.InstanceControl, true
-}
-
-// SetInstanceControl sets field value
-func (o *AccessListeners) SetInstanceControl(v Listener) {
-	o.InstanceControl = v
-}
-
 func (o AccessListeners) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -132,7 +106,6 @@ func (o AccessListeners) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["portal"] = o.Portal
 	toSerialize["admin"] = o.Admin
-	toSerialize["instanceControl"] = o.InstanceControl
 	return toSerialize, nil
 }
 
@@ -143,7 +116,6 @@ func (o *AccessListeners) UnmarshalJSON(data []byte) (err error) {
 	requiredProperties := []string{
 		"portal",
 		"admin",
-		"instanceControl",
 	}
 
 	allProperties := make(map[string]interface{})

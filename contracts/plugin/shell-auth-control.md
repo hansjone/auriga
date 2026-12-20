@@ -16,11 +16,10 @@ AUTH-K2 增补优先见 [导航与 Cookie](../auth/navigation-cookie-policy.md)�
 - `network_configuration`：设备批准后通过当前已验证的 HTTPS 平台取公开 pin，固定路径为 `/api/iam/v1/network/config`，空输入，设备 Bearer，拒绝重定向与错配设备或租户。broker 保留首次批准的站点租户配置，后续变化走受控迁移。输出只有公开配置。
 - `network/device-provider.js`：`network_open` 内部完成 `/network/register`、`/network/tickets`，持有短票和 NATS 凭据，绝不把原响应交插件；keys/announcement 使用清单固定操作；`network_send` 传已有 protocol 帧；`network_submit` 传 durable-send 定义的请求。
 - `network/transport/nats-link.js`、`session/session.js`、`durable/*`：WSS 目标与 subject 来自受信安装和服务端已验证绑定，不接受客户端目标、凭据或任意 subject；流中只交业务帧。
-- `ai/index.js`、`managed/models.js`：`listAiModels`、`createAiChatCompletion` 和 SSE 的 `createAiChatCompletionStream`；个人模型继续本地，平台模型只经 broker。`ai/refresh-broker.js` 的 token exchange 改由 broker 持有并核 AI audience，不对插件返回兑换结果。
+- `ai/index.js`：`listAiModels`、`createAiChatCompletion` 和 SSE 的 `createAiChatCompletionStream`；个人模型继续本地，平台模型只经 broker。`ai/refresh-broker.js` 的 token exchange 改由 broker 持有并核 AI audience，不对插件返回兑换结果。
 - `local/team.js`：`team_initialize`、`team_list_tools`，四个固定工具操作及五个 `team_node_*`；远程入口仍为 `/ai/mcp`、`/ai/team/node/*`。endpoint/binding、session/toolCall/rootCall 元数据由可信 executionContextId 查得，禁止模型或网页声明。
 - `network/diagnostic-probe.js`、`base-tools.js`：`provider_diagnostic` 仅返回可达性，不返回平台凭据。
-- `local/runtime.js`、`local/platform.js`：providers、登录事务、token/revoke、logout、JWKS；`settings/store.js`：JWKS；`network/managed-device.js`：托管设备兑换。这些为壳控制面，C 持有，D 删除平台认证生命周期；不作为任意 HTTP 代理提供。
-- `managed/heartbeat.js`：workspace instance heartbeat 保留托管宿主可信通道，不能让本地设备调用；`managed/host-auth.js` 的 edge 身份头验证保留。
+- `local/runtime.js`、`local/platform.js`：providers、登录事务、token/revoke、logout、JWKS；`settings/store.js`：JWKS。这些为壳控制面，C 持有，D 删除平台认证生命周期；不作为任意 HTTP 代理提供。
 - 企业 skill 的两条兼容路径见下节，它们是受任务能力保护的独立端口，不能经普通业务代理调用。
 
 输入只带业务参数。broker 从受认证 IPC peer、当前 snapshot、可信宿主执行上下文构造 tenant/member/device/session/provider、clientId、node 和身份头。资源 body 中既有签名 identity、clientId 或 Team arguments 中目标 ID 是业务断言，须与权威绑定比对，绝不作为请求者身份；错配拒绝，不能盲透传。业务对象中的 URL（例如模型内容）不是出站路由，代理禁止据此选目标。顶层 URL/header/token/身份字段拒绝。

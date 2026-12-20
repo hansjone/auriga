@@ -24,7 +24,7 @@ IAM 已有 IdentityConnector 的 descriptor/validateConfig/begin/advance、身�
 
 门户 `src/native-login/page.ts` 当前从插件导入渲染器，主要支持表单，认证后调用现有本人实例 open，进入 `/open/{id}`。管理台有独立 LoginView 与 IdentityProvidersView。两入口的 audience、cookie、权限与 step-up 分离。
 
-插件 `src/login/` 有视图和本地控制器，`src/local/` 持有平台认证流程与凭据，`src/identity/` 同时承担本地 owner/standalone 准入，`src/managed/` 承担托管验签、门禁与会话。Desktop 的 `runtime/core.mjs`、`cli.mjs`、Windows launcher 已有启动及升级生命周期，新增外壳认证服务需接入这些正常入口。
+插件 `src/login/` 有视图和本地控制器，`src/local/` 持有平台认证流程与凭据，`src/identity/` 同时承担本地 owner/standalone 准入，云端实例按维护入口或门户成员会话进入同一个 Linux 客户端。Desktop 的 `runtime/core.mjs`、`cli.mjs`、Windows launcher 已有启动及升级生命周期，新增外壳认证服务需接入这些正常入口。
 
 ## 2. IAM UAC 身份源
 
@@ -236,7 +236,7 @@ C构建版本化broker制品，Desktop构建放入versions/<id>/auriga/shell-aut
 - `src/login/logout.js` 的入口改成外壳 logout 命令，服务端撤销和 cookie 清理迁外壳，不遗留插件第二生命周期。`errors.js` 可迁共享文案层。
 - `src/local/platform.js` 的 LoginJar、登录/刷新/设备授权逻辑以及 vault 中平台材料迁 broker。`local/team.js`、`runtime.js`、`routes.js`、`native-rpc.js` 的平台分支改读取 ShellAuth 状态和请求受限代理能力。旧平台凭据文件由已认证迁移流程导入 broker 后安全清理，导入失败清除旧平台能力并提示重登，保留本地内容。
 - `src/identity/owner-admission.js`、owner 准入、standalone 所需身份源/应急逻辑继续服务本地身份。其余 core/oidc/session/store 按调用点拆出平台部分，不能整目录删除导致离线 owner 失效。
-- `src/managed/door.js`、`host-auth.js`、`guards.js`、keys/session 验签与 edge 身份读取继续保留，managed/panel 取消登录视图入口，logout 跳外壳。模型、心跳、设置权限沿当前认证通道。
+- `src/browser-origin.js` 只用 Node 的 isIP 和域名校验核对浏览器来源，供设置和客户端外壳共用。客户端由 DSH 原生准入控制，门户成员通过当前实例的会话访问。面板发布验签由 `deploy/bootstrap/panel` 的发布检查负责。
 - `web/portal/src/native-login/page.ts`、管理台登录页改用共享渲染器。插件 web/设置侧栏只展示状态及“登录/退出”动作，通过受准入的后端桥接 broker。
 
 独立安装的分发位置、helper及打包归属按第3.2.1节执行，插件动作通过IPC请求broker拉起浏览器登录页。

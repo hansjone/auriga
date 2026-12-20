@@ -119,7 +119,7 @@ export interface NativePluginManager {
 }
 
 export interface PanelContext {
-  mode?: 'managed' | 'connect' | 'standalone';
+  mode?: 'connect' | 'standalone';
   protocol?: number;
   locale?: string;
   theme?: 'dark' | 'light';
@@ -127,9 +127,7 @@ export interface PanelContext {
   fetch?: (path: string, init?: RequestInit) => Promise<Response>;
   listInstalled?: () => Promise<unknown>;
   nativePluginManager?: NativePluginManager;
-  resourceIdentity?: { tenantId: string; ownerId: string; instanceId: string };
   catalogSession?: { ownerId: string; generation?: string; portal?: true };
-  resourceDistributionAvailable?: boolean;
   memberResources?: {
     list: (signal: AbortSignal) => Promise<unknown>;
     apply: (
@@ -236,7 +234,7 @@ function page<T>(
 
 export function canReadResources(context?: PanelContext): boolean {
   return (
-    (context?.mode === 'connect' || context?.mode === 'managed') &&
+    context?.mode === 'connect' &&
     context.protocol === 1 &&
     typeof context.fetch === 'function'
   );

@@ -166,10 +166,6 @@ public final class DeviceAccessAuthority {
         });
   }
 
-  private static AurigaException forbidden() {
-    return new AurigaException(CommonErrors.FORBIDDEN);
-  }
-
   /** Network entry points call this before taking their local policy/identity locks. */
   boolean standardOnline(String tenant, String account, String device) {
     if (!standard(device)) return true;

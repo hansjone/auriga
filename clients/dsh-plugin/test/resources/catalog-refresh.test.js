@@ -201,7 +201,6 @@ test('guardian heartbeat rewrites do not force catalog refresh but semantic stat
   const close = watchCatalogIdentity({
     current: f.current,
     home: f.home,
-    managed: false,
     onChange: async (event) => {
       events.push(event.changed);
     },

@@ -37,7 +37,7 @@ done
 printf '{}' >"$temp/data/config/materials/identity-signing-keys.json"
 printf '{}' >"$temp/data/config/materials/edge.config.json"
 printf fixture >"$temp/data/config/materials/ca-sha256.txt"
-for leaf in pg_bootstrap_password pg_iam_password pg_org_password pg_ws_owner_password pg_ws_app_password nats_sys_password nats_platform_password nats_routes_rw_password nats_edge_password iam_encryption_key workspace_encryption_key; do
+for leaf in pg_bootstrap_password pg_iam_password pg_org_password pg_ws_owner_password pg_ws_app_password nats_sys_password nats_platform_password nats_edge_password iam_encryption_key; do
   printf fixture >"$temp/data/secrets/$leaf"
 done
 : >"$temp/postgres/init.sql.tmpl"

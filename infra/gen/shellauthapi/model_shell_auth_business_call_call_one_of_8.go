@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf8{}
 
 // ShellAuthBusinessCallCallOneOf8 struct for ShellAuthBusinessCallCallOneOf8
 type ShellAuthBusinessCallCallOneOf8 struct {
-	Operation string                                    `json:"operation"`
-	Input     ShellAuthInputRequestResourceDistribution `json:"input"`
+	Operation string                                `json:"operation"`
+	Input     ShellAuthInputDownloadResourceContent `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf8 ShellAuthBusinessCallCallOneOf8
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf8 ShellAuthBusinessCallCallOneOf8
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf8(operation string, input ShellAuthInputRequestResourceDistribution) *ShellAuthBusinessCallCallOneOf8 {
+func NewShellAuthBusinessCallCallOneOf8(operation string, input ShellAuthInputDownloadResourceContent) *ShellAuthBusinessCallCallOneOf8 {
 	this := ShellAuthBusinessCallCallOneOf8{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf8) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf8) GetInput() ShellAuthInputRequestResourceDistribution {
+func (o *ShellAuthBusinessCallCallOneOf8) GetInput() ShellAuthInputDownloadResourceContent {
 	if o == nil {
-		var ret ShellAuthInputRequestResourceDistribution
+		var ret ShellAuthInputDownloadResourceContent
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf8) GetInput() ShellAuthInputRequestResour
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf8) GetInputOk() (*ShellAuthInputRequestResourceDistribution, bool) {
+func (o *ShellAuthBusinessCallCallOneOf8) GetInputOk() (*ShellAuthInputDownloadResourceContent, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf8) GetInputOk() (*ShellAuthInputRequestRe
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf8) SetInput(v ShellAuthInputRequestResourceDistribution) {
+func (o *ShellAuthBusinessCallCallOneOf8) SetInput(v ShellAuthInputDownloadResourceContent) {
 	o.Input = v
 }
 

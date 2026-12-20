@@ -23,7 +23,7 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf47{}
 type ShellAuthBusinessResultOneOf47 struct {
 	RequestId string                                         `json:"requestId"`
 	Operation string                                         `json:"operation"`
-	Output    ShellAuthOutputUnifiedGovernanceArchivePackage `json:"output"`
+	Output    ShellAuthOutputUnifiedGovernancePreviewCleanup `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf47 ShellAuthBusinessResultOneOf47
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf47 ShellAuthBusinessResultOneOf47
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf47(requestId string, operation string, output ShellAuthOutputUnifiedGovernanceArchivePackage) *ShellAuthBusinessResultOneOf47 {
+func NewShellAuthBusinessResultOneOf47(requestId string, operation string, output ShellAuthOutputUnifiedGovernancePreviewCleanup) *ShellAuthBusinessResultOneOf47 {
 	this := ShellAuthBusinessResultOneOf47{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf47) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf47) GetOutput() ShellAuthOutputUnifiedGovernanceArchivePackage {
+func (o *ShellAuthBusinessResultOneOf47) GetOutput() ShellAuthOutputUnifiedGovernancePreviewCleanup {
 	if o == nil {
-		var ret ShellAuthOutputUnifiedGovernanceArchivePackage
+		var ret ShellAuthOutputUnifiedGovernancePreviewCleanup
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf47) GetOutput() ShellAuthOutputUnifiedGover
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf47) GetOutputOk() (*ShellAuthOutputUnifiedGovernanceArchivePackage, bool) {
+func (o *ShellAuthBusinessResultOneOf47) GetOutputOk() (*ShellAuthOutputUnifiedGovernancePreviewCleanup, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf47) GetOutputOk() (*ShellAuthOutputUnifiedG
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf47) SetOutput(v ShellAuthOutputUnifiedGovernanceArchivePackage) {
+func (o *ShellAuthBusinessResultOneOf47) SetOutput(v ShellAuthOutputUnifiedGovernancePreviewCleanup) {
 	o.Output = v
 }
 

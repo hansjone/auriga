@@ -9,7 +9,6 @@ function fixture(relay) {
     [
       'portal',
       'admin',
-      'instanceControl',
       'platform',
       'grpc',
       'ai',

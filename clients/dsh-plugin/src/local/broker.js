@@ -8,17 +8,14 @@ import { localFailureDiagnostic } from './diagnostic.js';
 const unavailable = (code = 'common.unavailable') =>
   Object.assign(new Error(code), { code });
 
-/** Fixed platform client. Desktop uses C's OS-authenticated IPC; managed native
- * composition supplies its file-bound state. Both validate the frozen business
- * and host DTOs from the same producer artifact.
- * @param {{ipc:any,validate:(name:string,value:any)=>any,onInvalidate?:(event:any)=>void,onChange?:(snapshot:any)=>void,signal?:AbortSignal,stateFactory?:(options:any)=>any,checkBusinessAccess?:()=>void,authWaitMs?:number,diagnostics?:ReturnType<typeof createConnectionDiagnostics>,operations?:{operation:string}[]}} options */
+/** Desktop uses authenticated IPC and the fixed business and host schemas.
+ * @param {{ipc:any,validate:(name:string,value:any)=>any,onInvalidate?:(event:any)=>void,onChange?:(snapshot:any)=>void,signal?:AbortSignal,checkBusinessAccess?:()=>void,authWaitMs?:number,diagnostics?:ReturnType<typeof createConnectionDiagnostics>,operations?:{operation:string}[]}} options */
 export async function createBroker({
   ipc,
   validate,
   onInvalidate,
   onChange,
   signal,
-  stateFactory,
   checkBusinessAccess,
   authWaitMs = 8000,
   diagnostics = createConnectionDiagnostics(),
@@ -164,26 +161,24 @@ export async function createBroker({
     for (const listener of [...changeListeners]) listener(next);
     onChange?.(next);
   };
-  const state = stateFactory
-    ? stateFactory({ onInvalidate, onChange: handleStateChange })
-    : createShellState({
-        transport,
-        onInvalidate,
-        onChange: handleStateChange,
-        diagnostics,
-        onConnection(state) {
-          const disconnected = state === 'disconnected';
-          diagnostics.record(
-            disconnected ? 'WARN' : 'INFO',
-            'broker',
-            'ipc_connection',
-            {
-              state,
-              reason: disconnected ? 'ipc_disconnected' : undefined,
-            },
-          );
+  const state = createShellState({
+    transport,
+    onInvalidate,
+    onChange: handleStateChange,
+    diagnostics,
+    onConnection(state) {
+      const disconnected = state === 'disconnected';
+      diagnostics.record(
+        disconnected ? 'WARN' : 'INFO',
+        'broker',
+        'ipc_connection',
+        {
+          state,
+          reason: disconnected ? 'ipc_disconnected' : undefined,
         },
-      });
+      );
+    },
+  });
   const stop = () => {
     if (closed) return;
     closed = true;
@@ -222,10 +217,8 @@ export async function createBroker({
     const check = state.fence();
     const sameOrTransientUnreachable = (/** @type {any} */ next) => {
       if (sameAuthenticatedIdentity(snapBefore, next))
-        return stateFactory || state.authorization?.() === anchorAuthKey;
-      return (
-        !stateFactory && sameRecoveringSession(next, anchorAuthKey, snapBefore)
-      );
+        return state.authorization?.() === anchorAuthKey;
+      return sameRecoveringSession(next, anchorAuthKey, snapBefore);
     };
     const verify = () => {
       try {
@@ -337,7 +330,6 @@ export async function createBroker({
         anchorSnap: initial,
       };
     }
-    if (stateFactory) throw unavailable('common.unauthenticated');
     const anchorSnap = lastAuthenticatedSnapshot;
     const anchorKey =
       (initial?.state === 'unreachable' ? state.authorization?.() : null) ??
@@ -404,7 +396,7 @@ export async function createBroker({
   }
   /** @type {Promise<any>|undefined} */ let activityRecovery;
   function recoverOnActivity() {
-    if (closed || stateFactory || activityRecovery) return;
+    if (closed || activityRecovery) return;
     const snap = state.current();
     const anchorKey = lastAuthenticatedKey;
     const anchorSnap = lastAuthenticatedSnapshot;
@@ -429,7 +421,7 @@ export async function createBroker({
     const s = state.current();
     if (s?.state !== 'authenticated' || closed)
       throw unavailable(
-        !stateFactory && transientRecoverable(s)
+        transientRecoverable(s)
           ? 'common.unavailable'
           : 'common.unauthenticated',
       );
@@ -523,7 +515,7 @@ export async function createBroker({
       const anchor = await waitForAuthenticated();
       const matchesAnchor = (/** @type {any} */ snap) =>
         sameAuthenticatedIdentity(anchor.anchorSnap, snap) &&
-        (stateFactory || state.authorization?.() === anchor.anchorKey);
+        state.authorization?.() === anchor.anchorKey;
       for (let attempt = 0; attempt < 2; attempt++) {
         const snapBefore = state.current();
         if (!matchesAnchor(snapBefore))
@@ -591,8 +583,7 @@ export async function createBroker({
           const cur = state.current();
           const stillSameSession =
             matchesAnchor(cur) ||
-            (!stateFactory &&
-              sameRecoveringSession(cur, anchor.anchorKey, anchor.anchorSnap));
+            sameRecoveringSession(cur, anchor.anchorKey, anchor.anchorSnap);
           if (!stillSameSession) throw error;
         }
         if (result.error)

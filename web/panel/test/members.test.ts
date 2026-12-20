@@ -65,12 +65,12 @@ describe('desktop member resources', () => {
     );
     expect(memberState(data.items[0])).toBe('applied');
   });
-  it('refuses another client row and does not invoke the port in managed mode', async () => {
+  it('refuses another client row and does not invoke the port in standalone mode', async () => {
     await expect(
       readMembers(context({ ...row, clientId: id(9) }), signal),
     ).rejects.toThrow('invalid');
     await expect(
-      readMembers({ ...context(), mode: 'managed' }, signal),
+      readMembers({ ...context(), mode: 'standalone' }, signal),
     ).rejects.toThrow('unavailable');
     await expect(
       applyMember(

@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { setTimeout, clearTimeout } from 'node:timers';
-import { surfaceHost, flush, response } from './shell-host.mjs';
+import {
+  surfaceHost,
+  flush,
+  response,
+  portalUrl,
+  portalBoot,
+} from './shell-host.mjs';
 
 // Exercise the shipped artifact and actual client adapter with contract fixtures,
 // without claiming an authorized backend or a real DSH acceptance run.
@@ -12,7 +18,7 @@ const item = {
   id: packageId,
   tenantId: '01900000-0000-7000-8000-000000000003',
   ownerId: '01900000-0000-7000-8000-000000000004',
-  name: 'Built managed plugin',
+  name: 'Built portal plugin',
   kind: 'plugin',
   revision: 1,
   enabled: true,
@@ -29,11 +35,11 @@ const version = {
     kind: 'plugin',
     name: item.name,
     version: '1.2.3',
-    description: 'Signed managed capability',
+    description: 'Signed portal capability',
     author: { displayName: 'Example author' },
     license: 'MIT',
     permissions: { tools: [], outboundHosts: [], dataAccess: [] },
-    plugin: { packageName: '@example/managed-plugin' },
+    plugin: { packageName: '@example/portal-plugin' },
   },
 };
 const installed = {
@@ -59,12 +65,12 @@ const installed = {
     installationMode: 'optional',
   },
 };
-// The bootstrap fixture supplies fetchBase='/'; the real adapter resolves the
-// panel's relative catalog channel against that same-origin host base.
-const base = '/catalog';
+// Assets and data stay under the same authorized portal mount.
+const base = new URL(portalUrl).pathname + 'auriga/resources/catalog';
 const calls = [];
 let authorizationStatus = 200;
 let legacyInventoryRequests = 0;
+let replyOwner = portalBoot().portalCatalog.ownerId;
 let installationResult = {
   status: 200,
   body: { items: [], sharedAvailable: false },
@@ -72,7 +78,9 @@ let installationResult = {
 const host = surfaceHost(
   async (url, init) => {
     const path = new URL(url).pathname;
-    if (path.endsWith('/auriga/bootstrap')) return response();
+    if (path.endsWith('/auriga/bootstrap')) return response(200, portalBoot());
+    if (path.endsWith('/auriga/uac/status')) return response(200, {});
+    if (path === base + '/local-inventory') return Response.json({ items: [] });
     if (path.endsWith('/auriga/shell/status'))
       return Response.json({
         loggedIn: true,
@@ -83,7 +91,8 @@ const host = surfaceHost(
     assert.equal(new URL(url).origin, 'https://instance.example.com');
     calls.push({ url: new URL(url), init });
     assert.equal(init.method, 'GET');
-    assert.equal(init.credentials, 'omit');
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.redirect, 'manual');
     const headers = new globalThis.Headers(init.headers);
     assert.equal(headers.has('cookie'), false);
     assert.equal(headers.has('authorization'), false);
@@ -100,14 +109,21 @@ const host = surfaceHost(
       return Response.json({ items: [version] });
     if (path === `${base}/installations`) {
       if (installationResult instanceof Error) throw installationResult;
-      return Response.json(installationResult.body, {
-        status: installationResult.status,
-      });
+      return Response.json(
+        {
+          ...installationResult.body,
+          identity: { ownerId: replyOwner, tenantId: item.tenantId },
+        },
+        {
+          status: installationResult.status,
+        },
+      );
     }
     assert.fail(`unexpected host request: ${path}`);
   },
   {
     defined: false,
+    url: portalUrl,
     locale: 'en',
     hostTheme: 'dark',
     osTheme: 'light',
@@ -142,6 +158,8 @@ try {
     CustomEvent: host.window.CustomEvent,
     ShadowRoot: host.window.ShadowRoot,
     AbortController: globalThis.AbortController,
+    AbortSignal: globalThis.AbortSignal,
+    Headers: globalThis.Headers,
     URLSearchParams: globalThis.URLSearchParams,
     setTimeout,
     clearTimeout,
@@ -156,6 +174,8 @@ try {
     panel?.shadowRoot,
     'the real shell must mount the built Custom Element',
   );
+  main.root.querySelector('#auriga-tab-market').click();
+  await flush();
   const root = panel.shadowRoot;
   const button = (label) => {
     const found = [...root.querySelectorAll('button')].find(
@@ -199,19 +219,30 @@ try {
     card.querySelector('.resource-card-footer .secondary').textContent,
     'Install',
   );
-  // Even an explicit caller override cannot switch the managed adapter to cookies.
+  const expected = portalBoot().portalCatalog;
+  for (const call of calls) {
+    const headers = new globalThis.Headers(call.init.headers);
+    assert.equal(headers.get('x-auriga-catalog-owner'), expected.ownerId);
+    assert.equal(
+      headers.get('x-auriga-catalog-generation'),
+      expected.generation,
+    );
+  }
+  // An explicit credentials override cannot widen the client channel.
   await panel.context.fetch('catalog/packages?limit=50&kind=plugin', {
     method: 'GET',
     credentials: 'include',
   });
-  assert.equal(calls.at(-1).init.credentials, 'omit');
+  assert.equal(calls.at(-1).init.credentials, 'same-origin');
 
   installationResult = {
     status: 200,
     body: { items: [installed], sharedAvailable: true },
   };
   const requestsBeforeInventory = calls.length;
-  button('My resources').click();
+  main.root.querySelector('#auriga-tab-mine').click();
+  await flush();
+  button('Refresh').click();
   await flush();
   assert.deepEqual(
     calls.slice(requestsBeforeInventory).map((call) => call.url.pathname),
@@ -256,7 +287,15 @@ try {
         .querySelector('[role="alert"]')
         .textContent.includes('Cannot reach the platform'),
     );
-    assert.equal(root.querySelectorAll('.card').length, 0);
+    assert.ok(
+      root.querySelector('[role=alert]').textContent.includes('read-only'),
+    );
+    assert.equal(root.querySelectorAll('.card').length, 1);
+    assert.ok(root.textContent.includes(item.name));
+    assert.equal(
+      root.querySelector('.card .resource-card-action:enabled'),
+      null,
+    );
   }
   installationResult = {
     status: 200,
@@ -271,37 +310,41 @@ try {
   );
   for (const [status, hint] of [
     [403, 'Your account or device is not authorized'],
-    [401, 'Platform sign-in required'],
+    [401, 'The cloud session is unavailable'],
   ]) {
     authorizationStatus = 200;
-    button('Resource market').click();
+    main.root.querySelector('#auriga-tab-market').click();
     await flush();
     button('Refresh').click();
     await flush();
     authorizationStatus = status;
     button('Refresh').click();
     await flush();
-    if (status === 401)
-      assert.ok(
-        main.root.textContent.includes(hint),
-        'the built panel must notify the real shell to request sign-in',
-      );
-    else
-      assert.ok(
-        root.querySelector('[role="alert"]').textContent.includes(hint),
-      );
+    assert.ok(root.querySelector('[role=alert]').textContent.includes(hint));
     const currentRoot =
       main.root.querySelector('auriga-team-panel')?.shadowRoot;
     assert.ok(currentRoot, 'the shell retains its mounted resource panel');
-    assert.equal(
-      currentRoot.querySelector('.resource-card'),
-      null,
-      'failed authorization clears the old resource',
+    assert.ok(
+      currentRoot
+        .querySelector('[role=alert]')
+        .textContent.includes('read-only'),
     );
-    assert.equal(currentRoot.querySelectorAll('.card').length, 0);
-    assert.ok(!currentRoot.textContent.includes(item.name));
-    assert.ok(currentRoot.textContent.includes('private-detail'));
+    assert.ok(currentRoot.textContent.includes(item.name));
+    assert.equal(
+      currentRoot.querySelector('.resource-card-action').disabled,
+      true,
+    );
   }
+  // A contradictory member is different from a temporary failure for the same member.
+  authorizationStatus = 200;
+  replyOwner = '01900000-0000-7000-8000-000000000099';
+  button('Refresh').click();
+  await flush();
+  assert.equal(root.querySelector('.resource-card'), null);
+  assert.ok(!root.textContent.includes(item.name));
+  assert.ok(
+    root.querySelector('[role=alert]').textContent.includes('cloud session'),
+  );
   assert.ok(
     calls.every((call) => call.url.pathname.startsWith(`${base}/`)),
     'the panel only uses the unified host channel',
@@ -316,7 +359,7 @@ try {
   host.dispose();
   assert.equal(host.counts.timers.size, 0);
   console.log(
-    'Built managed catalog and versions use the cookie-free client adapter; installation recovery and 401/403 failures preserve the host boundary.',
+    'Built portal catalog uses the member mount. Installation recovery and 401/403 are checked at the host boundary.',
   );
 } finally {
   main?.close();

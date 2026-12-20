@@ -37,7 +37,7 @@ func TestPublicAccessCLI(t *testing.T) {
 			if err := os.WriteFile(input, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"-access-file", input, "-edge-container", "public-test-edge", "-out", out, "-heartbeat-observer"}
+			args := []string{"-access-file", input, "-edge-container", "public-test-edge", "-out", out}
 			if output, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
 				t.Fatalf("bootstrap: %v: %s", err, output)
 			}
@@ -46,7 +46,7 @@ func TestPublicAccessCLI(t *testing.T) {
 				t.Fatalf("final file differs from validated original: %v", err)
 			}
 			cfg, err := deploymentconfig.Load(got)
-			if err != nil || cfg.Mode() != mode || cfg.InstanceControl().DnsAlias != "installation.internal" || cfg.InstanceControl().EdgeContainer != "public-test-edge" {
+			if err != nil || cfg.Mode() != mode || cfg.EdgeContainer() != "public-test-edge" {
 				t.Fatalf("final production load: %v", err)
 			}
 			env, err := os.ReadFile(filepath.Join(out, "access.env"))
@@ -62,7 +62,7 @@ func TestPublicAccessCLI(t *testing.T) {
 			}
 			// Access changes may never redirect the fixed authenticated internal hops.
 			edge, err := os.ReadFile(filepath.Join(out, "edge.config.json"))
-			if err != nil || !strings.Contains(string(edge), "https://host.docker.internal:8082") || !strings.Contains(string(edge), "host.docker.internal:9091") {
+			if err != nil || !strings.Contains(string(edge), "https://host.docker.internal:8081") || !strings.Contains(string(edge), "host.docker.internal:9091") {
 				t.Fatalf("internal hop changed: %v", err)
 			}
 			var wssConfig struct {
@@ -90,45 +90,49 @@ func TestPublicAccessCLI(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, line := range strings.Split(strings.TrimSpace(string(keys)), "\n") {
-				key, value, _ := strings.Cut(line, "=")
-				decoded, err := base64.StdEncoding.DecodeString(value)
-				if err != nil || len(decoded) != 32 {
-					t.Fatal("invalid generated compose key fixture")
-				}
-				decoded[0] ^= 1
-				different := base64.StdEncoding.EncodeToString(decoded)
-				for _, tc := range []struct {
-					name, value string
-					accepted    bool
-				}{
-					{"same", value, true}, {"different", different, false}, {"malformed", "invalid", false},
-				} {
-					t.Run("environment/"+key+"/"+tc.name, func(t *testing.T) {
-						t.Setenv(key, tc.value)
-						before := installationSnapshot(t, out)
-						output, err := exec.Command(binary, args...).CombinedOutput()
-						if (err == nil) != tc.accepted {
-							t.Fatalf("reuse accepted=%t: %v %s", tc.accepted, err, output)
-						}
-						if !tc.accepted && !strings.Contains(string(output), "compose key input differs") {
-							t.Fatalf("wrong rejection: %s", output)
-						}
-						if installationSnapshot(t, out) != before {
-							t.Fatal("environment compatibility check changed material")
-						}
-					})
-				}
+			if !bytes.HasPrefix(keys, []byte("AURIGA_IAM_ENCRYPTION_KEY=")) || bytes.Count(keys, []byte("\n")) != 1 || keys[len(keys)-1] != '\n' {
+				t.Fatal("expected a single IAM encryption key")
 			}
-			for _, failure := range []string{"observer", "access", "damaged public", "missing public", "missing private", "missing receipt", "damaged private", "old WSS receipt"} {
+			if validateComposeKeys(append(append([]byte{}, keys...), keys...)) == nil {
+				t.Fatal("unexpected additional compose keys accepted")
+			}
+			key, value, _ := strings.Cut(strings.TrimSuffix(string(keys), "\n"), "=")
+			decoded, err := base64.StdEncoding.DecodeString(value)
+			if err != nil || len(decoded) != 32 {
+				t.Fatal("invalid generated compose key fixture")
+			}
+			decoded[0] ^= 1
+			different := base64.StdEncoding.EncodeToString(decoded)
+			for _, tc := range []struct {
+				name, value string
+				accepted    bool
+			}{
+				{"same", value, true}, {"different", different, false}, {"malformed", "invalid", false},
+			} {
+				t.Run("environment/"+key+"/"+tc.name, func(t *testing.T) {
+					t.Setenv(key, tc.value)
+					before := installationSnapshot(t, out)
+					output, err := exec.Command(binary, args...).CombinedOutput()
+					if (err == nil) != tc.accepted {
+						t.Fatalf("reuse accepted=%t: %v %s", tc.accepted, err, output)
+					}
+					if !tc.accepted && !strings.Contains(string(output), "compose key input differs") {
+						t.Fatalf("wrong rejection: %s", output)
+					}
+					if installationSnapshot(t, out) != before {
+						t.Fatal("environment compatibility check changed material")
+					}
+				})
+			}
+			for _, failure := range []string{"resource route", "access", "damaged public", "missing public", "missing private", "missing receipt", "damaged private", "old WSS receipt"} {
 				t.Run("repeat rejects/"+failure, func(t *testing.T) {
 					badArgs := append([]string{}, args...)
 					changed := ""
 					var restore []byte
 					var fileMode os.FileMode
 					switch failure {
-					case "observer":
-						badArgs = badArgs[:len(badArgs)-1]
+					case "resource route":
+						badArgs = append(badArgs, "-dev-resource-route")
 					case "access":
 						bad := customAccess(mode)
 						bad.AdminOrigin.Port++
@@ -199,25 +203,17 @@ func TestPublicAccessCLI(t *testing.T) {
 		"duplicate": append(append([]byte{}, valid[:len(valid)-1]...), []byte(`,"mode":"domain"}`)...),
 	}
 	for name, mutate := range map[string]func(*deployment.Access){
-		"issuer":        func(a *deployment.Access) { a.IssuerOrigin.Port++ },
-		"port conflict": func(a *deployment.Access) { a.Listeners.Admin.Port = a.Listeners.Portal.Port },
-		"alias conflict": func(a *deployment.Access) {
-			a.InstanceControl.DnsAlias = a.PortalOrigin.Host
-			a.InstanceControl.Origin.Host = a.PortalOrigin.Host
-		},
-		"edge identity":         func(a *deployment.Access) { a.InstanceControl.EdgeContainer = "other-edge" },
+		"issuer":                func(a *deployment.Access) { a.IssuerOrigin.Port++ },
+		"port conflict":         func(a *deployment.Access) { a.Listeners.Admin.Port = a.Listeners.Portal.Port },
+		"edge identity":         func(a *deployment.Access) { a.EdgeContainer = "other-edge" },
 		"seed":                  func(a *deployment.Access) { a.TenantId = "019a0000-0000-7000-8000-000000000001" },
-		"host service conflict": func(a *deployment.Access) { a.AdminOrigin.Port = observerPort },
+		"host service conflict": func(a *deployment.Access) { a.AdminOrigin.Port = iamPort },
 		"container loopback":    func(a *deployment.Access) { a.Listeners.Portal.Address = "127.0.0.1" },
 		"https": func(a *deployment.Access) {
 			a.PortalOrigin.Scheme = "https"
 			a.IssuerOrigin.Scheme = "https"
 			a.Listeners.Portal.Tls = true
 			a.Instances.AccessInstancesSubdomain.Scheme = "https"
-		},
-		"control TLS": func(a *deployment.Access) {
-			a.Listeners.InstanceControl.Tls = true
-			a.InstanceControl.Origin.Scheme = "https"
 		},
 		"proxy": func(a *deployment.Access) {
 			a.Listeners.Portal.Tls = true
@@ -395,10 +391,6 @@ func customAccess(mode string) deployment.Access {
 	a.AdminOrigin.Port = 19084
 	a.Listeners.Portal.Port = 18080
 	a.Listeners.Admin.Port = 18084
-	a.Listeners.InstanceControl.Port = 18083
-	a.InstanceControl.DnsAlias = "installation.internal"
-	a.InstanceControl.Origin.Host = "installation.internal"
-	a.InstanceControl.Origin.Port = 18083
 	a.Instances.AccessInstancesSubdomain.Port = 19080
 	if mode == "ip" {
 		a.Mode = "ip"

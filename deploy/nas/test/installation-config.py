@@ -22,7 +22,7 @@ failed = []
 def check(ok, name):
     if not ok:
         failed.append(name)
-        print('FAIL internal_heartbeat_' + name)
+        print('FAIL installation_config_' + name)
 
 
 edge_name = 'auriga-nas-test-edge'
@@ -38,12 +38,11 @@ check('-probe-tcp' in edge.get('healthcheck', {}).get('test', []) and '-check' n
 access = json.loads((root / 'config/materials/access.json').read_text())
 check(edge.get('container_name') == edge_name, 'stable_edge_name')
 check(edge.get('labels', {}).get('auriga.role') == 'edge', 'trusted_edge_label')
-check(access['instanceControl']['edgeContainer'] == edge_name, 'matching_edge_reference')
+check(access['edgeContainer'] == edge_name, 'matching_edge_reference')
 check('agent' not in services and 'registry' not in services, 'no_host_agent_or_registry')
 check(all('AURIGA_AGENT_' not in key for svc in services.values() for key in svc.get('environment', {})), 'no_host_agent_env')
-check(access['instanceControl']['dnsAlias'] != access['portalOrigin']['host'], 'browser_alias_separation')
+check(set(access['listeners']) == {'portal', 'admin'}, 'browser_listeners_only')
 check(edge_config['accessConfigFile'] == '/etc/auriga/access.json', 'edge_shared_access')
-check(edge_config.get('instanceControlIngress') == {'denyLocalIPv4': [values['AURIGA_EDGE_LAN_IP']]}, 'kernel_local_lan_target_excluded')
 check(edge_config['iamHop']['serverName'] == 'platform' and edge_config['iamRpc']['address'] == 'platform:9091', 'dedicated_iam_hop_rpc')
 check(edge_config['iamRpc']['serviceTokenFile'] == '/run/auriga-internal/edge/service.jwt', 'continued_service_token')
 for service in ['edge', 'platform']:
@@ -131,4 +130,4 @@ check(
 )
 if failed:
     sys.exit(1)
-print('PASS internal_heartbeat_normalized_config')
+print('PASS installation_config_normalized_config')

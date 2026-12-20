@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -35,7 +34,7 @@ func TestNASCollabProjectionModes(t *testing.T) {
 			if err := networkdeploy.Generate(filepath.Join(base, "network"), networkdeploy.Options{PlatformDirectory: filepath.Join(base, "network-platform"), Root: "/etc/auriga/network", SubmitListen: "0.0.0.0:18443", BrokerHost: "0.0.0.0", BrokerURL: "tls://network-broker:14224", BrokerPort: 14224, WebsocketPort: 18444, Audience: "auriga-network", IAM: rpc, Collab: rpc, ExportServiceToken: true}); err != nil {
 				t.Fatal(err)
 			}
-			writeNASConfig(base, raw, cfg, "192.0.2.138", "192.0.2.10")
+			writeNASConfig(base, raw, cfg, "192.0.2.138")
 			if err := writeNASCollab(out, base, input, cfg, strings.Replace(cfg.PortalURL(), "http://", "https://", 1)); err != nil {
 				t.Fatal(err)
 			}
@@ -80,10 +79,6 @@ func TestNASCollabPresentationOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controlOrigin := fmt.Sprintf("https://%s:%d", cfg.InstanceControl().DnsAlias, cfg.InstanceControl().Origin.Port)
-	controlListen := fmt.Sprintf("https://%s:%d", cfg.InstanceControl().DnsAlias, cfg.Listeners().InstanceControl.Port)
-	portalListen := fmt.Sprintf("https://%s:%d", cfg.InstanceControl().DnsAlias, cfg.Listeners().Portal.Port)
-	adminListen := fmt.Sprintf("https://%s:%d", cfg.InstanceControl().DnsAlias, cfg.Listeners().Admin.Port)
 	for _, tc := range []struct {
 		origin, allowed string
 		valid           bool
@@ -93,15 +88,9 @@ func TestNASCollabPresentationOrigin(t *testing.T) {
 		{"https://portal.example.com", "", false},
 		{"https://portal.example.com", "https://other.example.com", false},
 		{"https://portal.example.com", "https://portal.example.com", true},
-		{"https://auriga-instance.internal:18446", "https://auriga-instance.internal:18446", true},
-		{"https://auriga-instance.internal:18446", "", false},
-		{"https://auriga-instance.internal", "https://auriga-instance.internal", false},
-		{"https://auriga-instance.internal:443", "https://auriga-instance.internal:443", false},
-		{"https://auriga-instance.internal:018446", "https://auriga-instance.internal:018446", false},
-		{controlOrigin, controlOrigin, false},
-		{controlListen, controlListen, false},
-		{portalListen, portalListen, false},
-		{adminListen, adminListen, false},
+		{"https://portal.example.com:18446", "https://portal.example.com:18446", true},
+		{"https://portal.example.com:18446", "", false},
+		{"https://portal.example.com:018446", "https://portal.example.com:018446", false},
 		{"https://portal.example.com/path", "https://portal.example.com/path", false},
 		{"https://alice@portal.example.com", "https://alice@portal.example.com", false},
 		{"https://portal.example.com:70000", "https://portal.example.com:70000", false},

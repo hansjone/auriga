@@ -1,8 +1,7 @@
 # 通用部署的域名与纯 IP 入口契约
 
-状态：IP0 的配置/接口设计；IP1–IP3 尚须实现及验收。`access.schema.json` 是安装者受信输入的正式结构，
-不是现有 edge、IAM、agent 已能读取它的声明。NAS 只是公众部署流程的一个真实验收环境；公开安装不能依赖现场手改、
-私有地址、hosts 文件、伪 DNS 或额外 IP。ADR0022 补充 ADR0020/0021，既有内部 JWT、mTLS、实例门锁保持原约束。
+安装时提供符合 `access.schema.json` 的入口配置。Compose 和 NAS 引导程序在生成部署材料前校验它，网关和平台读取同一份配置。
+首次安装使用新的目录和身份材料。DSH 由独立工具登记，平台安装不创建客户端。
 
 ## 配置与启动语义
 
@@ -15,8 +14,7 @@
 
 Origin 采用 `{scheme, host, port}`，避免把 userinfo/路径/查询混入配置。port 永远是有效整数端口；
 序列化 `http:80`、`https:443` 时省略端口，其他端口保留，例如 `http://192.0.2.10:8080`。
-issuer 序列化为门户 Origin，不加尾斜杠，不随请求或管理入口改变。现有部署若已使用其他 issuer，应显式迁移，
-不能在请求间同时猜测多个 issuer。访问令牌 `tid`、ctx、aud 规则不变；入口的 portal/admin audience 不是客户端可选字段。
+issuer 固定为门户 Origin，不加尾斜杠。租户和会话受众由安装配置与入口共同决定。
 
 Ajv 校结构、IPv4/DNS 格式、枚举、类型、范围、mode 与实例模式配对、保留字段。**启动验证器还必须**：
 
@@ -31,23 +29,16 @@ Ajv 校结构、IPv4/DNS 格式、枚举、类型、范围、mode 与实例模�
    **不能双向检查任意域名后缀就拒绝**：parentDomain位于门户域名之下是正常配置，如上述两组正例；
    共享站点或父子域不等于同Origin，仍按完整scheme/host/有效port隔离、校验Origin和host-only cookie。
    上述保留命名空间检查只按固定host→parentDomain方向执行；nonce cookie的覆盖范围仍须单独正确生成/验证，不能以此重新禁止所有合法嵌套。
-3. 三种 listener 角色有独立本地 socket；地址含通配绑定时也不能出现端口冲突或被另一角色匹配。
+3. 门户和管理台各有独立的监听地址与端口。禁止两个监听重叠，包括通配地址占用相同端口的情况。
    direct 时 portal/admin listener 的 TLS 与相应 scheme 一致；允许 NAT 端口映射，所以内外端口不必相同。
    trusted_proxy 时 portal/admin listener 必须 TLS+mTLS，实际 TCP 对端在规范 CIDR 白名单且证书匹配安装的代理身份。
    CIDR 需要真实解析、检查网络边界、排除 /0，不用字符串 pattern 代替；证书文件沿用既有 PKI 配置，不在此存秘密。
 4. 出现任何浏览器 HTTP Origin（含 domain 实例）必须显式 `insecureHttpAcknowledged=true`；HTTPS 不因为该值开启降级。
    不从域名故障、TLS 失败或请求头自动切换到 IP/HTTP；访问未配置 scheme 失败，不先携带凭据重定向。
-5. `instanceControl.origin.host` 必须等于 `dnsAlias`，端口/TLS 与 instanceControl listener 一致。
-   alias 是 Docker 内置 DNS 名，必须是规范 DNS、不能是 IP；不能与任一浏览器 host/实例 parent 冲突。
-   edgeContainer 必须对应安装时固定受信 edge 容器身份，再按现有标签、网络归属和 alias 复查，不能只信容器名字。
-   runtime 现有“Docker alias 不得为 IP”的校验保留。内部 URL 由这份配置序列化，不能复用 browser Origin。
-6. 安装生成的浏览器 allowedOrigin/trustedHosts 仅含相应门户/实例的精确 scheme、host、有效端口。
-   IP 模式不允许无端口 IP 表示任意端口，不含管理端口、内部 alias 或通配符；实例 profile、心跳和请求不能覆盖。
-   domain 模式继续按已验证实例 ID 派生子域。现插件配置尚缺 scheme 绑定接线，IP2 必须先补契约/实现，不能删 fence。
+5. 顶层 `edgeContainer` 是非空的容器名。Compose 要求它等于项目名加 `-edge`，NAS 测试安装要求 `auriga-nas-test-edge`。安装工具核对它与部署项目的关系。
+6. 浏览器来源匹配完整的协议、主机和有效端口。仅允许门户访问客户端入口，不能用通配域名或管理端口替代。
 
-这些跨字段/URL/CIDR规则是启动失败条件。IP1a 已提供下述 Go 生产加载器及实际负例回归；
-edge/IAM/agent 尚未装配消费，不能把配置加载成功当作浏览器或服务入口已实现。
-内部 API 的错误/权限沿用 common/IAM/workspace 单一来源；无效配置在启动前报具体字段并退出，不发明运行时权限键。
+Go 和 Java 加载器负责结构和跨字段校验。端口占用、证书身份和租户归属还需要启动及实际访问检查。
 
 ### 生成与 Go 加载入口（IP1a）
 
@@ -66,13 +57,12 @@ tenant UUID 统一小写，Origin 默认端口省略，其余有效端口保留�
 
 `Config` 私有持有生成模型，只有加载成功才 `Valid()==true`；零值无效。
 `TenantID`、`Mode`、`PortalOrigin`/`AdminOrigin`、`PortalURL`/`AdminURL`、`Issuer`、`Listeners`、
-`InstanceControl`、`IngressKind`、`ProxyPeerCIDRs`、`InstanceParentDomain` 按值或副本返回，不能修改已校验身份。
+`EdgeContainer`、`IngressKind`、`ProxyPeerCIDRs`、`InstanceParentDomain` 按值或副本返回。
 失败返回 `ValidationError`，`Code()` 为既有 `common.validation_failed`，`Field` 为 JSON Pointer，错误文本不回显配置值。
 
 从 `infra/gen` 执行 `go test ./deploymentconfig`，实际覆盖四份原始正例、32项结构负例、12项启动语义负例及歧义/冲突回归；
 12项启动负例须先通过完整结构验证，再由相应语义字段报错。合法父子域正例仍须加载成功。
-本地加载不证明 IAM 实际租户存在、代理证书身份/TCP 对端匹配、edge 容器身份及网络归属/成员，
-这些安装装配与运行时核验仍须由后续消费者完成；尚未接 HTTP listener、会话或 CSRF，不能据此宣称纯 IP 浏览器可用。
+实际安装还须核对租户、代理证书身份及 TCP 对端，分别验证浏览器登录、会话与 CSRF。
 
 ### Java 生成与生产加载入口（JC1）
 
@@ -90,8 +80,8 @@ ICU4J 78.3 的 Unicode 17 UTS46 非转换处理启用 STD3、Bidi 与 ContextJ �
 仅接受已经规范化的 ASCII A-label，不把宽容修复的结果当配置；保留合法嵌套父子域及有向实例命名空间规则。
 
 `tenantId()`、`mode()`、`portalUrl()`、`adminUrl()`、`issuer()`、`ingressKind()`、
-`instanceParentDomain()` 返回字符串；`portalOrigin()`/`adminOrigin()`、`listeners()`、
-`instanceControl()` 返回相应生成类型的深副本；`proxyPeerCidrs()` 返回不可变字符串列表。
+`instanceParentDomain()` 和 `edgeContainer()` 返回字符串。
+`portalOrigin()`、`adminOrigin()` 和 `listeners()` 返回深副本，`proxyPeerCidrs()` 返回不可变字符串列表。
 消费者不能通过修改返回模型或列表破坏已验配置。失败抛 `ValidationException`，
 `code()` 固定为 `common.validation_failed`、`field()` 为 JSON Pointer，错误文本不回显配置值。
 加载器不依赖 common，也不接受客户端指定 tenant、audience 或另一份 schema。
@@ -203,44 +193,13 @@ domain模式保留既有各自host上的CSRF cookie；调用本操作返回403�
 门户和管理台可同时建立，各自完成/取消/登出不清另一入口cookie。事务cookie出错仍404且不泄露是否存在。
 link/stepup原session也按相同audience绑定。OAuth等回调即使共享同一cookie host也必须核事务audience，不按先找到的cookie选角色。
 
-## 实例 path 模式与内部控制入口
+## 云端客户端的实际访问路径
 
-IP浏览器实例 mount 为 `/i/<规范UUIDv7>/`。`/open/<id>`维持主人/portal session检查，票据60秒一次性并绑定sid、instance、nonce、
-目标规范Origin及mount；只允许跳 `/i/<id>/_auriga/ticket?t=...`。兑票成功302到**该实例**`/i/<id>/`。
-无尾斜杠根先规范化到有尾斜杠，不接受客户端回跳URL；票据查询不进上游/日志，消费后地址栏清除。
-同浏览器A/B用同名但各自Path=`/i/<id>/`的cookie：HTTP `auriga_inst`，HTTPS `__Secure-auriga_inst`，
-HttpOnly、SameSite=Lax、无Domain；不使用要求Path=/的`__Host-`。edge按已验证mount取cookie并核sid/instance/nonce，重复歧义cookie拒绝。
-Path只防正常浏览器选择覆盖，**不是同源恶意实例安全隔离**。domain保持`__Host-auriga_inst`、Path=/和每实例独立host。
+管理员在管理台打开维护会话。门户用户从当前账号的获权列表选择客户端，包括个人独享和团队共享。即便账号拥有管理权限，门户也只能打开成员会话。
 
-前缀代理仅剥一次规范mount，DSH看到`/`、`/assets/...`、`/api/...`，内部节点ingress控制前缀只出现一次。
-query/body/WS帧保持，拒绝编码斜杠/反斜杠、双重编码、点段穿越和路径归一化分歧；不以全局SPA fallback覆盖平台API。
-所有请求到实例前剥离Auriga全部cookie（含session、CSRF、旧/新login_tx、instance以及`__Host-`/`__Secure-`变体），
-Authorization、CSRF/bootstrap及可伪造内部身份/代理头；只加已有签名身份头。实例Set-Cookie不得设置任何Auriga保留名，
-保留名按去掉安全前缀后的`auriga_`前缀（防大小写变体）统一判定；不是只维护一个不完整的名字列表。
+- 域名模式由门户监听器接收实例子域名请求。独立的浏览器来源有助于隔离不同客户端。
+- IP 模式使用门户下的 `/i/<路由>/`，与门户同源，适用于互信团队。实例 Cookie 按访问路径隔离。
+- 两种模式都通过安装端配置和已登记客户端解析目标。浏览器按接口返回的 `exchangeUrl` 提交短期票据，不将票据写入 URL。
+- 网关会核对当前访问授权与会话。成员被移除后，已有访问链接失效，撤销后重授也要从门户重新进入。
 
-非Auriga上游cookie只接受无Domain的host-only cookie；Path=/重写到mount，规范子Path拼mount，缺Path按上游请求默认路径再映射。
-拒绝编码歧义/越界Path和无法保持前缀语义的`__Host-`上游cookie；保留HttpOnly/SameSite，Secure不得在HTTP上静默降级。
-实例响应的Clear-Site-Data剥离，Service-Worker-Allowed不得超过mount；重定向Location只允许映射后的本实例mount，
-无法安全映射的重定向失败，不重写任意HTML绝对URL。路径兼容不佳的插件应明确不支持，不能放开平台根路径。
-IP同源代码仍能主动调用门户API、读门户CSRF或干扰同源存储；安装提示不能把这些规则包装成不可信代码沙箱。
-
-内部alias仅接 `GET /api/workspace/v1/instance/self` 和 `POST /api/workspace/v1/instance/heartbeat`，
-精确方法/规范路径、无重定向；所有静态、IAM/OAuth、admin、open/i以及其它API均404 `common.not_found`。
-只消费`Authorization:Bearer ait_...`并由workspace核真实token hash、吊销、tenant/instance；前缀匹配不代表已认证。
-缺失/错误/过期/吊销令牌及user/admin/device/service JWT、只有cookie一律401 `common.unauthenticated`。
-alias不是秘密，即使外部伪Host也没有门户audience或额外路由。剥全部cookie和自报身份头，不进行cookie换JWT。
-agent只把受信edge以alias接入归属明确的internal=true单实例bridge，精确两成员；不让实例进组件控制网、PG/NATS、
-不挂Docker socket/控制证书，不借公网/VPS回流。内部issuer/浏览器Origin始终不变。现AURIGA_AGENT_INSTANCE_PLATFORM_URL
-后续应仅生成这个内部URL，另由受信browser Origin配置renderer，不能继续一字段双用。
-
-## 后续双模式验收矩阵
-
-| 负责 | 正向 | 必须拒绝/保持 |
-|---|---|---|
-| IP1 edge/IAM | 真实IPv4门户/管理台口令+TOTP、刷新、同浏览器双会话并存/分别登出；多tab登记/相同token重试/并发提交 | 错listener/authority/scheme/Origin、缺/多个Origin、伪代理头、32条满额、到期/吊销与登记竞态、实例脚本读管理JSON/管理写 |
-| IP2 ticket/renderer/plugin | 同浏览器A/B页面、相对资产、上传下载、双向WS；精确trustedOrigin；真实self/持续心跳；重启恢复 | 错nonce/跨用户实例/超时/重放、路径穿越；删A门户session使原A WS断且重连401，B独立session继续；上游实际无Auriga凭据 |
-| IP3公开安装/浏览器 | 干净环境按公开参数完成domain和纯IP全链；实际cookie端口行为及DNS bridge两成员/alias、网络隔离证据 | 不用伪Host/hosts/health200代替；内部alias其它API/JWT/cookie拒绝，不能直达控制网或其它实例；domain原分源等价回归 |
-
-每种模式都须覆盖真实浏览器地址、登录/刷新/会话、HTTP/WS与撤销，不用本次Schema/纯函数通过替代。
-HTTP纯IP首次验收仅口令/TOTP；Passkey/WebAuthn受secure context和RP ID约束，本模式首批明确不支持，
-不能把输入IP填成域名RP ID宣称通过。HTTPS IP也不自动解锁Passkey，OIDC第三方provider是否接受IP/HTTP回调需逐provider实际验收。
+安装后分别验证门户和管理台的登录、刷新、票据交换及 WebSocket，检查越权链接和撤销行为。HTTP 纯 IP 登录先用口令和 TOTP。Passkey 对安全上下文和 RP ID 有额外要求，使用外部身份提供商时还要核对回调地址。

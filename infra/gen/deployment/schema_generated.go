@@ -39,12 +39,9 @@ func AccessSchemaJSON() string {
         },
         "admin": {
           "$ref": "#/$defs/Listener"
-        },
-        "instanceControl": {
-          "$ref": "#/$defs/Listener"
         }
       },
-      "required": ["portal", "admin", "instanceControl"],
+      "required": ["portal", "admin"],
       "additionalProperties": false
     },
     "ingress": {
@@ -128,36 +125,11 @@ func AccessSchemaJSON() string {
         }
       ]
     },
-    "instanceControl": {
-      "type": "object",
-      "properties": {
-        "dnsAlias": {
-          "$ref": "#/$defs/DnsName"
-        },
-        "origin": {
-          "allOf": [
-            {
-              "$ref": "#/$defs/Origin"
-            },
-            {
-              "properties": {
-                "host": {
-                  "$ref": "#/$defs/DnsName"
-                }
-              },
-              "type": "object"
-            }
-          ]
-        },
-        "edgeContainer": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
-        }
-      },
-      "required": ["dnsAlias", "origin", "edgeContainer"],
-      "additionalProperties": false
+    "edgeContainer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"
     }
   },
   "required": [
@@ -171,7 +143,7 @@ func AccessSchemaJSON() string {
     "listeners",
     "ingress",
     "instances",
-    "instanceControl"
+    "edgeContainer"
   ],
   "additionalProperties": false,
   "allOf": [

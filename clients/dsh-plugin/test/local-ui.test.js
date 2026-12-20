@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 async function fixture(run) {
   const root = await mkdtemp(join(tmpdir(), 'auriga-local-surface-'));
   try {
-    await mkdir(join(root, 'src/managed'), { recursive: true });
+    await mkdir(join(root, 'src'), { recursive: true });
     await mkdir(join(root, 'ui'));
     await writeFile(
       join(root, 'package.json'),
@@ -20,8 +20,8 @@ async function fixture(run) {
       await readFile(new URL('../src/local-ui.js', import.meta.url)),
     );
     await writeFile(
-      join(root, 'src/managed/protocol.js'),
-      await readFile(new URL('../src/managed/protocol.js', import.meta.url)),
+      join(root, 'src/protocol.js'),
+      await readFile(new URL('../src/protocol.js', import.meta.url)),
     );
     const source = 'export const packaged = true;';
     const integrity =

@@ -76,8 +76,10 @@ export async function awaitBrokerHandshake(client) {
 
 /** Verify all artifact bytes before importing executable code or starting helper.
  * @param {string} directory
- * @param {'desktop'|'managed'|'managed-linux'|'desktop-linux'} target */
+ * @param {'desktop'|'desktop-linux'} target */
 export async function verifyBrokerPackage(directory, target = 'desktop') {
+  if (target !== 'desktop' && target !== 'desktop-linux')
+    throw new Error('broker target invalid');
   const dirStat = await lstat(directory);
   if (dirStat.isSymbolicLink()) throw new Error('broker linked path rejected');
   const base = await realpath(directory);
@@ -85,20 +87,14 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
   const manifestStat = await lstat(manifestPath);
   if (manifestStat.isSymbolicLink())
     throw new Error('broker linked manifest rejected');
-  const cacheable = target === 'desktop' || target === 'desktop-linux';
   const cacheKey = `${target}:${base}:${dirStat.mtimeMs}:${manifestStat.mtimeMs}:${manifestStat.size}`;
-  if (cacheable) {
-    const cached = verifiedBrokerPackages.get(cacheKey);
-    if (cached) return cached;
-  }
+  const cached = verifiedBrokerPackages.get(cacheKey);
+  if (cached) return cached;
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  const managedLinux = manifest?.target === 'managed-linux';
   const desktopLinux = manifest?.target === 'desktop-linux';
   if (
     manifest?.version !== 1 ||
-    (manifest.target !== undefined && !managedLinux && !desktopLinux) ||
-    (target === 'desktop' && managedLinux) ||
-    (target === 'managed-linux' && !managedLinux) ||
+    (manifest.target !== undefined && !desktopLinux) ||
     (target === 'desktop-linux' && !desktopLinux) ||
     !Array.isArray(manifest.files) ||
     manifest.files.length > 10000
@@ -175,9 +171,7 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
   const required = ['schema.mjs'];
   if (desktopLinux)
     required.push('ipc.mjs', 'linux/ipc-server.mjs', 'linux/peercred');
-  else if (!managedLinux) required.push('ipc.mjs', 'windows/shell-helper.exe');
-  else if ([...seen].some((name) => name.startsWith('windows/')))
-    throw new Error('broker managed-linux contains desktop helper files');
+  else required.push('ipc.mjs', 'windows/shell-helper.exe');
   if (desktopLinux && [...seen].some((name) => name.startsWith('windows/')))
     throw new Error('broker desktop-linux contains windows helper files');
   if (target !== 'desktop')
@@ -201,8 +195,6 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
         'plugin/shell-auth-control',
         'plugin/shell-business',
         'plugin/local-login',
-        'plugin/managed-device',
-        'plugin/managed-model',
         'network/register-result',
         'network/address',
         'network/envelope',
@@ -224,7 +216,7 @@ export async function verifyBrokerPackage(directory, target = 'desktop') {
   for (const name of required)
     if (!seen.has(name)) throw new Error('broker incomplete');
   const verified = { base, manifest };
-  if (cacheable) verifiedBrokerPackages.set(cacheKey, verified);
+  verifiedBrokerPackages.set(cacheKey, verified);
   return verified;
 }
 

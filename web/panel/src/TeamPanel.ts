@@ -77,9 +77,7 @@ export class AurigaTeamPanel extends HTMLElement {
       previous.mode !== value?.mode ||
       previous.protocol !== value?.protocol ||
       previous.catalogSession !== value?.catalogSession ||
-      (!value?.catalogSession && previous.fetch !== value?.fetch) ||
-      JSON.stringify(previous.resourceIdentity) !==
-        JSON.stringify(value?.resourceIdentity);
+      (!value?.catalogSession && previous.fetch !== value?.fetch);
     const presentationChanged =
       previous?.locale !== value?.locale || previous?.theme !== value?.theme;
     const accessChanged =
@@ -182,9 +180,7 @@ export class AurigaTeamPanel extends HTMLElement {
         'p',
         this.#value?.protocol !== undefined && this.#value.protocol !== 1
           ? text.protocol
-          : this.#value?.mode === 'managed'
-            ? text.managed
-            : text.disconnected,
+          : text.disconnected,
         'notice',
       );
       notice.setAttribute('role', 'status');

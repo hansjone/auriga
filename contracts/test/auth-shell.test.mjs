@@ -57,18 +57,25 @@ const operations = JSON.parse(
   read('plugin/shell-business-operations.json'),
 ).operations;
 
-test('portal-only placement market operations never become device ShellAuth calls', () => {
-  const spec = JSON.parse(read('openapi/resource.yaml'));
-  const route =
-    '/api/resource/v1/catalog/placements/{placementId}/installations';
-  for (const op of Object.values(spec.paths[route])) {
-    assert.deepEqual(op['x-auth-context'], ['portal']);
-    assert(!operations.some((value) => value.operation === op.operationId));
-    assert(
-      !Object.keys(
-        JSON.parse(read('plugin/shell-business.schema.json')).$defs,
-      ).some((name) => name.includes(op.operationId)),
-    );
+test('retired placement and distribution operations stay out of ShellAuth', () => {
+  const api = JSON.parse(read('openapi/resource.yaml'));
+  assert(
+    !api.paths[
+      '/api/resource/v1/catalog/placements/{placementId}/installations'
+    ],
+  );
+  const schemas = Object.keys(
+    JSON.parse(read('plugin/shell-business.schema.json')).$defs,
+  );
+  for (const name of [
+    'UnifiedListPlacementInstallations',
+    'UnifiedSelectPlacementInstallations',
+    'requestResourceDistribution',
+    'getResourceDistribution',
+    'UnifiedCreateDistribution',
+  ]) {
+    assert(!operations.some((value) => value.operation === name));
+    assert(!schemas.some((key) => key.includes(name)));
   }
 });
 
@@ -92,7 +99,7 @@ test('projection rejects malformed explicit authentication contexts without rewr
         const value = original.call(this, path, ...options);
         if (String(path).replaceAll('\\\\', '/').endsWith('/contracts/openapi/resource.yaml')) {
           const spec = JSON.parse(String(value));
-          spec.paths['/api/resource/v1/catalog/placements/{placementId}/installations'].get['x-auth-context'] = ${JSON.stringify(invalid)};
+          spec.paths['/api/resource/v1/packages'].get['x-auth-context'] = ${JSON.stringify(invalid)};
           return JSON.stringify(spec);
         }
         return value;
@@ -108,10 +115,7 @@ test('projection rejects malformed explicit authentication contexts without rewr
       { encoding: 'utf8' },
     );
     assert.notEqual(result.status, 0);
-    assert.match(
-      result.stderr,
-      /Invalid x-auth-context: UnifiedListPlacementInstallations/,
-    );
+    assert.match(result.stderr, /Invalid x-auth-context: listResourcePackages/);
   }
 });
 
@@ -217,7 +221,6 @@ test('AUTH-K fixed operation projection stays current and covers all platform fa
     'UnifiedUploadResourceVersion',
     'UnifiedDownloadArtifact',
     'listMemberResourceInstallations',
-    'requestResourceDistribution',
     'listAiModels',
     'createAiChatCompletion',
     'network_open',
@@ -1478,7 +1481,9 @@ test('retired dedicated and shared transports have no channel exclusions', () =>
     'shared-browser/bootstrap.js',
     'dedicated/bootstrap.js',
   ]) {
-    assert(!inventory.retainedChannels.some((channel) => channel.file === file));
+    assert(
+      !inventory.retainedChannels.some((channel) => channel.file === file),
+    );
     for (const source of [
       "import http from 'node:http'",
       'fetcher(url)',
@@ -1491,13 +1496,15 @@ test('retired dedicated and shared transports have no channel exclusions', () =>
   }
 });
 
-test('K2 broker migration preserves actual documented local, managed and personal channels', () => {
+test('the broker inventory retains local and personal channels without the old instance host', () => {
   const inventory = JSON.parse(read('plugin/shell-auth-call-sites.json'));
   const sources = readPluginSources();
+  assert.equal(
+    inventory.retainedChannels.some(({ file }) => file.startsWith('managed/')),
+    false,
+  );
   for (const file of [
-    'managed/heartbeat.js',
-    'managed/host-auth.js',
-    'managed/keys.js',
+    'browser-origin.js',
     'identity/oidc-http.js',
     'local/host.js',
     'client.js',
@@ -1559,18 +1566,18 @@ test('K2 broker migration preserves actual documented local, managed and persona
       /direct/,
       source,
     );
-  // 白名单不是整文件豁免：心跳文件不能新增成员API，也不能新增其它传输。
+  // 来源校验只能用 isIP，不能访问平台或新增传输。
   assert.throws(
     () =>
       checkPlatformMigration(broker, operations, {
-        'managed/heartbeat.js': "fetch('/api/iam/v1/me')",
+        'browser-origin.js': "fetch('/api/iam/v1/me')",
       }),
     /direct platform route/,
   );
   assert.throws(
     () =>
       checkPlatformMigration(broker, operations, {
-        'managed/heartbeat.js': 'new WebSocket(url)',
+        'browser-origin.js': 'new WebSocket(url)',
       }),
     /direct transport/,
   );

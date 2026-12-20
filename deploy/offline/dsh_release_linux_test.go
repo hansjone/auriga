@@ -125,34 +125,43 @@ func TestDSHReleaseRejectsUnsafePaths(t *testing.T) {
 	}
 }
 
-func TestDSHLegacyUpgrade(t *testing.T) {
-	data := filepath.Join(dshTestRoot(t), "cloud")
-	release := filepath.Join(data, "access", dshTestID, "release.json")
-	f := newDSHFixture(t, dshTestID)
-	f.cloudMust(data, "deploy", dshTestOld)
-	// 模拟旧 CLI 的登记、容器和目录布局，旧格式从未有过公钥挂载。
-	f.environment, f.mounts = nil, nil
-	if err := os.Remove(release); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(data, ".auriga-dsh", "edge")); err != nil {
-		t.Fatal(err)
-	}
-	f.cloudMust(data, "stop", "")
-	f.cloudMust(data, "start", "")
-	f.cloudMust(data, "restart", "")
-	f.cloudMust(data, "deploy", dshTestOld)
-	if _, err := os.Lstat(release); !os.IsNotExist(err) || len(f.environment) != 2 || len(f.mounts) != 2 {
-		t.Fatal("未显式升级就改动旧实例接入方式")
-	}
-	count := len(f.upImages)
-	f.cloudMust(data, "upgrade", dshTestOld)
-	if len(f.upImages) != count+1 || !f.forceRecreate || len(f.mounts) != 3 {
-		t.Fatal("同镜像显式 upgrade 未重建旧实例以补齐挂载")
-	}
-	dshTestRelease(t, data, dshTestOld)
-	f.cloudMust(data, "upgrade", dshTestOld)
-	if len(f.upImages) != count+1 {
-		t.Fatal("对已接入的相同健康镜像重复重建")
+func TestDSHMissingReleaseUsesCloudSpec(t *testing.T) {
+	for _, action := range []string{"deploy", "start", "restart", "upgrade"} {
+		t.Run(action, func(t *testing.T) {
+			data := filepath.Join(dshTestRoot(t), "cloud")
+			release := filepath.Join(data, "access", dshTestID, "release.json")
+			f := newDSHFixture(t, dshTestID)
+			f.cloudMust(data, "deploy", dshTestOld)
+			old := dshTestRelease(t, data, dshTestOld)
+			if err := os.Remove(release); err != nil {
+				t.Fatal(err)
+			}
+			// 登记已确认，原容器丢失。错误挂载不能触发版本发布。
+			f.runningImage = ""
+			f.omitEdge = true
+			image := ""
+			if action == "deploy" || action == "upgrade" {
+				image = dshTestOld
+			}
+			if err := f.cloudCall(data, action, image); err == nil {
+				t.Fatal("缺少只读公钥目录仍确认成功")
+			}
+			if _, err := os.Lstat(release); !os.IsNotExist(err) {
+				t.Fatal("错误挂载被发布")
+			}
+			f.omitEdge = false
+			count := len(f.upImages)
+			f.cloudMust(data, action, image)
+			if len(f.upImages) != count+1 || !f.forceRecreate || len(f.mounts) != 3 || len(f.environment) != 4 {
+				t.Fatal("未按统一挂载和身份重建")
+			}
+			if !bytes.Equal(old, dshTestRelease(t, data, dshTestOld)) {
+				t.Fatal("恢复过程中部署身份或镜像变化")
+			}
+			f.cloudMust(data, "upgrade", dshTestOld)
+			if len(f.upImages) != count+1 {
+				t.Fatal("同一健康镜像被重复重建")
+			}
+		})
 	}
 }

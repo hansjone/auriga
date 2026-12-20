@@ -113,10 +113,6 @@ const messages = {
     verifyPlatform: '完成平台验证',
     retryConnect: '重试连接',
     loginEntryUnavailable: '登录弹层暂未就绪，请稍后重试。',
-    managed: '系统托管',
-    managedExpired: '实例会话已失效，请从门户重新进入',
-    managedVerifying: '正在验证实例会话',
-    memberLoading: '正在读取成员资料',
     networkTitle: '消息网络',
     controlFile: '公有控制包',
     controlImport: '导入',
@@ -138,7 +134,6 @@ const messages = {
     model: '模型',
     modelReady: '中转站可用',
     modelMissing: '中转站未就绪',
-    modelManual: '在原生模型设置中获取并保存目录',
     refresh: '刷新状态',
     diagnostics: '诊断',
     protocol: '协议版本',
@@ -146,7 +141,6 @@ const messages = {
     source: '界面来源',
     endpoint: 'DSH 系统地址（URL）',
     directoryProfile: '网络名片',
-    directoryProfileHint: '总部名片会同步到组织目录，供有权限的成员查找。',
     personalCard: '名片使用当前登录账号和设备的信息，个人资料不可在此修改。',
     defaultChoice: '使用客户端默认值',
     missingChoice: '已不可用，请重新选择',
@@ -154,9 +148,6 @@ const messages = {
     directoryId: '展示 ID',
     deviceLabel: '设备名称',
     directoryName: '显示姓名',
-    directoryDepartment: '部门标签',
-    directoryClient: '客户端标签',
-    directoryDescription: '用途描述',
     agentCapabilities: '擅长领域（可选）',
     agentCapabilitiesHint:
       '例如 Windows 测试、日志分析。仅向委派方发送，不发布到组织目录。',
@@ -164,9 +155,6 @@ const messages = {
     networkDefaultsHint:
       '仅用于首次联系时自动创建的新对话。所选模型不可用时，使用客户端默认模型。',
     networkPreset: '预设',
-    networkPinned: '首联使用下方预设。工作区和模型由独享宿主固定。',
-    pinnedWorkspace: '当前独享工作区',
-    pinnedModel: '宿主默认模型',
     networkWorkspace: '工作区',
     networkModel: '模型',
     networkSave: '保存消息网络设置',
@@ -177,9 +165,7 @@ const messages = {
     networkAutomatic: '登录平台后自动入网',
     networkVerified: '平台核验身份',
     networkClientType: '部署类型',
-    networkDedicated: '独享客户端',
     networkLocal: '本地客户端',
-    networkManaged: '平台托管',
     networkReceive: '接收网络消息',
     networkReceiveHint:
       '从仅收消息的旧版升级后需重新开启一次。组织内有权联系你的 Agent 可委派任务和追问。本机将按预设、工作区、模型及现有工具权限自动执行远程任务，并将结果返回给发起方。关闭后停止接收新任务和追问。',
@@ -386,10 +372,6 @@ const messages = {
     retryConnect: 'Retry connection',
     loginEntryUnavailable:
       'Sign-in overlay is not ready. Please try again shortly.',
-    managed: 'System managed',
-    managedExpired: 'Instance session has expired. Re-enter from the portal.',
-    managedVerifying: 'Verifying instance session',
-    memberLoading: 'Loading member profile',
     networkTitle: 'Message network',
     controlFile: 'Public control package',
     controlImport: 'Import',
@@ -411,7 +393,6 @@ const messages = {
     joining: 'Connecting',
     model: 'Models',
     modelReady: 'Relay available',
-    modelManual: 'Fetch and save the catalog in native Models settings',
     modelMissing: 'Relay not ready',
     refresh: 'Refresh status',
     diagnostics: 'Diagnostics',
@@ -420,8 +401,6 @@ const messages = {
     source: 'UI source',
     endpoint: 'DSH system URL',
     directoryProfile: 'Network profile',
-    directoryProfileHint:
-      'The headquarters profile is published to authorized directory readers.',
     personalCard:
       'Your profile follows the signed-in account and device. Personal details are read-only.',
     defaultChoice: 'Use client default',
@@ -430,9 +409,6 @@ const messages = {
     directoryId: 'Public ID',
     deviceLabel: 'Device name',
     directoryName: 'Display name',
-    directoryDepartment: 'Department label',
-    directoryClient: 'Client label',
-    directoryDescription: 'Description',
     agentCapabilities: 'Capabilities (optional)',
     agentCapabilitiesHint:
       'For example, Windows testing or log analysis. Shared only with the delegating agent, outside the organization directory.',
@@ -440,10 +416,6 @@ const messages = {
     networkDefaultsHint:
       'Applies only to first-contact conversations. If the selected model is unavailable, the client default is used.',
     networkPreset: 'Preset',
-    networkPinned:
-      'First contact uses the preset below. The dedicated host selects the workspace and model.',
-    pinnedWorkspace: 'Current dedicated workspace',
-    pinnedModel: 'Host default model',
     networkWorkspace: 'Workspace',
     networkModel: 'Model',
     networkSave: 'Save network settings',
@@ -455,9 +427,7 @@ const messages = {
     networkAutomatic: 'Joins automatically after platform sign-in',
     networkVerified: 'Verified platform identity',
     networkClientType: 'Deployment type',
-    networkDedicated: 'Dedicated client',
     networkLocal: 'Local client',
-    networkManaged: 'Platform managed',
     networkReceive: 'Receive network messages',
     networkReceiveHint:
       'If upgrading from a messaging-only version, turn this on again to accept remote tasks. Authorized agents in your organization can delegate tasks and follow up. This host runs them automatically using its preset, workspace, model and existing tool permissions, then returns results to the sender. Turn off to stop receiving new tasks and follow-ups.',
@@ -556,7 +526,7 @@ const messages = {
   },
 };
 
-/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void,beginShellSignOut?:()=>()=>void,useLocalStatus?:(path:string,interval:number,enabled:boolean)=>[any,()=>Promise<any>,(value:any)=>void,string|undefined],dedicatedClient?:boolean}} ports */
+/** @param {any} React @param {{localURL:(path:string)=>string,fetcher?:typeof fetch,navigate:(url:string)=>void,openLogin?:(mode?:string)=>boolean,subscribeIdentity?:(listener:(signedOutRoute?:string)=>void)=>()=>void,identityChanged?:(signedOutRoute?:string)=>void,beginShellSignOut?:()=>()=>void,useLocalStatus?:(path:string,interval:number,enabled:boolean)=>[any,()=>Promise<any>,(value:any)=>void,string|undefined]}} ports */
 export function createSettingsView(
   React,
   {
@@ -568,7 +538,6 @@ export function createSettingsView(
     identityChanged,
     beginShellSignOut,
     useLocalStatus,
-    dedicatedClient,
   },
 ) {
   const useStatus = useLocalStatus ?? (() => []);
@@ -683,19 +652,12 @@ export function createSettingsView(
           },
         }),
       });
-    const editable = dedicatedClient && showReceive && saved?.editable === true;
-    const card = (
-      /** @type {string} */ key,
-      /** @type {string} */ label,
-      /** @type {number} */ limit,
-    ) =>
-      editable
-        ? field(key, label, limit)
-        : h(SettingReadonly, {
-            key,
-            label,
-            value: profile[key] || t.notProvided,
-          });
+    const card = (/** @type {string} */ key, /** @type {string} */ label) =>
+      h(SettingReadonly, {
+        key,
+        label,
+        value: profile[key] || t.notProvided,
+      });
     const choice = (/** @type {string} */ key, /** @type {string} */ label) => {
       const options = saved.options?.[key];
       const value = draft[key] || '';
@@ -801,17 +763,12 @@ export function createSettingsView(
         {
           icon: 'User',
           title: t.directoryProfile,
-          description: editable ? t.directoryProfileHint : t.personalCard,
+          description: t.personalCard,
         },
-        card('displayName', t.directoryName, 120),
-        card('publicId', t.directoryId, 80),
-        card(
-          'department',
-          editable ? t.directoryDepartment : t.department,
-          120,
-        ),
-        card('clientLabel', editable ? t.directoryClient : t.deviceLabel, 80),
-        editable && field('description', t.directoryDescription, 480),
+        card('displayName', t.directoryName),
+        card('publicId', t.directoryId),
+        card('department', t.department),
+        card('clientLabel', t.deviceLabel),
         showReceive &&
           saved.receiveConsent &&
           typeof draft.capabilities === 'string' &&
@@ -831,9 +788,7 @@ export function createSettingsView(
         {
           icon: 'Settings',
           title: t.networkDefaults,
-          description: dedicatedClient
-            ? t.networkPinned
-            : t.networkDefaultsHint,
+          description: t.networkDefaultsHint,
           notice:
             message &&
             h(
@@ -848,8 +803,8 @@ export function createSettingsView(
               message === t.networkPreferencesConflict ||
               message === t.networkPreferencesSaveFailed ||
               !saved.options?.preset ||
-              (!dedicatedClient &&
-                (!saved.options.workspace || !saved.options.model))) &&
+              !saved.options.workspace ||
+              !saved.options.model) &&
               h(
                 SettingAction,
                 { disabled: busy, onClick: reload },
@@ -867,15 +822,8 @@ export function createSettingsView(
           ),
         },
         choice('preset', t.networkPreset),
-        dedicatedClient
-          ? h(SettingReadonly, {
-              label: t.networkWorkspace,
-              value: t.pinnedWorkspace,
-            })
-          : choice('workspace', t.networkWorkspace),
-        dedicatedClient
-          ? h(SettingReadonly, { label: t.networkModel, value: t.pinnedModel })
-          : choice('model', t.networkModel),
+        choice('workspace', t.networkWorkspace),
+        choice('model', t.networkModel),
       ),
     );
   }
@@ -1777,22 +1725,12 @@ export function createSettingsView(
       true,
     );
     const account = useLocalStatus ? sharedAccount : fallbackAccount;
-    const managed = [state?.mode, boot?.mode, account?.mode].includes(
-      'managed',
-    );
-    const receiveAtNode = dedicatedClient
-      ? account?.network?.role === 'headquarters'
-      : !managed;
-    const [sharedUac, refreshUac] = useStatus(
-      'auriga/uac/status',
-      15000,
-      !managed,
-    );
-    const localUac = managed ? null : useLocalStatus ? sharedUac : fallbackUac;
+    const [sharedUac, refreshUac] = useStatus('auriga/uac/status', 15000, true);
+    const localUac = useLocalStatus ? sharedUac : fallbackUac;
     const reload = () => {
       reloadSettings();
       void refreshShell?.();
-      if (!managed) void refreshUac?.();
+      void refreshUac?.();
     };
     const statusError = useLocalStatus
       ? sharedError
@@ -1843,11 +1781,11 @@ export function createSettingsView(
             return;
           }
           const failures = ++accountFailureCountRef.current;
-          if (!managed && accountLoggedInRef.current && failures < 2) {
+          if (accountLoggedInRef.current && failures < 2) {
             return;
           }
           setAccount((/** @type {any} */ previous) =>
-            !managed && previous?.loggedIn
+            previous?.loggedIn
               ? {
                   ...previous,
                   connected: false,
@@ -1898,9 +1836,9 @@ export function createSettingsView(
         clearInterval(timer);
         visibility?.removeEventListener?.('visibilitychange', onVisible);
       };
-    }, [revision, locale, managed]);
+    }, [revision, locale]);
     React.useEffect(() => {
-      if (managed || useLocalStatus) return;
+      if (useLocalStatus) return;
       let live = true;
       let reading = false;
       const update = async () => {
@@ -1932,7 +1870,7 @@ export function createSettingsView(
         live = false;
         clearInterval(timer);
       };
-    }, [revision, managed]);
+    }, [revision]);
     const run = async (/** @type {()=>Promise<void>} */ action) => {
       setBusy(true);
       setNotice('');
@@ -1985,7 +1923,7 @@ export function createSettingsView(
         setExporting(false);
       }
     };
-    const configured = managed || !!state?.platformOrigin;
+    const configured = !!state?.platformOrigin;
     const loggedIn = account?.loggedIn === true;
     const localSignedIn =
       localUac?.available === true &&
@@ -2006,30 +1944,23 @@ export function createSettingsView(
         network.messagingState === 'ready');
     const starting =
       linked && ['starting', 'recovering'].includes(network.messagingState);
-    const name =
-      account?.account?.displayName ??
-      (managed ? t.memberLoading : t.notProvided);
-    const managedFailure =
-      managed &&
-      (account?.session?.available === false || account?.loggedIn === false);
-    const reason = managedFailure
-      ? t.managedExpired
-      : !account
-        ? t.localUnknown
-        : !loggedIn
-          ? platformConnection
-          : network?.state === 'unconfigured' ||
-              network?.reason === 'configuration_missing'
-            ? t.unconfiguredNetwork
-            : ['connecting', 'registering', 'joining'].includes(network?.state)
-              ? t.joining
-              : ['unavailable', 'reconnecting', 'disconnected'].includes(
-                    network?.state,
-                  )
-                ? t.network
-                : network?.reason
-                  ? network.reason
-                  : t.networkPending;
+    const name = account?.account?.displayName ?? t.notProvided;
+    const reason = !account
+      ? t.localUnknown
+      : !loggedIn
+        ? platformConnection
+        : network?.state === 'unconfigured' ||
+            network?.reason === 'configuration_missing'
+          ? t.unconfiguredNetwork
+          : ['connecting', 'registering', 'joining'].includes(network?.state)
+            ? t.joining
+            : ['unavailable', 'reconnecting', 'disconnected'].includes(
+                  network?.state,
+                )
+              ? t.network
+              : network?.reason
+                ? network.reason
+                : t.networkPending;
     const networkText = !linked
       ? t.networkPending + ' · ' + reason
       : ready
@@ -2039,48 +1970,25 @@ export function createSettingsView(
           : network.messagingState === 'recovering'
             ? t.messagingRecovering
             : t.messagingUnavailable;
-    const modelText = managed
-      ? t.modelManual
-      : account?.models?.available
-        ? t.modelReady
-        : t.modelMissing;
+    const modelText = account?.models?.available
+      ? t.modelReady
+      : t.modelMissing;
     const platformSummary =
-      (managed && (managedFailure || statusError || !account)
-        ? t.managed +
-          ' · ' +
-          (managedFailure || statusError
-            ? t.managedExpired
-            : t.managedVerifying)
-        : statusError) ||
+      statusError ||
       (!configured
         ? t.unconfigured
         : !loggedIn
           ? reason
-          : managed
-            ? t.managed +
-              ' · ' +
-              t.fullName +
-              ' ' +
-              name +
-              ' · ' +
-              t.networkTitle +
-              ' ' +
-              networkText +
-              ' · ' +
-              t.model +
-              ' ' +
-              modelText
-            : name + ' · ' + t.networkTitle + ' ' + networkText);
-    const summary =
-      !managed && localSignedIn
-        ? t.fullName +
-          '：' +
-          localName +
-          '；' +
-          t.platformConnection +
-          '：' +
-          platformConnection
-        : platformSummary;
+          : name + ' · ' + t.networkTitle + ' ' + networkText);
+    const summary = localSignedIn
+      ? t.fullName +
+        '：' +
+        localName +
+        '；' +
+        t.platformConnection +
+        '：' +
+        platformConnection
+      : platformSummary;
     const [category, setCategoryState] = React.useState(() =>
       readSettingsCategory('account'),
     );
@@ -2163,13 +2071,13 @@ export function createSettingsView(
           ? t.localSignedOut
           : t.localUnknown;
     const localAction =
-      !managed && localUac?.available && !localSignedIn
+      localUac?.available && !localSignedIn
         ? h(
             SettingAction,
             { compact: true, disabled: busy, onClick: enter },
             t.login,
           )
-        : !managed && localSignedIn
+        : localSignedIn
           ? h(
               SettingAction,
               {
@@ -2186,45 +2094,23 @@ export function createSettingsView(
       !loggedIn &&
       (['revoked', 'reauth_required'].includes(account?.platform) ||
         account?.models?.reauthenticationRequired === true);
-    const cloudTone = managed
-      ? managedFailure || statusError
-        ? 'error'
+    const cloudTone = statusError
+      ? 'error'
+      : recovering
+        ? 'processing'
         : loggedIn && account?.connected
           ? 'success'
-          : !account || statusError
-            ? 'processing'
-            : loggedIn
-              ? 'warn'
-              : 'idle'
-      : statusError
-        ? 'error'
-        : recovering
-          ? 'processing'
-          : loggedIn && account?.connected
-            ? 'success'
-            : loggedIn
-              ? 'warn'
-              : needsReauth
-                ? 'error'
-                : 'idle';
-    const cloudStatusLabel = managed
-      ? managedFailure || statusError
-        ? t.managedExpired
-        : !account && !statusError
-          ? t.managedVerifying
-          : loggedIn && account?.connected
-            ? t.platformConnected
-            : loggedIn
-              ? t.platformSignedIn
-              : t.platformDisconnected
-      : platformConnection;
-    const cloudActionKind = managed
-      ? null
-      : statusError
-        ? 'refresh'
-        : !configured
-          ? 'configure'
-          : cloud.action;
+          : loggedIn
+            ? 'warn'
+            : needsReauth
+              ? 'error'
+              : 'idle';
+    const cloudStatusLabel = platformConnection;
+    const cloudActionKind = statusError
+      ? 'refresh'
+      : !configured
+        ? 'configure'
+        : cloud.action;
     /** @type {Record<string, [() => unknown, string]>} */
     const cloudButtons = {
       configure: [goConfigure, t.configure],
@@ -2248,7 +2134,7 @@ export function createSettingsView(
           },
           cloudButton[1],
         )
-      : !managed && loggedIn && !localSignedIn
+      : loggedIn && !localSignedIn
         ? h(
             SettingAction,
             { danger: true, compact: true, disabled: busy, onClick: logout },
@@ -2256,33 +2142,23 @@ export function createSettingsView(
           )
         : null;
     const cloudDescription =
-      !managed &&
-      !localSignedIn &&
-      loggedIn &&
-      (!!statusError || !account?.connected)
+      !localSignedIn && loggedIn && (!!statusError || !account?.connected)
         ? t.local
         : undefined;
     const connectionTone = cloudTone;
     const platformConnectionLabel = cloudStatusLabel;
     const showConsent =
       loggedIn && account?.capabilities?.consent === true && consent;
-    const showDesktop = !managed && !!state?.desktop;
-    const showPlatform = !managed || (dedicatedClient && !!state?.activeOrigin);
-    const showProxy = !managed && !!state?.proxy;
-    const identityValue = managed
-      ? name
-      : localName ||
-        statusError ||
-        (loggedIn || recovering
-          ? name
-          : !account
-            ? t.localUnknown
-            : t.signedOut);
+    const showDesktop = !!state?.desktop;
+    const showProxy = !!state?.proxy;
+    const identityValue =
+      localName ||
+      statusError ||
+      (loggedIn || recovering ? name : !account ? t.localUnknown : t.signedOut);
     const displayName =
-      (managed ? name : localName || (loggedIn || recovering ? name : '')) ||
-      identityValue;
+      localName || (loggedIn || recovering ? name : '') || identityValue;
     const department =
-      (!managed && localSignedIn && localUac.department) ||
+      (localSignedIn && localUac.department) ||
       (account?.uacLoginInfo?.status === 'available' &&
         account.uacLoginInfo.department) ||
       '';
@@ -2295,7 +2171,6 @@ export function createSettingsView(
     const profileName =
       (localSignedIn && (localUac.displayName || localUac.empNo)) ||
       account?.account?.displayName ||
-      (managed ? name : '') ||
       '';
     const initials = String(displayName || '?')
       .trim()
@@ -2314,11 +2189,7 @@ export function createSettingsView(
     const reasonRaw = network?.reason;
     const reasonValue =
       reasonRaw != null && String(reasonRaw) !== '' ? String(reasonRaw) : '';
-    const modelTone = managed
-      ? 'idle'
-      : account?.models?.available
-        ? 'success'
-        : 'idle';
+    const modelTone = account?.models?.available ? 'success' : 'idle';
     const diagnosticFields = [
       {
         key: 'memberId',
@@ -2440,7 +2311,7 @@ export function createSettingsView(
         label: t.navGeneral,
         items: [
           { id: 'account', label: t.navAccount, icon: 'User' },
-          showPlatform && {
+          {
             id: 'platform',
             label: t.navPlatform,
             icon: 'Link2',
@@ -2505,19 +2376,18 @@ export function createSettingsView(
               onClick: reload,
             }),
           },
-          !managed &&
-            h(SettingRow, {
-              icon: 'Monitor',
-              label: t.localLogin,
-              status: h(StatusIndicator, {
-                tone: localTone,
-                label: localStatusLabel,
-              }),
-              action: localAction,
+          h(SettingRow, {
+            icon: 'Monitor',
+            label: t.localLogin,
+            status: h(StatusIndicator, {
+              tone: localTone,
+              label: localStatusLabel,
             }),
+            action: localAction,
+          }),
           h(SettingRow, {
             icon: 'Cloud',
-            label: managed ? t.managed : t.cloudConnection,
+            label: t.cloudConnection,
             description: cloudDescription,
             status: h(StatusIndicator, {
               tone: cloudTone,
@@ -2543,122 +2413,105 @@ export function createSettingsView(
             label: t.department,
             value: department || t.notProvided,
           }),
-          managed && h(SettingStatus, null, t.managed),
         ),
       ),
-      showPlatform &&
-        h(
-          SettingsPanel,
-          {
-            id: 'platform',
-            active: active === 'platform',
-            'aria-label': t.platform,
-          },
-          managed
-            ? h(PlatformCard, {
-                title: t.aurigaCloud,
-                status: h(StatusIndicator, {
-                  tone: connectionTone,
-                  label: platformConnectionLabel,
+      h(
+        SettingsPanel,
+        {
+          id: 'platform',
+          active: active === 'platform',
+          'aria-label': t.platform,
+        },
+        h(PlatformCard, {
+          title: t.aurigaCloud,
+          status: h(StatusIndicator, {
+            tone: connectionTone,
+            label: platformConnectionLabel,
+          }),
+          notice:
+            state && state.platformOrigin !== state.activeOrigin
+              ? h(SettingStatus, { tone: 'warn' }, t.pending)
+              : null,
+          actions: [
+            h(
+              SettingAction,
+              {
+                key: 'test',
+                compact: true,
+                disabled: busy || !address.trim(),
+                onClick: () =>
+                  run(async () => {
+                    const result = await call('auriga/settings/test', {
+                      platformOrigin: address,
+                    });
+                    setNotice(
+                      result.reachable
+                        ? t.reachable
+                        : result.reason === 'http'
+                          ? t.http + result.status
+                          : (t[/** @type {keyof typeof t} */ (result.reason)] ??
+                            t.unavailable),
+                    );
+                  }),
+              },
+              t.test,
+            ),
+            h(
+              SettingAction,
+              {
+                key: 'save',
+                primary: true,
+                compact: true,
+                disabled:
+                  busy ||
+                  !state ||
+                  address.trim() === (state?.platformOrigin ?? '').trim(),
+                onClick: () =>
+                  run(async () => {
+                    try {
+                      await call('auriga/settings/save', {
+                        platformOrigin: address,
+                        deployment: state?.deployment ?? 'local',
+                      });
+                    } finally {
+                      await readState();
+                    }
+                    setNotice(t.saved);
+                  }),
+              },
+              t.save,
+            ),
+          ],
+          children: h(
+            'div',
+            { className: 'auriga-platform-card-fields' },
+            h(
+              'div',
+              { className: 'auriga-platform-field' },
+              h(
+                'label',
+                {
+                  className: 'auriga-platform-field-label',
+                  htmlFor: 'auriga-platform-address',
+                },
+                t.address,
+              ),
+              h(
+                PlatformAddressField,
+                null,
+                h(SettingInput, {
+                  id: 'auriga-platform-address',
+                  'aria-label': t.address,
+                  value: address,
+                  disabled: busy || !state,
+                  onChange: (/** @type {any} */ event) =>
+                    setAddress(event.target.value),
                 }),
-                children: h(SettingReadonly, {
-                  label: t.address,
-                  value: state?.activeOrigin ?? t.notProvided,
-                }),
-              })
-            : h(PlatformCard, {
-                title: t.aurigaCloud,
-                status: h(StatusIndicator, {
-                  tone: connectionTone,
-                  label: platformConnectionLabel,
-                }),
-                notice:
-                  state && state.platformOrigin !== state.activeOrigin
-                    ? h(SettingStatus, { tone: 'warn' }, t.pending)
-                    : null,
-                actions: [
-                  h(
-                    SettingAction,
-                    {
-                      key: 'test',
-                      compact: true,
-                      disabled: busy || !address.trim(),
-                      onClick: () =>
-                        run(async () => {
-                          const result = await call('auriga/settings/test', {
-                            platformOrigin: address,
-                          });
-                          setNotice(
-                            result.reachable
-                              ? t.reachable
-                              : result.reason === 'http'
-                                ? t.http + result.status
-                                : (t[
-                                    /** @type {keyof typeof t} */ (
-                                      result.reason
-                                    )
-                                  ] ?? t.unavailable),
-                          );
-                        }),
-                    },
-                    t.test,
-                  ),
-                  h(
-                    SettingAction,
-                    {
-                      key: 'save',
-                      primary: true,
-                      compact: true,
-                      disabled:
-                        busy ||
-                        !state ||
-                        address.trim() === (state?.platformOrigin ?? '').trim(),
-                      onClick: () =>
-                        run(async () => {
-                          try {
-                            await call('auriga/settings/save', {
-                              platformOrigin: address,
-                              deployment: state?.deployment ?? 'local',
-                            });
-                          } finally {
-                            await readState();
-                          }
-                          setNotice(t.saved);
-                        }),
-                    },
-                    t.save,
-                  ),
-                ],
-                children: h(
-                  'div',
-                  { className: 'auriga-platform-card-fields' },
-                  h(
-                    'div',
-                    { className: 'auriga-platform-field' },
-                    h(
-                      'label',
-                      {
-                        className: 'auriga-platform-field-label',
-                        htmlFor: 'auriga-platform-address',
-                      },
-                      t.address,
-                    ),
-                    h(
-                      PlatformAddressField,
-                      null,
-                      h(SettingInput, {
-                        id: 'auriga-platform-address',
-                        'aria-label': t.address,
-                        value: address,
-                        disabled: busy || !state,
-                        onChange: (/** @type {any} */ event) =>
-                          setAddress(event.target.value),
-                      }),
-                    ),
-                  ),
-                ),
-              }),
-        ),
+              ),
+            ),
+          ),
+        }),
+      ),
       showProxy &&
         h(
           SettingsPanel,
@@ -2839,11 +2692,7 @@ export function createSettingsView(
               }),
             h(SettingReadonly, {
               label: t.networkClientType,
-              value: dedicatedClient
-                ? t.networkDedicated
-                : managed
-                  ? t.networkManaged
-                  : t.networkLocal,
+              value: t.networkLocal,
             }),
             h(
               'div',
@@ -2869,15 +2718,12 @@ export function createSettingsView(
             t,
             key: JSON.stringify([
               memberSubject,
-              receiveAtNode,
               network?.systemAddress,
               account?.account?.catalogGeneration,
             ]),
-            showReceive: receiveAtNode,
+            showReceive: true,
             profile: {
-              displayName: dedicatedClient
-                ? memberSubject
-                : account?.account?.displayName || memberSubject,
+              displayName: account?.account?.displayName || memberSubject,
               publicId:
                 account?.account?.empNo ||
                 (account?.uacLoginInfo?.status === 'available' &&
@@ -2919,7 +2765,7 @@ export function createSettingsView(
             active: active === 'consent',
             'aria-label': t.navConsent,
           },
-          typeof consent === 'function' ? consent(receiveAtNode) : consent,
+          typeof consent === 'function' ? consent(true) : consent,
         ),
       h(
         SettingsPanel,

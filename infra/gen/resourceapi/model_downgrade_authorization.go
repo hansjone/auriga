@@ -1,7 +1,7 @@
 /*
 Auriga Resource
 
-R1首批仅plugin。权限/错误/事件引用catalog/m3.json；等级、审签、分发、下载与离线撤销规范见resource/README.md。内部下载只接受节点mTLS，公网不路由。
+插件和技能由成员客户端下载和安装。资源管理按租户、组或成员分配。权限、错误和事件引用 catalog/m3.json，审签和撤销规范见 resource/README.md。
 
 API version: 1.0.0
 */
@@ -11,7 +11,6 @@ API version: 1.0.0
 package resourceapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -21,19 +20,20 @@ var _ MappedNullable = &DowngradeAuthorization{}
 
 // DowngradeAuthorization struct for DowngradeAuthorization
 type DowngradeAuthorization struct {
-	SchemaVersion       int32     `json:"schemaVersion"`
-	AuthorizationId     string    `json:"authorizationId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
-	TenantId            string    `json:"tenantId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
-	InstanceId          string    `json:"instanceId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
-	PackageId           string    `json:"packageId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
-	VersionId           string    `json:"versionId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
-	Digest              string    `json:"digest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
-	FromReleaseSequence int64     `json:"fromReleaseSequence"`
-	ToReleaseSequence   int64     `json:"toReleaseSequence"`
-	IssuedAt            string    `json:"issuedAt" validate:"regexp=^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1\\,9})?Z$"`
-	ExpiresAt           string    `json:"expiresAt" validate:"regexp=^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1\\,9})?Z$"`
-	Reason              string    `json:"reason"`
-	Signature           Signature `json:"signature"`
+	SchemaVersion        int32     `json:"schemaVersion"`
+	AuthorizationId      string    `json:"authorizationId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
+	TenantId             string    `json:"tenantId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
+	InstanceId           string    `json:"instanceId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
+	PackageId            string    `json:"packageId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
+	VersionId            string    `json:"versionId" validate:"regexp=^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"`
+	Digest               string    `json:"digest" validate:"regexp=^sha256:[0-9a-f]{64}$"`
+	FromReleaseSequence  int64     `json:"fromReleaseSequence"`
+	ToReleaseSequence    int64     `json:"toReleaseSequence"`
+	IssuedAt             string    `json:"issuedAt" validate:"regexp=^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1\\,9})?Z$"`
+	ExpiresAt            string    `json:"expiresAt" validate:"regexp=^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1\\,9})?Z$"`
+	Reason               string    `json:"reason"`
+	Signature            Signature `json:"signature"`
+	AdditionalProperties map[string]interface{}
 }
 
 type _DowngradeAuthorization DowngradeAuthorization
@@ -403,6 +403,11 @@ func (o DowngradeAuthorization) ToMap() (map[string]interface{}, error) {
 	toSerialize["expiresAt"] = o.ExpiresAt
 	toSerialize["reason"] = o.Reason
 	toSerialize["signature"] = o.Signature
+
+	for key, value := range o.AdditionalProperties {
+		toSerialize[key] = value
+	}
+
 	return toSerialize, nil
 }
 
@@ -442,15 +447,32 @@ func (o *DowngradeAuthorization) UnmarshalJSON(data []byte) (err error) {
 
 	varDowngradeAuthorization := _DowngradeAuthorization{}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	err = decoder.Decode(&varDowngradeAuthorization)
+	err = json.Unmarshal(data, &varDowngradeAuthorization)
 
 	if err != nil {
 		return err
 	}
 
 	*o = DowngradeAuthorization(varDowngradeAuthorization)
+
+	additionalProperties := make(map[string]interface{})
+
+	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "schemaVersion")
+		delete(additionalProperties, "authorizationId")
+		delete(additionalProperties, "tenantId")
+		delete(additionalProperties, "instanceId")
+		delete(additionalProperties, "packageId")
+		delete(additionalProperties, "versionId")
+		delete(additionalProperties, "digest")
+		delete(additionalProperties, "fromReleaseSequence")
+		delete(additionalProperties, "toReleaseSequence")
+		delete(additionalProperties, "issuedAt")
+		delete(additionalProperties, "expiresAt")
+		delete(additionalProperties, "reason")
+		delete(additionalProperties, "signature")
+		o.AdditionalProperties = additionalProperties
+	}
 
 	return err
 }

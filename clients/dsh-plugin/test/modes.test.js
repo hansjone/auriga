@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import initialize, { selectMode, PROTOCOL_VERSION } from '../src/index.js';
 test('defaults to standalone without platform access', () =>
   assert.equal(selectMode({}), 'standalone'));
-for (const mode of ['standalone', 'managed', 'connect'])
+for (const mode of ['standalone', 'connect'])
   test('selects ' + mode, () =>
     assert.equal(initialize({ AURIGA_MODE: mode }).mode, mode),
   );
-for (const mode of ['', 'MANAGED', 'unknown'])
+for (const mode of ['', 'managed', 'MANAGED', 'unknown'])
   test('rejects invalid mode ' + JSON.stringify(mode), () =>
     assert.throws(
       () => selectMode({ AURIGA_MODE: mode }),

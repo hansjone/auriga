@@ -42,9 +42,6 @@ func aiAdminRequest(t *testing.T, g *Gateway, addresses map[string]string, role,
 			request.Host = g.Cfg.AdminHost
 		}
 	}
-	if role == "instanceControl" {
-		request.Host = originAuthority(g.Cfg.Access.InstanceControl().Origin)
-	}
 	request.Header = headers.Clone()
 	client := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()

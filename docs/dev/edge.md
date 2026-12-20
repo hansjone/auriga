@@ -4,19 +4,13 @@
 
 IP1 增加受信入口模式：`--access-config <access.json>`（或基础配置 `accessConfigFile`、
 `AURIGA_EDGE_ACCESS_CONFIG`）通过正式 `deploymentconfig.Load` 校验安装配置，再一次性绑定
-portal/admin/instanceControl 三个独立 socket；任何一个失败都关闭此前绑定。开启后旧 listen、
-host、secureCookies、trustedProxies 环境值不能覆盖安装身份。下文旧单 listener 配置仅适用于未启用此模式。
+门户和管理台两个独立的监听端口。一个绑定失败时，关闭已绑定的端口。启用安装配置后，环境中的单监听配置、主机、Cookie 和代理设置不能覆盖安装身份。
+下文的单端口配置仅适用于未提供入口配置的模式。
 
 基础配置仍提供 upstream、静态目录、NATS、PKI。direct 根据实际 TLS 选择传输；HTTPS listener
 使用现 `tls.certFile/keyFile`。trusted_proxy 的 portal/admin 强制实际 TLS+mTLS，额外固定
 `proxyTLS.caFile` 与 `proxyTLS.identityUri`，同时校已验证证书的唯一 URI SAN 和实际 TCP peer CIDR；
-Forwarded/X-Forwarded 不能决定角色、scheme 或租户。内控监听器只提供签名面板的公开静态文件，其余路由返回 404。
-
-NAS 生成的 JSON 强制 `instanceControlIngress.denyLocalIPv4`，列出本安装的 LAN IPv4；该字段没有环境覆盖。启用时要求经验证的 wildcard 内控 listener、非空且不重复的规范 IPv4，并在任何服务绑定前核每个 LAN IP 在当前网络命名空间中唯一归属一个 UP 接口；不同活跃接口的 IPv4 直连前缀重叠则拒绝。
-
-内控 Accept 使用内核 TCP 的本地／对端地址，统一 IPv4 映射，要求本地端口精确且目标仍是唯一非 LAN、非 loopback 接口的本机 IPv4；peer 必须属于该目标的同一直连私有前缀。LAN 接口上的目标、外部可路由源（包括经 LAN 投递到组件或实例私有目标）、IPv6、未知或多义上下文都在 HTTP／IAM 前关闭。每个新连接读取两次实际接口快照，只有一致且都通过才允许；动态 Docker 桥的新增无需重启，接口／地址删除、LAN 信息丢失、重叠或读取失败保守拒绝，客户端可重试。
-
-拓扑前提是 NAS edge 只连接声明的 LAN、组件 internal bridge 及 owned 实例 internal bridge，私有链路是互不重叠的直连 L2 前缀，Docker／网络管理者受信。LocalAddr／RemoteAddr 与这些前缀的联校不是实际入接口或 L2 身份检测；两份快照也不使网络管理与 Accept 原子化。portal/admin 不受该过滤器影响，原 authority／AIT 校验继续强制；未启用此字段的其他配方保持原支持。
+Forwarded/X-Forwarded 不能决定角色、scheme 或租户。已签名的面板文件通过 `/panel/` 公开读取。
 
 IAM 专用 mTLS hop、精确 cookie 白名单、标准服务 JWT 的 CSRF gRPC 配置，以及 SPA 公开
 `auriga-access-mode` meta 的正式 wire 约束见

@@ -32,7 +32,7 @@ dom.window.fetch = () => {
 panel.context = {
   locale: 'en',
   theme: 'light',
-  mode: 'managed',
+  mode: 'connect',
   protocol: 1,
   apiBase: 'https://platform.example.com',
 };
@@ -48,7 +48,7 @@ assert.equal(
   panel.shadowRoot?.querySelector('aside')?.getAttribute('data-theme'),
   'light',
 );
-assert.ok(panel.shadowRoot?.textContent.includes('managed environment'));
+assert.ok(panel.shadowRoot?.textContent.includes('No resource connection'));
 assert.equal(panel.shadowRoot.querySelectorAll('.card').length, 0);
 assert.equal(
   panel.shadowRoot.querySelector('[role="alert"]'),
@@ -153,7 +153,7 @@ execFileSync(
   process.execPath,
   [
     '--experimental-vm-modules',
-    fileURLToPath(new URL('./bundle-managed.mjs', import.meta.url)),
+    fileURLToPath(new URL('./bundle-portal.mjs', import.meta.url)),
   ],
   { stdio: 'inherit' },
 );

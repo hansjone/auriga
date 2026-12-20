@@ -333,16 +333,15 @@ func TestRotationUnchangedServicesKeepOriginalCreationRecipe(t *testing.T) {
 	}
 }
 
-func TestRotationManagedCARecipeLabels(t *testing.T) {
+func TestRotationSealedRecipeLabels(t *testing.T) {
 	r, _ := rotationFake(t)
-	r.managedCA = true
 	if err := os.MkdirAll(r.root(), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := rotationWriteJSON(filepath.Join(r.root(), "current.json"), rotationCurrent{"8", strings.Repeat("a", 64)}); err != nil {
 		t.Fatal(err)
 	}
-	base, ca, current := filepath.Join(r.compose, "docker-compose.yml"), filepath.Join(r.out, managedCARecipe), filepath.Join(r.root(), "current.yml")
+	base, extra, current := filepath.Join(r.compose, "docker-compose.yml"), filepath.Join(r.out, "foreign.yml"), filepath.Join(r.root(), "current.yml")
 	for _, overlay := range []string{"collab-activation.yml", "collab-required.yml"} {
 		t.Run(overlay, func(t *testing.T) {
 			if overlay == "collab-required.yml" {
@@ -354,14 +353,14 @@ func TestRotationManagedCARecipeLabels(t *testing.T) {
 				files         []string
 				want          bool
 			}{
-				{"full", "collab", []string{base, ca, n1, current}, true},
-				{"retained-platform", "platform", []string{base, ca, n1}, true},
-				{"retained-edge", "edge", []string{base, ca, n1}, true},
-				{"retained-postgres", "postgres", []string{base, ca, n1}, true},
-				{"missing-ca-full", "collab", []string{base, n1, current}, false},
-				{"missing-ca-retained", "platform", []string{base, n1}, false},
-				{"missing-current-changed-service", "network", []string{base, ca, n1}, false},
-				{"misordered-ca", "platform", []string{base, n1, ca, current}, false},
+				{"full", "collab", []string{base, n1, current}, true},
+				{"retained-platform", "platform", []string{base, n1}, true},
+				{"retained-edge", "edge", []string{base, n1}, true},
+				{"retained-postgres", "postgres", []string{base, n1}, true},
+				{"extra-file-full", "collab", []string{base, extra, n1, current}, false},
+				{"extra-file-retained", "platform", []string{base, extra, n1}, false},
+				{"missing-current-changed-service", "network", []string{base, n1}, false},
+				{"misordered-recipe", "platform", []string{n1, base, current}, false},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					var c rotationContainer
@@ -697,7 +696,7 @@ func TestRotationWrapperPreservesSealedProjectGateWithoutInjectingSelectors(t *t
 [ "$#" -ge 4 ] && [ "$1" = -C ] && [ -d "$2" ] && [ "$3" = run ] && [ "$4" = . ] || exit 2
 shift 4
 case "$1" in
-  -print-compose-recipe) exec "$AURIGA_ROTATION_WRAPPER_BOOTSTRAP" "$@" ;;
+  -print-compose-project) exec "$AURIGA_ROTATION_WRAPPER_BOOTSTRAP" "$@" ;;
   key-rotation)
     printf 'OPS|project=%s|file=%s|profiles=%s|disable=%s|args=%s\n' "${COMPOSE_PROJECT_NAME:-}" "${COMPOSE_FILE:-}" "${COMPOSE_PROFILES:-}" "${COMPOSE_DISABLE_ENV_FILE:-}" "$*" >> "$AURIGA_ROTATION_WRAPPER_LOG"
     if [ "$AURIGA_ROTATION_WRAPPER_REJECT" = 1 ]; then exec "$AURIGA_ROTATION_WRAPPER_BOOTSTRAP" "$@"; fi

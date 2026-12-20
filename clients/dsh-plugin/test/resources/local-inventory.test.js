@@ -350,7 +350,7 @@ test('installations adds native resources even when cloud ledger is empty/offlin
             throw Object.assign(new Error('offline'), {
               code: 'common.unavailable',
             });
-          return { items: [], cloud: false };
+          return { items: [] };
         },
       }),
     });
@@ -403,7 +403,7 @@ test('catalog annotates installed CNMS directly from list summary without extra 
   assert.equal(res.value.items[1].localObservation, undefined);
 });
 
-test('upgrade intent is a protected desktop-only action; upstream market flags cannot grant eligibility', async (t) => {
+test('upgrade intent is a protected client action; upstream market flags cannot grant eligibility', async (t) => {
   const f = catalogFixture(t, undefined, { kind: 'plugin', desktop: false });
   const calls = [];
   const service = () => ({
@@ -426,44 +426,41 @@ test('upgrade intent is a protected desktop-only action; upstream market flags c
     key: 'upgrade',
     upgrade: true,
   };
-  for (const managed of [false, true]) {
-    const route = catalogRoutes({
-      ...f,
-      ctx,
-      managed,
-      service,
-      fetchImpl: upstream,
-    });
-    const summary = response();
+  const route = catalogRoutes({
+    ...f,
+    ctx,
+    service,
+    fetchImpl: upstream,
+  });
+  const summary = response();
+  await route(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/packages',
+      headers: { 'x-auriga-catalog-view': 'summary' },
+    },
+    summary,
+  );
+  assert.equal(summary.status, 200);
+  assert.equal(summary.value.items[0].upgradeAvailable, undefined);
+  assert.equal(summary.value.items[0].upgradeFromVersion, undefined);
+  for (const allowed of [false, true]) {
+    const res = response();
     await route(
       {
-        method: 'GET',
-        url: '/auriga/resources/catalog/packages',
-        headers: { 'x-auriga-catalog-view': 'summary' },
-      },
-      summary,
-    );
-    assert.equal(summary.status, 200);
-    assert.equal(summary.value.items[0].upgradeAvailable, undefined);
-    assert.equal(summary.value.items[0].upgradeFromVersion, undefined);
-    for (const allowed of [false, true]) {
-      const res = response();
-      await route(
-        {
-          method: 'POST',
-          url: '/auriga/resources/catalog/actions',
-          headers: {
-            'content-type': 'application/json',
-            'x-auriga-catalog': allowed ? '1' : '0',
-          },
-          async *[Symbol.asyncIterator]() {
-            yield Buffer.from(JSON.stringify(body));
-          },
+        method: 'POST',
+        url: '/auriga/resources/catalog/actions',
+        headers: {
+          'content-type': 'application/json',
+          'x-auriga-catalog': allowed ? '1' : '0',
         },
-        res,
-      );
-      assert.equal(res.status, allowed ? (managed ? 400 : 202) : 403);
-    }
+        async *[Symbol.asyncIterator]() {
+          yield Buffer.from(JSON.stringify(body));
+        },
+      },
+      res,
+    );
+    assert.equal(res.status, allowed ? 202 : 403);
   }
   assert.deepEqual(
     calls.map(([input, defer]) => [JSON.parse(JSON.stringify(input)), defer]),

@@ -72,6 +72,9 @@ test('the native sidebar and panel share desktop update polling until both unmou
     sidebar = host.mount('settings.launcher');
     await flush();
     assert.equal(reads, 1);
+    // Resolve the separate idle catalog warmup before testing desktop timers.
+    host.expire(600);
+    await flush();
     desktop = { available: { version: '2.0.0' }, required: true };
     host.expire(15000);
     await flush();
@@ -367,7 +370,7 @@ test('review H1: registrations name the declared native slot rather than the loc
   }
 });
 
-test('review M1: a foreign constructor claimed during loading never receives managed context', async () => {
+test('review M1: a foreign constructor claimed during loading never receives authenticated context', async () => {
   const host = surfaceHost(async () => response(), { defined: false });
   try {
     const main = host.mount('main');
@@ -405,7 +408,7 @@ for (const stop of ['timeout', 'unmount'])
         await flush();
       } else first.close();
       current = boot();
-      current.manifest.integrity['panel.js'] = 'sha384-Yg==';
+      current.localPanel.integrity = 'sha384-Yg==';
       let second;
       if (stop === 'timeout') {
         button(firstMarket, '重试').click();
@@ -440,24 +443,9 @@ for (const variant of ['digest', 'source'])
       const a = host.mount('main');
       await flush();
       const script = host.document.querySelector('script');
-      current =
-        variant === 'digest'
-          ? boot()
-          : {
-              mode: 'standalone',
-              protocol: 1,
-              pluginVersion: '0.2.3',
-              status: 'unconfigured',
-              localPanel: {
-                source: 'package',
-                version: '2.4.6',
-                entry: 'auriga/local-panel.js',
-                integrity: 'sha384-YQ==',
-              },
-              fetchBase: null,
-            };
-      if (variant === 'digest')
-        current.manifest.integrity['panel.js'] = 'sha384-Yg==';
+      current = boot();
+      if (variant === 'digest') current.localPanel.integrity = 'sha384-Yg==';
+      else current.localPanel.source = 'external';
       const b = host.mount('main');
       const bMarket = await openMarket(b);
       host.completeScript(script);
@@ -500,7 +488,7 @@ test('independent native slots: settings retains trusted bootstrap and versions 
     );
     const settings = await openSettings(host);
     await flush();
-    assert.match(settings.root.textContent, /系统托管.*协议版本1/);
+    assert.match(settings.root.textContent, /协议版本1/);
     assert.match(settings.root.textContent, /插件版本0\.2\.3/);
     assert.match(settings.root.textContent, /账户/);
     // Settings ships a category <nav>; legacy preference forms stay absent.
@@ -596,17 +584,14 @@ test('host language and dark/light changes update native settings and panel cont
     host.locale('en');
     host.theme('dark');
     await flush();
-    assert.match(
-      settings.root.textContent,
-      /System managed.*Plugin version0\.2\.3/,
-    );
+    assert.match(settings.root.textContent, /Plugin version0\.2\.3/);
     const panel = main.root.querySelector('auriga-team-panel');
     assert.equal(panel.context.locale, 'en');
     assert.equal(panel.context.theme, 'dark');
     host.locale('zh-CN');
     host.theme('light');
     await flush();
-    assert.match(settings.root.textContent, /系统托管/);
+    assert.match(settings.root.textContent, /插件版本0\.2\.3/);
     assert.equal(panel.context.theme, 'light');
     assert.match(
       host.document.querySelector('style').textContent,
@@ -622,8 +607,8 @@ test('host language and dark/light changes update native settings and panel cont
 
 for (const [status, code, text] of [
   [401, undefined, '登录状态已失效'],
-  [403, undefined, '没有读取托管状态的权限'],
-  [404, undefined, '当前宿主尚未接入'],
+  [403, undefined, '没有读取客户端状态的权限'],
+  [404, undefined, '当前宿主无法提供 Auriga 客户端状态'],
   [426, undefined, '协议不受支持'],
   [502, 'common.unauthenticated', '界面清单验证未通过'],
   [502, 'common.validation_failed', '界面清单验证未通过'],
@@ -787,11 +772,21 @@ test('unmount cancels an in-flight panel script and does not mount from a late l
   }
 });
 
-test('bootstrap rejects external panel/API origins and does not expose their values', async () => {
+test('bootstrap rejects external panel sources and unknown modes and does not expose their values', async () => {
   for (const extra of [
-    { panelBase: 'https://private.example.com/' },
-    { fetchBase: 'https://private.example.com/' },
-    { mode: 'connect' },
+    {
+      localPanel: {
+        ...boot().localPanel,
+        entry: 'https://private.example.com/panel.js',
+      },
+    },
+    {
+      localPanel: {
+        ...boot().localPanel,
+        source: 'https://private.example.com/',
+      },
+    },
+    { mode: 'managed' },
     { protocol: 2 },
   ]) {
     const host = surfaceHost(async () =>
@@ -935,7 +930,7 @@ test('market inventory and detail refresh after install, upgrade and removal wit
   }
 });
 
-test('managed failures never load or fall back to the packaged local panel', async () => {
+test('an unavailable bootstrap never loads the packaged panel', async () => {
   const calls = [];
   const host = surfaceHost(
     async (url) => {
@@ -964,7 +959,7 @@ test('managed failures never load or fall back to the packaged local panel', asy
   }
 });
 
-test('a different manifest or source cannot reuse an already defined panel constructor', async () => {
+test('a different package digest cannot reuse an already defined panel constructor', async () => {
   let active = {
     mode: 'standalone',
     protocol: 1,
@@ -985,12 +980,13 @@ test('a different manifest or source cannot reuse an already defined panel const
     assert.ok(local.root.querySelector('auriga-team-panel'));
     local.close();
     active = boot();
+    active.localPanel.integrity = 'sha384-Yg==';
     host.reapply();
-    const managed = host.mount('main');
-    const managedMarket = await openMarket(managed);
-    assert.match(managedMarket.textContent, /界面清单验证未通过/);
-    assert.equal(managed.root.querySelector('auriga-team-panel'), null);
-    managed.close();
+    const next = host.mount('main');
+    const nextMarket = await openMarket(next);
+    assert.match(nextMarket.textContent, /界面清单验证未通过/);
+    assert.equal(next.root.querySelector('auriga-team-panel'), null);
+    next.close();
     host.dispose();
   } finally {
     host.close();
@@ -1050,7 +1046,7 @@ test('review M1: an import that finishes after timeout cannot claim its construc
     host.expire(10_000);
     await flush();
     current = boot();
-    current.manifest.integrity['panel.js'] = 'sha384-Yg==';
+    current.localPanel.integrity = 'sha384-Yg==';
     button(mainMarket, '重试').click();
     await flush();
     const b = host.document.querySelector('script');
@@ -1144,7 +1140,7 @@ test('host theme overrides opposite OS preference and never installs an independ
   }
 });
 
-test('managed resource context uses the existing channel without browser cookies and exposes only the public inventory reader', async () => {
+test('connected resources use the same-origin local channel and public inventory reader', async () => {
   const calls = [];
   let reads = 0;
   const inventory = {
@@ -1182,9 +1178,10 @@ test('managed resource context uses the existing channel without browser cookies
     });
     assert.equal(
       calls.at(-1).url,
-      'https://instance.example.com/api/resource/v1/packages?limit=50',
+      'https://instance.example.com/i/example/auriga/resources/api/resource/v1/packages?limit=50',
     );
-    assert.equal(calls.at(-1).init.credentials, 'omit');
+    assert.equal(calls.at(-1).init.credentials, 'same-origin');
+    assert.equal(calls.at(-1).init.redirect, 'manual');
     assert.deepEqual(await panel.context.listInstalled(), inventory);
     assert.equal(reads, 1);
     main.close();
@@ -1228,39 +1225,41 @@ test('public inventory Remote failures are rejected without exposing host errors
     }
   }
 });
-test('managed renderer resource identity and local server channel survive the real browser adapter', async () => {
-  const resourceIdentity = {
-    instanceId: '01900000-0000-7000-8000-000000000001',
-    tenantId: '01900000-0000-7000-8000-000000000002',
-    ownerId: '01900000-0000-7000-8000-000000000003',
-  };
+test('the portal binds requests to the mount and exposes only the current member catalog', async () => {
   const calls = [];
-  const host = surfaceHost(async (url, init) => {
-    calls.push({ url: String(url), init });
-    return response(200, {
-      ...boot(),
-      fetchBase: '/auriga/resources/',
-      resourceIdentity,
-    });
-  });
+  const { portalBoot, portalUrl } = await import('./shell-host.mjs');
+  const host = surfaceHost(
+    async (url, init) => {
+      calls.push({ url: String(url), init });
+      return response(200, portalBoot());
+    },
+    { url: portalUrl },
+  );
   try {
     const main = host.mount('main');
     await flush();
     const panel = main.root.querySelector('auriga-team-panel');
-    assert.deepEqual(
-      JSON.parse(JSON.stringify(panel.context.resourceIdentity)),
-      resourceIdentity,
-    );
-    await panel.context.fetch('/api/resource/v1/distributions', {
-      method: 'POST',
-      body: '{}',
+    assert.deepEqual(JSON.parse(JSON.stringify(panel.context.catalogSession)), {
+      ...portalBoot().portalCatalog,
+      portal: true,
+    });
+    assert.equal(panel.context.memberResources, undefined);
+    await panel.context.fetch('catalog/packages', {
+      method: 'GET',
+      credentials: 'include',
     });
     assert.equal(
       calls.at(-1).url,
-      'https://instance.example.com/auriga/resources/api/resource/v1/distributions',
+      portalUrl + 'auriga/resources/catalog/packages',
     );
-    assert.equal(calls.at(-1).init.credentials, 'omit');
-    assert.equal(calls.at(-1).init.headers, undefined);
+    assert.equal(calls.at(-1).init.credentials, 'same-origin');
+    assert.equal(calls.at(-1).init.redirect, 'manual');
+    const before = calls.length;
+    await assert.rejects(
+      panel.context.fetch('https://foreign.example/api'),
+      /only accepts/,
+    );
+    assert.equal(calls.length, before);
     main.close();
     host.dispose();
   } finally {

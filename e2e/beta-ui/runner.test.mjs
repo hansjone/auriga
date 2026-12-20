@@ -243,11 +243,15 @@ test('configuration uses real IAM, isolated roles, fixed loopback origins and di
   const manifest = {
     pgPort: 5432,
     database: 'auriga_beta_test',
-    roles: { iam: 'iam', org: 'org', aiOwner: 'ai_owner', aiApp: 'ai_app' },
+    roles: { iam: 'iam', org: 'org', edgeKv: 'edge_reader' },
+    relay: {
+      origin: 'http://127.0.0.1:14000',
+      memberPasswordFile: '/private/member.key',
+      adminPasswordFile: '/private/admin.key',
+    },
     ports: {
       portal: 18080,
       admin: 18082,
-      instanceControl: 18083,
       platform: 18081,
       grpc: 19090,
       ai: 18084,
@@ -260,8 +264,7 @@ test('configuration uses real IAM, isolated roles, fixed loopback origins and di
     [
       'iam',
       'org',
-      'aiOwner',
-      'aiApp',
+      'edgeKv',
       'edgeSecret',
       'gatewaySecret',
       'encryptionKey',
@@ -272,7 +275,14 @@ test('configuration uses real IAM, isolated roles, fixed loopback origins and di
     manifest,
     secrets,
   );
-  assert.equal(cfg.sessionKV.username, manifest.roles.edgeKv);
+  assert.equal(cfg.sessionKV.username, 'edge_reader');
+  assert.notEqual(cfg.sessionKV.username, manifest.roles.iam);
+  assert.notEqual(cfg.sessionKV.username, manifest.roles.org);
+  assert.deepEqual(Object.keys(cfg.access.listeners).sort(), [
+    'admin',
+    'portal',
+  ]);
+  assert.equal(cfg.access.edgeContainer, 'auriga-beta-edge');
   assert.equal(cfg.sessionKV.tenantId, cfg.access.tenantId);
   assert.equal(
     cfg.sessionKV.passFile,
@@ -307,8 +317,11 @@ test('configuration uses real IAM, isolated roles, fixed loopback origins and di
     cfg.platform['auriga.iam.issuer'],
     `http://127.0.0.1:${manifest.ports.portal}`,
   );
-  assert.equal(cfg.ai.issuer, cfg.platform['auriga.iam.issuer']);
-  assert.notEqual(cfg.ai.store.dsn, cfg.ai.store.migrationDsn);
+  assert.equal(cfg.ai.origin, manifest.relay.origin);
+  assert.equal(cfg.ai.store, undefined);
+  assert.equal(cfg.ai.memberPasswordFile, manifest.relay.memberPasswordFile);
+  assert.equal(cfg.ai.adminPasswordFile, undefined);
+  assert.notEqual(cfg.edge.relay.adminPasswordFile, cfg.ai.memberPasswordFile);
   assert.equal(cfg.edge.upstreams['network-submit'], 'https://127.0.0.1:18087');
   assert.equal(cfg.edge.networkSubmitHop.serverName, 'submit.network.internal');
   assert.notEqual(cfg.edge.networkSubmitHop.caFile, cfg.edge.iamHop.caFile);

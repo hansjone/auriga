@@ -43,7 +43,6 @@ func main() {
 	accessFile := flag.String("access-file", "", "trusted deployment access JSON (default: disposable M2 domain recipe)")
 	httpsCert := flag.String("https-cert-file", "", "external direct HTTPS PEM certificate chain")
 	httpsKey := flag.String("https-key-file", "", "external direct HTTPS PEM private key")
-	managedCAPath := flag.String("managed-ca-file", "", "optional public CA bundle for the local direct HTTPS domain recipe")
 	collabFile := flag.String("network-collab-file", "", "explicit offline-approved standalone collab installation JSON")
 	activate := flag.Bool("activate-collab", false, "seal first N1 activation without changing base")
 	checkActivation := flag.Bool("check-collab-activation", false, "verify sealed activation and unchanged base")
@@ -51,28 +50,19 @@ func main() {
 	baseIdentity := flag.String("base-identity-sha256", "", "independently checked identity public file SHA256")
 	stopped := flag.Bool("stopped-confirmed", false, "operator confirms platform/edge/network stopped")
 	printProject := flag.Bool("print-compose-project", false, "print only the project from verified sealed installation access")
-	printRecipe := flag.Bool("print-compose-recipe", false, "print the sealed project and optional fixed managed CA recipe tag")
 	validateOnly := flag.Bool("validate-access", false, "validate access and Compose support without writing materials")
-	observer := flag.Bool("heartbeat-observer", false, "route IAM, Org and Workspace APIs through the local authenticated heartbeat observer")
 	devResourceRoute := flag.Bool("dev-resource-route", false, "seal the local development resource route to the combined HTTPS platform")
 	flag.Parse()
-	if *managedCAPath != "" && (*printProject || *printRecipe || *activate || *checkActivation) {
-		fatalf("managed CA is a base installation input")
-	}
-	if *devResourceRoute && (*printProject || *printRecipe || *activate || *checkActivation) {
+	if *devResourceRoute && (*printProject || *activate || *checkActivation) {
 		fatalf("development resource route is a base installation input")
 	}
-	if *printRecipe || (*printProject && !*activate) {
-		if (*printRecipe && (*printProject || *activate)) || *checkActivation || *validateOnly || *stopped || *collabFile != "" || *baseReceipt != "" || *baseIdentity != "" {
+	if *printProject && !*activate {
+		if *checkActivation || *validateOnly || *stopped || *collabFile != "" || *baseReceipt != "" || *baseIdentity != "" {
 			fatalf("invalid sealed Compose project arguments")
 		}
-		project, useManagedCA, err := sealedComposeBinding(*out)
+		project, err := sealedComposeBinding(*out)
 		if err != nil {
 			fatalf("%v", err)
-		}
-		if *printRecipe && useManagedCA {
-			fmt.Printf("%s managed-ca\n", project)
-			return
 		}
 		fmt.Println(project)
 		return
@@ -113,10 +103,6 @@ func main() {
 		fatalf("%v", err)
 	}
 	defer browser.Clear()
-	managedCA, err := readManagedCA(*managedCAPath, access, browser.Certificate)
-	if err != nil {
-		fatalf("%v", err)
-	}
 	collab, err := readCollabInput(*collabFile, access)
 	if err != nil {
 		fatalf("%v", err)
@@ -128,14 +114,11 @@ func main() {
 	if collab != nil && runtime.GOOS != "linux" {
 		fatalf("standalone collab activation requires Linux; use -validate-access")
 	}
-	input := sha256.Sum256(append(append([]byte{}, accessJSON...), []byte(fmt.Sprintf("\n%s\nplatform-only\n%t\n%t\n%s", composeRecipe(access.PortalOrigin().Scheme == "https"), *observer, *accessFile != "", browser.Digest()))...))
+	input := sha256.Sum256(append(append([]byte{}, accessJSON...), []byte(fmt.Sprintf("\n%s\nplatform-only\n%t\n%s", composeRecipe(access.PortalOrigin().Scheme == "https"), *accessFile != "", browser.Digest()))...))
 	inputDigest := hex.EncodeToString(input[:])
 	if collab != nil {
 		combinedInput := sha256.Sum256(append(input[:], []byte(collab.Digest())...))
 		inputDigest = hex.EncodeToString(combinedInput[:])
-	}
-	if managedCA != nil {
-		inputDigest = digestBytes([]byte(inputDigest + "\nmanaged-ca-v1\n" + digestBytes(managedCA)))
 	}
 	if *devResourceRoute {
 		inputDigest = digestBytes([]byte(inputDigest + "\ndev-resource-route-v1"))
@@ -167,9 +150,6 @@ func main() {
 		fmt.Printf("bootstrap ok out=%s ca_sha256=%s (existing installation)\n", *out, fp)
 		return
 	}
-	if present, err := hasManagedCA(*out); err != nil || present {
-		fatalf("unreceipted managed CA files require a fresh installation directory")
-	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		fatalf("%v", err)
 	}
@@ -185,11 +165,6 @@ func main() {
 	writeBifrost(*out)
 	if err := browser.Write(*out); err != nil {
 		fatalf("%v", err)
-	}
-	if managedCA != nil {
-		if err := writeManagedCA(*out, managedCA, access); err != nil {
-			fatalf("%v", err)
-		}
 	}
 	rpc := map[string]string{"Target": fmt.Sprintf("127.0.0.1:%d", iamRPCPort), "ServiceTokenFile": "/run/auriga-network-token/gateway/service.jwt", "CertFile": "/etc/auriga/pki/gateway.crt", "KeyFile": "/etc/auriga/pki/gateway.key", "CAFile": "/etc/auriga/pki/ca.crt", "ServerName": iamServerName}
 	if err := networkdeploy.Generate(filepath.Join(*out, "network"), networkdeploy.Options{PlatformDirectory: filepath.Join(*out, "network-platform"), Root: "/etc/auriga/network", SubmitListen: "172.29.240.1:18443", BrokerHost: "0.0.0.0", WebsocketHost: "0.0.0.0", BrokerURL: "tls://172.29.241.2:14224", BrokerPort: 14224, WebsocketPort: 18444, Audience: "auriga-network", IAM: rpc, Collab: rpc, ExportServiceToken: true}); err != nil { // gitleaks:allow disposable M2 network
@@ -213,25 +188,14 @@ func main() {
 		"baseURL": fmt.Sprintf("https://127.0.0.1:%d", iamPort), "serverName": iamServerName,
 		"caFile": "pki/ca.crt", "certFile": "pki/edge-iam.crt", "keyFile": "pki/edge-iam.key",
 	}, 0o644)
-	writeJSON(filepath.Join(*out, "heartbeat-observer.json"), map[string]any{
-		"enabled": *observer, "listenPort": observerPort,
-		"upstream":   fmt.Sprintf("https://127.0.0.1:%d", iamPort),
-		"serverName": iamServerName, "clientDNSName": edgeHopDNSName,
-		"caFile": "pki/ca.crt", "certFile": "pki/iam.crt", "keyFile": "pki/iam.key",
-		"clientCertFile": "pki/edge-iam.crt", "clientKeyFile": "pki/edge-iam.key",
-	}, 0o644)
 
 	platformOrigin := fmt.Sprintf("https://host.docker.internal:%d", iamPort)
-	combinedOrigin := platformOrigin
-	if *observer {
-		combinedOrigin = fmt.Sprintf("https://host.docker.internal:%d", observerPort)
-	}
 	upstreams := map[string]string{
 		"ai-device":      "https://ai-relay:18445",
 		"network-submit": "https://172.29.240.1:18443", // gitleaks:allow disposable M2 network
-		"iam":            combinedOrigin,
-		"org":            combinedOrigin,
-		"workspace":      combinedOrigin,
+		"iam":            platformOrigin,
+		"org":            platformOrigin,
+		"workspace":      platformOrigin,
 	}
 	if *devResourceRoute {
 		// Resource uses the existing IAM mTLS identity and goes directly to platform.
@@ -292,7 +256,6 @@ func mustCA() (*ecdsa.PrivateKey, *x509.Certificate, []byte) {
 	if err != nil {
 		fatalf("%v", err)
 	}
-	uri, _ := url.Parse("auriga://workspace")
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "auriga-e2e-ca"},
@@ -304,7 +267,6 @@ func mustCA() (*ecdsa.PrivateKey, *x509.Certificate, []byte) {
 		BasicConstraintsValid: true,
 		DNSNames:              []string{"localhost", "platform", "platform.example.com"},
 		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
-		URIs:                  []*url.URL{uri},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
@@ -392,14 +354,6 @@ func generateIdentityMaterials(out string) {
 	caKey, caCert, caPEM := mustCA()
 	writeFile(filepath.Join(pki, "ca.crt"), caPEM, 0o644)
 	writeFile(filepath.Join(pki, "ca.key"), pkcs8PEM(caKey), 0o400)
-
-	wsCert, wsKey := mustIssue(caKey, caCert, "workspace", "auriga://workspace",
-		[]string{"localhost", "platform", "platform.example.com"},
-		[]net.IP{net.ParseIP("127.0.0.1")},
-		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
-	// Leaf+CA chain: agent pins CA SPKI and requires the CA to appear in the peer chain.
-	writeFile(filepath.Join(pki, "workspace.crt"), append(wsCert, caPEM...), 0o644)
-	writeFile(filepath.Join(pki, "workspace.key"), wsKey, 0o400)
 
 	iamCert, iamKey := mustIssue(caKey, caCert, "iam-compose", "auriga://iam/compose-e2e",
 		[]string{iamServerName}, nil, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})

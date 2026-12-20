@@ -3,7 +3,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
-import { generateKeyPairSync } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -48,12 +47,7 @@ try {
   await new Promise((done) => unused.listen(0, '127.0.0.1', done));
   const unreachableOrigin = `http://127.0.0.1:${unused.address().port}`;
   await new Promise((done) => unused.close(done));
-  for (const scenario of [
-    'unconfigured',
-    'unreachable',
-    'reachable',
-    'managed-no-device',
-  ]) {
+  for (const scenario of ['unconfigured', 'unreachable', 'reachable']) {
     const home = join(evidence, `home-${scenario}`),
       resultPath = join(evidence, `${scenario}.json`),
       logPath = join(evidence, `${scenario}.raw.log`);
@@ -79,9 +73,7 @@ try {
                 allowLocalHttp: true,
               },
             }
-          : scenario === 'managed-no-device'
-            ? { browserOrigin: { scheme: 'http', host: '127.0.0.1', port: 80 } }
-            : {},
+          : {},
       },
       { id: 'base-probe', name: probe },
     ];
@@ -90,34 +82,6 @@ try {
     const isolatedEnv = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.startsWith('AURIGA_')),
     );
-    if (scenario === 'managed-no-device') {
-      const { publicKey } = generateKeyPairSync('ed25519');
-      const keyFile = join(home, 'identity-public.json'),
-        tokenFile = join(home, 'test-instance-token');
-      await writeFile(
-        keyFile,
-        JSON.stringify({
-          keys: [
-            {
-              ...publicKey.export({ format: 'jwk' }),
-              kid: 'test',
-              alg: 'EdDSA',
-              use: 'sig',
-            },
-          ],
-        }),
-      );
-      await writeFile(tokenFile, 'test-only-instance-token');
-      Object.assign(isolatedEnv, {
-        AURIGA_IDENTITY_KEYS_FILE: keyFile,
-        AURIGA_INSTANCE_TOKEN_FILE: tokenFile,
-        AURIGA_INSTANCE_ID: '01936b1e-0000-7000-8000-000000000001',
-        AURIGA_OWNER_ID: '01936b1e-0000-7000-8000-0000000000a1',
-        AURIGA_TENANT_ID: '01936b1e-0000-7000-8000-0000000000b1',
-        AURIGA_PLATFORM_URL: unreachableOrigin,
-        AURIGA_WORKSPACE_ROOT: home,
-      });
-    }
     let log = '';
     const child = spawn(
       process.execPath,
@@ -137,7 +101,7 @@ try {
         env: {
           ...isolatedEnv,
           DSH_HOME: home,
-          AURIGA_MODE: scenario === 'managed-no-device' ? 'managed' : 'connect',
+          AURIGA_MODE: 'connect',
           AURIGA_BASE_PROBE_RESULT: resultPath,
           AURIGA_BASE_PROBE_WORKSPACE: home,
         },

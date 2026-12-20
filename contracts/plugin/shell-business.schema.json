@@ -1205,292 +1205,6 @@
         "body"
       ]
     },
-    "ShellAuthopenapi_resource_yaml_components_schemas_DistributionInput": {
-      "type": "object",
-      "properties": {
-        "instanceId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "selections": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "packageId": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "versionId": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "action": {
-                "type": "string",
-                "enum": [
-                  "install",
-                  "enable",
-                  "disable",
-                  "remove"
-                ]
-              }
-            },
-            "required": [
-              "packageId",
-              "versionId",
-              "action"
-            ],
-            "additionalProperties": false
-          },
-          "maxItems": 128,
-          "minItems": 1
-        }
-      },
-      "required": [
-        "instanceId",
-        "selections"
-      ],
-      "additionalProperties": false
-    },
-    "ShellAuthInput_requestResourceDistribution": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "headers": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "idempotency-key": {
-              "type": "string",
-              "maxLength": 128
-            },
-            "if-match": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            }
-          },
-          "required": []
-        },
-        "body": {
-          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_DistributionInput"
-        }
-      },
-      "required": [
-        "body"
-      ]
-    },
-    "ShellAuthopenapi_resource_yaml_components_schemas_Distribution": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "instanceId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "ownerId": {
-          "type": "string",
-          "format": "uuid"
-        },
-        "selectionRevision": {
-          "type": "integer",
-          "format": "int64",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "requested",
-            "resolved",
-            "applying",
-            "applied",
-            "failed",
-            "superseded"
-          ],
-          "description": "Once workspace accepts a newer selection revision, requested/resolved/applying becomes superseded. Already applied or failed rows keep the latest recorded outcome and error; appliedGeneration never replaces a later real failure."
-        },
-        "generation": {
-          "type": "integer",
-          "format": "int64",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "observedGeneration": {
-          "type": "integer",
-          "format": "int64",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "ready": {
-          "type": "boolean"
-        },
-        "errorCode": {
-          "type": "string"
-        },
-        "revision": {
-          "type": "integer",
-          "format": "int64",
-          "minimum": 1,
-          "maximum": 9007199254740991
-        },
-        "selections": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "packageId": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "versionId": {
-                "type": "string",
-                "format": "uuid"
-              },
-              "action": {
-                "type": "string",
-                "enum": [
-                  "install",
-                  "enable",
-                  "disable",
-                  "remove"
-                ]
-              }
-            },
-            "required": [
-              "packageId",
-              "versionId",
-              "action"
-            ],
-            "additionalProperties": false
-          },
-          "maxItems": 128,
-          "minItems": 1
-        },
-        "appliedGeneration": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 9007199254740991,
-          "format": "int64",
-          "description": "Last generation genuinely observed ready. Historical rows retain this successful observation after a newer selection replaces them."
-        }
-      },
-      "required": [
-        "id",
-        "instanceId",
-        "ownerId",
-        "selectionRevision",
-        "state",
-        "revision"
-      ],
-      "additionalProperties": false
-    },
-    "ShellAuthOutput_requestResourceDistribution": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "statusCode": {
-          "type": "integer",
-          "minimum": 200,
-          "maximum": 299
-        },
-        "headers": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "etag": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "content-type": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "content-length": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "content-range": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "retry-after": {
-              "type": "string",
-              "maxLength": 1024
-            }
-          },
-          "required": []
-        },
-        "body": {
-          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_Distribution"
-        }
-      },
-      "required": [
-        "statusCode",
-        "body"
-      ]
-    },
-    "ShellAuthInput_getResourceDistribution": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "distributionId": {
-          "type": "string",
-          "format": "uuid"
-        }
-      },
-      "required": [
-        "distributionId"
-      ]
-    },
-    "ShellAuthOutput_getResourceDistribution": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "statusCode": {
-          "type": "integer",
-          "minimum": 200,
-          "maximum": 299
-        },
-        "headers": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "etag": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "content-type": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "content-length": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "content-range": {
-              "type": "string",
-              "maxLength": 1024
-            },
-            "retry-after": {
-              "type": "string",
-              "maxLength": 1024
-            }
-          },
-          "required": []
-        },
-        "body": {
-          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_Distribution"
-        }
-      },
-      "required": [
-        "statusCode",
-        "body"
-      ]
-    },
     "ShellAuthInput_downloadResourceContent": {
       "type": "object",
       "additionalProperties": false,
@@ -5471,7 +5185,7 @@
         "manifestDownloadPath": {
           "type": "string",
           "maxLength": 2048,
-          "pattern": "^/(api/resource/v1/catalog/packages/[0-9a-f-]{36}/versions/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+)|internal/resource/v1/catalog/downloads/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+))$",
+          "pattern": "^/api/resource/v1/catalog/packages/[0-9a-f-]{36}/versions/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+)$",
           "description": "Same-origin path only. Reject absolute URLs, authority paths, query, fragments, percent escapes, redirects and dot segments."
         },
         "artifacts": {
@@ -5498,7 +5212,7 @@
           "format": "int64",
           "minimum": 1,
           "maximum": 9007199254740991,
-          "description": "Resource-assigned persisted per-installation CAS revision. Preserved by signature renewal and echoed by node/Desktop reports. Omission is transport-compatible only: never accept applied without a positive expected revision."
+          "description": "Resource-assigned persisted per-installation CAS revision. Preserved by signature renewal and echoed by member clients. Omission is transport-compatible only: never accept applied without a positive expected revision."
         },
         "desiredState": {
           "type": "string",
@@ -5547,7 +5261,7 @@
         "downloadPath": {
           "type": "string",
           "maxLength": 2048,
-          "pattern": "^/(api/resource/v1/catalog/packages/[0-9a-f-]{36}/versions/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+)|internal/resource/v1/catalog/downloads/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+))$",
+          "pattern": "^/api/resource/v1/catalog/packages/[0-9a-f-]{36}/versions/[0-9a-f-]{36}/(manifest|artifacts/[A-Za-z0-9_-]+)$",
           "description": "Same-origin path only. Reject absolute URLs, authority paths, query, fragments, percent escapes, redirects and dot segments."
         }
       },
@@ -5988,8 +5702,7 @@
         "reportSource": {
           "type": "string",
           "enum": [
-            "member",
-            "node"
+            "member"
           ]
         },
         "report": {
@@ -6059,8 +5772,7 @@
         "reportSource": {
           "type": "string",
           "enum": [
-            "member",
-            "node"
+            "member"
           ]
         },
         "errorCode": {
@@ -12012,40 +11724,6 @@
               "additionalProperties": false,
               "properties": {
                 "operation": {
-                  "const": "requestResourceDistribution",
-                  "type": "string"
-                },
-                "input": {
-                  "$ref": "#/$defs/ShellAuthInput_requestResourceDistribution"
-                }
-              },
-              "required": [
-                "operation",
-                "input"
-              ]
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "operation": {
-                  "const": "getResourceDistribution",
-                  "type": "string"
-                },
-                "input": {
-                  "$ref": "#/$defs/ShellAuthInput_getResourceDistribution"
-                }
-              },
-              "required": [
-                "operation",
-                "input"
-              ]
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "operation": {
                   "const": "downloadResourceContent",
                   "type": "string"
                 },
@@ -13481,50 +13159,6 @@
             },
             "output": {
               "$ref": "#/$defs/ShellAuthOutput_submitResourceVersion"
-            }
-          },
-          "required": [
-            "requestId",
-            "operation",
-            "output"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "requestId": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "operation": {
-              "type": "string",
-              "const": "requestResourceDistribution"
-            },
-            "output": {
-              "$ref": "#/$defs/ShellAuthOutput_requestResourceDistribution"
-            }
-          },
-          "required": [
-            "requestId",
-            "operation",
-            "output"
-          ]
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "requestId": {
-              "type": "string",
-              "format": "uuid"
-            },
-            "operation": {
-              "type": "string",
-              "const": "getResourceDistribution"
-            },
-            "output": {
-              "$ref": "#/$defs/ShellAuthOutput_getResourceDistribution"
             }
           },
           "required": [
@@ -15180,8 +14814,6 @@
                 "uploadResourceVersion",
                 "getResourceVersion",
                 "submitResourceVersion",
-                "requestResourceDistribution",
-                "getResourceDistribution",
                 "downloadResourceContent",
                 "getResourceRevocations",
                 "createMemberResourceDownloadTicket",

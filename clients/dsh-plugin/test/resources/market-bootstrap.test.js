@@ -143,28 +143,25 @@ test('diagnostics retain finite reason, stage, trace and native error detail', a
   );
 });
 
-test('managed catalog clientId is the verified did and identity disagreement fails closed', () => {
+test('catalog clientId comes from the authenticated client only', () => {
   const r = {
     tenantId: '019a0000-0000-7000-8000-000000000001',
     ownerId: '019a0000-0000-7000-8000-000000000002',
-    instanceId: '019a0000-0000-7000-8000-000000000003',
   };
   const clientId = '019a0000-0000-7000-8000-000000000004';
   assert.equal(
     catalogIdentity({
-      resourceIdentity: r,
       identity: () => ({ ...r, clientId }),
     }).hostId,
     clientId,
   );
-  assert.throws(() => catalogIdentity({ resourceIdentity: r }), {
+  assert.throws(() => catalogIdentity({ identity: () => r }), {
     code: 'common.unauthenticated',
   });
   assert.throws(
     () =>
       catalogIdentity({
-        resourceIdentity: r,
-        identity: () => ({ ...r, ownerId: clientId, clientId }),
+        identity: () => ({ ...r, clientId: 'invalid' }),
       }),
     { code: 'common.unauthenticated' },
   );

@@ -8,25 +8,25 @@ UnifiedResourceIdentity 绑定可信 tenant、kind、packageId、versionId、严
 
 成员票据绑定认证 tenant/owner、clientId、identity、installationRevision、制品范围及截止时间。下载同时验证当前身份、客户端绑定、安装修订、票据及租约，票据不放进 URL 或事件。直接清单/制品端点按当前版本 ACL 检查，草稿仅作者和获权审核人员可读，已发布仅可见成员可读，跨租户及旧插件 ID 返回404。管理员读取原始清单仍需当前审核权限。下载原始清单后先核验原字节摘要，再与已验证 envelope 比较后解析。
 
-写操作带 If-Match 和 Idempotency-Key。幂等键绑定完整请求指纹，指纹变化返回冲突。installationRevision 是成员安装 CAS 代次，selectionRevision 是实例资源选择代次，generation 是实例规格代数。相同 selectionRevision 的重试锁定精确版本与字节，乱序选择不得覆盖新选择。续签只刷新同 identity/摘要/releaseSequence 的签名和租约，保留 selectionRevision，规格变更仍递增 generation。
+写操作带 If-Match 和 Idempotency-Key。幂等键绑定完整请求指纹，指纹变化返回冲突。installationRevision 是成员安装 CAS 代次，selectionRevision 是资源选择修订，generation 是目标配置代次。相同 selectionRevision 的重试锁定精确版本与字节，乱序选择不得覆盖新选择。续签只刷新同 identity/摘要/releaseSequence 的签名和租约，保留 selectionRevision，规格变更仍递增 generation。
 
-202 表示接受意图。applied 要求报告 identity、installationRevision、selectionRevision 和 generation 与当前期望完全相等，observedGeneration 等于 generation，且宿主公开 catalog 已确认名称与实际来源。member 来源仅表示成员自报，node 来源只能由已认证调度节点上报，服务端从认证通道决定来源。失败状态包括 failed、pending_restart、superseded、overridden、expired、revoked。失败保留 errorCode 和原安装，禁止把未知来源/状态计为 applied。云端 C 仅观察和回报宿主来源，D 为共享内容唯一写者。
+202 表示接受意图。applied 要求报告 identity、installationRevision、selectionRevision 和 generation 与当前期望完全相等，observedGeneration 等于 generation，且宿主公开 catalog 已确认名称与实际来源。只接受通过成员身份校验的 member 回报。失败状态包括 failed、pending_restart、superseded、overridden、expired、revoked。失败保留 errorCode 和原安装，禁止把未知来源/状态计为 applied。
 
 ### installationRevision 的分配与传递
 
 installationRevision 由 resource 服务（A）分配并持久化，是成员对某资源的安装 CAS 代次，首次为 1。每次成功安装、更新、启用、停用或卸载都在同一事务内以当前代次为 CAS 前置条件加 1；失败的 CAS 不改变代次，幂等重放不重复增加。卸载保留代次记录，重新安装继续递增，不能重置为 1。签名或租约续期只刷新可信声明，不改变 installationRevision，也不改变既有选择代次。它不等同于 releaseSequence、selectionRevision 或 generation，同一批中的不同资源可有不同 installationRevision。
 
-期望值沿 UnifiedResourceRef.installationRevision（proto 字段 installation_revision=8）逐项传递：ResolveUnifiedResourcesResponse.resources → node InstanceSpec.unified_resources；UnifiedResourceWorkspace.Snapshot.resources 保存相同的期望条目。使用现有嵌套类型，不另造整批共用的 installationRevision，也不得从节点自报的 reports 推导期望值。JSON Schema/OpenAPI 只增加可选传输字段以保持既有结构兼容，但 A 的新下发必须填正整数；缺失字段或 proto 默认 0 都不能满足 applied 条件。
+期望安装修订由资源服务分配，随每条 UnifiedResourceRef.installationRevision 传给成员客户端。服务端按持久化的当前安装记录核对回报。缺失修订或修订为 0 均不能确认已应用。
 
 A 下发每个资源条目前必须通过 `unified.schema.json#/$defs/UnifiedResourceDispatchRef` 校验。该 Schema 复用 UnifiedResourceRef 的字段定义并要求 installationRevision，覆盖正常资源和 REMOVED 墓碑。旧数据读取继续使用 UnifiedResourceRef。Snapshot 保留原 8 参数构造器，resources 默认为空列表，期望资源仍须由新下发补齐。desiredState 继续使用可选字段和缺失时的旧 enabled 推导规则。
 
-云端节点（D）和 Desktop 都原样回报下发的 installationRevision，不能自行分配或使用其他计数器代替。接收方按当前持久化的期望值比较 identity、installationRevision、selectionRevision、generation，四者全部相等且 observedGeneration 等于 generation 才可计为 applied；正常报告来源和宿主来源确认门禁继续生效。旧代次乱序回报不得覆盖新状态，不匹配返回 resource.state_conflict。续期后仍以原 installationRevision 接受回报，不能把续期误当安装更新。可复用夹具见 installation-revision-fixtures.json。
+云端和桌面客户端 都原样回报下发的 installationRevision，不能自行分配或使用其他计数器代替。接收方按当前持久化的期望值比较 identity、installationRevision、selectionRevision、generation，四者全部相等且 observedGeneration 等于 generation 才可计为 applied；正常报告来源和宿主来源确认门禁继续生效。旧代次乱序回报不得覆盖新状态，不匹配返回 resource.state_conflict。续期后仍以原 installationRevision 接受回报，不能把续期误当安装更新。可复用夹具见 installation-revision-fixtures.json。
 
 ### 期望状态与卸载墓碑
 
 UnifiedResourceRef 新增 desiredState，HTTP/JSON 枚举值为 ENABLED、DISABLED、REMOVED。proto 字段 desired_state=9 为 optional UnifiedResourceDesiredState，分别对应 UNIFIED_RESOURCE_DESIRED_STATE_ENABLED、UNIFIED_RESOURCE_DESIRED_STATE_DISABLED、UNIFIED_RESOURCE_DESIRED_STATE_REMOVED。ResolveUnifiedResourcesResponse.resources、InstanceSpec.unified_resources 和 Snapshot.resources 逐项保留该字段。消费方在字段存在时优先使用它。旧数据缺失时才按 enabled=true 推导 ENABLED、enabled=false 推导 DISABLED。显式 UNSPECIFIED、未知枚举或 null 均拒绝，不能回退。enabled 原字段继续保留，新生产者将 ENABLED 映射为 true，将 DISABLED/REMOVED 映射为 false。
 
-卸载时 A 持久化新的 installationRevision，并在期望资源列表保留 desiredState=REMOVED 的墓碑，携带完整 identity 和该新代次。节点必须能够从当前规格取得它，不能在下发前删除条目。DISABLED 表示停用并保留安装，REMOVED 表示清除该安装内容。节点执行前核对当前规格的 identity、installationRevision、selectionRevision、generation，旧墓碑不得清除更新代次的安装。节点完成清除后原样回报四元组、observedGeneration 和 state=removed，正常认证来源检查继续适用。
+卸载时 A 持久化新的 installationRevision，并在期望资源列表保留 desiredState=REMOVED 的墓碑，携带完整 identity 和该新代次。客户端必须能够从当前规格取得它，不能在下发前删除条目。DISABLED 表示停用并保留安装，REMOVED 表示清除该安装内容。客户端执行前核对当前规格的 identity、installationRevision、selectionRevision、generation，旧墓碑不得清除更新代次的安装。客户端完成清除后原样回报四元组、observedGeneration 和 state=removed，正常认证来源检查继续适用。
 
 卸载动作的成功应用确认以匹配当前期望的 removed 回报表示。仅有 state=applied 或 disabled 不能触发墓碑回收。A 在接受 removed 确认后，将已确认墓碑从下一 generation 的期望资源条目中移除，由 workspace 发布相应规格。当前 generation 内保留墓碑，失败、清除未完成、缺失或不匹配的回报均继续保留。不匹配返回 resource.state_conflict。回收时再次比较当前持久化的四元组，期间重新安装或其他变更已产生新代次时，旧 removed 回报不得删除新条目。墓碑回收继续保留安装 CAS 代次记录，不能因回收重置 installationRevision。可复用夹具见 desired-state-fixtures.json。
 
@@ -38,13 +38,13 @@ UnifiedResourceRef 新增 desiredState，HTTP/JSON 枚举值为 ENABLED、DISABL
 
 高水位按 tenant/package 保存最高 releaseSequence、versionId、manifestDigest，同序号须同字节。恶意撤销同时按版本身份及清单/制品摘要匹配，复用恶意制品的版本一并撤销。普通 withdrawn 不写恶意撤销表。
 
-撤销后从已安装高版本回落到有效 required/default 规则时，resource 将单次 `UnifiedDowngradeAuthorization` 放入 `UnifiedResourceRef.downgradeAuthorization`；成员安装、下载票据、节点规格沿同一引用传递。`reason=revocation` 必须有 `ownerId`，消费端须同时核对可信成员、instanceId（Desktop 使用 clientId）、精确 identity、from/toReleaseSequence、独立 downgrade 根签名、最多10分钟有效期和已消费 authorizationId。普通下架、卸载或降低规则版本不自动签发。授权消费后仍保留最高高水位，重复准备只能延续同一已绑定安装，不得用于新修订重装。
+撤销后从已安装高版本回落到有效 required/default 规则时，resource 将单次 `UnifiedDowngradeAuthorization` 放入 `UnifiedResourceRef.downgradeAuthorization`；成员安装记录与下载票据沿同一引用传递。`reason=revocation` 必须有 `ownerId`，消费端须同时核对可信成员、instanceId（使用对应的 clientId）、精确 identity、from/toReleaseSequence、独立 downgrade 根签名、最多10分钟有效期和已消费 authorizationId。普通下架、卸载或降低规则版本不自动签发。授权消费后仍保留最高高水位，重复准备只能延续同一已绑定安装，不得用于新修订重装。
 
-端侧正式落盘路径：`UnifiedLedgerFile.installations[].resource.downgradeAuthorization` 保存安装所绑定的完整签名授权；`UnifiedInstallation.resource` 和 `UnifiedDownloadTicket.resource` 复用同一字段，无需允许 ledger 任意额外属性。`UnifiedTransactionFile.downgradeAuthorization` 保存正在执行事务核验过的同一授权。持有宿主变更锁时，先核对可信身份、精确目标及高水位，再将 authorizationId 原子写入 `UnifiedHighWatermarksFile.consumedDowngradeAuthorizationIds`，持久化事务后才能切换可执行内容。恢复只允许完成同一事务，不允许凭已消费授权新建安装；失败、回滚、卸载、ledger 清理和重启均不能撤销消费或降低高水位。ID 存储达到上限时拒绝新降级，禁止淘汰旧 ID 绕过防重放。Desktop 接线遵守此写入顺序；节点继续使用其受保护状态内的同等持久消费记录。
+端侧正式落盘路径：`UnifiedLedgerFile.installations[].resource.downgradeAuthorization` 保存安装所绑定的完整签名授权；`UnifiedInstallation.resource` 和 `UnifiedDownloadTicket.resource` 复用同一字段，无需允许 ledger 任意额外属性。`UnifiedTransactionFile.downgradeAuthorization` 保存正在执行事务核验过的同一授权。持有宿主变更锁时，先核对可信身份、精确目标及高水位，再将 authorizationId 原子写入 `UnifiedHighWatermarksFile.consumedDowngradeAuthorizationIds`，持久化事务后才能切换可执行内容。恢复只允许完成同一事务，不允许凭已消费授权新建安装；失败、回滚、卸载、ledger 清理和重启均不能撤销消费或降低高水位。ID 存储达到上限时拒绝新降级，禁止淘汰旧 ID 绕过防重放。云端和桌面客户端采用相同的写入顺序。
 
 resource 的自动签发配置为 `auriga.resource.downgrade-kid` 与 `auriga.resource.downgrade-key-file`，必须使用独立于 release/revocation 的密钥，消费端信任同一 downgrade 公钥；缺失时回落失败并保留可重试错误。现有离线人工授权密钥的使用策略由部署方决定，不得将 release/revocation 密钥复用为自动授权根。
 
-云端节点复用清单原始字节、v2发行、制品摘要与撤销/租约校验，plugin payload 以 tgz 只读提供给独立容器 supervisor，启动 DSH 前通过公开 `dsh plugin --profile web remove/add --ignore-scripts` 清理旧受管包并安装已核验 payload；不按 SKILL.md 解包。镜像须提供已锁定的 pnpm 和公开 CLI。加载状态由 `PluginManager.listBundles` 的版本、enabled、installed、error 与每行实际 entryId 联合观察，只有真实加载后才回报 applied。独立 guardian 到期先停整个实例，私有新会话启动前清理所有历史受管 npm 名称；清理、CLI 或观察失败均失败封闭。L0 核心包及 `@deepseek-ai/` 部署命名空间不由统一目录覆盖。
+云端 Linux 与桌面客户端均核对清单原始字节、发行签名、制品摘要、撤销和租约。插件归档按插件格式处理。仅确认实际加载且宿主来源与目标一致后才回报 applied。L0 核心包及 `@deepseek-ai/` 命名空间不由统一目录覆盖。
 
 ## 固定目录和 guardian
 
@@ -83,13 +83,13 @@ C 下次启动先持锁读取未处理 disable 回执，验证 tenant/owner/host
 
 guardian 全部转移、守卫和动作见 guardian-transitions.json。未列转移默认拒绝。验证失败且进程仍运行则 stopping，已停止则 isolating；blocked 可重试清理，private_only 恢复共享须在线重验并先停进程。verifying → active 必须满足 noPendingIsolation：上次隔离日志已恢复，必要停用回执已持久化，遗留清理已对账完成；仅有新在线验签不能跳过恢复。active 的每次 tick 都要求租约、身份和时钟仍有效，任一失效立即停机。
 
-防回拨字段固定在 UnifiedTrustedClock，持久化已见最大可信时间、最后可信时间及来源、bootId、最后单调毫秒数和当前租约的单调截止。相同 bootId 下以单调截止为租约主判据，计数不得降低；墙钟回拨有120秒有界容差，wallNow < maxObservedTime - 120000ms 才按回拨触发停机隔离，边界内正常校时可继续。有效时间仍按转移文件公式单调推进，同时核对 UTC 截止；容差不能重置 maxObservedTime、降低可信时间或延长任一租约截止。不同 bootId 的计数不可比较，离线重启不重开窗口，必须先停机隔离才能以私有新会话启动，恢复共享需要新的在线可信时间。D 在云端执行等价行为，C/E 的 Desktop 文件所有权约定由 D 映射到自己的可信执行器。
+防回拨字段固定在 UnifiedTrustedClock，持久化已见最大可信时间、最后可信时间及来源、bootId、最后单调毫秒数和当前租约的单调截止。相同 bootId 下以单调截止为租约主判据，计数不得降低；墙钟回拨有120秒有界容差，wallNow < maxObservedTime - 120000ms 才按回拨触发停机隔离，边界内正常校时可继续。有效时间仍按转移文件公式单调推进，同时核对 UTC 截止；容差不能重置 maxObservedTime、降低可信时间或延长任一租约截止。不同 bootId 的计数不可比较，离线重启不重开窗口，必须先停机隔离才能以私有新会话启动，恢复共享需要新的在线可信时间。云端多用户运行进程分别使用本人的数据目录。
 
 ## 服务端授权矩阵
 
 基础 resource.packages.upload 只授予上传基础能力。skill/text-only 还须 tenant/owner、L3共享、内容扫描及风险下限校验。plugin/npm-tgz 走统一 L3 流程，至少 R2；原 L0–L4/private 能力补齐前继续保留旧接口。tool/online、tool/offline、tool/git 在 P1 全部拒绝，后续分别启用细分授权、端点/凭据与网络检查、二进制来源/平台检查、固定commit和隔离构建授权后开放。未知 kind/delivery 默认拒绝。
 
-审核/发布每次核验当前版本修订和原始摘要。R1 至少一名非作者，R2/R3 至少两名不同非作者且一名安全资格审核者。role=security 由服务端资格验证。同一人多个角色只计一次，作者禁止审核/发布。风险只可上调，内容或风险变更递增修订并清空旧审核。分发使用 resource.distributions.manage，且当前目标实例/主人/节点归属有效。原始清单和制品必须逐次授权，票据和 locator 均无法绕过 ACL。
+审核/发布每次核验当前版本修订和原始摘要。R1 至少一名非作者，R2/R3 至少两名不同非作者且一名安全资格审核者。role=security 由服务端资格验证。同一人多个角色只计一次，作者禁止审核/发布。风险只可上调，内容或风险变更递增修订并清空旧审核。管理分配规则须具备 resource.distributions.manage 权限，目标必须属于当前租户。原始清单和制品必须逐次授权，票据和 locator 均无法绕过 ACL。
 
 ## 安全审核资格与发布复核
 
@@ -103,6 +103,6 @@ guardian 全部转移、守卫和动作见 guardian-transitions.json。未列转
 
 ## HTTP 条件写入与分页
 
-所有 Unified 写操作必填 If-Match 和 Idempotency-Key，成功响应提供 ETag。初次创建使用 `"0"`，已有对象使用服务端当前修订的 ETag。缺失前置条件返回 common.validation_failed，旧 ETag 返回412 common.precondition_failed。票据/下载 POST 的 ETag 绑定当前安装修订，不能绕过撤销或实时授权。成员列表必填 clientId，可带 kind、limit、cursor；分发列表支持 instanceId、kind、limit、cursor。游标绑定认证租户、过滤条件和快照，拒绝换过滤条件复用。limit 默认50，范围1到200。
+所有 Unified 写操作必填 If-Match 和 Idempotency-Key，成功响应提供 ETag。初次创建使用 `"0"`，已有对象使用服务端当前修订的 ETag。缺失前置条件返回 common.validation_failed，旧 ETag 返回412 common.precondition_failed。票据/下载 POST 的 ETag 绑定当前安装修订，不能绕过撤销或实时授权。成员列表必填 clientId，可带 kind、limit、cursor；分配规则列表支持 scope、installationMode、kind、limit、cursor。游标绑定认证租户、过滤条件和快照，拒绝换过滤条件复用。limit 默认50，范围1到200。
 
-所有 Unified 下载 locator 必须满足 Schema 同源相对路径，客户端拒绝绝对URL、`//`、编码路径穿越、query、fragment及重定向，不向其他来源携带凭据。新增管理员分发创建、列表、详情都要求 resource.distributions.manage 和600秒内 step-up。
+所有 Unified 下载 locator 必须满足 Schema 同源相对路径，客户端拒绝绝对URL、`//`、编码路径穿越、query、fragment及重定向，不向其他来源携带凭据。管理员创建、列表、详情及删除分配规则都要求 resource.distributions.manage 和600秒内 step-up。

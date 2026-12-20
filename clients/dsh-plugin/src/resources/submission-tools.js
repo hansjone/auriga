@@ -252,7 +252,7 @@ export function installSubmissionTools(
         try {
           const runtime = current();
           const generation = runtime?.catalogGeneration?.();
-          if (!generation || runtime.resourceIdentity) return unauthorized();
+          if (!generation) return unauthorized();
           const brokerState = runtime?.broker?.state?.current?.()?.state;
           if (brokerState === 'unreachable') {
             return refuse('common.unavailable');

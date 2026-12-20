@@ -25,7 +25,6 @@ class EmergencyPolicyTests(unittest.TestCase):
         (materials / 'access.json').write_text(json.dumps(access))
         (materials / 'edge.config.json').write_text(json.dumps({
             'accessConfigFile': '/etc/auriga/access.json',
-            'instanceControlIngress': {'denyLocalIPv4': ['192.0.2.10']},
             'iamHop': {'serverName': 'platform'},
             'iamRpc': {'address': 'platform:9091', 'serviceTokenFile': '/run/auriga-internal/edge/service.jwt'},
         }))
@@ -75,9 +74,9 @@ class EmergencyPolicyTests(unittest.TestCase):
         compose_file.write_text(json.dumps(self.compose))
         output = io.StringIO()
         result = 0
-        with mock.patch.object(sys, 'argv', ['internal-heartbeat.py', str(self.root), str(compose_file)]), contextlib.redirect_stdout(output):
+        with mock.patch.object(sys, 'argv', ['installation-config.py', str(self.root), str(compose_file)]), contextlib.redirect_stdout(output):
             try:
-                runpy.run_path(str(ROOT / 'test/internal-heartbeat.py'), run_name='__main__')
+                runpy.run_path(str(ROOT / 'test/installation-config.py'), run_name='__main__')
             except SystemExit as error:
                 result = error.code
         return result, output.getvalue()
@@ -90,7 +89,7 @@ class EmergencyPolicyTests(unittest.TestCase):
             with self.subTest(key=key):
                 original = self.environment[key]
                 self.environment[key] = value
-                self.assertEqual(self.run_checker(), (1, 'FAIL internal_heartbeat_native_public_client_exact_registration\n'))
+                self.assertEqual(self.run_checker(), (1, 'FAIL installation_config_native_public_client_exact_registration\n'))
                 self.environment[key] = original
 
     def test_only_explicit_boolean_setting_is_allowed(self):
@@ -98,14 +97,14 @@ class EmergencyPolicyTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.stack += KEY + '=' + value + '\n'
                 self.environment[KEY] = value
-                self.assertEqual(self.run_checker(), (0, 'PASS internal_heartbeat_normalized_config\n'))
+                self.assertEqual(self.run_checker(), (0, 'PASS installation_config_normalized_config\n'))
 
     def test_default_and_empty_setting_require_true(self):
         self.assertEqual(self.run_checker()[0], 0)
         self.stack += KEY + '=\n'
         self.assertEqual(self.run_checker()[0], 0)
         self.environment[KEY] = 'false'
-        self.assertEqual(self.run_checker(), (1, 'FAIL internal_heartbeat_no_dev_emergency_override\n'))
+        self.assertEqual(self.run_checker(), (1, 'FAIL installation_config_no_dev_emergency_override\n'))
 
     def test_missing_nonboolean_mismatched_and_extra_overrides_are_rejected(self):
         baseline = dict(self.environment)
@@ -117,7 +116,7 @@ class EmergencyPolicyTests(unittest.TestCase):
                 self.environment.clear()
                 self.environment.update({key: value for key, value in baseline.items() if key != KEY})
                 self.environment.update(mutation)
-                self.assertEqual(self.run_checker(), (1, 'FAIL internal_heartbeat_no_dev_emergency_override\n'))
+                self.assertEqual(self.run_checker(), (1, 'FAIL installation_config_no_dev_emergency_override\n'))
 
 
 if __name__ == '__main__':

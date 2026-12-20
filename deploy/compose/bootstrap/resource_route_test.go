@@ -32,15 +32,15 @@ func readResourceRouteConfig(t *testing.T, out string) resourceRouteConfig {
 
 func TestDevResourceRouteInstallationSeal(t *testing.T) {
 	const option = "-dev-resource-route"
-	base := activationFixtureWithCA(t, false, "-heartbeat-observer")
-	enabled := activationFixtureWithCA(t, false, "-heartbeat-observer", option)
+	base := activationFixture(t)
+	enabled := activationFixture(t, option)
 	baseEdge := readResourceRouteConfig(t, base.out)
 	enabledEdge := readResourceRouteConfig(t, enabled.out)
 	if _, present := baseEdge.Upstreams["resource"]; present {
 		t.Fatal("default installation acquired a resource route")
 	}
-	if enabledEdge.Upstreams["resource"] != resourcePlatformOrigin || enabledEdge.Upstreams["iam"] != "https://host.docker.internal:8082" {
-		t.Fatal("resource must reach platform directly while IAM still uses its observer")
+	if enabledEdge.Upstreams["resource"] != resourcePlatformOrigin || enabledEdge.Upstreams["iam"] != resourcePlatformOrigin {
+		t.Fatal("resource and IAM must reach platform directly")
 	}
 	delete(enabledEdge.Upstreams, "resource")
 	if !maps.Equal(baseEdge.Upstreams, enabledEdge.Upstreams) || !maps.Equal(baseEdge.IAMHop, enabledEdge.IAMHop) {
@@ -63,7 +63,7 @@ func TestDevResourceRouteInstallationSeal(t *testing.T) {
 			if b, err := exec.Command(f.binary, tc.changed...).CombinedOutput(); err == nil || !strings.Contains(string(b), "installation inputs or identity materials changed") {
 				t.Fatalf("changed resource route selection was not refused: %v %s", err, b)
 			}
-			if b, err := exec.Command(f.binary, "-out", f.out, "-print-compose-recipe").CombinedOutput(); err != nil || strings.TrimSpace(string(b)) != "public-test" {
+			if b, err := exec.Command(f.binary, "-out", f.out, "-print-compose-project").CombinedOutput(); err != nil || strings.TrimSpace(string(b)) != "public-test" {
 				t.Fatalf("normal lifecycle refused the unchanged seal: %v %s", err, b)
 			}
 			assertBase(t, f.out, before)
@@ -81,7 +81,7 @@ func TestDevResourceRouteInstallationSeal(t *testing.T) {
 	if err := os.WriteFile(path, []byte(changed), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := exec.Command(enabled.binary, "-out", enabled.out, "-print-compose-recipe").CombinedOutput(); err == nil || !strings.Contains(string(b), "seal invalid") {
+	if b, err := exec.Command(enabled.binary, "-out", enabled.out, "-print-compose-project").CombinedOutput(); err == nil || !strings.Contains(string(b), "seal invalid") {
 		t.Fatalf("normal lifecycle accepted resource origin drift: %v %s", err, b)
 	}
 }

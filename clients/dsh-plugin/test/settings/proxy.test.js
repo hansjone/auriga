@@ -210,35 +210,3 @@ test('proxy test endpoint forwards sanitized errorCode tokens only', async () =>
     rmSync(dataDir, { recursive: true, force: true });
   }
 });
-
-test('managed mode hides proxy state and blocks proxy mutations', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'auriga-proxy-managed-'));
-  const proxyCtrl = createProxyRuntime({ dataHome: dataDir });
-  const srv = await withSettingsServer({ mode: 'managed', proxy: proxyCtrl });
-  try {
-    const stRes = await globalThis.fetch(
-      `${srv.baseUrl}/auriga/settings/state`,
-    );
-    assert.equal(stRes.status, 200);
-    const st = await stRes.json();
-    assert.equal(st.proxy, undefined);
-
-    const postRes = await globalThis.fetch(
-      `${srv.baseUrl}/auriga/settings/proxy`,
-      {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          'x-auriga-settings': '1',
-          origin: srv.baseUrl,
-        },
-        body: JSON.stringify({ mode: 'direct' }),
-      },
-    );
-    assert.equal(postRes.status, 403);
-    assert.equal((await postRes.json()).reason, 'managed');
-  } finally {
-    await srv.close();
-    rmSync(dataDir, { recursive: true, force: true });
-  }
-});

@@ -146,10 +146,8 @@ PG_WS_OWNER=$(read_secret pg_ws_owner_password)
 PG_WS_APP=$(read_secret pg_ws_app_password)
 NATS_SYS=$(read_secret nats_sys_password)
 NATS_PLATFORM=$(read_secret nats_platform_password)
-NATS_ROUTES_RW=$(read_secret nats_routes_rw_password)
 NATS_EDGE=$(read_secret nats_edge_password)
 IAM_KEY=$(read_secret iam_encryption_key)
-WS_KEY=$(read_secret workspace_encryption_key)
 
 ISSUER=$AURIGA_NAS_ISSUER
 ORIGIN=$AURIGA_NAS_PORTAL_URL
@@ -191,7 +189,6 @@ chown_required 999:999 "$CONFIG/audit-db.env"
 sed \
   -e "s|__NATS_SYS_PASSWORD__|$(escape_sed "$NATS_SYS")|g" \
   -e "s|__NATS_PLATFORM_PASSWORD__|$(escape_sed "$NATS_PLATFORM")|g" \
-  -e "s|__NATS_ROUTES_RW_PASSWORD__|$(escape_sed "$NATS_ROUTES_RW")|g" \
   -e "s|__NATS_EDGE_PASSWORD__|$(escape_sed "$NATS_EDGE")|g" \
   -e "s|__NATS_AUDIT_PASSWORD__|$(escape_sed "$NATS_AUDIT")|g" \
   "$NAS_ROOT/nats/nats.conf.tmpl" >"$CONFIG/nats/nats.conf"
@@ -264,13 +261,11 @@ AURIGA_WORKSPACE_DB_PASSWORD=$PG_WS_APP
 AURIGA_WORKSPACE_MIGRATION_USER=auriga_workspace_owner
 AURIGA_WORKSPACE_MIGRATION_PASSWORD=$PG_WS_OWNER
 AURIGA_IAM_ENCRYPTION_KEY=$IAM_KEY
-AURIGA_WORKSPACE_ENCRYPTION_KEY=$WS_KEY
 AURIGA_IAM_ISSUER=$ISSUER
 AURIGA_IAM_EMERGENCY_REMOTE_ENABLED=${AURIGA_IAM_EMERGENCY_REMOTE_ENABLED:-true}
 AURIGA_IAM_NETWORK_SOURCE_MAX_SECONDS=${AURIGA_IAM_NETWORK_SOURCE_MAX_SECONDS:-3600}
 AURIGA_IAM_NETWORK_SOURCE_DECISION_SECONDS=${AURIGA_IAM_NETWORK_SOURCE_DECISION_SECONDS:-60}
 AURIGA_EVENTS_NATS_URL=nats://platform:$NATS_PLATFORM@nats:4222
-AURIGA_WORKSPACE_ROUTES_NATS_URL=nats://routes_rw:$NATS_ROUTES_RW@nats:4222
 AURIGA_ENROLLMENT_FILE=/var/auriga/emergency-enrollment.json
 AURIGA_TEAM_RP_ID=$RP_ID
 AURIGA_TEAM_ORIGIN=$ORIGIN

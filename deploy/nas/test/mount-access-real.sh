@@ -31,8 +31,8 @@ mkdir -p "$AURIGA_DATA_ROOT/config/materials/pki" "$AURIGA_DATA_ROOT/config/pki-
 for leaf in access.json platform-access.yaml iam-healthcheck.sh edge.config.json identity-keys.json; do
   printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/$leaf"
 done
-for leaf in ca.crt iam.crt workspace.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
-for leaf in ca.key iam.key workspace.key; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
+for leaf in ca.crt iam.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/materials/pki/$leaf"; done
+printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/pki/iam.key"
 for leaf in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do printf 'public fixture\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
 for leaf in edge-iam.key proxy-edge.key identity-signing-keys.json; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/pki-edge/$leaf"; done
 for leaf in internal.properties edge.secret; do printf 'SECRET_MUST_NOT_APPEAR\n' >"$AURIGA_DATA_ROOT/config/materials/iam-installation/$leaf"; done

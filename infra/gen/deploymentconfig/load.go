@@ -43,18 +43,18 @@ type Config struct {
 	valid  bool
 }
 
-func (c Config) Valid() bool                                       { return c.valid }
-func (c Config) TenantID() string                                  { return c.access.TenantId }
-func (c Config) Mode() string                                      { return c.access.Mode }
-func (c Config) InsecureHTTPAcknowledged() bool                    { return c.access.InsecureHttpAcknowledged }
-func (c Config) PortalOrigin() deployment.Origin                   { return c.access.PortalOrigin }
-func (c Config) AdminOrigin() deployment.Origin                    { return c.access.AdminOrigin }
-func (c Config) PortalURL() string                                 { return serializeOrigin(c.access.PortalOrigin) }
-func (c Config) AdminURL() string                                  { return serializeOrigin(c.access.AdminOrigin) }
-func (c Config) Issuer() string                                    { return serializeOrigin(c.access.IssuerOrigin) }
-func (c Config) Listeners() deployment.AccessListeners             { return c.access.Listeners }
-func (c Config) InstanceControl() deployment.AccessInstanceControl { return c.access.InstanceControl }
-func (c Config) ProxyPeerCIDRs() []netip.Prefix                    { return append([]netip.Prefix(nil), c.peers...) }
+func (c Config) Valid() bool                           { return c.valid }
+func (c Config) TenantID() string                      { return c.access.TenantId }
+func (c Config) Mode() string                          { return c.access.Mode }
+func (c Config) InsecureHTTPAcknowledged() bool        { return c.access.InsecureHttpAcknowledged }
+func (c Config) PortalOrigin() deployment.Origin       { return c.access.PortalOrigin }
+func (c Config) AdminOrigin() deployment.Origin        { return c.access.AdminOrigin }
+func (c Config) PortalURL() string                     { return serializeOrigin(c.access.PortalOrigin) }
+func (c Config) AdminURL() string                      { return serializeOrigin(c.access.AdminOrigin) }
+func (c Config) Issuer() string                        { return serializeOrigin(c.access.IssuerOrigin) }
+func (c Config) Listeners() deployment.AccessListeners { return c.access.Listeners }
+func (c Config) EdgeContainer() string                 { return c.access.EdgeContainer }
+func (c Config) ProxyPeerCIDRs() []netip.Prefix        { return append([]netip.Prefix(nil), c.peers...) }
 func (c Config) IngressKind() string {
 	if c.access.Ingress.AccessIngressTrustedProxy != nil {
 		return "trusted_proxy"
@@ -264,8 +264,6 @@ func (c *Config) validate() error {
 		{"/portalOrigin/host", a.PortalOrigin.Host, a.Mode == "ip"},
 		{"/adminOrigin/host", a.AdminOrigin.Host, a.Mode == "ip"},
 		{"/issuerOrigin/host", a.IssuerOrigin.Host, a.Mode == "ip"},
-		{"/instanceControl/dnsAlias", a.InstanceControl.DnsAlias, false},
-		{"/instanceControl/origin/host", a.InstanceControl.Origin.Host, false},
 	} {
 		if err := canonicalHost(entry.field, entry.host, entry.ipv4); err != nil {
 			return err
@@ -302,7 +300,7 @@ func (c *Config) validate() error {
 		name     string
 		listener deployment.Listener
 	}{
-		{"portal", a.Listeners.Portal}, {"admin", a.Listeners.Admin}, {"instanceControl", a.Listeners.InstanceControl},
+		{"portal", a.Listeners.Portal}, {"admin", a.Listeners.Admin},
 	}
 	for i, left := range listeners {
 		ip, err := netip.ParseAddr(left.listener.Address)
@@ -331,16 +329,6 @@ func (c *Config) validate() error {
 	}
 	if !a.InsecureHttpAcknowledged && (a.PortalOrigin.Scheme == "http" || a.AdminOrigin.Scheme == "http" || a.Instances.AccessInstancesSubdomain != nil && a.Instances.AccessInstancesSubdomain.Scheme == "http") {
 		return invalid("/insecureHttpAcknowledged", "browser HTTP requires explicit acknowledgement")
-	}
-	control := a.InstanceControl
-	if control.Origin.Host != control.DnsAlias {
-		return invalid("/instanceControl/origin/host", "must equal dnsAlias")
-	}
-	if control.Origin.Port != a.Listeners.InstanceControl.Port || (control.Origin.Scheme == "https") != a.Listeners.InstanceControl.Tls {
-		return invalid("/instanceControl/origin", "port and TLS must match instanceControl listener")
-	}
-	if control.DnsAlias == a.PortalOrigin.Host || control.DnsAlias == a.AdminOrigin.Host || c.InstanceParentDomain() != "" && inNamespace(control.DnsAlias, c.InstanceParentDomain()) {
-		return invalid("/instanceControl/dnsAlias", "conflicts with browser or reserved instance host")
 	}
 	return nil
 }

@@ -132,27 +132,15 @@
     "value": false
   },
   {
-    "name": "internal-ip-alias",
+    "name": "invalid-edge-container",
     "base": "ip-http.json",
-    "pointer": "instanceControl.dnsAlias",
-    "value": "192.0.2.10"
-  },
-  {
-    "name": "internal-ip-origin",
-    "base": "ip-http.json",
-    "pointer": "instanceControl.origin.host",
-    "value": "192.0.2.10"
-  },
-  {
-    "name": "internal-userinfo",
-    "base": "ip-http.json",
-    "pointer": "instanceControl.origin.host",
-    "value": "alice@auriga-instance.internal"
+    "pointer": "edgeContainer",
+    "value": "bad/name"
   },
   {
     "name": "missing-edge-container",
     "base": "ip-http.json",
-    "pointer": "instanceControl.edgeContainer",
+    "pointer": "edgeContainer",
     "value": null,
     "remove": true
   },
@@ -215,5 +203,17 @@
     "base": "domain-proxy.json",
     "pointer": "instances.parentDomain",
     "value": "*.i.example.com"
+  },
+  {
+    "name": "unknown-listener",
+    "base": "ip-http.json",
+    "pointer": "listeners.other",
+    "value": true
+  },
+  {
+    "name": "edge-leading-dot",
+    "base": "ip-http.json",
+    "pointer": "edgeContainer",
+    "value": ".edge"
   }
 ]

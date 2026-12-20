@@ -126,8 +126,7 @@ export async function runEdgeWSS() {
         ),
       );
       const ports = {};
-      for (const role of ['portal', 'admin', 'instanceControl'])
-        ports[role] = await freePort();
+      for (const role of ['portal', 'admin']) ports[role] = await freePort();
       for (const role of ['portal', 'admin'])
         document[role + 'Origin'] = {
           scheme: 'https',
@@ -142,8 +141,6 @@ export async function runEdgeWSS() {
           port: ports[role],
           tls: true,
         };
-      document.instanceControl.origin.port = ports.instanceControl;
-      document.instanceControl.origin.scheme = 'https';
       const accessPath = join(privateRoot, mode + '-access.json');
       await writeFile(accessPath, JSON.stringify(document), { mode: 0o600 });
       const spec = join(privateRoot, mode + '-edge.json');

@@ -111,22 +111,14 @@ export function configuration(state, manifest, secrets) {
     issuerOrigin: origin(ports.portal),
     insecureHttpAcknowledged: true,
     listeners: Object.fromEntries(
-      ['portal', 'admin', 'instanceControl'].map((name) => [
+      ['portal', 'admin'].map((name) => [
         name,
         { address: '127.0.0.1', port: ports[name], tls: false },
       ]),
     ),
     ingress: { kind: 'direct' },
     instances: { mode: 'path', prefix: '/i/', trustedTeamAcknowledged: true },
-    instanceControl: {
-      dnsAlias: 'auriga-instance.internal',
-      origin: {
-        scheme: 'http',
-        host: 'auriga-instance.internal',
-        port: ports.instanceControl,
-      },
-      edgeContainer: 'auriga-beta-edge',
-    },
+    edgeContainer: 'auriga-beta-edge',
   };
   const platform = {
     'auriga.platform.iam.jdbc-url': jdbc('iam'),
@@ -317,7 +309,6 @@ function initialize(state, pgPort) {
     ports: {
       portal: 18080,
       admin: 18082,
-      instanceControl: 18083,
       platform: 18081,
       grpc: 19090,
       ai: 18084,

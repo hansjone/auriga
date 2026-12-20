@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf10{}
 
 // ShellAuthBusinessCallCallOneOf10 struct for ShellAuthBusinessCallCallOneOf10
 type ShellAuthBusinessCallCallOneOf10 struct {
-	Operation string                                `json:"operation"`
-	Input     ShellAuthInputDownloadResourceContent `json:"input"`
+	Operation string                                           `json:"operation"`
+	Input     ShellAuthInputCreateMemberResourceDownloadTicket `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf10 ShellAuthBusinessCallCallOneOf10
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf10 ShellAuthBusinessCallCallOneOf10
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf10(operation string, input ShellAuthInputDownloadResourceContent) *ShellAuthBusinessCallCallOneOf10 {
+func NewShellAuthBusinessCallCallOneOf10(operation string, input ShellAuthInputCreateMemberResourceDownloadTicket) *ShellAuthBusinessCallCallOneOf10 {
 	this := ShellAuthBusinessCallCallOneOf10{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf10) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf10) GetInput() ShellAuthInputDownloadResourceContent {
+func (o *ShellAuthBusinessCallCallOneOf10) GetInput() ShellAuthInputCreateMemberResourceDownloadTicket {
 	if o == nil {
-		var ret ShellAuthInputDownloadResourceContent
+		var ret ShellAuthInputCreateMemberResourceDownloadTicket
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf10) GetInput() ShellAuthInputDownloadReso
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf10) GetInputOk() (*ShellAuthInputDownloadResourceContent, bool) {
+func (o *ShellAuthBusinessCallCallOneOf10) GetInputOk() (*ShellAuthInputCreateMemberResourceDownloadTicket, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf10) GetInputOk() (*ShellAuthInputDownload
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf10) SetInput(v ShellAuthInputDownloadResourceContent) {
+func (o *ShellAuthBusinessCallCallOneOf10) SetInput(v ShellAuthInputCreateMemberResourceDownloadTicket) {
 	o.Input = v
 }
 

@@ -8,7 +8,7 @@
 
 包含云端 DSH 客户端构建配方的 Linux devkit 还必须携带 `build.runtimeTooling` 指定的原始 pnpm 11.28.5 TGZ，存入 `cache/runtime-tooling.tgz` 或对应累积 blob。它复用 installer 的同一固定版本/SHA512，并另以发行索引 SHA256、套件签名和依赖锁键登记；缺失或篡改明确失败。现场仍先运行 `./auriga devkit verify`，real-dsh checked context 会从对应版本自动定位此输入，按固定配方离线安装至只读 `/opt/auriga-tools/pnpm`。维护者输入准备、原始 TGZ 校验与镜像命令见 [real-dsh 配方](../compose/real-dsh/README.md)。旧已签套件不修改，使用与新源码锁匹配的新套件。
 
-完整 DSH 冷构建还使用 `build.runtimeDependencies` 的四项固定 artifact（manifest/corepack/webCache/npmCache）及 `build.tools.runtime` 固定 Node 工具镜像。它们沿既有 devkit 签名、依赖 identity 和累积 blob 收录；缓存缺失或源码锁不符时不在线补包。DSH 权威入口仍是公开 `build-real-dsh.mjs`，默认从匹配已签套件离线构建，项目 broker 按当前源码重新生成；具体准备和使用见上述配方。平台构建只从已验证套件载入平台配方所需的工具、基镜像和附加镜像。服务端装配 platform、edge、Bifrost 和 operator 四个镜像，另带 PostgreSQL 和 NATS。可选的 Loki 和 Alloy 由站点按需另行预置。
+完整 DSH 冷构建还使用 `build.runtimeDependencies` 的四项固定 artifact（manifest/corepack/webCache/npmCache）及 `build.tools.runtime` 固定 Node 工具镜像。它们沿既有 devkit 签名、依赖 identity 和累积 blob 收录；缓存缺失或源码锁不符时不在线补包。DSH 权威入口仍是公开 `build-real-dsh.mjs`，默认从匹配已签套件离线构建，构建时会校验 Auriga 插件的公开入口。桌面凭据代理由桌面客户端独立构建。具体准备和使用见上述配方。平台构建只从已验证套件载入平台配方所需的工具、基镜像和附加镜像。服务端装配 platform、edge、Bifrost 和 operator 四个镜像，另带 PostgreSQL 和 NATS。可选的 Loki 和 Alloy 由站点按需另行预置。
 
 已核验的发行引导程序可直接 `sudo ./auriga install --package <tar或part001> --address 192.0.2.10 --verify-key /secure/release-public.pem`。升级同样接受分卷并沿用固定公钥；其他维护命令请在解包安装目录使用。
 
@@ -77,8 +77,8 @@ site=/srv/container/auriga-test
 - 若只需单向绑定公钥，改用 `./auriga dsh link --data "$data" --identity-keys "$site/config/materials/identity-keys.json"`。成功输出 `{"linked":true}`，不改平台配置。可在之后用 `--site` 对同站点补登记。两个选项互斥。
 - 同一宿主可设置多个独立数据根。每个根下的所有实例共用一组平台公钥。首次绑定会初始化独立目录。独立根只接受同一组公钥重试，文件空白和排列顺序不影响公钥集合的比较。`link` 不支持换站或换钥，不会重启容器或分配访问权限。
 - 使用安装器生成的公开文件（`10001:10001`）或 root 保护的公开副本，不要传入签名私钥。文件须为普通文件，路径不经过符号链接，文件没有硬链接，组和其他用户不可写。JWKS 最多 16 KiB，含 1 至 16 把公钥，每项仅含 `kty=OKP`、`crv=Ed25519`、`alg=EdDSA`、`use=sig`、`kid` 和 `x`。`kid` 采用 1 至 128 个 ASCII 字母、数字或 `._-`，`x` 使用无填充的规范 base64url。公钥与编号均不可重复。
-- 新部署的实例将 `<data>/.auriga-dsh/edge/` 整个目录只读挂入 `/run/auriga/edge`。未绑定时目录为空。绑定后目录里只有规范化的 `identity-keys.json`，兼容的镜像会动态读取该文件。目录和文件分别由 root 以 0755 和 0644 管理。
-- **旧 CLI 创建的实例需要显式执行下方的 `upgrade` 才会接入。** 绑定、普通启停和同参数重试部署均保留旧实例规格。若本机镜像已经支持网关，使用相同镜像 ID 执行 `upgrade` 也能重建旧容器、补齐只读挂载和环境变量。旧镜像本身不提供 `gateway.sock`，仍须换到支持该入口的镜像。平台侧的入口配置和访问授权另行完成。
+- 所有实例均将 `<data>/.auriga-dsh/edge/` 整个目录只读挂入 `/run/auriga/edge`。未绑定时目录为空。绑定后目录里只有规范化的 `identity-keys.json`，云端客户端会动态读取该文件。目录和文件分别由 root 以 0755 和 0644 管理。
+- 站点按首次部署准备全新的独立根，不导入旧实例目录。绑定后从管理台核验登记，另行配置门户访问。
 
 ### 启停、升级与回退
 
@@ -105,9 +105,9 @@ new_image=$(docker image inspect --format '{{.Id}}' "${APPROVED_NEW_IMAGE:?请�
 
 同一实例可按相同参数重复 `deploy`。首次部署未成功时，可重试原命令，或用 `upgrade` 指定修正镜像。升级失败不会自动回滚，可用相同参数重试升级，也可执行 `rollback` 恢复最近成功版本，即使新容器没有创建成功。成功升级后，`rollback` 切回上一版。回退只更换镜像，不恢复历史数据。
 
-新版 CLI 为每个实例传入稳定的部署摘要 `AURIGA_CLOUD_DEPLOYMENT_ID` 和目标镜像的本机 ID `AURIGA_CLOUD_IMAGE_ID`。CLI 在确认容器的镜像、健康、挂载与身份后，先登记 `current`，再原子发布只读的 `access/<id>/release.json`（root 所有，0644），其中只有 `schemaVersion: 1`、`deploymentId` 和 `imageId`。原有 `agent.json` 保持不变。首启未确认时没有公开版本，升级待确认时仍以最近成功版为准。
+CLI 为每个实例传入稳定的部署摘要 `AURIGA_CLOUD_DEPLOYMENT_ID` 和目标镜像的本机 ID `AURIGA_CLOUD_IMAGE_ID`。CLI 在确认容器的镜像、健康、挂载与身份后，先登记 `current`，再原子发布只读的 `access/<id>/release.json`（root 所有，0644），其中只有 `schemaVersion: 1`、`deploymentId` 和 `imageId`。原有 `agent.json` 保持不变。首启未确认时没有公开版本，升级待确认时仍以最近成功版为准。
 
-命令中断后先检查 `status`。若镜像已经确认为 `current`，但版本文件未发布或仍是前一版，且原容器仍在或已存在版本文件，执行 `./auriga dsh start --data "$data" --id "$id"` 可重新核对并补发。已健康且规格一致的容器无需重建。若首次写入 `current` 后中断、`release.json` 尚未生成且原容器已丢失，`start` 会按旧规格处理。先核实数据目录、备份及带访问能力的镜像摘要，再显式执行 `upgrade`。回退中断后先核对 `current` 和 `previous`，避免再次执行 `rollback` 切回刚退掉的镜像。
+命令中断后先检查 `status`。若 `pending` 非空，先重试对应操作或按上面的说明回退。若已经写入 `current` 且没有待确认版本，执行 `./auriga dsh start --data "$data" --id "$id"` 重新核对。容器丢失时会用本机已确认的镜像和原数据目录重建，缺失的 `release.json` 仅在容器健康、挂载和部署身份均通过核验后补发。健康且规格一致的容器无需重建。回退中断后先核对 `current` 和 `previous`，避免再次执行 `rollback` 切回刚退掉的镜像。
 
 ## 站点配置与依赖缓存
 

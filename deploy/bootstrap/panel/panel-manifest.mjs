@@ -1,15 +1,12 @@
-// @ts-nocheck
-import { traceFetch } from '../observability/index.js';
 import {
   createHash,
   createPublicKey,
   verify as cryptoVerify,
 } from 'node:crypto';
-import { canonicalize } from './jcs.js';
-import { PROTOCOL_VERSION } from './protocol.js';
+import { canonicalize } from './jcs.mjs';
+import { PROTOCOL_VERSION } from '../../../clients/dsh-plugin/src/protocol.js';
 
 export const PANEL_ELEMENT = 'auriga-team-panel';
-export const ROUTE_PREFIX = '/auriga';
 
 const SRI = /^sha(256|384|512)-[A-Za-z0-9+/=]+$/;
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
@@ -172,132 +169,6 @@ function versionAtLeast(a, b) {
     if (d !== 0) return d > 0;
   }
   return true;
-}
-
-/**
- * Managed mode: fetch and verify panel manifest from platform /panel/.
- * @param {{
- *   platformUrl: string,
- *   keys: { keys: object[] } | (() => { keys: object[] }),
- *   pluginVersion: string,
- *   fetchImpl?: typeof fetch,
- *   now?: number,
- * }} opts
- */
-export async function fetchVerifiedManifest(opts) {
-  const fetchImpl = opts.fetchImpl ?? fetch;
-  const url = new URL('/panel/manifest.json', opts.platformUrl);
-  let response;
-  try {
-    response = await traceFetch(fetchImpl, url, {
-      headers: {
-        accept: 'application/json',
-        'auriga-protocol': String(PROTOCOL_VERSION),
-      },
-      redirect: 'error',
-    });
-  } catch {
-    throw new PanelError('common.unavailable', 'panel manifest fetch failed');
-  }
-  if (!response.ok)
-    throw new PanelError('common.unavailable', 'panel manifest fetch failed');
-  const text = await response.text();
-  if (text.length > 256 * 1024)
-    throw new PanelError('common.validation_failed', 'manifest too large');
-  let manifest;
-  try {
-    manifest = JSON.parse(text);
-  } catch {
-    throw new PanelError('common.validation_failed', 'manifest not JSON');
-  }
-  const keys = typeof opts.keys === 'function' ? opts.keys() : opts.keys;
-  return verifyManifest(manifest, {
-    keys,
-    pluginVersion: opts.pluginVersion,
-    now: opts.now,
-  });
-}
-
-/**
- * @param {{
- *   mode: 'managed',
- *   auth: { requestRejection(req: object): number | undefined },
- *   getManifest: () => Promise<object>,
- *   pluginVersion: string,
- *   panelBase?: string,
- *   resourceIdentity?: {instanceId: string, tenantId: string, ownerId: string},
- *   resourceFetchBase?: string,
- * }} o
- */
-export function createAurigaRouteHandler(o) {
-  /** @param {object} req @param {import('node:http').ServerResponse} res */
-  return async function handle(req, res) {
-    const rejection = o.auth.requestRejection?.(req);
-    if (rejection !== undefined) {
-      res.writeHead(rejection);
-      res.end(rejection === 401 ? 'unauthorized' : 'forbidden');
-      return;
-    }
-    const url = new URL(req.url ?? '/', 'http://192.0.2.10');
-    const path = url.pathname.slice(ROUTE_PREFIX.length);
-
-    if (path === '/bootstrap') {
-      if (req.method !== 'GET') {
-        res.writeHead(405);
-        res.end();
-        return;
-      }
-      try {
-        const manifest = await o.getManifest();
-        const body = {
-          mode: o.mode,
-          protocol: PROTOCOL_VERSION,
-          pluginVersion: o.pluginVersion,
-          manifest,
-          panelBase: o.panelBase ?? '/panel/',
-          fetchBase: o.resourceFetchBase ?? '/',
-          // ResourceDistributions currently requires a USER portal/admin grant;
-          // the managed server adapter owns a DEVICE grant, suitable for reads.
-          resourceDistributionAvailable: false,
-          platformUrl: null,
-          ...(o.resourceIdentity
-            ? { resourceIdentity: o.resourceIdentity }
-            : {}),
-        };
-        res.writeHead(200, {
-          'content-type': 'application/json; charset=utf-8',
-          'cache-control': 'no-store',
-        });
-        res.end(JSON.stringify(body));
-      } catch (error) {
-        const code =
-          error instanceof PanelError ? error.code : 'common.unavailable';
-        res.writeHead(502, {
-          'content-type': 'application/problem+json; charset=utf-8',
-        });
-        res.end(
-          JSON.stringify({
-            type: 'about:blank',
-            title: 'Bad Gateway',
-            status: 502,
-            code,
-            detail: 'panel bootstrap failed',
-          }),
-        );
-      }
-      return;
-    }
-
-    res.writeHead(404, { 'content-type': 'application/problem+json' });
-    res.end(
-      JSON.stringify({
-        type: 'about:blank',
-        title: 'Not Found',
-        status: 404,
-        code: 'common.not_found',
-      }),
-    );
-  };
 }
 
 /** @param {string} alg @param {Buffer|string} body */

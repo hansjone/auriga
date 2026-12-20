@@ -116,7 +116,7 @@ func TestOriginalNegativeFixtures(t *testing.T) {
 					field = map[string]string{
 						"issuer-differs": "/issuerOrigin", "same-origin-admin": "/adminOrigin", "different-ip-admin": "/adminOrigin",
 						"http-unacknowledged": "/insecureHttpAcknowledged", "listener-collision": "/listeners/admin", "direct-tls-mismatch": "/listeners",
-						"alias-origin-mismatch": "/instanceControl/origin/host", "internal-port-mismatch": "/instanceControl/origin",
+						"instance-port-drift": "/instances", "admin-proxy-without-tls": "/listeners",
 						"portal-captured-by-instance-host": "/portalOrigin/host", "admin-captured-by-instance-host": "/adminOrigin/host",
 						"proxy-cidr-invalid": "/ingress/peerCidrs/0", "proxy-cidr-all": "/ingress/peerCidrs/0",
 					}[c.Name]
@@ -147,7 +147,7 @@ func TestRequiredAndNullFields(t *testing.T) {
 	if err := json.Unmarshal([]byte(deployment.AccessSchemaJSON()), &schema); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range append(schema.Required, "portalOrigin.scheme", "portalOrigin.host", "portalOrigin.port", "listeners.portal.tls", "listeners.portal.address", "listeners.portal.port", "instances.trustedTeamAcknowledged", "instances.prefix", "ingress.kind", "instanceControl.dnsAlias", "instanceControl.origin", "instanceControl.edgeContainer") {
+	for _, field := range append(schema.Required, "portalOrigin.scheme", "portalOrigin.host", "portalOrigin.port", "listeners.portal.tls", "listeners.portal.address", "listeners.portal.port", "instances.trustedTeamAcknowledged", "instances.prefix", "ingress.kind") {
 		for _, remove := range []bool{false, true} {
 			t.Run(field+"/"+map[bool]string{false: "null", true: "missing"}[remove], func(t *testing.T) { rejected(t, changed(t, "ip-http.json", patch{Pointer: field, Remove: remove}), "") })
 		}
@@ -170,16 +170,11 @@ func TestAdditionalSemantics(t *testing.T) {
 		{"instances-port", "domain-proxy.json", []patch{{"instances.port", 8443, false}}, "/instances"},
 		{"wildcard-vs-concrete", "ip-http.json", []patch{{"listeners.admin.address", "127.0.0.1", false}, {"listeners.admin.port", 8080, false}}, "/listeners/admin"},
 		{"concrete-vs-wildcard", "ip-http.json", []patch{{"listeners.portal.address", "127.0.0.1", false}, {"listeners.admin.port", 8080, false}}, "/listeners/admin"},
-		{"control-vs-admin", "ip-http.json", []patch{{"listeners.instanceControl.port", 8082, false}}, "/listeners/instanceControl"},
 		{"proxy-no-tls", "domain-proxy.json", []patch{{"listeners.admin.tls", false, false}}, "/listeners"},
 		{"proxy-host-bits", "domain-proxy.json", []patch{{"ingress.peerCidrs", []string{"192.0.2.1/24"}, false}}, "/ingress/peerCidrs/0"},
 		{"proxy-ipv6-zero", "domain-proxy.json", []patch{{"ingress.peerCidrs", []string{"::/0"}, false}}, "/ingress/peerCidrs/0"},
 		{"proxy-ipv6-noncanonical", "domain-proxy.json", []patch{{"ingress.peerCidrs", []string{"2001:0db8::/32"}, false}}, "/ingress/peerCidrs/0"},
 		{"proxy-mapped-ipv4", "domain-proxy.json", []patch{{"ingress.peerCidrs", []string{"::ffff:192.0.2.0/120"}, false}}, "/ingress/peerCidrs/0"},
-		{"internal-tls", "ip-http.json", []patch{{"instanceControl.origin.scheme", "https", false}}, "/instanceControl/origin"},
-		{"alias-browser", "domain-proxy.json", []patch{{"instanceControl.dnsAlias", "admin.example.com", false}, {"instanceControl.origin.host", "admin.example.com", false}}, "/instanceControl/dnsAlias"},
-		{"alias-instance-root", "domain-proxy.json", []patch{{"instanceControl.dnsAlias", "i.example.com", false}, {"instanceControl.origin.host", "i.example.com", false}}, "/instanceControl/dnsAlias"},
-		{"alias-instance-child", "domain-proxy.json", []patch{{"instanceControl.dnsAlias", "control.i.example.com", false}, {"instanceControl.origin.host", "control.i.example.com", false}}, "/instanceControl/dnsAlias"},
 		{"invalid-alabel", "domain-proxy.json", []patch{{"adminOrigin.host", "xn--a.example.com", false}}, "/adminOrigin/host"},
 	}
 	for _, c := range cases {
@@ -256,9 +251,7 @@ func TestNormalizationAndCopies(t *testing.T) {
 	portal.Host = "attacker.example.com"
 	listeners := config.Listeners()
 	listeners.Portal.Port = 1
-	control := config.InstanceControl()
-	control.Origin.Host = "attacker.internal"
-	if config.PortalOrigin().Host != "portal.example.com" || config.Listeners().Portal.Port != 18080 || config.InstanceControl().Origin.Host != "auriga-instance.internal" {
+	if config.PortalOrigin().Host != "portal.example.com" || config.Listeners().Portal.Port != 18080 || config.EdgeContainer() != "auriga-edge" {
 		t.Fatal("mutable generated model escape")
 	}
 	if config.IngressKind() != "trusted_proxy" || config.InstanceParentDomain() != "i.example.com" {

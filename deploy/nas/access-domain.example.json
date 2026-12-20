@@ -28,11 +28,6 @@
       "address": "0.0.0.0",
       "port": 8084,
       "tls": false
-    },
-    "instanceControl": {
-      "address": "0.0.0.0",
-      "port": 8083,
-      "tls": false
     }
   },
   "ingress": {
@@ -44,13 +39,5 @@
     "scheme": "http",
     "port": 8080
   },
-  "instanceControl": {
-    "dnsAlias": "auriga-instance.internal",
-    "origin": {
-      "scheme": "http",
-      "host": "auriga-instance.internal",
-      "port": 8083
-    },
-    "edgeContainer": "auriga-nas-test-edge"
-  }
+  "edgeContainer": "auriga-nas-test-edge"
 }

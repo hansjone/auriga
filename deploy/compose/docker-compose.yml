@@ -256,7 +256,6 @@ services:
       AURIGA_IAM_CLIENTS_1_GRANTS: urn:ietf:params:oauth:grant-type:device_code,refresh_token
       AURIGA_IAM_CLIENTS_1_PLATFORM: 'true'
       AURIGA_IAM_CLIENTS_1_NATIVECONNECT: 'true'
-      AURIGA_WORKSPACE_ENCRYPTION_KEY: ${AURIGA_WORKSPACE_ENCRYPTION_KEY}
       # Test enrollment requires password + TOTP through the bridged edge.
       # Docker NAT changes loopback clients to bridge IPs. This dev-only stack
       # opts in explicitly rather than trusting spoofable loopback headers.
@@ -264,22 +263,16 @@ services:
       # combined uses IAM's local public JWKSource, with the configured issuer.
       AURIGA_EVENTS_NATS_URL: nats://platform:e2e_nats_platform@127.0.0.1:4222
       AURIGA_NATS_URL: nats://platform:e2e_nats_platform@127.0.0.1:4222
-      AURIGA_WORKSPACE_ROUTES_NATS_URL: nats://routes_rw:e2e_nats_routes_rw@127.0.0.1:4222
       AURIGA_ENROLLMENT_FILE: /var/auriga/emergency-enrollment.json
-      AURIGA_WORKSPACE_CA_CERTIFICATE_FILE: /etc/auriga/pki/ca.crt
-      AURIGA_WORKSPACE_CA_PRIVATE_KEY_FILE: /etc/auriga/pki/ca.key
-      AURIGA_WORKSPACE_TLS_CERTIFICATE_FILE: /etc/auriga/pki/workspace.crt
-      AURIGA_WORKSPACE_TLS_PRIVATE_KEY_FILE: /etc/auriga/pki/workspace.key
-      AURIGA_WORKSPACE_CONTROL_ENDPOINT: https://127.0.0.1:7443
-      AURIGA_WORKSPACE_NODE_SERVER_HOST: 0.0.0.0
-      AURIGA_WORKSPACE_NODE_SERVER_PORT: '7443'
     volumes:
       - egress-policies:/var/auriga-egress/policies
       - egress-reports:/var/auriga-egress/reports:ro
       - ./var/edge.config.json:/etc/auriga/edge.config.json:ro
       - ./var/access.json:/etc/auriga/access.json:ro
       - ./var/iam-healthcheck.sh:/etc/auriga/iam-healthcheck.sh:ro
-      - ./var/pki:/etc/auriga/pki:ro
+      - ./var/pki/ca.crt:/etc/auriga/pki/ca.crt:ro
+      - ./var/pki/iam.crt:/etc/auriga/pki/iam.crt:ro
+      - ./var/pki/iam.key:/etc/auriga/pki/iam.key:ro
       - ./var/uac:/etc/auriga/uac:ro
       - ./var/enrollment:/var/auriga
       - ./var/iam-installation:/run/auriga-installation:ro
@@ -407,8 +400,9 @@ services:
       - ./var/identity-signing-keys.json:/etc/auriga/identity-signing-keys.json:ro
       # Mount the directory: atomic replacement must expose the new inode per RPC.
       - internal-tokens:/run/auriga-internal:ro
-      # pki rw: edge chmod's cert/key on startup (ro bind → EROFS)
-      - ./var/pki:/etc/auriga/pki
+      - ./var/pki/ca.crt:/etc/auriga/pki/ca.crt:ro
+      - ./var/pki/edge-iam.crt:/etc/auriga/pki/edge-iam.crt:ro
+      - ./var/pki/edge-iam.key:/etc/auriga/pki/edge-iam.key:ro
       - ./var/network-edge:/etc/auriga/network-edge:ro
       - ./var/edge-https:/etc/auriga/https:ro
       - ./var/collab-edge:/etc/auriga/collab-edge:ro

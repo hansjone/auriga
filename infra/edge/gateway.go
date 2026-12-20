@@ -120,14 +120,7 @@ func NewGateway(cfg Config, sessions SessionStore, signer IdentitySigner, log *s
 		activity.revoke(sid)
 		hub.CancelSession(sid)
 	})
-	wssConfig := cfg.NetworkWSS
-	if cfg.ManagedIngress.Origin != "" {
-		if _, err := cfg.managedEntry(); err != nil {
-			return nil, err
-		}
-		wssConfig.AllowedOrigins = append(append([]string{}, wssConfig.AllowedOrigins...), cfg.ManagedIngress.Origin)
-	}
-	networkWSS, err := newNetworkWSS(wssConfig, cfg.PortalHost)
+	networkWSS, err := newNetworkWSS(cfg.NetworkWSS, cfg.PortalHost)
 	if err != nil {
 		return nil, err
 	}

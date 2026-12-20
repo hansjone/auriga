@@ -46,8 +46,8 @@ for spec; do
       secret "$path/downgrade.pk8" ;;
     platform-pki)
       directory "$path"
-      for leaf in ca.crt iam.crt workspace.crt; do public "$path/$leaf"; done
-      for leaf in ca.key iam.key workspace.key; do secret "$path/$leaf"; done ;;
+      for leaf in ca.crt iam.crt; do public "$path/$leaf"; done
+      secret "$path/iam.key" ;;
     edge-pki)
       directory "$path"
       for leaf in ca.crt edge-iam.crt proxy-ca.crt proxy-edge.crt; do public "$path/$leaf"; done

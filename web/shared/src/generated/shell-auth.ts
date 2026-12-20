@@ -463,16 +463,6 @@ export interface components {
           }
         | {
             /** @constant */
-            operation: 'requestResourceDistribution';
-            input: components['schemas']['ShellAuthInput_requestResourceDistribution'];
-          }
-        | {
-            /** @constant */
-            operation: 'getResourceDistribution';
-            input: components['schemas']['ShellAuthInput_getResourceDistribution'];
-          }
-        | {
-            /** @constant */
             operation: 'downloadResourceContent';
             input: components['schemas']['ShellAuthInput_downloadResourceContent'];
           }
@@ -898,20 +888,6 @@ export interface components {
           /** @constant */
           operation: 'submitResourceVersion';
           output: components['schemas']['ShellAuthOutput_submitResourceVersion'];
-        }
-      | {
-          /** Format: uuid */
-          requestId: string;
-          /** @constant */
-          operation: 'requestResourceDistribution';
-          output: components['schemas']['ShellAuthOutput_requestResourceDistribution'];
-        }
-      | {
-          /** Format: uuid */
-          requestId: string;
-          /** @constant */
-          operation: 'getResourceDistribution';
-          output: components['schemas']['ShellAuthOutput_getResourceDistribution'];
         }
       | {
           /** Format: uuid */
@@ -1444,8 +1420,6 @@ export interface components {
             | 'uploadResourceVersion'
             | 'getResourceVersion'
             | 'submitResourceVersion'
-            | 'requestResourceDistribution'
-            | 'getResourceDistribution'
             | 'downloadResourceContent'
             | 'getResourceRevocations'
             | 'createMemberResourceDownloadTicket'
@@ -2113,29 +2087,6 @@ export interface components {
         'if-match': string;
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_Reason'];
-    };
-    ShellAuthopenapi_resource_yaml_components_schemas_DistributionInput: {
-      /** Format: uuid */
-      instanceId: string;
-      selections: {
-        /** Format: uuid */
-        packageId: string;
-        /** Format: uuid */
-        versionId: string;
-        /** @enum {string} */
-        action: 'install' | 'enable' | 'disable' | 'remove';
-      }[];
-    };
-    ShellAuthInput_requestResourceDistribution: {
-      headers?: {
-        'idempotency-key'?: string;
-        'if-match'?: string;
-      };
-      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_DistributionInput'];
-    };
-    ShellAuthInput_getResourceDistribution: {
-      /** Format: uuid */
-      distributionId: string;
     };
     ShellAuthInput_downloadResourceContent: {
       /** Format: uuid */
@@ -3107,70 +3058,6 @@ export interface components {
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_Review'];
     };
-    ShellAuthopenapi_resource_yaml_components_schemas_Distribution: {
-      /** Format: uuid */
-      id: string;
-      /** Format: uuid */
-      instanceId: string;
-      /** Format: uuid */
-      ownerId: string;
-      /** Format: int64 */
-      selectionRevision: number;
-      /**
-       * @description Once workspace accepts a newer selection revision, requested/resolved/applying becomes superseded. Already applied or failed rows keep the latest recorded outcome and error; appliedGeneration never replaces a later real failure.
-       * @enum {string}
-       */
-      state:
-        | 'requested'
-        | 'resolved'
-        | 'applying'
-        | 'applied'
-        | 'failed'
-        | 'superseded';
-      /** Format: int64 */
-      generation?: number;
-      /** Format: int64 */
-      observedGeneration?: number;
-      ready?: boolean;
-      errorCode?: string;
-      /** Format: int64 */
-      revision: number;
-      selections?: {
-        /** Format: uuid */
-        packageId: string;
-        /** Format: uuid */
-        versionId: string;
-        /** @enum {string} */
-        action: 'install' | 'enable' | 'disable' | 'remove';
-      }[];
-      /**
-       * Format: int64
-       * @description Last generation genuinely observed ready. Historical rows retain this successful observation after a newer selection replaces them.
-       */
-      appliedGeneration?: number;
-    };
-    ShellAuthOutput_requestResourceDistribution: {
-      statusCode: number;
-      headers?: {
-        etag?: string;
-        'content-type'?: string;
-        'content-length'?: string;
-        'content-range'?: string;
-        'retry-after'?: string;
-      };
-      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_Distribution'];
-    };
-    ShellAuthOutput_getResourceDistribution: {
-      statusCode: number;
-      headers?: {
-        etag?: string;
-        'content-type'?: string;
-        'content-length'?: string;
-        'content-range'?: string;
-        'retry-after'?: string;
-      };
-      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_Distribution'];
-    };
     ShellAuthOutput_downloadResourceContent: {
       statusCode: number;
       headers?: {
@@ -4005,7 +3892,7 @@ export interface components {
       enabled: boolean;
       /**
        * Format: int64
-       * @description Resource-assigned persisted per-installation CAS revision. Preserved by signature renewal and echoed by node/Desktop reports. Omission is transport-compatible only: never accept applied without a positive expected revision.
+       * @description Resource-assigned persisted per-installation CAS revision. Preserved by signature renewal and echoed by member clients. Omission is transport-compatible only: never accept applied without a positive expected revision.
        */
       installationRevision?: number;
       /**
@@ -4041,7 +3928,7 @@ export interface components {
         | 'disabled'
         | 'removed';
       /** @enum {string} */
-      reportSource: 'member' | 'node';
+      reportSource: 'member';
       errorCode?: string;
       observedAt: components['schemas']['ShellAuthresource_signatures_schema_json__defs_Time'];
     } & unknown;
@@ -4068,7 +3955,7 @@ export interface components {
         | 'disabled'
         | 'removed';
       /** @enum {string} */
-      reportSource: 'member' | 'node';
+      reportSource: 'member';
       report?: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedInstallationReport'];
     };
     ShellAuthresource_unified_schema_json__defs_UnifiedAssignmentFailure: {

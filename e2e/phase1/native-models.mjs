@@ -261,22 +261,12 @@ export async function nativeModels(
   const cloudUrl = sides.includes('cloud')
     ? httpUrl(config.cloud.baseUrl)
     : null;
-  if (cloudUrl && cloudUrl.href.replace(/\/$/, '') !== publicUrl) {
-    const portal = adapter.access.portalOrigin;
-    const authority =
-      portal.host + ([80, 443].includes(portal.port) ? '' : ':' + portal.port);
+  if (cloudUrl)
     requireThat(
-      adapter.access.mode === 'ip' &&
-        (config.cloud.managed === true
-          ? cloudUrl.protocol === 'https:' && !config.cloud.hostHeader
-          : cloudUrl.protocol === 'http:' &&
-            Number(cloudUrl.port || 80) === portal.port &&
-            config.cloud.hostHeader === authority) &&
-        cloudUrl.hostname === adapter.access.instanceControl.dnsAlias &&
-        cloudUrl.pathname === '/ai/v1',
-      '云端内部模型入口须使用本部署可信edge别名与门户authority',
+      cloudUrl.href.replace(/\/$/, '') === publicUrl &&
+        !config.cloud.hostHeader,
+      '云端原生模型须使用当前平台的公开中转站',
     );
-  }
   item.nativeModels = { conversations: [], sides: [...sides], faultOnly };
   const converse = async (side, model, phase = 'normal') => {
     const settings = config[side];
