@@ -525,7 +525,9 @@ describe('cloud agent administration', () => {
     ).toBe(false);
     button('[data-agent-revoke]').click();
     await flushPromises();
-    expect(document.body.textContent).toContain('保留该 Agent 的工作区、插件与历史会话');
+    expect(document.body.textContent).toContain(
+      '保留该 Agent 的工作区、插件与历史会话',
+    );
     expect(document.body.textContent).toContain('不删除');
     save.mockReturnValueOnce(problem('common.precondition_failed', 412));
     await confirm();
