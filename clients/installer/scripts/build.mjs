@@ -837,8 +837,11 @@ export async function build(args, expectedTools) {
     compileTray(
       join(payload, 'auriga', 'tray', 'AurigaDesktop.exe'),
       resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
+      { version: desktopVersion },
     );
-    compileHelper(join(payload, 'auriga', 'runtime', 'auriga-win-helper.exe'));
+    compileHelper(join(payload, 'auriga', 'runtime', 'auriga-win-helper.exe'), {
+      version: desktopVersion,
+    });
     for (const f of ['install.ps1', 'install.cmd', 'README.txt'])
       cpSync(join(installerDir, 'windows', f), join(stage, f));
   } else {
@@ -969,6 +972,7 @@ export async function build(args, expectedTools) {
         resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
       archive: zip,
       out: join(out, target.setupName(desktopVersion)),
+      version: desktopVersion,
     });
   }
   return { id, stage, zip, archive, exe, manifest, target: target.target };

@@ -13,7 +13,12 @@ import {
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { compileStub, compileTray } from '../scripts/make-exe.mjs';
+import {
+  compileHelper,
+  compileStub,
+  compileTray,
+  normalizeAssemblyVersion,
+} from '../scripts/make-exe.mjs';
 import { LAUNCH_FAILURE_CODES } from '../runtime/launch-log.mjs';
 import { tempBase } from './helpers.mjs';
 
@@ -303,5 +308,199 @@ if (command === 'status') {
     assert.match(logText, /\[stdout\] platform_event/);
     assert.match(logText, /\[stderr\] .*\[unsafe_path\]/);
     assert.match(logText, /\[stderr\] PRIVATE_RAW_STDERR \[ntfs_required\]/);
+  },
+);
+
+test('normalizeAssemblyVersion produces valid 4-part numeric Win32 versions', () => {
+  assert.equal(normalizeAssemblyVersion('0.2.0'), '0.2.0.0');
+  assert.equal(normalizeAssemblyVersion('v1.4.2-rc.3+build.9'), '1.4.2.0');
+  assert.equal(normalizeAssemblyVersion('2.5'), '2.5.0.0');
+  assert.equal(normalizeAssemblyVersion(''), '0.2.0.0');
+  assert.equal(normalizeAssemblyVersion(undefined), '0.2.0.0');
+});
+
+test(
+  'compiled Windows EXEs carry PE version metadata and tray avoids Dropper-like patterns',
+  { skip: !windows, timeout: 120000 },
+  async (t) => {
+    const base = tempBase(t);
+    const stub = join(base, 'stub.exe');
+    const tray = join(base, 'AurigaDesktop.exe');
+    const helper = join(base, 'auriga-win-helper.exe');
+    compileStub(stub, icon, { version: '0.2.7-beta.1' });
+    compileTray(tray, icon, { version: '0.2.7-beta.1' });
+    compileHelper(helper, { version: '0.2.7-beta.1' });
+
+    // Verify PE FileVersionInfo metadata on all three compiled EXEs.
+    const shell = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'SysWOW64',
+      'WindowsPowerShell',
+      'v1.0',
+      'powershell.exe',
+    );
+    const metaProbe = spawnSync(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+        $ErrorActionPreference = 'Stop'
+        $items = @($env:AURIGA_STUB, $env:AURIGA_TRAY, $env:AURIGA_HELPER) | ForEach-Object {
+          $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($_)
+          @{
+            file = [IO.Path]::GetFileName($_)
+            product = $vi.ProductName
+            company = $vi.CompanyName
+            description = $vi.FileDescription
+            copyright = $vi.LegalCopyright
+            fileVersion = $vi.FileVersion
+          }
+        }
+        $items | ConvertTo-Json -Compress
+        `,
+      ],
+      {
+        env: {
+          ...process.env,
+          AURIGA_STUB: stub,
+          AURIGA_TRAY: tray,
+          AURIGA_HELPER: helper,
+        },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 60000,
+      },
+    );
+    assert.equal(
+      metaProbe.status,
+      0,
+      metaProbe.error?.message ?? metaProbe.stderr,
+    );
+    const meta = JSON.parse(metaProbe.stdout);
+    assert.equal(meta.length, 3);
+    for (const item of meta) {
+      assert.equal(item.product, 'Auriga DSH');
+      assert.equal(item.company, 'Auriga');
+      assert.ok(item.description && item.description.length > 0);
+      assert.match(item.copyright, /Auriga/);
+      assert.equal(item.fileVersion, '0.2.7.0');
+    }
+
+    // Verify Desktop.StartupCommand writes direct AurigaDesktop.exe /autostart
+    // (never powershell.exe -ExecutionPolicy Bypass -WindowStyle Hidden) while
+    // Desktop.OwnsStartup still recognizes legacy auriga-autostart.ps1 entries.
+    const root = join(base, 'InstallRoot');
+    const otherRoot = join(base, 'OtherRoot');
+    mkdirSync(root, { recursive: true });
+    writeFileSync(join(root, 'current.txt'), '0.2.7\n');
+
+    const startupProbe = spawnSync(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+        $ErrorActionPreference = 'Stop'
+        $desktop = [Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY).GetType('Desktop')
+        $cmd = $desktop.GetMethod('StartupCommand').Invoke($null, @($env:AURIGA_ROOT))
+        $legacy = '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $env:AURIGA_ROOT 'bin\\auriga-autostart.ps1') + '"'
+        $other = '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $env:AURIGA_OTHER 'bin\\auriga-autostart.ps1') + '"'
+        $owns = $desktop.GetMethod('OwnsStartup')
+        @{
+          cmd = $cmd
+          ownsNew = $owns.Invoke($null, @($env:AURIGA_ROOT, $cmd))
+          ownsLegacy = $owns.Invoke($null, @($env:AURIGA_ROOT, $legacy))
+          ownsOther = $owns.Invoke($null, @($env:AURIGA_ROOT, $other))
+        } | ConvertTo-Json -Compress
+        `,
+      ],
+      {
+        env: {
+          ...process.env,
+          AURIGA_TRAY: tray,
+          AURIGA_ROOT: root,
+          AURIGA_OTHER: otherRoot,
+        },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 60000,
+      },
+    );
+    assert.equal(
+      startupProbe.status,
+      0,
+      startupProbe.error?.message ?? startupProbe.stderr,
+    );
+    const startup = JSON.parse(startupProbe.stdout);
+    assert.equal(
+      startup.cmd,
+      `"${join(root, 'versions', '0.2.7', 'auriga', 'tray', 'AurigaDesktop.exe')}" /autostart`,
+    );
+    assert.doesNotMatch(startup.cmd, /powershell/i);
+    assert.doesNotMatch(startup.cmd, /ExecutionPolicy/i);
+    assert.equal(startup.ownsNew, true);
+    assert.equal(startup.ownsLegacy, true);
+    assert.equal(startup.ownsOther, false);
+
+    // Verify Desktop.KillTree terminates both parent and child processes without taskkill.exe.
+    const childPidFile = join(base, 'child-pid.txt');
+    const parentProc = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const { spawn } = require('node:child_process');
+         const { writeFileSync } = require('node:fs');
+         const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+         writeFileSync(${JSON.stringify(childPidFile)}, String(child.pid));
+         setInterval(() => {}, 1000);`,
+      ],
+      { stdio: 'ignore' },
+    );
+    t.after(() => {
+      if (alive(parentProc.pid))
+        spawnSync('taskkill', ['/PID', String(parentProc.pid), '/T', '/F']);
+    });
+    const childPid = Number(
+      await until(() =>
+        existsSync(childPidFile)
+          ? readFileSync(childPidFile, 'utf8').trim()
+          : '',
+      ),
+    );
+    assert.ok(alive(parentProc.pid));
+    assert.ok(alive(childPid));
+
+    const killProbe = spawnSync(
+      shell,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+        $ErrorActionPreference = 'Stop'
+        $desktop = [Reflection.Assembly]::LoadFrom($env:AURIGA_TRAY).GetType('Desktop')
+        $desktop.GetMethod('KillTree').Invoke($null, @([int]$env:AURIGA_TARGET_PID))
+        `,
+      ],
+      {
+        env: {
+          ...process.env,
+          AURIGA_TRAY: tray,
+          AURIGA_TARGET_PID: String(parentProc.pid),
+        },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 30000,
+      },
+    );
+    assert.equal(
+      killProbe.status,
+      0,
+      killProbe.error?.message ?? killProbe.stderr,
+    );
+    await until(() => !alive(parentProc.pid) && !alive(childPid), 10000);
   },
 );

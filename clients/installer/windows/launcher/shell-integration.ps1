@@ -83,17 +83,31 @@ function Test-DesktopPath([string]$First, [string]$Second) {
 }
 
 function Get-DesktopStartupCommand([string]$Root) {
+  $currentFile = Join-Path $Root 'current.txt'
+  if (Test-Path -LiteralPath $currentFile -PathType Leaf) {
+    $ver = (Get-Content -LiteralPath $currentFile -TotalCount 1 -ErrorAction SilentlyContinue)
+    if ($ver) { $ver = $ver.Trim() }
+    if ($ver -and $ver -match '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$') {
+      $tray = Join-Path $Root ("versions\$ver\auriga\tray\AurigaDesktop.exe")
+      if (Test-Path -LiteralPath $tray -PathType Leaf) {
+        return ('"{0}" /autostart' -f $tray)
+      }
+    }
+  }
   $ps = Join-Path (Get-DesktopSystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
   $entry = Join-Path $Root 'bin\auriga-autostart.ps1'
   return ('"{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}"' -f $ps, $entry)
 }
 
 function Test-DesktopStartupCommand([string]$Command, [string]$Root) {
-  if (-not $Command) { return $false }
+  if (-not $Command -or -not $Root) { return $false }
   if ($Command -eq (Get-DesktopStartupCommand $Root)) { return $true }
+  $canonical = (Resolve-DesktopFullPath $Root).TrimEnd('\')
+  $legacyScript = [regex]::Escape((Join-Path $canonical 'bin\auriga-autostart.ps1'))
+  if ($Command.Trim() -match ('^"[^"]*powershell\.exe"\s+.*"' + $legacyScript + '"$')) { return $true }
   if ($Command -notmatch '^"([^"]+)" /autostart$') { return $false }
   $target = $Matches[1]
-  $versions = [regex]::Escape((Join-Path $Root 'versions').TrimEnd('\'))
+  $versions = [regex]::Escape((Join-Path $canonical 'versions').TrimEnd('\'))
   return $target -match ('^' + $versions + '\\[A-Za-z0-9._-]+\\auriga\\tray\\AurigaDesktop\.exe$')
 }
 

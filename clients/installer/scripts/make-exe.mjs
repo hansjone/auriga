@@ -11,7 +11,7 @@
  * The latter only builds a separate comparison helper; it never stages a package.
  */
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -21,7 +21,9 @@ import {
   readSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,90 +38,176 @@ const CSC = join(
   'csc.exe',
 );
 const MAGIC_V2 = 'AURZIP02';
+const DEFAULT_VERSION = '0.2.0';
+
+function escapeCsString(value) {
+  return String(value ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r|\n/g, ' ')
+    .trim();
+}
+
+export function normalizeAssemblyVersion(version) {
+  const raw = String(version ?? '').trim();
+  const match = raw.match(/^v?(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?/);
+  if (!match) return `${DEFAULT_VERSION}.0`;
+  const parts = [match[1], match[2], match[3] ?? '0', match[4] ?? '0'].map(
+    (n) => {
+      const parsed = Number.parseInt(n, 10);
+      return Number.isFinite(parsed) && parsed >= 0 && parsed <= 65535
+        ? parsed
+        : 0;
+    },
+  );
+  return parts.join('.');
+}
+
+function withAssemblyInfo({ title, description, version }, fn) {
+  const infoVersion = String(version ?? '').trim() || DEFAULT_VERSION;
+  const numericVersion = normalizeAssemblyVersion(infoVersion);
+  const dir = join(tmpdir(), `auriga-csc-meta-${randomUUID()}`);
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'AssemblyInfo.cs');
+  const content = [
+    'using System.Reflection;',
+    'using System.Runtime.InteropServices;',
+    '',
+    `[assembly: AssemblyTitle("${escapeCsString(title)}")]`,
+    `[assembly: AssemblyDescription("${escapeCsString(description)}")]`,
+    '[assembly: AssemblyCompany("Auriga")]',
+    '[assembly: AssemblyProduct("Auriga DSH")]',
+    '[assembly: AssemblyCopyright("Copyright (C) Auriga Contributors")]',
+    '[assembly: ComVisible(false)]',
+    `[assembly: AssemblyVersion("${numericVersion}")]`,
+    `[assembly: AssemblyFileVersion("${numericVersion}")]`,
+    `[assembly: AssemblyInformationalVersion("${escapeCsString(infoVersion)}")]`,
+    '',
+  ].join('\r\n');
+  writeFileSync(file, content, 'utf8');
+  try {
+    return fn(file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 export function compileStub(output, icon, options = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   const source = join(here, '..', 'windows', 'sfx', 'Stub.cs');
   const manifest =
     options.manifest ?? join(here, '../windows/sfx/app.manifest');
-  const result = spawnSync(
-    CSC,
-    [
-      '/nologo',
-      '/codepage:65001',
-      '/target:winexe',
-      '/platform:x86',
-      '/optimize+',
-      '/r:System.Windows.Forms.dll',
-      '/r:System.Drawing.dll',
-      '/r:System.IO.Compression.dll',
-      '/r:System.IO.Compression.FileSystem.dll',
-      '/r:System.Web.Extensions.dll',
-      `/win32manifest:${manifest}`,
-      ...(icon ? [`/win32icon:${icon}`] : []),
-      `/out:${output}`,
-      source,
-    ],
-    { encoding: 'utf8' },
+  return withAssemblyInfo(
+    {
+      title: 'Auriga DSH Setup',
+      description: 'Auriga DSH Desktop Installer',
+      version: options.version,
+    },
+    (assemblyInfo) => {
+      const result = spawnSync(
+        CSC,
+        [
+          '/nologo',
+          '/codepage:65001',
+          '/target:winexe',
+          '/platform:x86',
+          '/optimize+',
+          '/debug-',
+          '/r:System.Windows.Forms.dll',
+          '/r:System.Drawing.dll',
+          '/r:System.IO.Compression.dll',
+          '/r:System.IO.Compression.FileSystem.dll',
+          '/r:System.Web.Extensions.dll',
+          `/win32manifest:${manifest}`,
+          ...(icon ? [`/win32icon:${icon}`] : []),
+          `/out:${output}`,
+          assemblyInfo,
+          source,
+        ],
+        { encoding: 'utf8' },
+      );
+      if (result.status !== 0)
+        throw new Error(`csc failed: ${result.stdout}${result.stderr}`);
+    },
   );
-  if (result.status !== 0)
-    throw new Error(`csc failed: ${result.stdout}${result.stderr}`);
 }
 
 /** The tray app (windows/tray/Tray.cs): Start menu target, DSH owner, updates, uninstall UI. */
-export function compileTray(output, icon) {
+export function compileTray(output, icon, options = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   mkdirSync(dirname(output), { recursive: true });
-  const result = spawnSync(
-    CSC,
-    [
-      '/nologo',
-      '/codepage:65001',
-      '/target:winexe',
-      '/platform:x86',
-      '/optimize+',
-      '/r:System.Windows.Forms.dll',
-      '/r:System.Drawing.dll',
-      '/r:System.Web.Extensions.dll',
-      `/win32manifest:${join(here, '../windows/tray/app.manifest')}`,
-      ...(icon ? [`/win32icon:${icon}`] : []),
-      `/out:${output}`,
-      join(here, '..', 'windows', 'tray', 'Tray.cs'),
-      join(here, '..', 'windows', 'launcher', 'DesktopShortcut.cs'),
-    ],
-    { encoding: 'utf8' },
+  return withAssemblyInfo(
+    {
+      title: 'AurigaDesktop',
+      description: 'Auriga DSH Desktop Launcher',
+      version: options.version,
+    },
+    (assemblyInfo) => {
+      const result = spawnSync(
+        CSC,
+        [
+          '/nologo',
+          '/codepage:65001',
+          '/target:winexe',
+          '/platform:x86',
+          '/optimize+',
+          '/debug-',
+          '/r:System.Windows.Forms.dll',
+          '/r:System.Drawing.dll',
+          '/r:System.Web.Extensions.dll',
+          `/win32manifest:${join(here, '../windows/tray/app.manifest')}`,
+          ...(icon ? [`/win32icon:${icon}`] : []),
+          `/out:${output}`,
+          assemblyInfo,
+          join(here, '..', 'windows', 'tray', 'Tray.cs'),
+          join(here, '..', 'windows', 'launcher', 'DesktopShortcut.cs'),
+        ],
+        { encoding: 'utf8' },
+      );
+      if (result.status !== 0)
+        throw new Error(`csc failed: ${result.stdout}${result.stderr}`);
+      return output;
+    },
   );
-  if (result.status !== 0)
-    throw new Error(`csc failed: ${result.stdout}${result.stderr}`);
-  return output;
 }
 
 /** Native Win32 helper (windows/helper/WinHelper.cs): fast NTFS/process/ACL ops without PowerShell cold starts. */
-export function compileHelper(output, { x86 = false } = {}) {
+export function compileHelper(output, { x86 = false, version } = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
   mkdirSync(dirname(output), { recursive: true });
-  const result = spawnSync(
-    CSC,
-    [
-      '/nologo',
-      '/codepage:65001',
-      '/target:exe',
-      ...(x86 ? ['/platform:x86'] : []),
-      '/optimize+',
-      '/r:System.Web.Extensions.dll',
-      '/r:System.Management.dll',
-      `/out:${output}`,
-      join(here, '..', 'windows', 'helper', 'WinHelper.cs'),
-      join(here, '..', 'windows', 'launcher', 'DesktopShortcut.cs'),
-    ],
-    { encoding: 'utf8' },
+  return withAssemblyInfo(
+    {
+      title: 'Auriga Windows Helper',
+      description: 'Auriga DSH Windows System Helper',
+      version,
+    },
+    (assemblyInfo) => {
+      const result = spawnSync(
+        CSC,
+        [
+          '/nologo',
+          '/codepage:65001',
+          '/target:exe',
+          ...(x86 ? ['/platform:x86'] : []),
+          '/optimize+',
+          '/debug-',
+          '/r:System.Web.Extensions.dll',
+          '/r:System.Management.dll',
+          `/out:${output}`,
+          assemblyInfo,
+          join(here, '..', 'windows', 'helper', 'WinHelper.cs'),
+          join(here, '..', 'windows', 'launcher', 'DesktopShortcut.cs'),
+        ],
+        { encoding: 'utf8' },
+      );
+      if (result.status !== 0)
+        throw new Error(`csc failed: ${result.stdout}${result.stderr}`);
+      return output;
+    },
   );
-  if (result.status !== 0)
-    throw new Error(`csc failed: ${result.stdout}${result.stderr}`);
-  return output;
 }
 
-export function makeExe({ stage, out, icon, archive, manifest }) {
+export function makeExe({ stage, out, icon, archive, manifest, version }) {
   stage = resolve(stage);
   out = resolve(out);
   const work = `${out}.work`;
@@ -133,7 +221,7 @@ export function makeExe({ stage, out, icon, archive, manifest }) {
       });
   if (tar.status !== 0) throw new Error(`zip failed: ${tar.stderr}`);
   rmSync(out, { force: true });
-  compileStub(out, icon, { manifest });
+  compileStub(out, icon, { manifest, version });
   const trailer = Buffer.alloc(16);
   trailer.write(MAGIC_V2, 0, 'ascii');
   trailer.writeBigInt64LE(BigInt(statSync(zip).size), 8);
