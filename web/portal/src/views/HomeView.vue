@@ -15,6 +15,7 @@ import {
 } from '../../../shared/src/native-login/login-info';
 import CloudAgentList from './CloudAgentList.vue';
 import DesktopDownload from '../components/DesktopDownload.vue';
+import OceanWhaleBackdrop from '../components/OceanWhaleBackdrop.vue';
 import { portalMessages } from '../portal-messages';
 import { requirePortalSession } from '../portal-session';
 
@@ -28,6 +29,10 @@ const signingOut = ref(false);
 const logoutFailed = ref(false);
 const loginInfo = ref<Me['uacLoginInfo']>();
 const department = computed(() => loginInfoText(loginInfo.value, locale.value));
+const avatarInitial = computed(() => {
+  const name = me.value?.account.displayName?.trim();
+  return name ? [...name][0]!.toUpperCase() : 'A';
+});
 let infoMonitor: ReturnType<typeof watchLoginInfo> | undefined;
 const light = ref(document.documentElement.dataset.theme === 'light');
 const loadError = ref(false);
@@ -104,116 +109,343 @@ async function logout() {
 
 <template>
   <div class="shell" :class="{ light }">
+    <OceanWhaleBackdrop :light="light" />
     <header class="topbar">
-      <RouterLink class="brand" to="/" :aria-label="t('home.title')"
-        ><BrandMark :size="28" />{{ t('brand') }}</RouterLink
-      >
-      <nav class="actions">
-        <RouterLink class="security-link" to="/account/security">{{
-          portalT('security')
-        }}</RouterLink>
-        <ElButton text @click="language">{{ t('language') }}</ElButton>
-        <ElButton text @click="theme">{{ t('theme') }}</ElButton>
-        <ElDropdown v-if="me">
-          <ElButton text>{{ me.account.displayName }}</ElButton>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem @click="logout">{{
-                t('login.logout')
-              }}</ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-      </nav>
+      <div class="topbar-inner">
+        <RouterLink class="brand" to="/" :aria-label="t('home.title')"
+          ><BrandMark :size="28" /><span>{{ t('brand') }}</span></RouterLink
+        >
+        <nav class="actions">
+          <RouterLink class="nav-link security-link" to="/account/security">{{
+            portalT('security')
+          }}</RouterLink>
+          <span class="nav-divider" aria-hidden="true" />
+          <ElButton class="nav-btn" text @click="language">{{
+            t('language')
+          }}</ElButton>
+          <ElButton class="nav-btn" text @click="theme">{{
+            t('theme')
+          }}</ElButton>
+          <ElDropdown v-if="me" trigger="click">
+            <ElButton class="nav-btn user-trigger" text>
+              <span class="user-avatar" aria-hidden="true">{{
+                avatarInitial
+              }}</span>
+              <span class="user-name">{{ me.account.displayName }}</span>
+              <svg
+                class="user-chevron"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="m4.5 6.5 3.5 3.5 3.5-3.5"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </ElButton>
+            <template #dropdown>
+              <ElDropdownMenu>
+                <ElDropdownItem @click="logout">{{
+                  t('login.logout')
+                }}</ElDropdownItem>
+              </ElDropdownMenu>
+            </template>
+          </ElDropdown>
+        </nav>
+      </div>
     </header>
-    <main class="content auriga-glass">
-      <p v-if="logoutFailed" role="alert">{{ portalT('logoutFailed') }}</p>
-      <p v-if="me && department" data-testid="uac-department">
-        {{ department }}
-      </p>
-      <CloudAgentList v-if="me && !signingOut" />
-      <DesktopDownload v-if="me" class="downloads" />
-      <p v-if="loadError" role="alert">{{ t('errors.unknown') }}</p>
-      <ElButton v-if="loadError" @click="loadMe">{{
-        t('login.retry')
-      }}</ElButton>
+    <main class="portal-main">
+      <div v-if="logoutFailed" class="alert-banner" role="alert">
+        {{ portalT('logoutFailed') }}
+      </div>
+      <div v-if="loadError" class="auriga-glass error-card">
+        <p class="error-text" role="alert">{{ t('errors.unknown') }}</p>
+        <ElButton type="primary" @click="loadMe">{{
+          t('login.retry')
+        }}</ElButton>
+      </div>
+      <template v-if="me">
+        <div v-if="department" class="context-bar">
+          <p class="department-pill" data-testid="uac-department">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9M6.5 7h3M6.5 9.5h3"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>{{ department }}</span>
+          </p>
+        </div>
+        <section class="content auriga-glass agents-card">
+          <CloudAgentList v-if="!signingOut" />
+        </section>
+        <section class="auriga-glass downloads-card">
+          <header class="downloads-head">
+            <div>
+              <h2>{{ portalT('desktopTitle') }}</h2>
+              <p>{{ portalT('desktopSubtitle') }}</p>
+            </div>
+          </header>
+          <DesktopDownload class="downloads" variant="compact" />
+        </section>
+      </template>
     </main>
   </div>
 </template>
 
 <style scoped>
 .shell {
+  position: relative;
+  isolation: isolate;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background:
-    radial-gradient(70% 42% at 50% -6%, #0d2438 0%, rgba(13, 36, 56, 0) 68%),
-    var(--auriga-bg);
+  background: var(--auriga-bg);
 }
 .topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--auriga-border);
+  background: rgba(5, 17, 29, 0.56);
+  backdrop-filter: blur(20px) saturate(145%);
+}
+.shell.light .topbar {
+  background: rgba(255, 255, 255, 0.72);
+}
+.topbar-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 0.85rem 2rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
-  padding: 0.7rem 1.5rem;
-  border-bottom: 1px solid var(--auriga-border);
-  background: rgba(7, 22, 36, 0.62);
-  backdrop-filter: blur(16px) saturate(130%);
-}
-.shell.light {
-  background: var(--auriga-bg);
-}
-.shell.light .topbar {
-  background: var(--auriga-surface);
+  gap: 14px;
+  box-sizing: border-box;
 }
 .brand {
-  color: inherit;
+  color: var(--auriga-text);
   text-decoration: none;
   font-weight: 650;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
   letter-spacing: -0.02em;
   font-size: 15px;
+  transition: opacity 0.16s ease;
+}
+.brand:hover {
+  opacity: 0.88;
 }
 .actions {
   flex-wrap: wrap;
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
 }
-.security-link {
+.nav-link,
+.actions :deep(.nav-btn.el-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  margin: 0;
+  border-radius: 8px;
+  font-size: 13.5px;
+  font-weight: 500;
   color: var(--auriga-muted);
-  font-size: 14px;
-  margin-right: 8px;
   text-decoration: none;
+  background: transparent;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease;
 }
-.security-link:hover {
+.nav-link:hover,
+.actions :deep(.nav-btn.el-button:hover) {
+  color: var(--auriga-text);
+  background: var(--auriga-field-hover);
+}
+.nav-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--auriga-border);
+}
+.actions :deep(.user-trigger.el-button) {
+  padding-left: 6px;
+  padding-right: 8px;
   color: var(--auriga-text);
 }
-.content {
-  margin: 1.75rem auto 2.5rem;
-  width: min(720px, calc(100% - 2rem));
+.user-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(91, 147, 189, 0.22);
+  border: 1px solid rgba(91, 147, 189, 0.35);
+  color: var(--auriga-text);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1;
 }
-.content h1 {
-  margin: 0 0 0.5rem;
-  font-size: 1.5rem;
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.3;
+.shell.light .user-avatar {
+  background: rgba(42, 101, 149, 0.12);
+  border-color: rgba(42, 101, 149, 0.25);
+  color: var(--auriga-accent);
 }
-.content > p {
-  margin: 0 0 1.25rem;
+.user-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.user-chevron {
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+.portal-main {
+  position: relative;
+  z-index: 1;
+  width: min(960px, calc(100% - 2.5rem));
+  margin: 2.75rem auto 4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
+}
+.context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 0.25rem;
+}
+.department-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: var(--auriga-font-xs);
   color: var(--auriga-muted);
-  font-size: 0.875rem;
+  background: var(--auriga-surface);
+  border: 1px solid var(--auriga-border);
+  backdrop-filter: blur(12px);
+}
+.alert-banner {
+  padding: 0.85rem 1.15rem;
+  border-radius: var(--auriga-radius-sm);
+  border: 1px solid rgba(224, 140, 140, 0.28);
+  background: var(--auriga-danger-soft);
+  color: var(--auriga-danger);
+  font-size: var(--auriga-font-md);
+}
+.error-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.error-text {
+  margin: 0;
+  color: var(--auriga-danger);
+  font-size: var(--auriga-font-md);
+}
+.agents-card {
+  padding: 2.25rem 2.25rem 2.1rem;
+  box-shadow:
+    inset 0 1px 0 rgba(196, 226, 248, 0.14),
+    0 22px 54px -28px rgba(0, 0, 0, 0.62);
+  animation: cardReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.downloads-card {
+  padding: 1.75rem 2.25rem 1.9rem;
+  box-shadow:
+    inset 0 1px 0 rgba(196, 226, 248, 0.12),
+    0 18px 46px -26px rgba(0, 0, 0, 0.54);
+  animation: cardReveal 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
+}
+.shell.light .agents-card,
+.shell.light .downloads-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 18px 42px -26px rgba(18, 52, 82, 0.22);
+}
+@keyframes cardReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agents-card,
+  .downloads-card {
+    animation: none;
+  }
+}
+.downloads-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+.downloads-head h2 {
+  margin: 0;
+  font-size: var(--auriga-font-lg);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--auriga-text);
+}
+.downloads-head p {
+  margin: 0.35rem 0 0;
+  font-size: var(--auriga-font-sm);
+  color: var(--auriga-muted);
 }
 .downloads {
-  border-top: 1px solid var(--auriga-border);
-  margin-top: 0.5rem;
-  padding-top: 1.25rem;
+  margin: 0;
 }
-.muted {
-  color: var(--auriga-muted);
+@media (max-width: 640px) {
+  .topbar-inner {
+    padding: 0.7rem 1rem;
+  }
+  .nav-divider {
+    display: none;
+  }
+  .portal-main {
+    width: calc(100% - 1.5rem);
+    margin: 1.5rem auto 2.5rem;
+    gap: 1.25rem;
+  }
+  .agents-card,
+  .downloads-card {
+    padding: 1.4rem 1.2rem;
+  }
+  .user-name {
+    max-width: 110px;
+  }
 }
 </style>

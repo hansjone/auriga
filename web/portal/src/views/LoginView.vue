@@ -23,6 +23,7 @@ import {
 } from '../../../shared/src/api/correlation';
 import LoginMethods from '../../../shared/src/LoginMethods.vue';
 import LoginTopBar from '../../../shared/src/LoginTopBar.vue';
+import OceanWhaleBackdrop from '../components/OceanWhaleBackdrop.vue';
 import { pickLocalized } from '@auriga/shared';
 import {
   loginPreference,
@@ -241,6 +242,7 @@ const step = (): ClientStep | null =>
 </script>
 
 <template>
+  <OceanWhaleBackdrop v-if="!deviceContinuation" />
   <LoginTopBar v-if="!deviceContinuation" />
   <section
     class="auriga-login login-panel"
@@ -293,6 +295,8 @@ const step = (): ClientStep | null =>
 </template>
 <style scoped>
 .login-panel {
+  position: relative;
+  z-index: 1;
   width: min(384px, 100%);
   min-height: 0;
   padding: 28px 28px 20px;
@@ -301,6 +305,9 @@ const step = (): ClientStep | null =>
   flex-direction: column;
   align-items: center;
   gap: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(196, 226, 248, 0.14),
+    0 24px 56px -28px rgba(0, 0, 0, 0.72);
 }
 .login-panel.auriga-qr-login {
   min-height: 0;
