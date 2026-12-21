@@ -201,9 +201,17 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 			}
 		}
 		headers.Set("Cookie", auth.Cookie)
+		entry, _ := r.Context().Value(accessEntryKey{}).(accessEntry)
 		if binding.cloud.audience == "portal" && strings.HasPrefix(path, "/auriga/resources/catalog/") {
-			entry, _ := r.Context().Value(accessEntryKey{}).(accessEntry)
 			entry.cloudCatalog.forward(headers, r, strings.TrimPrefix(path, "/auriga/resources/catalog/"), entry.catalogWriteMarker, binding.AccountID)
+		}
+		if r.Method == http.MethodPost {
+			if entry.settingsWriteMarker && strings.HasPrefix(path, "/auriga/settings/") {
+				headers.Set(settingsWriteHeader, "1")
+			}
+			if entry.pluginCSRFToken != "" && cloudPluginCSRFPath(path) {
+				headers.Set(pluginCSRFHeader, entry.pluginCSRFToken)
+			}
 		}
 		if r.Header.Get("Origin") != "" {
 			headers.Set("Origin", native.String())
@@ -234,4 +242,23 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		return nil
 	}
 	proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+func validPluginCSRFToken(v string) bool {
+	if len(v) == 0 || len(v) > 256 {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func cloudPluginCSRFPath(path string) bool {
+	return strings.HasPrefix(path, "/auriga/shell/") ||
+		strings.HasPrefix(path, "/auriga/uac/") ||
+		strings.HasPrefix(path, "/auriga/resources/")
 }

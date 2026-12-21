@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDSHLinkArgs(t *testing.T) {
@@ -134,5 +139,71 @@ func TestDSHLinkRejectsUnsafeInputs(t *testing.T) {
 		base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{255}, 32)),
 		base64.RawURLEncoding.EncodeToString(append([]byte{2}, make([]byte, 31)...))} {
 		bad("x", dshTestJWKS(strings.Replace(key, x, v, 1)))
+	}
+}
+
+func dshTestCACertPEM(t *testing.T, cn string) []byte {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, pub, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func TestDSHLinkCACertArgsAndNormalize(t *testing.T) {
+	args := []string{"link", "--data", "/srv/cloud", "--site", "/srv/platform/auriga-data", "--ca-cert", "/srv/platform/config/tls/ca.pem"}
+	o, err := parseDSH(args)
+	if err != nil || o.caCert != "/srv/platform/config/tls/ca.pem" {
+		t.Fatalf("应接受 --ca-cert：%v %+v", err, o)
+	}
+	for _, bad := range []string{"", "/", "./ca.pem", "/tmp/../ca.pem", "/tmp//ca.pem", "/tmp/ca.pem/", "/tmp/\nca.pem"} {
+		a := slices.Clone(args)
+		a[len(a)-1] = bad
+		if _, err := parseDSH(a); err == nil {
+			t.Errorf("接受了非法 --ca-cert 路径 %q", bad)
+		}
+	}
+	c1 := dshTestCACertPEM(t, "site-root-1")
+	c2 := dshTestCACertPEM(t, "site-root-2")
+	got, err := normalizeDSHCACert(append(append([]byte("\n  "), c1...), c2...))
+	if err != nil || !bytes.Equal(got, append(slices.Clone(c1), c2...)) {
+		t.Fatalf("合法 CA 证书链规范化失败：%v", err)
+	}
+	for name, bad := range map[string][]byte{
+		"empty":       nil,
+		"leading":     append([]byte("garbage\n"), c1...),
+		"between":     append(append(slices.Clone(c1), []byte("garbage\n")...), c2...),
+		"trailing":    append(slices.Clone(c1), []byte("garbage")...),
+		"private-key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1, 2, 3}}),
+		"bad-der":     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{1, 2, 3}}),
+		"too-large":   bytes.Repeat([]byte(" "), dshCACertLimit+1),
+	} {
+		if _, err := normalizeDSHCACert(bad); err == nil {
+			t.Errorf("未拒绝非法 CA 证书输入 %s", name)
+		}
+	}
+	// 验证超过 16 KiB 但不超过 64 KiB 的多证书 CA 链（最多 16 张）可被规范化
+	var bundle bytes.Buffer
+	for i := range 16 {
+		bundle.Write(dshTestCACertPEM(t, fmt.Sprintf("site-root-%d-%s", i, strings.Repeat("x", 900))))
+	}
+	if bundle.Len() <= 16<<10 || bundle.Len() > dshCACertLimit {
+		t.Fatalf("测试 CA 链大小应在 (16KiB, 64KiB] 内，实际=%d", bundle.Len())
+	}
+	if gotBundle, err := normalizeDSHCACert(bundle.Bytes()); err != nil || !bytes.Equal(gotBundle, bundle.Bytes()) {
+		t.Fatalf("大于 16KiB 的合法 CA 链规范化失败：%v", err)
 	}
 }

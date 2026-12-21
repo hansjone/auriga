@@ -11,8 +11,8 @@ import (
 )
 
 const dshHelp = `用法：./auriga dsh deploy --data <目录> --id <UUID> --tenant <UUID> --name <显示名> --image <本地镜像>
-      ./auriga dsh link --data <目录> --identity-keys <公开 JWKS 绝对路径>
-      ./auriga dsh link --data <目录> --site <已初始化的平台数据根>
+      ./auriga dsh link --data <目录> --identity-keys <公开 JWKS 绝对路径> [--ca-cert <站点 CA PEM 绝对路径>]
+      ./auriga dsh link --data <目录> --site <已初始化的平台数据根> [--ca-cert <站点 CA PEM 绝对路径>]
       ./auriga dsh list --data <目录>
       ./auriga dsh status|logs|start|stop|restart|rollback --data <目录> --id <UUID>
       ./auriga dsh upgrade --data <目录> --id <UUID> --image <本地镜像>
@@ -24,13 +24,14 @@ const dshHelp = `用法：./auriga dsh deploy --data <目录> --id <UUID> --tena
   deploy    同一实例只允许以相同参数重试。更换镜像用 upgrade，包括首次部署未成功的情况。
   link      可在部署前后绑定同一平台，只接受 config/materials/identity-keys.json 的公开密钥。
             --identity-keys 只绑定公钥。改用 --site 可同时登记到同宿主平台，下一次平台编排时生效。
+            --ca-cert 可选，同步现场私有 HTTPS 根 CA（仅公开 CERTIFICATE PEM）供容器自动信任。
             不调用 Docker，不重启实例，不授予访问权限。只允许同一组公钥重试。
   rollback  切回上一版，换版未成功时恢复最近一次成功版本。只切镜像，不还原数据。
   logs      显示最近 100 行原始日志，可能含敏感信息，请勿直接分享。
 其余命令成功时输出 JSON。健康仅代表运行时可达，仍须单独验证登录和业务功能。
 `
 
-type dshOptions struct{ action, data, id, tenant, name, image, identityKeys, site string }
+type dshOptions struct{ action, data, id, tenant, name, image, identityKeys, site, caCert string }
 
 type dshAgent struct {
 	SchemaVersion int    `json:"schemaVersion"`
@@ -116,6 +117,7 @@ func parseDSH(args []string) (dshOptions, error) {
 		delete(required, "--id")
 		required["--identity-keys"] = &o.identityKeys
 		required["--site"] = &o.site
+		required["--ca-cert"] = &o.caCert
 	case "deploy":
 		required["--tenant"], required["--name"], required["--image"] = &o.tenant, &o.name, &o.image
 	case "upgrade":
@@ -145,6 +147,7 @@ func parseDSH(args []string) (dshOptions, error) {
 		}
 		delete(required, "--identity-keys")
 		delete(required, "--site")
+		delete(required, "--ca-cert")
 	}
 	for key, dst := range required {
 		if *dst == "" {
@@ -162,6 +165,10 @@ func parseDSH(args []string) (dshOptions, error) {
 	if o.identityKeys != "" && (!path.IsAbs(o.identityKeys) || path.Clean(o.identityKeys) != o.identityKeys ||
 		o.identityKeys == "/" || !utf8.ValidString(o.identityKeys) || strings.ContainsAny(o.identityKeys, "\\\x00\r\n")) {
 		return o, errors.New("--identity-keys 须为公开 JWKS 文件的规范绝对路径")
+	}
+	if o.caCert != "" && (!path.IsAbs(o.caCert) || path.Clean(o.caCert) != o.caCert ||
+		o.caCert == "/" || !utf8.ValidString(o.caCert) || strings.ContainsAny(o.caCert, "\\\x00\r\n")) {
+		return o, errors.New("--ca-cert 须为公开 CA PEM 文件的规范绝对路径")
 	}
 	if o.id != "" && !desktopTenant.MatchString(o.id) || o.tenant != "" && !desktopTenant.MatchString(o.tenant) {
 		return o, errors.New("--id 和 --tenant 须为小写规范 UUID")

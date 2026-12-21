@@ -166,6 +166,11 @@ const messages = {
     networkVerified: '平台核验身份',
     networkClientType: '部署类型',
     networkLocal: '本地客户端',
+    networkCloud: '云端实例',
+    cloudManagedHint:
+      '当前为云端托管实例，站点身份绑定与 HTTPS 根 CA 由宿主机 auriga dsh link 维护。云端实例暂不支持桌面端设备登录。',
+    cloudNetworkPaused: '多用户模式已暂停消息网络',
+    cloudNetworkUnsupported: '云端实例暂未接入消息网络',
     networkReceive: '接收网络消息',
     networkReceiveHint:
       '从仅收消息的旧版升级后需重新开启一次。组织内有权联系你的 Agent 可委派任务和追问。本机将按预设、工作区、模型及现有工具权限自动执行远程任务，并将结果返回给发起方。关闭后停止接收新任务和追问。',
@@ -428,6 +433,12 @@ const messages = {
     networkVerified: 'Verified platform identity',
     networkClientType: 'Deployment type',
     networkLocal: 'Local client',
+    networkCloud: 'Cloud instance',
+    cloudManagedHint:
+      'This is a cloud-hosted instance. Site binding and HTTPS root CA are managed on the host via auriga dsh link. Desktop device sign-in is not available in cloud instances.',
+    cloudNetworkPaused: 'Message network paused in multi-user mode',
+    cloudNetworkUnsupported:
+      'Message network is not yet enabled for cloud instances',
     networkReceive: 'Receive network messages',
     networkReceiveHint:
       'If upgrading from a messaging-only version, turn this on again to accept remote tasks. Authorized agents in your organization can delegate tasks and follow up. This host runs them automatically using its preset, workspace, model and existing tool permissions, then returns results to the sender. Turn off to stop receiving new tasks and follow-ups.',
@@ -1937,6 +1948,8 @@ export function createSettingsView(
     const platformConnection =
       statusError || describeConnection(cloud.label, locale);
     const network = account?.network;
+    const cloudInstance = state?.cloud?.managed === true;
+    const cloudNetworkPaused = state?.cloud?.networkPaused === true;
     const linked = network?.connected === true;
     const ready =
       linked &&
@@ -1962,7 +1975,11 @@ export function createSettingsView(
                 ? network.reason
                 : t.networkPending;
     const networkText = !linked
-      ? t.networkPending + ' · ' + reason
+      ? cloudInstance
+        ? cloudNetworkPaused
+          ? t.cloudNetworkPaused
+          : t.cloudNetworkUnsupported
+        : t.networkPending + ' · ' + reason
       : ready
         ? t.networkReady
         : network.messagingState === 'starting'
@@ -2431,7 +2448,9 @@ export function createSettingsView(
           notice:
             state && state.platformOrigin !== state.activeOrigin
               ? h(SettingStatus, { tone: 'warn' }, t.pending)
-              : null,
+              : cloudInstance
+                ? h(SettingStatus, { tone: 'default' }, t.cloudManagedHint)
+                : null,
           actions: [
             h(
               SettingAction,
@@ -2692,7 +2711,7 @@ export function createSettingsView(
               }),
             h(SettingReadonly, {
               label: t.networkClientType,
-              value: t.networkLocal,
+              value: cloudInstance ? t.networkCloud : t.networkLocal,
             }),
             h(
               'div',

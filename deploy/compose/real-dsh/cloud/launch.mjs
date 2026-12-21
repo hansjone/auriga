@@ -145,6 +145,13 @@ function start(
   const mergedPath = pgBinDir
     ? [pgBinDir, basePath].filter(Boolean).join(':')
     : basePath;
+  const siteCAPath = '/run/auriga/edge/site-ca.pem';
+  const siteCAEnv =
+    !process.env.NODE_EXTRA_CA_CERTS &&
+    !options?.NODE_EXTRA_CA_CERTS &&
+    lstatSync(siteCAPath, { throwIfNoEntry: false })?.isFile()
+      ? { NODE_EXTRA_CA_CERTS: siteCAPath }
+      : {};
   return spawn(
     process.execPath,
     [runtime.bin, '--profile', 'web', '--patch', patch, '--no-open'],
@@ -154,6 +161,7 @@ function start(
       stdio: 'inherit',
       env: {
         ...process.env,
+        ...siteCAEnv,
         ...options,
         ...(mergedPath ? { PATH: mergedPath } : {}),
         HOME: home,

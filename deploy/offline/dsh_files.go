@@ -29,8 +29,15 @@ func dshCommand(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		var caCert []byte
+		if o.caCert != "" {
+			caCert, err = readDSHCACertSource(o.caCert)
+			if err != nil {
+				return err
+			}
+		}
 		return withDSHData(o, func(_ *os.File) error {
-			if err := dshEdge(filepath.Join(o.data, ".auriga-dsh"), keys); err != nil {
+			if err := dshEdge(filepath.Join(o.data, ".auriga-dsh"), keys, caCert); err != nil {
 				return err
 			}
 			return json.NewEncoder(out).Encode(map[string]bool{"linked": true})
@@ -184,14 +191,18 @@ func withDSHData(o dshOptions, work func(*os.File) error) error {
 }
 
 func readDSHFile(p string, mode os.FileMode) ([]byte, error) {
+	return readDSHFileLimit(p, mode, 16<<10)
+}
+
+func readDSHFileLimit(p string, mode os.FileMode, limit int64) ([]byte, error) {
 	info, err := os.Lstat(p)
 	if err != nil {
 		return nil, err
 	}
-	if info.Mode() != mode || !dshOwner(info, 0) || info.Size() > 16<<10 {
+	if info.Mode() != mode || !dshOwner(info, 0) || info.Size() > limit {
 		return nil, fmt.Errorf("不受信的 DSH 文件 %s", p)
 	}
-	return smallFile(p, 16<<10)
+	return smallFile(p, limit)
 }
 
 func loadDSHState(private, id string) (dshState, error) {
@@ -296,7 +307,7 @@ func runDSH(o dshOptions, out io.Writer, d dshDocker) error {
 			}
 			s.releaseMissing = !exists
 		}
-		if err := dshEdge(private, nil); err != nil {
+		if err := dshEdge(private, nil, nil); err != nil {
 			return err
 		}
 	}

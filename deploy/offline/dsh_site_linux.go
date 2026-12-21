@@ -82,6 +82,45 @@ func registerDSHEdge(o dshOptions, pinned string) error {
 	if err != nil {
 		return err
 	}
+	var caCert []byte
+	if o.caCert != "" {
+		caCert, err = readDSHCACertSource(o.caCert)
+		if err != nil {
+			return err
+		}
+	} else {
+		for _, dir := range []string{filepath.Join(config, "tls"), materials} {
+			df, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return errors.New("站点 CA 证书目录无效或为符号链接")
+			}
+			dinfo, statErr := df.Stat()
+			if statErr != nil || !dinfo.IsDir() ||
+				(!dshOwner(dinfo, 0) && !dshOwner(dinfo, 10001)) ||
+				dinfo.Mode().Perm()&0022 != 0 {
+				_ = df.Close()
+				return errors.New("站点 CA 证书目录属主或权限不受保护")
+			}
+			fd, err := syscall.Openat(int(df.Fd()), "ca.pem", syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
+			_ = df.Close()
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return errors.New("无法读取站点 CA 证书文件")
+			}
+			cf := os.NewFile(uintptr(fd), "ca.pem")
+			caCert, err = readDSHCACertFile(cf)
+			_ = cf.Close()
+			if err != nil {
+				return err
+			}
+			break
+		}
+	}
 	// 容器安装器只读已受信的本地记录，不能拿待验证的宿主路径作为 helper 挂载。
 	record, err := json.Marshal(struct {
 		SchemaVersion int    `json:"schemaVersion"`
@@ -118,7 +157,7 @@ func registerDSHEdge(o dshOptions, pinned string) error {
 				return err
 			}
 		}
-		if err := dshEdge(private, keys); err != nil {
+		if err := dshEdge(private, keys, caCert); err != nil {
 			return err
 		}
 		if fresh {
