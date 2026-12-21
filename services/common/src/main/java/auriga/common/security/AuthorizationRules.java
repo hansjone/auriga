@@ -100,12 +100,6 @@ public record AuthorizationRules(
         throw AurigaException.of(CommonErrors.FORBIDDEN, "permission", permission);
       }
     }
-    if (stepUpMaxAge != null
-        && !principal.isAdminContext()
-        && !principal.steppedUpWithin(stepUpMaxAge, clock.instant())) {
-      throw AurigaException.of(
-          CommonErrors.STEP_UP_REQUIRED, "maxAgeSeconds", stepUpMaxAge.toSeconds());
-    }
   }
 
   /** The principal of the current request (scoped context first, then Spring Security). */

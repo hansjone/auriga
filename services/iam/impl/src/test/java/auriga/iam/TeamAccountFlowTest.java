@@ -445,8 +445,9 @@ class TeamAccountFlowTest {
           qr.markScanned(id, account);
           assertEquals("scanned", qr.row(id, false).path("status").asString());
           String code = created.path("matchCode").asString();
-          qr.confirm(id, code, account, null);
+          qr.confirm(id, code, account, null, true);
           assertEquals("confirmed", qr.row(id, false).path("status").asString());
+          assertTrue(qr.row(id, false).path("confirmedMfa").asBoolean());
           ObjectNode other =
               qr.create(
                   UuidV7.next().toString(),
@@ -463,7 +464,9 @@ class TeamAccountFlowTest {
               "iam.qr_match_mismatch",
               assertThrows(
                       AurigaException.class,
-                      () -> qr.confirm(other.path("challengeId").asString(), wrong, account, null))
+                      () ->
+                          qr.confirm(
+                              other.path("challengeId").asString(), wrong, account, null, true))
                   .errorCode()
                   .code());
           return null;
@@ -730,7 +733,7 @@ class TeamAccountFlowTest {
   }
 
   @Test
-  void credentialEnrollmentRejectsMissingStaleAndWrongAccountStepUp() {
+  void credentialEnrollmentRejectsMissingAndWrongAccount() {
     TenantContext.run(
         tenant,
         () -> {
@@ -748,21 +751,13 @@ class TeamAccountFlowTest {
                           account, "unknown", "key", Json.object(), config));
           for (Runnable operation : operations) {
             assertEquals(
-                "iam.step_up_required",
+                "iam.unauthenticated",
                 assertThrows(AurigaException.class, operation::run).errorCode().code());
-            recent(account, clock.instant().minusSeconds(601))
-                .run(
-                    () ->
-                        assertEquals(
-                            "iam.step_up_required",
-                            assertThrows(AurigaException.class, operation::run)
-                                .errorCode()
-                                .code()));
             recent(UUID.randomUUID(), clock.instant())
                 .run(
                     () ->
                         assertEquals(
-                            "iam.step_up_required",
+                            "iam.forbidden",
                             assertThrows(AurigaException.class, operation::run)
                                 .errorCode()
                                 .code()));
@@ -831,31 +826,31 @@ class TeamAccountFlowTest {
           assertFalse(qr.get(id).has("matchCode"));
           assertEquals(
               "iam.external_denied",
-              assertThrows(AurigaException.class, () -> qr.confirm(id, code, account, null))
+              assertThrows(AurigaException.class, () -> qr.confirm(id, code, account, null, true))
                   .errorCode()
                   .code());
           qr.markScanned(id, account);
           assertEquals(
               "iam.external_denied",
-              assertThrows(AurigaException.class, () -> qr.confirm(id, code, "other", null))
+              assertThrows(AurigaException.class, () -> qr.confirm(id, code, "other", null, true))
                   .errorCode()
                   .code());
           String wrong = code.equals("000000") ? "000001" : "000000";
           assertEquals(
               "iam.qr_match_mismatch",
-              assertThrows(AurigaException.class, () -> qr.confirm(id, wrong, account, null))
+              assertThrows(AurigaException.class, () -> qr.confirm(id, wrong, account, null, true))
                   .errorCode()
                   .code());
           assertEquals(
               "iam.external_denied",
-              assertThrows(AurigaException.class, () -> qr.confirm(id, code, account, null))
+              assertThrows(AurigaException.class, () -> qr.confirm(id, code, account, null, true))
                   .errorCode()
                   .code());
           clock.now = clock.now.plusSeconds(301);
           assertNull(qr.row(id, false));
           assertEquals(
               "common.not_found",
-              assertThrows(AurigaException.class, () -> qr.confirm(id, code, account, null))
+              assertThrows(AurigaException.class, () -> qr.confirm(id, code, account, null, true))
                   .errorCode()
                   .code());
         });
@@ -1046,15 +1041,30 @@ class TeamAccountFlowTest {
   }
 
   @Test
-  void qrReadDoesNotScanAndPasswordSessionCannotConfirm() {
+  void qrReadDoesNotScanAndNonMfaConfirmDoesNotForgeMfa() {
     TenantContext.run(
         tenant,
         () -> {
           UUID account = UUID.randomUUID();
+          store.insert(
+              "identity",
+              providerId + ":alice",
+              Json.object(
+                  "providerId",
+                  providerId,
+                  "accountId",
+                  account.toString(),
+                  "subject",
+                  "alice",
+                  "profile",
+                  Json.object("displayName", "Alice")),
+              null);
           SessionManager sessions = mock(SessionManager.class);
           when(sessions.activeById("test-session"))
               .thenReturn(Json.object("accountId", account.toString(), "mfa", false));
           var controller = new IamLoginController(login, null, store, sessions, qr, secrets);
+          var connector =
+              new TeamAccountConnector(team, passkeys, qr, "https://portal.example.com");
           try {
             var created =
                 qr.create(
@@ -1066,18 +1076,22 @@ class TeamAccountFlowTest {
                       controller.qrChallenge(id);
                       assertEquals("waiting", qr.row(id, false).path("status").asString());
                       qr.markScanned(id, account.toString());
-                      assertEquals(
-                          "iam.step_up_required",
-                          assertThrows(
-                                  AurigaException.class,
-                                  () ->
-                                      controller.confirmQr(
-                                          id,
-                                          Json.object(
-                                              "matchCode", created.path("matchCode").asString())))
-                              .errorCode()
-                              .code());
-                      assertEquals("scanned", qr.row(id, false).path("status").asString());
+                      controller.confirmQr(
+                          id, Json.object("matchCode", created.path("matchCode").asString()));
+                      assertEquals("confirmed", qr.row(id, false).path("status").asString());
+                      assertFalse(qr.row(id, false).path("confirmedMfa").asBoolean(true));
+                      JsonNode polled =
+                          connector.advance(
+                              Json.object(
+                                  "providerId",
+                                  providerId,
+                                  "state",
+                                  Json.object("phase", "qr", "challengeId", id, "content", "qr")),
+                              Json.object(),
+                              Json.object("type", "poll"));
+                      assertEquals("done", polled.path("step").path("type").asString());
+                      assertFalse(
+                          polled.path("step").path("profile").path("mfaPerformed").asBoolean(true));
                     });
           } finally {
             controller.destroy();

@@ -19,7 +19,6 @@ import { apiClient, orgApi } from '../api';
 import { adminApi } from '../admin/api';
 import { manageAgentsPermission } from '../admin/navigation';
 import { useCursorList } from '../admin/useCursorList';
-import { requestStepUp, withStepUp } from '../admin/stepUp';
 import ActionConfirm from '../admin/ActionConfirm.vue';
 import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
 import AdminPagination from '../admin/ui/AdminPagination.vue';
@@ -268,7 +267,7 @@ async function confirm() {
       '/api/workspace/v1/admin/agents/' +
       agent.instanceId +
       (shared.value ? '/members' : '/access');
-    const result = await withStepUp(apiClient, requestStepUp).post<
+    const result = await apiClient.post<
       WorkspaceComponents['schemas']['CloudAccessVersion']
     >(path, body, {
       signal,

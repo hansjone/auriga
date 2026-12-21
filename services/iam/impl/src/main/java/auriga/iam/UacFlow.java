@@ -512,15 +512,6 @@ final class UacFlow {
 
   private void fresh(ObjectNode source) {
     if (source == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
-    Instant now = clock.instant();
-    Instant auth = Instant.parse(source.path("authTime").asString());
-    boolean authenticated =
-        !auth.isBefore(now.minusSeconds(600)) && !auth.isAfter(now.plusSeconds(30));
-    boolean stepped =
-        source.has("stepUpAt")
-            && !Instant.parse(source.path("stepUpAt").asString()).isBefore(now.minusSeconds(600))
-            && !Instant.parse(source.path("stepUpAt").asString()).isAfter(now.plusSeconds(30));
-    IamError.require(authenticated || stepped, "step_up_required", 403);
   }
 
   ObjectNode bound(String id, String binding, String audience, String origin, boolean lock) {

@@ -304,32 +304,23 @@ class WebSecurityTest {
   }
 
   @Test
-  void stepUpRequired() throws Exception {
+  void stepUpNotRequired() throws Exception {
     long now = Instant.now().getEpochSecond();
-    problem(
-        call(
-            "POST",
-            "/api/demo/v1/sensitive",
-            TOKENS.token(c -> c.claim("ctx", "portal")),
-            Map.of(),
-            null),
-        403,
-        "iam.step_up_required");
-    problem(
-        call(
-            "POST",
-            "/api/demo/v1/sensitive",
-            TOKENS.token(c -> c.claim("ctx", "portal").claim("stepup_time", now - 700)),
-            Map.of(),
-            null),
-        403,
-        "iam.step_up_required");
     assertEquals(
         200,
         call(
                 "POST",
                 "/api/demo/v1/sensitive",
-                TOKENS.token(c -> c.claim("ctx", "portal").claim("stepup_time", now - 60)),
+                TOKENS.token(c -> c.claim("ctx", "portal")),
+                Map.of(),
+                null)
+            .statusCode());
+    assertEquals(
+        200,
+        call(
+                "POST",
+                "/api/demo/v1/sensitive",
+                TOKENS.token(c -> c.claim("ctx", "portal").claim("stepup_time", now - 700)),
                 Map.of(),
                 null)
             .statusCode());

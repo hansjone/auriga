@@ -187,7 +187,7 @@ public final class TeamAccountConnector implements IdentityConnector {
               "displayName",
               identity.path("profile").path("displayName").asString(""),
               "mfaPerformed",
-              true,
+              row.path("confirmedMfa").asBoolean(false),
               "authTime",
               java.time.Instant.now().toString()));
     }

@@ -2427,7 +2427,7 @@ class UacFlowPostgresTest {
   }
 
   @Test
-  void linkCompletionRechecksSourceGenerationAndAuthenticationFreshness() throws Exception {
+  void linkCompletionRechecksSourceGenerationWithoutFreshnessRequirement() throws Exception {
     try (var f = new Fixture("token-verify", 3)) {
       var source = f.login().session().session();
       var c =
@@ -2456,42 +2456,17 @@ class UacFlowPostgresTest {
           "iam.unauthenticated",
           assertThrows(AurigaException.class, () -> f.complete(c)).errorCode().code());
       var stale = source.deepCopy().put("authTime", f.time.instant().minusSeconds(601).toString());
-      assertEquals(
-          "iam.step_up_required",
-          assertThrows(
-                  AurigaException.class,
-                  () ->
-                      f.call(
-                          () ->
-                              f.flow.create(
-                                  Json.object("providerId", f.provider, "purpose", "link"),
-                                  "portal",
-                                  "https://portal.example.com",
-                                  "127.0.0.1",
-                                  null,
-                                  stale)))
-              .errorCode()
-              .code());
-      assertEquals(
-          "iam.step_up_required",
-          assertThrows(
-                  AurigaException.class,
-                  () ->
-                      f.call(
-                          () ->
-                              f.flow.create(
-                                  Json.object("providerId", f.provider, "purpose", "link"),
-                                  "portal",
-                                  "https://portal.example.com",
-                                  "127.0.0.1",
-                                  null,
-                                  source
-                                      .deepCopy()
-                                      .put(
-                                          "authTime",
-                                          f.time.instant().plusSeconds(31).toString()))))
-              .errorCode()
-              .code());
+      var staleLink =
+          f.call(
+              () ->
+                  f.flow.create(
+                      Json.object("providerId", f.provider, "purpose", "link"),
+                      "portal",
+                      "https://portal.example.com",
+                      "127.0.0.1",
+                      null,
+                      stale));
+      assertFalse(staleLink.challenge().path("id").asString().isEmpty());
     }
   }
 

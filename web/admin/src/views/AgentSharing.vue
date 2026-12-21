@@ -8,7 +8,6 @@ import {
   type WorkspaceComponents,
 } from '@auriga/shared';
 import { apiClient } from '../api';
-import { requestStepUp, withStepUp } from '../admin/stepUp';
 import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
 
 type Change = WorkspaceComponents['schemas']['CloudSharingChange'];
@@ -91,7 +90,7 @@ async function confirm() {
   busy.value = true;
   error.value = '';
   try {
-    const result = await withStepUp(apiClient, requestStepUp).post<
+    const result = await apiClient.post<
       WorkspaceComponents['schemas']['CloudAccessVersion']
     >(
       '/api/workspace/v1/admin/agents/' + props.agent.instanceId + '/sharing',

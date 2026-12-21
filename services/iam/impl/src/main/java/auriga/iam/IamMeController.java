@@ -2,7 +2,6 @@ package auriga.iam;
 
 import auriga.common.context.TenantContext;
 import auriga.common.security.*;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import org.springframework.web.bind.annotation.*;
@@ -113,10 +112,6 @@ public class IamMeController {
     var principal = AuthorizationRules.currentPrincipal().orElseThrow();
     store.tx(
         () -> {
-          IamError.require(
-              principal.steppedUpWithin(Duration.ofMinutes(10), clock.instant()),
-              "step_up_required",
-              403);
           List<ObjectNode> mine =
               store.all("identity").stream()
                   .filter(i -> i.path("accountId").asString().equals(principal.subject()))
@@ -199,10 +194,6 @@ public class IamMeController {
     var principal = AuthorizationRules.currentPrincipal().orElseThrow();
     store.tx(
         () -> {
-          IamError.require(
-              principal.steppedUpWithin(Duration.ofMinutes(10), clock.instant()),
-              "step_up_required",
-              403);
           accounts.deleteTotp(UUID.fromString(principal.subject()), true);
           return null;
         });

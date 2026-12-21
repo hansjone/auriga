@@ -4,11 +4,8 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"time"
 
 	wv "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 const cloudSharing = "/_auriga/sharing"
@@ -94,10 +91,6 @@ func (g *Gateway) changeSharing(ctx context.Context, s *Session, key string, a c
 		b, err := g.Cloud.tickets.maintenance(s, key, a)
 		if err != nil {
 			return nil, err
-		}
-		now := g.Now().UTC()
-		if s.StepUpAt.After(now) || !s.StepUpAt.After(now.Add(-10*time.Minute)) {
-			return nil, status.Error(codes.PermissionDenied, "iam.step_up_required")
 		}
 		p := g.Cloud.runtime.probe(ctx, a)
 		if !p.ready || !p.capable {

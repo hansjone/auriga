@@ -637,12 +637,9 @@ function cleanupHistory() {
   return preview;
 }
 
-it('客户端只允许选择历史包，精确保留验证前选择，冲突后必须重新预览', async () => {
+it('客户端只允许选择历史包，冲突后必须重新预览', async () => {
   cleanupHistory();
-  api.verify.mockResolvedValue(undefined);
-  api.request
-    .mockRejectedValueOnce(denied('iam.step_up_required'))
-    .mockRejectedValueOnce(denied('common.conflict', 409));
+  api.request.mockRejectedValueOnce(denied('common.conflict', 409));
   const wrapper = view();
   await flushPromises();
   expect(wrapper.findAll('[data-testid="cleanup-delete"]')).toHaveLength(1);
@@ -654,8 +651,8 @@ it('客户端只允许选择历史包，精确保留验证前选择，冲突后�
   await wrapper.get('[data-testid="cleanup-accept"]').setValue(true);
   await wrapper.get('[data-testid="cleanup-confirm"]').trigger('click');
   await flushPromises();
-  expect(api.verify).toHaveBeenCalledTimes(1);
-  expect(api.request).toHaveBeenCalledTimes(2);
+  expect(api.verify).not.toHaveBeenCalled();
+  expect(api.request).toHaveBeenCalledTimes(1);
   for (const [path, init] of api.request.mock.calls) {
     expect(path).toBe(base + '/cleanup');
     expect(JSON.parse(init.body)).toEqual({ ids: ['1'], token: 'desktop-v2' });
