@@ -65,7 +65,7 @@ const { t } = useI18n({
       grant: '授权给所选成员',
       revoke: '撤销访问',
       grantConfirm:
-        '允许 {member} 从门户进入“{agent}”。独享模式下管理台与门户共用同一个工作区与已安装插件，此操作不删除文件。',
+        '允许 {member} 从门户进入“{agent}”。独享模式下管理台与门户共用同一个工作区、已安装插件与历史会话，此操作不删除文件。',
       reassignConfirm:
         '将“{agent}”改派给 {member}。原使用人将失去门户访问权限。新使用人将继承该 Agent 的原工作区、已安装插件与历史会话，此操作不删除文件。',
       revokeConfirm:
@@ -102,7 +102,7 @@ const { t } = useI18n({
       grant: 'Assign selected member',
       revoke: 'Revoke access',
       grantConfirm:
-        'Give {member} portal access to “{agent}”. In exclusive mode, admin and portal share the same workspace and installed plugins. No files will be deleted.',
+        'Give {member} portal access to “{agent}”. In exclusive mode, admin and portal share the same workspace, installed plugins, and conversation history. No files will be deleted.',
       reassignConfirm:
         "Reassign “{agent}” to {member} and revoke the previous user's portal access. The new user will inherit the agent's existing workspace, installed plugins, and conversation history. No files will be deleted.",
       revokeConfirm:

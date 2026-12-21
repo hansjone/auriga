@@ -40,13 +40,9 @@ export function controller(
     grant.socket.destroy();
     for (const stream of grant.streams) stream.destroy();
     for (const stream of grant.catalogStreams) stream.destroy();
-    if (grant.worker) {
-      grant.worker.catalogGrants?.delete(grant);
-      if (grant.worker.portalGrant === grant) grant.worker.portalGrant = null;
-      if (grant.worker.member && grant.worker.grant === grant) {
-        grant.worker.grant = null;
-        grant.worker.stop();
-      }
+    if (grant.worker?.grant === grant) {
+      grant.worker.grant = null;
+      if (grant.worker.member) grant.worker.stop();
     }
   }
   function onExit(worker) {
@@ -78,6 +74,8 @@ export function controller(
       throw new Error();
     const grant = {
       key,
+      audience: actor.audience,
+      catalog: actor.catalog === true,
       revision: actor.revision,
       socket,
       active: true,
@@ -90,15 +88,17 @@ export function controller(
     socket.once('close', () => release(grant));
     socket.once('end', () => release(grant));
     frames(socket, (reply) => {
-      if (!grant.active || !grant.worker) throw new Error();
-      const expected = grant.worker.member
-        ? grant.worker.grant
-        : grant.worker.portalGrant;
-      if (expected !== grant) throw new Error();
+      if (
+        !grant.active ||
+        grant.audience !== 'portal' ||
+        grant.worker?.grant !== grant
+      )
+        throw new Error();
       grant.worker.answer(reply);
     });
     // ADR 0026: exclusive (LEASE) and admin maintenance share the resident main
-    // worker; only multi-user SHARED portal access spawns a per-member worker.
+    // worker with single-active-grant mutual exclusion so tokens and credentials
+    // can never cross between sessions; only multi-user SHARED spawns a member worker.
     const member = actor.operation === 'SHARED' ? actor.member : null;
     let worker;
     try {
@@ -123,20 +123,17 @@ export function controller(
           actor.catalog,
           actor.operation === 'SHARED',
         );
-      grant.worker = worker;
-      if (member) {
-        worker.grant = grant;
-      } else {
-        if (actor.audience === 'portal') {
-          if (worker.portalGrant) {
-            if (BigInt(worker.portalGrant.revision) > BigInt(actor.revision))
-              throw new Error();
-            release(worker.portalGrant);
-          }
-          worker.portalGrant = grant;
-        }
-        if (actor.catalog) worker.catalogGrants?.add(grant);
+      if (!member && worker.grant) {
+        if (
+          worker.grant.audience === 'portal' &&
+          actor.audience === 'portal' &&
+          BigInt(worker.grant.revision) > BigInt(actor.revision)
+        )
+          throw new Error();
+        release(worker.grant);
       }
+      grant.worker = worker;
+      worker.grant = grant;
       if (!grant.active || closing) {
         if (member) worker.stop();
         throw new Error();
@@ -268,7 +265,7 @@ export async function supervise(start, { postgres = null } = {}) {
           actor.catalog =
             catalog === 'v1' &&
             (actor.operation === 'LEASE' || actor.operation === 'SHARED') &&
-            actor.audience === 'portal';
+            (actor.audience === 'portal' || actor.audience === 'admin');
           socket.setTimeout(0);
           return admitted.handle(actor, socket);
         },

@@ -23,7 +23,22 @@ export function workerPatch(home, port) {
     new URL('./web.patch.yml', import.meta.url),
     'utf8',
   );
-  if (home === base) return template;
+  if (home === base) {
+    return (
+      template +
+      `
+- insert:
+    - id: auriga-shared-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: auriga-shared
+        includeDefaultRoots: false
+        customSkillDirs:
+          - ${base}/.dsh/auriga/skills-active/current
+        watch: true
+`
+    );
+  }
   if (
     !/^\/home\/dsh\/members\/[a-f0-9-]{36}$/.test(home) ||
     !Number.isInteger(port) ||
@@ -42,6 +57,13 @@ export function workerPatch(home, port) {
         includeDefaultRoots: false
         customSkillDirs:
           - ${home}/.dsh/auriga/skills-active/current
+        watch: true
+    - id: auriga-instance-shared-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: auriga-instance-shared
+        includeDefaultRoots: false
+        customSkillDirs:
           - ${base}/.dsh/auriga/skills-active/current
         watch: true
 `
@@ -89,7 +111,6 @@ export async function startWorker(
   const fail = () => {
     if (!closed) shutdown();
   };
-  const catalogGrants = new Set();
   const worker = {
     port,
     member,
@@ -100,18 +121,6 @@ export async function startWorker(
       return closed ? undefined : cookie;
     },
     grant: null,
-    portalGrant: null,
-    catalogGrants,
-    activeCatalogGrant() {
-      let latest = null;
-      for (const g of catalogGrants) {
-        if (g.active && g.ready) latest = g;
-      }
-      return latest;
-    },
-    hasCatalogGrant(g) {
-      return catalogGrants.has(g);
-    },
   };
   if (shared) worker.idle = idleCollector(shutdown);
   let sequence = 0,
@@ -178,7 +187,7 @@ export async function startWorker(
           transition.resolve();
         return;
       }
-      const grant = member ? worker.grant : worker.portalGrant;
+      const grant = worker.grant;
       if (
         shared &&
         typeof row?.idle === 'boolean' &&
@@ -188,7 +197,7 @@ export async function startWorker(
         return;
       }
       if (!/^[a-f0-9]{64}$/.test(row?.request)) throw new Error();
-      if (!member && (!grant || !grant.active)) {
+      if (!member && (!grant || !grant.active || grant.audience !== 'portal')) {
         // Admin maintenance or unassigned main worker never borrows member credentials.
         send(control, {
           request: row.request,
@@ -210,8 +219,13 @@ export async function startWorker(
     });
   });
   worker.answer = (reply) => {
-    const activeGrant = member ? worker.grant : worker.portalGrant;
-    if (!control || closed || !activeGrant?.requests.delete(reply?.request))
+    const activeGrant = worker.grant;
+    if (
+      !control ||
+      closed ||
+      activeGrant?.audience !== 'portal' ||
+      !activeGrant.requests.delete(reply?.request)
+    )
       throw new Error();
     send(control, reply);
   };

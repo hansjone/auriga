@@ -15,7 +15,8 @@ test('the market skill provider watches only the current member activation root'
   const b = '/home/dsh/members/019c8000-0000-7000-8000-000000000002';
   const admin = workerPatch(base, 7860);
   assert.ok(admin.includes(base + '/workspace'));
-  assert.doesNotMatch(admin, /auriga-shared|skills-active/);
+  assert.equal(admin.match(/providerName: auriga-shared/g)?.length, 1);
+  assert.ok(admin.includes(base + '/.dsh/auriga/skills-active/current'));
   for (const [me, other] of [
     [a, b],
     [b, a],
@@ -23,6 +24,10 @@ test('the market skill provider watches only the current member activation root'
     const patch = workerPatch(me, 23456);
     assert.match(patch, /port: 23456/);
     assert.equal(patch.match(/providerName: auriga-shared/g)?.length, 1);
+    assert.equal(
+      patch.match(/providerName: auriga-instance-shared/g)?.length,
+      1,
+    );
     assert.match(patch, /includeDefaultRoots: false/);
     assert.match(patch, /watch: true/);
     assert.ok(patch.includes(me + '/.dsh/auriga/skills-active/current'));
@@ -40,6 +45,7 @@ async function setup(t) {
     socket,
     active: true,
     ready: true,
+    catalog: true,
     catalogStreams: new Set(),
   };
   const worker = { member: 'one', grant };

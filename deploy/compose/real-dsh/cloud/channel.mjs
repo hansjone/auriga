@@ -128,7 +128,9 @@ export function authenticate(
         (claims.mtyp !== 'admin' ||
           !/^(0|[1-9][0-9]{0,15})$/.test(path[4]) ||
           !Number.isSafeInteger(Number(path[4])))) ||
-      (catalog && (claims.mtyp !== 'portal' || !hex.test(path[4]))) ||
+      (catalog &&
+        ((claims.mtyp !== 'portal' && claims.mtyp !== 'admin') ||
+          !hex.test(path[4]))) ||
       path[0] !== '' ||
       path[1] !== challenge ||
       !uuid.test(path[2]) ||

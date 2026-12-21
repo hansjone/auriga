@@ -3,9 +3,9 @@ import { request } from 'node:http';
 import { Readable } from 'node:stream';
 import { uuid } from './trust.js';
 
-// Only DSH workers launched for an authenticated member receive a market
-// socket. Native desktop and maintenance sessions retain their own admission.
-// This origin scopes local caches only. No HTTP destination comes from env.
+// Cloud DSH workers (both the resident main worker and shared member workers)
+// receive a market socket when launched under supervisor control. Native desktop
+// sessions retain their own admission. This origin scopes local caches only.
 const sockets = new WeakMap();
 
 /** @param {NodeJS.ProcessEnv} [env] @param {string} [platform] */

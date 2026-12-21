@@ -366,3 +366,74 @@ func TestCloudCatalogSignedConnection(t *testing.T) {
 		})
 	}
 }
+
+func TestCloudCatalogAdminSignedConnection(t *testing.T) {
+	g, _, sessions := accessFixture(t, false, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := t.TempDir()
+	setupCloud(g, sessions, root)
+	s, err := sessions.Get(t.Context(), HashCookie("admin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AccessToken == "" {
+		s.AccessToken = "test-access"
+	}
+	if !s.AccessTokenExpiresAt.After(time.Now()) {
+		s.AccessTokenExpiresAt = time.Now().Add(time.Hour)
+	}
+	sessions.Put("admin", s)
+	writeCloudFixture(t, root, testCloudID, s.TenantID, strings.Repeat("f", 64))
+	a, err := g.Cloud.readAgent(testCloudID, s.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := &cloudAccess{agent: a, revision: 0, audience: "admin"}
+	b, err := g.Cloud.tickets.bind(scope, s.SessionID, HashCookie("admin"), s.AccountID, s.TenantID, scope.route(s.AccountID), s.ExpiresAt, InstanceTarget{Origin: g.Cfg.Access.AdminURL(), Mount: instanceMount(scope.route(s.AccountID))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.resourceURL, err = url.Parse("https://resource.invalid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	g.APITransports = map[*url.URL]http.RoundTripper{g.resourceURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer test-access" || r.URL.Query().Get("clientId") != catalogClient(a, a.InstanceID) {
+			t.Error("admin resource request lacked bound identity or instance clientId")
+		}
+		return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}
+	bridge := newCloudBridge(g)
+	nonce := strings.Repeat("a", 64)
+	client, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	_ = peer.SetDeadline(time.Now().Add(6 * time.Second))
+	bridge.dial = func(context.Context, string) (net.Conn, error) { return client, nil }
+	done := make(chan struct{})
+	go func() { defer close(done); bridge.serveCatalog(t.Context(), b, a, nonce) }()
+	key := g.Signer.PublicKey()
+	challenge := strings.Repeat("2", 64)
+	if err := json.NewEncoder(peer).Encode(cloudHello{InstanceID: a.InstanceID, TenantID: a.TenantID, DeploymentID: a.DeploymentID, ImageID: a.ImageID, Challenge: challenge, Keys: []string{base64.RawURLEncoding.EncodeToString(key)}}); err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(peer)
+	var frame struct{ Proof string }
+	if readCloudLine(rd, &frame) != nil {
+		t.Fatal("no reverse proof")
+	}
+	if _, err := io.WriteString(peer, "{\"ready\":true}\nGET "+cloudCatalogBase+"member/installations HTTP/1.1\r\nHost: hostile.invalid\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(rd, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	<-done
+	if calls.Load() != 1 || response.StatusCode != 200 {
+		t.Fatalf("expected authenticated admin catalog request, calls=%d status=%d", calls.Load(), response.StatusCode)
+	}
+}
