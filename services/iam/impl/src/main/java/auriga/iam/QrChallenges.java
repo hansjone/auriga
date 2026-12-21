@@ -103,7 +103,11 @@ public final class QrChallenges {
   }
 
   public void confirm(
-      String challengeId, String matchCode, String accountId, String purposeAccountId) {
+      String challengeId,
+      String matchCode,
+      String accountId,
+      String purposeAccountId,
+      boolean confirmedMfa) {
     ObjectNode row = store.get("qr_challenge", challengeId, true);
     IamError.require(row != null && !expired(row), "not_found", 404);
     IamError.require(
@@ -122,6 +126,7 @@ public final class QrChallenges {
     }
     row.put("status", "confirmed");
     row.put("confirmedAccountId", accountId);
+    row.put("confirmedMfa", confirmedMfa);
     store.save("qr_challenge", row);
   }
 

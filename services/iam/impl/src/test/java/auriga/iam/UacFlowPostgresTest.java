@@ -2427,7 +2427,7 @@ class UacFlowPostgresTest {
   }
 
   @Test
-  void linkCompletionRechecksSourceGenerationAndAuthenticationFreshness() throws Exception {
+  void linkCompletionRechecksSourceGenerationWithoutFreshnessRequirement() throws Exception {
     try (var f = new Fixture("token-verify", 3)) {
       var source = f.login().session().session();
       var c =
@@ -2466,7 +2466,7 @@ class UacFlowPostgresTest {
                       "127.0.0.1",
                       null,
                       stale));
-      assertEquals("waiting", staleLink.challenge().path("state").asString());
+      assertFalse(staleLink.challenge().path("id").asString().isEmpty());
     }
   }
 

@@ -389,7 +389,8 @@ public class IamLoginController implements org.springframework.beans.factory.Dis
                     challengeId,
                     body.path("matchCode").asString(""),
                     principal.subject(),
-                    purposeAccount);
+                    purposeAccount,
+                    session.path("mfa").asBoolean());
               } catch (auriga.common.error.AurigaException error) {
                 if (error.errorCode().code().equals("iam.qr_match_mismatch"))
                   return "qr_match_mismatch";
