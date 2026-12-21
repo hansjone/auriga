@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"os"
@@ -14,7 +16,11 @@ import (
 	"strings"
 )
 
-const dshKeysLimit = 16 << 10
+const (
+	dshKeysLimit   = 16 << 10
+	dshCACertLimit = 64 << 10
+	dshCACertName  = "site-ca.pem"
+)
 
 var dshKeyID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
@@ -75,8 +81,43 @@ func validDSHPublicKey(value string) bool {
 	return big.Jacobi(x2, p) == 1 && sum.Mod(sum, p).Sign() != 0
 }
 
+// 只接受公开 X.509 CERTIFICATE PEM 块，拒绝私钥或夹带垃圾数据。
+func normalizeDSHCACert(raw []byte) ([]byte, error) {
+	if len(raw) == 0 || len(raw) > dshCACertLimit {
+		return nil, errors.New("站点 CA 证书文件为空或超过 64 KiB")
+	}
+	var out bytes.Buffer
+	rest := raw
+	count := 0
+	for {
+		rest = bytes.TrimSpace(rest)
+		if len(rest) == 0 {
+			break
+		}
+		block, next := pem.Decode(rest)
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
+			return nil, errors.New("站点 CA 证书须为纯净的 X.509 CERTIFICATE PEM 文件")
+		}
+		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+			return nil, errors.New("站点 CA 证书包含无效的 X.509 证书")
+		}
+		count++
+		if count > 16 {
+			return nil, errors.New("站点 CA 证书数量超过上限（最多 16 张）")
+		}
+		if err := pem.Encode(&out, &pem.Block{Type: "CERTIFICATE", Bytes: block.Bytes}); err != nil {
+			return nil, err
+		}
+		rest = next
+	}
+	if count == 0 {
+		return nil, errors.New("站点 CA 证书未包含有效的 CERTIFICATE PEM 块")
+	}
+	return out.Bytes(), nil
+}
+
 // 目录整体只读挂载，拒绝将其他文件带入实例。传 nil 时仅为启动准备并检查目录。
-func dshEdge(private string, keys []byte) error {
+func dshEdge(private string, keys, caCert []byte) error {
 	dir := filepath.Join(private, "edge")
 	if err := dshDirectory(private, dir, 0, 0755, true); err != nil {
 		return err
@@ -87,25 +128,53 @@ func dshEdge(private string, keys []byte) error {
 	}
 	const name = "identity-keys.json"
 	target := filepath.Join(dir, name)
-	if len(entries) == 0 {
-		if keys == nil {
-			return nil
+	caTarget := filepath.Join(dir, dshCACertName)
+	var hasKeys, hasCA bool
+	for _, entry := range entries {
+		switch entry.Name() {
+		case name:
+			hasKeys = true
+		case dshCACertName:
+			hasCA = true
+		default:
+			return errors.New("拒绝将含有未知条目的公钥目录挂入 DSH")
 		}
-		return publishDSHFile(private, target, keys, 0644)
 	}
-	if len(entries) != 1 || entries[0].Name() != name {
-		return errors.New("拒绝将含有未知条目的公钥目录挂入 DSH")
+	if !hasKeys {
+		if keys != nil {
+			if err := publishDSHFile(private, target, keys, 0644); err != nil {
+				return err
+			}
+		}
+	} else {
+		raw, err := readDSHFile(target, 0644)
+		if err != nil {
+			return err
+		}
+		existing, err := normalizeDSHKeys(raw)
+		if err != nil || !bytes.Equal(raw, existing) {
+			return errors.New("已有身份公钥文件不规范，拒绝覆盖")
+		}
+		if keys != nil && !bytes.Equal(keys, existing) {
+			return errors.New("此 DSH 数据根已绑定其他身份公钥，拒绝换站或换钥")
+		}
 	}
-	raw, err := readDSHFile(target, 0644)
-	if err != nil {
-		return err
+	if hasCA {
+		raw, err := readDSHFile(caTarget, 0644)
+		if err != nil {
+			return err
+		}
+		existing, err := normalizeDSHCACert(raw)
+		if err != nil || !bytes.Equal(raw, existing) {
+			return errors.New("已有站点 CA 证书文件不规范，拒绝覆盖")
+		}
+		if caCert != nil && !bytes.Equal(caCert, existing) {
+			return publishDSHFile(private, caTarget, caCert, 0644)
+		}
+		return nil
 	}
-	existing, err := normalizeDSHKeys(raw)
-	if err != nil || !bytes.Equal(raw, existing) {
-		return errors.New("已有身份公钥文件不规范，拒绝覆盖")
-	}
-	if keys != nil && !bytes.Equal(keys, existing) {
-		return errors.New("此 DSH 数据根已绑定其他身份公钥，拒绝换站或换钥")
+	if caCert != nil {
+		return publishDSHFile(private, caTarget, caCert, 0644)
 	}
 	return nil
 }

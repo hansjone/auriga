@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,45 @@ func registerDSHEdge(o dshOptions, pinned string) error {
 	if err != nil {
 		return err
 	}
+	var caCert []byte
+	if o.caCert != "" {
+		caCert, err = readDSHCACertSource(o.caCert)
+		if err != nil {
+			return err
+		}
+	} else {
+		for _, candidate := range []string{
+			filepath.Join(config, "tls", "ca.pem"),
+			filepath.Join(materials, "ca.pem"),
+		} {
+			cf, err := os.OpenFile(candidate, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return errors.New("无法读取站点 CA 证书文件")
+			}
+			info, statErr := cf.Stat()
+			var rawCA []byte
+			if statErr == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= dshCACertLimit {
+				rawCA, err = io.ReadAll(io.LimitReader(cf, dshCACertLimit+1))
+				if err == nil && int64(len(rawCA)) != info.Size() {
+					err = errors.New("站点 CA 证书文件在读取期间发生变化")
+				}
+			} else {
+				err = errors.New("站点 CA 证书文件无效")
+			}
+			_ = cf.Close()
+			if err != nil {
+				return err
+			}
+			caCert, err = normalizeDSHCACert(rawCA)
+			if err != nil {
+				return err
+			}
+			break
+		}
+	}
 	// 容器安装器只读已受信的本地记录，不能拿待验证的宿主路径作为 helper 挂载。
 	record, err := json.Marshal(struct {
 		SchemaVersion int    `json:"schemaVersion"`
@@ -118,7 +158,7 @@ func registerDSHEdge(o dshOptions, pinned string) error {
 				return err
 			}
 		}
-		if err := dshEdge(private, keys); err != nil {
+		if err := dshEdge(private, keys, caCert); err != nil {
 			return err
 		}
 		if fresh {

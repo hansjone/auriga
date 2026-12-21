@@ -14,15 +14,21 @@ import (
 	"golang.org/x/net/idna"
 )
 
-const catalogWriteHeader = "X-Auriga-Catalog"
+const (
+	catalogWriteHeader  = "X-Auriga-Catalog"
+	settingsWriteHeader = "X-Auriga-Settings"
+	pluginCSRFHeader    = "X-Auriga-CSRF"
+)
 
 type accessRoleKey struct{}
 type accessEntryKey struct{}
 type accessEntry struct {
-	role, scheme, host string
-	port               int
-	catalogWriteMarker bool
-	cloudCatalog       cloudCatalogIntent
+	role, scheme, host  string
+	port                int
+	catalogWriteMarker  bool
+	settingsWriteMarker bool
+	pluginCSRFToken     string
+	cloudCatalog        cloudCatalogIntent
 }
 
 var entryDNSProfile = idna.New(idna.ValidateForRegistration(), idna.VerifyDNSLength(true), idna.Transitional(false))
@@ -199,14 +205,27 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 		}
 		r = r.WithContext(context.WithValue(r.Context(), linkOriginKey{}, g.Cfg.linkOrigin(r, scheme)))
 		e := accessEntry{role: role, scheme: scheme, host: host, port: port}
-		if role == "portal" && r.Method == http.MethodPost {
-			values := r.Header.Values(catalogWriteHeader)
+		if (role == "portal" || role == "admin") && r.Method == http.MethodPost {
 			connection := r.Header.Values("Connection")
 			// Carry only the write intent through header stripping. A hop-by-hop
 			// field must not remove the downstream Fetch Metadata check.
-			e.catalogWriteMarker = len(values) == 1 && values[0] == "1" &&
-				!httpguts.HeaderValuesContainsToken(connection, catalogWriteHeader) &&
-				!httpguts.HeaderValuesContainsToken(connection, "Sec-Fetch-Site")
+			noSiteStrip := !httpguts.HeaderValuesContainsToken(connection, "Sec-Fetch-Site")
+			if role == "portal" {
+				values := r.Header.Values(catalogWriteHeader)
+				e.catalogWriteMarker = len(values) == 1 && values[0] == "1" &&
+					!httpguts.HeaderValuesContainsToken(connection, catalogWriteHeader) &&
+					noSiteStrip
+			}
+			settingsValues := r.Header.Values(settingsWriteHeader)
+			e.settingsWriteMarker = len(settingsValues) == 1 && settingsValues[0] == "1" &&
+				!httpguts.HeaderValuesContainsToken(connection, settingsWriteHeader) &&
+				noSiteStrip
+			csrfValues := r.Header.Values(pluginCSRFHeader)
+			if len(csrfValues) == 1 && validPluginCSRFToken(csrfValues[0]) &&
+				!httpguts.HeaderValuesContainsToken(connection, pluginCSRFHeader) &&
+				noSiteStrip {
+				e.pluginCSRFToken = csrfValues[0]
+			}
 		}
 		if role == "portal" && g.Cloud != nil {
 			e.cloudCatalog = readCloudCatalogIntent(r.Header)

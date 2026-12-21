@@ -78,3 +78,39 @@ func readDSHKeyFile(f *os.File, installed bool) ([]byte, error) {
 	}
 	return raw, nil
 }
+
+func readDSHCACertSource(path string) ([]byte, error) {
+	invalid := errors.New("站点 CA 证书必须是权限受保护的常规公开文件")
+	f, err := os.Open("/")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for i, part := range parts {
+		flags := syscall.O_RDONLY | syscall.O_CLOEXEC | syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_NOCTTY
+		if i < len(parts)-1 {
+			flags |= syscall.O_DIRECTORY
+		}
+		fd, err := syscall.Openat(int(f.Fd()), part, flags, 0)
+		if err != nil {
+			return nil, invalid
+		}
+		_ = f.Close()
+		f = os.NewFile(uintptr(fd), part)
+	}
+	info, err := f.Stat()
+	if err != nil || info.Mode()&^0644 != 0 || info.Mode()&0400 == 0 ||
+		!dshOwner(info, 0) && !dshOwner(info, 10001) || info.Size() <= 0 || info.Size() > dshCACertLimit {
+		return nil, invalid
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, dshCACertLimit+1))
+	if err != nil {
+		return nil, invalid
+	}
+	after, err := f.Stat()
+	if err != nil || int64(len(raw)) != info.Size() || info.Sys().(*syscall.Stat_t).Ctim != after.Sys().(*syscall.Stat_t).Ctim {
+		return nil, invalid
+	}
+	return normalizeDSHCACert(raw)
+}

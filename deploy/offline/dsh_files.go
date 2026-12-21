@@ -29,8 +29,15 @@ func dshCommand(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		var caCert []byte
+		if o.caCert != "" {
+			caCert, err = readDSHCACertSource(o.caCert)
+			if err != nil {
+				return err
+			}
+		}
 		return withDSHData(o, func(_ *os.File) error {
-			if err := dshEdge(filepath.Join(o.data, ".auriga-dsh"), keys); err != nil {
+			if err := dshEdge(filepath.Join(o.data, ".auriga-dsh"), keys, caCert); err != nil {
 				return err
 			}
 			return json.NewEncoder(out).Encode(map[string]bool{"linked": true})
@@ -296,7 +303,7 @@ func runDSH(o dshOptions, out io.Writer, d dshDocker) error {
 			}
 			s.releaseMissing = !exists
 		}
-		if err := dshEdge(private, nil); err != nil {
+		if err := dshEdge(private, nil, nil); err != nil {
 			return err
 		}
 	}
