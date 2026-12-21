@@ -73,6 +73,11 @@ import {
   prepareGitArchive,
   stageGitRuntime,
 } from './git-runtime.mjs';
+import {
+  readPostgresLock,
+  preparePostgresArchive,
+  stagePostgresRuntime,
+} from './postgres-runtime.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const installerDir = resolve(here, '..');
@@ -240,6 +245,8 @@ export function scanForSecrets(stage, tgz, work, tar = DEFAULT_TAR) {
     p.startsWith('/payload/tools/pnpm/node_modules/') ||
     p.startsWith('/payload/upstream/node/') ||
     upstreamGitFile(p) ||
+    (p.startsWith('/payload/runtime/postgres/') &&
+      p !== '/payload/runtime/postgres/auriga-postgres.json') ||
     (p.startsWith('/payload/runtime/python/') &&
       p !== '/payload/runtime/python/runtime.json') ||
     (p.startsWith('/payload/auriga/plugin/node_modules/') &&
@@ -504,6 +511,34 @@ export async function build(args, expectedTools) {
     stageGitRuntime(gitLock, gitArchive, payload, (archive, directory) =>
       run(tar, ['-xf', archive, '-C', directory]),
     );
+  }
+  const pgLock = readPostgresLock(
+    resolve(installerDir, '../..'),
+    target.target,
+  );
+  if (pgLock) {
+    const pgDir = inputs ? join(inputs.directory, 'runtime') : cache;
+    const pgArchivePath = join(pgDir, pgLock.filename);
+    if (offline && !existsSync(pgArchivePath)) {
+      console.warn(
+        `[auriga-pg] Offline input missing (${pgLock.filename}); skipping optional bundled PostgreSQL runtime.`,
+      );
+    } else {
+      const pgArchive = await preparePostgresArchive(
+        pgLock,
+        pgDir,
+        offline ? undefined : download,
+      );
+      stagePostgresRuntime(
+        pgLock,
+        pgArchive,
+        payload,
+        (archive, directory) => run(tar, ['-xf', archive, '-C', directory]),
+        target.target === 'win-x64' || target.os === 'win32'
+          ? 'win32'
+          : 'linux',
+      );
+    }
   }
 
   const app = join(payload, 'upstream', 'app');

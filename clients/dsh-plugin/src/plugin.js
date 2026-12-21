@@ -28,6 +28,10 @@ import {
   desktopUpdater,
 } from './local/desktop.js';
 import { apply as installAppearanceHost } from './appearance/host.js';
+import {
+  createPluginPostgresEnvironment,
+  discoverPostgresEndpoint,
+} from './local/postgres-env.js';
 
 export const name = 'auriga-dsh';
 // Connection.admit reads its credential registry in the caller's Cordis scope.
@@ -269,6 +273,35 @@ export async function apply(ctx, config) {
       };
     };
     profileCtx.inject(['shellEnv'], (envCtx) => {
+      if (
+        typeof envCtx.shellEnv?.register === 'function' &&
+        discoverPostgresEndpoint(process.env)
+      ) {
+        const currentPgUserId = () => {
+          const platformId = current()?.runtime?.platformIdentity?.();
+          if (platformId?.memberId) return platformId.memberId;
+          if (platformId?.empNo) return platformId.empNo;
+          if (platformId?.accountId) return platformId.accountId;
+          const platformEmp = current()?.runtime?.platformEmployee?.();
+          if (typeof platformEmp === 'string' && platformEmp)
+            return platformEmp;
+          const uacCred = uac?.credentials?.();
+          if (uacCred?.empNo) return uacCred.empNo;
+          if (process.env.AURIGA_CLOUD_OWNER)
+            return process.env.AURIGA_CLOUD_OWNER;
+          return '';
+        };
+        const pluginPg = createPluginPostgresEnvironment({
+          getCurrentUserId: currentPgUserId,
+        });
+        // Warm up the current user's isolated DB immediately so first task avoids creation race.
+        void pluginPg.ensureForUser(currentPgUserId()).catch(() => {});
+        const detachPgEnv = envCtx.shellEnv.register(pluginPg.contributor);
+        envCtx.effect(
+          () => () => detachPgEnv?.(),
+          'auriga-dsh: embedded plugin postgres env',
+        );
+      }
       if (
         process.platform === 'linux' &&
         process.env.AURIGA_CLOUD_MEMBER === '1'

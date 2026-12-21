@@ -23,7 +23,13 @@ export function grantID(actor) {
   ].join('/');
 }
 
-export function controller(start, shutdown, messaging, spawn = startWorker) {
+export function controller(
+  start,
+  shutdown,
+  messaging,
+  spawn = startWorker,
+  postgres = null,
+) {
   const workers = new Map(),
     grants = new Map();
   let closing = false;
@@ -48,6 +54,7 @@ export function controller(start, shutdown, messaging, spawn = startWorker) {
     const entry = spawn(start, member, onExit, catalog, {
       shared,
       paused: messaging.paused,
+      postgres,
     });
     workers.set(member, entry);
     const clear = () => {
@@ -207,11 +214,17 @@ export function controller(start, shutdown, messaging, spawn = startWorker) {
   };
 }
 
-export async function supervise(start) {
+export async function supervise(start, { postgres = null } = {}) {
   const site = deployment(process.env);
   const path = '/run/auriga/cloud/gateway.sock';
   const messaging = messagingGuard(site.deploymentId);
-  const admitted = controller(start, () => void shutdown(1), messaging);
+  const admitted = controller(
+    start,
+    () => void shutdown(1),
+    messaging,
+    startWorker,
+    postgres,
+  );
   const sockets = new Set();
   let closing = false;
   const server = createServer((socket) => {
@@ -256,6 +269,7 @@ export async function supervise(start) {
     server.close();
     for (const socket of sockets) socket.destroy();
     await admitted.stop();
+    await postgres?.stop();
   }
   for (const signal of ['SIGTERM', 'SIGINT'])
     process.once(signal, () => void shutdown(0));

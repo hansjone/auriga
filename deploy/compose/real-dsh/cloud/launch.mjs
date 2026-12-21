@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { startCloudPostgres } from './postgres.mjs';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const plugin = 'auriga-dsh';
@@ -78,38 +79,83 @@ export async function launch(runtime) {
   const sdk = await import(
     pathToFileURL(load.resolve('@deepseek-ai/dsh-app-boot')).href
   );
+  let postgres = null;
+  try {
+    postgres = await startCloudPostgres();
+  } catch (error) {
+    console.warn(
+      `[auriga-cloud-pg] failed to start embedded plugin PostgreSQL: ${error.message}`,
+    );
+  }
   if (
     process.env.AURIGA_CLOUD_DEPLOYMENT_ID !== undefined ||
     process.env.AURIGA_CLOUD_IMAGE_ID !== undefined
   ) {
     const { supervise } = await import('./supervisor.mjs');
-    return supervise((root, patch, options) =>
-      start(runtime, sdk, root, patch, options),
+    return supervise(
+      (root, patch, options) =>
+        start(runtime, sdk, root, patch, options, postgres, { detached: true }),
+      { postgres },
     );
   }
-  const child = start(runtime, sdk, home, '/opt/fixture/cloud/web.patch.yml');
+  if (postgres) {
+    try {
+      await postgres.ensureUserDatabase('maintenance');
+    } catch (error) {
+      console.warn(
+        `[auriga-cloud-pg] failed to ensure maintenance database: ${error.message}`,
+      );
+    }
+  }
+  const child = start(
+    runtime,
+    sdk,
+    home,
+    '/opt/fixture/cloud/web.patch.yml',
+    postgres ? postgres.envFor('maintenance') : undefined,
+    postgres,
+    { detached: false },
+  );
   for (const signal of ['SIGTERM', 'SIGINT'])
-    process.on(signal, () => child.kill(signal));
+    process.on(signal, () => {
+      child.kill(signal);
+    });
   child.on('error', () => {
     process.exitCode = 1;
+    void postgres?.stop();
   });
   child.on('exit', (code, signal) => {
     process.exitCode = code ?? (signal ? 1 : 0);
+    void postgres?.stop();
   });
 }
 
-function start(runtime, sdk, home, patch, options) {
+function start(
+  runtime,
+  sdk,
+  home,
+  patch,
+  options,
+  postgres,
+  { detached = Boolean(options) } = {},
+) {
   const { workspace, dsh } = prepareHome(home, '/opt/auriga-dsh', sdk);
+  const pgBinDir = postgres?.info?.binDir;
+  const basePath = options?.PATH ?? process.env.PATH ?? '';
+  const mergedPath = pgBinDir
+    ? [pgBinDir, basePath].filter(Boolean).join(':')
+    : basePath;
   return spawn(
     process.execPath,
     [runtime.bin, '--profile', 'web', '--patch', patch, '--no-open'],
     {
       cwd: workspace,
-      detached: !!options,
+      detached,
       stdio: 'inherit',
       env: {
         ...process.env,
         ...options,
+        ...(mergedPath ? { PATH: mergedPath } : {}),
         HOME: home,
         DSH_HOME: dsh,
         DSH_VERSION: runtime.dshVersion,

@@ -1,0 +1,9 @@
+{
+  "version": "17.5.0",
+  "revision": 1,
+  "filename": "auriga-postgres-linux-x64-17.5.0-1.tar.gz",
+  "url": "https://git.hansjone.top/api/packages/hansjone/generic/auriga-postgres-linux-x64/17.5.0-1/auriga-postgres-linux-x64-17.5.0-1.tar.gz",
+  "bytes": 22556322,
+  "sha256": "3862ccbe565309a7c7ed0f4b5cbb561120b3918a64b934c1a2ad1d9b3211c0f5",
+  "pgvector": false
+}
