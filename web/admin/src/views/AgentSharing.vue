@@ -29,9 +29,9 @@ const { t } = useI18n({
       disable: '关闭多用户',
       resume: '恢复消息网络',
       enableInfo:
-        '整台 Agent 将暂停消息网络，包括维护端。初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件。仅向互相信任的团队成员开放。',
+        '开启多用户后，消息网络保持可用：主进程保留默认地址，每位共享成员各自拥有独立消息网络地址（1+N）。初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件，仅向互相信任的团队成员开放。（旧版镜像仍会自动暂停消息网络。）',
       disableInfo:
-        '将撤销全部 {count} 名成员的门户访问，并断开他们的连接。保留每个人的数据。消息网络保持暂停，可稍后在维护界面恢复。',
+        '将撤销全部 {count} 名成员的门户访问，并断开他们的连接。保留每个人的数据。主进程消息网络保持可用，若运行在旧版镜像上可稍后在维护界面恢复。',
       resumeInfo:
         '这台 Agent 将恢复原来的消息网络设置，已配置的消息连接可以重新建立。此操作不授予门户访问权。',
       cancel: '取消',
@@ -49,9 +49,9 @@ const { t } = useI18n({
       disable: 'Disable team access',
       resume: 'Resume messaging',
       enableInfo:
-        'Messaging will pause for this entire agent, including maintenance. Add members after enabling team access. Each member has their own workspace, conversations and personal plugins. Only invite trusted teammates.',
+        'Messaging stays available with 1+N addresses: the main worker keeps the default address and each shared member gets an isolated messaging address. Add members after enabling team access. Each member has their own workspace, conversations and personal plugins. Only invite trusted teammates. (Legacy images still pause messaging automatically.)',
       disableInfo:
-        'Revoke portal access for all {count} members and disconnect them. Personal data will be retained. Messaging will stay paused until resumed from the admin view.',
+        'Revoke portal access for all {count} members and disconnect them. Personal data will be retained. The main worker messaging stays available (legacy images stay paused until resumed from the admin view).',
       resumeInfo:
         'Allow the existing messaging connections to reconnect. This action does not grant portal access.',
       cancel: 'Cancel',

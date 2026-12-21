@@ -77,7 +77,7 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 	bridge := newCloudBridge(g)
 	nonce := strings.Repeat("b", 64)
 
-	run := func(rawReq string) int {
+	run := func(rawReq string) (int, string) {
 		client, peer := net.Pipe()
 		defer func() { _ = peer.Close() }()
 		_ = peer.SetDeadline(time.Now().Add(6 * time.Second))
@@ -102,34 +102,44 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, _ = io.ReadAll(resp.Body)
+		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		<-done
-		return resp.StatusCode
+		return resp.StatusCode, string(bodyBytes)
 	}
 
-	if code := run("GET /api/iam/v1/network/config HTTP/1.1\r\nHost: local\r\n\r\n"); code != 200 {
-		t.Fatalf("expected 200 on network config, got %d", code)
+	if code, body := run("GET /api/iam/v1/network/config HTTP/1.1\r\nHost: local\r\n\r\n"); code != 200 || !strings.Contains(body, cloudNetworkDevice(a, s.AccountID)) {
+		t.Fatalf("expected 200 with member device on network config, got %d body=%s", code, body)
 	}
-	if code := run("GET /api/iam/v1/network/systems?limit=100 HTTP/1.1\r\nHost: local\r\n\r\n"); code != 200 {
+	if code, _ := run("GET /api/iam/v1/network/systems?limit=100 HTTP/1.1\r\nHost: local\r\n\r\n"); code != 200 {
 		t.Fatalf("expected 200 on iam network systems, got %d", code)
 	}
-	if code := run("POST /api/collab/v2/network/controls/receipts HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); code != 200 {
+	if code, _ := run("POST /api/collab/v2/network/controls/receipts HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); code != 200 {
 		t.Fatalf("expected 200 on controls receipts, got %d", code)
 	}
-	// Device-only register endpoint must not be proxied with browser session token.
-	if code := run("POST /api/iam/v1/network/register HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); code != 403 {
-		t.Fatalf("expected 403 on device-only register, got %d", code)
+	// Controlled IAM gRPC register succeeds with empty JSON object and rejects spoofed fields.
+	if code, body := run("POST /api/iam/v1/network/register HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); code != 201 || !strings.Contains(body, `"systemAddress":"aur1:9223372036854775810:7:0"`) {
+		t.Fatalf("expected 201 on cloud register, got %d body=%s", code, body)
+	}
+	if code, _ := run("POST /api/iam/v1/network/register HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 21\r\n\r\n{\"deviceId\":\"forged\"}"); code != 400 {
+		t.Fatalf("expected 400 when register body carries extra fields, got %d", code)
+	}
+	// Controlled IAM gRPC tickets succeeds for registered node and rejects extra fields.
+	if code, body := run("POST /api/iam/v1/network/tickets HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"node\":\"7\"}"); code != 200 || !strings.Contains(body, `"audience":"nats-gw-1"`) {
+		t.Fatalf("expected 200 on cloud ticket, got %d body=%s", code, body)
+	}
+	if code, _ := run("POST /api/iam/v1/network/tickets HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 31\r\n\r\n{\"node\":\"7\",\"deviceId\":\"other\"}"); code != 400 {
+		t.Fatalf("expected 400 when tickets body carries extra fields, got %d", code)
 	}
 	// Invalid Content-Type must be rejected.
-	if code := run("POST /api/collab/v2/network/controls/receipts HTTP/1.1\r\nHost: local\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{}"); code != 400 {
+	if code, _ := run("POST /api/collab/v2/network/controls/receipts HTTP/1.1\r\nHost: local\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{}"); code != 400 {
 		t.Fatalf("expected 400 on non-json content-type, got %d", code)
 	}
 	// Disallowed path must be rejected with 403.
-	if code := run("GET /api/admin/v1/secret HTTP/1.1\r\nHost: local\r\n\r\n"); code != 403 {
+	if code, _ := run("GET /api/admin/v1/secret HTTP/1.1\r\nHost: local\r\n\r\n"); code != 403 {
 		t.Fatalf("expected 403 on disallowed path, got %d", code)
 	}
-	if iamCalls.Load() != 2 || collabCalls.Load() != 1 {
+	if iamCalls.Load() != 1 || collabCalls.Load() != 1 {
 		t.Fatalf("unexpected upstream call counts iam=%d collab=%d", iamCalls.Load(), collabCalls.Load())
 	}
 }

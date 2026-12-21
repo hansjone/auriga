@@ -61,6 +61,10 @@ public final class IamNetworkClient {
     return authority.prepare(accessToken, node, audience);
   }
 
+  String audience() {
+    return audience;
+  }
+
   void limit() {
     var principal =
         AuthorizationRules.currentPrincipal()

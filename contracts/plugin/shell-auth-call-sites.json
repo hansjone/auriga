@@ -163,6 +163,24 @@
       "design": "docs/design/auth-shell.zh.md section 4.2.1"
     },
     {
+      "file": "network/cloud-provider.js",
+      "channel": "cloud-network-socket",
+      "transports": [
+        "import:node:http",
+        "import:node:net",
+        "import:ws",
+        "new:WebSocket"
+      ],
+      "routePatterns": [
+        "^/api/iam/v1/network/(?:config|systems|register|tickets)$",
+        "^/api/iam/v1/network/systems\\?$",
+        "^/api/collab/v2/network/(?:keys|keys/announcement|bootstrap/controls|controls/receipts)$",
+        "^/api/ai/v1/network/submit$"
+      ],
+      "reason": "Linux cloud DSH workers use one private network.sock per process (ADR 0026 1+N messaging). Only the active Edge lease can open a signed NETWORK reverse channel; Edge pins the platform origin, IAM cloud node/ticket RPCs, and live session credentials.",
+      "design": "docs/design/auth-shell.zh.md section 4.2.1; docs/adr/0026-cloud-dsh-unified-identity-and-network.md"
+    },
+    {
       "file": "client.js",
       "channel": "local-browser-bridge",
       "transports": ["call:fetch"],

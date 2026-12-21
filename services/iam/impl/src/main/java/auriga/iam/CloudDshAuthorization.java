@@ -111,6 +111,31 @@ public final class CloudDshAuthorization {
         });
   }
 
+  record NetworkGrant(String accountId, Instant expiresAt) {}
+
+  NetworkGrant authorizeNetwork(
+      CloudActor actor, CloudTarget target, long revision, CloudDshGrants grants) {
+    requireEdge(actor);
+    if (revision < 0) throw new AurigaException(CommonErrors.FORBIDDEN);
+    return store.tx(
+        () -> {
+          var row = session(actor);
+          var expiry =
+              StandardDevices.minimum(
+                  instant(row, "expiresAt", CommonErrors.UNAUTHENTICATED),
+                  instant(row, "idleExpiresAt", CommonErrors.UNAUTHENTICATED));
+          if (!clock.instant().isBefore(expiry))
+            throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+          var grant = grants.check(actor, target);
+          if (grant.getRevision() != revision
+              || !grant.getTarget().equals(target)
+              || (actor.getAudience() == SESSION_AUDIENCE_PORTAL
+                  && !grant.getMemberId().equals(actor.getAccountId())))
+            throw new AurigaException(CommonErrors.NOT_FOUND);
+          return new NetworkGrant(actor.getAccountId(), expiry);
+        });
+  }
+
   private void requireEdge(CloudActor actor) {
     var caller =
         AuthorizationRules.currentPrincipal()

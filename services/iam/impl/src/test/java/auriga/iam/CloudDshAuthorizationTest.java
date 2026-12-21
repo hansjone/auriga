@@ -422,6 +422,72 @@ class CloudDshAuthorizationTest {
     return out.get();
   }
 
+  @Test
+  void cloudNetworkAuthorizeChecksGrantRevisionAndMemberOwnership() {
+    var grant =
+        CloudGrant.newBuilder().setTarget(target).setRevision(3).setMemberId(account).build();
+    when(grants.check(portal, target)).thenReturn(grant);
+    var authorized =
+        asValue(edge, () -> auth.authorizeNetwork(portal, target, 3, grants));
+    assertEquals(account, authorized.accountId());
+    assertEquals(now.plusSeconds(300), authorized.expiresAt());
+
+    // Stale revision is rejected.
+    denied(
+        CommonErrors.NOT_FOUND,
+        () -> as(edge, () -> auth.authorizeNetwork(portal, target, 2, grants)));
+
+    // Portal grant owned by another member is rejected.
+    var other =
+        CloudGrant.newBuilder().setTarget(target).setRevision(3).setMemberId(recipient).build();
+    when(grants.check(portal, target)).thenReturn(other);
+    denied(
+        CommonErrors.NOT_FOUND,
+        () -> as(edge, () -> auth.authorizeNetwork(portal, target, 3, grants)));
+
+    // Admin maintenance is allowed with matching revision even when unassigned.
+    session.put("audience", "admin");
+    var adminGrant = CloudGrant.newBuilder().setTarget(target).setRevision(5).build();
+    when(grants.check(admin, target)).thenReturn(adminGrant);
+    var adminAuthorized =
+        asValue(edge, () -> auth.authorizeNetwork(admin, target, 5, grants));
+    assertEquals(account, adminAuthorized.accountId());
+  }
+
+  @Test
+  void cloudNetworkGrpcValidatesAvailabilityAndInputs() {
+    String device = id();
+    var registerReq =
+        RegisterCloudNetworkNodeRequest.newBuilder()
+            .setActor(portal)
+            .setTarget(target)
+            .setRevision(1)
+            .setCloudDeviceId(device)
+            .build();
+    // Two-arg constructor without networkAuthority fails closed with UNAVAILABLE.
+    denied(
+        CommonErrors.UNAVAILABLE,
+        () -> as(edge, () -> grpc.registerCloudNetworkNode(registerReq, observer())));
+
+    var ticketReq =
+        PrepareCloudNetworkTicketRequest.newBuilder()
+            .setActor(portal)
+            .setTarget(target)
+            .setRevision(1)
+            .setCloudDeviceId(device)
+            .setNode("42")
+            .build();
+    denied(
+        CommonErrors.UNAVAILABLE,
+        () -> as(edge, () -> grpc.prepareCloudNetworkTicket(ticketReq, observer())));
+  }
+
+  private <T> T asValue(AurigaPrincipal caller, Supplier<T> work) {
+    var out = new java.util.concurrent.atomic.AtomicReference<T>();
+    as(caller, () -> out.set(work.get()));
+    return out.get();
+  }
+
   private void list(CloudActor actor) {
     grpc.listAccess(ListAccessRequest.newBuilder().setActor(actor).build(), observer());
   }

@@ -31,6 +31,15 @@ service CloudDshService {
   // Portal only, for the exact active grant revision. No credential fallback
   // on a stale grant, invalid session, invalid UAC binding or provider error.
   rpc TaskIdentity(TaskIdentityRequest) returns (TaskIdentityResponse);
+  // Cloud 1+N message network (ADR 0026): Edge derives cloud_device_id from
+  // (tenant, instance, deployment, scope) and passes the verified active
+  // CloudActor, CloudTarget and grant revision. IAM verifies the live session
+  // and grant, maintains a non-login cloud backing device/session pair, and
+  // allocates or returns the stable node identity and public network config.
+  rpc RegisterCloudNetworkNode(RegisterCloudNetworkNodeRequest) returns (RegisterCloudNetworkNodeResponse);
+  // Issues a short-lived NATS-over-WSS connection ticket for an already
+  // registered cloud node. Audience is fixed by IAM server configuration.
+  rpc PrepareCloudNetworkTicket(PrepareCloudNetworkTicketRequest) returns (PrepareCloudNetworkTicketResponse);
 }
 
 message CloudActor {
@@ -127,4 +136,39 @@ message TaskIdentityResponse {
   google.protobuf.Timestamp expires_at = 5;
   // RFC 3339, credential update time. Empty for ABSENT.
   string updated_at = 6;
+}
+
+message RegisterCloudNetworkNodeRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+  int64 revision = 3;
+  // Deterministic UUIDv8 derived by Edge for ("default" or member accountId).
+  string cloud_device_id = 4;
+}
+
+message RegisterCloudNetworkNodeResponse {
+  string realm = 1;
+  string node = 2;
+  string system_address = 3;
+  bool created = 4;
+  // Optional public installation network config JSON (same schema as
+  // GET /api/iam/v1/network/config) when configured on IAM.
+  bytes network_config_json = 5;
+}
+
+message PrepareCloudNetworkTicketRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+  int64 revision = 3;
+  string cloud_device_id = 4;
+  string node = 5;
+}
+
+message PrepareCloudNetworkTicketResponse {
+  string ticket = 1;
+  string realm = 2;
+  string node = 3;
+  string audience = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  google.protobuf.Timestamp connection_expires_at = 6;
 }

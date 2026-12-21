@@ -176,7 +176,7 @@ describe('cloud agent administration', () => {
       query: { ...query, accessVersion: item.accessVersion },
     });
     await flushPromises();
-    expect(document.body.textContent).toContain('暂停消息网络');
+    expect(document.body.textContent).toContain('1+N');
     expect(save).not.toHaveBeenCalled();
     rows.mockImplementation(() =>
       json({

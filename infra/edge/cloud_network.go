@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
 )
 
 const cloudNetworkMaxBody = 1 << 20
@@ -35,7 +38,7 @@ func (g *Gateway) cloudNetworkReady() bool {
 
 func (g *Gateway) cloudNetworkUpstream(method, path string) (*url.URL, http.RoundTripper, bool) {
 	switch {
-	case method == http.MethodGet && (path == "/api/iam/v1/network/config" || path == "/api/iam/v1/network/systems"):
+	case method == http.MethodGet && path == "/api/iam/v1/network/systems":
 		if g.iamURL == nil {
 			return nil, nil, false
 		}
@@ -166,6 +169,10 @@ func (c *cloudBridge) serveNetwork(parent context.Context, b *InstBinding, a clo
 		c.serveNetworkWS(parent, conn, reader, in, b, a)
 		return
 	}
+	if isCloudNetworkIAMPath(in.Method, in.URL.Path) {
+		c.serveNetworkIAMRPC(ctx, conn, in, b, a)
+		return
+	}
 	root, transport, ok := g.cloudNetworkUpstream(in.Method, in.URL.Path)
 	if !ok {
 		catalogStatus(conn, 403)
@@ -195,6 +202,195 @@ func (c *cloudBridge) serveNetwork(parent context.Context, b *InstBinding, a clo
 	}
 	defer func() { _ = response.Body.Close() }()
 	catalogResponse(conn, response)
+}
+
+func isCloudNetworkIAMPath(method, path string) bool {
+	return (method == http.MethodGet && path == "/api/iam/v1/network/config") ||
+		(method == http.MethodPost && (path == "/api/iam/v1/network/register" || path == "/api/iam/v1/network/tickets"))
+}
+
+func cloudNetworkScope(b *InstBinding) string {
+	if b != nil && b.cloud != nil && b.cloud.shared && b.cloud.audience == "portal" {
+		return b.AccountID
+	}
+	return "default"
+}
+
+func readCloudJSONBody(req *http.Request) (map[string]json.RawMessage, error) {
+	u := req.URL
+	if u.IsAbs() || u.Host != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery ||
+		len(req.TransferEncoding) != 0 || len(req.Trailer) != 0 ||
+		len(req.Header.Values("Content-Encoding")) != 0 || req.Header.Get("Upgrade") != "" {
+		return nil, errCloudDenied
+	}
+	if req.ContentLength < 2 || req.ContentLength > cloudNetworkMaxBody {
+		return nil, errCloudRequest
+	}
+	cts := req.Header.Values("Content-Type")
+	if len(cts) != 1 {
+		return nil, errCloudRequest
+	}
+	mediaType, _, err := mime.ParseMediaType(cts[0])
+	if err != nil || mediaType != "application/json" {
+		return nil, errCloudRequest
+	}
+	raw, err := io.ReadAll(io.LimitReader(req.Body, cloudNetworkMaxBody+1))
+	if err != nil || int64(len(raw)) != req.ContentLength || !utf8.Valid(raw) {
+		return nil, errCloudRequest
+	}
+	return cloudObject(raw)
+}
+
+func writeCloudJSON(conn net.Conn, status int, payload []byte) {
+	if status < 200 || status > 599 {
+		status = 500
+	}
+	header := fmt.Sprintf(
+		"HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+		status, http.StatusText(status), len(payload),
+	)
+	_ = conn.SetWriteDeadline(time.Now().Add(8 * time.Second))
+	_, _ = conn.Write([]byte(header))
+	if len(payload) > 0 {
+		_, _ = conn.Write(payload)
+	}
+}
+
+func (c *cloudBridge) serveNetworkIAMRPC(ctx context.Context, conn net.Conn, in *http.Request, b *InstBinding, a cloudAgent) {
+	g := c.gw
+	if g.Cloud == nil {
+		catalogStatus(conn, 503)
+		return
+	}
+	u := in.URL
+	if u.IsAbs() || u.Host != "" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery ||
+		len(in.TransferEncoding) != 0 || len(in.Trailer) != 0 ||
+		len(in.Header.Values("Content-Encoding")) != 0 || in.Header.Get("Upgrade") != "" {
+		catalogStatus(conn, 403)
+		return
+	}
+	var body map[string]json.RawMessage
+	if in.Method == http.MethodGet {
+		if in.ContentLength != 0 {
+			catalogStatus(conn, 403)
+			return
+		}
+	} else {
+		var err error
+		body, err = readCloudJSONBody(in)
+		if err != nil {
+			code, _ := cloudStatus(err)
+			catalogStatus(conn, code)
+			return
+		}
+	}
+	s, current, err := g.liveCloudGrant(ctx, b, true)
+	if err != nil {
+		code, _ := cloudStatus(err)
+		catalogStatus(conn, code)
+		return
+	}
+	if current.ImageID != a.ImageID || ctx.Err() != nil {
+		catalogStatus(conn, 403)
+		return
+	}
+	rpcCtx, cancel, err := g.Cloud.rpc(ctx, s)
+	if err != nil {
+		code, _ := cloudStatus(err)
+		catalogStatus(conn, code)
+		return
+	}
+	defer cancel()
+
+	deviceID := cloudNetworkDevice(a, cloudNetworkScope(b))
+	switch in.URL.Path {
+	case "/api/iam/v1/network/config":
+		resp, err := g.Cloud.authority.RegisterCloudNetworkNode(rpcCtx, &workspacev1.RegisterCloudNetworkNodeRequest{
+			Actor:         cloudActor(s),
+			Target:        a.target(),
+			Revision:      b.cloud.revision,
+			CloudDeviceId: deviceID,
+		})
+		if err != nil {
+			code, _ := cloudStatus(err)
+			catalogStatus(conn, code)
+			return
+		}
+		if len(resp.GetNetworkConfigJson()) == 0 {
+			catalogStatus(conn, 404)
+			return
+		}
+		writeCloudJSON(conn, 200, resp.GetNetworkConfigJson())
+	case "/api/iam/v1/network/register":
+		if len(body) != 0 {
+			catalogStatus(conn, 400)
+			return
+		}
+		resp, err := g.Cloud.authority.RegisterCloudNetworkNode(rpcCtx, &workspacev1.RegisterCloudNetworkNodeRequest{
+			Actor:         cloudActor(s),
+			Target:        a.target(),
+			Revision:      b.cloud.revision,
+			CloudDeviceId: deviceID,
+		})
+		if err != nil {
+			code, _ := cloudStatus(err)
+			catalogStatus(conn, code)
+			return
+		}
+		statusCode := 200
+		if resp.GetCreated() {
+			statusCode = 201
+		}
+		out, err := json.Marshal(map[string]any{
+			"realm":         resp.GetRealm(),
+			"node":          resp.GetNode(),
+			"systemAddress": resp.GetSystemAddress(),
+			"created":       resp.GetCreated(),
+		})
+		if err != nil {
+			catalogStatus(conn, 500)
+			return
+		}
+		writeCloudJSON(conn, statusCode, out)
+	case "/api/iam/v1/network/tickets":
+		nodeRaw, ok := body["node"]
+		var node string
+		if !ok || len(body) != 1 || json.Unmarshal(nodeRaw, &node) != nil || node == "" {
+			catalogStatus(conn, 400)
+			return
+		}
+		resp, err := g.Cloud.authority.PrepareCloudNetworkTicket(rpcCtx, &workspacev1.PrepareCloudNetworkTicketRequest{
+			Actor:         cloudActor(s),
+			Target:        a.target(),
+			Revision:      b.cloud.revision,
+			CloudDeviceId: deviceID,
+			Node:          node,
+		})
+		if err != nil {
+			code, _ := cloudStatus(err)
+			catalogStatus(conn, code)
+			return
+		}
+		if resp.GetExpiresAt() == nil || resp.GetConnectionExpiresAt() == nil {
+			catalogStatus(conn, 503)
+			return
+		}
+		out, err := json.Marshal(map[string]any{
+			"ticket":              resp.GetTicket(),
+			"realm":               resp.GetRealm(),
+			"node":                resp.GetNode(),
+			"audience":            resp.GetAudience(),
+			"expiresAt":           resp.GetExpiresAt().AsTime().UTC().Format(time.RFC3339),
+			"connectionExpiresAt": resp.GetConnectionExpiresAt().AsTime().UTC().Format(time.RFC3339),
+		})
+		if err != nil {
+			catalogStatus(conn, 500)
+			return
+		}
+		writeCloudJSON(conn, 200, out)
+	default:
+		catalogStatus(conn, 403)
+	}
 }
 
 func buildCloudWSUpgradeBytes(in *http.Request, origin string) ([]byte, error) {
