@@ -333,10 +333,13 @@ async function directory(host, jar, count) {
 }
 
 function expectMode(result, mode) {
+  // ADR 0026 (3A): exclusive (personal) portal access shares the resident main
+  // worker (data-mode="maintenance") with admin maintenance.
+  const expectedMode = mode === 'personal' ? 'maintenance' : mode;
   if (
     result.status !== 200 ||
     !result.text.includes('__DSH_BOOT__') ||
-    !result.text.includes('data-mode="' + mode + '"') ||
+    !result.text.includes('data-mode="' + expectedMode + '"') ||
     (mode === 'shared' && !result.text.includes('data-network="paused"'))
   )
     fail(
