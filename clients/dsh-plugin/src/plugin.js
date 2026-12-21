@@ -15,6 +15,11 @@ import { join } from 'node:path';
 import { installSettings } from './settings/host.js';
 import { installShellUi } from './shell/host.js';
 import { installNetworkDiagnosticSink } from './network/diagnostics.js';
+import { createNetworkLifecycle } from './network/lifecycle.js';
+import {
+  cloudNetworkConfig,
+  createCloudNetworkProvider,
+} from './network/cloud-provider.js';
 import { installObservability, logEvent } from './observability/index.js';
 import { installResourceChannel } from './resources/channel.js';
 import { portalCatalog } from './resources/portal-catalog.js';
@@ -46,9 +51,36 @@ export async function apply(ctx, config) {
   installObservability(ctx);
   selectMode();
   const market = portalCatalog();
-  let binding, profileOwner, memberResources, localUac, desktop;
+  const cloudNet = cloudNetworkConfig();
+  let binding, cloudNetwork, profileOwner, memberResources, localUac, desktop;
   const proxyController = await desktopProxyController().catch(() => undefined);
-  installBaseToolsHost(ctx, () => binding?.runtime.baseTools);
+  installBaseToolsHost(
+    ctx,
+    () =>
+      binding?.runtime.baseTools ??
+      (cloudNetwork
+        ? {
+            generation: () => cloudNet.deviceId,
+            getState: () => ({
+              loggedIn: true,
+              verified: true,
+              memberId: cloudNet.ownerId,
+              origin: null,
+              reachable: cloudNetwork.status.connected ? true : null,
+              lastSuccessAt: null,
+              network: cloudNetwork.status,
+              remoteAvailable: false,
+              reason: cloudNetwork.status.connected ? 'ready' : 'not_ready',
+            }),
+            async readLocal() {
+              return null;
+            },
+            async probe() {
+              return { httpStatus: 503, apiReady: false, reason: 'unknown' };
+            },
+          }
+        : undefined),
+  );
   // Preferences select Auriga surfaces; DSH owns local admission independently.
   let configured = true;
   let admission;
@@ -453,17 +485,33 @@ export async function apply(ctx, config) {
           clearTimeout(retryTimer);
           retryTimer = undefined;
         };
+        let ownedCloudNetwork;
         connectCtx.effect(
           () => () => {
             disposed = true;
             cancelRetry();
             unsubscribe?.();
             if (binding === owned) binding = undefined;
+            if (cloudNetwork === ownedCloudNetwork) cloudNetwork = undefined;
             if (owned) resources.detach(owned.runtime);
-            return owned?.runtime.close();
+            return Promise.allSettled([
+              owned?.runtime.close(),
+              ownedCloudNetwork?.close(),
+            ]).then(() => {});
           },
           'auriga-dsh: injected local runtime',
         );
+        if (cloudNet && active()) {
+          ownedCloudNetwork = createNetworkLifecycle({
+            directory: join(profile.dir, 'auriga-connect', 'cloud-network'),
+            ctx: connectCtx,
+            defaultProvider: createCloudNetworkProvider(cloudNet),
+            getAccess: async () => '',
+            authorizeLocal: async () => true,
+          });
+          cloudNetwork = ownedCloudNetwork;
+          ownedCloudNetwork.login();
+        }
         const store = await loading;
         if (!store || !active()) return;
         const invalidate = async (origin) => {

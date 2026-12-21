@@ -40,7 +40,16 @@ class PlatformCloudDshConfigurationTest {
               var grpc = ctx.getBean(IamGrpcCloudDsh.class);
               GrpcAuthorizationCheck.verify(List.of(grpc), Set.of());
               assertEquals(
-                  List.of("CheckAccess", "ListAccess", "SetAccess", "SetSharing", "TaskIdentity"),
+                  List.of(
+                      "CheckAccess",
+                      "IssueCloudNetworkSubmitToken",
+                      "ListAccess",
+                      "PrepareCloudNetworkTicket",
+                      "ReadCloudNetworkConfig",
+                      "RegisterCloudNetworkNode",
+                      "SetAccess",
+                      "SetSharing",
+                      "TaskIdentity"),
                   grpc.bindService().getMethods().stream()
                       .map(method -> method.getMethodDescriptor().getBareMethodName())
                       .sorted()

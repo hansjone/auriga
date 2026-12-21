@@ -422,6 +422,125 @@ class CloudDshAuthorizationTest {
     return out.get();
   }
 
+  @Test
+  void cloudNetworkAuthorizeChecksGrantRevisionAndMemberOwnership() {
+    var grant =
+        CloudGrant.newBuilder().setTarget(target).setRevision(3).setMemberId(account).build();
+    when(grants.check(portal, target)).thenReturn(grant);
+    var authorized = asValue(edge, () -> auth.authorizeNetwork(portal, target, 3, grants));
+    assertEquals(account, authorized.accountId());
+    assertEquals(now.plusSeconds(300), authorized.expiresAt());
+
+    // Stale revision is rejected.
+    denied(
+        CommonErrors.NOT_FOUND,
+        () -> as(edge, () -> auth.authorizeNetwork(portal, target, 2, grants)));
+
+    // Portal grant owned by another member is rejected.
+    var other =
+        CloudGrant.newBuilder().setTarget(target).setRevision(3).setMemberId(recipient).build();
+    when(grants.check(portal, target)).thenReturn(other);
+    denied(
+        CommonErrors.NOT_FOUND,
+        () -> as(edge, () -> auth.authorizeNetwork(portal, target, 3, grants)));
+
+    // Admin maintenance is allowed with matching revision even when unassigned.
+    session.put("audience", "admin");
+    var adminGrant = CloudGrant.newBuilder().setTarget(target).setRevision(5).build();
+    when(grants.check(admin, target)).thenReturn(adminGrant);
+    var adminAuthorized = asValue(edge, () -> auth.authorizeNetwork(admin, target, 5, grants));
+    assertEquals(account, adminAuthorized.accountId());
+
+    // Admin maintenance of an exclusive assigned instance anchors ownership to the active assignee.
+    when(store.get("account", recipient, false))
+        .thenReturn(Json.object("id", recipient, "status", "active"));
+    var exclusiveGrant =
+        CloudGrant.newBuilder().setTarget(target).setRevision(6).setMemberId(recipient).build();
+    when(grants.check(admin, target)).thenReturn(exclusiveGrant);
+    var anchored = asValue(edge, () -> auth.authorizeNetwork(admin, target, 6, grants));
+    assertEquals(recipient, anchored.accountId());
+  }
+
+  @Test
+  void cloudBackingSessionNeverProjectsEmptyCookieHashOrAppearsInUserSessions() {
+    var kv = mock(SessionKv.class);
+    var manager =
+        new SessionManager(
+            store,
+            kv,
+            null,
+            clock,
+            mock(auriga.common.events.EventPublisher.class),
+            mock(auriga.common.audit.AuditLogger.class));
+    String cloudSid = id();
+    ObjectNode cloudSession =
+        Json.object(
+            "id",
+            cloudSid,
+            "sessionId",
+            cloudSid,
+            "tenantId",
+            tenant.toString(),
+            "accountId",
+            account,
+            "audience",
+            "portal",
+            "kind",
+            "cloud_dsh",
+            "revoked",
+            false,
+            "expiresAt",
+            now.plusSeconds(1200).toString(),
+            "idleExpiresAt",
+            now.plusSeconds(300).toString());
+    when(store.all("session")).thenReturn(List.of(session, cloudSession));
+    when(store.byId("session", cloudSid, true)).thenReturn(cloudSession);
+    TenantContext.run(
+        tenant,
+        () -> {
+          assertEquals(1, manager.userSessions(account).size());
+          assertEquals(sid, manager.userSessions(account).getFirst().path("id").asString());
+          manager.permissionsChanged(account);
+          manager.revokeOne(cloudSession, "test");
+        });
+    verify(kv, never()).put(eq(""), any());
+    verify(kv, never()).delete(eq(""));
+  }
+
+  @Test
+  void cloudNetworkGrpcValidatesAvailabilityAndInputs() {
+    String device = id();
+    var registerReq =
+        RegisterCloudNetworkNodeRequest.newBuilder()
+            .setActor(portal)
+            .setTarget(target)
+            .setRevision(1)
+            .setCloudDeviceId(device)
+            .build();
+    // Two-arg constructor without networkAuthority fails closed with UNAVAILABLE.
+    denied(
+        CommonErrors.UNAVAILABLE,
+        () -> as(edge, () -> grpc.registerCloudNetworkNode(registerReq, observer())));
+
+    var ticketReq =
+        PrepareCloudNetworkTicketRequest.newBuilder()
+            .setActor(portal)
+            .setTarget(target)
+            .setRevision(1)
+            .setCloudDeviceId(device)
+            .setNode("42")
+            .build();
+    denied(
+        CommonErrors.UNAVAILABLE,
+        () -> as(edge, () -> grpc.prepareCloudNetworkTicket(ticketReq, observer())));
+  }
+
+  private <T> T asValue(AurigaPrincipal caller, Supplier<T> work) {
+    var out = new java.util.concurrent.atomic.AtomicReference<T>();
+    as(caller, () -> out.set(work.get()));
+    return out.get();
+  }
+
   private void list(CloudActor actor) {
     grpc.listAccess(ListAccessRequest.newBuilder().setActor(actor).build(), observer());
   }

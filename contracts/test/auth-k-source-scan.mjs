@@ -83,6 +83,27 @@ function checkPortalCatalog(files, channels) {
     throw new Error('invalid personal catalog socket adapter');
 }
 
+function checkCloudNetwork(files, channels) {
+  const file = 'network/cloud-provider.js';
+  const source = files[file];
+  if (source === undefined) return;
+  const channel = channels.get(file);
+  // Only the reviewed cloud network socket adapter may import node:http/net/ws
+  // against the supervisor-injected network.sock. No TCP host or credentials.
+  if (
+    channel?.channel !== 'cloud-network-socket' ||
+    channel.transports.join(',') !==
+      'import:node:http,import:node:net,import:ws,new:WebSocket' ||
+    channel.routePatterns.join(',') !==
+      '^/api/iam/v1/network/(?:config|systems|register|tickets)$,^/api/iam/v1/network/systems\\?$,^/api/collab/v2/network/(?:keys|keys/announcement|bootstrap/controls|controls/receipts)$,^/api/ai/v1/network/submit$' ||
+    createHash('sha256')
+      .update(source.replaceAll('\r\n', '\n'))
+      .digest('hex') !==
+      '13ac1de949b4172bf70ee3150989b06dc0966127f5227edf3d909a1f441c52d7'
+  )
+    throw new Error('invalid cloud network socket adapter');
+}
+
 export function checkPlatformMigration(inventory, operations, sources) {
   if (!['legacy', 'broker'].includes(inventory.migrationState))
     throw new Error('invalid migrationState');
@@ -123,6 +144,7 @@ export function checkPlatformMigration(inventory, operations, sources) {
     channels.set(channel.file, channel);
   }
   checkPortalCatalog(files, channels);
+  checkCloudNetwork(files, channels);
   for (const [file, source] of Object.entries(files)) {
     const channel = channels.get(file);
     for (const route of routeFeatures(source)) {

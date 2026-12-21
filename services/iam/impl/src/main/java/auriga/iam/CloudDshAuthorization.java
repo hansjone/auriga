@@ -111,6 +111,43 @@ public final class CloudDshAuthorization {
         });
   }
 
+  record NetworkGrant(String accountId, Instant expiresAt) {}
+
+  NetworkGrant authorizeNetwork(
+      CloudActor actor, CloudTarget target, long revision, CloudDshGrants grants) {
+    requireEdge(actor);
+    // revision == 0 is valid for unpublished instances maintained by an admin (ADR 0026).
+    if (revision < 0) throw new AurigaException(CommonErrors.FORBIDDEN);
+    return store.tx(
+        () -> {
+          var row = session(actor);
+          var expiry =
+              StandardDevices.minimum(
+                  instant(row, "expiresAt", CommonErrors.UNAUTHENTICATED),
+                  instant(row, "idleExpiresAt", CommonErrors.UNAUTHENTICATED));
+          if (!clock.instant().isBefore(expiry))
+            throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+          var grant = grants.check(actor, target);
+          if (grant.getRevision() != revision
+              || !grant.getTarget().equals(target)
+              || (actor.getAudience() == SESSION_AUDIENCE_PORTAL
+                  && !grant.getMemberId().equals(actor.getAccountId())))
+            throw new AurigaException(CommonErrors.NOT_FOUND);
+          // For an exclusive (single-user) instance maintained by an admin, keep the main node
+          // anchored to the assigned member account (when active) so admin maintenance never
+          // oscillates or overwrites the member's node ownership (ADR 0026 3A).
+          String ownerAccountId = actor.getAccountId();
+          if (actor.getAudience() == SESSION_AUDIENCE_ADMIN
+              && !grant.getMultiUser()
+              && !grant.getMemberId().isEmpty()) {
+            var assignee = store.get("account", grant.getMemberId(), false);
+            if (assignee != null && "active".equals(assignee.path("status").asString()))
+              ownerAccountId = grant.getMemberId();
+          }
+          return new NetworkGrant(ownerAccountId, expiry);
+        });
+  }
+
   private void requireEdge(CloudActor actor) {
     var caller =
         AuthorizationRules.currentPrincipal()
