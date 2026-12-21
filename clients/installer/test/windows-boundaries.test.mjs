@@ -109,6 +109,10 @@ test(
     assert.equal(resolved.status, 0, resolved.stderr);
     const result = JSON.parse(resolved.stdout);
     assert.deepEqual(result.ownership, [false, false, true, true]);
+    assert.equal(
+      result.directCmd,
+      `"${join(trayDir, 'AurigaDesktop.exe')}" /autostart`,
+    );
     assert.equal(result.chosen, join(root, 'fixture-shortcuts', 'App (A).lnk'));
     assert.equal(result.retained, result.chosen);
     assert.equal(result.legacyTarget, join(other, 'bin', 'auriga-desktop.cmd'));

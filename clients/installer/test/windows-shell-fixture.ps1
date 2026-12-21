@@ -43,6 +43,7 @@ function Start-Process {
   @{ file = $FilePath; args = @($ArgumentList); hidden = ($WindowStyle -eq 'Hidden') }
 }
 Set-Content -LiteralPath (Join-Path $Root 'current.txt') -Value 'with-tray'
+$directCmd = Get-DesktopStartupCommand $Root
 $new = & (Join-Path $Root 'bin\auriga-autostart.ps1')
 Set-Content -LiteralPath (Join-Path $Root 'current.txt') -Value 'rolled-back'
 $old = @(& (Join-Path $Root 'bin\auriga-autostart.ps1'))
@@ -50,6 +51,6 @@ $old = @(& (Join-Path $Root 'bin\auriga-autostart.ps1'))
 . (Join-Path $Root 'bin\maintenance.ps1')
 $maintenance = Get-DesktopMaintenanceVersion $Root
 @{
-  ownership = $ownership; chosen = $chosen; retained = $retained; new = $new; old = $old; maintenance = $maintenance
+  ownership = $ownership; directCmd = $directCmd; chosen = $chosen; retained = $retained; new = $new; old = $old; maintenance = $maintenance
   legacyTarget = $legacyTarget; unicodeTarget = $unicodeTarget; unicodeName = $unicodeName; removed = $removed; foreignKept = $foreignKept
 } | ConvertTo-Json -Compress -Depth 4

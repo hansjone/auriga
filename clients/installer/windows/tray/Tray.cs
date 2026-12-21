@@ -9,6 +9,7 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
@@ -293,14 +294,131 @@ static class Desktop
         catch (Exception) { }
     }
 
-    public static void KillTree(int pid)
+    const uint Th32csSnapProcess = 0x00000002;
+    static readonly IntPtr InvalidHandleValue = new IntPtr(-1);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ProcessEntry32
+    {
+        public uint dwSize;
+        public uint cntUsage;
+        public uint th32ProcessID;
+        public IntPtr th32DefaultHeapID;
+        public uint th32ModuleID;
+        public uint cntThreads;
+        public uint th32ParentProcessID;
+        public int pcPriClassBase;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szExeFile;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr CreateToolhelp32Snapshot(uint dwFlags, uint th32ProcessID);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool Process32FirstW(IntPtr hSnapshot, ref ProcessEntry32 lppe);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool Process32NextW(IntPtr hSnapshot, ref ProcessEntry32 lppe);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool CloseHandle(IntPtr hObject);
+
+    static Dictionary<int, List<int>> SnapshotProcessChildren()
+    {
+        var children = new Dictionary<int, List<int>>();
+        IntPtr snapshot = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);
+        if (snapshot == IntPtr.Zero || snapshot == InvalidHandleValue) return children;
+        try
+        {
+            var entry = new ProcessEntry32 { dwSize = (uint)Marshal.SizeOf(typeof(ProcessEntry32)) };
+            if (!Process32FirstW(snapshot, ref entry)) return children;
+            do
+            {
+                int parent = unchecked((int)entry.th32ParentProcessID);
+                int child = unchecked((int)entry.th32ProcessID);
+                if (child <= 0 || child == parent) continue;
+                List<int> list;
+                if (!children.TryGetValue(parent, out list))
+                {
+                    list = new List<int>();
+                    children[parent] = list;
+                }
+                list.Add(child);
+            }
+            while (Process32NextW(snapshot, ref entry));
+        }
+        finally
+        {
+            CloseHandle(snapshot);
+        }
+        return children;
+    }
+
+    static DateTime? TryProcessStartTimeUtc(Process proc)
+    {
+        try { return proc.StartTime.ToUniversalTime(); }
+        catch (Exception) { return null; }
+    }
+
+    static void KillSingleProcess(int pid, DateTime? notOlderThanUtc)
     {
         try
         {
-            using (var kill = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"), "/PID " + pid + " /T /F") { UseShellExecute = false, CreateNoWindow = true }))
-                kill.WaitForExit(15000);
+            using (var proc = Process.GetProcessById(pid))
+            {
+                if (proc.HasExited) return;
+                if (notOlderThanUtc.HasValue)
+                {
+                    var started = TryProcessStartTimeUtc(proc);
+                    // Skip recycled PIDs that started before the parent process existed.
+                    if (started.HasValue && started.Value < notOlderThanUtc.Value.AddSeconds(-2)) return;
+                }
+                proc.Kill();
+                proc.WaitForExit(5000);
+            }
         }
         catch (Exception) { }
+    }
+
+    public static void KillTree(int pid)
+    {
+        if (pid <= 0) return;
+        DateTime? rootStartUtc = null;
+        try
+        {
+            using (var rootProc = Process.GetProcessById(pid))
+                rootStartUtc = TryProcessStartTimeUtc(rootProc);
+        }
+        catch (Exception) { }
+
+        var children = SnapshotProcessChildren();
+        var order = new List<int>();
+        var visited = new HashSet<int>();
+        var stack = new Stack<int>();
+        stack.Push(pid);
+        while (stack.Count > 0)
+        {
+            int current = stack.Pop();
+            if (!visited.Add(current)) continue;
+            order.Add(current);
+            List<int> kids;
+            if (children.TryGetValue(current, out kids))
+            {
+                for (int i = 0; i < kids.Count; i++)
+                    if (!visited.Contains(kids[i])) stack.Push(kids[i]);
+            }
+        }
+        // Terminate descendants first, then the root process.
+        for (int i = order.Count - 1; i >= 0; i--)
+        {
+            int target = order[i];
+            KillSingleProcess(target, target == pid ? null : rootStartUtc);
+        }
     }
 
     public static string RegistryName(string root)
@@ -324,19 +442,32 @@ static class Desktop
             forCurrentProcess && Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess ? "Sysnative" : "System32");
     }
 
+    public static string TrayExecutable(string root)
+    {
+        try
+        {
+            string ver = Current(root);
+            if (!string.IsNullOrEmpty(ver) && SafeVersionId.IsMatch(ver))
+                return Path.Combine(Path.GetFullPath(root).TrimEnd('\\'), "versions", ver, "auriga", "tray", "AurigaDesktop.exe");
+        }
+        catch (Exception) { }
+        return Assembly.GetExecutingAssembly().Location;
+    }
+
     public static string StartupCommand(string root)
     {
-        string ps = Path.Combine(NativeSystemDirectory(false), "WindowsPowerShell", "v1.0", "powershell.exe");
-        return Quote(ps) + " -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " +
-            Quote(Path.Combine(root, "bin", "auriga-autostart.ps1"));
+        return Quote(TrayExecutable(root)) + " /autostart";
     }
 
     public static bool OwnsStartup(string root, string command)
     {
-        if (string.IsNullOrEmpty(command)) return false;
-        if (string.Equals(command, StartupCommand(root), StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.IsNullOrEmpty(command) || string.IsNullOrEmpty(root)) return false;
+        string canonical = Path.GetFullPath(root).TrimEnd('\\');
+        string legacyScript = Regex.Escape(Path.Combine(canonical, "bin", "auriga-autostart.ps1"));
+        if (Regex.IsMatch(command.Trim(), "^\"[^\"]*powershell\\.exe\"\\s+.*\"" + legacyScript + "\"$", RegexOptions.IgnoreCase))
+            return true;
         var match = Regex.Match(command, @"^""([^""]+)"" /autostart$", RegexOptions.IgnoreCase);
-        string versions = Regex.Escape(Path.Combine(root, "versions"));
+        string versions = Regex.Escape(Path.Combine(canonical, "versions"));
         return match.Success && Regex.IsMatch(match.Groups[1].Value,
             "^" + versions + @"\\[A-Za-z0-9._-]+\\auriga\\tray\\AurigaDesktop\.exe$", RegexOptions.IgnoreCase);
     }
