@@ -471,7 +471,7 @@ button:focus-visible {
   font-size: 12.5px;
   flex-shrink: 0;
 }
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .platform-download.is-compact .release-panel {
     left: 50%;
     right: auto;

@@ -33,12 +33,14 @@ withDefaults(defineProps<{ variant?: 'hero' | 'compact' }>(), {
   justify-content: stretch;
   gap: 12px;
 }
+@media (max-width: 760px) {
+  .desktop-download.is-compact {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 640px) {
   .desktop-download {
     flex-direction: column;
-  }
-  .desktop-download.is-compact {
-    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -148,7 +148,7 @@ nav {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
   }
 }
 h1 {

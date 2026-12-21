@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 
 const props = withDefaults(defineProps<{ light?: boolean }>(), {
   light: false,
@@ -182,15 +182,25 @@ function initWebGL(canvas: globalThis.HTMLCanvasElement) {
 
   const vert = compile(gl.VERTEX_SHADER, VERT_SRC);
   const frag = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
-  if (!vert || !frag) return () => {};
+  if (!vert || !frag) {
+    if (vert) gl.deleteShader(vert);
+    if (frag) gl.deleteShader(frag);
+    return () => {};
+  }
 
   const program = gl.createProgram();
-  if (!program) return () => {};
+  if (!program) {
+    gl.deleteShader(vert);
+    gl.deleteShader(frag);
+    return () => {};
+  }
   gl.attachShader(program, vert);
   gl.attachShader(program, frag);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     gl.deleteProgram(program);
+    gl.deleteShader(vert);
+    gl.deleteShader(frag);
     return () => {};
   }
   gl.useProgram(program);
@@ -222,6 +232,7 @@ function initWebGL(canvas: globalThis.HTMLCanvasElement) {
   let texHeight = 1080;
   let loaded = false;
   let disposed = false;
+  let contextLost = false;
   let rafId = 0;
   let lightBlend = props.light ? 1 : 0;
 
@@ -242,12 +253,16 @@ function initWebGL(canvas: globalThis.HTMLCanvasElement) {
 
   const startTs = globalThis.performance.now();
 
-  function draw(now: number) {
-    if (!loaded || disposed) return;
+  function draw(now: number, snapLight = false) {
+    if (!loaded || disposed || contextLost) return;
     resize();
     const targetLight = props.light ? 1 : 0;
-    lightBlend += (targetLight - lightBlend) * 0.12;
-    if (Math.abs(targetLight - lightBlend) < 0.002) lightBlend = targetLight;
+    if (snapLight) {
+      lightBlend = targetLight;
+    } else {
+      lightBlend += (targetLight - lightBlend) * 0.12;
+      if (Math.abs(targetLight - lightBlend) < 0.002) lightBlend = targetLight;
+    }
 
     const elapsed = reducedMotion ? 0 : (now - startTs) * 0.001;
     gl!.uniform2f(uRes, canvas.width, canvas.height);
@@ -258,39 +273,70 @@ function initWebGL(canvas: globalThis.HTMLCanvasElement) {
   }
 
   function loop(now: number) {
-    if (disposed) return;
+    if (disposed || contextLost) return;
     if (!document.hidden) {
       draw(now);
     }
     rafId = globalThis.requestAnimationFrame(loop);
   }
 
+  function onResize() {
+    if (reducedMotion) {
+      draw(globalThis.performance.now(), true);
+    } else {
+      resize();
+    }
+  }
+
+  function onContextLost(event: globalThis.Event) {
+    event.preventDefault();
+    contextLost = true;
+    glReady.value = false;
+    globalThis.cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+
+  const stopWatch = watch(
+    () => props.light,
+    () => {
+      if (reducedMotion) draw(globalThis.performance.now(), true);
+    },
+  );
+
   const img = new globalThis.Image();
   img.decoding = 'async';
   img.onload = () => {
-    if (disposed) return;
+    if (disposed || contextLost) return;
     texWidth = img.naturalWidth || 1920;
     texHeight = img.naturalHeight || 1080;
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
     loaded = true;
-    draw(globalThis.performance.now());
+    draw(globalThis.performance.now(), reducedMotion);
     glReady.value = true;
-    rafId = globalThis.requestAnimationFrame(loop);
+    if (!reducedMotion) {
+      rafId = globalThis.requestAnimationFrame(loop);
+    }
   };
   img.src = '/brand/ocean-blue-whale-v2.jpg';
 
-  globalThis.addEventListener('resize', resize, { passive: true });
+  globalThis.addEventListener('resize', onResize, { passive: true });
+  canvas.addEventListener('webglcontextlost', onContextLost);
 
   return () => {
     disposed = true;
+    img.onload = null;
+    stopWatch();
     globalThis.cancelAnimationFrame(rafId);
-    globalThis.removeEventListener('resize', resize);
-    gl.deleteTexture(texture);
-    gl.deleteBuffer(buffer);
-    gl.deleteProgram(program);
-    gl.deleteShader(vert);
-    gl.deleteShader(frag);
+    globalThis.removeEventListener('resize', onResize);
+    canvas.removeEventListener('webglcontextlost', onContextLost);
+    if (!contextLost) {
+      gl.deleteTexture(texture);
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      gl.deleteShader(vert);
+      gl.deleteShader(frag);
+    }
   };
 }
 
