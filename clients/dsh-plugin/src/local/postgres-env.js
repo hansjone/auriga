@@ -51,7 +51,12 @@ export function pluginSchemaName(pluginId) {
     .replace(/^@/, '')
     .replace(/[^a-z0-9_]+/g, '_')
     .replace(/^_+|_+$/g, '');
-  if (!cleaned || cleaned.startsWith('pg_') || cleaned === 'public') {
+  if (
+    !cleaned ||
+    cleaned.startsWith('pg_') ||
+    cleaned === 'public' ||
+    cleaned === 'information_schema'
+  ) {
     const digest = createHash('sha256').update(raw).digest('hex').slice(0, 16);
     return `p_${digest}`;
   }
@@ -120,10 +125,11 @@ export function discoverPostgresEndpoint(env = process.env) {
   return { host, port, user, password, binDir, hasPgvector };
 }
 
-function pgSimpleQuery({
+export function pgSimpleQuery({
   host,
   port,
   user,
+  password = '',
   database,
   sql,
   timeoutMs = 10_000,
@@ -159,11 +165,29 @@ function pgSimpleQuery({
       socket.write(Buffer.concat([header, pairs]));
     });
     socket.once('error', (err) => done(err));
+    socket.once('end', () => {
+      if (!settled) {
+        done(
+          queryError ?? new Error('PostgreSQL connection ended unexpectedly'),
+        );
+      }
+    });
+    socket.once('close', () => {
+      if (!settled) {
+        done(
+          queryError ?? new Error('PostgreSQL connection closed unexpectedly'),
+        );
+      }
+    });
     socket.on('data', (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       while (buf.length >= 5) {
         const type = String.fromCharCode(buf[0]);
         const len = buf.readInt32BE(1);
+        if (len < 4) {
+          done(new Error(`Invalid PostgreSQL frame length: ${len}`));
+          return;
+        }
         if (buf.length < 1 + len) break;
         const payload = buf.subarray(5, 1 + len);
         buf = buf.subarray(1 + len);
@@ -180,19 +204,44 @@ function pgSimpleQuery({
           }
           queryError = new Error(msg);
         } else if (type === 'R') {
-          if (payload.readInt32BE(0) !== 0) {
-            done(new Error('Unsupported PostgreSQL auth method'));
+          if (payload.length < 4) {
+            done(new Error('Truncated PostgreSQL authentication frame'));
+            return;
+          }
+          const authCode = payload.readInt32BE(0);
+          if (authCode === 0) {
+            // AuthenticationOk
+          } else if (authCode === 3) {
+            const body = Buffer.from(`${password}\0`, 'utf8');
+            const header = Buffer.alloc(5);
+            header[0] = 0x70;
+            header.writeInt32BE(4 + body.length, 1);
+            socket.write(Buffer.concat([header, body]));
+          } else {
+            done(new Error(`Unsupported PostgreSQL auth method: ${authCode}`));
             return;
           }
         } else if (type === 'D') {
+          if (payload.length < 2) {
+            done(new Error('Truncated PostgreSQL DataRow header'));
+            return;
+          }
           const cols = payload.readInt16BE(0);
           const row = [];
           let offset = 2;
           for (let i = 0; i < cols; i += 1) {
+            if (offset + 4 > payload.length) {
+              done(new Error('Truncated PostgreSQL DataRow column length'));
+              return;
+            }
             const colLen = payload.readInt32BE(offset);
             offset += 4;
             if (colLen < 0) row.push(null);
             else {
+              if (offset + colLen > payload.length) {
+                done(new Error('Truncated PostgreSQL DataRow column value'));
+                return;
+              }
               row.push(
                 payload.subarray(offset, offset + colLen).toString('utf8'),
               );
@@ -235,7 +284,7 @@ export async function ensureUserDatabaseViaPsql(
 ) {
   const dbName = userDatabaseName(userId);
   const runSql = async (database, sql) => {
-    if (exec !== execFileAsync && endpoint?.binDir) {
+    if ((exec !== execFileAsync || endpoint.password) && endpoint?.binDir) {
       const psql = path.join(
         endpoint.binDir,
         platform === 'win32' ? 'psql.exe' : 'psql',
@@ -261,7 +310,14 @@ export async function ensureUserDatabaseViaPsql(
             '-c',
             sql,
           ],
-          { windowsHide: true, timeout: 10_000 },
+          {
+            env: {
+              ...process.env,
+              ...(endpoint.password ? { PGPASSWORD: endpoint.password } : {}),
+            },
+            windowsHide: true,
+            timeout: 10_000,
+          },
         );
         return String(stdout ?? '').trim();
       }
@@ -270,6 +326,7 @@ export async function ensureUserDatabaseViaPsql(
       host: endpoint.host,
       port: endpoint.port,
       user: endpoint.user,
+      password: endpoint.password || '',
       database,
       sql,
     });
@@ -312,24 +369,37 @@ export function createPluginPostgresEnvironment({
 } = {}) {
   const ensured = new Set();
 
-  function triggerEnsure(endpoint, userId) {
-    const dbName = userDatabaseName(userId);
+  function ensureForUser(userId) {
+    const endpoint = discoverPostgresEndpoint(env);
+    if (!endpoint) return Promise.resolve(null);
+    const effectiveUser =
+      !userId && env?.AURIGA_CLOUD_MEMBER === '0' ? 'maintenance' : userId;
+    const dbName = userDatabaseName(effectiveUser);
     const cacheKey = `${endpoint.host}:${endpoint.port}/${dbName}`;
-    if (ensured.has(cacheKey)) return;
+    if (ensured.has(cacheKey))
+      return Promise.resolve({ database: dbName, created: false });
     ensured.add(cacheKey);
-    Promise.resolve()
-      .then(() => ensureDatabase(endpoint, userId))
-      .catch(() => {
-        // Allow retry on subsequent resolution if PG was temporarily busy.
+    return Promise.resolve()
+      .then(() => ensureDatabase(endpoint, effectiveUser))
+      .catch((error) => {
         ensured.delete(cacheKey);
+        throw error;
       });
+  }
+
+  function triggerEnsure(endpoint, userId) {
+    ensureForUser(userId).catch(() => {
+      // Allow retry on subsequent resolution if PG was temporarily busy.
+    });
   }
 
   function resolveForUser(userId) {
     const endpoint = discoverPostgresEndpoint(env);
     if (!endpoint) return {};
-    const database = userDatabaseName(userId);
-    triggerEnsure(endpoint, userId);
+    const effectiveUser =
+      !userId && env?.AURIGA_CLOUD_MEMBER === '0' ? 'maintenance' : userId;
+    const database = userDatabaseName(effectiveUser);
+    triggerEnsure(endpoint, effectiveUser);
     const out = {
       AURIGA_PG_URL: buildPostgresUrl({
         host: endpoint.host,
@@ -384,6 +454,7 @@ export function createPluginPostgresEnvironment({
   return {
     contributor,
     resolveForUser,
+    ensureForUser,
     userDatabaseName,
     pluginSchemaName,
   };

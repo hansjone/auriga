@@ -9,6 +9,7 @@ import {
   postgresEnvForUser,
   readPostgresState,
   resolvePostgresRuntime,
+  runtimeExecEnv,
   startPostgresRuntime,
   userDatabaseName,
 } from './postgres-runtime.mjs';
@@ -901,7 +902,7 @@ export async function postgresCommand(
       const tool = action === 'psql' ? runtime.psql : runtime.pgDump;
       if (!tool) throw new Error(`内置 PostgreSQL 缺少 ${action} 工具`);
       const toolEnv = {
-        ...env,
+        ...runtimeExecEnv(runtime, env),
         ...postgresEnvForUser(info, user),
       };
       const result = spawnSync(tool, extraArgs, {
@@ -2816,11 +2817,17 @@ async function launchLocked({
       supervisor.reconcile(true),
     );
     postgres = null;
+    const currentSnapshotUser = () => {
+      const snap = shellOwner?.auth?.snapshot?.();
+      return (
+        snap?.identity?.memberId ??
+        snap?.identity?.empNo ??
+        snap?.account?.id ??
+        ''
+      );
+    };
     try {
-      const initialUser =
-        shellOwner?.auth?.snapshot?.()?.account?.id ??
-        shellOwner?.auth?.snapshot?.()?.userId ??
-        '';
+      const initialUser = currentSnapshotUser();
       postgres = await startPostgresRuntime({
         installDir: dir,
         dataHome: state.dataHome,
@@ -2917,10 +2924,7 @@ async function launchLocked({
               {
                 localProxy,
                 postgres,
-                postgresUserId:
-                  shellOwner?.auth?.snapshot?.()?.account?.id ??
-                  shellOwner?.auth?.snapshot?.()?.userId ??
-                  '',
+                postgresUserId: currentSnapshotUser(),
                 // WMI's wall-clock boot timestamp can shift within one Windows
                 // boot. Use the supervisor's sample across every DSH respawn.
                 hostBootId:

@@ -225,6 +225,7 @@ export function cloudPgSimpleQuery({
   host = DEFAULT_CLOUD_PG_HOST,
   port,
   user = DEFAULT_CLOUD_PG_USER,
+  password = '',
   database = DEFAULT_CLOUD_PG_USER,
   sql,
   timeoutMs = 10_000,
@@ -263,11 +264,29 @@ export function cloudPgSimpleQuery({
       socket.write(Buffer.concat([header, pairs]));
     });
     socket.once('error', (err) => done(err));
+    socket.once('end', () => {
+      if (!settled) {
+        done(
+          queryError ?? new Error('PostgreSQL connection ended unexpectedly'),
+        );
+      }
+    });
+    socket.once('close', () => {
+      if (!settled) {
+        done(
+          queryError ?? new Error('PostgreSQL connection closed unexpectedly'),
+        );
+      }
+    });
     socket.on('data', (chunk) => {
       buf = Buffer.concat([buf, chunk]);
       while (buf.length >= 5) {
         const type = String.fromCharCode(buf[0]);
         const len = buf.readInt32BE(1);
+        if (len < 4) {
+          done(new Error(`Invalid PostgreSQL frame length: ${len}`));
+          return;
+        }
         if (buf.length < 1 + len) break;
         const payload = buf.subarray(5, 1 + len);
         buf = buf.subarray(1 + len);
@@ -285,20 +304,44 @@ export function cloudPgSimpleQuery({
           }
           queryError = new Error(msg);
         } else if (type === 'R') {
+          if (payload.length < 4) {
+            done(new Error('Truncated PostgreSQL authentication frame'));
+            return;
+          }
           const authCode = payload.readInt32BE(0);
-          if (authCode !== 0) {
+          if (authCode === 0) {
+            // AuthenticationOk
+          } else if (authCode === 3) {
+            const body = Buffer.from(`${password}\0`, 'utf8');
+            const header = Buffer.alloc(5);
+            header[0] = 0x70;
+            header.writeInt32BE(4 + body.length, 1);
+            socket.write(Buffer.concat([header, body]));
+          } else {
             done(new Error(`Unsupported PostgreSQL auth method: ${authCode}`));
             return;
           }
         } else if (type === 'D') {
+          if (payload.length < 2) {
+            done(new Error('Truncated PostgreSQL DataRow header'));
+            return;
+          }
           const cols = payload.readInt16BE(0);
           const row = [];
           let offset = 2;
           for (let i = 0; i < cols; i += 1) {
+            if (offset + 4 > payload.length) {
+              done(new Error('Truncated PostgreSQL DataRow column length'));
+              return;
+            }
             const colLen = payload.readInt32BE(offset);
             offset += 4;
             if (colLen < 0) row.push(null);
             else {
+              if (offset + colLen > payload.length) {
+                done(new Error('Truncated PostgreSQL DataRow column value'));
+                return;
+              }
               row.push(
                 payload.subarray(offset, offset + colLen).toString('utf8'),
               );
@@ -332,9 +375,9 @@ export function cloudPgSimpleQuery({
 
 async function runCloudPsql(
   psqlPath,
-  { host, port, user, password, database, sql, env, exec = execFileAsync },
+  { host, port, user, password = '', database, sql, env, exec = execFileAsync },
 ) {
-  if (psqlPath && exec !== execFileAsync) {
+  if (psqlPath && (exec !== execFileAsync || password)) {
     const { stdout } = await exec(
       psqlPath,
       [
@@ -369,6 +412,7 @@ async function runCloudPsql(
     host,
     port,
     user,
+    password,
     database,
     sql,
   });

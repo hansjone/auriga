@@ -517,18 +517,26 @@ export async function build(args, expectedTools) {
     target.target,
   );
   if (pgLock) {
-    const pgArchive = await preparePostgresArchive(
-      pgLock,
-      inputs ? join(inputs.directory, 'runtime') : cache,
-      offline ? undefined : download,
-    );
-    stagePostgresRuntime(
-      pgLock,
-      pgArchive,
-      payload,
-      (archive, directory) => run(tar, ['-xf', archive, '-C', directory]),
-      target.os === 'windows' ? 'win32' : 'linux',
-    );
+    const pgDir = inputs ? join(inputs.directory, 'runtime') : cache;
+    const pgArchivePath = join(pgDir, pgLock.filename);
+    if (offline && !existsSync(pgArchivePath)) {
+      console.warn(
+        `[auriga-pg] Offline input missing (${pgLock.filename}); skipping optional bundled PostgreSQL runtime.`,
+      );
+    } else {
+      const pgArchive = await preparePostgresArchive(
+        pgLock,
+        pgDir,
+        offline ? undefined : download,
+      );
+      stagePostgresRuntime(
+        pgLock,
+        pgArchive,
+        payload,
+        (archive, directory) => run(tar, ['-xf', archive, '-C', directory]),
+        target.os === 'windows' ? 'win32' : 'linux',
+      );
+    }
   }
 
   const app = join(payload, 'upstream', 'app');

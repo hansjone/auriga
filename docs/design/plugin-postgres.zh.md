@@ -14,7 +14,7 @@
    - 本实例**仅存放插件数据**，与 Auriga 平台核心 PG（`iam/org/workspace/audit`）完全物理隔离。
    - 所有插件均使用 `postgres` 超级用户直连本地回环地址（`127.0.0.1`），不引入复杂的动态角色、令牌轮换或代理层。
 3. **轻量化与离线友好**：
-   - 二进制裁剪保留 `postgres`、`initdb`、`pg_ctl`、`psql`、`pg_dump`、`pg_restore`、`lib/`、`share/` 及可选 `pgvector` 扩展，去掉文档、头文件、pgAdmin 与调试符号，解压体积控制在约 50~70 MB。
+   - 二进制裁剪必含 `postgres`、`initdb`、`pg_ctl` 及核心 `lib/`、`share/`（`psql`/`pg_dump`/`pg_restore` 与 `pgvector` 为可选附加），去掉文档、头文件、pgAdmin 与调试符号，压缩包体积仅约 22~29 MB；建库、Schema 管理与 `pg sql` 查询由内置零依赖 PostgreSQL Wire Protocol v3 客户端完成，无需强依赖 `psql` 二进制。
    - 默认轻量配置：`shared_buffers = 32MB`、`work_mem = 4MB`、`maintenance_work_mem = 16MB`、`max_connections = 30`、`max_wal_size = 128MB`、`listen_addresses = '127.0.0.1'`，空闲常驻内存约 30~50 MB。
    - 锁定主版本为 PostgreSQL 17，避免跨大版本二进制数据目录迁移成本。
 

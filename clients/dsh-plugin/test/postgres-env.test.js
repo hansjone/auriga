@@ -86,4 +86,24 @@ test('discoverPostgresEndpoint falls back to <DSH_HOME>/auriga/pg.json', () => {
 test('pluginSchemaName handles plugin names consistently', () => {
   assert.equal(pluginSchemaName('dsh-ops-cron'), 'dsh_ops_cron');
   assert.equal(pluginSchemaName('@team/my.plugin'), 'team_my_plugin');
+  assert.ok(pluginSchemaName('information_schema').startsWith('p_'));
+});
+
+test('cloud maintenance worker keeps u_maintenance instead of falling back to u_local', () => {
+  const pgEnv = createPluginPostgresEnvironment({
+    env: {
+      PGHOST: '127.0.0.1',
+      PGPORT: '15435',
+      PGUSER: 'postgres',
+      AURIGA_CLOUD_MEMBER: '0',
+    },
+    getCurrentUserId: () => '',
+    ensureDatabase: async () => ({ database: 'u_maintenance', created: false }),
+  });
+  const resolved = pgEnv.contributor.resolve({});
+  assert.equal(resolved.PGDATABASE, 'u_maintenance');
+  assert.equal(
+    resolved.AURIGA_PG_URL,
+    'postgresql://postgres@127.0.0.1:15435/u_maintenance',
+  );
 });

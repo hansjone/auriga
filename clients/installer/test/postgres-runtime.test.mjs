@@ -18,6 +18,7 @@ import {
   buildLightweightPostgresConfig,
   clearStalePostmasterPid,
   findAvailablePort,
+  pgSimpleQuery,
   pluginSchemaName,
   postgresEnvForUser,
   readPostgresState,
@@ -267,4 +268,107 @@ test('trimPostgresDirectory removes non-essential doc/include/pgAdmin directorie
 
 test('postgresEnvForUser returns empty object when info is missing', () => {
   assert.deepEqual(postgresEnvForUser(null, 'u1'), {});
+});
+
+test('pluginSchemaName blocks information_schema as well as pg_ and public', () => {
+  assert.ok(pluginSchemaName('information_schema').startsWith('p_'));
+});
+
+function pgFrame(typeChar, payload) {
+  const header = Buffer.alloc(5);
+  header[0] = typeChar.charCodeAt(0);
+  header.writeInt32BE(4 + payload.length, 1);
+  return Buffer.concat([header, payload]);
+}
+
+test('pgSimpleQuery handles startup FATAL disconnect, malformed frames, and cleartext auth over real TCP', async () => {
+  // 1. Startup FATAL immediately followed by socket close must reject fast with server error
+  const fatalServer = createServer((socket) => {
+    socket.once('data', () => {
+      const errPayload = Buffer.from('SFATAL\0Mdatabase does not exist\0\0');
+      socket.end(pgFrame('E', errPayload));
+    });
+  });
+  await new Promise((r) => fatalServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    await assert.rejects(
+      pgSimpleQuery({
+        port: fatalServer.address().port,
+        database: 'u_missing',
+        sql: 'SELECT 1;',
+        timeoutMs: 3000,
+      }),
+      /database does not exist/,
+    );
+  } finally {
+    await new Promise((r) => fatalServer.close(r));
+  }
+
+  // 2. Malformed frame length (< 4) must reject immediately without infinite loop
+  const badFrameServer = createServer((socket) => {
+    socket.once('data', () => {
+      const bad = Buffer.from([0x52, 0x00, 0x00, 0x00, 0x00]); // len = 0
+      socket.write(bad);
+    });
+  });
+  await new Promise((r) => badFrameServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    await assert.rejects(
+      pgSimpleQuery({
+        port: badFrameServer.address().port,
+        database: 'postgres',
+        sql: 'SELECT 1;',
+        timeoutMs: 3000,
+      }),
+      /Invalid PostgreSQL frame length/,
+    );
+  } finally {
+    await new Promise((r) => badFrameServer.close(r));
+  }
+
+  // 3. Cleartext password auth + fragmented DataRow response
+  const authServer = createServer((socket) => {
+    let stage = 0;
+    socket.on('data', (chunk) => {
+      if (stage === 0) {
+        stage = 1;
+        const authCleartext = Buffer.alloc(4);
+        authCleartext.writeInt32BE(3, 0);
+        socket.write(pgFrame('R', authCleartext));
+      } else if (stage === 1 && chunk[0] === 0x70) {
+        stage = 2;
+        const authOk = Buffer.alloc(4);
+        authOk.writeInt32BE(0, 0);
+        socket.write(
+          Buffer.concat([pgFrame('R', authOk), pgFrame('Z', Buffer.from('I'))]),
+        );
+      } else if (stage === 2 && chunk[0] === 0x51) {
+        const val = Buffer.from('ok-val');
+        const rowPayload = Buffer.alloc(2 + 4 + val.length);
+        rowPayload.writeInt16BE(1, 0);
+        rowPayload.writeInt32BE(val.length, 2);
+        val.copy(rowPayload, 6);
+        const full = Buffer.concat([
+          pgFrame('D', rowPayload),
+          pgFrame('Z', Buffer.from('I')),
+        ]);
+        // Send fragmented across two chunks
+        socket.write(full.subarray(0, 4));
+        setTimeout(() => socket.write(full.subarray(4)), 5);
+      }
+    });
+  });
+  await new Promise((r) => authServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    const rows = await pgSimpleQuery({
+      port: authServer.address().port,
+      password: 'secret',
+      database: 'u_test',
+      sql: 'SELECT 1;',
+      timeoutMs: 3000,
+    });
+    assert.deepEqual(rows, [['ok-val']]);
+  } finally {
+    await new Promise((r) => authServer.close(r));
+  }
 });

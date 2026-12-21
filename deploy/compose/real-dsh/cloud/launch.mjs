@@ -94,7 +94,7 @@ export async function launch(runtime) {
     const { supervise } = await import('./supervisor.mjs');
     return supervise(
       (root, patch, options) =>
-        start(runtime, sdk, root, patch, options, postgres),
+        start(runtime, sdk, root, patch, options, postgres, { detached: true }),
       { postgres },
     );
   }
@@ -114,11 +114,11 @@ export async function launch(runtime) {
     '/opt/fixture/cloud/web.patch.yml',
     postgres ? postgres.envFor('maintenance') : undefined,
     postgres,
+    { detached: false },
   );
   for (const signal of ['SIGTERM', 'SIGINT'])
     process.on(signal, () => {
       child.kill(signal);
-      void postgres?.stop();
     });
   child.on('error', () => {
     process.exitCode = 1;
@@ -130,7 +130,15 @@ export async function launch(runtime) {
   });
 }
 
-function start(runtime, sdk, home, patch, options, postgres) {
+function start(
+  runtime,
+  sdk,
+  home,
+  patch,
+  options,
+  postgres,
+  { detached = Boolean(options) } = {},
+) {
   const { workspace, dsh } = prepareHome(home, '/opt/auriga-dsh', sdk);
   const pgBinDir = postgres?.info?.binDir;
   const basePath = options?.PATH ?? process.env.PATH ?? '';
@@ -142,7 +150,7 @@ function start(runtime, sdk, home, patch, options, postgres) {
     [runtime.bin, '--profile', 'web', '--patch', patch, '--no-open'],
     {
       cwd: workspace,
-      detached: !!options,
+      detached,
       stdio: 'inherit',
       env: {
         ...process.env,
