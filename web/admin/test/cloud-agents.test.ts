@@ -5,7 +5,6 @@ import { createAurigaI18n } from '@auriga/shared';
 import { router } from '../src/router';
 import WorkflowUnavailableView from '../src/views/WorkflowUnavailableView.vue';
 import { apiClient } from '../src/api';
-import { bindStepUp } from '../src/admin/stepUp';
 import AdminLayout from '../src/layouts/AdminLayout.vue';
 import AgentsView from '../src/views/AgentsView.vue';
 
@@ -471,9 +470,7 @@ describe('cloud agent administration', () => {
       }
     },
   );
-  it('grants one active member only after confirmation and a server-requested step-up, preserving the original body', async () => {
-    const verify = vi.fn(async () => {});
-    const unbind = bindStepUp(verify);
+  it('grants one active member after confirmation without requiring step-up', async () => {
     const { wrapper, calls, save, rows } = await render(other.instanceId);
     try {
       expect(document.body.textContent).not.toContain('Bob');
@@ -488,7 +485,6 @@ describe('cloud agent administration', () => {
       await flushPromises();
       expect(document.body.textContent).toContain('不删除');
       expect(save).not.toHaveBeenCalled();
-      save.mockReturnValueOnce(problem('iam.step_up_required', 403));
       rows.mockReturnValueOnce(
         json({
           items: [
@@ -502,8 +498,7 @@ describe('cloud agent administration', () => {
         }),
       );
       await confirm();
-      expect(verify).toHaveBeenCalledTimes(1);
-      expect(save).toHaveBeenCalledTimes(2);
+      expect(save).toHaveBeenCalledTimes(1);
       for (const [body] of save.mock.calls)
         expect(body).toEqual({
           accessVersion: other.accessVersion,
@@ -512,7 +507,7 @@ describe('cloud agent administration', () => {
       const posts = calls().filter(
         ({ url }) => url.pathname === changes(other.instanceId),
       );
-      expect(posts).toHaveLength(2);
+      expect(posts).toHaveLength(1);
       expect(
         posts.every(
           ({ init }) =>
@@ -522,7 +517,6 @@ describe('cloud agent administration', () => {
       expect(rows).toHaveBeenCalledTimes(2);
       expect(wrapper.text()).toContain('已更新');
     } finally {
-      unbind();
       wrapper.unmount();
     }
   });

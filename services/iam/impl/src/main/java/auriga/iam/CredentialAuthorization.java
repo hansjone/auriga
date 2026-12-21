@@ -9,13 +9,12 @@ final class CredentialAuthorization {
   static void requireRecent(UUID accountId, Clock clock) {
     var principal =
         AuthorizationRules.currentPrincipal()
-            .orElseThrow(() -> IamError.error("step_up_required", 403));
+            .orElseThrow(() -> IamError.error("unauthenticated", 401));
     IamError.require(
         principal.subject().equals(accountId.toString())
             && principal.tenantId().equals(auriga.common.context.TenantContext.require())
-            && principal.sessionId() != null
-            && principal.steppedUpWithin(Duration.ofMinutes(10), clock.instant()),
-        "step_up_required",
+            && principal.sessionId() != null,
+        "forbidden",
         403);
   }
 

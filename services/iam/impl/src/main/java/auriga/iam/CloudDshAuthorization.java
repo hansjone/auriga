@@ -86,11 +86,7 @@ public final class CloudDshAuthorization {
       throw new AurigaException(CommonErrors.FORBIDDEN);
     return store.tx(
         () -> {
-          var row = session(actor);
-          var step = instant(row, "stepUpAt", CommonErrors.STEP_UP_REQUIRED);
-          var now = clock.instant();
-          if (step.isAfter(now) || !step.isAfter(now.minusSeconds(600)))
-            throw new AurigaException(CommonErrors.STEP_UP_REQUIRED);
+          session(actor);
           if (!member.isEmpty()) {
             requireUuid(member);
             var account = store.get("account", member, false);

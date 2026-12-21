@@ -126,26 +126,14 @@ class AuthorizationAdvisorTest {
   }
 
   @Test
-  void stepUpMustBeRecent() {
+  void stepUpIsNotEnforced() {
     MembersApi api = proxy(new MembersApi());
+    assertEquals("ok", as(principal(TokenContext.PORTAL, Set.of(), null), api::sensitive));
     assertEquals(
-        "ok", as(principal(TokenContext.PORTAL, Set.of(), NOW.minusSeconds(599)), api::sensitive));
-    assertDenied(
-        CommonErrors.STEP_UP_REQUIRED,
-        () -> as(principal(TokenContext.PORTAL, Set.of(), NOW.minusSeconds(601)), api::sensitive));
-    assertDenied(
-        CommonErrors.STEP_UP_REQUIRED,
-        () -> as(principal(TokenContext.PORTAL, Set.of(), null), api::sensitive));
-    // a step-up time far in the future is not trusted
-    assertDenied(
-        CommonErrors.STEP_UP_REQUIRED,
-        () -> as(principal(TokenContext.PORTAL, Set.of(), NOW.plusSeconds(3600)), api::sensitive));
-    assertDenied(
-        CommonErrors.STEP_UP_REQUIRED,
-        () ->
-            as(
-                principal(TokenContext.PORTAL, Set.of(), NOW.minusSeconds(120)),
-                api::verySensitive));
+        "ok", as(principal(TokenContext.PORTAL, Set.of(), NOW.minusSeconds(601)), api::sensitive));
+    assertEquals(
+        "ok",
+        as(principal(TokenContext.PORTAL, Set.of(), NOW.minusSeconds(120)), api::verySensitive));
     assertEquals("ok", as(principal(TokenContext.ADMIN, Set.of(), null), api::sensitive));
     assertEquals("ok", as(principal(TokenContext.ADMIN, Set.of(), null), api::verySensitive));
   }

@@ -2004,17 +2004,9 @@ class ResourceReadAssemblyTest {
     String body = input("Example", "tenant"), bearer = writer(T1, ALICE);
     failure(write("POST", "", null, body, "auth", null), 401, "common.unauthenticated");
     failure(write("POST", "", token(T1, ALICE, true), body, "auth", null), 403, "common.forbidden");
-    for (Long time :
-        new Long[] {
-          null,
-          Instant.now().minusSeconds(601).getEpochSecond(),
-          Instant.now().plusSeconds(60).getEpochSecond()
-        })
-      failure(
-          write("POST", "", writer(T1, ALICE, "user", "portal", time), body, "auth", null),
-          403,
-          "iam.step_up_required");
-    var created = result(write("POST", "", bearer, body, "auth", null), 201);
+    var created =
+        result(
+            write("POST", "", writer(T1, ALICE, "user", "portal", null), body, "auth", null), 201);
     admin.update("DELETE FROM org.role_binding WHERE tenant_id=? AND subject_id=?", T1, ALICE);
     failure(write("POST", "", bearer, body, "auth", null), 403, "common.forbidden");
     failure(

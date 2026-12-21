@@ -375,10 +375,9 @@ public class IamLoginController implements org.springframework.beans.factory.Dis
               ObjectNode session = sessions.activeById(principal.sessionId());
               IamError.require(
                   session != null
-                      && session.path("mfa").asBoolean()
                       && session.path("accountId").asString().equals(principal.subject()),
-                  "step_up_required",
-                  403);
+                  "unauthenticated",
+                  401);
               ObjectNode row = qr.row(challengeId, true);
               IamError.require(row != null, "not_found", 404);
               String purposeAccount =

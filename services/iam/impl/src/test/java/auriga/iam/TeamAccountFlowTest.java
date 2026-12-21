@@ -748,21 +748,13 @@ class TeamAccountFlowTest {
                           account, "unknown", "key", Json.object(), config));
           for (Runnable operation : operations) {
             assertEquals(
-                "iam.step_up_required",
+                "iam.unauthenticated",
                 assertThrows(AurigaException.class, operation::run).errorCode().code());
-            recent(account, clock.instant().minusSeconds(601))
-                .run(
-                    () ->
-                        assertEquals(
-                            "iam.step_up_required",
-                            assertThrows(AurigaException.class, operation::run)
-                                .errorCode()
-                                .code()));
             recent(UUID.randomUUID(), clock.instant())
                 .run(
                     () ->
                         assertEquals(
-                            "iam.step_up_required",
+                            "iam.forbidden",
                             assertThrows(AurigaException.class, operation::run)
                                 .errorCode()
                                 .code()));
@@ -1066,18 +1058,9 @@ class TeamAccountFlowTest {
                       controller.qrChallenge(id);
                       assertEquals("waiting", qr.row(id, false).path("status").asString());
                       qr.markScanned(id, account.toString());
-                      assertEquals(
-                          "iam.step_up_required",
-                          assertThrows(
-                                  AurigaException.class,
-                                  () ->
-                                      controller.confirmQr(
-                                          id,
-                                          Json.object(
-                                              "matchCode", created.path("matchCode").asString())))
-                              .errorCode()
-                              .code());
-                      assertEquals("scanned", qr.row(id, false).path("status").asString());
+                      controller.confirmQr(
+                          id, Json.object("matchCode", created.path("matchCode").asString()));
+                      assertEquals("confirmed", qr.row(id, false).path("status").asString());
                     });
           } finally {
             controller.destroy();

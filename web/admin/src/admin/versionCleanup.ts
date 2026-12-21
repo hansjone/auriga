@@ -10,7 +10,6 @@ import { isApiError } from '@auriga/shared';
 import type { components } from '../../../shared/src/generated/resource';
 import { browserUuid } from './browserUuid';
 import { apiClient } from '../api';
-import { requestStepUp, withStepUp } from './stepUp';
 
 type Preview = components['schemas']['ResourceCleanupPreview'];
 type Item = components['schemas']['ResourceCleanupItem'];
@@ -162,11 +161,12 @@ export function useVersionCleanup(
       const headers = path().includes('/catalog/')
         ? { 'Idempotency-Key': browserUuid(), 'If-Match': '"' + token + '"' }
         : undefined;
-      const result = await withStepUp(apiClient, requestStepUp).post<Preview>(
-        path(),
-        { ids, token },
-        { signal, headers },
-      );
+      const result = await apiClient.request<Preview>(path(), {
+        method: 'POST',
+        body: JSON.stringify({ ids, token }),
+        signal,
+        headers,
+      });
       if (signal.aborted) return;
       preview.value = result;
       reset();

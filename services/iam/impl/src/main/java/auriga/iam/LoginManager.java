@@ -331,11 +331,6 @@ public final class LoginManager {
                     && active.path("audience").asString().equals(audience),
                 "unauthenticated",
                 401);
-            if (purpose.equals("link"))
-              IamError.require(
-                  principal.steppedUpWithin(Duration.ofMinutes(10), clock.instant()),
-                  "step_up_required",
-                  403);
             tx.put("accountId", principal.subject());
             tx.put("sessionId", principal.sessionId());
           }
@@ -825,13 +820,6 @@ public final class LoginManager {
                 && source.path("authGeneration").asLong() == tx.path("uacLinkGeneration").asLong(),
             "unauthenticated",
             401);
-        Instant now = clock.instant(), auth = Instant.parse(source.path("authTime").asString());
-        boolean fresh = !auth.isBefore(now.minusSeconds(600)) && !auth.isAfter(now.plusSeconds(30));
-        if (source.has("stepUpAt")) {
-          Instant step = Instant.parse(source.path("stepUpAt").asString());
-          fresh |= !step.isBefore(now.minusSeconds(600)) && !step.isAfter(now.plusSeconds(30));
-        }
-        if (purpose.equals("link")) IamError.require(fresh, "step_up_required", 403);
       }
     }
     String accountId =

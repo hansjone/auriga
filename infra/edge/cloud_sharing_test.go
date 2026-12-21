@@ -120,15 +120,6 @@ func TestCloudSharing(t *testing.T) {
 			post(first, "sharing", "add", "", 400)
 			post(first, "members", "enable", testCloudAccount, 400)
 			post(first, "members", "add", "", 400)
-			if !strings.Contains(post(first, "sharing", "enable", "", 403), "iam.step_up_required") {
-				t.Fatal("no strong verification challenge")
-			}
-			admin, err := sessions.Get(t.Context(), HashCookie("admin"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			admin.StepUpAt = g.Now().Add(-time.Minute)
-			sessions.Put("admin", admin)
 			post(first, "sharing", "enable", "", 503)
 			c.mu.Lock()
 			c.sharing, c.busy = true, true

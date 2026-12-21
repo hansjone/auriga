@@ -186,12 +186,7 @@ public final class ResourceAccess {
       AurigaPrincipal principal, String permission, java.time.Instant now, boolean stepUp) {
     if (principal != null && principal.type() == PrincipalType.DEVICE)
       return desktopContributor(principal);
-    var reader = memberWriter(principal, permission);
-    if (stepUp
-        && !principal.isAdminContext()
-        && !principal.steppedUpWithin(java.time.Duration.ofMinutes(10), now))
-      throw AurigaException.of(CommonErrors.STEP_UP_REQUIRED, "maxAgeSeconds", 600L);
-    return reader;
+    return memberWriter(principal, permission);
   }
 
   Reader desktopContributor(AurigaPrincipal principal) {

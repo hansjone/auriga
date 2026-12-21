@@ -255,15 +255,6 @@ class CloudDshAuthorizationTest {
           denied(
               CommonErrors.FORBIDDEN,
               () -> grpc.taskIdentity(task.toBuilder().setActor(admin).build(), observer()));
-          var stepUp = denied(CommonErrors.STEP_UP_REQUIRED, () -> grpc.setAccess(set, observer()));
-          var status = GrpcErrors.toStatus(stepUp);
-          assertEquals(Status.Code.PERMISSION_DENIED, status.getStatus().getCode());
-          assertEquals("iam.step_up_required", status.getTrailers().get(GrpcMetadata.ERROR_CODE));
-          for (var stale : List.of(now.minusSeconds(600), now.plusNanos(1))) {
-            session.put("stepUpAt", stale.toString());
-            denied(CommonErrors.STEP_UP_REQUIRED, () -> grpc.setAccess(set, observer()));
-          }
-          session.put("stepUpAt", now.minusSeconds(599).toString());
           denied(CommonErrors.NOT_FOUND, () -> grpc.setAccess(set, observer()));
           var assigned = Json.object("id", recipient, "status", "disabled");
           when(store.get("account", recipient, false)).thenReturn(assigned);
@@ -305,9 +296,6 @@ class CloudDshAuthorizationTest {
               CommonErrors.FORBIDDEN,
               () -> grpc.setSharing(add.toBuilder().setActor(portal).build(), observer()));
           session.put("audience", "admin");
-          session.put("stepUpAt", now.minusSeconds(600).toString());
-          denied(CommonErrors.STEP_UP_REQUIRED, () -> grpc.setSharing(toggle, observer()));
-          session.put("stepUpAt", now.minusSeconds(599).toString());
           grpc.setSharing(toggle, observer());
           var assigned = Json.object("id", recipient, "status", "disabled");
           when(store.get("account", recipient, false)).thenReturn(assigned);
