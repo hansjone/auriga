@@ -544,7 +544,7 @@ test('shared Linux sessions stay offline and the maintenance channel can suspend
   assert.equal(admin.lifecycle.status.connected, false);
   await change(false);
   await until(() => admin.lifecycle.status.connected);
-  assert.deepEqual(user.calls, []);
+  assert.deepEqual(pausedUser.calls, []);
   await admin.lifecycle.close();
   assert.equal(process.listenerCount(event), count);
   process.env.AURIGA_CLOUD_NETWORK_PAUSED = '1';
