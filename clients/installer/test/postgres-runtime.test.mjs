@@ -194,6 +194,7 @@ test('startPostgresRuntime manages initdb, user DB, pgvector, plugin schema, and
       initialUserId: 'emp-0042',
       env: {},
       exec: fakeExec,
+      checkElevated: () => false,
     });
     assert.ok(handle);
     assert.equal(handle.owned, true);

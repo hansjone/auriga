@@ -28,7 +28,10 @@ import {
   desktopUpdater,
 } from './local/desktop.js';
 import { apply as installAppearanceHost } from './appearance/host.js';
-import { createPluginPostgresEnvironment } from './local/postgres-env.js';
+import {
+  createPluginPostgresEnvironment,
+  discoverPostgresEndpoint,
+} from './local/postgres-env.js';
 
 export const name = 'auriga-dsh';
 // Connection.admit reads its credential registry in the caller's Cordis scope.
@@ -270,7 +273,10 @@ export async function apply(ctx, config) {
       };
     };
     profileCtx.inject(['shellEnv'], (envCtx) => {
-      if (typeof envCtx.shellEnv?.register === 'function') {
+      if (
+        typeof envCtx.shellEnv?.register === 'function' &&
+        discoverPostgresEndpoint(process.env)
+      ) {
         const currentPgUserId = () => {
           const platformId = current()?.runtime?.platformIdentity?.();
           if (platformId?.memberId) return platformId.memberId;

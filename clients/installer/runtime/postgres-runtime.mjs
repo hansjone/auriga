@@ -750,11 +750,12 @@ export async function startPostgresRuntime({
   env = process.env,
   runtime = resolvePostgresRuntime(installDir, { env }),
   exec = execFileAsync,
+  checkElevated = isWindowsElevated,
   logger = console,
 } = {}) {
   if (!runtime) return null;
   if (!dataDir) throw new Error('dataDir or dataHome is required');
-  if (isWindowsElevated()) {
+  if (checkElevated()) {
     logger?.warn?.(
       '[auriga-pg] 检测到当前以 Windows 管理员权限运行，PostgreSQL 拒绝提权启动；已跳过内置插件数据库，请改用普通用户启动。',
     );
