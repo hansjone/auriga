@@ -60,7 +60,7 @@ export async function startWorker(
   member,
   exit,
   catalog = false,
-  { shared = false, paused = false } = {},
+  { shared = false, paused = false, postgres = null } = {},
 ) {
   const port = member ? await localPort() : 7860;
   let home = base;
@@ -235,7 +235,20 @@ export async function startWorker(
     ipc.on('error', fail);
     chmodSync(channel, 0o600);
     await worker.catalog?.listen();
+    let pgEnv = {};
+    if (postgres) {
+      const targetUser = member || 'maintenance';
+      try {
+        await postgres.ensureUserDatabase(targetUser);
+      } catch (error) {
+        console.warn(
+          `[auriga-cloud-pg] failed to ensure database for ${targetUser}: ${error.message}`,
+        );
+      }
+      pgEnv = postgres.envFor(targetUser);
+    }
     child = start(home, patch, {
+      ...pgEnv,
       AURIGA_CLOUD_CHANNEL: channel,
       AURIGA_CLOUD_PORT: String(port),
       AURIGA_CLOUD_MEMBER: member ? '1' : '0',

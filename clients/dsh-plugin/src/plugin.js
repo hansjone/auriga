@@ -28,6 +28,7 @@ import {
   desktopUpdater,
 } from './local/desktop.js';
 import { apply as installAppearanceHost } from './appearance/host.js';
+import { createPluginPostgresEnvironment } from './local/postgres-env.js';
 
 export const name = 'auriga-dsh';
 // Connection.admit reads its credential registry in the caller's Cordis scope.
@@ -269,6 +270,24 @@ export async function apply(ctx, config) {
       };
     };
     profileCtx.inject(['shellEnv'], (envCtx) => {
+      if (typeof envCtx.shellEnv?.register === 'function') {
+        const pluginPg = createPluginPostgresEnvironment({
+          getCurrentUserId: () => {
+            const uacCred = uac?.credentials?.();
+            if (uacCred?.empNo) return uacCred.empNo;
+            if (typeof profileOwner === 'string' && profileOwner)
+              return profileOwner;
+            if (process.env.AURIGA_CLOUD_OWNER)
+              return process.env.AURIGA_CLOUD_OWNER;
+            return '';
+          },
+        });
+        const detachPgEnv = envCtx.shellEnv.register(pluginPg.contributor);
+        envCtx.effect(
+          () => () => detachPgEnv?.(),
+          'auriga-dsh: embedded plugin postgres env',
+        );
+      }
       if (
         process.platform === 'linux' &&
         process.env.AURIGA_CLOUD_MEMBER === '1'

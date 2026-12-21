@@ -73,6 +73,11 @@ import {
   prepareGitArchive,
   stageGitRuntime,
 } from './git-runtime.mjs';
+import {
+  readPostgresLock,
+  preparePostgresArchive,
+  stagePostgresRuntime,
+} from './postgres-runtime.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const installerDir = resolve(here, '..');
@@ -240,6 +245,8 @@ export function scanForSecrets(stage, tgz, work, tar = DEFAULT_TAR) {
     p.startsWith('/payload/tools/pnpm/node_modules/') ||
     p.startsWith('/payload/upstream/node/') ||
     upstreamGitFile(p) ||
+    (p.startsWith('/payload/runtime/postgres/') &&
+      p !== '/payload/runtime/postgres/auriga-postgres.json') ||
     (p.startsWith('/payload/runtime/python/') &&
       p !== '/payload/runtime/python/runtime.json') ||
     (p.startsWith('/payload/auriga/plugin/node_modules/') &&
@@ -503,6 +510,24 @@ export async function build(args, expectedTools) {
     );
     stageGitRuntime(gitLock, gitArchive, payload, (archive, directory) =>
       run(tar, ['-xf', archive, '-C', directory]),
+    );
+  }
+  const pgLock = readPostgresLock(
+    resolve(installerDir, '../..'),
+    target.target,
+  );
+  if (pgLock) {
+    const pgArchive = await preparePostgresArchive(
+      pgLock,
+      inputs ? join(inputs.directory, 'runtime') : cache,
+      offline ? undefined : download,
+    );
+    stagePostgresRuntime(
+      pgLock,
+      pgArchive,
+      payload,
+      (archive, directory) => run(tar, ['-xf', archive, '-C', directory]),
+      target.os === 'windows' ? 'win32' : 'linux',
     );
   }
 

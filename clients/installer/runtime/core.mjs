@@ -1,5 +1,17 @@
 import { BRAND_NAME } from './brand.mjs';
 import { GIT_RUNTIME_DIR, gitRuntimeEntry } from './git-runtime.mjs';
+import {
+  ensureUserDatabase,
+  isProcessAlive,
+  listPluginSchemas,
+  pgSimpleQuery,
+  postgresDataDir,
+  postgresEnvForUser,
+  readPostgresState,
+  resolvePostgresRuntime,
+  startPostgresRuntime,
+  userDatabaseName,
+} from './postgres-runtime.mjs';
 import { updateOrigin, normalizePlatformBinding } from './platform-origin.mjs';
 import {
   boundSiteTrust,
@@ -696,7 +708,13 @@ export function launchEnv(
   dir,
   dataHome,
   base = process.env,
-  { localProxy, prepareUserPython = true, hostBootId } = {},
+  {
+    localProxy,
+    prepareUserPython = true,
+    hostBootId,
+    postgres,
+    postgresUserId,
+  } = {},
 ) {
   const pathKey =
     Object.keys(base).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
@@ -715,10 +733,18 @@ export function launchEnv(
   }
   const gitRoot = join(dir, GIT_RUNTIME_DIR);
   const git = gitRuntimeEntry(gitRoot);
+  const pgBinDir =
+    postgres?.info?.binDir ??
+    resolvePostgresRuntime(dir, { env: base })?.binDir ??
+    null;
+  const pgEnv = postgres?.info
+    ? postgresEnvForUser(postgres.info, postgresUserId)
+    : {};
   const extra = [
     process.platform === 'linux' && existsSync(git) ? dirname(git) : null,
     personal?.bin,
     existsSync(python) ? pythonPath : null,
+    pgBinDir,
     join(dir, 'tools', 'bin'),
     dirname(nodeBin(dir)),
   ].filter(Boolean);
@@ -756,6 +782,7 @@ export function launchEnv(
       : {}),
     DSH_HOME: dataHome,
     AURIGA_MEMWIKI_HOME: dataHome,
+    ...pgEnv,
     ...(process.platform === 'win32' && hostBootId
       ? { AURIGA_DESKTOP_HOST_BOOT_ID: hostBootId }
       : {}),
@@ -785,6 +812,107 @@ export function pythonCommand(root, action, { index } = {}) {
     return { reset: true };
   } finally {
     session.close();
+  }
+}
+
+/**
+ * Companion CLI operations for the embedded plugin PostgreSQL instance:
+ *   status | url | ensure | schemas | psql | dump
+ */
+export async function postgresCommand(
+  root,
+  action = 'status',
+  { user, extraArgs = [], env = process.env } = {},
+) {
+  const state = readState(root);
+  if (!state) throw new Error('desktop installation missing');
+  const dir = versionDir(root, state.current);
+  const runtime = resolvePostgresRuntime(dir, { env });
+  const pgState = readPostgresState(state.dataHome);
+  const running = Boolean(pgState && isProcessAlive(pgState.pid));
+  const dbName = userDatabaseName(user);
+
+  if (action === 'status') {
+    return {
+      bundled: Boolean(runtime),
+      running,
+      hasPgvector: Boolean(pgState?.hasPgvector ?? runtime?.hasPgvector),
+      host: pgState?.host ?? null,
+      port: pgState?.port ?? null,
+      user: pgState?.user ?? 'postgres',
+      pid: running ? pgState.pid : null,
+      database: dbName,
+      dataDir: postgresDataDir(state.dataHome),
+      url: running ? postgresEnvForUser(pgState, user).AURIGA_PG_URL : null,
+    };
+  }
+  if (!runtime) {
+    throw new Error('此版本未内置 PostgreSQL 运行时');
+  }
+  let handle = null;
+  let info = running ? pgState : null;
+  if (!info) {
+    handle = await startPostgresRuntime({
+      installDir: dir,
+      dataHome: state.dataHome,
+      env,
+      initialUserId: user,
+    });
+    if (!handle) {
+      throw new Error('内置 PostgreSQL 无法启动，请检查运行权限与日志');
+    }
+    info = handle.info;
+  }
+  try {
+    if (action === 'ensure') {
+      const ensured = await ensureUserDatabase(runtime, info, user, { env });
+      return {
+        ...ensured,
+        url: postgresEnvForUser(info, user).AURIGA_PG_URL,
+      };
+    }
+    if (action === 'url') {
+      await ensureUserDatabase(runtime, info, user, { env });
+      return {
+        database: dbName,
+        url: postgresEnvForUser(info, user).AURIGA_PG_URL,
+      };
+    }
+    if (action === 'schemas') {
+      await ensureUserDatabase(runtime, info, user, { env });
+      const schemas = await listPluginSchemas(runtime, info, user, { env });
+      return { database: dbName, schemas };
+    }
+    if (action === 'sql') {
+      const query = extraArgs.join(' ').trim();
+      if (!query) throw new Error('pg sql requires a SQL query argument');
+      await ensureUserDatabase(runtime, info, user, { env });
+      const rows = await pgSimpleQuery({
+        host: info.host,
+        port: info.port,
+        user: info.user,
+        database: dbName,
+        sql: query,
+      });
+      return { database: dbName, rows };
+    }
+    if (action === 'psql' || action === 'dump') {
+      await ensureUserDatabase(runtime, info, user, { env });
+      const tool = action === 'psql' ? runtime.psql : runtime.pgDump;
+      if (!tool) throw new Error(`内置 PostgreSQL 缺少 ${action} 工具`);
+      const toolEnv = {
+        ...env,
+        ...postgresEnvForUser(info, user),
+      };
+      const result = spawnSync(tool, extraArgs, {
+        env: toolEnv,
+        stdio: 'inherit',
+      });
+      return { exitCode: result.status ?? 1, database: dbName };
+    }
+    throw new Error(`unknown pg action: ${action}`);
+  } finally {
+    if (handle) await handle.stop();
   }
 }
 
@@ -2444,7 +2572,13 @@ async function launchLocked({
   });
   let supervisor = owner;
   const releaseSingleton = await track('singleton', () => tree.singleton());
-  let session, shellOwner, statusTimer, desktopReporter, localProxy, guard;
+  let session,
+    shellOwner,
+    statusTimer,
+    desktopReporter,
+    localProxy,
+    guard,
+    postgres;
   const hasShell = existsSync(
     join(versionDir(root, initial.current), 'auriga/shell-auth/desktop.mjs'),
   );
@@ -2681,6 +2815,23 @@ async function launchLocked({
     const sharedSkills = await track('guardian_prepare', () =>
       supervisor.reconcile(true),
     );
+    postgres = null;
+    try {
+      const initialUser =
+        shellOwner?.auth?.snapshot?.()?.account?.id ??
+        shellOwner?.auth?.snapshot?.()?.userId ??
+        '';
+      postgres = await startPostgresRuntime({
+        installDir: dir,
+        dataHome: state.dataHome,
+        env,
+        initialUserId: initialUser,
+      });
+    } catch (error) {
+      console.warn(
+        `[auriga-pg] 内置插件 PostgreSQL 启动失败，将继续启动 DSH：${error.message}`,
+      );
+    }
     if (
       !sharedSkills?.sharedSkillsUnused &&
       (supervisor.privateOnly ||
@@ -2765,6 +2916,11 @@ async function launchLocked({
               },
               {
                 localProxy,
+                postgres,
+                postgresUserId:
+                  shellOwner?.auth?.snapshot?.()?.account?.id ??
+                  shellOwner?.auth?.snapshot?.()?.userId ??
+                  '',
                 // WMI's wall-clock boot timestamp can shift within one Windows
                 // boot. Use the supervisor's sample across every DSH respawn.
                 hostBootId:
@@ -2802,6 +2958,11 @@ async function launchLocked({
     clearInterval(statusTimer);
     desktopReporter?.close();
     try {
+      try {
+        await postgres?.stop();
+      } catch {
+        // Best-effort graceful shutdown of embedded PostgreSQL.
+      }
       try {
         await shellOwner?.close();
       } finally {

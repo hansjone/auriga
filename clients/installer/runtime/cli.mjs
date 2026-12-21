@@ -12,6 +12,7 @@ import {
   rollback,
   uninstall,
   pythonCommand,
+  postgresCommand,
   readState,
   versionDir,
   launchEnv,
@@ -232,6 +233,17 @@ try {
         }),
       ),
     );
+  } else if (command === 'pg') {
+    const action = positional[0] ?? 'status';
+    const result = await postgresCommand(values.root, action, {
+      user: values.user,
+      extraArgs: positional.slice(1),
+    });
+    if (action === 'psql' || action === 'dump') {
+      process.exitCode = result.exitCode ?? 0;
+    } else {
+      console.log(JSON.stringify(result));
+    }
   } else if (command === 'status') {
     console.log(JSON.stringify(desktopInfo(values.root)));
   } else if (command === 'update') {
@@ -253,7 +265,7 @@ try {
     });
   } else {
     console.error(
-      'usage: cli.mjs install|rollback|uninstall|launch|status|update check|download|approve|configure|python reset|configure --index <url|none>|proxy reset --confirm-reset|diagnostics export --root <dir> ...',
+      'usage: cli.mjs install|rollback|uninstall|launch|status|update check|download|approve|configure|python reset|configure --index <url|none>|pg status|url|ensure|schemas|psql|dump|proxy reset --confirm-reset|diagnostics export --root <dir> ...',
     );
     process.exitCode = 2;
   }

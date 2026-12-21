@@ -1,0 +1,9 @@
+{
+  "version": "17.5.0",
+  "revision": 1,
+  "filename": "auriga-postgres-win-x64-17.5.0-1.tar.gz",
+  "url": "https://git.hansjone.top/api/packages/hansjone/generic/auriga-postgres-win-x64/17.5.0-1/auriga-postgres-win-x64-17.5.0-1.tar.gz",
+  "bytes": 30188527,
+  "sha256": "a2fe4c2001b4937491bcc981d19c574af165a24b24bc03c861bce71a3de00968",
+  "pgvector": false
+}
