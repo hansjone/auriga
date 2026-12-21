@@ -20,8 +20,7 @@ export function createNetworkLifecycle(options) {
   const shared = cloud && process.env.AURIGA_CLOUD_SHARED === '1';
   const maintenance =
     cloud && process.env.AURIGA_CLOUD_MEMBER === '0' && !shared;
-  let paused =
-    shared || (cloud && process.env.AURIGA_CLOUD_NETWORK_PAUSED === '1');
+  let paused = cloud && process.env.AURIGA_CLOUD_NETWORK_PAUSED === '1';
   let generation = 0;
   /** @type {import('./runtime-types.js').NetworkProvider|undefined} */
   let provider = options.defaultProvider;

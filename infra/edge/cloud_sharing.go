@@ -113,8 +113,9 @@ func (g *Gateway) changeSharing(ctx context.Context, s *Session, key string, a c
 			}
 			return next, nil
 		}
-		if action == "enable" {
-			// Never publish a shared grant until the stop is confirmed.
+		if action == "enable" && !p.networkCapable {
+			// Legacy images without 1+N network isolation must pause messaging
+			// before publishing a shared grant.
 			if err := g.Cloud.runtime.messaging(ctx, b, a, true, before.Revision); err != nil {
 				return nil, err
 			}

@@ -507,9 +507,20 @@ test('shared Linux sessions stay offline and the maintenance channel can suspend
     assert.equal(process.listenerCount(event), count);
     return;
   }
-  assert.deepEqual(user.calls, []);
-  assert.equal(user.lifecycle.status.available, false);
-  assert.throws(() => user.lifecycle.messagingUI({}), /unavailable/);
+  // ADR 0026 (1A): shared members use isolated 1+N network identities and stay
+  // enabled unless explicitly paused via AURIGA_CLOUD_NETWORK_PAUSED=1.
+  await until(() => user.lifecycle.status.connected);
+  assert.equal(user.lifecycle.status.connected, true);
+  process.env.AURIGA_CLOUD_NETWORK_PAUSED = '1';
+  const pausedUser = fixture();
+  t.after(() => pausedUser.lifecycle.close());
+  pausedUser.lifecycle.login();
+  pausedUser.lifecycle.attach(pausedUser.provider);
+  await turn();
+  assert.deepEqual(pausedUser.calls, []);
+  assert.equal(pausedUser.lifecycle.status.available, false);
+  assert.throws(() => pausedUser.lifecycle.messagingUI({}), /unavailable/);
+  process.env.AURIGA_CLOUD_NETWORK_PAUSED = '0';
   process.env.AURIGA_CLOUD_MEMBER = '0';
   process.env.AURIGA_CLOUD_SHARED = '0';
   const admin = fixture();

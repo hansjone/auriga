@@ -1,0 +1,237 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	wv "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
+)
+
+func TestCloudNetworkDeviceIdentity1PlusN(t *testing.T) {
+	a := cloudAgent{
+		TenantID:     "00000000-0000-0000-0000-000000000001",
+		InstanceID:   "019c8000-0000-7000-8000-000000000041",
+		DeploymentID: strings.Repeat("d", 64),
+	}
+	def := cloudNetworkDevice(a, "default")
+	m1 := cloudNetworkDevice(a, testCloudAccount)
+	m2 := cloudNetworkDevice(a, testCloudOther)
+	if def == m1 || def == m2 || m1 == m2 {
+		t.Fatalf("1+N device IDs must be distinct: default=%s m1=%s m2=%s", def, m1, m2)
+	}
+	upgraded := a
+	upgraded.ImageID = "sha256:" + strings.Repeat("9", 64)
+	if cloudNetworkDevice(upgraded, "default") != def || cloudNetworkDevice(upgraded, testCloudAccount) != m1 {
+		t.Fatal("image upgrade must preserve cloud network device identity")
+	}
+}
+
+func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
+	g, _, sessions := accessFixture(t, false, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := t.TempDir()
+	auth := setupCloud(g, sessions, root)
+	s, err := sessions.Get(t.Context(), HashCookie("portal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCloudFixture(t, root, testCloudID, s.TenantID, strings.Repeat("e", 64))
+	a, err := g.Cloud.readAgent(testCloudID, s.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := &cloudAccess{agent: a, revision: 2, audience: "portal", shared: true}
+	auth.rows[a.DeploymentID] = &wv.CloudGrant{Target: a.target(), MultiUser: true, SharedMemberIds: []string{s.AccountID}, Revision: 2}
+	auth.revisions = map[string]int64{s.AccountID: 2}
+	b, err := g.Cloud.tickets.bind(scope, s.SessionID, HashCookie("portal"), s.AccountID, s.TenantID, scope.route(s.AccountID), s.ExpiresAt, InstanceTarget{Origin: g.Cfg.Access.PortalURL(), Mount: instanceMount(scope.route(s.AccountID))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.iamURL, _ = url.Parse("https://iam.invalid")
+	g.collabURL, _ = url.Parse("https://collab.invalid")
+	var iamCalls, collabCalls atomic.Int32
+	g.IAMTransport = catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+		iamCalls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer test-access" {
+			t.Errorf("missing auth header on IAM call")
+		}
+		return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})
+	g.APITransports = map[*url.URL]http.RoundTripper{
+		g.collabURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+			collabCalls.Add(1)
+			return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}),
+	}
+	bridge := newCloudBridge(g)
+	nonce := strings.Repeat("b", 64)
+
+	run := func(rawReq string) int {
+		client, peer := net.Pipe()
+		defer func() { _ = peer.Close() }()
+		_ = peer.SetDeadline(time.Now().Add(6 * time.Second))
+		bridge.dial = func(context.Context, string) (net.Conn, error) { return client, nil }
+		done := make(chan struct{})
+		go func() { defer close(done); bridge.serveNetwork(t.Context(), b, a, nonce, nil, nil) }()
+		key := g.Signer.PublicKey()
+		challenge := strings.Repeat("3", 64)
+		f := false
+		_ = json.NewEncoder(peer).Encode(cloudHello{
+			InstanceID: a.InstanceID, TenantID: a.TenantID, DeploymentID: a.DeploymentID,
+			ImageID: a.ImageID, Challenge: challenge, Sharing: "v1", Network: "v1", Paused: &f, Uncertain: &f,
+			Keys: []string{base64.RawURLEncoding.EncodeToString(key)},
+		})
+		rd := bufio.NewReader(peer)
+		var frame struct{ Proof string }
+		if readCloudLine(rd, &frame) != nil {
+			t.Fatal("missing reverse proof")
+		}
+		_, _ = io.WriteString(peer, "{\"ready\":true}\n"+rawReq)
+		resp, err := http.ReadResponse(rd, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		<-done
+		return resp.StatusCode
+	}
+
+	if code := run("GET /api/iam/v1/network/config HTTP/1.1\r\nHost: local\r\n\r\n"); code != 200 {
+		t.Fatalf("expected 200 on network config, got %d", code)
+	}
+	if code := run("GET /api/iam/v1/network/systems?limit=100 HTTP/1.1\r\nHost: local\r\n\r\n"); code != 200 {
+		t.Fatalf("expected 200 on iam network systems, got %d", code)
+	}
+	if code := run("POST /api/collab/v2/network/controls/receipts HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); code != 200 {
+		t.Fatalf("expected 200 on controls receipts, got %d", code)
+	}
+	// Device-only register endpoint must not be proxied with browser session token.
+	if code := run("POST /api/iam/v1/network/register HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); code != 403 {
+		t.Fatalf("expected 403 on device-only register, got %d", code)
+	}
+	// Invalid Content-Type must be rejected.
+	if code := run("POST /api/collab/v2/network/controls/receipts HTTP/1.1\r\nHost: local\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{}"); code != 400 {
+		t.Fatalf("expected 400 on non-json content-type, got %d", code)
+	}
+	// Disallowed path must be rejected with 403.
+	if code := run("GET /api/admin/v1/secret HTTP/1.1\r\nHost: local\r\n\r\n"); code != 403 {
+		t.Fatalf("expected 403 on disallowed path, got %d", code)
+	}
+	if iamCalls.Load() != 2 || collabCalls.Load() != 1 {
+		t.Fatalf("unexpected upstream call counts iam=%d collab=%d", iamCalls.Load(), collabCalls.Load())
+	}
+}
+
+func TestCloudNetworkWSUpgradeAndRevocation(t *testing.T) {
+	// Mock NATS-over-WSS upstream that accepts 101 Switching Protocols and echoes bytes until closed.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "no hijack", 500)
+			return
+		}
+		c, rw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer func() { _ = c.Close() }()
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+		_ = rw.Flush()
+		_, _ = io.Copy(c, rw)
+	}))
+	defer upstream.Close()
+
+	g, _, sessions := accessFixture(t, false, http.NotFoundHandler())
+	closeAIAdminTransports(t, g)
+	root := t.TempDir()
+	auth := setupCloud(g, sessions, root)
+	s, err := sessions.Get(t.Context(), HashCookie("portal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeCloudFixture(t, root, testCloudID, s.TenantID, strings.Repeat("e", 64))
+	a, err := g.Cloud.readAgent(testCloudID, s.TenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := &cloudAccess{agent: a, revision: 2, audience: "portal", shared: true}
+	auth.rows[a.DeploymentID] = &wv.CloudGrant{Target: a.target(), MultiUser: true, SharedMemberIds: []string{s.AccountID}, Revision: 2}
+	auth.revisions = map[string]int64{s.AccountID: 2}
+	b, err := g.Cloud.tickets.bind(scope, s.SessionID, HashCookie("portal"), s.AccountID, s.TenantID, scope.route(s.AccountID), s.ExpiresAt, InstanceTarget{Origin: g.Cfg.Access.PortalURL(), Mount: instanceMount(scope.route(s.AccountID))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nw, err := newNetworkWSS(NetworkWSSConfig{
+		Enabled:        true,
+		Path:           DefaultNetworkWSSPath,
+		UpstreamURL:    upstream.URL,
+		AllowedOrigins: []string{g.Cfg.Access.PortalURL()},
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.networkWSS = nw
+
+	bridge := newCloudBridge(g)
+	nonce := strings.Repeat("c", 64)
+	client, peer := net.Pipe()
+	defer func() { _ = peer.Close() }()
+	bridge.dial = func(context.Context, string) (net.Conn, error) { return client, nil }
+
+	leaseCtx, cancelLease := context.WithCancel(t.Context())
+	defer cancelLease()
+	wsSem := make(chan struct{}, 2)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bridge.serveNetwork(leaseCtx, b, a, nonce, nil, wsSem)
+	}()
+
+	key := g.Signer.PublicKey()
+	challenge := strings.Repeat("4", 64)
+	f := false
+	_ = json.NewEncoder(peer).Encode(cloudHello{
+		InstanceID: a.InstanceID, TenantID: a.TenantID, DeploymentID: a.DeploymentID,
+		ImageID: a.ImageID, Challenge: challenge, Sharing: "v1", Network: "v1", Paused: &f, Uncertain: &f,
+		Keys: []string{base64.RawURLEncoding.EncodeToString(key)},
+	})
+	rd := bufio.NewReader(peer)
+	var frame struct{ Proof string }
+	if readCloudLine(rd, &frame) != nil {
+		t.Fatal("missing reverse proof")
+	}
+	wsKey := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef"))
+	upgradeReq := "{\"ready\":true}\nGET /net/v1/ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + wsKey + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
+	_, _ = io.WriteString(peer, upgradeReq)
+	resp, err := http.ReadResponse(rd, nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("expected 101 Switching Protocols, got err=%v resp=%v", err, resp)
+	}
+	// Verify bidirectional echo stays alive (does not immediately disconnect).
+	if _, err := io.WriteString(peer, "ping"); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(rd, buf); err != nil || string(buf) != "ping" {
+		t.Fatalf("expected echoed ping, got %q err=%v", string(buf), err)
+	}
+	// Revoking lease context must promptly close the WS connection and exit serveNetwork.
+	cancelLease()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("serveNetworkWS did not exit promptly after lease revocation")
+	}
+}

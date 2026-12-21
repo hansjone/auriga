@@ -8,11 +8,30 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { frames, send } from './channel.mjs';
 import { catalogRelay } from './catalog.mjs';
+import { networkRelay } from './network.mjs';
 import { idleCollector } from './activity.mjs';
+
+function cloudNetworkDeviceId(scope) {
+  const tenantId = process.env.AURIGA_TENANT_ID || '';
+  const instanceId = process.env.AURIGA_INSTANCE_ID || '';
+  const deploymentId = process.env.AURIGA_CLOUD_DEPLOYMENT_ID || '';
+  if (!tenantId || !instanceId || !deploymentId) return '';
+  const sum = createHash('sha256')
+    .update(
+      ['auriga/network/v1', tenantId, instanceId, deploymentId, scope].join('/'),
+    )
+    .digest();
+  sum[6] = (sum[6] & 15) | 0x80;
+  sum[8] = (sum[8] & 63) | 0x80;
+  return sum
+    .toString('hex', 0, 16)
+    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+}
 
 const base = '/home/dsh/maintenance';
 
@@ -146,6 +165,8 @@ export async function startWorker(
   };
   const market = dir + '/market.sock';
   if (catalog) worker.catalog = catalogRelay(worker, market, fail);
+  const networkSock = dir + '/network.sock';
+  worker.network = networkRelay(worker, networkSock, fail);
   const ipc = createServer((client) => {
     client.on('error', () => client.destroy());
     if (closed || control) return client.destroy();
@@ -245,6 +266,7 @@ export async function startWorker(
     transition?.reject(new Error('Network control stopped'));
     control?.destroy();
     worker.catalog?.close();
+    worker.network?.close();
     ipc.close();
     exit(worker);
     if (!child?.pid || ended) cleanup();
@@ -272,6 +294,7 @@ export async function startWorker(
     ipc.on('error', fail);
     chmodSync(channel, 0o600);
     await worker.catalog?.listen();
+    await worker.network?.listen();
     let pgEnv = {};
     if (postgres) {
       const targetUser = member || 'maintenance';
@@ -290,8 +313,10 @@ export async function startWorker(
       AURIGA_CLOUD_PORT: String(port),
       AURIGA_CLOUD_MEMBER: member ? '1' : '0',
       AURIGA_CLOUD_SHARED: shared ? '1' : '0',
-      AURIGA_CLOUD_NETWORK_PAUSED: paused || shared ? '1' : '0',
+      AURIGA_CLOUD_NETWORK_PAUSED: paused ? '1' : '0',
       AURIGA_CLOUD_MARKET: worker.catalog ? market : '',
+      AURIGA_CLOUD_NETWORK: worker.network ? networkSock : '',
+      AURIGA_CLOUD_NETWORK_DEVICE: cloudNetworkDeviceId(member || 'default'),
       AURIGA_CLOUD_OWNER: member || process.env.AURIGA_INSTANCE_ID || '',
     });
     child.once('error', fail);

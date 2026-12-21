@@ -39,7 +39,7 @@ func (c *cloudMock) SetSharing(_ context.Context, r *wv.SetSharingRequest, _ ...
 		return nil, status.Error(codes.PermissionDenied, "iam.step_up_required")
 	}
 	before := c.rows[r.Target.DeploymentId]
-	if before.GetRevision() != r.ExpectedRevision || !c.paused || before.GetMemberId() != "" {
+	if before.GetRevision() != r.ExpectedRevision || before.GetMemberId() != "" {
 		return nil, status.Error(codes.FailedPrecondition, "")
 	}
 	next := &wv.CloudGrant{Target: r.Target, Revision: r.ExpectedRevision + 1, MultiUser: before.GetMultiUser()}
@@ -122,32 +122,17 @@ func TestCloudSharing(t *testing.T) {
 			post(first, "members", "add", "", 400)
 			post(first, "sharing", "enable", "", 503)
 			c.mu.Lock()
-			c.sharing, c.busy = true, true
-			c.mu.Unlock()
-			post(first, "sharing", "enable", "", 409)
-			c.mu.Lock()
-			c.busy = false
+			c.sharing = true
 			c.stepUp = true
 			c.mu.Unlock()
-			// The authority rejects the enable after the successful local pause.
 			post(first, "sharing", "enable", "", 403)
-			view(`"messagingPaused":true`)
-			post(first, "sharing", "resume", "", 403)
-			view(`"messagingPaused":true`)
+			view(`"messagingPaused":false`)
 			c.mu.Lock()
 			c.stepUp = false
 			c.mu.Unlock()
-			post(first, "sharing", "resume", "", 200)
-			view(`"messagingPaused":false`)
-			e.list("portal", 0)
-			post(first, "sharing", "enable", "", 412)
-			first = list()
-			if first.Mode != "unpublished" {
-				t.Fatal("recovery must not grant access")
-			}
 			post(first, "sharing", "enable", "", 200)
 			post(first, "sharing", "enable", "", 412)
-			view(`"messagingPaused":true`)
+			view(`"messagingPaused":false`)
 			empty := list()
 			if empty.Mode != "shared" || len(empty.SharedMemberIDs) > 0 {
 				t.Fatal("sharing must start empty")
@@ -198,23 +183,20 @@ func TestCloudSharing(t *testing.T) {
 			post(list(), "sharing", "disable", "", 200)
 			e.list("portal", 0)
 			e.list("other", 0)
-			view(`"messagingPaused":true`)
-			closed := list()
+			view(`"messagingPaused":false`)
+			// Legacy paused state can still be resumed cleanly after disabling sharing,
+			// preserving busy (409) and stale revision (412) protections.
 			c.mu.Lock()
+			c.paused = true
 			c.busy = true
 			c.mu.Unlock()
-			post(closed, "sharing", "resume", "", 409)
 			view(`"messagingPaused":true`)
+			pausedView := list()
+			post(pausedView, "sharing", "resume", "", 409)
 			c.mu.Lock()
 			c.busy = false
 			c.mu.Unlock()
-			post(closed, "sharing", "resume", "", 412)
-			// Another administrator could have enabled sharing in the meantime.
-			updated := list()
-			post(updated, "sharing", "enable", "", 200)
-			post(updated, "sharing", "resume", "", 412)
-			view(`"messagingPaused":true`)
-			post(list(), "sharing", "disable", "", 200)
+			post(pausedView, "sharing", "resume", "", 412)
 			post(list(), "sharing", "resume", "", 200)
 			view(`"messagingPaused":false`)
 		})
