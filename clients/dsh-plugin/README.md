@@ -49,7 +49,7 @@ acceptance is recorded separately from these automated regressions.
 ## Library
 
 ```js
-import initialize, { enrollEmergency, createManaged } from 'auriga-dsh/library';
+import initialize, { enrollEmergency } from 'auriga-dsh/library';
 
 const { create } = initialize({ AURIGA_MODE: 'standalone' });
 const runtime = await create({
@@ -66,15 +66,9 @@ const runtime = await create({
 });
 ```
 
-Managed runtime (tests / hosts):
-
-```js
-const managed = await createManaged({
-  env: process.env,
-  startHeartbeat: false,
-});
-managed.apply(ctx); // Cordis-like host
-```
+Cloud Linux DSH instances run the independent `cloud` entry built from
+`deploy/compose/real-dsh/` and connect via platform-issued entry tickets
+(the legacy `createManaged` host runtime has been retired).
 
 Cordis bundle row: `auriga-dsh` (the root export is `src/plugin.js`). The explicit Node-only `auriga-dsh/plugin` export remains available; library callers use `auriga-dsh/library`. Browser panel shell: `auriga-dsh/client`. DSH's browser collector discovers package-root rows, so a bundle row naming only the `/plugin` subpath does not register the browser entry.
 
