@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
-import { createApiClient, createIamApi, isApiError } from '@auriga/shared';
+import {
+  BrandMark,
+  createApiClient,
+  createIamApi,
+  isApiError,
+} from '@auriga/shared';
 import { useI18n } from 'vue-i18n';
 import { portalMessages } from '../portal-messages';
 import { requirePortalSession } from '../portal-session';
@@ -33,12 +38,96 @@ onMounted(load);
 <template>
   <HomeView v-if="state === 'member'" />
   <LandingView v-else-if="state === 'guest'" />
-  <section v-else class="entry-status" role="status">
-    <template v-if="state === 'loading'">{{ t('entryLoading') }}</template>
-    <template v-else
-      >{{ t('entryError')
-      }}<button @click="load">{{ globalT('login.retry') }}</button
-      ><a href="/login">{{ globalT('login.title') }}</a></template
-    >
+  <section v-else class="entry-status auriga-glass" role="status">
+    <BrandMark :size="36" class="entry-mark" />
+    <template v-if="state === 'loading'">
+      <span class="entry-spinner" aria-hidden="true" />
+      <p class="entry-message">{{ t('entryLoading') }}</p>
+    </template>
+    <template v-else>
+      <p class="entry-message">{{ t('entryError') }}</p>
+      <div class="entry-actions">
+        <button type="button" class="entry-retry" @click="load">
+          {{ globalT('login.retry') }}
+        </button>
+        <a class="entry-login" href="/login">{{ globalT('login.title') }}</a>
+      </div>
+    </template>
   </section>
 </template>
+
+<style scoped>
+.entry-status {
+  width: min(360px, calc(100% - 2rem));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 1rem;
+  padding: 2rem 1.75rem;
+}
+.entry-mark {
+  color: #9cc0dc;
+}
+.entry-spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--auriga-border-strong);
+  border-top-color: var(--auriga-accent-line);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.entry-message {
+  margin: 0;
+  font-size: var(--auriga-font-md);
+  color: var(--auriga-muted);
+  line-height: 1.6;
+}
+.entry-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  margin-top: 0.25rem;
+}
+.entry-retry,
+.entry-login {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 9px;
+  font: inherit;
+  font-size: var(--auriga-font-sm);
+  font-weight: 550;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    filter 0.16s ease,
+    border-color 0.16s ease,
+    background-color 0.16s ease;
+}
+.entry-retry {
+  border: 1px solid rgba(130, 185, 224, 0.28);
+  background: linear-gradient(180deg, #357ab0 0%, #2a6595 100%);
+  color: #f4f9fd;
+}
+.entry-retry:hover {
+  filter: brightness(1.08);
+}
+.entry-login {
+  border: 1px solid var(--auriga-border-strong);
+  background: var(--auriga-field-bg);
+  color: var(--auriga-text);
+}
+.entry-login:hover {
+  border-color: var(--auriga-accent-line);
+  background: var(--auriga-field-hover);
+}
+</style>
