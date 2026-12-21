@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,32 +89,32 @@ func registerDSHEdge(o dshOptions, pinned string) error {
 			return err
 		}
 	} else {
-		for _, candidate := range []string{
-			filepath.Join(config, "tls", "ca.pem"),
-			filepath.Join(materials, "ca.pem"),
-		} {
-			cf, err := os.OpenFile(candidate, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
+		for _, dir := range []string{filepath.Join(config, "tls"), materials} {
+			df, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return errors.New("站点 CA 证书目录无效或为符号链接")
+			}
+			dinfo, statErr := df.Stat()
+			if statErr != nil || !dinfo.IsDir() ||
+				(!dshOwner(dinfo, 0) && !dshOwner(dinfo, 10001)) ||
+				dinfo.Mode().Perm()&0022 != 0 {
+				_ = df.Close()
+				return errors.New("站点 CA 证书目录属主或权限不受保护")
+			}
+			fd, err := syscall.Openat(int(df.Fd()), "ca.pem", syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY|syscall.O_CLOEXEC, 0)
+			_ = df.Close()
 			if err != nil {
 				if os.IsNotExist(err) {
 					continue
 				}
 				return errors.New("无法读取站点 CA 证书文件")
 			}
-			info, statErr := cf.Stat()
-			var rawCA []byte
-			if statErr == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= dshCACertLimit {
-				rawCA, err = io.ReadAll(io.LimitReader(cf, dshCACertLimit+1))
-				if err == nil && int64(len(rawCA)) != info.Size() {
-					err = errors.New("站点 CA 证书文件在读取期间发生变化")
-				}
-			} else {
-				err = errors.New("站点 CA 证书文件无效")
-			}
+			cf := os.NewFile(uintptr(fd), "ca.pem")
+			caCert, err = readDSHCACertFile(cf)
 			_ = cf.Close()
-			if err != nil {
-				return err
-			}
-			caCert, err = normalizeDSHCACert(rawCA)
 			if err != nil {
 				return err
 			}

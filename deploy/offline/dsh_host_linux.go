@@ -24,22 +24,22 @@ func dshOwner(info os.FileInfo, uid int) bool {
 
 // 平台安装器以 10001:10001 发布公开公钥，也允许 root 提供受保护的副本。
 // 逐级相对已打开的目录取文件，禁止跟随链接，避免 FIFO 阻塞读操作。
-func readDSHKeySource(path string) ([]byte, error) {
-	invalid := errors.New("拒绝不受保护的身份公钥路径，请检查常规文件、属主、权限和大小")
+func openProtectedDSHSource(path string, invalid error) (*os.File, error) {
 	f, err := os.Open("/")
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = f.Close() }()
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
 	for i, part := range parts {
 		dir, err := f.Stat()
 		if err != nil {
+			_ = f.Close()
 			return nil, err
 		}
 		uid, err := fileOwnerUID(dir)
 		if err != nil || !dir.IsDir() || uid != 0 && uid != 10001 ||
 			dir.Mode().Perm()&0022 != 0 && (uid != 0 || dir.Mode()&os.ModeSticky == 0) {
+			_ = f.Close()
 			return nil, invalid
 		}
 		flags := syscall.O_RDONLY | syscall.O_CLOEXEC | syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_NOCTTY
@@ -48,11 +48,22 @@ func readDSHKeySource(path string) ([]byte, error) {
 		}
 		fd, err := syscall.Openat(int(f.Fd()), part, flags, 0)
 		if err != nil {
+			_ = f.Close()
 			return nil, invalid
 		}
 		_ = f.Close()
 		f = os.NewFile(uintptr(fd), part)
 	}
+	return f, nil
+}
+
+func readDSHKeySource(path string) ([]byte, error) {
+	invalid := errors.New("拒绝不受保护的身份公钥路径，请检查常规文件、属主、权限和大小")
+	f, err := openProtectedDSHSource(path, invalid)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
 	raw, err := readDSHKeyFile(f, false)
 	if err != nil {
 		return nil, err
@@ -81,24 +92,16 @@ func readDSHKeyFile(f *os.File, installed bool) ([]byte, error) {
 
 func readDSHCACertSource(path string) ([]byte, error) {
 	invalid := errors.New("站点 CA 证书必须是权限受保护的常规公开文件")
-	f, err := os.Open("/")
+	f, err := openProtectedDSHSource(path, invalid)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	for i, part := range parts {
-		flags := syscall.O_RDONLY | syscall.O_CLOEXEC | syscall.O_NOFOLLOW | syscall.O_NONBLOCK | syscall.O_NOCTTY
-		if i < len(parts)-1 {
-			flags |= syscall.O_DIRECTORY
-		}
-		fd, err := syscall.Openat(int(f.Fd()), part, flags, 0)
-		if err != nil {
-			return nil, invalid
-		}
-		_ = f.Close()
-		f = os.NewFile(uintptr(fd), part)
-	}
+	return readDSHCACertFile(f)
+}
+
+func readDSHCACertFile(f *os.File) ([]byte, error) {
+	invalid := errors.New("站点 CA 证书必须是权限受保护的常规公开文件")
 	info, err := f.Stat()
 	if err != nil || info.Mode()&^0644 != 0 || info.Mode()&0400 == 0 ||
 		!dshOwner(info, 0) && !dshOwner(info, 10001) || info.Size() <= 0 || info.Size() > dshCACertLimit {

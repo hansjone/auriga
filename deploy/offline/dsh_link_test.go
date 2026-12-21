@@ -184,6 +184,8 @@ func TestDSHLinkCACertArgsAndNormalize(t *testing.T) {
 	}
 	for name, bad := range map[string][]byte{
 		"empty":       nil,
+		"leading":     append([]byte("garbage\n"), c1...),
+		"between":     append(append(slices.Clone(c1), []byte("garbage\n")...), c2...),
 		"trailing":    append(slices.Clone(c1), []byte("garbage")...),
 		"private-key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{1, 2, 3}}),
 		"bad-der":     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte{1, 2, 3}}),
@@ -192,5 +194,16 @@ func TestDSHLinkCACertArgsAndNormalize(t *testing.T) {
 		if _, err := normalizeDSHCACert(bad); err == nil {
 			t.Errorf("未拒绝非法 CA 证书输入 %s", name)
 		}
+	}
+	// 验证超过 16 KiB 但不超过 64 KiB 的多证书 CA 链（最多 16 张）可被规范化
+	var bundle bytes.Buffer
+	for i := range 16 {
+		bundle.Write(dshTestCACertPEM(t, fmt.Sprintf("site-root-%d-%s", i, strings.Repeat("x", 900))))
+	}
+	if bundle.Len() <= 16<<10 || bundle.Len() > dshCACertLimit {
+		t.Fatalf("测试 CA 链大小应在 (16KiB, 64KiB] 内，实际=%d", bundle.Len())
+	}
+	if gotBundle, err := normalizeDSHCACert(bundle.Bytes()); err != nil || !bytes.Equal(gotBundle, bundle.Bytes()) {
+		t.Fatalf("大于 16KiB 的合法 CA 链规范化失败：%v", err)
 	}
 }

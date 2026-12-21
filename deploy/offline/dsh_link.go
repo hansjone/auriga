@@ -94,6 +94,9 @@ func normalizeDSHCACert(raw []byte) ([]byte, error) {
 		if len(rest) == 0 {
 			break
 		}
+		if !bytes.HasPrefix(rest, []byte("-----BEGIN CERTIFICATE-----")) {
+			return nil, errors.New("站点 CA 证书须为纯净的 X.509 CERTIFICATE PEM 文件")
+		}
 		block, next := pem.Decode(rest)
 		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
 			return nil, errors.New("站点 CA 证书须为纯净的 X.509 CERTIFICATE PEM 文件")
@@ -160,7 +163,7 @@ func dshEdge(private string, keys, caCert []byte) error {
 		}
 	}
 	if hasCA {
-		raw, err := readDSHFile(caTarget, 0644)
+		raw, err := readDSHFileLimit(caTarget, 0644, dshCACertLimit)
 		if err != nil {
 			return err
 		}
