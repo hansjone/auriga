@@ -38,6 +38,8 @@
 
    以应急密码和 TOTP 登录、邀请成员、上传/审核/发布资源，并用固定本现场资源公钥根的桌面包安装资源。默认数据目录 `/srv/auriga/auriga-data`，自定义父目录用 `--data /srv/auriga`。域名用 `--domain example.com`，已有受信代理用 `--proxy /secure/access.json`。也可用发行引导程序直接执行 `sudo ./auriga install --package <tar或首卷> --address 192.0.2.10 --trust-fingerprint "$ISSUER_FP"`。
 
+   需要云端 DSH Agent 时，平台首装完成后按 [README-OFFLINE.md](deploy/offline/README-OFFLINE.md#单独运维云端-dsh-容器) 单独准备独立数据根与已核验的客户端镜像，通过 `auriga dsh deploy` 创建实例并用 `auriga dsh link --data <独立数据根> --site <平台数据根>` 绑定同机平台，再在管理台“运行环境 → Agent”进入维护界面并配置独享或共享授权。平台的安装、升级和停机不会创建、更换或重启独立云端 DSH 容器。
+
 ## 出问题先诊断
 
 `sudo ./auriga doctor` 逐项输出 PASS/FAIL 和修复建议，可直接贴给现场 AI。常见报错的原因和处理见[构建与部署常见报错](docs/site/troubleshooting.zh.md)。健康检查不能替代正常页面登录和资源安装操作。资源公钥根与离线降级私钥导出位置由安装器输出；把资源公钥根送回可信桌面构建机，以 `--resource-trust-json` 固定后再把桌面包拷回。详细说明随安装包的 `README-OFFLINE.md`。
@@ -50,7 +52,7 @@ sudo ./auriga logs
 sudo ./auriga stop
 ```
 
-升级也接受首卷或 `.parts.json`，保留数据和密钥，先冷备份数据目录及已确认归属的 local named volumes，失败回滚。首次安装核准的发行公钥会复制并固定到 root 管理的 state，之后 upgrade/doctor/bundle --install 只接受该发行公钥或已登记站点构建公钥，不接受包内公钥替换。现场构建签名和登记见 MAINTAIN.md。冷备份与升级会停止栈及已确认归属的实例，备份后恢复核心栈，成员实例由成员正常打开。
+升级也接受首卷或 `.parts.json`，保留数据和密钥，先冷备份平台数据目录及已确认归属的 local named volumes，失败回滚。首次安装核准的发行公钥会复制并固定到 root 管理的 state，之后 upgrade/doctor/bundle --install 只接受该发行公钥或已登记站点构建公钥，不接受包内公钥替换。现场构建签名和登记见 MAINTAIN.md。冷备份与升级只停止和恢复平台核心栈，不涵盖独立部署的云端 DSH 数据根；云端 DSH 的备份、指定镜像升级和手动回退由 `auriga dsh` 单独维护。
 
 ## 选择开发套件
 

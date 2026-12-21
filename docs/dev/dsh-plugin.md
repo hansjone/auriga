@@ -27,7 +27,7 @@ Cordis bundle 行使用包根 `auriga-dsh`（根 export 与 `main` 均指向 `sr
 发行准备在插件目录执行 `npm pack`，既有 prepack 构建并打入 UI、Node/browser 源码与补丁。成品 tar 消费者无须仓库源码或 Vite，不执行新的安装构建钩子。安装、enabled/active、Node 路由可达、实际 browser graph/模块可达分别核验；默认只加载尚未配置的界面，不能当登录/真实账号接通。
 
 ```js
-import initialize, { enrollEmergency, createManaged } from 'auriga-dsh/library';
+import initialize, { enrollEmergency } from 'auriga-dsh/library';
 
 const mode = initialize({ AURIGA_MODE: 'standalone' });
 const emergency = enrollEmergency('alice', process.env.EMERGENCY_PASSWORD);
@@ -51,7 +51,9 @@ const runtime = await mode.create({
 });
 ```
 
-## 托管模式（managed）
+## 云端独立客户端（cloud）与历史说明
+
+> 注：原由宿主代理拉起的托管模式（`createManaged` / 节点代理渲染 `cordis.patch.yml`）已随独立云端 DSH 方案下线；现行云端客户端通过 `deploy/compose/real-dsh/` 的 `cloud` 入口独立运行，运维见 `deploy/offline/README-OFFLINE.md#单独运维云端-dsh-容器`。下方保留的模型目录与原生设置接线说明继续适用于当前插件。
 
 模型目录沿 DSH 0.3.0-rc.3 的公开 `settings`、`configEditor`、`llm.discoverModels` 接线。
 插件从平台材料初始化自己的提供商；renderer 不以命令行配置覆盖可编辑模型，旧平台请求头表达式经公开编辑器最小迁移。
