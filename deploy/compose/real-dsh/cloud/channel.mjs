@@ -105,7 +105,7 @@ export function authenticate(
       claims.tid !== site.tenantId ||
       !uuid.test(claims.sub) ||
       !uuid.test(claims.sid) ||
-      !['LEASE', 'SHARED', 'PROXY', 'CATALOG', 'PAUSE', 'RESUME'].includes(
+      !['LEASE', 'SHARED', 'PROXY', 'CATALOG', 'NETWORK', 'PAUSE', 'RESUME'].includes(
         claims.htm,
       ) ||
       !['admin', 'portal'].includes(claims.mtyp) ||
@@ -120,15 +120,16 @@ export function authenticate(
       throw new Error();
     const path = claims.htu.split('/');
     const catalog = claims.htm === 'CATALOG';
+    const network = claims.htm === 'NETWORK';
     const control = claims.htm === 'PAUSE' || claims.htm === 'RESUME';
     if (
-      path.length !== (catalog || control ? 5 : 4) ||
+      path.length !== (catalog || network || control ? 5 : 4) ||
       (claims.htm === 'SHARED' && claims.mtyp !== 'portal') ||
       (control &&
         (claims.mtyp !== 'admin' ||
           !/^(0|[1-9][0-9]{0,15})$/.test(path[4]) ||
           !Number.isSafeInteger(Number(path[4])))) ||
-      (catalog &&
+      ((catalog || network) &&
         ((claims.mtyp !== 'portal' && claims.mtyp !== 'admin') ||
           !hex.test(path[4]))) ||
       path[0] !== '' ||
@@ -147,7 +148,7 @@ export function authenticate(
       session: claims.sid,
       audience: claims.mtyp,
       operation: claims.htm,
-      ...(catalog ? { nonce: path[4] } : {}),
+      ...(catalog || network ? { nonce: path[4] } : {}),
       ...(control ? { accessRevision: Number(path[4]) } : {}),
     };
   } catch {

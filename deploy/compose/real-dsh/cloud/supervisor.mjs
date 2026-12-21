@@ -40,6 +40,7 @@ export function controller(
     grant.socket.destroy();
     for (const stream of grant.streams) stream.destroy();
     for (const stream of grant.catalogStreams) stream.destroy();
+    for (const stream of grant.networkStreams) stream.destroy();
     if (grant.worker?.grant === grant) {
       grant.worker.grant = null;
       if (grant.worker.member) grant.worker.stop();
@@ -76,12 +77,14 @@ export function controller(
       key,
       audience: actor.audience,
       catalog: actor.catalog === true,
+      network: actor.network === true,
       revision: actor.revision,
       socket,
       active: true,
       worker: null,
       streams: new Set(),
       catalogStreams: new Set(),
+      networkStreams: new Set(),
       requests: new Set(),
     };
     grants.set(key, grant);
@@ -221,6 +224,18 @@ export function controller(
           throw new Error('Catalog lease unavailable');
         return grant.worker.catalog.attach(actor.nonce, grant, socket);
       }
+      if (actor.operation === 'NETWORK') {
+        const grant = grants.get(grantID(actor));
+        if (
+          closing ||
+          (actor.audience !== 'portal' && actor.audience !== 'admin') ||
+          !grant?.ready ||
+          !grant.network ||
+          !grant.worker?.network
+        )
+          throw new Error('Network lease unavailable');
+        return grant.worker.network.attach(actor.nonce, grant, socket);
+      }
       return actor.operation === 'LEASE' || actor.operation === 'SHARED'
         ? acquire(actor, socket)
         : proxy(actor, socket);
@@ -255,15 +270,20 @@ export async function supervise(start, { postgres = null } = {}) {
         challenge,
         keys: keys.map((k) => k.x),
         sharing: 'v1',
+        network: 'v1',
         paused: messaging.paused,
         uncertain: messaging.uncertain,
       });
       frames(
         socket,
-        ({ proof, catalog }) => {
+        ({ proof, catalog, network }) => {
           const actor = authenticate(proof, site, challenge, keys);
           actor.catalog =
             catalog === 'v1' &&
+            (actor.operation === 'LEASE' || actor.operation === 'SHARED') &&
+            (actor.audience === 'portal' || actor.audience === 'admin');
+          actor.network =
+            network === 'v1' &&
             (actor.operation === 'LEASE' || actor.operation === 'SHARED') &&
             (actor.audience === 'portal' || actor.audience === 'admin');
           socket.setTimeout(0);

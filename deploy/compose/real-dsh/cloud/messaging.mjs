@@ -71,7 +71,9 @@ export function messagingGuard(
         BigInt(actor.revision) <= BigInt(current.revision)
       )
         return false;
-      return actor.operation !== 'SHARED' || current.paused;
+      // ADR 0026 (1A): multi-user shared workers each get an isolated 1+N
+      // network identity and no longer require pausing the instance network.
+      return true;
     },
     async set(paused, revision, apply) {
       // A delayed resume must never undo a pause for that same revision.

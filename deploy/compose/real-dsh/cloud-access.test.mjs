@@ -142,6 +142,15 @@ test('independent DSH checks the platform proof for this connection, deployment 
   assert.equal(adminCatalog.audience, 'admin');
   assert.equal(adminCatalog.operation, 'CATALOG');
   assert.equal(adminCatalog.nonce, nonce);
+  const netApproved = authenticate(
+    proof({ ...catalog, htm: 'NETWORK' }),
+    site,
+    challenge,
+    keys,
+    501,
+  );
+  assert.equal(netApproved.operation, 'NETWORK');
+  assert.equal(netApproved.nonce, nonce);
   for (const bad of [
     { htm: 'CATALOG' },
     {

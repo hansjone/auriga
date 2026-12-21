@@ -52,20 +52,41 @@ type cloudHello struct {
 	Challenge    string   `json:"challenge"`
 	Keys         []string `json:"keys"`
 	Sharing      string   `json:"sharing"`
+	Network      string   `json:"network"`
 	Paused       *bool    `json:"paused"`
 	Uncertain    *bool    `json:"uncertain"`
 }
 
 type cloudProbe struct {
-	ready, capable, paused, uncertain bool
+	ready, capable, networkCapable, paused, uncertain bool
 }
 
 func (p cloudProbe) available(audience string, shared bool) bool {
-	return p.ready && (audience == "admin" || !p.uncertain && (!shared || p.capable && p.paused))
+	if !p.ready {
+		return false
+	}
+	if audience == "admin" {
+		return true
+	}
+	if p.uncertain {
+		return false
+	}
+	if !shared {
+		return true
+	}
+	// New images declaring network:"v1" use isolated 1+N URLs and do not require
+	// pausing the instance network; legacy sharing images still require paused.
+	return p.capable && (p.networkCapable || p.paused)
 }
 
 func (h *cloudHello) probe() cloudProbe {
-	return cloudProbe{ready: true, capable: h.Sharing == "v1" && h.Paused != nil && h.Uncertain != nil, paused: h.Paused != nil && *h.Paused, uncertain: h.Uncertain != nil && *h.Uncertain}
+	return cloudProbe{
+		ready:          true,
+		capable:        h.Sharing == "v1" && h.Paused != nil && h.Uncertain != nil,
+		networkCapable: h.Network == "v1",
+		paused:         h.Paused != nil && *h.Paused,
+		uncertain:      h.Uncertain != nil && *h.Uncertain,
+	}
 }
 
 func readCloudLine(r *bufio.Reader, value any) error {
@@ -138,7 +159,7 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 		if b.cloud.audience != "admin" || err != nil || strconv.FormatUint(n, 10) != extra {
 			return nil, nil, nil, errCloudDenied
 		}
-	case op == "CATALOG":
+	case op == "CATALOG" || op == "NETWORK":
 		if (b.cloud.audience != "portal" && b.cloud.audience != "admin") || !cloudHash.MatchString(extra) {
 			return nil, nil, nil, errCloudDenied
 		}
@@ -171,7 +192,7 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 		revision = 0
 	}
 	path := fmt.Sprintf("/%s/%s/%d", hello.Challenge, b.InstanceID, revision)
-	if op == "CATALOG" || control {
+	if op == "CATALOG" || op == "NETWORK" || control {
 		path += "/" + extra
 	}
 	proof, err := c.gw.Signer.Sign(IdentityClaims{Iss: "auriga-edge", Aud: "cloud/" + a.InstanceID + "/" + a.DeploymentID,
@@ -185,6 +206,9 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 	// must not send unsupported messages down the session control stream.
 	if lease && (b.cloud.audience == "portal" || b.cloud.audience == "admin") && c.gw.resourceURL != nil {
 		frame["catalog"] = "v1"
+	}
+	if lease && (b.cloud.audience == "portal" || b.cloud.audience == "admin") && c.gw.cloudNetworkReady() {
+		frame["network"] = "v1"
 	}
 	if json.NewEncoder(conn).Encode(frame) != nil {
 		return nil, nil, nil, errCloudUnavailable
@@ -283,16 +307,19 @@ func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *Inst
 		defer lease.stop()
 		defer forget()
 		catalog := make(chan struct{}, 8)
+		networkHTTP := make(chan struct{}, 8)
+		networkWS := make(chan struct{}, 2)
 		for {
 			var req struct {
 				Request string `json:"request"`
 				Catalog string `json:"catalog"`
+				Network string `json:"network"`
 			}
 			if readCloudLine(reader, &req) != nil || (b.cloud.audience != "portal" && b.cloud.audience != "admin") {
 				return
 			}
 			if req.Catalog != "" {
-				if req.Request != "" || !cloudHash.MatchString(req.Catalog) || c.gw.resourceURL == nil {
+				if req.Request != "" || req.Network != "" || !cloudHash.MatchString(req.Catalog) || c.gw.resourceURL == nil {
 					return
 				}
 				select {
@@ -303,6 +330,19 @@ func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *Inst
 					}()
 				default:
 					// Do not stall task identity requests behind a download.
+				}
+				continue
+			}
+			if req.Network != "" {
+				if req.Request != "" || !cloudHash.MatchString(req.Network) || !c.gw.cloudNetworkReady() {
+					return
+				}
+				select {
+				case networkHTTP <- struct{}{}:
+					go func() {
+						c.serveNetwork(lease.ctx, b, a, req.Network, func() { <-networkHTTP }, networkWS)
+					}()
+				default:
 				}
 				continue
 			}
