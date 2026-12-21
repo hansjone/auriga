@@ -42,8 +42,10 @@ class PlatformCloudDshConfigurationTest {
               assertEquals(
                   List.of(
                       "CheckAccess",
+                      "IssueCloudNetworkSubmitToken",
                       "ListAccess",
                       "PrepareCloudNetworkTicket",
+                      "ReadCloudNetworkConfig",
                       "RegisterCloudNetworkNode",
                       "SetAccess",
                       "SetSharing",

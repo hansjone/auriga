@@ -99,6 +99,37 @@ func (c *cloudMock) TaskIdentity(_ context.Context, r *wv.TaskIdentityRequest, _
 	return &wv.TaskIdentityResponse{State: iamv1.SharedEnterpriseCredentialState_SHARED_ENTERPRISE_CREDENTIAL_STATE_AVAILABLE, EmpNo: "0007", Token: "test-material", ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil
 }
 
+func (c *cloudMock) ReadCloudNetworkConfig(_ context.Context, r *wv.ReadCloudNetworkConfigRequest, _ ...grpc.CallOption) (*wv.ReadCloudNetworkConfigResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.blocked {
+		return nil, status.Error(codes.PermissionDenied, "")
+	}
+	g := c.project(r.Actor, c.rows[r.Target.DeploymentId])
+	if g == nil || r.Revision != g.GetRevision() {
+		return nil, status.Error(codes.NotFound, "")
+	}
+	return &wv.ReadCloudNetworkConfigResponse{
+		NetworkConfigJson: []byte(`{"schemaVersion":1,"tenant":"` + r.Actor.TenantId + `","device":"` + r.CloudDeviceId + `","platformOrigin":"https://portal.example.com","network":{"realm":"9223372036854775810","wssUrl":"wss://portal.example.com/net/v1/ws","roots":[]}}`),
+	}, nil
+}
+
+func (c *cloudMock) IssueCloudNetworkSubmitToken(_ context.Context, r *wv.IssueCloudNetworkSubmitTokenRequest, _ ...grpc.CallOption) (*wv.IssueCloudNetworkSubmitTokenResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.blocked {
+		return nil, status.Error(codes.PermissionDenied, "")
+	}
+	g := c.project(r.Actor, c.rows[r.Target.DeploymentId])
+	if g == nil || r.Revision != g.GetRevision() {
+		return nil, status.Error(codes.NotFound, "")
+	}
+	return &wv.IssueCloudNetworkSubmitTokenResponse{
+		AccessToken: "cloud-device-submit-jwt",
+		ExpiresAt:   timestamppb.New(time.Now().UTC().Add(60 * time.Second)),
+	}, nil
+}
+
 func (c *cloudMock) RegisterCloudNetworkNode(_ context.Context, r *wv.RegisterCloudNetworkNodeRequest, _ ...grpc.CallOption) (*wv.RegisterCloudNetworkNodeResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

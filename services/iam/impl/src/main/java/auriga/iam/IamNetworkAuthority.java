@@ -235,6 +235,28 @@ public final class IamNetworkAuthority implements NetworkAuthority {
   }
 
   /**
+   * Read-only cloud DSH 1+N configuration scope (ADR 0026). Does not allocate a node, mutate
+   * database tables, bump policyRevision, or emit registration audit logs.
+   */
+  DeviceNetworkScope cloudConfigurationScope(String cloudDeviceId) {
+    store.requireTransactionReleased();
+    if (TenantContext.PLATFORM_TENANT.equals(TenantContext.require())) return denied();
+    if (!validUuid(cloudDeviceId)) return denied();
+    return store.tx(
+        () -> {
+          enabled();
+          var realms =
+              jdbc.queryForList(
+                  "SELECT realm::text FROM iam.network_realm WHERE tenant_id=?",
+                  String.class,
+                  TenantContext.require());
+          if (realms.isEmpty()) throw new AurigaException(CommonErrors.NOT_FOUND);
+          return new DeviceNetworkScope(
+              TenantContext.require().toString(), cloudDeviceId, realms.getFirst());
+        });
+  }
+
+  /**
    * Controlled cloud DSH 1+N node registration (ADR 0026). Called only after Edge + IAM
    * CloudDshAuthorization verified the active browser session and grant revision.
    */
@@ -246,6 +268,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         || !validUuid(cloudDeviceId)
         || sessionExpiry == null
         || !clock.instant().isBefore(sessionExpiry)) return denied();
+    limitCloud(accountId, cloudDeviceId);
     String reserved =
         store.isolated(
             TenantContext.require(),
@@ -325,6 +348,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         || !servers.contains(audience)
         || sessionExpiry == null
         || !clock.instant().isBefore(sessionExpiry)) return denied();
+    limitCloud(accountId, cloudDeviceId);
     return transaction(
         () -> {
           enabled();
@@ -395,6 +419,61 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         });
   }
 
+  /**
+   * Issues a short-lived (<=60s) device access JWT strictly scoped to auriga.connect so Edge can
+   * authenticate POST /api/ai/v1/network/submit to ai-gateway for this verified cloud node.
+   */
+  TokenService.IssuedToken issueCloudSubmitToken(
+      String accountId, String cloudDeviceId, Instant sessionExpiry, TokenService tokens) {
+    store.requireTransactionReleased();
+    if (tokens == null
+        || TenantContext.PLATFORM_TENANT.equals(TenantContext.require())
+        || !validUuid(accountId)
+        || !validUuid(cloudDeviceId)
+        || sessionExpiry == null
+        || !clock.instant().isBefore(sessionExpiry)) return denied();
+    limitCloud(accountId, cloudDeviceId);
+    return TokenService.withSigningKey(
+        tokens,
+        () ->
+            transaction(
+                () -> {
+                  enabled();
+                  Node node = nodeByDevice(cloudDeviceId);
+                  if (node == null || node.revoked() || !node.account().equals(accountId))
+                    return denied();
+                  var current =
+                      require(
+                          devices.credential(
+                              TenantContext.require().toString(), node.account(), node.device()));
+                  Instant notAfter =
+                      min(clock.instant().plusSeconds(60), min(sessionExpiry, current.expiresAt()));
+                  if (!clock.instant().isBefore(notAfter)) return denied();
+                  return tokens.issueAccess(
+                      TenantContext.require(),
+                      accountId,
+                      "auriga",
+                      "device",
+                      "device",
+                      null,
+                      UUID.fromString(cloudDeviceId),
+                      clock.instant(),
+                      null,
+                      "auriga.connect",
+                      null,
+                      null,
+                      notAfter);
+                }));
+  }
+
+  private void limitCloud(String accountId, String cloudDeviceId) {
+    store.requireTransactionReleased();
+    var now = clock.instant();
+    store.limit("network-client:tenant", now, 3000);
+    store.limit("network-client:account:" + accountId, now, 120);
+    store.limit("network-client:device:" + cloudDeviceId, now, 30);
+  }
+
   private void ensureCloudBackingDevice(
       String accountId, String cloudDeviceId, Instant sessionExpiry) {
     ObjectNode account = store.get("account", accountId, false);
@@ -404,18 +483,32 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     Instant targetExpiry = min(sessionExpiry, maxExpiry);
     if (!now.isBefore(targetExpiry)) deny();
     String tenant = TenantContext.require().toString();
-    ObjectNode existingDevice = store.get("device", cloudDeviceId, true);
-    if (existingDevice != null) {
-      if (!"cloud_dsh".equals(existingDevice.path("kind").asString())
+    // Follow the system-wide lock order (session first, device second) to prevent AB-BA deadlocks
+    // with DeviceAccessAuthority.credential / resolveConnection.
+    ObjectNode initialDevice = store.get("device", cloudDeviceId, false);
+    if (initialDevice != null) {
+      String initialSid = initialDevice.path("sessionId").asString();
+      ObjectNode existingSession =
+          initialSid.isEmpty() ? null : store.byId("session", initialSid, true);
+      ObjectNode existingDevice = store.get("device", cloudDeviceId, true);
+      if (existingDevice == null
+          || !"cloud_dsh".equals(existingDevice.path("kind").asString())
           || existingDevice.path("revoked").asBoolean()) deny();
-      String sid = existingDevice.path("sessionId").asString();
-      ObjectNode existingSession = sid.isEmpty() ? null : store.byId("session", sid, true);
-      if (existingSession == null
-          || existingSession.path("revoked").asBoolean()
-          || !"cloud_dsh".equals(existingSession.path("kind").asString())) {
+      if (!initialSid.equals(existingDevice.path("sessionId").asString()))
+        throw new AurigaException(CommonErrors.UNAVAILABLE);
+      String sid = initialSid;
+      boolean rotateSession =
+          existingSession == null
+              || existingSession.path("revoked").asBoolean()
+              || !"cloud_dsh".equals(existingSession.path("kind").asString())
+              || !accountId.equals(existingSession.path("accountId").asString());
+      if (rotateSession) {
+        if (existingSession != null && !existingSession.path("revoked").asBoolean()) {
+          existingSession.put("revoked", true);
+          store.save("session", existingSession);
+        }
         sid = createCloudBackingSession(tenant, accountId, targetExpiry);
       } else {
-        existingSession.put("accountId", accountId);
         existingSession.put("expiresAt", targetExpiry.toString());
         existingSession.put("idleExpiresAt", targetExpiry.toString());
         store.save("session", existingSession);

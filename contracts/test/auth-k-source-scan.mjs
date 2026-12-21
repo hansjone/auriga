@@ -94,10 +94,12 @@ function checkCloudNetwork(files, channels) {
     channel?.channel !== 'cloud-network-socket' ||
     channel.transports.join(',') !==
       'import:node:http,import:node:net,import:ws,new:WebSocket' ||
+    channel.routePatterns.join(',') !==
+      '^/api/iam/v1/network/(?:config|systems|register|tickets)$,^/api/iam/v1/network/systems\\?$,^/api/collab/v2/network/(?:keys|keys/announcement|bootstrap/controls|controls/receipts)$,^/api/ai/v1/network/submit$' ||
     createHash('sha256')
       .update(source.replaceAll('\r\n', '\n'))
       .digest('hex') !==
-      '7ee10f8c956b7e2f732cf573d9e89a1ebc962ce193eb3b9a5519ebaf2e65aa43'
+      'e3c2d1d338249ce7efb75dad359d894b326d7cbb46f267f265a95333237b99fe'
   )
     throw new Error('invalid cloud network socket adapter');
 }

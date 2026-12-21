@@ -486,17 +486,6 @@ export async function apply(ctx, config) {
           retryTimer = undefined;
         };
         let ownedCloudNetwork;
-        if (cloudNet) {
-          ownedCloudNetwork = createNetworkLifecycle({
-            directory: join(profile.dir, 'auriga-connect', 'network'),
-            ctx: connectCtx,
-            defaultProvider: createCloudNetworkProvider(cloudNet),
-            getAccess: async () => '',
-            authorizeLocal: async () => true,
-          });
-          cloudNetwork = ownedCloudNetwork;
-          ownedCloudNetwork.login();
-        }
         connectCtx.effect(
           () => () => {
             disposed = true;
@@ -512,6 +501,17 @@ export async function apply(ctx, config) {
           },
           'auriga-dsh: injected local runtime',
         );
+        if (cloudNet && active()) {
+          ownedCloudNetwork = createNetworkLifecycle({
+            directory: join(profile.dir, 'auriga-connect', 'cloud-network'),
+            ctx: connectCtx,
+            defaultProvider: createCloudNetworkProvider(cloudNet),
+            getAccess: async () => '',
+            authorizeLocal: async () => true,
+          });
+          cloudNetwork = ownedCloudNetwork;
+          ownedCloudNetwork.login();
+        }
         const store = await loading;
         if (!store || !active()) return;
         const invalidate = async (origin) => {

@@ -172,15 +172,29 @@ function httpFailure(status, body) {
 function createCloudWsSocketFactory(socketPath) {
   return (url) => {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'wss:' || parsed.pathname !== '/net/v1/ws')
+    if (
+      parsed.protocol !== 'wss:' ||
+      parsed.pathname !== '/net/v1/ws' ||
+      parsed.username ||
+      parsed.password ||
+      parsed.search ||
+      parsed.hash
+    )
       throw new Error('Invalid cloud WSS endpoint');
     const agent = new Agent({ keepAlive: false });
     agent.createConnection = () => createConnection(socketPath);
+    let destroyed = false;
+    const cleanup = () => {
+      if (destroyed) return;
+      destroyed = true;
+      agent.destroy();
+    };
     const ws = new WebSocket('ws://127.0.0.1/net/v1/ws', {
       agent,
       headers: { traceparent: newTraceparent() },
     });
-    ws.once('close', () => agent.destroy());
+    ws.once('close', cleanup);
+    ws.once('error', cleanup);
     return ws;
   };
 }
@@ -333,11 +347,7 @@ export function createCloudNetworkProvider(config) {
             socketPath,
             'POST',
             '/api/collab/v2/network/controls/receipts',
-            {
-              receiptWire: Buffer.from(JSON.stringify(receipt)).toString(
-                'base64',
-              ),
-            },
+            receipt,
             sig,
           );
           if (res.status < 200 || res.status >= 300)

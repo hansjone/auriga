@@ -194,7 +194,36 @@ func (c *cloudBridge) serveNetwork(parent context.Context, b *InstBinding, a clo
 		catalogStatus(conn, 403)
 		return
 	}
-	rewriteOutboundAPI(out, "127.0.0.1", s.AccessToken, newRequestID(), ensureTraceparent(out))
+	bearer := s.AccessToken
+	if in.Method == http.MethodPost && in.URL.Path == "/api/ai/v1/network/submit" {
+		if g.Cloud == nil {
+			catalogStatus(conn, 503)
+			return
+		}
+		rpcCtx, cancelRPC, err := g.Cloud.rpc(ctx, s)
+		if err != nil {
+			code, _ := cloudStatus(err)
+			catalogStatus(conn, code)
+			return
+		}
+		tokResp, err := g.Cloud.authority.IssueCloudNetworkSubmitToken(rpcCtx, &workspacev1.IssueCloudNetworkSubmitTokenRequest{
+			Actor:         cloudActor(s),
+			Target:        a.target(),
+			Revision:      b.cloud.revision,
+			CloudDeviceId: cloudNetworkDevice(a, cloudNetworkScope(b)),
+		})
+		cancelRPC()
+		if err != nil || tokResp.GetAccessToken() == "" {
+			code, _ := cloudStatus(err)
+			if err == nil {
+				code = 503
+			}
+			catalogStatus(conn, code)
+			return
+		}
+		bearer = tokResp.GetAccessToken()
+	}
+	rewriteOutboundAPI(out, "127.0.0.1", bearer, newRequestID(), ensureTraceparent(out))
 	response, err := transport.RoundTrip(out)
 	if err != nil {
 		catalogStatus(conn, 503)
@@ -305,7 +334,7 @@ func (c *cloudBridge) serveNetworkIAMRPC(ctx context.Context, conn net.Conn, in 
 	deviceID := cloudNetworkDevice(a, cloudNetworkScope(b))
 	switch in.URL.Path {
 	case "/api/iam/v1/network/config":
-		resp, err := g.Cloud.authority.RegisterCloudNetworkNode(rpcCtx, &workspacev1.RegisterCloudNetworkNodeRequest{
+		resp, err := g.Cloud.authority.ReadCloudNetworkConfig(rpcCtx, &workspacev1.ReadCloudNetworkConfigRequest{
 			Actor:         cloudActor(s),
 			Target:        a.target(),
 			Revision:      b.cloud.revision,

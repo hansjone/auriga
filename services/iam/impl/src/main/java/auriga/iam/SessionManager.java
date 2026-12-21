@@ -182,7 +182,16 @@ public final class SessionManager implements Sessions {
     cache(row);
   }
 
+  private static boolean hasCookieHash(ObjectNode row) {
+    return row != null && !row.path("cookieHash").asString("").isEmpty();
+  }
+
+  static boolean cloudBackingSession(ObjectNode row) {
+    return row != null && "cloud_dsh".equals(row.path("kind").asString());
+  }
+
   private void cache(ObjectNode row) {
+    if (!hasCookieHash(row)) return;
     ObjectNode value = Json.object();
     for (String f :
         List.of(
@@ -227,7 +236,7 @@ public final class SessionManager implements Sessions {
       row.remove("adminCsrfTokens");
       store.save("session", row);
     }
-    kv.delete(row.path("cookieHash").asString());
+    if (hasCookieHash(row)) kv.delete(row.path("cookieHash").asString());
   }
 
   // Retired instance sessions cannot be treated as member sessions.
@@ -239,7 +248,11 @@ public final class SessionManager implements Sessions {
 
   public List<ObjectNode> userSessions(String account) {
     return store.all("session").stream()
-        .filter(row -> account.equals(row.path("accountId").asString()) && userSession(row))
+        .filter(
+            row ->
+                account.equals(row.path("accountId").asString())
+                    && userSession(row)
+                    && !cloudBackingSession(row))
         .toList();
   }
 
@@ -328,9 +341,10 @@ public final class SessionManager implements Sessions {
     store.tx(
         () -> {
           for (ObjectNode candidate : store.all("session"))
-            if (candidate.path("accountId").asString().equals(accountId)) {
+            if (candidate.path("accountId").asString().equals(accountId)
+                && !cloudBackingSession(candidate)) {
               ObjectNode row = store.byId("session", candidate.path("id").asString(), true);
-              if (!valid(row)) continue;
+              if (!valid(row) || cloudBackingSession(row)) continue;
               row.put("accessTokenExpiresAt", Instant.EPOCH.toString());
               store.save("session", row);
               cache(row);
@@ -353,7 +367,7 @@ public final class SessionManager implements Sessions {
     row = locked;
     if (row.path("revoked").asBoolean()) {
       // A previous response can fail after commit. Retrying must confirm its durable tombstone.
-      kv.delete(row.path("cookieHash").asString());
+      if (hasCookieHash(row)) kv.delete(row.path("cookieHash").asString());
       return;
     }
     var observed =
@@ -367,7 +381,7 @@ public final class SessionManager implements Sessions {
       row.remove("uacRecoveryProbeAt");
       row.remove("adminCsrfTokens");
       store.save("session", row);
-      kv.delete(row.path("cookieHash").asString());
+      if (hasCookieHash(row)) kv.delete(row.path("cookieHash").asString());
       if (row.has("uacSessionBinding")) {
         String source = row.path("sessionId").asString();
         for (ObjectNode device : store.matching("device", "sessionId", source))

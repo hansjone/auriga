@@ -60,7 +60,8 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 	}
 	g.iamURL, _ = url.Parse("https://iam.invalid")
 	g.collabURL, _ = url.Parse("https://collab.invalid")
-	var iamCalls, collabCalls atomic.Int32
+	g.networkSubmitURL, _ = url.Parse("https://submit.invalid")
+	var iamCalls, collabCalls, submitCalls atomic.Int32
 	g.IAMTransport = catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		iamCalls.Add(1)
 		if r.Header.Get("Authorization") != "Bearer test-access" {
@@ -71,6 +72,13 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 	g.APITransports = map[*url.URL]http.RoundTripper{
 		g.collabURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 			collabCalls.Add(1)
+			return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+		}),
+		g.networkSubmitURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+			submitCalls.Add(1)
+			if r.Header.Get("Authorization") != "Bearer cloud-device-submit-jwt" {
+				t.Errorf("expected cloud-device submit JWT, got %q", r.Header.Get("Authorization"))
+			}
 			return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 		}),
 	}
@@ -135,12 +143,15 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 	if code, _ := run("POST /api/collab/v2/network/controls/receipts HTTP/1.1\r\nHost: local\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\n{}"); code != 400 {
 		t.Fatalf("expected 400 on non-json content-type, got %d", code)
 	}
+	if code, _ := run("POST /api/ai/v1/network/submit HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"); code != 200 {
+		t.Fatalf("expected 200 on network submit with cloud-device JWT, got %d", code)
+	}
 	// Disallowed path must be rejected with 403.
 	if code, _ := run("GET /api/admin/v1/secret HTTP/1.1\r\nHost: local\r\n\r\n"); code != 403 {
 		t.Fatalf("expected 403 on disallowed path, got %d", code)
 	}
-	if iamCalls.Load() != 1 || collabCalls.Load() != 1 {
-		t.Fatalf("unexpected upstream call counts iam=%d collab=%d", iamCalls.Load(), collabCalls.Load())
+	if iamCalls.Load() != 1 || collabCalls.Load() != 1 || submitCalls.Load() != 1 {
+		t.Fatalf("unexpected upstream call counts iam=%d collab=%d submit=%d", iamCalls.Load(), collabCalls.Load(), submitCalls.Load())
 	}
 }
 

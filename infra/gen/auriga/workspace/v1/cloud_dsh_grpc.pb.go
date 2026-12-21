@@ -19,13 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CloudDshService_ListAccess_FullMethodName                = "/auriga.workspace.v1.CloudDshService/ListAccess"
-	CloudDshService_CheckAccess_FullMethodName               = "/auriga.workspace.v1.CloudDshService/CheckAccess"
-	CloudDshService_SetAccess_FullMethodName                 = "/auriga.workspace.v1.CloudDshService/SetAccess"
-	CloudDshService_SetSharing_FullMethodName                = "/auriga.workspace.v1.CloudDshService/SetSharing"
-	CloudDshService_TaskIdentity_FullMethodName              = "/auriga.workspace.v1.CloudDshService/TaskIdentity"
-	CloudDshService_RegisterCloudNetworkNode_FullMethodName  = "/auriga.workspace.v1.CloudDshService/RegisterCloudNetworkNode"
-	CloudDshService_PrepareCloudNetworkTicket_FullMethodName = "/auriga.workspace.v1.CloudDshService/PrepareCloudNetworkTicket"
+	CloudDshService_ListAccess_FullMethodName                   = "/auriga.workspace.v1.CloudDshService/ListAccess"
+	CloudDshService_CheckAccess_FullMethodName                  = "/auriga.workspace.v1.CloudDshService/CheckAccess"
+	CloudDshService_SetAccess_FullMethodName                    = "/auriga.workspace.v1.CloudDshService/SetAccess"
+	CloudDshService_SetSharing_FullMethodName                   = "/auriga.workspace.v1.CloudDshService/SetSharing"
+	CloudDshService_TaskIdentity_FullMethodName                 = "/auriga.workspace.v1.CloudDshService/TaskIdentity"
+	CloudDshService_ReadCloudNetworkConfig_FullMethodName       = "/auriga.workspace.v1.CloudDshService/ReadCloudNetworkConfig"
+	CloudDshService_RegisterCloudNetworkNode_FullMethodName     = "/auriga.workspace.v1.CloudDshService/RegisterCloudNetworkNode"
+	CloudDshService_PrepareCloudNetworkTicket_FullMethodName    = "/auriga.workspace.v1.CloudDshService/PrepareCloudNetworkTicket"
+	CloudDshService_IssueCloudNetworkSubmitToken_FullMethodName = "/auriga.workspace.v1.CloudDshService/IssueCloudNetworkSubmitToken"
 )
 
 // CloudDshServiceClient is the client API for CloudDshService service.
@@ -53,15 +55,24 @@ type CloudDshServiceClient interface {
 	// Portal only, for the exact active grant revision. No credential fallback
 	// on a stale grant, invalid session, invalid UAC binding or provider error.
 	TaskIdentity(ctx context.Context, in *TaskIdentityRequest, opts ...grpc.CallOption) (*TaskIdentityResponse, error)
+	// Cloud 1+N message network (ADR 0026): read-only public installation network
+	// configuration for the verified cloud actor, grant revision and derived
+	// cloud_device_id. Performs no node allocation or database writes.
+	ReadCloudNetworkConfig(ctx context.Context, in *ReadCloudNetworkConfigRequest, opts ...grpc.CallOption) (*ReadCloudNetworkConfigResponse, error)
 	// Cloud 1+N message network (ADR 0026): Edge derives cloud_device_id from
 	// (tenant, instance, deployment, scope) and passes the verified active
 	// CloudActor, CloudTarget and grant revision. IAM verifies the live session
 	// and grant, maintains a non-login cloud backing device/session pair, and
-	// allocates or returns the stable node identity and public network config.
+	// allocates or returns the stable node identity.
 	RegisterCloudNetworkNode(ctx context.Context, in *RegisterCloudNetworkNodeRequest, opts ...grpc.CallOption) (*RegisterCloudNetworkNodeResponse, error)
 	// Issues a short-lived NATS-over-WSS connection ticket for an already
 	// registered cloud node. Audience is fixed by IAM server configuration.
 	PrepareCloudNetworkTicket(ctx context.Context, in *PrepareCloudNetworkTicketRequest, opts ...grpc.CallOption) (*PrepareCloudNetworkTicketResponse, error)
+	// Issues a short-lived (<=60s) device access JWT strictly scoped to
+	// auriga.connect for Edge to authenticate POST /api/ai/v1/network/submit to
+	// ai-gateway on behalf of the verified cloud_device_id. Never exposed to the
+	// container or browser.
+	IssueCloudNetworkSubmitToken(ctx context.Context, in *IssueCloudNetworkSubmitTokenRequest, opts ...grpc.CallOption) (*IssueCloudNetworkSubmitTokenResponse, error)
 }
 
 type cloudDshServiceClient struct {
@@ -122,6 +133,16 @@ func (c *cloudDshServiceClient) TaskIdentity(ctx context.Context, in *TaskIdenti
 	return out, nil
 }
 
+func (c *cloudDshServiceClient) ReadCloudNetworkConfig(ctx context.Context, in *ReadCloudNetworkConfigRequest, opts ...grpc.CallOption) (*ReadCloudNetworkConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadCloudNetworkConfigResponse)
+	err := c.cc.Invoke(ctx, CloudDshService_ReadCloudNetworkConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *cloudDshServiceClient) RegisterCloudNetworkNode(ctx context.Context, in *RegisterCloudNetworkNodeRequest, opts ...grpc.CallOption) (*RegisterCloudNetworkNodeResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RegisterCloudNetworkNodeResponse)
@@ -136,6 +157,16 @@ func (c *cloudDshServiceClient) PrepareCloudNetworkTicket(ctx context.Context, i
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PrepareCloudNetworkTicketResponse)
 	err := c.cc.Invoke(ctx, CloudDshService_PrepareCloudNetworkTicket_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *cloudDshServiceClient) IssueCloudNetworkSubmitToken(ctx context.Context, in *IssueCloudNetworkSubmitTokenRequest, opts ...grpc.CallOption) (*IssueCloudNetworkSubmitTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(IssueCloudNetworkSubmitTokenResponse)
+	err := c.cc.Invoke(ctx, CloudDshService_IssueCloudNetworkSubmitToken_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,15 +198,24 @@ type CloudDshServiceServer interface {
 	// Portal only, for the exact active grant revision. No credential fallback
 	// on a stale grant, invalid session, invalid UAC binding or provider error.
 	TaskIdentity(context.Context, *TaskIdentityRequest) (*TaskIdentityResponse, error)
+	// Cloud 1+N message network (ADR 0026): read-only public installation network
+	// configuration for the verified cloud actor, grant revision and derived
+	// cloud_device_id. Performs no node allocation or database writes.
+	ReadCloudNetworkConfig(context.Context, *ReadCloudNetworkConfigRequest) (*ReadCloudNetworkConfigResponse, error)
 	// Cloud 1+N message network (ADR 0026): Edge derives cloud_device_id from
 	// (tenant, instance, deployment, scope) and passes the verified active
 	// CloudActor, CloudTarget and grant revision. IAM verifies the live session
 	// and grant, maintains a non-login cloud backing device/session pair, and
-	// allocates or returns the stable node identity and public network config.
+	// allocates or returns the stable node identity.
 	RegisterCloudNetworkNode(context.Context, *RegisterCloudNetworkNodeRequest) (*RegisterCloudNetworkNodeResponse, error)
 	// Issues a short-lived NATS-over-WSS connection ticket for an already
 	// registered cloud node. Audience is fixed by IAM server configuration.
 	PrepareCloudNetworkTicket(context.Context, *PrepareCloudNetworkTicketRequest) (*PrepareCloudNetworkTicketResponse, error)
+	// Issues a short-lived (<=60s) device access JWT strictly scoped to
+	// auriga.connect for Edge to authenticate POST /api/ai/v1/network/submit to
+	// ai-gateway on behalf of the verified cloud_device_id. Never exposed to the
+	// container or browser.
+	IssueCloudNetworkSubmitToken(context.Context, *IssueCloudNetworkSubmitTokenRequest) (*IssueCloudNetworkSubmitTokenResponse, error)
 	mustEmbedUnimplementedCloudDshServiceServer()
 }
 
@@ -201,11 +241,17 @@ func (UnimplementedCloudDshServiceServer) SetSharing(context.Context, *SetSharin
 func (UnimplementedCloudDshServiceServer) TaskIdentity(context.Context, *TaskIdentityRequest) (*TaskIdentityResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method TaskIdentity not implemented")
 }
+func (UnimplementedCloudDshServiceServer) ReadCloudNetworkConfig(context.Context, *ReadCloudNetworkConfigRequest) (*ReadCloudNetworkConfigResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadCloudNetworkConfig not implemented")
+}
 func (UnimplementedCloudDshServiceServer) RegisterCloudNetworkNode(context.Context, *RegisterCloudNetworkNodeRequest) (*RegisterCloudNetworkNodeResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RegisterCloudNetworkNode not implemented")
 }
 func (UnimplementedCloudDshServiceServer) PrepareCloudNetworkTicket(context.Context, *PrepareCloudNetworkTicketRequest) (*PrepareCloudNetworkTicketResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PrepareCloudNetworkTicket not implemented")
+}
+func (UnimplementedCloudDshServiceServer) IssueCloudNetworkSubmitToken(context.Context, *IssueCloudNetworkSubmitTokenRequest) (*IssueCloudNetworkSubmitTokenResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method IssueCloudNetworkSubmitToken not implemented")
 }
 func (UnimplementedCloudDshServiceServer) mustEmbedUnimplementedCloudDshServiceServer() {}
 func (UnimplementedCloudDshServiceServer) testEmbeddedByValue()                         {}
@@ -318,6 +364,24 @@ func _CloudDshService_TaskIdentity_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CloudDshService_ReadCloudNetworkConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadCloudNetworkConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CloudDshServiceServer).ReadCloudNetworkConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CloudDshService_ReadCloudNetworkConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CloudDshServiceServer).ReadCloudNetworkConfig(ctx, req.(*ReadCloudNetworkConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CloudDshService_RegisterCloudNetworkNode_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(RegisterCloudNetworkNodeRequest)
 	if err := dec(in); err != nil {
@@ -354,6 +418,24 @@ func _CloudDshService_PrepareCloudNetworkTicket_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CloudDshService_IssueCloudNetworkSubmitToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IssueCloudNetworkSubmitTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CloudDshServiceServer).IssueCloudNetworkSubmitToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CloudDshService_IssueCloudNetworkSubmitToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CloudDshServiceServer).IssueCloudNetworkSubmitToken(ctx, req.(*IssueCloudNetworkSubmitTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CloudDshService_ServiceDesc is the grpc.ServiceDesc for CloudDshService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -382,12 +464,20 @@ var CloudDshService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _CloudDshService_TaskIdentity_Handler,
 		},
 		{
+			MethodName: "ReadCloudNetworkConfig",
+			Handler:    _CloudDshService_ReadCloudNetworkConfig_Handler,
+		},
+		{
 			MethodName: "RegisterCloudNetworkNode",
 			Handler:    _CloudDshService_RegisterCloudNetworkNode_Handler,
 		},
 		{
 			MethodName: "PrepareCloudNetworkTicket",
 			Handler:    _CloudDshService_PrepareCloudNetworkTicket_Handler,
+		},
+		{
+			MethodName: "IssueCloudNetworkSubmitToken",
+			Handler:    _CloudDshService_IssueCloudNetworkSubmitToken_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

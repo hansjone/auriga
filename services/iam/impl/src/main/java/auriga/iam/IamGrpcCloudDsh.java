@@ -18,9 +18,10 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
   private final IamNetworkAuthority networkAuthority;
   private final IamNetworkClient networkClient;
   private final IamDeviceNetworkInstallation networkInstallation;
+  private final TokenService tokenService;
 
   public IamGrpcCloudDsh(CloudDshAuthorization auth, CloudDshGrants grants) {
-    this(auth, grants, null, null, null);
+    this(auth, grants, null, null, null, null);
   }
 
   public IamGrpcCloudDsh(
@@ -28,11 +29,13 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
       CloudDshGrants grants,
       IamNetworkAuthority networkAuthority,
       IamNetworkClient networkClient,
+      TokenService tokenService,
       org.springframework.core.env.Environment environment) {
     this.auth = auth;
     this.grants = grants;
     this.networkAuthority = networkAuthority;
     this.networkClient = networkClient;
+    this.tokenService = tokenService;
     this.networkInstallation =
         environment == null ? null : new IamDeviceNetworkInstallation(environment);
   }
@@ -77,6 +80,25 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
   public void taskIdentity(
       TaskIdentityRequest request, StreamObserver<TaskIdentityResponse> observer) {
     observer.onNext(auth.taskIdentity(request, grants));
+    observer.onCompleted();
+  }
+
+  @Override
+  @AuthenticatedOnly
+  public void readCloudNetworkConfig(
+      ReadCloudNetworkConfigRequest request,
+      StreamObserver<ReadCloudNetworkConfigResponse> observer) {
+    if (networkAuthority == null || networkInstallation == null)
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    String cloudDeviceId = requireCanonicalUuid(request.getCloudDeviceId());
+    auth.authorizeNetwork(request.getActor(), request.getTarget(), request.getRevision(), grants);
+    var scope = networkAuthority.cloudConfigurationScope(cloudDeviceId);
+    var config = networkInstallation.read(scope);
+    observer.onNext(
+        ReadCloudNetworkConfigResponse.newBuilder()
+            .setNetworkConfigJson(
+                ByteString.copyFrom(config.toString().getBytes(StandardCharsets.UTF_8)))
+            .build());
     observer.onCompleted();
   }
 
@@ -142,6 +164,27 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
             .setExpiresAt(SessionManager.timestamp(ticket.expiresAt().toString()))
             .setConnectionExpiresAt(
                 SessionManager.timestamp(ticket.connectionExpiresAt().toString()))
+            .build());
+    observer.onCompleted();
+  }
+
+  @Override
+  @AuthenticatedOnly
+  public void issueCloudNetworkSubmitToken(
+      IssueCloudNetworkSubmitTokenRequest request,
+      StreamObserver<IssueCloudNetworkSubmitTokenResponse> observer) {
+    if (networkAuthority == null || tokenService == null)
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    String cloudDeviceId = requireCanonicalUuid(request.getCloudDeviceId());
+    var grant =
+        auth.authorizeNetwork(request.getActor(), request.getTarget(), request.getRevision(), grants);
+    var issued =
+        networkAuthority.issueCloudSubmitToken(
+            grant.accountId(), cloudDeviceId, grant.expiresAt(), tokenService);
+    observer.onNext(
+        IssueCloudNetworkSubmitTokenResponse.newBuilder()
+            .setAccessToken(issued.accessToken())
+            .setExpiresAt(SessionManager.timestamp(issued.expiresAt().toString()))
             .build());
     observer.onCompleted();
   }

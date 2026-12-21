@@ -7,6 +7,7 @@ import auriga.iam.IamGrpcCloudDsh;
 import auriga.iam.IamGrpcSessions;
 import auriga.iam.IamNetworkAuthority;
 import auriga.iam.IamNetworkClient;
+import auriga.iam.TokenService;
 import auriga.workspace.api.WorkspaceInputs;
 import auriga.workspace.app.CloudDshService;
 import auriga.workspace.persistence.WorkspaceStore;
@@ -34,12 +35,14 @@ public class PlatformCloudDshConfiguration {
       @Qualifier("workspaceEventPublisher") EventPublisher events,
       ObjectProvider<IamNetworkAuthority> networkAuthority,
       ObjectProvider<IamNetworkClient> networkClient,
+      ObjectProvider<TokenService> tokenService,
       Environment environment) {
     return new IamGrpcCloudDsh(
         auth,
         new CloudDshService(store, org, new OutboxAuditLogger(events)),
         networkAuthority.getIfAvailable(),
         networkClient.getIfAvailable(),
+        tokenService.getIfAvailable(),
         environment);
   }
 }

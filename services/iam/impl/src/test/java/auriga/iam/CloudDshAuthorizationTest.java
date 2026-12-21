@@ -452,6 +452,61 @@ class CloudDshAuthorizationTest {
     var adminAuthorized =
         asValue(edge, () -> auth.authorizeNetwork(admin, target, 5, grants));
     assertEquals(account, adminAuthorized.accountId());
+
+    // Admin maintenance of an exclusive assigned instance anchors ownership to the active assignee.
+    when(store.get("account", recipient, false))
+        .thenReturn(Json.object("id", recipient, "status", "active"));
+    var exclusiveGrant =
+        CloudGrant.newBuilder().setTarget(target).setRevision(6).setMemberId(recipient).build();
+    when(grants.check(admin, target)).thenReturn(exclusiveGrant);
+    var anchored = asValue(edge, () -> auth.authorizeNetwork(admin, target, 6, grants));
+    assertEquals(recipient, anchored.accountId());
+  }
+
+  @Test
+  void cloudBackingSessionNeverProjectsEmptyCookieHashOrAppearsInUserSessions() {
+    var kv = mock(SessionKv.class);
+    var manager =
+        new SessionManager(
+            store,
+            kv,
+            null,
+            clock,
+            mock(auriga.common.events.EventPublisher.class),
+            mock(auriga.common.audit.AuditLogger.class));
+    String cloudSid = id();
+    ObjectNode cloudSession =
+        Json.object(
+            "id",
+            cloudSid,
+            "sessionId",
+            cloudSid,
+            "tenantId",
+            tenant.toString(),
+            "accountId",
+            account,
+            "audience",
+            "portal",
+            "kind",
+            "cloud_dsh",
+            "revoked",
+            false,
+            "expiresAt",
+            now.plusSeconds(1200).toString(),
+            "idleExpiresAt",
+            now.plusSeconds(300).toString());
+    when(store.all("session")).thenReturn(List.of(session, cloudSession));
+    when(store.byId("session", cloudSid, true)).thenReturn(cloudSession);
+    TenantContext.run(
+        tenant,
+        () -> {
+          assertEquals(1, manager.userSessions(account).size());
+          assertEquals(sid, manager.userSessions(account).getFirst().path("id").asString());
+          manager.permissionsChanged(account);
+          manager.revokeOne(cloudSession, "test");
+        });
+    verify(kv, never()).put(eq(""), any());
+    verify(kv, never()).delete(eq(""));
   }
 
   @Test
