@@ -269,10 +269,10 @@ func (g *Gateway) liveCloudGrant(ctx context.Context, b *InstBinding, catalog bo
 	}
 	var revision int64
 	if catalog {
-		if s.Audience != "portal" || b.cloud.revision <= 0 {
+		if (s.Audience != "portal" && s.Audience != "admin") || (s.Audience == "portal" && b.cloud.revision <= 0) {
 			return nil, zero, errCloudDenied
 		}
-		if !g.Now().Add(time.Minute).Before(s.AccessTokenExpiresAt) {
+		if s.Audience == "portal" && !g.Now().Add(time.Minute).Before(s.AccessTokenExpiresAt) {
 			revision = b.cloud.revision
 		}
 	}
@@ -285,7 +285,7 @@ func (g *Gateway) liveCloudGrant(ctx context.Context, b *InstBinding, catalog bo
 	}
 	if catalog {
 		fresh, err := g.boundSession(ctx, b.SessionKey, b.SessionID)
-		if err != nil || !sameSessionBinding(s, fresh) || !g.cloudSessionValid(fresh, "portal") ||
+		if err != nil || !sameSessionBinding(s, fresh) || !g.cloudSessionValid(fresh, s.Audience) ||
 			!g.Now().Before(fresh.AccessTokenExpiresAt) || !g.Cloud.tickets.hasCloudSession(b) {
 			return nil, zero, ErrSessionNotFound
 		}

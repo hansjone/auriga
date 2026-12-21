@@ -78,7 +78,7 @@ function checkPortalCatalog(files, channels) {
     createHash('sha256')
       .update(source.replaceAll('\r\n', '\n'))
       .digest('hex') !==
-      'b9d928876aac16041ced2bfe9827367803503bfd2d0c1f1faa331e8e7df5c2cd'
+      'ec4b35206d071ced65ba36a2c46a29f41be492e26fa4457e0be4dfaa0e1d684f'
   )
     throw new Error('invalid personal catalog socket adapter');
 }

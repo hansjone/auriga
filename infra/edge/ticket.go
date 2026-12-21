@@ -200,7 +200,8 @@ func (m *MemoryTicketStore) hasCloudSession(b *InstBinding) bool {
 	now := m.now().UTC()
 	for _, issued := range m.bindings {
 		if issued.InstanceID == b.InstanceID && issued.SessionID == b.SessionID && issued.SessionKey == b.SessionKey &&
-			issued.AccountID == b.AccountID && issued.TenantID == b.TenantID && issued.cloud != nil && issued.cloud.audience == "portal" &&
+			issued.AccountID == b.AccountID && issued.TenantID == b.TenantID && issued.cloud != nil && b.cloud != nil &&
+			issued.cloud.audience == b.cloud.audience && (issued.cloud.audience == "portal" || issued.cloud.audience == "admin") &&
 			issued.cloud.revision == b.cloud.revision && now.Before(issued.ExpiresAt) {
 			return true
 		}

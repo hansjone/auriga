@@ -7,8 +7,11 @@ import {
   mkdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
+  statSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { startCloudPostgres } from './postgres.mjs';
@@ -48,9 +51,100 @@ export function prepareHome(home, installation, sdk) {
     throw new Error('Conflicting Auriga installation in client profile');
   json.dependencies ??= {};
   const spec = 'link:' + installation;
+  let dirty = false;
   if (json.dependencies[plugin] !== spec || !bundles.includes(plugin)) {
     json.dependencies[plugin] = spec;
     if (!bundles.includes(plugin)) bundles.push(plugin);
+    dirty = true;
+  }
+  // ADR 0026 (2A): overlay instance-level plugins installed in the maintenance
+  // profile into shared member profiles without overwriting member-owned installs
+  // or leaving stale symlinks after uninstall.
+  if (home !== '/home/dsh/maintenance') {
+    const sharedProfile = '/home/dsh/maintenance/.dsh/profiles/web';
+    const sharedFile = join(sharedProfile, 'package.json');
+    const sharedModules = join(sharedProfile, 'node_modules');
+    const validPkg =
+      /^(?:@[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?\/)?[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/;
+    const sharedPrefix = 'link:' + sharedModules + '/';
+    let sharedRealRoot = null;
+    try {
+      if (lstatSync(sharedModules, { throwIfNoEntry: false })?.isDirectory()) {
+        sharedRealRoot = realpathSync(sharedModules);
+      }
+    } catch {
+      sharedRealRoot = null;
+    }
+    const activeShared = new Map();
+    if (
+      sharedRealRoot &&
+      lstatSync(sharedFile, { throwIfNoEntry: false })?.isFile()
+    ) {
+      try {
+        const sharedJson = JSON.parse(readFileSync(sharedFile, 'utf8'));
+        const sharedBundles = Array.isArray(sharedJson.dsh?.profile?.bundles)
+          ? sharedJson.dsh.profile.bundles
+          : [];
+        for (const id of sharedBundles) {
+          if (
+            typeof id !== 'string' ||
+            stock.includes(id) ||
+            id === plugin ||
+            !validPkg.test(id)
+          )
+            continue;
+          const srcPkg = join(sharedModules, ...id.split('/'));
+          try {
+            const realPkg = realpathSync(srcPkg);
+            if (
+              !realPkg.startsWith(sharedRealRoot + '/') ||
+              !statSync(realPkg).isDirectory()
+            )
+              continue;
+            activeShared.set(id, srcPkg);
+          } catch {
+            continue;
+          }
+        }
+      } catch {
+        /* ignore unreadable maintenance profile overlay */
+      }
+    }
+    // Remove previously overlaid shared plugins that were uninstalled from maintenance.
+    for (const [id, depSpec] of Object.entries(json.dependencies)) {
+      if (
+        typeof depSpec === 'string' &&
+        depSpec.startsWith(sharedPrefix) &&
+        !activeShared.has(id)
+      ) {
+        delete json.dependencies[id];
+        const idx = bundles.indexOf(id);
+        if (idx >= 0) bundles.splice(idx, 1);
+        if (validPkg.test(id)) {
+          const dstPkg = join(modules, ...id.split('/'));
+          const st = lstatSync(dstPkg, { throwIfNoEntry: false });
+          if (st?.isSymbolicLink()) {
+            try {
+              unlinkSync(dstPkg);
+            } catch {}
+          }
+        }
+        dirty = true;
+      }
+    }
+    // Overlay active shared plugins without overriding member-owned installs or disabled state.
+    for (const [id, srcPkg] of activeShared) {
+      if (Object.prototype.hasOwnProperty.call(json.dependencies, id)) continue;
+      const dstPkg = join(modules, ...id.split('/'));
+      if (lstatSync(dstPkg, { throwIfNoEntry: false })) continue;
+      if (id.includes('/')) directory(join(modules, id.split('/')[0]));
+      symlinkSync(srcPkg, dstPkg, 'dir');
+      json.dependencies[id] = 'link:' + srcPkg;
+      if (!bundles.includes(id)) bundles.push(id);
+      dirty = true;
+    }
+  }
+  if (dirty) {
     const temp = file + '.' + crypto.randomUUID();
     writeFileSync(temp, JSON.stringify(json, null, 2) + '\n', {
       flag: 'wx',

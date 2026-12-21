@@ -8,13 +8,14 @@ const safe = (v) =>
 
 // Only the platform browser session authorizing this worker can supply its
 // task credentials. Don't put them in the worker environment or user profile.
-export function taskClient(socket) {
+export function taskClient(socket, { onControl } = {}) {
   const pending = new Map();
   const rejectAll = () => {
     for (const { fail } of pending.values()) fail();
   };
   socket.once('close', rejectAll);
   frames(socket, (message) => {
+    if (message?.request === undefined && onControl) return onControl(message);
     const job = pending.get(message?.request);
     if (!job) throw rejected();
     const { state, expiresAt, empNo, token } = message;

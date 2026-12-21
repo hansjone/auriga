@@ -38,36 +38,35 @@ export function apply(ctx) {
     control.on('close', () => {
       if (!closed) process.kill(process.pid, 'SIGTERM');
     });
-    if (member) {
-      const current = taskClient(control);
-      ctx.inject(['shellEnv', 'tools'], (child) => {
-        toolsIdle = installTaskIdentity(child, current);
-      });
-    } else {
-      let changes = Promise.resolve();
-      frames(control, (message) => {
-        if (
-          typeof message?.paused !== 'boolean' ||
-          !Number.isSafeInteger(message.sequence)
-        )
-          throw new Error();
-        const { paused, sequence } = message;
-        changes = changes.then(async () => {
-          process.env.AURIGA_CLOUD_NETWORK_PAUSED = paused ? '1' : '0';
-          const pending = [];
-          try {
-            process.emit('auriga:cloud-network', paused, pending);
-            await Promise.all(pending);
-          } catch {
-            process.env.AURIGA_CLOUD_NETWORK_PAUSED = '1';
-            send(control, { failed: true, sequence });
-            return;
-          }
-          send(control, { paused, sequence });
-        });
-        return changes;
-      });
-    }
+    let changes = Promise.resolve();
+    const onControl = member
+      ? undefined
+      : (message) => {
+          if (
+            typeof message?.paused !== 'boolean' ||
+            !Number.isSafeInteger(message.sequence)
+          )
+            throw new Error();
+          const { paused, sequence } = message;
+          changes = changes.then(async () => {
+            process.env.AURIGA_CLOUD_NETWORK_PAUSED = paused ? '1' : '0';
+            const pending = [];
+            try {
+              process.emit('auriga:cloud-network', paused, pending);
+              await Promise.all(pending);
+            } catch {
+              process.env.AURIGA_CLOUD_NETWORK_PAUSED = '1';
+              send(control, { failed: true, sequence });
+              return;
+            }
+            send(control, { paused, sequence });
+          });
+          return changes;
+        };
+    const current = taskClient(control, { onControl });
+    ctx.inject(['shellEnv', 'tools'], (child) => {
+      toolsIdle = installTaskIdentity(child, current);
+    });
   }
   const relay = createServer((client) => {
     const target = connect({ host: '127.0.0.1', port: 7860 });

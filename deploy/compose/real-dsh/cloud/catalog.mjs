@@ -13,7 +13,7 @@ export function catalogRelay(worker, path, fail) {
   const server = createServer({ pauseOnConnect: true }, (client) => {
     client.on('error', () => client.destroy());
     const grant = worker.grant;
-    if (!worker.member || !grant?.active || !grant.ready || clients.size >= 8)
+    if (!grant?.active || !grant.ready || !grant.catalog || clients.size >= 8)
       return client.destroy();
     const nonce = randomBytes(32).toString('hex');
     clients.add(client);
@@ -49,6 +49,7 @@ export function catalogRelay(worker, path, fail) {
         !item ||
         item.grant !== grant ||
         grant !== worker.grant ||
+        !grant.catalog ||
         !grant.active ||
         !grant.ready ||
         item.client.destroyed ||

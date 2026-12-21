@@ -40,9 +40,9 @@ export function controller(
     grant.socket.destroy();
     for (const stream of grant.streams) stream.destroy();
     for (const stream of grant.catalogStreams) stream.destroy();
-    if (grant.worker?.member && grant.worker.grant === grant) {
+    if (grant.worker?.grant === grant) {
       grant.worker.grant = null;
-      grant.worker.stop();
+      if (grant.worker.member) grant.worker.stop();
     }
   }
   function onExit(worker) {
@@ -74,6 +74,8 @@ export function controller(
       throw new Error();
     const grant = {
       key,
+      audience: actor.audience,
+      catalog: actor.catalog === true,
       revision: actor.revision,
       socket,
       active: true,
@@ -88,13 +90,16 @@ export function controller(
     frames(socket, (reply) => {
       if (
         !grant.active ||
-        !grant.worker?.member ||
-        grant.worker.grant !== grant
+        grant.audience !== 'portal' ||
+        grant.worker?.grant !== grant
       )
         throw new Error();
       grant.worker.answer(reply);
     });
-    const member = actor.audience === 'portal' ? actor.member : null;
+    // ADR 0026: exclusive (LEASE) and admin maintenance share the resident main
+    // worker with single-active-grant mutual exclusion so tokens and credentials
+    // can never cross between sessions; only multi-user SHARED spawns a member worker.
+    const member = actor.operation === 'SHARED' ? actor.member : null;
     let worker;
     try {
       // Single writer per persistent profile. A new platform session can
@@ -118,8 +123,17 @@ export function controller(
           actor.catalog,
           actor.operation === 'SHARED',
         );
+      if (!member && worker.grant) {
+        if (
+          worker.grant.audience === 'portal' &&
+          actor.audience === 'portal' &&
+          BigInt(worker.grant.revision) > BigInt(actor.revision)
+        )
+          throw new Error();
+        release(worker.grant);
+      }
       grant.worker = worker;
-      if (member) worker.grant = grant;
+      worker.grant = grant;
       if (!grant.active || closing) {
         if (member) worker.stop();
         throw new Error();
@@ -183,7 +197,7 @@ export function controller(
   }
   return {
     async boot() {
-      const w = await create(null);
+      const w = await create(null, true);
       await w.ready;
     },
     async stop() {
@@ -200,7 +214,7 @@ export function controller(
         const grant = grants.get(grantID(actor));
         if (
           closing ||
-          actor.audience !== 'portal' ||
+          (actor.audience !== 'portal' && actor.audience !== 'admin') ||
           !grant?.ready ||
           !grant.worker?.catalog
         )
@@ -251,7 +265,7 @@ export async function supervise(start, { postgres = null } = {}) {
           actor.catalog =
             catalog === 'v1' &&
             (actor.operation === 'LEASE' || actor.operation === 'SHARED') &&
-            actor.audience === 'portal';
+            (actor.audience === 'portal' || actor.audience === 'admin');
           socket.setTimeout(0);
           return admitted.handle(actor, socket);
         },

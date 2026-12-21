@@ -202,8 +202,12 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		}
 		headers.Set("Cookie", auth.Cookie)
 		entry, _ := r.Context().Value(accessEntryKey{}).(accessEntry)
-		if binding.cloud.audience == "portal" && strings.HasPrefix(path, "/auriga/resources/catalog/") {
-			entry.cloudCatalog.forward(headers, r, strings.TrimPrefix(path, "/auriga/resources/catalog/"), entry.catalogWriteMarker, binding.AccountID)
+		if (binding.cloud.audience == "portal" || binding.cloud.audience == "admin") && strings.HasPrefix(path, "/auriga/resources/catalog/") {
+			catalogOwner := a.InstanceID
+			if binding.cloud.shared {
+				catalogOwner = binding.AccountID
+			}
+			entry.cloudCatalog.forward(headers, r, strings.TrimPrefix(path, "/auriga/resources/catalog/"), entry.catalogWriteMarker, catalogOwner)
 		}
 		if r.Method == http.MethodPost {
 			if entry.settingsWriteMarker && strings.HasPrefix(path, "/auriga/settings/") {

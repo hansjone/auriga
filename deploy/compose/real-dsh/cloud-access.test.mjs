@@ -128,12 +128,26 @@ test('independent DSH checks the platform proof for this connection, deployment 
   const approved = authenticate(proof(catalog), site, challenge, keys, 501);
   assert.deepEqual(approved, { ...portal, operation: 'CATALOG', nonce });
   assert.equal(grantID(approved), grantID(portal));
+  const adminCatalog = authenticate(
+    proof({
+      ...catalog,
+      mtyp: 'admin',
+      htu: '/' + challenge + '/' + route + '/0/' + nonce,
+    }),
+    site,
+    challenge,
+    keys,
+    501,
+  );
+  assert.equal(adminCatalog.audience, 'admin');
+  assert.equal(adminCatalog.operation, 'CATALOG');
+  assert.equal(adminCatalog.nonce, nonce);
   for (const bad of [
     { htm: 'CATALOG' },
     {
       ...catalog,
       mtyp: 'admin',
-      htu: '/' + challenge + '/' + route + '/0/' + nonce,
+      htu: '/' + challenge + '/' + route + '/1/' + nonce,
     },
     { ...catalog, htu: c.htu + '/broken' },
     { ...catalog, htu: catalog.htu + '/extra' },

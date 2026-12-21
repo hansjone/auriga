@@ -65,11 +65,11 @@ const { t } = useI18n({
       grant: '授权给所选成员',
       revoke: '撤销访问',
       grantConfirm:
-        '仅允许 {member} 从门户进入“{agent}”。该成员使用自己的个人工作目录，此操作不删除文件。',
+        '允许 {member} 从门户进入“{agent}”。独享模式下管理台与门户共用同一个工作区、已安装插件与历史会话，此操作不删除文件。',
       reassignConfirm:
-        '将“{agent}”改派给 {member}。原使用人将失去门户访问权限。保留原使用人的个人工作目录，不删除文件。新使用人在自己的 DSH 中看不到原使用人的工作区。',
+        '将“{agent}”改派给 {member}。原使用人将失去门户访问权限。新使用人将继承该 Agent 的原工作区、已安装插件与历史会话，此操作不删除文件。',
       revokeConfirm:
-        '撤销 {member} 对“{agent}”的门户访问权限。保留该成员的个人工作目录，不删除文件。',
+        '撤销 {member} 对“{agent}”的门户访问权限。保留该 Agent 的工作区、插件与历史会话，不删除文件。',
       invalidMember: '该账号已变更或不可用，请重新搜索并选择有效账号。',
       verify: '需要在 10 分钟内完成二次验证，请重新确认操作。',
     },
@@ -102,11 +102,11 @@ const { t } = useI18n({
       grant: 'Assign selected member',
       revoke: 'Revoke access',
       grantConfirm:
-        'Give only {member} portal access to “{agent}”. They will use their own personal directory. No files will be deleted.',
+        'Give {member} portal access to “{agent}”. In exclusive mode, admin and portal share the same workspace, installed plugins, and conversation history. No files will be deleted.',
       reassignConfirm:
-        "Reassign “{agent}” to {member} and revoke the previous user's portal access. The previous user's personal directory and files are retained. The previous user's workspace won't appear in the new user's DSH.",
+        "Reassign “{agent}” to {member} and revoke the previous user's portal access. The new user will inherit the agent's existing workspace, installed plugins, and conversation history. No files will be deleted.",
       revokeConfirm:
-        "Revoke portal access to “{agent}” for {member}. The user's personal directory and files are retained.",
+        "Revoke portal access to “{agent}” for {member}. The agent's workspace, plugins, and history are retained.",
       invalidMember:
         'This account changed or is unavailable. Search again for an active account.',
       verify:

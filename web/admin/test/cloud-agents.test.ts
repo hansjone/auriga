@@ -456,13 +456,8 @@ describe('cloud agent administration', () => {
         const copy = document.body.textContent!;
         expect(copy).toContain(
           locale === 'zh-CN'
-            ? '保留原使用人的个人工作目录'
-            : "The previous user's personal directory and files are retained",
-        );
-        expect(copy).toContain(
-          locale === 'zh-CN'
-            ? '新使用人在自己的 DSH 中看不到原使用人的工作区'
-            : "The previous user's workspace won't appear in the new user's DSH",
+            ? '新使用人将继承该 Agent 的原工作区、已安装插件与历史会话'
+            : "The new user will inherit the agent's existing workspace, installed plugins, and conversation history",
         );
         expect(save).not.toHaveBeenCalled();
       } finally {
@@ -530,7 +525,9 @@ describe('cloud agent administration', () => {
     ).toBe(false);
     button('[data-agent-revoke]').click();
     await flushPromises();
-    expect(document.body.textContent).toContain('个人工作目录');
+    expect(document.body.textContent).toContain(
+      '保留该 Agent 的工作区、插件与历史会话',
+    );
     expect(document.body.textContent).toContain('不删除');
     save.mockReturnValueOnce(problem('common.precondition_failed', 412));
     await confirm();
