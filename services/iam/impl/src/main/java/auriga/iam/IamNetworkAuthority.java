@@ -432,13 +432,17 @@ public final class IamNetworkAuthority implements NetworkAuthority {
         || !validUuid(cloudDeviceId)
         || sessionExpiry == null
         || !clock.instant().isBefore(sessionExpiry)) return denied();
-    limitCloud(accountId, cloudDeviceId);
+    limitCloudSubmit(accountId, cloudDeviceId);
     return TokenService.withSigningKey(
         tokens,
         () ->
             transaction(
                 () -> {
                   enabled();
+                  ObjectNode account = store.get("account", accountId, false);
+                  if (account == null || !"active".equals(account.path("status").asString()))
+                    return denied();
+                  String memberType = account.path("memberType").asString("member");
                   Node node = nodeByDevice(cloudDeviceId);
                   if (node == null || node.revoked() || !node.account().equals(accountId))
                     return denied();
@@ -460,7 +464,7 @@ public final class IamNetworkAuthority implements NetworkAuthority {
                       clock.instant(),
                       null,
                       "auriga.connect",
-                      null,
+                      memberType,
                       null,
                       notAfter);
                 }));
@@ -472,6 +476,14 @@ public final class IamNetworkAuthority implements NetworkAuthority {
     store.limit("network-client:tenant", now, 3000);
     store.limit("network-client:account:" + accountId, now, 120);
     store.limit("network-client:device:" + cloudDeviceId, now, 30);
+  }
+
+  private void limitCloudSubmit(String accountId, String cloudDeviceId) {
+    store.requireTransactionReleased();
+    var now = clock.instant();
+    store.limit("network-submit:tenant", now, 30000);
+    store.limit("network-submit:account:" + accountId, now, 1200);
+    store.limit("network-submit:device:" + cloudDeviceId, now, 300);
   }
 
   private void ensureCloudBackingDevice(
