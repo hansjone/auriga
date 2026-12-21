@@ -534,7 +534,9 @@ export async function build(args, expectedTools) {
         pgArchive,
         payload,
         (archive, directory) => run(tar, ['-xf', archive, '-C', directory]),
-        target.os === 'windows' ? 'win32' : 'linux',
+        target.target === 'win-x64' || target.os === 'win32'
+          ? 'win32'
+          : 'linux',
       );
     }
   }
