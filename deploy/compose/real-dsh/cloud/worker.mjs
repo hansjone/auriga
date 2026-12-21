@@ -42,6 +42,7 @@ export function workerPatch(home, port) {
         includeDefaultRoots: false
         customSkillDirs:
           - ${home}/.dsh/auriga/skills-active/current
+          - ${base}/.dsh/auriga/skills-active/current
         watch: true
 `
   );
@@ -88,6 +89,7 @@ export async function startWorker(
   const fail = () => {
     if (!closed) shutdown();
   };
+  const catalogGrants = new Set();
   const worker = {
     port,
     member,
@@ -98,6 +100,18 @@ export async function startWorker(
       return closed ? undefined : cookie;
     },
     grant: null,
+    portalGrant: null,
+    catalogGrants,
+    activeCatalogGrant() {
+      let latest = null;
+      for (const g of catalogGrants) {
+        if (g.active && g.ready) latest = g;
+      }
+      return latest;
+    },
+    hasCatalogGrant(g) {
+      return catalogGrants.has(g);
+    },
   };
   if (shared) worker.idle = idleCollector(shutdown);
   let sequence = 0,
@@ -122,7 +136,7 @@ export async function startWorker(
     });
   };
   const market = dir + '/market.sock';
-  if (member && catalog) worker.catalog = catalogRelay(worker, market, fail);
+  if (catalog) worker.catalog = catalogRelay(worker, market, fail);
   const ipc = createServer((client) => {
     client.on('error', () => client.destroy());
     if (closed || control) return client.destroy();
@@ -147,7 +161,7 @@ export async function startWorker(
         waiting.resolve(worker);
         return;
       }
-      if (!member) {
+      if (!member && row?.request === undefined) {
         if (
           transition &&
           row?.sequence === transition.sequence &&
@@ -164,7 +178,7 @@ export async function startWorker(
           transition.resolve();
         return;
       }
-      const grant = worker.grant;
+      const grant = member ? worker.grant : worker.portalGrant;
       if (
         shared &&
         typeof row?.idle === 'boolean' &&
@@ -173,11 +187,19 @@ export async function startWorker(
         worker.idle.sample(grant, row.idle);
         return;
       }
+      if (!/^[a-f0-9]{64}$/.test(row?.request)) throw new Error();
+      if (!member && (!grant || !grant.active)) {
+        // Admin maintenance or unassigned main worker never borrows member credentials.
+        send(control, {
+          request: row.request,
+          state: 'absent',
+          expiresAt: Date.now() + 30000,
+        });
+        return;
+      }
       if (
-        !member ||
         !grant ||
         !grant.active ||
-        !/^[a-f0-9]{64}$/.test(row?.request) ||
         grant.requests.size >= 64 ||
         grant.requests.has(row.request)
       )
@@ -188,7 +210,8 @@ export async function startWorker(
     });
   });
   worker.answer = (reply) => {
-    if (!control || closed || !worker.grant?.requests.delete(reply?.request))
+    const activeGrant = member ? worker.grant : worker.portalGrant;
+    if (!control || closed || !activeGrant?.requests.delete(reply?.request))
       throw new Error();
     send(control, reply);
   };
@@ -255,7 +278,7 @@ export async function startWorker(
       AURIGA_CLOUD_SHARED: shared ? '1' : '0',
       AURIGA_CLOUD_NETWORK_PAUSED: paused || shared ? '1' : '0',
       AURIGA_CLOUD_MARKET: worker.catalog ? market : '',
-      AURIGA_CLOUD_OWNER: member || '',
+      AURIGA_CLOUD_OWNER: member || process.env.AURIGA_INSTANCE_ID || '',
     });
     child.once('error', fail);
     child.once('exit', () => {

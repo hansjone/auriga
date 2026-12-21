@@ -290,7 +290,11 @@ func (c *cloudBridge) serveCatalog(parent context.Context, b *InstBinding, a clo
 	}
 	defer func() { _ = in.Body.Close() }()
 	g := c.gw
-	out, err := catalogRequest(ctx, in, g.resourceURL, catalogClient(a, b.AccountID))
+	catalogOwner := a.InstanceID
+	if b.cloud.shared {
+		catalogOwner = b.AccountID
+	}
+	out, err := catalogRequest(ctx, in, g.resourceURL, catalogClient(a, catalogOwner))
 	if err != nil {
 		code, _ := cloudStatus(err)
 		catalogStatus(conn, code)

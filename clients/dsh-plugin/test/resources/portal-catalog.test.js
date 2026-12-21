@@ -56,10 +56,11 @@ test('Linux member market identity agrees with Edge and survives restarts withou
   }
 });
 
-test('maintenance, Windows and old Edge never activate a member market', () => {
+test('main worker activates market when socket exists; Windows, invalid mode and old Edge never activate', () => {
   assert.equal(portalCatalog(scope, 'win32'), undefined);
+  assert.ok(portalCatalog({ ...scope, AURIGA_CLOUD_MEMBER: '0' }, 'linux'));
   assert.equal(
-    portalCatalog({ ...scope, AURIGA_CLOUD_MEMBER: '0' }, 'linux'),
+    portalCatalog({ ...scope, AURIGA_CLOUD_MEMBER: '2' }, 'linux'),
     undefined,
   );
   assert.equal(

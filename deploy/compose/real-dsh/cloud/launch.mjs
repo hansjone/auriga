@@ -48,9 +48,53 @@ export function prepareHome(home, installation, sdk) {
     throw new Error('Conflicting Auriga installation in client profile');
   json.dependencies ??= {};
   const spec = 'link:' + installation;
+  let dirty = false;
   if (json.dependencies[plugin] !== spec || !bundles.includes(plugin)) {
     json.dependencies[plugin] = spec;
     if (!bundles.includes(plugin)) bundles.push(plugin);
+    dirty = true;
+  }
+  // ADR 0026 (2A): overlay instance-level plugins installed in the maintenance
+  // profile into shared member profiles without overwriting member-owned installs.
+  if (home !== '/home/dsh/maintenance') {
+    const sharedProfile = '/home/dsh/maintenance/.dsh/profiles/web';
+    const sharedFile = join(sharedProfile, 'package.json');
+    const sharedModules = join(sharedProfile, 'node_modules');
+    if (lstatSync(sharedFile, { throwIfNoEntry: false })?.isFile()) {
+      try {
+        const sharedJson = JSON.parse(readFileSync(sharedFile, 'utf8'));
+        const sharedBundles = Array.isArray(sharedJson.dsh?.profile?.bundles)
+          ? sharedJson.dsh.profile.bundles
+          : [];
+        for (const id of sharedBundles) {
+          if (
+            typeof id !== 'string' ||
+            stock.includes(id) ||
+            id === plugin ||
+            bundles.includes(id) ||
+            !/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/.test(id)
+          )
+            continue;
+          const srcPkg = join(sharedModules, ...id.split('/'));
+          if (!lstatSync(srcPkg, { throwIfNoEntry: false })) continue;
+          const dstPkg = join(modules, ...id.split('/'));
+          if (id.includes('/'))
+            directory(join(modules, id.split('/')[0]));
+          if (!lstatSync(dstPkg, { throwIfNoEntry: false })) {
+            symlinkSync(srcPkg, dstPkg, 'dir');
+          }
+          if (!json.dependencies[id]) {
+            json.dependencies[id] = 'link:' + srcPkg;
+          }
+          bundles.push(id);
+          dirty = true;
+        }
+      } catch {
+        /* ignore unreadable maintenance profile overlay */
+      }
+    }
+  }
+  if (dirty) {
     const temp = file + '.' + crypto.randomUUID();
     writeFileSync(temp, JSON.stringify(json, null, 2) + '\n', {
       flag: 'wx',

@@ -26,7 +26,8 @@ test('the market skill provider watches only the current member activation root'
     assert.match(patch, /includeDefaultRoots: false/);
     assert.match(patch, /watch: true/);
     assert.ok(patch.includes(me + '/.dsh/auriga/skills-active/current'));
-    assert.ok(!patch.includes(other) && !patch.includes(base));
+    assert.ok(patch.includes(base + '/.dsh/auriga/skills-active/current'));
+    assert.ok(!patch.includes(other));
   }
   assert.throws(() => workerPatch(a + '/../other', 7860));
 });

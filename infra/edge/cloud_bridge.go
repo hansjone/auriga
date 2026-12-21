@@ -139,7 +139,7 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 			return nil, nil, nil, errCloudDenied
 		}
 	case op == "CATALOG":
-		if b.cloud.audience != "portal" || !cloudHash.MatchString(extra) {
+		if (b.cloud.audience != "portal" && b.cloud.audience != "admin") || !cloudHash.MatchString(extra) {
 			return nil, nil, nil, errCloudDenied
 		}
 	case extra != "" || !lease && op != "PROXY" || op == "SHARED" && b.cloud.audience != "portal" || lease && b.cloud.shared != (op == "SHARED"):
@@ -183,7 +183,7 @@ func (c *cloudBridge) handshake(ctx context.Context, b *InstBinding, a cloudAgen
 	frame := map[string]string{"proof": proof}
 	// Older images ignore the hint. A new image talking to an older Edge
 	// must not send unsupported messages down the session control stream.
-	if lease && b.cloud.audience == "portal" && c.gw.resourceURL != nil {
+	if lease && (b.cloud.audience == "portal" || b.cloud.audience == "admin") && c.gw.resourceURL != nil {
 		frame["catalog"] = "v1"
 	}
 	if json.NewEncoder(conn).Encode(frame) != nil {
@@ -288,7 +288,7 @@ func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *Inst
 				Request string `json:"request"`
 				Catalog string `json:"catalog"`
 			}
-			if readCloudLine(reader, &req) != nil || b.cloud.audience != "portal" {
+			if readCloudLine(reader, &req) != nil || (b.cloud.audience != "portal" && b.cloud.audience != "admin") {
 				return
 			}
 			if req.Catalog != "" {
@@ -306,7 +306,7 @@ func (c *cloudBridge) startLease(ctx context.Context, lease *cloudLease, b *Inst
 				}
 				continue
 			}
-			if !cloudHash.MatchString(req.Request) {
+			if b.cloud.audience != "portal" || !cloudHash.MatchString(req.Request) {
 				return
 			}
 			result, err := c.gw.cloudMaterial(lease.ctx, b)

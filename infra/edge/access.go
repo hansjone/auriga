@@ -210,12 +210,10 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 			// Carry only the write intent through header stripping. A hop-by-hop
 			// field must not remove the downstream Fetch Metadata check.
 			noSiteStrip := !httpguts.HeaderValuesContainsToken(connection, "Sec-Fetch-Site")
-			if role == "portal" {
-				values := r.Header.Values(catalogWriteHeader)
-				e.catalogWriteMarker = len(values) == 1 && values[0] == "1" &&
-					!httpguts.HeaderValuesContainsToken(connection, catalogWriteHeader) &&
-					noSiteStrip
-			}
+			values := r.Header.Values(catalogWriteHeader)
+			e.catalogWriteMarker = len(values) == 1 && values[0] == "1" &&
+				!httpguts.HeaderValuesContainsToken(connection, catalogWriteHeader) &&
+				noSiteStrip
 			settingsValues := r.Header.Values(settingsWriteHeader)
 			e.settingsWriteMarker = len(settingsValues) == 1 && settingsValues[0] == "1" &&
 				!httpguts.HeaderValuesContainsToken(connection, settingsWriteHeader) &&
@@ -227,7 +225,7 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 				e.pluginCSRFToken = csrfValues[0]
 			}
 		}
-		if role == "portal" && g.Cloud != nil {
+		if (role == "portal" || role == "admin") && g.Cloud != nil {
 			e.cloudCatalog = readCloudCatalogIntent(r.Header)
 		}
 		stripUntrustedEntryHeaders(r.Header)

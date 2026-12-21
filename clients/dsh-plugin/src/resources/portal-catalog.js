@@ -12,7 +12,7 @@ const sockets = new WeakMap();
 export function portalCatalog(env = process.env, platform = process.platform) {
   if (
     platform !== 'linux' ||
-    env.AURIGA_CLOUD_MEMBER !== '1' ||
+    (env.AURIGA_CLOUD_MEMBER !== '1' && env.AURIGA_CLOUD_MEMBER !== '0') ||
     !env.AURIGA_CLOUD_MARKET
   )
     return;
