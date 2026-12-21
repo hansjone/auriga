@@ -110,7 +110,8 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
     if (networkAuthority == null) throw new AurigaException(CommonErrors.UNAVAILABLE);
     String cloudDeviceId = requireCanonicalUuid(request.getCloudDeviceId());
     var grant =
-        auth.authorizeNetwork(request.getActor(), request.getTarget(), request.getRevision(), grants);
+        auth.authorizeNetwork(
+            request.getActor(), request.getTarget(), request.getRevision(), grants);
     var outcome =
         networkAuthority.registerCloudNode(grant.accountId(), cloudDeviceId, grant.expiresAt());
     var identity = outcome.identity();
@@ -147,7 +148,8 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
     if (!IamNetworkAuthority.validNumber(request.getNode(), false))
       throw new AurigaException(CommonErrors.VALIDATION_FAILED);
     var grant =
-        auth.authorizeNetwork(request.getActor(), request.getTarget(), request.getRevision(), grants);
+        auth.authorizeNetwork(
+            request.getActor(), request.getTarget(), request.getRevision(), grants);
     var ticket =
         networkAuthority.prepareCloudTicket(
             grant.accountId(),
@@ -177,7 +179,8 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
       throw new AurigaException(CommonErrors.UNAVAILABLE);
     String cloudDeviceId = requireCanonicalUuid(request.getCloudDeviceId());
     var grant =
-        auth.authorizeNetwork(request.getActor(), request.getTarget(), request.getRevision(), grants);
+        auth.authorizeNetwork(
+            request.getActor(), request.getTarget(), request.getRevision(), grants);
     var issued =
         networkAuthority.issueCloudSubmitToken(
             grant.accountId(), cloudDeviceId, grant.expiresAt(), tokenService);

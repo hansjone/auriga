@@ -26,6 +26,12 @@ const ALLOWED_POST = new Set([
   '/api/ai/v1/network/submit',
 ]);
 
+/**
+ * @param {string} tenantId
+ * @param {string} instanceId
+ * @param {string} deploymentId
+ * @param {string} scope
+ */
 function deriveCloudNetworkDevice(tenantId, instanceId, deploymentId, scope) {
   const sum = createHash('sha256')
     .update(
@@ -71,6 +77,10 @@ export function cloudNetworkConfig(
     AURIGA_CLOUD_SHARED: sharedFlag,
   } = env;
   if (
+    !tenantId ||
+    !instanceId ||
+    !ownerId ||
+    !deviceId ||
     !uuid(tenantId) ||
     !uuid(instanceId) ||
     !uuid(ownerId) ||
@@ -102,6 +112,14 @@ export function cloudNetworkConfig(
   });
 }
 
+/**
+ * @param {string} socketPath
+ * @param {string} method
+ * @param {string} path
+ * @param {unknown} body
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{status: number, body: Buffer}>}
+ */
 function socketRequest(socketPath, method, path, body, signal) {
   const pathname = path.split('?')[0];
   if (
@@ -150,6 +168,10 @@ function socketRequest(socketPath, method, path, body, signal) {
   });
 }
 
+/**
+ * @param {number} status
+ * @param {Buffer} body
+ */
 function httpFailure(status, body) {
   let code = 'common.unavailable';
   if (status === 401) code = 'common.unauthenticated';
@@ -169,8 +191,9 @@ function httpFailure(status, body) {
   return Object.assign(error, { status, code });
 }
 
+/** @param {string} socketPath */
 function createCloudWsSocketFactory(socketPath) {
-  return (url) => {
+  return (/** @type {string} */ url) => {
     const parsed = new URL(url);
     if (
       parsed.protocol !== 'wss:' ||
@@ -245,6 +268,10 @@ export function createCloudNetworkProvider(config) {
       );
       signal.throwIfAborted();
       let registeredNode = '';
+      /**
+       * @param {string} path
+       * @param {AbortSignal} [sig]
+       */
       const readSignedWire = async (path, sig) => {
         const res = await socketRequest(
           socketPath,
@@ -263,7 +290,7 @@ export function createCloudNetworkProvider(config) {
         origin,
         roots: installation.roots,
         ...installed,
-        async listSystems(cursor) {
+        async listSystems(/** @type {string|undefined} */ cursor) {
           const query = new URLSearchParams({ limit: '100' });
           if (cursor) query.set('cursor', cursor);
           const res = await socketRequest(
@@ -276,7 +303,7 @@ export function createCloudNetworkProvider(config) {
           if (res.status !== 200) throw httpFailure(res.status, res.body);
           return parseStrictJson(res.body);
         },
-        async register(sig) {
+        async register(/** @type {AbortSignal} */ sig) {
           const res = await socketRequest(
             socketPath,
             'POST',
@@ -303,7 +330,7 @@ export function createCloudNetworkProvider(config) {
             created: reg.created === true,
           };
         },
-        async getTicket(sig) {
+        async getTicket(/** @type {AbortSignal} */ sig) {
           if (!registeredNode)
             throw new Error('cloud network node not registered');
           const res = await socketRequest(
@@ -324,7 +351,10 @@ export function createCloudNetworkProvider(config) {
             expiresAtMs,
           });
         },
-        async refresh(trust, sig) {
+        async refresh(
+          /** @type {any} */ trust,
+          /** @type {AbortSignal} */ sig,
+        ) {
           await trust.installControl(
             await readSignedWire(
               '/api/collab/v2/network/bootstrap/controls',
@@ -342,7 +372,10 @@ export function createCloudNetworkProvider(config) {
           );
           trust.assertUsable();
         },
-        async confirmControlReceipt(receipt, sig) {
+        async confirmControlReceipt(
+          /** @type {any} */ receipt,
+          /** @type {AbortSignal} */ sig,
+        ) {
           const res = await socketRequest(
             socketPath,
             'POST',
@@ -353,7 +386,10 @@ export function createCloudNetworkProvider(config) {
           if (res.status < 200 || res.status >= 300)
             throw httpFailure(res.status, res.body);
         },
-        async submit(submitReq, active) {
+        async submit(
+          /** @type {any} */ submitReq,
+          /** @type {AbortSignal} */ active,
+        ) {
           const res = await socketRequest(
             socketPath,
             'POST',
@@ -364,7 +400,7 @@ export function createCloudNetworkProvider(config) {
           if (res.status !== 200) throw httpFailure(res.status, res.body);
           return res.body;
         },
-        transportFactory(opts) {
+        transportFactory(/** @type {any} */ opts) {
           return new NatsTransport({
             ...opts,
             createSocket: createCloudWsSocketFactory(socketPath),

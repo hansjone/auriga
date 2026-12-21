@@ -99,7 +99,7 @@ function checkCloudNetwork(files, channels) {
     createHash('sha256')
       .update(source.replaceAll('\r\n', '\n'))
       .digest('hex') !==
-      'e3c2d1d338249ce7efb75dad359d894b326d7cbb46f267f265a95333237b99fe'
+      '13ac1de949b4172bf70ee3150989b06dc0966127f5227edf3d909a1f441c52d7'
   )
     throw new Error('invalid cloud network socket adapter');
 }

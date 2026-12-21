@@ -427,8 +427,7 @@ class CloudDshAuthorizationTest {
     var grant =
         CloudGrant.newBuilder().setTarget(target).setRevision(3).setMemberId(account).build();
     when(grants.check(portal, target)).thenReturn(grant);
-    var authorized =
-        asValue(edge, () -> auth.authorizeNetwork(portal, target, 3, grants));
+    var authorized = asValue(edge, () -> auth.authorizeNetwork(portal, target, 3, grants));
     assertEquals(account, authorized.accountId());
     assertEquals(now.plusSeconds(300), authorized.expiresAt());
 
@@ -449,8 +448,7 @@ class CloudDshAuthorizationTest {
     session.put("audience", "admin");
     var adminGrant = CloudGrant.newBuilder().setTarget(target).setRevision(5).build();
     when(grants.check(admin, target)).thenReturn(adminGrant);
-    var adminAuthorized =
-        asValue(edge, () -> auth.authorizeNetwork(admin, target, 5, grants));
+    var adminAuthorized = asValue(edge, () -> auth.authorizeNetwork(admin, target, 5, grants));
     assertEquals(account, adminAuthorized.accountId());
 
     // Admin maintenance of an exclusive assigned instance anchors ownership to the active assignee.
