@@ -1,4 +1,5 @@
 import * as nodeFs from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -43,8 +44,8 @@ function defaultIsAlive(pid) {
 /**
  * File-backed ledger: single-writer lock file, whole-snapshot atomic replace
  * (write tmp → fsync → rename → fsync dir). A crash leaves either the previous
- * or the new snapshot, never a mix. A stale lock is reclaimed only when its
- * recorded pid is not alive on this machine (PID reuse would fail closed).
+ * or the new snapshot, never a mix. Outside a supervised Linux cloud worker,
+ * PID reuse continues to fail closed.
  *
  * @param {{
  *   dir: string,
@@ -64,12 +65,87 @@ export function createFileLedgerStore({
   const mainPath = join(dir, MAIN);
   const tmpPath = join(dir, TMP);
   const lockPath = join(dir, LOCK);
+  const cloud =
+    platform === 'linux' &&
+    process.platform === 'linux' &&
+    ['0', '1'].includes(process.env.AURIGA_CLOUD_MEMBER ?? '') &&
+    /^\/tmp\/auriga-[a-zA-Z0-9]{6}\/network\.sock$/.test(
+      process.env.AURIGA_CLOUD_NETWORK ?? '',
+    );
 
   const locked = () =>
     diagnosticReason(
       new HostSeamError(CODES.ledgerUnavailable, 'ledger locked'),
       'ledger_locked',
     );
+  // flock belongs to the open file description shared with the helper.
+  // Keep that descriptor until after release. This also fences two workers
+  // in different PID namespaces, even when both see themselves as PID 1.
+  async function lockDirectory() {
+    const handle = await fs.open(dir, 'r');
+    try {
+      const result = spawnSync('/usr/bin/flock', ['-n', '3'], {
+        stdio: ['ignore', 'ignore', 'ignore', handle.fd],
+        env: {},
+        timeout: 3000,
+      });
+      if (result.status !== 0) throw locked();
+      return handle;
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  }
+
+  /** @param {string} path @param {{pid:number,token:string,guard?:string}} owner */
+  async function stale(path, owner) {
+    if (
+      !Number.isSafeInteger(owner?.pid) ||
+      owner.pid <= 0 ||
+      typeof owner.token !== 'string' ||
+      !owner.token
+    )
+      return false;
+    if (!cloud) return !isAlive(owner.pid) || abandoned.has(owner.token);
+    if (owner.pid > 2147483647 || !/^[0-9a-f]{32}$/.test(owner.token))
+      return false;
+    // We hold the same directory lock as every writer of this format.
+    if (owner.guard === 'flock-v1') return true;
+    if (owner.guard !== undefined) return false;
+    try {
+      process.kill(owner.pid, 0);
+    } catch (error) {
+      return errno(error) === 'ESRCH';
+    }
+    // Legacy upgrades stop the old container before reattaching its volume.
+    // A live PID proves nothing if its process started *after* the inode.
+    // Linux /proc stat field 22 counts USER_HZ (100 on amd64/arm64) from
+    // btime. Round down, compare ctime as well as mtime, never use lock age.
+    try {
+      if (!['x64', 'arm64'].includes(process.arch)) return false;
+      const file = await fs.lstat(path);
+      const stat = await fs.readFile('/proc/' + owner.pid + '/stat', 'utf8');
+      const boot = await fs.readFile('/proc/stat', 'utf8');
+      const seconds = Number(/^btime (\d+)$/m.exec(boot)?.[1]);
+      if (!stat.startsWith(owner.pid + ' (') || !stat.includes(') '))
+        return false;
+      const ticks = Number(
+        stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19],
+      );
+      const started = seconds * 1000 + ticks * 10;
+      return (
+        file.isFile() &&
+        Number.isSafeInteger(seconds) &&
+        seconds > 0 &&
+        Number.isSafeInteger(ticks) &&
+        ticks > 0 &&
+        started <= Date.now() &&
+        Math.max(file.ctimeMs, file.mtimeMs) < started
+      );
+    } catch {
+      return false;
+    }
+  }
   // Never treat a partially written or unreadable lock as a dead owner.
   async function acquire(/** @type {string} */ token) {
     // Publish an already synced owner record with exclusive create semantics.
@@ -78,7 +154,11 @@ export function createFileLedgerStore({
     try {
       try {
         await out.writeFile(
-          JSON.stringify({ pid: process.pid, token }),
+          JSON.stringify({
+            pid: process.pid,
+            token,
+            ...(cloud && { guard: 'flock-v1' }),
+          }),
           'utf8',
         );
         await out.sync();
@@ -98,14 +178,7 @@ export function createFileLedgerStore({
       } catch {
         throw locked();
       }
-      if (
-        !Number.isSafeInteger(holder?.pid) ||
-        holder.pid <= 0 ||
-        typeof holder.token !== 'string' ||
-        !holder.token ||
-        (isAlive(holder.pid) && !abandoned.has(holder.token))
-      )
-        throw locked();
+      if (!(await stale(lockPath, holder))) throw locked();
       // Claim a slot specific to this exact stale owner. A crashed reclaimer
       // leaves its slot in place. Contenders skip only dead slots and compete
       // atomically for the next one. Never unlink a guard to take ownership.
@@ -128,18 +201,13 @@ export function createFileLedgerStore({
         } catch {
           throw locked();
         }
-        if (
-          !Number.isSafeInteger(previous?.pid) ||
-          previous.pid <= 0 ||
-          isAlive(previous.pid)
-        )
-          throw locked();
+        if (!(await stale(prefix + index, previous))) throw locked();
       }
       let removed = false;
       try {
         if (
           (await fs.readFile(lockPath, 'utf8')) !== raw ||
-          (isAlive(holder.pid) && !abandoned.has(holder.token))
+          !(await stale(lockPath, holder))
         )
           throw locked();
         await fs.rm(lockPath);
@@ -162,14 +230,20 @@ export function createFileLedgerStore({
     }
   }
 
-  async function release(/** @type {string} */ token) {
+  /** @param {string} token @param {import('node:fs/promises').FileHandle|undefined} guard */
+  async function release(token, guard) {
     try {
+      if (cloud && !guard) return;
       const holder = JSON.parse(await fs.readFile(lockPath, 'utf8'));
       if (holder?.token === token) await fs.rm(lockPath, { force: true });
     } catch {
       // Missing or unreadable locks do not authorize removing a replacement.
     } finally {
-      heldInProcess.delete(lockPath);
+      try {
+        await guard?.close();
+      } finally {
+        heldInProcess.delete(lockPath);
+      }
     }
   }
 
@@ -180,11 +254,14 @@ export function createFileLedgerStore({
       if (heldInProcess.has(lockPath)) throw locked();
       const token = randomBytes(16).toString('hex');
       heldInProcess.add(lockPath);
+      /** @type {import('node:fs/promises').FileHandle | undefined} */
+      let guard;
       try {
+        if (cloud) guard = await lockDirectory();
         await acquire(token);
         await fs.rm(tmpPath, { force: true });
       } catch (error) {
-        await release(token);
+        await release(token, guard);
         throw error;
       }
       let closed = false;
@@ -284,7 +361,7 @@ export function createFileLedgerStore({
         async close() {
           if (closed) return;
           closed = true;
-          await release(token);
+          await release(token, guard);
         },
         /** Simulated process death for tests: drop the handle, keep the lock
          * file on disk exactly as a killed process would. */
@@ -293,6 +370,7 @@ export function createFileLedgerStore({
           abandoned.add(token);
           closed = true;
           heldInProcess.delete(lockPath);
+          void guard?.close();
         },
       };
     },
