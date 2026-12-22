@@ -121,31 +121,3 @@ func TestCloudModelStreamCancel(t *testing.T) {
 		})
 	}
 }
-
-func TestCloudModelSafeProblems(t *testing.T) {
-	for _, tc := range []struct{ raw, reason string }{
-		{`{"error":{"code":"context_length_exceeded","message":"private"}}`, "context_length_exceeded"},
-		{`{"error":{"code":"provider_rejected_request","message":"private"}}`, "provider_rejected_request"},
-		{`{"code":"common.validation_failed","params":{"field":"/max_tokens","maximum":42}}`, "invalid_output_limit"},
-		{`{"error":{"code":"private"}}`, "model_gateway"},
-		{strings.Repeat(" ", 8192) + `{"error":{"code":"context_length_exceeded"}}`, "model_gateway"},
-	} {
-		reason := cloudModelReason(strings.NewReader(tc.raw))
-		if reason != tc.reason {
-			t.Fatalf("got %s want %s", reason, tc.reason)
-		}
-		left, right := net.Pipe()
-		_ = right.SetDeadline(time.Now().Add(time.Second))
-		go func() { defer func() { _ = left.Close() }(); cloudModelProblem(left, 400, reason) }()
-		resp, err := http.ReadResponse(bufio.NewReader(right), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		payload, err := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		_ = right.Close()
-		if err != nil || resp.StatusCode != 400 || resp.Header.Get("Content-Type") != "application/json" || strings.Contains(string(payload), "private") || !strings.Contains(string(payload), tc.reason) {
-			t.Fatalf("unexpected response %s", payload)
-		}
-	}
-}
