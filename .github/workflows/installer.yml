@@ -165,6 +165,7 @@ jobs:
         shell: pwsh
         run: |
           $env:AURIGA_TEST_GIT_RUNTIME = Join-Path $env:INSTALLER_STAGE 'payload/runtime/git'
+          $env:AURIGA_TEST_PG_RUNTIME = Join-Path $env:INSTALLER_STAGE 'payload/runtime/postgres'
           pnpm --filter @auriga/installer test
       - name: Isolated install from the setup exe, launch, uninstall
         id: desktop_e2e

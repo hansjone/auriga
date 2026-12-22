@@ -11,6 +11,7 @@ import {
   resolvePostgresRuntime,
   runtimeExecEnv,
   startPostgresRuntime,
+  stopPostgresRuntimeSync,
   userDatabaseName,
 } from './postgres-runtime.mjs';
 import { updateOrigin, normalizePlatformBinding } from './platform-origin.mjs';
@@ -2066,6 +2067,7 @@ function rollbackStopped({ root, smoke = defaultSmoke, fault = noFault }) {
   recover(root);
   const state = readState(root);
   if (!state?.previous) throw new Error('no previous version to roll back to');
+  stopPostgresRuntimeSync(versionDir(root, state.current), state.dataHome);
   const dir = versionDir(root, state.previous);
   if (!existsSync(dir))
     throw new Error(`previous version missing: ${state.previous}`);
@@ -2148,6 +2150,7 @@ function uninstallStopped(root, purgeData) {
   recover(root);
   const state = readState(root);
   if (!state) throw new Error(`no installation state in ${root}`);
+  stopPostgresRuntimeSync(versionDir(root, state.current), state.dataHome);
   const entries = [
     ...OWNED_ENTRIES,
     ...readdirSync(root).filter((entry) =>

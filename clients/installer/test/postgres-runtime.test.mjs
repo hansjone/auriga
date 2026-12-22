@@ -17,6 +17,7 @@ import {
   MAINTENANCE_DB,
   buildLightweightPostgresConfig,
   clearStalePostmasterPid,
+  ensureWindowsElevatedDataDirAccess,
   findAvailablePort,
   pgSimpleQuery,
   pluginSchemaName,
@@ -188,15 +189,21 @@ test('startPostgresRuntime manages initdb, user DB, pgvector, plugin schema, and
       return { stdout: '', stderr: '' };
     };
 
+    let preparedElevated = null;
     const handle = await startPostgresRuntime({
       installDir: dir,
       dataHome,
       initialUserId: 'emp-0042',
       env: {},
       exec: fakeExec,
-      checkElevated: () => false,
+      checkElevated: () => true,
+      prepareElevatedDir: (targetDir) => {
+        preparedElevated = targetDir;
+        return true;
+      },
     });
     assert.ok(handle);
+    assert.equal(preparedElevated, path.join(dataHome, 'auriga', 'pgdata'));
     assert.equal(handle.owned, true);
     assert.ok(databases.has('u_emp0042'));
     assert.ok(
@@ -269,6 +276,66 @@ test('trimPostgresDirectory removes non-essential doc/include/pgAdmin directorie
 
 test('postgresEnvForUser returns empty object when info is missing', () => {
   assert.deepEqual(postgresEnvForUser(null, 'u1'), {});
+});
+
+test('ensureWindowsElevatedDataDirAccess grants current user SID Full Control on pgdata', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-acl-'));
+  const pgdata = path.join(dir, 'pgdata');
+  const calls = [];
+  try {
+    const ok = ensureWindowsElevatedDataDirAccess(pgdata, {
+      platform: 'win32',
+      execSync: (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === 'whoami') {
+          return '"WORKSTATION\\Administrator","S-1-5-21-111-222-333-500"\r\n';
+        }
+        return '';
+      },
+    });
+    assert.equal(ok, true);
+    assert.equal(existsSync(pgdata), true);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].cmd, 'icacls');
+    assert.deepEqual(calls[1].args, [
+      pgdata,
+      '/grant',
+      '*S-1-5-21-111-222-333-500:(OI)(CI)F',
+      '/T',
+      '/Q',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('real bundled PostgreSQL starts cleanly even under elevated Windows runner', async (t) => {
+  const pgRuntime = process.env.AURIGA_TEST_PG_RUNTIME;
+  if (!pgRuntime) {
+    t.skip('AURIGA_TEST_PG_RUNTIME not set');
+    return;
+  }
+  const dataHome = mkdtempSync(path.join(tmpdir(), 'auriga-pg-real-ci-'));
+  let handle = null;
+  try {
+    handle = await startPostgresRuntime({
+      dataHome,
+      initialUserId: 'ci-elevated',
+      env: { ...process.env, AURIGA_PG_RUNTIME: pgRuntime },
+    });
+    assert.ok(handle, 'bundled PostgreSQL must start under current session');
+    const rows = await pgSimpleQuery({
+      host: handle.info.host,
+      port: handle.info.port,
+      user: handle.info.user,
+      database: 'u_cielevated',
+      sql: 'SELECT current_database();',
+    });
+    assert.deepEqual(rows, [['u_cielevated']]);
+  } finally {
+    if (handle) await handle.stop();
+    rmSync(dataHome, { recursive: true, force: true });
+  }
 });
 
 test('pluginSchemaName blocks information_schema as well as pg_ and public', () => {
