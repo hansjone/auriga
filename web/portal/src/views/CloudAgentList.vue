@@ -264,7 +264,7 @@ onMounted(refresh);
   gap: 0.6rem;
 }
 h1 {
-  font-size: 1.2rem;
+  font-size: var(--auriga-font-xl);
   font-weight: 650;
   letter-spacing: -0.025em;
   line-height: 1.25;

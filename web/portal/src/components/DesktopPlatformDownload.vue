@@ -290,20 +290,18 @@ onMounted(load);
     color 0.18s ease;
 }
 .download-button:hover {
-  background: linear-gradient(
-    180deg,
-    rgba(32, 50, 82, 0.92) 0%,
-    rgba(18, 31, 54, 0.92) 100%
-  );
+  filter: brightness(1.16);
   border-color: rgba(168, 210, 255, 0.45);
   color: #ffffff;
 }
 .download-icon {
   flex-shrink: 0;
-  width: 13.5px;
-  height: 13.5px;
   color: #93c5fd;
   opacity: 0.95;
+}
+.platform-download.is-hero .download-icon {
+  width: 13.5px;
+  height: 13.5px;
 }
 .download-label {
   min-width: 0;
@@ -335,16 +333,12 @@ onMounted(load);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   height: 100%;
   transition:
-    background-color 0.18s ease,
+    filter 0.18s ease,
     border-color 0.18s ease,
     color 0.18s ease;
 }
 .release-details summary:hover {
-  background: linear-gradient(
-    180deg,
-    rgba(32, 50, 82, 0.92) 0%,
-    rgba(18, 31, 54, 0.92) 100%
-  );
+  filter: brightness(1.16);
   border-color: rgba(168, 210, 255, 0.45);
   color: #f0f6fc;
 }
@@ -371,6 +365,7 @@ summary::-webkit-details-marker {
 .platform-download.is-compact .download-button {
   flex: 1;
   min-width: 0;
+  gap: 9px;
   padding: 11px 14px;
   background: var(--auriga-field-bg);
   color: var(--auriga-text);

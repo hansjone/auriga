@@ -312,60 +312,60 @@ button:focus-visible {
 }
 @media (max-width: 600px) {
   .landing-nav {
-    padding: 18px 20px;
+    padding: 14px 16px;
   }
   .landing-nav::after {
-    left: 20px;
-    right: 20px;
+    left: 16px;
+    right: 16px;
   }
   .landing-brand {
-    gap: 8px;
-    font-size: 16.5px;
+    gap: 7px;
+    font-size: 14px;
   }
   nav {
     gap: 8px;
   }
   .sign-in {
-    padding: 7px 13px;
-    font-size: 13px;
+    padding: 5px 12px;
+    font-size: 12px;
   }
   .hero {
-    padding: 2vh 20px 8vh;
+    padding: 2vh 18px 7vh;
   }
   .hero-badge {
-    margin-bottom: 20px;
-    font-size: 11.5px;
+    margin-bottom: 14px;
+    font-size: 10.5px;
   }
   .hero-sub {
-    font-size: 15px;
-    margin-bottom: 32px;
+    font-size: 13px;
+    margin-bottom: 22px;
   }
   .hero-signals {
-    margin-top: 36px;
-    font-size: 12px;
+    margin-top: 24px;
+    font-size: 11px;
   }
 }
 @media (max-height: 580px) {
   .landing-nav {
-    padding-block: 14px;
+    padding-block: 12px;
   }
   .hero {
-    padding-bottom: 18px;
+    padding-bottom: 16px;
   }
   .hero-badge {
-    margin-bottom: 14px;
-  }
-  h1 {
-    font-size: 34px;
     margin-bottom: 12px;
   }
+  h1 {
+    font-size: clamp(26px, 3.6vw, 34px);
+    margin-bottom: 10px;
+  }
   .hero-sub {
-    margin-bottom: 22px;
-    font-size: 14px;
+    margin-bottom: 18px;
+    font-size: 13px;
   }
   .hero-signals {
-    margin-top: 24px;
-    padding-top: 14px;
+    margin-top: 20px;
+    padding-top: 12px;
   }
 }
 @media (max-height: 700px) {
