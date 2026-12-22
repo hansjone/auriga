@@ -93,8 +93,16 @@ message CheckAccessRequest {
   // the live grant. Refresh the existing Edge projection if necessary,
   // without recording browser activity or returning a token in the RPC.
   int64 catalog_revision = 3;
+  // Portal display only, after checking the bound session and grant.
+  bool include_profile = 4;
+}
+message CloudDisplayProfile {
+  string display_name = 1;
+  string employee_id = 2;
+  string avatar_url = 3;
 }
 message CheckAccessResponse {
+  CloudDisplayProfile profile = 2;
   CloudGrant grant = 1;
 }
 

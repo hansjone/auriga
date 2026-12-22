@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	wv "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
 )
 
 // No reusable HTTP pools across identities: every connection is pinned to
@@ -122,6 +124,12 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 	}
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = http.MaxBytesReader(w, r.Body, maxInstanceBodyBytes)
+	}
+	if path == "/auriga/cloud/profile" {
+		if err := g.cloudProfile(ctx, w, r, binding, fresh, a); err != nil {
+			fail(err)
+		}
+		return
 	}
 	if path == cloudSharing {
 		if err := g.sharingView(ctx, w, r, binding, fresh, a); err != nil {
@@ -265,4 +273,38 @@ func cloudPluginCSRFPath(path string) bool {
 	return strings.HasPrefix(path, "/auriga/shell/") ||
 		strings.HasPrefix(path, "/auriga/uac/") ||
 		strings.HasPrefix(path, "/auriga/resources/")
+}
+
+// Resolve the browser's identity at Edge, never from the worker directory:
+// an exclusive worker can be shared by portal and maintenance browsers.
+func (g *Gateway) cloudProfile(ctx context.Context, w http.ResponseWriter, r *http.Request, b *InstBinding, s *Session, a cloudAgent) error {
+	if r.Method != http.MethodGet || r.URL.RawQuery != "" || r.URL.ForceQuery || isUpgradeRequest(r) || r.URL.Path != r.URL.EscapedPath() {
+		return errCloudRequest
+	}
+	view := map[string]string{"entry": s.Audience}
+	if s.Audience == "portal" {
+		call, cancel, err := g.Cloud.rpc(ctx, s)
+		if err != nil {
+			return err
+		}
+		defer cancel()
+		reply, err := g.Cloud.authority.CheckAccess(call, &wv.CheckAccessRequest{Actor: cloudActor(s), Target: a.target(), IncludeProfile: true})
+		if err != nil {
+			return err
+		}
+		grant := reply.GetGrant()
+		if !validCloudGrant(s, grant) || grant.Target.InstanceId != a.InstanceID || grant.Target.DeploymentId != a.DeploymentID || grant.Revision != b.cloud.revision || grant.MultiUser != b.cloud.shared {
+			return errCloudMissing
+		}
+		if profile := reply.GetProfile(); profile != nil {
+			view["displayName"] = profile.DisplayName
+			view["employeeId"] = profile.EmployeeId
+			view["avatarUrl"] = profile.AvatarUrl
+		}
+	}
+	if ctx.Err() != nil || !g.Cloud.currentBinding(b) {
+		return ErrSessionNotFound
+	}
+	cloudJSON(w, view)
+	return nil
 }

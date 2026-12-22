@@ -95,6 +95,40 @@ class CloudDshAuthorizationTest {
   }
 
   @Test
+  void portalProfileUsesOnlyTheCurrentProviderAndPreservesEmployeeNumber() {
+    user.put("displayName", "张三").put("avatarUrl", "https://example.org/avatar");
+    var request =
+        CheckAccessRequest.newBuilder()
+            .setActor(portal)
+            .setTarget(target)
+            .setIncludeProfile(true)
+            .build();
+    when(grants.check(portal, target))
+        .thenReturn(
+            CloudGrant.newBuilder().setTarget(target).setRevision(3).setMemberId(account).build());
+    var team = asValue(edge, () -> auth.checkedAccess(request, grants)).getProfile();
+    assertEquals("张三", team.getDisplayName());
+    assertEquals("https://example.org/avatar", team.getAvatarUrl());
+    assertEquals("", team.getEmployeeId());
+    denied(
+        CommonErrors.FORBIDDEN,
+        () ->
+            as(
+                edge,
+                () -> auth.checkedAccess(request.toBuilder().setActor(admin).build(), grants)));
+    sessions.uacValidator(row -> true);
+    session.put("uacCredentialId", id());
+    session.set("uacSessionBinding", Json.object("providerId", provider, "sourceSessionId", sid));
+    when(store.matching("identity", "accountId", account))
+        .thenReturn(
+            List.of(
+                Json.object("accountId", account, "providerId", id(), "subject", "other"),
+                Json.object("accountId", account, "providerId", provider, "subject", "001234")));
+    var uacView = asValue(edge, () -> auth.checkedAccess(request, grants)).getProfile();
+    assertEquals("001234", uacView.getEmployeeId());
+  }
+
+  @Test
   void personalMarketRefreshesOnlyTheLivePortalProjectionAndNeverTouchesIdle() {
     var kv = mock(SessionKv.class);
     var tokens = mock(TokenService.class);
