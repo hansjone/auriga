@@ -65,6 +65,13 @@ test('cloud status and messaging use only the active admitted worker, independen
   origin = false;
   assert.equal((await call('messaging/receive', body.csrf, input)).status, 403);
   origin = true;
+  worker = { ...network };
+  assert.equal((await call('messaging/receive', body.csrf, input)).status, 403);
+  const next = (await call('status')).body;
+  assert.notEqual(next.cloudGeneration, body.cloudGeneration);
+  assert.notEqual(next.csrf, body.csrf);
+  worker.status = { ...network.status, systemAddress: 'other' };
+  assert.equal((await call('messaging/receive', next.csrf, input)).status, 403);
   worker = undefined;
   assert.equal((await call('messaging/snapshot')).status, 401);
 });

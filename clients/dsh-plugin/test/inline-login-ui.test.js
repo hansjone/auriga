@@ -3446,3 +3446,58 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
     }
   }
 });
+
+test('cloud worker remote actions require a fresh connected scope, never a desktop account', async (t) => {
+  const generation = 'a'.repeat(64);
+  const url = 'http://127.0.0.1:16080/i/ffffa7ab-1234-7000-8123-111111111111/';
+  for (const [allowed, overrides] of [
+    [true, {}],
+    [false, { statusStale: true }],
+    [false, { cloudGeneration: null }],
+    [false, { network: { connected: false } }],
+    [false, { csrf: '' }],
+  ]) {
+    const calls = [];
+    const f = await fixture(
+      async (path, init) => {
+        if (String(path).endsWith('/status'))
+          return {
+            ok: true,
+            json: async () => ({
+              loggedIn: false,
+              cloudWorker: true,
+              cloudGeneration: generation,
+              csrf: 'worker-csrf',
+              network: { connected: true, messagingState: 'ready' },
+              ...overrides,
+            }),
+          };
+        assert.equal(String(path), url + 'auriga/shell/messaging/remote');
+        assert.equal(init.headers['X-Auriga-CSRF'], 'worker-csrf');
+        const input = JSON.parse(init.body);
+        calls.push(input);
+        return {
+          ok: true,
+          json: async () => ({ tasks: [remoteTask(1, 'running')] }),
+        };
+      },
+      { url, visible: true, controlTimeouts: true },
+    );
+    t.after(f.close);
+    const tree = await f.renderRemote();
+    if (!allowed) {
+      assert.equal(tree, null);
+      assert.equal(calls.length, 0);
+      continue;
+    }
+    assert.match(text(tree), /远程子 Agent 1/);
+    all(tree)
+      .find((n) => n.props?.className === 'auriga-remote-trigger')
+      .props.onClick();
+    await all(await f.renderRemote())
+      .find((n) => n.type?.name === 'Action' && text(n) === '请求中止')
+      .props.onClick();
+    assert.equal(calls[0].action, 'list');
+    assert.equal(calls.at(-1).action, 'cancel');
+  }
+});

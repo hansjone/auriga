@@ -15055,6 +15055,35 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 t(refresh && phase.status === 'ready' ? 'refresh' : 'retry'),
               ),
           );
+        // A worker's admitted messaging scope never becomes a desktop account.
+        function cloudMessagingSession(state) {
+          return (
+            cloudMount() &&
+            state?.cloudWorker === true &&
+            !state.statusStale &&
+            !!state.csrf &&
+            typeof state.cloudGeneration === 'string' &&
+            /^[a-f0-9]{64}$/.test(state.cloudGeneration)
+          );
+        }
+        function messagingScope(state) {
+          if (!state?.csrf || state.statusStale || shellSignOutFence) return;
+          if (state.cloudWorker) {
+            if (
+              !cloudMessagingSession(state) ||
+              state.network?.connected !== true ||
+              (state.network.messagingState &&
+                state.network.messagingState !== 'ready')
+            )
+              return;
+            return { owner: 'cloud-worker', generation: state.cloudGeneration };
+          }
+          if (state.loggedIn)
+            return {
+              owner: state.account?.subject,
+              generation: catalogGenerationOf(state.account),
+            };
+        }
         const consentRequest = async (action, input) => {
           const write = input !== undefined;
           let csrf;
@@ -20266,13 +20295,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         function remoteState(owner, generation) {
           const state = statusChannels[shellStatusPath].get().value;
+          const scope = messagingScope(state);
           if (
-            shellSignOutFence ||
-            !state?.loggedIn ||
-            !state.csrf ||
-            state.statusStale ||
-            state.account?.subject !== owner ||
-            catalogGenerationOf(state.account) !== generation
+            !scope ||
+            scope.owner !== owner ||
+            scope.generation !== generation
           )
             throw failure();
           return state;
@@ -20595,9 +20622,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return entry;
         }
         async function lookupRemote(sessionId, query, signal) {
-          const account = statusChannels[shellStatusPath].get().value?.account;
-          const owner = account?.subject,
-            generation = catalogGenerationOf(account);
+          const scope = messagingScope(
+            statusChannels[shellStatusPath].get().value,
+          );
+          if (!scope) throw failure();
+          const { owner, generation } = scope;
           const result = await remoteRead(
             { sessionId, action: 'directory', query },
             signal,
@@ -20859,11 +20888,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const [shell] = useLocalStatus(shellStatusPath, 15000, true);
           if (!params || !remoteId(params.taskId) || !params.sessionId)
             return null;
+          const scope = messagingScope(shell);
           if (
-            !shell?.loggedIn ||
-            shell.statusStale ||
-            shell.account?.subject !== params.owner ||
-            catalogGenerationOf(shell.account) !== params.generation
+            !scope ||
+            scope.owner !== params.owner ||
+            scope.generation !== params.generation
           )
             return h('p', null, t('remoteError'));
           return h(RemoteList, {
@@ -21819,23 +21848,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const running = useSessionStatus(
             (status) => !!status.get(sessionId)?.running,
           );
-          if (
-            !sessionId ||
-            !shell?.loggedIn ||
-            !shell.csrf ||
-            shell.statusStale
-          )
-            return null;
-          const owner = shell?.account?.subject;
+          const scope = messagingScope(shell);
+          if (!sessionId || !scope) return null;
+          const { owner, generation } = scope;
           return h(RemoteList, {
-            key: JSON.stringify([
-              owner,
-              catalogGenerationOf(shell?.account),
-              sessionId,
-            ]),
+            key: JSON.stringify([owner, generation, sessionId]),
             sessionId,
             owner,
-            generation: catalogGenerationOf(shell?.account),
+            generation,
             revision,
             running,
           });

@@ -2766,7 +2766,11 @@ export function createSettingsView(
           ),
         ),
         active === 'network' &&
-          (loggedIn || (cloudInstance && account?.cloudWorker && ready)) &&
+          (loggedIn ||
+            (cloudInstance &&
+              account?.cloudWorker &&
+              !account.statusStale &&
+              ready)) &&
           h(NetworkPreferencesView, {
             t,
             key: JSON.stringify([
