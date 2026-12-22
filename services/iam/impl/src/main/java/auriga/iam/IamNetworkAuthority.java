@@ -324,7 +324,14 @@ public final class IamNetworkAuthority implements NetworkAuthority {
               return denied();
           }
           if (inserted == 1) policyRevision.bump();
-          record("register", node.node(), Map.of("device", node.device(), "cloud", true));
+          // Edge delegates the operation. Keep its identity as the system actor.
+          IamAudit.record(
+              audit,
+              AuditEntry.builder("iam.network.register")
+                  .target("node", node.node())
+                  .detail("device", node.device())
+                  .detail("cloud", true)
+                  .build());
           return new RegistrationOutcome(node, inserted == 1);
         });
   }

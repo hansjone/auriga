@@ -4,8 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import auriga.common.audit.AuditLogger;
+import auriga.common.audit.OutboxAuditLogger;
+import auriga.common.context.RequestContext;
 import auriga.common.context.TenantContext;
 import auriga.common.error.AurigaException;
+import auriga.common.events.EventSchemas;
+import auriga.common.events.OutboxEventPublisher;
 import auriga.common.persistence.*;
 import auriga.common.security.*;
 import auriga.iam.api.NetworkAuthority.Node;
@@ -154,6 +158,78 @@ class NetworkAuthorityPostgresTest {
                         }));
           }
         });
+  }
+
+  @Test
+  void cloudRegistrationPublishesSchemaValidEdgeAudit() {
+    var edge =
+        new AurigaPrincipal(
+            "svc:edge",
+            TenantContext.PLATFORM_TENANT,
+            PrincipalType.INTERNAL_SERVICE,
+            TokenContext.SERVICE,
+            null,
+            null,
+            null,
+            List.of(),
+            Set.of(),
+            null,
+            null,
+            null);
+    var events =
+        new OutboxEventPublisher(jdbc, "iam", "iam", new EventSchemas(), Json.MAPPER, clock, null);
+    var sessions = new SessionManager(store, mock(SessionKv.class), null, clock, null, null);
+    var authority =
+        new IamNetworkAuthority(
+            store,
+            new DeviceAccessAuthority(store, sessions, null),
+            new OutboxAuditLogger(events),
+            clock,
+            Set.of("server-a"));
+    TenantContext.run(
+        tenant,
+        () ->
+            RequestContext.start("cloud-test", null)
+                .withPrincipal(edge)
+                .run(
+                    () -> {
+                      var id = UUID.randomUUID().toString();
+                      var expiry = clock.instant().plusSeconds(600);
+                      var first = authority.registerCloudNode(account.toString(), id, expiry);
+                      assertTrue(first.created());
+                      var next = authority.registerCloudNode(account.toString(), id, expiry);
+                      assertFalse(next.created());
+                      assertEquals(first.identity(), next.identity());
+                      var ticket =
+                          authority.prepareCloudTicket(
+                              account.toString(), id, first.identity().node(), "server-a", expiry);
+                      assertEquals(first.identity(), ticket.identity());
+                      assertTrue(ticket.connectionExpiresAt().isAfter(ticket.expiresAt()));
+                      store.tx(
+                          () -> {
+                            var rows =
+                                jdbc.queryForList(
+                                    """
+            SELECT envelope::text FROM iam.outbox_event
+            WHERE tenant_id=? AND event_type='audit.recorded'
+            AND envelope::jsonb->'data'->>'action'='iam.network.register'
+            """,
+                                    String.class,
+                                    tenant);
+                            assertEquals(2, rows.size());
+                            for (var row : rows) {
+                              var data = Json.read(row).path("data");
+                              assertEquals("system", data.path("actor").path("type").asString());
+                              assertEquals("svc:edge", data.path("actor").path("id").asString());
+                              assertEquals(
+                                  first.identity().node(),
+                                  data.path("target").path("id").asString());
+                              assertTrue(data.path("details").path("cloud").asBoolean());
+                              assertEquals(id, data.path("details").path("device").asString());
+                            }
+                            return null;
+                          });
+                    }));
   }
 
   @AfterEach
