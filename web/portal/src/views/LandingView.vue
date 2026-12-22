@@ -8,7 +8,7 @@ import AurigaBackdrop from '../components/AurigaBackdrop.vue';
 const { locale } = useI18n();
 const messages = {
   'zh-CN': {
-    login: '登录工作台',
+    login: '登录',
     home: 'Auriga DSH 首页',
     eyebrow: '次世代智能体空间',
     title: '探索未至之境',
@@ -32,7 +32,7 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
     <AurigaBackdrop variant="hero" />
     <header class="landing-nav">
       <a class="landing-brand" href="/" :aria-label="copy.home">
-        <BrandMark :size="32" />
+        <BrandMark :size="24" />
         <span class="brand-wordmark"
           >Auriga <span class="brand-sub">DSH</span></span
         >
@@ -44,25 +44,7 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
         >
           {{ locale === 'en' ? '中文' : 'EN' }}
         </button>
-        <a class="sign-in" href="/login">
-          <span>{{ copy.login }}</span>
-          <svg
-            class="sign-in-arrow"
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M3.5 8h9m-3.25-3.25L12.5 8l-3.25 3.25"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </a>
+        <a class="sign-in" href="/login">{{ copy.login }}</a>
       </nav>
     </header>
 
@@ -107,9 +89,9 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
   z-index: 2;
   box-sizing: border-box;
   width: 100%;
-  max-width: 1200px;
+  max-width: 1120px;
   margin: 0 auto;
-  padding: 24px 36px;
+  padding: 18px 28px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -117,8 +99,8 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
 .landing-nav::after {
   content: '';
   position: absolute;
-  left: 36px;
-  right: 36px;
+  left: 28px;
+  right: 28px;
   bottom: 0;
   height: 1px;
   background: linear-gradient(
@@ -131,11 +113,11 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
 }
 .landing-brand {
   display: inline-flex;
-  gap: 11px;
+  gap: 8px;
   align-items: center;
-  font-size: 18px;
+  font-size: 14.5px;
   font-weight: 600;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
   color: #f3f7fc;
   text-decoration: none;
   transition: opacity 0.18s ease;
@@ -151,17 +133,17 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
 nav {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 .language {
   border: 1px solid transparent;
   background: transparent;
   color: #93a7be;
   font: inherit;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 500;
-  padding: 7px 12px;
-  border-radius: 9px;
+  padding: 5px 10px;
+  border-radius: 7px;
   cursor: pointer;
   transition:
     color 0.18s ease,
@@ -176,16 +158,15 @@ nav {
 .sign-in {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   color: #eef4fb;
   text-decoration: none;
   border: 1px solid rgba(164, 198, 236, 0.24);
   background: rgba(14, 23, 38, 0.62);
   backdrop-filter: blur(14px);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  padding: 8px 16px;
-  border-radius: 999px;
-  font-size: 13.5px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-size: 12.5px;
   font-weight: 550;
   transition:
     border-color 0.18s ease,
@@ -200,16 +181,6 @@ nav {
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
     0 8px 24px -10px rgba(56, 139, 253, 0.45);
   transform: translateY(-1px);
-}
-.sign-in-arrow {
-  opacity: 0.78;
-  transition:
-    transform 0.18s ease,
-    opacity 0.18s ease;
-}
-.sign-in:hover .sign-in-arrow {
-  opacity: 1;
-  transform: translateX(2px);
 }
 .hero {
   position: relative;
@@ -242,9 +213,9 @@ nav {
 .hero-badge {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 26px;
-  padding: 6px 14px 6px 11px;
+  gap: 6px;
+  margin-bottom: 18px;
+  padding: 4px 11px 4px 9px;
   border-radius: 999px;
   border: 1px solid rgba(148, 188, 236, 0.2);
   background: rgba(12, 22, 38, 0.62);
@@ -252,40 +223,40 @@ nav {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 8px 24px -12px rgba(37, 99, 235, 0.35);
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.06em;
   color: #b8d3ee;
 }
 .badge-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: #7dd3fc;
   box-shadow:
-    0 0 0 3px rgba(125, 211, 252, 0.18),
-    0 0 10px rgba(125, 211, 252, 0.65);
+    0 0 0 2.5px rgba(125, 211, 252, 0.18),
+    0 0 8px rgba(125, 211, 252, 0.65);
 }
 h1 {
-  font-size: clamp(42px, 5.8vw, 72px);
-  font-weight: 680;
-  line-height: 1.12;
-  letter-spacing: -0.04em;
+  font-size: clamp(30px, 3.8vw, 48px);
+  font-weight: 660;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
   text-wrap: balance;
-  margin: 0 0 22px;
+  margin: 0 0 14px;
   background: linear-gradient(180deg, #ffffff 12%, #dbeafe 68%, #9cc4ec 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 12px 36px rgba(4, 10, 22, 0.6));
+  filter: drop-shadow(0 10px 28px rgba(4, 10, 22, 0.6));
 }
 .hero-sub {
   color: #97adc5;
-  font-size: clamp(16px, 1.45vw, 19px);
+  font-size: clamp(13px, 1.05vw, 14.5px);
   font-weight: 420;
-  line-height: 1.72;
-  margin: 0 auto 42px;
-  max-width: 560px;
+  line-height: 1.7;
+  margin: 0 auto 28px;
+  max-width: 460px;
 }
 .hero-actions {
   position: relative;
@@ -295,17 +266,17 @@ h1 {
   width: 100%;
 }
 .hero-signals {
-  margin-top: 48px;
-  padding-top: 22px;
+  margin-top: 32px;
+  padding-top: 16px;
   position: relative;
   z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 10px 16px;
+  gap: 8px 13px;
   color: #8da4be;
-  font-size: 12.5px;
+  font-size: 11.5px;
   letter-spacing: 0.02em;
 }
 .hero-signals::before {
@@ -314,7 +285,7 @@ h1 {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  width: min(360px, 72vw);
+  width: min(260px, 60vw);
   height: 1px;
   background: linear-gradient(
     90deg,
@@ -341,60 +312,60 @@ button:focus-visible {
 }
 @media (max-width: 600px) {
   .landing-nav {
-    padding: 18px 20px;
+    padding: 14px 16px;
   }
   .landing-nav::after {
-    left: 20px;
-    right: 20px;
+    left: 16px;
+    right: 16px;
   }
   .landing-brand {
-    gap: 8px;
-    font-size: 16.5px;
+    gap: 7px;
+    font-size: 14px;
   }
   nav {
     gap: 8px;
   }
   .sign-in {
-    padding: 7px 13px;
-    font-size: 13px;
+    padding: 5px 12px;
+    font-size: 12px;
   }
   .hero {
-    padding: 2vh 20px 8vh;
+    padding: 2vh 18px 7vh;
   }
   .hero-badge {
-    margin-bottom: 20px;
-    font-size: 11.5px;
+    margin-bottom: 14px;
+    font-size: 10.5px;
   }
   .hero-sub {
-    font-size: 15px;
-    margin-bottom: 32px;
+    font-size: 13px;
+    margin-bottom: 22px;
   }
   .hero-signals {
-    margin-top: 36px;
-    font-size: 12px;
+    margin-top: 24px;
+    font-size: 11px;
   }
 }
 @media (max-height: 580px) {
   .landing-nav {
-    padding-block: 14px;
+    padding-block: 12px;
   }
   .hero {
-    padding-bottom: 18px;
+    padding-bottom: 16px;
   }
   .hero-badge {
-    margin-bottom: 14px;
-  }
-  h1 {
-    font-size: 34px;
     margin-bottom: 12px;
   }
+  h1 {
+    font-size: clamp(26px, 3.6vw, 34px);
+    margin-bottom: 10px;
+  }
   .hero-sub {
-    margin-bottom: 22px;
-    font-size: 14px;
+    margin-bottom: 18px;
+    font-size: 13px;
   }
   .hero-signals {
-    margin-top: 24px;
-    padding-top: 14px;
+    margin-top: 20px;
+    padding-top: 12px;
   }
 }
 @media (max-height: 700px) {

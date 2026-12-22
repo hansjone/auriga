@@ -339,11 +339,11 @@ async function logout() {
 .portal-main {
   position: relative;
   z-index: 1;
-  width: min(960px, calc(100% - 2.5rem));
-  margin: 2.75rem auto 4rem;
+  width: min(760px, calc(100% - 2rem));
+  margin: 2rem auto 3rem;
   display: flex;
   flex-direction: column;
-  gap: 1.75rem;
+  gap: 1.25rem;
 }
 .context-bar {
   display: flex;
@@ -385,8 +385,8 @@ async function logout() {
   font-size: var(--auriga-font-md);
 }
 .agents-card {
-  padding: 2.25rem 2.25rem 2.1rem;
-  border-radius: 20px;
+  padding: 1.65rem 1.75rem 1.55rem;
+  border-radius: 16px;
   border: 1px solid rgba(154, 190, 232, 0.14);
   background: rgba(10, 17, 30, 0.72);
   box-shadow:
@@ -395,8 +395,8 @@ async function logout() {
   animation: cardReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .downloads-card {
-  padding: 1.75rem 2.25rem 1.9rem;
-  border-radius: 20px;
+  padding: 1.35rem 1.75rem 1.45rem;
+  border-radius: 16px;
   border: 1px solid rgba(154, 190, 232, 0.12);
   background: rgba(10, 17, 30, 0.64);
   box-shadow:

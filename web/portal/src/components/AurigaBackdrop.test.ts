@@ -135,4 +135,39 @@ describe('AurigaBackdrop', () => {
     expect(ctx.clearRect).toHaveBeenCalledTimes(1);
     wrapper.unmount();
   });
+
+  it('handles rAF timestamps earlier than performance.now() without crashing', () => {
+    Object.defineProperty(globalThis.navigator, 'userAgent', {
+      value: 'Mozilla/5.0 Chrome/130.0.0.0',
+      configurable: true,
+    });
+    const ctx = createMockContext();
+    vi.spyOn(
+      globalThis.HTMLCanvasElement.prototype,
+      'getContext',
+    ).mockReturnValue(ctx as unknown as globalThis.CanvasRenderingContext2D);
+
+    let capturedTick: ((now: number) => void) | undefined;
+    const raf = vi.fn((cb: (now: number) => void) => {
+      capturedTick = cb;
+      return 7;
+    });
+    globalThis.requestAnimationFrame = raf;
+    globalThis.cancelAnimationFrame = vi.fn();
+    globalThis.matchMedia = vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }) as unknown as typeof globalThis.matchMedia;
+
+    const wrapper = mount(AurigaBackdrop, { props: { variant: 'hero' } });
+    expect(capturedTick).toBeDefined();
+    // Simulate Chromium delivering a frame start timestamp earlier than mount time
+    const earlierTs = globalThis.performance.now() - 12;
+    expect(() => capturedTick!(earlierTs)).not.toThrow();
+    expect(() => capturedTick!(earlierTs - 2)).not.toThrow();
+    expect(() => capturedTick!(earlierTs + 16)).not.toThrow();
+    expect(raf).toHaveBeenCalledTimes(4);
+    wrapper.unmount();
+  });
 });
