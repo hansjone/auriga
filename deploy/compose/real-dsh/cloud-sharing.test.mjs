@@ -457,3 +457,57 @@ test(
     assert.throws(open);
   },
 );
+
+test('exclusive process is retained for reconnect but replaced before a different login can use models', async (t) => {
+  const workers = [];
+  const runner = controller(
+    null,
+    () => assert.fail('unintended shutdown'),
+    { admits: () => true },
+    async (_, member, exit) => {
+      const end = Promise.withResolvers();
+      const worker = {
+        member,
+        cookie: 'fixture',
+        ready: Promise.resolve(),
+        stopped: end.promise,
+        stop() {
+          worker.cookie = undefined;
+          exit(worker);
+          end.resolve();
+          return end.promise;
+        },
+      };
+      workers.push(worker);
+      return worker;
+    },
+  );
+  t.after(() => runner.stop());
+  await runner.boot();
+  const actor = {
+    operation: 'LEASE',
+    audience: 'admin',
+    session: 's',
+    member: 'owner',
+    route: 'r',
+    revision: '0',
+  };
+  const first = new Channel();
+  await runner.handle(actor, first);
+  first.destroy();
+  await runner.handle(actor, new Channel());
+  assert.equal(workers.length, 1);
+  const portal = {
+    ...actor,
+    audience: 'portal',
+    session: 's2',
+    member: 'alice',
+    revision: '3',
+  };
+  await runner.handle(portal, new Channel());
+  assert.equal(workers.length, 2);
+  assert.equal(workers[0].cookie, undefined);
+  await runner.handle({ ...portal, session: 's3' }, new Channel());
+  assert.equal(workers.length, 3);
+  assert.equal(workers[1].cookie, undefined);
+});

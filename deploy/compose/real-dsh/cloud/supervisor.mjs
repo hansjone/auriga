@@ -32,6 +32,10 @@ export function controller(
 ) {
   const workers = new Map(),
     grants = new Map();
+  // Keep the main profile, but never allow an old task to outlive a
+  // browser identity change and spend the replacement user's quota.
+  let mainQueue = Promise.resolve();
+  let replacing;
   let closing = false;
   function release(grant) {
     if (!grant.active) return;
@@ -49,7 +53,7 @@ export function controller(
   function onExit(worker) {
     for (const grant of grants.values())
       if (grant.worker === worker) release(grant);
-    if (!worker.member && !closing) shutdown();
+    if (!worker.member && !closing && replacing !== worker) shutdown();
   }
   function create(member, catalog = false, shared = false) {
     const entry = spawn(start, member, onExit, catalog, {
@@ -134,6 +138,22 @@ export function controller(
         )
           throw new Error();
         release(worker.grant);
+      }
+      if (!member) {
+        const owner = [actor.audience, actor.member, actor.session].join('/');
+        if (worker.modelOwner && worker.modelOwner !== owner) {
+          replacing = worker;
+          try {
+            await worker.stop();
+          } finally {
+            replacing = undefined;
+          }
+          if (closing) throw new Error();
+          worker = await create(null, true);
+        }
+        worker.modelOwner = owner;
+        if (!grant.active || closing || !messaging.admits(actor))
+          throw new Error();
       }
       grant.worker = worker;
       worker.grant = grant;
@@ -236,7 +256,12 @@ export function controller(
           throw new Error('Network lease unavailable');
         return grant.worker.network.attach(actor.nonce, grant, socket);
       }
-      return actor.operation === 'LEASE' || actor.operation === 'SHARED'
+      if (actor.operation === 'LEASE') {
+        const pending = mainQueue.then(() => acquire(actor, socket));
+        mainQueue = pending.catch(() => {});
+        return pending;
+      }
+      return actor.operation === 'SHARED'
         ? acquire(actor, socket)
         : proxy(actor, socket);
     },

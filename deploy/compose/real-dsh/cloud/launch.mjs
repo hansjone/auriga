@@ -28,7 +28,7 @@ function directory(path) {
 
 // initProfile preserves all existing settings. Repair only the image-owned
 // link and selection, never replace the user's plugin list on an upgrade.
-export function prepareHome(home, installation, sdk) {
+export function prepareHome(home, installation, sdk, modelBundle) {
   directory(home);
   const workspace = join(home, 'workspace');
   const dsh = join(home, '.dsh');
@@ -56,6 +56,22 @@ export function prepareHome(home, installation, sdk) {
     json.dependencies[plugin] = spec;
     if (!bundles.includes(plugin)) bundles.push(plugin);
     dirty = true;
+  }
+  if (modelBundle) {
+    const name = 'auriga-cloud-model-default';
+    const path = join(modules, name);
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    if (!st) symlinkSync(modelBundle, path, 'dir');
+    else if (!st.isSymbolicLink() || readlinkSync(path) !== modelBundle)
+      throw new Error('Conflicting cloud model bundle');
+    if (
+      json.dependencies[name] !== 'link:' + modelBundle ||
+      !bundles.includes(name)
+    ) {
+      json.dependencies[name] = 'link:' + modelBundle;
+      if (!bundles.includes(name)) bundles.push(name);
+      dirty = true;
+    }
   }
   // ADR 0026 (2A): overlay instance-level plugins installed in the maintenance
   // profile into shared member profiles without overwriting member-owned installs
@@ -233,7 +249,14 @@ function start(
   postgres,
   { detached = Boolean(options) } = {},
 ) {
-  const { workspace, dsh } = prepareHome(home, '/opt/auriga-dsh', sdk);
+  const { workspace, dsh } = prepareHome(
+    home,
+    '/opt/auriga-dsh',
+    sdk,
+    options?.AURIGA_CLOUD_NETWORK
+      ? '/opt/fixture/cloud/model-default'
+      : undefined,
+  );
   const pgBinDir = postgres?.info?.binDir;
   const basePath = options?.PATH ?? process.env.PATH ?? '';
   const mergedPath = pgBinDir
@@ -248,7 +271,17 @@ function start(
       : {};
   return spawn(
     process.execPath,
-    [runtime.bin, '--profile', 'web', '--patch', patch, '--no-open'],
+    [
+      ...(options?.AURIGA_CLOUD_NETWORK
+        ? ['--import', '/opt/fixture/cloud/model-boot.mjs']
+        : []),
+      runtime.bin,
+      '--profile',
+      'web',
+      '--patch',
+      patch,
+      '--no-open',
+    ],
     {
       cwd: workspace,
       detached,
