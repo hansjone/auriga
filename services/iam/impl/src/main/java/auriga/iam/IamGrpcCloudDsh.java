@@ -191,6 +191,21 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
     observer.onCompleted();
   }
 
+  @Override
+  @AuthenticatedOnly
+  public void issueCloudModelToken(
+      IssueCloudModelTokenRequest request, StreamObserver<IssueCloudModelTokenResponse> observer) {
+    if (networkAuthority == null || tokenService == null)
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    var issued = auth.issueModelToken(request, grants, networkAuthority, tokenService);
+    observer.onNext(
+        IssueCloudModelTokenResponse.newBuilder()
+            .setAccessToken(issued.accessToken())
+            .setExpiresAt(SessionManager.timestamp(issued.expiresAt().toString()))
+            .build());
+    observer.onCompleted();
+  }
+
   private static String requireCanonicalUuid(String value) {
     try {
       if (value != null && UUID.fromString(value).toString().equals(value)) return value;

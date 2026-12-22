@@ -28,6 +28,7 @@ const (
 	CloudDshService_RegisterCloudNetworkNode_FullMethodName     = "/auriga.workspace.v1.CloudDshService/RegisterCloudNetworkNode"
 	CloudDshService_PrepareCloudNetworkTicket_FullMethodName    = "/auriga.workspace.v1.CloudDshService/PrepareCloudNetworkTicket"
 	CloudDshService_IssueCloudNetworkSubmitToken_FullMethodName = "/auriga.workspace.v1.CloudDshService/IssueCloudNetworkSubmitToken"
+	CloudDshService_IssueCloudModelToken_FullMethodName         = "/auriga.workspace.v1.CloudDshService/IssueCloudModelToken"
 )
 
 // CloudDshServiceClient is the client API for CloudDshService service.
@@ -73,6 +74,8 @@ type CloudDshServiceClient interface {
 	// ai-gateway on behalf of the verified cloud_device_id. Never exposed to the
 	// container or browser.
 	IssueCloudNetworkSubmitToken(ctx context.Context, in *IssueCloudNetworkSubmitTokenRequest, opts ...grpc.CallOption) (*IssueCloudNetworkSubmitTokenResponse, error)
+	// Edge only. Live operator, never the exclusive assignee or a message node.
+	IssueCloudModelToken(ctx context.Context, in *IssueCloudModelTokenRequest, opts ...grpc.CallOption) (*IssueCloudModelTokenResponse, error)
 }
 
 type cloudDshServiceClient struct {
@@ -173,6 +176,16 @@ func (c *cloudDshServiceClient) IssueCloudNetworkSubmitToken(ctx context.Context
 	return out, nil
 }
 
+func (c *cloudDshServiceClient) IssueCloudModelToken(ctx context.Context, in *IssueCloudModelTokenRequest, opts ...grpc.CallOption) (*IssueCloudModelTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(IssueCloudModelTokenResponse)
+	err := c.cc.Invoke(ctx, CloudDshService_IssueCloudModelToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CloudDshServiceServer is the server API for CloudDshService service.
 // All implementations must embed UnimplementedCloudDshServiceServer
 // for forward compatibility.
@@ -216,6 +229,8 @@ type CloudDshServiceServer interface {
 	// ai-gateway on behalf of the verified cloud_device_id. Never exposed to the
 	// container or browser.
 	IssueCloudNetworkSubmitToken(context.Context, *IssueCloudNetworkSubmitTokenRequest) (*IssueCloudNetworkSubmitTokenResponse, error)
+	// Edge only. Live operator, never the exclusive assignee or a message node.
+	IssueCloudModelToken(context.Context, *IssueCloudModelTokenRequest) (*IssueCloudModelTokenResponse, error)
 	mustEmbedUnimplementedCloudDshServiceServer()
 }
 
@@ -252,6 +267,9 @@ func (UnimplementedCloudDshServiceServer) PrepareCloudNetworkTicket(context.Cont
 }
 func (UnimplementedCloudDshServiceServer) IssueCloudNetworkSubmitToken(context.Context, *IssueCloudNetworkSubmitTokenRequest) (*IssueCloudNetworkSubmitTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method IssueCloudNetworkSubmitToken not implemented")
+}
+func (UnimplementedCloudDshServiceServer) IssueCloudModelToken(context.Context, *IssueCloudModelTokenRequest) (*IssueCloudModelTokenResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method IssueCloudModelToken not implemented")
 }
 func (UnimplementedCloudDshServiceServer) mustEmbedUnimplementedCloudDshServiceServer() {}
 func (UnimplementedCloudDshServiceServer) testEmbeddedByValue()                         {}
@@ -436,6 +454,24 @@ func _CloudDshService_IssueCloudNetworkSubmitToken_Handler(srv interface{}, ctx 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CloudDshService_IssueCloudModelToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IssueCloudModelTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CloudDshServiceServer).IssueCloudModelToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CloudDshService_IssueCloudModelToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CloudDshServiceServer).IssueCloudModelToken(ctx, req.(*IssueCloudModelTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CloudDshService_ServiceDesc is the grpc.ServiceDesc for CloudDshService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -478,6 +514,10 @@ var CloudDshService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "IssueCloudNetworkSubmitToken",
 			Handler:    _CloudDshService_IssueCloudNetworkSubmitToken_Handler,
+		},
+		{
+			MethodName: "IssueCloudModelToken",
+			Handler:    _CloudDshService_IssueCloudModelToken_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

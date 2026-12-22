@@ -49,6 +49,8 @@ service CloudDshService {
   // ai-gateway on behalf of the verified cloud_device_id. Never exposed to the
   // container or browser.
   rpc IssueCloudNetworkSubmitToken(IssueCloudNetworkSubmitTokenRequest) returns (IssueCloudNetworkSubmitTokenResponse);
+  // Edge only. Live operator, never the exclusive assignee or a message node.
+  rpc IssueCloudModelToken(IssueCloudModelTokenRequest) returns (IssueCloudModelTokenResponse);
 }
 
 message CloudActor {
@@ -212,6 +214,18 @@ message IssueCloudNetworkSubmitTokenRequest {
 }
 
 message IssueCloudNetworkSubmitTokenResponse {
+  string access_token = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message IssueCloudModelTokenRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+  int64 revision = 3;
+  string cloud_device_id = 4;
+}
+
+message IssueCloudModelTokenResponse {
   string access_token = 1;
   google.protobuf.Timestamp expires_at = 2;
 }

@@ -457,6 +457,132 @@ class CloudDshAuthorizationTest {
   }
 
   @Test
+  void cloudModelUsesTheOperatorAndAnIsolatedShortLivedAiDevice() throws Exception {
+    var key =
+        new com.nimbusds.jose.jwk.gen.ECKeyGenerator(com.nimbusds.jose.jwk.Curve.P_256)
+            .keyID(id())
+            .generate();
+    var keys = mock(SigningKeys.class);
+    when(keys.current()).thenReturn(key);
+    when(keys.jwks())
+        .thenReturn(Json.object("keys", List.of(Json.read(key.toPublicJWK().toJSONString()))));
+    var tokens =
+        new TokenService(
+            keys,
+            new ContractSchemas(),
+            permissions,
+            clock,
+            "https://issuer.example.com",
+            Map.of());
+    var devices = new DeviceAccessAuthority(store, sessions, tokens);
+    var backing = new IamNetworkAuthority(store, devices, null, clock, Set.of());
+    var model = new IamGrpcCloudDsh(auth, grants, backing, null, tokens, null);
+    var directory = mock(EffectivePermissionsProvider.class);
+    var ai = new DeviceAiAccessAuthority(devices, tokens, directory, clock);
+    when(directory.getEffectivePermissions(any()))
+        .thenReturn(
+            auriga.contracts.org.v1.GetEffectivePermissionsResponse.newBuilder()
+                .setStatus(auriga.contracts.org.v1.MemberStatus.MEMBER_STATUS_ACTIVE)
+                .setMemberType(auriga.contracts.org.v1.MemberType.MEMBER_TYPE_MEMBER)
+                .addPermissions(DeviceAiResource.INVOKE)
+                .build());
+    when(permissions.resolve(tenant, account, "device"))
+        .thenReturn(Set.of(DeviceAiResource.INVOKE, "workspace.agents.write"));
+    var rows = new HashMap<String, ObjectNode>();
+    when(store.insert(anyString(), anyString(), any(), any()))
+        .thenAnswer(
+            i -> {
+              ObjectNode row = i.getArgument(2);
+              String id = i.getArgument(1);
+              row.put("id", id);
+              rows.put(id, row);
+              return row;
+            });
+    when(store.get(eq("device"), anyString(), anyBoolean()))
+        .thenAnswer(i -> rows.get(i.getArgument(1)));
+    when(store.byId(eq("session"), argThat(id -> !sid.equals(id)), eq(true)))
+        .thenAnswer(i -> rows.get(i.getArgument(1)));
+    for (var actor : List.of(admin, portal)) {
+      rows.clear();
+      boolean maintenance = actor.equals(admin);
+      session.put("audience", maintenance ? "admin" : "portal");
+      var device = CloudDshAuthorization.modelDevice(actor, target);
+      var req =
+          IssueCloudModelTokenRequest.newBuilder()
+              .setActor(actor)
+              .setTarget(target)
+              .setRevision(3)
+              .setCloudDeviceId(device)
+              .build();
+      when(grants.check(actor, target))
+          .thenReturn(
+              CloudGrant.newBuilder()
+                  .setTarget(target)
+                  .setRevision(3)
+                  .setMemberId(maintenance ? recipient : account)
+                  .build());
+      StreamObserver<IssueCloudModelTokenResponse> output = observer();
+      as(edge, () -> model.issueCloudModelToken(req, output));
+      var capture = org.mockito.ArgumentCaptor.forClass(IssueCloudModelTokenResponse.class);
+      verify(output).onNext(capture.capture());
+      var result = capture.getValue();
+      assertEquals(
+          now.plusSeconds(300 - TokenService.ACCESS_EXP_SKEW_SECONDS).getEpochSecond(),
+          result.getExpiresAt().getSeconds());
+      assertEquals("cloud_model", rows.get(device).path("kind").asString());
+      var me = new IamMeController(store, sessions, null, null, null, clock, tokens);
+      when(store.all("device")).thenReturn(List.of(rows.get(device)));
+      assertEquals(
+          0,
+          asValue(caller(account, tenant, PrincipalType.USER), me::devices).path("items").size());
+      var identity = asValue(edge, () -> ai.access(result.getAccessToken()));
+      assertNotNull(identity);
+      assertEquals(account, identity.account());
+      assertEquals(device, identity.device());
+      rows.get(device).put("revoked", true);
+      assertNull(asValue(edge, () -> ai.access(result.getAccessToken())));
+    }
+  }
+
+  @Test
+  void cloudModelRefusesStaleRevokedOrMismatchedRequestsBeforeCreatingDevices() {
+    var req =
+        IssueCloudModelTokenRequest.newBuilder()
+            .setActor(portal)
+            .setTarget(target)
+            .setRevision(5)
+            .setCloudDeviceId(CloudDshAuthorization.modelDevice(portal, target))
+            .build();
+    var backing = mock(IamNetworkAuthority.class);
+    var tokens = mock(TokenService.class);
+    when(grants.check(portal, target))
+        .thenReturn(
+            CloudGrant.newBuilder().setTarget(target).setMemberId(account).setRevision(5).build());
+    as(
+        edge,
+        () -> {
+          denied(CommonErrors.FORBIDDEN, () -> auth.issueModelToken(req, grants, backing, tokens));
+          when(permissions.resolve(tenant, account, "device"))
+              .thenReturn(Set.of(DeviceAiResource.INVOKE));
+          denied(
+              CommonErrors.NOT_FOUND,
+              () ->
+                  auth.issueModelToken(
+                      req.toBuilder().setRevision(4).build(), grants, backing, tokens));
+          denied(
+              CommonErrors.FORBIDDEN,
+              () ->
+                  auth.issueModelToken(
+                      req.toBuilder().setCloudDeviceId(id()).build(), grants, backing, tokens));
+          session.put("revoked", true);
+          denied(
+              CommonErrors.UNAUTHENTICATED,
+              () -> auth.issueModelToken(req, grants, backing, tokens));
+        });
+    verifyNoInteractions(backing);
+  }
+
+  @Test
   void cloudNetworkAuthorizeChecksGrantRevisionAndMemberOwnership() {
     var grant =
         CloudGrant.newBuilder().setTarget(target).setRevision(3).setMemberId(account).build();

@@ -488,6 +488,18 @@ public final class IamNetworkAuthority implements NetworkAuthority {
 
   private void ensureCloudBackingDevice(
       String accountId, String cloudDeviceId, Instant sessionExpiry) {
+    ensureCloudBackingDevice(accountId, cloudDeviceId, sessionExpiry, "cloud_dsh");
+  }
+
+  // Called under the live browser session transaction. A model-only device
+  // never registers a network node or depends on the message realm.
+  void ensureCloudModelDevice(String accountId, String device, Instant expiry) {
+    store.lock("cloud-model:" + device);
+    ensureCloudBackingDevice(accountId, device, expiry, "cloud_model");
+  }
+
+  private void ensureCloudBackingDevice(
+      String accountId, String cloudDeviceId, Instant sessionExpiry, String kind) {
     ObjectNode account = store.get("account", accountId, false);
     if (account == null || !"active".equals(account.path("status").asString())) deny();
     Instant now = clock.instant();
@@ -504,7 +516,9 @@ public final class IamNetworkAuthority implements NetworkAuthority {
           initialSid.isEmpty() ? null : store.byId("session", initialSid, true);
       ObjectNode existingDevice = store.get("device", cloudDeviceId, true);
       if (existingDevice == null
-          || !"cloud_dsh".equals(existingDevice.path("kind").asString())
+          || !kind.equals(existingDevice.path("kind").asString())
+          || ("cloud_model".equals(kind)
+              && !accountId.equals(existingDevice.path("accountId").asString()))
           || existingDevice.path("revoked").asBoolean()) deny();
       if (!initialSid.equals(existingDevice.path("sessionId").asString()))
         throw new AurigaException(CommonErrors.UNAVAILABLE);
@@ -549,9 +563,9 @@ public final class IamNetworkAuthority implements NetworkAuthority {
             "scope",
             "auriga.connect",
             "kind",
-            "cloud_dsh",
+            kind,
             "authorizationMode",
-            "cloud_dsh",
+            kind,
             "revoked",
             false),
         null);
