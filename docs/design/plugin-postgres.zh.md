@@ -46,5 +46,5 @@
 2. **首次初始化**：`initdb -U postgres --encoding=UTF8 --locale=C --auth=trust`，规避 Windows 中文环境区域编码问题。
 3. **崩溃残留清理**：启动前检查 `pgdata/postmaster.pid`，若记录的 PID 已不存在则自动清理僵尸锁文件后再拉起。
 4. **优雅停止**：桌面端退出或云端容器收到 `SIGTERM`/`SIGINT` 时执行 `pg_ctl stop -m fast` 并带超时兜底。
-5. **Windows 管理员运行兜底**：PostgreSQL 拒绝以 Windows 管理员身份直接运行 `postgres.exe`；若检测到提权运行，输出明确中文诊断并优雅降级，不阻断 DSH 主进程启动。
+5. **Windows 管理员 / 关闭 UAC 兼容**：在 Windows 管理员权限或关闭 UAC（`EnableLUA = 0`）环境下，启动前自动为 `pgdata` 补齐当前用户自身 SID 的显式完全控制权限（`icacls <dataDir> /grant "*<SID>:(OI)(CI)F"`），随后由 `initdb.exe` 与 `pg_ctl.exe` 内置的 `CreateRestrictedToken` 自动降权启动，无需强求用户开启 UAC。
 6. **pgvector 自动启用**：若内置运行时包含 `vector.control`，在为每个用户自动 `CREATE DATABASE` 时顺带执行 `CREATE EXTENSION IF NOT EXISTS vector;`。

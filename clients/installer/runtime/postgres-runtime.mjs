@@ -254,12 +254,47 @@ export function clearStalePostmasterPid(
 
 /**
  * Detect whether the current Windows process has Administrator privileges.
- * PostgreSQL refuses to run as Administrator on Windows.
  */
 export function isWindowsElevated(platform = process.platform) {
   if (platform !== 'win32') return false;
   try {
     execFileSync('fltmc', [], { stdio: 'ignore', windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * When running elevated on Windows (e.g., UAC disabled / EnableLUA=0),
+ * PostgreSQL's `initdb.exe` and `pg_ctl.exe` automatically drop privileges via
+ * `CreateRestrictedToken` (disabling the Administrators group SID). Ensure the
+ * current user's own SID has explicit Full Control on `dataDir` (and read/exec
+ * traversal on its parent) so the restricted child process can initialize and
+ * write `pgdata` without hitting Access Denied.
+ */
+export function ensureWindowsElevatedDataDirAccess(
+  dataDir,
+  { platform = process.platform, execSync = execFileSync } = {},
+) {
+  if (platform !== 'win32') return false;
+  try {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const out = String(
+      execSync('whoami', ['/user', '/fo', 'csv', '/nh'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5_000,
+      }) ?? '',
+    ).trim();
+    const sidMatch = out.match(/S-1-[0-9-]+/);
+    if (!sidMatch) return false;
+    const sid = sidMatch[0];
+    execSync('icacls', [dataDir, '/grant', `*${sid}:(OI)(CI)F`, '/T', '/Q'], {
+      stdio: 'ignore',
+      windowsHide: true,
+      timeout: 15_000,
+    });
     return true;
   } catch {
     return false;
@@ -737,8 +772,9 @@ export async function stopPostgresRuntime(
 
 /**
  * Start (or reuse an already healthy) embedded lightweight PostgreSQL instance.
- * Returns null if no bundled PostgreSQL runtime is available or if running
- * elevated on Windows where PostgreSQL refuses to start.
+ * On elevated Windows sessions (including UAC disabled / EnableLUA=0), grants
+ * explicit current-user SID permissions on `dataDir` and relies on PostgreSQL's
+ * built-in `CreateRestrictedToken` privilege dropping inside `initdb`/`pg_ctl`.
  */
 export async function startPostgresRuntime({
   installDir,
@@ -751,15 +787,13 @@ export async function startPostgresRuntime({
   runtime = resolvePostgresRuntime(installDir, { env }),
   exec = execFileAsync,
   checkElevated = isWindowsElevated,
+  prepareElevatedDir = ensureWindowsElevatedDataDirAccess,
   logger = console,
 } = {}) {
   if (!runtime) return null;
   if (!dataDir) throw new Error('dataDir or dataHome is required');
   if (checkElevated()) {
-    logger?.warn?.(
-      '[auriga-pg] 检测到当前以 Windows 管理员权限运行，PostgreSQL 拒绝提权启动；已跳过内置插件数据库，请改用普通用户启动。',
-    );
-    return null;
+    prepareElevatedDir(dataDir);
   }
 
   // Reuse an already running instance in the same dataHome if healthy.
