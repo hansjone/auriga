@@ -833,3 +833,37 @@ for (const kind of ['device-connection', 'legacy'])
         assert.equal(lifecycle.messagingUI({}), 'ready');
       },
     );
+
+test('cloud failures expose a fixed issue only during the active login', async (t) => {
+  const previous = process.env.AURIGA_CLOUD_CHANNEL;
+  process.env.AURIGA_CLOUD_CHANNEL = 'test';
+  const lifecycle = createNetworkLifecycle({
+    directory: 'unused',
+    ctx: {},
+    getAccess: async () => '',
+    authorizeLocal: async () => false,
+    defaultProvider: {
+      kind: 'device-connection',
+      async prepare() {
+        throw Object.assign(new Error('private message'), {
+          status: 403,
+          code: 'private code',
+        });
+      },
+    },
+  });
+  t.after(async () => {
+    if (previous === undefined) delete process.env.AURIGA_CLOUD_CHANNEL;
+    else process.env.AURIGA_CLOUD_CHANNEL = previous;
+    await lifecycle.close();
+  });
+  lifecycle.login();
+  await until(() => lifecycle.status.state === 'unavailable');
+  assert.equal(
+    lifecycle.status.cloudIssue,
+    process.platform === 'linux' ? 'denied' : undefined,
+  );
+  assert.doesNotMatch(JSON.stringify(lifecycle.status), /private/);
+  lifecycle.logout();
+  assert.equal(lifecycle.status.cloudIssue, undefined);
+});

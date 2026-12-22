@@ -6,6 +6,7 @@ import { NatsTransport } from './transport/index.js';
 import { partition } from './host/partitions.js';
 import { networkInstallation } from './installation.js';
 import { parseStrictJson } from './trust/jcs.js';
+import { clockToleranceMs } from './clock.js';
 import { ticketCredentials } from './runtime.js';
 import { DeviceControlUnavailable } from './device-provider.js';
 import { uuid } from '../resources/trust.js';
@@ -342,13 +343,29 @@ export function createCloudNetworkProvider(config) {
           );
           if (res.status !== 200) throw httpFailure(res.status, res.body);
           const data = parseStrictJson(res.body);
-          const expiresAtMs = Date.parse(String(data?.expiresAt ?? ''));
+          // Only the initial NATS CONNECT uses the one-time ticket. Rotate
+          // the established link against the IAM connection deadline.
+          const expires = Date.parse(data?.expiresAt);
+          const connectionExpires = Date.parse(data?.connectionExpiresAt);
+          const now = Date.now();
+          if (
+            data?.node !== registeredNode ||
+            data.realm !== installation.realm ||
+            typeof data.ticket !== 'string' ||
+            !Number.isFinite(expires) ||
+            expires <= now ||
+            expires > now + 30000 + clockToleranceMs ||
+            !Number.isFinite(connectionExpires) ||
+            connectionExpires < expires ||
+            connectionExpires > now + 3600000 + clockToleranceMs
+          )
+            throw new Error('Invalid cloud network ticket');
           return ticketCredentials({
             tenant: tenantId,
-            node: String(data?.node ?? registeredNode),
+            node: registeredNode,
             device: deviceId,
-            ticket: String(data?.ticket ?? ''),
-            expiresAtMs,
+            ticket: data.ticket,
+            expiresAtMs: connectionExpires,
           });
         },
         async refresh(

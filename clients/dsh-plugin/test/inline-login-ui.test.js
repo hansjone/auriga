@@ -3460,6 +3460,24 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
         home.props.items.find((i) => i.id === 'network').detail,
         '就绪',
       );
+      for (const [cloudIssue, expected] of [
+        ['ledger_missing', '缺少原账本'],
+        ['denied', '授权失败'],
+        ['transport', '连接失败'],
+        ['unexpected secret', '未就绪'],
+      ]) {
+        const unavailable = await f.renderHomepage({
+          active: true,
+          shell: {
+            cloudWorker: true,
+            network: { connected: false, cloudIssue },
+          },
+        });
+        assert.equal(
+          unavailable.props.items.find((i) => i.id === 'network').detail,
+          expected,
+        );
+      }
       assert.equal(
         home.props.items.find((i) => i.id === 'cloud').detail,
         entry === 'admin' ? '已连接' : '使用门户身份',

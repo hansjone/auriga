@@ -72,6 +72,8 @@ export function ticketCredentials(value) {
     }
   }
   if (bits) ingress += alphabet[(accumulator << (5 - bits)) & 31];
+  // Match the exact NATS publish grant and the gateway's UpSubject.
+  const shard = alphabet[createHash('sha256').update(ingress).digest()[0] & 31];
   return {
     auth: {
       token: JSON.stringify({
@@ -83,7 +85,7 @@ export function ticketCredentials(value) {
     },
     expiresAtMs: value.expiresAtMs,
     subjects: {
-      upSubject: `auriga.net.up.${ingress}`,
+      upSubject: `auriga.net.up.${shard}.${ingress}`,
       downSubject: `auriga.net.down.${ingress}`,
       inboxPrefix: `auriga.net.reply.${ingress}`,
     },
@@ -787,7 +789,7 @@ export async function openNetworkRuntime(options) {
     const transportOptions = {
       url: url.href,
       // Exact subject names are supplied per ticket before opening the link.
-      upSubject: 'auriga.net.up.' + 'a'.repeat(26),
+      upSubject: 'auriga.net.up.a.' + 'a'.repeat(26),
       downSubject: 'auriga.net.down.' + 'a'.repeat(26),
       inboxPrefix: 'auriga.net.reply.' + 'a'.repeat(26),
       createSocket: createWsSocketFactory({ ca: prepared.tls?.ca }),
