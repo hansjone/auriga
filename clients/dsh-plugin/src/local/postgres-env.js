@@ -361,3 +361,64 @@ export function createPluginPostgresEnvironment({
     pluginSchemaName,
   };
 }
+
+/**
+ * Resolve ready-to-use PostgreSQL connection parameters for a plugin inside
+ * the current user's isolated database, with `search_path` pre-bound to the
+ * plugin's own schema (`<plugin_schema>,public`).
+ *
+ * Returns `null` if Auriga's embedded PostgreSQL is not active in `env`.
+ *
+ * @param {string} pluginId
+ * @param {{ env?: Record<string, string | undefined>, userId?: string }} [options]
+ */
+export function getPluginPostgresConfig(
+  pluginId,
+  { env = process.env, userId } = {},
+) {
+  const endpoint = discoverPostgresEndpoint(env);
+  if (!endpoint) return null;
+  const schema = pluginSchemaName(pluginId);
+  let database = '';
+  if (userId !== undefined && userId !== null && String(userId).trim()) {
+    database = userDatabaseName(userId);
+  } else if (env?.PGDATABASE && env.PGDATABASE !== DEFAULT_POSTGRES_USER) {
+    database = env.PGDATABASE;
+  } else if (env?.AURIGA_PG_URL) {
+    try {
+      const parsed = new URL(env.AURIGA_PG_URL);
+      const fromUrl = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
+      if (fromUrl && fromUrl !== DEFAULT_POSTGRES_USER) database = fromUrl;
+    } catch {
+      // Fall back to userDatabaseName below.
+    }
+  }
+  if (!database) {
+    database = userDatabaseName(
+      env?.AURIGA_CLOUD_OWNER ||
+        (env?.AURIGA_CLOUD_MEMBER === '0' ? 'maintenance' : ''),
+    );
+  }
+  const baseUrl = buildPostgresUrl({
+    host: endpoint.host,
+    port: endpoint.port,
+    user: endpoint.user,
+    password: endpoint.password,
+    database,
+  });
+  const searchPathOption = `-c search_path=${schema},public`;
+  const url = `${baseUrl}?options=${encodeURIComponent(searchPathOption)}`;
+  return {
+    url,
+    baseUrl,
+    host: endpoint.host,
+    port: endpoint.port,
+    user: endpoint.user,
+    password: endpoint.password,
+    database,
+    schema,
+    hasPgvector: endpoint.hasPgvector,
+    createSchemaSql: `CREATE SCHEMA IF NOT EXISTS "${schema}";`,
+    setSearchPathSql: `SET search_path TO "${schema}", public;`,
+  };
+}

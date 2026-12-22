@@ -14,4 +14,5 @@ rem Long commands end on the same line so an update that replaces this file is n
 if /I "%~1"=="diagnostics" "%VER%\upstream\node\node.exe" "%VER%\auriga\runtime\cli.mjs" %* --root "%ROOT%" & call exit /b %%ERRORLEVEL%%
 if /I "%~1"=="memwiki" "%VER%\upstream\node\node.exe" "%VER%\auriga\runtime\cli.mjs" %* --root "%ROOT%" & call exit /b %%ERRORLEVEL%%
 if /I "%~1"=="proxy" "%VER%\upstream\node\node.exe" "%VER%\auriga\runtime\cli.mjs" %* --root "%ROOT%" & call exit /b %%ERRORLEVEL%%
+if /I "%~1"=="pg" "%VER%\upstream\node\node.exe" "%VER%\auriga\runtime\cli.mjs" %* --root "%ROOT%" & call exit /b %%ERRORLEVEL%%
 "%VER%\upstream\node\node.exe" "%VER%\auriga\runtime\cli.mjs" launch --root "%ROOT%" -- %* & call exit /b %%ERRORLEVEL%%

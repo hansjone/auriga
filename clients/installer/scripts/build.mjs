@@ -852,6 +852,7 @@ export async function build(args, expectedTools) {
     );
     for (const name of [
       'auriga-desktop',
+      'auriga-pg',
       'rollback.sh',
       'uninstall.sh',
       'shell-integration.sh',

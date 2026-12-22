@@ -6,9 +6,11 @@ import path from 'node:path';
 import {
   createPluginPostgresEnvironment,
   discoverPostgresEndpoint,
+  getPluginPostgresConfig,
   pluginSchemaName,
   userDatabaseName,
 } from '../src/local/postgres-env.js';
+import { installBundledSkill } from '../src/resources/bundled-skill.js';
 
 test('plugin postgres env dynamically switches DB when desktop user changes', async () => {
   let currentUser = '';
@@ -106,4 +108,50 @@ test('cloud maintenance worker keeps u_maintenance instead of falling back to u_
     resolved.AURIGA_PG_URL,
     'postgresql://postgres@127.0.0.1:15435/u_maintenance',
   );
+});
+
+test('getPluginPostgresConfig returns search_path URL and schema SQL for plugins', () => {
+  assert.equal(getPluginPostgresConfig('my-plugin', { env: {} }), null);
+  const cfg = getPluginPostgresConfig('@team/my-plugin', {
+    env: {
+      AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:15435/u_009527',
+    },
+  });
+  assert.ok(cfg);
+  assert.equal(cfg.database, 'u_009527');
+  assert.equal(cfg.schema, 'team_my_plugin');
+  assert.equal(cfg.baseUrl, 'postgresql://postgres@127.0.0.1:15435/u_009527');
+  assert.equal(
+    cfg.url,
+    'postgresql://postgres@127.0.0.1:15435/u_009527?options=-c%20search_path%3Dteam_my_plugin%2Cpublic',
+  );
+  assert.equal(
+    cfg.createSchemaSql,
+    'CREATE SCHEMA IF NOT EXISTS "team_my_plugin";',
+  );
+  assert.equal(
+    cfg.setSearchPathSql,
+    'SET search_path TO "team_my_plugin", public;',
+  );
+});
+
+test('bundled auriga-plugin-postgres skill registers cleanly', () => {
+  const registered = [];
+  const fakeCtx = {
+    inject(deps, cb) {
+      assert.deepEqual(deps, ['skills']);
+      cb({
+        skills: {
+          register(skill) {
+            registered.push(skill);
+          },
+        },
+      });
+    },
+  };
+  installBundledSkill(fakeCtx, 'auriga-plugin-postgres');
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].name, 'auriga-plugin-postgres');
+  assert.match(registered[0].content, /AURIGA_PG_URL/);
+  assert.match(registered[0].content, /getPluginPostgresConfig/);
 });

@@ -1,6 +1,6 @@
 # DSH 插件（auriga-dsh）
 
-成员安装见[安装指南](../user/install-plugin.zh.md)，打包与 tag 发布见[插件发行包](plugin-distribution.md)。当前基线为 DSH **0.3.0-rc.3**，使用新版连接准入、会话存储和模型目录接口。历史验收结果仅对应当时的宿主版本。
+成员安装见[安装指南](../user/install-plugin.zh.md)，打包与 tag 发布见[插件发行包](plugin-distribution.md)，内置插件数据库接入见[插件内置 PostgreSQL 开发者接入指南](plugin-postgres.zh.md)。当前基线为 DSH **0.3.0-rc.3**，使用新版连接准入、会话存储和模型目录接口。历史验收结果仅对应当时的宿主版本。
 
 包名 `auriga-dsh`（MIT），目录 `clients/dsh-plugin`。Node 24.22.3，纯 ESM + JSDoc；类型来自 `contracts/identity/steps.schema.json`（`pnpm --filter auriga-dsh gen:steps`）。
 
