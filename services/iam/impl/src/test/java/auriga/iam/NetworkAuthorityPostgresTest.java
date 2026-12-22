@@ -97,6 +97,35 @@ class NetworkAuthorityPostgresTest {
         new IamNetworkAuthority(store, devices, mock(AuditLogger.class), clock, Set.of("server-a"));
   }
 
+  @Test
+  void modelDeviceWorksWithoutRegisteringAMessageNode() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          var sessions = new SessionManager(store, mock(SessionKv.class), null, clock, null, null);
+          var authority = new DeviceAccessAuthority(store, sessions, null);
+          var id = UUID.randomUUID().toString();
+          var owner = account.toString();
+          for (int ttl : List.of(600, 900)) {
+            var deadline = clock.instant().plusSeconds(ttl);
+            store.tx(
+                () -> {
+                  network.ensureCloudModelDevice(owner, id, deadline);
+                  assertEquals(
+                      0,
+                      jdbc.queryForObject("SELECT count(*) FROM iam.network_node", Integer.class));
+                  return null;
+                });
+            var identity = authority.credential(tenant.toString(), owner, id);
+            assertNotNull(identity);
+            assertEquals(owner, identity.account());
+            assertEquals(id, identity.device());
+            assertFalse(identity.expiresAt().isAfter(deadline));
+            assertNull(authority.credential(tenant.toString(), UUID.randomUUID().toString(), id));
+          }
+        });
+  }
+
   @AfterEach
   void clear() {
     SecurityContextHolder.clearContext();
