@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+Root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+Cur=$(tr -d '\r\n' <"$Root/current.txt")
+Ver="$Root/versions/$Cur"
+Node="$Ver/upstream/node/bin/node"
+Cli="$Ver/auriga/runtime/cli.mjs"
+exec "$Node" "$Cli" pg "$@" --root "$Root"

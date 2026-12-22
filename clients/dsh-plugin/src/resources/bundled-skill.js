@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 
 /** Register an Auriga-packaged skill using the DSH lifecycle.
- * @param {any} ctx @param {'auriga-resource-submit'|'auriga-resource-admin'|'skill-creator'|'auriga-messaging'|'auriga-mail'} name */
+ * @param {any} ctx @param {'auriga-resource-submit'|'auriga-resource-admin'|'skill-creator'|'auriga-messaging'|'auriga-mail'|'auriga-plugin-postgres'} name */
 export function installBundledSkill(ctx, name) {
   ctx.inject(['skills'], (/** @type {any} */ host) => {
     if (typeof host.skills?.register !== 'function') return;

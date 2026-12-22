@@ -49,3 +49,10 @@ export {
   protocolInfo,
   MIN_SUPPORTED_PROTOCOL,
 } from './protocol.js';
+export {
+  buildPostgresUrl,
+  discoverPostgresEndpoint,
+  getPluginPostgresConfig,
+  pluginSchemaName,
+  userDatabaseName,
+} from './local/postgres-env.js';

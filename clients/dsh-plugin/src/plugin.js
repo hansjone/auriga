@@ -191,6 +191,7 @@ export async function apply(ctx, config) {
   installBundledSkill(ctx, 'skill-creator');
   installBundledSkill(ctx, 'auriga-messaging');
   installBundledSkill(ctx, 'auriga-mail');
+  installBundledSkill(ctx, 'auriga-plugin-postgres');
   installResourceChannel(ctx, {
     desktopSubmission: !market,
     auth: admission.nativeAuth,
