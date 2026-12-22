@@ -157,9 +157,10 @@ func changedMembers(before, after []string, action, member string) bool {
 	for _, id := range before {
 		remaining[id] = true
 	}
-	if action == "add" {
+	switch action {
+	case "add":
 		remaining[member] = true
-	} else if action == "remove" {
+	case "remove":
 		delete(remaining, member)
 	}
 	if len(after) != len(remaining) {
