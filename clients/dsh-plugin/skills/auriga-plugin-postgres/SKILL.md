@@ -51,3 +51,12 @@ with psycopg.connect(os.environ["AURIGA_PG_URL"], autocommit=True) as conn:
 - 执行 SQL：`<AurigaRoot>\bin\auriga-pg.cmd sql "SELECT current_database(), version();"`
 
 若 `AURIGA_PG_URL` 为空，先执行 `auriga-pg status` 检查 `bundled` 和 `running` 状态，并查看 `<DataHome>/auriga/pgdata/auriga-pg.log`。
+
+## 工具或内置 PG 不可用时
+
+- **`AURIGA_PG_URL` 为空或 `getPluginPostgresConfig()` 返回 `null`**：
+  - 说明当前宿主未内置或未拉起 PG（如旧版客户端、离线独立开发调试、或目录权限/杀软拦截）。
+  - 插件必须**优雅降级**（不要抛未捕获异常拖垮 DSH），向用户明确提示“内置 PostgreSQL 不可用，请检查 `auriga-pg status` 或手动配置 `AURIGA_PG_URL`”，或在本地调试时允许通过外部 `AURIGA_PG_URL` 覆盖。
+- **`auriga-pg` 命令不存在或报错**：
+  - 桌面端可改用底层命令 `node "<AurigaRoot>\versions\<版本>\auriga\runtime\cli.mjs" pg status --root "<AurigaRoot>"`，或直接查看 `<DataHome>/auriga/pg.json` 获取 `host`/`port`；
+  - 若 `bundled: false`，需升级到内置 PG 17.5 的客户端版本；若 `running: false`，查看 `pgdata/auriga-pg.log` 排查，不要盲目修改系统全局设置（如 UAC）。

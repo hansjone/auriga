@@ -82,7 +82,7 @@ await pool.query(`
 `);
 ```
 
-### 3.3 Python（`psycopg` / `psycopg2`）
+### 3.3 Python（`psycopg` v3）
 
 ```python
 import os
@@ -162,3 +162,18 @@ func openPluginDB(ctx context.Context) (*pgxpool.Pool, error) {
 - **内置工具裁剪**：为将客户端增量压在 ~29 MB（Windows）/ ~22 MB（Linux），内置包只保留 `postgres`/`initdb`/`pg_ctl`，日常查库优先使用 `auriga-pg sql` 或图形化客户端。
 - **Windows 关 UAC / 管理员环境**：内置运行时已自动为 `pgdata` 补齐当前用户 SID 权限并通过 `initdb`/`pg_ctl` 内置受限令牌降权启动，**无需修改系统 UAC 设置**。
 - **数据保留位置**：桌面端数据位于 `<DataHome>\auriga\pgdata`，云端位于 `/home/dsh/pgdata`，客户端升级与回滚均不会删除用户数据。
+
+---
+
+## 6. 工具或内置 PG 不可用时怎么办
+
+如果遇到 `AURIGA_PG_URL` 为空、`getPluginPostgresConfig()` 返回 `null`、`auriga-pg` 报错或连不上库，按以下顺序快速处理：
+
+1. **先看状态**：运行 `<安装目录>\bin\auriga-pg.cmd status`（Linux：`auriga-pg status`）：
+   - `bundled: false`：当前客户端/镜像版本未打包内置 PG 运行时（需升级到包含 PG 17.5 运行时的版本，或本地开发时自行启动一个 PG 并手动设置 `AURIGA_PG_URL`）。
+   - `bundled: true` 但 `running: false`：查看 `<DataHome>\auriga\pgdata\auriga-pg.log`（云端看 `/home/dsh/pgdata/auriga-pg.log`）定位启动失败原因（如端口冲突、目录只读或被杀软拦截）。
+2. **`auriga-pg` 快捷脚本不可用**（例如在老版本客户端、云端容器内或纯本地开发机上）：
+   - 桌面端可直接调用底层 CLI：`node "<安装目录>\versions\<当前版本>\auriga\runtime\cli.mjs" pg status --root "<安装目录>"`；
+   - 云端或有任意 PG 驱动/客户端时，直接读取环境变量 `AURIGA_PG_URL` 或 `<DataHome>/auriga/pg.json` 中的 `host`/`port` 连接即可。
+3. **插件侧优雅降级**：
+   - 插件初始化时应先判断 `process.env.AURIGA_PG_URL`（或 `getPluginPostgresConfig(...)`）是否存在；不可用时不要拖垮整个 DSH 启动，给出清晰中文提示（如“当前环境未启用 Auriga 内置 PostgreSQL，请升级客户端或手动配置 `AURIGA_PG_URL`”），或按需回退到插件本地文件/SQLite 存储。
