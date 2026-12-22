@@ -117,6 +117,7 @@ export async function bootstrapReady({
         reject(error);
       }
       const payload = encodeReady({
+        firstConnectionOnly: isCloudProbe(registration),
         requestId,
         channelNonce,
         bootId,

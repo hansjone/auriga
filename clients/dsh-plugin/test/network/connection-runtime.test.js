@@ -2367,6 +2367,8 @@ test('cloud interrupted before READY resumes only with a verified first associat
   await f.runtime.start();
   assert.equal(f.runtime.status.connected, true);
   assert.equal(f.connections.length, 2);
+  assert.equal(f.sent[0].request.first_connection_only, true);
+  assert.equal('first_connection_only' in f.sent[1].request, false);
   await f.runtime.close();
   const reopened = await fixture(t, { ...options, ledger: f.ledger });
   await reopened.runtime.start();
