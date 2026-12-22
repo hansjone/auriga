@@ -33,8 +33,12 @@ export function createUnconfiguredLoginRoutes(connection) {
     },
   });
 }
-/** @param {{runtime:any,admission:any,diagnostic?:(value:any)=>void}} options */
-export function createConnectRoutes({ runtime, admission }) {
+/** @param {{runtime:any,admission:any,networkOnly?:boolean,diagnostic?:(value:any)=>void}} options */
+export function createConnectRoutes({
+  runtime,
+  admission,
+  networkOnly = false,
+}) {
   const consent = createConsentRoutes(runtime),
     mail = createMailRoutes(runtime, json),
     messaging = createMessagingRoutes(runtime);
@@ -64,6 +68,8 @@ export function createConnectRoutes({ runtime, admission }) {
       );
     if (!runtime) return json(res, 503, { code: 'common.unavailable' });
     if (path.startsWith(BASE + '/consent/')) return consent(req, res);
+    if (networkOnly && !path.startsWith(BASE + '/messaging/'))
+      return json(res, 404, { code: 'common.not_found' });
     if (path.startsWith(BASE + '/mail/')) return mail(req, res);
     if (path.startsWith(BASE + '/messaging/')) return messaging(req, res);
     if (req.method !== 'POST' || path !== BASE + '/command')

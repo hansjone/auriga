@@ -224,7 +224,8 @@ export function createSettingsHandler({
             member: process.env.AURIGA_CLOUD_MEMBER === '1',
             shared: process.env.AURIGA_CLOUD_SHARED === '1',
             networkPaused:
-              process.env.AURIGA_CLOUD_SHARED === '1' ||
+              (!process.env.AURIGA_CLOUD_NETWORK &&
+                process.env.AURIGA_CLOUD_SHARED === '1') ||
               process.env.AURIGA_CLOUD_NETWORK_PAUSED === '1',
           }
         : undefined;

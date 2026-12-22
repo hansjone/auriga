@@ -2,6 +2,15 @@ import { link, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
+/** @param {string} deviceId @param {string} address */
+export function cloudPreferenceOwner(deviceId, address) {
+  return (
+    'cloud-node-' +
+    createHash('sha256')
+      .update(JSON.stringify([deviceId, address]))
+      .digest('hex')
+  );
+}
 const limits = {
   publicId: 80,
   displayName: 120,
@@ -85,7 +94,7 @@ export function createNetworkPreferences(
   const path = (who) =>
     join(
       directory,
-      who && /^desktop-node-[a-f0-9]{64}$/.test(who)
+      who && /^(?:desktop|cloud)-node-[a-f0-9]{64}$/.test(who)
         ? who + '.json'
         : 'network-preferences.json',
     );

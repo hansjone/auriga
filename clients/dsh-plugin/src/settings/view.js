@@ -1949,6 +1949,11 @@ export function createSettingsView(
       statusError || describeConnection(cloud.label, locale);
     const network = account?.network;
     const cloudInstance = state?.cloud?.managed === true;
+    const [cloudProfile, refreshProfile, , profileError] = useStatus(
+      'auriga/cloud/profile',
+      15000,
+      cloudInstance,
+    );
     const cloudNetworkPaused = state?.cloud?.networkPaused === true;
     const linked = network?.connected === true;
     const ready =
@@ -1960,7 +1965,7 @@ export function createSettingsView(
     const name = account?.account?.displayName ?? t.notProvided;
     const reason = !account
       ? t.localUnknown
-      : !loggedIn
+      : !loggedIn && !account?.cloudWorker
         ? platformConnection
         : network?.state === 'unconfigured' ||
             network?.reason === 'configuration_missing'
@@ -1978,7 +1983,9 @@ export function createSettingsView(
       ? cloudInstance
         ? cloudNetworkPaused
           ? t.cloudNetworkPaused
-          : t.cloudNetworkUnsupported
+          : account?.cloudWorker
+            ? t.networkPending + ' · ' + reason
+            : t.cloudNetworkUnsupported
         : t.networkPending + ' · ' + reason
       : ready
         ? t.networkReady
@@ -2111,23 +2118,37 @@ export function createSettingsView(
       !loggedIn &&
       (['revoked', 'reauth_required'].includes(account?.platform) ||
         account?.models?.reauthenticationRequired === true);
-    const cloudTone = statusError
-      ? 'error'
-      : recovering
-        ? 'processing'
-        : loggedIn && account?.connected
-          ? 'success'
-          : loggedIn
-            ? 'warn'
-            : needsReauth
-              ? 'error'
-              : 'idle';
-    const cloudStatusLabel = platformConnection;
-    const cloudActionKind = statusError
-      ? 'refresh'
-      : !configured
-        ? 'configure'
-        : cloud.action;
+    const cloudTone = cloudInstance
+      ? cloudProfile?.entry
+        ? 'success'
+        : profileError
+          ? 'error'
+          : 'idle'
+      : statusError
+        ? 'error'
+        : recovering
+          ? 'processing'
+          : loggedIn && account?.connected
+            ? 'success'
+            : loggedIn
+              ? 'warn'
+              : needsReauth
+                ? 'error'
+                : 'idle';
+    const cloudStatusLabel = cloudInstance
+      ? cloudProfile?.entry
+        ? t.platformConnected
+        : profileError
+          ? t.loadNetwork
+          : t.localUnknown
+      : platformConnection;
+    const cloudActionKind = cloudInstance
+      ? null
+      : statusError
+        ? 'refresh'
+        : !configured
+          ? 'configure'
+          : cloud.action;
     /** @type {Record<string, [() => unknown, string]>} */
     const cloudButtons = {
       configure: [goConfigure, t.configure],
@@ -2168,7 +2189,14 @@ export function createSettingsView(
       loggedIn && account?.capabilities?.consent === true && consent;
     const showDesktop = !!state?.desktop;
     const showProxy = !!state?.proxy;
+    const cloudName =
+      cloudProfile?.entry === 'portal'
+        ? cloudProfile.displayName || cloudProfile.employeeId
+        : cloudProfile?.entry === 'admin'
+          ? t.networkCloud
+          : '';
     const identityValue =
+      cloudName ||
       localName ||
       statusError ||
       (loggedIn || recovering ? name : !account ? t.localUnknown : t.signedOut);
@@ -2180,12 +2208,14 @@ export function createSettingsView(
         account.uacLoginInfo.department) ||
       '';
     const empNoValue =
+      (cloudProfile?.entry === 'portal' && cloudProfile.employeeId) ||
       (localSignedIn && localUac.empNo) ||
       account?.account?.empNo ||
       (account?.uacLoginInfo?.status === 'available' &&
         account.uacLoginInfo.empNo) ||
       '';
     const profileName =
+      cloudName ||
       (localSignedIn && (localUac.displayName || localUac.empNo)) ||
       account?.account?.displayName ||
       '';
@@ -2390,18 +2420,22 @@ export function createSettingsView(
               label: t.refresh,
               disabled: busy,
               busy,
-              onClick: reload,
+              onClick: () => {
+                reload();
+                if (cloudInstance) void refreshProfile?.();
+              },
             }),
           },
-          h(SettingRow, {
-            icon: 'Monitor',
-            label: t.localLogin,
-            status: h(StatusIndicator, {
-              tone: localTone,
-              label: localStatusLabel,
+          !cloudInstance &&
+            h(SettingRow, {
+              icon: 'Monitor',
+              label: t.localLogin,
+              status: h(StatusIndicator, {
+                tone: localTone,
+                label: localStatusLabel,
+              }),
+              action: localAction,
             }),
-            action: localAction,
-          }),
           h(SettingRow, {
             icon: 'Cloud',
             label: t.cloudConnection,
@@ -2732,7 +2766,7 @@ export function createSettingsView(
           ),
         ),
         active === 'network' &&
-          loggedIn &&
+          (loggedIn || (cloudInstance && account?.cloudWorker && ready)) &&
           h(NetworkPreferencesView, {
             t,
             key: JSON.stringify([
@@ -2742,8 +2776,12 @@ export function createSettingsView(
             ]),
             showReceive: true,
             profile: {
-              displayName: account?.account?.displayName || memberSubject,
+              displayName:
+                cloudProfile?.displayName ||
+                account?.account?.displayName ||
+                memberSubject,
               publicId:
+                cloudProfile?.employeeId ||
                 account?.account?.empNo ||
                 (account?.uacLoginInfo?.status === 'available' &&
                   account.uacLoginInfo.empNo) ||

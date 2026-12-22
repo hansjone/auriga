@@ -8,7 +8,10 @@ import {
   probe,
   createSettingsStore,
 } from '../../src/settings/store.js';
-import { createNetworkPreferences } from '../../src/settings/network-preferences.js';
+import {
+  createNetworkPreferences,
+  cloudPreferenceOwner,
+} from '../../src/settings/network-preferences.js';
 
 test('network profile updates persist separately and reject stale saves or system address edits', async () => {
   const directory = await mkdtemp(
@@ -432,4 +435,24 @@ test('desktop settings refuse offline forms and ignore unowned records', async (
     await readFile(join(dir, 'network-preferences.json'), 'utf8'),
     raw,
   );
+});
+
+test('cloud receive consent follows only the same device and system address', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'auriga-cloud-prefs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  let owner = cloudPreferenceOwner('device-a', 'address-a');
+  const store = createNetworkPreferences(dir, () => owner, true);
+  const old = await store.load();
+  assert.equal(old.preferences.receiveMessages, false);
+  await store.save({
+    revision: old.revision,
+    receiveConsent: old.receiveConsent,
+    preferences: { ...old.preferences, receiveMessages: true },
+  });
+  owner = cloudPreferenceOwner('device-b', 'address-a');
+  assert.equal((await store.load()).preferences.receiveMessages, false);
+  owner = cloudPreferenceOwner('device-a', 'address-b');
+  assert.equal((await store.load()).preferences.receiveMessages, false);
+  owner = cloudPreferenceOwner('device-a', 'address-a');
+  assert.equal((await store.load()).preferences.receiveMessages, true);
 });
