@@ -393,6 +393,14 @@ window.__ModuleLoader__.load({
       overviewCloudOff: '未连接',
       overviewNetworkOn: '就绪',
       overviewNetworkOff: '未就绪',
+      overviewNetworkIssue_ledger_missing: '缺少原账本',
+      overviewNetworkIssue_denied: '授权失败',
+      overviewNetworkIssue_configuration: '配置不可用',
+      overviewNetworkIssue_registration: '节点注册失败',
+      overviewNetworkIssue_trust: '信任材料不可用',
+      overviewNetworkIssue_ticket: '连接票据不可用',
+      overviewNetworkIssue_transport: '连接失败',
+      overviewNetworkIssue_handshake: '握手失败',
       overviewNetworkPaused: '已暂停',
       overviewNetworkUnknown: '待确认',
       overviewMessagingStarting: '正在准备收发',
@@ -810,6 +818,14 @@ window.__ModuleLoader__.load({
       overviewCloudOff: 'Disconnected',
       overviewNetworkOn: 'Ready',
       overviewNetworkOff: 'Not ready',
+      overviewNetworkIssue_ledger_missing: 'Original ledger missing',
+      overviewNetworkIssue_denied: 'Access denied',
+      overviewNetworkIssue_configuration: 'Configuration unavailable',
+      overviewNetworkIssue_registration: 'Registration failed',
+      overviewNetworkIssue_trust: 'Trust data unavailable',
+      overviewNetworkIssue_ticket: 'Ticket unavailable',
+      overviewNetworkIssue_transport: 'Connection failed',
+      overviewNetworkIssue_handshake: 'Handshake failed',
       overviewNetworkPaused: 'Paused',
       overviewNetworkUnknown: 'Unconfirmed',
       overviewMessagingStarting: 'Starting messaging',
@@ -6758,6 +6774,23 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const messaging = shell?.network?.messagingState;
           const networkReady =
             networkLinked && (messaging === undefined || messaging === 'ready');
+          const issue = shell?.network?.cloudIssue;
+          const networkOff =
+            cloudEntry &&
+            shell?.cloudWorker &&
+            !shell.statusStale &&
+            [
+              'ledger_missing',
+              'denied',
+              'configuration',
+              'registration',
+              'trust',
+              'ticket',
+              'transport',
+              'handshake',
+            ].includes(issue)
+              ? t('overviewNetworkIssue_' + issue)
+              : t('overviewNetworkOff');
           const statusItems = [
             cloudEntry
               ? {
@@ -6835,7 +6868,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 : paused
                   ? t('overviewNetworkPaused')
                   : !networkLinked
-                    ? t('overviewNetworkOff')
+                    ? networkOff
                     : networkReady
                       ? t('overviewNetworkOn')
                       : messaging === 'starting'
@@ -9814,7 +9847,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             : 'Auriga DSH';
           const back = t(admin ? 'cloudBackAdmin' : 'cloudBackPortal');
           const portal = profile?.entry === 'portal' ? profile : undefined;
-          const name =
+          const display =
             typeof portal?.displayName === 'string'
               ? portal.displayName.trim()
               : '';
@@ -9822,6 +9855,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             typeof portal?.employeeId === 'string'
               ? portal.employeeId.trim()
               : '';
+          // UAC may already append the employee number to the display name.
+          const prefix =
+            employee && display.endsWith(employee)
+              ? display.slice(0, -employee.length)
+              : '';
+          const name =
+            employee && employee !== display && !/\s$/.test(prefix)
+              ? [display, employee].filter(Boolean).join(' ')
+              : display;
+          const description = [name, back].filter(Boolean).join(' · ');
           const avatar = useAvatar(
             portal?.avatarUrl,
             undefined,
@@ -9846,10 +9889,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 'data-collapsed': !wide ? 'true' : undefined,
                 disabled: !entry,
                 style: { minWidth: 0 },
-                title: [name, employee, back].filter(Boolean).join(' · '),
-                'aria-label': [name, employee, back]
-                  .filter(Boolean)
-                  .join(' · '),
+                title: description,
+                'aria-label': description,
                 onClick: () => {
                   if (entry)
                     window.location.assign(localURL('_auriga/return').href);
@@ -9869,9 +9910,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     { className: 'auriga-launcher-name' },
                     name || label,
                   ),
-                  employee &&
-                    employee !== name &&
-                    h('span', { className: 'auriga-launcher-sub' }, employee),
                 ),
             ),
             openSettings &&

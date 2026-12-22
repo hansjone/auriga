@@ -7,6 +7,17 @@ import {
   createAttemptDiagnostics,
 } from './diagnostics.js';
 
+const cloudStages = new Map([
+  ['identity_prepare', 'configuration'],
+  ['register_http', 'registration'],
+  ['trust_refresh', 'trust'],
+  ['trust_load', 'trust'],
+  ['ticket_http', 'ticket'],
+  ['wss_connect', 'transport'],
+  ['bootstrap_ready', 'handshake'],
+  ['normal_ready', 'handshake'],
+]);
+
 /** Provider lifetime and login lifetime are independent. Late register/prepare
  * responses cannot resurrect an old login or a disposed native provider.
  * @param {{directory:string,ctx:any,installation?:import('./runtime-types.js').NetworkInstallation,offlineControl?:{importPackage(input:any):Promise<any>},defaultProvider?:import('./runtime-types.js').DeviceNetworkProvider,getAccess:()=>Promise<string>,authorizeLocal:(context:unknown)=>Promise<boolean>,acceptsNewConversations?:import('./runtime-types.js').FullRuntimeOptions['acceptsNewConversations'],networkPreferences?:import('./runtime-types.js').FullRuntimeOptions['networkPreferences'],open?:typeof openNetworkRuntime,onRevoked?:()=>void,backoff?:{baseMs:number,maxMs:number},random?:()=>number}} options */
@@ -46,6 +57,9 @@ export function createNetworkLifecycle(options) {
   let controlQueue = Promise.resolve();
   let phase = paused ? 'stopped' : provider ? 'idle' : 'unconfigured';
   let reason = 'stopped';
+  // Cloud status exports only a fixed explanation. Never return diagnostic
+  // records, HTTP bodies, IDs, transport errors or headers to the browser.
+  let cloudIssue = '';
   function retire() {
     generation++;
     controller?.abort();
@@ -59,6 +73,7 @@ export function createNetworkLifecycle(options) {
     tail = cleanup;
   }
   function begin() {
+    cloudIssue = '';
     retire();
     if (controlImporting || disposed || paused || !authenticated || !provider) {
       phase =
@@ -76,7 +91,20 @@ export function createNetworkLifecycle(options) {
       authenticated &&
       expected === generation &&
       !abort.signal.aborted;
-    const emit = createDiagnosticLog(options.ctx, expected);
+    const log = createDiagnosticLog(options.ctx, expected);
+    /** @param {Record<string,any>} event */
+    const emit = (event) => {
+      if (cloud && valid() && !event.cancelled) {
+        if (event.event === 'ready') cloudIssue = '';
+        if (event.event === 'failure') {
+          const { phase: stage, code, http_status: status } = event;
+          if (code === 'ledger_missing') cloudIssue = 'ledger_missing';
+          else if (status === 401 || status === 403) cloudIssue = 'denied';
+          else cloudIssue = cloudStages.get(stage) ?? '';
+        }
+      }
+      log(event);
+    };
     tail = tail.then(async () => {
       let attempt = 0;
       while (valid()) {
@@ -331,15 +359,16 @@ export function createNetworkLifecycle(options) {
         : undefined;
     },
     get status() {
-      return (
-        runtime?.status ?? {
-          available: !!provider && !paused,
-          isolation: networkIsolation,
-          connected: false,
-          state: phase,
-          reason,
-        }
-      );
+      const current = runtime?.status ?? {
+        available: !!provider && !paused,
+        isolation: networkIsolation,
+        connected: false,
+        state: phase,
+        reason,
+      };
+      return cloudIssue && !current.connected
+        ? { ...current, cloudIssue }
+        : current;
     },
     get consentAvailable() {
       return !disposed && authenticated && runtime?.consentAvailable === true;

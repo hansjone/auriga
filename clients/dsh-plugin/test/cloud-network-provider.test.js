@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { WebSocketServer } from 'ws';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -102,9 +103,11 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
     .export({ format: 'der', type: 'spki' })
     .toString('base64url');
   const tenantId = '00000000-0000-4000-8000-000000000001';
-  const deviceId = '019c8000-0000-7000-8000-000000000088';
+  const deviceId = validEnv().AURIGA_CLOUD_NETWORK_DEVICE;
   const realm = '9223372036854775810';
   const seen = [];
+  const connectionExpiresAt = new Date(Date.now() + 600_000).toISOString();
+  let override = {};
 
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -149,7 +152,8 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
             node: '42',
             audience: 'nats-gw-1',
             expiresAt: new Date(Date.now() + 30_000).toISOString(),
-            connectionExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+            connectionExpiresAt,
+            ...override,
           }),
         );
         return;
@@ -193,7 +197,9 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
 
     const ticket = await prepared.getTicket(ac.signal);
     assert.ok(ticket.auth.token.includes('"node":"42"'));
-    assert.match(ticket.subjects.upSubject, /^auriga\.net\.up\.[a-z2-7]{26}$/);
+    const expected = 'auriga.net.up.e.b4ahhbnw7hklp3vsosdall7bve';
+    assert.equal(ticket.subjects.upSubject, expected);
+    assert.equal(ticket.expiresAtMs, Date.parse(connectionExpiresAt));
 
     const systems = await prepared.listSystems();
     assert.equal(systems.items.length, 1);
@@ -206,6 +212,60 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
       accepted: true,
     });
     assert.equal(seen.length, 5);
+
+    for (override of [
+      { node: '43' },
+      { realm: '123' },
+      { connectionExpiresAt: null },
+      { connectionExpiresAt: '2099-01-01T00:00:00Z' },
+      { expiresAt: '2000-01-01T00:00:00Z' },
+    ])
+      await assert.rejects(
+        prepared.getTicket(ac.signal),
+        /Invalid cloud network ticket/,
+      );
+
+    const broker = new WebSocketServer({ server, path: '/net/v1/ws' });
+    let subscribed = false;
+    const published = Promise.withResolvers();
+    broker.on('connection', (ws) => {
+      ws.on('message', (bytes) => {
+        const text = bytes.toString();
+        if (text.includes('PUB ')) published.resolve(text);
+        if (text.includes('SUB ' + ticket.subjects.downSubject))
+          subscribed = true;
+        if (text.includes('PING\r\n')) ws.send(Buffer.from('PONG\r\n'));
+      });
+      ws.send(
+        Buffer.from(
+          'INFO {"server_id":"cloud","version":"2.10.0","proto":1,"max_payload":1048576}\r\n',
+        ),
+      );
+    });
+    const transport = prepared.transportFactory({
+      url: prepared.url,
+      ...ticket.subjects,
+      getTicket: async () => ticket,
+    });
+    const timeout = setTimeout(() => {
+      published.resolve('');
+      void transport.stop();
+    }, 4000);
+    try {
+      await transport.start();
+      assert.equal(transport.state, 'ready');
+      assert.equal(subscribed, true);
+      await transport.send(Buffer.from('READY'));
+      assert.ok(
+        (await published.promise).includes(
+          'PUB ' + expected + ' 5\r\nREADY\r\n',
+        ),
+      );
+    } finally {
+      clearTimeout(timeout);
+      await transport.stop();
+      broker.close();
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve));
     rmSync(dir, { recursive: true, force: true });

@@ -3383,7 +3383,12 @@ test('mail access uses a single switch and allows revocation even if the setting
 });
 
 test('cloud profile identifies the actual entry even on a shared maintenance process', async () => {
-  for (const entry of ['portal', 'admin']) {
+  for (const [entry, displayName] of [
+    ['portal', '张三'],
+    ['portal', '张三 00127'],
+    ['portal', '张三900127'],
+    ['admin', '张三'],
+  ]) {
     const f = await fixture(
       async (url) => {
         const path = String(url);
@@ -3404,7 +3409,7 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
           : path.endsWith('/auriga/cloud/profile')
             ? {
                 entry,
-                displayName: '张三',
+                displayName,
                 employeeId: '00127',
                 avatarUrl: 'https://example.org/avatar.png',
               }
@@ -3425,6 +3430,24 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
       if (entry === 'portal') {
         assert.match(text(tree), /张三.*00127/);
         assert.equal(
+          text(
+            all(tree).find(
+              (n) => n.props?.className === 'auriga-launcher-name',
+            ),
+          ),
+          displayName === '张三900127' ? '张三900127 00127' : '张三 00127',
+        );
+        assert.ok(
+          !all(tree).some((n) => n.props?.className === 'auriga-launcher-sub'),
+        );
+        const count = displayName === '张三900127' ? 2 : 1;
+        assert.equal(text(tree).match(/00127/g).length, count);
+        const label = all(tree).find((n) =>
+          n.props?.title?.includes('00127'),
+        ).props;
+        assert.equal(label.title, label['aria-label']);
+        assert.equal(label.title.match(/00127/g).length, count);
+        assert.equal(
           all(tree).find((n) => n.type === 'img')?.props.src,
           'https://example.org/avatar.png',
         );
@@ -3437,6 +3460,24 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
         home.props.items.find((i) => i.id === 'network').detail,
         '就绪',
       );
+      for (const [cloudIssue, expected] of [
+        ['ledger_missing', '缺少原账本'],
+        ['denied', '授权失败'],
+        ['transport', '连接失败'],
+        ['unexpected secret', '未就绪'],
+      ]) {
+        const unavailable = await f.renderHomepage({
+          active: true,
+          shell: {
+            cloudWorker: true,
+            network: { connected: false, cloudIssue },
+          },
+        });
+        assert.equal(
+          unavailable.props.items.find((i) => i.id === 'network').detail,
+          expected,
+        );
+      }
       assert.equal(
         home.props.items.find((i) => i.id === 'cloud').detail,
         entry === 'admin' ? '已连接' : '使用门户身份',

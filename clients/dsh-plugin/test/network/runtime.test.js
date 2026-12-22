@@ -351,7 +351,10 @@ test('ticket token and per-ticket subjects are private and rotate with each tick
     'tenant',
     'ticket',
   ]);
-  assert.match(a.subjects.upSubject, /^auriga\.net\.up\.[a-z2-7]{26}$/);
+  assert.match(
+    a.subjects.upSubject,
+    /^auriga\.net\.up\.[a-z2-7]\.[a-z2-7]{26}$/,
+  );
   assert.notEqual(a.subjects.upSubject, b.subjects.upSubject);
   assert.throws(() => ticketCredentials({ ticket: 'invalid' }), /ticket/);
 });
