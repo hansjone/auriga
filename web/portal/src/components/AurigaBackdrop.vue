@@ -169,7 +169,8 @@ onMounted(() => {
     ctx.fill();
   };
 
-  const drawFrame = (elapsedSec: number) => {
+  const drawFrame = (rawElapsedSec: number) => {
+    const elapsedSec = Math.max(0, rawElapsedSec);
     const dt = Math.min(0.05, Math.max(0, elapsedSec - lastSec));
     lastSec = elapsedSec;
 
@@ -185,8 +186,8 @@ onMounted(() => {
     const cy = height * (isHero ? 0.45 : 0.3) + pointerY * 14;
     const minDim = Math.min(width, height);
     const orbitScale = Math.max(
-      240,
-      Math.min(minDim * (isHero ? 0.72 : 0.62), 620),
+      190,
+      Math.min(minDim * (isHero ? 0.54 : 0.48), 460),
     );
 
     // 1. Living atmospheric aurora / nebula light fields
@@ -348,10 +349,10 @@ onMounted(() => {
     // Two opposing traveling light comets along the pentagon edges
     const vertexBoost = new Array<number>(pts.length).fill(0);
     for (let pIdx = 0; pIdx < 2; pIdx++) {
-      const cycle =
-        (elapsedSec * 0.58 + pIdx * (EDGES.length * 0.5)) % EDGES.length;
-      const activeEdgeIdx = Math.floor(cycle);
-      const edgeT = cycle - activeEdgeIdx;
+      const rawCycle = elapsedSec * 0.58 + pIdx * (EDGES.length * 0.5);
+      const cycle = ((rawCycle % EDGES.length) + EDGES.length) % EDGES.length;
+      const activeEdgeIdx = Math.floor(cycle) % EDGES.length;
+      const edgeT = cycle - Math.floor(cycle);
       const [ea, eb] = EDGES[activeEdgeIdx]!;
       const pa = pts[ea]!;
       const pb = pts[eb]!;
@@ -520,7 +521,7 @@ onMounted(() => {
   );
   let reducedMotion = motionQuery?.matches ?? false;
   let running = false;
-  const startTime = globalThis.performance.now();
+  let startTime: number | null = null;
 
   const stopLoop = () => {
     running = false;
@@ -532,7 +533,8 @@ onMounted(() => {
 
   const tick = (now: number) => {
     if (!running) return;
-    drawFrame((now - startTime) * 0.001);
+    if (startTime === null) startTime = now;
+    drawFrame(Math.max(0, (now - startTime) * 0.001));
     rafId = globalThis.requestAnimationFrame(tick);
   };
 

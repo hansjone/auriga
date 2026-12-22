@@ -252,8 +252,8 @@ onMounted(refresh);
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 1.25rem;
-  margin-bottom: 1.75rem;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
 }
 .agent-heading {
   min-width: 0;
@@ -264,9 +264,9 @@ onMounted(refresh);
   gap: 0.6rem;
 }
 h1 {
-  font-size: var(--auriga-font-2xl);
+  font-size: 1.2rem;
   font-weight: 650;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.025em;
   line-height: 1.25;
   margin: 0;
   color: var(--auriga-text);
@@ -420,15 +420,15 @@ h1 {
   margin: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.95rem;
+  gap: 0.7rem;
 }
 .agent-item {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 0.6rem 1.25rem;
+  gap: 0.5rem 1rem;
   align-items: center;
-  padding: 1.15rem 1.35rem;
-  border-radius: 14px;
+  padding: 0.9rem 1.1rem;
+  border-radius: 12px;
   border: 1px solid var(--portal-row-border, var(--auriga-border));
   background: var(--portal-row-bg, var(--auriga-field-bg));
   transition:
@@ -454,9 +454,9 @@ h1 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 11px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   flex-shrink: 0;
 }
 .agent-icon.is-personal {
