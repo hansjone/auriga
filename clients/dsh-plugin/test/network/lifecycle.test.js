@@ -867,3 +867,61 @@ test('cloud failures expose a fixed issue only during the active login', async (
   lifecycle.logout();
   assert.equal(lifecycle.status.cloudIssue, undefined);
 });
+
+test('cloud reports current failure across reconnects while logs stay deduplicated', async (t) => {
+  const previous = process.env.AURIGA_CLOUD_CHANNEL;
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  process.env.AURIGA_CLOUD_CHANNEL = 'test';
+  t.after(() => {
+    Object.defineProperty(process, 'platform', platform);
+    if (previous === undefined) delete process.env.AURIGA_CLOUD_CHANNEL;
+    else process.env.AURIGA_CLOUD_CHANNEL = previous;
+  });
+  const logs = [];
+  let diagnostics;
+  const lifecycle = createNetworkLifecycle({
+    directory: 'unused',
+    ctx: { logger: { warn: (line) => logs.push(line) } },
+    getAccess: async () => '',
+    authorizeLocal: async () => false,
+    defaultProvider: {
+      kind: 'device-connection',
+      async prepare() {
+        return {};
+      },
+    },
+    async open(input) {
+      diagnostics = input.diagnostics;
+      return {
+        status: { connected: false },
+        async start() {},
+        async close() {},
+      };
+    },
+  });
+  t.after(() => lifecycle.close());
+  lifecycle.login();
+  await until(() => !!diagnostics);
+  const failure = (phase, code) => diagnostics.scope(phase).fail({ code });
+  failure('ledger_open', 'ledger_locked');
+  assert.equal(lifecycle.status.cloudIssue, 'ledger_locked');
+  diagnostics.milestone('ready');
+  assert.equal(lifecycle.status.cloudIssue, undefined);
+  const error = Object.assign(new Error('private'), { status: 503 });
+  diagnostics.scope('keys_http').fail(error);
+  diagnostics.scope('wss_connect').fail(error);
+  assert.equal(lifecycle.status.cloudIssue, 'keys');
+  await diagnostics.scope('normal_ready').run(async () => ({}));
+  assert.equal(lifecycle.status.cloudIssue, undefined);
+  diagnostics.scope('keys_http').fail(error);
+  assert.equal(lifecycle.status.cloudIssue, 'keys');
+  failure('keys_announcement_http', 'http_error');
+  assert.equal(lifecycle.status.cloudIssue, 'announcement');
+  failure('runtime_open', 'unknown');
+  assert.equal(lifecycle.status.cloudIssue, 'announcement');
+  assert.equal(logs.length, 4);
+  lifecycle.logout();
+  failure('ledger_restore', 'ledger_missing');
+  assert.equal(lifecycle.status.cloudIssue, undefined);
+});

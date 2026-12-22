@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createAttemptDiagnostics } from '../src/network/diagnostics.js';
 import { WebSocketServer } from 'ws';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -108,6 +109,7 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
   const seen = [];
   const connectionExpiresAt = new Date(Date.now() + 600_000).toISOString();
   let override = {};
+  let failingPath;
 
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -173,6 +175,13 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
         res.end(JSON.stringify({ accepted: true }));
         return;
       }
+      if (req.url?.startsWith('/api/collab/v2/network/')) {
+        if (req.url === failingPath) {
+          res.statusCode = 503;
+          res.end('{"code":"private-code","message":"private-message"}');
+        } else res.end('{}');
+        return;
+      }
       res.statusCode = 404;
       res.end('{}');
     });
@@ -212,6 +221,50 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
       accepted: true,
     });
     assert.equal(seen.length, 5);
+
+    const events = [];
+    const diagnostics = createAttemptDiagnostics({
+      valid: () => true,
+      emit: (e) => events.push(e),
+      onCloudReady() {},
+    });
+    const cloud = await provider.prepare({ signal: ac.signal, diagnostics });
+    const refresh = (trust) =>
+      diagnostics
+        .scope('trust_refresh')
+        .run(() => cloud.refresh(trust, ac.signal));
+    const methods = {
+      installControl() {},
+      update() {},
+      announce() {},
+      assertUsable() {},
+    };
+    for (const [path, stage, method] of [
+      ['bootstrap/controls', 'bootstrap_controls', 'installControl'],
+      ['keys', 'keys', 'update'],
+      ['keys/announcement', 'keys_announcement', 'announce'],
+    ]) {
+      failingPath = '/api/collab/v2/network/' + path;
+      await assert.rejects(refresh(methods), { status: 503 });
+      const event = events.at(-1);
+      assert.equal(event.phase, stage + '_http');
+      assert.equal(event.http_status, 503);
+      assert.equal(event.code, 'http_error');
+      failingPath = undefined;
+      await assert.rejects(
+        refresh({
+          ...methods,
+          [method]() {
+            throw new Error('private-error');
+          },
+        }),
+        /private-error/,
+      );
+      assert.equal(events.at(-1).phase, stage + '_validate');
+    }
+    assert.equal(events.length, 6);
+    assert.doesNotMatch(JSON.stringify(events), /private|api\/collab/);
+    await refresh(methods);
 
     for (override of [
       { node: '43' },

@@ -2,6 +2,7 @@
 /** Native React settings. Status is supplied by the authenticated runtime. */
 import {
   createSettingsUI,
+  cloudNetworkIssueLabel,
   platformConnectionView,
   platformConnectionLabel as describeConnection,
   readSettingsCategory,
@@ -1980,11 +1981,11 @@ export function createSettingsView(
                 ? network.reason
                 : t.networkPending;
     const networkText = !linked
-      ? cloudInstance
+      ? cloudInstance || account?.cloudWorker
         ? cloudNetworkPaused
           ? t.cloudNetworkPaused
           : account?.cloudWorker
-            ? t.networkPending + ' · ' + reason
+            ? cloudNetworkIssueLabel(account, locale) || t.networkPending
             : t.cloudNetworkUnsupported
         : t.networkPending + ' · ' + reason
       : ready

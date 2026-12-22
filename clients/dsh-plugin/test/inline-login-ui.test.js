@@ -3462,6 +3462,10 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
       );
       for (const [cloudIssue, expected] of [
         ['ledger_missing', '缺少原账本'],
+        ['ledger_locked', '账本被占用'],
+        ['controls', '信任控制信息不可用'],
+        ['keys', '密钥集不可用'],
+        ['announcement', '密钥公告不可用'],
         ['denied', '授权失败'],
         ['transport', '连接失败'],
         ['unexpected secret', '未就绪'],
