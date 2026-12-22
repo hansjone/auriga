@@ -68,6 +68,7 @@ const installed = {
 // Assets and data stay under the same authorized portal mount.
 const base = new URL(portalUrl).pathname + 'auriga/resources/catalog';
 const calls = [];
+const profiles = [];
 let authorizationStatus = 200;
 let legacyInventoryRequests = 0;
 let replyOwner = portalBoot().portalCatalog.ownerId;
@@ -79,6 +80,10 @@ const host = surfaceHost(
   async (url, init) => {
     const path = new URL(url).pathname;
     if (path.endsWith('/auriga/bootstrap')) return response(200, portalBoot());
+    if (path === new URL(portalUrl).pathname + 'auriga/cloud/profile') {
+      profiles.push({ url: new URL(url), init });
+      return Response.json({ entry: 'portal', displayName: 'Test member' });
+    }
     if (path.endsWith('/auriga/uac/status')) return response(200, {});
     if (path === base + '/local-inventory') return Response.json({ items: [] });
     if (path.endsWith('/auriga/shell/status'))
@@ -219,6 +224,16 @@ try {
     card.querySelector('.resource-card-footer .secondary').textContent,
     'Install',
   );
+  assert.ok(profiles.length > 0);
+  for (const { url, init } of profiles) {
+    assert.equal(url.origin, new URL(portalUrl).origin);
+    assert.equal(url.search, '');
+    assert.equal(init.method ?? 'GET', 'GET');
+    assert.equal(init.credentials, 'same-origin');
+    const headers = new globalThis.Headers(init.headers);
+    assert.equal(headers.has('authorization'), false);
+    assert.equal(headers.has('x-auriga-catalog-owner'), false);
+  }
   const expected = portalBoot().portalCatalog;
   for (const call of calls) {
     const headers = new globalThis.Headers(call.init.headers);
