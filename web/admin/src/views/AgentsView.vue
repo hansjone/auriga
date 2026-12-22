@@ -29,7 +29,7 @@ const { t } = useI18n({
       all: '团队共享 · 所有用户',
       shared: '团队共享 · {count} 人',
       enable: '已开启多用户。请在门户访问中添加成员。',
-      disable: '多用户已关闭，成员数据保留。消息网络仍暂停。',
+      disable: '多用户已关闭，成员数据已保留。',
       resume: '已允许恢复消息网络。',
       empty: '尚未登记 Agent。',
       forbidden: '维护 Agent 需要 {permission} 权限。',
@@ -51,8 +51,7 @@ const { t } = useI18n({
       all: 'Team access · All users',
       shared: 'Team access · {count}',
       enable: 'Team access enabled. Add members under Portal access.',
-      disable:
-        'Team access disabled. Member data retained. Messaging remains paused.',
+      disable: 'Team access disabled. Member data retained.',
       resume: 'Messaging can now reconnect.',
       empty: 'No agents registered yet.',
       forbidden: 'Managing agents requires {permission}.',
