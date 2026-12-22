@@ -119,11 +119,11 @@ test(
   'catalog relay rejects inactive, unready and excess clients without queuing more requests',
   { skip: process.platform !== 'linux', timeout: 5000 },
   async (t) => {
-    const { grant, worker, open, accepted, relay } = await setup(t);
+    const { grant, open, accepted, relay } = await setup(t);
     for (const [obj, k, v] of [
       [grant, 'ready', false],
       [grant, 'active', false],
-      [worker, 'member', null],
+      [grant, 'catalog', false],
     ]) {
       const old = obj[k];
       obj[k] = v;

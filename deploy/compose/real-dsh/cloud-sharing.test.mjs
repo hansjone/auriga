@@ -180,7 +180,7 @@ test(
     await assert.rejects(enter(pause));
     const maintenance = await enter(admin);
     await assert.rejects(enter({ ...pause, session: 'other' }));
-    await assert.rejects(enter(a));
+    assert.equal(guard.admits(a), true);
     assert.deepEqual((await enter(pause)).replies, [
       { ready: true, paused: true },
     ]);
@@ -190,9 +190,9 @@ test(
     );
     await assert.rejects(enter(a));
     assert.deepEqual(started, [
-      { member: null, catalog: false, paused: false, shared: false },
-      { member: 'a', catalog: true, paused: true, shared: true },
-      { member: 'b', catalog: true, paused: true, shared: true },
+      { member: null, postgres: null, catalog: true, paused: false, shared: false },
+      { member: 'a', postgres: null, catalog: true, paused: true, shared: true },
+      { member: 'b', postgres: null, catalog: true, paused: true, shared: true },
     ]);
     first.destroy();
     assert.deepEqual(stopped, ['a']);
@@ -219,11 +219,11 @@ test(
         enter({ ...a, operation: 'LEASE', revision, session: 'delayed' }),
       );
       assert.ok(!live.destroyed);
-      assert.deepEqual(stopped, ['a', 'b']);
+      assert.deepEqual(stopped, ['a', 'b', null]);
     }
     live.destroy();
     maintenance.destroy();
-    assert.deepEqual(stopped, ['a', 'b', 'a']);
+    assert.deepEqual(stopped, ['a', 'b', null]);
   },
 );
 
@@ -409,7 +409,7 @@ test(
     const state = open();
     const shared = { audience: 'portal', operation: 'SHARED', revision: '4' };
     const exclusive = { audience: 'portal', operation: 'LEASE', revision: '1' };
-    assert.equal(state.admits(shared), false);
+    assert.equal(state.admits(shared), true);
     assert.equal(state.admits(exclusive), true);
     const barrier = Promise.withResolvers();
     const first = state.set(true, 2, () => barrier.promise);
@@ -457,3 +457,57 @@ test(
     assert.throws(open);
   },
 );
+
+test('exclusive process is retained for reconnect but replaced before a different login can use models', async (t) => {
+  const workers = [];
+  const runner = controller(
+    null,
+    () => assert.fail('unintended shutdown'),
+    { admits: () => true },
+    async (_, member, exit) => {
+      const end = Promise.withResolvers();
+      const worker = {
+        member,
+        cookie: 'fixture',
+        ready: Promise.resolve(),
+        stopped: end.promise,
+        stop() {
+          worker.cookie = undefined;
+          exit(worker);
+          end.resolve();
+          return end.promise;
+        },
+      };
+      workers.push(worker);
+      return worker;
+    },
+  );
+  t.after(() => runner.stop());
+  await runner.boot();
+  const actor = {
+    operation: 'LEASE',
+    audience: 'admin',
+    session: 's',
+    member: 'owner',
+    route: 'r',
+    revision: '0',
+  };
+  const first = new Channel();
+  await runner.handle(actor, first);
+  first.destroy();
+  await runner.handle(actor, new Channel());
+  assert.equal(workers.length, 1);
+  const portal = {
+    ...actor,
+    audience: 'portal',
+    session: 's2',
+    member: 'alice',
+    revision: '3',
+  };
+  await runner.handle(portal, new Channel());
+  assert.equal(workers.length, 2);
+  assert.equal(workers[0].cookie, undefined);
+  await runner.handle({ ...portal, session: 's3' }, new Channel());
+  assert.equal(workers.length, 3);
+  assert.equal(workers[1].cookie, undefined);
+});

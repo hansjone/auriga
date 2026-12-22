@@ -1,0 +1,7 @@
+{
+  "name": "auriga-cloud-model-default",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "dsh": ">=0.3.0-rc.3" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+}

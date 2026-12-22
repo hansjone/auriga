@@ -1,0 +1,5 @@
+# Below profile and home settings so a saved model choice still wins.
+- id: agent-default-model
+  config:
+    provider: auriga
+    model: auriga

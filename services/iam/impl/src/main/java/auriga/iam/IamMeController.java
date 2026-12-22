@@ -277,6 +277,7 @@ public class IamMeController {
             Json.object(
                 "items",
                 store.all("device").stream()
+                    .filter(d -> !"cloud_model".equals(d.path("kind").asString()))
                     .filter(
                         d ->
                             d.path("accountId").asString().equals(principal.subject())
@@ -326,6 +327,7 @@ public class IamMeController {
     ObjectNode d = store.get("device", deviceId, true);
     IamError.require(
         d != null
+            && !"cloud_model".equals(d.path("kind").asString())
             && d.path("accountId").asString().equals(accountId)
             && !d.path("revoked").asBoolean(),
         "not_found",

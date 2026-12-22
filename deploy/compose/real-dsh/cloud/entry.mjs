@@ -1,3 +1,4 @@
+import { ensureModel } from './model.mjs';
 import {
   chmodSync,
   lstatSync,
@@ -25,6 +26,9 @@ const login = '/tmp/auriga-maintenance.url';
 
 export function apply(ctx) {
   const channel = process.env.AURIGA_CLOUD_CHANNEL;
+  // DSH has captured its launch snapshot for credentials-local. Do not pass
+  // the temporary key through process.env to tools launched later.
+  if (channel) delete process.env.AURIGA_CLOUD_MODEL_KEY;
   const member = process.env.AURIGA_CLOUD_MEMBER === '1';
   const port = channel ? Number(process.env.AURIGA_CLOUD_PORT) : 7860;
   if (member && !channel) throw new Error('Missing cloud task channel');
@@ -92,6 +96,17 @@ export function apply(ctx) {
   Promise.resolve(ctx.get('loader')?.await())
     .then(async () => {
       if (closed) return;
+      if (channel && process.env.AURIGA_CLOUD_NETWORK) {
+        try {
+          await ensureModel(
+            ctx.get('settings'),
+            Number(process.env.AURIGA_CLOUD_MODEL_PORT),
+          );
+        } catch {
+          console.error('Auriga cloud model setup failed');
+        }
+        if (closed) return;
+      }
       const entries = [];
       ctx.emit(ctx.webServer, 'webserver/entry-url', origin, entries);
       const entry = entries.find(

@@ -33,7 +33,7 @@ func cloudNetworkDevice(a cloudAgent, scope string) string {
 }
 
 func (g *Gateway) cloudNetworkReady() bool {
-	return g.iamURL != nil && g.collabURL != nil
+	return g.deviceURL != nil || (g.iamURL != nil && g.collabURL != nil)
 }
 
 func (g *Gateway) cloudNetworkUpstream(method, path string) (*url.URL, http.RoundTripper, bool) {
@@ -87,7 +87,11 @@ func cloudNetworkRequest(ctx context.Context, req *http.Request, root *url.URL) 
 		if u.RawQuery != "" {
 			return nil, errCloudDenied
 		}
-		if req.ContentLength < 1 || req.ContentLength > cloudNetworkMaxBody {
+		limit := int64(cloudNetworkMaxBody)
+		if u.Path == "/ai/v1/chat/completions" {
+			limit = maxRelayChatBodyBytes
+		}
+		if req.ContentLength < 1 || req.ContentLength > limit {
 			return nil, errCloudRequest
 		}
 		cts := req.Header.Values("Content-Type")
@@ -98,11 +102,15 @@ func cloudNetworkRequest(ctx context.Context, req *http.Request, root *url.URL) 
 		if err != nil || mediaType != "application/json" {
 			return nil, errCloudRequest
 		}
-		raw, err = io.ReadAll(io.LimitReader(req.Body, cloudNetworkMaxBody+1))
-		if err != nil || int64(len(raw)) != req.ContentLength || !utf8.Valid(raw) {
+		raw = make([]byte, req.ContentLength)
+		if _, err = io.ReadFull(req.Body, raw); err != nil || !utf8.Valid(raw) {
 			return nil, errCloudRequest
 		}
-		if _, err := cloudObject(raw); err != nil {
+		if u.Path == "/ai/v1/chat/completions" {
+			if !json.Valid(raw) || bytes.TrimSpace(raw)[0] != '{' {
+				return nil, errCloudRequest
+			}
+		} else if _, err := cloudObject(raw); err != nil {
 			return nil, errCloudRequest
 		}
 	default:
@@ -167,6 +175,11 @@ func (c *cloudBridge) serveNetwork(parent context.Context, b *InstBinding, a clo
 			}
 		}
 		c.serveNetworkWS(parent, conn, reader, in, b, a)
+		return
+	}
+	if in.URL.Path == "/ai/v1/models" || in.URL.Path == "/ai/v1/chat/completions" {
+		stopTimeout()
+		c.serveCloudModel(parent, conn, reader, in, b, a)
 		return
 	}
 	if isCloudNetworkIAMPath(in.Method, in.URL.Path) {

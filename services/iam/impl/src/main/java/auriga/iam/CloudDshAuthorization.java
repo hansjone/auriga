@@ -162,18 +162,8 @@ public final class CloudDshAuthorization {
     return store.tx(
         () -> {
           var row = session(actor);
-          var expiry =
-              StandardDevices.minimum(
-                  instant(row, "expiresAt", CommonErrors.UNAUTHENTICATED),
-                  instant(row, "idleExpiresAt", CommonErrors.UNAUTHENTICATED));
-          if (!clock.instant().isBefore(expiry))
-            throw new AurigaException(CommonErrors.UNAUTHENTICATED);
-          var grant = grants.check(actor, target);
-          if (grant.getRevision() != revision
-              || !grant.getTarget().equals(target)
-              || (actor.getAudience() == SESSION_AUDIENCE_PORTAL
-                  && !grant.getMemberId().equals(actor.getAccountId())))
-            throw new AurigaException(CommonErrors.NOT_FOUND);
+          var grant = checkedGrant(actor, target, revision, grants);
+          var expiry = sessionExpiry(row);
           // For an exclusive (single-user) instance maintained by an admin, keep the main node
           // anchored to the assigned member account (when active) so admin maintenance never
           // oscillates or overwrites the member's node ownership (ADR 0026 3A).
@@ -187,6 +177,97 @@ public final class CloudDshAuthorization {
           }
           return new NetworkGrant(ownerAccountId, expiry);
         });
+  }
+
+  private Instant sessionExpiry(ObjectNode row) {
+    var expiry =
+        StandardDevices.minimum(
+            instant(row, "expiresAt", CommonErrors.UNAUTHENTICATED),
+            instant(row, "idleExpiresAt", CommonErrors.UNAUTHENTICATED));
+    if (!clock.instant().isBefore(expiry)) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+
+    return expiry;
+  }
+
+  private CloudGrant checkedGrant(
+      CloudActor actor, CloudTarget target, long revision, CloudDshGrants grants) {
+    var grant = grants.check(actor, target);
+    if (grant.getRevision() != revision
+        || !grant.getTarget().equals(target)
+        || (actor.getAudience() == SESSION_AUDIENCE_PORTAL
+            && !grant.getMemberId().equals(actor.getAccountId())))
+      throw new AurigaException(CommonErrors.NOT_FOUND);
+
+    return grant;
+  }
+
+  // Match Edge cloudNetworkDevice(agent, "model/"+account+"/"+session). The model
+  // namespace is isolated from both the default and member message nodes.
+  static String modelDevice(CloudActor actor, CloudTarget target) {
+    String name =
+        String.join(
+            "/",
+            "auriga/network/v1",
+            actor.getTenantId(),
+            target.getInstanceId(),
+            target.getDeploymentId(),
+            "model",
+            actor.getAccountId(),
+            actor.getSessionId());
+    try {
+      var sum =
+          java.security.MessageDigest.getInstance("SHA-256")
+              .digest(name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      sum[6] = (byte) ((sum[6] & 15) | 0x80);
+      sum[8] = (byte) ((sum[8] & 63) | 0x80);
+      var id = java.nio.ByteBuffer.wrap(sum);
+      return new UUID(id.getLong(), id.getLong()).toString();
+    } catch (java.security.NoSuchAlgorithmException impossible) {
+      throw new IllegalStateException(impossible);
+    }
+  }
+
+  TokenService.IssuedToken issueModelToken(
+      IssueCloudModelTokenRequest request,
+      CloudDshGrants grants,
+      IamNetworkAuthority backing,
+      TokenService tokens) {
+    var actor = request.getActor();
+    requireEdge(actor);
+    String device = modelDevice(actor, request.getTarget());
+    if (!device.equals(request.getCloudDeviceId()) || request.getRevision() < 0)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return TokenService.withSigningKey(
+        tokens,
+        () ->
+            store.tx(
+                () -> {
+                  var row = session(actor);
+                  checkedGrant(actor, request.getTarget(), request.getRevision(), grants);
+                  // Always charge the current operator, including on an assigned main worker.
+                  String id = actor.getAccountId();
+                  var effective = permissions.resolve(TenantContext.require(), id, "device");
+                  if (!effective.contains(DeviceAiResource.INVOKE))
+                    throw new AurigaException(CommonErrors.FORBIDDEN);
+                  var account = store.get("account", id, false);
+                  if (account == null || !"active".equals(account.path("status").asString()))
+                    throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+                  var now = clock.instant();
+                  // AI gateway also bounds the SSE stream by token expiry.
+                  var expiry = StandardDevices.minimum(sessionExpiry(row), now.plusSeconds(900));
+                  backing.ensureCloudModelDevice(id, device, expiry);
+                  var identity =
+                      new DeviceAccessAuthority.Identity(actor.getTenantId(), id, device, expiry);
+                  var issued =
+                      tokens.deviceAi(
+                          identity,
+                          now,
+                          account.path("memberType").asString("member"),
+                          effective,
+                          null);
+                  if (issued == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+                  return issued;
+                }));
   }
 
   private void requireEdge(CloudActor actor) {
