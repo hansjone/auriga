@@ -10,7 +10,9 @@ import {
 import { apiClient } from '../api';
 import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
 
-type Change = WorkspaceComponents['schemas']['CloudSharingChange'];
+type Change = WorkspaceComponents['schemas']['CloudSharingChange'] & {
+  action: 'enable' | 'disable' | 'resume';
+};
 const props = defineProps<{
   agent: CloudAgent;
   action: unknown;
@@ -30,6 +32,8 @@ const { t } = useI18n({
       resume: '恢复消息网络',
       enableInfo:
         '开启多用户后，消息网络保持可用：主进程保留默认地址，每位共享成员各自拥有独立消息网络地址（1+N）。初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件，仅向互相信任的团队成员开放。（旧版镜像仍会自动暂停消息网络。）',
+      disableAllInfo:
+        '将撤销所有用户的门户访问，清除指定名单并断开连接。个人数据保留。',
       disableInfo:
         '将撤销全部 {count} 名成员的门户访问，并断开他们的连接。保留每个人的数据。主进程消息网络保持可用，若运行在旧版镜像上可稍后在维护界面恢复。',
       resumeInfo:
@@ -50,6 +54,8 @@ const { t } = useI18n({
       resume: 'Resume messaging',
       enableInfo:
         'Messaging stays available with 1+N addresses: the main worker keeps the default address and each shared member gets an isolated messaging address. Add members after enabling team access. Each member has their own workspace, conversations and personal plugins. Only invite trusted teammates. (Legacy images still pause messaging automatically.)',
+      disableAllInfo:
+        'Revoke portal access for all users, clear the roster and disconnect users. Personal data is retained.',
       disableInfo:
         'Revoke portal access for all {count} members and disconnect them. Personal data will be retained. The main worker messaging stays available (legacy images stay paused until resumed from the admin view).',
       resumeInfo:
@@ -144,9 +150,14 @@ async function confirm() {
       <code>{{ agent.instanceId }}</code>
       <p v-if="change">
         {{
-          t(change.action + 'Info', {
-            count: agent.sharedMemberIds?.length ?? 0,
-          })
+          t(
+            change.action === 'disable' && agent.allUsers
+              ? 'disableAllInfo'
+              : change.action + 'Info',
+            {
+              count: agent.sharedMemberIds?.length ?? 0,
+            },
+          )
         }}
       </p>
       <p v-if="error || !change" role="alert">{{ t(error || 'changed') }}</p>

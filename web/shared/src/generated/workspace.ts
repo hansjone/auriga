@@ -70,7 +70,7 @@ export interface paths {
     put?: never;
     /**
      * 切换多用户或恢复消息网络
-     * @description 要求同一次管理台登录已进入当前部署的维护界面。对未分配实例开启多用户时先暂停消息，初始名单为空。关闭时撤销全部共享成员并保留个人数据，消息仍暂停，须单独确认恢复。
+     * @description 开启、关闭多用户及恢复旧镜像消息网络要求同一次管理台登录已进入维护界面。初始名单为空。管理台可在共享模式下使用 all 开放给同租户所有有效门户成员（含以后新增的成员），使用 roster 恢复原指定名单。关闭多用户时撤销全部共享授权并保留个人数据。
      */
     post: operations['setCloudAgentSharing'];
     delete?: never;
@@ -257,6 +257,8 @@ export interface components {
       imageId?: string;
       /** @description 仅在管理入口返回指定的使用人。 */
       memberId?: components['schemas']['Uuid'];
+      /** @description 仅管理入口返回。允许同租户当前及以后所有有效门户成员访问，保留指定名单。 */
+      allUsers?: boolean;
       /** @description 仅管理入口返回共享名单。无成员时省略，门户不返回。 */
       sharedMemberIds?: components['schemas']['Uuid'][];
     };
@@ -273,7 +275,7 @@ export interface components {
     CloudSharingChange: {
       accessVersion: components['schemas']['CloudVersion'];
       /** @enum {string} */
-      action: 'enable' | 'disable' | 'resume';
+      action: 'enable' | 'disable' | 'resume' | 'all' | 'roster';
     };
     CloudMemberChange: {
       accessVersion: components['schemas']['CloudVersion'];

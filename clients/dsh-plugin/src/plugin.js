@@ -1,4 +1,9 @@
 // @ts-nocheck
+import { createCloudRoutes } from './local/cloud-routes.js';
+import {
+  createNetworkPreferences,
+  cloudPreferenceOwner,
+} from './settings/network-preferences.js';
 import { installBaseToolsHost } from './network/base-tools-host.js';
 // The same plugin runs in desktop DSH and in each Linux cloud worker.
 import { selectMode } from './index.js';
@@ -52,6 +57,12 @@ export async function apply(ctx, config) {
   selectMode();
   const market = portalCatalog();
   const cloudNet = cloudNetworkConfig();
+  const cloudOwner = () => {
+    const state = cloudNetwork?.status;
+    return state?.connected && state.systemAddress
+      ? cloudPreferenceOwner(cloudNet.deviceId, state.systemAddress)
+      : undefined;
+  };
   let binding, cloudNetwork, profileOwner, memberResources, localUac, desktop;
   const proxyController = await desktopProxyController().catch(() => undefined);
   installBaseToolsHost(
@@ -138,7 +149,10 @@ export async function apply(ctx, config) {
     proxy: () => proxyController,
     broker: () => binding?.runtime.broker,
     diagnosticRuntime: () => binding?.runtime,
-    networkControl: () => binding?.runtime.networkControl,
+    networkControl: () =>
+      cloudNet
+        ? { available: false, remoteAgentOwner: cloudOwner() }
+        : binding?.runtime.networkControl,
     nativeAuth: localNativeAuth,
   });
   if (!ctx.webServer?.register || !ctx.connection?.admit)
@@ -170,6 +184,8 @@ export async function apply(ctx, config) {
   admission = installLocalAdmission(ctx.connection, gate, {
     protocol: ctx.webServer.protocol,
   });
+  const cloudRoutes =
+    cloudNet && createCloudRoutes(admission, () => cloudNetwork);
   installNativeLoginRPC(ctx, () => current()?.runtime);
   ctx.effect(
     () =>
@@ -212,6 +228,7 @@ export async function apply(ctx, config) {
         path: '/auriga/shell',
         handler(req, res) {
           const active = current();
+          if (cloudRoutes) return cloudRoutes(req, res);
           if (active) return active.handler(req, res);
           if (!configured)
             return createUnconfiguredLoginRoutes(
@@ -503,12 +520,27 @@ export async function apply(ctx, config) {
           'auriga-dsh: injected local runtime',
         );
         if (cloudNet && active()) {
+          const prefs = createNetworkPreferences(
+            join(profile.dir, 'auriga-settings'),
+            cloudOwner,
+            true,
+          );
           ownedCloudNetwork = createNetworkLifecycle({
+            async networkPreferences() {
+              const owner = cloudOwner();
+              if (!owner) throw new Error('networkPreferencesUnavailable');
+              const { preferences, receiveRevision, consentSince } =
+                await prefs.load();
+              if (owner !== cloudOwner())
+                throw new Error('networkPreferencesUnavailable');
+              return { ...preferences, receiveRevision, consentSince };
+            },
             directory: join(profile.dir, 'auriga-connect', 'cloud-network'),
             ctx: connectCtx,
             defaultProvider: createCloudNetworkProvider(cloudNet),
             getAccess: async () => '',
-            authorizeLocal: async () => true,
+            authorizeLocal: async (req) =>
+              cloudNetwork === ownedCloudNetwork && cloudRoutes.authorized(req),
           });
           cloudNetwork = ownedCloudNetwork;
           ownedCloudNetwork.login();

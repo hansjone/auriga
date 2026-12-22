@@ -73,6 +73,9 @@ func (c *cloudMock) CheckAccess(_ context.Context, r *wv.CheckAccessRequest, _ .
 	if grant = c.project(r.Actor, grant); grant == nil {
 		return nil, status.Error(codes.NotFound, "")
 	}
+	if r.IncludeProfile {
+		return &wv.CheckAccessResponse{Grant: grant, Profile: &wv.CloudDisplayProfile{DisplayName: "张三", EmployeeId: "001234", AvatarUrl: "https://example.org/a.png"}}, nil
+	}
 	return &wv.CheckAccessResponse{Grant: grant}, nil
 }
 
@@ -548,6 +551,17 @@ func TestCloudAssignment(t *testing.T) {
 			}
 			e.visit("other", "POST", cloudMemberAPI+"/"+testCloudID+"/open", `{"accessVersion":"`+card.AccessVersion+`"}`, "default", nil, 404)
 			personal, pc := e.exchange("portal", card)
+			const profile = "auriga/cloud/profile"
+			maintenance, _ := e.visit("", "GET", managed+profile, "", "", mc, 200)
+			if strings.TrimSpace(maintenance) != "{\"entry\":\"admin\"}" {
+				t.Fatal("unexpected maintenance identity", maintenance)
+			}
+			who, hdr := e.visit("", "GET", personal+profile, "", "", pc, 200)
+			if hdr.Get("Cache-Control") != "no-store" || !strings.Contains(who, "001234") || !strings.Contains(who, "张三") || !strings.Contains(who, "https://example.org/a.png") || !strings.Contains(who, "portal") {
+				t.Fatal("bad portal profile", who)
+			}
+			e.visit("", "GET", personal+profile+"?account=other", "", "", pc, 400)
+			e.visit("", "GET", personal+profile, "", "", mc, 401)
 			if managed == personal {
 				t.Fatal("entry scopes collapsed")
 			}

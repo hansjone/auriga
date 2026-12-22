@@ -49,7 +49,48 @@ public final class CloudDshAuthorization {
         });
   }
 
-  CloudGrant check(CheckAccessRequest request, CloudDshGrants grants) {
+  CheckAccessResponse checkedAccess(CheckAccessRequest request, CloudDshGrants grants) {
+    if (!request.getIncludeProfile())
+      return CheckAccessResponse.newBuilder().setGrant(check(request, grants)).build();
+    var actor = request.getActor();
+    requireEdge(actor);
+    if (actor.getAudience() != SESSION_AUDIENCE_PORTAL || request.getCatalogRevision() != 0)
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    return store.tx(
+        () -> {
+          var row = session(actor);
+          var grant = grants.check(actor, request.getTarget());
+          String accountId = actor.getAccountId();
+          if (!grant.getTarget().equals(request.getTarget())
+              || !grant.getMemberId().equals(accountId))
+            throw new AurigaException(CommonErrors.NOT_FOUND);
+          var account = store.get("account", accountId, false);
+          if (account == null || !"active".equals(account.path("status").asString()))
+            throw new AurigaException(CommonErrors.UNAUTHENTICATED);
+          var view = DeviceProfile.project(account, accountId, actor.getTenantId()).path("account");
+          var profile =
+              CloudDisplayProfile.newBuilder()
+                  .setDisplayName(view.path("displayName").asString(""))
+                  .setAvatarUrl(view.path("avatarUrl").asString(""));
+          // Only the verified UAC provider's subject is an employee number.
+          // Never open a task credential or infer it from a team account name.
+          if (row.has("uacCredentialId") && row.has("uacSessionBinding")) {
+            String provider = row.path("providerId").asString("");
+            for (var identity : store.matching("identity", "accountId", accountId)) {
+              if (!provider.isBlank()
+                  && provider.equals(identity.path("providerId").asString())
+                  && accountId.equals(identity.path("accountId").asString())) {
+                String subject = identity.path("subject").asString("");
+                if (UacTokenVerification.validUser(subject)) profile.setEmployeeId(subject);
+                break;
+              }
+            }
+          }
+          return CheckAccessResponse.newBuilder().setGrant(grant).setProfile(profile).build();
+        });
+  }
+
+  private CloudGrant check(CheckAccessRequest request, CloudDshGrants grants) {
     var actor = request.getActor();
     long revision = request.getCatalogRevision();
     if (revision == 0) return read(actor, () -> grants.check(actor, request.getTarget()));

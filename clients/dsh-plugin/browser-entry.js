@@ -12666,6 +12666,7 @@ window.__ModuleLoader__.load({
       sharingOff: '未开启',
       sharingOn: '已开启',
       sharingCount: '授权人数',
+      sharingAll: '所有用户',
       sharingNetwork: '消息网络已暂停',
       sharingUnconfirmed: '暂停状态待确认，请重试开启多用户或重启客户端。',
       sharingAssigned: '开启前请先撤销个人授权。',
@@ -13072,6 +13073,7 @@ window.__ModuleLoader__.load({
       sharingOff: 'Off',
       sharingOn: 'On',
       sharingCount: 'Members',
+      sharingAll: 'All users',
       sharingNetwork: 'Messaging paused',
       sharingUnconfirmed:
         'The messaging stop is unconfirmed. Retry enabling team access or restart the client.',
@@ -13952,7 +13954,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         memberResourcesAvailable: body.memberResourcesAvailable === true,
         portalCatalog:
           cloudMount() &&
-          body.cloudEntry === 'portal' &&
+          ['admin', 'portal'].includes(body.cloudEntry) &&
           body.mode === 'connect' &&
           typeof body.portalCatalog?.ownerId === 'string' &&
           /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(
@@ -15053,6 +15055,35 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 t(refresh && phase.status === 'ready' ? 'refresh' : 'retry'),
               ),
           );
+        // A worker's admitted messaging scope never becomes a desktop account.
+        function cloudMessagingSession(state) {
+          return (
+            cloudMount() &&
+            state?.cloudWorker === true &&
+            !state.statusStale &&
+            !!state.csrf &&
+            typeof state.cloudGeneration === 'string' &&
+            /^[a-f0-9]{64}$/.test(state.cloudGeneration)
+          );
+        }
+        function messagingScope(state) {
+          if (!state?.csrf || state.statusStale || shellSignOutFence) return;
+          if (state.cloudWorker) {
+            if (
+              !cloudMessagingSession(state) ||
+              state.network?.connected !== true ||
+              (state.network.messagingState &&
+                state.network.messagingState !== 'ready')
+            )
+              return;
+            return { owner: 'cloud-worker', generation: state.cloudGeneration };
+          }
+          if (state.loggedIn)
+            return {
+              owner: state.account?.subject,
+              generation: catalogGenerationOf(state.account),
+            };
+        }
         const consentRequest = async (action, input) => {
           const write = input !== undefined;
           let csrf;
@@ -16171,6 +16202,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             warmCatalog();
           emit();
         };
+        const cloudProfilePath = 'auriga/cloud/profile';
         const shellStatusPath = 'auriga/shell/status';
         const uacStatusPath = 'auriga/uac/status';
         const handoffDuration = 12000;
@@ -16293,7 +16325,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const publish = (value, error) => {
             snapshot = { value, error };
             projectedSnapshot = undefined;
-            if (reconcilePlatformHandoff(path, value) && !shell)
+            if (
+              path !== cloudProfilePath &&
+              reconcilePlatformHandoff(path, value) &&
+              !shell
+            )
               statusChannels[shellStatusPath].handoffChanged();
             notifyStatus();
           };
@@ -16334,9 +16370,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               });
               if (!response.ok) return { status: response.status };
               const value = await response.json();
-              const valid = shell
-                ? typeof value?.loggedIn === 'boolean'
-                : typeof value?.available === 'boolean';
+              const valid =
+                path === cloudProfilePath
+                  ? ['admin', 'portal'].includes(value?.entry)
+                  : shell
+                    ? typeof value?.loggedIn === 'boolean'
+                    : typeof value?.available === 'boolean';
               return valid ? { value } : { error: 'invalidState' };
             };
             const cancelled = new Promise((resolve) =>
@@ -16479,6 +16518,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           };
         };
         const statusChannels = {
+          [cloudProfilePath]: createStatusChannel(cloudProfilePath),
           [shellStatusPath]: createStatusChannel(shellStatusPath),
           [uacStatusPath]: createStatusChannel(uacStatusPath),
         };
@@ -18977,7 +19017,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const info = [];
           if (view?.capable) {
             if (view.enabled)
-              info.push(t('sharingCount') + ' ' + view.memberCount);
+              info.push(
+                view.allUsers === true
+                  ? t('sharingAll')
+                  : t('sharingCount') + ' ' + view.memberCount,
+              );
             if (view.uncertain) info.push(t('sharingUnconfirmed'));
             else if (view.messagingPaused) info.push(t('sharingNetwork'));
             if (!view.enabled)
@@ -19035,6 +19079,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }) {
           const locale = ctx.locale.getLocale().active;
           const local = localProfile(uac, shell);
+          const [profile, , , profileError] = useLocalStatus(
+            cloudProfilePath,
+            15000,
+            !!cloudEntry && active && cloudMount(),
+          );
+          cloudEntry = profile?.entry ?? cloudEntry;
           const maintenance = cloudEntry === 'admin';
           const sharing = useCloudSharing(maintenance && active);
           const uncertain = maintenance && sharing.view?.uncertain;
@@ -19093,14 +19143,31 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 },
             {
               id: 'cloud',
-              tone:
-                portalCatalog || cloud.label === 'platformConnected'
+              tone: cloudEntry
+                ? profile?.entry
+                  ? 'success'
+                  : profileError
+                    ? 'warn'
+                    : 'idle'
+                : portalCatalog || cloud.label === 'platformConnected'
                   ? 'success'
                   : cloud.label === 'platformDisconnected'
                     ? 'idle'
                     : 'warn',
-              label: t(portalCatalog ? 'portalCatalogLabel' : 'overviewCloud'),
-              detail: portalCatalog ? t('portalCatalogAccess') : cloudLabel,
+              label: t(
+                portalCatalog && !maintenance
+                  ? 'portalCatalogLabel'
+                  : 'overviewCloud',
+              ),
+              detail: cloudEntry
+                ? profile?.entry
+                  ? maintenance
+                    ? View.platformConnectionLabel('platformConnected', locale)
+                    : t('portalCatalogAccess')
+                  : profileError
+                    ? t('failed')
+                    : t('overviewNetworkUnknown')
+                : cloudLabel,
             },
             {
               id: 'team',
@@ -20228,13 +20295,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         function remoteState(owner, generation) {
           const state = statusChannels[shellStatusPath].get().value;
+          const scope = messagingScope(state);
           if (
-            shellSignOutFence ||
-            !state?.loggedIn ||
-            !state.csrf ||
-            state.statusStale ||
-            state.account?.subject !== owner ||
-            catalogGenerationOf(state.account) !== generation
+            !scope ||
+            scope.owner !== owner ||
+            scope.generation !== generation
           )
             throw failure();
           return state;
@@ -20557,9 +20622,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           return entry;
         }
         async function lookupRemote(sessionId, query, signal) {
-          const account = statusChannels[shellStatusPath].get().value?.account;
-          const owner = account?.subject,
-            generation = catalogGenerationOf(account);
+          const scope = messagingScope(
+            statusChannels[shellStatusPath].get().value,
+          );
+          if (!scope) throw failure();
+          const { owner, generation } = scope;
           const result = await remoteRead(
             { sessionId, action: 'directory', query },
             signal,
@@ -20821,11 +20888,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const [shell] = useLocalStatus(shellStatusPath, 15000, true);
           if (!params || !remoteId(params.taskId) || !params.sessionId)
             return null;
+          const scope = messagingScope(shell);
           if (
-            !shell?.loggedIn ||
-            shell.statusStale ||
-            shell.account?.subject !== params.owner ||
-            catalogGenerationOf(shell.account) !== params.generation
+            !scope ||
+            scope.owner !== params.owner ||
+            scope.generation !== params.generation
           )
             return h('p', null, t('remoteError'));
           return h(RemoteList, {
@@ -21781,23 +21848,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const running = useSessionStatus(
             (status) => !!status.get(sessionId)?.running,
           );
-          if (
-            !sessionId ||
-            !shell?.loggedIn ||
-            !shell.csrf ||
-            shell.statusStale
-          )
-            return null;
-          const owner = shell?.account?.subject;
+          const scope = messagingScope(shell);
+          if (!sessionId || !scope) return null;
+          const { owner, generation } = scope;
           return h(RemoteList, {
-            key: JSON.stringify([
-              owner,
-              catalogGenerationOf(shell?.account),
-              sessionId,
-            ]),
+            key: JSON.stringify([owner, generation, sessionId]),
             sessionId,
             owner,
-            generation: catalogGenerationOf(shell?.account),
+            generation,
             revision,
             running,
           });
@@ -22101,12 +22159,32 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         );
         function CloudLauncher({ wide = true, openSettings } = {}) {
           const [phase] = useBootstrap();
-          const entry = phase.boot?.cloudEntry;
+          const [profile] = useLocalStatus(
+            cloudProfilePath,
+            15000,
+            !!phase.boot?.cloudEntry,
+          );
+          const entry = profile?.entry ?? phase.boot?.cloudEntry;
           const admin = entry === 'admin';
           const label = entry
             ? t(admin ? 'cloudEntryAdmin' : 'cloudEntryPortal')
             : 'Auriga DSH';
           const back = t(admin ? 'cloudBackAdmin' : 'cloudBackPortal');
+          const portal = profile?.entry === 'portal' ? profile : undefined;
+          const name =
+            typeof portal?.displayName === 'string'
+              ? portal.displayName.trim()
+              : '';
+          const employee =
+            typeof portal?.employeeId === 'string'
+              ? portal.employeeId.trim()
+              : '';
+          const avatar = useAvatar(
+            portal?.avatarUrl,
+            undefined,
+            24,
+            Array.from(name || employee || 'A')[0],
+          );
           return h(
             'div',
             {
@@ -22124,8 +22202,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 className: 'auriga-launcher-trigger',
                 'data-collapsed': !wide ? 'true' : undefined,
                 disabled: !entry,
-                title: back,
-                'aria-label': back,
+                style: { minWidth: 0 },
+                title: [name, employee, back].filter(Boolean).join(' · '),
+                'aria-label': [name, employee, back]
+                  .filter(Boolean)
+                  .join(' · '),
                 onClick: () => {
                   if (entry)
                     window.location.assign(localURL('_auriga/return').href);
@@ -22134,9 +22215,21 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               h(
                 'span',
                 { className: 'auriga-launcher-avatar', 'aria-hidden': true },
-                'A',
+                avatar,
               ),
-              wide && h('span', { className: 'auriga-launcher-name' }, label),
+              wide &&
+                h(
+                  'span',
+                  { className: 'auriga-launcher-text' },
+                  h(
+                    'span',
+                    { className: 'auriga-launcher-name' },
+                    name || label,
+                  ),
+                  employee &&
+                    employee !== name &&
+                    h('span', { className: 'auriga-launcher-sub' }, employee),
+                ),
             ),
             openSettings &&
               h(

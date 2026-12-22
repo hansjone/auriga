@@ -323,6 +323,41 @@ class CloudDshPostgresTest {
         assertThrows(AurigaException.class, work::run).errorCode());
   }
 
+  @Test
+  void allUsersPreservesExplicitMembersAndRevokesOnlyImplicitGrants() {
+    var a = shared(alice);
+    var b = shared(bob);
+    TenantContext.run(
+        tenant,
+        () -> {
+          conflict(() -> grants.setSharing(sharing(0).setAllUsers(true).build()));
+          grants.setSharing(sharing(0).setMultiUser(true).build());
+          grants.setSharing(sharing(1).setAddMemberId(a.getAccountId()).build());
+          var all = grants.setSharing(sharing(2).setAllUsers(true).build());
+          assertTrue(all.getAllUsers());
+          assertEquals(List.of(a.getAccountId()), all.getSharedMemberIdsList());
+          assertEquals(2, grants.check(a, target).getRevision());
+          assertFalse(grants.check(b, target).getAllUsers());
+          assertEquals(3, grants.list(b).getFirst().getRevision());
+          hidden(() -> grants.check(bob, target));
+          var task =
+              TaskIdentityRequest.newBuilder().setActor(b).setTarget(target).setRevision(3).build();
+          assertTrue(grants.withGrant(task, () -> true));
+          conflict(() -> grants.setSharing(sharing(3).setRemoveMemberId(a.getAccountId()).build()));
+          grants.setSharing(sharing(3).setAllUsers(false).build());
+          hidden(() -> grants.check(b, target));
+          hidden(() -> grants.withGrant(task, () -> fail()));
+          assertEquals(2, grants.check(a, target).getRevision());
+          grants.setSharing(sharing(4).setAllUsers(true).build());
+          hidden(() -> grants.withGrant(task, () -> fail()));
+          when(org.member(tenant, UUID.fromString(b.getAccountId()))).thenReturn(null);
+          hidden(() -> grants.check(b, target));
+          hidden(() -> grants.withGrant(task.toBuilder().setRevision(5).build(), () -> fail()));
+          grants.setSharing(sharing(5).setMultiUser(false).build());
+          hidden(() -> grants.check(a, target));
+        });
+  }
+
   private static CloudActor shared(CloudActor actor) {
     return actor.toBuilder().setSupportsShared(true).build();
   }

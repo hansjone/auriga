@@ -53,6 +53,13 @@ function configuration() {
 
 function validAccess(agent: CloudAgent, scope: Scope) {
   const ids = agent.sharedMemberIds;
+  if (
+    agent.allUsers !== undefined &&
+    (scope !== 'admin' ||
+      agent.mode !== 'shared' ||
+      typeof agent.allUsers !== 'boolean')
+  )
+    return false;
   if (scope === 'me')
     return (
       (agent.mode === 'personal' || agent.mode === 'shared') &&

@@ -22,24 +22,28 @@ import java.util.regex.Pattern;
 /** Per-installation grants. This authority has no route to provision or modify a DSH. */
 public final class CloudDshService implements CloudDshGrants {
   private static final Pattern DEPLOYMENT = Pattern.compile("[0-9a-f]{64}");
+  // '*' cannot be a UUID. Its grant revision applies only to members outside the roster.
   private static final String ADMIN =
       """
       SELECT instance_id,deployment_id,revision,member_id,
              shared_revisions IS NOT NULL AS multi_user,
-             ARRAY(SELECT jsonb_object_keys(shared_revisions) ORDER BY 1) AS members
+             (shared_revisions ->> '*') IS NOT NULL AS all_users,
+             ARRAY(SELECT jsonb_object_keys(shared_revisions - '*'::text) ORDER BY 1) AS members
         FROM cloud_dsh_grant WHERE tenant_id=?
       """;
   // Only project the caller's grant. Never materialize peers on the portal path.
   private static final String PORTAL =
       """
       SELECT instance_id,deployment_id,
-             COALESCE((shared_revisions ->> viewer.account::text)::bigint,revision) AS revision,
+             COALESCE((shared_revisions ->> viewer.account::text)::bigint,
+                      (shared_revisions ->> '*')::bigint,revision) AS revision,
              viewer.account AS member_id,shared_revisions IS NOT NULL AS multi_user,
-             ARRAY[]::text[] AS members
+             false AS all_users, ARRAY[]::text[] AS members
         FROM cloud_dsh_grant CROSS JOIN (VALUES (?::uuid,?::boolean)) AS viewer(account,sharing)
        WHERE tenant_id=?
          AND (member_id=viewer.account OR
-              (viewer.sharing AND (shared_revisions ->> viewer.account::text) IS NOT NULL))
+              (viewer.sharing AND ((shared_revisions ->> viewer.account::text) IS NOT NULL
+                                   OR (shared_revisions ->> '*') IS NOT NULL)))
       """;
   private static final String TARGET = " AND instance_id=? AND deployment_id=?";
   private static final String ORDER = " ORDER BY instance_id,deployment_id";
@@ -152,6 +156,7 @@ public final class CloudDshService implements CloudDshGrants {
         switch (request.getChangeCase()) {
           case ADD_MEMBER_ID -> member(tenant, request.getAddMemberId()).toString();
           case REMOVE_MEMBER_ID -> uuid(request.getRemoveMemberId()).toString();
+          case ALL_USERS -> "*";
           case MULTI_USER -> "";
           default -> throw new AurigaException(CommonErrors.VALIDATION_FAILED);
         };
@@ -163,9 +168,14 @@ public final class CloudDshService implements CloudDshGrants {
           if (request.hasMultiUser()) {
             if (request.getMultiUser() == before.getMultiUser())
               throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
+          } else if (request.hasAllUsers()) {
+            if (!before.getMultiUser() || request.getAllUsers() == before.getAllUsers())
+              throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
           } else {
             boolean present = before.getSharedMemberIdsList().contains(recipient);
-            if (!before.getMultiUser() || (request.hasAddMemberId() ? present : !present))
+            if (!before.getMultiUser()
+                || before.getAllUsers()
+                || (request.hasAddMemberId() ? present : !present))
               throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
           }
           int written;
@@ -203,7 +213,7 @@ public final class CloudDshService implements CloudDshGrants {
                                          ELSE shared_revisions - ?::text END
                 WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND revision=? AND shared_revisions IS NOT NULL
                 """,
-                    request.hasAddMemberId(),
+                    request.hasAddMemberId() || request.getAllUsers(),
                     recipient,
                     recipient,
                     tenant,
@@ -216,10 +226,13 @@ public final class CloudDshService implements CloudDshGrants {
           String action =
               request.hasMultiUser()
                   ? (after.getMultiUser() ? "enable_sharing" : "disable_sharing")
-                  : (request.hasAddMemberId() ? "share" : "unshare");
+                  : request.hasAllUsers()
+                      ? (request.getAllUsers() ? "share_all" : "roster_only")
+                      : (request.hasAddMemberId() ? "share" : "unshare");
           audit.record(
               entry(actor, target, after.getRevision(), action)
-                  .detail("memberId", recipient)
+                  .detail("memberId", request.hasAllUsers() ? "" : recipient)
+                  .detail("allUsers", after.getAllUsers())
                   .detail("memberCount", after.getSharedMemberIdsCount())
                   .build());
           return after;
@@ -244,7 +257,8 @@ public final class CloudDshService implements CloudDshGrants {
                   """
           SELECT id FROM cloud_dsh_grant
           WHERE tenant_id=? AND instance_id=? AND deployment_id=?
-            AND ((member_id=? AND revision=?) OR (? AND (shared_revisions ->> ?)::bigint=?))
+            AND ((member_id=? AND revision=?) OR (? AND
+              COALESCE((shared_revisions ->> ?)::bigint,(shared_revisions ->> '*')::bigint)=?))
           FOR SHARE
           """,
                   UUID.class,
@@ -289,6 +303,7 @@ public final class CloudDshService implements CloudDshGrants {
         .setRevision(row.getLong("revision"))
         .setMemberId(Objects.toString(row.getString("member_id"), ""))
         .setMultiUser(row.getBoolean("multi_user"))
+        .setAllUsers(row.getBoolean("all_users"))
         .addAllSharedMemberIds(Arrays.asList((String[]) row.getArray("members").getArray()))
         .build();
   }

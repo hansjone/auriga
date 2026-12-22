@@ -130,7 +130,10 @@ test('message network settings show the system address and one receive switch fo
   assert.ok(paths.some((path) => path.endsWith('/messaging/snapshot')));
 });
 
-test('只在明确点击接收开关打开时提交远程执行授权，保留未保存的预设选择', async (t) => {
+test('只在明确点击接收开关打开时提交远程执行授权，保留未保存的预设选择', (t) =>
+  checkReceive(t, false));
+test('云端未登录桌面也可独立开关节点收件', (t) => checkReceive(t, true));
+async function checkReceive(t, cloud) {
   const posts = [];
   let current = {
     revision: 'r1',
@@ -162,8 +165,23 @@ test('只在明确点击接收开关打开时提交远程执行授权，保留�
       }
       return Response.json(current);
     }
-    if (url.endsWith('/auriga/shell/status')) return Response.json(signedIn);
-    return Response.json(settings);
+    if (url.endsWith('/auriga/shell/status'))
+      return Response.json(
+        cloud
+          ? {
+              cloudWorker: true,
+              loggedIn: false,
+              network: {
+                connected: true,
+                messagingState: 'ready',
+                systemAddress: 'aur1:1.4.0',
+              },
+            }
+          : signedIn,
+      );
+    return Response.json(
+      cloud ? { ...settings, cloud: { managed: true } } : settings,
+    );
   });
   t.after(() => f.dispose());
   f.render();
@@ -202,7 +220,7 @@ test('只在明确点击接收开关打开时提交远程执行授权，保留�
   await setImmediate();
   assert.equal(posts[2].preferences.receiveMessages, false);
   assert.equal(Object.hasOwn(posts[2], 'receiveConsent'), false);
-});
+}
 
 for (const [messagingState, expected] of [
   ['starting', '已连接，正在准备收发'],
