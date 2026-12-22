@@ -72,6 +72,16 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 	g.APITransports = map[*url.URL]http.RoundTripper{
 		g.collabURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 			collabCalls.Add(1)
+			want := "Bearer cloud-device-submit-jwt"
+			switch r.URL.Path {
+			case "/api/collab/v2/network/bootstrap/controls":
+				want = ""
+			case "/api/collab/v2/network/controls/receipts":
+				want = "Bearer test-access"
+			}
+			if r.Header.Get("Authorization") != want {
+				t.Errorf("wrong credential for %s", r.URL.Path)
+			}
 			return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 		}),
 		g.networkSubmitURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
@@ -150,8 +160,46 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 	if code, _ := run("GET /api/admin/v1/secret HTTP/1.1\r\nHost: local\r\n\r\n"); code != 403 {
 		t.Fatalf("expected 403 on disallowed path, got %d", code)
 	}
-	if iamCalls.Load() != 1 || collabCalls.Load() != 1 || submitCalls.Load() != 1 {
+	for _, path := range []string{"keys", "keys/announcement", "bootstrap/controls"} {
+		if code, _ := run("GET /api/collab/v2/network/" + path + " HTTP/1.1\r\nHost: local\r\nAuthorization: Bearer bogus\r\n\r\n"); code != 200 {
+			t.Fatalf("expected 200 on %s, got %d", path, code)
+		}
+	}
+	if code, _ := run("GET /api/collab/v2/network/keys?target=other HTTP/1.1\r\nHost: local\r\n\r\n"); code != 403 {
+		t.Fatalf("unexpected key selector accepted: %d", code)
+	}
+	if iamCalls.Load() != 1 || collabCalls.Load() != 4 || submitCalls.Load() != 1 {
 		t.Fatalf("unexpected upstream call counts iam=%d collab=%d submit=%d", iamCalls.Load(), collabCalls.Load(), submitCalls.Load())
+	}
+	auth.revisions[s.AccountID] = 3
+	if code, _ := run("GET /api/collab/v2/network/keys HTTP/1.1\r\nHost: local\r\n\r\n"); code != 404 || collabCalls.Load() != 4 {
+		t.Fatalf("stale member binding reached key service: %d", code)
+	}
+
+	// A maintenance window retains the original binding while the roster changes.
+	admin, err := sessions.Get(t.Context(), HashCookie("admin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope = &cloudAccess{agent: a, revision: 2, audience: "admin"}
+	b, err = g.Cloud.tickets.bind(scope, admin.SessionID, HashCookie("admin"), admin.AccountID, admin.TenantID, scope.route(admin.AccountID), admin.ExpiresAt, InstanceTarget{Origin: g.Cfg.Access.AdminURL(), Mount: instanceMount(scope.route(admin.AccountID))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.rows[a.DeploymentID].Revision = 3
+	for _, req := range []string{
+		"GET /api/iam/v1/network/config HTTP/1.1\r\nHost: local\r\n\r\n",
+		"POST /api/iam/v1/network/register HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+		"POST /api/iam/v1/network/tickets HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{\"node\":\"7\"}",
+		"GET /api/collab/v2/network/keys HTTP/1.1\r\nHost: local\r\n\r\n",
+		"POST /api/ai/v1/network/submit HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+	} {
+		if code, _ := run(req); code != 200 && code != 201 {
+			t.Fatalf("maintenance after roster edit: %s got %d", strings.Split(req, "\r\n")[0], code)
+		}
+	}
+	if b.cloud.revision != 2 {
+		t.Fatal("maintenance binding was mutated")
 	}
 }
 

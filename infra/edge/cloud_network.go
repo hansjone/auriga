@@ -80,7 +80,7 @@ func cloudNetworkRequest(ctx context.Context, req *http.Request, root *url.URL) 
 	var raw []byte
 	switch req.Method {
 	case http.MethodGet:
-		if req.ContentLength != 0 {
+		if req.ContentLength != 0 || (u.RawQuery != "" && u.Path != "/api/iam/v1/network/systems") {
 			return nil, errCloudDenied
 		}
 	case http.MethodPost:
@@ -184,7 +184,7 @@ func (c *cloudBridge) serveNetwork(parent context.Context, b *InstBinding, a clo
 		catalogStatus(conn, code)
 		return
 	}
-	s, current, err := g.liveCloudGrant(ctx, b, true)
+	s, current, revision, err := g.liveCloudNetwork(ctx, b)
 	if err != nil {
 		code, _ := cloudStatus(err)
 		catalogStatus(conn, code)
@@ -195,7 +195,12 @@ func (c *cloudBridge) serveNetwork(parent context.Context, b *InstBinding, a clo
 		return
 	}
 	bearer := s.AccessToken
-	if in.Method == http.MethodPost && in.URL.Path == "/api/ai/v1/network/submit" {
+	// The key endpoints require collab.msgnet.read, mapped from collab.use
+	// only on the device JWT. Never forward a browser token for these calls.
+	switch in.URL.Path {
+	case "/api/collab/v2/network/bootstrap/controls":
+		bearer = ""
+	case "/api/ai/v1/network/submit", "/api/collab/v2/network/keys", "/api/collab/v2/network/keys/announcement":
 		if g.Cloud == nil {
 			catalogStatus(conn, 503)
 			return
@@ -209,7 +214,7 @@ func (c *cloudBridge) serveNetwork(parent context.Context, b *InstBinding, a clo
 		tokResp, err := g.Cloud.authority.IssueCloudNetworkSubmitToken(rpcCtx, &workspacev1.IssueCloudNetworkSubmitTokenRequest{
 			Actor:         cloudActor(s),
 			Target:        a.target(),
-			Revision:      b.cloud.revision,
+			Revision:      revision,
 			CloudDeviceId: cloudNetworkDevice(a, cloudNetworkScope(b)),
 		})
 		cancelRPC()
@@ -313,7 +318,7 @@ func (c *cloudBridge) serveNetworkIAMRPC(ctx context.Context, conn net.Conn, in 
 			return
 		}
 	}
-	s, current, err := g.liveCloudGrant(ctx, b, true)
+	s, current, revision, err := g.liveCloudNetwork(ctx, b)
 	if err != nil {
 		code, _ := cloudStatus(err)
 		catalogStatus(conn, code)
@@ -337,7 +342,7 @@ func (c *cloudBridge) serveNetworkIAMRPC(ctx context.Context, conn net.Conn, in 
 		resp, err := g.Cloud.authority.ReadCloudNetworkConfig(rpcCtx, &workspacev1.ReadCloudNetworkConfigRequest{
 			Actor:         cloudActor(s),
 			Target:        a.target(),
-			Revision:      b.cloud.revision,
+			Revision:      revision,
 			CloudDeviceId: deviceID,
 		})
 		if err != nil {
@@ -358,7 +363,7 @@ func (c *cloudBridge) serveNetworkIAMRPC(ctx context.Context, conn net.Conn, in 
 		resp, err := g.Cloud.authority.RegisterCloudNetworkNode(rpcCtx, &workspacev1.RegisterCloudNetworkNodeRequest{
 			Actor:         cloudActor(s),
 			Target:        a.target(),
-			Revision:      b.cloud.revision,
+			Revision:      revision,
 			CloudDeviceId: deviceID,
 		})
 		if err != nil {
@@ -391,7 +396,7 @@ func (c *cloudBridge) serveNetworkIAMRPC(ctx context.Context, conn net.Conn, in 
 		resp, err := g.Cloud.authority.PrepareCloudNetworkTicket(rpcCtx, &workspacev1.PrepareCloudNetworkTicketRequest{
 			Actor:         cloudActor(s),
 			Target:        a.target(),
-			Revision:      b.cloud.revision,
+			Revision:      revision,
 			CloudDeviceId: deviceID,
 			Node:          node,
 		})

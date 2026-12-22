@@ -249,28 +249,39 @@ func (g *Gateway) liveCloud(ctx context.Context, b *InstBinding) (*Session, clou
 }
 
 func (g *Gateway) liveCloudGrant(ctx context.Context, b *InstBinding, catalog bool) (*Session, cloudAgent, error) {
+	s, a, _, err := g.checkedCloudGrant(ctx, b, catalog)
+	return s, a, err
+}
+
+// Maintenance bindings survive changes to the member list. Use the revision
+// checked in this request, without changing the shared browser binding.
+func (g *Gateway) liveCloudNetwork(ctx context.Context, b *InstBinding) (*Session, cloudAgent, int64, error) {
+	return g.checkedCloudGrant(ctx, b, true)
+}
+
+func (g *Gateway) checkedCloudGrant(ctx context.Context, b *InstBinding, catalog bool) (*Session, cloudAgent, int64, error) {
 	var zero cloudAgent
 	if b == nil || b.cloud == nil || b.InstanceID != b.cloud.route(b.AccountID) || !g.Now().Before(b.ExpiresAt) {
-		return nil, zero, ErrSessionNotFound
+		return nil, zero, 0, ErrSessionNotFound
 	}
 	s, err := g.boundSession(ctx, b.SessionKey, b.SessionID)
 	if err != nil {
-		return nil, zero, err
+		return nil, zero, 0, err
 	}
 	if !g.cloudSessionValid(s, b.cloud.audience) || s.AccountID != b.AccountID || s.TenantID != b.TenantID {
-		return nil, zero, ErrSessionNotFound
+		return nil, zero, 0, ErrSessionNotFound
 	}
 	a, err := g.Cloud.readAgent(b.cloud.agent.InstanceID, b.TenantID)
 	if err != nil {
-		return nil, zero, err
+		return nil, zero, 0, err
 	}
 	if a.DeploymentID != b.cloud.agent.DeploymentID {
-		return nil, zero, errCloudMissing
+		return nil, zero, 0, errCloudMissing
 	}
 	var revision int64
 	if catalog {
 		if (s.Audience != "portal" && s.Audience != "admin") || (s.Audience == "portal" && b.cloud.revision <= 0) {
-			return nil, zero, errCloudDenied
+			return nil, zero, 0, errCloudDenied
 		}
 		if s.Audience == "portal" && !g.Now().Add(time.Minute).Before(s.AccessTokenExpiresAt) {
 			revision = b.cloud.revision
@@ -278,20 +289,20 @@ func (g *Gateway) liveCloudGrant(ctx context.Context, b *InstBinding, catalog bo
 	}
 	grant, err := g.Cloud.checkGrant(ctx, s, a, revision)
 	if err != nil {
-		return nil, zero, err
+		return nil, zero, 0, err
 	}
 	if s.Audience != "admin" && (grant.Revision != b.cloud.revision || grant.MultiUser != b.cloud.shared) {
-		return nil, zero, errCloudMissing
+		return nil, zero, 0, errCloudMissing
 	}
 	if catalog {
 		fresh, err := g.boundSession(ctx, b.SessionKey, b.SessionID)
 		if err != nil || !sameSessionBinding(s, fresh) || !g.cloudSessionValid(fresh, s.Audience) ||
 			!g.Now().Before(fresh.AccessTokenExpiresAt) || !g.Cloud.tickets.hasCloudSession(b) {
-			return nil, zero, ErrSessionNotFound
+			return nil, zero, 0, ErrSessionNotFound
 		}
 		s = fresh
 	}
-	return s, a, nil
+	return s, a, grant.Revision, nil
 }
 
 // The absolute deadline and revocation fence never move. A foreground
