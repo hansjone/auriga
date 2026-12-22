@@ -12,6 +12,9 @@ const props = withDefaults(
   }>(),
   { variant: 'hero' },
 );
+const isPrimaryHero = computed(
+  () => props.variant === 'hero' && props.platform === 'win-x64',
+);
 const platformName = computed(() =>
   props.platform === 'linux-x64' ? 'Linux x64' : 'Windows',
 );
@@ -122,7 +125,7 @@ onMounted(load);
 <template>
   <div
     class="platform-download"
-    :class="`is-${variant}`"
+    :class="[`is-${variant}`, { 'is-primary': isPrimaryHero }]"
     :data-platform="platform"
   >
     <div v-if="release" class="download-controls">
@@ -131,17 +134,41 @@ onMounted(load);
         :href="`/api/resource/v1/desktop/packages/${release.sequence}`"
       >
         <svg
+          v-if="platform === 'win-x64'"
           class="download-icon"
-          width="17"
-          height="17"
-          viewBox="0 0 20 20"
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
           fill="none"
           aria-hidden="true"
         >
           <path
-            d="M10 2.5v10.5m-4-4 4 4 4-4M3.5 14.5v3h13v-3"
+            d="M2 3.2 7.4 2.4v5.1H2V3.2Zm6.4-.95L14 1.5v6H8.4V2.25ZM2 8.5h5.4v5.1L2 12.8V8.5Zm6.4 0H14v6l-5.6-.75V8.5Z"
+            fill="currentColor"
+          />
+        </svg>
+        <svg
+          v-else
+          class="download-icon"
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <rect
+            x="1.75"
+            y="2.75"
+            width="12.5"
+            height="10.5"
+            rx="2.25"
             stroke="currentColor"
-            stroke-width="1.6"
+            stroke-width="1.35"
+          />
+          <path
+            d="m4.75 6.25 2 1.75-2 1.75M8.25 9.75h3"
+            stroke="currentColor"
+            stroke-width="1.35"
             stroke-linecap="round"
             stroke-linejoin="round"
           />
@@ -159,8 +186,8 @@ onMounted(load);
         <summary :aria-label="`${platformName} · ${t('details')}`">
           <svg
             class="chevron"
-            width="15"
-            height="15"
+            width="14"
+            height="14"
             viewBox="0 0 16 16"
             fill="none"
             aria-hidden="true"
@@ -206,48 +233,63 @@ onMounted(load);
     </div>
   </div>
 </template>
+
 <style scoped>
 .platform-download {
   position: relative;
   text-align: center;
   font-size: 14px;
 }
+.platform-download:has(.release-details[open]) {
+  z-index: 20;
+}
 .download-controls {
   display: inline-flex;
   position: relative;
   text-align: left;
   max-width: 100%;
-  border-radius: 10px;
-  box-shadow: 0 12px 28px -12px rgba(2, 12, 24, 0.65);
+  border-radius: 12px;
   transition:
     transform 0.18s ease,
     box-shadow 0.18s ease;
 }
-.platform-download.is-hero .download-controls:hover {
+
+/* Hero secondary (glass button, e.g., Linux x64) */
+.platform-download.is-hero .download-controls {
+  box-shadow: 0 14px 32px -16px rgba(0, 0, 0, 0.72);
+}
+.platform-download.is-hero
+  .download-controls:not(:has(.release-details[open])):hover {
   transform: translateY(-1px);
-  box-shadow: 0 16px 32px -12px rgba(2, 12, 24, 0.75);
 }
 .download-button {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 15px 22px;
-  background: linear-gradient(180deg, #d2e7f5 0%, #b5d7ec 100%);
-  color: #092033;
-  font-weight: 600;
+  padding: 13px 20px;
+  background: rgba(13, 21, 36, 0.74);
+  color: #e6effa;
+  font-weight: 560;
+  letter-spacing: -0.01em;
   text-decoration: none;
-  border-radius: 10px 0 0 10px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(154, 190, 232, 0.22);
+  border-right: 0;
+  border-radius: 12px 0 0 12px;
+  backdrop-filter: blur(16px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   transition:
-    filter 0.16s ease,
-    background-color 0.16s ease,
-    border-color 0.16s ease;
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    filter 0.18s ease,
+    color 0.18s ease;
 }
 .download-button:hover {
-  filter: brightness(1.04);
+  background: rgba(22, 35, 58, 0.86);
+  border-color: rgba(164, 206, 252, 0.38);
 }
 .download-icon {
   flex-shrink: 0;
+  opacity: 0.92;
 }
 .download-label {
   min-width: 0;
@@ -265,18 +307,60 @@ onMounted(load);
   box-sizing: border-box;
   list-style: none;
   cursor: pointer;
-  padding: 14px 16px;
-  font-size: 18px;
-  background: linear-gradient(180deg, #cbe3f3 0%, #b3d5eb 100%);
-  color: #092033;
-  border-left: 1px solid rgba(11, 34, 53, 0.18);
-  border-radius: 0 10px 10px 0;
+  padding: 13px 14px;
+  background: rgba(13, 21, 36, 0.74);
+  color: #9cb6d4;
+  border: 1px solid rgba(154, 190, 232, 0.22);
+  border-left: 1px solid rgba(154, 190, 232, 0.14);
+  border-radius: 0 12px 12px 0;
+  backdrop-filter: blur(16px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   height: 100%;
-  transition: filter 0.16s ease;
+  transition:
+    background-color 0.18s ease,
+    border-color 0.18s ease,
+    color 0.18s ease;
 }
 .release-details summary:hover {
-  filter: brightness(1.04);
+  background: rgba(22, 35, 58, 0.86);
+  border-color: rgba(164, 206, 252, 0.38);
+  color: #eef5fc;
 }
+
+/* Hero primary (high-contrast silver-white CTA for Windows) */
+.platform-download.is-primary .download-controls {
+  box-shadow:
+    0 14px 36px -12px rgba(147, 197, 253, 0.32),
+    0 4px 12px -4px rgba(0, 0, 0, 0.55);
+}
+.platform-download.is-primary .download-controls:hover {
+  box-shadow:
+    0 18px 42px -12px rgba(147, 197, 253, 0.44),
+    0 6px 16px -4px rgba(0, 0, 0, 0.6);
+}
+.platform-download.is-primary .download-button {
+  background: linear-gradient(180deg, #ffffff 0%, #e6eef8 100%);
+  color: #08111e;
+  font-weight: 620;
+  border-color: rgba(255, 255, 255, 0.75);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.platform-download.is-primary .download-button:hover {
+  background: linear-gradient(180deg, #ffffff 0%, #eef5fc 100%);
+  border-color: #ffffff;
+}
+.platform-download.is-primary .release-details summary {
+  background: linear-gradient(180deg, #f8fbff 0%, #dde8f5 100%);
+  color: #1e334a;
+  border-color: rgba(255, 255, 255, 0.75);
+  border-left: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+.platform-download.is-primary .release-details summary:hover {
+  background: linear-gradient(180deg, #ffffff 0%, #e7f0fa 100%);
+  color: #08111e;
+}
+
 .chevron {
   transition: transform 0.18s ease;
 }
@@ -305,6 +389,8 @@ summary::-webkit-details-marker {
   border: 1px solid var(--auriga-border);
   border-right: 0;
   border-radius: 10px 0 0 10px;
+  backdrop-filter: none;
+  box-shadow: none;
   font-size: 13.5px;
   font-weight: 550;
 }
@@ -318,10 +404,11 @@ summary::-webkit-details-marker {
 }
 .version-tag {
   margin-left: auto;
-  padding: 1px 7px;
+  padding: 1px 8px;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--auriga-muted);
   background: var(--auriga-field-hover);
   border: 1px solid var(--auriga-border);
@@ -333,6 +420,8 @@ summary::-webkit-details-marker {
   color: var(--auriga-muted);
   border: 1px solid var(--auriga-border);
   border-radius: 0 10px 10px 0;
+  backdrop-filter: none;
+  box-shadow: none;
 }
 .platform-download.is-compact .release-details summary:hover {
   filter: none;
@@ -348,15 +437,24 @@ summary::-webkit-details-marker {
   top: calc(100% + 10px);
   left: 50%;
   transform: translateX(-50%);
-  width: min(360px, calc(100vw - 48px));
+  width: min(368px, calc(100vw - 48px));
   padding: 18px 20px;
   box-sizing: border-box;
-  background: var(--el-bg-color-overlay, #10283b);
-  color: var(--auriga-text, #e8f0f7);
-  border: 1px solid var(--auriga-border-strong, #365065);
-  border-radius: 12px;
-  box-shadow: 0 18px 36px -12px rgba(0, 0, 0, 0.48);
+  background: rgba(10, 17, 30, 0.98);
+  backdrop-filter: blur(22px) saturate(140%);
+  color: #e8f0f7;
+  border: 1px solid rgba(154, 190, 232, 0.22);
+  border-radius: 14px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 22px 48px -14px rgba(0, 0, 0, 0.72);
   text-align: left;
+}
+:global([data-theme='light']) .platform-download.is-compact .release-panel {
+  background: rgba(255, 255, 255, 0.96);
+  color: var(--auriga-text);
+  border-color: var(--auriga-border-strong);
+  box-shadow: 0 18px 40px -14px rgba(15, 36, 62, 0.18);
 }
 .platform-download.is-compact .release-panel {
   top: auto;
@@ -374,12 +472,13 @@ summary::-webkit-details-marker {
 }
 .panel-size {
   font-size: 12px;
-  color: var(--auriga-muted, #a9bfd0);
+  font-variant-numeric: tabular-nums;
+  color: var(--auriga-muted, #97adc5);
   flex-shrink: 0;
 }
 time {
   display: block;
-  color: var(--auriga-muted, #a9bfd0);
+  color: var(--auriga-muted, #97adc5);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -391,20 +490,26 @@ time {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
-  color: var(--auriga-muted, #a9bfd0);
+  color: var(--auriga-muted, #97adc5);
 }
 code {
   display: block;
   overflow-wrap: anywhere;
   white-space: normal;
   margin-top: 6px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--auriga-field-bg, rgba(4, 12, 20, 0.45));
-  border: 1px solid var(--auriga-border, rgba(150, 182, 208, 0.18));
-  color: var(--auriga-text, #d8e5f0);
-  font-size: 12px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: rgba(4, 9, 18, 0.56);
+  border: 1px solid rgba(154, 190, 232, 0.16);
+  color: #d6e4f2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
   line-height: 1.5;
+}
+:global([data-theme='light']) .platform-download.is-compact code {
+  background: #f4f7fb;
+  border-color: var(--auriga-border);
+  color: var(--auriga-text);
 }
 .panel-actions {
   display: flex;
@@ -415,24 +520,30 @@ code {
 .copy-status {
   margin: 0;
   font-size: 12.5px;
-  color: var(--auriga-muted, #a9bfd0);
+  color: var(--auriga-muted, #97adc5);
 }
 button {
-  border: 1px solid var(--auriga-border-strong, #51738e);
-  color: var(--auriga-text, #e8f0f7);
-  background: var(--auriga-field-hover, #193b55);
-  border-radius: 7px;
-  padding: 6px 12px;
+  border: 1px solid rgba(154, 190, 232, 0.28);
+  color: #e8f0f7;
+  background: rgba(24, 38, 62, 0.72);
+  border-radius: 8px;
+  padding: 6px 13px;
   cursor: pointer;
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   transition:
     border-color 0.16s ease,
     background-color 0.16s ease;
 }
 button:hover {
-  border-color: var(--auriga-accent-line, #8fb9d6);
+  border-color: rgba(164, 206, 252, 0.5);
+  background: rgba(34, 54, 86, 0.85);
+}
+:global([data-theme='light']) .platform-download.is-compact button {
+  color: var(--auriga-text);
+  background: var(--auriga-field-hover);
+  border-color: var(--auriga-border-strong);
 }
 a:focus-visible,
 summary:focus-visible,
@@ -449,11 +560,12 @@ button:focus-visible {
   justify-content: space-between;
   gap: 12px;
   margin: 0;
-  padding: 10px 14px;
-  border-radius: 10px;
-  border: 1px solid var(--auriga-border, rgba(150, 182, 208, 0.22));
-  background: var(--auriga-field-bg, rgba(14, 30, 46, 0.42));
-  color: var(--auriga-muted, #a9bfd0);
+  padding: 11px 16px;
+  border-radius: 11px;
+  border: 1px solid rgba(154, 190, 232, 0.18);
+  background: rgba(12, 21, 36, 0.62);
+  backdrop-filter: blur(12px);
+  color: #97adc5;
   font-size: 13px;
   box-sizing: border-box;
 }
@@ -461,6 +573,10 @@ button:focus-visible {
 .platform-download.is-compact .download-error {
   display: flex;
   width: 100%;
+  background: var(--auriga-field-bg);
+  border-color: var(--auriga-border);
+  color: var(--auriga-muted);
+  backdrop-filter: none;
 }
 .download-error p {
   margin: 0;

@@ -58,13 +58,26 @@ onMounted(load);
 
 <style scoped>
 .entry-status {
-  width: min(360px, calc(100% - 2rem));
+  width: min(368px, calc(100% - 2rem));
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
   gap: 1rem;
-  padding: 2rem 1.75rem;
+  padding: 2.15rem 1.85rem;
+  border-radius: 20px;
+  border: 1px solid rgba(154, 190, 232, 0.16);
+  background: rgba(10, 17, 30, 0.76);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 56px -26px rgba(0, 0, 0, 0.72);
+}
+:global([data-theme='light']) .entry-status {
+  border-color: rgba(30, 58, 95, 0.12);
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 18px 44px -26px rgba(15, 36, 62, 0.16);
 }
 .entry-mark {
   color: #9cc0dc;
@@ -114,9 +127,9 @@ onMounted(load);
     background-color 0.16s ease;
 }
 .entry-retry {
-  border: 1px solid rgba(130, 185, 224, 0.28);
-  background: linear-gradient(180deg, #357ab0 0%, #2a6595 100%);
-  color: #f4f9fd;
+  border: 1px solid rgba(147, 197, 253, 0.32);
+  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
+  color: #f8fbff;
 }
 .entry-retry:hover {
   filter: brightness(1.08);

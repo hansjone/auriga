@@ -23,7 +23,7 @@ import {
 } from '../../../shared/src/api/correlation';
 import LoginMethods from '../../../shared/src/LoginMethods.vue';
 import LoginTopBar from '../../../shared/src/LoginTopBar.vue';
-import OceanWhaleBackdrop from '../components/OceanWhaleBackdrop.vue';
+import AurigaBackdrop from '../components/AurigaBackdrop.vue';
 import { pickLocalized } from '@auriga/shared';
 import {
   loginPreference,
@@ -242,7 +242,7 @@ const step = (): ClientStep | null =>
 </script>
 
 <template>
-  <OceanWhaleBackdrop v-if="!deviceContinuation" />
+  <AurigaBackdrop v-if="!deviceContinuation" variant="workspace" />
   <LoginTopBar v-if="!deviceContinuation" />
   <section
     class="auriga-login login-panel"
@@ -297,17 +297,20 @@ const step = (): ClientStep | null =>
 .login-panel {
   position: relative;
   z-index: 1;
-  width: min(384px, 100%);
+  width: min(392px, 100%);
   min-height: 0;
-  padding: 28px 28px 20px;
-  border-radius: 20px;
+  padding: 30px 28px 22px;
+  border-radius: 22px;
+  border: 1px solid rgba(154, 190, 232, 0.16);
+  background: rgba(10, 17, 30, 0.78);
+  backdrop-filter: blur(24px) saturate(145%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 0;
   box-shadow:
-    inset 0 1px 0 rgba(196, 226, 248, 0.14),
-    0 24px 56px -28px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 28px 64px -26px rgba(0, 0, 0, 0.78);
 }
 .login-panel.auriga-qr-login {
   min-height: 0;
