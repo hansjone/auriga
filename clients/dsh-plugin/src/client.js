@@ -9814,7 +9814,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             : 'Auriga DSH';
           const back = t(admin ? 'cloudBackAdmin' : 'cloudBackPortal');
           const portal = profile?.entry === 'portal' ? profile : undefined;
-          const name =
+          const display =
             typeof portal?.displayName === 'string'
               ? portal.displayName.trim()
               : '';
@@ -9822,6 +9822,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             typeof portal?.employeeId === 'string'
               ? portal.employeeId.trim()
               : '';
+          // UAC may already append the employee number to the display name.
+          const prefix =
+            employee && display.endsWith(employee)
+              ? display.slice(0, -employee.length)
+              : '';
+          const name =
+            employee && employee !== display && !/\s$/.test(prefix)
+              ? [display, employee].filter(Boolean).join(' ')
+              : display;
+          const description = [name, back].filter(Boolean).join(' · ');
           const avatar = useAvatar(
             portal?.avatarUrl,
             undefined,
@@ -9846,10 +9856,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 'data-collapsed': !wide ? 'true' : undefined,
                 disabled: !entry,
                 style: { minWidth: 0 },
-                title: [name, employee, back].filter(Boolean).join(' · '),
-                'aria-label': [name, employee, back]
-                  .filter(Boolean)
-                  .join(' · '),
+                title: description,
+                'aria-label': description,
                 onClick: () => {
                   if (entry)
                     window.location.assign(localURL('_auriga/return').href);
@@ -9869,9 +9877,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     { className: 'auriga-launcher-name' },
                     name || label,
                   ),
-                  employee &&
-                    employee !== name &&
-                    h('span', { className: 'auriga-launcher-sub' }, employee),
                 ),
             ),
             openSettings &&

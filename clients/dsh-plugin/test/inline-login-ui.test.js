@@ -3383,7 +3383,12 @@ test('mail access uses a single switch and allows revocation even if the setting
 });
 
 test('cloud profile identifies the actual entry even on a shared maintenance process', async () => {
-  for (const entry of ['portal', 'admin']) {
+  for (const [entry, displayName] of [
+    ['portal', '张三'],
+    ['portal', '张三 00127'],
+    ['portal', '张三900127'],
+    ['admin', '张三'],
+  ]) {
     const f = await fixture(
       async (url) => {
         const path = String(url);
@@ -3404,7 +3409,7 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
           : path.endsWith('/auriga/cloud/profile')
             ? {
                 entry,
-                displayName: '张三',
+                displayName,
                 employeeId: '00127',
                 avatarUrl: 'https://example.org/avatar.png',
               }
@@ -3424,6 +3429,24 @@ test('cloud profile identifies the actual entry even on a shared maintenance pro
       const tree = await f.renderLauncher();
       if (entry === 'portal') {
         assert.match(text(tree), /张三.*00127/);
+        assert.equal(
+          text(
+            all(tree).find(
+              (n) => n.props?.className === 'auriga-launcher-name',
+            ),
+          ),
+          displayName === '张三900127' ? '张三900127 00127' : '张三 00127',
+        );
+        assert.ok(
+          !all(tree).some((n) => n.props?.className === 'auriga-launcher-sub'),
+        );
+        const count = displayName === '张三900127' ? 2 : 1;
+        assert.equal(text(tree).match(/00127/g).length, count);
+        const label = all(tree).find((n) =>
+          n.props?.title?.includes('00127'),
+        ).props;
+        assert.equal(label.title, label['aria-label']);
+        assert.equal(label.title.match(/00127/g).length, count);
         assert.equal(
           all(tree).find((n) => n.type === 'img')?.props.src,
           'https://example.org/avatar.png',
