@@ -77,9 +77,9 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
         <div class="hero-actions">
           <DesktopDownload />
         </div>
-        <div class="hero-signals" aria-hidden="true">
+        <div class="hero-signals">
           <template v-for="(item, idx) in copy.signals" :key="item">
-            <span v-if="idx > 0" class="signal-sep" />
+            <span v-if="idx > 0" class="signal-sep" aria-hidden="true" />
             <span class="signal-item">{{ item }}</span>
           </template>
         </div>

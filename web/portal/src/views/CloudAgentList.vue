@@ -587,6 +587,7 @@ h1 {
   background: var(--auriga-field-hover);
   border-color: var(--auriga-border-strong);
   color: var(--auriga-muted);
+  box-shadow: none;
 }
 .open-arrow {
   transition: transform 0.16s ease;

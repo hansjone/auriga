@@ -240,6 +240,9 @@ onMounted(load);
   text-align: center;
   font-size: 14px;
 }
+.platform-download:has(.release-details[open]) {
+  z-index: 20;
+}
 .download-controls {
   display: inline-flex;
   position: relative;
@@ -255,7 +258,8 @@ onMounted(load);
 .platform-download.is-hero .download-controls {
   box-shadow: 0 14px 32px -16px rgba(0, 0, 0, 0.72);
 }
-.platform-download.is-hero .download-controls:hover {
+.platform-download.is-hero
+  .download-controls:not(:has(.release-details[open])):hover {
   transform: translateY(-1px);
 }
 .download-button {

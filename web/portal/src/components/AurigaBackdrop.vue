@@ -64,6 +64,12 @@ let rafId = 0;
 let lightMode = props.light;
 let variantMode = props.variant;
 let renderStatic: (() => void) | null = null;
+let cleanup: (() => void) | null = null;
+
+onBeforeUnmount(() => {
+  cleanup?.();
+  cleanup = null;
+});
 
 watch(
   () => props.light,
@@ -531,7 +537,11 @@ onMounted(() => {
   };
 
   const startLoop = () => {
-    if (reducedMotion || document.hidden) {
+    if (document.hidden) {
+      stopLoop();
+      return;
+    }
+    if (reducedMotion) {
       stopLoop();
       drawFrame(0);
       return;
@@ -542,12 +552,12 @@ onMounted(() => {
   };
 
   renderStatic = () => {
-    if (reducedMotion || document.hidden) drawFrame(0);
+    if (!document.hidden && reducedMotion) drawFrame(0);
   };
 
   const onResize = () => {
     resize();
-    if (reducedMotion || document.hidden) drawFrame(0);
+    if (!document.hidden && reducedMotion) drawFrame(0);
   };
 
   const onPointerMove = (event: globalThis.PointerEvent) => {
@@ -574,14 +584,14 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange);
   motionQuery?.addEventListener?.('change', onMotionChange);
 
-  onBeforeUnmount(() => {
+  cleanup = () => {
     stopLoop();
     renderStatic = null;
     globalThis.removeEventListener('resize', onResize);
     globalThis.removeEventListener('pointermove', onPointerMove);
     document.removeEventListener('visibilitychange', onVisibilityChange);
     motionQuery?.removeEventListener?.('change', onMotionChange);
-  });
+  };
 });
 </script>
 

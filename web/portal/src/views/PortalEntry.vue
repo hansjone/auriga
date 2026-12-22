@@ -72,6 +72,13 @@ onMounted(load);
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 24px 56px -26px rgba(0, 0, 0, 0.72);
 }
+:global([data-theme='light']) .entry-status {
+  border-color: rgba(30, 58, 95, 0.12);
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 18px 44px -26px rgba(15, 36, 62, 0.16);
+}
 .entry-mark {
   color: #9cc0dc;
 }
