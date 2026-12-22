@@ -159,7 +159,13 @@ The basic provider creates no HostAdapter or consent service and sends no
 FETCH/ACK/LOCAL_REGISTER/SEND. Connected means this basic authenticated connection;
 two-DSH messaging is not delivered. Old business ledgers without a provable
 receipt cursor remain unavailable rather than resetting revision or history.
-If first registration succeeds but no complete ledger is committed, a later
+Cloud DSH can resume a registration interrupted before the first READY.
+The live cloud provider must receive an explicit existing-node response and
+verify a fresh signed first connection epoch with no prior consumption,
+registration or checkpoint. A missing ledger after a previous connection
+cannot be reset through this path.
+
+For desktop devices, if registration succeeds but no complete ledger is committed, a later
 `created=false` registration fails closed. Signing in again does not guarantee
 a new device/node. An original complete ledger can continue only after identity
 and recovery evidence checks. Recovery when that ledger is missing has not been

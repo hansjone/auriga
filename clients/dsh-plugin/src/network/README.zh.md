@@ -10,7 +10,7 @@
 
 桌面端首次升级时，只有能核实原设备和账号的收件授权或能力名片才随原节点迁移。没有归属证明的旧设置需重新填写。迁移会清除旧版文件中的授权与名片，回退后也需重新开启。桌面设置保存在 `auriga-settings/desktop-node-<sha256>.json`，未完成节点验证时无法读取或保存，连接后再试。
 
-普通退出保留会话地址，重登后须重新验证当前会话来源才能发信。明确关闭的会话不会复活。主动注销设备或重装取得新节点时不继承旧账本。只有实际注册返回 `created=true` 才可初始化缺失账本。旧节点丢库、缺少恢复索引或校验不通过时拒绝恢复，不能通过普通重登重置高水位。托管实例仍按设备分区。
+普通退出保留会话地址，重登后须重新验证当前会话来源才能发信。明确关闭的会话不会复活。主动注销设备或重装取得新节点时不继承旧账本。普通设备只有实际注册返回 `created=true` 才可初始化缺失账本。旧节点丢库、缺少恢复索引或校验不通过时拒绝恢复，不能通过普通重登重置高水位。托管实例仍按设备分区。
 
 基础分支不创建 consent，不注册发送工具，不 FETCH/ACK/SEND 或发布授权；consent 入口明确不可用。`connected` 仅代表基础认证连接，不能据此声称双 DSH 收发或业务能力已完成。完整可信 Cordis provider 可暂时替代官方默认项，撤销注入后恢复默认；替换/退出先失效旧状态，等旧实例停止、在途提交结束并释放锁后才允许下一实例开账本。完整业务模式的 allports 检查与原 session 路径保留。
 
@@ -48,9 +48,11 @@ Register 成功只保存原历史回执，随后重新见证并 Get；当前事�
 
 每个 transport 同时只允许一次尝试；本次随机生成 requestId/channel_nonce/boot_id，捕获 transport.epoch 与 trust.version，恢复 hint 固定为空初值。候选 incarnation/正 uint64 epoch 先只作未可信验签参数，完整原对象（含未知可选扩展）交原严格 verifier 验签，固定 protocol_response、有效根批准业务键、realm/node、requestId/nonce/audience；再核正式 READY_RESULT 必需字段、恢复字段及 required_features，且 node_identity 与签名 audience 一致。应用 epoch 由签名接受，与客户端连接 epoch 无关。仅 ready 返回深冻结 `{identity:{tenant,realm,node,nodeIncarnation},readyResult}`；其他状态/ERROR/非 READY 均失败。超时默认 5 秒，取消、连接代际变化、异常、成功均退出自己的消息/abort 监听；刷新后及返回前重核当前尝试。
 
-输出不赋业务权，也不是可持久保存或重复消费的初始化许可。基础 runtime 先取得原 host store 单写者 handle，再注册并在锁内 load 一次；已有完整账本先核结构、原身份及权威 tenant/realm/node，从原账本取 incarnation。缺账本仅当前真实 created=true 可以用 helper 验签结果，经原 emptyState/handle.commit 原子首建。写入未知消费本次许可并关闭，不能重复 initialize。
+输出不赋业务权，也不是可持久保存或重复消费的初始化许可。基础 runtime 先取得原 host store 单写者 handle，再注册并在锁内 load 一次；已有完整账本先核结构、原身份及权威 tenant/realm/node，从原账本取 incarnation。普通设备缺账本仅当前真实 created=true 可以用 helper 验签结果，经原 emptyState/handle.commit 原子首建。写入未知消费本次许可并关闭，不能重复 initialize。
 
-created=false 且缺 ledger、首次响应丢失、落盘前崩溃/写入未知、后来丢 ledger 始终失败关闭。普通重新登录不保证获得新 device/new node，不能承诺因此自动恢复。若保有完整原账本，只能在原身份与所有恢复证据校验通过后继续；若账本确实缺失，当前没有已验收的恢复入口，需主控另行完成平台侧设备退役/新设备登记恢复流程的验收。只有权威注册实际返回新 node 的 created=true 才能重新首建。插件不提供自动修复或重置入口，缺账本状态保持 unavailable。不能删除账本、缓存 true、刷新旧设备或重用 helper 输出恢复首次资格。现有完整 ledger 的重连仍取原 incarnation；C2 失败后重试可继续该账本，不用 bootstrap 覆盖。
+云端 DSH 若在注册后、首次握手前中断，后续从受控套接字得到 HTTP 200 和明确的 created=false 时，允许在原单写锁内探测首次连接。只有当前请求的签名 READY_RESULT 证明连接代次为 1、提交游标和保留低位均为 0、地址高水位和登记修订均为 0 且无回执检查点，才可为同一身份一次性提交初始账本。已有未读消息不代表曾经消费。已有账本仍严格恢复；不会改写 created 或重置已使用节点。若平台已接受首轮握手但响应或写入丢失，无法证明首次连接，须保留现场排查。
+
+普通设备 created=false 且缺 ledger、首次响应丢失、落盘前崩溃/写入未知、后来丢 ledger 始终失败关闭。普通重新登录不保证获得新 device/new node，不能承诺因此自动恢复。若保有完整原账本，只能在原身份与所有恢复证据校验通过后继续；若账本确实缺失，当前没有已验收的恢复入口，需主控另行完成平台侧设备退役/新设备登记恢复流程的验收。只有权威注册实际返回新 node 的 created=true 才能重新首建。插件不提供自动修复或重置入口，缺账本状态保持 unavailable。不能删除账本、缓存 true、刷新旧设备或重用 helper 输出恢复首次资格。现有完整 ledger 的重连仍取原 incarnation；C2 失败后重试可继续该账本，不用 bootstrap 覆盖。
 
 官方基础连接只在 HTTP 401 或明确的 network.revoked 凭据吊销时终止本机登录。网络功能关闭、平台租户、未兑换票配额等普通 403 仅关闭网络，状态为 unavailable / reason=forbidden，保留模型登录和 DSH 会话。票据两个期限的本地合理性检查统一容忍 ±60 秒时钟差；服务器仍决定是否兑换成功。消息桥顺序处理，公告刷新期间最多排队 64 帧，超限才以 message_backpressure 关闭。健康连接的暂时取票网络错误/超时/429/503 交原 transport 做有上限的指数退避，原连接继续可用；凭据吊销、普通 403、非法票据和密钥硬截止仍失败关闭。
 

@@ -1,3 +1,4 @@
+import { bindCloudProbe } from './cloud-initialization.js';
 import { createHash } from 'node:crypto';
 import { Agent, request } from 'node:http';
 import { createConnection } from 'node:net';
@@ -322,14 +323,17 @@ export function createCloudNetworkProvider(config) {
           )
             throw new Error('cloud network registration mismatch');
           registeredNode = reg.node;
-          return {
+          const registration = Object.freeze({
             tenant: tenantId,
             realm: reg.realm,
             node: reg.node,
             device: deviceId,
             systemAddress: reg.systemAddress,
             created: reg.created === true,
-          };
+          });
+          if (reg.created === false && res.status === 200)
+            bindCloudProbe(registration);
+          return registration;
         },
         async getTicket(/** @type {AbortSignal} */ sig) {
           if (!registeredNode)
