@@ -13,7 +13,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
-import { desktopPnpmLayout } from '../runtime/desktop-pnpm-layout.mjs';
+import { gzipSync } from 'node:zlib';
+import {
+  desktopPnpmLayout,
+  isMarketTarballSpec,
+  resolveDesktopPnpmArgs,
+} from '../runtime/desktop-pnpm-layout.mjs';
 
 function fixture(t) {
   const root = realpathSync.native(
@@ -37,6 +42,8 @@ test('desktop pnpm layout uses command-independent pnpmfile config syntax', (t) 
   const layout = desktopPnpmLayout(profile, join(root, 'store'));
   assert.ok(layout.includes('--config.ignore-pnpmfile=true'));
   assert.ok(!layout.includes('--ignore-pnpmfile'));
+  assert.ok(layout.includes('--config.auto-install-peers=false'));
+  assert.ok(layout.includes('--config.strict-peer-dependencies=false'));
   assert.ok(layout.includes('--config.node-linker=isolated'));
   assert.ok(layout.includes('--config.enable-global-virtual-store=false'));
   assert.ok(
@@ -45,6 +52,97 @@ test('desktop pnpm layout uses command-independent pnpmfile config syntax', (t) 
     ),
   );
 });
+
+test('resolveDesktopPnpmArgs enforces offline mode only for verified market tarballs', (t) => {
+  const root = fixture(t);
+  const tgz = join(root, 'auriga-plugin-Ab12Cd', 'payload.tgz');
+  put(tgz, 'placeholder');
+
+  assert.equal(isMarketTarballSpec('file:' + tgz, root), true);
+  assert.equal(
+    isMarketTarballSpec('file:' + join(root, 'other/payload.tgz'), root),
+    false,
+  );
+  assert.equal(isMarketTarballSpec('dsh-context', root), false);
+
+  const market = resolveDesktopPnpmArgs(
+    ['add', 'file:' + tgz, '--registry=https://artnj.example.internal/npm/'],
+    { tmpRoot: root },
+  );
+  assert.equal(market.marketOffline, true);
+  assert.deepEqual(market.args, [
+    'add',
+    'file:' + tgz,
+    '--config.offline=true',
+    '--config.ignore-scripts=true',
+  ]);
+
+  const marketSplitFlag = resolveDesktopPnpmArgs(
+    ['add', '--registry', 'https://artnj.example.internal/npm/', 'file:' + tgz],
+    { tmpRoot: root },
+  );
+  assert.equal(marketSplitFlag.marketOffline, true);
+  assert.deepEqual(marketSplitFlag.args, [
+    'add',
+    'file:' + tgz,
+    '--config.offline=true',
+    '--config.ignore-scripts=true',
+  ]);
+
+  const registryPkg = resolveDesktopPnpmArgs(
+    ['add', 'dsh-context', '--registry=https://registry.npmjs.org/'],
+    { tmpRoot: root },
+  );
+  assert.equal(registryPkg.marketOffline, false);
+  assert.deepEqual(registryPkg.args, [
+    'add',
+    'dsh-context',
+    '--registry=https://registry.npmjs.org/',
+  ]);
+
+  const multiTarget = resolveDesktopPnpmArgs(
+    ['add', 'file:' + tgz, 'other-pkg'],
+    { tmpRoot: root },
+  );
+  assert.equal(multiTarget.marketOffline, false);
+
+  const remove = resolveDesktopPnpmArgs(['remove', 'dsh-context'], {
+    tmpRoot: root,
+  });
+  assert.equal(remove.marketOffline, false);
+});
+
+/** Build a minimal POSIX ustar .tgz in memory so tests need no external tar binary. */
+function makeTgz(entries) {
+  const blocks = [];
+  for (const [name, content] of Object.entries(entries)) {
+    const data = Buffer.from(content, 'utf8');
+    const header = Buffer.alloc(512, 0);
+    header.write(name, 0, 100, 'utf8');
+    header.write('0000644\0', 100, 8, 'ascii');
+    header.write('0000000\0', 108, 8, 'ascii');
+    header.write('0000000\0', 116, 8, 'ascii');
+    header.write(
+      data.length.toString(8).padStart(11, '0') + '\0',
+      124,
+      12,
+      'ascii',
+    );
+    header.write('00000000000\0', 136, 12, 'ascii');
+    header.fill(0x20, 148, 156);
+    header[156] = 0x30; // '0' regular file
+    header.write('ustar\0', 257, 6, 'ascii');
+    header.write('00', 263, 2, 'ascii');
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += header[i];
+    header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
+    blocks.push(header, data);
+    const rem = data.length % 512;
+    if (rem) blocks.push(Buffer.alloc(512 - rem, 0));
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  return gzipSync(Buffer.concat(blocks));
+}
 
 // Opt in with actual bundled executables, not a fake pnpm or a --help probe:
 // AURIGA_TEST_PNPM_CLI=<release>/tools/pnpm/node_modules/pnpm/bin/pnpm.cjs
@@ -196,6 +294,171 @@ test(
     );
     t.diagnostic(
       'remove: dependency removed from manifest, lockfile and node_modules',
+    );
+  },
+);
+
+test(
+  'bundled pnpm installs market tarball with host DSH peerDependencies without touching registry',
+  {
+    skip: !pnpmCli && 'set AURIGA_TEST_PNPM_CLI to run bundled pnpm',
+    timeout: 120000,
+  },
+  (t) => {
+    const root = fixture(t);
+    const profile = join(root, 'profile');
+    const store = join(root, 'store');
+    const home = join(root, 'home');
+    const modules = join(profile, 'node_modules');
+    const manifest = join(profile, 'package.json');
+    mkdirSync(home, { recursive: true });
+    put(manifest, JSON.stringify({ name: 'auriga-peer-test', private: true }));
+    put(join(home, '.npmrc'), '');
+    put(join(home, 'global.npmrc'), '');
+
+    const tgzPath = join(root, 'auriga-plugin-Ab12Cd', 'payload.tgz');
+    put(
+      tgzPath,
+      makeTgz({
+        'package/package.json': JSON.stringify({
+          name: 'dsh-context-fixture',
+          version: '0.92.0',
+          main: 'index.js',
+          dependencies: { 'bundled-zod': '1.0.0' },
+          bundledDependencies: ['bundled-zod'],
+          peerDependencies: {
+            '@deepseek-ai/dsh-session': '>=0.2.0-rc.2',
+          },
+        }),
+        'package/index.js': 'module.exports = require("bundled-zod");\n',
+        'package/node_modules/bundled-zod/package.json': JSON.stringify({
+          name: 'bundled-zod',
+          version: '1.0.0',
+          main: 'index.js',
+        }),
+        'package/node_modules/bundled-zod/index.js':
+          'module.exports = { ok: true };\n',
+      }),
+    );
+
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([key]) =>
+          !/^(?:npm_config_|pnpm_|node_options$|node_path$|corepack_)/i.test(
+            key,
+          ),
+      ),
+    );
+    Object.assign(env, {
+      HOME: home,
+      USERPROFILE: home,
+      APPDATA: join(home, 'appdata'),
+      LOCALAPPDATA: join(home, 'localappdata'),
+      XDG_CONFIG_HOME: join(home, 'config'),
+      XDG_CACHE_HOME: join(home, 'cache'),
+      XDG_DATA_HOME: join(home, 'data'),
+      XDG_STATE_HOME: join(home, 'state'),
+      PNPM_HOME: join(home, 'pnpm'),
+      npm_config_userconfig: join(home, '.npmrc'),
+      npm_config_globalconfig: join(home, 'global.npmrc'),
+      // Unreachable blackhole registry: any metadata fetch must fail immediately.
+      npm_config_registry: 'http://127.0.0.1:1/',
+      npm_config_fetch_retries: '0',
+      npm_config_update_notifier: 'false',
+      CI: 'true',
+      PATH:
+        dirname(node) +
+        (process.platform === 'win32' ? ';' : ':') +
+        (process.env.PATH || ''),
+    });
+
+    const layout = desktopPnpmLayout(profile, store);
+    const { marketOffline, args } = resolveDesktopPnpmArgs(
+      ['add', 'file:' + tgzPath, '--registry=http://127.0.0.1:1/'],
+      { tmpRoot: root },
+    );
+    assert.equal(marketOffline, true);
+
+    const result = spawnSync(node, [resolve(pnpmCli), ...layout, ...args], {
+      cwd: profile,
+      env,
+      encoding: 'utf8',
+      timeout: 30000,
+      windowsHide: true,
+    });
+    assert.ifError(result.error);
+    assert.equal(
+      result.status,
+      0,
+      `${args.join(' ')}\n${result.stdout}\n${result.stderr}`,
+    );
+    assert.equal(
+      json(join(modules, 'dsh-context-fixture', 'package.json')).version,
+      '0.92.0',
+    );
+    assert.equal(
+      existsSync(
+        join(
+          modules,
+          'dsh-context-fixture',
+          'node_modules',
+          'bundled-zod',
+          'package.json',
+        ),
+      ),
+      true,
+    );
+    // Host peer must never be fetched or installed into profile node_modules.
+    assert.equal(
+      existsSync(join(modules, '@deepseek-ai', 'dsh-session')),
+      false,
+    );
+
+    // Non-market local tarball (without --offline) must also skip host peers
+    // thanks to --config.auto-install-peers=false in desktopPnpmLayout.
+    const localTgz = join(root, 'local-plugin.tgz');
+    put(
+      localTgz,
+      makeTgz({
+        'package/package.json': JSON.stringify({
+          name: 'dsh-local-peer-fixture',
+          version: '1.0.0',
+          main: 'index.js',
+          peerDependencies: {
+            '@deepseek-ai/dsh-session': '>=0.2.0-rc.2',
+          },
+        }),
+        'package/index.js': 'module.exports = {};\n',
+      }),
+    );
+    const nonMarket = resolveDesktopPnpmArgs(['add', 'file:' + localTgz], {
+      tmpRoot: root,
+    });
+    assert.equal(nonMarket.marketOffline, false);
+    const localResult = spawnSync(
+      node,
+      [resolve(pnpmCli), ...layout, ...nonMarket.args],
+      {
+        cwd: profile,
+        env,
+        encoding: 'utf8',
+        timeout: 30000,
+        windowsHide: true,
+      },
+    );
+    assert.ifError(localResult.error);
+    assert.equal(
+      localResult.status,
+      0,
+      `${nonMarket.args.join(' ')}\n${localResult.stdout}\n${localResult.stderr}`,
+    );
+    assert.equal(
+      existsSync(join(modules, 'dsh-local-peer-fixture', 'package.json')),
+      true,
+    );
+    assert.equal(
+      existsSync(join(modules, '@deepseek-ai', 'dsh-session')),
+      false,
     );
   },
 );

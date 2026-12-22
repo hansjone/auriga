@@ -4,7 +4,10 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertLocalPath } from './host-lock.mjs';
-import { desktopPnpmLayout } from './desktop-pnpm-layout.mjs';
+import {
+  desktopPnpmLayout,
+  resolveDesktopPnpmArgs,
+} from './desktop-pnpm-layout.mjs';
 
 const [dataHome, ...args] = process.argv.slice(2);
 const profile = resolve(dataHome, 'profiles/auriga');
@@ -28,15 +31,31 @@ const dependencies = () => {
 };
 const installing = args[0] === 'add';
 const before = installing ? dependencies() : {};
+const { marketOffline, args: effectiveArgs } = resolveDesktopPnpmArgs(args);
 const pnpm = fileURLToPath(
   new URL('../../tools/pnpm/node_modules/pnpm/bin/pnpm.cjs', import.meta.url),
 );
-const result = spawnSync(process.execPath, [pnpm, ...layout, ...args], {
-  cwd: profile,
-  stdio: 'inherit',
-  windowsHide: true,
-});
+const result = spawnSync(
+  process.execPath,
+  [pnpm, ...layout, ...effectiveArgs],
+  {
+    cwd: profile,
+    stdio: 'inherit',
+    windowsHide: true,
+  },
+);
 if (result.error) throw result.error;
+if ((result.status ?? 1) !== 0) {
+  const hasProxy = Boolean(
+    process.env.HTTPS_PROXY ||
+    process.env.https_proxy ||
+    process.env.HTTP_PROXY ||
+    process.env.http_proxy,
+  );
+  console.error(
+    `Auriga Desktop pnpm diagnostic: mode=${marketOffline ? 'market-offline' : 'standard'} autoInstallPeers=false proxy=${hasProxy ? 'env-proxy' : 'direct'} node=${process.version}`,
+  );
+}
 if (installing) {
   const after = dependencies();
   const reserved = Object.keys(after).filter((name) => {
