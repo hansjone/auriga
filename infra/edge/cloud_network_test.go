@@ -171,7 +171,34 @@ func TestCloudNetworkSignedConnectionAndRouting(t *testing.T) {
 	if iamCalls.Load() != 1 || collabCalls.Load() != 4 || submitCalls.Load() != 1 {
 		t.Fatalf("unexpected upstream call counts iam=%d collab=%d submit=%d", iamCalls.Load(), collabCalls.Load(), submitCalls.Load())
 	}
+	g.deviceURL, _ = url.Parse("https://device.invalid")
+	var models atomic.Int32
+	g.APITransports[g.deviceURL] = catalogTestTransport(func(r *http.Request) (*http.Response, error) {
+		models.Add(1)
+		if r.Header.Get("Authorization") != "Bearer ai-only-"+s.AccountID || r.URL.String() != "https://device.invalid/ai/v1/models" {
+			t.Error("wrong model target or credential")
+		}
+		return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}")), Header: http.Header{"Content-Type": {"application/json"}}}, nil
+	})
+	const list = "GET /ai/v1/models HTTP/1.1\r\nHost: localhost\r\n\r\n"
+	if code, body := run(list); code != 200 || body != "{}" {
+		t.Fatalf("list models: %d %q", code, body)
+	}
+	for _, req := range []string{
+		"GET /ai/v1/models?account=other HTTP/1.1\r\nHost: localhost\r\n\r\n",
+		"GET /ai/v1/chat/completions HTTP/1.1\r\nHost: localhost\r\n\r\n",
+		"GET https://other.invalid/ai/v1/models HTTP/1.1\r\nHost: localhost\r\n\r\n",
+		"GET /ai/v1/models HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer other\r\n\r\n",
+		"POST /ai/v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n[]",
+	} {
+		if code, _ := run(req); code != 403 && code != 400 {
+			t.Fatalf("bad model request: %d", code)
+		}
+	}
 	auth.revisions[s.AccountID] = 3
+	if code, _ := run(list); code != 404 || models.Load() != 1 {
+		t.Fatal("untrusted or stale request reached models")
+	}
 	if code, _ := run("GET /api/collab/v2/network/keys HTTP/1.1\r\nHost: local\r\n\r\n"); code != 404 || collabCalls.Load() != 4 {
 		t.Fatalf("stale member binding reached key service: %d", code)
 	}
