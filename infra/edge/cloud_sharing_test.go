@@ -29,6 +29,9 @@ func (c *cloudMock) project(actor *wv.CloudActor, g *wv.CloudGrant) *wv.CloudGra
 	if g.MultiUser && c.revisions[actor.AccountId] > 0 {
 		return &wv.CloudGrant{Target: g.Target, Revision: c.revisions[actor.AccountId], MultiUser: true, MemberId: actor.AccountId}
 	}
+	if g.MultiUser && g.AllUsers {
+		return &wv.CloudGrant{Target: g.Target, Revision: g.Revision, MultiUser: true, MemberId: actor.AccountId}
+	}
 	return nil
 }
 
@@ -44,6 +47,8 @@ func (c *cloudMock) SetSharing(_ context.Context, r *wv.SetSharingRequest, _ ...
 	}
 	next := &wv.CloudGrant{Target: r.Target, Revision: r.ExpectedRevision + 1, MultiUser: before.GetMultiUser()}
 	switch change := r.Change.(type) {
+	case *wv.SetSharingRequest_AllUsers:
+		next.AllUsers = change.AllUsers
 	case *wv.SetSharingRequest_MultiUser:
 		next.MultiUser = change.MultiUser
 		c.revisions = map[string]int64{}
@@ -148,6 +153,13 @@ func TestCloudSharing(t *testing.T) {
 			a, ca := e.exchange("portal", pa)
 			e.visit("", "GET", a+"_auriga/sharing", "", "", ca, 403)
 			post(empty, "members", "add", testCloudOther, 412)
+			post(list(), "sharing", "all", "", 200)
+			if !list().AllUsers || e.list("other", 1)[0].AllUsers {
+				t.Fatal("invalid all-users projection")
+			}
+			post(list(), "members", "remove", testCloudAccount, 412)
+			post(list(), "sharing", "roster", "", 200)
+			e.list("other", 0)
 			post(list(), "members", "add", testCloudOther, 200)
 			both := list()
 			if !slices.Equal(both.SharedMemberIDs, []string{testCloudAccount, testCloudOther}) {

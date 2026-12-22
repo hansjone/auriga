@@ -26,6 +26,7 @@ const { t } = useI18n({
       open: '打开管理界面',
       access: '门户访问',
       unpublished: '未授权',
+      all: '团队共享 · 所有用户',
       shared: '团队共享 · {count} 人',
       enable: '已开启多用户。请在门户访问中添加成员。',
       disable: '多用户已关闭，成员数据保留。消息网络仍暂停。',
@@ -47,6 +48,7 @@ const { t } = useI18n({
       open: 'Open admin view',
       access: 'Portal access',
       unpublished: 'Unassigned',
+      all: 'Team access · All users',
       shared: 'Team access · {count}',
       enable: 'Team access enabled. Add members under Portal access.',
       disable:
@@ -193,7 +195,9 @@ onMounted(reload);
             </td>
             <td :data-label="t('user')">
               <span v-if="agent.mode === 'shared'">{{
-                t('shared', { count: agent.sharedMemberIds?.length ?? 0 })
+                agent.allUsers
+                  ? t('all')
+                  : t('shared', { count: agent.sharedMemberIds?.length ?? 0 })
               }}</span>
               <span v-else-if="agent.memberId" :title="agent.memberId">{{
                 names[agent.memberId] || agent.memberId

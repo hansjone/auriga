@@ -202,6 +202,47 @@ describe('cloud agent administration', () => {
     });
     wrapper.unmount();
   });
+  it('confirms all users and returns to the roster without sending a member ID', async () => {
+    const { wrapper, rows, save, local, calls } = await render();
+    const shared = {
+      ...item,
+      mode: 'shared',
+      memberId: undefined,
+      sharedMemberIds: [member.id],
+    };
+    rows.mockImplementation(() => json({ items: [shared] }));
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    await local.replace({ path, query: { instanceId: item.instanceId } });
+    await flushPromises();
+    button('[data-agent-scope]').click();
+    await flushPromises();
+    expect(save).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('包括外部成员');
+    rows.mockImplementation(() =>
+      json({
+        items: [{ ...shared, allUsers: true, accessVersion: 'c'.repeat(64) }],
+      }),
+    );
+    await confirm();
+    expect(save).toHaveBeenLastCalledWith({
+      accessVersion: item.accessVersion,
+      action: 'all',
+    });
+    expect(document.querySelector('[data-remove-member]')).toBeNull();
+    button('[data-agent-scope]').click();
+    await confirm();
+    expect(save).toHaveBeenLastCalledWith({
+      accessVersion: 'c'.repeat(64),
+      action: 'roster',
+    });
+    expect(
+      calls().filter(
+        ({ url }) => url.pathname === base + '/' + item.instanceId + '/sharing',
+      ),
+    ).toHaveLength(2);
+    wrapper.unmount();
+  });
   it('adds and removes one member without granting the old personal endpoint a write', async () => {
     const { wrapper, rows, save, local, calls } = await render();
     const shared = { ...item, mode: 'shared', memberId: undefined };

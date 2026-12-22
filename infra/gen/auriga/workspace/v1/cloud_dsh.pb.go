@@ -165,8 +165,10 @@ type CloudGrant struct {
 	MultiUser bool   `protobuf:"varint,4,opt,name=multi_user,json=multiUser,proto3" json:"multi_user,omitempty"`
 	// Maintenance audience only. Never sent to a portal caller.
 	SharedMemberIds []string `protobuf:"bytes,5,rep,name=shared_member_ids,json=sharedMemberIds,proto3" json:"shared_member_ids,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Admin only. Keeps the explicit roster while all active tenant members have access.
+	AllUsers      bool `protobuf:"varint,6,opt,name=all_users,json=allUsers,proto3" json:"all_users,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CloudGrant) Reset() {
@@ -232,6 +234,13 @@ func (x *CloudGrant) GetSharedMemberIds() []string {
 		return x.SharedMemberIds
 	}
 	return nil
+}
+
+func (x *CloudGrant) GetAllUsers() bool {
+	if x != nil {
+		return x.AllUsers
+	}
+	return false
 }
 
 type ListAccessRequest struct {
@@ -629,6 +638,7 @@ type SetSharingRequest struct {
 	//	*SetSharingRequest_MultiUser
 	//	*SetSharingRequest_AddMemberId
 	//	*SetSharingRequest_RemoveMemberId
+	//	*SetSharingRequest_AllUsers
 	Change        isSetSharingRequest_Change `protobuf_oneof:"change"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -719,6 +729,15 @@ func (x *SetSharingRequest) GetRemoveMemberId() string {
 	return ""
 }
 
+func (x *SetSharingRequest) GetAllUsers() bool {
+	if x != nil {
+		if x, ok := x.Change.(*SetSharingRequest_AllUsers); ok {
+			return x.AllUsers
+		}
+	}
+	return false
+}
+
 type isSetSharingRequest_Change interface {
 	isSetSharingRequest_Change()
 }
@@ -737,11 +756,17 @@ type SetSharingRequest_RemoveMemberId struct {
 	RemoveMemberId string `protobuf:"bytes,6,opt,name=remove_member_id,json=removeMemberId,proto3,oneof"`
 }
 
+type SetSharingRequest_AllUsers struct {
+	AllUsers bool `protobuf:"varint,7,opt,name=all_users,json=allUsers,proto3,oneof"`
+}
+
 func (*SetSharingRequest_MultiUser) isSetSharingRequest_Change() {}
 
 func (*SetSharingRequest_AddMemberId) isSetSharingRequest_Change() {}
 
 func (*SetSharingRequest_RemoveMemberId) isSetSharingRequest_Change() {}
+
+func (*SetSharingRequest_AllUsers) isSetSharingRequest_Change() {}
 
 type SetSharingResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1493,7 +1518,7 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\vCloudTarget\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12#\n" +
-	"\rdeployment_id\x18\x02 \x01(\tR\fdeploymentId\"\xca\x01\n" +
+	"\rdeployment_id\x18\x02 \x01(\tR\fdeploymentId\"\xe7\x01\n" +
 	"\n" +
 	"CloudGrant\x128\n" +
 	"\x06target\x18\x01 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\x12\x1a\n" +
@@ -1501,7 +1526,8 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\tmember_id\x18\x03 \x01(\tR\bmemberId\x12\x1d\n" +
 	"\n" +
 	"multi_user\x18\x04 \x01(\bR\tmultiUser\x12*\n" +
-	"\x11shared_member_ids\x18\x05 \x03(\tR\x0fsharedMemberIds\"J\n" +
+	"\x11shared_member_ids\x18\x05 \x03(\tR\x0fsharedMemberIds\x12\x1b\n" +
+	"\tall_users\x18\x06 \x01(\bR\ballUsers\"J\n" +
 	"\x11ListAccessRequest\x125\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\"M\n" +
 	"\x12ListAccessResponse\x127\n" +
@@ -1526,7 +1552,7 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\x11expected_revision\x18\x03 \x01(\x03R\x10expectedRevision\x12\x1b\n" +
 	"\tmember_id\x18\x04 \x01(\tR\bmemberId\"J\n" +
 	"\x11SetAccessResponse\x125\n" +
-	"\x05grant\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudGrantR\x05grant\"\xae\x02\n" +
+	"\x05grant\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudGrantR\x05grant\"\xcd\x02\n" +
 	"\x11SetSharingRequest\x125\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\x128\n" +
 	"\x06target\x18\x02 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\x12+\n" +
@@ -1534,7 +1560,8 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\n" +
 	"multi_user\x18\x04 \x01(\bH\x00R\tmultiUser\x12$\n" +
 	"\radd_member_id\x18\x05 \x01(\tH\x00R\vaddMemberId\x12*\n" +
-	"\x10remove_member_id\x18\x06 \x01(\tH\x00R\x0eremoveMemberIdB\b\n" +
+	"\x10remove_member_id\x18\x06 \x01(\tH\x00R\x0eremoveMemberId\x12\x1d\n" +
+	"\tall_users\x18\a \x01(\bH\x00R\ballUsersB\b\n" +
 	"\x06change\"K\n" +
 	"\x12SetSharingResponse\x125\n" +
 	"\x05grant\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudGrantR\x05grant\"\xa2\x01\n" +
@@ -1710,6 +1737,7 @@ func file_auriga_workspace_v1_cloud_dsh_proto_init() {
 		(*SetSharingRequest_MultiUser)(nil),
 		(*SetSharingRequest_AddMemberId)(nil),
 		(*SetSharingRequest_RemoveMemberId)(nil),
+		(*SetSharingRequest_AllUsers)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -77,6 +77,8 @@ message CloudGrant {
   bool multi_user = 4;
   // Maintenance audience only. Never sent to a portal caller.
   repeated string shared_member_ids = 5;
+  // Admin only. Keeps the explicit roster while all active tenant members have access.
+  bool all_users = 6;
 }
 
 message ListAccessRequest {
@@ -127,6 +129,7 @@ message SetSharingRequest {
     bool multi_user = 4;
     string add_member_id = 5;
     string remove_member_id = 6;
+    bool all_users = 7;
   }
 }
 

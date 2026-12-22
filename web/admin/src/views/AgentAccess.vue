@@ -41,6 +41,14 @@ const { t } = useI18n({
       current: '当前使用人',
       none: '未授权',
       exclusive: '个人独享',
+      all: '所有用户',
+      roster: '切回指定成员',
+      allConfirm:
+        '允许本租户所有当前和今后的有效门户成员访问“{agent}”，包括外部成员。每人使用独立的工作区和会话。原指定名单保留。',
+      rosterConfirm:
+        '仅保留原名单中的 {count} 人对“{agent}”的访问权限。其他用户会断开连接，个人数据保留。',
+      allHint:
+        '当前及今后的所有有效门户成员均可访问。原名单保留了 {count} 人。',
       team: '团队共享 · {count} 人',
       choose: '添加成员',
       noMembers: '还没有成员可以从门户进入。',
@@ -78,6 +86,14 @@ const { t } = useI18n({
       current: 'Current user',
       none: 'Unassigned',
       exclusive: 'Personal access',
+      all: 'All users',
+      roster: 'Return to selected members',
+      allConfirm:
+        'Allow all active portal members of this tenant, including external and future members, to use “{agent}”. Each has a separate workspace and sessions. The current roster is retained.',
+      rosterConfirm:
+        'Keep only the {count} selected members on “{agent}”. Others will disconnect and retain their personal data.',
+      allHint:
+        'All current and future active portal members have access. The saved roster contains {count} members.',
       team: 'Team access · {count}',
       choose: 'Add a member',
       noMembers: 'Nobody has portal access yet.',
@@ -118,7 +134,7 @@ const search = ref('');
 const selected = ref('');
 // A member is an addition or reassignment. An ID removes one shared
 // recipient, including a disabled account absent from the active directory.
-const pending = shallowRef<Member | string | null>();
+const pending = shallowRef<Member | string | boolean | null>();
 const busy = ref(false);
 const error = ref('');
 const controller = new globalThis.AbortController();
@@ -186,6 +202,11 @@ const currentUser = computed(() =>
 const message = computed(() => {
   const value = pending.value;
   if (value === undefined) return undefined;
+  if (typeof value === 'boolean')
+    return t(value ? 'allConfirm' : 'rosterConfirm', {
+      agent: props.agent.name,
+      count: roster.value.length,
+    });
   if (typeof value === 'string')
     return t('removeConfirm', {
       agent: props.agent.name,
@@ -233,7 +254,7 @@ async function confirm() {
     if (signal.aborted) return;
     if (!permissions.includes(manageAgentsPermission))
       return emit('invalidated', 'forbidden');
-    if (member && typeof member !== 'string') {
+    if (member && typeof member === 'object') {
       if (!permissions.includes('org.members.read'))
         return emit('invalidated', 'changed');
       const latest = await adminApi.member(member.id);
@@ -249,24 +270,31 @@ async function confirm() {
         return;
       }
     }
+    const changingScope = typeof member === 'boolean';
     const removing = typeof member === 'string';
     if (
-      shared.value
-        ? member === null || (removing && !granted.value.has(member))
-        : removing
+      changingScope
+        ? !shared.value || !!agent.allUsers === member
+        : shared.value
+          ? agent.allUsers ||
+            member === null ||
+            (removing && !granted.value.has(member))
+          : removing
     )
       return emit('invalidated', 'changed');
-    const memberId = removing ? member : member?.id;
+    const memberId = changingScope ? undefined : removing ? member : member?.id;
     const accessVersion = agent.accessVersion;
     const body: WorkspaceComponents['schemas'][
-      'CloudAccessChange' | 'CloudMemberChange'] =
-      shared.value && memberId
-        ? { accessVersion, memberId, action: removing ? 'remove' : 'add' }
-        : { accessVersion, memberId: memberId ?? null };
+      'CloudAccessChange' | 'CloudMemberChange' | 'CloudSharingChange'] =
+      changingScope
+        ? { accessVersion, action: member ? 'all' : 'roster' }
+        : shared.value && memberId
+          ? { accessVersion, memberId, action: removing ? 'remove' : 'add' }
+          : { accessVersion, memberId: memberId ?? null };
     const path =
       '/api/workspace/v1/admin/agents/' +
       agent.instanceId +
-      (shared.value ? '/members' : '/access');
+      (changingScope ? '/sharing' : shared.value ? '/members' : '/access');
     const result = await apiClient.post<
       WorkspaceComponents['schemas']['CloudAccessVersion']
     >(path, body, {
@@ -312,8 +340,19 @@ async function confirm() {
       <h2>{{ agent.name }}</h2>
       <code>{{ agent.instanceId }}</code>
       <template v-if="shared">
-        <h3>{{ t('team', { count: roster.length }) }}</h3>
-        <p v-if="!roster.length">{{ t('noMembers') }}</p>
+        <h3>
+          {{ agent.allUsers ? t('all') : t('team', { count: roster.length }) }}
+        </h3>
+        <ElButton
+          data-agent-scope
+          :disabled="locked"
+          @click="pending = !agent.allUsers"
+          >{{ t(agent.allUsers ? 'roster' : 'all') }}</ElButton
+        >
+        <p v-if="agent.allUsers">
+          {{ t('allHint', { count: roster.length }) }}
+        </p>
+        <p v-else-if="!roster.length">{{ t('noMembers') }}</p>
         <ul v-else class="roster">
           <li v-for="id in roster" :key="id">
             <span
@@ -339,55 +378,57 @@ async function confirm() {
         <p>{{ t('enableHint') }}</p>
       </template>
       <p v-if="error" role="alert">{{ t(error) }}</p>
-      <h3>{{ t(shared ? 'choose' : 'exclusive') }}</h3>
-      <p v-if="!canReadMembers">{{ t('missing') }}</p>
-      <template v-else>
-        <form @submit.prevent="findMembers">
-          <ElInput
-            v-model="search"
-            :disabled="locked"
-            :aria-label="t('searchLabel')"
-            :placeholder="t('searchLabel')"
-            clearable
+      <template v-if="!agent.allUsers">
+        <h3>{{ t(shared ? 'choose' : 'exclusive') }}</h3>
+        <p v-if="!canReadMembers">{{ t('missing') }}</p>
+        <template v-else>
+          <form @submit.prevent="findMembers">
+            <ElInput
+              v-model="search"
+              :disabled="locked"
+              :aria-label="t('searchLabel')"
+              :placeholder="t('searchLabel')"
+              clearable
+            />
+            <ElButton native-type="submit" :disabled="locked || loading">{{
+              t('search')
+            }}</ElButton>
+          </form>
+          <p v-if="loading" role="status">{{ t('loading') }}</p>
+          <p v-else-if="readError" role="alert">{{ t(readError) }}</p>
+          <p v-else-if="!items.length">{{ t('empty') }}</p>
+          <label v-for="member in items" :key="member.id">
+            <input
+              v-model="selected"
+              name="member"
+              type="radio"
+              data-agent-member
+              :value="member.id"
+              :disabled="
+                locked || member.id === agent.memberId || granted.has(member.id)
+              "
+            />
+            <span
+              >{{ member.displayName
+              }}<small>{{ member.email || member.id }}</small></span
+            >
+            <small v-if="granted.has(member.id)" class="already">{{
+              t('added')
+            }}</small>
+          </label>
+          <AdminPagination
+            :page="history.length + 1"
+            :can-previous="!!history.length"
+            :can-next="!!nextCursor"
+            :show-page-size="false"
+            hide-when-idle
+            :loading="locked || loading"
+            :previous-label="t('previous')"
+            :next-label="t('next')"
+            @previous="members.previous"
+            @next="members.next"
           />
-          <ElButton native-type="submit" :disabled="locked || loading">{{
-            t('search')
-          }}</ElButton>
-        </form>
-        <p v-if="loading" role="status">{{ t('loading') }}</p>
-        <p v-else-if="readError" role="alert">{{ t(readError) }}</p>
-        <p v-else-if="!items.length">{{ t('empty') }}</p>
-        <label v-for="member in items" :key="member.id">
-          <input
-            v-model="selected"
-            name="member"
-            type="radio"
-            data-agent-member
-            :value="member.id"
-            :disabled="
-              locked || member.id === agent.memberId || granted.has(member.id)
-            "
-          />
-          <span
-            >{{ member.displayName
-            }}<small>{{ member.email || member.id }}</small></span
-          >
-          <small v-if="granted.has(member.id)" class="already">{{
-            t('added')
-          }}</small>
-        </label>
-        <AdminPagination
-          :page="history.length + 1"
-          :can-previous="!!history.length"
-          :can-next="!!nextCursor"
-          :show-page-size="false"
-          hide-when-idle
-          :loading="locked || loading"
-          :previous-label="t('previous')"
-          :next-label="t('next')"
-          @previous="members.previous"
-          @next="members.next"
-        />
+        </template>
       </template>
     </section>
     <template #footer>
@@ -402,7 +443,7 @@ async function confirm() {
           >{{ t('revoke') }}</ElButton
         >
         <ElButton
-          v-if="canReadMembers"
+          v-if="canReadMembers && !agent.allUsers"
           data-agent-grant
           type="primary"
           :disabled="locked || !candidate"

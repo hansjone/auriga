@@ -134,6 +134,9 @@ func validCloudGrant(s *Session, g *workspacev1.CloudGrant) bool {
 	if g.MemberId != "" && (!cloudUUID.MatchString(g.MemberId) || g.Revision == 0) {
 		return false
 	}
+	if g.AllUsers && (!g.MultiUser || s.Audience != "admin") {
+		return false
+	}
 	if !g.MultiUser && len(g.SharedMemberIds) != 0 || g.MultiUser && g.Revision == 0 {
 		return false
 	}

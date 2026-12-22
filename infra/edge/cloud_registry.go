@@ -40,6 +40,7 @@ type cloudCard struct {
 	AccessVersion   string   `json:"accessVersion"`
 	ImageID         string   `json:"imageId,omitempty"`
 	MemberID        string   `json:"memberId,omitempty"`
+	AllUsers        bool     `json:"allUsers,omitempty"`
 	SharedMemberIDs []string `json:"sharedMemberIds,omitempty"`
 }
 
@@ -275,6 +276,7 @@ func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error
 		if s.Audience == "admin" {
 			card.ImageID = a.ImageID
 			card.MemberID = current.GetMemberId()
+			card.AllUsers = current.GetAllUsers()
 			card.SharedMemberIDs = current.GetSharedMemberIds()
 		}
 		cards = append(cards, card)

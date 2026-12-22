@@ -12,7 +12,7 @@ const cloudSharing = "/_auriga/sharing"
 
 func cloudAction(op, action string) bool {
 	return op == "members" && (action == "add" || action == "remove") ||
-		op == "sharing" && (action == "enable" || action == "disable" || action == "resume")
+		op == "sharing" && (action == "enable" || action == "disable" || action == "resume" || action == "all" || action == "roster")
 }
 
 // The maintenance plugin only reads this view. In path mode unrelated DSH
@@ -40,6 +40,7 @@ func (g *Gateway) sharingView(ctx context.Context, w http.ResponseWriter, r *htt
 		"capable":         p.capable,
 		"enabled":         grant.MultiUser,
 		"assigned":        grant.MemberId != "",
+		"allUsers":        grant.AllUsers,
 		"memberCount":     len(grant.SharedMemberIds),
 		"messagingPaused": p.paused,
 		"uncertain":       p.uncertain,
@@ -75,8 +76,13 @@ func (g *Gateway) changeSharing(ctx context.Context, s *Session, key string, a c
 	}
 	req := &wv.SetSharingRequest{Actor: cloudActor(s), Target: a.target(), ExpectedRevision: before.Revision}
 	switch action {
+	case "all", "roster":
+		if !before.MultiUser || before.AllUsers == (action == "all") {
+			return nil, errCloudStale
+		}
+		req.Change = &wv.SetSharingRequest_AllUsers{AllUsers: action == "all"}
 	case "add", "remove":
-		if !before.MultiUser || slices.Contains(before.SharedMemberIds, member) != (action == "remove") {
+		if before.AllUsers || !before.MultiUser || slices.Contains(before.SharedMemberIds, member) != (action == "remove") {
 			return nil, errCloudStale
 		}
 		if action == "add" {
@@ -136,6 +142,7 @@ func (g *Gateway) changeSharing(ctx context.Context, s *Session, key string, a c
 	next := reply.GetGrant()
 	if !validCloudGrant(s, next) || next.MemberId != "" || next.Target.InstanceId != a.InstanceID ||
 		next.Target.DeploymentId != a.DeploymentID || next.Revision <= before.Revision ||
+		next.AllUsers != (action == "all") ||
 		next.MultiUser != (action != "disable") || !changedMembers(before.SharedMemberIds, next.SharedMemberIds, action, member) {
 		return nil, errCloudUnavailable
 	}
@@ -152,7 +159,7 @@ func changedMembers(before, after []string, action, member string) bool {
 	}
 	if action == "add" {
 		remaining[member] = true
-	} else {
+	} else if action == "remove" {
 		delete(remaining, member)
 	}
 	if len(after) != len(remaining) {
