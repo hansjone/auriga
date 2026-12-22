@@ -14,6 +14,8 @@ export const DIAGNOSTIC_PHASES = Object.freeze([
   'trust_open',
   'trust_load',
   'trust_refresh',
+  'bootstrap_controls_http',
+  'bootstrap_controls_validate',
   'keys_announcement_http',
   'keys_announcement_validate',
   'keys_http',
@@ -497,14 +499,19 @@ export function createDiagnosticLog(ctx, generation = 0) {
   };
 }
 
-/** @param {{emit:ReturnType<typeof createDiagnosticLog>,valid:()=>boolean,attempt?:number,generation?:number,signal?:AbortSignal}} options */
+/** @param {{emit:ReturnType<typeof createDiagnosticLog>,valid:()=>boolean,onCloudReady?:()=>void,attempt?:number,generation?:number,signal?:AbortSignal}} options */
 export function createAttemptDiagnostics({
   emit,
   valid,
+  onCloudReady,
   attempt = 0,
   generation = 0,
   signal,
 }) {
+  // Cloud reconnects and trust retries can fail at different stages within
+  // one attempt. Report the innermost scope once per error. The generation
+  // log still deduplicates and caps distinct failure signatures.
+  let reported = onCloudReady ? new WeakSet() : undefined;
   let failed = false;
   let lastHttp = { trace_id: '', last_http_status: 0, endpoint: 'none' };
   const context = () => ({
@@ -518,14 +525,12 @@ export function createAttemptDiagnostics({
     const start = performance.now();
     /** @param {unknown} error */
     function fail(error) {
-      if (failed || !valid() || !current()) return;
-      failed = true;
-      logEvent(
-        'ERROR',
-        'Network attempt failed',
-        { ...context(), phase },
-        error,
-      );
+      if (!valid() || !current()) return;
+      if (failed && (!reported || phase === 'runtime_open')) return;
+      if (reported && error && typeof error === 'object') {
+        if (reported.has(error)) return;
+        reported.add(error);
+      }
       const status = field(error, 'status'),
         rawCode = field(error, 'code');
       const httpStatus =
@@ -535,9 +540,20 @@ export function createAttemptDiagnostics({
       const stage =
         error && typeof error === 'object' ? stages.get(error) : undefined;
       const at = stage?.phase ?? phase;
+      const safePhase = DIAGNOSTIC_PHASES.includes(at) ? at : 'runtime_open';
+      if (!failed) {
+        failed = true;
+        logEvent(
+          'ERROR',
+          'Network attempt failed',
+          { ...context(), phase: safePhase },
+          // Socket paths and parser exceptions may contain private data.
+          onCloudReady ? undefined : error,
+        );
+      }
       emit({
         event: 'failure',
-        phase: DIAGNOSTIC_PHASES.includes(at) ? at : 'runtime_open',
+        phase: safePhase,
         code:
           internal ??
           (DIAGNOSTIC_CODES.includes(rawCode)
@@ -574,7 +590,17 @@ export function createAttemptDiagnostics({
       /** @template T @param {()=>T|Promise<T>} operation @returns {Promise<T>} */
       async run(operation) {
         try {
-          return await operation();
+          const result = await operation();
+          if (
+            onCloudReady &&
+            phase === 'normal_ready' &&
+            valid() &&
+            current()
+          ) {
+            reported = new WeakSet();
+            onCloudReady();
+          }
+          return result;
         } catch (error) {
           fail(error);
           throw error;

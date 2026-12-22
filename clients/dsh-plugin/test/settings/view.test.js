@@ -222,6 +222,42 @@ async function checkReceive(t, cloud) {
   assert.equal(Object.hasOwn(posts[2], 'receiveConsent'), false);
 }
 
+for (const [cloudIssue, expected] of [
+  ['ledger_missing', '缺少原账本'],
+  ['ledger_locked', '账本被占用'],
+  ['controls', '信任控制信息不可用'],
+  ['keys', '密钥集不可用'],
+  ['announcement', '密钥公告不可用'],
+  ['private-error', '未就绪'],
+]) {
+  test('云端设置使用受限的消息网络提示 ' + cloudIssue, async (t) => {
+    const f = harness(async (url) => {
+      if (url.endsWith('/auriga/shell/status'))
+        return Response.json({
+          loggedIn: false,
+          cloudWorker: true,
+          network: { connected: false, state: 'unavailable', cloudIssue },
+        });
+      return Response.json({ ...settings, cloud: { managed: true } });
+    }, 'zh');
+    t.after(() => f.dispose());
+    f.render();
+    await setImmediate();
+    nodes(f.render())
+      .find((n) => n.type === 'button' && n.props.key === 'network')
+      .props.onClick();
+    f.render();
+    await setImmediate();
+    const content = text(
+      nodes(f.render()).find(
+        (n) => n.type === 'section' && n.props['aria-label'] === '消息网络',
+      ),
+    );
+    assert.ok(content.includes(expected), content);
+    assert.doesNotMatch(content, /总部不可达|private-error/);
+  });
+}
+
 for (const [messagingState, expected] of [
   ['starting', '已连接，正在准备收发'],
   ['recovering', '已连接，正在恢复收发'],
