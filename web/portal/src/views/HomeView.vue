@@ -15,7 +15,7 @@ import {
 } from '../../../shared/src/native-login/login-info';
 import CloudAgentList from './CloudAgentList.vue';
 import DesktopDownload from '../components/DesktopDownload.vue';
-import OceanWhaleBackdrop from '../components/OceanWhaleBackdrop.vue';
+import AurigaBackdrop from '../components/AurigaBackdrop.vue';
 import { portalMessages } from '../portal-messages';
 import { requirePortalSession } from '../portal-session';
 
@@ -109,7 +109,7 @@ async function logout() {
 
 <template>
   <div class="shell" :class="{ light }">
-    <OceanWhaleBackdrop :light="light" />
+    <AurigaBackdrop :light="light" variant="workspace" />
     <header class="topbar">
       <div class="topbar-inner">
         <RouterLink class="brand" to="/" :aria-label="t('home.title')"
@@ -215,18 +215,32 @@ async function logout() {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--auriga-bg);
+  background: #04070e;
+  --portal-row-bg: rgba(15, 24, 41, 0.56);
+  --portal-row-hover: rgba(21, 34, 58, 0.74);
+  --portal-row-border: rgba(154, 190, 232, 0.13);
+  --portal-row-border-hover: rgba(154, 198, 244, 0.3);
+  --portal-row-shadow-hover: 0 14px 30px -18px rgba(0, 0, 0, 0.58);
+}
+.shell.light {
+  background: #f2f6fb;
+  --portal-row-bg: #f6f9fd;
+  --portal-row-hover: #ffffff;
+  --portal-row-border: rgba(30, 58, 95, 0.11);
+  --portal-row-border-hover: rgba(37, 99, 235, 0.28);
+  --portal-row-shadow-hover: 0 12px 26px -18px rgba(15, 36, 62, 0.18);
 }
 .topbar {
   position: sticky;
   top: 0;
   z-index: 20;
-  border-bottom: 1px solid var(--auriga-border);
-  background: rgba(5, 17, 29, 0.56);
-  backdrop-filter: blur(20px) saturate(145%);
+  border-bottom: 1px solid rgba(148, 184, 224, 0.12);
+  background: rgba(6, 11, 20, 0.72);
+  backdrop-filter: blur(22px) saturate(150%);
 }
 .shell.light .topbar {
-  background: rgba(255, 255, 255, 0.72);
+  border-bottom-color: rgba(30, 58, 95, 0.1);
+  background: rgba(248, 251, 255, 0.8);
 }
 .topbar-inner {
   max-width: 1120px;
@@ -372,23 +386,31 @@ async function logout() {
 }
 .agents-card {
   padding: 2.25rem 2.25rem 2.1rem;
+  border-radius: 20px;
+  border: 1px solid rgba(154, 190, 232, 0.14);
+  background: rgba(10, 17, 30, 0.72);
   box-shadow:
-    inset 0 1px 0 rgba(196, 226, 248, 0.14),
-    0 22px 54px -28px rgba(0, 0, 0, 0.62);
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 60px -30px rgba(0, 0, 0, 0.72);
   animation: cardReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .downloads-card {
   padding: 1.75rem 2.25rem 1.9rem;
+  border-radius: 20px;
+  border: 1px solid rgba(154, 190, 232, 0.12);
+  background: rgba(10, 17, 30, 0.64);
   box-shadow:
-    inset 0 1px 0 rgba(196, 226, 248, 0.12),
-    0 18px 46px -26px rgba(0, 0, 0, 0.54);
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 18px 48px -28px rgba(0, 0, 0, 0.64);
   animation: cardReveal 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
 }
 .shell.light .agents-card,
 .shell.light .downloads-card {
+  border-color: rgba(30, 58, 95, 0.11);
+  background: rgba(255, 255, 255, 0.84);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    0 18px 42px -26px rgba(18, 52, 82, 0.22);
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 18px 44px -26px rgba(15, 36, 62, 0.16);
 }
 @keyframes cardReveal {
   from {
