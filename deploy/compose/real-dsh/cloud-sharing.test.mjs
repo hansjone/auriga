@@ -180,7 +180,7 @@ test(
     await assert.rejects(enter(pause));
     const maintenance = await enter(admin);
     await assert.rejects(enter({ ...pause, session: 'other' }));
-    await assert.rejects(enter(a));
+    assert.equal(guard.admits(a), true);
     assert.deepEqual((await enter(pause)).replies, [
       { ready: true, paused: true },
     ]);
@@ -190,9 +190,9 @@ test(
     );
     await assert.rejects(enter(a));
     assert.deepEqual(started, [
-      { member: null, catalog: false, paused: false, shared: false },
-      { member: 'a', catalog: true, paused: true, shared: true },
-      { member: 'b', catalog: true, paused: true, shared: true },
+      { member: null, postgres: null, catalog: true, paused: false, shared: false },
+      { member: 'a', postgres: null, catalog: true, paused: true, shared: true },
+      { member: 'b', postgres: null, catalog: true, paused: true, shared: true },
     ]);
     first.destroy();
     assert.deepEqual(stopped, ['a']);
@@ -219,11 +219,11 @@ test(
         enter({ ...a, operation: 'LEASE', revision, session: 'delayed' }),
       );
       assert.ok(!live.destroyed);
-      assert.deepEqual(stopped, ['a', 'b']);
+      assert.deepEqual(stopped, ['a', 'b', null]);
     }
     live.destroy();
     maintenance.destroy();
-    assert.deepEqual(stopped, ['a', 'b', 'a']);
+    assert.deepEqual(stopped, ['a', 'b', null]);
   },
 );
 
@@ -409,7 +409,7 @@ test(
     const state = open();
     const shared = { audience: 'portal', operation: 'SHARED', revision: '4' };
     const exclusive = { audience: 'portal', operation: 'LEASE', revision: '1' };
-    assert.equal(state.admits(shared), false);
+    assert.equal(state.admits(shared), true);
     assert.equal(state.admits(exclusive), true);
     const barrier = Promise.withResolvers();
     const first = state.set(true, 2, () => barrier.promise);

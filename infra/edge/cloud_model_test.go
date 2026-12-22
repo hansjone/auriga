@@ -24,7 +24,7 @@ func (c *cloudMock) IssueCloudModelToken(_ context.Context, r *wv.IssueCloudMode
 	defer c.mu.Unlock()
 	g := c.project(r.Actor, c.rows[r.Target.DeploymentId])
 	a := cloudAgent{TenantID: r.Actor.TenantId, InstanceID: r.Target.InstanceId, DeploymentID: r.Target.DeploymentId}
-	if c.blocked || g == nil || g.Revision != r.Revision || r.CloudDeviceId != cloudNetworkDevice(a, "model/"+r.Actor.AccountId) {
+	if c.blocked || g == nil || g.Revision != r.Revision || r.CloudDeviceId != cloudNetworkDevice(a, "model/"+r.Actor.AccountId+"/"+r.Actor.SessionId) {
 		return nil, status.Error(codes.PermissionDenied, "")
 	}
 	return &wv.IssueCloudModelTokenResponse{AccessToken: "ai-only-" + r.Actor.AccountId, ExpiresAt: timestamppb.New(time.Now().Add(time.Minute))}, nil

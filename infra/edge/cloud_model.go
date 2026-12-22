@@ -65,7 +65,7 @@ func (c *cloudBridge) serveCloudModel(parent context.Context, conn net.Conn, rd 
 		Actor:         cloudActor(s),
 		Target:        a.target(),
 		Revision:      revision,
-		CloudDeviceId: cloudNetworkDevice(a, "model/"+s.AccountID),
+		CloudDeviceId: cloudNetworkDevice(a, "model/"+s.AccountID+"/"+s.SessionID),
 	})
 	stopRPC()
 	if err != nil {

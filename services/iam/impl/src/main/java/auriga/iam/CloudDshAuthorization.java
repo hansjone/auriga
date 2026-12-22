@@ -201,7 +201,7 @@ public final class CloudDshAuthorization {
     return grant;
   }
 
-  // Match Edge cloudNetworkDevice(agent, "model/"+account). The model
+  // Match Edge cloudNetworkDevice(agent, "model/"+account+"/"+session). The model
   // namespace is isolated from both the default and member message nodes.
   static String modelDevice(CloudActor actor, CloudTarget target) {
     String name =
@@ -212,7 +212,8 @@ public final class CloudDshAuthorization {
             target.getInstanceId(),
             target.getDeploymentId(),
             "model",
-            actor.getAccountId());
+            actor.getAccountId(),
+            actor.getSessionId());
     try {
       var sum =
           java.security.MessageDigest.getInstance("SHA-256")

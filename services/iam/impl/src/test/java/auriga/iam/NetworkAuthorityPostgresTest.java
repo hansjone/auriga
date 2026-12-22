@@ -146,7 +146,8 @@ class NetworkAuthorityPostgresTest {
                     store.tx(
                         () -> {
                           var backing = store.get("device", id, false);
-                          var row = store.byId("session", backing.path("sessionId").asString(), true);
+                          var row =
+                              store.byId("session", backing.path("sessionId").asString(), true);
                           row.put(key, "unexpected");
                           store.save("session", row);
                           return null;

@@ -539,7 +539,21 @@ class CloudDshAuthorizationTest {
       assertNotNull(identity);
       assertEquals(account, identity.account());
       assertEquals(device, identity.device());
+      user.put("status", "disabled");
       rows.get(device).put("revoked", true);
+      assertNull(asValue(edge, () -> ai.access(result.getAccessToken())));
+      user.put("status", "active");
+      var next = actor.toBuilder().setSessionId(id()).build();
+      var login =
+          session.deepCopy().put("id", next.getSessionId()).put("sessionId", next.getSessionId());
+      when(store.byId("session", next.getSessionId(), true)).thenReturn(login);
+      var grant = grants.check(actor, target);
+      when(grants.check(next, target)).thenReturn(grant);
+      var fresh = CloudDshAuthorization.modelDevice(next, target);
+      assertNotEquals(device, fresh);
+      var renewed = req.toBuilder().setActor(next).setCloudDeviceId(fresh).build();
+      var issued = asValue(edge, () -> auth.issueModelToken(renewed, grants, backing, tokens));
+      assertNotNull(asValue(edge, () -> ai.access(issued.accessToken())));
       assertNull(asValue(edge, () -> ai.access(result.getAccessToken())));
     }
   }
