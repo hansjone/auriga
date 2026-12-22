@@ -1,3 +1,4 @@
+-- auriga:destructive
 -- Cloud DSH uses a private, expiring backing session for its device. It
 -- cannot carry a browser cookie, login credential, or a managed lineage.
 ALTER TABLE iam.session DROP CONSTRAINT session_provider_or_managed,
