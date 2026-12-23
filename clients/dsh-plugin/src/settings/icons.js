@@ -4,6 +4,10 @@
  * Kept in-module so /auriga/settings/*.js can load without cross-tree imports.
  */
 
+const brandSvg =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="88 89 1080 1080"><defs><linearGradient id="night" x2="1" y2="1"><stop stop-color="#02284f"/><stop offset="1" stop-color="#00102a"/></linearGradient><linearGradient id="silk" gradientUnits="userSpaceOnUse" x1="546" y1="637" x2="656" y2="741"><stop stop-color="#fff"/><stop offset=".42" stop-color="#f9fbfd"/><stop offset="1" stop-color="#8db6d2"/></linearGradient><linearGradient id="twist" gradientUnits="userSpaceOnUse" x1="811" y1="312" x2="743" y2="399"><stop stop-color="#edffff"/><stop offset=".19" stop-color="#91e5fa"/><stop offset=".58" stop-color="#08749f"/><stop offset="1" stop-color="#004569"/></linearGradient><linearGradient id="aqua" gradientUnits="userSpaceOnUse" x1="813" y1="492" x2="961" y2="809"><stop stop-color="#002746"/><stop offset=".3" stop-color="#00607d"/><stop offset=".6" stop-color="#00bfc8"/><stop offset=".88" stop-color="#05f2e7"/><stop offset="1" stop-color="#53fff1"/></linearGradient><linearGradient id="orbit" gradientUnits="userSpaceOnUse" x1="616" y1="739" x2="642" y2="832"><stop stop-color="#004590"/><stop offset=".46" stop-color="#008dd5"/><stop offset="1" stop-color="#00fff3"/></linearGradient></defs><rect x="88" y="89" width="1080" height="1080" rx="190" fill="url(#night)"/><path fill="url(#orbit)" d="M305 866Q552 753 724 757C851 758 1005 824 1081 878C942 775 561 780 305 866Z"/><path fill="url(#aqua)" d="M807 439C886 627 799 755 719 757C851 762 1005 828 1081 878C1011 818 893 630 862 551L826 453Z"/><path fill="url(#silk)" d="M164 930C436 784 712 570 753 303Q759 275 779 289C803 363 840 446 793 539C674 762 390 827 164 930Z"/><path fill="url(#twist)" stroke="#76eaff" stroke-width="1.4" d="M754 308C761 246 831 319 842 415C847 469 842 517 876 584C852 546 828 475 797 419C777 381 751 344 754 308Z"/></svg>';
+const brandUrl = 'data:image/svg+xml,' + encodeURIComponent(brandSvg);
+
 const DEFAULT_SIZE = 16;
 const STROKE = 1.8;
 
@@ -301,35 +305,7 @@ export function createSettingsIcons(h) {
           className,
           ...rest,
         },
-        h('rect', { width: 64, height: 64, rx: 16, fill: '#10283b' }),
-        h('path', {
-          d: 'M32 12 51.97 26.51 44.34 49.99H19.66L12.03 26.51Z',
-          stroke: '#8fb9d6',
-          strokeWidth: 3,
-          strokeLinejoin: 'round',
-        }),
-        h('path', {
-          d: 'M23.5 44 32 23l8.5 21M26.5 37h11',
-          stroke: '#e8f0f7',
-          strokeWidth: 3,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-        }),
-        ...[
-          [32, 12],
-          [51.97, 26.51],
-          [44.34, 49.99],
-          [19.66, 49.99],
-          [12.03, 26.51],
-        ].map(([cx, cy]) =>
-          h('circle', {
-            key: String(cx) + ',' + String(cy),
-            cx,
-            cy,
-            r: 3,
-            fill: '#8fb9d6',
-          }),
-        ),
+        h('image', { href: brandUrl, width: 64, height: 64 }),
       );
     },
   };

@@ -8,6 +8,41 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true });
 try {
   const page = await browser.newPage({ deviceScaleFactor: 1 });
   const svg = await fs.readFile('assets/brand/auriga-dsh-icon.svg', 'utf8');
+  const compact = svg.trim().replace(/>\s+</g, '><');
+  await fs.writeFile('assets/brand/favicon.svg', compact + '\n');
+  const wordmark = 'assets/brand/auriga-dsh-wordmark.svg';
+  const label = (await fs.readFile(wordmark, 'utf8')).match(
+    /<text .*?<\/text>/,
+  )[0];
+  await fs.writeFile(
+    wordmark,
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 64" role="img" aria-label="Auriga DSH">' +
+      compact.replace('<svg ', '<svg width="64" height="64" ') +
+      label +
+      '</svg>\n',
+  );
+  // Self-contained entries run in different hosts without shared asset routes.
+  for (const file of [
+    'clients/dsh-plugin/src/client.js',
+    'clients/dsh-plugin/src/settings/icons.js',
+    'web/shared/src/native-login/index.js',
+  ]) {
+    const source = await fs.readFile(file, 'utf8');
+    const marker = /const brandSvg =\s*'[^']*';/;
+    if (!marker.test(source) || compact.includes("'")) throw new Error(file);
+    await fs.writeFile(
+      file,
+      source.replace(
+        marker,
+        () =>
+          'const brandSvg =\n' +
+          (file.endsWith('/client.js') ? '          ' : '  ') +
+          "'" +
+          compact +
+          "';",
+      ),
+    );
+  }
   const frames = [];
   for (const size of [16, 24, 32, 48, 64, 128, 180, 256]) {
     await page.setViewportSize({ width: size, height: size });
