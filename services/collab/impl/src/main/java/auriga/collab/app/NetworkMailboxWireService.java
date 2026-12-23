@@ -857,6 +857,22 @@ public class NetworkMailboxWireService {
       require(number(row, "connection_epoch") == proposed.epoch(), NetworkErrors.STALE_EPOCH);
       return row;
     }
+    // The old client may have registered in IAM and stopped before its first READY.
+    // Check under the node lock, before takeover or local registration reconciliation.
+    // An identical retry of the exact same ingress/frame was handled above.
+    if (request.has("first_connection_only"))
+      require(
+          number(row, "connection_epoch") == 0
+              && row.get("ingress_id") == null
+              && row.get("wire_binding_json") == null
+              && row.get("wire_incarnation") == null
+              && row.get("local_boot_epoch") == null
+              && row.get("local_boot_id") == null
+              && "healthy".equals(row.get("local_identity_status"))
+              && number(row, "committed_cursor") == 0
+              && "0".equals(counter(row, "local_high_water"))
+              && "0".equals(counter(row, "registration_revision")),
+          NetworkErrors.CONFLICT);
     unchanged(before, row);
     require(
         jdbc.queryForObject(

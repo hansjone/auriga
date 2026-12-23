@@ -1,3 +1,4 @@
+import { bindCloudProbe } from '../../src/network/cloud-initialization.js';
 import { readDeviceLedger } from '../../src/network/base-tools.js';
 import {
   partition,
@@ -123,6 +124,7 @@ async function fixture(t, extra = {}) {
       signal.throwIfAborted();
       events.push('register');
       await extra.register?.();
+      if (extra.cloudProbe) bindCloudProbe(Object.freeze(registration));
       if (extra.systemBootstrap)
         bindSystemInitialization(
           Object.freeze(registration),
@@ -2358,6 +2360,70 @@ for (const step of ['write_tmp', 'sync_tmp', 'rename', 'sync_dir'])
       else assert.equal(saved, undefined);
     },
   );
+
+test('cloud interrupted before READY resumes only with a verified first association and persists across restart', async (t) => {
+  const options = { registration: { created: false }, cloudProbe: true };
+  const f = await fixture(t, options);
+  await f.runtime.start();
+  assert.equal(f.runtime.status.connected, true);
+  assert.equal(f.connections.length, 2);
+  assert.equal(f.sent[0].request.first_connection_only, true);
+  assert.equal('first_connection_only' in f.sent[1].request, false);
+  await f.runtime.close();
+  const reopened = await fixture(t, { ...options, ledger: f.ledger });
+  await reopened.runtime.start();
+  assert.equal(reopened.runtime.status.connected, true);
+  assert.equal(reopened.connections.length, 1);
+  await reopened.runtime.close();
+});
+
+for (const field of [
+  'epoch',
+  'committed_cursor',
+  'retention_low_seq',
+  'local_high_water',
+  'registration_revision',
+  'seen_checkpoint',
+])
+  test('cloud recovery refuses prior state: ' + field, async (t) => {
+    const f = await fixture(t, {
+      registration: { created: false },
+      cloudProbe: true,
+      result: () => ({
+        [field]:
+          field === 'seen_checkpoint'
+            ? {
+                checkpoint_seq: '1',
+                checkpoint_revision: '1',
+                summary_digest: 'sha256:' + '0'.repeat(64),
+              }
+            : '2',
+      }),
+    });
+    await assert.rejects(f.runtime.start(), /original ledger required/);
+    assert.equal(f.runtime.status.connected, false);
+    assert.equal(f.events.includes('commit'), false);
+    assert.equal(f.logs[0].code, 'ledger_missing');
+    await f.runtime.close();
+  });
+
+test('cloud probe cannot use an unverified first association or a copied registration', async (t) => {
+  const original = Object.freeze({ created: false });
+  bindCloudProbe(original);
+  const f = await fixture(t, { registration: { ...original } });
+  await assert.rejects(f.runtime.start(), /ledger unavailable/);
+  assert.deepEqual(f.events, ['register']);
+  const mismatch = await fixture(t, {
+    registration: { created: false },
+    cloudProbe: true,
+    result: () => ({
+      node_identity: { realm: '2', node: '99', incarnation: 'inc-1' },
+    }),
+  });
+  await assert.rejects(mismatch.runtime.start());
+  assert.equal(mismatch.events.includes('commit'), false);
+  await mismatch.runtime.close();
+});
 
 test('created false plus missing ledger fails before keys/tickets/READY', async (t) => {
   const f = await fixture(t, { registration: { created: false } });

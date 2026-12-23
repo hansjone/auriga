@@ -224,6 +224,7 @@ export function decodeJson(bytes) {
  *   pendingRegistration?: {candidate_local:string,allocation_op_id:string,allocation_fingerprint:string,address_type:'session'|'subagent'}|null,
  *   headRepair?: boolean,
  *   adapterCapabilities?: string[],
+ *   firstConnectionOnly?: boolean,
  *   bootId?: string,
  *   keysetVersion?: string,
  * }} input
@@ -237,6 +238,7 @@ export function encodeReady(input) {
   return encodeJson({
     app_version: APP_VERSION,
     type: 'ready',
+    ...(input.firstConnectionOnly ? { first_connection_only: true } : {}),
     request_id: input.requestId,
     channel_nonce: input.channelNonce,
     boot_id: input.bootId ?? 'boot-1',

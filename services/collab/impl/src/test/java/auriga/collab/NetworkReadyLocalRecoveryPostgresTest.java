@@ -455,6 +455,34 @@ class NetworkReadyLocalRecoveryPostgresTest {
   }
 
   @Test
+  void firstConnectionOnlyAllowsAnUnusedNodeAndExactReplayWithoutTakeover() {
+    var f = fresh();
+    f.ready().put("first_connection_only", true);
+    assertEquals("ready", ready(f).path("status").asString());
+    assertEquals("1", ready(f).path("epoch").asString());
+    var next = reconnect(f);
+    var before = row(f);
+    assertThrows(AurigaException.class, () -> ready(next));
+    assertEquals(before, row(f));
+    next.ready().remove("first_connection_only");
+    assertEquals("2", ready(next).path("epoch").asString());
+  }
+
+  @Test
+  void emptyCloudProbeCannotQuarantineOrFenceAnExistingRegistration() {
+    var f = typed();
+    var original = f.ready().deepCopy();
+    var before = row(f);
+    f.ready()
+        .put("first_connection_only", true)
+        .put("local_high_water", "0")
+        .put("registration_revision", "0");
+    assertThrows(AurigaException.class, () -> ready(f));
+    assertEquals(before, row(f));
+    assertEquals("ready", ready(new Fixture(f.c(), original)).path("status").asString());
+  }
+
+  @Test
   void lowHighwaterOrRevisionIsIdentityRollback() {
     for (String field : List.of("local_high_water", "registration_revision")) {
       var f = typed();

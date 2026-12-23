@@ -11,6 +11,13 @@ const cloudStages = new Map([
   ['identity_prepare', 'configuration'],
   ['register_http', 'registration'],
   ['trust_refresh', 'trust'],
+  ['bootstrap_controls_http', 'controls'],
+  ['bootstrap_controls_validate', 'controls'],
+  ['keys_http', 'keys'],
+  ['keys_validate', 'keys'],
+  ['keys_announcement_http', 'announcement'],
+  ['keys_announcement_validate', 'announcement'],
+  ['trust_open', 'trust'],
   ['trust_load', 'trust'],
   ['ticket_http', 'ticket'],
   ['wss_connect', 'transport'],
@@ -98,7 +105,8 @@ export function createNetworkLifecycle(options) {
         if (event.event === 'ready') cloudIssue = '';
         if (event.event === 'failure') {
           const { phase: stage, code, http_status: status } = event;
-          if (code === 'ledger_missing') cloudIssue = 'ledger_missing';
+          if (code === 'ledger_missing' || code === 'ledger_locked')
+            cloudIssue = code;
           else if (status === 401 || status === 403) cloudIssue = 'denied';
           else cloudIssue = cloudStages.get(stage) ?? '';
         }
@@ -111,6 +119,11 @@ export function createNetworkLifecycle(options) {
         const diagnostics = createAttemptDiagnostics({
           emit,
           valid,
+          onCloudReady: cloud
+            ? () => {
+                cloudIssue = '';
+              }
+            : undefined,
           attempt,
           generation: expected,
           signal: abort.signal,

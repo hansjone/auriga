@@ -1,3 +1,4 @@
+import { bindCloudProbe } from './cloud-initialization.js';
 import { createHash } from 'node:crypto';
 import { Agent, request } from 'node:http';
 import { createConnection } from 'node:net';
@@ -240,7 +241,10 @@ export function createCloudNetworkProvider(config) {
   const { socketPath, tenantId, deviceId, loadInstallation } = config;
   return {
     kind: /** @type {const} */ ('device-connection'),
-    async prepare(/** @type {{signal:AbortSignal}} */ { signal }) {
+    async prepare(
+      /** @type {Parameters<import('./runtime-types.js').DeviceNetworkProvider['prepare']>[0]} */
+      { signal, diagnostics },
+    ) {
       const cfgRes = await socketRequest(
         socketPath,
         'GET',
@@ -269,20 +273,29 @@ export function createCloudNetworkProvider(config) {
       );
       signal.throwIfAborted();
       let registeredNode = '';
-      /**
-       * @param {string} path
-       * @param {AbortSignal} [sig]
-       */
-      const readSignedWire = async (path, sig) => {
-        const res = await socketRequest(
-          socketPath,
-          'GET',
-          path,
-          undefined,
-          sig,
-        );
-        if (res.status !== 200) throw httpFailure(res.status, res.body);
-        return parseStrictJson(res.body);
+      // Attach a fixed stage to the original error. The connection runtime
+      // owns cancellation and decides whether the failure is still current.
+      /** @param {string} stage @param {string} path @param {AbortSignal} sig
+       * @param {(wire:any)=>Promise<unknown>} install */
+      const readSignedWire = async (stage, path, sig, install) => {
+        const read = async () => {
+          const res = await socketRequest(
+            socketPath,
+            'GET',
+            path,
+            undefined,
+            sig,
+          );
+          if (res.status !== 200) throw httpFailure(res.status, res.body);
+          return res.body;
+        };
+        const bytes = diagnostics
+          ? await diagnostics.scope(stage + '_http').deferred(read)
+          : await read();
+        const validate = () => install(parseStrictJson(bytes));
+        if (diagnostics)
+          await diagnostics.scope(stage + '_validate').deferred(validate);
+        else await validate();
       };
       return {
         kind: /** @type {const} */ ('device-connection'),
@@ -322,14 +335,17 @@ export function createCloudNetworkProvider(config) {
           )
             throw new Error('cloud network registration mismatch');
           registeredNode = reg.node;
-          return {
+          const registration = Object.freeze({
             tenant: tenantId,
             realm: reg.realm,
             node: reg.node,
             device: deviceId,
             systemAddress: reg.systemAddress,
             created: reg.created === true,
-          };
+          });
+          if (reg.created === false && res.status === 200)
+            bindCloudProbe(registration);
+          return registration;
         },
         async getTicket(/** @type {AbortSignal} */ sig) {
           if (!registeredNode)
@@ -372,20 +388,23 @@ export function createCloudNetworkProvider(config) {
           /** @type {any} */ trust,
           /** @type {AbortSignal} */ sig,
         ) {
-          await trust.installControl(
-            await readSignedWire(
-              '/api/collab/v2/network/bootstrap/controls',
-              sig,
-            ),
+          await readSignedWire(
+            'bootstrap_controls',
+            '/api/collab/v2/network/bootstrap/controls',
+            sig,
+            (wire) => trust.installControl(wire),
           );
-          await trust.update(
-            await readSignedWire('/api/collab/v2/network/keys', sig),
+          await readSignedWire(
+            'keys',
+            '/api/collab/v2/network/keys',
+            sig,
+            (wire) => trust.update(wire),
           );
-          await trust.announce(
-            await readSignedWire(
-              '/api/collab/v2/network/keys/announcement',
-              sig,
-            ),
+          await readSignedWire(
+            'keys_announcement',
+            '/api/collab/v2/network/keys/announcement',
+            sig,
+            (wire) => trust.announce(wire),
           );
           trust.assertUsable();
         },

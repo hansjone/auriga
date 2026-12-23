@@ -1,3 +1,5 @@
+import { isCloudProbe } from '../cloud-initialization.js';
+import { consumeFirstAssociation } from '../session/bootstrap-ready.js';
 import { pendingSystemInitialization } from '../system-initialization.js';
 /* global structuredClone */
 import { randomBytes, createHash } from 'node:crypto';
@@ -327,7 +329,8 @@ export async function loadConnectionLedger(handle, registration) {
     if (state.identityConflict) throw invalid();
   } else if (
     registration.created !== true &&
-    !pendingSystemInitialization(registration)
+    !pendingSystemInitialization(registration) &&
+    !isCloudProbe(registration)
   )
     throw diagnosticReason(invalid(), 'ledger_missing');
   return {
@@ -350,7 +353,8 @@ export async function loadConnectionLedger(handle, registration) {
         state ||
         loaded !== undefined ||
         (registration.created !== true &&
-          !pendingSystemInitialization(registration)) ||
+          !pendingSystemInitialization(registration) &&
+          !consumeFirstAssociation(registration, identity, producerEpoch)) ||
         !identityValid(identity)
       )
         throw invalid();

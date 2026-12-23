@@ -5,6 +5,31 @@
  */
 import { createSettingsIcons } from './icons.js';
 
+// Both cloud surfaces use the same closed set. Never render a server error.
+const networkIssueLabels = new Map([
+  ['ledger_locked', ['账本被占用', 'Ledger in use']],
+  ['ledger_missing', ['缺少原账本', 'Original ledger missing']],
+  ['denied', ['授权失败', 'Access denied']],
+  ['configuration', ['配置不可用', 'Configuration unavailable']],
+  ['registration', ['节点注册失败', 'Registration failed']],
+  ['trust', ['信任材料不可用', 'Trust data unavailable']],
+  ['controls', ['信任控制信息不可用', 'Trust controls unavailable']],
+  ['keys', ['密钥集不可用', 'Key set unavailable']],
+  ['announcement', ['密钥公告不可用', 'Key announcement unavailable']],
+  ['ticket', ['连接票据不可用', 'Ticket unavailable']],
+  ['transport', ['连接失败', 'Connection failed']],
+  ['handshake', ['握手失败', 'Handshake failed']],
+]);
+export function cloudNetworkIssueLabel(shell, locale) {
+  if (!shell?.cloudWorker || shell.statusStale || shell.network?.connected)
+    return '';
+  return (
+    networkIssueLabels.get(shell.network?.cloudIssue)?.[
+      locale?.startsWith('zh') ? 0 : 1
+    ] ?? ''
+  );
+}
+
 const platformLabels = {
   automaticPlatformLink: [
     '正在自动连接平台…',

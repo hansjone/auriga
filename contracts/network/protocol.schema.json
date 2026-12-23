@@ -173,6 +173,10 @@
         "boot_id": {
           "$ref": "#/$defs/Id"
         },
+        "first_connection_only": {
+          "description": "仅在该节点从未建立连接时允许首次握手；禁止接管既有连接或重置登记进度。",
+          "const": true
+        },
         "features": {
           "$ref": "#/$defs/Features"
         },

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import {
+  cloudNetworkIssueLabel,
   platformConnectionView,
   platformConnectionLabel,
 } from '../settings/ui.js';
@@ -341,7 +342,12 @@ export function createOverviewUI(React) {
     );
   }
 
-  return { OverviewPage, platformConnectionView, platformConnectionLabel };
+  return {
+    OverviewPage,
+    platformConnectionView,
+    platformConnectionLabel,
+    cloudNetworkIssueLabel,
+  };
 }
 
 /** Five original SVG compositions. Gradients are scoped to each mounted carousel. */

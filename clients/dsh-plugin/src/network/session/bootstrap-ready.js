@@ -10,6 +10,23 @@ import {
 import { SessionError } from './errors.js';
 import { verifyEnvelopeWithRefresh } from '../trust/verifier.js';
 import { createReadyRetry, readyRetryError } from './ready-retry.js';
+import { isCloudProbe } from '../cloud-initialization.js';
+import { diagnosticReason } from '../diagnostics.js';
+
+// The verified response authorizes exactly one commit, with its own identity.
+/** @type {WeakMap<object,{identity:object,producerEpoch:string|undefined}>} */
+const firstAssociations = new WeakMap();
+
+/** @param {object} registration @param {object} identity @param {string|undefined} producerEpoch */
+export function consumeFirstAssociation(registration, identity, producerEpoch) {
+  const proof = firstAssociations.get(registration);
+  firstAssociations.delete(registration);
+  return (
+    !!proof &&
+    proof.identity === identity &&
+    proof.producerEpoch === producerEpoch
+  );
+}
 
 /** @type {WeakMap<object, symbol>} */
 const attempts = new WeakMap();
@@ -48,7 +65,8 @@ export async function bootstrapReady({
     BigInt(v) <= 18446744073709551615n;
   if (
     (candidateRegistration.created !== true &&
-      !pendingSystemInitialization(registration)) ||
+      !pendingSystemInitialization(registration) &&
+      !isCloudProbe(registration)) ||
     !positive(candidateRegistration.realm) ||
     !positive(candidateRegistration.node) ||
     ![candidateRegistration.tenant, candidateRegistration.device].every(
@@ -99,6 +117,7 @@ export async function bootstrapReady({
         reject(error);
       }
       const payload = encodeReady({
+        firstConnectionOnly: isCloudProbe(registration),
         requestId,
         channelNonce,
         bootId,
@@ -189,6 +208,11 @@ export async function bootstrapReady({
             now,
           });
           current();
+          if (isCloudProbe(registration) && result.epoch !== '1')
+            throw diagnosticReason(
+              new SessionError('ready_failed', 'original ledger required'),
+              'ledger_missing',
+            );
           assertReadyResult(result, context);
           const identity = {
             tenant: candidateRegistration.tenant,
@@ -218,6 +242,26 @@ export async function bootstrapReady({
       }
     });
     current();
+    if (isCloudProbe(registration)) {
+      // Collab increments connection_epoch on each new ingress. Pending
+      // inbound mail (head_seq) is allowed, prior consumption is not.
+      const r = output.readyResult;
+      if (
+        r.committed_cursor !== '0' ||
+        r.retention_low_seq !== '0' ||
+        r.local_high_water !== '0' ||
+        r.registration_revision !== '0' ||
+        r.seen_checkpoint !== null
+      )
+        throw diagnosticReason(
+          new SessionError('ready_failed', 'original ledger required'),
+          'ledger_missing',
+        );
+      firstAssociations.set(registration, {
+        identity: output.identity,
+        producerEpoch: r.producer_epoch,
+      });
+    }
     return output;
   } finally {
     active = false;
