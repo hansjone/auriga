@@ -191,7 +191,8 @@ class CatalogWorkflowTest {
               public boolean allowed(
                   UUID tenant, String account, String device, String permission) {
                 return tenant.equals(TENANT)
-                    && (account.equals(GENERAL.toString()) || account.equals(AUTHOR.toString())
+                    && (account.equals(GENERAL.toString())
+                        || account.equals(AUTHOR.toString())
                         || account.equals(PUBLISHER.toString()))
                     && desktops.contains(device)
                     && permission.equals(ResourceAccess.READ);
@@ -501,7 +502,9 @@ class CatalogWorkflowTest {
               CommonErrors.FORBIDDEN, () -> catalog.governanceVersion(reviewer, u.pkg, u.version));
           ordinaryAuthors.remove(GENERAL);
           var reviewId =
-              uuid(catalog.submit(author, u.pkg, u.version, reason(), key(), etag(u.value)), "reviewId");
+              uuid(
+                  catalog.submit(author, u.pkg, u.version, reason(), key(), etag(u.value)),
+                  "reviewId");
           var group = UUID.randomUUID();
           groups.put(AUTHOR, Set.of(group));
           groups.put(PUBLISHER, Set.of(group));
@@ -584,8 +587,7 @@ class CatalogWorkflowTest {
               () -> {
                 assertTrue(acl.policy(manager, u.pkg).path("requiresRead").asBoolean());
                 assertError(
-                    CommonErrors.NOT_FOUND,
-                    () -> catalog.detail(user, u.pkg, u.version, false));
+                    CommonErrors.NOT_FOUND, () -> catalog.detail(user, u.pkg, u.version, false));
                 assertError(
                     CommonErrors.NOT_FOUND,
                     () -> catalog.download(user, u.pkg, u.version, null, false));
@@ -609,7 +611,8 @@ class CatalogWorkflowTest {
           save.get();
           denied.run();
           withoutRead.remove(GENERAL);
-          var reader = catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+          var reader =
+              catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
           assertNotNull(catalog.detail(reader, u.pkg, u.version, false));
           return null;
         });
