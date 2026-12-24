@@ -1,3 +1,5 @@
+import GroupPicker from '../src/admin/ui/GroupPicker.vue';
+import { orgAdminApi } from '../src/admin/orgApi';
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createAurigaI18n, ApiError } from '@auriga/shared';
@@ -28,7 +30,7 @@ afterEach(() => {
   views.splice(0).forEach((v) => v.unmount());
   vi.restoreAllMocks();
 });
-function setup(disabled = false) {
+function setup(disabled = false, permissions: string[] = []) {
   vi.spyOn(api, 'assignments').mockResolvedValue({ items: [rule] });
   const view = mount(Assignments, {
     props: {
@@ -37,7 +39,7 @@ function setup(disabled = false) {
       member: {
         member: { id: 'publisher' },
         tenant: { id: 'tenant' },
-        permissions: ['resource.distributions.manage'],
+        permissions: ['resource.distributions.manage', ...permissions],
       } as never,
     },
     global: {
@@ -150,4 +152,256 @@ it('uses the exact rule revision to remove, preserves retry fingerprint, then re
   expect(remove.mock.calls[0]!.slice(0, 2)).toEqual(['rule', '"4"']);
   expect(remove.mock.calls[0]).toEqual(remove.mock.calls[1]);
   expect(view.text()).toContain('数据已变化');
+});
+
+async function pickScope(
+  scope: string,
+  permissions = ['org.members.read', 'org.groups.read'],
+) {
+  vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { id: 'p', tenantId: 'tenant', kind: 'plugin' } as never,
+    etag: '"1"',
+  });
+  vi.spyOn(api, 'version').mockResolvedValue({
+    data: {
+      id: 'v',
+      kind: 'plugin',
+      packageId: 'p',
+      state: 'published',
+      version: identity.version,
+      digest: identity.manifestDigest,
+    } as never,
+    etag: '"1"',
+  });
+  vi.spyOn(api, 'versions').mockResolvedValue({ items: [] });
+  const view = setup(false, permissions);
+  await flushPromises();
+  await view.get('[data-testid="assignment-create"]').trigger('click');
+  await flushPromises();
+  await view.get('[data-testid="assignment-package"]').setValue('p');
+  await view.get('[data-testid="assignment-version"]').setValue('v');
+  await view.get('[data-testid="assignment-scope"]').setValue(scope);
+  await flushPromises();
+  return view;
+}
+it('assigns one member beyond the first 50 using the returned cursor', async () => {
+  const people = Array.from({ length: 61 }, (_, i) => ({
+    id: String(i + 1),
+    displayName: 'Person ' + (i + 1),
+    email: 'p' + (i + 1) + '@example.com',
+    status: 'active' as const,
+    memberType: 'member' as const,
+    createdAt: '2026-01-01T00:00:00Z',
+    groupIds: [],
+    roleKeys: [],
+  }));
+  const list = vi
+    .spyOn(orgAdminApi, 'members')
+    .mockImplementation(async (cursor, limit = 20) => {
+      const start = cursor ? Number(cursor.slice(1)) : 0;
+      return {
+        items: people.slice(start, start + limit),
+        nextCursor:
+          start + limit < people.length ? 'p' + (start + limit) : undefined,
+        total: people.length,
+      };
+    });
+  const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+  const view = await pickScope('member');
+  for (let i = 0; i < 3; i++) {
+    await view
+      .get('.member-picker button[aria-label="下一页"]')
+      .trigger('click');
+    await flushPromises();
+  }
+  expect(list.mock.calls.map((c) => c[0])).toEqual([
+    undefined,
+    'p20',
+    'p40',
+    'p60',
+  ]);
+  expect(view.get('.member-picker').text()).toContain('Person 61');
+  await view.get('.member-picker input[type=radio]').setValue();
+  await view.get('[data-testid="assignment-submit"]').trigger('click');
+  await flushPromises();
+  await view.get('[data-testid="confirm"]').trigger('click');
+  await flushPromises();
+  expect(assign).toHaveBeenCalledWith(
+    { identity, scope: 'member', targetId: '61', installationMode: 'optional' },
+    expect.any(String),
+  );
+});
+it('does not load member or group options without the corresponding read permission', async () => {
+  const list = vi
+    .spyOn(orgAdminApi, 'members')
+    .mockResolvedValue({ items: [] });
+  const groups = vi
+    .spyOn(orgAdminApi, 'groups')
+    .mockResolvedValue({ items: [] });
+  const view = await pickScope('member', []);
+  expect(list).not.toHaveBeenCalled();
+  expect(view.text()).toContain('成员查看权限');
+  await view.get('[data-testid="assignment-scope"]').setValue('group');
+  expect(groups).not.toHaveBeenCalled();
+  expect(view.text()).toContain('分组查看权限');
+  expect(
+    view.get('[data-testid="assignment-submit"]').attributes('disabled'),
+  ).toBeDefined();
+});
+it('selects the exact mapped group by path and drops the target on read revocation', async () => {
+  const parent = {
+    id: 'a',
+    name: 'Parent',
+    source: 'manual' as const,
+    memberCount: 0,
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+  vi.spyOn(orgAdminApi, 'groups').mockResolvedValue({
+    items: [
+      parent,
+      { ...parent, id: 'b', name: 'Child', source: 'mapped', parentId: 'a' },
+    ],
+  });
+  const view = await pickScope('group');
+  const select = view
+    .getComponent(GroupPicker)
+    .getComponent({ name: 'ElSelect' });
+  expect(
+    select.findAllComponents({ name: 'ElOption' }).map((o) => o.props('label')),
+  ).toContain('Parent / Child');
+  select.vm.$emit('update:modelValue', 'b');
+  await flushPromises();
+  expect(
+    (view.get('[data-testid="assignment-target"]').element as HTMLInputElement)
+      .value,
+  ).toBe('b');
+  expect(view.text()).toContain('直接成员');
+  await view.setProps({
+    member: {
+      ...view.props('member')!,
+      permissions: ['resource.distributions.manage'],
+    },
+  });
+  expect(view.text()).not.toContain('Parent / Child');
+  expect(
+    view.get('[data-testid="assignment-submit"]').attributes('disabled'),
+  ).toBeDefined();
+});
+
+it('debounces names, submits email on Enter without creating a rule, and ignores late results after clearing', async () => {
+  let finish!: (page: Awaited<ReturnType<typeof orgAdminApi.members>>) => void;
+  const list = vi
+    .spyOn(orgAdminApi, 'members')
+    .mockResolvedValue({ items: [] });
+  const view = await pickScope('member');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const search = view.get('.member-picker input[aria-label="搜索成员"]');
+    await search.setValue('A');
+    await search.setValue('Alice');
+    expect(list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(list).toHaveBeenLastCalledWith(undefined, 20, 'Alice');
+    list.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await search.setValue(' a+b@example.com ');
+    await search.trigger('keydown.enter');
+    expect(list).toHaveBeenLastCalledWith(undefined, 20, 'a+b@example.com');
+    await search.setValue('');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(list).toHaveBeenCalledTimes(4);
+    expect(list).toHaveBeenLastCalledWith(undefined, 20, undefined);
+    finish({
+      items: [
+        {
+          id: 'late',
+          displayName: 'Stale',
+          memberType: 'member',
+          status: 'active',
+          groupIds: [],
+          roleKeys: [],
+          createdAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
+    await flushPromises();
+    expect(view.text()).not.toContain('Stale');
+    expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('restores selected group paths after a failed load and only emits explicitly selected groups', async () => {
+  const root = {
+    id: 'root',
+    name: 'Root',
+    source: 'manual' as const,
+    memberCount: 2,
+    createdAt: '2026-01-01T00:00:00Z',
+  };
+  vi.spyOn(orgAdminApi, 'groups')
+    .mockRejectedValueOnce(new Error('Network'))
+    .mockResolvedValue({
+      items: [
+        {
+          ...root,
+          id: 'child',
+          name: 'Child',
+          source: 'mapped',
+          parentId: root.id,
+        },
+        root,
+      ],
+    });
+  const picker = mount(GroupPicker, {
+    props: { modelValue: ['child'], multiple: true },
+    global: { plugins: [createAurigaI18n('en')] },
+  });
+  views.push(picker);
+  await flushPromises();
+  expect(picker.get('[role=alert]').text()).toContain('Reload options');
+  await picker.get('[role=alert] button').trigger('click');
+  await flushPromises();
+  const select = picker.getComponent({ name: 'ElSelect' });
+  expect(select.props('modelValue')).toEqual(['child']);
+  expect(select.text()).toContain('Root / Child');
+  expect(picker.text()).toContain('Only direct members');
+  select.vm.$emit('update:modelValue', ['root']);
+  expect(picker.emitted('update:modelValue')).toEqual([[['root']]]);
+});
+it('clears an unconfirmed member when directory access is revoked', async () => {
+  vi.spyOn(orgAdminApi, 'members').mockResolvedValue({
+    items: [
+      {
+        id: 'alice',
+        displayName: 'Alice',
+        status: 'active',
+        memberType: 'member',
+        roleKeys: [],
+        groupIds: [],
+        createdAt: '2026-01-01T00:00:00Z',
+      },
+    ],
+  });
+  const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+  const view = await pickScope('member');
+  await view.get('.member-picker input[type=radio]').setValue();
+  await view.get('[data-testid="assignment-submit"]').trigger('click');
+  await flushPromises();
+  expect(view.find('[data-testid="confirm"]').exists()).toBe(true);
+  await view.setProps({
+    member: {
+      ...view.props('member')!,
+      permissions: ['resource.distributions.manage'],
+    },
+  });
+  expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+  expect(view.text()).not.toContain('Alice');
+  expect(assign).not.toHaveBeenCalled();
 });
