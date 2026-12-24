@@ -1904,14 +1904,24 @@ export function catalogService(options) {
         result.push({ ...row, localOnly: true });
       return result;
     },
-    /** Attach advisory, exact-offer eligibility without network work for packages
-     * that have no locally admitted market install. Native writes recheck it.
+    /** Attach advisory eligibility for a market row or a trusted compatible
+     * plan. Native writes recheck the selection and live ownership.
      * @param {any} value @param {string} pathname */
     async annotatePluginUpgrades(value, pathname) {
       const [, routePackageId, versions] = pathname.split('/');
       const rows = Array.isArray(value.items) ? value.items : [value];
+      const planned = pathname === 'desktop-plan';
+      if (planned) {
+        for (const row of rows) {
+          row.upgradeAvailable = false;
+          row.upgradeOverwriteConfirm = false;
+          delete row.upgradeFromVersion;
+          delete row.localObservation;
+          delete row.packageName;
+        }
+      }
       if (!options.pluginHost) return;
-      let versionPack;
+      /** @type {any} */ let versionPack;
       if (versions === 'versions' && uuid(routePackageId)) {
         try {
           if (installingPlugins.has(routePackageId)) return;
@@ -1922,27 +1932,49 @@ export function catalogService(options) {
         }
       }
       if (
+        !planned &&
         !versionPack &&
         !rows.some((/** @type {any} */ row) => row?.kind === 'plugin')
       )
         return;
       const snapshot = await options.pluginHost
-        .snapshot?.()
+        .snapshot?.(planned)
         .catch(() => undefined);
       api.check();
       if (!snapshot) return;
-      for (const row of rows) {
+      const annotate = async (/** @type {any} */ row) => {
         try {
           const pack = versions ? versionPack : row;
-          const packageId = pack?.id;
-          const versionId = versions ? row.id : row.defaultVersionId;
+          const packageId = planned ? row.packageId : pack?.id;
+          const versionId = planned
+            ? row.identity?.versionId
+            : versions
+              ? row.id
+              : row.defaultVersionId;
           if (
             !uuid(packageId) ||
             !uuid(versionId) ||
-            !openMarketPackage(pack, packageId) ||
+            (planned
+              ? row.status !== 'ready' || row.identity?.packageId !== packageId
+              : !openMarketPackage(pack, packageId)) ||
             installingPlugins.has(packageId)
           )
-            continue;
+            return;
+          // A compatible plan contains no npm name. Use a local receipt or
+          // known mapping only as a hint to avoid probing uninstalled rows.
+          // The exact candidate manifest and live host still decide eligibility.
+          const receipt =
+            planned && options.home ? upgradeReceipt(packageId) : undefined;
+          if (planned) {
+            const hint =
+              receipt?.market?.name ??
+              receipt?.legacy?.name ??
+              pluginNames.get(packageId);
+            if (
+              hint ? snapshot.lookup(hint, true)?.installed !== true : !receipt
+            )
+              return;
+          }
           const detail =
             versions || pathname !== 'packages'
               ? versions
@@ -1950,7 +1982,14 @@ export function catalogService(options) {
                 : (await api.request(versionPath(packageId, versionId))).value
               : undefined;
           if (detail && !openMarketVersion(detail, packageId, versionId))
-            continue;
+            return;
+          if (
+            planned &&
+            (!detail ||
+              detail.digest !== row.identity.manifestDigest ||
+              detail.version !== row.identity.version)
+          )
+            return;
           // An old install receipt describes the previous payload. Filling in
           // a missing name from it suppresses the panel's manifest lookup and
           // can misidentify a newer release. Let the panel resolve short rows.
@@ -1958,7 +1997,7 @@ export function catalogService(options) {
             detail?.manifest?.plugin?.packageName ??
             row.packageName ??
             row.market?.packageName;
-          if (!marketPluginName(name)) continue;
+          if (!marketPluginName(name)) return;
           row.packageName = name;
           // Installation is a native fact. Provenance only gates the update below.
           const actual = snapshot.lookup(name);
@@ -1985,20 +2024,34 @@ export function catalogService(options) {
             localPluginPlatform,
           );
           const version = detail?.version ?? row.market?.version;
-          if (typeof version !== 'string') continue;
+          if (typeof version !== 'string') return;
           const old = await upgradePrior(
             packageId,
             name,
             version,
-            options.home ? upgradeReceipt(packageId) : undefined,
+            planned
+              ? receipt
+              : options.home
+                ? upgradeReceipt(packageId)
+                : undefined,
             pathname !== 'packages' && !Array.isArray(value.items),
             snapshot.lookup(name, true) ?? { state: 'unknown' },
           );
+          if (planned) {
+            const { value: current } = await api.request(
+              catalogBase + packageId,
+            );
+            if (
+              !openMarketPackage(current, packageId) ||
+              installingPlugins.has(packageId)
+            )
+              return;
+          }
           row.packageName = name;
           row.upgradeAvailable = true;
           row.upgradeFromVersion = old.version;
           if (old.overwrite) row.upgradeOverwriteConfirm = true;
-          else delete row.upgradeOverwriteConfirm;
+          else if (!planned) delete row.upgradeOverwriteConfirm;
           row.localObservation = {
             state: 'installed',
             installed: true,
@@ -2009,6 +2062,16 @@ export function catalogService(options) {
         } catch {
           /* Unavailable scope/provenance/inventory is not eligibility. */
         }
+      };
+      // A plan contains immutable identities only. Fetch exact candidate
+      // details with bounded concurrency and share one fresh host snapshot.
+      if (planned) {
+        for (let i = 0; i < rows.length; i += 4) {
+          api.check();
+          await Promise.all(rows.slice(i, i + 4).map(annotate));
+        }
+      } else {
+        for (const row of rows) await annotate(row);
       }
       api.check();
     },
