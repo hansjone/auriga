@@ -252,7 +252,12 @@ export function createCloudNetworkProvider(config) {
         undefined,
         signal,
       );
-      if (cfgRes.status !== 200) throw httpFailure(cfgRes.status, cfgRes.body);
+      if (cfgRes.status !== 200) {
+        const error = httpFailure(cfgRes.status, cfgRes.body);
+        if (error.status === 503 && error.code === 'cloud.grant_pending')
+          Object.assign(error, { grantPending: true });
+        throw error;
+      }
       const body = parseStrictJson(cfgRes.body);
       if (
         body?.schemaVersion !== 1 ||

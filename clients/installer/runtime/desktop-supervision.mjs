@@ -51,7 +51,9 @@ export async function superviseDsh({
       : delay(1000),
   now = () => Math.floor(uptime() * 1000),
   stopRequested = () => false,
-  graceMs = 5000,
+  updatePending = () => false,
+  onStopTimeout = () => {},
+  graceMs,
 }) {
   for (;;) {
     // An exit requested by the owner (tray) is a clean application exit.
@@ -118,12 +120,24 @@ export async function superviseDsh({
     let forced = false;
     if (!ended && stopRequested()) {
       tree.refresh();
-      if (requestStop(child))
-        await Promise.race([exited, delay(graceMs, undefined, { ref: false })]);
+      const windowMs = graceMs ?? (updatePending() ? 20000 : 5000);
+      const started = performance.now();
+      const sent = requestStop(child);
+      // IPC can disconnect while the worker is already shutting down.
+      await Promise.race([exited, delay(windowMs, undefined, { ref: false })]);
+      const elapsed = Math.round(performance.now() - started);
+      console.error(
+        'DSH 停止请求 ipc=%s wait_ms=%d grace_ms=%d',
+        sent,
+        elapsed,
+        windowMs,
+      );
       if (!ended) {
         forced = true;
+        onStopTimeout();
         console.error('DSH 未在正常停止窗口内退出，正在清理剩余进程。');
         await tree.stopTree();
+        console.error('DSH 进程树清理完成。');
       }
     }
     const result = await exited;

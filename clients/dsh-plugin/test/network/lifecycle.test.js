@@ -925,3 +925,45 @@ test('cloud reports current failure across reconnects while logs stay deduplicat
   failure('ledger_restore', 'ledger_missing');
   assert.equal(lifecycle.status.cloudIssue, undefined);
 });
+
+test('cloud waits quietly for a grant, then reports a real 503', async (t) => {
+  const previous = process.env.AURIGA_CLOUD_CHANNEL;
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'linux' });
+  process.env.AURIGA_CLOUD_CHANNEL = 'test';
+  const logs = [];
+  let attempts = 0;
+  let pending = true;
+  const lifecycle = createNetworkLifecycle({
+    directory: 'unused',
+    ctx: { logger: { warn: (line) => logs.push(line) } },
+    getAccess: async () => '',
+    authorizeLocal: async () => false,
+    backoff: { baseMs: 5, maxMs: 10 },
+    defaultProvider: {
+      kind: 'device-connection',
+      async prepare() {
+        attempts++;
+        throw Object.assign(new Error('private socket'), {
+          status: 503,
+          grantPending: pending,
+        });
+      },
+    },
+  });
+  t.after(async () => {
+    Object.defineProperty(process, 'platform', platform);
+    if (previous === undefined) delete process.env.AURIGA_CLOUD_CHANNEL;
+    else process.env.AURIGA_CLOUD_CHANNEL = previous;
+    await lifecycle.close();
+  });
+  lifecycle.login();
+  await until(() => attempts >= 3);
+  assert.equal(lifecycle.status.cloudIssue, 'grant_pending');
+  assert.equal(lifecycle.status.connected, false);
+  assert.equal(logs.length, 0);
+  pending = false;
+  await until(() => lifecycle.status.cloudIssue === 'configuration');
+  assert.equal(logs.length, 1);
+  assert.doesNotMatch(JSON.stringify(logs), /private socket/);
+});

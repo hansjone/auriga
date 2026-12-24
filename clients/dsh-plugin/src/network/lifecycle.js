@@ -1,3 +1,4 @@
+import { logEvent } from '../observability/index.js';
 import { performance } from 'node:perf_hooks';
 import { openNetworkRuntime, isRevocationError } from './runtime.js';
 import { networkIsolation } from './isolation.js';
@@ -158,6 +159,7 @@ export function createNetworkLifecycle(options) {
               : {}),
           });
           if (!valid()) return;
+          if (cloudIssue === 'grant_pending') cloudIssue = '';
           const input = {
             diagnostics,
             directory: options.directory,
@@ -237,7 +239,16 @@ export function createNetworkLifecycle(options) {
         } catch (error) {
           abort.signal.removeEventListener('abort', notifyClosed);
           if (!valid()) return;
-          failure.fail(error);
+          const cause = /** @type {any} */ (error);
+          const waiting =
+            cloud &&
+            currentProvider.kind === 'device-connection' &&
+            cause?.grantPending === true;
+          if (waiting) {
+            if (cloudIssue !== 'grant_pending')
+              logEvent('INFO', 'Cloud network waiting for access grant', {});
+            cloudIssue = 'grant_pending';
+          } else failure.fail(error);
           await stop(candidate);
           attemptController.abort();
           if (!valid()) return;
@@ -252,7 +263,7 @@ export function createNetworkLifecycle(options) {
             return;
           }
           runtime = undefined;
-          phase = 'unavailable';
+          phase = waiting ? 'connecting' : 'unavailable';
           if (
             /** @type {any} */ (error)?.status === 403 ||
             /** @type {any} */ (error)?.code === 'common.forbidden'

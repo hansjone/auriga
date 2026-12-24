@@ -394,6 +394,7 @@ test('supervisor: an owner stop request ends DSH and returns a clean exit', asyn
 test('an unresponsive DSH is force-cleaned only after the grace window and reports failure', async (t) => {
   let child,
     requested = false,
+    timedOut = false,
     stopStarted;
   t.after(() => child?.kill());
   const running = superviseDsh({
@@ -401,6 +402,7 @@ test('an unresponsive DSH is force-cleaned only after the grace window and repor
       attach() {},
       refresh() {},
       async stopTree() {
+        assert.equal(timedOut, true);
         assert.ok(performance.now() - stopStarted >= 100);
         const done = once(child, 'exit');
         child.kill();
@@ -412,6 +414,9 @@ test('an unresponsive DSH is force-cleaned only after the grace window and repor
     notify() {},
     poll: () => delay(10),
     graceMs: 150,
+    onStopTimeout: () => {
+      timedOut = true;
+    },
     stopRequested: () => requested,
     start() {
       child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
@@ -729,3 +734,64 @@ test(
     await done;
   },
 );
+
+test('approved update allows disposal beyond the ordinary five seconds', async (t) => {
+  let requested = false;
+  const child = spawn(
+    process.execPath,
+    [
+      '-e',
+      "process.on('message', () => setTimeout(() => process.exit(0), 5300)); process.send('ready');",
+    ],
+    { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
+  );
+  t.after(() => child.kill());
+  const ready = once(child, 'message');
+  const status = await superviseDsh({
+    start: () => child,
+    tree: {
+      attach() {},
+      refresh() {},
+      async stopTree() {
+        assert.equal(child.exitCode, 0);
+      },
+    },
+    session: { child() {} },
+    poll: async () => {
+      await ready;
+      requested = true;
+    },
+    stopRequested: () => requested,
+    updatePending: () => true,
+    onStopTimeout: () => assert.fail('premature cleanup'),
+  });
+  assert.equal(status, 0);
+});
+
+test('forced cleanup cannot authorize installation even with exit code zero', async (t) => {
+  const keepAlive = setTimeout(() => assert.fail('stop hung'), 2000);
+  t.after(() => clearTimeout(keepAlive));
+  let requested = false;
+  const child = Object.assign(new EventEmitter(), {
+    pid: 42,
+    connected: false,
+  });
+  const status = await superviseDsh({
+    start: () => child,
+    tree: {
+      attach() {},
+      refresh() {},
+      async stopTree() {
+        child.emit('exit', 0);
+      },
+    },
+    session: { child() {} },
+    poll: async () => {
+      requested = true;
+    },
+    stopRequested: () => requested,
+    updatePending: () => true,
+    graceMs: 10,
+  });
+  assert.equal(status, 1);
+});

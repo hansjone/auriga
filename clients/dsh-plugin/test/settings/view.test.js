@@ -224,6 +224,7 @@ async function checkReceive(t, cloud) {
 
 for (const [cloudIssue, expected] of [
   ['ledger_missing', '缺少原账本'],
+  ['grant_pending', '等待访问授权'],
   ['ledger_locked', '账本被占用'],
   ['controls', '信任控制信息不可用'],
   ['keys', '密钥集不可用'],

@@ -13,8 +13,27 @@ export function networkRelay(worker, path, fail) {
   const server = createServer({ pauseOnConnect: true }, (client) => {
     client.on('error', () => client.destroy());
     const grant = worker.grant;
-    if (!grant?.active || !grant.ready || !grant.network || clients.size >= 8)
-      return client.destroy();
+    if (clients.size >= 8) return client.destroy();
+    if (!grant?.active || !grant.ready) {
+      // Reply locally before opening any reverse stream. Bound even a peer
+      // that never closes its write side.
+      clients.add(client);
+      const deadline = setTimeout(() => client.destroy(), 2000);
+      client.once('close', () => {
+        clearTimeout(deadline);
+        clients.delete(client);
+      });
+      client.resume();
+      const body = '{"code":"cloud.grant_pending"}';
+      return client.end(
+        'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n' +
+          'Content-Length: ' +
+          Buffer.byteLength(body) +
+          '\r\n\r\n' +
+          body,
+      );
+    }
+    if (!grant.network) return client.destroy();
     const nonce = randomBytes(32).toString('hex');
     clients.add(client);
     grant.networkStreams.add(client);

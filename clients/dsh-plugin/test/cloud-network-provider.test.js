@@ -324,3 +324,32 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test(
+  'private relay signals pending only before grant readiness',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const { networkRelay } =
+      await import('../../../deploy/compose/real-dsh/cloud/network.mjs');
+    const dir = mkdtempSync(join(tmpdir(), 'aur-grant-'));
+    const socketPath = join(dir, 'network.sock');
+    const worker = {};
+    const relay = networkRelay(worker, socketPath, assert.fail);
+    t.after(() => {
+      relay.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    await relay.listen();
+    const provider = createCloudNetworkProvider({
+      ...cloudNetworkConfig(validEnv(), 'linux'),
+      socketPath,
+    });
+    const prepare = () =>
+      provider.prepare({ signal: new AbortController().signal });
+    await assert.rejects(prepare, { status: 503, grantPending: true });
+    worker.grant = { active: true, ready: false };
+    await assert.rejects(prepare, { status: 503, grantPending: true });
+    worker.grant.ready = true;
+    await assert.rejects(prepare, (error) => !error.grantPending);
+  },
+);

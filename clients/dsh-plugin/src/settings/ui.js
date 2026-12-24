@@ -7,6 +7,7 @@ import { createSettingsIcons } from './icons.js';
 
 // Both cloud surfaces use the same closed set. Never render a server error.
 const networkIssueLabels = new Map([
+  ['grant_pending', ['等待访问授权', 'Waiting for access grant']],
   ['ledger_locked', ['账本被占用', 'Ledger in use']],
   ['ledger_missing', ['缺少原账本', 'Original ledger missing']],
   ['denied', ['授权失败', 'Access denied']],

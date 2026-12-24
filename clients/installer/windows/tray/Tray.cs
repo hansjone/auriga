@@ -537,6 +537,7 @@ sealed class TrayApp : ApplicationContext
     string downloadDetail = "正在下载更新包…";
     int downloadPercent = -1;
     long lastUpdateActivityTicks;
+    bool dshStopTimedOut;
     volatile bool updateApplying;
     bool openWhenReady, exiting, restarting, busy, restartRequired, updateEnabled = true, versionSyncing;
     DateTime nextSyncAttemptUtc = DateTime.MinValue;
@@ -1044,6 +1045,8 @@ sealed class TrayApp : ApplicationContext
         }
         if (kind == "dsh")
         {
+            if (Desktop.Str(e, "state") == "stop-timeout")
+                dshStopTimedOut = true;
             if (Desktop.Str(e, "state") == "stopped")
             {
                 Interlocked.Exchange(ref lastUpdateActivityTicks, DateTime.UtcNow.Ticks);
@@ -1591,6 +1594,7 @@ sealed class TrayApp : ApplicationContext
             return;
         }
         CloseDownloadProgress();
+        dshStopTimedOut = false;
         restarting = true; busy = true; UpdateMenu();
         string before = Desktop.Current(root);
         ShowOrUpdateProgress("正在准备安装更新，请稍候…");
@@ -1722,7 +1726,9 @@ sealed class TrayApp : ApplicationContext
                             string failStage = Desktop.Str(failObj, "stage") ?? Desktop.Str(updateObj, "stage") ?? "apply";
                             string failCode = Desktop.Str(failObj, "code") ?? (stopped ? "updateFailed" : "timeout");
                             string logsDir = Desktop.Str(info, "logs") ?? root;
-                            string reason = stopped
+                            string reason = !stopped && dshStopTimedOut
+                                ? "DSH 停止超时，本次安装已中止。请从托盘再次选择“重启以完成更新”。\n日志目录：" + logsDir
+                                : stopped
                                 ? "更新安装失败，已保留原版本。\n错误：" + failCode + " / " + failStage + "\n日志目录：" + logsDir
                                 : "更新或停止 Auriga 超时（或更新程序未能启动），本次未完成更新。\n错误：" + failCode + " / " + failStage + "\n日志目录：" + logsDir;
                             MessageBox.Show(reason, Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
