@@ -2119,9 +2119,7 @@
       "properties": {
         "accepted": {
           "type": "boolean",
-          "enum": [
-            true
-          ]
+          "const": true
         }
       },
       "required": [

@@ -2340,7 +2340,7 @@ export default {
       },
       UnifiedDesktopResultsReceipt: {
         type: 'object',
-        properties: { accepted: { type: 'boolean', enum: [true] } },
+        properties: { accepted: { type: 'boolean', const: true } },
         required: ['accepted'],
         additionalProperties: false,
       },
