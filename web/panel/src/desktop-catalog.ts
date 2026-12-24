@@ -19,6 +19,7 @@ import {
   approvalAccess,
   canInstallVersion,
   canReadPackage,
+  canRequest,
   installVersionId,
   needsDesktopPlan,
 } from './install-access';
@@ -2245,7 +2246,6 @@ export class DesktopCatalog {
 
   async requestInstall(pack: SkillPackage, reason: string, key: string) {
     const { id: packageId, desktopPlan, kind } = pack;
-    const state = pack.installAccess?.state;
     reason = reason.trim();
     if (
       this.scope.portal ||
@@ -2253,7 +2253,7 @@ export class DesktopCatalog {
       !sameCatalogValue(pack, this.#currentPackage(packageId)) ||
       desktopPlan === 'unavailable' ||
       kind === 'tool' ||
-      (state !== 'requestable' && state !== 'rejected') ||
+      !canRequest(pack) ||
       !reason
     )
       throw new Error('unavailable');

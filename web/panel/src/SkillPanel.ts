@@ -4,6 +4,7 @@ import { type ResourceTagOptions } from '../../shared/src/resource-metadata';
 import {
   canInstallVersion,
   canReadPackage,
+  canRequest,
   installVersionId,
   plannedTarget,
 } from './install-access';
@@ -59,6 +60,7 @@ import {
   type MarketListQuery,
 } from './desktop-catalog';
 import type {
+  LocalObservation,
   LocalResource,
   PanelContext,
   SkillPackage as Package,
@@ -1542,7 +1544,7 @@ export class SkillPanel {
     confirmation?: string,
     key: string = crypto.randomUUID(),
     kind: 'plugin' | 'skill' = this.kind,
-    upgrade = false,
+    upgrade: boolean | 'overwrite' = false,
   ): Promise<void> | undefined {
     if (this.#pending || this.#actionsBlocked) return;
     const pack = this.#packages.find((item) => item.id === packageId);
@@ -1563,7 +1565,8 @@ export class SkillPanel {
           ? version.state !== 'published'
           : versionId !== installVersionId(pack)) ||
         (upgrade
-          ? !this.#pluginUpgrade(pack, row, versionId, version)
+          ? this.#pluginUpgrade(pack, row, versionId, version)?.overwrite !==
+            (upgrade === 'overwrite')
           : !(
               this.#retryPluginInstall(row, versionId, kind) ||
               (this.#canInstallPlugin(row) &&
@@ -2430,6 +2433,7 @@ export class SkillPanel {
     version?: Version,
   ) {
     const targetVersion = plannedTarget(pack)?.version ?? pack.market?.version;
+    const marketTarget = pack.market && installVersionId(pack) === targetId;
     if (
       pack.kind !== 'plugin' ||
       !canInstallVersion(pack, targetId) ||
@@ -2445,9 +2449,7 @@ export class SkillPanel {
           version.packageId !== pack.id ||
           version.kind !== 'plugin' ||
           version.state !== 'published' ||
-          (installVersionId(pack) === targetId &&
-            !!pack.market &&
-            version.version !== targetVersion))) ||
+          (marketTarget && version.version !== targetVersion))) ||
       (pack.latestVersion?.versionId === targetId &&
         pack.latestVersion.state !== 'published')
     )
@@ -2455,14 +2457,19 @@ export class SkillPanel {
 
     // Only the native catalog may attest to market provenance for this offer.
     // A local/npm name match (even exact) is never evidence of that provenance.
-    const defaultOffer =
-      pack.market &&
-      installVersionId(pack) === targetId &&
-      (!version || version.version === targetVersion)
-        ? pack
-        : undefined;
+    // Only old hosts selecting the same default may reuse its market offer.
+    const plan = pack.desktopPlan;
     const offer =
-      defaultOffer?.upgradeAvailable === true ? defaultOffer : version;
+      plan &&
+      plan !== 'unavailable' &&
+      (targetId !== pack.defaultVersionId ||
+        plan.localObservation ||
+        plan.packageName ||
+        plan.upgradeAvailable !== undefined)
+        ? plan
+        : marketTarget && pack.upgradeAvailable === true
+          ? pack
+          : version;
     const from = offer?.upgradeFromVersion;
     const target = version?.version ?? targetVersion;
     if (
@@ -2475,31 +2482,25 @@ export class SkillPanel {
 
     // Offers can outlive a native inventory refresh. Don't honor a stale offer
     // when the current observations disagree with its installed version.
-    const local = this.#nativeObservation(pack, version);
+    const local: (LocalObservation & { lastKnown?: true }) | undefined =
+      this.#nativeObservation(pack, version);
     const observations = [
       local,
       row?.pluginObservation,
       offer.localObservation,
     ];
     if (
-      (local && 'lastKnown' in local && local.lastKnown) ||
-      !observations.some(
-        (observed) =>
-          observed?.state === 'installed' &&
-          'version' in observed &&
-          observed.version === from,
-      ) ||
+      local?.lastKnown ||
+      !observations.some((o) => o?.version === from) ||
       observations.some(
-        (observed) =>
-          observed &&
-          (observed.state !== 'installed' ||
-            ('installed' in observed && observed.installed === false) ||
-            ('version' in observed &&
-              observed.version !== undefined &&
-              observed.version !== from)),
+        (o) =>
+          o &&
+          (o.state !== 'installed' ||
+            o.installed === false ||
+            (o.version !== undefined && o.version !== from)),
       )
     )
-      return undefined;
+      return;
     return {
       from,
       target,
@@ -2524,8 +2525,8 @@ export class SkillPanel {
           typeof window !== 'undefined' &&
           !window.confirm(
             this.#text(
-              `本机插件来源未核实。用市场版 ${upgrade.target} 覆盖本机版 ${upgrade.from}？`,
-              `Unverified source. Replace local ${upgrade.from} with market ${upgrade.target}?`,
+              `本机来源未核实。用 ${upgrade.target} 覆盖 ${upgrade.from}？`,
+              `Unverified source. Replace ${upgrade.from} with ${upgrade.target}?`,
             ),
           )
         )
@@ -2537,7 +2538,7 @@ export class SkillPanel {
           undefined,
           undefined,
           'plugin',
-          true,
+          upgrade.overwrite ? 'overwrite' : true,
         );
       },
       this.#actionsBlocked ||
@@ -2639,8 +2640,8 @@ export class SkillPanel {
       element(
         'p',
         this.#text(
-          '本机插件受宿主锁定或不可卸载，因此不能在此覆盖更新。请在 DSH 侧栏 → 插件 → 已安装中管理，或从可信来源获取新版本。',
-          'This local plugin is locked or non-removable on the host, so Auriga cannot overwrite it here. Manage it in DSH sidebar → Plugins → Installed, or obtain a newer package from a trusted source.',
+          '请在 DSH 侧栏 → 插件 → 已安装中管理，或从可信来源获取新版。',
+          'Use DSH sidebar → Plugins → Installed, or obtain a newer package from a trusted source.',
         ),
       ),
     );
@@ -2958,15 +2959,18 @@ export class SkillPanel {
       container.append(element('span', line, 'resource-access-note'));
     if (typeof access?.reason === 'string' && access.reason.trim())
       note(access.reason);
-    if (!canReadPackage(pack) && !access?.reapply && !installVersionId(pack))
-      return;
-    if (access?.state === 'allowed' && access.expiresAt)
+    if (access?.expiresAt && canReadPackage(pack))
       note(
         this.#text('授权有效至 ', 'Access until ') +
           this.#formatTime(access.expiresAt),
       );
     if (plan === 'unavailable')
-      note(this.#text('请刷新确认版本。', 'Refresh to check version.'));
+      note(
+        this.#text(
+          '设备选版不可用，请刷新确认版本。',
+          'Plan unavailable. Refresh.',
+        ),
+      );
     else if (plan) {
       if (plan.status === 'ready') {
         const target = plan.identity;
@@ -2988,7 +2992,7 @@ export class SkillPanel {
               'Default install. Disable or uninstall anytime.',
             ),
           );
-      } else
+      } else if (plan.status !== 'approval_required' || access?.reapply)
         note(
           {
             approval_required: this.#text(
@@ -3034,10 +3038,10 @@ export class SkillPanel {
       const label = element('span', status, 'resource-access-note');
       label.setAttribute('role', 'status');
       footer.append(label);
-      if (state !== 'rejected') return;
     }
     const desktop = this.desktop;
-    if (!desktop || this.context.catalogSession?.portal) return;
+    if (!desktop || !canRequest(pack) || this.context.catalogSession?.portal)
+      return;
     const draft = this.#application;
     if (draft?.pack !== pack) {
       const start = this.#button(
@@ -5543,8 +5547,8 @@ export class SkillPanel {
       const filteredDisplayed = !this.mine
         ? displayed.filter((pack) => {
             if (this.#statusFilter === 'all') return true;
-            if (!canReadPackage(pack)) return false;
             const targetId = installVersionId(pack);
+            if (!targetId && !canReadPackage(pack)) return false;
             const row = this.#installation(pack.id);
             if (this.#statusFilter === 'failed')
               return (

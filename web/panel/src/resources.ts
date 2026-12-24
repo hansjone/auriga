@@ -41,11 +41,14 @@ export type InstallAccess = {
 
 type DesktopTarget = components['schemas']['UnifiedDesktopTarget'];
 // Manual market plans reject automatic-only outcomes in applyDesktopPlan.
-export type DesktopPlan = DesktopTarget & {
-  status: Exclude<DesktopTarget['status'], 'unsupported'>;
-  approvalState?: 'pending' | 'rejected' | 'requestable';
-  approvalReason?: string;
-};
+export type DesktopPlan = DesktopTarget &
+  PluginUpgradeOffer & {
+    status: Exclude<DesktopTarget['status'], 'unsupported'>;
+    packageName?: string;
+    localObservation?: LocalObservation;
+    approvalState?: 'pending' | 'rejected' | 'requestable';
+    approvalReason?: string;
+  };
 
 export type SkillPackage = components['schemas']['UnifiedPackage'] &
   PluginUpgradeOffer & {

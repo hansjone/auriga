@@ -23,7 +23,10 @@ const pack = (n: number, state: string) => ({
     starCount: 0,
     installationCount: 0,
   },
-  installAccess: { state, reason: '审批意见' + n },
+  installAccess: {
+    state,
+    reason: state === 'restricted' ? undefined : '审批意见' + n,
+  },
 });
 const ready = (n: number) => ({
   packageId: id(n),
@@ -61,6 +64,7 @@ async function open(
     portal?: true;
     plan?: unknown[];
     planError?: number;
+    planFailure?: string;
     inventory?: object;
     request?: () => Response;
   } = {},
@@ -79,7 +83,9 @@ async function open(
       });
     if (path === 'catalog/desktop-plan')
       return Response.json(
-        { items: options.plan ?? [] },
+        options.planFailure
+          ? { code: options.planFailure }
+          : { items: options.plan ?? [] },
         { status: options.planError ?? 200 },
       );
     if (path === 'catalog/install-requests' && options.request)
@@ -587,6 +593,116 @@ it('never expands access for missing, blocked, incomplete or mismatched plans', 
   expect(bodies('actions')).toEqual([]);
 });
 
+it.each([
+  ['missing', '选版不可用'],
+  ['outage', '选版不可用'],
+  ['standalone', '选版不可用'],
+  ['incompatible', '暂无兼容版本'],
+  ['conflict', '分发规则冲突'],
+  ['blocked', '安装受限'],
+])(
+  'keeps directory decisions and explains %s without guessing a target',
+  async (status, notice) => {
+    const items = ['pending', 'rejected', 'requestable'].map((state, i) =>
+      pack(i + 4, state),
+    );
+    const { details, bodies } = await open(items, {
+      plan:
+        status === 'missing'
+          ? []
+          : items.map((_, i) => ({ ...ready(i + 4), status })),
+      planError: status === 'outage' || status === 'standalone' ? 503 : 200,
+      planFailure: status === 'standalone' ? 'common.unavailable' : undefined,
+    });
+    expect(w.get(card(4)).text()).toContain('待审批');
+    expect(w.get(card(5)).text()).toContain('已驳回');
+    expect(w.get(card(5)).text()).toContain('审批意见5');
+    for (const n of [4, 5, 6]) expect(w.get(card(n)).text()).toContain(notice);
+    expect(
+      w
+        .find(
+          '.resource-card-action,.resource-card-detail-btn,.resource-star,textarea',
+        )
+        .exists(),
+    ).toBe(false);
+    expect(details()).toEqual([]);
+    expect(bodies('install-requests')).toEqual([]);
+    expect(bodies('actions')).toEqual([]);
+  },
+);
+
+it('opens the summary-only directory without requesting a forbidden desktop plan', async () => {
+  const item = pack(4, 'restricted');
+  item.installAccess.reason = '缺少资源读取权限';
+  const { bodies, details } = await open([item], { planError: 403 });
+  expect(bodies('desktop-plan')).toEqual([]);
+  expect(w.get(card(4)).text()).toContain('编辑文档');
+  expect(w.get(card(4)).text()).toContain('缺少资源读取权限');
+  await click(card(4));
+  expect(details()).toEqual([]);
+  expect(
+    w
+      .find('.resource-card-action,.resource-card-detail-btn,.resource-star')
+      .exists(),
+  ).toBe(false);
+});
+
+it('retains a summary-only market and skips planning after device read permission is revoked', async () => {
+  const items = [pack(4, 'allowed')];
+  const options = { plan: [ready(4)], planError: 200 };
+  const { details, bodies } = await open(items, options);
+  expect(w.get(card(4) + ' .resource-card-action').text()).toBe('安装');
+  items[0] = pack(4, 'restricted');
+  items[0].installAccess.reason = '缺少资源读取权限';
+  options.planError = 403;
+  await click('.resource-refresh');
+  expect(bodies('desktop-plan')).toHaveLength(1);
+  expect(w.get(card(4)).text()).toContain('缺少资源读取权限');
+  expect(w.get(card(4)).text()).toContain('编辑文档');
+  expect(
+    w
+      .find('.resource-card-action,.resource-card-detail-btn,.resource-star')
+      .exists(),
+  ).toBe(false);
+  expect(details()).toEqual([]);
+});
+
+it('only plans ordinary restrictions, even if a mixed response includes an unrequested ready item', async () => {
+  const denied = pack(4, 'restricted');
+  denied.installAccess.reason = '缺少资源读取权限';
+  const { bodies } = await open([denied, pack(5, 'restricted')], {
+    plan: [ready(4), ready(5)],
+  });
+  expect(bodies('desktop-plan')).toEqual([{ packageIds: [id(5)] }]);
+  expect(w.get(card(4)).text()).toContain('缺少资源读取权限');
+  expect(w.find(card(4) + ' .resource-card-action').exists()).toBe(false);
+  expect(w.get(card(5) + ' .resource-card-action').text()).toBe('安装');
+});
+
+it.each([401, 403])(
+  'propagates an actual %i from desktop-plan',
+  async (status) => {
+    const catalog = new DesktopCatalog(async (path) => {
+      if (path.startsWith('catalog/packages?'))
+        return Response.json({ items: [pack(4, 'allowed')], total: 1 });
+      if (path === 'catalog/desktop-plan') return Response.json({}, { status });
+      return Response.json({ identity, items: [] });
+    }, scope);
+    try {
+      await catalog.refresh(undefined, {
+        page: 1,
+        pageSize: 24,
+        search: '',
+        sort: '',
+      });
+      expect(catalog.error).toMatchObject({ status });
+      expect(catalog.snapshot?.market.plugin.packages.length ?? 0).toBe(0);
+    } finally {
+      catalog.dispose();
+    }
+  },
+);
+
 it('withdraws the old version on a plan outage instead of using the default or a stale click', async () => {
   const options = { plan: [ready(4)], planError: 200 };
   const { bodies, details } = await open([pack(4, 'requestable')], options);
@@ -816,6 +932,154 @@ it.each(['legacy', 'portal', 'missing route'])(
   },
 );
 
+const upgradePlan = (n: number, from = '1.7.0') => ({
+  ...ready(n),
+  packageName: '@example/editor',
+  upgradeAvailable: true,
+  upgradeFromVersion: from,
+  localObservation: { state: 'installed', installed: true, version: from },
+});
+const installed = (version = '1.7.0') => ({
+  localResources: [
+    {
+      id: 'native',
+      name: '@example/editor',
+      kind: 'plugin',
+      state: 'installed',
+      version,
+    },
+  ],
+});
+
+it.each([false, true])(
+  'updates the granted compatible target without reading the restricted default, overwrite %s',
+  async (overwrite) => {
+    const { details, bodies } = await open([pack(4, 'requestable')], {
+      plan: [{ ...upgradePlan(4), upgradeOverwriteConfirm: overwrite }],
+      inventory: installed(),
+    });
+    const button = card(4) + ' .resource-card-action';
+    expect(w.get(button).text()).toBe(overwrite ? '覆盖更新' : '更新');
+    expect(w.get(button).element.title).toBe('1.7.0 → 1.8.0');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      if (overwrite) {
+        await click(button);
+        expect(bodies('actions')).toEqual([]);
+        confirm.mockReturnValue(true);
+      }
+      await click(button);
+      expect(confirm).toHaveBeenCalledTimes(overwrite ? 2 : 0);
+      expect(bodies('actions')).toEqual([
+        expect.objectContaining({
+          packageId: id(4),
+          versionId: id(204),
+          revision: 7,
+          upgrade: true,
+        }),
+      ]);
+      expect(details()).toEqual([]);
+    } finally {
+      confirm.mockRestore();
+    }
+  },
+);
+
+it('does not reuse an old update click when the same target now requires overwrite confirmation', async () => {
+  const plan: unknown[] = [upgradePlan(4)];
+  const { bodies } = await open([pack(4, 'requestable')], { plan });
+  const button = card(4) + ' .resource-card-action';
+  const old = w.get(button).element;
+  expect(old.textContent).toBe('更新');
+  plan[0] = { ...upgradePlan(4), upgradeOverwriteConfirm: true };
+  await click('.resource-refresh');
+  expect(w.get(button).text()).toBe('覆盖更新');
+  old.click();
+  await flushPromises();
+  expect(bodies('actions')).toEqual([]);
+});
+
+it.each([true, false])(
+  'keeps a native default-version offer on an older host, route missing %s',
+  async (missing) => {
+    const item = {
+      ...pack(4, 'allowed'),
+      upgradeAvailable: true,
+      upgradeFromVersion: '1.7.0',
+      localObservation: { state: 'installed', version: '1.7.0' },
+    };
+    const { bodies } = await open([item], {
+      planError: missing ? 404 : 200,
+      plan: [
+        {
+          ...ready(4),
+          identity: {
+            ...ready(4).identity,
+            versionId: item.defaultVersionId,
+            version: item.market.version,
+          },
+        },
+      ],
+    });
+    const button = card(4) + ' .resource-card-action';
+    expect(w.get(button).text()).toBe('更新');
+    await click(button);
+    expect(bodies('actions')[0]).toMatchObject({
+      versionId: item.defaultVersionId,
+      upgrade: true,
+    });
+  },
+);
+
+it('honors a newer overwrite requirement even if the plan selects the default', async () => {
+  const item = {
+    ...pack(4, 'allowed'),
+    upgradeAvailable: true,
+    upgradeFromVersion: '1.7.0',
+  };
+  await open([item], {
+    plan: [
+      {
+        ...upgradePlan(4),
+        identity: {
+          ...ready(4).identity,
+          versionId: item.defaultVersionId,
+          version: item.market.version,
+        },
+        upgradeOverwriteConfirm: true,
+      },
+    ],
+  });
+  expect(w.get(card(4) + ' .resource-card-action').text()).toBe('覆盖更新');
+});
+
+it('never borrows upgrade eligibility from the default or a stale native observation', async () => {
+  const items = [4, 5, 6, 7].map((n) => ({
+    ...pack(n, 'allowed'),
+    packageName: '@example/editor',
+    upgradeAvailable: true,
+    upgradeFromVersion: '1.7.0',
+  }));
+  const { bodies } = await open(items, {
+    inventory: installed(),
+    plan: [
+      ready(4),
+      { ...upgradePlan(5), upgradeAvailable: false },
+      upgradePlan(6, '1.6.0'),
+      { ...upgradePlan(7), localObservation: { state: 'unknown' } },
+    ],
+  });
+  expect(w.find('.market-update-all').exists()).toBe(false);
+  for (const n of [4, 5, 6, 7]) {
+    expect(
+      w
+        .findAll(card(n) + ' button')
+        .some((b) => b.text() === '更新' || b.text() === '安装'),
+    ).toBe(false);
+  }
+  expect(bodies('actions')).toEqual([]);
+});
+
 it('uses the compatible version for an attested upgrade, never downgrades or falls back after an outage', async () => {
   const items = [4, 5, 6].map((n, i) => {
     const from = ['1.5.0', '1.9.0', '1.2.0'][i];
@@ -827,7 +1091,11 @@ it('uses the compatible version for an attested upgrade, never downgrades or fal
     };
   });
   const options = {
-    plan: [ready(4), ready(5), { ...ready(6), status: 'conflict' }],
+    plan: [
+      upgradePlan(4, '1.5.0'),
+      upgradePlan(5, '1.9.0'),
+      { ...ready(6), status: 'conflict' },
+    ],
     planError: 200,
   };
   const { bodies } = await open(items, options);
