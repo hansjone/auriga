@@ -3611,6 +3611,7 @@ it('offers overwrite update with confirm for unproven owned local plugins', asyn
     versionId: version.id,
     action: 'install',
     upgrade: true,
+    overwriteConfirmed: true,
     revision: row.installationRevision,
     key: expect.any(String),
   });

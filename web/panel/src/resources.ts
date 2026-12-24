@@ -25,10 +25,10 @@ export interface LocalResource {
 }
 // Desktop catalog projection, not cloud package metadata or native name matching.
 interface PluginUpgradeOffer {
-  upgradeAvailable?: true;
+  upgradeAvailable?: boolean;
   upgradeFromVersion?: string;
   /** Owned local install without verified market receipt/source; UI confirms overwrite. */
-  upgradeOverwriteConfirm?: true;
+  upgradeOverwriteConfirm?: boolean;
 }
 
 export type InstallAccess = {

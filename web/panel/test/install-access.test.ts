@@ -64,6 +64,7 @@ async function open(
     portal?: true;
     plan?: unknown[];
     planError?: number;
+    nativeDetail?: { id: string; [key: string]: unknown };
     planFailure?: string;
     inventory?: object;
     request?: () => Response;
@@ -88,6 +89,11 @@ async function open(
           : { items: options.plan ?? [] },
         { status: options.planError ?? 200 },
       );
+    if (
+      options.nativeDetail &&
+      path.endsWith('/versions/' + options.nativeDetail.id)
+    )
+      return Response.json(options.nativeDetail);
     if (path === 'catalog/install-requests' && options.request)
       return options.request();
     if (path === 'catalog/actions') return Response.json({ accepted: true });
@@ -970,6 +976,9 @@ it.each([false, true])(
       }
       await click(button);
       expect(confirm).toHaveBeenCalledTimes(overwrite ? 2 : 0);
+      expect(bodies('actions')[0]?.overwriteConfirmed).toBe(
+        overwrite || undefined,
+      );
       expect(bodies('actions')).toEqual([
         expect.objectContaining({
           packageId: id(4),
@@ -1028,6 +1037,53 @@ it.each([true, false])(
       versionId: item.defaultVersionId,
       upgrade: true,
     });
+  },
+);
+
+it.each([104, 204])(
+  'asks before replacing an unmapped local install using exact native detail %s',
+  async (n) => {
+    const item = pack(4, 'allowed');
+    const version = n === 104 ? '2.0.0' : '1.8.0';
+    const plan = {
+      ...ready(4),
+      identity: { ...ready(4).identity, versionId: id(n), version },
+    };
+    const { bodies } = await open([item], {
+      plan: [plan],
+      inventory: installed(),
+      nativeDetail: {
+        ...upgradePlan(4),
+        id: id(n),
+        kind: 'plugin',
+        state: 'published',
+        version,
+        manifest: {
+          kind: 'plugin',
+          plugin: { packageName: '@example/editor' },
+        },
+        upgradeOverwriteConfirm: true,
+      },
+    });
+    const button = card(4) + ' .resource-card-action';
+    expect(w.get(button).text()).toBe('覆盖更新');
+    expect(w.find('.market-update-all').exists()).toBe(false);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      await click(button);
+      expect(bodies('actions')).toEqual([]);
+      confirm.mockReturnValue(true);
+      await click(button);
+      expect(bodies('actions')).toEqual([
+        expect.objectContaining({
+          versionId: id(n),
+          upgrade: true,
+          overwriteConfirmed: true,
+        }),
+      ]);
+    } finally {
+      confirm.mockRestore();
+    }
   },
 );
 

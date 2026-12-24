@@ -1594,6 +1594,9 @@ export class SkillPanel {
         key,
         ...(confirmation ? { confirmation } : {}),
         ...(upgrade ? { upgrade: true as const } : {}),
+        ...(upgrade === 'overwrite'
+          ? { overwriteConfirmed: true as const }
+          : {}),
       };
       let result;
       try {
@@ -2457,17 +2460,18 @@ export class SkillPanel {
 
     // Only the native catalog may attest to market provenance for this offer.
     // A local/npm name match (even exact) is never evidence of that provenance.
-    // Only old hosts selecting the same default may reuse its market offer.
+    // An unresolved plan can use an exact native version offer, never another build.
     const plan = pack.desktopPlan;
     const offer =
       plan &&
       plan !== 'unavailable' &&
-      (targetId !== pack.defaultVersionId ||
-        plan.localObservation ||
+      (plan.localObservation ||
         plan.packageName ||
         plan.upgradeAvailable !== undefined)
         ? plan
-        : marketTarget && pack.upgradeAvailable === true
+        : marketTarget &&
+            targetId === pack.defaultVersionId &&
+            pack.upgradeAvailable === true
           ? pack
           : version;
     const from = offer?.upgradeFromVersion;
@@ -2522,7 +2526,6 @@ export class SkillPanel {
       () => {
         if (
           upgrade.overwrite &&
-          typeof window !== 'undefined' &&
           !window.confirm(
             this.#text(
               `本机来源未核实。用 ${upgrade.target} 覆盖 ${upgrade.from}？`,
@@ -3213,7 +3216,7 @@ export class SkillPanel {
     const message = nativeWhileBusy
       ? this.#text(
           '本机清单可查看。共享资源同步尚未完成，暂不能更改资源。',
-          'Local inventory is visible. Resource changes are unavailable until shared resource synchronization completes.',
+          'Local inventory is read-only until shared resources sync.',
         )
       : this.#desktopError && !quietBusy
         ? this.#errorMessage(this.#desktopError)
@@ -5375,7 +5378,7 @@ export class SkillPanel {
           'p',
           this.#text(
             '平台暂不可用：本机盘点仍可查看，平台记录为最后已知结果，联网确认前不可执行云端操作。',
-            'Platform unavailable: local inventory remains visible; platform records are last known results and cloud actions are disabled until verified online.',
+            'Offline. Local inventory shown, platform records are last known results. Cloud actions disabled.',
           ),
           'notice',
         ),
