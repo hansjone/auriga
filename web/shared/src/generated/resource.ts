@@ -2840,7 +2840,7 @@ export interface components {
       }[];
     };
     UnifiedDesktopResultsReceipt: {
-      /** @enum {boolean} */
+      /** @constant */
       accepted: true;
     };
     FieldError: {
