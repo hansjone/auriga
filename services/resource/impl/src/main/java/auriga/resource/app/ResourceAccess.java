@@ -37,6 +37,12 @@ public final class ResourceAccess {
     }
   }
 
+  private final java.util.function.Predicate<UUID> cloudClient;
+
+  boolean trustedCloud(AurigaPrincipal actor, UUID client) {
+    return actor.type() == PrincipalType.USER && cloudClient.test(client);
+  }
+
   private final ResourceAccessInputs inputs;
   private final auriga.iam.api.DevicePermissionAuthority devices;
 
@@ -46,6 +52,13 @@ public final class ResourceAccess {
 
   public ResourceAccess(
       ResourceAccessInputs inputs, auriga.iam.api.DevicePermissionAuthority devices) {
+    this(inputs, devices, client -> false);
+  }
+
+  public ResourceAccess(
+      ResourceAccessInputs inputs, auriga.iam.api.DevicePermissionAuthority devices,
+      java.util.function.Predicate<UUID> cloudClient) {
+    this.cloudClient = cloudClient;
     this.inputs = inputs;
     this.devices = devices;
   }
@@ -56,45 +69,82 @@ public final class ResourceAccess {
       boolean external,
       Set<UUID> groups,
       boolean personalPlugins,
-      boolean desktop) {
+      boolean desktop,
+      boolean limited,
+      boolean governance,
+      boolean authorMetadata) {
     public Reader(
         UUID tenant, UUID account, boolean external, Set<UUID> groups, boolean personalPlugins) {
-      this(tenant, account, external, groups, personalPlugins, false);
+      this(tenant, account, external, groups, personalPlugins, false, false, false, false);
     }
 
     Reader asDesktop() {
-      return new Reader(tenant, account, external, groups, personalPlugins, true);
+      return new Reader(tenant, account, external, groups, personalPlugins, true, limited, false, false);
+    }
+
+    Reader metadata() {
+      return new Reader(tenant, account, external, groups, personalPlugins, desktop, limited, governance, true);
+    }
+
+    Reader forGovernance() {
+      return new Reader(tenant, account, external, groups, personalPlugins, false, false, true, false);
     }
   }
 
   public Reader desktopTarget(UUID tenant, UUID account) {
-    return target(tenant, account).asDesktop();
+    return target(tenant, account, READ, true);
   }
 
-  // A connected desktop can discover published descriptions but cannot acquire package content
-  // without the ordinary live resource permission, device scope and package-level authorization.
+  Reader governance(AurigaPrincipal actor) {
+    return administrator(actor, CatalogInstallAccess.MANAGE).forGovernance();
+  }
+
+  boolean reviewContent(AurigaPrincipal actor) {
+    if (!actor.isAdminContext() || !actor.hasPermission("resource.versions.review")
+        && !actor.hasPermission("resource.versions.publish")) return false;
+    catalogAdministratorAny(actor, "resource.versions.review", "resource.versions.publish");
+    return true;
+  }
+
+  Reader catalogMetadata(AurigaPrincipal actor) {
+    if (actor.isAdminContext() && !trustedCloud(actor, null)
+        && actor.hasPermission(CatalogInstallAccess.MANAGE)) {
+      try {
+        return governance(actor);
+      } catch (AurigaException denied) {
+        if (!denied.errorCode().equals(CommonErrors.FORBIDDEN)) throw denied;
+      }
+    }
+    var r = catalogMember(actor);
+    return r.desktop() && !r.external() ? r.metadata() : r;
+  }
+
+  // Only this catalog can use explicit desktop grants without the ordinary read role.
+  Reader catalogMember(AurigaPrincipal actor) {
+    if (actor == null || actor.type() != PrincipalType.DEVICE) return member(actor);
+    var reader = marketViewer(actor);
+    if (!reader.desktop()) throw new AurigaException(CommonErrors.FORBIDDEN);
+    return reader;
+  }
+
   Reader marketViewer(AurigaPrincipal principal) {
-    if (principal == null
-        || principal.type() != PrincipalType.DEVICE
-        || principal.context() != auriga.common.security.TokenContext.DEVICE
-        || principal.deviceId() == null
-        || !principal.tenantId().equals(TenantContext.require())
-        || !devices.desktopSessionActive(
-            principal.tenantId(), principal.subject(), principal.deviceId()))
-      throw new AurigaException(CommonErrors.FORBIDDEN);
-    UUID tenant = principal.tenantId();
-    UUID account = UUID.fromString(principal.subject());
+    if (!isDesktop(principal)) throw new AurigaException(CommonErrors.FORBIDDEN);
+    var tenant = principal.tenantId();
+    var account = UUID.fromString(principal.subject());
     var m = member(tenant, account);
     if (!m.getTenantId().equals(tenant.toString())
         || !m.getAccountId().equals(account.toString())
         || m.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
         || !Set.of(MemberType.MEMBER_TYPE_MEMBER, MemberType.MEMBER_TYPE_EXTERNAL)
             .contains(m.getMemberType())) throw new AurigaException(CommonErrors.FORBIDDEN);
-    if (!principal.hasPermission(READ)
-        || !devices.allowed(tenant, principal.subject(), principal.deviceId(), READ))
-      return new Reader(
-          tenant, account, m.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL, Set.of(), false);
-    return member(principal);
+    if (principal.hasPermission(READ)
+        && devices.allowed(tenant, principal.subject(), principal.deviceId(), READ))
+      return member(principal);
+    if (m.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL) {
+      var reader = desktopTarget(tenant, account);
+      if (reader.limited()) return reader;
+    }
+    return new Reader(tenant, account, m.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL, Set.of(), false);
   }
 
   public Reader resolve(AurigaPrincipal principal) {
@@ -272,7 +322,7 @@ public final class ResourceAccess {
           member.getGroupIdsList().stream()
               .map(UUID::fromString)
               .collect(Collectors.toUnmodifiableSet()),
-          false);
+          false).metadata();
     } catch (AurigaException e) {
       if (e.errorCode().equals(CommonErrors.NOT_FOUND))
         throw new AurigaException(CommonErrors.FORBIDDEN);
@@ -294,6 +344,10 @@ public final class ResourceAccess {
   }
 
   public Reader target(UUID tenant, UUID account, String permission) {
+    return target(tenant, account, permission, false);
+  }
+
+  private Reader target(UUID tenant, UUID account, String permission, boolean desktop) {
     try {
       var member = member(tenant, account);
       var permissions = inputs.permissions(tenant, account);
@@ -305,7 +359,8 @@ public final class ResourceAccess {
               && member.getMemberType() != MemberType.MEMBER_TYPE_EXTERNAL)
           || member.getMemberType() != permissions.getMemberType())
         throw new AurigaException(CommonErrors.FORBIDDEN);
-      if (!permissions.getPermissionsList().contains(permission)) {
+      boolean limited = !permissions.getPermissionsList().contains(permission);
+      if (limited && (!desktop || member.getMemberType() != MemberType.MEMBER_TYPE_EXTERNAL)) {
         throw new AurigaException(CommonErrors.FORBIDDEN);
       }
       return new Reader(
@@ -315,7 +370,7 @@ public final class ResourceAccess {
           member.getGroupIdsList().stream()
               .map(UUID::fromString)
               .collect(Collectors.toUnmodifiableSet()),
-          inputs.allowPersonalPlugins(tenant));
+          inputs.allowPersonalPlugins(tenant), desktop, limited, false, false);
     } catch (AurigaException e) {
       throw e;
     } catch (RuntimeException e) {

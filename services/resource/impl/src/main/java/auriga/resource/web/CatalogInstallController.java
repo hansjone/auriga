@@ -47,14 +47,14 @@ public class CatalogInstallController {
   }
 
   @PostMapping("/catalog/packages/{packageId}/install-requests")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> request(
       @PathVariable UUID packageId, HttpServletRequest request) {
     return response(
         installs.request(
             actor(),
             packageId,
-            read(request, Set.of("reason"), Set.of("reason")),
+            read(request, Set.of("reason", "versionId"), Set.of("reason")),
             header(request, "Idempotency-Key")),
         200);
   }

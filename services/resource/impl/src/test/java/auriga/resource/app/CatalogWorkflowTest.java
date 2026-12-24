@@ -69,6 +69,9 @@ class CatalogWorkflowTest {
   CatalogWorkflow catalog;
   ResourceAccess access;
   private final Set<String> desktops = new HashSet<>();
+  private final Set<UUID> withoutRead = new HashSet<>();
+  // Legacy delivery tests model trusted cloud traffic unless the case explicitly exercises a portal.
+  private java.util.function.Predicate<UUID> cloudBinding = client -> client != null;
   AtomicBoolean enabled = new AtomicBoolean(true);
   Set<UUID> security = new HashSet<>();
   Map<UUID, Set<UUID>> groups = new HashMap<>();
@@ -155,7 +158,8 @@ class CatalogWorkflowTest {
                                 : MemberType.MEMBER_TYPE_MEMBER)
                         .setStatus(MemberStatus.MEMBER_STATUS_ACTIVE);
                 for (String p : PERMS)
-                  if (!p.equals(CatalogReviewPolicy.permission()) || security.contains(a))
+                  if ((!p.equals(CatalogReviewPolicy.permission()) || security.contains(a))
+                      && (!p.equals(ResourceAccess.READ) || !withoutRead.contains(a)))
                     b.addPermissions(p);
                 return b.build();
               }
@@ -184,7 +188,7 @@ class CatalogWorkflowTest {
               public boolean allowed(
                   UUID tenant, String account, String device, String permission) {
                 return tenant.equals(TENANT)
-                    && account.equals(GENERAL.toString())
+                    && (account.equals(GENERAL.toString()) || account.equals(AUTHOR.toString()))
                     && desktops.contains(device)
                     && permission.equals(ResourceAccess.READ);
               }
@@ -192,7 +196,7 @@ class CatalogWorkflowTest {
               public boolean desktopSessionActive(UUID tenant, String account, String device) {
                 return allowed(tenant, account, device, ResourceAccess.READ);
               }
-            });
+            }, client -> cloudBinding.test(client));
     var keys = KeyPairGenerator.getInstance("Ed25519");
     releaseKey = keys.generateKeyPair();
     revocationKey = keys.generateKeyPair();
@@ -276,6 +280,9 @@ class CatalogWorkflowTest {
                   clock.instant(),
                   null,
                   "desktop");
+          cloudBinding = ignored -> false;
+          var portal = catalogPrincipal(GENERAL, TokenContext.PORTAL, null, Set.of(ResourceAccess.READ));
+          var ordinaryAdmin = catalogPrincipal(GENERAL, TokenContext.ADMIN, null, Set.of(ResourceAccess.READ));
           var acl = catalog.installAccess();
           var rules = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
           rules.putArray("groupIds");
@@ -333,6 +340,9 @@ class CatalogWorkflowTest {
                   .put("installationRevision", 1);
           ticket.set("identity", identity(u));
           var issued = d.ticket(desktop, ticket, key(), "\"1\"");
+          assertError(CommonErrors.NOT_FOUND, () -> d.ticket(portal, ticket, key(), "\"1\""));
+          assertError(CommonErrors.NOT_FOUND, () -> d.installations(portal, client, kind, 50, null));
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.download(portal, u.pkg, u.version, null, false));
           acl.decide(
               manager,
               id,
@@ -350,6 +360,23 @@ class CatalogWorkflowTest {
                   .put("artifactId", "payload");
           assertError(
               CommonErrors.NOT_FOUND, () -> d.download(desktop, download, key(), "\"1\"", false));
+          for (var other : List.of(portal, ordinaryAdmin)) {
+            assertError(CommonErrors.NOT_FOUND, () -> catalog.detail(other, u.pkg, u.version, false));
+            assertError(CommonErrors.NOT_FOUND, () -> catalog.download(other, u.pkg, u.version, null, false));
+            assertError(CommonErrors.NOT_FOUND, () -> catalog.download(other, u.pkg, u.version, "payload", false));
+            assertError(CommonErrors.NOT_FOUND, () -> d.download(other, download, key(), "\"1\"", false));
+            assertTrue(catalog.list(other, u.pkg, null, 50, null, null).path("items").isEmpty());
+          }
+          for (var cloud : List.of(UUID.randomUUID(), UUID.randomUUID())) {
+            cloudBinding = id2 -> id2 == null || cloud.equals(id2);
+            assertNotNull(catalog.detail(portal, u.pkg, u.version, false));
+            try (var manifest = catalog.download(portal, u.pkg, u.version, null, false)) {
+              assertArrayEquals(u.manifest, manifest.readAllBytes());
+            }
+            assertError(CommonErrors.NOT_FOUND, () -> d.download(portal, download, key(), "\"1\"", false));
+            assertNotNull(d.installations(portal, cloud, kind, 50, null));
+          }
+          cloudBinding = ignored -> false;
           var again = acl.request(desktop, u.pkg, input, key());
           acl.decide(manager, uuid(again, "id"), grant, key(), etag(again));
           advance(301);
@@ -368,6 +395,88 @@ class CatalogWorkflowTest {
           assertNotNull(catalog.detail(actor(GENERAL), u.pkg, u.version, false));
           return null;
         });
+  }
+
+  private AurigaPrincipal catalogPrincipal(UUID account, TokenContext context, UUID client, Set<String> permissions) {
+    return new AurigaPrincipal(account.toString(), TENANT,
+        client == null ? PrincipalType.USER : PrincipalType.DEVICE, context,
+        client == null ? "test" : null, client == null ? null : client.toString(), "member", List.of(),
+        permissions, clock.instant(), null, "catalog");
+  }
+
+  @Test
+  void restrictedAuthorCanFindAndWithdrawOwnSubmissionButCannotInstall() throws Exception {
+    TenantContext.call(TENANT, () -> {
+      var u = upload(false);
+      approvePublish(u);
+      var draft = draftSkillVersion(u, "1.1.0");
+      var client = UUID.randomUUID();
+      desktops.add(client.toString());
+      var author = catalogPrincipal(AUTHOR, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+      var manager = catalogPrincipal(PUBLISHER, TokenContext.ADMIN, null, Set.of(CatalogInstallAccess.MANAGE));
+      tx.write(() -> db.update(
+          "UPDATE resource.catalog_package SET visibility='groups', group_ids=ARRAY[CAST(:g AS uuid)], install_scope='selected' WHERE tenant_id=:tenant AND id=:p",
+          db.args("p", u.pkg, "g", UUID.randomUUID())));
+      assertNotNull(catalog.packageDetail(manager, u.pkg));
+      assertNotNull(catalog.packageDetail(author, u.pkg));
+      assertTrue(catalog.list(author, u.pkg, null, 50, null, null).path("items").toString().contains(draft.version.toString()));
+      var row = catalog.detail(author, u.pkg, draft.version, false);
+      var why = JSON.createObjectNode().put("reason", "update");
+      catalog.submit(author, u.pkg, draft.version, why, key(), etag(row));
+      var pending = catalog.detail(author, u.pkg, draft.version, false);
+      assertEquals("draft", catalog.cancelSubmission(author, u.pkg, draft.version, why, key(), etag(pending)).path("state").asString());
+      assertError(CommonErrors.NOT_FOUND, () -> catalog.download(author, u.pkg, u.version, null, false));
+      assertError(CommonErrors.NOT_FOUND, () -> delivery().select(author, choose(client, u, "install"), key(), "\"0\""));
+      return null;
+    });
+  }
+
+  @Test
+  void externalGrantIsDesktopOnlyAndVersionBound() throws Exception {
+    TenantContext.call(TENANT, () -> {
+      var first = upload(false);
+      approvePublish(first);
+      var next = nextSkillVersion(first, "1.1.0");
+      var legacy = upload(false);
+      approvePublish(legacy);
+      var manager = actor(PUBLISHER);
+      var client = UUID.randomUUID();
+      desktops.add(client.toString());
+      var user = catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of());
+      externalMembers.add(GENERAL);
+      withoutRead.add(GENERAL);
+      var acl = catalog.installAccess();
+      tx.write(() -> db.update(
+          "UPDATE resource.catalog_package SET install_scope='tenant',install_requestable=false WHERE tenant_id=:tenant AND id=:p",
+          db.args("p", legacy.pkg)));
+      assertError(CommonErrors.FORBIDDEN, () -> access.member(user));
+      assertError(CommonErrors.NOT_FOUND, () -> catalog.detail(user, legacy.pkg, legacy.version, false));
+      var policy = JSON.createObjectNode().put("scope", "selected").put("requestable", false);
+      policy.putArray("groupIds");
+      policy.putArray("memberIds").add(GENERAL.toString());
+      acl.put(manager, legacy.pkg, policy, key(), etag(acl.policy(manager, legacy.pkg)));
+      assertNotNull(catalog.detail(user, legacy.pkg, legacy.version, false));
+      // Simulate the compatible release requiring a capability absent from the current default.
+      tx.write(() -> db.update(
+          "UPDATE resource.catalog_version SET manifest=jsonb_set(manifest,'{permissions,tools}', jsonb_build_array('extra'::text)) WHERE tenant_id=:tenant AND id=:v",
+          db.args("v", first.version)));
+      var reason = JSON.createObjectNode().put("reason", "use");
+      var request = acl.request(user, first.pkg, reason.deepCopy().put("versionId", next.version.toString()), key());
+      assertEquals(next.version.toString(), request.path("versionId").asString());
+      var approve = JSON.createObjectNode().put("decision", "approve").put("reason", "verified");
+      acl.decide(manager, uuid(request,"id"), approve, key(), etag(request));
+      assertNotNull(catalog.detail(user, next.pkg, next.version, false));
+      assertError(CommonErrors.NOT_FOUND, () -> catalog.detail(user, first.pkg, first.version, false));
+      assertError(CommonErrors.NOT_FOUND, () -> catalog.download(user, first.pkg, first.version, null, false));
+      var expanded = acl.request(user, first.pkg, reason.deepCopy().put("versionId", first.version.toString()), key());
+      assertEquals(first.version.toString(), expanded.path("versionId").asString());
+      acl.decide(manager, uuid(expanded,"id"), approve, key(), etag(expanded));
+      assertNotNull(catalog.detail(user, first.pkg, first.version, false));
+      assertNotNull(delivery().select(user, choose(client, next, "install"), key(), "\"0\""));
+      desktops.remove(client.toString());
+      assertError(CommonErrors.FORBIDDEN, () -> catalog.detail(user, next.pkg, next.version, false));
+      return null;
+    });
   }
 
   JsonNode approvePublish(Upload upload) {

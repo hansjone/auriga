@@ -227,7 +227,7 @@ public class CatalogController {
   }
 
   @GetMapping("/catalog/packages/{p}/versions")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> versions(
       @PathVariable UUID p,
       @RequestParam(defaultValue = "50") int limit,
@@ -236,7 +236,7 @@ public class CatalogController {
   }
 
   @GetMapping("/catalog/packages/{p}/versions/{v}")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> version(@PathVariable UUID p, @PathVariable UUID v) {
     return response(workflow.detail(actor(), p, v, false), 200);
   }
@@ -620,14 +620,14 @@ public class CatalogController {
   }
 
   @GetMapping("/catalog/packages/{p}/versions/{v}/manifest")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<InputStreamResource> manifest(
       @PathVariable UUID p, @PathVariable UUID v, HttpServletRequest r) {
     return content(p, v, null, r);
   }
 
   @GetMapping("/catalog/packages/{p}/versions/{v}/artifacts/{id}")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<InputStreamResource> artifact(
       @PathVariable UUID p, @PathVariable UUID v, @PathVariable String id, HttpServletRequest r) {
     return content(p, v, id, r);

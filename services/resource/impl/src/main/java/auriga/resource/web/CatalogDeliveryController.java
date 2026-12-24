@@ -32,7 +32,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/desktop-plan")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> desktopPlan(HttpServletRequest request) {
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
@@ -123,7 +123,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/installations")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> select(HttpServletRequest r) {
     var n =
         delivery.select(
@@ -135,7 +135,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/download-tickets")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> ticket(HttpServletRequest r) {
     var body = read(r, null, Set.of());
     var n = delivery.ticket(actor(), body, header(r, "Idempotency-Key"), header(r, "If-Match"));
@@ -146,7 +146,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/renewals")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> renew(HttpServletRequest r) {
     var body = read(r, null, Set.of());
     var n = delivery.renew(actor(), body, header(r, "Idempotency-Key"), header(r, "If-Match"));
@@ -157,7 +157,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/installation-reports")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> report(HttpServletRequest r) {
     var n =
         delivery.report(
@@ -169,7 +169,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/downloads")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<InputStreamResource> download(HttpServletRequest r) {
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
@@ -186,7 +186,7 @@ public class CatalogDeliveryController {
   }
 
   @GetMapping("/catalog/member/installations")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> list(
       @RequestParam UUID clientId,
       @RequestParam(required = false) String kind,

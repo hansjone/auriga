@@ -24,7 +24,11 @@ public final class CatalogInstallAccess {
        WHERE release_v.tenant_id=p.tenant_id AND release_v.package_id=p.id
        AND release_v.id=p.default_version_id AND release_v.state='published')
     """;
-  private static final String DIRECT =
+  // V28 backfilled legacy rows at revision one with requests disabled. A new package
+  // starts requestable, and every explicit admin save advances the revision.
+  private static final String SCOPED =
+      "(NOT :limited OR p.install_revision>1 OR p.install_requestable)";
+  static final String DIRECT = SCOPED + " AND " +
       """
     (p.install_scope='tenant' OR (p.install_scope='members' AND NOT :external)
       OR p.install_groups && CAST(:groups AS uuid[]) OR :installAccount=ANY(p.install_members))
@@ -35,17 +39,24 @@ public final class CatalogInstallAccess {
     AND ir.status='approved' AND (ir.expires_at IS NULL OR ir.expires_at>:accessNow)
     """;
   // Personal approvals follow updates only when they require no new capabilities.
-  private static final String APPROVED =
+  private static String approved(String versionColumn) {
+    return
       """
     EXISTS (SELECT 1 FROM resource.catalog_install_request ir
     JOIN resource.catalog_version access_v ON access_v.tenant_id=ir.tenant_id AND access_v.package_id=ir.package_id
     WHERE
     """
           + LIVE_GRANT
-          + """
-    AND access_v.id=p.default_version_id AND ir.permissions @> (access_v.manifest->'permissions'))
-    """;
-  static final String VISIBLE = " AND (" + DIRECT + " OR " + APPROVED + ")";
+          + " AND access_v.id=" + versionColumn
+          + " AND ir.permissions @> (access_v.manifest->'permissions'))";
+  }
+
+  private static final String APPROVED = approved("p.default_version_id");
+  static final String VERSION_VISIBLE =
+      "(" + DIRECT + " OR " + approved("v.id") + ")";
+  static final String PACKAGE_VISIBLE = "(" + DIRECT
+      + " OR EXISTS (SELECT 1 FROM resource.catalog_install_request ir WHERE " + LIVE_GRANT + "))";
+  static final String VISIBLE = " AND " + PACKAGE_VISIBLE;
   private static final String EFFECTIVE =
       """
     CASE WHEN q.status='approved' AND q.expires_at<=:now THEN 'expired' ELSE q.status END
@@ -152,7 +163,7 @@ public final class CatalogInstallAccess {
           if (Boolean.TRUE.equals(old.get("archived"))) throw conflict();
           ResourceOperations.match(etag, number(old, "install_revision"));
           for (var group : groups) if (!access.groupExists(r.tenant(), group)) throw invalid();
-          for (var account : members) access.target(r.tenant(), account);
+          for (var account : members) access.desktopTarget(r.tenant(), account);
           db.update(
               """
           UPDATE resource.catalog_package SET install_scope=:scope,install_requestable=:canRequest,
@@ -179,7 +190,7 @@ public final class CatalogInstallAccess {
   // queries.
   private List<Map<String, Object>> states(ResourceAccess.Reader reader, List<UUID> packages) {
     return db.rows(
-        "SELECT p.id,p.install_requestable,"
+        "SELECT p.id,p.default_version_id,p.install_requestable,"
             + DIRECT
             + " AS direct,"
             + APPROVED
@@ -226,31 +237,38 @@ public final class CatalogInstallAccess {
     if (!rows.isEmpty()) throw conflict();
   }
 
-  void checkVersion(ResourceAccess.Reader r, UUID p, UUID version) {
-    if (!r.desktop()) return;
-    if (db.rows(
-            "SELECT p.id FROM resource.catalog_package p WHERE p.tenant_id=:tenant AND p.id=:p AND ("
-                + DIRECT
-                + """
-        OR EXISTS (SELECT 1 FROM resource.catalog_install_request ir
-           JOIN resource.catalog_version access_v ON access_v.tenant_id=ir.tenant_id AND access_v.package_id=ir.package_id
-           WHERE access_v.id=:v AND ir.permissions @> (access_v.manifest->'permissions') AND
-        """
-                + LIVE_GRANT
-                + "))",
+  boolean allowsVersion(ResourceAccess.Reader r, UUID p, UUID version) {
+    return !db.rows(
+            "SELECT p.id FROM resource.catalog_package p JOIN resource.catalog_version v"
+                + " ON p.tenant_id=v.tenant_id AND p.id=v.package_id"
+                + " WHERE p.tenant_id=:tenant AND p.id=:p AND v.id=:v AND "
+                + (r.desktop() ? VERSION_VISIBLE : DIRECT),
             catalog.args(r, "p", p, "v", version))
-        .isEmpty()) throw new AurigaException(CommonErrors.NOT_FOUND);
+        .isEmpty();
   }
 
-  private Map<String, Object> eligible(ResourceAccess.Reader r, UUID p) {
+  void checkVersion(ResourceAccess.Reader r, UUID p, UUID version) {
+    if (!allowsVersion(r, p, version)) throw new AurigaException(CommonErrors.NOT_FOUND);
+  }
+
+  boolean canRequest(ResourceAccess.Reader r, UUID p) {
+    return r.desktop() && states(r, List.of(p)).stream()
+        .anyMatch(row -> Boolean.TRUE.equals(row.get("install_requestable")));
+  }
+
+  private Map<String, Object> eligible(ResourceAccess.Reader r, UUID p, UUID version) {
     pack(p, true);
     var state = states(r, List.of(p));
     if (state.isEmpty()) throw new AurigaException(CommonErrors.NOT_FOUND);
     var row = state.getFirst();
     if (!Boolean.TRUE.equals(row.get("install_requestable"))) throw forbidden();
-    if (Boolean.TRUE.equals(row.get("direct")) || Boolean.TRUE.equals(row.get("approved")))
-      throw conflict();
-    return row;
+    UUID selected = version == null ? (UUID) row.get("default_version_id") : version;
+    var candidate = db.row(
+        "SELECT * FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p AND id=:v AND state='published'",
+        db.args("p", p, "v", selected));
+    if (catalog.revoked(candidate)) throw new AurigaException(CommonErrors.NOT_FOUND);
+    if (allowsVersion(r, p, selected)) throw conflict();
+    return candidate;
   }
 
   public JsonNode request(AurigaPrincipal actor, UUID p, ObjectNode body, String key) {
@@ -269,28 +287,30 @@ public final class CatalogInstallAccess {
           pack(p, true);
         },
         r -> {
-          var row = eligible(r, p);
-          if ("pending".equals(row.get("status"))) {
-            var pending =
-                db.row(
-                    "SELECT id FROM resource.catalog_install_request WHERE tenant_id=:tenant AND package_id=:p AND account_id=:account AND status='pending'",
-                    db.args("p", p, "account", r.account()));
-            return view(requestRow((UUID) pending.get("id")));
+          var selected = eligible(r, p, body.has("versionId") ? uuid(body, "versionId") : null);
+          var pending = db.rows(
+              "SELECT id,version_id FROM resource.catalog_install_request WHERE tenant_id=:tenant AND package_id=:p AND account_id=:account AND status='pending'",
+              db.args("p", p, "account", r.account()));
+          if (!pending.isEmpty()) {
+            var pendingVersion = pending.getFirst().get("version_id");
+            if (!selected.get("id").equals(pendingVersion)
+                && (pendingVersion != null || body.has("versionId"))) throw conflict();
+            return view(requestRow((UUID) pending.getFirst().get("id")));
           }
           var id = UuidV7.next();
           db.update(
               """
-          INSERT INTO resource.catalog_install_request(id,tenant_id,package_id,account_id,reason,created_at,permissions)
-          SELECT :id,:tenant,:p,:account,:reason,:now,v.manifest->'permissions'
-          FROM resource.catalog_package p JOIN resource.catalog_version v
-            ON v.tenant_id=p.tenant_id AND v.package_id=p.id AND v.id=p.default_version_id
-          WHERE p.tenant_id=:tenant AND p.id=:p
+          INSERT INTO resource.catalog_install_request(id,tenant_id,package_id,account_id,reason,created_at,permissions,version_id)
+          SELECT :id,:tenant,:p,:account,:reason,:now,v.manifest->'permissions',v.id
+          FROM resource.catalog_version v WHERE v.tenant_id=:tenant AND v.package_id=:p AND v.id=:v
           """,
               db.args(
                   "id",
                   id,
                   "p",
                   p,
+                  "v",
+                  selected.get("id"),
                   "account",
                   r.account(),
                   "reason",
@@ -306,10 +326,12 @@ public final class CatalogInstallAccess {
       """
     FROM resource.catalog_install_request q JOIN resource.catalog_package p
       ON p.tenant_id=q.tenant_id AND p.id=q.package_id
+    LEFT JOIN resource.catalog_version requested
+      ON requested.tenant_id=q.tenant_id AND requested.package_id=q.package_id AND requested.id=q.version_id
     WHERE q.tenant_id=:tenant
     """;
   private static final String SELECT =
-      "SELECT q.*,p.kind,p.name," + EFFECTIVE + " AS effective " + FROM;
+      "SELECT q.*,p.kind,p.name,requested.version," + EFFECTIVE + " AS effective " + FROM;
 
   private Map<String, Object> requestRow(UUID id) {
     return db.row(
@@ -332,6 +354,8 @@ public final class CatalogInstallAccess {
             .put("reason", row.get("reason").toString())
             .put("revision", number(row, "revision"))
             .put("createdAt", ((Timestamp) row.get("created_at")).toInstant().toString());
+    if (row.get("version") instanceof String name) result.put("version", name);
+    if (row.get("version_id") instanceof UUID version) result.put("versionId", version.toString());
     if (row.get("decision_reason") instanceof String reason) result.put("decisionReason", reason);
     if (row.get("decided_by") instanceof UUID id) result.put("decidedBy", id.toString());
     if (row.get("decided_at") instanceof Timestamp at)
@@ -434,14 +458,14 @@ public final class CatalogInstallAccess {
               && (!expiry.isAfter(now) || expiry.isAfter(Instant.parse("9999-12-31T23:59:59Z"))))
             throw invalid();
           if (decision.equals("approve")) {
-            eligible(access.desktopTarget(r.tenant(), account), p);
+            var selected = eligible(access.desktopTarget(r.tenant(), account), p, (UUID) row.get("version_id"));
             if (db.rows(
                     """
               SELECT 1 FROM resource.catalog_package p JOIN resource.catalog_version v
-                ON p.tenant_id=v.tenant_id AND v.package_id=p.id AND v.id=p.default_version_id
+                ON p.tenant_id=v.tenant_id AND v.package_id=p.id AND v.id=:v
               WHERE p.tenant_id=:tenant AND p.id=:p AND CAST(:permissions AS jsonb) @> (v.manifest->'permissions')
               """,
-                    db.args("p", p, "permissions", row.get("permissions").toString()))
+                    db.args("p", p, "v", selected.get("id"), "permissions", row.get("permissions").toString()))
                 .isEmpty()) throw conflict();
           }
           db.update(
