@@ -668,6 +668,16 @@ export interface components {
           }
         | {
             /** @constant */
+            operation: 'UnifiedRequestCatalogInstallAccess';
+            input: components['schemas']['ShellAuthInput_UnifiedRequestCatalogInstallAccess'];
+          }
+        | {
+            /** @constant */
+            operation: 'UnifiedDesktopPlan';
+            input: components['schemas']['ShellAuthInput_UnifiedDesktopPlan'];
+          }
+        | {
+            /** @constant */
             operation: 'listOwnAiUsage';
             input: components['schemas']['ShellAuthInput_listOwnAiUsage'];
           }
@@ -1180,6 +1190,20 @@ export interface components {
           /** Format: uuid */
           requestId: string;
           /** @constant */
+          operation: 'UnifiedRequestCatalogInstallAccess';
+          output: components['schemas']['ShellAuthOutput_UnifiedRequestCatalogInstallAccess'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
+          operation: 'UnifiedDesktopPlan';
+          output: components['schemas']['ShellAuthOutput_UnifiedDesktopPlan'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
           operation: 'listOwnAiUsage';
           output: components['schemas']['ShellAuthOutput_listOwnAiUsage'];
         }
@@ -1461,6 +1485,8 @@ export interface components {
             | 'UnifiedGovernanceGetImpact'
             | 'UnifiedGovernancePreviewCleanup'
             | 'UnifiedGovernanceExecuteCleanup'
+            | 'UnifiedRequestCatalogInstallAccess'
+            | 'UnifiedDesktopPlan'
             | 'listOwnAiUsage'
             | 'listAiModels'
             | 'createAiChatCompletion'
@@ -2192,6 +2218,8 @@ export interface components {
       includeDownloadCount: boolean;
       /** @default false */
       includeArchived: boolean;
+      /** @default false */
+      includeInstallAccess: boolean;
     };
     /** @description Shared plugin/skill. Server derives tenant and owner. Installation mode belongs to scoped assignments. Tool delivery remains gated; legacy IDs are not catalog IDs. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackageInput: {
@@ -2356,6 +2384,8 @@ export interface components {
       /** Format: uuid */
       clientId: string;
       selection: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedSelection'];
+      /** Format: uuid */
+      desktopPlanId?: string;
     };
     ShellAuthInput_UnifiedSelectInstallation: {
       headers: {
@@ -2596,6 +2626,36 @@ export interface components {
         'if-match': string;
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupRequest'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequestInput: {
+      reason: string;
+    };
+    ShellAuthInput_UnifiedRequestCatalogInstallAccess: {
+      /** Format: uuid */
+      packageId: string;
+      headers: {
+        'idempotency-key': string;
+        'if-match'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequestInput'];
+    };
+    ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanInput: {
+      /** Format: uuid */
+      clientId: string;
+      /** @enum {string} */
+      os: 'windows' | 'linux';
+      /** @enum {string} */
+      arch: 'x64' | 'arm64';
+      dshVersion: string;
+      nodeVersion: string;
+      packageIds?: string[];
+    };
+    ShellAuthInput_UnifiedDesktopPlan: {
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanInput'];
     };
     ShellAuthInput_listOwnAiUsage: {
       /** @default 50 */
@@ -3229,6 +3289,13 @@ export interface components {
       en: string;
       'zh-CN': string;
     };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallAccess: {
+      /** @enum {string} */
+      state: 'allowed' | 'restricted' | 'requestable' | 'pending' | 'rejected';
+      reason?: string;
+      /** Format: date-time */
+      expiresAt?: string;
+    };
     /** @description Shared unified resource. Installation mode is selected per scoped assignment; packages carry no governance level. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackage: {
       /** @description Search-only aliases of the package's visible tags for cursor clients opting in to categories. */
@@ -3308,6 +3375,7 @@ export interface components {
        * @description Timestamp when the package was archived, or null if active.
        */
       archivedAt?: string | null;
+      installAccess?: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallAccess'];
     };
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedPackagePage: {
       /** @description Visible packages of the requested kind, ranked by summed downloads, then stars, then configured order and ID. */
@@ -4303,6 +4371,71 @@ export interface components {
         'retry-after'?: string;
       };
       body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview'];
+    };
+    ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequest: {
+      /** Format: uuid */
+      id: string;
+      /** Format: uuid */
+      packageId: string;
+      packageName: string;
+      /** @enum {string} */
+      kind: 'plugin' | 'skill';
+      /** Format: uuid */
+      accountId: string;
+      displayName: string;
+      reason: string;
+      /** @enum {string} */
+      status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'expired';
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: int64 */
+      revision: number;
+      /** Format: uuid */
+      decidedBy?: string;
+      /** Format: date-time */
+      decidedAt?: string;
+      decisionReason?: string;
+      /** Format: date-time */
+      expiresAt?: string;
+    };
+    ShellAuthOutput_UnifiedRequestCatalogInstallAccess: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequest'];
+    };
+    ShellAuthresource_unified_schema_json__defs_UnifiedDesktopTarget: {
+      /** Format: uuid */
+      packageId: string;
+      installationMode: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedInstallationMode'];
+      /** @enum {string} */
+      status: 'ready' | 'incompatible' | 'blocked' | 'conflict' | 'opted_out';
+      /** Format: int64 */
+      installationRevision: number;
+      identity?: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedResourceIdentity'];
+      /** Format: int64 */
+      releaseSequence?: number;
+      /** Format: uuid */
+      planId?: string;
+    };
+    ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult: {
+      items: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopTarget'][];
+    };
+    ShellAuthOutput_UnifiedDesktopPlan: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult'];
     };
     ShellAuthopenapi_ai_yaml_components_schemas_Usage: {
       /** Format: uuid */
