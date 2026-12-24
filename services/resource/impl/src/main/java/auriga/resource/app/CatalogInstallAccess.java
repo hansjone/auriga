@@ -40,20 +40,20 @@ public final class CatalogInstallAccess {
     """;
 
   // Personal approvals follow updates only when they require no new capabilities.
-  private static String approved(String versionColumn) {
+  private static String coveringGrants(String versionColumn) {
     return """
-    EXISTS (SELECT 1 FROM resource.catalog_install_request ir
+    FROM resource.catalog_install_request ir
     JOIN resource.catalog_version access_v ON access_v.tenant_id=ir.tenant_id AND access_v.package_id=ir.package_id
     WHERE
     """
         + LIVE_GRANT
         + " AND access_v.id="
         + versionColumn
-        + " AND ir.permissions @> (access_v.manifest->'permissions'))";
+        + " AND ir.permissions @> (access_v.manifest->'permissions') ";
   }
 
-  private static final String APPROVED = approved("p.default_version_id");
-  static final String VERSION_VISIBLE = "(" + DIRECT + " OR " + approved("v.id") + ")";
+  static final String VERSION_VISIBLE =
+      "(" + DIRECT + " OR EXISTS (SELECT 1 " + coveringGrants("v.id") + "))";
   static final String PACKAGE_VISIBLE =
       "("
           + DIRECT
@@ -198,19 +198,23 @@ public final class CatalogInstallAccess {
   }
 
   // A pending request reserves the entire package. Decisions about a different release must not
-  // be shown as a rejection for the version that this device can install.
+  // be shown as a rejection for the version that this device can install. The effective grant
+  // is independent of that history: prefer permanent coverage, then the longest valid expiry.
   private List<Map<String, Object>> states(
       ResourceAccess.Reader reader, List<UUID> packages, UUID selectedVersion) {
     return db.rows(
         "SELECT p.id,p.default_version_id,p.install_requestable,"
             + DIRECT
-            + " AS direct,"
-            + APPROVED
-            + " AS approved,"
             + """
-      last_request.status,last_request.decision_reason,last_request.expires_at
+      AS direct, effective.approved, effective.expires_at,
+      last_request.status,last_request.decision_reason
       FROM resource.catalog_package p
-      LEFT JOIN LATERAL (SELECT q.status,q.decision_reason,q.expires_at FROM resource.catalog_install_request q
+      LEFT JOIN LATERAL (SELECT true AS approved, ir.expires_at
+      """
+            + coveringGrants("COALESCE(CAST(:selectedVersion AS uuid),p.default_version_id)")
+            + """
+      ORDER BY ir.expires_at DESC NULLS FIRST LIMIT 1) effective ON true
+      LEFT JOIN LATERAL (SELECT q.status,q.decision_reason FROM resource.catalog_install_request q
         WHERE q.tenant_id=p.tenant_id AND q.package_id=p.id AND q.account_id=:installAccount
           AND (q.status='pending' OR COALESCE(q.version_id,p.default_version_id)
             = COALESCE(CAST(:selectedVersion AS uuid),p.default_version_id))

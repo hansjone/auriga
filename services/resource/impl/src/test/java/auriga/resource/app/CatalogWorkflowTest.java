@@ -725,6 +725,66 @@ class CatalogWorkflowTest {
         });
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {0, 60, 300})
+  void marketExpiryFollowsLongestCoveringGrantAcrossVersions(int seconds) throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var older = upload(false);
+          approvePublish(older);
+          var current = nextSkillVersion(older, "1.1.0");
+          var manager = actor(PUBLISHER);
+          var user = activeDesktop(GENERAL);
+          var reader = access.catalogMember(user);
+          var acl = catalog.installAccess();
+          var policy = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          policy.putArray("groupIds");
+          policy.putArray("memberIds");
+          acl.put(manager, current.pkg, policy, key(), etag(acl.policy(manager, current.pkg)));
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_version SET manifest=jsonb_set(manifest,'{permissions,tools}', jsonb_build_array('extra'::text)) WHERE tenant_id=:tenant AND id=:v",
+                      db.args("v", older.version)));
+          java.util.function.Supplier<JsonNode> market =
+              () ->
+                  tx.read(
+                      () -> {
+                        var page = JSON.createObjectNode();
+                        var item = page.putArray("items").addObject().put("id", current.pkg.toString());
+                        acl.decorate(reader, page);
+                        return item.path("installAccess");
+                      });
+          var now = clock.instant();
+          var first = acl.request(user, current.pkg, reason(), key());
+          var grant = reason().put("decision", "approve");
+          var firstExpiry = now.plusSeconds(120).toString();
+          acl.decide(
+              manager, uuid(first, "id"), grant.deepCopy().put("expiresAt", firstExpiry), key(), etag(first));
+          var other =
+              acl.request(user, older.pkg, reason().put("versionId", older.version.toString()), key());
+          // A pending request for a different version must not hide the current grant's expiry.
+          assertEquals(firstExpiry, market.get().path("expiresAt").asString());
+          if (seconds > 0) grant.put("expiresAt", now.plusSeconds(seconds).toString());
+          acl.decide(manager, uuid(other, "id"), grant, key(), etag(other));
+          var expected = JSON.createObjectNode().put("state", "allowed");
+          if (seconds > 0) expected.put("expiresAt", now.plusSeconds(Math.max(seconds, 120)).toString());
+          assertEquals(expected, market.get());
+          advance(120);
+          if (seconds == 60) {
+            assertEquals("requestable", market.get().path("state").asString());
+            assertFalse(market.get().has("expiresAt"));
+            assertError(
+                CommonErrors.NOT_FOUND, () -> catalog.detail(user, current.pkg, current.version, false));
+          } else {
+            assertEquals(expected, market.get());
+            assertNotNull(catalog.detail(user, current.pkg, current.version, false));
+          }
+          return null;
+        });
+  }
+
   JsonNode approvePublish(Upload upload) {
     var review = decide(submit(upload), GENERAL, "general");
     if (upload.value.path("kind").asString().equals("plugin"))
