@@ -154,6 +154,11 @@ public class PlatformResourceConfiguration {
       }
 
       @Override
+      public boolean overlapsGroup(UUID tenantId, UUID group, UUID target, boolean otherGroup) {
+        return TenantContext.call(tenantId, () -> org.overlapsGroup(group, target, otherGroup));
+      }
+
+      @Override
       public boolean groupExists(UUID tenantId, UUID groupId) {
         return TenantContext.call(
             tenantId,

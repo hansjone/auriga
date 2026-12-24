@@ -204,7 +204,6 @@ public final class CatalogDelivery {
         """
         UPDATE resource.catalog_installation SET document=CAST(:doc AS jsonb),revision=:rev,version_id=:v,
           desktop_snapshot=CASE WHEN revision=:rev THEN desktop_snapshot END,
-          desktop_reported_at=CASE WHEN revision=:rev THEN desktop_reported_at END,
           collected_generation=NULL,market_installed=COALESCE(market_installed,
             CASE document->'report'->>'state' WHEN 'applied' THEN true
               WHEN 'disabled' THEN true WHEN 'removed' THEN false END)
@@ -660,8 +659,10 @@ public final class CatalogDelivery {
               counter(body, "installationRevision"));
           if (pluginObservation)
             db.update(
-                "UPDATE resource.catalog_installation SET desktop_reported_at=:now WHERE tenant_id=:tenant AND owner_id=:o AND client_id=:c AND package_id=:p",
+                "UPDATE resource.catalog_installation SET desktop_reported_at=:now, desktop_observation=CAST(:observation AS jsonb) WHERE tenant_id=:tenant AND owner_id=:o AND client_id=:c AND package_id=:p",
                 db.args(
+                    "observation",
+                    report.toString(),
                     "now",
                     Timestamp.from(clock.instant()),
                     "o",
@@ -942,7 +943,21 @@ public final class CatalogDelivery {
     }
     var target = policy == null ? previous.path("identity") : policy.identity();
     String desired = old == null ? "ENABLED" : CatalogStatePolicy.desired(previous);
-    if (policy != null && policy.mode().equals("required")) desired = "ENABLED";
+    // A desktop plugin is reconciled only on its next startup plan. Refreshing the
+    // installation list must not undo explicit actions, including under legacy pins.
+    boolean desktopPlugin =
+        reader.desktop()
+            && previous != null
+            && "plugin".equals(previous.path("identity").path("kind").asString());
+    if (desktopPlugin && policy != null)
+      desired =
+          switch (old.path("state").asString("")) {
+            case "removed" -> "REMOVED";
+            case "disabled" -> "DISABLED";
+            default -> desired;
+          };
+    if (desktopPlugin && !desired.equals("ENABLED")) target = previous.path("identity");
+    else if (policy != null && policy.mode().equals("required")) desired = "ENABLED";
     if (desired.equals("REMOVED")) target = previous.path("identity");
     String mode = policy == null ? desktop.currentMode(reader, pkg, row) : policy.mode();
     if (!available(reader, target)) {

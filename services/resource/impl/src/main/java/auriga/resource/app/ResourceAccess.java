@@ -323,6 +323,30 @@ public final class ResourceAccess {
     }
   }
 
+  // Used only to detect overlapping rules when content access is unavailable.
+  Reader assignmentSubject(UUID tenant, UUID account) {
+    var m = member(tenant, account);
+    if (!m.getTenantId().equals(tenant.toString())
+        || !m.getAccountId().equals(account.toString())
+        || m.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+        || !Set.of(MemberType.MEMBER_TYPE_MEMBER, MemberType.MEMBER_TYPE_EXTERNAL)
+            .contains(m.getMemberType())) throw new AurigaException(CommonErrors.NOT_FOUND);
+    return new Reader(
+        tenant,
+        account,
+        m.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL,
+        m.getGroupIdsList().stream().map(UUID::fromString).collect(Collectors.toUnmodifiableSet()),
+        false);
+  }
+
+  boolean overlapsGroup(UUID tenant, UUID group, UUID target, boolean otherGroup) {
+    try {
+      return inputs.overlapsGroup(tenant, group, target, otherGroup);
+    } catch (RuntimeException e) {
+      throw new AurigaException(CommonErrors.UNAVAILABLE);
+    }
+  }
+
   public boolean groupExists(UUID tenant, UUID group) {
     return inputs.groupExists(tenant, group);
   }
