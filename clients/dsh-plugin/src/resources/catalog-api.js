@@ -171,6 +171,18 @@ export function catalogApi({
     /** @param {any} body */
     requestDesktopPlan: (body) =>
       request(base + '/member/desktop-plan', { body }),
+    /** @param {any[]} items @param {()=>void} checkCurrent */
+    async reportDesktopResults(items, checkCurrent) {
+      const runId = randomUUID();
+      for (let i = 0; i < items.length; i += 200) {
+        checkCurrent();
+        const { value } = await request(base + '/member/desktop-results', {
+          body: { clientId: who.hostId, runId, items: items.slice(i, i + 200) },
+          checkCurrent,
+        });
+        if (value?.accepted !== true) refuse('common.validation_failed');
+      }
+    },
     personalPluginsAllowed: () => allowPersonalPlugins,
     policyCacheUnavailable: () => policyCacheUnavailable,
     async list() {
@@ -261,7 +273,7 @@ export function catalogApi({
       return row;
     },
     /** @param {any} row */
-    async download(row) {
+    async downloadTicket(row) {
       requireSchema('UnifiedInstallation', row);
       const selected = row.resource;
       const body = {
@@ -350,6 +362,11 @@ export function catalogApi({
       )
         refuse('resource.signature_invalid');
       if (renew) row.resource = expected;
+      return ticket;
+    },
+    /** @param {any} row */
+    async download(row) {
+      const ticket = await this.downloadTicket(row);
       const ref = ticket.resource,
         id = ref.identity;
       if (
