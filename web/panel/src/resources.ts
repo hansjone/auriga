@@ -33,24 +33,15 @@ interface PluginUpgradeOffer {
 
 export type InstallAccess = {
   state: 'allowed' | 'requestable' | 'pending' | 'rejected' | 'restricted';
+  /** The default grant does not cover this device's candidate. */
+  reapply?: boolean;
   reason?: string;
   expiresAt?: string;
 };
 
-export type DesktopPlan = {
-  installationMode: 'required' | 'default' | 'optional';
-  status:
-    | 'ready'
-    | 'incompatible'
-    | 'conflict'
-    | 'blocked'
-    | 'opted_out'
-    | 'approval_required';
-  approvalVersionId?: string;
+export type DesktopPlan = components['schemas']['UnifiedDesktopTarget'] & {
   approvalState?: 'pending' | 'rejected' | 'requestable';
   approvalReason?: string;
-  identity?: components['schemas']['UnifiedResourceIdentity'];
-  installationRevision: number;
 };
 
 export type SkillPackage = components['schemas']['UnifiedPackage'] &

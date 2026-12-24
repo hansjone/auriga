@@ -2,10 +2,12 @@ import { CategoryStrip } from '../../shared/src/category-strip';
 import { pickResourceText } from '../../shared/src/locale';
 import { type ResourceTagOptions } from '../../shared/src/resource-metadata';
 import {
+  canInstallVersion,
   canReadPackage,
   installVersionId,
   plannedTarget,
 } from './install-access';
+import { compareVersions } from './version';
 import type { NativePluginBundle } from './resources';
 import {
   marketAuthor,
@@ -605,21 +607,8 @@ export class SkillPanel {
       const { reason, trace_id, stage, detail } = serverFailure;
       const effectiveDetail = detail?.trim() || fallbackDetail?.trim();
       const headline = pluginFailureHeadline({ reason, stage }, !this.#zh);
-      if (compactPack) {
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = 'resource-card-alert';
-        pill.textContent = this.#text(
-          `状态异常 · ${headline} · 查看原因`,
-          `Issue · ${headline} · View details`,
-        );
-        pill.onclick = (event) => {
-          event.stopPropagation();
-          void this.#open(compactPack);
-        };
-        card.append(pill);
-        return;
-      }
+      if (compactPack)
+        return card.append(this.#detailButton(compactPack, headline));
       card.append(this.#badge(headline));
       card.append(
         element(
@@ -661,21 +650,8 @@ export class SkillPanel {
       { reason: local.reason },
       !this.#zh,
     );
-    if (compactPack) {
-      const pill = document.createElement('button');
-      pill.type = 'button';
-      pill.className = 'resource-card-alert';
-      pill.textContent = this.#text(
-        `状态异常 · ${localHeadline} · 查看原因`,
-        `Issue · ${localHeadline} · View details`,
-      );
-      pill.onclick = (event) => {
-        event.stopPropagation();
-        void this.#open(compactPack);
-      };
-      card.append(pill);
-      return;
-    }
+    if (compactPack)
+      return card.append(this.#detailButton(compactPack, localHeadline));
     card.append(this.#badge(localHeadline));
     card.append(element('p', local.message, 'notice'));
     const localFallback = fallbackDetail?.trim();
@@ -1409,14 +1385,12 @@ export class SkillPanel {
   #detailVersionError?: string;
   #failedVersionCursor?: string;
   async #open(pack: Package) {
-    if (
-      this.#detailBlocked ||
-      !canReadPackage(pack) ||
-      !this.#packages.some(
+    const available = () =>
+      !this.#detailBlocked &&
+      this.#packages.some(
         (item) => item.id === pack.id && canReadPackage(item),
-      )
-    )
-      return;
+      );
+    if (!canReadPackage(pack) || !available()) return;
     this.#dismissNotice();
     const request = ++this.#detailRequest;
     const marketKey = marketQueryKey(this.#marketQuery());
@@ -1424,10 +1398,7 @@ export class SkillPanel {
     const current = () =>
       request === this.#detailRequest &&
       !this.#controller?.signal.aborted &&
-      !this.#detailBlocked &&
-      this.#packages.some(
-        (item) => item.id === pack.id && canReadPackage(item),
-      ) &&
+      available() &&
       marketKey === marketQueryKey(this.#marketQuery());
     const show = (page?: { items: Version[]; nextCursor?: string }) => {
       this.#pendingListScroll =
@@ -1575,12 +1546,7 @@ export class SkillPanel {
   ): Promise<void> | undefined {
     if (this.#pending || this.#actionsBlocked) return;
     const pack = this.#packages.find((item) => item.id === packageId);
-    if (
-      action === 'install' &&
-      pack &&
-      (!canReadPackage(pack) ||
-        (pack.desktopPlan && installVersionId(pack) !== versionId))
-    )
+    if (action === 'install' && pack && !canInstallVersion(pack, versionId))
       return;
     if (kind === 'plugin') {
       const row = this.#installation(packageId);
@@ -2466,8 +2432,7 @@ export class SkillPanel {
     const targetVersion = plannedTarget(pack)?.version ?? pack.market?.version;
     if (
       pack.kind !== 'plugin' ||
-      !canReadPackage(pack) ||
-      (pack.desktopPlan && targetId !== installVersionId(pack)) ||
+      !canInstallVersion(pack, targetId) ||
       pack.enabled !== true ||
       pack.archived ||
       !this.desktop?.snapshot ||
@@ -2692,7 +2657,7 @@ export class SkillPanel {
     const kind = this.#resourceKind(pack);
     const lifecycle = version?.state ?? pack.latestVersion?.state;
     const targetId = installVersionId(pack);
-    if (!canReadPackage(pack) || (pack.desktopPlan && !targetId)) return;
+    if (!targetId && (pack.desktopPlan || !canReadPackage(pack))) return;
     if (!targetId || (lifecycle && lifecycle !== 'published' && !pack.market)) {
       const button = this.#button(
         this.#status(lifecycle ?? 'draft') +
@@ -2993,7 +2958,8 @@ export class SkillPanel {
       container.append(element('span', line, 'resource-access-note'));
     if (typeof access?.reason === 'string' && access.reason.trim())
       note(access.reason);
-    if (!canReadPackage(pack) && access?.state !== 'requestable') return;
+    if (!canReadPackage(pack) && !access?.reapply && !installVersionId(pack))
+      return;
     if (access?.state === 'allowed' && access.expiresAt)
       note(
         this.#text('授权有效至 ', 'Access until ') +
@@ -3043,27 +3009,19 @@ export class SkillPanel {
 
   #application?: { pack: Package; reason: string; key?: string };
 
-  #restrictedCard(card: HTMLElement, pack: Package) {
-    const locale = this.#zh ? 'zh-CN' : 'en';
+  #restrictedFooter(card: HTMLElement, pack: Package) {
     const state = pack.installAccess?.state;
-    const { market, name } = pack;
-    const title = marketTitle({ market, name }, locale);
-    const tags = market?.tags ?? [];
-    card.setAttribute('aria-label', title);
-    const feedback = this.#appendResourceCardContent(
-      card,
-      title,
-      this.#resourceKind(pack),
-      this.#packLabel(pack),
-      market?.version,
-      [],
-      this.#marketIcon(pack, undefined, tags),
-      marketSummary({ market }, locale),
-      tags,
-    );
-    this.#appendPlanNotice(feedback, pack);
     const footer = element('div', undefined, 'resource-card-footer');
     card.append(footer);
+    if (installVersionId(pack)) {
+      const install = this.#marketPrimaryButton(
+        pack,
+        this.#installation(pack.id),
+        undefined,
+      );
+      if (install) footer.append(install);
+      return;
+    }
     if (state !== 'requestable') {
       const status =
         state === 'pending'
@@ -3083,7 +3041,7 @@ export class SkillPanel {
     const draft = this.#application;
     if (draft?.pack !== pack) {
       const start = this.#button(
-        state === 'rejected' || pack.desktopPlan
+        state === 'rejected' || pack.installAccess?.reapply
           ? this.#text('重新申请', 'Request again')
           : this.#text('申请安装', 'Request install'),
         () => {
@@ -3148,6 +3106,26 @@ export class SkillPanel {
     footer.append(form);
   }
 
+  #detailButton(pack: Package, headline?: string) {
+    const details = element(
+      'button',
+      headline
+        ? this.#text(
+            `状态异常 · ${headline} · 查看原因`,
+            `Issue · ${headline} · View details`,
+          )
+        : this.#text('详情', 'Details'),
+      headline ? 'resource-card-alert' : 'resource-card-detail-btn',
+    );
+    details.type = 'button';
+    details.disabled = this.#detailBlocked;
+    details.onclick = (event) => {
+      event.stopPropagation();
+      void this.#open(pack);
+    };
+    return details;
+  }
+
   #marketCardFooter(
     pack: Package,
     row: Installation | undefined,
@@ -3162,16 +3140,7 @@ export class SkillPanel {
       );
     footer.append(meta);
     const actions = element('div', undefined, 'resource-card-actions');
-    const details = document.createElement('button');
-    details.type = 'button';
-    details.className = 'resource-card-detail-btn';
-    details.disabled = this.#detailBlocked;
-    details.textContent = this.#text('详情', 'Details');
-    details.onclick = (event) => {
-      event.stopPropagation();
-      void this.#open(pack);
-    };
-    actions.append(details);
+    actions.append(this.#detailButton(pack));
     const primary = this.#marketPrimaryButton(pack, row, version);
     if (primary) {
       if (primary.matches('button.resource-card-action'))
@@ -4649,18 +4618,7 @@ export class SkillPanel {
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
 
-    if (pack && canReadPackage(pack)) {
-      const details = document.createElement('button');
-      details.type = 'button';
-      details.className = 'resource-card-detail-btn';
-      details.disabled = this.#detailBlocked;
-      details.textContent = this.#text('详情', 'Details');
-      details.onclick = (event) => {
-        event.stopPropagation();
-        void this.#open(pack);
-      };
-      actions.append(details);
-    }
+    if (pack && canReadPackage(pack)) actions.append(this.#detailButton(pack));
 
     if (
       local &&
@@ -5810,51 +5768,21 @@ export class SkillPanel {
           }
         }
         for (const pack of filteredDisplayed) {
-          const version = this.#summaries.get(pack.id),
-            row = this.#installation(pack.id);
+          const readable = canReadPackage(pack);
+          const version = readable ? this.#summaries.get(pack.id) : undefined;
+          const latestVersion = readable ? pack.latestVersion : undefined;
+          const row = readable ? this.#installation(pack.id) : undefined;
           const card = element('article', undefined, 'card resource-card');
           card.dataset.packageId = pack.id;
-          if (!canReadPackage(pack)) {
-            this.#restrictedCard(card, pack);
-            cards.append(card);
-            if (focusPackageId === pack.id)
-              card
-                .querySelector<HTMLElement>('textarea,.resource-card-action')
-                ?.focus({ preventScroll: true });
-            continue;
-          }
-          card.tabIndex = this.#detailBlocked ? -1 : 0;
-          if (this.#detailBlocked) card.setAttribute('aria-disabled', 'true');
           const locale = this.#zh ? 'zh-CN' : 'en';
-          const title = marketTitle(pack, locale);
-          card.setAttribute(
-            'aria-label',
-            this.#text(
-              '查看 ' + title + ' 的版本与权限',
-              'Review versions and permissions for ' + title,
-            ),
-          );
-          const openDetails = () => void this.#open(pack);
-          card.onclick = (event) => {
-            if ((event.target as HTMLElement).closest('button,a,input,details'))
-              return;
-            openDetails();
-          };
-          card.onkeydown = (event) => {
-            if (event.key !== 'Enter' && event.key !== ' ') return;
-            if ((event.target as HTMLElement).closest('button,a,input,details'))
-              return;
-            event.preventDefault();
-            openDetails();
-          };
+          const { market, name } = pack;
+          const title = marketTitle({ market, name, latestVersion }, locale);
           const lifecycle =
-            pack.enabled && pack.defaultVersionId
+            !readable || (pack.enabled && pack.defaultVersionId)
               ? 'published'
-              : (version?.state ?? pack.latestVersion?.state ?? 'draft');
+              : (version?.state ?? latestVersion?.state ?? 'draft');
           const shownVersion =
-            version?.version ??
-            pack.market?.version ??
-            pack.latestVersion?.version;
+            version?.version ?? market?.version ?? latestVersion?.version;
           const statuses =
             lifecycle === 'published' ? [] : [this.#status(lifecycle)];
           if (
@@ -5869,7 +5797,9 @@ export class SkillPanel {
                 row.resource.installationMode,
               ),
             );
-          const tags = this.#resourceTags(pack, version);
+          const tags = readable
+            ? this.#resourceTags(pack, version)
+            : (market?.tags ?? []);
           const feedback = this.#appendResourceCardContent(
             card,
             title,
@@ -5880,15 +5810,44 @@ export class SkillPanel {
             this.#marketIcon(pack, version, tags),
             marketSummary(
               {
-                market: pack.market,
-                latestVersion: version?.manifest ?? pack.latestVersion,
+                market,
+                latestVersion: version?.manifest ?? latestVersion,
               },
               locale,
             ),
             tags,
-            marketCategories(pack),
+            readable ? marketCategories(pack) : undefined,
           );
           this.#appendPlanNotice(feedback, pack);
+          if (!readable) {
+            card.setAttribute('aria-label', title);
+            this.#restrictedFooter(card, pack);
+            cards.append(card);
+            if (focusPackageId === pack.id)
+              card
+                .querySelector<HTMLElement>('textarea,.resource-card-action')
+                ?.focus({ preventScroll: true });
+            continue;
+          }
+          card.tabIndex = this.#detailBlocked ? -1 : 0;
+          if (this.#detailBlocked) card.setAttribute('aria-disabled', 'true');
+          card.setAttribute(
+            'aria-label',
+            this.#text(
+              '查看 ' + title + ' 的版本与权限',
+              'Review versions and permissions for ' + title,
+            ),
+          );
+          const openDetails = (event: Event) => {
+            if ((event.target as HTMLElement).closest('button,a,input,details'))
+              return;
+            event.preventDefault();
+            void this.#open(pack);
+          };
+          card.onclick = openDetails;
+          card.onkeydown = (event) => {
+            if (event.key === 'Enter' || event.key === ' ') openDetails(event);
+          };
           this.#pluginFailure(feedback, row, pack.id, pack);
           if (
             this.#resourceKind(pack) === 'skill' &&
@@ -5990,73 +5949,4 @@ export class SkillPanel {
       }
     }
   }
-}
-
-/**
- * Adapted from dshmarket 1.66.14 src/updates.ts (https://github.com/dsh-market/dsh-market).
- * MIT License
- *
- * Copyright (c) 2026 fkysly and dsh-market contributors
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-function parseSemver(v: string): { core: number[]; pre: string[] } | null {
-  const m = SEMVER.exec(v.trim());
-  if (m === null) return null;
-  const core = m.slice(1, 4);
-  const pre = m[4]?.split('.') ?? [];
-  if (
-    core.some((n) => !Number.isSafeInteger(Number(n))) ||
-    pre.some((n) => /^0\d+$/.test(n))
-  )
-    return null;
-  return { core: core.map(Number), pre };
-}
-
-/**
- * Semver precedence: negative / 0 / positive like a comparator, or null when
- * either side isn't a plain semver version. Build metadata is ignored, a
- * release outranks any prerelease of the same core, and prerelease
- * identifiers compare numerically when both are numeric (so `rc.10` > `rc.9`).
- */
-function compareVersions(a: string, b: string): number | null {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (pa === null || pb === null) return null;
-  for (let i = 0; i < 3; i++) {
-    if (pa.core[i] !== pb.core[i]) return pa.core[i] - pb.core[i];
-  }
-  if (pa.pre.length === 0 || pb.pre.length === 0)
-    return pb.pre.length - pa.pre.length;
-  for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
-    const x = pa.pre[i];
-    const y = pb.pre[i];
-    if (x === undefined) return -1;
-    if (y === undefined) return 1;
-    if (x === y) continue;
-    const nx = /^\d+$/.test(x);
-    const ny = /^\d+$/.test(y);
-    if (nx && ny) return Number(x) - Number(y);
-    if (nx !== ny) return nx ? -1 : 1;
-    return x < y ? -1 : 1;
-  }
-  return 0;
 }
