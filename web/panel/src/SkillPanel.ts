@@ -2965,6 +2965,14 @@ export class SkillPanel {
     return feedback;
   }
 
+  #installMode({ desktopPlan: plan }: Package) {
+    return (
+      plan &&
+      plan !== 'unavailable' &&
+      (plan.status === 'ready' ? plan.installationMode : plan.status)
+    );
+  }
+
   #appendPlanNotice(container: HTMLElement, pack: Package) {
     const { installAccess: access, desktopPlan: plan } = pack;
     const note = (line: string) =>
@@ -4193,26 +4201,22 @@ export class SkillPanel {
         this.#text('npm 包名', 'npm package'),
         defaultVersion.manifest.plugin?.packageName,
       );
-    const plan = pack.desktopPlan;
-    if (plan && plan !== 'unavailable') {
-      const mode =
-        plan.status === 'ready' ? plan.installationMode : plan.status;
-      if (mode === 'required' || mode === 'default' || mode === 'opted_out')
-        add(
-          this.#text('安装策略', 'Installation policy'),
-          mode === 'opted_out'
-            ? this.#text('已停止自动安装。', 'Auto-install off.')
-            : mode === 'required'
-              ? this.#text(
-                  '每次启动首次连接云平台时自动安装并启用，可停用或卸载。',
-                  'Auto-install and enable on first connection per launch. Disable or uninstall anytime.',
-                )
-              : this.#text(
-                  '默认安装，可停用或卸载。',
-                  'Auto-install. Disable or uninstall anytime.',
-                ),
-        );
-    }
+    const mode = this.#installMode(pack);
+    if (mode === 'required' || mode === 'default' || mode === 'opted_out')
+      add(
+        this.#text('安装策略', 'Installation policy'),
+        mode === 'opted_out'
+          ? this.#text('已停止自动安装。', 'Auto-install off.')
+          : mode === 'required'
+            ? this.#text(
+                '每次启动后首次连接云平台时自动安装并启用，可停用或卸载。',
+                'Auto-install and enable on first connection per launch. Disable or uninstall anytime.',
+              )
+            : this.#text(
+                '默认安装，可停用或卸载。',
+                'Auto-install. Disable or uninstall anytime.',
+              ),
+      );
     return list;
   }
 
@@ -5814,16 +5818,17 @@ export class SkillPanel {
             !readable || (pack.enabled && pack.defaultVersionId)
               ? 'published'
               : (version?.state ?? latestVersion?.state ?? 'draft');
-          const shownVersion =
-            version?.version ?? market?.version ?? latestVersion?.version;
           const statuses =
             lifecycle === 'published' ? [] : [this.#status(lifecycle)];
           const kind = this.#resourceKind(pack);
-          const mode = kind === 'skill' && row?.resource.installationMode;
-          if (mode === 'required' || mode === 'default')
-            statuses.push(
-              this.#text(mode === 'required' ? '必装' : '默认安装', mode),
-            );
+          const mode =
+            kind === 'skill'
+              ? row?.resource.installationMode
+              : this.#installMode(pack);
+          if (mode === 'required')
+            statuses.push(this.#text('必装', 'required'));
+          else if (kind === 'skill' && mode === 'default')
+            statuses.push(this.#text('默认安装', 'default'));
           const tags = readable
             ? this.#resourceTags(pack, version)
             : (market?.tags ?? []);
@@ -5832,7 +5837,7 @@ export class SkillPanel {
             title,
             kind,
             this.#packLabel(pack),
-            shownVersion,
+            version?.version ?? market?.version ?? latestVersion?.version,
             statuses,
             this.#marketIcon(pack, version, tags),
             marketSummary(
@@ -5860,10 +5865,7 @@ export class SkillPanel {
           if (this.#detailBlocked) card.setAttribute('aria-disabled', 'true');
           card.setAttribute(
             'aria-label',
-            this.#text(
-              '查看 ' + title + ' 的版本与权限',
-              'Review versions and permissions for ' + title,
-            ),
+            [title, ...statuses, this.#text('详情', 'Details')].join(' · '),
           );
           const openDetails = (event: Event) => {
             if ((event.target as HTMLElement).closest('button,a,input,details'))

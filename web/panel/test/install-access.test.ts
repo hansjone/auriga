@@ -907,13 +907,14 @@ it.each([
   ['default', 'opted_out', '已停止自动安装'],
   ['optional', 'ready', ''],
 ])(
-  'shows %s policy (%s) only in the overview',
+  'keeps %s policy (%s) prose in the overview and marks only required plugins',
   async (installationMode, status, message) => {
     await open([pack(4, 'allowed')], {
       plan: [{ ...ready(4), installationMode, status }],
     });
-    expect(w.get(card(4)).text()).not.toMatch(
-      /必装|默认安装|自动安装|停用或卸载/,
+    expect(w.get(card(4)).text()).not.toMatch(/默认安装|自动安装|停用或卸载/);
+    expect(w.get(card(4)).text().includes('必装')).toBe(
+      installationMode === 'required' && status === 'ready',
     );
     await click(card(4) + ' .resource-card-detail-btn');
     const overview = w.get('.resource-detail-layout').text();
@@ -925,10 +926,10 @@ it.each([
   },
 );
 
-it('keeps policy badges on skills only after returning to all types', async () => {
+it('uses the current plugin plan and skill inventory after returning to all types', async () => {
   const items = [pack(4, 'allowed'), { ...pack(5, 'allowed'), kind: 'skill' }];
   await open(items, {
-    plan: [ready(4)],
+    plan: [{ ...ready(4), installationMode: 'optional' }],
     inventory: {
       items: items.map(({ kind }, i) => ({
         resource: {
