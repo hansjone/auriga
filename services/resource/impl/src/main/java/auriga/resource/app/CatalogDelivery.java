@@ -24,6 +24,16 @@ import tools.jackson.databind.node.ObjectNode;
 public final class CatalogDelivery {
   private final ResourceStore tx;
   private final CatalogAssignments assignments;
+  private final DesktopAssignments desktop;
+
+  public DesktopAssignments desktop() {
+    return desktop;
+  }
+
+  CatalogAssignments.Effective legacyAssignment(ResourceAccess.Reader r, UUID p) {
+    return assignments.effective(r).get(p);
+  }
+
   private final ResourceWorkflowStore db;
   private final ResourceAccess access;
   private final CatalogWorkflow catalog;
@@ -62,9 +72,10 @@ public final class CatalogDelivery {
     this.cursors = cursors;
     this.objects = objects;
     this.assignments = new CatalogAssignments(db, access, catalog, events, clock);
+    this.desktop = new DesktopAssignments(tx, db, access, catalog, cursors, clock, this);
   }
 
-  private void validate(String type, JsonNode n) {
+  void validate(String type, JsonNode n) {
     if (!schemas
         .getSchema(
             SchemaLocation.of(
@@ -102,7 +113,7 @@ public final class CatalogDelivery {
     db.lock("catalog-install/" + r.account() + "/" + c + "/" + p);
   }
 
-  private ObjectNode identity(ResourceAccess.Reader r, Map<String, Object> v) {
+  ObjectNode identity(ResourceAccess.Reader r, Map<String, Object> v) {
     return JSON.createObjectNode()
         .put("tenantId", r.tenant().toString())
         .put("packageId", v.get("package_id").toString())
@@ -192,6 +203,8 @@ public final class CatalogDelivery {
     db.update(
         """
         UPDATE resource.catalog_installation SET document=CAST(:doc AS jsonb),revision=:rev,version_id=:v,
+          desktop_snapshot=CASE WHEN revision=:rev THEN desktop_snapshot END,
+          desktop_reported_at=CASE WHEN revision=:rev THEN desktop_reported_at END,
           collected_generation=NULL,market_installed=COALESCE(market_installed,
             CASE document->'report'->>'state' WHEN 'applied' THEN true
               WHEN 'disabled' THEN true WHEN 'removed' THEN false END)
@@ -274,6 +287,14 @@ public final class CatalogDelivery {
     var id = selection.path("identity");
     UUID p = uuid(id, "packageId");
     String action = selection.path("action").asString();
+    boolean planned = body.has("desktopPlanId");
+    boolean personalAction =
+        Set.of("disable", "remove").contains(action)
+            && id.path("kind").asString().equals("plugin")
+            && access.isDesktop(actor);
+    if (planned
+        && (!Set.of("install", "enable").contains(action)
+            || !id.path("kind").asString().equals("plugin"))) throw invalid();
     return catalog.mutate(
         actor,
         ResourceAccess.READ,
@@ -285,8 +306,10 @@ public final class CatalogDelivery {
         r -> {
           db.lock("catalog-assignments");
           var version = admit(r, id, Set.of("install", "enable").contains(action));
-          CatalogAssignments.check(
-              assignments.effective(r).get(p), id, number(version, "release_sequence"), action);
+          if (planned) desktop.selected(actor, r, c, p, body);
+          if (!personalAction)
+            CatalogAssignments.check(
+                assignments.effective(r).get(p), id, number(version, "release_sequence"), action);
         },
         r -> {
           lock(r, c, p);
@@ -306,9 +329,12 @@ public final class CatalogDelivery {
                   policy,
                   old == null ? null : old.path("resource"),
                   identity -> available(r, identity));
-          CatalogAssignments.check(policy, id, number(v, "release_sequence"), action);
+          if (!personalAction)
+            CatalogAssignments.check(policy, id, number(v, "release_sequence"), action);
+          var snapshot = planned ? desktop.selected(actor, r, c, p, body) : null;
           if (Set.of("install", "enable").contains(action)
               && (policy == null || policy.mode().equals("optional"))
+              && !planned
               && !enableInstalled(old == null ? null : old.path("resource"), selection))
             fresh(r, v);
           if (old != null
@@ -325,7 +351,11 @@ public final class CatalogDelivery {
                   ? old.path("resource").deepCopy()
                   : ref(r, v);
           ((ObjectNode) resource)
-              .put("installationMode", policy == null ? "optional" : policy.mode());
+              .put(
+                  "installationMode",
+                  planned
+                      ? snapshot.path("mode").asString()
+                      : policy == null ? "optional" : policy.mode());
           if (Set.of("install", "enable").contains(action))
             authorizeRevocationFallback(
                 r, c, old == null ? null : old.path("resource"), (ObjectNode) resource, policy);
@@ -363,6 +393,10 @@ public final class CatalogDelivery {
                     "doc",
                     n.toString()));
           else saveInstallation(rows.getFirst(), n, rev + 1);
+          if (planned)
+            db.update(
+                "UPDATE resource.catalog_installation SET desktop_snapshot=CAST(:snapshot AS jsonb) WHERE tenant_id=:tenant AND owner_id=:o AND client_id=:c AND package_id=:p",
+                db.args("o", r.account(), "c", c, "p", p, "snapshot", snapshot.toString()));
           return n;
         });
   }
@@ -387,7 +421,12 @@ public final class CatalogDelivery {
   }
 
   private ObjectNode bound(
-      ResourceAccess.Reader r, UUID c, JsonNode body, String etag, boolean active) {
+      AurigaPrincipal actor,
+      ResourceAccess.Reader r,
+      UUID c,
+      JsonNode body,
+      String etag,
+      boolean active) {
     var id = body.path("identity");
     // Match the package-before-installation lock order used by selection updates.
     var version = !active && r.desktop() ? observation(r, c, id) : admit(r, id, active);
@@ -395,6 +434,7 @@ public final class CatalogDelivery {
     if (version.get("cleanup_state") != null && !"removed".equals(body.path("state").asString("")))
       throw missing();
     var row = installation(r, c, uuid(id, "packageId"));
+    if (active) desktop.verifyBound(actor, r, c, row);
     match(etag, number(row, "revision"));
     var doc = (ObjectNode) json(row, "document");
     if (!doc.path("resource").path("identity").equals(id)
@@ -418,9 +458,9 @@ public final class CatalogDelivery {
         key,
         etag,
         body,
-        r -> bound(r, c, body, etag, true),
+        r -> bound(actor, r, c, body, etag, true),
         r -> {
-          var doc = bound(r, c, body, etag, true);
+          var doc = bound(actor, r, c, body, etag, true);
           return mintTicket(r, c, doc);
         },
         false);
@@ -498,6 +538,7 @@ public final class CatalogDelivery {
               || !row.get("version_id").equals(ticket.get("version_id"))) throw missing();
           var id = json(row, "document").path("resource").path("identity");
           admit(r, id, true);
+          desktop.verifyBound(actor, r, c, row);
           if (!CatalogStatePolicy.desired(json(row, "document").path("resource")).equals("ENABLED"))
             throw missing();
           if (db.update(
@@ -530,9 +571,9 @@ public final class CatalogDelivery {
         key,
         etag,
         body,
-        r -> bound(r, c, body, etag, true),
+        r -> bound(actor, r, c, body, etag, true),
         r -> {
-          var doc = bound(r, c, body, etag, true);
+          var doc = bound(actor, r, c, body, etag, true);
           if (counter(body, "selectionRevision") != doc.path("selectionRevision").asLong()
               || counter(body, "releaseSequence")
                   != doc.path("resource").path("releaseSequence").asLong()) throw conflict();
@@ -569,9 +610,9 @@ public final class CatalogDelivery {
         key,
         etag,
         body,
-        r -> bound(r, c, body, etag, false),
+        r -> bound(actor, r, c, body, etag, false),
         r -> {
-          var doc = bound(r, c, body, etag, false);
+          var doc = bound(actor, r, c, body, etag, false);
           // Member plugin reports describe native DSH installations.
           // Old plugin removal tombstones must not permanently reject a later native reinstall.
           boolean pluginObservation =
@@ -617,6 +658,18 @@ public final class CatalogDelivery {
               installation(r, c, uuid(body.path("identity"), "packageId")),
               doc,
               counter(body, "installationRevision"));
+          if (pluginObservation)
+            db.update(
+                "UPDATE resource.catalog_installation SET desktop_reported_at=:now WHERE tenant_id=:tenant AND owner_id=:o AND client_id=:c AND package_id=:p",
+                db.args(
+                    "now",
+                    Timestamp.from(clock.instant()),
+                    "o",
+                    r.account(),
+                    "c",
+                    c,
+                    "p",
+                    uuid(body.path("identity"), "packageId")));
           if (state.equals("removed") && !pluginObservation) {
             var next = doc.deepCopy().put("generation", doc.path("generation").asLong() + 1);
             db.update(
@@ -891,7 +944,7 @@ public final class CatalogDelivery {
     String desired = old == null ? "ENABLED" : CatalogStatePolicy.desired(previous);
     if (policy != null && policy.mode().equals("required")) desired = "ENABLED";
     if (desired.equals("REMOVED")) target = previous.path("identity");
-    String mode = policy == null ? "optional" : policy.mode();
+    String mode = policy == null ? desktop.currentMode(reader, pkg, row) : policy.mode();
     if (!available(reader, target)) {
       if (old == null) throw missing();
       target = previous.path("identity");

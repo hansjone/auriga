@@ -56,7 +56,9 @@ record CatalogCleanup(
                         AND rev.previous_published_version_id=v.id) AS under_review,
              EXISTS (SELECT 1 FROM resource.catalog_assignment a
                       WHERE a.tenant_id=:tenant AND a.package_id=:p AND a.version_id=v.id
-                        AND a.active) AS assigned,
+                        AND a.active)
+             OR EXISTS (SELECT 1 FROM resource.catalog_desktop_assignment a
+                      WHERE a.tenant_id=:tenant AND a.package_id=:p AND a.version_id=v.id AND a.active) AS assigned,
              EXISTS (SELECT 1 FROM resource.catalog_ticket t
                       WHERE t.tenant_id=:tenant AND t.package_id=:p AND t.version_id=v.id
                         AND t.consumed_at IS NULL AND t.expires_at>:now) AS ticket

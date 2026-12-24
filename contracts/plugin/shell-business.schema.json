@@ -2131,6 +2131,10 @@
         "includeArchived": {
           "type": "boolean",
           "default": false
+        },
+        "includeInstallAccess": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": []
@@ -2462,6 +2466,9 @@
           ],
           "format": "date-time",
           "description": "Timestamp when the package was archived, or null if active."
+        },
+        "installAccess": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallAccess"
         }
       },
       "required": [
@@ -2624,6 +2631,34 @@
       "required": [
         "en",
         "zh-CN"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallAccess": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "allowed",
+            "restricted",
+            "requestable",
+            "pending",
+            "rejected"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "state"
       ],
       "additionalProperties": false
     },
@@ -5908,6 +5943,10 @@
         },
         "selection": {
           "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedSelection"
+        },
+        "desktopPlanId": {
+          "type": "string",
+          "format": "uuid"
         }
       },
       "required": [
@@ -8152,6 +8191,385 @@
         },
         "body": {
           "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_ResourceCleanupPreview"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequestInput": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthInput_UnifiedRequestCatalogInstallAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequestInput"
+        }
+      },
+      "required": [
+        "packageId",
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "packageName": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "plugin",
+            "skill"
+          ]
+        },
+        "accountId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "displayName": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "revoked",
+            "expired"
+          ]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "decidedBy": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "decidedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "decisionReason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "packageId",
+        "packageName",
+        "kind",
+        "accountId",
+        "displayName",
+        "reason",
+        "status",
+        "createdAt",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthOutput_UnifiedRequestCatalogInstallAccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequest"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopPlanInput": {
+      "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanInput"
+    },
+    "ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanInput": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "os": {
+          "type": "string",
+          "enum": [
+            "windows",
+            "linux"
+          ]
+        },
+        "arch": {
+          "type": "string",
+          "enum": [
+            "x64",
+            "arm64"
+          ]
+        },
+        "dshVersion": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 128
+        },
+        "nodeVersion": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 128
+        },
+        "packageIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "clientId",
+        "os",
+        "arch",
+        "dshVersion",
+        "nodeVersion"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthInput_UnifiedDesktopPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopPlanInput"
+        }
+      },
+      "required": [
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopPlanResult": {
+      "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult"
+    },
+    "ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedDesktopTarget"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthresource_unified_schema_json__defs_UnifiedDesktopTarget": {
+      "type": "object",
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "installationMode": {
+          "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedInstallationMode"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "incompatible",
+            "blocked",
+            "conflict",
+            "opted_out"
+          ]
+        },
+        "installationRevision": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "identity": {
+          "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedResourceIdentity"
+        },
+        "releaseSequence": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "planId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "packageId",
+        "installationMode",
+        "status",
+        "installationRevision"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthOutput_UnifiedDesktopPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopPlanResult"
         }
       },
       "required": [
@@ -12421,6 +12839,40 @@
               "additionalProperties": false,
               "properties": {
                 "operation": {
+                  "const": "UnifiedRequestCatalogInstallAccess",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedRequestCatalogInstallAccess"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "UnifiedDesktopPlan",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedDesktopPlan"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
                   "const": "listOwnAiUsage",
                   "type": "string"
                 },
@@ -14079,6 +14531,50 @@
             },
             "operation": {
               "type": "string",
+              "const": "UnifiedRequestCatalogInstallAccess"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedRequestCatalogInstallAccess"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
+              "const": "UnifiedDesktopPlan"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedDesktopPlan"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
               "const": "listOwnAiUsage"
             },
             "output": {
@@ -14855,6 +15351,8 @@
                 "UnifiedGovernanceGetImpact",
                 "UnifiedGovernancePreviewCleanup",
                 "UnifiedGovernanceExecuteCleanup",
+                "UnifiedRequestCatalogInstallAccess",
+                "UnifiedDesktopPlan",
                 "listOwnAiUsage",
                 "listAiModels",
                 "createAiChatCompletion",

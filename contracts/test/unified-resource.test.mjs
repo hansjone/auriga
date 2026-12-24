@@ -871,3 +871,50 @@ test('range assignments pin identities and validate installation modes for plugi
     }),
   );
 });
+
+test('desktop plans are device bound and only new assignments opt into automatic execution', () => {
+  const id = '9ec5e09c-0191-4fbc-b501-e68fb77b3410';
+  const env = {
+    clientId: id,
+    os: 'windows',
+    arch: 'x64',
+    dshVersion: '0.3.0-rc.3',
+    nodeVersion: '24.22.3',
+  };
+  assert(check('unified', 'UnifiedDesktopPlanInput', env));
+  for (const bad of [
+    { ...env, clientId: undefined },
+    { ...env, ownerId: id },
+    { ...env, os: 'any' },
+    { ...env, packageIds: [] },
+  ]) {
+    assert(!check('unified', 'UnifiedDesktopPlanInput', bad));
+  }
+  const rule = {
+    packageId: id,
+    scope: 'member',
+    targetId: id,
+    installationMode: 'default',
+    versionPolicy: 'latest_compatible',
+  };
+  assert(check('unified', 'UnifiedDesktopAssignmentInput', rule));
+  assert(
+    !check('unified', 'UnifiedDesktopAssignmentInput', {
+      ...rule,
+      scope: 'instance',
+    }),
+  );
+  assert(
+    !check('unified', 'UnifiedDesktopAssignmentInput', {
+      ...rule,
+      versionPolicy: 'latest',
+    }),
+  );
+  assert(
+    check('unified', 'UnifiedDesktopAssignmentInput', {
+      ...rule,
+      versionPolicy: 'fixed',
+      versionId: id,
+    }),
+  );
+});

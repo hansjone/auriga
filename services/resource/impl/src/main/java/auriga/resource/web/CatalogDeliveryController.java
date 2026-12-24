@@ -31,6 +31,81 @@ public class CatalogDeliveryController {
     return ResourceWorkflowController.response(n, status);
   }
 
+  @PostMapping("/catalog/member/desktop-plan")
+  @RequiresPermission(ResourceAccess.READ)
+  public ResponseEntity<JsonNode> desktopPlan(HttpServletRequest request) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag("\"0\"")
+        .body(
+            delivery
+                .desktop()
+                .plan(
+                    actor(),
+                    read(request, null, Set.of()),
+                    header(request, "Idempotency-Key"),
+                    header(request, "If-Match")));
+  }
+
+  @PostMapping("/admin/catalog/desktop-preview")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopPreview(HttpServletRequest request) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag("\"0\"")
+        .body(
+            delivery
+                .desktop()
+                .preview(
+                    actor(),
+                    read(request, null, Set.of()),
+                    header(request, "Idempotency-Key"),
+                    header(request, "If-Match")));
+  }
+
+  @PostMapping("/admin/catalog/desktop-assignments")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopAssign(HttpServletRequest request) {
+    return response(
+        delivery
+            .desktop()
+            .create(
+                actor(),
+                read(request, null, Set.of()),
+                header(request, "Idempotency-Key"),
+                header(request, "If-Match")),
+        201);
+  }
+
+  @DeleteMapping("/admin/catalog/desktop-assignments/{assignmentId}")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopRemove(
+      @PathVariable UUID assignmentId, HttpServletRequest request) {
+    return response(
+        delivery
+            .desktop()
+            .remove(
+                actor(),
+                assignmentId,
+                header(request, "Idempotency-Key"),
+                header(request, "If-Match")),
+        200);
+  }
+
+  @GetMapping("/admin/catalog/desktop-assignments")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopList(
+      @RequestParam(defaultValue = "50") int limit,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(required = false) String scope,
+      @RequestParam(required = false) String installationMode) {
+    return response(delivery.desktop().list(actor(), limit, cursor, scope, installationMode), 200);
+  }
+
   @PostMapping("/catalog/member/installations")
   @RequiresPermission(ResourceAccess.READ)
   public ResponseEntity<JsonNode> select(HttpServletRequest r) {
