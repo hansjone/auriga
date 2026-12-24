@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElButton } from 'element-plus';
 import { useI18n } from 'vue-i18n';
 import { isApiError } from '@auriga/shared';
@@ -14,6 +14,7 @@ import {
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
 import { catalogRevisionEtag } from '../../admin/resourceCatalogApi';
 import { resourceOperationError } from '../../admin/resourceOperationError';
+import AdminDialog from '../../admin/AdminDialog.vue';
 import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
 import InstallTargetPicker from './InstallTargetPicker.vue';
 
@@ -25,7 +26,8 @@ const busy = ref(false);
 const error = ref('');
 const stale = ref(false);
 const saved = ref(false);
-const controller = new globalThis.AbortController();
+const confirmingEmpty = ref(false);
+let controller = new globalThis.AbortController();
 const allowed = computed(() =>
   props.actor.permissions.includes(installPermission),
 );
@@ -35,6 +37,19 @@ const empty = computed(
     !policy.value.groupIds.length &&
     !policy.value.memberIds.length,
 );
+// Directory rejection invalidates the draft, never the grants persisted on the server.
+function directoryDenied() {
+  controller.abort();
+  confirmingEmpty.value = false;
+  policy.value = undefined;
+  initial.value = '';
+  saved.value = false;
+  busy.value = false;
+  error.value = t('installDirectoryDenied');
+}
+watch(allowed, (canManage) => {
+  if (!canManage) directoryDenied();
+});
 function validTargets(ids: string[]) {
   return (
     Array.isArray(ids) &&
@@ -62,18 +77,26 @@ function accept(value: InstallPolicy) {
 const dirty = computed(() => JSON.stringify(policy.value) !== initial.value);
 async function load() {
   if (busy.value || !allowed.value) return;
+  if (controller.signal.aborted) controller = new globalThis.AbortController();
+  const { signal } = controller;
+  confirmingEmpty.value = false;
   busy.value = true;
   error.value = '';
   policy.value = undefined;
   saved.value = false;
   stale.value = false;
   try {
-    accept(await installApi.policy(props.packageId));
+    const value = await installApi.policy(props.packageId);
+    if (!signal.aborted) accept(value);
   } catch (e) {
-    error.value = resourceOperationError(e, t);
+    if (!signal.aborted) error.value = resourceOperationError(e, t);
   } finally {
-    busy.value = false;
+    if (!signal.aborted) busy.value = false;
   }
+}
+function requestSave() {
+  if (empty.value) confirmingEmpty.value = true;
+  else void save();
 }
 async function save() {
   if (
@@ -81,22 +104,22 @@ async function save() {
     !allowed.value ||
     busy.value ||
     stale.value ||
-    empty.value ||
+    (empty.value && !confirmingEmpty.value) ||
     !dirty.value
   )
     return;
+  confirmingEmpty.value = false;
+  const { signal } = controller;
   busy.value = true;
   error.value = '';
   saved.value = false;
   try {
-    const result = await installApi.save(
-      props.actor,
-      policy.value,
-      controller.signal,
-    );
+    const result = await installApi.save(props.actor, policy.value, signal);
+    if (signal.aborted) return;
     accept(result);
     saved.value = !error.value;
   } catch (e) {
+    if (signal.aborted) return;
     if (
       e instanceof InstallAccessLost ||
       (isApiError(e) &&
@@ -114,7 +137,7 @@ async function save() {
       );
     }
   } finally {
-    busy.value = false;
+    if (!signal.aborted) busy.value = false;
   }
 }
 onMounted(load);
@@ -139,7 +162,7 @@ onBeforeUnmount(() => controller.abort());
       @retry="load"
     />
     <template v-else-if="policy">
-      <fieldset :disabled="busy || stale">
+      <fieldset :disabled="busy || stale || confirmingEmpty">
         <legend>{{ t('installScope') }}</legend>
         <div class="choices">
           <label
@@ -180,16 +203,21 @@ onBeforeUnmount(() => controller.abort());
             v-model="policy.groupIds"
             kind="groups"
             :permissions="actor.permissions"
-            :locked="busy || stale"
+            :locked="busy || stale || confirmingEmpty"
+            @denied="directoryDenied"
           />
           <InstallTargetPicker
             v-model="policy.memberIds"
             kind="members"
             :permissions="actor.permissions"
-            :locked="busy || stale"
+            :locked="busy || stale || confirmingEmpty"
+            @denied="directoryDenied"
           />
         </div>
-        <p v-if="empty" role="status">{{ t('installEmpty') }}</p>
+        <p v-if="empty" role="status">
+          {{ t('installEmpty') }}
+          {{ policy.requestable ? t('installEmptyRequest') : '' }}
+        </p>
         <template v-if="policy.scope !== 'tenant'">
           <label
             ><input
@@ -209,12 +237,35 @@ onBeforeUnmount(() => controller.abort());
         <ElButton
           type="primary"
           :loading="busy"
-          :disabled="empty || stale || !dirty"
-          @click="save"
+          :disabled="stale || !dirty || confirmingEmpty"
+          @click="requestSave"
           >{{ t('installSave') }}</ElButton
         >
-        <ElButton :disabled="busy" @click="load">{{ t('refresh') }}</ElButton>
+        <ElButton :disabled="busy || confirmingEmpty" @click="load">{{
+          t('refresh')
+        }}</ElButton>
       </div>
+      <AdminDialog
+        :open="confirmingEmpty && empty"
+        :title="t('installEmptyConfirm')"
+        width="min(460px, 94vw)"
+        @close="confirmingEmpty = false"
+      >
+        <p>
+          {{ t('installEmpty') }}
+          {{
+            t(policy.requestable ? 'installEmptyRequest' : 'installReadOnly')
+          }}
+        </p>
+        <template #footer>
+          <ElButton @click="confirmingEmpty = false">{{
+            t('cancel')
+          }}</ElButton>
+          <ElButton type="danger" @click="save">{{
+            t('installEmptyConfirm')
+          }}</ElButton>
+        </template>
+      </AdminDialog>
     </template>
   </section>
 </template>

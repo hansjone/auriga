@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { isApiError } from '@auriga/shared';
 import { useI18n } from 'vue-i18n';
 import { maxInstallTargets } from '../../admin/resourceInstallApi';
 import { ElButton } from 'element-plus';
@@ -14,6 +15,7 @@ const props = defineProps<{
   permissions: string[];
   locked: boolean;
 }>();
+const emit = defineEmits<{ denied: [] }>();
 const selected = defineModel<string[]>({ required: true });
 const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
 const groups = props.kind === 'groups';
@@ -68,9 +70,33 @@ function groupPath(group: Group, byId: Map<string, Group>) {
   }
   return parts.join(' / ');
 }
+function accessDenied(e: unknown) {
+  return isApiError(e) && (e.status === 401 || e.status === 403);
+}
+
+// Invalidate both the paginated search and independent off-page lookups.
+// Do not turn an access failure into an edit that removes existing grants.
+function dispose() {
+  disposed = true;
+  ++epoch;
+  globalThis.clearTimeout(timer);
+  labels.value.clear();
+  ids.value = [];
+  cursors.value = [];
+  query.value = '';
+}
+function denyDirectory() {
+  if (disposed) return;
+  dispose();
+  emit('denied');
+}
+watch(allowed, (canRead) => {
+  if (!canRead) denyDirectory();
+  else void start();
+});
 async function load() {
   globalThis.clearTimeout(timer);
-  if (!allowed.value) return;
+  if (disposed || !allowed.value) return;
   const token = ++epoch;
   loading.value = true;
   error.value = '';
@@ -102,6 +128,7 @@ async function load() {
         });
     }
   } catch (e) {
+    if (accessDenied(e)) return denyDirectory();
     if (token === epoch) error.value = resourceOperationError(e, t);
   } finally {
     if (token === epoch) loading.value = false;
@@ -115,7 +142,7 @@ watch(
   query,
   () => {
     index.value = 0;
-    if (groups) return;
+    if (groups || disposed) return;
     ++epoch;
     ids.value = [];
     cursors.value = [];
@@ -135,22 +162,24 @@ async function resolveNames() {
     if (labels.value.has(id) || !selected.value.includes(id)) continue;
     try {
       const member = await adminApi.member(id);
-      if (!disposed && member.id === id)
+      if (
+        !disposed &&
+        allowed.value &&
+        member.id === id &&
+        selected.value.includes(id)
+      )
         labels.value.set(id, member.displayName || member.email || id);
-    } catch {
-      /* Keep inaccessible or deleted accounts visible by ID. */
+    } catch (e) {
+      if (accessDenied(e)) return denyDirectory();
     }
   }
 }
-onMounted(async () => {
+async function start() {
   await load();
   if (!groups) void resolveNames();
-});
-onBeforeUnmount(() => {
-  disposed = true;
-  ++epoch;
-  globalThis.clearTimeout(timer);
-});
+}
+onMounted(start);
+onBeforeUnmount(dispose);
 </script>
 <template>
   <section class="picker" :data-picker="kind">
@@ -158,20 +187,18 @@ onBeforeUnmount(() => {
       <strong>{{ t(groups ? 'installGroup' : 'installMember') }}</strong
       ><span>{{ t('installChosen', { count: selected.length }) }}</span>
     </header>
-    <div v-if="selected.length" class="chosen">
+    <div v-if="allowed && selected.length" class="chosen">
       <button
         v-for="id in selected"
         :key="id"
         type="button"
         :title="id"
-        :disabled="locked || !allowed"
-        :aria-label="
-          t('installRemove', { name: allowed ? labels.get(id) || id : id })
-        "
+        :disabled="locked"
+        :aria-label="t('installRemove', { name: labels.get(id) || id })"
         @click="selected = selected.filter((item) => item !== id)"
       >
-        {{ allowed ? labels.get(id) || id : id }}
-        <span v-if="allowed" aria-hidden="true">×</span>
+        {{ labels.get(id) || id }}
+        <span aria-hidden="true">×</span>
       </button>
     </div>
     <p v-if="!allowed">{{ t('installNeed', { permission }) }}</p>
