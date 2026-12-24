@@ -142,9 +142,9 @@ try {
   $installedState = Get-Content -Raw -Encoding UTF8 -LiteralPath $stateFile | ConvertFrom-Json
   $installedVersionDir = Join-Path $InstallDir "versions\$($installedState.current)"
   $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $installedVersionDir 'manifest.json') | ConvertFrom-Json
-  # Each package has its own immutable icon path. Explorer caches icons by location.
-  $ico = Join-Path $installedVersionDir 'auriga\launcher\auriga.ico'
-  if (-not (Test-Path -LiteralPath $ico -PathType Leaf)) { $ico = Join-Path $InstallDir 'bin\auriga.ico' }
+  $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
+  if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
+  $ico = Get-DesktopShortcutIcon $InstallDir
   $launcher = Join-Path $InstallDir 'bin\auriga-desktop.cmd'
   $suffix = Get-DesktopRootSuffix $InstallDir
   $links = @()
@@ -159,8 +159,6 @@ try {
   }
   if (-not $NoShortcuts) {
     try {
-      $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
-      if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
       if (-not (Resolve-DesktopWinHelper)) { Initialize-DesktopShortcuts }
       $shortcutDirs = @($StartMenuDir)
       if (-not $NoDesktopShortcut -and $DesktopDir) { $shortcutDirs += $DesktopDir }

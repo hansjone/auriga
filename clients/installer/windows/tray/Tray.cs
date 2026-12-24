@@ -771,8 +771,7 @@ sealed class TrayApp : ApplicationContext
                         Registry.SetValue(RunKey, name, Desktop.StartupCommand(root));
                     key.SetValue("DisplayVersion", Desktop.Str(snapshot, "version") ?? "");
                     key.SetValue("Publisher", "Auriga");
-                    string ico = Path.Combine(Desktop.VersionDir(root), "auriga", "launcher", "auriga.ico");
-                    if (!File.Exists(ico)) ico = Path.Combine(root, "bin", "auriga.ico");
+                    string ico = DesktopShortcut.CacheIcon(root);
                     if (File.Exists(ico)) key.SetValue("DisplayIcon", ico);
                     EnsureShortcuts(ico);
                 }

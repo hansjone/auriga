@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Auriga.Windows
@@ -22,6 +23,23 @@ namespace Auriga.Windows
         public static string UninstallLabel(string name)
         {
             return "\u5378\u8f7d " + name;
+        }
+
+        // Explorer caches icons by location. Keep one persistent icon per distinct
+        // image, including across rollbacks and pruning of version directories.
+        public static string CacheIcon(string root)
+        {
+            string source = Path.Combine(root, "bin", "auriga.ico");
+            if (!File.Exists(source)) return source;
+            byte[] image = File.ReadAllBytes(source);
+            using (var sha = SHA256.Create())
+            {
+                string hash = BitConverter.ToString(sha.ComputeHash(image)).Replace("-", "").ToLowerInvariant();
+                string path = Path.Combine(root, "bin", "auriga-icon-" + hash + ".ico");
+                if (!File.Exists(path) || BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant() != hash)
+                    File.WriteAllBytes(path, image);
+                return path;
+            }
         }
 
         public static string GetTarget(string path)

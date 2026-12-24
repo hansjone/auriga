@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -144,38 +146,53 @@ exit $LASTEXITCODE
       existsSync(join(desktop, 'Auriga DSH.lnk')),
       'desktop shortcut should be created via auriga-win-helper.exe under CLM',
     );
-    const updated = install('1.1.0-clm');
-    assert.equal(updated.status, 0, updated.stdout + updated.stderr);
-    const icon = join(
-      installDir,
-      'versions',
-      '1.1.0-clm',
-      'auriga',
-      'launcher',
-      'auriga.ico',
-    );
     const links = [
       join(desktop, 'Auriga DSH.lnk'),
       join(startMenu, 'Auriga DSH.lnk'),
       join(startMenu, '卸载 Auriga DSH.lnk'),
     ];
-    const inspected = spawnSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-Command',
-        '$shell = New-Object -ComObject WScript.Shell; foreach ($path in ($env:TEST_LINKS | ConvertFrom-Json)) { $shell.CreateShortcut($path).IconLocation }',
-      ],
-      {
-        encoding: 'utf8',
-        windowsHide: true,
-        env: { ...process.env, TEST_LINKS: JSON.stringify(links) },
-      },
-    );
-    assert.equal(inspected.status, 0, inspected.stderr);
-    assert.deepEqual(
-      inspected.stdout.trim().split(/\r?\n/),
-      links.map(() => `${icon},0`),
+    const checkIcons = () => {
+      const bytes = readFileSync(join(launcherDir, 'auriga.ico'));
+      const icon = join(
+        installDir,
+        'bin',
+        `auriga-icon-${createHash('sha256').update(bytes).digest('hex')}.ico`,
+      );
+      assert.deepEqual(readFileSync(icon), bytes);
+      const inspected = spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          '$shell = New-Object -ComObject WScript.Shell; foreach ($path in ($env:TEST_LINKS | ConvertFrom-Json)) { $shell.CreateShortcut($path).IconLocation }',
+        ],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          env: { ...process.env, TEST_LINKS: JSON.stringify(links) },
+        },
+      );
+      assert.equal(inspected.status, 0, inspected.stderr);
+      assert.deepEqual(
+        inspected.stdout.trim().split(/\r?\n/),
+        links.map(() => `${icon},0`),
+      );
+      return icon;
+    };
+    const oldIcon = checkIcons();
+    // Change the ICO bytes without changing its source filename.
+    appendFileSync(join(launcherDir, 'auriga.ico'), 'updated icon fixture');
+    const updated = install('1.1.0-clm');
+    assert.equal(updated.status, 0, updated.stdout + updated.stderr);
+    const newIcon = checkIcons();
+    assert.notEqual(newIcon, oldIcon);
+    assert.ok(existsSync(oldIcon));
+    const sameIcon = install('1.2.0-clm');
+    assert.equal(sameIcon.status, 0, sameIcon.stdout + sameIcon.stderr);
+    assert.equal(
+      checkIcons(),
+      newIcon,
+      'identical image keeps the same icon path',
     );
   },
 );

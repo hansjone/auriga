@@ -227,13 +227,13 @@ test(
     writeFileSync(join(root, '.auriga-desktop-install'), '{}');
     writeFileSync(join(root, 'current.txt'), id + '\n');
     const bin = join(root, 'bin');
-    const iconDir = join(version, 'auriga', 'launcher');
     mkdirSync(bin, { recursive: true });
-    mkdirSync(iconDir, { recursive: true });
     const oldIcon = join(bin, 'auriga.ico');
-    const newIcon = join(iconDir, 'auriga.ico');
+    const newIcon = join(
+      bin,
+      `auriga-icon-${createHash('sha256').update(readFileSync(icon)).digest('hex')}.ico`,
+    );
     copyFileSync(icon, oldIcon);
-    copyFileSync(icon, newIcon);
     const target = join(bin, 'auriga-desktop.cmd');
     const uninstall = join(bin, 'uninstall.cmd');
     writeFileSync(target, '@echo off');
@@ -348,6 +348,7 @@ if (command === 'status') {
         .slice(0, 3)
         .every((location) => location === `${newIcon},0`);
     });
+    assert.deepEqual(readFileSync(newIcon), readFileSync(icon));
     // Startup opens DSH directly and never requests the loopback login page.
     await delay(500);
     assert.doesNotMatch(journalText(), /command login/);
