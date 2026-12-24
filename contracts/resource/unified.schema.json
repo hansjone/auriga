@@ -1827,6 +1827,9 @@
           "minItems": 1,
           "maxItems": 200,
           "uniqueItems": true
+        },
+        "supportsAutoInstall": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1856,7 +1859,8 @@
             "blocked",
             "conflict",
             "opted_out",
-            "approval_required"
+            "approval_required",
+            "unsupported"
           ]
         },
         "installationRevision": {
@@ -1881,6 +1885,18 @@
         "approvalVersionId": {
           "type": "string",
           "format": "uuid"
+        },
+        "approvalState": {
+          "type": "string",
+          "enum": [
+            "requestable",
+            "pending",
+            "rejected"
+          ]
+        },
+        "approvalReason": {
+          "type": "string",
+          "maxLength": 1024
         }
       },
       "required": [
@@ -1948,7 +1964,8 @@
             "blocked",
             "conflict",
             "opted_out",
-            "approval_required"
+            "approval_required",
+            "unsupported"
           ]
         },
         "targetVersion": {
@@ -2004,6 +2021,9 @@
             "reportedAt"
           ],
           "additionalProperties": false
+        },
+        "supportsAutoInstall": {
+          "type": "boolean"
         }
       },
       "required": [

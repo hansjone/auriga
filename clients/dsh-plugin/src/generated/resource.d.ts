@@ -2645,6 +2645,7 @@ export interface components {
       requestable: boolean;
       /** Format: int64 */
       revision: number;
+      requiresRead?: boolean;
     };
     CatalogInstallRequest: {
       /** Format: uuid */
@@ -2740,6 +2741,7 @@ export interface components {
       dshVersion: string;
       nodeVersion: string;
       packageIds?: string[];
+      supportsAutoInstall?: boolean;
     };
     UnifiedDesktopTarget: {
       /** Format: uuid */
@@ -2752,7 +2754,8 @@ export interface components {
         | 'blocked'
         | 'conflict'
         | 'opted_out'
-        | 'approval_required';
+        | 'approval_required'
+        | 'unsupported';
       /** Format: int64 */
       installationRevision: number;
       identity?: components['schemas']['UnifiedResourceIdentity'];
@@ -2762,6 +2765,9 @@ export interface components {
       planId?: string;
       /** Format: uuid */
       approvalVersionId?: string;
+      /** @enum {string} */
+      approvalState?: 'requestable' | 'pending' | 'rejected';
+      approvalReason?: string;
     };
     UnifiedDesktopPlanResult: {
       items: components['schemas']['UnifiedDesktopTarget'][];
@@ -2782,7 +2788,8 @@ export interface components {
         | 'blocked'
         | 'conflict'
         | 'opted_out'
-        | 'approval_required';
+        | 'approval_required'
+        | 'unsupported';
       targetVersion?: string;
       state?: string;
       version?: string;
@@ -2807,6 +2814,7 @@ export interface components {
         /** Format: date-time */
         reportedAt: string;
       };
+      supportsAutoInstall?: boolean;
     };
     UnifiedDesktopMember: {
       /** Format: uuid */

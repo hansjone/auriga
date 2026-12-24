@@ -903,6 +903,7 @@ test('desktop plans are device bound and only new assignments opt into automatic
   assert(check('unified', 'UnifiedDesktopTarget', {
     packageId: id, installationMode: 'required', installationRevision: 0,
     status: 'approval_required', approvalVersionId: id,
+    approvalState: 'rejected', approvalReason: '请说明用途',
   }));
   for (const bad of [
     { ...env, clientId: undefined },

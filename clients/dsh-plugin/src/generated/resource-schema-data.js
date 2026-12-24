@@ -2157,6 +2157,7 @@ export default {
             maxItems: 200,
             uniqueItems: true,
           },
+          supportsAutoInstall: { type: 'boolean' },
         },
         required: ['clientId', 'os', 'arch', 'dshVersion', 'nodeVersion'],
         additionalProperties: false,
@@ -2175,6 +2176,7 @@ export default {
               'conflict',
               'opted_out',
               'approval_required',
+              'unsupported',
             ],
           },
           installationRevision: {
@@ -2192,6 +2194,11 @@ export default {
           },
           planId: { type: 'string', format: 'uuid' },
           approvalVersionId: { type: 'string', format: 'uuid' },
+          approvalState: {
+            type: 'string',
+            enum: ['requestable', 'pending', 'rejected'],
+          },
+          approvalReason: { type: 'string', maxLength: 1024 },
         },
         required: [
           'packageId',
@@ -2241,6 +2248,7 @@ export default {
               'conflict',
               'opted_out',
               'approval_required',
+              'unsupported',
             ],
           },
           targetVersion: { type: 'string' },
@@ -2271,6 +2279,7 @@ export default {
             required: ['runId', 'status', 'reportedAt'],
             additionalProperties: false,
           },
+          supportsAutoInstall: { type: 'boolean' },
         },
         required: ['clientId', 'lastSeenAt', 'status'],
         additionalProperties: false,

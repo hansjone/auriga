@@ -2664,6 +2664,7 @@ export interface components {
       dshVersion: string;
       nodeVersion: string;
       packageIds?: string[];
+      supportsAutoInstall?: boolean;
     };
     ShellAuthInput_UnifiedDesktopPlan: {
       headers: {
@@ -4466,7 +4467,8 @@ export interface components {
         | 'blocked'
         | 'conflict'
         | 'opted_out'
-        | 'approval_required';
+        | 'approval_required'
+        | 'unsupported';
       /** Format: int64 */
       installationRevision: number;
       identity?: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedResourceIdentity'];
@@ -4476,6 +4478,9 @@ export interface components {
       planId?: string;
       /** Format: uuid */
       approvalVersionId?: string;
+      /** @enum {string} */
+      approvalState?: 'requestable' | 'pending' | 'rejected';
+      approvalReason?: string;
     };
     ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult: {
       items: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopTarget'][];

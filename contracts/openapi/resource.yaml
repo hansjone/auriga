@@ -19861,6 +19861,9 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "requiresRead": {
+            "type": "boolean"
           }
         },
         "required": [
