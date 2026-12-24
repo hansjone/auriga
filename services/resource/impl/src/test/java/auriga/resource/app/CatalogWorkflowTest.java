@@ -164,6 +164,18 @@ class CatalogWorkflowTest {
                 return personalAllowed.get();
               }
 
+              public boolean overlapsGroup(
+                  UUID tenant, UUID group, UUID target, boolean otherGroup) {
+                return groups.entrySet().stream()
+                    .anyMatch(
+                        entry ->
+                            entry.getValue().contains(group)
+                                && (otherGroup
+                                    ? entry.getValue().contains(target)
+                                    : target.equals(entry.getKey())));
+              }
+
+              @Override
               public boolean groupExists(UUID t, UUID group) {
                 return knownGroups.contains(group);
               }
@@ -3182,6 +3194,70 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void desktopGovernanceChecksOverlappingMembersEvenWithoutInstallAccess() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "plugin");
+          approvePublish(u);
+          var admin = actor(PUBLISHER);
+          var acl = catalog.installAccess();
+          var deny = JSON.createObjectNode().put("scope", "selected").put("requestable", false);
+          deny.putArray("memberIds");
+          deny.putArray("groupIds");
+          acl.put(admin, u.pkg, deny, key(), etag(acl.policy(admin, u.pkg)));
+          var d = delivery().desktop();
+          UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+          knownGroups.addAll(Set.of(a, b));
+          groups.put(GENERAL, Set.of(a, b));
+          groups.put(PUBLISHER, Set.of(a));
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_package SET visibility='groups',group_ids=CAST(:groups AS uuid[]) WHERE tenant_id=:tenant AND id=:p",
+                      db.args("p", u.pkg, "groups", "{" + a + "}")));
+          var rule =
+              JSON.createObjectNode()
+                  .put("packageId", u.pkg.toString())
+                  .put("scope", "group")
+                  .put("targetId", a.toString())
+                  .put("installationMode", "required")
+                  .put("versionPolicy", "latest_compatible");
+          var initial = d.create(admin, rule, key(), "\"0\"");
+          groups.remove(PUBLISHER);
+          assertTrue(
+              d.list(admin, 200, null, "group", "required")
+                  .path("items")
+                  .toString()
+                  .contains(initial.path("id").asString()));
+          var other =
+              rule.deepCopy()
+                  .put("targetId", b.toString())
+                  .put("versionPolicy", "fixed")
+                  .put("versionId", u.version.toString());
+          var request = JSON.createObjectNode();
+          request.set("rule", other);
+          request.putArray("memberIds").add(GENERAL.toString());
+          assertEquals(
+              "conflict",
+              d.preview(admin, request, key(), "\"0\"")
+                  .path("items")
+                  .get(0)
+                  .path("status")
+                  .asString());
+          assertError(CommonErrors.CONFLICT, () -> d.create(admin, other, key(), "\"0\""));
+          var individual =
+              other.deepCopy().put("scope", "member").put("targetId", GENERAL.toString());
+          assertError(CommonErrors.CONFLICT, () -> d.create(admin, individual, key(), "\"0\""));
+          d.remove(admin, uuid(initial, "id"), key(), "\"1\"");
+          var replacement = d.create(admin, individual, key(), "\"0\"");
+          assertError(CommonErrors.CONFLICT, () -> d.create(admin, rule, key(), "\"0\""));
+          d.remove(admin, uuid(replacement, "id"), key(), "\"1\"");
+          return null;
+        });
+  }
+
+  @Test
   void desktopRulesRequireActiveDesktopAndResolvePerDevice() {
     TenantContext.run(
         TENANT,
@@ -3263,12 +3339,49 @@ class CatalogWorkflowTest {
             var selected = d.select(user, choice, key(), "\"0\"");
             assertEquals(1, selected.path("installationRevision").asLong());
             assertEquals("required", selected.path("resource").path("installationMode").asString());
+            var batch =
+                JSON.createObjectNode()
+                    .put("clientId", id.toString())
+                    .put("runId", UUID.randomUUID().toString());
+            batch
+                .putArray("items")
+                .addObject()
+                .put("packageId", u.pkg.toString())
+                .put("status", "applied")
+                .put("version", identity(u).path("version").asString());
+            assertError(
+                CommonErrors.FORBIDDEN, () -> desktop.results(admin, batch, key(), "\"0\""));
+            assertTrue(desktop.results(user, batch, key(), "\"0\"").path("accepted").asBoolean());
+            var other = upload(false, "plugin");
+            approvePublish(other);
+            var otherRule = rule.deepCopy().put("packageId", other.pkg.toString());
+            var otherAssignment = desktop.create(admin, otherRule, key(), "\"0\"");
+            var nextPage = batch.deepCopy();
+            nextPage
+                .putArray("items")
+                .addObject()
+                .put("packageId", other.pkg.toString())
+                .put("status", "incompatible");
+            assertTrue(
+                desktop.results(user, nextPage, key(), "\"0\"").path("accepted").asBoolean());
+            var otherPreview = request.deepCopy();
+            otherPreview.set("rule", otherRule);
+            var otherDevices =
+                desktop
+                    .preview(admin, otherPreview, key(), "\"0\"")
+                    .path("items")
+                    .get(0)
+                    .path("devices");
+            assertTrue(otherDevices.toString().contains(batch.path("runId").asString()));
+            assertTrue(otherDevices.toString().contains("incompatible"));
+            desktop.remove(admin, uuid(otherAssignment, "id"), key(), "\"1\"");
+            d.report(user, memberReport(selected, "applied"), key(), "\"1\"");
             var repeat = desktop.plan(user, env, key(), "\"0\"").path("items");
             assertTrue(repeat.toString().contains(ready.path("planId").asString()));
             var manual = env.deepCopy();
             manual.putArray("packageIds").add(u.pkg.toString());
             var manualPlan = desktop.plan(user, manual, key(), "\"0\"").path("items").path(0);
-            assertEquals("optional", manualPlan.path("installationMode").asString());
+            assertEquals("required", manualPlan.path("installationMode").asString());
             assertNotEquals(ready.path("planId"), manualPlan.path("planId"));
             var ticket =
                 JSON.createObjectNode()
@@ -3280,6 +3393,88 @@ class CatalogWorkflowTest {
             assertError(CommonErrors.CONFLICT, () -> d.ticket(user, ticket, key(), "\"1\""));
             assertError(CommonErrors.CONFLICT, () -> d.select(user, choice, key(), "\"1\""));
             d.select(user, choose(id, u, "remove"), key(), "\"1\"");
+            assertEquals(
+                "optional",
+                desktop
+                    .plan(user, manual, key(), "\"0\"")
+                    .path("items")
+                    .path(0)
+                    .path("installationMode")
+                    .asString());
+            var defaultRule =
+                desktop.create(
+                    admin, rule.deepCopy().put("installationMode", "default"), key(), "\"0\"");
+            var defaultPlan = desktop.plan(user, manual, key(), "\"0\"").path("items").path(0);
+            assertEquals("default", defaultPlan.path("installationMode").asString());
+            assertEquals("ready", defaultPlan.path("status").asString());
+            var explicit =
+                d.select(
+                    user,
+                    choose(id, u, "install")
+                        .put("desktopPlanId", defaultPlan.path("planId").asString()),
+                    key(),
+                    "\"2\"");
+            assertEquals("optional", explicit.path("resource").path("installationMode").asString());
+            assertEquals(
+                "DISABLED",
+                d.select(user, choose(id, u, "disable"), key(), "\"3\"")
+                    .path("resource")
+                    .path("desiredState")
+                    .asString());
+            assertEquals(
+                "REMOVED",
+                d.select(user, choose(id, u, "remove"), key(), "\"4\"")
+                    .path("resource")
+                    .path("desiredState")
+                    .asString());
+            desktop.remove(admin, uuid(defaultRule, "id"), key(), "\"1\"");
+            // Legacy rules must not restore a desktop selection just because the user reconnects.
+            var legacy = assign(d, u, "member", GENERAL, "required");
+            var removed = d.installations(user, id, "plugin", 50, null).path("items").get(0);
+            assertEquals("REMOVED", removed.path("resource").path("desiredState").asString());
+            var rev = removed.path("installationRevision").asLong();
+            d.report(user, memberReport(removed, "removed"), key(), "\"" + rev + "\"");
+            d.select(user, choose(id, u, "install"), key(), "\"" + rev + "\"");
+            var disabled = d.select(user, choose(id, u, "disable"), key(), "\"" + (rev + 1) + "\"");
+            d.report(user, memberReport(disabled, "disabled"), key(), "\"" + (rev + 2) + "\"");
+            for (int i = 0; i < 2; i++)
+              assertEquals(
+                  "DISABLED",
+                  d.installations(user, id, "plugin", 50, null)
+                      .path("items")
+                      .get(0)
+                      .path("resource")
+                      .path("desiredState")
+                      .asString());
+            d.removeAssignment(admin, uuid(legacy, "id"), key(), etag(legacy));
+            d.installations(user, id, "plugin", 50, null);
+            var devices =
+                desktop
+                    .preview(admin, request, key(), "\"0\"")
+                    .path("items")
+                    .get(0)
+                    .path("devices");
+            boolean observed = false;
+            for (var device : devices)
+              if (id.toString().equals(device.path("clientId").asString())) {
+                observed = true;
+                assertEquals("disabled", device.path("state").asString());
+                assertTrue(device.has("updatedAt"));
+                assertEquals("applied", device.path("lastRun").path("status").asString());
+                assertEquals(batch.path("runId"), device.path("lastRun").path("runId"));
+                assertTrue(device.path("lastRun").has("reportedAt"));
+              }
+            assertTrue(observed);
+            var acl = catalog.installAccess();
+            var deny = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+            deny.putArray("memberIds");
+            deny.putArray("groupIds");
+            acl.put(admin, u.pkg, deny, key(), etag(acl.policy(admin, u.pkg)));
+            var approval = desktop.plan(user, manual, key(), "\"0\"").path("items").get(0);
+            assertEquals("approval_required", approval.path("status").asString());
+            assertEquals(u.version.toString(), approval.path("approvalVersionId").asString());
+            assertFalse(approval.has("identity"));
+            assertFalse(approval.has("planId"));
           } catch (Exception e) {
             throw new RuntimeException(e);
           }

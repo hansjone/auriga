@@ -47,6 +47,22 @@ public class CatalogDeliveryController {
                     header(request, "If-Match")));
   }
 
+  @PostMapping("/catalog/member/desktop-results")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> desktopResults(HttpServletRequest request) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag("\"0\"")
+        .body(
+            delivery
+                .desktop()
+                .results(
+                    actor(),
+                    read(request, null, Set.of()),
+                    header(request, "Idempotency-Key"),
+                    header(request, "If-Match")));
+  }
+
   @PostMapping("/admin/catalog/desktop-preview")
   @RequiresPermission(DesktopAssignments.MANAGE)
   @RequiresRecentStepUp

@@ -67,14 +67,24 @@ public final class DesktopAssignments {
 
   private void validateRule(ResourceAccess.Reader r, JsonNode body, boolean lock) {
     UUID p = uuid(body, "packageId"), target = uuid(body, "targetId");
-    var pack = catalog.pkg(r, p, false, lock);
+    // Callers have already checked live tenant distribution privileges. Content ACLs
+    // must not stop a governor who left the original group from managing its rules.
+    var pack =
+        db.row(
+            "SELECT * FROM resource.catalog_package WHERE tenant_id=:tenant AND id=:p"
+                + (lock ? " FOR UPDATE" : ""),
+            db.args("p", p));
     if (!"plugin".equals(pack.get("kind"))
         || !Boolean.TRUE.equals(pack.get("enabled"))
         || Boolean.TRUE.equals(pack.get("archived"))) throw missing();
     if (body.has("versionId") != body.path("versionPolicy").asString().equals("fixed"))
       throw invalid();
     if (body.has("versionId")) {
-      var v = catalog.ver(r, p, uuid(body, "versionId"), false, lock);
+      var v =
+          db.row(
+              "SELECT * FROM resource.catalog_version WHERE tenant_id=:tenant AND package_id=:p AND id=:v"
+                  + (lock ? " FOR UPDATE" : ""),
+              db.args("p", p, "v", uuid(body, "versionId")));
       if (!"published".equals(v.get("state"))
           || catalog.revoked(v)
           || v.get("cleanup_state") != null) throw missing();
@@ -86,13 +96,23 @@ public final class DesktopAssignments {
       case "group" -> {
         if (!access.groupExists(r.tenant(), target)) throw missing();
       }
-      case "member" -> previewTarget(r.tenant(), target);
+      case "member" -> access.assignmentSubject(r.tenant(), target);
       default -> throw invalid();
     }
   }
 
   private ResourceAccess.Reader previewTarget(UUID tenant, UUID account) {
     return access.desktopTarget(tenant, account);
+  }
+
+  private boolean overlaps(UUID tenant, String scope, UUID target, Map<String, Object> other) {
+    var otherScope = other.get("scope").toString();
+    var otherTarget = (UUID) other.get("target_id");
+    if ("tenant".equals(scope) || "tenant".equals(otherScope)) return true;
+    if (scope.equals(otherScope) && target.equals(otherTarget)) return true;
+    if ("group".equals(scope))
+      return access.overlapsGroup(tenant, target, otherTarget, "group".equals(otherScope));
+    return "group".equals(otherScope) && access.overlapsGroup(tenant, otherTarget, target, false);
   }
 
   public JsonNode create(AurigaPrincipal actor, ObjectNode body, String key, String etag) {
@@ -133,15 +153,14 @@ public final class DesktopAssignments {
                   text(body, "versionPolicy", 24),
                   "v",
                   version);
-          if (!db.rows(
+          for (var existing :
+              db.rows(
                   """
- SELECT id FROM resource.catalog_desktop_assignment
+ SELECT scope,target_id FROM resource.catalog_desktop_assignment
  WHERE tenant_id=:tenant AND package_id=:p AND active
- AND (scope='tenant' OR :scope='tenant' OR (scope=:scope AND target_id=:target))
  AND (scope=:scope AND target_id=:target OR version_id IS DISTINCT FROM CAST(:v AS uuid))
  """,
-                  args)
-              .isEmpty()) throw conflict();
+                  args)) if (overlaps(r.tenant(), scope, target, existing)) throw conflict();
           db.update(
               """
  INSERT INTO resource.catalog_desktop_assignment(id,tenant_id,package_id,scope,target_id,installation_mode,version_policy,version_id)
@@ -171,7 +190,7 @@ public final class DesktopAssignments {
         JSON.createObjectNode().put("id", id.toString()),
         r -> {
           db.lock("catalog-assignments");
-          catalog.pkg(r, (UUID) row(id).get("package_id"), false);
+          row(id);
         },
         r -> {
           ResourceOperations.match(etag, number(row(id), "revision"));
@@ -193,7 +212,6 @@ public final class DesktopAssignments {
         () -> {
           var sql =
               " FROM resource.catalog_desktop_assignment a JOIN resource.catalog_package p ON p.tenant_id=a.tenant_id AND p.id=a.package_id WHERE a.tenant_id=:tenant"
-                  + catalog.visible(r)
                   + (scope == null ? "" : " AND a.scope=:scope")
                   + (mode == null ? "" : " AND a.installation_mode=:mode");
           var args = catalog.args(r, "scope", scope, "mode", mode, "limit", limit + 1);
@@ -267,6 +285,14 @@ public final class DesktopAssignments {
         pin.isBlank() ? null : UUID.fromString(pin),
         pins.size() > 1,
         ResourceOperations.hash(rules.toString()));
+  }
+
+  private boolean listed(UUID p) {
+    return !db.rows(
+            "SELECT p.id FROM resource.catalog_package p WHERE p.tenant_id=:tenant AND p.id=:p AND p.kind='plugin'"
+                + CatalogInstallAccess.LISTED,
+            db.args("p", p))
+        .isEmpty();
   }
 
   private boolean allowed(ResourceAccess.Reader r, UUID p) {
@@ -347,7 +373,7 @@ public final class DesktopAssignments {
   private Map<String, Object> installation(ResourceAccess.Reader r, UUID c, UUID p) {
     var rows =
         db.rows(
-            "SELECT document,revision,desktop_reported_at FROM resource.catalog_installation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:c AND package_id=:p",
+            "SELECT document,revision,desktop_observation,desktop_reported_at FROM resource.catalog_installation WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:c AND package_id=:p",
             db.args("owner", r.account(), "c", c, "p", p));
     return rows.isEmpty() ? Map.of() : rows.getFirst();
   }
@@ -364,17 +390,29 @@ public final class DesktopAssignments {
     var item =
         JSON.createObjectNode()
             .put("packageId", p.toString())
-            .put("installationMode", manual ? "optional" : policy.mode())
+            // The market displays the effective rule. Only the execution snapshot
+            // treats a manual selection as optional.
+            .put("installationMode", policy.mode())
             .put("installationRevision", prior.isEmpty() ? 0 : number(prior, "revision"));
-    if (!allowed(r, p)) return item.put("status", "blocked");
     if (policy.conflict()) return item.put("status", "conflict");
+    if (!persist && !listed(p)) return item.put("status", "blocked");
     var doc = json(prior, "document");
     if (!manual
         && "default".equals(policy.mode())
-        && Set.of("removed", "disabled").contains(doc.path("state").asString("")))
+        && (Set.of("removed", "disabled").contains(doc.path("state").asString(""))
+            || doc.has("resource")
+                && !CatalogStatePolicy.desired(doc.path("resource")).equals("ENABLED")))
       return item.put("status", "opted_out");
     var v = best(r, p, policy, env);
     if (v == null) return item.put("status", "incompatible");
+    var versionId = (UUID) v.get("id");
+    var permissions = catalog.installAccess();
+    if (!permissions.allowsVersion(r, p, versionId)) {
+      if (permissions.canRequest(r, p))
+        return item.put("status", "approval_required")
+            .put("approvalVersionId", versionId.toString());
+      return item.put("status", "blocked");
+    }
     // Historical rules remain explicit constraints but never start a desktop installation.
     var old = delivery.legacyAssignment(r, p);
     if (old != null
@@ -435,7 +473,7 @@ public final class DesktopAssignments {
           var result = JSON.createObjectNode();
           var items = result.putArray("items");
           for (var p : packages) {
-            if (!allowed(r, p)) {
+            if (!listed(p)) {
               // Do not disclose a package through a rule that did not grant access.
               if (manual)
                 items
@@ -452,6 +490,65 @@ public final class DesktopAssignments {
           return result;
         },
         false);
+  }
+
+  public JsonNode results(AurigaPrincipal actor, ObjectNode body, String key, String etag) {
+    delivery.validate("UnifiedDesktopResultsInput", body);
+    var c = uuid(body, "clientId");
+    var run = uuid(body, "runId");
+    access.requireDesktop(actor, c);
+    ResourceOperations.match(etag, 0);
+    var batch = new TreeMap<UUID, JsonNode>();
+    for (var item : body.path("items"))
+      if (batch.put(uuid(item, "packageId"), item) != null) throw invalid();
+    return catalog.mutate(
+        actor,
+        ResourceAccess.READ,
+        false,
+        "desktop-results/" + c + "/" + run,
+        key,
+        etag,
+        body,
+        r -> access.requireDesktop(actor, c),
+        r -> {
+          db.row(
+              "SELECT client_id FROM resource.catalog_desktop_device WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:c",
+              db.args("owner", r.account(), "c", c));
+          var current = rules(r, null);
+          var now = Timestamp.from(clock.instant());
+          for (var entry : batch.entrySet()) {
+            var p = entry.getKey();
+            // A rule can disappear while a batch runs. Do not reject unrelated packages
+            // or accept observations for packages outside the device owner's assignments.
+            if (!current.containsKey(p) || policy(current.get(p)).mode().equals("optional"))
+              continue;
+            var item = entry.getValue();
+            db.update(
+                """
+            INSERT INTO resource.catalog_desktop_result AS prev(tenant_id,owner_id,client_id,package_id,run_id,status,version,reported_at)
+            VALUES(:tenant,:owner,:c,:p,:run,:status,:version,:now)
+            ON CONFLICT(tenant_id,owner_id,client_id,package_id) DO UPDATE
+            SET run_id=excluded.run_id,status=excluded.status,version=excluded.version,reported_at=excluded.reported_at
+            WHERE prev.run_id<>excluded.run_id AND prev.reported_at<=excluded.reported_at
+            """,
+                db.args(
+                    "owner",
+                    r.account(),
+                    "c",
+                    c,
+                    "p",
+                    p,
+                    "run",
+                    run,
+                    "status",
+                    item.path("status").asString(),
+                    "version",
+                    item.has("version") ? item.path("version").asString() : null,
+                    "now",
+                    now));
+          }
+          return JSON.createObjectNode().put("accepted", true);
+        });
   }
 
   JsonNode selected(
@@ -513,9 +610,11 @@ public final class DesktopAssignments {
                 "SELECT environment FROM resource.catalog_desktop_device WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:c",
                 db.args("owner", r.account(), "c", c)),
             "environment");
-    if (!snapshot.path("environment").equals(env) || !allowed(r, p)) throw conflict();
+    if (!snapshot.path("environment").equals(env) || !listed(p)) throw conflict();
     var v = best(r, p, policy, env);
-    if (v == null || !delivery.identity(r, v).equals(identity)) throw conflict();
+    if (v == null
+        || !catalog.installAccess().allowsVersion(r, p, (UUID) v.get("id"))
+        || !delivery.identity(r, v).equals(identity)) throw conflict();
   }
 
   public JsonNode preview(AurigaPrincipal actor, ObjectNode body, String key, String etag) {
@@ -546,13 +645,21 @@ public final class DesktopAssignments {
             var item = items.addObject().put("memberId", owner.toString());
             var devices = item.putArray("devices");
             ResourceAccess.Reader reader;
+            boolean live = true;
             try {
               reader = previewTarget(r.tenant(), owner);
             } catch (AurigaException e) {
               if (!e.errorCode().equals(CommonErrors.FORBIDDEN)
                   && !e.errorCode().equals(CommonErrors.NOT_FOUND)) throw e;
-              item.put("status", "blocked");
-              continue;
+              live = false;
+              try {
+                reader = access.assignmentSubject(r.tenant(), owner);
+              } catch (AurigaException absent) {
+                if (!absent.errorCode().equals(CommonErrors.NOT_FOUND)
+                    && !absent.errorCode().equals(CommonErrors.FORBIDDEN)) throw absent;
+                item.put("status", "blocked");
+                continue;
+              }
             }
             if (scope.equals("member") && !owner.equals(target)
                 || scope.equals("group") && !reader.groups().contains(target)) {
@@ -562,12 +669,18 @@ public final class DesktopAssignments {
             var applicable = new ArrayList<>(rules(reader, p).getOrDefault(p, List.of()));
             applicable.add(rule);
             var policy = policy(applicable);
-            var permitted = allowed(reader, p);
-            item.put("status", !permitted ? "blocked" : policy.conflict() ? "conflict" : "allowed");
+            var permitted = live && allowed(reader, p);
+            item.put("status", policy.conflict() ? "conflict" : !permitted ? "blocked" : "allowed");
+            if (!live) continue;
             for (var device :
                 db.rows(
-                    "SELECT * FROM resource.catalog_desktop_device WHERE tenant_id=:tenant AND owner_id=:owner ORDER BY client_id",
-                    db.args("owner", owner))) {
+                    """
+                    SELECT dev.*,res.run_id,res.status,res.version,res.reported_at
+                    FROM resource.catalog_desktop_device dev LEFT JOIN resource.catalog_desktop_result res
+                      ON res.tenant_id=dev.tenant_id AND res.owner_id=dev.owner_id AND res.client_id=dev.client_id AND res.package_id=:p
+                    WHERE dev.tenant_id=:tenant AND dev.owner_id=:owner ORDER BY dev.client_id
+                    """,
+                    db.args("owner", owner, "p", p))) {
               var c = (UUID) device.get("client_id");
               var prior = installation(reader, c, p);
               var decision =
@@ -580,18 +693,29 @@ public final class DesktopAssignments {
                           "lastSeenAt",
                           ((Timestamp) device.get("last_seen_at")).toInstant().toString())
                       .put("status", decision.path("status").asString());
+              if (decision.has("approvalVersionId"))
+                d.put("approvalVersionId", decision.path("approvalVersionId").asString());
               if (decision.has("identity"))
                 d.put("targetVersion", decision.path("identity").path("version").asString());
-              if (!prior.isEmpty()) {
-                var doc = json(prior, "document");
-                d.put("state", doc.path("state").asString())
-                    .put(
-                        "version",
-                        doc.path("resource").path("identity").path("version").asString());
-                if (prior.get("desktop_reported_at") != null)
-                  d.put(
-                      "updatedAt",
-                      ((Timestamp) prior.get("desktop_reported_at")).toInstant().toString());
+              if (device.get("run_id") != null) {
+                var last =
+                    d.putObject("lastRun")
+                        .put("runId", device.get("run_id").toString())
+                        .put("status", device.get("status").toString())
+                        .put(
+                            "reportedAt",
+                            ((Timestamp) device.get("reported_at")).toInstant().toString());
+                if (device.get("version") != null)
+                  last.put("version", device.get("version").toString());
+              }
+              if (prior.get("desktop_observation") != null
+                  && prior.get("desktop_reported_at") != null) {
+                var report = json(prior, "desktop_observation");
+                d.put("state", report.path("state").asString())
+                    .put("version", report.path("identity").path("version").asString());
+                d.put(
+                    "updatedAt",
+                    ((Timestamp) prior.get("desktop_reported_at")).toInstant().toString());
               }
             }
           }
