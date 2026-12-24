@@ -160,7 +160,8 @@ test('distribution skips optional, opted-out and incompatible packages, isolates
   assert.deepEqual(seen, ['3', '4']);
 });
 
-import { catalogService } from './broker-fixture.js';
+import { catalogService, catalogRoutes } from './broker-fixture.js';
+import { Readable } from 'node:stream';
 import { catalogFixture } from './catalog-fixture.js';
 import { resourceHost } from '../../src/resources/host.js';
 
@@ -387,13 +388,31 @@ function nativeFixture(t, mode = 'required', opts = {}) {
               },
             ],
           });
-        return Response.json(plan());
+        return Response.json({
+          items: [
+            ...plan().items,
+            ...(opts.extraTargets ?? []).filter((item) =>
+              body.packageIds?.includes(item.packageId),
+            ),
+          ],
+        });
       }
       if (url.pathname.endsWith('/desktop-results')) {
         assert.equal(options.headers['if-match'], '"0"');
         assert.ok(options.headers['idempotency-key']);
         reports.push(JSON.parse(options.body));
         return Response.json({ accepted: true });
+      }
+      if (
+        opts.defaultVersionId &&
+        url.pathname.endsWith('/packages/' + f.packageId)
+      ) {
+        const pack = await (await f.fetchImpl(url, options)).json();
+        return Response.json({
+          ...pack,
+          defaultVersionId: opts.defaultVersionId,
+          installAccess: { state: 'requestable' },
+        });
       }
       return f.fetchImpl(url, options);
     },
@@ -449,8 +468,44 @@ function nativeFixture(t, mode = 'required', opts = {}) {
         revision: f.getRow().installationRevision,
       }),
     run: (get = plan) => service.distribute(() => {}, get),
-    manual: () =>
+    panelPlan: async () => {
+      const route = catalogRoutes({
+        current: f.current,
+        service: () => service,
+      });
+      const req = Readable.from([
+        Buffer.from(
+          JSON.stringify({
+            packageIds: [
+              f.packageId,
+              ...(opts.extraTargets ?? []).map((item) => item.packageId),
+            ],
+          }),
+        ),
+      ]);
+      req.method = 'POST';
+      req.url = '/auriga/resources/catalog/desktop-plan';
+      req.headers = {
+        host: 'localhost:7777',
+        origin: 'http://localhost:7777',
+        'x-auriga-catalog': '1',
+        'content-type': 'application/json',
+      };
+      const res = {
+        writeHead(status) {
+          this.status = status;
+        },
+        end(body) {
+          this.body = body;
+        },
+      };
+      await route(req, res);
+      assert.equal(res.status, 200, String(res.body));
+      return JSON.parse(res.body).items;
+    },
+    manual: (upgrade = false) =>
       service.apply({
+        ...(upgrade && { upgrade: true }),
         packageId: f.packageId,
         versionId: f.versionId,
         action: 'install',
@@ -491,6 +546,117 @@ test('new and manual plans report the host capability and unsupported launch is 
         body.packageIds[0] === manual.f.packageId,
     ),
   );
+});
+test('desktop plan offers the authorized compatible upgrade independently of the restricted default', async (t) => {
+  packagedDesktop(t);
+  const previous = nativeFixture(t, 'optional', {
+    version: '1.7.0',
+    releaseSequence: 1,
+  });
+  await previous.manual();
+  const defaultVersionId = randomUUID();
+  const blocked = {
+    packageId: randomUUID(),
+    installationMode: 'optional',
+    status: 'approval_required',
+    approvalVersionId: randomUUID(),
+    installationRevision: 0,
+  };
+  const current = nativeFixture(t, 'optional', {
+    home: previous.f.home,
+    installed: previous.installed(),
+    version: '1.8.0',
+    versionId: randomUUID(),
+    releaseSequence: 2,
+    defaultVersionId,
+    extraTargets: [blocked],
+  });
+  const [item, denied] = await current.panelPlan();
+  assert.equal(item.upgradeAvailable, true);
+  assert.equal(item.upgradeFromVersion, '1.7.0');
+  assert.equal(item.upgradeOverwriteConfirm, false);
+  assert.equal(item.packageName, current.f.manifest.plugin.packageName);
+  assert.equal(item.localObservation.version, '1.7.0');
+  assert.deepEqual(denied, blocked);
+  assert.deepEqual(current.writes, []);
+  await current.manual(true);
+  assert.deepEqual(current.writes, ['install']);
+  assert.equal(current.installed().version, '1.8.0');
+  const [fresh] = await current.panelPlan();
+  assert.equal(fresh.upgradeAvailable, false);
+  assert.equal(fresh.upgradeFromVersion, undefined);
+  assert.equal(fresh.localObservation.version, '1.8.0');
+  assert.equal(
+    current.f.requests.some(
+      ({ path }) =>
+        path.includes(defaultVersionId) || path.includes(blocked.packageId),
+    ),
+    false,
+  );
+});
+test('desktop plan skips uninstalled packages and never turns a same-name external install into an implicit upgrade', async (t) => {
+  packagedDesktop(t);
+  const targets = Array.from({ length: 20 }, () => {
+    const packageId = randomUUID();
+    return { packageId };
+  });
+  const a = nativeFixture(t, 'optional', { extraTargets: targets });
+  for (const item of targets)
+    Object.assign(item, {
+      ...a.plan().items[0],
+      packageId: item.packageId,
+      identity: { ...a.f.resource.identity, packageId: item.packageId },
+    });
+  const items = await a.panelPlan();
+  assert.equal(items.length, 21);
+  assert.ok(items.every((item) => item.upgradeAvailable === false));
+  assert.equal(a.f.requests.length, 0);
+  const external = nativeFixture(t, 'optional', {
+    installed: {
+      name: a.f.manifest.plugin.packageName,
+      version: '0.7.0',
+      source: 'npm:example',
+      installed: true,
+      enabled: true,
+      availability: 'profile',
+      removable: true,
+      official: false,
+      rows: [],
+    },
+  });
+  const [offer] = await external.panelPlan();
+  assert.equal(offer.upgradeAvailable, false);
+  assert.equal(external.f.requests.length, 0);
+  await assert.rejects(external.manual(), { code: 'resource.state_conflict' });
+  assert.deepEqual(external.writes, []);
+});
+test('desktop plan requires confirmation for unknown provenance and rejects mismatched candidate digest', async (t) => {
+  packagedDesktop(t);
+  const previous = nativeFixture(t, 'optional', { version: '1.7.0' });
+  await previous.manual();
+  const current = nativeFixture(t, 'optional', {
+    home: previous.f.home,
+    installed: {
+      ...previous.installed(),
+      source: '@example/catalog-plugin@1.7.0',
+    },
+    version: '1.8.0',
+    versionId: randomUUID(),
+    releaseSequence: 8,
+  });
+  const [offer] = await current.panelPlan();
+  assert.equal(offer.upgradeAvailable, true);
+  assert.equal(offer.upgradeOverwriteConfirm, true);
+  current.f.resource.identity = {
+    ...current.f.resource.identity,
+    manifestDigest: 'sha256:' + 'a'.repeat(64),
+  };
+  const [stale] = await current.panelPlan();
+  assert.equal(stale.upgradeAvailable, false);
+  assert.equal(stale.upgradeFromVersion, undefined);
+  assert.equal(stale.upgradeOverwriteConfirm, false);
+  assert.equal(stale.packageName, undefined);
+  assert.equal(stale.localObservation, undefined);
 });
 test('failed upgrade reports a failed target, never an observed installation at that version', async (t) => {
   const old = nativeFixture(t, 'required', {

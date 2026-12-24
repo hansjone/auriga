@@ -537,7 +537,13 @@ export function catalogRoutes(options) {
       if (path === 'desktop-plan') {
         if (!exact(input, ['packageIds']) || !Array.isArray(input.packageIds))
           refuse('common.validation_failed');
-        return send(200, await desktopPlan(api, runtime, input.packageIds));
+        const plan = await desktopPlan(api, runtime, input.packageIds);
+        const items = plan.items.filter(
+          (/** @type {any} */ item) => item.status === 'ready',
+        );
+        if (items.length) await s.annotatePluginUpgrades?.({ items }, path);
+        api.check();
+        return send(200, plan);
       }
       if (personal) {
         // Member-local only. Never forward skill files or edits to the platform.
