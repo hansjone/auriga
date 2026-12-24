@@ -48,6 +48,16 @@
     "UnifiedAssignment": "unified.schema.json#/$defs/UnifiedAssignment",
     "UnifiedAssignmentPage": "unified.schema.json#/$defs/UnifiedAssignmentPage",
     "UnifiedResourceAssignmentChanged": "../events/resource.schema.json#/$defs/UnifiedResourceAssignmentChanged",
-    "UnifiedAssignmentFailure": "unified.schema.json#/$defs/UnifiedAssignmentFailure"
+    "UnifiedAssignmentFailure": "unified.schema.json#/$defs/UnifiedAssignmentFailure",
+    "UnifiedDesktopAssignmentInput": "unified.schema.json#/$defs/UnifiedDesktopAssignmentInput",
+    "UnifiedDesktopAssignment": "unified.schema.json#/$defs/UnifiedDesktopAssignment",
+    "UnifiedDesktopAssignmentPage": "unified.schema.json#/$defs/UnifiedDesktopAssignmentPage",
+    "UnifiedDesktopPlanInput": "unified.schema.json#/$defs/UnifiedDesktopPlanInput",
+    "UnifiedDesktopTarget": "unified.schema.json#/$defs/UnifiedDesktopTarget",
+    "UnifiedDesktopPlanResult": "unified.schema.json#/$defs/UnifiedDesktopPlanResult",
+    "UnifiedDesktopPreviewInput": "unified.schema.json#/$defs/UnifiedDesktopPreviewInput",
+    "UnifiedDesktopDevice": "unified.schema.json#/$defs/UnifiedDesktopDevice",
+    "UnifiedDesktopMember": "unified.schema.json#/$defs/UnifiedDesktopMember",
+    "UnifiedDesktopPreviewResult": "unified.schema.json#/$defs/UnifiedDesktopPreviewResult"
   }
 }

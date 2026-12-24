@@ -62,11 +62,13 @@ class CatalogWorkflowTest {
           "resource.versions.review",
           "resource.versions.publish",
           "resource.distributions.manage",
+          "org.members.read",
           CatalogReviewPolicy.permission());
   @TempDir Path objects;
   LocalObjectStore store;
   CatalogWorkflow catalog;
   ResourceAccess access;
+  private final Set<String> desktops = new HashSet<>();
   AtomicBoolean enabled = new AtomicBoolean(true);
   Set<UUID> security = new HashSet<>();
   Map<UUID, Set<UUID>> groups = new HashMap<>();
@@ -164,6 +166,19 @@ class CatalogWorkflowTest {
 
               public boolean groupExists(UUID t, UUID group) {
                 return knownGroups.contains(group);
+              }
+            },
+            new auriga.iam.api.DevicePermissionAuthority() {
+              public boolean allowed(
+                  UUID tenant, String account, String device, String permission) {
+                return tenant.equals(TENANT)
+                    && account.equals(GENERAL.toString())
+                    && desktops.contains(device)
+                    && permission.equals(ResourceAccess.READ);
+              }
+
+              public boolean desktopSessionActive(UUID tenant, String account, String device) {
+                return allowed(tenant, account, device, ResourceAccess.READ);
               }
             });
     var keys = KeyPairGenerator.getInstance("Ed25519");
@@ -3045,6 +3060,111 @@ class CatalogWorkflowTest {
     CatalogManifest.url("http://192.0.2.1/path");
     for (String url : List.of("https://u:p@example.com", "https://example.com/?token=secret"))
       assertError(CommonErrors.VALIDATION_FAILED, () -> CatalogManifest.url(url));
+  }
+
+  @Test
+  void desktopRulesRequireActiveDesktopAndResolvePerDevice() {
+    TenantContext.run(
+        TENANT,
+        () -> {
+          try {
+            var u = upload(false, "plugin");
+            approvePublish(u);
+            var d = delivery();
+            var desktop = d.desktop();
+            var id = UUID.randomUUID();
+            var user =
+                new AurigaPrincipal(
+                    GENERAL.toString(),
+                    TENANT,
+                    PrincipalType.DEVICE,
+                    TokenContext.DEVICE,
+                    null,
+                    id.toString(),
+                    "member",
+                    List.of(),
+                    Set.of(ResourceAccess.READ),
+                    clock.instant(),
+                    null,
+                    "desktop-test");
+            var env =
+                JSON.createObjectNode()
+                    .put("clientId", id.toString())
+                    .put("os", "windows")
+                    .put("arch", "x64")
+                    .put("dshVersion", "0.3.0-rc.3")
+                    .put("nodeVersion", "24.22.3");
+            var rule =
+                JSON.createObjectNode()
+                    .put("packageId", u.pkg.toString())
+                    .put("scope", "member")
+                    .put("targetId", GENERAL.toString())
+                    .put("installationMode", "required")
+                    .put("versionPolicy", "latest_compatible");
+            var admin = actor(PUBLISHER);
+            assertError(CommonErrors.FORBIDDEN, () -> desktop.plan(admin, env, key(), "\"0\""));
+            assertError(CommonErrors.FORBIDDEN, () -> desktop.plan(user, env, key(), "\"0\""));
+            desktops.add(id.toString());
+            assertError(
+                CommonErrors.FORBIDDEN,
+                () ->
+                    desktop.plan(
+                        user,
+                        env.deepCopy().put("clientId", UUID.randomUUID().toString()),
+                        key(),
+                        "\"0\""));
+            var created = desktop.create(admin, rule, key(), "\"0\"");
+            assertEquals(
+                created, desktop.list(admin, 20, null, "member", "required").path("items").get(0));
+            assertError(CommonErrors.CONFLICT, () -> desktop.create(admin, rule, key(), "\"0\""));
+            var items = desktop.plan(user, env, key(), "\"0\"").path("items");
+            JsonNode ready = null;
+            for (var item : items)
+              if (item.path("packageId").asString().equals(u.pkg.toString())) ready = item;
+            assertNotNull(ready);
+            assertEquals("ready", ready.path("status").asString());
+            assertEquals(identity(u), ready.path("identity"));
+            var request = JSON.createObjectNode();
+            request.set("rule", rule);
+            request.putArray("memberIds").add(GENERAL.toString());
+            var preview = desktop.preview(admin, request, key(), "\"0\"");
+            assertEquals("allowed", preview.path("items").path(0).path("status").asString());
+            assertTrue(
+                preview.path("items").path(0).path("devices").toString().contains(id.toString()));
+            var choice =
+                choose(id, u, "install").put("desktopPlanId", ready.path("planId").asString());
+            assertError(
+                CommonErrors.NOT_FOUND,
+                () ->
+                    d.select(
+                        user,
+                        choice.deepCopy().put("desktopPlanId", UUID.randomUUID().toString()),
+                        key(),
+                        "\"0\""));
+            var selected = d.select(user, choice, key(), "\"0\"");
+            assertEquals(1, selected.path("installationRevision").asLong());
+            assertEquals("required", selected.path("resource").path("installationMode").asString());
+            var repeat = desktop.plan(user, env, key(), "\"0\"").path("items");
+            assertTrue(repeat.toString().contains(ready.path("planId").asString()));
+            var manual = env.deepCopy();
+            manual.putArray("packageIds").add(u.pkg.toString());
+            var manualPlan = desktop.plan(user, manual, key(), "\"0\"").path("items").path(0);
+            assertEquals("optional", manualPlan.path("installationMode").asString());
+            assertNotEquals(ready.path("planId"), manualPlan.path("planId"));
+            var ticket =
+                JSON.createObjectNode()
+                    .put("clientId", id.toString())
+                    .put("installationRevision", 1);
+            ticket.set("identity", identity(u));
+            d.ticket(user, ticket, key(), "\"1\"");
+            desktop.remove(admin, uuid(created, "id"), key(), "\"1\"");
+            assertError(CommonErrors.CONFLICT, () -> d.ticket(user, ticket, key(), "\"1\""));
+            assertError(CommonErrors.CONFLICT, () -> d.select(user, choice, key(), "\"1\""));
+            d.select(user, choose(id, u, "remove"), key(), "\"1\"");
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+        });
   }
 
   CatalogDelivery delivery() {

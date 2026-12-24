@@ -66,6 +66,20 @@ public final class ResourceAccess {
     return resolve(principal, UPLOAD);
   }
 
+  boolean isDesktop(AurigaPrincipal actor) {
+    return actor != null
+        && actor.type() == PrincipalType.DEVICE
+        && actor.context() == auriga.common.security.TokenContext.DEVICE
+        && actor.deviceId() != null
+        && actor.tenantId().equals(TenantContext.require())
+        && devices.desktopSessionActive(actor.tenantId(), actor.subject(), actor.deviceId());
+  }
+
+  void requireDesktop(AurigaPrincipal actor, UUID c) {
+    if (!isDesktop(actor) || !c.toString().equals(actor.deviceId()))
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+  }
+
   public Reader member(AurigaPrincipal principal) {
     if (principal == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
     boolean device =

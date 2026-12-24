@@ -2161,8 +2161,19 @@ public final class CatalogWorkflow {
               db.rows(
                   "SELECT * FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p AND active ORDER BY id FOR UPDATE",
                   db.args("p", p));
-          if (!cascade && (!liveVersions.isEmpty() || !activeAssignments.isEmpty()))
+          var desktops =
+              db.rows(
+                  "SELECT id FROM resource.catalog_desktop_assignment WHERE tenant_id=:tenant AND package_id=:p AND active ORDER BY id FOR UPDATE",
+                  db.args("p", p));
+          if (!cascade
+              && (!liveVersions.isEmpty() || !activeAssignments.isEmpty() || !desktops.isEmpty()))
             throw conflict();
+          for (var rule : desktops) {
+            db.update(
+                "UPDATE resource.catalog_desktop_assignment SET active=false,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
+                db.args("id", rule.get("id")));
+            assignmentRecorded(r, (UUID) rule.get("id"));
+          }
           for (var a : activeAssignments) {
             db.update(
                 "UPDATE resource.catalog_assignment SET active=false,revision=revision+1 WHERE tenant_id=:tenant AND id=:id",
@@ -2251,7 +2262,7 @@ public final class CatalogWorkflow {
                       db.args("p", p)),
                   "total");
           String assignSql =
-              "SELECT installation_mode, COUNT(*)::bigint AS total FROM resource.catalog_assignment WHERE tenant_id=:tenant AND package_id=:p AND active"
+              "SELECT installation_mode, COUNT(*)::bigint AS total FROM (SELECT tenant_id,package_id,version_id,installation_mode,active FROM resource.catalog_assignment UNION ALL SELECT tenant_id,package_id,version_id,installation_mode,active FROM resource.catalog_desktop_assignment) a WHERE tenant_id=:tenant AND package_id=:p AND active"
                   + (v != null ? " AND version_id=:v" : "")
                   + " GROUP BY installation_mode";
           long req = 0, def = 0, opt = 0;
