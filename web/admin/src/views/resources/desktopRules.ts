@@ -22,31 +22,7 @@ export type Draft = Pick<
 export type Rule = Draft &
   Pick<CatalogAssignment, 'id' | 'active' | 'revision'>;
 
-type PreviewDevice = components['schemas']['UnifiedDesktopDevice'];
-type Device = Omit<PreviewDevice, 'status'> & {
-  status: PreviewDevice['status'] | 'approval_required';
-  approvalVersionId?: string;
-  lastRun?: {
-    runId: string;
-    status:
-      | 'applied'
-      | 'failed'
-      | 'skipped'
-      | 'incompatible'
-      | 'conflict'
-      | 'blocked'
-      | 'opted_out'
-      | 'unknown';
-    version?: string;
-    reportedAt: string;
-  };
-};
-export type Result = Omit<
-  components['schemas']['UnifiedDesktopMember'],
-  'devices'
-> & {
-  devices: Device[];
-};
+export type Result = components['schemas']['UnifiedDesktopMember'];
 export type Impact = Result & { name: string };
 const root = '/api/resource/v1/admin/catalog';
 const path = root + '/desktop-assignments';
@@ -186,6 +162,7 @@ export async function inspectRule(
             ![
               'ready',
               'incompatible',
+              'unsupported',
               'conflict',
               'blocked',
               'approval_required',

@@ -687,3 +687,118 @@ it('still rejects unknown device statuses even when an approval version ID is pr
   expect(view.text()).toContain('预览不完整');
   expect(view.find('[data-testid="desktop-save"]').exists()).toBe(false);
 });
+
+it('counts automatic install capability per device without double counting or replacing other outcomes', async () => {
+  const { start, set, click, el, view, request, list } = await setup();
+  await start();
+  await set('desktop-mode', 'required');
+  const lastSeenAt = '2026-01-02T12:00:00Z';
+  list.mockResolvedValueOnce({ items: members.slice(0, 2) as never });
+  request.mockResolvedValueOnce({
+    items: [
+      { memberId: '0', status: 'allowed', devices: [] },
+      {
+        memberId: '1',
+        status: 'allowed',
+        devices: [
+          {
+            clientId: 'legacy',
+            lastSeenAt,
+            status: 'unsupported',
+            supportsAutoInstall: false,
+            lastRun: {
+              runId: 'previous',
+              status: 'applied',
+              version: '1.6',
+              reportedAt: lastSeenAt,
+            },
+            state: 'disabled',
+            version: '1.7',
+            updatedAt: lastSeenAt,
+          },
+          {
+            clientId: 'old',
+            lastSeenAt,
+            status: 'incompatible',
+            supportsAutoInstall: false,
+          },
+          {
+            clientId: 'modern',
+            lastSeenAt,
+            status: 'ready',
+            supportsAutoInstall: true,
+          },
+          { clientId: 'unreported', lastSeenAt, status: 'ready' },
+          { clientId: 'no-flag', lastSeenAt, status: 'unsupported' },
+        ],
+      },
+    ],
+  });
+  await click('desktop-preview');
+  expect(view.text()).toContain('暂不支持自动安装 3 台');
+  expect(view.text()).toContain('自动安装能力未知 1 台');
+  expect(view.text()).toContain('已知设备 5');
+  expect(view.text()).toContain('设备未知 1');
+  expect(view.text()).toContain('无兼容版 1');
+  expect(view.text()).toContain('受限设备 0');
+  expect(view.text()).toContain('冲突成员 0');
+  expect(el('desktop-save').attributes('disabled')).toBeUndefined();
+  const details = view.get('details:has(article)');
+  expect(details.attributes('open')).toBeDefined();
+  const [legacy, old, modern, unreported, noFlag] = details.findAll('dl');
+  for (const device of [legacy, old, noFlag]) {
+    expect(device!.text()).toContain('客户端暂不支持自动安装');
+    expect(device!.text()).not.toContain('自动安装能力未知');
+  }
+  expect(legacy!.get('[data-testid="last-run"]').text()).toContain(
+    '已应用 1.6',
+  );
+  expect(legacy!.get('[data-testid="last-known"]').text()).toContain(
+    '已停用 1.7',
+  );
+  expect(old!.text()).toContain('无兼容版');
+  expect(modern!.text()).toContain('支持自动安装');
+  expect(modern!.text()).not.toContain('暂不支持');
+  expect(unreported!.text()).toContain('自动安装能力未知');
+  expect(unreported!.text()).not.toContain('暂不支持');
+});
+
+it('separates unknown automatic install capability from explicit false in English status details', async () => {
+  const { click, view, request, list } = await setup(access, 'en');
+  const lastSeenAt = '2026-01-02T12:00:00Z';
+  list.mockResolvedValueOnce({ items: members.slice(0, 1) as never });
+  request.mockResolvedValueOnce({
+    items: [
+      {
+        memberId: '0',
+        status: 'allowed',
+        devices: [
+          {
+            clientId: 'a',
+            lastSeenAt,
+            status: 'ready',
+            supportsAutoInstall: false,
+          },
+          { clientId: 'b', lastSeenAt, status: 'approval_required' },
+          {
+            clientId: 'c',
+            lastSeenAt,
+            status: 'ready',
+            supportsAutoInstall: true,
+          },
+        ],
+      },
+    ],
+  });
+  await click('desktop-status');
+  expect(view.text()).toContain('Automatic installation unsupported 1');
+  expect(view.text()).toContain('Automatic installation support unknown 1');
+  expect(view.text()).toContain('Members without device reports 0');
+  const [legacy, unknown, modern] = view.findAll('article dl');
+  expect(legacy!.text()).toContain(
+    'This client does not support automatic installation',
+  );
+  expect(unknown!.text()).toContain('Automatic installation support unknown');
+  expect(unknown!.text()).toContain('Reapproval required');
+  expect(modern!.text()).toContain('Supports automatic installation');
+});
