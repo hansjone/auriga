@@ -168,6 +168,9 @@ export function catalogApi({
     who,
     check,
     request,
+    /** @param {any} body */
+    requestDesktopPlan: (body) =>
+      request(base + '/member/desktop-plan', { body }),
     personalPluginsAllowed: () => allowPersonalPlugins,
     policyCacheUnavailable: () => policyCacheUnavailable,
     async list() {

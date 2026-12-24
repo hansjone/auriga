@@ -141,19 +141,14 @@ export async function desktopPlan(
       new Set(packageIds).size !== packageIds.length)
   )
     refuse('common.validation_failed');
-  const { value } = await api.request(
-    '/api/resource/v1/catalog/member/desktop-plan',
-    {
-      body: {
-        clientId: api.who.hostId,
-        os: process.platform === 'win32' ? 'windows' : 'linux',
-        arch: process.arch,
-        dshVersion,
-        nodeVersion: process.versions.node,
-        ...(packageIds && { packageIds }),
-      },
-    },
-  );
+  const { value } = await api.requestDesktopPlan({
+    clientId: api.who.hostId,
+    os: process.platform === 'win32' ? 'windows' : 'linux',
+    arch: process.arch,
+    dshVersion,
+    nodeVersion: process.versions.node,
+    ...(packageIds && { packageIds }),
+  });
   const seen = new Set();
   if (!Array.isArray(value?.items)) refuse('common.validation_failed');
   for (const item of value.items) {

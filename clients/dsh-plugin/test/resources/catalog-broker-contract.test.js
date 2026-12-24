@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { BusinessProxy } from '../../../shell-auth/business.mjs';
 import { fixture, login, OWNER } from '../../../shell-auth/test/fixtures.mjs';
+import { desktopPlan } from '../../src/resources/desktop-distribution.js';
 import { catalogApi } from '../../src/resources/catalog-api.js';
 import { createMemberApi } from '../../src/resources/member-api.js';
 import { resourceRequest } from '../../src/resources/broker-transport.js';
@@ -159,6 +160,16 @@ test('member catalog crosses the real schema and BusinessProxy', async (t) => {
   let writes = 0;
   const proxy = new BusinessProxy(f.broker, async (url, init) => {
     urls.push(new URL(url));
+    if (
+      urls.at(-1).pathname === '/api/resource/v1/catalog/member/desktop-plan'
+    ) {
+      assert.equal(init.method, 'POST');
+      const input = JSON.parse(init.body);
+      assert.equal(input.clientId, f.identity.deviceId);
+      assert.equal(input.dshVersion, '0.3.0-rc.3');
+      assert.deepEqual(input.packageIds, [row.resource.identity.packageId]);
+      return Response.json({ items: [] });
+    }
     if (init.method === 'POST') {
       writes++;
       const headers = new globalThis.Headers(init.headers);
@@ -270,6 +281,21 @@ test('member catalog crosses the real schema and BusinessProxy', async (t) => {
     'member',
   );
   assert.equal(writes, 1);
+  assert.deepEqual(
+    (
+      await desktopPlan(
+        api,
+        runtime,
+        [row.resource.identity.packageId],
+        '0.3.0-rc.3',
+      )
+    ).items,
+    [],
+  );
+  assert.equal(
+    urls.at(-1).pathname,
+    '/api/resource/v1/catalog/member/desktop-plan',
+  );
 });
 
 test('resource fixture rejects broker input identity overrides using generated schema', async () => {

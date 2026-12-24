@@ -90,8 +90,7 @@ test('manual plan supplies only trusted runtime inputs, refuses extra packages a
   };
   const api = {
     who: { tenantId: f.who.tenantId, hostId: f.who.clientId },
-    request: async (path, { body }) => {
-      assert.equal(path, '/api/resource/v1/catalog/member/desktop-plan');
+    requestDesktopPlan: async (body) => {
       assert.equal(body.clientId, f.who.clientId);
       assert.equal(body.nodeVersion, process.versions.node);
       assert.equal(body.dshVersion, '0.3.0-rc.3');
