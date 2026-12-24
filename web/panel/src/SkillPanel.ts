@@ -2988,130 +2988,110 @@ export class SkillPanel {
   }
 
   #appendPlanNotice(container: HTMLElement, pack: Package) {
-    const access = pack.installAccess;
-    const plan = pack.desktopPlan;
-    const lines: string[] = [];
-    if (access?.state === 'allowed') {
-      if (typeof access.reason === 'string' && access.reason.trim())
-        lines.push(access.reason);
-      if (access.expiresAt)
-        lines.push(
-          this.#text('授权有效至 ', 'Access until ') +
-            this.#formatTime(access.expiresAt),
-        );
-    }
-    if (plan === 'unavailable')
-      lines.push(
-        this.#text(
-          '暂时无法确认兼容版本，请刷新重试。',
-          'Cannot verify compatibility. Refresh to retry.',
-        ),
+    const { installAccess: access, desktopPlan: plan } = pack;
+    const note = (line: string) =>
+      container.append(element('span', line, 'resource-access-note'));
+    if (typeof access?.reason === 'string' && access.reason.trim())
+      note(access.reason);
+    if (!canReadPackage(pack) && access?.state !== 'requestable') return;
+    if (access?.state === 'allowed' && access.expiresAt)
+      note(
+        this.#text('授权有效至 ', 'Access until ') +
+          this.#formatTime(access.expiresAt),
       );
+    if (plan === 'unavailable')
+      note(this.#text('请刷新确认版本。', 'Refresh to check version.'));
     else if (plan) {
       if (plan.status === 'ready') {
-        const target = plannedTarget(pack);
+        const target = plan.identity;
         if (target && target.version !== pack.market?.version)
-          lines.push(
+          note(
             this.#text('本机兼容版本 ', 'Compatible version ') + target.version,
           );
         if (plan.installationMode === 'required')
-          lines.push(
+          note(
             this.#text(
-              '每次启动后首次连上云平台时自动安装并启用，可随时停用或卸载。',
-              'Installs and enables on the first connection after each launch. Disable or uninstall at any time.',
+              '每次启动首次连接云平台时自动安装并启用，可停用或卸载。',
+              'Installs and enables on first connection per launch. Disable or uninstall anytime.',
             ),
           );
         if (plan.installationMode === 'default')
-          lines.push(
+          note(
             this.#text(
-              '默认安装，停用或卸载后保留你的选择。',
-              'Installed by default. Disabling or uninstalling is remembered.',
+              '默认安装，可停用或卸载。',
+              'Default install. Disable or uninstall anytime.',
             ),
           );
       } else
-        lines.push(
+        note(
           {
+            approval_required: this.#text(
+              '兼容版本需重新授权',
+              'Compatible version needs approval',
+            ),
             incompatible: this.#text(
-              '暂无兼容本机的版本。',
-              'No compatible version for this device.',
+              '暂无兼容版本。',
+              'No compatible version.',
             ),
-            conflict: this.#text(
-              '分发规则冲突，请联系管理员。',
-              'Conflicting distribution rules. Contact an administrator.',
-            ),
-            blocked: this.#text(
-              '暂时无法安装，请联系管理员。',
-              'Installation is blocked. Contact an administrator.',
-            ),
-            opted_out: this.#text(
-              '已保留你的停用或卸载选择。',
-              'Your choice to disable or uninstall has been preserved.',
-            ),
+            conflict: this.#text('分发规则冲突。', 'Rule conflict.'),
+            blocked: this.#text('安装受限。', 'Installation blocked.'),
+            opted_out: this.#text('已停止自动安装。', 'Auto-install off.'),
           }[plan.status],
         );
     }
-    for (const line of lines)
-      container.append(element('span', line, 'resource-access-note'));
   }
 
-  #application?: { packageId: string; reason: string; key?: string };
+  #application?: { pack: Package; reason: string; key?: string };
 
   #restrictedCard(card: HTMLElement, pack: Package) {
     const locale = this.#zh ? 'zh-CN' : 'en';
-    const access = pack.installAccess;
-    const summary = { name: pack.name, market: pack.market };
-    const title = marketTitle(summary, locale);
-    const tags = pack.market?.tags ?? [];
+    const state = pack.installAccess?.state;
+    const { market, name } = pack;
+    const title = marketTitle({ market, name }, locale);
+    const tags = market?.tags ?? [];
     card.setAttribute('aria-label', title);
     const feedback = this.#appendResourceCardContent(
       card,
       title,
       this.#resourceKind(pack),
       this.#packLabel(pack),
-      pack.market?.version,
+      market?.version,
       [],
       this.#marketIcon(pack, undefined, tags),
-      marketSummary(summary, locale),
+      marketSummary({ market }, locale),
       tags,
     );
-    if (typeof access?.reason === 'string' && access.reason.trim())
-      feedback.append(element('span', access.reason, 'resource-access-note'));
+    this.#appendPlanNotice(feedback, pack);
     const footer = element('div', undefined, 'resource-card-footer');
     card.append(footer);
-    if (
-      access?.state !== 'requestable' ||
-      !this.desktop ||
-      this.context.catalogSession?.portal
-    ) {
+    if (state !== 'requestable') {
       const status =
-        access?.state === 'pending'
-          ? this.#text('待审批', 'Pending approval')
-          : access?.state === 'rejected'
-            ? this.#text('申请已驳回', 'Request rejected')
-            : access?.state === 'allowed'
-              ? this.#text(
-                  '授权已到期，请刷新',
-                  'Access expired. Refresh to check access.',
-                )
+        state === 'pending'
+          ? this.#text('待审批', 'Pending')
+          : state === 'rejected'
+            ? this.#text('申请已驳回', 'Rejected')
+            : state === 'allowed'
+              ? this.#text('授权已到期，请刷新', 'Access expired. Refresh.')
               : this.#text('仅查看', 'View only');
       const label = element('span', status, 'resource-access-note');
       label.setAttribute('role', 'status');
       footer.append(label);
-      return;
+      if (state !== 'rejected') return;
     }
+    const desktop = this.desktop;
+    if (!desktop || this.context.catalogSession?.portal) return;
     const draft = this.#application;
-    if (draft?.packageId !== pack.id) {
+    if (draft?.pack !== pack) {
       const start = this.#button(
-        this.#text('申请安装', 'Request installation'),
+        state === 'rejected' || pack.desktopPlan
+          ? this.#text('重新申请', 'Request again')
+          : this.#text('申请安装', 'Request install'),
         () => {
           this.#application = {
-            packageId: pack.id,
+            pack,
             reason: '',
           };
-          this.render();
-          this.root
-            .querySelector<HTMLTextAreaElement>('.resource-request textarea')
-            ?.focus();
+          this.render(pack.id);
         },
         this.#actionsBlocked,
       );
@@ -3120,54 +3100,37 @@ export class SkillPanel {
       return;
     }
     const form = element('form', undefined, 'resource-request');
-    const input = document.createElement('textarea');
-    input.placeholder = this.#text(
-      '请填写申请理由',
-      'Explain why you need this resource',
-    );
-    input.setAttribute(
-      'aria-label',
-      this.#text('申请理由', 'Reason for request'),
-    );
+    const input = element('textarea');
+    input.ariaLabel = input.placeholder = this.#text('申请理由', 'Reason');
     input.required = true;
-    input.rows = 2;
+    input.maxLength = 1024;
     input.value = draft.reason;
     input.disabled = this.#pending;
     const cancel = this.#button(this.#text('取消', 'Cancel'), () => {
       this.#application = undefined;
-      this.render();
-      Array.from(this.root.querySelectorAll<HTMLElement>('.resource-card'))
-        .find((item) => item.dataset.packageId === pack.id)
-        ?.querySelector<HTMLButtonElement>('.resource-card-action')
-        ?.focus();
+      this.render(pack.id);
     });
     cancel.className = 'secondary';
     const submit = element(
       'button',
-      this.#text('提交申请', 'Submit request'),
+      this.#text('提交申请', 'Submit'),
       'primary',
     );
     submit.type = 'submit';
-    submit.disabled =
+    const blocked = () =>
       this.#pending || this.#actionsBlocked || !draft.reason.trim();
+    submit.disabled = blocked();
     input.oninput = () => {
       if (input.value.trim() !== draft.reason.trim()) draft.key = undefined;
       draft.reason = input.value;
-      submit.disabled =
-        this.#pending || this.#actionsBlocked || !draft.reason.trim();
+      submit.disabled = blocked();
     };
     form.onsubmit = (event) => {
       event.preventDefault();
-      if (
-        this.#pending ||
-        this.#actionsBlocked ||
-        !draft.reason.trim() ||
-        draft !== this.#application
-      )
-        return;
+      if (blocked() || draft !== this.#application) return;
       void this.#run(async () => {
-        const status = await this.desktop!.requestInstall(
-          pack.id,
+        const status = await desktop.requestInstall(
+          pack,
           draft.reason,
           (draft.key ??= crypto.randomUUID()),
         );
@@ -3175,11 +3138,10 @@ export class SkillPanel {
         if (status === 'approved') {
           await this.#load({ force: true });
           this.#notice = this.#text('申请已批准。', 'Request approved.');
-        } else if (status === 'revoked' || status === 'expired')
-          this.#notice =
-            status === 'revoked'
-              ? this.#text('授权已撤销。', 'Access revoked.')
-              : this.#text('授权已到期。', 'Access expired.');
+        } else if (status === 'revoked')
+          this.#notice = this.#text('授权已撤销。', 'Access revoked.');
+        else if (status === 'expired')
+          this.#notice = this.#text('授权已到期。', 'Access expired.');
       });
     };
     form.append(input, cancel, submit);
@@ -5855,6 +5817,10 @@ export class SkillPanel {
           if (!canReadPackage(pack)) {
             this.#restrictedCard(card, pack);
             cards.append(card);
+            if (focusPackageId === pack.id)
+              card
+                .querySelector<HTMLElement>('textarea,.resource-card-action')
+                ?.focus({ preventScroll: true });
             continue;
           }
           card.tabIndex = this.#detailBlocked ? -1 : 0;

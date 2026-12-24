@@ -39,7 +39,14 @@ export type InstallAccess = {
 
 export type DesktopPlan = {
   installationMode: 'required' | 'default' | 'optional';
-  status: 'ready' | 'incompatible' | 'conflict' | 'blocked' | 'opted_out';
+  status:
+    | 'ready'
+    | 'incompatible'
+    | 'conflict'
+    | 'blocked'
+    | 'opted_out'
+    | 'approval_required';
+  approvalVersionId?: string;
   identity?: components['schemas']['UnifiedResourceIdentity'];
   installationRevision: number;
 };
@@ -177,6 +184,7 @@ const oneOf = (value: unknown, choices: string[]) =>
   typeof value === 'string' && choices.includes(value);
 const id = (value: unknown): value is string =>
   typeof value === 'string' && uuid.test(value);
+export { id as isUuid };
 const shortText = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max;
 const revision = (value: unknown) =>
