@@ -901,6 +901,61 @@ it('batches desktop plugins, blocks unusable targets and installs only the plann
   ]);
 });
 
+it.each([
+  ['required', 'ready', '自动安装并启用'],
+  ['default', 'ready', '默认安装'],
+  ['default', 'opted_out', '已停止自动安装'],
+  ['optional', 'ready', ''],
+])(
+  'keeps %s policy (%s) prose in the overview and marks only required plugins',
+  async (installationMode, status, message) => {
+    await open([pack(4, 'allowed')], {
+      plan: [{ ...ready(4), installationMode, status }],
+    });
+    expect(w.get(card(4)).text()).not.toMatch(/默认安装|自动安装|停用或卸载/);
+    expect(w.get(card(4)).text().includes('必装')).toBe(
+      installationMode === 'required' && status === 'ready',
+    );
+    await click(card(4) + ' .resource-card-detail-btn');
+    const overview = w.get('.resource-detail-layout').text();
+    if (message) {
+      expect(overview).toContain('安装策略');
+      expect(overview).toContain(message);
+      expect(w.get('.resource-detail').text().split(message)).toHaveLength(2);
+    } else expect(overview).not.toContain('安装策略');
+  },
+);
+
+it('uses the current plugin plan and skill inventory after returning to all types', async () => {
+  const items = [pack(4, 'allowed'), { ...pack(5, 'allowed'), kind: 'skill' }];
+  await open(items, {
+    plan: [{ ...ready(4), installationMode: 'optional' }],
+    inventory: {
+      items: items.map(({ kind }, i) => ({
+        resource: {
+          identity: { ...ready(i + 4).identity, kind },
+          installationMode: 'required',
+        },
+        state: 'applied',
+      })),
+    },
+  });
+  const check = () => {
+    expect(w.get(card(4)).text()).not.toMatch(/必装|自动安装/);
+    expect(w.get(card(5)).text()).toContain('必装');
+  };
+  check();
+  for (const label of ['技能', '所有']) {
+    await click('[data-menu="kind"] > button');
+    const option = w
+      .findAll('[data-menu="kind"] [role="option"]')
+      .find((b) => b.text() === label)!;
+    await option.trigger('click');
+    await flushPromises();
+  }
+  check();
+});
+
 it('closes an open detail and suppresses further version reads on revocation', async () => {
   const items = [pack(4, 'allowed')];
   const plan = [ready(4)];

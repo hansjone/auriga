@@ -2965,6 +2965,14 @@ export class SkillPanel {
     return feedback;
   }
 
+  #installMode({ desktopPlan: plan }: Package) {
+    return (
+      plan &&
+      plan !== 'unavailable' &&
+      (plan.status === 'ready' ? plan.installationMode : plan.status)
+    );
+  }
+
   #appendPlanNotice(container: HTMLElement, pack: Package) {
     const { installAccess: access, desktopPlan: plan } = pack;
     const note = (line: string) =>
@@ -2983,26 +2991,12 @@ export class SkillPanel {
           'Plan unavailable. Refresh.',
         ),
       );
-    else if (plan) {
+    else if (plan && plan.status !== 'opted_out') {
       if (plan.status === 'ready') {
         const target = plan.identity;
         if (target && target.version !== pack.market?.version)
           note(
             this.#text('本机兼容版本 ', 'Compatible version ') + target.version,
-          );
-        if (plan.installationMode === 'required')
-          note(
-            this.#text(
-              '每次启动首次连接云平台时自动安装并启用，可停用或卸载。',
-              'Installs and enables on first connection per launch. Disable or uninstall anytime.',
-            ),
-          );
-        if (plan.installationMode === 'default')
-          note(
-            this.#text(
-              '默认安装，可停用或卸载。',
-              'Default install. Disable or uninstall anytime.',
-            ),
           );
       } else if (plan.status !== 'approval_required' || access?.reapply)
         note(
@@ -3017,7 +3011,6 @@ export class SkillPanel {
             ),
             conflict: this.#text('分发规则冲突。', 'Rule conflict.'),
             blocked: this.#text('安装受限。', 'Installation blocked.'),
-            opted_out: this.#text('已停止自动安装。', 'Auto-install off.'),
           }[plan.status],
         );
     }
@@ -4174,11 +4167,10 @@ export class SkillPanel {
   #detailInfo(pack: Package, defaultVersion: Version | undefined) {
     const list = element('dl', undefined, 'resource-detail-info');
     const add = (label: string, value: Node | string | undefined) => {
-      if (value == null || value === '') return;
-      list.append(element('dt', label));
+      if (!value) return;
       const dd = element('dd');
       dd.append(value);
-      list.append(dd);
+      list.append(element('dt', label), dd);
     };
     const author =
       (pack.market && marketAuthor(pack.market)) ||
@@ -4208,6 +4200,22 @@ export class SkillPanel {
       add(
         this.#text('npm 包名', 'npm package'),
         defaultVersion.manifest.plugin?.packageName,
+      );
+    const mode = this.#installMode(pack);
+    if (mode === 'required' || mode === 'default' || mode === 'opted_out')
+      add(
+        this.#text('安装策略', 'Installation policy'),
+        mode === 'opted_out'
+          ? this.#text('已停止自动安装。', 'Auto-install off.')
+          : mode === 'required'
+            ? this.#text(
+                '每次启动后首次连接云平台时自动安装并启用，可停用或卸载。',
+                'Auto-install and enable on first connection per launch. Disable or uninstall anytime.',
+              )
+            : this.#text(
+                '默认安装，可停用或卸载。',
+                'Auto-install. Disable or uninstall anytime.',
+              ),
       );
     return list;
   }
@@ -5810,31 +5818,26 @@ export class SkillPanel {
             !readable || (pack.enabled && pack.defaultVersionId)
               ? 'published'
               : (version?.state ?? latestVersion?.state ?? 'draft');
-          const shownVersion =
-            version?.version ?? market?.version ?? latestVersion?.version;
           const statuses =
             lifecycle === 'published' ? [] : [this.#status(lifecycle)];
-          if (
-            row?.resource.installationMode === 'required' ||
-            row?.resource.installationMode === 'default'
-          )
-            statuses.push(
-              this.#text(
-                { required: '必装', default: '默认安装' }[
-                  row.resource.installationMode
-                ],
-                row.resource.installationMode,
-              ),
-            );
+          const kind = this.#resourceKind(pack);
+          const mode =
+            kind === 'skill'
+              ? row?.resource.installationMode
+              : this.#installMode(pack);
+          if (mode === 'required')
+            statuses.push(this.#text('必装', 'required'));
+          else if (kind === 'skill' && mode === 'default')
+            statuses.push(this.#text('默认安装', 'default'));
           const tags = readable
             ? this.#resourceTags(pack, version)
             : (market?.tags ?? []);
           const feedback = this.#appendResourceCardContent(
             card,
             title,
-            this.#resourceKind(pack),
+            kind,
             this.#packLabel(pack),
-            shownVersion,
+            version?.version ?? market?.version ?? latestVersion?.version,
             statuses,
             this.#marketIcon(pack, version, tags),
             marketSummary(
@@ -5862,10 +5865,7 @@ export class SkillPanel {
           if (this.#detailBlocked) card.setAttribute('aria-disabled', 'true');
           card.setAttribute(
             'aria-label',
-            this.#text(
-              '查看 ' + title + ' 的版本与权限',
-              'Review versions and permissions for ' + title,
-            ),
+            [title, ...statuses, this.#text('详情', 'Details')].join(' · '),
           );
           const openDetails = (event: Event) => {
             if ((event.target as HTMLElement).closest('button,a,input,details'))
@@ -5879,7 +5879,7 @@ export class SkillPanel {
           };
           this.#pluginFailure(feedback, row, pack.id, pack);
           if (
-            this.#resourceKind(pack) === 'skill' &&
+            kind === 'skill' &&
             this.#sharedAvailable === false &&
             !(this.#compactMarketStatus && this.#sharedPlatformOffline) &&
             !row
@@ -5891,23 +5891,22 @@ export class SkillPanel {
                 'resource-setup-hint',
               ),
             );
-          if (this.#resourceKind(pack) === 'plugin')
-            feedback.append(this.#progressSlot(pack.id));
+          if (kind === 'plugin') feedback.append(this.#progressSlot(pack.id));
           const skillProgress = this.#skillProgress(pack, row);
           if (skillProgress) feedback.append(skillProgress);
           card.append(this.#marketCardFooter(pack, row, version));
           card.dataset.cardKey = JSON.stringify([
-            installVersionId(pack) ?? null,
+            installVersionId(pack),
             pack.desktopPlan,
             pack.installAccess,
-            row?.installationRevision ?? null,
-            row?.state ?? null,
-            row?.pluginFailure?.trace_id ?? null,
-            row?.skillFailure?.reason ?? null,
-            row?.pluginObservation?.state ?? null,
-            row?.pluginObservation?.version ?? null,
-            row?.activationRestart ?? null,
-            row?.activationRestartRequestId ?? null,
+            row?.installationRevision,
+            row?.state,
+            row?.pluginFailure?.trace_id,
+            row?.skillFailure?.reason,
+            row?.pluginObservation?.state,
+            row?.pluginObservation?.version,
+            row?.activationRestart,
+            row?.activationRestartRequestId,
             // Tracking flips Install→Installing; phase/attempt stay out so
             // syncPluginProgress can update the bar in place without remount.
             this.desktop?.isTrackingPlugin(pack.id) ?? false,
