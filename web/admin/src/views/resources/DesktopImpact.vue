@@ -16,29 +16,44 @@ function needsReapproval(member: Impact) {
   return member.devices.some((d) => d.status === 'approval_required');
 }
 
+// A match can identify an unsupported client even when the capability
+// flag is absent. Other match results do not imply support.
+function autoInstall(device: Impact['devices'][number]) {
+  if (device.status === 'unsupported' || device.supportsAutoInstall === false)
+    return 'match_unsupported';
+  return device.supportsAutoInstall === true ? 'autoSupported' : 'autoUnknown';
+}
+
 // Only current policy matches affect the preview. A previous run can
 // report a conflict that has since been resolved.
 const grouped = computed(() => {
   const conflicts: Impact[] = [];
   const reapprovals: Impact[] = [];
+  const unsupported: Impact[] = [];
   const others: Impact[] = [];
   for (const member of props.rows) {
     if (hasConflict(member)) conflicts.push(member);
     else if (needsReapproval(member)) reapprovals.push(member);
+    else if (member.devices.some((d) => autoInstall(d) === 'match_unsupported'))
+      unsupported.push(member);
     else others.push(member);
   }
   return {
-    rows: conflicts.concat(reapprovals, others),
+    rows: conflicts.concat(reapprovals, unsupported, others),
     conflicts: conflicts.length,
   };
 });
 const counts = computed(() => {
   const members = props.rows;
   const devices = members.flatMap((m) => m.devices);
+  const capabilities = devices.map(autoInstall);
   return {
     covered: members.filter((m) => m.status !== 'outside').length,
     known: devices.length,
     unknownCount: members.filter((m) => !m.devices.length).length,
+    unsupportedDevices: capabilities.filter((c) => c === 'match_unsupported')
+      .length,
+    unknownCapability: capabilities.filter((c) => c === 'autoUnknown').length,
     denied: members.filter((m) => m.status === 'blocked').length,
     incompatibleCount: devices.filter((d) => d.status === 'incompatible')
       .length,
@@ -70,6 +85,7 @@ function time(value?: string) {
               'conflicts',
               'denied',
               'incompatibleCount',
+              'unsupportedDevices',
               'blockedDevices',
               'reapprovalDevices',
             ].includes(key),
@@ -78,7 +94,12 @@ function time(value?: string) {
       >
     </div>
     <details
-      :open="expanded || counts.conflicts > 0 || counts.reapprovalDevices > 0"
+      :open="
+        expanded ||
+        counts.conflicts > 0 ||
+        counts.reapprovalDevices > 0 ||
+        counts.unsupportedDevices > 0
+      "
     >
       <summary>{{ t('viewDevices') }}</summary>
       <article
@@ -110,11 +131,21 @@ function time(value?: string) {
           <div>
             <dt>{{ t('resolution') }}</dt>
             <dd>
-              <span :class="{ risk: d.status === 'approval_required' }">{{
-                t('match_' + d.status)
+              <template v-if="d.status !== 'unsupported'">
+                <span :class="{ risk: d.status === 'approval_required' }">{{
+                  t('match_' + d.status)
+                }}</span
+                ><br />
+              </template>
+              <span :class="{ risk: autoInstall(d) === 'match_unsupported' }">{{
+                t(autoInstall(d))
               }}</span>
               <template
-                v-if="d.targetVersion || d.status !== 'approval_required'"
+                v-if="
+                  d.targetVersion ||
+                  (d.status !== 'approval_required' &&
+                    d.status !== 'unsupported')
+                "
               >
                 <br />{{ t('targetVersion') }} {{ d.targetVersion || '—' }}
               </template>
