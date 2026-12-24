@@ -14286,7 +14286,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Resolve desktop assignments for the authenticated device or request manual candidates by packageIds. Use If-Match "0" and a new key. The resolution alone does not grant installation. */
+      /** @description Acknowledgement of the desktop result batch. It does not replace the last observed device state. */
       200: {
         headers: {
           /** @description Current revision ETag for the next conditional request. */
