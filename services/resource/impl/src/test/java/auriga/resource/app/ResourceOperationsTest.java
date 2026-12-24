@@ -54,7 +54,7 @@ class ResourceOperationsTest {
   @BeforeEach
   void fixture() {
     when(actor.subject()).thenReturn(account.toString());
-    when(access.member(actor)).thenReturn(reader);
+    when(access.catalogMember(actor)).thenReturn(reader);
     when(tx.write(any()))
         .thenAnswer(
             call -> {
@@ -88,10 +88,10 @@ class ResourceOperationsTest {
     assertEquals(saved, request(true, () -> fail("A replay must not execute the mutation")));
 
     var order = inOrder(access, tx, db, guard);
-    order.verify(access).member(actor);
+    order.verify(access).catalogMember(actor);
     order.verify(tx).write(any());
     order.verify(db).lock(account + ":" + OP + ":" + KEY);
-    order.verify(access).member(actor);
+    order.verify(access).catalogMember(actor);
     order.verify(guard).run();
     order.verify(db).replay(account, OP, KEY, FINGERPRINT, now);
     verify(db, never()).remember(any(), any(), any(), any(), any(), any());
@@ -100,7 +100,7 @@ class ResourceOperationsTest {
 
   @Test
   void authorizationLostInsideTheTransactionPreventsReplay() {
-    when(access.member(actor))
+    when(access.catalogMember(actor))
         .thenReturn(reader)
         .thenThrow(new AurigaException(CommonErrors.FORBIDDEN));
 
