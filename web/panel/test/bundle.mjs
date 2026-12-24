@@ -183,8 +183,9 @@ assert.ok(
 );
 const gzipBytes = gzipSync(source).byteLength;
 assert.ok(
-  gzipBytes < 60_000,
-  'the native panel must stay below its 60 kB gzip transfer budget',
+  // Includes desktop install requests, access states and compatible release selection.
+  gzipBytes < 64_000,
+  'the native panel must stay below its 64 kB gzip transfer budget',
 );
 console.log(
   JSON.stringify({

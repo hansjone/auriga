@@ -31,8 +31,24 @@ interface PluginUpgradeOffer {
   upgradeOverwriteConfirm?: true;
 }
 
+export type InstallAccess = {
+  state: 'allowed' | 'requestable' | 'pending' | 'rejected' | 'restricted';
+  reason?: string;
+  expiresAt?: string;
+};
+
+export type DesktopPlan = {
+  installationMode: 'required' | 'default' | 'optional';
+  status: 'ready' | 'incompatible' | 'conflict' | 'blocked' | 'opted_out';
+  identity?: components['schemas']['UnifiedResourceIdentity'];
+  installationRevision: number;
+};
+
 export type SkillPackage = components['schemas']['UnifiedPackage'] &
   PluginUpgradeOffer & {
+    installAccess?: InstallAccess;
+    /** Resolved locally from desktop-plan, never from a list response. */
+    desktopPlan?: DesktopPlan | 'unavailable';
     packageName?: string;
     market?: NonNullable<components['schemas']['UnifiedPackage']['market']> & {
       packageName?: string;
