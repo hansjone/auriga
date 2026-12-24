@@ -2221,42 +2221,43 @@ export class DesktopCatalog {
         item.id === pack.id && item.market
           ? { ...item, market: { ...item.market, ...result } }
           : item;
-      const listing = this.snapshot.market.plugin;
-      const marketPage = this.snapshot.marketPage;
-      this.#marketPages.clear();
-      this.#refreshes.clear();
-      this.snapshot = {
-        ...this.snapshot,
-        market: {
-          ...this.snapshot.market,
-          plugin: {
-            ...listing,
-            packages: listing.packages.map(patch),
-          },
-        },
-        marketPage: marketPage
-          ? {
-              ...marketPage,
-              packages: marketPage.packages.map(patch),
-            }
-          : marketPage,
-      };
+      this.#patchPackages(this.snapshot, 'plugin', patch);
       return true;
     });
     if (changed && this.#lastQuery) await this.refresh(selected);
   }
 
+  #patchPackages(
+    snapshot: Snapshot,
+    kind: Kind,
+    patch: (pack: SkillPackage) => SkillPackage,
+  ) {
+    const update = <T extends Listing>(listing: T) => ({
+      ...listing,
+      packages: listing.packages.map(patch),
+    });
+    this.#marketPages.clear();
+    this.#refreshes.clear();
+    this.snapshot = {
+      ...snapshot,
+      market: { ...snapshot.market, [kind]: update(snapshot.market[kind]) },
+      marketPage: snapshot.marketPage && update(snapshot.marketPage),
+    };
+  }
+
   async requestInstall(packageId: string, reason: string, key: string) {
     const pack = this.#currentPackage(packageId);
+    const state = pack?.installAccess?.state;
     if (
       this.scope.portal ||
       this.stale ||
       !pack ||
       pack.kind === 'tool' ||
-      pack.installAccess?.state !== 'requestable' ||
+      (state !== 'requestable' && state !== 'rejected') ||
       !reason.trim()
     )
       throw new Error('unavailable');
+    const kind = pack.kind;
     return this.mutate(async (signal) => {
       const result = await catalogRequest(
         this.fetch,
@@ -2279,11 +2280,9 @@ export class DesktopCatalog {
         throw new Error('invalid');
       const access: InstallAccess = {
         state:
-          result.status === 'pending'
-            ? 'pending'
-            : result.status === 'rejected'
-              ? 'rejected'
-              : 'restricted',
+          result.status === 'pending' || result.status === 'rejected'
+            ? result.status
+            : 'restricted',
         reason:
           typeof result.decisionReason === 'string'
             ? result.decisionReason
@@ -2292,21 +2291,7 @@ export class DesktopCatalog {
       // Only a fresh directory read can grant access, even on an immediate approval.
       const patch = (item: SkillPackage) =>
         item.id === packageId ? { ...item, installAccess: access } : item;
-      const listing =
-        snapshot.market[pack.kind === 'plugin' ? 'plugin' : 'skill'];
-      this.#marketPages.clear();
-      this.#refreshes.clear();
-      this.snapshot = {
-        ...snapshot,
-        market: {
-          ...snapshot.market,
-          [pack.kind]: { ...listing, packages: listing.packages.map(patch) },
-        },
-        marketPage: snapshot.marketPage && {
-          ...snapshot.marketPage,
-          packages: snapshot.marketPage.packages.map(patch),
-        },
-      };
+      this.#patchPackages(snapshot, kind, patch);
       return result.status as
         'pending' | 'approved' | 'rejected' | 'revoked' | 'expired';
     });

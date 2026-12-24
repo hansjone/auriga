@@ -23,7 +23,8 @@ export function installVersionId(pack: SkillPackage) {
     : pack.defaultVersionId;
 }
 
-type PlanItem = DesktopPlan & { packageId: string };
+type PlanItem = DesktopPlan &
+  Pick<SkillPackage, 'installAccess'> & { packageId: string };
 export function applyDesktopPlan(packages: SkillPackage[], items: unknown) {
   const byId = new Map<string, PlanItem | undefined>();
   if (Array.isArray(items)) {
@@ -57,6 +58,15 @@ export function applyDesktopPlan(packages: SkillPackage[], items: unknown) {
           (target.versionId !== pack.defaultVersionId ||
             !pack.market ||
             pack.market.version === target.version)));
-    return { ...pack, desktopPlan: valid ? plan : ('unavailable' as const) };
+    if (!valid) return { ...pack, desktopPlan: 'unavailable' as const };
+    // A compatible build can require permissions outside the default grant.
+    // A plan may narrow directory access, never grant it.
+    if (
+      plan.status === 'blocked' &&
+      plan.installAccess &&
+      plan.installAccess.state !== 'allowed'
+    )
+      return { ...pack, desktopPlan: plan, installAccess: plan.installAccess };
+    return { ...pack, desktopPlan: plan };
   });
 }

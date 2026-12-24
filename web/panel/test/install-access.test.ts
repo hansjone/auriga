@@ -208,16 +208,128 @@ it('keeps restricted cards summary-only even during native identity resolution',
   expect(w.get(card(5)).text()).toContain('待审批');
   expect(w.get(card(6)).text()).toContain('已驳回');
   expect(w.get(card(6)).text()).toContain('审批意见6');
-  expect(
-    w
-      .find('.resource-card-detail-btn,.resource-star,.resource-card-action')
-      .exists(),
-  ).toBe(false);
+  expect(w.find('.resource-card-detail-btn,.resource-star').exists()).toBe(
+    false,
+  );
+  expect(w.findAll('.resource-card-action')).toHaveLength(1);
+  expect(w.get(card(6) + ' .resource-card-action').text()).toBe('重新申请');
   await click(card(4));
   w.get(card(5)).element.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
   );
   expect(details()).toHaveLength(0);
+});
+
+it.each(['rejected', 'permissions'])(
+  'allows a new application after %s, then fences pending duplicates',
+  async (mode) => {
+    const rejected = mode === 'rejected';
+    const reason = rejected ? '请补充项目名称' : '本机兼容版本需要重新确认权限';
+    const item = pack(4, rejected ? 'rejected' : 'allowed');
+    if (rejected) item.installAccess.reason = reason;
+    const { bodies, details } = await open([item], {
+      plan: [
+        {
+          packageId: item.id,
+          status: 'blocked',
+          installationMode: 'optional',
+          installationRevision: 0,
+          installAccess: { state: 'requestable', reason },
+        },
+      ],
+      inventory: {
+        localResources: [
+          {
+            id: 'native',
+            name: '@example/editor',
+            state: 'installed',
+            kind: 'plugin',
+          },
+        ],
+      },
+      request: () =>
+        Response.json({
+          packageId: item.id,
+          kind: item.kind,
+          accountId: scope.ownerId,
+          status: 'pending',
+        }),
+    });
+    const button = card(4) + ' .resource-card-action';
+    expect(w.get(button).text()).toBe('重新申请');
+    expect(w.find('.resource-card-detail-btn,.resource-star').exists()).toBe(
+      false,
+    );
+    await click(button);
+    expect(w.get(card(4)).text()).toContain(reason);
+    expect(w.get('textarea').element.value).toBe('');
+    expect(w.element.shadowRoot?.activeElement).toBe(w.get('textarea').element);
+    await click('.resource-request button[type=button]');
+    expect(w.element.shadowRoot?.activeElement).toBe(w.get(button).element);
+    await click(button);
+    await w.get('textarea').setValue('  研发项目  ');
+    const submit = w.get('button[type=submit]').element;
+    submit.click();
+    submit.click();
+    await flushPromises();
+    expect(bodies('install-requests')).toEqual([
+      { packageId: item.id, reason: '研发项目', key: expect.any(String) },
+    ]);
+    expect(w.get(card(4)).text()).toContain('待审批');
+    expect(w.find(button).exists()).toBe(false);
+    expect(w.find('textarea').exists()).toBe(false);
+    expect(details()).toHaveLength(0);
+    expect(bodies('actions')).toHaveLength(0);
+  },
+);
+
+it('never offers requests for a generic block or a pending compatibility review', async () => {
+  const pending = { state: 'pending' };
+  await open([pack(4, 'allowed'), pack(5, 'allowed')], {
+    plan: [
+      { ...ready(4), status: 'blocked' },
+      { ...ready(5), status: 'blocked', installAccess: pending },
+    ],
+  });
+  expect(w.get(card(5)).text()).toContain('待审批');
+  expect(w.find('.resource-card-action').exists()).toBe(false);
+  expect(w.find(card(5) + ' .resource-card-detail-btn').exists()).toBe(false);
+});
+
+it('explains a compatibility reapproval without server copy and waits for the approved target', async () => {
+  const plan: unknown[] = [
+    {
+      packageId: id(4),
+      status: 'blocked',
+      installationMode: 'optional',
+      installationRevision: 0,
+      installAccess: { state: 'requestable' },
+    },
+  ];
+  const { bodies } = await open([pack(4, 'allowed')], {
+    plan,
+    request: () =>
+      Response.json({
+        packageId: id(4),
+        accountId: scope.ownerId,
+        kind: 'plugin',
+        status: 'pending',
+      }),
+  });
+  expect(w.get(card(4)).text()).toContain('兼容版本需重新授权');
+  await click(card(4) + ' .resource-card-action');
+  await w.get('textarea').setValue('导出报表');
+  w.get('button[type=submit]').element.click();
+  await flushPromises();
+  expect(w.get(card(4)).text()).toContain('待审批');
+  plan[0] = ready(4);
+  await click('.resource-refresh');
+  expect(bodies('actions')).toEqual([]);
+  await click(card(4) + ' .resource-card-action');
+  expect(bodies('actions')[0]).toMatchObject({
+    versionId: id(204),
+    revision: 7,
+  });
 });
 
 it('submits a scoped, trimmed reason once, retains the key on retry and refreshes approval', async () => {
