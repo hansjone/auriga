@@ -994,7 +994,7 @@ export class SkillPanel {
           : row?.state === 'pending_restart'
             ? this.#text(
                 '当前更改需重启 DSH 后生效。请保存工作，退出并重新打开 Auriga 客户端；仅重载插件不会生效。',
-                'Current changes require a DSH restart. Please restart DSH to apply. Save your work, quit and reopen the Auriga client; reloading the plugin is not sufficient.',
+                'Save your work and restart DSH. Quit and reopen Auriga because reloading the plugin is not sufficient.',
               )
             : this.#text(
                 '正在确认安装结果，请稍候。',
@@ -1045,7 +1045,7 @@ export class SkillPanel {
         requestId
           ? this.#text(
               '启用此技能需要重启 DSH。请保存工作，重启会断开当前会话。',
-              'Enabling this skill requires restarting DSH. Save your work before restarting, which disconnects the current session.',
+              'Restart DSH to enable this skill. Save your work first. Restarting disconnects this session.',
             )
           : row.activationRestart === 'unavailable'
             ? this.#text(
@@ -1544,7 +1544,7 @@ export class SkillPanel {
     confirmation?: string,
     key: string = crypto.randomUUID(),
     kind: 'plugin' | 'skill' = this.kind,
-    upgrade: boolean | 'overwrite' = false,
+    upgrade: boolean | { from: string; overwriteSourceId?: string } = false,
   ): Promise<void> | undefined {
     if (this.#pending || this.#actionsBlocked) return;
     const pack = this.#packages.find((item) => item.id === packageId);
@@ -1566,7 +1566,7 @@ export class SkillPanel {
           : versionId !== installVersionId(pack)) ||
         (upgrade
           ? this.#pluginUpgrade(pack, row, versionId, version)?.overwrite !==
-            (upgrade === 'overwrite')
+            (typeof upgrade === 'object')
           : !(
               this.#retryPluginInstall(row, versionId, kind) ||
               (this.#canInstallPlugin(row) &&
@@ -1594,8 +1594,11 @@ export class SkillPanel {
         key,
         ...(confirmation ? { confirmation } : {}),
         ...(upgrade ? { upgrade: true as const } : {}),
-        ...(upgrade === 'overwrite'
-          ? { overwriteConfirmed: true as const }
+        ...(typeof upgrade === 'object'
+          ? {
+              overwriteFromVersion: upgrade.from,
+              overwriteSourceId: upgrade.overwriteSourceId,
+            }
           : {}),
       };
       let result;
@@ -2509,6 +2512,7 @@ export class SkillPanel {
       from,
       target,
       overwrite: offer.upgradeOverwriteConfirm === true,
+      overwriteSourceId: offer.overwriteSourceId,
     };
   }
 
@@ -2516,7 +2520,12 @@ export class SkillPanel {
     pack: Package,
     row: Installation | undefined,
     versionId: string,
-    upgrade: { from: string; target: string; overwrite?: boolean },
+    upgrade: {
+      from: string;
+      target: string;
+      overwrite?: boolean;
+      overwriteSourceId?: string;
+    },
     className: string,
   ) {
     const button = this.#button(
@@ -2541,7 +2550,7 @@ export class SkillPanel {
           undefined,
           undefined,
           'plugin',
-          upgrade.overwrite ? 'overwrite' : true,
+          upgrade.overwrite ? upgrade : true,
         );
       },
       this.#actionsBlocked ||
@@ -5011,8 +5020,8 @@ export class SkillPanel {
         sub.snapshotId
           ? this.#text('已读取发布清单。', 'Release manifest loaded.')
           : this.#text(
-              '请选择发布清单。可让 Agent 使用 Auriga 资源提交技能准备该文件。',
-              'Choose the release manifest. The Auriga resource submission skill can prepare it.',
+              '请选择发布清单。可让 Agent 用 Auriga 内置工具准备。',
+              'Choose a release manifest or ask Auriga to prepare it.',
             ),
         'muted',
       ),
@@ -5542,7 +5551,12 @@ export class SkillPanel {
             const targetId = installVersionId(pack);
             if (pack.kind !== 'plugin' || !targetId) return false;
             const row = this.#installation(pack.id);
-            const upgrade = this.#pluginUpgrade(pack, row, targetId);
+            const upgrade = this.#pluginUpgrade(
+              pack,
+              row,
+              targetId,
+              this.#summaries.get(pack.id),
+            );
             // Overwrite needs the per-card confirm; keep it out of Update all.
             return !!upgrade && upgrade.overwrite !== true;
           })
@@ -5566,7 +5580,15 @@ export class SkillPanel {
                 : status.installed;
             }
             if (this.#statusFilter === 'upgradable')
-              return !!targetId && !!this.#pluginUpgrade(pack, row, targetId);
+              return (
+                !!targetId &&
+                !!this.#pluginUpgrade(
+                  pack,
+                  row,
+                  targetId,
+                  this.#summaries.get(pack.id),
+                )
+              );
             const observed = this.#pluginObservation(
               pack,
               row,

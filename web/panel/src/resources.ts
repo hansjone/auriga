@@ -29,6 +29,7 @@ interface PluginUpgradeOffer {
   upgradeFromVersion?: string;
   /** Owned local install without verified market receipt/source; UI confirms overwrite. */
   upgradeOverwriteConfirm?: boolean;
+  overwriteSourceId?: string;
 }
 
 export type InstallAccess = {

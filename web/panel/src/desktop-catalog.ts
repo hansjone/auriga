@@ -43,14 +43,16 @@ type Action = {
   key?: string;
   action?: string;
   upgrade?: true;
-  overwriteConfirmed?: true;
+  overwriteFromVersion?: string;
+  overwriteSourceId?: string;
 };
 const samePluginSelection = (a: Action, b: Action) =>
   a.packageId === b.packageId &&
   a.versionId === b.versionId &&
   a.action === b.action &&
   a.upgrade === b.upgrade &&
-  a.overwriteConfirmed === b.overwriteConfirmed;
+  a.overwriteFromVersion === b.overwriteFromVersion &&
+  a.overwriteSourceId === b.overwriteSourceId;
 
 type PluginOperation = {
   packageId: string;

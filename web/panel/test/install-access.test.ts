@@ -961,7 +961,13 @@ it.each([false, true])(
   'updates the granted compatible target without reading the restricted default, overwrite %s',
   async (overwrite) => {
     const { details, bodies } = await open([pack(4, 'requestable')], {
-      plan: [{ ...upgradePlan(4), upgradeOverwriteConfirm: overwrite }],
+      plan: [
+        {
+          ...upgradePlan(4),
+          overwriteSourceId: 'native-source',
+          upgradeOverwriteConfirm: overwrite,
+        },
+      ],
       inventory: installed(),
     });
     const button = card(4) + ' .resource-card-action';
@@ -976,8 +982,11 @@ it.each([false, true])(
       }
       await click(button);
       expect(confirm).toHaveBeenCalledTimes(overwrite ? 2 : 0);
-      expect(bodies('actions')[0]?.overwriteConfirmed).toBe(
-        overwrite || undefined,
+      expect(bodies('actions')[0]?.overwriteSourceId).toBe(
+        overwrite ? 'native-source' : undefined,
+      );
+      expect(bodies('actions')[0]?.overwriteFromVersion).toBe(
+        overwrite ? '1.7.0' : undefined,
       );
       expect(bodies('actions')).toEqual([
         expect.objectContaining({
@@ -1067,6 +1076,13 @@ it.each([104, 204])(
     });
     const button = card(4) + ' .resource-card-action';
     expect(w.get(button).text()).toBe('覆盖更新');
+    await click('[data-menu="status"] > button');
+    await w
+      .findAll('[role="option"]')
+      .find((n) => n.text() === '可更新')!
+      .trigger('click');
+    await flushPromises();
+    expect(w.get(button).text()).toBe('覆盖更新');
     expect(w.find('.market-update-all').exists()).toBe(false);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     try {
@@ -1078,7 +1094,7 @@ it.each([104, 204])(
         expect.objectContaining({
           versionId: id(n),
           upgrade: true,
-          overwriteConfirmed: true,
+          overwriteFromVersion: '1.7.0',
         }),
       ]);
     } finally {
