@@ -591,7 +591,11 @@ export function catalogRoutes(options) {
         if (runtime.catalogSession)
           return send(403, { code: 'common.forbidden' });
         if (
-          !exact(input, ['packageId', 'reason', 'key']) ||
+          !(
+            exact(input, ['packageId', 'reason', 'key']) ||
+            (exact(input, ['packageId', 'versionId', 'reason', 'key']) &&
+              uuid(input.versionId))
+          ) ||
           !uuid(input.packageId) ||
           typeof input.reason !== 'string' ||
           !input.reason.trim() ||
@@ -604,7 +608,13 @@ export function catalogRoutes(options) {
           '/api/resource/v1/catalog/packages/' +
             input.packageId +
             '/install-requests',
-          { body: { reason: input.reason.trim() }, key: input.key },
+          {
+            body: {
+              reason: input.reason.trim(),
+              ...(input.versionId && { versionId: input.versionId }),
+            },
+            key: input.key,
+          },
         );
         api.check();
         return send(200, value);

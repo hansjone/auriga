@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, generateKeyPairSync } from 'node:crypto';
 import {
   watchDesktopConnection,
   desktopPlan,
@@ -106,6 +106,16 @@ test('manual plan supplies only trusted runtime inputs, refuses extra packages a
   await assert.rejects(
     desktopPlan(api, { catalogSession: {} }, [id], '0.3.0-rc.3'),
   );
+  item.status = 'approval_required';
+  item.approvalVersionId = randomUUID();
+  assert.equal(
+    (await desktopPlan(api, f.runtime, [id], '0.3.0-rc.3')).items[0]
+      .approvalVersionId,
+    item.approvalVersionId,
+  );
+  item.approvalVersionId = 'invalid';
+  await assert.rejects(desktopPlan(api, f.runtime, [id], '0.3.0-rc.3'));
+  delete item.approvalVersionId;
   item.packageId = randomUUID();
   await assert.rejects(desktopPlan(api, f.runtime, [id], '0.3.0-rc.3'));
 });
@@ -147,6 +157,155 @@ import { catalogService } from './broker-fixture.js';
 import { catalogFixture } from './catalog-fixture.js';
 import { resourceHost } from '../../src/resources/host.js';
 
+function packagedDesktop(t) {
+  const saved = process.env.AURIGA_DESKTOP_DSH_VERSION;
+  process.env.AURIGA_DESKTOP_DSH_VERSION = '0.3.0-rc.3';
+  t.after(() => {
+    if (saved === undefined) delete process.env.AURIGA_DESKTOP_DSH_VERSION;
+    else process.env.AURIGA_DESKTOP_DSH_VERSION = saved;
+  });
+}
+
+for (const scenario of ['blocked', 'tampered', 'expired', 'rollback', 'valid'])
+  test(
+    'queued manual install rechecks prefetched plugin: ' + scenario,
+    async (t) => {
+      packagedDesktop(t);
+      const keys = {
+        release: generateKeyPairSync('ed25519'),
+        revocation: generateKeyPairSync('ed25519'),
+      };
+      const first = catalogFixture(t, undefined, { kind: 'plugin', ...keys });
+      const second = catalogFixture(t, undefined, {
+        kind: 'plugin',
+        packageId: randomUUID(),
+        versionId: randomUUID(),
+        packageName: '@example/second',
+        releaseSequence: 2,
+        ...(scenario === 'expired' && { nowMillis: Date.now() - 3700000 }),
+        ...keys,
+      });
+      if (scenario === 'tampered')
+        second.resource.envelope.signature.value = 'A'.repeat(86);
+      if (scenario === 'rollback') {
+        const seed = nativeFixture(t, 'optional', {
+          ...keys,
+          packageId: second.packageId,
+          versionId: randomUUID(),
+          home: first.home,
+          packageName: second.manifest.plugin.packageName,
+          releaseSequence: 3,
+        });
+        await seed.manual();
+        assert.deepEqual(seed.writes, ['install']);
+      }
+      const plans = new Map([first, second].map((f) => [f, randomUUID()]));
+      const queries = [];
+      const writes = [];
+      let blocked = false;
+      const gate = Promise.withResolvers();
+      const service = catalogService({
+        ...first,
+        privateSkills: {},
+        host: {},
+        pluginHost: {
+          observe: async () => ({ installed: false, state: 'not_installed' }),
+          install: async (_, name) => {
+            writes.push(name);
+            await gate.promise;
+            return { restartRequired: true };
+          },
+        },
+        fetchImpl: async (url, options) => {
+          const f =
+            (url.pathname + options.body).includes(second.packageId) ||
+            (url.pathname.endsWith('/downloads') && writes.length > 0)
+              ? second
+              : first;
+          if (url.pathname.endsWith('/desktop-plan')) {
+            assert.deepEqual(JSON.parse(options.body).packageIds, [
+              f.packageId,
+            ]);
+            queries.push(f.packageId);
+            const item = {
+              packageId: f.packageId,
+              installationMode: 'optional',
+              installationRevision: f.getRow().installationRevision,
+            };
+            return Response.json({
+              items: [
+                blocked && f === second
+                  ? { ...item, status: 'blocked' }
+                  : {
+                      ...item,
+                      status: 'ready',
+                      identity: f.resource.identity,
+                      releaseSequence: f.resource.releaseSequence,
+                      planId: plans.get(f),
+                    },
+              ],
+            });
+          }
+          return f.fetchImpl(url, options);
+        },
+      });
+      async function waitFor(condition) {
+        for (let i = 0; i < 500; i++) {
+          if (condition()) return;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        assert.fail(
+          JSON.stringify({
+            queries,
+            writes,
+            active: service.pluginOperation(),
+            first: first.getRow().state,
+            second: second.getRow().state,
+          }),
+        );
+      }
+      const install = (f) =>
+        service.apply(
+          {
+            packageId: f.packageId,
+            versionId: f.versionId,
+            action: 'install',
+            revision: 1,
+            key: randomUUID(),
+          },
+          true,
+        );
+      try {
+        first.setRow({ ...first.getRow(), state: 'removed' });
+        await install(first);
+        await waitFor(() => writes.length === 1);
+        await install(second);
+        await waitFor(() =>
+          second.requests.some((r) => r.path.endsWith('/downloads')),
+        );
+        blocked = scenario === 'blocked';
+      } finally {
+        gate.resolve();
+      }
+      await waitFor(() => !service.pluginOperation());
+      const allowed = scenario === 'valid';
+      assert.deepEqual(writes, [
+        first.manifest.plugin.packageName,
+        ...(allowed ? [second.manifest.plugin.packageName] : []),
+      ]);
+      assert.deepEqual(queries, [
+        first.packageId,
+        first.packageId,
+        second.packageId,
+        ...(blocked || allowed ? [second.packageId] : []),
+      ]);
+      assert.equal(
+        second.getRow().state,
+        allowed ? 'pending_restart' : 'failed',
+      );
+    },
+  );
+
 function nativeFixture(t, mode = 'required', opts = {}) {
   const f = catalogFixture(t, undefined, { kind: 'plugin', ...opts });
   f.resource.installationMode = mode;
@@ -165,7 +324,7 @@ function nativeFixture(t, mode = 'required', opts = {}) {
           source,
           name: f.manifest.plugin.packageName,
           version: f.manifest.version,
-          enabled: bundle?.enabled ?? true,
+          enabled: bundle?.enabled ?? !opts.disabledOnInstall,
           availability: 'profile',
           removable: true,
           official: false,
@@ -190,9 +349,20 @@ function nativeFixture(t, mode = 'required', opts = {}) {
   const service = catalogService({
     ...f,
     pluginHost: host,
+    fetchImpl: async (url, options) => {
+      if (url.pathname.endsWith('/desktop-plan')) return Response.json(plan());
+      if (url.pathname.endsWith('/desktop-results')) {
+        assert.equal(options.headers['if-match'], '"0"');
+        assert.ok(options.headers['idempotency-key']);
+        reports.push(JSON.parse(options.body));
+        return Response.json({ accepted: true });
+      }
+      return f.fetchImpl(url, options);
+    },
     privateSkills: {},
     host: {},
   });
+  const reports = [];
   const planId = randomUUID();
   const call = f.runtime.broker.call;
   const selections = [];
@@ -224,7 +394,28 @@ function nativeFixture(t, mode = 'required', opts = {}) {
     plan,
     planId,
     selections,
+    reports,
+    refresh: async () => {
+      await service.reconcile({ changed: true });
+      return service.list();
+    },
+    lifecycle: (action) =>
+      service.apply({
+        packageId: f.packageId,
+        versionId: f.versionId,
+        action,
+        key: randomUUID(),
+        revision: f.getRow().installationRevision,
+      }),
     run: (get = plan) => service.distribute(() => {}, get),
+    manual: () =>
+      service.apply({
+        packageId: f.packageId,
+        versionId: f.versionId,
+        action: 'install',
+        key: randomUUID(),
+        revision: 1,
+      }),
     disable: () => {
       bundle.enabled = false;
     },
@@ -246,6 +437,40 @@ test('required distribution installs a verified package, enables it next launch,
   await a.run();
   assert.deepEqual(a.writes, ['install', 'enable', 'install']);
 });
+test('old required assignments allow native disable and removal without changing launch results', async (t) => {
+  const a = nativeFixture(t);
+  await a.run();
+  assert.equal(a.reports.length, 1);
+  assert.deepEqual(a.reports[0].items, [
+    {
+      packageId: a.f.packageId,
+      version: a.f.manifest.version,
+      status: 'applied',
+    },
+  ]);
+  await assert.rejects(a.lifecycle('disable'), {
+    code: 'resource.state_conflict',
+  });
+  a.disable();
+  await a.lifecycle('disable');
+  assert.equal(a.f.getRow().state, 'disabled');
+  assert.equal((await a.refresh()).items[0].state, 'disabled');
+  a.remove();
+  await a.lifecycle('remove');
+  assert.equal(a.f.getRow().state, 'removed');
+  assert.equal((await a.refresh()).items[0].state, 'removed');
+  assert.equal(a.reports.length, 1);
+  assert.deepEqual(a.writes, ['install']);
+  await a.run();
+  assert.deepEqual(a.writes, ['install', 'install']);
+  assert.notEqual(a.reports[0].runId, a.reports[1].runId);
+});
+test('successful native response with disabled inventory cannot count as applied', async (t) => {
+  const a = nativeFixture(t, 'required', { disabledOnInstall: true });
+  await a.run();
+  assert.deepEqual(a.writes, ['install']);
+  assert.equal(a.reports[0].items[0].status, 'unknown');
+});
 test('default first install remembers removal even before the server learns it', async (t) => {
   const a = nativeFixture(t, 'default');
   await a.run();
@@ -264,6 +489,50 @@ test('changed plan or invalid signature prevents native writes', async (t) => {
   await b.run();
   assert.deepEqual(b.writes, []);
   assert.equal(b.f.getRow().state, 'failed');
+  assert.equal(b.reports[0].items[0].status, 'failed');
+});
+test('automatic results keep a single run across batches and never mark skipped items applied', async (t) => {
+  const a = nativeFixture(t);
+  const statuses = [
+    'approval_required',
+    'incompatible',
+    'conflict',
+    'blocked',
+    'opted_out',
+    'ready',
+  ];
+  const items = Array.from({ length: 201 }, (_, i) => ({
+    packageId: randomUUID(),
+    installationMode: 'optional',
+    status: statuses[i % statuses.length],
+  }));
+  await a.run(() => ({ items }));
+  assert.deepEqual(
+    a.reports.map((r) => r.items.length),
+    [200, 1],
+  );
+  assert.equal(a.reports[0].runId, a.reports[1].runId);
+  assert.equal(a.reports[0].clientId, a.f.who.hostId);
+  assert.deepEqual(
+    a.reports[0].items.slice(0, 6).map((i) => i.status),
+    ['blocked', 'incompatible', 'conflict', 'blocked', 'opted_out', 'skipped'],
+  );
+  assert.deepEqual(a.writes, []);
+});
+test('automatic plan accepts a first compatible release and rejects invalid signature or expired list', async (t) => {
+  const valid = nativeFixture(t, 'required', { releaseSequence: 2 });
+  await valid.run();
+  assert.deepEqual(valid.writes, ['install']);
+  const invalid = nativeFixture(t);
+  invalid.f.resource.envelope.signature.value = 'A'.repeat(86);
+  const expired = nativeFixture(t, 'required', {
+    nowMillis: Date.now() - 3700000,
+  });
+  for (const a of [invalid, expired]) {
+    await a.run();
+    assert.deepEqual(a.writes, []);
+    assert.equal(a.reports[0].items[0].status, 'failed');
+  }
 });
 test('manual uninstall during launch wins over a queued enable', async (t) => {
   const a = nativeFixture(t);
@@ -294,6 +563,32 @@ test('verified higher release upgrades in place, restores disabled selection and
   const unproven = nativeFixture(t, 'required', { ...next, home: undefined });
   await unproven.run();
   assert.deepEqual(unproven.writes, []);
+  assert.equal(unproven.reports[0].items[0].status, 'unknown');
+});
+test('manual compatibility selection checks release signature, revocations and previous version after removal', async (t) => {
+  packagedDesktop(t);
+  const old = nativeFixture(t, 'optional', { releaseSequence: 6 });
+  await old.manual();
+  assert.deepEqual(old.writes, ['install']);
+  const lower = nativeFixture(t, 'optional', {
+    home: old.f.home,
+    version: '2.0.0',
+    versionId: randomUUID(),
+    releaseSequence: 5,
+  });
+  const tampered = nativeFixture(t, 'optional');
+  tampered.f.resource.envelope.signature.value = 'A'.repeat(86);
+  const revoked = nativeFixture(t, 'optional');
+  Object.assign(revoked.f.revoked, revoked.f.revoke());
+  revoked.f.resource.lease.revocationRevision = revoked.f.revoked.revision;
+  const expired = nativeFixture(t, 'optional', {
+    nowMillis: Date.now() - 3700000,
+  });
+  for (const fixture of [lower, tampered, revoked, expired]) {
+    await fixture.manual();
+    assert.deepEqual(fixture.writes, []);
+    assert.equal(fixture.f.getRow().state, 'failed');
+  }
 });
 test('distribution blocks release rollback even if semantic version increases', async (t) => {
   const old = nativeFixture(t, 'required', { releaseSequence: 6 });

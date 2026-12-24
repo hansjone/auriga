@@ -58,6 +58,28 @@ function setup(t, config = {}) {
   };
 }
 
+test('legacy manual install must reauthorize the selection even when download already succeeded', async (t) => {
+  const f = setup(t);
+  let tickets = 0;
+  const service = catalogService({
+    ...f,
+    host: {},
+    privateSkills: {},
+    fetchImpl: async (url, options) => {
+      if (url.pathname.endsWith('/download-tickets') && ++tickets === 2)
+        return new Response(null, { status: 403 });
+      return f.fetchImpl(url, options);
+    },
+  });
+  await assert.rejects(service.apply(f.input), { code: 'common.forbidden' });
+  assert.equal(tickets, 2);
+  assert.deepEqual(f.calls, []);
+  assert.equal(
+    f.requests.filter((r) => r.path.endsWith('/downloads')).length,
+    1,
+  );
+});
+
 test('only explicit install downloads and installs; list and restart never repair user uninstall', async (t) => {
   const f = setup(t);
   await f.service.list();

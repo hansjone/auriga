@@ -544,6 +544,7 @@ test('desktop install requests bind the current member and accept only reason, p
     { reason: 'a'.repeat(1025) },
     { key: 'x\ny' },
     { packageId: '../packages' },
+    { versionId: '../versions' },
   ]) {
     assert.equal((await send({ ...input, ...override })).status, 400);
   }
@@ -562,6 +563,14 @@ test('desktop install requests bind the current member and accept only reason, p
   assert.equal(init.method, 'POST');
   assert.equal(init.headers['idempotency-key'], input.key);
   assert.deepEqual(JSON.parse(init.body), { reason: 'project access' });
+  assert.equal(
+    (await send({ ...input, versionId: f.versionId, key: 'req-2' })).status,
+    200,
+  );
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    reason: 'project access',
+    versionId: f.versionId,
+  });
 });
 
 test('desktop market does not probe restricted package versions for upgrades', async (t) => {

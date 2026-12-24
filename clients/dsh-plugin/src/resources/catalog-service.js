@@ -528,15 +528,36 @@ export function catalogService(options) {
   /** @param {any[]} rows */
   const preparationCandidates = (rows) =>
     rows.filter((row) => !row.pluginFailure);
+  /** All compatible installs, including queued downloads, validate the
+   * signed release against the current clock and the locked local ledger.
+   * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} gate
+   * @param {any} release @param {any} download @param {boolean} strict */
+  async function checkPluginRelease(gate, release, download, strict) {
+    if (strict) {
+      const roots = await trust();
+      const list = parseStrictJson(download.revocations, true);
+      if (
+        list.revision !== download.ref.lease.revocationRevision ||
+        release.envelope.releaseSequence !== download.ref.releaseSequence
+      )
+        refuse('resource.signature_invalid');
+      release.now = new Date().toISOString();
+      verifyTrust('revocation', { release, list }, roots);
+      const watermark = gate.previous()?.watermark;
+      if (watermark) verifyTrust('watermark', { release, watermark }, roots);
+    }
+    await gate.check(release);
+  }
+
   /** Revalidate and stage the exact current server selection; never resolve latest on retry.
    * @param {any[]} rows
    * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} [gate]
-   * @param {boolean} [automatic] */
+   * @param {boolean} [strict] */
   async function prepareRows(
     rows,
     explicitPlugin = false,
     gate,
-    automatic = false,
+    strict = false,
   ) {
     if (!explicitPlugin && !desktop) refuse('resource.storage_unavailable');
     if (!explicitPlugin) desktop?.available();
@@ -622,21 +643,7 @@ export function catalogService(options) {
           }
           if (explicitPlugin && plugin) {
             if (!gate) refuse('resource.storage_unavailable');
-            if (automatic) {
-              const roots = await trust();
-              const list = parseStrictJson(download.revocations, true);
-              if (
-                list.revision !== download.ref.lease.revocationRevision ||
-                release.envelope.releaseSequence !==
-                  download.ref.releaseSequence
-              )
-                refuse('resource.signature_invalid');
-              verifyTrust('revocation', { release, list }, roots);
-              const watermark = gate.previous()?.watermark;
-              if (watermark)
-                verifyTrust('watermark', { release, watermark }, roots);
-            }
-            await gate.check(release);
+            await checkPluginRelease(gate, release, download, strict);
           }
         });
         downloads.push(download);
@@ -1185,10 +1192,32 @@ export function catalogService(options) {
     });
     return { download, release };
   }
-  /** @param {any} row @param {{name:string,version:string,prior:any}} [upgrade]
-   * @param {Promise<Awaited<ReturnType<typeof prefetchPlugin>>>} [prefetched]
-   * @param {{check:()=>void,validate:()=>Promise<void>,name:string}} [automatic] */
-  async function installPlugin(row, upgrade, prefetched, automatic) {
+  /** Recheck the exact selected release and rule snapshot, independent of
+   * whether the plan was obtained manually or at launch.
+   * @param {any} row @param {any} fresh @param {string} planId @param {string} [mode] */
+  function validateSelection(row, fresh, planId, mode) {
+    if (
+      fresh?.status !== 'ready' ||
+      fresh.planId !== planId ||
+      (mode && fresh.installationMode !== mode) ||
+      fresh.installationRevision !== row.installationRevision ||
+      fresh.releaseSequence !== row.resource.releaseSequence ||
+      canonicalize(fresh.identity) !== canonicalize(row.resource.identity)
+    )
+      refuse('resource.state_conflict');
+  }
+  /** @param {any} row @param {{name:string,version:string,prior:any}|undefined} upgrade
+   * @param {{prefetched?:ReturnType<typeof prefetchPlugin>, automatic?:{check:()=>void,validate:()=>Promise<void>,name:string}, manualPlanId?:string}} intent */
+  async function installPlugin(
+    row,
+    upgrade,
+    { prefetched, automatic, manualPlanId },
+  ) {
+    const strict = !!(
+      automatic ||
+      manualPlanId ||
+      process.env.AURIGA_DESKTOP_DSH_VERSION
+    );
     const gate = await openPluginReleaseGate({
       home: options.home,
       who,
@@ -1201,7 +1230,7 @@ export function catalogService(options) {
         try {
           const ready = await pluginProgress(row, 'verifying', async () => {
             const item = await prefetched;
-            await gate.check(item.release);
+            await checkPluginRelease(gate, item.release, item.download, strict);
             return item;
           });
           if (ready) downloads = [ready.download];
@@ -1219,11 +1248,11 @@ export function catalogService(options) {
           }
         }
         if (shouldFallback && !row.pluginFailure) {
-          ({ downloads } = await prepareRows([row], true, gate));
+          ({ downloads } = await prepareRows([row], true, gate, strict));
         }
       } else {
         automatic?.check();
-        ({ downloads } = await prepareRows([row], true, gate, !!automatic));
+        ({ downloads } = await prepareRows([row], true, gate, strict));
       }
       if (row.pluginFailure || !downloads?.length) return;
       const download = downloads[0];
@@ -1318,7 +1347,20 @@ export function catalogService(options) {
             origin: options.runtime.config.platformOrigin,
           };
           api.check();
-          await automatic?.validate();
+          // Queued downloads can outlive an access grant. Recheck the explicit
+          // selection, not the automatic plan (which may honor a prior opt-out).
+          if (automatic) await automatic.validate();
+          else if (manualPlanId) {
+            const { identity } = row.resource;
+            const {
+              items: [fresh],
+            } = await desktopPlan(api, options.runtime, [identity.packageId]);
+            validateSelection(row, fresh, manualPlanId);
+          } else {
+            // Older clients/servers have no plan. Re-authorize the exact
+            // selection and revision without downloading the archive again.
+            await api.downloadTicket(row);
+          }
           await gate.stage(staged);
           return staged;
         });
@@ -1614,8 +1656,8 @@ export function catalogService(options) {
     const snapshot = await options.pluginHost.snapshot(true);
     check();
     const plan = await resolvePlan();
-    await automaticDistribution(plan, check, async (item) => {
-      await serial(async () => {
+    const results = await automaticDistribution(plan, check, async (item) => {
+      return serial(async () => {
         await pluginInstallTail;
         check();
         const { identity, packageId, installationMode, planId } = item;
@@ -1645,21 +1687,21 @@ export function catalogService(options) {
             (key) => initial[key] !== actual[key],
           )
         )
-          return;
+          return 'skipped';
         const missing =
           actual.state === 'not_installed' && actual.installed === false;
         const installed =
           actual.state === 'installed' &&
           actual.installed === true &&
           actual.owned === true;
-        if (!installed && !missing) refuse('resource.state_conflict');
+        if (!installed && !missing) return 'unknown';
         if (
           installationMode === 'default' &&
           (!missing ||
             receipt ||
             readLegacyPluginReceipt(receiptOptions(packageId)))
         )
-          return;
+          return 'skipped';
 
         let upgrade;
         if (installed) {
@@ -1670,7 +1712,7 @@ export function catalogService(options) {
             market.origin !== options.runtime.config.platformOrigin ||
             !matchesPluginRelease(market, actual)
           )
-            refuse('resource.state_conflict');
+            return 'unknown';
           if (actual.version !== identity.version) {
             const prior = await upgradePrior(
               packageId,
@@ -1706,23 +1748,15 @@ export function catalogService(options) {
               (/** @type {any} */ next) => next.packageId === packageId,
             );
             check();
-            if (
-              fresh?.status !== 'ready' ||
-              fresh.planId !== planId ||
-              fresh.installationMode !== installationMode ||
-              canonicalize(fresh.identity) !== canonicalize(identity) ||
-              fresh.installationRevision !== row.installationRevision
-            )
-              refuse('resource.state_conflict');
+            validateSelection(row, fresh, planId, installationMode);
           };
           check();
           if (missing || upgrade)
-            await installPlugin(row, upgrade, undefined, {
-              name,
-              check,
-              validate,
+            await installPlugin(row, upgrade, {
+              automatic: { name, check, validate },
             });
-          if (row.pluginFailure || row.nativeRestartRequired) return;
+          if (row.pluginFailure) return 'failed';
+          if (row.nativeRestartRequired) return 'unknown';
           check();
           if (
             installed &&
@@ -1751,7 +1785,7 @@ export function catalogService(options) {
               if (result.restartRequired) {
                 row.nativeRestartRequired = true;
                 await api.report(pluginReport(row, 'pending_restart'), check);
-                return;
+                return 'unknown';
               }
             }
           }
@@ -1761,6 +1795,20 @@ export function catalogService(options) {
             check,
             checkReport: check,
           });
+          if (row.state !== 'applied' || row.nativeRestartRequired)
+            return row.state === 'failed' ? 'failed' : 'unknown';
+          const evidence = currentPluginOutcome(
+            await reconcilePluginRelease(packageId, check),
+            row,
+          );
+          const live = await options.pluginHost.observe(name, true);
+          check();
+          return evidence?.origin === options.runtime.config.platformOrigin &&
+            matchesPluginRelease(evidence, live) &&
+            live.enabled === true &&
+            live.active === true
+            ? 'applied'
+            : 'unknown';
         } catch (error) {
           check();
           if (row && !selectionChanged(error))
@@ -1777,6 +1825,8 @@ export function catalogService(options) {
         }
       });
     });
+    await api.reportDesktopResults(results, check);
+    return results;
   }
   return {
     who,
@@ -2263,6 +2313,38 @@ export function catalogService(options) {
           if (!existing) refuse('common.not_found');
           if (existing.installationRevision !== input.revision)
             refuse('common.precondition_failed');
+          if (existing.resource.identity.kind === 'plugin' && !portal) {
+            // Native controls own disable/remove. Acknowledge their completed
+            // change even for a historical required assignment. A catalog
+            // request alone cannot mutate an arbitrary local bundle.
+            if (
+              !options.pluginHost ||
+              !options.home ||
+              installingPlugins.has(input.packageId)
+            )
+              refuse('resource.state_conflict');
+            const evidence = currentPluginOutcome(
+              await reconcilePluginRelease(input.packageId),
+              existing,
+            );
+            if (
+              !evidence ||
+              evidence.origin !== options.runtime.config.platformOrigin
+            )
+              refuse('common.forbidden');
+            const live = await options.pluginHost.observe(evidence.name, true);
+            api.check();
+            if (
+              input.action === 'remove'
+                ? live?.state !== 'not_installed' || live.installed !== false
+                : !matchesPluginRelease(evidence, live) ||
+                  live.enabled !== false
+            )
+              refuse('resource.state_conflict');
+            const state = input.action === 'remove' ? 'removed' : 'disabled';
+            await api.report(pluginReport(existing, state));
+            return { installation: { ...existing, state }, accepted: true };
+          }
           if (existing.resource.installationMode === 'required')
             refuse('resource.installation_required');
           identity = existing.resource.identity;
@@ -2425,7 +2507,7 @@ export function catalogService(options) {
           );
         }
         requireSchema('UnifiedResourceIdentity', identity);
-        let desktopPlanId;
+        /** @type {string|undefined} */ let desktopPlanId;
         if (
           identity.kind === 'plugin' &&
           !portal &&
@@ -2488,7 +2570,10 @@ export function catalogService(options) {
               .catch(() => {})
               .then(async () => {
                 try {
-                  await installPlugin(row, upgrade, prefetched);
+                  await installPlugin(row, upgrade, {
+                    prefetched,
+                    manualPlanId: desktopPlanId,
+                  });
                   await syncPlugins([row], { allowInstalling: true });
                 } catch (error) {
                   if (/** @type {any} */ (error)?.admitDeferred === true) {
@@ -2516,7 +2601,7 @@ export function catalogService(options) {
               });
             return { installation: row, accepted: true };
           }
-          await installPlugin(row, upgrade);
+          await installPlugin(row, upgrade, { manualPlanId: desktopPlanId });
           const rows = [row];
           await syncPlugins(rows);
           return { installation: row, accepted: true };

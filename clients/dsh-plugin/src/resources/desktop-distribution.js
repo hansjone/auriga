@@ -157,9 +157,15 @@ export async function desktopPlan(
       seen.has(item.packageId) ||
       (packageIds && !packageIds.includes(item.packageId)) ||
       !['required', 'default', 'optional'].includes(item.installationMode) ||
-      !['ready', 'incompatible', 'conflict', 'blocked', 'opted_out'].includes(
-        item.status,
-      )
+      (item.approvalVersionId !== undefined && !uuid(item.approvalVersionId)) ||
+      ![
+        'ready',
+        'incompatible',
+        'conflict',
+        'blocked',
+        'opted_out',
+        'approval_required',
+      ].includes(item.status)
     )
       refuse('common.validation_failed');
     seen.add(item.packageId);
@@ -182,21 +188,30 @@ export async function desktopPlan(
 }
 
 /** One bad package cannot prevent the rest. A lost session cancels the batch.
- * @param {any} plan @param {()=>void} check @param {(item:any)=>Promise<void>} apply */
+ * @param {any} plan @param {()=>void} check @param {(item:any)=>Promise<string|void>} apply */
 export async function automaticDistribution(plan, check, apply) {
+  const results = [];
   for (const item of plan.items) {
     check();
-    if (
-      item.status !== 'ready' ||
-      !['required', 'default'].includes(item.installationMode)
-    )
-      continue;
-    try {
-      await apply(item);
-    } catch (error) {
-      check();
-      diagnoseResource(error, 'plugin');
+    let status = item.status === 'approval_required' ? 'blocked' : item.status;
+    if (item.status === 'ready') {
+      status = 'skipped';
+      if (['required', 'default'].includes(item.installationMode)) {
+        try {
+          status = (await apply(item)) ?? 'unknown';
+        } catch (error) {
+          check();
+          diagnoseResource(error, 'plugin');
+          status = 'failed';
+        }
+      }
     }
+    results.push({
+      packageId: item.packageId,
+      status,
+      ...(item.identity?.version && { version: item.identity.version }),
+    });
   }
   check();
+  return results;
 }
