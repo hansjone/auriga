@@ -26,7 +26,9 @@ public final class CloudCatalogProxy implements Predicate<UUID> {
       return false;
     try {
       var id = UUID.fromString(bindings.getFirst());
-      return id.version() == 8 && id.variant() == 2 && id.toString().equals(bindings.getFirst())
+      return id.version() == 8
+          && id.variant() == 2
+          && id.toString().equals(bindings.getFirst())
           && (client == null || client.equals(id));
     } catch (IllegalArgumentException ignored) {
       return false;

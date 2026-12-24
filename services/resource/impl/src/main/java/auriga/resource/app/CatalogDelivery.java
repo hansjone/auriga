@@ -884,7 +884,10 @@ public final class CatalogDelivery {
             catalog.args(
                 reader, "p", uuid(identity, "packageId"), "v", uuid(identity, "versionId")));
     return !rows.isEmpty()
-        && (!reader.desktop() || catalog.installAccess().allowsVersion(reader, uuid(identity, "packageId"), uuid(identity, "versionId")))
+        && (!reader.desktop()
+            || catalog
+                .installAccess()
+                .allowsVersion(reader, uuid(identity, "packageId"), uuid(identity, "versionId")))
         && identity(reader, rows.getFirst()).equals(identity)
         && !catalog.revoked(rows.getFirst());
   }

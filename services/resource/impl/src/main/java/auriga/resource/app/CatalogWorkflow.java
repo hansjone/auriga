@@ -96,8 +96,16 @@ public final class CatalogWorkflow {
           () -> access.catalogAdministrator(a, permission));
     }
     if (ResourceAccess.READ.equals(permission))
-      return operations.operation(a, "catalog/" + op, key, body, etag, guard, action,
-          replayResponse, () -> access.catalogMember(a));
+      return operations.operation(
+          a,
+          "catalog/" + op,
+          key,
+          body,
+          etag,
+          guard,
+          action,
+          replayResponse,
+          () -> access.catalogMember(a));
     return operations.operation(
         a, permission, false, "catalog/" + op, key, body, etag, guard, action, replayResponse);
   }
@@ -923,7 +931,12 @@ public final class CatalogWorkflow {
             where +=
                 " AND (v.author_id=:account OR v.state IN ('published','deprecated') OR (v.state='withdrawn' AND v.release_sequence IS NOT NULL))";
           if (phase == null && p != null && versionGate(actor, r))
-            where += " AND (v.author_id=:account OR " + (r.desktop() ? CatalogInstallAccess.VERSION_VISIBLE : CatalogInstallAccess.DIRECT) + ")";
+            where +=
+                " AND (v.author_id=:account OR "
+                    + (r.desktop()
+                        ? CatalogInstallAccess.VERSION_VISIBLE
+                        : CatalogInstallAccess.DIRECT)
+                    + ")";
           var a = args(r, "p", p, "kind", kind, "account", r.account(), "limit", limit + 1);
           var pos = cursors.decode(cursor, r, scope, limit);
           if (pos == null) {
@@ -2421,7 +2434,8 @@ public final class CatalogWorkflow {
           if (reviewer) access.administrator(actor, "resource.versions.review");
           else if (publisher) access.administrator(actor, "resource.versions.publish");
           var v = ver(r, p, id, adminAccess);
-          if (!adminAccess && !access.trustedCloud(actor, null)
+          if (!adminAccess
+              && !access.trustedCloud(actor, null)
               && (r.desktop() || !r.account().equals(v.get("author_id"))))
             installAccess().checkVersion(r, p, id);
           if (v.get("cleanup_state") != null || revoked(v)) throw missing();

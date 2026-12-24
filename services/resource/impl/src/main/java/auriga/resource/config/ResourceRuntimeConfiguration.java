@@ -143,10 +143,14 @@ public class ResourceRuntimeConfiguration {
       LOG.warn("DevicePermissionAuthority is unavailable. Device resource access is denied");
       authority = (tenant, account, device, permission) -> false;
     }
-    var trustedProxies = org.springframework.boot.context.properties.bind.Binder.get(catalogEnvironment)
-        .bind("auriga.links.trusted-proxies", org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
-        .orElse(java.util.List.of());
-    return new ResourceAccess(inputs, authority, new auriga.resource.web.CloudCatalogProxy(trustedProxies));
+    var trustedProxies =
+        org.springframework.boot.context.properties.bind.Binder.get(catalogEnvironment)
+            .bind(
+                "auriga.links.trusted-proxies",
+                org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
+            .orElse(java.util.List.of());
+    return new ResourceAccess(
+        inputs, authority, new auriga.resource.web.CloudCatalogProxy(trustedProxies));
   }
 
   @Bean

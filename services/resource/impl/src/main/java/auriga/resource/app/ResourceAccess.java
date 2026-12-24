@@ -56,7 +56,8 @@ public final class ResourceAccess {
   }
 
   public ResourceAccess(
-      ResourceAccessInputs inputs, auriga.iam.api.DevicePermissionAuthority devices,
+      ResourceAccessInputs inputs,
+      auriga.iam.api.DevicePermissionAuthority devices,
       java.util.function.Predicate<UUID> cloudClient) {
     this.cloudClient = cloudClient;
     this.inputs = inputs;
@@ -79,15 +80,18 @@ public final class ResourceAccess {
     }
 
     Reader asDesktop() {
-      return new Reader(tenant, account, external, groups, personalPlugins, true, limited, false, false);
+      return new Reader(
+          tenant, account, external, groups, personalPlugins, true, limited, false, false);
     }
 
     Reader metadata() {
-      return new Reader(tenant, account, external, groups, personalPlugins, desktop, limited, governance, true);
+      return new Reader(
+          tenant, account, external, groups, personalPlugins, desktop, limited, governance, true);
     }
 
     Reader forGovernance() {
-      return new Reader(tenant, account, external, groups, personalPlugins, false, false, true, false);
+      return new Reader(
+          tenant, account, external, groups, personalPlugins, false, false, true, false);
     }
   }
 
@@ -100,14 +104,16 @@ public final class ResourceAccess {
   }
 
   boolean reviewContent(AurigaPrincipal actor) {
-    if (!actor.isAdminContext() || !actor.hasPermission("resource.versions.review")
-        && !actor.hasPermission("resource.versions.publish")) return false;
+    if (!actor.isAdminContext()
+        || !actor.hasPermission("resource.versions.review")
+            && !actor.hasPermission("resource.versions.publish")) return false;
     catalogAdministratorAny(actor, "resource.versions.review", "resource.versions.publish");
     return true;
   }
 
   Reader catalogMetadata(AurigaPrincipal actor) {
-    if (actor.isAdminContext() && !trustedCloud(actor, null)
+    if (actor.isAdminContext()
+        && !trustedCloud(actor, null)
         && actor.hasPermission(CatalogInstallAccess.MANAGE)) {
       try {
         return governance(actor);
@@ -144,7 +150,8 @@ public final class ResourceAccess {
       var reader = desktopTarget(tenant, account);
       if (reader.limited()) return reader;
     }
-    return new Reader(tenant, account, m.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL, Set.of(), false);
+    return new Reader(
+        tenant, account, m.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL, Set.of(), false);
   }
 
   public Reader resolve(AurigaPrincipal principal) {
@@ -316,13 +323,14 @@ public final class ResourceAccess {
           || member.getMemberType() != MemberType.MEMBER_TYPE_MEMBER)
         throw new AurigaException(CommonErrors.FORBIDDEN);
       return new Reader(
-          tenant,
-          account,
-          false,
-          member.getGroupIdsList().stream()
-              .map(UUID::fromString)
-              .collect(Collectors.toUnmodifiableSet()),
-          false).metadata();
+              tenant,
+              account,
+              false,
+              member.getGroupIdsList().stream()
+                  .map(UUID::fromString)
+                  .collect(Collectors.toUnmodifiableSet()),
+              false)
+          .metadata();
     } catch (AurigaException e) {
       if (e.errorCode().equals(CommonErrors.NOT_FOUND))
         throw new AurigaException(CommonErrors.FORBIDDEN);
@@ -370,7 +378,11 @@ public final class ResourceAccess {
           member.getGroupIdsList().stream()
               .map(UUID::fromString)
               .collect(Collectors.toUnmodifiableSet()),
-          inputs.allowPersonalPlugins(tenant), desktop, limited, false, false);
+          inputs.allowPersonalPlugins(tenant),
+          desktop,
+          limited,
+          false,
+          false);
     } catch (AurigaException e) {
       throw e;
     } catch (RuntimeException e) {
