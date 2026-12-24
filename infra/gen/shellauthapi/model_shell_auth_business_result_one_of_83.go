@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf83{}
 
 // ShellAuthBusinessResultOneOf83 struct for ShellAuthBusinessResultOneOf83
 type ShellAuthBusinessResultOneOf83 struct {
-	RequestId string                        `json:"requestId"`
-	Operation string                        `json:"operation"`
-	Output    ShellAuthOutputTeamNodeRevoke `json:"output"`
+	RequestId string                     `json:"requestId"`
+	Operation string                     `json:"operation"`
+	Output    ShellAuthOutputTeamNodeAck `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf83 ShellAuthBusinessResultOneOf83
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf83 ShellAuthBusinessResultOneOf83
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf83(requestId string, operation string, output ShellAuthOutputTeamNodeRevoke) *ShellAuthBusinessResultOneOf83 {
+func NewShellAuthBusinessResultOneOf83(requestId string, operation string, output ShellAuthOutputTeamNodeAck) *ShellAuthBusinessResultOneOf83 {
 	this := ShellAuthBusinessResultOneOf83{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf83) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf83) GetOutput() ShellAuthOutputTeamNodeRevoke {
+func (o *ShellAuthBusinessResultOneOf83) GetOutput() ShellAuthOutputTeamNodeAck {
 	if o == nil {
-		var ret ShellAuthOutputTeamNodeRevoke
+		var ret ShellAuthOutputTeamNodeAck
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf83) GetOutput() ShellAuthOutputTeamNodeRevo
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf83) GetOutputOk() (*ShellAuthOutputTeamNodeRevoke, bool) {
+func (o *ShellAuthBusinessResultOneOf83) GetOutputOk() (*ShellAuthOutputTeamNodeAck, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf83) GetOutputOk() (*ShellAuthOutputTeamNode
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf83) SetOutput(v ShellAuthOutputTeamNodeRevoke) {
+func (o *ShellAuthBusinessResultOneOf83) SetOutput(v ShellAuthOutputTeamNodeAck) {
 	o.Output = v
 }
 

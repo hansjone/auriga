@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf84{}
 
 // ShellAuthBusinessResultOneOf84 struct for ShellAuthBusinessResultOneOf84
 type ShellAuthBusinessResultOneOf84 struct {
-	RequestId string                 `json:"requestId"`
-	Operation string                 `json:"operation"`
-	Error     ShellAuthBusinessError `json:"error"`
+	RequestId string                        `json:"requestId"`
+	Operation string                        `json:"operation"`
+	Output    ShellAuthOutputTeamNodeRevoke `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf84 ShellAuthBusinessResultOneOf84
@@ -32,11 +32,11 @@ type _ShellAuthBusinessResultOneOf84 ShellAuthBusinessResultOneOf84
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf84(requestId string, operation string, error_ ShellAuthBusinessError) *ShellAuthBusinessResultOneOf84 {
+func NewShellAuthBusinessResultOneOf84(requestId string, operation string, output ShellAuthOutputTeamNodeRevoke) *ShellAuthBusinessResultOneOf84 {
 	this := ShellAuthBusinessResultOneOf84{}
 	this.RequestId = requestId
 	this.Operation = operation
-	this.Error = error_
+	this.Output = output
 	return &this
 }
 
@@ -96,28 +96,28 @@ func (o *ShellAuthBusinessResultOneOf84) SetOperation(v string) {
 	o.Operation = v
 }
 
-// GetError returns the Error field value
-func (o *ShellAuthBusinessResultOneOf84) GetError() ShellAuthBusinessError {
+// GetOutput returns the Output field value
+func (o *ShellAuthBusinessResultOneOf84) GetOutput() ShellAuthOutputTeamNodeRevoke {
 	if o == nil {
-		var ret ShellAuthBusinessError
+		var ret ShellAuthOutputTeamNodeRevoke
 		return ret
 	}
 
-	return o.Error
+	return o.Output
 }
 
-// GetErrorOk returns a tuple with the Error field value
+// GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf84) GetErrorOk() (*ShellAuthBusinessError, bool) {
+func (o *ShellAuthBusinessResultOneOf84) GetOutputOk() (*ShellAuthOutputTeamNodeRevoke, bool) {
 	if o == nil {
 		return nil, false
 	}
-	return &o.Error, true
+	return &o.Output, true
 }
 
-// SetError sets field value
-func (o *ShellAuthBusinessResultOneOf84) SetError(v ShellAuthBusinessError) {
-	o.Error = v
+// SetOutput sets field value
+func (o *ShellAuthBusinessResultOneOf84) SetOutput(v ShellAuthOutputTeamNodeRevoke) {
+	o.Output = v
 }
 
 func (o ShellAuthBusinessResultOneOf84) MarshalJSON() ([]byte, error) {
@@ -132,7 +132,7 @@ func (o ShellAuthBusinessResultOneOf84) ToMap() (map[string]interface{}, error) 
 	toSerialize := map[string]interface{}{}
 	toSerialize["requestId"] = o.RequestId
 	toSerialize["operation"] = o.Operation
-	toSerialize["error"] = o.Error
+	toSerialize["output"] = o.Output
 	return toSerialize, nil
 }
 
@@ -143,7 +143,7 @@ func (o *ShellAuthBusinessResultOneOf84) UnmarshalJSON(data []byte) (err error) 
 	requiredProperties := []string{
 		"requestId",
 		"operation",
-		"error",
+		"output",
 	}
 
 	allProperties := make(map[string]interface{})

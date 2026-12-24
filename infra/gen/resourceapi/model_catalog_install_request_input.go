@@ -21,7 +21,8 @@ var _ MappedNullable = &CatalogInstallRequestInput{}
 
 // CatalogInstallRequestInput struct for CatalogInstallRequestInput
 type CatalogInstallRequestInput struct {
-	Reason string `json:"reason"`
+	Reason    string  `json:"reason"`
+	VersionId *string `json:"versionId,omitempty"`
 }
 
 type _CatalogInstallRequestInput CatalogInstallRequestInput
@@ -68,6 +69,38 @@ func (o *CatalogInstallRequestInput) SetReason(v string) {
 	o.Reason = v
 }
 
+// GetVersionId returns the VersionId field value if set, zero value otherwise.
+func (o *CatalogInstallRequestInput) GetVersionId() string {
+	if o == nil || IsNil(o.VersionId) {
+		var ret string
+		return ret
+	}
+	return *o.VersionId
+}
+
+// GetVersionIdOk returns a tuple with the VersionId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *CatalogInstallRequestInput) GetVersionIdOk() (*string, bool) {
+	if o == nil || IsNil(o.VersionId) {
+		return nil, false
+	}
+	return o.VersionId, true
+}
+
+// HasVersionId returns a boolean if a field has been set.
+func (o *CatalogInstallRequestInput) HasVersionId() bool {
+	if o != nil && !IsNil(o.VersionId) {
+		return true
+	}
+
+	return false
+}
+
+// SetVersionId gets a reference to the given string and assigns it to the VersionId field.
+func (o *CatalogInstallRequestInput) SetVersionId(v string) {
+	o.VersionId = &v
+}
+
 func (o CatalogInstallRequestInput) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -79,6 +112,9 @@ func (o CatalogInstallRequestInput) MarshalJSON() ([]byte, error) {
 func (o CatalogInstallRequestInput) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["reason"] = o.Reason
+	if !IsNil(o.VersionId) {
+		toSerialize["versionId"] = o.VersionId
+	}
 	return toSerialize, nil
 }
 

@@ -28,6 +28,7 @@ type UnifiedDesktopTarget struct {
 	Identity             *UnifiedResourceIdentity `json:"identity,omitempty"`
 	ReleaseSequence      *int64                   `json:"releaseSequence,omitempty"`
 	PlanId               *string                  `json:"planId,omitempty"`
+	ApprovalVersionId    *string                  `json:"approvalVersionId,omitempty"`
 }
 
 type _UnifiedDesktopTarget UnifiedDesktopTarget
@@ -245,6 +246,38 @@ func (o *UnifiedDesktopTarget) SetPlanId(v string) {
 	o.PlanId = &v
 }
 
+// GetApprovalVersionId returns the ApprovalVersionId field value if set, zero value otherwise.
+func (o *UnifiedDesktopTarget) GetApprovalVersionId() string {
+	if o == nil || IsNil(o.ApprovalVersionId) {
+		var ret string
+		return ret
+	}
+	return *o.ApprovalVersionId
+}
+
+// GetApprovalVersionIdOk returns a tuple with the ApprovalVersionId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedDesktopTarget) GetApprovalVersionIdOk() (*string, bool) {
+	if o == nil || IsNil(o.ApprovalVersionId) {
+		return nil, false
+	}
+	return o.ApprovalVersionId, true
+}
+
+// HasApprovalVersionId returns a boolean if a field has been set.
+func (o *UnifiedDesktopTarget) HasApprovalVersionId() bool {
+	if o != nil && !IsNil(o.ApprovalVersionId) {
+		return true
+	}
+
+	return false
+}
+
+// SetApprovalVersionId gets a reference to the given string and assigns it to the ApprovalVersionId field.
+func (o *UnifiedDesktopTarget) SetApprovalVersionId(v string) {
+	o.ApprovalVersionId = &v
+}
+
 func (o UnifiedDesktopTarget) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -267,6 +300,9 @@ func (o UnifiedDesktopTarget) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.PlanId) {
 		toSerialize["planId"] = o.PlanId
+	}
+	if !IsNil(o.ApprovalVersionId) {
+		toSerialize["approvalVersionId"] = o.ApprovalVersionId
 	}
 	return toSerialize, nil
 }

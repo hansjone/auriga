@@ -11,7 +11,6 @@ API version: 1.0.0
 package resourceapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -22,13 +21,16 @@ var _ MappedNullable = &UnifiedDesktopDevice{}
 
 // UnifiedDesktopDevice struct for UnifiedDesktopDevice
 type UnifiedDesktopDevice struct {
-	ClientId      string     `json:"clientId"`
-	LastSeenAt    time.Time  `json:"lastSeenAt"`
-	Status        string     `json:"status"`
-	TargetVersion *string    `json:"targetVersion,omitempty"`
-	State         *string    `json:"state,omitempty"`
-	Version       *string    `json:"version,omitempty"`
-	UpdatedAt     *time.Time `json:"updatedAt,omitempty"`
+	ClientId             string                       `json:"clientId"`
+	LastSeenAt           time.Time                    `json:"lastSeenAt"`
+	Status               string                       `json:"status"`
+	TargetVersion        *string                      `json:"targetVersion,omitempty"`
+	State                *string                      `json:"state,omitempty"`
+	Version              *string                      `json:"version,omitempty"`
+	UpdatedAt            *time.Time                   `json:"updatedAt,omitempty"`
+	ApprovalVersionId    *string                      `json:"approvalVersionId,omitempty"`
+	LastRun              *UnifiedDesktopDeviceLastRun `json:"lastRun,omitempty"`
+	AdditionalProperties map[string]interface{}
 }
 
 type _UnifiedDesktopDevice UnifiedDesktopDevice
@@ -253,6 +255,70 @@ func (o *UnifiedDesktopDevice) SetUpdatedAt(v time.Time) {
 	o.UpdatedAt = &v
 }
 
+// GetApprovalVersionId returns the ApprovalVersionId field value if set, zero value otherwise.
+func (o *UnifiedDesktopDevice) GetApprovalVersionId() string {
+	if o == nil || IsNil(o.ApprovalVersionId) {
+		var ret string
+		return ret
+	}
+	return *o.ApprovalVersionId
+}
+
+// GetApprovalVersionIdOk returns a tuple with the ApprovalVersionId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedDesktopDevice) GetApprovalVersionIdOk() (*string, bool) {
+	if o == nil || IsNil(o.ApprovalVersionId) {
+		return nil, false
+	}
+	return o.ApprovalVersionId, true
+}
+
+// HasApprovalVersionId returns a boolean if a field has been set.
+func (o *UnifiedDesktopDevice) HasApprovalVersionId() bool {
+	if o != nil && !IsNil(o.ApprovalVersionId) {
+		return true
+	}
+
+	return false
+}
+
+// SetApprovalVersionId gets a reference to the given string and assigns it to the ApprovalVersionId field.
+func (o *UnifiedDesktopDevice) SetApprovalVersionId(v string) {
+	o.ApprovalVersionId = &v
+}
+
+// GetLastRun returns the LastRun field value if set, zero value otherwise.
+func (o *UnifiedDesktopDevice) GetLastRun() UnifiedDesktopDeviceLastRun {
+	if o == nil || IsNil(o.LastRun) {
+		var ret UnifiedDesktopDeviceLastRun
+		return ret
+	}
+	return *o.LastRun
+}
+
+// GetLastRunOk returns a tuple with the LastRun field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedDesktopDevice) GetLastRunOk() (*UnifiedDesktopDeviceLastRun, bool) {
+	if o == nil || IsNil(o.LastRun) {
+		return nil, false
+	}
+	return o.LastRun, true
+}
+
+// HasLastRun returns a boolean if a field has been set.
+func (o *UnifiedDesktopDevice) HasLastRun() bool {
+	if o != nil && !IsNil(o.LastRun) {
+		return true
+	}
+
+	return false
+}
+
+// SetLastRun gets a reference to the given UnifiedDesktopDeviceLastRun and assigns it to the LastRun field.
+func (o *UnifiedDesktopDevice) SetLastRun(v UnifiedDesktopDeviceLastRun) {
+	o.LastRun = &v
+}
+
 func (o UnifiedDesktopDevice) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -278,6 +344,17 @@ func (o UnifiedDesktopDevice) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.UpdatedAt) {
 		toSerialize["updatedAt"] = o.UpdatedAt
 	}
+	if !IsNil(o.ApprovalVersionId) {
+		toSerialize["approvalVersionId"] = o.ApprovalVersionId
+	}
+	if !IsNil(o.LastRun) {
+		toSerialize["lastRun"] = o.LastRun
+	}
+
+	for key, value := range o.AdditionalProperties {
+		toSerialize[key] = value
+	}
+
 	return toSerialize, nil
 }
 
@@ -307,15 +384,28 @@ func (o *UnifiedDesktopDevice) UnmarshalJSON(data []byte) (err error) {
 
 	varUnifiedDesktopDevice := _UnifiedDesktopDevice{}
 
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	err = decoder.Decode(&varUnifiedDesktopDevice)
+	err = json.Unmarshal(data, &varUnifiedDesktopDevice)
 
 	if err != nil {
 		return err
 	}
 
 	*o = UnifiedDesktopDevice(varUnifiedDesktopDevice)
+
+	additionalProperties := make(map[string]interface{})
+
+	if err = json.Unmarshal(data, &additionalProperties); err == nil {
+		delete(additionalProperties, "clientId")
+		delete(additionalProperties, "lastSeenAt")
+		delete(additionalProperties, "status")
+		delete(additionalProperties, "targetVersion")
+		delete(additionalProperties, "state")
+		delete(additionalProperties, "version")
+		delete(additionalProperties, "updatedAt")
+		delete(additionalProperties, "approvalVersionId")
+		delete(additionalProperties, "lastRun")
+		o.AdditionalProperties = additionalProperties
+	}
 
 	return err
 }

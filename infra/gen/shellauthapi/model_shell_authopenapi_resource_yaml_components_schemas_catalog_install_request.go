@@ -36,6 +36,8 @@ type ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest struct {
 	DecidedAt      *time.Time `json:"decidedAt,omitempty"`
 	DecisionReason *string    `json:"decisionReason,omitempty"`
 	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
+	VersionId      *string    `json:"versionId,omitempty"`
+	Version        *string    `json:"version,omitempty"`
 }
 
 type _ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest
@@ -435,6 +437,70 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) Set
 	o.ExpiresAt = &v
 }
 
+// GetVersionId returns the VersionId field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) GetVersionId() string {
+	if o == nil || IsNil(o.VersionId) {
+		var ret string
+		return ret
+	}
+	return *o.VersionId
+}
+
+// GetVersionIdOk returns a tuple with the VersionId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) GetVersionIdOk() (*string, bool) {
+	if o == nil || IsNil(o.VersionId) {
+		return nil, false
+	}
+	return o.VersionId, true
+}
+
+// HasVersionId returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) HasVersionId() bool {
+	if o != nil && !IsNil(o.VersionId) {
+		return true
+	}
+
+	return false
+}
+
+// SetVersionId gets a reference to the given string and assigns it to the VersionId field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) SetVersionId(v string) {
+	o.VersionId = &v
+}
+
+// GetVersion returns the Version field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) GetVersion() string {
+	if o == nil || IsNil(o.Version) {
+		var ret string
+		return ret
+	}
+	return *o.Version
+}
+
+// GetVersionOk returns a tuple with the Version field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) GetVersionOk() (*string, bool) {
+	if o == nil || IsNil(o.Version) {
+		return nil, false
+	}
+	return o.Version, true
+}
+
+// HasVersion returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) HasVersion() bool {
+	if o != nil && !IsNil(o.Version) {
+		return true
+	}
+
+	return false
+}
+
+// SetVersion gets a reference to the given string and assigns it to the Version field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) SetVersion(v string) {
+	o.Version = &v
+}
+
 func (o ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -466,6 +532,12 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallRequest) ToMa
 	}
 	if !IsNil(o.ExpiresAt) {
 		toSerialize["expiresAt"] = o.ExpiresAt
+	}
+	if !IsNil(o.VersionId) {
+		toSerialize["versionId"] = o.VersionId
+	}
+	if !IsNil(o.Version) {
+		toSerialize["version"] = o.Version
 	}
 	return toSerialize, nil
 }
