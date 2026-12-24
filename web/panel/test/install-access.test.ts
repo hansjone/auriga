@@ -925,6 +925,36 @@ it.each([
   },
 );
 
+it('keeps policy badges on skills only after returning to all types', async () => {
+  const items = [pack(4, 'allowed'), { ...pack(5, 'allowed'), kind: 'skill' }];
+  await open(items, {
+    plan: [ready(4)],
+    inventory: {
+      items: items.map(({ kind }, i) => ({
+        resource: {
+          identity: { ...ready(i + 4).identity, kind },
+          installationMode: 'required',
+        },
+        state: 'applied',
+      })),
+    },
+  });
+  const check = () => {
+    expect(w.get(card(4)).text()).not.toMatch(/必装|自动安装/);
+    expect(w.get(card(5)).text()).toContain('必装');
+  };
+  check();
+  for (const label of ['技能', '所有']) {
+    await click('[data-menu="kind"] > button');
+    const option = w
+      .findAll('[data-menu="kind"] [role="option"]')
+      .find((b) => b.text() === label)!;
+    await option.trigger('click');
+    await flushPromises();
+  }
+  check();
+});
+
 it('closes an open detail and suppresses further version reads on revocation', async () => {
   const items = [pack(4, 'allowed')];
   const plan = [ready(4)];

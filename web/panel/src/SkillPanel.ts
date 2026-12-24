@@ -5818,7 +5818,8 @@ export class SkillPanel {
             version?.version ?? market?.version ?? latestVersion?.version;
           const statuses =
             lifecycle === 'published' ? [] : [this.#status(lifecycle)];
-          const mode = this.kind === 'skill' && row?.resource.installationMode;
+          const kind = this.#resourceKind(pack);
+          const mode = kind === 'skill' && row?.resource.installationMode;
           if (mode === 'required' || mode === 'default')
             statuses.push(
               this.#text(mode === 'required' ? '必装' : '默认安装', mode),
@@ -5829,7 +5830,7 @@ export class SkillPanel {
           const feedback = this.#appendResourceCardContent(
             card,
             title,
-            this.#resourceKind(pack),
+            kind,
             this.#packLabel(pack),
             shownVersion,
             statuses,
@@ -5876,7 +5877,7 @@ export class SkillPanel {
           };
           this.#pluginFailure(feedback, row, pack.id, pack);
           if (
-            this.#resourceKind(pack) === 'skill' &&
+            kind === 'skill' &&
             this.#sharedAvailable === false &&
             !(this.#compactMarketStatus && this.#sharedPlatformOffline) &&
             !row
@@ -5888,23 +5889,22 @@ export class SkillPanel {
                 'resource-setup-hint',
               ),
             );
-          if (this.#resourceKind(pack) === 'plugin')
-            feedback.append(this.#progressSlot(pack.id));
+          if (kind === 'plugin') feedback.append(this.#progressSlot(pack.id));
           const skillProgress = this.#skillProgress(pack, row);
           if (skillProgress) feedback.append(skillProgress);
           card.append(this.#marketCardFooter(pack, row, version));
           card.dataset.cardKey = JSON.stringify([
-            installVersionId(pack) ?? null,
+            installVersionId(pack),
             pack.desktopPlan,
             pack.installAccess,
-            row?.installationRevision ?? null,
-            row?.state ?? null,
-            row?.pluginFailure?.trace_id ?? null,
-            row?.skillFailure?.reason ?? null,
-            row?.pluginObservation?.state ?? null,
-            row?.pluginObservation?.version ?? null,
-            row?.activationRestart ?? null,
-            row?.activationRestartRequestId ?? null,
+            row?.installationRevision,
+            row?.state,
+            row?.pluginFailure?.trace_id,
+            row?.skillFailure?.reason,
+            row?.pluginObservation?.state,
+            row?.pluginObservation?.version,
+            row?.activationRestart,
+            row?.activationRestartRequestId,
             // Tracking flips Install→Installing; phase/attempt stay out so
             // syncPluginProgress can update the bar in place without remount.
             this.desktop?.isTrackingPlugin(pack.id) ?? false,
