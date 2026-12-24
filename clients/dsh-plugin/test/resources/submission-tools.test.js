@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { prepareDirectory } from '../../src/resources/submission-package.js';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fixture } from '../network/host/native/fixtures.js';
@@ -35,8 +38,21 @@ const result = {
   digest: sampleDigest,
 };
 
-function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
+function setup(
+  t,
+  {
+    submit,
+    prepare,
+    now,
+    registry,
+    ownedPackages,
+    packageVersions,
+    lifecycle,
+    cwd,
+  } = {},
+) {
   const f = fixture();
+  if (cwd) f.seed('session-a', { cwd });
   const agent = f.attach('session-a');
   const registered = new Map();
   const calls = [];
@@ -73,12 +89,14 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
     },
   });
   const service = {
+    ...lifecycle,
     async submitPrepared(args, assertCurrent) {
       calls.push(['submit', args]);
       return submit
         ? submit(args, assertCurrent)
         : { ...result, extra: 'internal detail' };
     },
+    ...(packageVersions ? { packageVersions } : {}),
     ...(ownedPackages ? { ownedPackages } : {}),
   };
   const install = () =>
@@ -137,7 +155,7 @@ function setup(t, { submit, prepare, now, registry, ownedPackages } = {}) {
   };
 }
 
-test('uses the exact native session cwd, advertises three tools, rejects author and exposes only safe fields', async (t) => {
+test('uses the exact native session cwd, advertises seven tools, rejects author and exposes only safe fields', async (t) => {
   const f = setup(t);
   assert.deepEqual(
     [...f.registered.keys()],
@@ -179,8 +197,10 @@ test('uses the exact native session cwd, advertises three tools, rejects author 
   );
   const preflight = await f.call('prepare', input);
   assert.deepEqual(f.calls[0], ['prepare', { cwd: '/work/project', ...input }]);
+  assert.match(preflight.nextStep, /仅预检.*尚未上传/);
   assert.deepEqual(preflight, {
     handle: preflight.handle,
+    nextStep: preflight.nextStep,
     mode: 'unknown',
     kind: 'skill',
     name: 'example',
@@ -322,6 +342,92 @@ test('lists owned packages, detects upgrade mode, warns on duplicate version and
   assert.equal(submitCall[1].changeNotes, '新增导出能力');
 });
 
+test('warns before upgrading below the published or latest semantic version', async (t) => {
+  for (const row of [
+    { latestVersion: '1.0.1-rc.1', publishedVersion: '0.9.0' },
+    { latestVersion: '0.9.0', publishedVersion: '1.0.0+build' },
+  ]) {
+    const f = setup(t, {
+      ownedPackages: async () => [
+        { packageId, kind: 'skill', name: 'example', ...row },
+      ],
+    });
+    const prepared = await f.call('prepare', input);
+    assert.equal(prepared.mode, 'upgrade');
+    assert.match(prepared.warnings[0], /metadata\.version.*重新预检/);
+    assert.equal(f.calls.length, 1);
+  }
+});
+
+test('native author tools keep review lookup, withdrawal and both draft removal actions available', async (t) => {
+  const reviewId = randomUUID();
+  const version = { versionId, reviewId, state: 'rejected', version: '1.0.0' };
+  const writes = [];
+  const f = setup(t, {
+    packageVersions: async () => ({ packageId, versions: [version] }),
+    lifecycle: {
+      async adminQuery(args) {
+        assert.deepEqual(args, { action: 'review_detail', reviewId });
+        return {
+          decisions: [
+            { decision: 'reject', reason: 'Please document permissions' },
+          ],
+        };
+      },
+      async cancelSubmission(args) {
+        writes.push(args);
+        return { state: 'draft' };
+      },
+      async deleteVersion(args) {
+        writes.push(args);
+        return { deleted: true };
+      },
+      async deletePackage(args) {
+        writes.push(args);
+        return { deleted: true };
+      },
+    },
+  });
+  const row = (await f.call('versions', { packageId })).versions[0];
+  assert.deepEqual(row, version);
+  const review = await f.call('admin_query', {
+    action: 'review_detail',
+    reviewId: row.reviewId,
+  });
+  assert.equal(review.decisions[0].reason, 'Please document permissions');
+  assert.deepEqual(writes, []);
+  const pendingId = randomUUID();
+  assert.deepEqual(
+    await f.call('manage', {
+      action: 'cancel_submission',
+      packageId,
+      versionId: pendingId,
+      reason: 'Revise',
+    }),
+    { state: 'draft' },
+  );
+  for (const args of [
+    { action: 'delete_version', packageId, versionId },
+    { action: 'delete_package', packageId },
+  ]) {
+    await assert.rejects(f.call('manage', { ...args, installPolicy: 'all' }), {
+      code: 'common.validation_failed',
+    });
+    assert.deepEqual(await f.call('manage', args), { deleted: true });
+  }
+  assert.deepEqual(
+    writes.map(({ key, ...args }) => {
+      assert.match(key, /^[0-9a-f-]{36}$/);
+      return args;
+    }),
+    [
+      { packageId, versionId: pendingId, reason: 'Revise' },
+      { packageId, versionId },
+      { packageId },
+    ],
+  );
+});
+
 test('marks mode unknown and warns when catalog listing is incomplete or fails', async (t) => {
   const truncated = setup(t, {
     ownedPackages: async () => ({ items: [], complete: false }),
@@ -413,6 +519,11 @@ test('fences device, account generation, session replacement, expiry, and disabl
   ready = await prepare(other);
   f.change({
     identity: { tenantId: packageId, ownerId: packageId, clientId: packageId },
+  });
+  await assert.rejects(submit(ready, other), /common.not_found/);
+  ready = await prepare(other);
+  f.change({
+    identity: { tenantId: packageId, ownerId: versionId, clientId: packageId },
   });
   await assert.rejects(submit(ready, other), /common.not_found/);
   ready = await prepare(other);
@@ -534,6 +645,155 @@ test('returns actionable native error text without forwarding private server det
   await assert.rejects(f.call('submit', args), /common\.forbidden \[package\]/);
 });
 
+test('native tool declarations carry author workflow, bilingual market guidance and deletion safeguards', (t) => {
+  const { registered } = setup(t);
+  const tool = (key) => registered.get('auriga_resource_' + key);
+  const prepare =
+    JSON.stringify(tool('prepare').parameters) + tool('prepare').description;
+  for (const item of [
+    '上传送审',
+    '更新',
+    '仅预检',
+    'auriga-resource.json',
+    'localizedTags',
+    'usage',
+    'zh-CN',
+    'SKILL.md',
+    'package.json',
+    'dsh.bundle.patch',
+    'permissions',
+    '安装授权',
+    '只改别名',
+    'changeNotes',
+    'windows',
+    'linux',
+    'any',
+  ])
+    assert.ok(prepare.includes(item), item);
+  assert.doesNotMatch(prepare, /auriga-resource-submit|categoryIds|taxonomy/);
+  const pairs = [...prepare.matchAll(/([\p{Script=Han}]+|PDF)=([a-z0-9-]+)/gu)];
+  assert.ok(pairs.length >= 50);
+  for (const column of [1, 2]) {
+    const labels = pairs.map((pair) => pair[column]);
+    assert.equal(new Set(labels).size, labels.length);
+    assert.ok(labels.every((label) => label.length <= 32));
+  }
+  assert.ok(
+    pairs.some(([, zh, en]) => zh === '演示文稿' && en === 'presentation'),
+  );
+  for (const item of [
+    '明确',
+    '15 分钟',
+    '账号',
+    '设备',
+    '会话',
+    'pending_review',
+    '待审核',
+    'digest',
+    'versionId',
+    '重试',
+  ])
+    assert.ok(tool('submit').description.includes(item), item);
+  for (const item of ['驳回原因', 'review_detail', 'reviewId', '不得猜测'])
+    assert.ok(tool('versions').description.includes(item), item);
+  for (const item of [
+    '不可逆',
+    '下一轮',
+    '逐项',
+    'versionId',
+    'packageId',
+    'auriga-resource-admin',
+    'cancel_submission',
+    'delete_version',
+    'delete_package',
+  ])
+    assert.ok(tool('manage').description.includes(item), item);
+});
+
+test('prepare and submit reject install governance even inside bilingual metadata', async (t) => {
+  const f = setup(t);
+  for (const extra of [
+    { visibility: 'tenant' },
+    { groupIds: [packageId] },
+    { installPolicy: 'all' },
+    { assignments: [] },
+    { grants: [] },
+  ]) {
+    for (const metadata of [
+      { ...input.metadata, ...extra },
+      {
+        ...input.metadata,
+        permissions: { ...input.metadata.permissions, ...extra },
+      },
+      {
+        ...input.metadata,
+        displayName: { ...bilingual.displayName, ...extra },
+      },
+      {
+        ...input.metadata,
+        description: { ...bilingual.description, ...extra },
+      },
+    ])
+      await assert.rejects(f.call('prepare', { ...input, metadata }), {
+        code: 'common.validation_failed',
+      });
+    await assert.rejects(f.call('prepare', { ...input, ...extra }), {
+      code: 'common.validation_failed',
+    });
+    await assert.rejects(
+      f.call('submit', { handle: randomUUID(), reason: 'Review', ...extra }),
+      { code: 'common.validation_failed' },
+    );
+  }
+  assert.deepEqual(f.calls, []);
+});
+
+test('invalid metadata points to the missing field and repair before any work', async (t) => {
+  const f = setup(t);
+  for (const [override, field] of [
+    [{ description: { en: 'Public fixture' } }, 'metadata.description.zh-CN'],
+    [
+      { displayName: { ...bilingual.displayName, en: ' ' } },
+      'metadata.displayName.en',
+    ],
+    [{ name: '@example/example' }, 'metadata.name'],
+    [{ version: '' }, 'metadata.version'],
+    [{ license: '' }, 'metadata.license'],
+    [{ permissions: {} }, 'metadata.permissions'],
+    [{ os: 'windows' }, 'metadata.os'],
+  ])
+    await assert.rejects(
+      f.call('prepare', {
+        ...input,
+        metadata: { ...input.metadata, ...override },
+      }),
+      (error) =>
+        error.code === 'common.validation_failed' &&
+        error.message.includes(field) &&
+        error.message.includes('重新预检'),
+    );
+  assert.deepEqual(f.calls, []);
+});
+
+async function nativeTools(t) {
+  const require = createRequire(join(sdkRoot, 'package.json'));
+  const load = (name) =>
+    import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href);
+  const [{ Context }, { ToolRuntime }, { default: SystemPrompt }] =
+    await Promise.all([
+      load('cordis'),
+      load('dsh-tools'),
+      load('dsh-system-prompt'),
+    ]);
+  const ctx = new Context();
+  t.after(() => ctx.fiber.dispose());
+  await ctx.plugin((await load('dsh-session-data-persisted')).default);
+  await ctx.plugin((await load('dsh-session-projection')).default);
+  await ctx.plugin(SystemPrompt, {});
+  await ctx.plugin(ToolRuntime, {});
+  await ctx.plugin(await load('dsh-tool-registry-native'));
+  return ctx;
+}
 const sdkRoot = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
 test(
   'public DSH dispatch delivers bounded corrective feedback and removes disabled tools',
@@ -541,22 +801,7 @@ test(
     skip: !sdkRoot && 'Plugin workflow supplies the public 0.3 SDK',
   },
   async (t) => {
-    const require = createRequire(join(sdkRoot, 'package.json'));
-    const load = (name) =>
-      import(pathToFileURL(require.resolve('@deepseek-ai/' + name)).href);
-    const [{ Context }, { ToolRuntime }, { default: SystemPrompt }] =
-      await Promise.all([
-        load('cordis'),
-        load('dsh-tools'),
-        load('dsh-system-prompt'),
-      ]);
-    const ctx = new Context();
-    t.after(() => ctx.fiber.dispose());
-    await ctx.plugin((await load('dsh-session-data-persisted')).default);
-    await ctx.plugin((await load('dsh-session-projection')).default);
-    await ctx.plugin(SystemPrompt, {});
-    await ctx.plugin(ToolRuntime, {});
-    await ctx.plugin(await load('dsh-tool-registry-native'));
+    const ctx = await nativeTools(t);
     const f = setup(t, {
       registry: ctx.tools,
       async prepare() {
@@ -641,4 +886,181 @@ for (const change of ['archive', 'cwd', 'cancel', 'resolve', 'login']) {
     );
     assert.deepEqual(writes, ['package']);
   });
+}
+
+for (const kind of ['plugin', 'skill']) {
+  test(
+    'native SDK without skills prepares, submits, upgrades and tracks a ' +
+      kind,
+    { skip: !sdkRoot && 'Plugin workflow supplies the public 0.3 SDK' },
+    async (t) => {
+      const ctx = await nativeTools(t);
+      const cwd = await mkdtemp(join(tmpdir(), 'auriga-submit-sdk-'));
+      t.after(() => rm(cwd, { recursive: true, force: true }));
+      const put = (path, value) =>
+        writeFile(
+          join(cwd, path),
+          typeof value === 'string' ? value : JSON.stringify(value),
+        );
+      const versions = [];
+      const permissions = {
+        tools: ['terminal.run'],
+        outboundHosts: ['example.com'],
+        dataAccess: ['workspace_read'],
+      };
+      const f = setup(t, {
+        registry: ctx.tools,
+        cwd,
+        prepare: prepareDirectory,
+        ownedPackages: async () =>
+          versions.length
+            ? [
+                {
+                  packageId,
+                  kind,
+                  name: 'example',
+                  latestVersion: versions.at(-1).version,
+                  latestState: 'pending_review',
+                },
+              ]
+            : [],
+        packageVersions: async () => ({ packageId, versions, complete: true }),
+        submit: async ({ manifest, packageId: target }) => {
+          assert.equal(target, versions.length ? packageId : undefined);
+          assert.deepEqual(manifest.permissions, permissions);
+          for (const field of [
+            'installPolicy',
+            'visibility',
+            'assignments',
+            'groupIds',
+          ])
+            assert.ok(!Object.hasOwn(manifest, field));
+          const receipt = {
+            ...result,
+            versionId: randomUUID(),
+            digest: manifest.artifacts[0].digest,
+          };
+          versions.push({
+            version: manifest.version,
+            versionId: receipt.versionId,
+            state: receipt.state,
+          });
+          return receipt;
+        },
+      });
+      const tools = ctx.tools
+        .getAll(f.agent)
+        .filter((tool) => tool.name.startsWith('auriga_resource_'));
+      assert.equal(tools.length, 7);
+      assert.match(
+        tools.find((tool) => tool.name === 'auriga_resource_prepare')
+          .description,
+        /仅预检/,
+      );
+      async function call(key, args, expectedError) {
+        const id = randomUUID();
+        const { results } = await ctx.tools.execute({
+          agent: f.agent,
+          signal: new AbortController().signal,
+          calls: [
+            {
+              type: 'tool-call',
+              id,
+              name: 'auriga_resource_' + key,
+              arguments: JSON.stringify(args),
+            },
+          ],
+        });
+        assert.equal(results[0].callId, id);
+        const { content, isError } = results[0].result;
+        if (expectedError) {
+          assert.equal(isError, true);
+          assert.match(JSON.stringify(content), expectedError);
+          return;
+        }
+        assert.equal(isError, false, JSON.stringify(content));
+        return JSON.parse(content[0].text);
+      }
+      const args = {
+        kind,
+        directory: '.',
+        metadata: { ...input.metadata, permissions },
+      };
+      await call(
+        'prepare',
+        args,
+        /auriga-resource\.json.*localizedTags.*usage/,
+      );
+      await put('auriga-resource.json', {
+        ...market,
+        usage: { en: 'Run the check.' },
+      });
+      await call('prepare', args, /auriga-resource\.json.*usage.*zh-CN/);
+      await put('auriga-resource.json', {
+        ...market,
+        installPolicy: 'all',
+        visibility: 'tenant',
+        assignments: [],
+      });
+      await call(
+        'prepare',
+        args,
+        kind === 'skill'
+          ? /SKILL\.md.*description/
+          : /package\.json.*dsh\.bundle\.patch/,
+      );
+      for (const version of ['1.0.0', '1.1.0']) {
+        args.metadata.version = version;
+        if (kind === 'skill') {
+          await put(
+            'SKILL.md',
+            '---\nname: example\ndescription: Public fixture\n---\nRun the check.\n',
+          );
+        } else {
+          await put('package.json', {
+            name: '@example/example',
+            version,
+            description: 'Public fixture',
+            main: 'index.js',
+            dsh: { bundle: { patch: './cordis.patch.yml' } },
+          });
+          await put('index.js', 'export const name = "example";');
+          await put('cordis.patch.yml', '[]\n');
+        }
+        const count = versions.length;
+        assert.equal((await call('list', { kind })).items.length, count);
+        const prepared = await call('prepare', args);
+        assert.equal(prepared.mode, count ? 'upgrade' : 'create');
+        assert.match(prepared.nextStep, /仅预检.*明确/);
+        assert.equal(versions.length, count);
+        assert.deepEqual(prepared.permissions, permissions);
+        const submission = {
+          handle: prepared.handle,
+          reason: 'Review',
+          changeNotes: 'Public fixture',
+        };
+        await call(
+          'submit',
+          { ...submission, installPolicy: 'all' },
+          /installPolicy|additional|unknown|validation_failed/i,
+        );
+        const receipt = await call('submit', submission);
+        assert.equal(receipt.state, 'pending_review');
+        assert.equal(receipt.digest, prepared.digest);
+        assert.deepEqual(await call('submit', submission), receipt);
+        assert.equal(versions.length, count + 1);
+        assert.deepEqual(
+          (await call('versions', { packageId })).versions,
+          versions,
+        );
+        const duplicate = await call('prepare', args);
+        assert.match(
+          duplicate.warnings[0],
+          kind === 'skill'
+            ? /metadata.version.*重新预检/
+            : /package.json.*重新预检/,
+        );
+      }
+    },
+  );
 }
