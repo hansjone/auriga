@@ -30,6 +30,7 @@ type UnifiedDesktopDevice struct {
 	UpdatedAt            *time.Time                   `json:"updatedAt,omitempty"`
 	ApprovalVersionId    *string                      `json:"approvalVersionId,omitempty"`
 	LastRun              *UnifiedDesktopDeviceLastRun `json:"lastRun,omitempty"`
+	SupportsAutoInstall  *bool                        `json:"supportsAutoInstall,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -319,6 +320,38 @@ func (o *UnifiedDesktopDevice) SetLastRun(v UnifiedDesktopDeviceLastRun) {
 	o.LastRun = &v
 }
 
+// GetSupportsAutoInstall returns the SupportsAutoInstall field value if set, zero value otherwise.
+func (o *UnifiedDesktopDevice) GetSupportsAutoInstall() bool {
+	if o == nil || IsNil(o.SupportsAutoInstall) {
+		var ret bool
+		return ret
+	}
+	return *o.SupportsAutoInstall
+}
+
+// GetSupportsAutoInstallOk returns a tuple with the SupportsAutoInstall field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedDesktopDevice) GetSupportsAutoInstallOk() (*bool, bool) {
+	if o == nil || IsNil(o.SupportsAutoInstall) {
+		return nil, false
+	}
+	return o.SupportsAutoInstall, true
+}
+
+// HasSupportsAutoInstall returns a boolean if a field has been set.
+func (o *UnifiedDesktopDevice) HasSupportsAutoInstall() bool {
+	if o != nil && !IsNil(o.SupportsAutoInstall) {
+		return true
+	}
+
+	return false
+}
+
+// SetSupportsAutoInstall gets a reference to the given bool and assigns it to the SupportsAutoInstall field.
+func (o *UnifiedDesktopDevice) SetSupportsAutoInstall(v bool) {
+	o.SupportsAutoInstall = &v
+}
+
 func (o UnifiedDesktopDevice) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -349,6 +382,9 @@ func (o UnifiedDesktopDevice) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.LastRun) {
 		toSerialize["lastRun"] = o.LastRun
+	}
+	if !IsNil(o.SupportsAutoInstall) {
+		toSerialize["supportsAutoInstall"] = o.SupportsAutoInstall
 	}
 
 	for key, value := range o.AdditionalProperties {
@@ -404,6 +440,7 @@ func (o *UnifiedDesktopDevice) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "updatedAt")
 		delete(additionalProperties, "approvalVersionId")
 		delete(additionalProperties, "lastRun")
+		delete(additionalProperties, "supportsAutoInstall")
 		o.AdditionalProperties = additionalProperties
 	}
 

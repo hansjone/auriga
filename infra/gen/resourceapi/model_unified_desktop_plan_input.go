@@ -21,12 +21,13 @@ var _ MappedNullable = &UnifiedDesktopPlanInput{}
 
 // UnifiedDesktopPlanInput struct for UnifiedDesktopPlanInput
 type UnifiedDesktopPlanInput struct {
-	ClientId    string   `json:"clientId"`
-	Os          string   `json:"os"`
-	Arch        string   `json:"arch"`
-	DshVersion  string   `json:"dshVersion"`
-	NodeVersion string   `json:"nodeVersion"`
-	PackageIds  []string `json:"packageIds,omitempty"`
+	ClientId            string   `json:"clientId"`
+	Os                  string   `json:"os"`
+	Arch                string   `json:"arch"`
+	DshVersion          string   `json:"dshVersion"`
+	NodeVersion         string   `json:"nodeVersion"`
+	PackageIds          []string `json:"packageIds,omitempty"`
+	SupportsAutoInstall *bool    `json:"supportsAutoInstall,omitempty"`
 }
 
 type _UnifiedDesktopPlanInput UnifiedDesktopPlanInput
@@ -205,6 +206,38 @@ func (o *UnifiedDesktopPlanInput) SetPackageIds(v []string) {
 	o.PackageIds = v
 }
 
+// GetSupportsAutoInstall returns the SupportsAutoInstall field value if set, zero value otherwise.
+func (o *UnifiedDesktopPlanInput) GetSupportsAutoInstall() bool {
+	if o == nil || IsNil(o.SupportsAutoInstall) {
+		var ret bool
+		return ret
+	}
+	return *o.SupportsAutoInstall
+}
+
+// GetSupportsAutoInstallOk returns a tuple with the SupportsAutoInstall field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedDesktopPlanInput) GetSupportsAutoInstallOk() (*bool, bool) {
+	if o == nil || IsNil(o.SupportsAutoInstall) {
+		return nil, false
+	}
+	return o.SupportsAutoInstall, true
+}
+
+// HasSupportsAutoInstall returns a boolean if a field has been set.
+func (o *UnifiedDesktopPlanInput) HasSupportsAutoInstall() bool {
+	if o != nil && !IsNil(o.SupportsAutoInstall) {
+		return true
+	}
+
+	return false
+}
+
+// SetSupportsAutoInstall gets a reference to the given bool and assigns it to the SupportsAutoInstall field.
+func (o *UnifiedDesktopPlanInput) SetSupportsAutoInstall(v bool) {
+	o.SupportsAutoInstall = &v
+}
+
 func (o UnifiedDesktopPlanInput) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -222,6 +255,9 @@ func (o UnifiedDesktopPlanInput) ToMap() (map[string]interface{}, error) {
 	toSerialize["nodeVersion"] = o.NodeVersion
 	if !IsNil(o.PackageIds) {
 		toSerialize["packageIds"] = o.PackageIds
+	}
+	if !IsNil(o.SupportsAutoInstall) {
+		toSerialize["supportsAutoInstall"] = o.SupportsAutoInstall
 	}
 	return toSerialize, nil
 }

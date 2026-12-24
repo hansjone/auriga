@@ -21,12 +21,13 @@ var _ MappedNullable = &CatalogInstallPolicy{}
 
 // CatalogInstallPolicy struct for CatalogInstallPolicy
 type CatalogInstallPolicy struct {
-	PackageId   string   `json:"packageId"`
-	Scope       string   `json:"scope"`
-	GroupIds    []string `json:"groupIds"`
-	MemberIds   []string `json:"memberIds"`
-	Requestable bool     `json:"requestable"`
-	Revision    int64    `json:"revision"`
+	PackageId    string   `json:"packageId"`
+	Scope        string   `json:"scope"`
+	GroupIds     []string `json:"groupIds"`
+	MemberIds    []string `json:"memberIds"`
+	Requestable  bool     `json:"requestable"`
+	Revision     int64    `json:"revision"`
+	RequiresRead *bool    `json:"requiresRead,omitempty"`
 }
 
 type _CatalogInstallPolicy CatalogInstallPolicy
@@ -198,6 +199,38 @@ func (o *CatalogInstallPolicy) SetRevision(v int64) {
 	o.Revision = v
 }
 
+// GetRequiresRead returns the RequiresRead field value if set, zero value otherwise.
+func (o *CatalogInstallPolicy) GetRequiresRead() bool {
+	if o == nil || IsNil(o.RequiresRead) {
+		var ret bool
+		return ret
+	}
+	return *o.RequiresRead
+}
+
+// GetRequiresReadOk returns a tuple with the RequiresRead field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *CatalogInstallPolicy) GetRequiresReadOk() (*bool, bool) {
+	if o == nil || IsNil(o.RequiresRead) {
+		return nil, false
+	}
+	return o.RequiresRead, true
+}
+
+// HasRequiresRead returns a boolean if a field has been set.
+func (o *CatalogInstallPolicy) HasRequiresRead() bool {
+	if o != nil && !IsNil(o.RequiresRead) {
+		return true
+	}
+
+	return false
+}
+
+// SetRequiresRead gets a reference to the given bool and assigns it to the RequiresRead field.
+func (o *CatalogInstallPolicy) SetRequiresRead(v bool) {
+	o.RequiresRead = &v
+}
+
 func (o CatalogInstallPolicy) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -214,6 +247,9 @@ func (o CatalogInstallPolicy) ToMap() (map[string]interface{}, error) {
 	toSerialize["memberIds"] = o.MemberIds
 	toSerialize["requestable"] = o.Requestable
 	toSerialize["revision"] = o.Revision
+	if !IsNil(o.RequiresRead) {
+		toSerialize["requiresRead"] = o.RequiresRead
+	}
 	return toSerialize, nil
 }
 

@@ -29,6 +29,8 @@ type ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget struct {
 	ReleaseSequence      *int64                                                         `json:"releaseSequence,omitempty"`
 	PlanId               *string                                                        `json:"planId,omitempty"`
 	ApprovalVersionId    *string                                                        `json:"approvalVersionId,omitempty"`
+	ApprovalState        *string                                                        `json:"approvalState,omitempty"`
+	ApprovalReason       *string                                                        `json:"approvalReason,omitempty"`
 }
 
 type _ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget
@@ -278,6 +280,70 @@ func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) SetApproval
 	o.ApprovalVersionId = &v
 }
 
+// GetApprovalState returns the ApprovalState field value if set, zero value otherwise.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) GetApprovalState() string {
+	if o == nil || IsNil(o.ApprovalState) {
+		var ret string
+		return ret
+	}
+	return *o.ApprovalState
+}
+
+// GetApprovalStateOk returns a tuple with the ApprovalState field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) GetApprovalStateOk() (*string, bool) {
+	if o == nil || IsNil(o.ApprovalState) {
+		return nil, false
+	}
+	return o.ApprovalState, true
+}
+
+// HasApprovalState returns a boolean if a field has been set.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) HasApprovalState() bool {
+	if o != nil && !IsNil(o.ApprovalState) {
+		return true
+	}
+
+	return false
+}
+
+// SetApprovalState gets a reference to the given string and assigns it to the ApprovalState field.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) SetApprovalState(v string) {
+	o.ApprovalState = &v
+}
+
+// GetApprovalReason returns the ApprovalReason field value if set, zero value otherwise.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) GetApprovalReason() string {
+	if o == nil || IsNil(o.ApprovalReason) {
+		var ret string
+		return ret
+	}
+	return *o.ApprovalReason
+}
+
+// GetApprovalReasonOk returns a tuple with the ApprovalReason field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) GetApprovalReasonOk() (*string, bool) {
+	if o == nil || IsNil(o.ApprovalReason) {
+		return nil, false
+	}
+	return o.ApprovalReason, true
+}
+
+// HasApprovalReason returns a boolean if a field has been set.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) HasApprovalReason() bool {
+	if o != nil && !IsNil(o.ApprovalReason) {
+		return true
+	}
+
+	return false
+}
+
+// SetApprovalReason gets a reference to the given string and assigns it to the ApprovalReason field.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) SetApprovalReason(v string) {
+	o.ApprovalReason = &v
+}
+
 func (o ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -303,6 +369,12 @@ func (o ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopTarget) ToMap() (map
 	}
 	if !IsNil(o.ApprovalVersionId) {
 		toSerialize["approvalVersionId"] = o.ApprovalVersionId
+	}
+	if !IsNil(o.ApprovalState) {
+		toSerialize["approvalState"] = o.ApprovalState
+	}
+	if !IsNil(o.ApprovalReason) {
+		toSerialize["approvalReason"] = o.ApprovalReason
 	}
 	return toSerialize, nil
 }
