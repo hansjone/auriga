@@ -43,7 +43,8 @@ type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage struct {
 	// Whether the package has been archived and hidden from default market listings.
 	Archived *bool `json:"archived,omitempty"`
 	// Timestamp when the package was archived, or null if active.
-	ArchivedAt           NullableTime `json:"archivedAt,omitempty"`
+	ArchivedAt           NullableTime                                                       `json:"archivedAt,omitempty"`
+	InstallAccess        *ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallAccess `json:"installAccess,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -610,6 +611,38 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) UnsetArchi
 	o.ArchivedAt.Unset()
 }
 
+// GetInstallAccess returns the InstallAccess field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetInstallAccess() ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallAccess {
+	if o == nil || IsNil(o.InstallAccess) {
+		var ret ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallAccess
+		return ret
+	}
+	return *o.InstallAccess
+}
+
+// GetInstallAccessOk returns a tuple with the InstallAccess field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) GetInstallAccessOk() (*ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallAccess, bool) {
+	if o == nil || IsNil(o.InstallAccess) {
+		return nil, false
+	}
+	return o.InstallAccess, true
+}
+
+// HasInstallAccess returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) HasInstallAccess() bool {
+	if o != nil && !IsNil(o.InstallAccess) {
+		return true
+	}
+
+	return false
+}
+
+// SetInstallAccess gets a reference to the given ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallAccess and assigns it to the InstallAccess field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) SetInstallAccess(v ShellAuthopenapiResourceYamlComponentsSchemasCatalogInstallAccess) {
+	o.InstallAccess = &v
+}
+
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -654,6 +687,9 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) ToMap() (ma
 	}
 	if o.ArchivedAt.IsSet() {
 		toSerialize["archivedAt"] = o.ArchivedAt.Get()
+	}
+	if !IsNil(o.InstallAccess) {
+		toSerialize["installAccess"] = o.InstallAccess
 	}
 
 	for key, value := range o.AdditionalProperties {
@@ -727,6 +763,7 @@ func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedPackage) UnmarshalJ
 		delete(additionalProperties, "latestVersion")
 		delete(additionalProperties, "archived")
 		delete(additionalProperties, "archivedAt")
+		delete(additionalProperties, "installAccess")
 		o.AdditionalProperties = additionalProperties
 	}
 

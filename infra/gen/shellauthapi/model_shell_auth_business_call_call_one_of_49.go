@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf49{}
 
 // ShellAuthBusinessCallCallOneOf49 struct for ShellAuthBusinessCallCallOneOf49
 type ShellAuthBusinessCallCallOneOf49 struct {
-	Operation string                       `json:"operation"`
-	Input     ShellAuthInputListOwnAiUsage `json:"input"`
+	Operation string                                           `json:"operation"`
+	Input     ShellAuthInputUnifiedRequestCatalogInstallAccess `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf49 ShellAuthBusinessCallCallOneOf49
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf49 ShellAuthBusinessCallCallOneOf49
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf49(operation string, input ShellAuthInputListOwnAiUsage) *ShellAuthBusinessCallCallOneOf49 {
+func NewShellAuthBusinessCallCallOneOf49(operation string, input ShellAuthInputUnifiedRequestCatalogInstallAccess) *ShellAuthBusinessCallCallOneOf49 {
 	this := ShellAuthBusinessCallCallOneOf49{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf49) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf49) GetInput() ShellAuthInputListOwnAiUsage {
+func (o *ShellAuthBusinessCallCallOneOf49) GetInput() ShellAuthInputUnifiedRequestCatalogInstallAccess {
 	if o == nil {
-		var ret ShellAuthInputListOwnAiUsage
+		var ret ShellAuthInputUnifiedRequestCatalogInstallAccess
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf49) GetInput() ShellAuthInputListOwnAiUsa
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf49) GetInputOk() (*ShellAuthInputListOwnAiUsage, bool) {
+func (o *ShellAuthBusinessCallCallOneOf49) GetInputOk() (*ShellAuthInputUnifiedRequestCatalogInstallAccess, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf49) GetInputOk() (*ShellAuthInputListOwnA
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf49) SetInput(v ShellAuthInputListOwnAiUsage) {
+func (o *ShellAuthBusinessCallCallOneOf49) SetInput(v ShellAuthInputUnifiedRequestCatalogInstallAccess) {
 	o.Input = v
 }
 

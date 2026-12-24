@@ -21,9 +21,9 @@ var _ MappedNullable = &ShellAuthBusinessResultOneOf50{}
 
 // ShellAuthBusinessResultOneOf50 struct for ShellAuthBusinessResultOneOf50
 type ShellAuthBusinessResultOneOf50 struct {
-	RequestId string                      `json:"requestId"`
-	Operation string                      `json:"operation"`
-	Output    ShellAuthOutputListAiModels `json:"output"`
+	RequestId string                            `json:"requestId"`
+	Operation string                            `json:"operation"`
+	Output    ShellAuthOutputUnifiedDesktopPlan `json:"output"`
 }
 
 type _ShellAuthBusinessResultOneOf50 ShellAuthBusinessResultOneOf50
@@ -32,7 +32,7 @@ type _ShellAuthBusinessResultOneOf50 ShellAuthBusinessResultOneOf50
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessResultOneOf50(requestId string, operation string, output ShellAuthOutputListAiModels) *ShellAuthBusinessResultOneOf50 {
+func NewShellAuthBusinessResultOneOf50(requestId string, operation string, output ShellAuthOutputUnifiedDesktopPlan) *ShellAuthBusinessResultOneOf50 {
 	this := ShellAuthBusinessResultOneOf50{}
 	this.RequestId = requestId
 	this.Operation = operation
@@ -97,9 +97,9 @@ func (o *ShellAuthBusinessResultOneOf50) SetOperation(v string) {
 }
 
 // GetOutput returns the Output field value
-func (o *ShellAuthBusinessResultOneOf50) GetOutput() ShellAuthOutputListAiModels {
+func (o *ShellAuthBusinessResultOneOf50) GetOutput() ShellAuthOutputUnifiedDesktopPlan {
 	if o == nil {
-		var ret ShellAuthOutputListAiModels
+		var ret ShellAuthOutputUnifiedDesktopPlan
 		return ret
 	}
 
@@ -108,7 +108,7 @@ func (o *ShellAuthBusinessResultOneOf50) GetOutput() ShellAuthOutputListAiModels
 
 // GetOutputOk returns a tuple with the Output field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessResultOneOf50) GetOutputOk() (*ShellAuthOutputListAiModels, bool) {
+func (o *ShellAuthBusinessResultOneOf50) GetOutputOk() (*ShellAuthOutputUnifiedDesktopPlan, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -116,7 +116,7 @@ func (o *ShellAuthBusinessResultOneOf50) GetOutputOk() (*ShellAuthOutputListAiMo
 }
 
 // SetOutput sets field value
-func (o *ShellAuthBusinessResultOneOf50) SetOutput(v ShellAuthOutputListAiModels) {
+func (o *ShellAuthBusinessResultOneOf50) SetOutput(v ShellAuthOutputUnifiedDesktopPlan) {
 	o.Output = v
 }
 

@@ -22,7 +22,7 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf62{}
 // ShellAuthBusinessCallCallOneOf62 struct for ShellAuthBusinessCallCallOneOf62
 type ShellAuthBusinessCallCallOneOf62 struct {
 	Operation string                 `json:"operation"`
-	Input     map[string]interface{} `json:"input"`
+	Input     ShellAuthInputTeamPing `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf62 ShellAuthBusinessCallCallOneOf62
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf62 ShellAuthBusinessCallCallOneOf62
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf62(operation string, input map[string]interface{}) *ShellAuthBusinessCallCallOneOf62 {
+func NewShellAuthBusinessCallCallOneOf62(operation string, input ShellAuthInputTeamPing) *ShellAuthBusinessCallCallOneOf62 {
 	this := ShellAuthBusinessCallCallOneOf62{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf62) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf62) GetInput() map[string]interface{} {
+func (o *ShellAuthBusinessCallCallOneOf62) GetInput() ShellAuthInputTeamPing {
 	if o == nil {
-		var ret map[string]interface{}
+		var ret ShellAuthInputTeamPing
 		return ret
 	}
 
@@ -82,15 +82,15 @@ func (o *ShellAuthBusinessCallCallOneOf62) GetInput() map[string]interface{} {
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf62) GetInputOk() (map[string]interface{}, bool) {
+func (o *ShellAuthBusinessCallCallOneOf62) GetInputOk() (*ShellAuthInputTeamPing, bool) {
 	if o == nil {
-		return map[string]interface{}{}, false
+		return nil, false
 	}
-	return o.Input, true
+	return &o.Input, true
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf62) SetInput(v map[string]interface{}) {
+func (o *ShellAuthBusinessCallCallOneOf62) SetInput(v ShellAuthInputTeamPing) {
 	o.Input = v
 }
 

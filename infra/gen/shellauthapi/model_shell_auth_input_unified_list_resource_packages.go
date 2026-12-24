@@ -31,6 +31,7 @@ type ShellAuthInputUnifiedListResourcePackages struct {
 	IncludeCategories    *bool   `json:"includeCategories,omitempty"`
 	IncludeDownloadCount *bool   `json:"includeDownloadCount,omitempty"`
 	IncludeArchived      *bool   `json:"includeArchived,omitempty"`
+	IncludeInstallAccess *bool   `json:"includeInstallAccess,omitempty"`
 }
 
 // NewShellAuthInputUnifiedListResourcePackages instantiates a new ShellAuthInputUnifiedListResourcePackages object
@@ -47,6 +48,8 @@ func NewShellAuthInputUnifiedListResourcePackages() *ShellAuthInputUnifiedListRe
 	this.IncludeDownloadCount = &includeDownloadCount
 	var includeArchived bool = false
 	this.IncludeArchived = &includeArchived
+	var includeInstallAccess bool = false
+	this.IncludeInstallAccess = &includeInstallAccess
 	return &this
 }
 
@@ -63,6 +66,8 @@ func NewShellAuthInputUnifiedListResourcePackagesWithDefaults() *ShellAuthInputU
 	this.IncludeDownloadCount = &includeDownloadCount
 	var includeArchived bool = false
 	this.IncludeArchived = &includeArchived
+	var includeInstallAccess bool = false
+	this.IncludeInstallAccess = &includeInstallAccess
 	return &this
 }
 
@@ -450,6 +455,38 @@ func (o *ShellAuthInputUnifiedListResourcePackages) SetIncludeArchived(v bool) {
 	o.IncludeArchived = &v
 }
 
+// GetIncludeInstallAccess returns the IncludeInstallAccess field value if set, zero value otherwise.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeInstallAccess() bool {
+	if o == nil || IsNil(o.IncludeInstallAccess) {
+		var ret bool
+		return ret
+	}
+	return *o.IncludeInstallAccess
+}
+
+// GetIncludeInstallAccessOk returns a tuple with the IncludeInstallAccess field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) GetIncludeInstallAccessOk() (*bool, bool) {
+	if o == nil || IsNil(o.IncludeInstallAccess) {
+		return nil, false
+	}
+	return o.IncludeInstallAccess, true
+}
+
+// HasIncludeInstallAccess returns a boolean if a field has been set.
+func (o *ShellAuthInputUnifiedListResourcePackages) HasIncludeInstallAccess() bool {
+	if o != nil && !IsNil(o.IncludeInstallAccess) {
+		return true
+	}
+
+	return false
+}
+
+// SetIncludeInstallAccess gets a reference to the given bool and assigns it to the IncludeInstallAccess field.
+func (o *ShellAuthInputUnifiedListResourcePackages) SetIncludeInstallAccess(v bool) {
+	o.IncludeInstallAccess = &v
+}
+
 func (o ShellAuthInputUnifiedListResourcePackages) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -495,6 +532,9 @@ func (o ShellAuthInputUnifiedListResourcePackages) ToMap() (map[string]interface
 	}
 	if !IsNil(o.IncludeArchived) {
 		toSerialize["includeArchived"] = o.IncludeArchived
+	}
+	if !IsNil(o.IncludeInstallAccess) {
+		toSerialize["includeInstallAccess"] = o.IncludeInstallAccess
 	}
 	return toSerialize, nil
 }
