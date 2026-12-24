@@ -381,6 +381,15 @@ export function catalogRoutes(options) {
           params.set('includeDownloadCount', 'true');
         if (pathname === 'packages' && params.has('page'))
           params.set('includeCategories', 'true');
+        if (
+          pathname === 'packages' &&
+          !runtime.catalogSession &&
+          runtime.operations?.some(
+            (/** @type {any} */ op) =>
+              op.operation === 'UnifiedRequestCatalogInstallAccess',
+          )
+        )
+          params.set('includeInstallAccess', 'true');
         const read = () =>
           api.request(
             '/api/resource/v1/catalog/' +
@@ -388,6 +397,15 @@ export function catalogRoutes(options) {
               (params.size ? '?' + params : ''),
           );
         const { value } = await read()
+          .catch((error) => {
+            if (
+              error?.code !== 'common.validation_failed' ||
+              !params.has('includeInstallAccess')
+            )
+              throw error;
+            params.delete('includeInstallAccess');
+            return read();
+          })
           .catch((error) => {
             if (
               error?.code !== 'common.validation_failed' ||
@@ -446,8 +464,15 @@ export function catalogRoutes(options) {
           delete row.upgradeFromVersion;
           delete row.upgradeOverwriteConfirm;
         }
+        // Restricted market summaries do not grant access to version metadata.
+        const eligible = Array.isArray(value.items)
+          ? value.items.filter(
+              (/** @type {any} */ row) =>
+                !row.installAccess || row.installAccess.state === 'allowed',
+            )
+          : undefined;
         await service(runtime, api.who).annotatePluginUpgrades?.(
-          value,
+          eligible ? { ...value, items: eligible } : value,
           pathname,
         );
         api.check();
@@ -555,6 +580,28 @@ export function catalogRoutes(options) {
         });
         if (!accepted) refuse('common.conflict');
         return send(202, { accepted: true });
+      }
+      if (path === 'install-requests') {
+        if (runtime.catalogSession)
+          return send(403, { code: 'common.forbidden' });
+        if (
+          !exact(input, ['packageId', 'reason', 'key']) ||
+          !uuid(input.packageId) ||
+          typeof input.reason !== 'string' ||
+          !input.reason.trim() ||
+          input.reason.length > 1024 ||
+          typeof input.key !== 'string' ||
+          !/^[\x21-\x7e]{1,128}$/.test(input.key)
+        )
+          refuse('common.validation_failed');
+        const { value } = await api.request(
+          '/api/resource/v1/catalog/packages/' +
+            input.packageId +
+            '/install-requests',
+          { body: { reason: input.reason.trim() }, key: input.key },
+        );
+        api.check();
+        return send(200, value);
       }
       const star = /^packages\/([a-f0-9-]{36})\/star$/.exec(path);
       if (star) {
