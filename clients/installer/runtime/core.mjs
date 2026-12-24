@@ -2523,6 +2523,28 @@ export async function launch(options) {
   }
 }
 
+// Held by the desktop owner for the whole launch, including worker restarts.
+export function createDistributionClaim() {
+  let claimed = false;
+  return (request, snapshot) => {
+    const identity = snapshot?.identity;
+    if (
+      claimed ||
+      snapshot?.state !== 'authenticated' ||
+      !identity ||
+      !['tenantId', 'memberId', 'deviceId'].every(
+        (key) =>
+          typeof identity[key] === 'string' &&
+          identity[key] &&
+          identity[key] === request?.[key],
+      )
+    )
+      return false;
+    claimed = true;
+    return true;
+  };
+}
+
 async function launchLocked({
   root,
   args = [],
@@ -2848,6 +2870,7 @@ async function launchLocked({
         supervisor.guardian.read()?.guardian.state === 'private_only')
     )
       log.start('guardian_prepare')('ok', { reason: 'guardian_isolated' });
+    const claimDistribution = createDistributionClaim();
     const supervision = {
       stopRequested: () => Boolean(control?.requested),
       stopSignal: control?.signal,
@@ -2859,7 +2882,30 @@ async function launchLocked({
       attach: async (child) => {
         child.on('message', (message) => {
           if (!child.connected || control?.requested) return;
-          if (message?.aurigaDesktop === 'skill-restart') {
+          if (message?.aurigaDesktop === 'distribution-claim') {
+            if (
+              typeof message.operationId !== 'string' ||
+              message.operationId.length !== 36
+            )
+              return;
+            let accepted = false;
+            try {
+              accepted = claimDistribution(
+                message,
+                shellOwner?.auth?.snapshot(),
+              );
+            } catch {
+              // Shell authority may have gone away while the child was starting.
+            }
+            child.send(
+              {
+                aurigaDesktop: 'distribution-result',
+                operationId: message.operationId,
+                accepted,
+              },
+              () => {},
+            );
+          } else if (message?.aurigaDesktop === 'skill-restart') {
             let accepted = false;
             try {
               accepted = supervisor.chooseActivationRestart?.(message) === true;
@@ -2913,6 +2959,7 @@ async function launchLocked({
               {
                 ...env,
                 AURIGA_DESKTOP_AUTH_OWNER_PID: String(process.pid),
+                AURIGA_DESKTOP_DSH_VERSION: activeManifest.upstream.version,
                 AURIGA_DESKTOP_ROOT: root,
                 AURIGA_DESKTOP_SKILL_RESTART: '1',
                 AURIGA_DESKTOP_RUNTIME: join(dir, 'auriga/runtime/update.mjs'),

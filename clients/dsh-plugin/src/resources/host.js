@@ -80,7 +80,7 @@ function packageNameFromModule(moduleName) {
   )?.[0];
 }
 
-/** Only an explicit catalog install may write through the public native manager. */
+/** Writes are limited to explicit installs and the authenticated desktop launch plan. */
 /** @param {any} ctx */
 export function resourceHost(ctx) {
   function manager() {
@@ -288,6 +288,36 @@ export function resourceHost(ctx) {
         return lookup(name, authority);
       } catch {
         return { state: 'unknown' };
+      }
+    },
+    /** Enable only the proven managed version that was disabled in our snapshot.
+     * @param {string} name @param {string} version @param {string} source @param {()=>void} check */
+    async enableManaged(name, version, source, check) {
+      if (!marketPluginName(name)) refuse('resource.state_conflict');
+      const actual = await this.observe(name, true);
+      if (
+        !actual.owned ||
+        actual.installed !== true ||
+        actual.enabled !== false ||
+        actual.version !== version ||
+        !sameMarketTarballSource(actual.source, source)
+      )
+        refuse('resource.state_conflict');
+      const host = manager();
+      if (typeof host.setBundleEnabled !== 'function')
+        refuse('common.unavailable');
+      check();
+      try {
+        const result = await host.setBundleEnabled(name, true);
+        if (
+          !result ||
+          result.error ||
+          !['applied', 'restart-required'].includes(result.application)
+        )
+          refuse('resource.apply_failed');
+        return { restartRequired: result.application === 'restart-required' };
+      } finally {
+        reader.invalidate();
       }
     },
     /** @param {string} file @param {string} name @param {(phase:string,attempt?:{index:number,total:number})=>void} [progress]

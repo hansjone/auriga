@@ -53,6 +53,8 @@ import {
   resourceStage,
   resourceFailure,
 } from './diagnostics.js';
+import { automaticDistribution, desktopPlan } from './desktop-distribution.js';
+import { verifyTrust } from './unified-trust.js';
 import { validateArchive } from './archive.js';
 
 const localPluginPlatform =
@@ -528,8 +530,14 @@ export function catalogService(options) {
     rows.filter((row) => !row.pluginFailure);
   /** Revalidate and stage the exact current server selection; never resolve latest on retry.
    * @param {any[]} rows
-   * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} [gate] */
-  async function prepareRows(rows, explicitPlugin = false, gate) {
+   * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} [gate]
+   * @param {boolean} [automatic] */
+  async function prepareRows(
+    rows,
+    explicitPlugin = false,
+    gate,
+    automatic = false,
+  ) {
     if (!explicitPlugin && !desktop) refuse('resource.storage_unavailable');
     if (!explicitPlugin) desktop?.available();
     const downloads = [];
@@ -614,6 +622,20 @@ export function catalogService(options) {
           }
           if (explicitPlugin && plugin) {
             if (!gate) refuse('resource.storage_unavailable');
+            if (automatic) {
+              const roots = await trust();
+              const list = parseStrictJson(download.revocations, true);
+              if (
+                list.revision !== download.ref.lease.revocationRevision ||
+                release.envelope.releaseSequence !==
+                  download.ref.releaseSequence
+              )
+                refuse('resource.signature_invalid');
+              verifyTrust('revocation', { release, list }, roots);
+              const watermark = gate.previous()?.watermark;
+              if (watermark)
+                verifyTrust('watermark', { release, watermark }, roots);
+            }
             await gate.check(release);
           }
         });
@@ -1164,8 +1186,9 @@ export function catalogService(options) {
     return { download, release };
   }
   /** @param {any} row @param {{name:string,version:string,prior:any}} [upgrade]
-   * @param {Promise<Awaited<ReturnType<typeof prefetchPlugin>>>} [prefetched] */
-  async function installPlugin(row, upgrade, prefetched) {
+   * @param {Promise<Awaited<ReturnType<typeof prefetchPlugin>>>} [prefetched]
+   * @param {{check:()=>void,validate:()=>Promise<void>,name:string}} [automatic] */
+  async function installPlugin(row, upgrade, prefetched, automatic) {
     const gate = await openPluginReleaseGate({
       home: options.home,
       who,
@@ -1199,14 +1222,16 @@ export function catalogService(options) {
           ({ downloads } = await prepareRows([row], true, gate));
         }
       } else {
-        ({ downloads } = await prepareRows([row], true, gate));
+        automatic?.check();
+        ({ downloads } = await prepareRows([row], true, gate, !!automatic));
       }
       if (row.pluginFailure || !downloads?.length) return;
       const download = downloads[0];
       const manifest = parseStrictJson(download.manifest);
       requirePluginPlatform(manifest.artifacts[0]?.os, localPluginPlatform);
       const name = manifest.plugin.packageName;
-      if (!marketPluginName(name)) refuse('resource.state_conflict');
+      if (!marketPluginName(name) || (automatic && automatic.name !== name))
+        refuse('resource.state_conflict');
       if (
         upgrade &&
         (name !== upgrade.name || manifest.version !== upgrade.version)
@@ -1293,6 +1318,7 @@ export function catalogService(options) {
             origin: options.runtime.config.platformOrigin,
           };
           api.check();
+          await automatic?.validate();
           await gate.stage(staged);
           return staged;
         });
@@ -1304,6 +1330,7 @@ export function catalogService(options) {
               version: manifest.version,
               prior: upgrade?.prior,
               check: () => {
+                automatic?.check();
                 api.check();
               },
             }),
@@ -1570,8 +1597,190 @@ export function catalogService(options) {
     if (etag !== null && etag !== expected) refuse('common.validation_failed');
     return expected;
   }
+  /** The only automatic path. Per-package work shares the same mutation queue
+   * and waits for any already accepted explicit background installation.
+   * @param {()=>void} sessionCheck @param {()=>Promise<any>} [resolvePlan] */
+  async function distribute(
+    sessionCheck,
+    resolvePlan = () => desktopPlan(api, options.runtime),
+  ) {
+    if (portal || !options.home || !options.pluginHost)
+      refuse('common.forbidden');
+    const check = () => {
+      sessionCheck();
+      api.check();
+    };
+    check();
+    const snapshot = await options.pluginHost.snapshot(true);
+    check();
+    const plan = await resolvePlan();
+    await automaticDistribution(plan, check, async (item) => {
+      await serial(async () => {
+        await pluginInstallTail;
+        check();
+        const { identity, packageId, installationMode, planId } = item;
+        const { versionId } = identity;
+        const { value: version } = await api.request(
+          versionPath(packageId, versionId),
+        );
+        if (
+          !openMarketVersion(version, packageId, versionId) ||
+          version.digest !== identity.manifestDigest ||
+          version.version !== identity.version
+        )
+          refuse('resource.state_conflict');
+        requirePluginPlatform(
+          version.manifest.artifacts?.[0]?.os,
+          localPluginPlatform,
+        );
+        const name = version.manifest.plugin.packageName;
+        const initial = snapshot.lookup(name, true);
+        const receipt = await reconcilePluginRelease(packageId, check);
+        const actual = await options.pluginHost.observe(name, true);
+        check();
+        if (
+          !initial ||
+          !actual ||
+          ['state', 'installed', 'version', 'owned', 'source', 'enabled'].some(
+            (key) => initial[key] !== actual[key],
+          )
+        )
+          return;
+        const missing =
+          actual.state === 'not_installed' && actual.installed === false;
+        const installed =
+          actual.state === 'installed' &&
+          actual.installed === true &&
+          actual.owned === true;
+        if (!installed && !missing) refuse('resource.state_conflict');
+        if (
+          installationMode === 'default' &&
+          (!missing ||
+            receipt ||
+            readLegacyPluginReceipt(receiptOptions(packageId)))
+        )
+          return;
+
+        let upgrade;
+        if (installed) {
+          const market = receipt?.market;
+          // Never enable or overwrite a local package based on npm name alone.
+          if (
+            !market ||
+            market.origin !== options.runtime.config.platformOrigin ||
+            !matchesPluginRelease(market, actual)
+          )
+            refuse('resource.state_conflict');
+          if (actual.version !== identity.version) {
+            const prior = await upgradePrior(
+              packageId,
+              name,
+              identity.version,
+              receipt,
+              false,
+              actual,
+            );
+            if (prior.overwrite) refuse('resource.state_conflict');
+            upgrade = { name, version: identity.version, prior };
+          } else if (!currentPluginOutcome(receipt, { resource: { identity } }))
+            refuse('resource.state_conflict');
+        }
+        check();
+        installingPlugins.set(packageId, versionId);
+        /** @type {any} */ let row;
+        try {
+          row = await api.select(
+            { identity, action: 'install' },
+            item.installationRevision,
+            randomUUID(),
+            planId,
+          );
+          if (
+            row.resource.installationMode !== installationMode ||
+            row.resource.releaseSequence !== item.releaseSequence
+          )
+            refuse('resource.state_conflict');
+          const validate = async () => {
+            check();
+            const fresh = (await resolvePlan()).items.find(
+              (/** @type {any} */ next) => next.packageId === packageId,
+            );
+            check();
+            if (
+              fresh?.status !== 'ready' ||
+              fresh.planId !== planId ||
+              fresh.installationMode !== installationMode ||
+              canonicalize(fresh.identity) !== canonicalize(identity) ||
+              fresh.installationRevision !== row.installationRevision
+            )
+              refuse('resource.state_conflict');
+          };
+          check();
+          if (missing || upgrade)
+            await installPlugin(row, upgrade, undefined, {
+              name,
+              check,
+              validate,
+            });
+          if (row.pluginFailure || row.nativeRestartRequired) return;
+          check();
+          if (
+            installed &&
+            actual.enabled === false &&
+            installationMode === 'required'
+          ) {
+            const evidence = currentPluginOutcome(
+              await reconcilePluginRelease(packageId, check),
+              row,
+            );
+            const live = await options.pluginHost.observe(name, true);
+            if (
+              !evidence ||
+              evidence.origin !== options.runtime.config.platformOrigin ||
+              !matchesPluginRelease(evidence, live)
+            )
+              refuse('resource.state_conflict');
+            if (live.enabled === false) {
+              await validate();
+              const result = await options.pluginHost.enableManaged(
+                name,
+                identity.version,
+                evidence.source,
+                check,
+              );
+              if (result.restartRequired) {
+                row.nativeRestartRequired = true;
+                await api.report(pluginReport(row, 'pending_restart'), check);
+                return;
+              }
+            }
+          }
+          check();
+          await syncPlugins([row], {
+            allowInstalling: true,
+            check,
+            checkReport: check,
+          });
+        } catch (error) {
+          check();
+          if (row && !selectionChanged(error))
+            await recordPluginFailure(
+              row,
+              'host',
+              diagnoseResource(error, 'plugin').body,
+            );
+          throw error;
+        } finally {
+          installingPlugins.delete(packageId);
+          invalidatePluginSync();
+          options.invalidateInventory?.();
+        }
+      });
+    });
+  }
   return {
     who,
+    distribute,
     invalidatePluginSync,
     pluginOperation() {
       api.check();
@@ -2216,10 +2425,38 @@ export function catalogService(options) {
           );
         }
         requireSchema('UnifiedResourceIdentity', identity);
+        let desktopPlanId;
+        if (
+          identity.kind === 'plugin' &&
+          !portal &&
+          process.env.AURIGA_DESKTOP_DSH_VERSION &&
+          options.runtime.operations?.some(
+            (/** @type {any} */ op) => op.operation === 'UnifiedDesktopPlan',
+          )
+        ) {
+          try {
+            const plan = await desktopPlan(api, options.runtime, [
+              identity.packageId,
+            ]);
+            const target = plan.items[0];
+            if (
+              target?.status !== 'ready' ||
+              canonicalize(target.identity) !== canonicalize(identity)
+            )
+              refuse('resource.state_conflict');
+            desktopPlanId = target.planId;
+          } catch (error) {
+            // A server predating compatibility plans still enforces its own
+            // exact default-release check on the original manual selection.
+            if (/** @type {any} */ (error).code !== 'common.not_found')
+              throw error;
+          }
+        }
         const row = await api.select(
           { identity, action: input.action },
           input.revision,
           input.key,
+          desktopPlanId,
         );
         // A successful explicit action proves recovery; stale network backoff
         // must not delay this new installation's guardian follow-up.
