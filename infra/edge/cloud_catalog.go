@@ -294,7 +294,8 @@ func (c *cloudBridge) serveCatalog(parent context.Context, b *InstBinding, a clo
 	if b.cloud.shared {
 		catalogOwner = b.AccountID
 	}
-	out, err := catalogRequest(ctx, in, g.resourceURL, catalogClient(a, catalogOwner))
+	client := catalogClient(a, catalogOwner)
+	out, err := catalogRequest(ctx, in, g.resourceURL, client)
 	if err != nil {
 		code, _ := cloudStatus(err)
 		catalogStatus(conn, code)
@@ -316,6 +317,9 @@ func (c *cloudBridge) serveCatalog(parent context.Context, b *InstBinding, a clo
 		return
 	}
 	rewriteOutboundAPI(out, "127.0.0.1", s.AccessToken, newRequestID(), ensureTraceparent(out))
+	// Only the authenticated cloud channel may attest an instance. Browser and device
+	// proxies reject caller-supplied Auriga-Forwarded-* headers.
+	out.Header.Set("Auriga-Forwarded-Catalog-Cloud", client)
 	response, err := transport.RoundTrip(out)
 	if err != nil {
 		catalogStatus(conn, 503)

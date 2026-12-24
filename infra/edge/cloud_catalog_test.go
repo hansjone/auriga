@@ -284,7 +284,7 @@ func TestCloudCatalogSignedConnection(t *testing.T) {
 			var calls atomic.Int32
 			g.APITransports = map[*url.URL]http.RoundTripper{g.resourceURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 				calls.Add(1)
-				if r.Header.Get("Authorization") != "Bearer test-access" || r.Header.Get("Cookie") != "" || r.Host != "resource.invalid" || r.URL.Query().Get("clientId") != catalogClient(a, a.InstanceID) || r.Header.Get("X-Request-Id") == "" {
+				if r.Header.Get("Authorization") != "Bearer test-access" || r.Header.Get("Cookie") != "" || r.Host != "resource.invalid" || r.Header.Get("Auriga-Forwarded-Catalog-Cloud") != catalogClient(a, a.InstanceID) || r.URL.Query().Get("clientId") != catalogClient(a, a.InstanceID) || r.Header.Get("X-Request-Id") == "" {
 					t.Error("resource request lacked its bound identity")
 				}
 				return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil
@@ -400,7 +400,7 @@ func TestCloudCatalogAdminSignedConnection(t *testing.T) {
 	var calls atomic.Int32
 	g.APITransports = map[*url.URL]http.RoundTripper{g.resourceURL: catalogTestTransport(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
-		if r.Header.Get("Authorization") != "Bearer test-access" || r.URL.Query().Get("clientId") != catalogClient(a, a.InstanceID) {
+		if r.Header.Get("Authorization") != "Bearer test-access" || r.Header.Get("Auriga-Forwarded-Catalog-Cloud") != catalogClient(a, a.InstanceID) || r.URL.Query().Get("clientId") != catalogClient(a, a.InstanceID) {
 			t.Error("admin resource request lacked bound identity or instance clientId")
 		}
 		return &http.Response{StatusCode: 200, ContentLength: 2, Body: io.NopCloser(strings.NewReader("{}"))}, nil

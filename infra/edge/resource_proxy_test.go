@@ -36,6 +36,9 @@ func TestResourceMetadataRoutes(t *testing.T) {
 					t.Fatalf("%d %s", status, body)
 				}
 			}
+			forged := good.Clone()
+			forged.Set("Auriga-Forwarded-Catalog-Cloud", "01900000-0000-7000-8000-000000000002")
+			requireEntryProblem(t, addresses["admin"], "GET", "/api/resource/v1/catalog/member/installations", g.Cfg.AdminHost, forged, 403, "common.forbidden")
 			bad := good.Clone()
 			bad.Set("X-Auriga-CSRF", "wrong")
 			requireEntryProblem(t, addresses["admin"], "POST", "/api/resource/v1/packages", g.Cfg.AdminHost, bad, 403, "common.forbidden")
