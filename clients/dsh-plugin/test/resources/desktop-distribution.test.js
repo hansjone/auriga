@@ -200,9 +200,8 @@ function nativeFixture(t, mode = 'required', opts = {}) {
   f.runtime.broker.call = async (op, input) => {
     if (input.body?.selection) {
       selections.push(input.body.desktopPlanId);
-      // Stand in for the new server plan check before the legacy broker fixture.
+      // Keep the plan binding intact through the generated broker input validator.
       assert.equal(input.body.desktopPlanId, planId);
-      delete input.body.desktopPlanId;
     }
     return call(op, input);
   };
