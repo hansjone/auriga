@@ -6732,7 +6732,13 @@
             }
           }
         },
-        "x-auriga-contract-stage": "frozen"
+        "x-auriga-contract-stage": "frozen",
+        "x-authorization": {
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance",
+          "checkEveryRead": true
+        }
       },
       "post": {
         "operationId": "UnifiedUploadResourceVersion",
@@ -7134,7 +7140,13 @@
             }
           }
         },
-        "x-auriga-contract-stage": "frozen"
+        "x-auriga-contract-stage": "frozen",
+        "x-authorization": {
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance",
+          "checkEveryRead": true
+        }
       },
       "delete": {
         "operationId": "UnifiedDeleteResourceVersion",
@@ -8981,7 +8993,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         }
       }
     },
@@ -9317,7 +9332,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         },
         "requestBody": {
           "required": true,
@@ -9507,7 +9525,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         },
         "requestBody": {
           "required": true,
@@ -9698,7 +9719,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         },
         "requestBody": {
           "required": true,
@@ -9906,7 +9930,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         }
       }
     },
@@ -10085,7 +10112,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         },
         "requestBody": {
           "required": true,
@@ -10274,7 +10304,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         },
         "requestBody": {
           "required": true,
@@ -10470,7 +10503,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         }
       }
     },
@@ -15220,6 +15256,12 @@
               }
             }
           }
+        },
+        "x-authorization": {
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance",
+          "checkEveryRead": true
         }
       }
     },
@@ -16369,7 +16411,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         },
         "requestBody": {
           "required": true,
@@ -16754,7 +16799,10 @@
             "tool"
           ],
           "locatorGrantsAccess": false,
-          "checkEveryRead": true
+          "checkEveryRead": true,
+          "desktop": "authenticated-active-member",
+          "desktopPolicy": "live-package-install-access",
+          "cloud": "authenticated-edge-bound-instance"
         },
         "requestBody": {
           "required": true,

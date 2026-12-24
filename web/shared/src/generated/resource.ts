@@ -1345,6 +1345,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/resource/v1/catalog/member/desktop-results': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** @description Report the authenticated desktop launch results separately from subsequent user actions. Use If-Match "0" and a new key per batch. */
+    post: operations['UnifiedDesktopResults'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2654,6 +2671,8 @@ export interface components {
       decisionReason?: string;
       /** Format: date-time */
       expiresAt?: string;
+      /** Format: uuid */
+      versionId?: string;
     };
     CatalogInstallRequestPage: {
       items: components['schemas']['CatalogInstallRequest'][];
@@ -2663,6 +2682,8 @@ export interface components {
     };
     CatalogInstallRequestInput: {
       reason: string;
+      /** Format: uuid */
+      versionId?: string;
     };
     CatalogInstallDecisionInput: {
       /** @enum {string} */
@@ -2724,7 +2745,13 @@ export interface components {
       packageId: string;
       installationMode: components['schemas']['UnifiedInstallationMode'];
       /** @enum {string} */
-      status: 'ready' | 'incompatible' | 'blocked' | 'conflict' | 'opted_out';
+      status:
+        | 'ready'
+        | 'incompatible'
+        | 'blocked'
+        | 'conflict'
+        | 'opted_out'
+        | 'approval_required';
       /** Format: int64 */
       installationRevision: number;
       identity?: components['schemas']['UnifiedResourceIdentity'];
@@ -2732,6 +2759,8 @@ export interface components {
       releaseSequence?: number;
       /** Format: uuid */
       planId?: string;
+      /** Format: uuid */
+      approvalVersionId?: string;
     };
     UnifiedDesktopPlanResult: {
       items: components['schemas']['UnifiedDesktopTarget'][];
@@ -2746,12 +2775,37 @@ export interface components {
       /** Format: date-time */
       lastSeenAt: string;
       /** @enum {string} */
-      status: 'ready' | 'incompatible' | 'blocked' | 'conflict' | 'opted_out';
+      status:
+        | 'ready'
+        | 'incompatible'
+        | 'blocked'
+        | 'conflict'
+        | 'opted_out'
+        | 'approval_required';
       targetVersion?: string;
       state?: string;
       version?: string;
       /** Format: date-time */
       updatedAt?: string;
+      /** Format: uuid */
+      approvalVersionId?: string;
+      lastRun?: {
+        /** Format: uuid */
+        runId: string;
+        /** @enum {string} */
+        status:
+          | 'applied'
+          | 'failed'
+          | 'skipped'
+          | 'incompatible'
+          | 'conflict'
+          | 'blocked'
+          | 'opted_out'
+          | 'unknown';
+        version?: string;
+        /** Format: date-time */
+        reportedAt: string;
+      };
     };
     UnifiedDesktopMember: {
       /** Format: uuid */
@@ -2762,6 +2816,31 @@ export interface components {
     };
     UnifiedDesktopPreviewResult: {
       items: components['schemas']['UnifiedDesktopMember'][];
+    };
+    UnifiedDesktopResultsInput: {
+      /** Format: uuid */
+      clientId: string;
+      /** Format: uuid */
+      runId: string;
+      items: {
+        /** Format: uuid */
+        packageId: string;
+        /** @enum {string} */
+        status:
+          | 'applied'
+          | 'failed'
+          | 'skipped'
+          | 'incompatible'
+          | 'conflict'
+          | 'blocked'
+          | 'opted_out'
+          | 'unknown';
+        version?: string;
+      }[];
+    };
+    UnifiedDesktopResultsReceipt: {
+      /** @enum {boolean} */
+      accepted: true;
     };
     FieldError: {
       /** @description JSON Pointer，例如 `/email`。 */
@@ -14108,6 +14187,127 @@ export interface operations {
         };
       };
       /** @description common.forbidden or iam.step_up_required */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.not_found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.conflict */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.precondition_failed */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.rate_limited */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.internal */
+      500: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unavailable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description 未知失败使用脱敏common.internal；具体错误与HTTP/gRPC映射见catalog/m3.json。 */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  UnifiedDesktopResults: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description Required idempotency key bound to the complete request fingerprint. */
+        'Idempotency-Key': string;
+        /** @description Current resource ETag; initial creation uses "0". Stale or absent preconditions reject the mutation. */
+        'If-Match': string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UnifiedDesktopResultsInput'];
+      };
+    };
+    responses: {
+      /** @description Resolve desktop assignments for the authenticated device or request manual candidates by packageIds. Use If-Match "0" and a new key. The resolution alone does not grant installation. */
+      200: {
+        headers: {
+          /** @description Current revision ETag for the next conditional request. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['UnifiedDesktopResultsReceipt'];
+        };
+      };
+      /** @description common.validation_failed */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.unauthenticated */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description common.forbidden */
       403: {
         headers: {
           [name: string]: unknown;

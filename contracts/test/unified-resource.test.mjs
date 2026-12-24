@@ -308,6 +308,9 @@ test('manifest ACL is rechecked on every read and old/new event digest fields ca
     resolveKind: true,
     allowedKinds: ['plugin', 'skill', 'tool'],
     locatorGrantsAccess: false,
+    desktop: 'authenticated-active-member',
+    desktopPolicy: 'live-package-install-access',
+    cloud: 'authenticated-edge-bound-instance',
     checkEveryRead: true,
   });
   const allowed = (c) =>
@@ -882,6 +885,25 @@ test('desktop plans are device bound and only new assignments opt into automatic
     nodeVersion: '24.22.3',
   };
   assert(check('unified', 'UnifiedDesktopPlanInput', env));
+  const batch = {
+    clientId: id,
+    runId: id,
+    items: [{ packageId: id, status: 'applied', version: '1.0.0' }],
+  };
+  assert(check('unified', 'UnifiedDesktopResultsInput', batch));
+  for (const bad of [
+    { ...batch, ownerId: id },
+    { ...batch, runId: undefined },
+    { ...batch, items: [] },
+    { ...batch, items: Array(201).fill(batch.items[0]) },
+    { ...batch, items: [{ packageId: id, status: 'pending' }] },
+  ]) {
+    assert(!check('unified', 'UnifiedDesktopResultsInput', bad));
+  }
+  assert(check('unified', 'UnifiedDesktopTarget', {
+    packageId: id, installationMode: 'required', installationRevision: 0,
+    status: 'approval_required', approvalVersionId: id,
+  }));
   for (const bad of [
     { ...env, clientId: undefined },
     { ...env, ownerId: id },

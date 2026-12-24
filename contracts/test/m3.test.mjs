@@ -969,7 +969,7 @@ test('通用路径替换本轮Skill路径，查询按kind筛选且上传保留�
   const paths = Object.entries(spec.paths).filter(([p]) =>
     p.includes('/catalog/'),
   );
-  assert.equal(paths.length, 49);
+  assert.equal(paths.length, 50);
   const taxonomy = spec.paths['/api/resource/v1/admin/catalog/taxonomy'];
   assert.deepEqual(taxonomy.get['x-permission-any'], [
     'resource.versions.review',

@@ -678,6 +678,11 @@ export interface components {
           }
         | {
             /** @constant */
+            operation: 'UnifiedDesktopResults';
+            input: components['schemas']['ShellAuthInput_UnifiedDesktopResults'];
+          }
+        | {
+            /** @constant */
             operation: 'listOwnAiUsage';
             input: components['schemas']['ShellAuthInput_listOwnAiUsage'];
           }
@@ -1204,6 +1209,13 @@ export interface components {
           /** Format: uuid */
           requestId: string;
           /** @constant */
+          operation: 'UnifiedDesktopResults';
+          output: components['schemas']['ShellAuthOutput_UnifiedDesktopResults'];
+        }
+      | {
+          /** Format: uuid */
+          requestId: string;
+          /** @constant */
           operation: 'listOwnAiUsage';
           output: components['schemas']['ShellAuthOutput_listOwnAiUsage'];
         }
@@ -1487,6 +1499,7 @@ export interface components {
             | 'UnifiedGovernanceExecuteCleanup'
             | 'UnifiedRequestCatalogInstallAccess'
             | 'UnifiedDesktopPlan'
+            | 'UnifiedDesktopResults'
             | 'listOwnAiUsage'
             | 'listAiModels'
             | 'createAiChatCompletion'
@@ -2629,6 +2642,8 @@ export interface components {
     };
     ShellAuthopenapi_resource_yaml_components_schemas_CatalogInstallRequestInput: {
       reason: string;
+      /** Format: uuid */
+      versionId?: string;
     };
     ShellAuthInput_UnifiedRequestCatalogInstallAccess: {
       /** Format: uuid */
@@ -2656,6 +2671,34 @@ export interface components {
         'if-match': string;
       };
       body: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanInput'];
+    };
+    ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsInput: {
+      /** Format: uuid */
+      clientId: string;
+      /** Format: uuid */
+      runId: string;
+      items: {
+        /** Format: uuid */
+        packageId: string;
+        /** @enum {string} */
+        status:
+          | 'applied'
+          | 'failed'
+          | 'skipped'
+          | 'incompatible'
+          | 'conflict'
+          | 'blocked'
+          | 'opted_out'
+          | 'unknown';
+        version?: string;
+      }[];
+    };
+    ShellAuthInput_UnifiedDesktopResults: {
+      headers: {
+        'idempotency-key': string;
+        'if-match': string;
+      };
+      body: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsInput'];
     };
     ShellAuthInput_listOwnAiUsage: {
       /** @default 50 */
@@ -4397,6 +4440,8 @@ export interface components {
       decisionReason?: string;
       /** Format: date-time */
       expiresAt?: string;
+      /** Format: uuid */
+      versionId?: string;
     };
     ShellAuthOutput_UnifiedRequestCatalogInstallAccess: {
       statusCode: number;
@@ -4414,7 +4459,13 @@ export interface components {
       packageId: string;
       installationMode: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedInstallationMode'];
       /** @enum {string} */
-      status: 'ready' | 'incompatible' | 'blocked' | 'conflict' | 'opted_out';
+      status:
+        | 'ready'
+        | 'incompatible'
+        | 'blocked'
+        | 'conflict'
+        | 'opted_out'
+        | 'approval_required';
       /** Format: int64 */
       installationRevision: number;
       identity?: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedResourceIdentity'];
@@ -4422,6 +4473,8 @@ export interface components {
       releaseSequence?: number;
       /** Format: uuid */
       planId?: string;
+      /** Format: uuid */
+      approvalVersionId?: string;
     };
     ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult: {
       items: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopTarget'][];
@@ -4436,6 +4489,21 @@ export interface components {
         'retry-after'?: string;
       };
       body: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult'];
+    };
+    ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsReceipt: {
+      /** @enum {boolean} */
+      accepted: true;
+    };
+    ShellAuthOutput_UnifiedDesktopResults: {
+      statusCode: number;
+      headers?: {
+        etag?: string;
+        'content-type'?: string;
+        'content-length'?: string;
+        'content-range'?: string;
+        'retry-after'?: string;
+      };
+      body: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsReceipt'];
     };
     ShellAuthopenapi_ai_yaml_components_schemas_Usage: {
       /** Format: uuid */
