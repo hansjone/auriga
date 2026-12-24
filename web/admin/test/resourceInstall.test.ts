@@ -47,7 +47,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function open(policyPage = false) {
+async function open(policyPage = false, locale: 'zh-CN' | 'en' = 'zh-CN') {
   vi.spyOn(adminApi, 'membership').mockResolvedValue(actor);
   const router = createRouter({
     history: createMemoryHistory(),
@@ -57,7 +57,7 @@ async function open(policyPage = false) {
     ],
   });
   await router.push('/resources/install-requests');
-  const global = { plugins: [router, createAurigaI18n('zh-CN')] };
+  const global = { plugins: [router, createAurigaI18n(locale)] };
   view = policyPage
     ? mount(InstallPolicy, { global, props: { packageId: 'p1', actor } })
     : mount(InstallRequestsView, { global });
@@ -372,4 +372,213 @@ it('cancels the replay if the admin session switches tenant during verification'
   expect(write).toHaveBeenCalledOnce();
   expect(view.text()).toContain('没有权限');
   expect(view.text()).not.toContain('Existing');
+});
+
+it.each([
+  { kind: 'members', requestable: true, effect: '仍可申请安装' },
+  { kind: 'groups', requestable: false, effect: '仅可查看市场摘要' },
+])(
+  'requires confirmation to remove the last $kind grant and reloads the empty policy',
+  async ({ kind, requestable, effect }) => {
+    const before = {
+      ...policy,
+      groupIds: kind === 'groups' ? ['g0'] : [],
+      memberIds: kind === 'members' ? ['old'] : [],
+      requestable,
+    };
+    const after = { ...before, groupIds: [], memberIds: [], revision: 8 };
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockImplementation(async (path) => directory(path))
+      .mockResolvedValueOnce(before);
+    const write = vi.spyOn(apiClient, 'request').mockResolvedValue(after);
+    await open(true);
+    await view
+      .get('[data-picker="' + kind + '"] .chosen button')
+      .trigger('click');
+    await button('保存安装权限').trigger('click');
+    await flushPromises();
+    expect(view.get('[role="dialog"]').text()).toContain(effect);
+    expect(write).not.toHaveBeenCalled();
+    await button('取消').trigger('click');
+    await flushPromises();
+    expect(view.find('[role="dialog"]').exists()).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    await button('保存安装权限').trigger('click');
+    await flushPromises();
+    await button('确认保存空名单').trigger('click');
+    await flushPromises();
+    expect(write).toHaveBeenCalledOnce();
+    expect(captured(write.mock.calls[0]!)).toEqual({
+      url: base + '/packages/p1/install-policy',
+      method: 'PUT',
+      match: '"7"',
+      body: { scope: 'selected', groupIds: [], memberIds: [], requestable },
+    });
+    get.mockResolvedValueOnce(after);
+    await button('刷新').trigger('click');
+    await flushPromises();
+    expect(
+      view.get<HTMLInputElement>('input[value="selected"]').element.checked,
+    ).toBe(true);
+    expect(
+      view.get<HTMLInputElement>('[name="requestable"]').element.checked,
+    ).toBe(requestable);
+    expect(view.find('.chosen').exists()).toBe(false);
+    expect(button('保存安装权限').attributes('disabled')).toBeDefined();
+    expect(view.text()).toContain(effect);
+  },
+);
+
+function denied(status: number) {
+  return new ApiError({
+    status,
+    code: status === 401 ? 'common.unauthenticated' : 'common.forbidden',
+    title: 'Access denied',
+  });
+}
+it.each([401, 403])(
+  'drops cached labels and ignores late name lookups after a %i page denial',
+  async (status) => {
+    let finish!: (value: unknown) => void;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    const get = vi.spyOn(apiClient, 'get').mockImplementation(async (path) => {
+      if (path.endsWith('/install-policy'))
+        return { ...policy, memberIds: ['old', 'pending', 'later'] };
+      if (path.endsWith('/members/pending')) return pending;
+      if (path.includes('cursor=')) throw denied(status);
+      return directory(path);
+    });
+    const write = vi.spyOn(apiClient, 'request');
+    await open(true);
+    expect(view.text()).toContain('Existing');
+    await view.get('input[value="first"]').setValue(true);
+    await view
+      .get('[data-picker="members"] [aria-label="下一页"]')
+      .trigger('click');
+    await flushPromises();
+    expect(view.text()).not.toContain('Existing');
+    expect(view.text()).not.toContain('First');
+    expect(view.find('[title="old"]').exists()).toBe(false);
+    expect(view.get('[role="alert"]').text()).toContain('目录');
+    finish({ id: 'pending', displayName: 'Late name' });
+    await flushPromises();
+    expect(view.text()).not.toContain('Late name');
+    expect(get.mock.calls.some(([url]) => url.endsWith('/members/later'))).toBe(
+      false,
+    );
+    expect(button('保存安装权限')).toBeUndefined();
+    expect(write).not.toHaveBeenCalled();
+  },
+);
+it('drops pending page data when an off-page account lookup is forbidden', async () => {
+  let fail!: (reason: unknown) => void;
+  let finish!: (value: unknown) => void;
+  const lookup = new Promise((_, reject) => {
+    fail = reject;
+  });
+  const page = new Promise((resolve) => {
+    finish = resolve;
+  });
+  vi.spyOn(apiClient, 'get').mockImplementation(async (path) => {
+    if (path.endsWith('/members/old')) return lookup;
+    if (path.includes('cursor=')) return page;
+    return directory(path);
+  });
+  await open(true);
+  await view
+    .get('[data-picker="members"] [aria-label="下一页"]')
+    .trigger('click');
+  fail(denied(403));
+  await flushPromises();
+  finish({
+    items: [{ id: 'last', displayName: 'Late page', status: 'active' }],
+  });
+  await flushPromises();
+  expect(view.text()).not.toContain('Late page');
+  expect(view.get('[role="alert"]').text()).toContain('目录');
+});
+it('discards old group paths after group read access is revoked and restores only fresh policy data', async () => {
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockImplementation(async (path) => directory(path));
+  await open(true);
+  await view
+    .get('[data-picker="groups"] [aria-label="下一页"]')
+    .trigger('click');
+  await view.get('input[value="g10"]').setValue(true);
+  expect(view.text()).toContain('Team 0 / Team 10');
+  await view.setProps({
+    actor: {
+      ...actor,
+      permissions: actor.permissions.filter((p) => p !== 'org.groups.read'),
+    },
+  });
+  await flushPromises();
+  expect(view.text()).not.toContain('Team 0');
+  expect(view.find('[title="g10"]').exists()).toBe(false);
+  expect(button('保存安装权限')).toBeUndefined();
+  get.mockResolvedValueOnce({ ...policy, groupIds: ['g1'] });
+  await view.setProps({ actor });
+  await button('重试').trigger('click');
+  await flushPromises();
+  expect(view.get('[data-picker="groups"] .chosen').text()).toContain(
+    'Team 0 / Team 1',
+  );
+  expect(view.find('[title="g10"]').exists()).toBe(false);
+});
+it.each([
+  { locale: 'zh-CN', hint: '完整工号' },
+  { locale: 'en', hint: 'exact employee number' },
+] as const)(
+  'advertises employee number search in $locale and preserves leading zeroes',
+  async ({ locale, hint }) => {
+    const get = vi
+      .spyOn(apiClient, 'get')
+      .mockImplementation(async (path) => directory(path));
+    await open(true, locale);
+    const search = view.get('[data-picker="members"] input[type="search"]');
+    expect(search.attributes('placeholder')).toContain(hint);
+    await search.setValue('00123');
+    await search.trigger('keydown.enter');
+    await flushPromises();
+    expect(get.mock.calls.at(-1)?.[0]).toContain('q=00123');
+  },
+);
+
+it('stops a step-up replay when directory access is denied during verification', async () => {
+  let fail!: (reason: unknown) => void;
+  const lookup = new Promise((_, reject) => {
+    fail = reject;
+  });
+  vi.spyOn(apiClient, 'get').mockImplementation(async (path) =>
+    path.endsWith('/members/old') ? lookup : directory(path),
+  );
+  const write = vi
+    .spyOn(apiClient, 'request')
+    .mockRejectedValueOnce(
+      new ApiError({
+        status: 403,
+        code: 'iam.step_up_required',
+        title: 'Verify',
+      }),
+    )
+    .mockResolvedValue({ ...policy, revision: 8 });
+  const verify = vi.fn(async () => {
+    fail(denied(403));
+    await flushPromises();
+  });
+  unbind = bindStepUp(verify);
+  await open(true);
+  await view.get('[name="requestable"]').setValue(true);
+  await button('保存安装权限').trigger('click');
+  await flushPromises();
+  await flushPromises();
+  expect(verify).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledOnce();
+  expect(write.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+  expect(view.get('[role="alert"]').text()).toContain('目录');
+  expect(view.text()).not.toContain('安装权限已保存');
 });
