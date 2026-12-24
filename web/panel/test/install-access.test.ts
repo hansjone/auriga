@@ -746,6 +746,7 @@ it('batches desktop plugins, blocks unusable targets and installs only the plann
           (status, i) => ({ ...ready(5 + i), status }),
         ),
         { ...ready(9), identity: ready(4).identity },
+        { ...ready(10), status: 'unsupported' },
       ],
     },
   );
@@ -764,6 +765,7 @@ it('batches desktop plugins, blocks unusable targets and installs only the plann
   }
   expect(w.get(card(5)).text()).toContain('兼容');
   expect(w.get(card(6)).text()).toContain('冲突');
+  expect(w.get(card(10)).text()).toContain('请刷新确认版本');
   expect(w.get(card(4)).text()).toContain('1.8.0');
   await click(card(4) + ' .resource-card-detail-btn');
   await click('.resource-detail-action');
