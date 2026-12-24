@@ -95,6 +95,9 @@ public final class CatalogWorkflow {
           replayResponse,
           () -> access.catalogAdministrator(a, permission));
     }
+    if (ResourceAccess.READ.equals(permission))
+      return operations.operation(a, "catalog/" + op, key, body, etag, guard, action,
+          replayResponse, () -> access.catalogMember(a));
     return operations.operation(
         a, permission, false, "catalog/" + op, key, body, etag, guard, action, replayResponse);
   }
@@ -156,6 +159,11 @@ public final class CatalogWorkflow {
   }
 
   String visible(ResourceAccess.Reader r) {
+    if (r.governance()) return "";
+    if (r.authorMetadata())
+      return r.desktop()
+          ? " AND (p.owner_id=:installAccount OR " + CatalogInstallAccess.PACKAGE_VISIBLE + ")"
+          : " AND p.owner_id=:installAccount";
     if (r.desktop()) return CatalogInstallAccess.VISIBLE;
     return " AND (p.visibility='tenant' OR (p.visibility='members' AND NOT :external) OR (p.visibility='groups' AND p.group_ids && CAST(:groups AS uuid[])))";
   }
@@ -172,6 +180,7 @@ public final class CatalogWorkflow {
   Map<String, Object> args(ResourceAccess.Reader r, Object... pairs) {
     var a = db.args(pairs);
     a.put("external", r.external());
+    a.put("limited", r.limited());
     a.put("installAccount", r.account());
     a.put("accessNow", Timestamp.from(clock.instant()));
     a.put("groups", "{" + String.join(",", r.groups().stream().map(UUID::toString).toList()) + "}");
@@ -596,7 +605,7 @@ public final class CatalogWorkflow {
     if (actor.type() == PrincipalType.DEVICE) {
       ResourceAccess.Reader reader;
       try {
-        reader = access.member(actor);
+        reader = access.catalogMetadata(actor);
       } catch (AurigaException failure) {
         if (!failure.errorCode().equals(CommonErrors.FORBIDDEN)) throw failure;
         var contributor = access.desktopContributor(actor);
@@ -604,7 +613,7 @@ public final class CatalogWorkflow {
       }
       return tx.write(() -> visibleMarketPackage(reader, id, includeDownloadCount));
     }
-    var reader = access.member(actor);
+    var reader = access.catalogMetadata(actor);
     return tx.write(() -> visibleMarketPackage(reader, id, includeDownloadCount));
   }
 
@@ -622,16 +631,25 @@ public final class CatalogWorkflow {
     return tx.read(() -> versionJson(r, ver(r, p, v, true, false), true));
   }
 
+  // Version responses contain the full manifest. Package governance alone cannot grant content.
+  private boolean versionGate(AurigaPrincipal actor, ResourceAccess.Reader r) {
+    if (r.governance()) access.member(actor);
+    return r.desktop() || (!access.trustedCloud(actor, null) && !access.reviewContent(actor));
+  }
+
   public JsonNode detail(AurigaPrincipal actor, UUID p, UUID v, boolean admin) {
     var r =
         admin
             ? access.catalogAdministrator(actor, "resource.versions.review")
-            : access.member(actor);
+            : access.catalogMetadata(actor);
     return tx.write(
-        () ->
-            v == null
-                ? visibleMarketPackage(r, p, false)
-                : versionJson(r, ver(r, p, v, admin), true));
+        () -> {
+          if (v == null) return visibleMarketPackage(r, p, false);
+          var row = ver(r, p, v, admin);
+          if (!admin && versionGate(actor, r) && !r.account().equals(row.get("author_id")))
+            installAccess().checkVersion(r, p, v);
+          return versionJson(r, row, true);
+        });
   }
 
   private ObjectNode visibleMarketPackage(
@@ -848,7 +866,7 @@ public final class CatalogWorkflow {
         includeInstallAccess
             ? access.marketViewer(actor)
             : phase == null
-                ? access.member(actor)
+                ? access.catalogMetadata(actor)
                 : access.catalogAdministrator(
                     actor,
                     phase.equals("review")
@@ -904,6 +922,8 @@ public final class CatalogWorkflow {
           else if (p != null)
             where +=
                 " AND (v.author_id=:account OR v.state IN ('published','deprecated') OR (v.state='withdrawn' AND v.release_sequence IS NOT NULL))";
+          if (phase == null && p != null && versionGate(actor, r))
+            where += " AND (v.author_id=:account OR " + (r.desktop() ? CatalogInstallAccess.VERSION_VISIBLE : CatalogInstallAccess.DIRECT) + ")";
           var a = args(r, "p", p, "kind", kind, "account", r.account(), "limit", limit + 1);
           var pos = cursors.decode(cursor, r, scope, limit);
           if (pos == null) {
@@ -2389,7 +2409,7 @@ public final class CatalogWorkflow {
   public InputStream download(
       AurigaPrincipal actor, UUID p, UUID id, String artifact, boolean range) {
     if (range) throw invalid();
-    var r = access.member(actor);
+    var r = access.catalogMember(actor);
     return tx.write(
         () -> {
           var pack = pkg(r, p, false);
@@ -2401,7 +2421,9 @@ public final class CatalogWorkflow {
           if (reviewer) access.administrator(actor, "resource.versions.review");
           else if (publisher) access.administrator(actor, "resource.versions.publish");
           var v = ver(r, p, id, adminAccess);
-          installAccess().checkVersion(r, p, id);
+          if (!adminAccess && !access.trustedCloud(actor, null)
+              && (r.desktop() || !r.account().equals(v.get("author_id"))))
+            installAccess().checkVersion(r, p, id);
           if (v.get("cleanup_state") != null || revoked(v)) throw missing();
           boolean author = r.account().equals(v.get("author_id"));
           if (!author

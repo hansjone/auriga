@@ -98,8 +98,12 @@ public final class CatalogDelivery {
 
   private UUID client(AurigaPrincipal actor, ObjectNode body) {
     var c = uuid(body, "clientId");
-    access.member(actor);
-    if (actor.deviceId() != null && !actor.deviceId().equals(c.toString())) throw missing();
+    var r = access.catalogMember(actor);
+    // Bind all operations, including historical installations and tickets without snapshots.
+    if (r.desktop()) {
+      if (!actor.deviceId().equals(c.toString())) throw missing();
+      access.requireDesktop(actor, c);
+    } else if (!access.trustedCloud(actor, c)) throw missing();
     return c;
   }
 
@@ -516,7 +520,7 @@ public final class CatalogDelivery {
     UUID c = client(actor, body);
     if (range || key == null || etag == null || !key.matches("[\\x21-\\x7E]{1,128}"))
       throw invalid();
-    var r = access.member(actor);
+    var r = access.catalogMember(actor);
     return tx.write(
         () -> {
           var ticket =
@@ -696,7 +700,7 @@ public final class CatalogDelivery {
       AurigaPrincipal actor, UUID c, String kind, int limit, String cursor) {
     var b = JSON.createObjectNode().put("clientId", c.toString());
     client(actor, b);
-    var r = access.member(actor);
+    var r = access.catalogMember(actor);
     reconcileMember(r, c);
     var result =
         (ObjectNode)
@@ -879,6 +883,7 @@ public final class CatalogDelivery {
             catalog.args(
                 reader, "p", uuid(identity, "packageId"), "v", uuid(identity, "versionId")));
     return !rows.isEmpty()
+        && (!reader.desktop() || catalog.installAccess().allowsVersion(reader, uuid(identity, "packageId"), uuid(identity, "versionId")))
         && identity(reader, rows.getFirst()).equals(identity)
         && !catalog.revoked(rows.getFirst());
   }
