@@ -12,6 +12,12 @@ namespace Auriga.Windows
     {
         const uint SLGP_RAWPATH = 4;
         const int SW_SHOWMINNOACTIVE = 7;
+        const uint SHCNE_UPDATEITEM = 0x00002000;
+        const uint SHCNF_PATHW = 0x0005;
+        const uint SHCNF_FLUSHNOWAIT = 0x2000;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern void SHChangeNotify(uint eventId, uint flags, string item1, IntPtr item2);
 
         public static string UninstallLabel(string name)
         {
@@ -54,6 +60,7 @@ namespace Auriga.Windows
                 link.SetDescription(description);
                 if (File.Exists(icon)) link.SetIconLocation(icon, 0);
                 file.Save(path, true);
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
             }
             finally { Marshal.FinalReleaseComObject(link); }
         }
@@ -66,8 +73,13 @@ namespace Auriga.Windows
                 var file = (IPersistFile)link;
                 file.Load(path, 0);
                 if (!String.Equals(PathFrom(link), expectedTarget, StringComparison.OrdinalIgnoreCase)) return;
+                var currentIcon = new StringBuilder(32768);
+                int index;
+                link.GetIconLocation(currentIcon, currentIcon.Capacity, out index);
+                if (index == 0 && String.Equals(currentIcon.ToString(), icon, StringComparison.OrdinalIgnoreCase)) return;
                 link.SetIconLocation(icon, 0);
                 file.Save(path, true);
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
             }
             finally { Marshal.FinalReleaseComObject(link); }
         }

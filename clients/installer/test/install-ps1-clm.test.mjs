@@ -37,6 +37,10 @@ test(
       resolve(here, '../windows/launcher/shell-integration.ps1'),
       join(launcherDir, 'shell-integration.ps1'),
     );
+    copyFileSync(
+      resolve(here, '../../../assets/brand/auriga-dsh.ico'),
+      join(launcherDir, 'auriga.ico'),
+    );
     // Copy current node.exe and compiled auriga-win-helper.exe into payload fixture.
     copyFileSync(process.execPath, join(nodeDir, 'node.exe'));
     const helper = compileHelper(join(runtimeDir, 'auriga-win-helper.exe'));
@@ -52,8 +56,10 @@ const args = process.argv.slice(2);
 const root = args[args.indexOf('--root') + 1];
 const dataHome = args[args.indexOf('--data-home') + 1];
 const payload = args[args.indexOf('--payload') + 1];
-const verDir = join(root, 'versions', '1.0.0-clm');
+const version = process.env.TEST_VERSION;
+const verDir = join(root, 'versions', version);
 mkdirSync(join(verDir, 'auriga', 'runtime'), { recursive: true });
+mkdirSync(join(verDir, 'auriga', 'launcher'), { recursive: true });
 mkdirSync(join(root, 'bin'), { recursive: true });
 mkdirSync(dataHome, { recursive: true });
 copyFileSync(
@@ -61,11 +67,12 @@ copyFileSync(
   join(verDir, 'auriga', 'runtime', 'auriga-win-helper.exe'),
 );
 writeFileSync(join(root, '.auriga-desktop-install'), 'clm-test\\n');
-writeFileSync(join(root, 'install.json'), JSON.stringify({ current: '1.0.0-clm', dataHome }));
-writeFileSync(join(verDir, 'manifest.json'), JSON.stringify({ bundleVersion: '1.0.0-clm', files: [{ size: 2048 }] }));
+writeFileSync(join(root, 'install.json'), JSON.stringify({ current: version, dataHome }));
+writeFileSync(join(verDir, 'manifest.json'), JSON.stringify({ bundleVersion: version, files: [{ size: 2048 }] }));
 writeFileSync(join(root, 'bin', 'auriga-desktop.cmd'), '@echo off\\r\\n');
 writeFileSync(join(root, 'bin', 'uninstall.cmd'), '@echo off\\r\\n');
-writeFileSync(join(root, 'bin', 'auriga.ico'), '');
+copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(verDir, 'auriga', 'launcher', 'auriga.ico'));
+copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(root, 'bin', 'auriga.ico'));
 `,
     );
 
@@ -96,24 +103,27 @@ exit $LASTEXITCODE
 `,
     );
 
-    const res = spawnSync(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clmRunner],
-      {
-        encoding: 'utf8',
-        timeout: 60000,
-        windowsHide: true,
-        env: {
-          ...process.env,
-          TEST_INSTALL_PS1: join(stage, 'install.ps1'),
-          TEST_INSTALL_DIR: installDir,
-          TEST_DATA_HOME: dataHome,
-          TEST_START_MENU: startMenu,
-          TEST_DESKTOP: desktop,
-          TEST_REG_KEY: regKey,
+    const install = (version) =>
+      spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clmRunner],
+        {
+          encoding: 'utf8',
+          timeout: 60000,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            TEST_INSTALL_PS1: join(stage, 'install.ps1'),
+            TEST_INSTALL_DIR: installDir,
+            TEST_DATA_HOME: dataHome,
+            TEST_START_MENU: startMenu,
+            TEST_DESKTOP: desktop,
+            TEST_REG_KEY: regKey,
+            TEST_VERSION: version,
+          },
         },
-      },
-    );
+      );
+    const res = install('1.0.0-clm');
     assert.equal(res.status, 0, res.stdout + res.stderr);
     assert.ok(
       existsSync(join(installDir, 'install.json')),
@@ -133,6 +143,39 @@ exit $LASTEXITCODE
     assert.ok(
       existsSync(join(desktop, 'Auriga DSH.lnk')),
       'desktop shortcut should be created via auriga-win-helper.exe under CLM',
+    );
+    const updated = install('1.1.0-clm');
+    assert.equal(updated.status, 0, updated.stdout + updated.stderr);
+    const icon = join(
+      installDir,
+      'versions',
+      '1.1.0-clm',
+      'auriga',
+      'launcher',
+      'auriga.ico',
+    );
+    const links = [
+      join(desktop, 'Auriga DSH.lnk'),
+      join(startMenu, 'Auriga DSH.lnk'),
+      join(startMenu, '卸载 Auriga DSH.lnk'),
+    ];
+    const inspected = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        '$shell = New-Object -ComObject WScript.Shell; foreach ($path in ($env:TEST_LINKS | ConvertFrom-Json)) { $shell.CreateShortcut($path).IconLocation }',
+      ],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: { ...process.env, TEST_LINKS: JSON.stringify(links) },
+      },
+    );
+    assert.equal(inspected.status, 0, inspected.stderr);
+    assert.deepEqual(
+      inspected.stdout.trim().split(/\r?\n/),
+      links.map(() => `${icon},0`),
     );
   },
 );
