@@ -112,7 +112,7 @@ static class WinHelper
         Console.OutputEncoding = new UTF8Encoding(false);
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe|shortcut-get|shortcut-save|list-zip|extract-zip> ...");
+            Console.Error.WriteLine("usage: auriga-win-helper.exe <ntfs-check|boot-id|proc-list|proc-info|protect-python|grant-modify|startup-probe|shortcut-get|shortcut-save|shortcut-icon|shortcut-get-icon|list-zip|extract-zip> ...");
             return 2;
         }
         try
@@ -147,6 +147,14 @@ static class WinHelper
                 case "shortcut-save":
                     if (args.Length < 5) return 2;
                     Auriga.Windows.DesktopShortcut.Save(args[1], args[2], args[3], args[4], args.Length >= 6 ? args[5] : "");
+                    return 0;
+                case "shortcut-icon":
+                    if (args.Length < 2) return 2;
+                    Console.WriteLine(Path.GetFileName(Auriga.Windows.DesktopShortcut.CacheIcon(args[1])));
+                    return 0;
+                case "shortcut-get-icon":
+                    if (args.Length < 2) return 2;
+                    Console.WriteLine(Auriga.Windows.DesktopShortcut.GetIcon(args[1]));
                     return 0;
                 case "list-zip":
                     if (args.Length < 2) return 2;

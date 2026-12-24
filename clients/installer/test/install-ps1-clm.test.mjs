@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -37,6 +39,10 @@ test(
       resolve(here, '../windows/launcher/shell-integration.ps1'),
       join(launcherDir, 'shell-integration.ps1'),
     );
+    copyFileSync(
+      resolve(here, '../../../assets/brand/auriga-dsh.ico'),
+      join(launcherDir, 'auriga.ico'),
+    );
     // Copy current node.exe and compiled auriga-win-helper.exe into payload fixture.
     copyFileSync(process.execPath, join(nodeDir, 'node.exe'));
     const helper = compileHelper(join(runtimeDir, 'auriga-win-helper.exe'));
@@ -52,8 +58,10 @@ const args = process.argv.slice(2);
 const root = args[args.indexOf('--root') + 1];
 const dataHome = args[args.indexOf('--data-home') + 1];
 const payload = args[args.indexOf('--payload') + 1];
-const verDir = join(root, 'versions', '1.0.0-clm');
+const version = process.env.TEST_VERSION;
+const verDir = join(root, 'versions', version);
 mkdirSync(join(verDir, 'auriga', 'runtime'), { recursive: true });
+mkdirSync(join(verDir, 'auriga', 'launcher'), { recursive: true });
 mkdirSync(join(root, 'bin'), { recursive: true });
 mkdirSync(dataHome, { recursive: true });
 copyFileSync(
@@ -61,11 +69,12 @@ copyFileSync(
   join(verDir, 'auriga', 'runtime', 'auriga-win-helper.exe'),
 );
 writeFileSync(join(root, '.auriga-desktop-install'), 'clm-test\\n');
-writeFileSync(join(root, 'install.json'), JSON.stringify({ current: '1.0.0-clm', dataHome }));
-writeFileSync(join(verDir, 'manifest.json'), JSON.stringify({ bundleVersion: '1.0.0-clm', files: [{ size: 2048 }] }));
+writeFileSync(join(root, 'install.json'), JSON.stringify({ current: version, dataHome }));
+writeFileSync(join(verDir, 'manifest.json'), JSON.stringify({ bundleVersion: version, files: [{ size: 2048 }] }));
 writeFileSync(join(root, 'bin', 'auriga-desktop.cmd'), '@echo off\\r\\n');
 writeFileSync(join(root, 'bin', 'uninstall.cmd'), '@echo off\\r\\n');
-writeFileSync(join(root, 'bin', 'auriga.ico'), '');
+copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(verDir, 'auriga', 'launcher', 'auriga.ico'));
+copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(root, 'bin', 'auriga.ico'));
 `,
     );
 
@@ -96,24 +105,27 @@ exit $LASTEXITCODE
 `,
     );
 
-    const res = spawnSync(
-      'powershell.exe',
-      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clmRunner],
-      {
-        encoding: 'utf8',
-        timeout: 60000,
-        windowsHide: true,
-        env: {
-          ...process.env,
-          TEST_INSTALL_PS1: join(stage, 'install.ps1'),
-          TEST_INSTALL_DIR: installDir,
-          TEST_DATA_HOME: dataHome,
-          TEST_START_MENU: startMenu,
-          TEST_DESKTOP: desktop,
-          TEST_REG_KEY: regKey,
+    const install = (version) =>
+      spawnSync(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', clmRunner],
+        {
+          encoding: 'utf8',
+          timeout: 60000,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            TEST_INSTALL_PS1: join(stage, 'install.ps1'),
+            TEST_INSTALL_DIR: installDir,
+            TEST_DATA_HOME: dataHome,
+            TEST_START_MENU: startMenu,
+            TEST_DESKTOP: desktop,
+            TEST_REG_KEY: regKey,
+            TEST_VERSION: version,
+          },
         },
-      },
-    );
+      );
+    const res = install('1.0.0-clm');
     assert.equal(res.status, 0, res.stdout + res.stderr);
     assert.ok(
       existsSync(join(installDir, 'install.json')),
@@ -134,5 +146,59 @@ exit $LASTEXITCODE
       existsSync(join(desktop, 'Auriga DSH.lnk')),
       'desktop shortcut should be created via auriga-win-helper.exe under CLM',
     );
+    const links = [
+      join(desktop, 'Auriga DSH.lnk'),
+      join(startMenu, 'Auriga DSH.lnk'),
+      join(startMenu, '卸载 Auriga DSH.lnk'),
+    ];
+    const checkIcons = (fallback = false) => {
+      const bytes = readFileSync(join(launcherDir, 'auriga.ico'));
+      const icon = join(
+        installDir,
+        'bin',
+        fallback
+          ? 'auriga.ico'
+          : `auriga-icon-${createHash('sha256').update(bytes).digest('hex')}.ico`,
+      );
+      assert.deepEqual(readFileSync(icon), bytes);
+      for (const path of links) {
+        const inspected = spawnSync(helper, ['shortcut-get-icon', path], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 10000,
+        });
+        assert.equal(
+          inspected.status,
+          0,
+          inspected.stderr || String(inspected.error),
+        );
+        assert.equal(inspected.stdout.trim(), `${icon},0`);
+      }
+      return icon;
+    };
+    const oldIcon = checkIcons();
+    // Change the ICO bytes without changing its source filename.
+    appendFileSync(join(launcherDir, 'auriga.ico'), 'updated icon fixture');
+    const updated = install('1.1.0-clm');
+    assert.equal(updated.status, 0, updated.stdout + updated.stderr);
+    const newIcon = checkIcons();
+    assert.notEqual(newIcon, oldIcon);
+    assert.ok(existsSync(oldIcon));
+    const sameIcon = install('1.2.0-clm');
+    assert.equal(sameIcon.status, 0, sameIcon.stdout + sameIcon.stderr);
+    assert.equal(
+      checkIcons(),
+      newIcon,
+      'identical image keeps the same icon path',
+    );
+    // A stale directory occupying the cached path must not prevent shell integration.
+    appendFileSync(join(launcherDir, 'auriga.ico'), 'blocked cache fixture');
+    const blockedHash = createHash('sha256')
+      .update(readFileSync(join(launcherDir, 'auriga.ico')))
+      .digest('hex');
+    mkdirSync(join(installDir, 'bin', `auriga-icon-${blockedHash}.ico`));
+    const fallback = install('1.3.0-clm');
+    assert.equal(fallback.status, 0, fallback.stdout + fallback.stderr);
+    assert.equal(checkIcons(true), join(installDir, 'bin', 'auriga.ico'));
   },
 );

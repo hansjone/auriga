@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Auriga.Windows
@@ -12,10 +13,38 @@ namespace Auriga.Windows
     {
         const uint SLGP_RAWPATH = 4;
         const int SW_SHOWMINNOACTIVE = 7;
+        const uint SHCNE_UPDATEITEM = 0x00002000;
+        const uint SHCNF_PATHW = 0x0005;
+        const uint SHCNF_FLUSHNOWAIT = 0x2000;
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern void SHChangeNotify(uint eventId, uint flags, string item1, IntPtr item2);
 
         public static string UninstallLabel(string name)
         {
             return "\u5378\u8f7d " + name;
+        }
+
+        // Explorer caches icons by location. Keep one persistent icon per distinct
+        // image, including across rollbacks and pruning of version directories.
+        public static string CacheIcon(string root)
+        {
+            string source = Path.Combine(root, "bin", "auriga.ico");
+            if (!File.Exists(source)) return source;
+            try
+            {
+                byte[] image = File.ReadAllBytes(source);
+                using (var sha = SHA256.Create())
+                {
+                    string hash = BitConverter.ToString(sha.ComputeHash(image)).Replace("-", "").ToLowerInvariant();
+                    string path = Path.Combine(root, "bin", "auriga-icon-" + hash + ".ico");
+                    if (!File.Exists(path) || BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant() != hash)
+                        File.WriteAllBytes(path, image);
+                    return path;
+                }
+            }
+            catch (IOException) { return source; }
+            catch (UnauthorizedAccessException) { return source; }
         }
 
         public static string GetTarget(string path)
@@ -54,6 +83,7 @@ namespace Auriga.Windows
                 link.SetDescription(description);
                 if (File.Exists(icon)) link.SetIconLocation(icon, 0);
                 file.Save(path, true);
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
             }
             finally { Marshal.FinalReleaseComObject(link); }
         }
@@ -66,10 +96,31 @@ namespace Auriga.Windows
                 var file = (IPersistFile)link;
                 file.Load(path, 0);
                 if (!String.Equals(PathFrom(link), expectedTarget, StringComparison.OrdinalIgnoreCase)) return;
+                if (String.Equals(IconFrom(link), icon + ",0", StringComparison.OrdinalIgnoreCase)) return;
                 link.SetIconLocation(icon, 0);
                 file.Save(path, true);
+                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
             }
             finally { Marshal.FinalReleaseComObject(link); }
+        }
+
+        public static string GetIcon(string path)
+        {
+            var link = (IShellLinkW)new ShellLink();
+            try
+            {
+                ((IPersistFile)link).Load(path, 0);
+                return IconFrom(link);
+            }
+            finally { Marshal.FinalReleaseComObject(link); }
+        }
+
+        static string IconFrom(IShellLinkW link)
+        {
+            var icon = new StringBuilder(32768);
+            int index;
+            link.GetIconLocation(icon, icon.Capacity, out index);
+            return icon.ToString() + "," + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         static string PathFrom(IShellLinkW link)
