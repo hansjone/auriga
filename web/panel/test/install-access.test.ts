@@ -452,6 +452,91 @@ it('invalidates cached ready and approval pages when a search changes the target
   }
 });
 
+it('restores pending and rejected compatibility requests on refresh and retries the same target', async () => {
+  const plan: unknown[] = [approval(4)];
+  const { bodies, details } = await open([pack(4, 'allowed')], {
+    plan,
+    request: () =>
+      Response.json({
+        packageId: id(4),
+        accountId: scope.ownerId,
+        versionId: id(204),
+        kind: 'plugin',
+        status: 'pending',
+      }),
+  });
+  const button = card(4) + ' .resource-card-action';
+  const submit = async (reason: string) => {
+    await click(button);
+    await w.get('textarea').setValue(reason);
+    w.get('button[type=submit]').element.click();
+    await flushPromises();
+  };
+  await submit('报表');
+  plan[0] = {
+    ...approval(4),
+    approvalState: 'pending',
+    approvalReason: '过期意见',
+  };
+  await click('.resource-refresh');
+  expect(w.get(card(4)).text()).toContain('待审批');
+  expect(w.get(card(4)).text()).not.toContain('过期意见');
+  expect(w.find(button).exists()).toBe(false);
+  expect(bodies('install-requests')).toHaveLength(1);
+  plan[0] = {
+    ...approval(4),
+    approvalState: 'rejected',
+    approvalReason: '请注明项目',
+  };
+  await click('.resource-refresh');
+  expect(w.get(card(4)).text()).toContain('已驳回');
+  expect(w.get(card(4)).text()).toContain('请注明项目');
+  expect(w.get(button).text()).toBe('重新申请');
+  await submit('研发项目报表');
+  const requests = bodies('install-requests');
+  expect(requests.map((r) => r.versionId)).toEqual([id(204), id(204)]);
+  expect(requests[0].key).not.toBe(requests[1].key);
+  expect(w.get(card(4)).text()).toContain('待审批');
+  expect(w.get(card(4)).text()).not.toContain('请注明项目');
+  expect(details()).toEqual([]);
+  expect(bodies('actions')).toEqual([]);
+});
+
+it('allows legacy or explicit requestable plans but fails closed on unknown states and invalid targets', async () => {
+  const { details } = await open(
+    [4, 5, 6, 7, 8, 9].map((n) => pack(n, 'allowed')),
+    {
+      plan: [
+        approval(4),
+        {
+          ...approval(5),
+          approvalState: 'requestable',
+          approvalReason: '旧意见',
+        },
+        { ...approval(6), approvalState: 'allowed' },
+        { ...approval(7), approvalState: null },
+        {
+          ...approval(8, 'invalid'),
+          approvalState: 'rejected',
+          approvalReason: '旧意见',
+        },
+        { ...approval(9), approvalState: 'future' },
+      ],
+    },
+  );
+  for (const n of [4, 5])
+    expect(w.get(card(n) + ' .resource-card-action').text()).toBe('重新申请');
+  for (const n of [6, 7, 8, 9]) {
+    expect(w.get(card(n)).text()).toContain('仅查看');
+    expect(w.find(card(n) + ' .resource-card-action').exists()).toBe(false);
+  }
+  expect(w.text()).not.toContain('旧意见');
+  expect(w.find('.resource-card-detail-btn,.resource-star').exists()).toBe(
+    false,
+  );
+  expect(details()).toEqual([]);
+});
+
 it('explains a compatibility reapproval without server copy and waits for the approved target', async () => {
   const plan: unknown[] = [approval(4)];
   const { bodies } = await open([pack(4, 'allowed')], {

@@ -16,12 +16,12 @@ import {
 } from './resource-diagnostics';
 import {
   applyDesktopPlan,
+  approvalAccess,
   canReadPackage,
   installVersionId,
   needsDesktopPlan,
 } from './install-access';
 import type {
-  InstallAccess,
   PanelContext,
   LocalResource,
   SkillInstallation,
@@ -543,17 +543,17 @@ export class DesktopCatalog {
   readonly versions = new Map<string, VersionPage>();
   versionFailure?: { packageId: string; error: unknown };
   #versionCachedAt = new Map<string, number>();
-  #rememberVersion(id: string, page: VersionPage) {
+  #forgetVersion(id: string) {
     this.versions.delete(id);
-    this.versions.set(id, page);
     this.#versionCachedAt.delete(id);
+  }
+  #rememberVersion(id: string, page: VersionPage) {
+    this.#forgetVersion(id);
+    this.versions.set(id, page);
     this.#versionCachedAt.set(id, Date.now());
     if (this.versions.size > versionCacheLimit) {
       const oldest = this.versions.keys().next().value;
-      if (oldest !== undefined) {
-        this.versions.delete(oldest);
-        this.#versionCachedAt.delete(oldest);
-      }
+      if (oldest !== undefined) this.#forgetVersion(oldest);
     }
   }
   #clearVersions() {
@@ -783,10 +783,7 @@ export class DesktopCatalog {
         this.#marketPages.delete(key);
     }
     for (const pack of page.packages)
-      if (!canReadPackage(pack)) {
-        this.versions.delete(pack.id);
-        this.#versionCachedAt.delete(pack.id);
-      }
+      if (!canReadPackage(pack)) this.#forgetVersion(pack.id);
     const key = marketQueryKey(page.query);
     this.#marketPages.delete(key);
     this.#marketPages.set(key, { page, at });
@@ -2281,13 +2278,7 @@ export class DesktopCatalog {
         )
       )
         throw new Error('invalid');
-      const access: InstallAccess = {
-        state:
-          result.status === 'pending' || result.status === 'rejected'
-            ? result.status
-            : 'restricted',
-        reason: result.decisionReason,
-      };
+      const access = approvalAccess(result.status, result.decisionReason);
       // Only a fresh directory read can grant access, even on an immediate approval.
       const patch = (item: SkillPackage) =>
         item.id === packageId ? { ...item, installAccess: access } : item;

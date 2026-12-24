@@ -47,6 +47,8 @@ export type DesktopPlan = {
     | 'opted_out'
     | 'approval_required';
   approvalVersionId?: string;
+  approvalState?: 'pending' | 'rejected' | 'requestable';
+  approvalReason?: string;
   identity?: components['schemas']['UnifiedResourceIdentity'];
   installationRevision: number;
 };

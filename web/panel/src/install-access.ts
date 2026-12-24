@@ -1,4 +1,21 @@
-import { isUuid, type DesktopPlan, type SkillPackage } from './resources';
+import {
+  isUuid,
+  type DesktopPlan,
+  type InstallAccess,
+  type SkillPackage,
+} from './resources';
+
+// Legacy plans omit the state. A receipt must pass status validation first.
+export function approvalAccess(
+  state: unknown = 'requestable',
+  reason?: string,
+): InstallAccess {
+  if (state === 'rejected') return { state, reason };
+  return {
+    state:
+      state === 'pending' || state === 'requestable' ? state : 'restricted',
+  };
+}
 
 export function canReadPackage(pack: SkillPackage) {
   const access = pack.installAccess;
@@ -32,8 +49,8 @@ export function applyDesktopPlan(packages: SkillPackage[], items: unknown) {
   const byId = new Map<string, PlanItem | undefined>();
   if (Array.isArray(items)) {
     for (const item of items as PlanItem[]) {
-      if (typeof item?.packageId !== 'string') continue;
-      byId.set(item.packageId, byId.has(item.packageId) ? undefined : item);
+      const id = item?.packageId;
+      if (typeof id === 'string') byId.set(id, byId.has(id) ? undefined : item);
     }
   }
   return packages.map((pack): SkillPackage => {
@@ -51,12 +68,10 @@ export function applyDesktopPlan(packages: SkillPackage[], items: unknown) {
       return {
         ...pack,
         desktopPlan: plan,
-        installAccess: {
-          state:
-            valid && isUuid(plan.approvalVersionId)
-              ? 'requestable'
-              : 'restricted',
-        },
+        installAccess:
+          valid && isUuid(plan.approvalVersionId)
+            ? approvalAccess(plan.approvalState, plan.approvalReason)
+            : { state: 'restricted' },
       };
     const usable =
       valid &&
