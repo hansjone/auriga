@@ -497,7 +497,8 @@ class CatalogWorkflowTest {
           groups.put(GENERAL, Set.of(group));
           var pending = queuedReview(reviewer, "skill", reviewId);
           assertNotNull(pending);
-          assertEquals("pending", catalog.reviewDetail(reviewer, reviewId).path("status").asString());
+          assertEquals(
+              "pending", catalog.reviewDetail(reviewer, reviewId).path("status").asString());
           assertNotNull(catalog.governancePackage(reviewer, u.pkg));
           assertNotNull(catalog.governanceVersion(reviewer, u.pkg, u.version));
           assertError(
@@ -578,7 +579,8 @@ class CatalogWorkflowTest {
                               reader, first.pkg, first.version, JSON.createObjectNode()));
           assertEquals("pending", compatible.get().path("approvalState").asString());
           var alternative = reason.deepCopy().put("versionId", first.version.toString());
-          assertError(CommonErrors.CONFLICT, () -> acl.request(user, first.pkg, alternative, key()));
+          assertError(
+              CommonErrors.CONFLICT, () -> acl.request(user, first.pkg, alternative, key()));
           var approve =
               JSON.createObjectNode().put("decision", "approve").put("reason", "verified");
           acl.decide(manager, uuid(request, "id"), approve, key(), etag(request));
@@ -3731,7 +3733,9 @@ class CatalogWorkflowTest {
                 acl.request(
                     user,
                     u.pkg,
-                    JSON.createObjectNode().put("reason", "work").put("versionId", u.version.toString()),
+                    JSON.createObjectNode()
+                        .put("reason", "work")
+                        .put("versionId", u.version.toString()),
                     key());
             var pending = desktop.plan(user, manual, key(), "\"0\"").path("items").get(0);
             assertEquals("pending", pending.path("approvalState").asString());

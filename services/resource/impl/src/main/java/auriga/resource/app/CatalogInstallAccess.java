@@ -268,7 +268,9 @@ public final class CatalogInstallAccess {
 
   ObjectNode approvalRequired(ResourceAccess.Reader r, UUID p, UUID candidate, ObjectNode item) {
     var rows = states(r, List.of(p), candidate);
-    if (!r.desktop() || rows.isEmpty() || !Boolean.TRUE.equals(rows.getFirst().get("install_requestable")))
+    if (!r.desktop()
+        || rows.isEmpty()
+        || !Boolean.TRUE.equals(rows.getFirst().get("install_requestable")))
       return item.put("status", "blocked");
     var row = rows.getFirst();
     item.put("status", "approval_required").put("approvalVersionId", candidate.toString());
