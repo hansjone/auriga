@@ -218,12 +218,18 @@ test('package contains standalone runtime, version and matching digest; rebuild 
       'scripts/private.js',
     ])
       await writeFile(join(plugin, file), file);
-    const submissionSkill = 'skills/auriga-resource-submit/SKILL.md';
-    const submissionInstructions = await readFile(
-      new URL('../../clients/dsh-plugin/' + submissionSkill, import.meta.url),
+    const adminSkill = 'skills/auriga-resource-admin/SKILL.md';
+    const adminInstructions = await readFile(
+      new URL('../../clients/dsh-plugin/' + adminSkill, import.meta.url),
     );
-    await mkdir(join(plugin, 'skills/auriga-resource-submit'));
-    await writeFile(join(plugin, submissionSkill), submissionInstructions);
+    await mkdir(join(plugin, 'skills/auriga-resource-admin'));
+    await writeFile(join(plugin, adminSkill), adminInstructions);
+    const nativeTool = 'src/resources/submission-tools.js';
+    await mkdir(join(plugin, 'src/resources'));
+    const toolSource = await readFile(
+      new URL('../../clients/dsh-plugin/' + nativeTool, import.meta.url),
+    );
+    await writeFile(join(plugin, nativeTool), toolSource);
     const brokerArtifact = join(root, 'broker');
     await mkdir(join(brokerArtifact, 'windows'), { recursive: true });
     const files = [];
@@ -290,10 +296,23 @@ test('package contains standalone runtime, version and matching digest; rebuild 
       await readFile(join(brokerArtifact, 'windows/shell-helper.exe')),
     );
     assert.deepEqual(
-      await readFile(join(extraction, 'package', submissionSkill)),
-      submissionInstructions,
+      await readFile(join(extraction, 'package', adminSkill)),
+      adminInstructions,
     );
-    assert.ok(receipt.files.includes(submissionSkill));
+    assert.ok(receipt.files.includes(adminSkill));
+    assert.deepEqual(
+      await readFile(join(extraction, 'package', nativeTool)),
+      toolSource,
+    );
+    assert.ok(receipt.files.includes(nativeTool));
+    const obsolete = 'skills/auriga-resource-submit/SKILL.md';
+    await assert.rejects(
+      readFile(
+        new URL('../../clients/dsh-plugin/' + obsolete, import.meta.url),
+      ),
+      { code: 'ENOENT' },
+    );
+    assert.ok(!receipt.files.includes(obsolete));
     assert.equal(packed.version, '1.2.3-rc.1');
     assert.equal(packed.engines.dsh, '>=0.3.0-rc.3');
     assert.equal(packed.dependencies.ws, manifest.dependencies.ws);
