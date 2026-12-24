@@ -2873,6 +2873,10 @@ async function launchLocked({
     const claimDistribution = createDistributionClaim();
     const supervision = {
       stopRequested: () => Boolean(control?.requested),
+      updatePending: () =>
+        existsSync(join(root, 'desktop-pending', 'release.json')) &&
+        !existsSync(join(root, 'desktop-pending', 'approval-required')),
+      onStopTimeout: () => report({ event: 'dsh', state: 'stop-timeout' }),
       stopSignal: control?.signal,
       tree,
       supervisor,
@@ -3003,8 +3007,10 @@ async function launchLocked({
       },
     );
     session.child(process.pid);
-    report({ event: 'dsh', state: 'stopped' });
-    if (status === 0) await apply();
+    if (status === 0) {
+      report({ event: 'dsh', state: 'stopped' });
+      await apply();
+    }
     void desktopReporter.tick();
     return status;
   } finally {

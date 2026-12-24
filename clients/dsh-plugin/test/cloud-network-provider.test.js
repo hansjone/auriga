@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { DeviceControlUnavailable } from '../src/network/device-provider.js';
 import { createAttemptDiagnostics } from '../src/network/diagnostics.js';
 import { WebSocketServer } from 'ws';
 import { createHash, generateKeyPairSync } from 'node:crypto';
@@ -110,6 +111,7 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
   const connectionExpiresAt = new Date(Date.now() + 600_000).toISOString();
   let override = {};
   let failingPath;
+  let waitingForGrant = true;
 
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -119,6 +121,11 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
       seen.push({ method: req.method, url: req.url, body });
       res.setHeader('content-type', 'application/json');
       if (req.method === 'GET' && req.url === '/api/iam/v1/network/config') {
+        if (waitingForGrant) {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ code: 'cloud.grant_pending' }));
+          return;
+        }
         res.end(
           JSON.stringify({
             schemaVersion: 1,
@@ -195,6 +202,12 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
       deviceId,
     });
     const ac = new AbortController();
+    await assert.rejects(provider.prepare({ signal: ac.signal }), {
+      status: 503,
+      code: 'cloud.grant_pending',
+    });
+    waitingForGrant = false;
+    seen.length = 0;
     const prepared = await provider.prepare({ signal: ac.signal });
     assert.equal(prepared.url, 'wss://portal.example.com/net/v1/ws');
     assert.equal(prepared.origin, 'https://portal.example.com');
@@ -324,3 +337,37 @@ test('createCloudNetworkProvider completes config, register, ticket, systems and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test(
+  'private relay signals pending only before grant readiness',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const { networkRelay } =
+      await import('../../../deploy/compose/real-dsh/cloud/network.mjs');
+    const dir = mkdtempSync(join(tmpdir(), 'aur-grant-'));
+    const socketPath = join(dir, 'network.sock');
+    const worker = {};
+    const relay = networkRelay(worker, socketPath, assert.fail);
+    t.after(() => {
+      relay.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    await relay.listen();
+    const provider = createCloudNetworkProvider({
+      ...cloudNetworkConfig(validEnv(), 'linux'),
+      socketPath,
+    });
+    const prepare = () =>
+      provider.prepare({ signal: new AbortController().signal });
+    const pending = { status: 503, code: 'cloud.grant_pending' };
+    await assert.rejects(prepare, pending);
+    worker.grant = { active: true, ready: false };
+    await assert.rejects(prepare, pending);
+    worker.grant.ready = true;
+    await assert.rejects(
+      prepare,
+      (error) =>
+        error instanceof DeviceControlUnavailable && error.status === undefined,
+    );
+  },
+);
