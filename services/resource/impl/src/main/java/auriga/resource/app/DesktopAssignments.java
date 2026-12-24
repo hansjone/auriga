@@ -396,6 +396,8 @@ public final class DesktopAssignments {
             .put("installationRevision", prior.isEmpty() ? 0 : number(prior, "revision"));
     if (policy.conflict()) return item.put("status", "conflict");
     if (!persist && !listed(p)) return item.put("status", "blocked");
+    if (!manual && !env.path("supportsAutoInstall").asBoolean(true))
+      return item.put("status", "unsupported");
     var doc = json(prior, "document");
     if (!manual
         && "default".equals(policy.mode())
@@ -679,8 +681,8 @@ public final class DesktopAssignments {
                     db.args("owner", owner, "p", p))) {
               var c = (UUID) device.get("client_id");
               var prior = installation(reader, c, p);
-              var decision =
-                  resolve(reader, c, p, policy, json(device, "environment"), prior, false, false);
+              var environment = json(device, "environment");
+              var decision = resolve(reader, c, p, policy, environment, prior, false, false);
               var d =
                   devices
                       .addObject()
@@ -689,6 +691,8 @@ public final class DesktopAssignments {
                           "lastSeenAt",
                           ((Timestamp) device.get("last_seen_at")).toInstant().toString())
                       .put("status", decision.path("status").asString());
+              if (environment.has("supportsAutoInstall"))
+                d.put("supportsAutoInstall", environment.path("supportsAutoInstall").asBoolean());
               if (decision.has("approvalVersionId"))
                 d.put("approvalVersionId", decision.path("approvalVersionId").asString());
               if (decision.has("identity"))
@@ -707,6 +711,9 @@ public final class DesktopAssignments {
               if (prior.get("desktop_observation") != null
                   && prior.get("desktop_reported_at") != null) {
                 var report = json(prior, "desktop_observation");
+                // Earlier servers persisted workflow failures here as if they were observations.
+                if (!Set.of("applied", "disabled", "removed")
+                    .contains(report.path("state").asString(""))) continue;
                 d.put("state", report.path("state").asString())
                     .put("version", report.path("identity").path("version").asString());
                 d.put(

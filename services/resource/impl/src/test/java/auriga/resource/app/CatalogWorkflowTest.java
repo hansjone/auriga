@@ -3509,6 +3509,175 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void desktopUpgradeFailurePreservesObservationAndFirstRequestUsesCompatibleRelease()
+      throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var first = upload(false, "plugin");
+          approvePublish(first);
+          var admin = actor(PUBLISHER);
+          var id = UUID.randomUUID();
+          desktops.add(id.toString());
+          var user =
+              catalogPrincipal(GENERAL, TokenContext.DEVICE, id, Set.of(ResourceAccess.READ));
+          var d = delivery();
+          var desktop = d.desktop();
+          var env =
+              JSON.createObjectNode()
+                  .put("clientId", id.toString())
+                  .put("os", "windows")
+                  .put("arch", "x64")
+                  .put("nodeVersion", "24.22.3")
+                  .put("dshVersion", "2.0.0")
+                  .put("supportsAutoInstall", false);
+          var rule =
+              JSON.createObjectNode()
+                  .put("packageId", first.pkg.toString())
+                  .put("scope", "member")
+                  .put("targetId", GENERAL.toString())
+                  .put("installationMode", "required")
+                  .put("versionPolicy", "latest_compatible");
+          var created = desktop.create(admin, rule, key(), "\"0\"");
+          var preview = JSON.createObjectNode();
+          preview.set("rule", rule);
+          preview.putArray("memberIds").add(GENERAL.toString());
+          java.util.function.Supplier<JsonNode> observed =
+              () -> {
+                for (var device :
+                    desktop
+                        .preview(admin, preview, key(), "\"0\"")
+                        .path("items")
+                        .get(0)
+                        .path("devices"))
+                  if (device.path("clientId").asString().equals(id.toString())) return device;
+                throw new AssertionError("Device missing from preview");
+              };
+          java.util.function.Supplier<JsonNode> plan =
+              () -> {
+                for (var item : desktop.plan(user, env, key(), "\"0\"").path("items"))
+                  if (item.path("packageId").asString().equals(first.pkg.toString())) return item;
+                throw new AssertionError("Missing desktop target");
+              };
+          var unsupported = plan.get();
+          assertEquals("unsupported", unsupported.path("status").asString());
+          assertFalse(unsupported.has("identity"));
+          assertFalse(unsupported.has("planId"));
+          assertFalse(observed.get().path("supportsAutoInstall").asBoolean(true));
+          assertEquals("unsupported", observed.get().path("status").asString());
+          env.put("supportsAutoInstall", true);
+          var installed =
+              d.select(
+                  user,
+                  choose(id, first, "install")
+                      .put("desktopPlanId", plan.get().path("planId").asString()),
+                  key(),
+                  "\"0\"");
+          d.report(user, memberReport(installed, "applied"), key(), "\"1\"");
+          var original = observed.get();
+          assertTrue(original.path("supportsAutoInstall").asBoolean());
+          assertTrue(original.has("updatedAt"));
+          advance(5);
+          var manifest = (ObjectNode) first.value.path("manifest").deepCopy();
+          manifest.put("version", "2.0.0");
+          var plugin = (ObjectNode) manifest.path("plugin");
+          plugin.put("dshVersionRange", ">=2.0.0");
+          var bytes =
+              pluginArchive(
+                  plugin.path("packageName").asString(),
+                  "2.0.0",
+                  "package/package.json",
+                  false,
+                  false);
+          ((ObjectNode) manifest.path("artifacts").get(0))
+              .put("digest", CatalogManifest.digest(bytes))
+              .put("sizeBytes", bytes.length);
+          var raw = manifest.toString().getBytes(StandardCharsets.UTF_8);
+          var uploaded =
+              catalog.upload(
+                  actor(AUTHOR),
+                  first.pkg,
+                  uploadMetadata(raw, "2.0.0"),
+                  raw,
+                  List.of(new ByteArrayInputStream(bytes)),
+                  key(),
+                  etag(catalog.detail(actor(AUTHOR), first.pkg, null, false)));
+          var next = new Upload(first.pkg, uuid(uploaded, "id"), uploaded, raw, bytes);
+          approvePublish(next);
+          var upgrade =
+              d.select(
+                  user,
+                  choose(id, next, "install")
+                      .put("desktopPlanId", plan.get().path("planId").asString()),
+                  key(),
+                  "\"1\"");
+          d.report(user, memberReport(upgrade, "pending_restart"), key(), "\"2\"");
+          d.report(
+              user,
+              memberReport(upgrade, "failed").put("errorCode", "verification_failed"),
+              key(),
+              "\"2\"");
+          var batch =
+              JSON.createObjectNode()
+                  .put("clientId", id.toString())
+                  .put("runId", UUID.randomUUID().toString());
+          batch
+              .putArray("items")
+              .addObject()
+              .put("packageId", first.pkg.toString())
+              .put("status", "failed")
+              .put("version", "2.0.0");
+          desktop.results(user, batch, key(), "\"0\"");
+          var after = observed.get();
+          assertEquals("failed", after.path("lastRun").path("status").asString());
+          assertEquals("2.0.0", after.path("lastRun").path("version").asString());
+          assertEquals("applied", after.path("state").asString());
+          assertEquals("1.0.0", after.path("version").asString());
+          assertEquals(original.path("updatedAt"), after.path("updatedAt"));
+          desktop.remove(admin, uuid(created, "id"), key(), "\"1\"");
+          var acl = catalog.installAccess();
+          var restricted =
+              JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          restricted.putArray("groupIds");
+          restricted.putArray("memberIds");
+          acl.put(admin, first.pkg, restricted, key(), etag(acl.policy(admin, first.pkg)));
+          var other = UUID.randomUUID();
+          desktops.add(other.toString());
+          var applicant =
+              catalogPrincipal(GENERAL, TokenContext.DEVICE, other, Set.of(ResourceAccess.READ));
+          var manual =
+              env.deepCopy()
+                  .put("clientId", other.toString())
+                  .put("dshVersion", "1.8.0")
+                  .put("supportsAutoInstall", false);
+          manual.putArray("packageIds").add(first.pkg.toString());
+          var target = desktop.plan(applicant, manual, key(), "\"0\"").path("items").get(0);
+          assertEquals("approval_required", target.path("status").asString());
+          assertEquals("requestable", target.path("approvalState").asString());
+          assertEquals(first.version.toString(), target.path("approvalVersionId").asString());
+          assertFalse(target.has("identity") || target.has("planId") || target.has("manifest"));
+          var application =
+              acl.request(
+                  applicant,
+                  first.pkg,
+                  JSON.createObjectNode()
+                      .put("reason", "use")
+                      .put("versionId", target.path("approvalVersionId").asString()),
+                  key());
+          assertEquals(first.version.toString(), application.path("versionId").asString());
+          assertEquals(
+              "pending",
+              desktop
+                  .plan(applicant, manual, key(), "\"0\"")
+                  .path("items")
+                  .get(0)
+                  .path("approvalState")
+                  .asString());
+          return null;
+        });
+  }
+
+  @Test
   void desktopRulesRequireActiveDesktopAndResolvePerDevice() {
     TenantContext.run(
         TENANT,

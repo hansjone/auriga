@@ -631,7 +631,8 @@ public final class CatalogDelivery {
               body,
               "member")) throw CatalogStatePolicy.conflict();
           String state = body.path("state").asString();
-          if (Set.of("applied", "disabled", "removed").contains(state)
+          boolean observed = Set.of("applied", "disabled", "removed").contains(state);
+          if (observed
               && (pluginObservation
                   ? doc.path("generation").asLong() != body.path("observedGeneration").asLong()
                   : !CatalogStatePolicy.acknowledged(
@@ -644,7 +645,7 @@ public final class CatalogDelivery {
           report.put("reportSource", "member");
           doc.set("report", report);
           doc.put("state", state);
-          if (Set.of("applied", "disabled", "removed").contains(state))
+          if (observed)
             db.update(
                 "UPDATE resource.catalog_installation SET market_installed=:installed"
                     + " WHERE tenant_id=:tenant AND owner_id=:owner AND client_id=:client AND package_id=:pkg",
@@ -661,7 +662,9 @@ public final class CatalogDelivery {
               installation(r, c, uuid(body.path("identity"), "packageId")),
               doc,
               counter(body, "installationRevision"));
-          if (pluginObservation)
+          // Preparation errors and pending restarts describe the target, not what DSH
+          // actually has installed. Only confirmed native reports advance this snapshot.
+          if (pluginObservation && observed && r.desktop())
             db.update(
                 "UPDATE resource.catalog_installation SET desktop_reported_at=:now, desktop_observation=CAST(:observation AS jsonb) WHERE tenant_id=:tenant AND owner_id=:o AND client_id=:c AND package_id=:p",
                 db.args(
