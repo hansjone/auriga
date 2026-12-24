@@ -10,6 +10,10 @@ import { catalogApi, catalogIdentity } from './catalog-api.js';
 import { desktopPlan } from './desktop-distribution.js';
 import { catalogHost } from './catalog-host.js';
 import { resourceHost } from './host.js';
+import {
+  validPluginVersion,
+  validOverwriteSourceId,
+} from './plugin-version.js';
 import { createPrivateSkills } from './private-skills.js';
 import { exact, refuse, uuid } from './trust.js';
 import { parseStrictJson, canonicalize } from './json.js';
@@ -465,6 +469,7 @@ export function catalogRoutes(options) {
           delete row.upgradeAvailable;
           delete row.upgradeFromVersion;
           delete row.upgradeOverwriteConfirm;
+          delete row.overwriteSourceId;
         }
         // Restricted market summaries do not grant access to version metadata.
         const eligible = Array.isArray(value.items)
@@ -663,8 +668,11 @@ export function catalogRoutes(options) {
           ]) ||
           (input.action === 'install' &&
             input.upgrade === true &&
-            (input.overwriteConfirmed === undefined ||
-              input.overwriteConfirmed === true) &&
+            (input.overwriteFromVersion === undefined ||
+              validPluginVersion(input.overwriteFromVersion)) &&
+            (input.overwriteSourceId === undefined ||
+              (input.overwriteFromVersion !== undefined &&
+                validOverwriteSourceId(input.overwriteSourceId))) &&
             exact(input, [
               'packageId',
               'versionId',
@@ -672,8 +680,11 @@ export function catalogRoutes(options) {
               'revision',
               'key',
               'upgrade',
-              ...(input.overwriteConfirmed === true
-                ? ['overwriteConfirmed']
+              ...(input.overwriteFromVersion !== undefined
+                ? ['overwriteFromVersion']
+                : []),
+              ...(input.overwriteSourceId !== undefined
+                ? ['overwriteSourceId']
                 : []),
             ])))
       ) {

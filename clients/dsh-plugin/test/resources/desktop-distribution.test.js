@@ -662,6 +662,8 @@ test('desktop plan skips uninstalled packages and never turns a same-name extern
   const [manual] = await external.panelPlan(true);
   assert.equal(manual.upgradeAvailable, true);
   assert.equal(manual.upgradeOverwriteConfirm, true);
+  assert.match(manual.overwriteSourceId, /^[a-f0-9]{64}$/);
+  assert.equal(manual.localObservation.sourceId, undefined);
   assert.equal(manual.upgradeFromVersion, '0.7.0');
   assert.equal(
     external.f.requests.some(({ path }) =>

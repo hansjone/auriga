@@ -34,7 +34,12 @@ import {
   sameMarketTarballSource,
 } from './host.js';
 import { inventoryTtl } from './local-inventory.js';
-import { higherPluginVersion, marketPluginName } from './plugin-version.js';
+import {
+  higherPluginVersion,
+  marketPluginName,
+  validPluginVersion,
+  validOverwriteSourceId,
+} from './plugin-version.js';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { desktopSkills, sha } from './desktop-skills.js';
@@ -773,7 +778,7 @@ export function catalogService(options) {
         /* Unknown is not proof of absence, including lost cloud access. */
       }
       guard();
-      const { source, owned, ...observation } = actual;
+      const { source, sourceId: _sourceId, owned, ...observation } = actual;
       row.pluginObservation = observation;
       if (row.pluginFailure || row.nativeRestartRequired) continue;
       if (
@@ -1054,6 +1059,7 @@ export function catalogService(options) {
       refuse('resource.state_conflict');
     const source = marketTarballSource(actual?.source);
     const base = {
+      sourceId: actual.sourceId,
       version: actual.version,
       enabled: actual.enabled,
       active: actual.active === true,
@@ -1329,7 +1335,8 @@ export function catalogService(options) {
               fresh.version !== upgrade.prior.version ||
               fresh.enabled !== upgrade.prior.enabled ||
               Boolean(fresh.overwrite) !== Boolean(upgrade.prior.overwrite) ||
-              fresh.source !== upgrade.prior.source
+              fresh.source !== upgrade.prior.source ||
+              fresh.sourceId !== upgrade.prior.sourceId
             )
               refuse('resource.state_conflict');
           }
@@ -1683,9 +1690,15 @@ export function catalogService(options) {
         if (
           !initial ||
           !actual ||
-          ['state', 'installed', 'version', 'owned', 'source', 'enabled'].some(
-            (key) => initial[key] !== actual[key],
-          )
+          [
+            'state',
+            'installed',
+            'version',
+            'owned',
+            'source',
+            'sourceId',
+            'enabled',
+          ].some((key) => initial[key] !== actual[key])
         )
           return 'skipped';
         const missing =
@@ -1932,6 +1945,7 @@ export function catalogService(options) {
         for (const row of rows) {
           row.upgradeAvailable = false;
           row.upgradeOverwriteConfirm = false;
+          delete row.overwriteSourceId;
           delete row.upgradeFromVersion;
           delete row.localObservation;
           delete row.packageName;
@@ -2081,8 +2095,11 @@ export function catalogService(options) {
           row.packageName = name;
           row.upgradeAvailable = true;
           row.upgradeFromVersion = old.version;
-          if (old.overwrite) row.upgradeOverwriteConfirm = true;
-          else if (!planned) delete row.upgradeOverwriteConfirm;
+          delete row.overwriteSourceId;
+          if (old.overwrite) {
+            row.upgradeOverwriteConfirm = true;
+            if (old.sourceId) row.overwriteSourceId = old.sourceId;
+          } else if (!planned) delete row.upgradeOverwriteConfirm;
           row.localObservation = {
             state: 'installed',
             installed: true,
@@ -2375,7 +2392,7 @@ export function catalogService(options) {
         throw error;
       }
     },
-    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string,upgrade?:true,overwriteConfirmed?:true}} input @param {boolean} [deferPlugin] */
+    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string,upgrade?:true,overwriteFromVersion?:string,overwriteSourceId?:string}} input @param {boolean} [deferPlugin] */
     apply(input, deferPlugin = false) {
       return serial(async () => {
         fastFollow = true;
@@ -2387,8 +2404,12 @@ export function catalogService(options) {
           !['install', 'enable', 'disable', 'remove'].includes(input.action) ||
           (input.upgrade !== undefined &&
             (input.upgrade !== true || input.action !== 'install')) ||
-          (input.overwriteConfirmed !== undefined &&
-            (input.upgrade !== true || input.overwriteConfirmed !== true)) ||
+          (input.overwriteFromVersion !== undefined &&
+            (input.upgrade !== true ||
+              !validPluginVersion(input.overwriteFromVersion))) ||
+          (input.overwriteSourceId !== undefined &&
+            (input.overwriteFromVersion === undefined ||
+              !validOverwriteSourceId(input.overwriteSourceId))) ||
           !Number.isSafeInteger(input.revision) ||
           input.revision < 0 ||
           !/^[A-Za-z0-9_-]{1,64}$/.test(input.key)
@@ -2548,6 +2569,8 @@ export function catalogService(options) {
               await options.pluginHost.observe(name, true),
             )
           ) {
+            if (input.overwriteFromVersion !== undefined)
+              refuse('resource.state_conflict');
             const row = (await api.list()).find(
               (r) =>
                 desiredState(r.resource) === 'ENABLED' &&
@@ -2578,7 +2601,13 @@ export function catalogService(options) {
               receipt ??
                 readLegacyPluginReceipt(receiptOptions(input.packageId)),
             );
-            if (prior.overwrite && input.overwriteConfirmed !== true)
+            // Consent refers to the exact installed version shown by the panel,
+            // including build metadata. Never upgrade a newer local copy on stale consent.
+            if (
+              (prior.overwrite || input.overwriteFromVersion !== undefined) &&
+              (prior.version !== input.overwriteFromVersion ||
+                prior.sourceId !== input.overwriteSourceId)
+            )
               refuse('resource.state_conflict');
             upgrade = { name, version: identity.version, prior };
           } else {

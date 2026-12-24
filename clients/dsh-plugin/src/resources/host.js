@@ -55,7 +55,7 @@ export function sameMarketTarballSource(a, b) {
   const source = marketTarballSource(a);
   return source !== undefined && source === marketTarballSource(b);
 }
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { refuse } from './trust.js';
 import { nativePluginFailure } from './diagnostics.js';
 import { inventoryReader } from './local-inventory.js';
@@ -83,6 +83,16 @@ function packageNameFromModule(moduleName) {
 /** Writes are limited to explicit installs and the authenticated desktop launch plan. */
 /** @param {any} ctx */
 export function resourceHost(ctx) {
+  // Compare opaque source fingerprints within this host instance only.
+  // They confer no market ownership and never contain the spec or credentials.
+  const sourceKey = randomBytes(32);
+  /** @param {string} name @param {unknown} source */
+  function sourceId(name, source) {
+    if (typeof source !== 'string' || !source.trim()) return undefined;
+    return createHmac('sha256', sourceKey)
+      .update(JSON.stringify([name, source]))
+      .digest('hex');
+  }
   function manager() {
     const host = ctx?.get?.('pluginManager') ?? ctx?.pluginManager;
     if (!host || typeof host.listBundles !== 'function')
@@ -127,7 +137,7 @@ export function resourceHost(ctx) {
       entriesByName.get(name).push(entry);
     }
     /** @param {string} name @param {boolean} [authority]
-     * @returns {{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string}} */
+     * @returns {{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string,sourceId?:string}} */
     function observation(name, authority = false) {
       const row = byName.get(name);
       if (row === null) return { state: 'unknown' };
@@ -179,6 +189,7 @@ export function resourceHost(ctx) {
             row.removable === true &&
             !row.error,
           source: marketTarballSource(row.source),
+          sourceId: sourceId(name, row.source),
         }),
       };
     }
@@ -265,7 +276,7 @@ export function resourceHost(ctx) {
       return (await reader.read(refresh)).resources;
     },
     /** @param {string} name @param {boolean} [authority]
-     * @returns {Promise<{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string}>} */
+     * @returns {Promise<{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string,sourceId?:string}>} */
     async observe(name, authority = false) {
       try {
         const { byName, lookup } = await readSnapshot();
@@ -331,7 +342,7 @@ export function resourceHost(ctx) {
       }
     },
     /** @param {string} file @param {string} name @param {(phase:string,attempt?:{index:number,total:number})=>void} [progress]
-     * @param {{version:string,prior?:{version:string,source?:string,enabled:boolean,overwrite?:boolean},check:()=>void}} [selection] */
+     * @param {{version:string,prior?:{version:string,source?:string,sourceId?:string,enabled:boolean,overwrite?:boolean},check:()=>void}} [selection] */
     async install(file, name, progress, selection) {
       if (
         !marketPluginName(name) ||
@@ -356,7 +367,8 @@ export function resourceHost(ctx) {
             actual.enabled !== prior.enabled ||
             !higherPluginVersion(selection?.version, actual.version) ||
             (!prior.overwrite && !actual.source) ||
-            actual.source !== prior.source
+            actual.source !== prior.source ||
+            actual.sourceId !== prior.sourceId
           : actual.state !== 'not_installed'
       )
         refuse('resource.state_conflict');
