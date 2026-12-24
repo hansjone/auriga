@@ -8205,6 +8205,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
         }
       },
       "required": [
@@ -8318,6 +8322,10 @@
         "expiresAt": {
           "type": "string",
           "format": "date-time"
+        },
+        "versionId": {
+          "type": "string",
+          "format": "uuid"
         }
       },
       "required": [
@@ -8501,7 +8509,8 @@
             "incompatible",
             "blocked",
             "conflict",
-            "opted_out"
+            "opted_out",
+            "approval_required"
           ]
         },
         "installationRevision": {
@@ -8520,6 +8529,10 @@
           "maximum": 9007199254740991
         },
         "planId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "approvalVersionId": {
           "type": "string",
           "format": "uuid"
         }
@@ -8570,6 +8583,161 @@
         },
         "body": {
           "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopPlanResult"
+        }
+      },
+      "required": [
+        "statusCode",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopResultsInput": {
+      "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsInput"
+    },
+    "ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsInput": {
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "runId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "packageId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "applied",
+                  "failed",
+                  "skipped",
+                  "incompatible",
+                  "conflict",
+                  "blocked",
+                  "opted_out",
+                  "unknown"
+                ]
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            },
+            "required": [
+              "packageId",
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "clientId",
+        "runId",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthInput_UnifiedDesktopResults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "idempotency-key": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "if-match": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "idempotency-key",
+            "if-match"
+          ]
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopResultsInput"
+        }
+      },
+      "required": [
+        "headers",
+        "body"
+      ]
+    },
+    "ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopResultsReceipt": {
+      "$ref": "#/$defs/ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsReceipt"
+    },
+    "ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsReceipt": {
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "boolean",
+          "enum": [
+            true
+          ]
+        }
+      },
+      "required": [
+        "accepted"
+      ],
+      "additionalProperties": false
+    },
+    "ShellAuthOutput_UnifiedDesktopResults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statusCode": {
+          "type": "integer",
+          "minimum": 200,
+          "maximum": 299
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "etag": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-type": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-length": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "content-range": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "retry-after": {
+              "type": "string",
+              "maxLength": 1024
+            }
+          },
+          "required": []
+        },
+        "body": {
+          "$ref": "#/$defs/ShellAuthopenapi_resource_yaml_components_schemas_UnifiedDesktopResultsReceipt"
         }
       },
       "required": [
@@ -12873,6 +13041,23 @@
               "additionalProperties": false,
               "properties": {
                 "operation": {
+                  "const": "UnifiedDesktopResults",
+                  "type": "string"
+                },
+                "input": {
+                  "$ref": "#/$defs/ShellAuthInput_UnifiedDesktopResults"
+                }
+              },
+              "required": [
+                "operation",
+                "input"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
                   "const": "listOwnAiUsage",
                   "type": "string"
                 },
@@ -14575,6 +14760,28 @@
             },
             "operation": {
               "type": "string",
+              "const": "UnifiedDesktopResults"
+            },
+            "output": {
+              "$ref": "#/$defs/ShellAuthOutput_UnifiedDesktopResults"
+            }
+          },
+          "required": [
+            "requestId",
+            "operation",
+            "output"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "operation": {
+              "type": "string",
               "const": "listOwnAiUsage"
             },
             "output": {
@@ -15353,6 +15560,7 @@
                 "UnifiedGovernanceExecuteCleanup",
                 "UnifiedRequestCatalogInstallAccess",
                 "UnifiedDesktopPlan",
+                "UnifiedDesktopResults",
                 "listOwnAiUsage",
                 "listAiModels",
                 "createAiChatCompletion",

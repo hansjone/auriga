@@ -1178,6 +1178,30 @@
       "scope": "auriga.connect"
     },
     {
+      "operation": "UnifiedDesktopResults",
+      "method": "post",
+      "route": "/api/resource/v1/catalog/member/desktop-results",
+      "source": "openapi/resource.yaml",
+      "permission": "resource.packages.read",
+      "audience": "auriga",
+      "stream": false,
+      "requestHeaders": [
+        "idempotency-key",
+        "if-match"
+      ],
+      "responseHeaders": [
+        "etag",
+        "content-type",
+        "content-length",
+        "content-range",
+        "retry-after"
+      ],
+      "retry": "explicit_idempotency_only",
+      "input": "ShellAuthInput_UnifiedDesktopResults",
+      "output": "ShellAuthOutput_UnifiedDesktopResults",
+      "scope": "auriga.connect"
+    },
+    {
       "operation": "listOwnAiUsage",
       "method": "get",
       "route": "/api/ai/v1/me/usage",

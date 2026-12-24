@@ -383,7 +383,7 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
       }
     }
   }
-  assert.equal(count, 127);
+  assert.equal(count, 128);
   for (const id of [
     'requestResourceDistribution',
     'getResourceDistribution',

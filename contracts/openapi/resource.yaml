@@ -16576,6 +16576,197 @@
         "x-admin-only": true,
         "x-step-up-max-age-seconds": 600
       }
+    },
+    "/api/resource/v1/catalog/member/desktop-results": {
+      "post": {
+        "operationId": "UnifiedDesktopResults",
+        "tags": [
+          "Resource"
+        ],
+        "description": "Report the authenticated desktop launch results separately from subsequent user actions. Use If-Match \"0\" and a new key per batch.",
+        "x-permission": "resource.packages.read",
+        "x-error-codes": [
+          "common.unauthenticated",
+          "common.forbidden",
+          "common.validation_failed",
+          "common.not_found",
+          "common.conflict",
+          "common.precondition_failed",
+          "common.rate_limited",
+          "common.unavailable",
+          "common.internal",
+          "resource.installation_required",
+          "resource.distribution_locked"
+        ],
+        "x-events": [],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "Required idempotency key bound to the complete request fingerprint."
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "description": "Current resource ETag; initial creation uses \"0\". Stale or absent preconditions reject the mutation.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Resolve desktop assignments for the authenticated device or request manual candidates by packageIds. Use If-Match \"0\" and a new key. The resolution alone does not grant installation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnifiedDesktopResultsReceipt"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "description": "Current revision ETag for the next conditional request.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "common.validation_failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "common.unauthenticated",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "common.forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "common.not_found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "common.conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "common.precondition_failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "common.rate_limited",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "common.internal",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "common.unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "未知失败使用脱敏common.internal；具体错误与HTTP/gRPC映射见catalog/m3.json。",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "./common.yaml#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-auriga-contract-stage": "frozen",
+        "x-authorization": {
+          "tenant": "authenticated",
+          "visibility": "package-version",
+          "resolveKind": true,
+          "allowedKinds": [
+            "plugin",
+            "skill",
+            "tool"
+          ],
+          "locatorGrantsAccess": false,
+          "checkEveryRead": true
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnifiedDesktopResultsInput"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -19703,6 +19894,10 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -19750,6 +19945,10 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -19813,6 +20012,12 @@
       },
       "UnifiedDesktopPreviewResult": {
         "$ref": "../resource/unified.schema.json#/$defs/UnifiedDesktopPreviewResult"
+      },
+      "UnifiedDesktopResultsInput": {
+        "$ref": "../resource/unified.schema.json#/$defs/UnifiedDesktopResultsInput"
+      },
+      "UnifiedDesktopResultsReceipt": {
+        "$ref": "../resource/unified.schema.json#/$defs/UnifiedDesktopResultsReceipt"
       }
     }
   }
