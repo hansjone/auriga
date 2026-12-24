@@ -83,7 +83,7 @@ test('catalog mutations require native admission, runtime admission, same-origin
   await native(request(input), rejected);
   assert.equal(rejected.status, 401);
 });
-test('overwrite confirmation is accepted only as a true flag on an explicit upgrade', async (t) => {
+test('overwrite confirmation requires exact semver on an explicit upgrade', async (t) => {
   const f = catalogFixture(t);
   const calls = [];
   const route = catalogRoutes({
@@ -102,12 +102,19 @@ test('overwrite confirmation is accepted only as a true flag on an explicit upgr
     revision: 1,
     key: 'upgrade',
     upgrade: true,
-    overwriteConfirmed: true,
+    overwriteFromVersion: '1.2.0-rc.1+build',
+    overwriteSourceId: 'f'.repeat(64),
   };
   for (const override of [
     { upgrade: undefined },
-    { overwriteConfirmed: false },
-    { overwriteConfirmed: 'true' },
+    { overwriteFromVersion: undefined, overwriteConfirmed: true },
+    { overwriteFromVersion: undefined },
+    { overwriteSourceId: 'not-valid' },
+    { overwriteFromVersion: true },
+    { overwriteFromVersion: '1.2' },
+    { overwriteFromVersion: '01.2.3' },
+    { overwriteFromVersion: '1.2.3-01' },
+    { overwriteFromVersion: '1.2.3 ' },
     { action: 'remove' },
   ]) {
     const res = response();

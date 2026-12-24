@@ -12,6 +12,20 @@ function parse(value) {
   return { core: match.slice(1, 4), pre };
 }
 
+/** @param {unknown} value @returns {value is string} */
+export function validPluginVersion(value) {
+  return parse(value) !== undefined;
+}
+
+/** @param {unknown} value @returns {value is string} */
+export function validOverwriteSourceId(value) {
+  return (
+    typeof value === 'string' &&
+    value.length === 64 &&
+    /^[0-9a-f]+$/.test(value)
+  );
+}
+
 /** @param {string} a @param {string} b */
 const numberOrder = (a, b) =>
   a.length - b.length || (a > b ? 1 : a < b ? -1 : 0);
