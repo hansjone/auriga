@@ -934,19 +934,28 @@ test('cloud waits quietly for a grant, then reports a real 503', async (t) => {
   const logs = [];
   let attempts = 0;
   let pending = true;
+  let authorized = false;
   const lifecycle = createNetworkLifecycle({
     directory: 'unused',
     ctx: { logger: { warn: (line) => logs.push(line) } },
     getAccess: async () => '',
     authorizeLocal: async () => false,
     backoff: { baseMs: 5, maxMs: 10 },
+    async open() {
+      return {
+        status: { connected: false, state: 'starting' },
+        async start() {},
+        async close() {},
+      };
+    },
     defaultProvider: {
       kind: 'device-connection',
       async prepare() {
         attempts++;
+        if (authorized) return {};
         throw Object.assign(new Error('private socket'), {
           status: 503,
-          grantPending: pending,
+          code: pending ? 'cloud.grant_pending' : 'common.unavailable',
         });
       },
     },
@@ -966,4 +975,9 @@ test('cloud waits quietly for a grant, then reports a real 503', async (t) => {
   await until(() => lifecycle.status.cloudIssue === 'configuration');
   assert.equal(logs.length, 1);
   assert.doesNotMatch(JSON.stringify(logs), /private socket/);
+  pending = true;
+  await until(() => lifecycle.status.cloudIssue === 'grant_pending');
+  authorized = true;
+  await until(() => lifecycle.status.state === 'starting');
+  assert.equal(lifecycle.status.cloudIssue, undefined);
 });

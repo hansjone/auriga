@@ -130,6 +130,7 @@ export function createNetworkLifecycle(options) {
           signal: abort.signal,
         });
         let failure = diagnostics.scope('identity_prepare');
+        let preparing = false;
         let candidate;
         // Provider resources belong to this one attempt, including failures
         // after opening the shell stream but before a runtime is installed.
@@ -150,6 +151,7 @@ export function createNetworkLifecycle(options) {
         try {
           const accessToken = await options.getAccess();
           if (!valid()) return;
+          preparing = true;
           const prepared = await currentProvider.prepare({
             accessToken,
             signal: attemptController.signal,
@@ -159,6 +161,7 @@ export function createNetworkLifecycle(options) {
               : {}),
           });
           if (!valid()) return;
+          preparing = false;
           if (cloudIssue === 'grant_pending') cloudIssue = '';
           const input = {
             diagnostics,
@@ -243,7 +246,9 @@ export function createNetworkLifecycle(options) {
           const waiting =
             cloud &&
             currentProvider.kind === 'device-connection' &&
-            cause?.grantPending === true;
+            preparing &&
+            cause?.status === 503 &&
+            cause.code === 'cloud.grant_pending';
           if (waiting) {
             if (cloudIssue !== 'grant_pending')
               logEvent('INFO', 'Cloud network waiting for access grant', {});
