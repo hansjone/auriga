@@ -252,11 +252,6 @@ test(
     const registry = `HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${registryKey}`;
     const shellEnv = {
       ...process.env,
-      TEST_LINKS: JSON.stringify(shortcuts),
-      TEST_TARGET: target,
-      TEST_UNINSTALL: uninstall,
-      TEST_FOREIGN: process.execPath,
-      TEST_ICON: oldIcon,
       TEST_REGISTRY: registry,
       TEST_ROOT: root,
     };
@@ -264,6 +259,7 @@ test(
       spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
         encoding: 'utf8',
         windowsHide: true,
+        timeout: 10000,
         env: shellEnv,
       });
     t.after(() =>
@@ -271,12 +267,26 @@ test(
         'Remove-Item -LiteralPath $env:TEST_REGISTRY -Recurse -Force -ErrorAction SilentlyContinue',
       ),
     );
-    const setup = runShell(`$shell = New-Object -ComObject WScript.Shell
-$links = $env:TEST_LINKS | ConvertFrom-Json
-$targets = @($env:TEST_TARGET, $env:TEST_TARGET, $env:TEST_UNINSTALL, $env:TEST_FOREIGN)
-for ($i = 0; $i -lt $links.Count; $i++) {
-  $link = $shell.CreateShortcut($links[$i]); $link.TargetPath = $targets[$i]; $link.IconLocation = $env:TEST_ICON + ',0'; $link.Save()
-}
+    const helper = compileHelper(join(base, 'auriga-win-helper.exe'));
+    const runHelper = (args) =>
+      spawnSync(helper, args, {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10000,
+      });
+    const targets = [target, target, uninstall, process.execPath];
+    for (const [index, link] of shortcuts.entries()) {
+      const created = runHelper([
+        'shortcut-save',
+        link,
+        targets[index],
+        root,
+        'Fixture',
+        oldIcon,
+      ]);
+      assert.equal(created.status, 0, created.stderr || String(created.error));
+    }
+    const setup = runShell(`$ErrorActionPreference = 'Stop'
 New-Item -Path $env:TEST_REGISTRY -Force | Out-Null
 Set-ItemProperty -LiteralPath $env:TEST_REGISTRY -Name InstallLocation -Value $env:TEST_ROOT`);
     assert.equal(setup.status, 0, setup.stderr);
@@ -334,11 +344,15 @@ if (command === 'status') {
     assert.match(launchLine, /--stdin-control -- --no-open --port 12721/);
     const launcherPid = Number(launchLine.split(' ')[1]);
     await until(() => {
-      const checked = runShell(
-        '$shell = New-Object -ComObject WScript.Shell; foreach ($path in ($env:TEST_LINKS | ConvertFrom-Json)) { $shell.CreateShortcut($path).IconLocation }',
-      );
-      assert.equal(checked.status, 0, checked.stderr);
-      const locations = checked.stdout.trim().split(/\r?\n/);
+      const locations = shortcuts.map((path) => {
+        const checked = runHelper(['shortcut-get-icon', path]);
+        assert.equal(
+          checked.status,
+          0,
+          checked.stderr || String(checked.error),
+        );
+        return checked.stdout.trim();
+      });
       assert.equal(
         locations[3],
         `${oldIcon},0`,

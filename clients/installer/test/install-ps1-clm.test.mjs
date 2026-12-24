@@ -161,24 +161,19 @@ exit $LASTEXITCODE
           : `auriga-icon-${createHash('sha256').update(bytes).digest('hex')}.ico`,
       );
       assert.deepEqual(readFileSync(icon), bytes);
-      const inspected = spawnSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-Command',
-          '$shell = New-Object -ComObject WScript.Shell; foreach ($path in ($env:TEST_LINKS | ConvertFrom-Json)) { $shell.CreateShortcut($path).IconLocation }',
-        ],
-        {
+      for (const path of links) {
+        const inspected = spawnSync(helper, ['shortcut-get-icon', path], {
           encoding: 'utf8',
           windowsHide: true,
-          env: { ...process.env, TEST_LINKS: JSON.stringify(links) },
-        },
-      );
-      assert.equal(inspected.status, 0, inspected.stderr);
-      assert.deepEqual(
-        inspected.stdout.trim().split(/\r?\n/),
-        links.map(() => `${icon},0`),
-      );
+          timeout: 10000,
+        });
+        assert.equal(
+          inspected.status,
+          0,
+          inspected.stderr || String(inspected.error),
+        );
+        assert.equal(inspected.stdout.trim(), `${icon},0`);
+      }
       return icon;
     };
     const oldIcon = checkIcons();

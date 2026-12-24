@@ -96,15 +96,31 @@ namespace Auriga.Windows
                 var file = (IPersistFile)link;
                 file.Load(path, 0);
                 if (!String.Equals(PathFrom(link), expectedTarget, StringComparison.OrdinalIgnoreCase)) return;
-                var currentIcon = new StringBuilder(32768);
-                int index;
-                link.GetIconLocation(currentIcon, currentIcon.Capacity, out index);
-                if (index == 0 && String.Equals(currentIcon.ToString(), icon, StringComparison.OrdinalIgnoreCase)) return;
+                if (String.Equals(IconFrom(link), icon + ",0", StringComparison.OrdinalIgnoreCase)) return;
                 link.SetIconLocation(icon, 0);
                 file.Save(path, true);
                 SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
             }
             finally { Marshal.FinalReleaseComObject(link); }
+        }
+
+        public static string GetIcon(string path)
+        {
+            var link = (IShellLinkW)new ShellLink();
+            try
+            {
+                ((IPersistFile)link).Load(path, 0);
+                return IconFrom(link);
+            }
+            finally { Marshal.FinalReleaseComObject(link); }
+        }
+
+        static string IconFrom(IShellLinkW link)
+        {
+            var icon = new StringBuilder(32768);
+            int index;
+            link.GetIconLocation(icon, icon.Capacity, out index);
+            return icon.ToString() + "," + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         static string PathFrom(IShellLinkW link)
