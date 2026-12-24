@@ -70,6 +70,7 @@ class CatalogWorkflowTest {
   ResourceAccess access;
   private final Set<String> desktops = new HashSet<>();
   private final Set<UUID> withoutRead = new HashSet<>();
+  private final Set<UUID> ordinaryAuthors = new HashSet<>();
   // Legacy delivery tests model trusted cloud traffic unless the case explicitly exercises a
   // portal.
   private java.util.function.Predicate<UUID> cloudBinding = client -> client != null;
@@ -160,7 +161,8 @@ class CatalogWorkflowTest {
                         .setStatus(MemberStatus.MEMBER_STATUS_ACTIVE);
                 for (String p : PERMS)
                   if ((!p.equals(CatalogReviewPolicy.permission()) || security.contains(a))
-                      && (!p.equals(ResourceAccess.READ) || !withoutRead.contains(a)))
+                      && (!p.equals(ResourceAccess.READ) || !withoutRead.contains(a))
+                      && (!ordinaryAuthors.contains(a) || !p.startsWith("resource.versions.")))
                     b.addPermissions(p);
                 return b.build();
               }
@@ -189,7 +191,8 @@ class CatalogWorkflowTest {
               public boolean allowed(
                   UUID tenant, String account, String device, String permission) {
                 return tenant.equals(TENANT)
-                    && (account.equals(GENERAL.toString()) || account.equals(AUTHOR.toString()))
+                    && (account.equals(GENERAL.toString()) || account.equals(AUTHOR.toString())
+                        || account.equals(PUBLISHER.toString()))
                     && desktops.contains(device)
                     && permission.equals(ResourceAccess.READ);
               }
@@ -476,18 +479,32 @@ class CatalogWorkflowTest {
         });
   }
 
+  private AurigaPrincipal activeDesktop(UUID account) {
+    var client = UUID.randomUUID();
+    desktops.add(client.toString());
+    return catalogPrincipal(account, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+  }
+
   @Test
   void desktopReviewerSeesOtherAuthorsWithinExistingGroupScope() throws Exception {
     TenantContext.call(
         TENANT,
         () -> {
-          var u = upload(false);
-          var reviewId = uuid(submit(u), "reviewId");
-          var client = UUID.randomUUID();
-          desktops.add(client.toString());
-          var reviewer =
-              catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+          var author = activeDesktop(AUTHOR);
+          var reviewer = activeDesktop(GENERAL);
+          var publisher = activeDesktop(PUBLISHER);
+          var u = upload(author, false, "skill");
+          ordinaryAuthors.add(GENERAL);
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(reviewer, u.pkg, u.version, false));
+          assertError(
+              CommonErrors.FORBIDDEN, () -> catalog.governanceVersion(reviewer, u.pkg, u.version));
+          ordinaryAuthors.remove(GENERAL);
+          var reviewId =
+              uuid(catalog.submit(author, u.pkg, u.version, reason(), key(), etag(u.value)), "reviewId");
           var group = UUID.randomUUID();
+          groups.put(AUTHOR, Set.of(group));
+          groups.put(PUBLISHER, Set.of(group));
           tx.write(
               () ->
                   db.update(
@@ -504,21 +521,96 @@ class CatalogWorkflowTest {
           assertError(
               CommonErrors.NOT_FOUND, () -> catalog.detail(reviewer, u.pkg, u.version, false));
           var version = pending.path("version");
-          var approved =
-              catalog.decide(
-                  reviewer,
-                  reviewId,
-                  JSON.createObjectNode()
-                      .put("decision", "approve")
-                      .put("reason", "checked")
-                      .put("role", "general")
-                      .put("versionRevision", version.path("revision").asLong())
-                      .put("digest", version.path("digest").asString()),
-                  key(),
-                  etag(pending));
+          var decision =
+              JSON.createObjectNode()
+                  .put("decision", "approve")
+                  .put("reason", "checked")
+                  .put("role", "general")
+                  .put("versionRevision", version.path("revision").asLong())
+                  .put("digest", version.path("digest").asString());
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () -> catalog.decide(author, reviewId, decision, key(), etag(pending)));
+          var approved = catalog.decide(reviewer, reviewId, decision, key(), etag(pending));
           assertEquals("approved", approved.path("status").asString());
+          String revision = etag(approved.path("version"));
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () -> catalog.publish(author, u.pkg, u.version, reason(), key(), revision));
+          var published = catalog.publish(publisher, u.pkg, u.version, reason(), key(), revision);
+          assertEquals("published", published.path("state").asString());
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(reviewer, u.pkg, u.version, null, false));
           groups.remove(GENERAL);
           assertError(CommonErrors.NOT_FOUND, () -> catalog.reviewDetail(reviewer, reviewId));
+          return null;
+        });
+  }
+
+  @Test
+  void inheritedGroupStillRequiresReadAfterUnrelatedPolicyEdits() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "plugin");
+          approvePublish(u);
+          var manager = actor(PUBLISHER);
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var user = catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of());
+          var group = UUID.randomUUID();
+          knownGroups.add(group);
+          groups.put(GENERAL, Set.of(group));
+          externalMembers.add(GENERAL);
+          withoutRead.add(GENERAL);
+          var acl = catalog.installAccess();
+          assertFalse(acl.policy(manager, u.pkg).path("requiresRead").asBoolean(true));
+          tx.write(
+              () ->
+                  db.update(
+                      """
+                      UPDATE resource.catalog_package SET install_scope='selected',
+                        install_groups=ARRAY[CAST(:g AS uuid)],install_requestable=false,
+                        install_requires_read=true,install_revision=4 WHERE tenant_id=:tenant AND id=:p
+                      """,
+                      db.args("p", u.pkg, "g", group)));
+          var edit = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          edit.putArray("groupIds").add(group.toString());
+          var members = edit.putArray("memberIds");
+          java.util.function.Supplier<JsonNode> save =
+              () -> acl.put(manager, u.pkg, edit, key(), etag(acl.policy(manager, u.pkg)));
+          Runnable denied =
+              () -> {
+                assertTrue(acl.policy(manager, u.pkg).path("requiresRead").asBoolean());
+                assertError(
+                    CommonErrors.NOT_FOUND,
+                    () -> catalog.detail(user, u.pkg, u.version, false));
+                assertError(
+                    CommonErrors.NOT_FOUND,
+                    () -> catalog.download(user, u.pkg, u.version, null, false));
+              };
+          denied.run();
+          save.get();
+          denied.run();
+          members.add(AUTHOR.toString());
+          save.get();
+          denied.run();
+          members.removeAll();
+          save.get();
+          denied.run();
+          edit.put("requestable", false);
+          save.get();
+          denied.run();
+          members.add(GENERAL.toString());
+          save.get();
+          assertNotNull(catalog.detail(user, u.pkg, u.version, false));
+          members.removeAll();
+          save.get();
+          denied.run();
+          withoutRead.remove(GENERAL);
+          var reader = catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+          assertNotNull(catalog.detail(reader, u.pkg, u.version, false));
           return null;
         });
   }
@@ -543,7 +635,7 @@ class CatalogWorkflowTest {
           tx.write(
               () ->
                   db.update(
-                      "UPDATE resource.catalog_package SET install_scope='tenant',install_requestable=false WHERE tenant_id=:tenant AND id=:p",
+                      "UPDATE resource.catalog_package SET install_scope='tenant',install_requestable=false,install_requires_read=true WHERE tenant_id=:tenant AND id=:p",
                       db.args("p", legacy.pkg)));
           assertError(CommonErrors.FORBIDDEN, () -> access.member(user));
           assertError(
@@ -612,6 +704,17 @@ class CatalogWorkflowTest {
           acl.decide(manager, uuid(expanded, "id"), approve, key(), etag(expanded));
           assertNotNull(catalog.detail(user, first.pkg, first.version, false));
           assertNotNull(delivery().select(user, choose(client, next, "install"), key(), "\"0\""));
+          // A later expansion of the default must not invalidate the already approved older target.
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_version SET manifest=jsonb_set(manifest,'{permissions,tools}', jsonb_build_array('newer'::text)) WHERE tenant_id=:tenant AND id=:v",
+                      db.args("v", next.version)));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(user, next.pkg, next.version, false));
+          assertNotNull(catalog.detail(user, first.pkg, first.version, false));
+          assertTrue(tx.<Boolean>read(() -> acl.allowsVersion(reader, first.pkg, first.version)));
+          assertFalse(tx.<Boolean>read(() -> acl.allowsVersion(reader, next.pkg, next.version)));
           desktops.remove(client.toString());
           assertError(
               CommonErrors.FORBIDDEN, () -> catalog.detail(user, next.pkg, next.version, false));

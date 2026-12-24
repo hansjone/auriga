@@ -24,16 +24,14 @@ public final class CatalogInstallAccess {
        WHERE release_v.tenant_id=p.tenant_id AND release_v.package_id=p.id
        AND release_v.id=p.default_version_id AND release_v.state='published')
     """;
-  // V28 backfilled legacy rows at revision one with requests disabled. A new package
-  // starts requestable, and every explicit admin save advances the revision.
-  private static final String SCOPED =
-      "(NOT :limited OR p.install_revision>1 OR p.install_requestable)";
+  // Saving an unrelated policy field must never relax an inherited group or tenant grant.
+  // Only an explicit personal grant (or an approved request below) bypasses that prerequisite.
   static final String DIRECT =
-      SCOPED
-          + " AND "
-          + """
-    (p.install_scope='tenant' OR (p.install_scope='members' AND NOT :external)
-      OR p.install_groups && CAST(:groups AS uuid[]) OR :installAccount=ANY(p.install_members))
+      """
+    (:installAccount=ANY(p.install_members)
+      OR ((NOT :limited OR NOT p.install_requires_read)
+        AND (p.install_scope='tenant' OR (p.install_scope='members' AND NOT :external)
+          OR p.install_groups && CAST(:groups AS uuid[]))))
     """;
   private static final String LIVE_GRANT =
       """
@@ -123,7 +121,7 @@ public final class CatalogInstallAccess {
   private Map<String, Object> pack(UUID id, boolean lock) {
     return db.row(
         """
-        SELECT p.id,p.install_scope,p.install_requestable,p.install_revision,p.archived,
+        SELECT p.id,p.install_scope,p.install_requestable,p.install_revision,p.install_requires_read,p.archived,
           to_json(p.install_members) AS members,to_json(p.install_groups) AS groups
         FROM resource.catalog_package p WHERE p.tenant_id=:tenant AND p.id=:p AND p.kind IN ('plugin','skill')
         """
@@ -137,6 +135,7 @@ public final class CatalogInstallAccess {
             .put("packageId", row.get("id").toString())
             .put("scope", row.get("install_scope").toString())
             .put("requestable", (Boolean) row.get("install_requestable"))
+            .put("requiresRead", (Boolean) row.get("install_requires_read"))
             .put("revision", number(row, "install_revision"));
     out.set("groupIds", ResourceWorkflowStore.json(row, "groups"));
     out.set("memberIds", ResourceWorkflowStore.json(row, "members"));
