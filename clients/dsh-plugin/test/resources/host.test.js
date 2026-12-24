@@ -76,6 +76,7 @@ test('core install and managed enable refuse before accessing manager', async ()
     'list',
     'observe',
     'snapshot',
+    'supportsAutoInstall',
   ]);
 });
 

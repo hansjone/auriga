@@ -248,6 +248,16 @@ export function resourceHost(ctx) {
   }
   const reader = inventoryReader(readSnapshot);
   return {
+    supportsAutoInstall() {
+      try {
+        const host = manager();
+        return ['listPlugins', 'installBundle', 'setBundleEnabled'].every(
+          (key) => typeof host[key] === 'function',
+        );
+      } catch {
+        return false;
+      }
+    },
     snapshot: reader.read,
     invalidate: reader.invalidate,
     /** Read native third-party bundles, including disabled/manual installations. */
