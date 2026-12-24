@@ -22,6 +22,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -228,20 +229,30 @@ public final class NatsServer implements AutoCloseable {
     }
   }
 
-  private static byte[] download(URI uri) throws IOException, InterruptedException {
+  static byte[] download(URI uri) throws IOException, InterruptedException {
     try (HttpClient client =
         HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(30))
             .build()) {
-      HttpResponse<byte[]> response =
-          client.send(
-              HttpRequest.newBuilder(uri).timeout(Duration.ofMinutes(5)).GET().build(),
-              HttpResponse.BodyHandlers.ofByteArray());
-      if (response.statusCode() != 200) {
-        throw new IOException("Download of " + uri + " failed: HTTP " + response.statusCode());
+      URI requestUri = uri;
+      for (int attempt = 1; ; attempt++) {
+        HttpResponse<byte[]> response =
+            client.send(
+                HttpRequest.newBuilder(requestUri).timeout(Duration.ofMinutes(5)).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        int status = response.statusCode();
+        if (status == 200) return response.body();
+        boolean transientStatus =
+            status == 408 || status == 429 || status == 618 || (status >= 500 && status <= 599);
+        if (!transientStatus || attempt == 3) {
+          throw new IOException("Download of " + uri + " failed: HTTP " + status);
+        }
+        Thread.sleep(250L * attempt);
+        // Ask GitHub for a fresh asset redirect after a download failure.
+        String separator = uri.getRawQuery() == null ? "?" : "&";
+        requestUri = URI.create(uri + separator + "auriga_retry=" + UUID.randomUUID());
       }
-      return response.body();
     }
   }
 
