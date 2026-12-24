@@ -17,6 +17,7 @@ import {
 import {
   applyDesktopPlan,
   approvalAccess,
+  canInstallVersion,
   canReadPackage,
   installVersionId,
   needsDesktopPlan,
@@ -2293,10 +2294,9 @@ export class DesktopCatalog {
     if (
       pack &&
       body.action === 'install' &&
-      (!canReadPackage(pack) ||
+      (!canInstallVersion(pack, body.versionId) ||
         (pack.desktopPlan &&
-          (installVersionId(pack) !== body.versionId ||
-            pack.desktopPlan === 'unavailable' ||
+          (pack.desktopPlan === 'unavailable' ||
             pack.desktopPlan.installationRevision !== body.revision)))
     )
       throw new Error('unavailable');

@@ -27,6 +27,7 @@ const pack = (n: number, state: string) => ({
 });
 const ready = (n: number) => ({
   packageId: id(n),
+  planId: id(300 + n),
   installationMode: 'required',
   status: 'ready',
   installationRevision: 7,
@@ -127,7 +128,7 @@ it('invalidates earlier pages and version caches when a search returns a restric
     if (path.startsWith('catalog/packages?'))
       return Response.json({ items: [pack(4, state)], total: 1 });
     if (path === 'catalog/desktop-plan')
-      return Response.json({ items: [ready(4)] });
+      return Response.json({ items: state === 'allowed' ? [ready(4)] : [] });
     return Response.json({ identity, items: [] });
   }, scope);
   const query = { page: 1, pageSize: 24, search: '', sort: '' as const };
@@ -158,7 +159,7 @@ it('keeps expired grants and duplicate plan results out of installation', async 
     installAccess: { state: 'allowed', expiresAt: '2020-01-01T00:00:00Z' },
   };
   const { bodies } = await open([pack(4, 'allowed'), expired], {
-    plan: [ready(4), ready(4)],
+    plan: [ready(4), ready(4), ready(5)],
   });
   expect(bodies('desktop-plan')).toEqual([{ packageIds: [id(4)] }]);
   expect(w.get(card(5)).text()).toContain('已到期');
@@ -168,6 +169,7 @@ it('keeps expired grants and duplicate plan results out of installation', async 
 
 it('does not accept an application receipt for another account', async () => {
   await open([pack(4, 'requestable')], {
+    planError: 404,
     request: () =>
       Response.json({
         packageId: id(4),
@@ -190,11 +192,12 @@ async function click(selector: string) {
 }
 
 it('keeps restricted cards summary-only even during native identity resolution', async () => {
-  const { details, calls } = await open(
+  const { details, bodies } = await open(
     ['restricted', 'pending', 'rejected', 'unknown'].map((state, i) =>
       pack(4 + i, state),
     ),
     {
+      planError: 404,
       inventory: {
         localResources: [
           {
@@ -208,7 +211,9 @@ it('keeps restricted cards summary-only even during native identity resolution',
     },
   );
   expect(details()).toHaveLength(0);
-  expect(calls('desktop-plan')).toHaveLength(0);
+  expect(bodies('desktop-plan')).toEqual([
+    { packageIds: [4, 5, 6, 7].map(id) },
+  ]);
   expect(w.text()).toContain('编辑文档');
   expect(w.text()).toContain('办公');
   expect(w.get(card(4)).text()).toContain('仅查看');
@@ -235,6 +240,7 @@ it.each(['rejected', 'permissions'])(
     const item = pack(4, rejected ? 'rejected' : 'allowed');
     if (rejected) item.installAccess.reason = reason;
     const { bodies, details } = await open([item], {
+      planError: rejected ? 404 : undefined,
       plan: [approval(4)],
       inventory: {
         localResources: [
@@ -296,7 +302,7 @@ it('ignores legacy plan access and never offers requests for blocked or pending 
         status: 'blocked',
         installAccess: { state: 'requestable' },
       },
-      approval(5),
+      { ...approval(5), approvalState: 'pending' },
     ],
   });
   expect(w.get(card(5)).text()).toContain('待审批');
@@ -452,54 +458,151 @@ it('invalidates cached ready and approval pages when a search changes the target
   }
 });
 
-it('restores pending and rejected compatibility requests on refresh and retries the same target', async () => {
-  const plan: unknown[] = [approval(4)];
-  const { bodies, details } = await open([pack(4, 'allowed')], {
-    plan,
-    request: () =>
-      Response.json({
+it.each(['allowed', 'requestable'])(
+  'binds the first request and subsequent decisions to the compatible target when the default is %s',
+  async (state) => {
+    const plan: unknown[] = [approval(4)];
+    const { bodies, details } = await open([pack(4, state)], {
+      plan,
+      request: () =>
+        Response.json({
+          packageId: id(4),
+          accountId: scope.ownerId,
+          versionId: id(204),
+          kind: 'plugin',
+          status: 'pending',
+        }),
+    });
+    const button = card(4) + ' .resource-card-action';
+    const submit = async (reason: string) => {
+      await click(button);
+      await w.get('textarea').setValue(reason);
+      w.get('button[type=submit]').element.click();
+      await flushPromises();
+    };
+    expect(w.get(button).text()).toBe(
+      state === 'allowed' ? '重新申请' : '申请安装',
+    );
+    await submit('报表');
+    expect(bodies('install-requests')[0]).toMatchObject({
+      packageId: id(4),
+      versionId: id(204),
+      reason: '报表',
+    });
+    plan[0] = {
+      ...approval(4),
+      approvalState: 'pending',
+      approvalReason: '过期意见',
+    };
+    await click('.resource-refresh');
+    expect(w.get(card(4)).text()).toContain('待审批');
+    expect(w.get(card(4)).text()).not.toContain('过期意见');
+    expect(w.find(button).exists()).toBe(false);
+    expect(bodies('install-requests')).toHaveLength(1);
+    plan[0] = {
+      ...approval(4),
+      approvalState: 'rejected',
+      approvalReason: '请注明项目',
+    };
+    await click('.resource-refresh');
+    expect(w.get(card(4)).text()).toContain('已驳回');
+    expect(w.get(card(4)).text()).toContain('请注明项目');
+    expect(w.get(button).text()).toBe('重新申请');
+    await submit('研发项目报表');
+    const requests = bodies('install-requests');
+    expect(requests.map((r) => r.versionId)).toEqual([id(204), id(204)]);
+    expect(requests[0].key).not.toBe(requests[1].key);
+    expect(w.get(card(4)).text()).toContain('待审批');
+    expect(w.get(card(4)).text()).not.toContain('请注明项目');
+    expect(details()).toEqual([]);
+    expect(bodies('actions')).toEqual([]);
+    plan[0] = ready(4);
+    await click('.resource-refresh');
+    expect(w.get(button).text()).toBe('安装');
+  },
+);
+
+it.each(['requestable', 'restricted', 'pending', 'rejected'])(
+  'offers only the attested older version when the new default is %s',
+  async (state) => {
+    const { bodies, details } = await open([pack(4, state)], {
+      plan: [ready(4)],
+    });
+    expect(w.get(card(4)).text()).toContain('1.8.0');
+    expect(w.get(card(4) + ' .resource-card-action').text()).toBe('安装');
+    expect(w.find('.resource-card-detail-btn,.resource-star').exists()).toBe(
+      false,
+    );
+    await click(card(4));
+    await click(card(4) + ' .resource-card-action');
+    expect(bodies('actions')).toEqual([
+      expect.objectContaining({
         packageId: id(4),
-        accountId: scope.ownerId,
         versionId: id(204),
-        kind: 'plugin',
-        status: 'pending',
+        revision: 7,
+        action: 'install',
       }),
-  });
-  const button = card(4) + ' .resource-card-action';
-  const submit = async (reason: string) => {
-    await click(button);
-    await w.get('textarea').setValue(reason);
-    w.get('button[type=submit]').element.click();
-    await flushPromises();
-  };
-  await submit('报表');
-  plan[0] = {
-    ...approval(4),
-    approvalState: 'pending',
-    approvalReason: '过期意见',
-  };
-  await click('.resource-refresh');
-  expect(w.get(card(4)).text()).toContain('待审批');
-  expect(w.get(card(4)).text()).not.toContain('过期意见');
-  expect(w.find(button).exists()).toBe(false);
-  expect(bodies('install-requests')).toHaveLength(1);
-  plan[0] = {
-    ...approval(4),
-    approvalState: 'rejected',
-    approvalReason: '请注明项目',
-  };
-  await click('.resource-refresh');
-  expect(w.get(card(4)).text()).toContain('已驳回');
-  expect(w.get(card(4)).text()).toContain('请注明项目');
-  expect(w.get(button).text()).toBe('重新申请');
-  await submit('研发项目报表');
-  const requests = bodies('install-requests');
-  expect(requests.map((r) => r.versionId)).toEqual([id(204), id(204)]);
-  expect(requests[0].key).not.toBe(requests[1].key);
-  expect(w.get(card(4)).text()).toContain('待审批');
-  expect(w.get(card(4)).text()).not.toContain('请注明项目');
+    ]);
+    expect(bodies('install-requests')).toEqual([]);
+    expect(details()).toEqual([]);
+  },
+);
+
+it('never expands access for missing, blocked, incomplete or mismatched plans', async () => {
+  const changes = [
+    { tenantId: id(99) },
+    { packageId: id(99) },
+    { kind: 'skill' },
+    { versionId: 'invalid' },
+    { version: '' },
+    { version: 'invalid' },
+    { version: ' 1.8.0 ' },
+    { manifestDigest: undefined },
+    { manifestDigest: 'sha256:invalid' },
+    { manifestDigest: [ready(4).identity.manifestDigest] },
+  ];
+  const plan = [
+    { ...ready(4), status: 'blocked' },
+    { ...ready(5), planId: undefined },
+    { ...ready(6), planId: 'invalid' },
+    { ...ready(7), installationRevision: -1 },
+    ...changes.map((change, i) => ({
+      ...ready(8 + i),
+      identity: { ...ready(8 + i).identity, ...change },
+    })),
+  ];
+  const { details, bodies } = await open(
+    [
+      ...plan.map((_, i) => pack(4 + i, 'requestable')),
+      pack(25, 'requestable'),
+    ],
+    { plan },
+  );
+  expect(
+    w
+      .find('.resource-card-action,.resource-card-detail-btn,.resource-star')
+      .exists(),
+  ).toBe(false);
   expect(details()).toEqual([]);
   expect(bodies('actions')).toEqual([]);
+});
+
+it('withdraws the old version on a plan outage instead of using the default or a stale click', async () => {
+  const options = { plan: [ready(4)], planError: 200 };
+  const { bodies, details } = await open([pack(4, 'requestable')], options);
+  const old = w.get(card(4) + ' .resource-card-action').element;
+  options.planError = 503;
+  await click('.resource-refresh');
+  old.click();
+  await flushPromises();
+  expect(
+    w
+      .find('.resource-card-action,.resource-card-detail-btn,.resource-star')
+      .exists(),
+  ).toBe(false);
+  expect(bodies('actions')).toEqual([]);
+  expect(bodies('install-requests')).toEqual([]);
+  expect(details()).toEqual([]);
 });
 
 it('allows legacy or explicit requestable plans but fails closed on unknown states and invalid targets', async () => {
@@ -570,7 +673,7 @@ it('submits a scoped, trimmed reason once, retains the key on retry and refreshe
   const items = [pack(4, 'requestable')];
   let failed = true;
   const { calls, bodies } = await open(items, {
-    plan: [ready(4)],
+    planError: 404,
     request: () => {
       if (failed) {
         failed = false;
@@ -628,7 +731,7 @@ it('submits a scoped, trimmed reason once, retains the key on retry and refreshe
   expect(calls('actions')).toHaveLength(0);
 });
 
-it('batches allowed plugins, blocks unusable targets and installs only the planned identity and revision', async () => {
+it('batches desktop plugins, blocks unusable targets and installs only the planned identity and revision', async () => {
   const items = [4, 5, 6, 7, 8, 9, 10].map((n) => pack(n, 'allowed'));
   const { bodies } = await open(
     [
@@ -647,7 +750,7 @@ it('batches allowed plugins, blocks unusable targets and installs only the plann
     },
   );
   expect(bodies('desktop-plan')).toEqual([
-    { packageIds: items.map((p) => p.id) },
+    { packageIds: [...items.map((p) => p.id), id(11)] },
   ]);
   for (const n of [5, 6, 7, 8, 9, 10]) {
     expect(
@@ -676,10 +779,12 @@ it('batches allowed plugins, blocks unusable targets and installs only the plann
 
 it('closes an open detail and suppresses further version reads on revocation', async () => {
   const items = [pack(4, 'allowed')];
-  const { details } = await open(items, { plan: [ready(4)] });
+  const plan = [ready(4)];
+  const { details } = await open(items, { plan });
   await click(card(4));
   expect(w.find('.resource-detail').exists()).toBe(true);
   items[0] = pack(4, 'restricted');
+  plan.length = 0;
   const other = mountPanel(w.element.context);
   await flushPromises();
   await other.get('.resource-refresh').trigger('click');
