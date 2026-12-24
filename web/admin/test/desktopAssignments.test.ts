@@ -541,3 +541,149 @@ it.each(['zh-CN', 'en'] as const)(
     );
   },
 );
+
+it('counts reapproval per device across preview batches and keeps prior results separate', async () => {
+  const { start, click, el, view, request } = await setup();
+  await start();
+  const approvalVersionId = '01900000-0000-7000-8000-000000000018';
+  const lastSeenAt = '2026-01-02T12:00:00Z';
+  request
+    .mockResolvedValueOnce({
+      items: members.slice(0, 50).map((m) => ({
+        memberId: m.id,
+        status: 'allowed',
+        devices:
+          m.id === '0'
+            ? [
+                {
+                  clientId: 'one',
+                  lastSeenAt,
+                  status: 'ready',
+                  targetVersion: '2.0',
+                },
+                { clientId: 'two', lastSeenAt, status: 'incompatible' },
+                { clientId: 'three', lastSeenAt, status: 'blocked' },
+              ]
+            : [],
+      })),
+    })
+    .mockResolvedValueOnce({
+      items: [
+        {
+          memberId: '50',
+          status: 'allowed',
+          devices: [
+            {
+              clientId: 'four',
+              lastSeenAt,
+              status: 'approval_required',
+              approvalVersionId,
+              targetVersion: '1.8',
+              lastRun: {
+                runId: 'previous',
+                status: 'applied',
+                version: '1.6',
+                reportedAt: lastSeenAt,
+              },
+              state: 'disabled',
+              version: '1.7',
+              updatedAt: lastSeenAt,
+            },
+            { clientId: 'five', lastSeenAt, status: 'approval_required' },
+            {
+              clientId: 'six',
+              lastSeenAt,
+              status: 'ready',
+              targetVersion: '2.0',
+            },
+          ],
+        },
+      ],
+    });
+  await click('desktop-preview');
+  expect(view.text()).toContain('需重新审批 2 台');
+  expect(view.text()).toContain('已知设备 6');
+  expect(view.text()).toContain('设备未知 49');
+  expect(view.text()).toContain('缺少授权 0');
+  expect(view.text()).toContain('无兼容版 1');
+  expect(view.text()).toContain('受限设备 1');
+  expect(view.text()).toContain('冲突成员 0');
+  expect(el('desktop-save').attributes('disabled')).toBeUndefined();
+  const details = view.get('details:has(article)');
+  expect(details.attributes('open')).toBeDefined();
+  const member = details.get('article');
+  expect(member.text()).toContain('Alice 50');
+  expect(member.text()).not.toContain('已授权');
+  const [withId, withoutId, ready] = member.findAll('dl');
+  expect(withId!.text()).toContain('需重新审批');
+  expect(withId!.text()).toContain('1.8');
+  expect(withId!.get('code').attributes('title')).toBe(approvalVersionId);
+  expect(withId!.get('[data-testid="last-run"]').text()).toContain(
+    '已应用 1.6',
+  );
+  expect(withId!.get('[data-testid="last-known"]').text()).toContain(
+    '已停用 1.7',
+  );
+  expect(withoutId!.text()).toContain('需重新审批');
+  expect(withoutId!.find('code').exists()).toBe(false);
+  expect(ready!.text()).toContain('可安装');
+  expect(ready!.text()).not.toContain('需重新审批');
+});
+
+it('shows reapproval in English status details without a version number, keeping conflicts first', async () => {
+  const { click, view, request, list } = await setup(access, 'en');
+  list.mockResolvedValueOnce({ items: members.slice(0, 2) as never });
+  const approvalVersionId = '01900000-0000-7000-8000-000000000019';
+  request.mockResolvedValueOnce({
+    items: [
+      {
+        memberId: '0',
+        status: 'allowed',
+        devices: [
+          {
+            clientId: 'device',
+            lastSeenAt: '2026-01-02T12:00:00Z',
+            status: 'approval_required',
+            approvalVersionId,
+          },
+        ],
+      },
+      { memberId: '1', status: 'conflict', devices: [] },
+    ],
+  });
+  await click('desktop-status');
+  expect(view.text()).toContain('Devices requiring reapproval 1');
+  expect(view.get('details:has(article) article').text()).toContain('Alice 1');
+  const device = view.get('article dl');
+  expect(device.text()).toContain('Reapproval required');
+  expect(device.text()).toContain('Version ID for reapproval');
+  expect(device.get('code').attributes('title')).toBe(approvalVersionId);
+  expect(device.get('[data-testid="last-run"] dd').text()).toBe(
+    'No report yet',
+  );
+});
+
+it('still rejects unknown device statuses even when an approval version ID is present', async () => {
+  const { start, click, view, request, list } = await setup();
+  await start();
+  list.mockResolvedValueOnce({ items: members.slice(0, 1) as never });
+  request.mockResolvedValueOnce({
+    items: [
+      {
+        memberId: '0',
+        status: 'allowed',
+        devices: [
+          {
+            clientId: 'device',
+            lastSeenAt: '2026-01-02T12:00:00Z',
+            status: 'unexpected',
+            approvalVersionId: '01900000-0000-7000-8000-000000000019',
+          },
+        ],
+      },
+    ],
+  });
+  await click('desktop-preview');
+  expect(view.text()).toContain('预览不完整');
+  expect(view.find('[data-testid="desktop-save"]').exists()).toBe(false);
+});

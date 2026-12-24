@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
+import AdminCopyableId from '../../admin/ui/AdminCopyableId.vue';
 import { desktopMessages } from './desktopMessages';
 import { hasConflict, type Impact } from './desktopRules';
 const props = defineProps<{ rows: Impact[]; expanded: boolean }>();
@@ -11,16 +12,25 @@ const { t, te, locale } = useI18n({
 });
 const page = ref(0);
 const size = 10;
+function needsReapproval(member: Impact) {
+  return member.devices.some((d) => d.status === 'approval_required');
+}
+
 // Only current policy matches affect the preview. A previous run can
 // report a conflict that has since been resolved.
 const grouped = computed(() => {
   const conflicts: Impact[] = [];
+  const reapprovals: Impact[] = [];
   const others: Impact[] = [];
   for (const member of props.rows) {
     if (hasConflict(member)) conflicts.push(member);
+    else if (needsReapproval(member)) reapprovals.push(member);
     else others.push(member);
   }
-  return { rows: conflicts.concat(others), conflicts: conflicts.length };
+  return {
+    rows: conflicts.concat(reapprovals, others),
+    conflicts: conflicts.length,
+  };
 });
 const counts = computed(() => {
   const members = props.rows;
@@ -31,6 +41,8 @@ const counts = computed(() => {
     unknownCount: members.filter((m) => !m.devices.length).length,
     denied: members.filter((m) => m.status === 'blocked').length,
     incompatibleCount: devices.filter((d) => d.status === 'incompatible')
+      .length,
+    reapprovalDevices: devices.filter((d) => d.status === 'approval_required')
       .length,
     blockedDevices: devices.filter((d) => d.status === 'blocked').length,
     conflicts: grouped.value.conflicts,
@@ -59,12 +71,15 @@ function time(value?: string) {
               'denied',
               'incompatibleCount',
               'blockedDevices',
+              'reapprovalDevices',
             ].includes(key),
         }"
         >{{ t(key, { n }) }}</span
       >
     </div>
-    <details :open="expanded || counts.conflicts > 0">
+    <details
+      :open="expanded || counts.conflicts > 0 || counts.reapprovalDevices > 0"
+    >
       <summary>{{ t('viewDevices') }}</summary>
       <article
         v-for="m in grouped.rows.slice(page * size, (page + 1) * size)"
@@ -74,7 +89,14 @@ function time(value?: string) {
         <strong v-if="hasConflict(m)" class="risk">{{
           t('match_conflict')
         }}</strong>
-        <span v-if="m.status !== 'conflict'">{{ t('match_' + m.status) }}</span>
+        <span
+          v-if="m.status === 'allowed' && needsReapproval(m)"
+          class="risk"
+          >{{ t('memberReapproval') }}</span
+        >
+        <span v-else-if="m.status !== 'conflict'">{{
+          t('match_' + m.status)
+        }}</span>
         <span v-if="!m.devices.length">
           · {{ t('device') }} {{ t('unknown') }}</span
         >
@@ -88,8 +110,25 @@ function time(value?: string) {
           <div>
             <dt>{{ t('resolution') }}</dt>
             <dd>
-              {{ t('match_' + d.status) }}<br />{{ t('targetVersion') }}
-              {{ d.targetVersion || '—' }}
+              <span :class="{ risk: d.status === 'approval_required' }">{{
+                t('match_' + d.status)
+              }}</span>
+              <template
+                v-if="d.targetVersion || d.status !== 'approval_required'"
+              >
+                <br />{{ t('targetVersion') }} {{ d.targetVersion || '—' }}
+              </template>
+              <template
+                v-if="d.status === 'approval_required' && d.approvalVersionId"
+              >
+                <br />{{ t('approvalVersionId') }}
+                <AdminCopyableId
+                  compact
+                  :value="d.approvalVersionId"
+                  :copy-label="t('copy')"
+                  :copied-label="t('copied')"
+                />
+              </template>
             </dd>
           </div>
           <div data-testid="last-run">

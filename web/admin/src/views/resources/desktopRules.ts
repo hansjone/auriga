@@ -22,7 +22,10 @@ export type Draft = Pick<
 export type Rule = Draft &
   Pick<CatalogAssignment, 'id' | 'active' | 'revision'>;
 
-type Device = components['schemas']['UnifiedDesktopDevice'] & {
+type PreviewDevice = components['schemas']['UnifiedDesktopDevice'];
+type Device = Omit<PreviewDevice, 'status'> & {
+  status: PreviewDevice['status'] | 'approval_required';
+  approvalVersionId?: string;
   lastRun?: {
     runId: string;
     status:
@@ -185,6 +188,7 @@ export async function inspectRule(
               'incompatible',
               'conflict',
               'blocked',
+              'approval_required',
               'opted_out',
             ].includes(d.status),
         )
