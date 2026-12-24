@@ -771,10 +771,12 @@ sealed class TrayApp : ApplicationContext
                         Registry.SetValue(RunKey, name, Desktop.StartupCommand(root));
                     key.SetValue("DisplayVersion", Desktop.Str(snapshot, "version") ?? "");
                     key.SetValue("Publisher", "Auriga");
-                    string ico = Path.Combine(root, "bin", "auriga.ico");
+                    string ico = DesktopShortcut.CacheIcon(root);
+                    if (Path.GetFileName(ico) == "auriga.ico" && File.Exists(ico))
+                        Log("could not cache shortcut icon; using existing icon path");
                     if (File.Exists(ico)) key.SetValue("DisplayIcon", ico);
+                    EnsureShortcuts(ico);
                 }
-                EnsureShortcuts();
             });
         }
         catch (Exception e) { Log("shell refresh failed: " + e.Message); }
@@ -782,7 +784,7 @@ sealed class TrayApp : ApplicationContext
 
     /// Installs upgraded in-app from versions without an uninstall shortcut get one next to the
     /// recorded Start menu entry; it is added to shell.json so the uninstaller removes it.
-    void EnsureShortcuts()
+    void EnsureShortcuts(string ico)
     {
         string file = Path.Combine(root, "shell.json");
         var shell = Desktop.ReadJson(file);
@@ -797,14 +799,27 @@ sealed class TrayApp : ApplicationContext
                 if (item != null) links.Add(Convert.ToString(item));
         }
         string launcher = Path.Combine(root, "bin", "auriga-desktop.cmd");
-        string start = links.Find(l => File.Exists(l) && l.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
-            Desktop.SamePath(DesktopShortcut.GetTarget(l), launcher));
+        string cmd = Path.Combine(root, "bin", "uninstall.cmd");
+        string start = null;
+        foreach (string link in links)
+        {
+            if (!File.Exists(link) || !link.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+            try
+            {
+                string target = DesktopShortcut.GetTarget(link);
+                if (Desktop.SamePath(target, launcher))
+                {
+                    if (start == null) start = link;
+                    if (File.Exists(ico)) DesktopShortcut.SetIcon(link, launcher, ico);
+                }
+                else if (Desktop.SamePath(target, cmd) && File.Exists(ico))
+                    DesktopShortcut.SetIcon(link, cmd, ico);
+            }
+            catch (Exception e) { Log("shortcut icon refresh failed: " + e.Message); }
+        }
         if (start == null) return;
         string uninstall = Path.Combine(Path.GetDirectoryName(start), DesktopShortcut.UninstallLabel(Path.GetFileName(start)));
-        string cmd = Path.Combine(root, "bin", "uninstall.cmd");
-        string ico = Path.Combine(root, "bin", "auriga.ico");
         if (!File.Exists(cmd)) return;
-        if (File.Exists(ico)) DesktopShortcut.SetIcon(start, launcher, ico);
         if (links.Exists(l => l.Equals(uninstall, StringComparison.OrdinalIgnoreCase)) && File.Exists(uninstall)) return;
         if (File.Exists(uninstall) && !Desktop.SamePath(DesktopShortcut.GetTarget(uninstall), cmd))
             return;

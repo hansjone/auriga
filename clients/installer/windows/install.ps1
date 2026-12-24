@@ -142,6 +142,9 @@ try {
   $installedState = Get-Content -Raw -Encoding UTF8 -LiteralPath $stateFile | ConvertFrom-Json
   $installedVersionDir = Join-Path $InstallDir "versions\$($installedState.current)"
   $manifest = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $installedVersionDir 'manifest.json') | ConvertFrom-Json
+  $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
+  if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
+  $ico = Get-DesktopShortcutIcon $InstallDir
   $launcher = Join-Path $InstallDir 'bin\auriga-desktop.cmd'
   $suffix = Get-DesktopRootSuffix $InstallDir
   $links = @()
@@ -156,10 +159,7 @@ try {
   }
   if (-not $NoShortcuts) {
     try {
-      $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
-      if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
       if (-not (Resolve-DesktopWinHelper)) { Initialize-DesktopShortcuts }
-      $ico = Join-Path $InstallDir 'bin\auriga.ico'
       $shortcutDirs = @($StartMenuDir)
       if (-not $NoDesktopShortcut -and $DesktopDir) { $shortcutDirs += $DesktopDir }
       foreach ($dir in $shortcutDirs) {
@@ -197,7 +197,7 @@ try {
       DisplayName = $BrandName
       DisplayVersion = $manifest.bundleVersion
       Publisher = 'Auriga'
-      DisplayIcon = (Join-Path $InstallDir 'bin\auriga.ico')
+      DisplayIcon = $ico
       InstallDate = (Get-Date -Format 'yyyyMMdd')
       InstallLocation = $InstallDir
       UninstallString = $uninstall

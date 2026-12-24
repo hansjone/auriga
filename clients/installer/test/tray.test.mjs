@@ -226,9 +226,73 @@ test(
     );
     writeFileSync(join(root, '.auriga-desktop-install'), '{}');
     writeFileSync(join(root, 'current.txt'), id + '\n');
+    const bin = join(root, 'bin');
+    mkdirSync(bin, { recursive: true });
+    const oldIcon = join(bin, 'auriga.ico');
+    const newIcon = join(
+      bin,
+      `auriga-icon-${createHash('sha256').update(readFileSync(icon)).digest('hex')}.ico`,
+    );
+    copyFileSync(icon, oldIcon);
+    const target = join(bin, 'auriga-desktop.cmd');
+    const uninstall = join(bin, 'uninstall.cmd');
+    writeFileSync(target, '@echo off');
+    writeFileSync(uninstall, '@echo off');
+    const start = join(base, 'start');
+    const desktop = join(base, 'desktop');
+    mkdirSync(start);
+    mkdirSync(desktop);
+    const shortcuts = [
+      join(start, 'Auriga DSH.lnk'),
+      join(desktop, 'Auriga DSH.lnk'),
+      join(start, '卸载 Auriga DSH.lnk'),
+      join(desktop, 'Foreign.lnk'),
+    ];
+    const registryKey = `AurigaDesktop-tray-test-${process.pid}`;
+    const registry = `HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${registryKey}`;
+    const shellEnv = {
+      ...process.env,
+      TEST_REGISTRY: registry,
+      TEST_ROOT: root,
+    };
+    const runShell = (command) =>
+      spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10000,
+        env: shellEnv,
+      });
+    t.after(() =>
+      runShell(
+        'Remove-Item -LiteralPath $env:TEST_REGISTRY -Recurse -Force -ErrorAction SilentlyContinue',
+      ),
+    );
+    const helper = compileHelper(join(base, 'auriga-win-helper.exe'));
+    const runHelper = (args) =>
+      spawnSync(helper, args, {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10000,
+      });
+    const targets = [target, target, uninstall, process.execPath];
+    for (const [index, link] of shortcuts.entries()) {
+      const created = runHelper([
+        'shortcut-save',
+        link,
+        targets[index],
+        root,
+        'Fixture',
+        oldIcon,
+      ]);
+      assert.equal(created.status, 0, created.stderr || String(created.error));
+    }
+    const setup = runShell(`$ErrorActionPreference = 'Stop'
+New-Item -Path $env:TEST_REGISTRY -Force | Out-Null
+Set-ItemProperty -LiteralPath $env:TEST_REGISTRY -Name InstallLocation -Value $env:TEST_ROOT`);
+    assert.equal(setup.status, 0, setup.stderr);
     writeFileSync(
       join(root, 'shell.json'),
-      JSON.stringify({ shortcuts: [], registryKey: 'AurigaDesktop-tray-test' }),
+      JSON.stringify({ shortcuts, registryKey }),
     );
     const journal = join(base, 'journal.log');
     const opened = join(base, 'opened.log');
@@ -279,6 +343,26 @@ if (command === 'status') {
     );
     assert.match(launchLine, /--stdin-control -- --no-open --port 12721/);
     const launcherPid = Number(launchLine.split(' ')[1]);
+    await until(() => {
+      const locations = shortcuts.map((path) => {
+        const checked = runHelper(['shortcut-get-icon', path]);
+        assert.equal(
+          checked.status,
+          0,
+          checked.stderr || String(checked.error),
+        );
+        return checked.stdout.trim();
+      });
+      assert.equal(
+        locations[3],
+        `${oldIcon},0`,
+        'foreign shortcut must remain untouched',
+      );
+      return locations
+        .slice(0, 3)
+        .every((location) => location === `${newIcon},0`);
+    });
+    assert.deepEqual(readFileSync(newIcon), readFileSync(icon));
     // Startup opens DSH directly and never requests the loopback login page.
     await delay(500);
     assert.doesNotMatch(journalText(), /command login/);
