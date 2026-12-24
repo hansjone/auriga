@@ -113,6 +113,13 @@ test('manual plan supplies only trusted runtime inputs, refuses extra packages a
       .approvalVersionId,
     item.approvalVersionId,
   );
+  for (const state of ['requestable', 'pending', 'rejected']) {
+    item.approvalState = state;
+    if (state === 'rejected') item.approvalReason = 'More information required';
+    const result = await desktopPlan(api, f.runtime, [id], '0.3.0-rc.3');
+    assert.deepEqual(result.items, [item]);
+    assert.equal(result.items[0].identity, undefined);
+  }
   item.approvalVersionId = 'invalid';
   await assert.rejects(desktopPlan(api, f.runtime, [id], '0.3.0-rc.3'));
   delete item.approvalVersionId;
@@ -166,11 +173,20 @@ function packagedDesktop(t) {
   });
 }
 
-for (const scenario of ['blocked', 'tampered', 'expired', 'rollback', 'valid'])
+for (const scenario of [
+  'blocked',
+  'tampered',
+  'expired',
+  'rollback',
+  'valid',
+  'standalone-tampered',
+])
   test(
     'queued manual install rechecks prefetched plugin: ' + scenario,
     async (t) => {
       packagedDesktop(t);
+      const standalone = scenario === 'standalone-tampered';
+      if (standalone) delete process.env.AURIGA_DESKTOP_DSH_VERSION;
       const keys = {
         release: generateKeyPairSync('ed25519'),
         revocation: generateKeyPairSync('ed25519'),
@@ -185,7 +201,7 @@ for (const scenario of ['blocked', 'tampered', 'expired', 'rollback', 'valid'])
         ...(scenario === 'expired' && { nowMillis: Date.now() - 3700000 }),
         ...keys,
       });
-      if (scenario === 'tampered')
+      if (scenario === 'tampered' || standalone)
         second.resource.envelope.signature.value = 'A'.repeat(86);
       if (scenario === 'rollback') {
         const seed = nativeFixture(t, 'optional', {
@@ -293,12 +309,17 @@ for (const scenario of ['blocked', 'tampered', 'expired', 'rollback', 'valid'])
         first.manifest.plugin.packageName,
         ...(allowed ? [second.manifest.plugin.packageName] : []),
       ]);
-      assert.deepEqual(queries, [
-        first.packageId,
-        first.packageId,
-        second.packageId,
-        ...(blocked || allowed ? [second.packageId] : []),
-      ]);
+      assert.deepEqual(
+        queries,
+        standalone
+          ? []
+          : [
+              first.packageId,
+              first.packageId,
+              second.packageId,
+              ...(blocked || allowed ? [second.packageId] : []),
+            ],
+      );
       assert.equal(
         second.getRow().state,
         allowed ? 'pending_restart' : 'failed',
@@ -337,20 +358,37 @@ function nativeFixture(t, mode = 'required', opts = {}) {
           version: bundle.version,
         };
       },
-      setBundleEnabled: async (name, on) => {
-        assert.equal(bundle.name, name);
-        assert.equal(on, true);
-        writes.push('enable');
-        bundle.enabled = true;
-        return { application: 'applied' };
-      },
+      setBundleEnabled: opts.noManagement
+        ? undefined
+        : async (name, on) => {
+            assert.equal(bundle.name, name);
+            assert.equal(on, true);
+            writes.push('enable');
+            bundle.enabled = true;
+            return { application: 'applied' };
+          },
     }),
   });
   const service = catalogService({
     ...f,
     pluginHost: host,
     fetchImpl: async (url, options) => {
-      if (url.pathname.endsWith('/desktop-plan')) return Response.json(plan());
+      if (url.pathname.endsWith('/desktop-plan')) {
+        const body = JSON.parse(options.body);
+        inputs.push(body);
+        if (opts.noManagement)
+          return Response.json({
+            items: [
+              {
+                packageId: f.packageId,
+                status: 'unsupported',
+                installationMode: mode,
+                installationRevision: f.getRow().installationRevision,
+              },
+            ],
+          });
+        return Response.json(plan());
+      }
       if (url.pathname.endsWith('/desktop-results')) {
         assert.equal(options.headers['if-match'], '"0"');
         assert.ok(options.headers['idempotency-key']);
@@ -362,6 +400,7 @@ function nativeFixture(t, mode = 'required', opts = {}) {
     privateSkills: {},
     host: {},
   });
+  const inputs = [];
   const reports = [];
   const planId = randomUUID();
   const call = f.runtime.broker.call;
@@ -394,6 +433,8 @@ function nativeFixture(t, mode = 'required', opts = {}) {
     plan,
     planId,
     selections,
+    inputs,
+    launch: () => service.distribute(() => {}),
     reports,
     refresh: async () => {
       await service.reconcile({ changed: true });
@@ -425,6 +466,57 @@ function nativeFixture(t, mode = 'required', opts = {}) {
   };
 }
 
+test('new and manual plans report the host capability and unsupported launch is skipped', async (t) => {
+  packagedDesktop(t);
+  const limited = nativeFixture(t, 'required', { noManagement: true });
+  await limited.launch();
+  assert.equal(limited.inputs[0].supportsAutoInstall, false);
+  assert.deepEqual(limited.writes, []);
+  assert.equal(limited.reports[0].items[0].status, 'skipped');
+  const full = nativeFixture(t);
+  await full.launch();
+  assert.equal(full.inputs.length, 2);
+  assert.ok(
+    full.inputs.every(
+      (body) => body.supportsAutoInstall === true && !body.packageIds,
+    ),
+  );
+  const manual = nativeFixture(t, 'default');
+  await manual.manual();
+  assert.equal(manual.inputs.length, 2);
+  assert.ok(
+    manual.inputs.every(
+      (body) =>
+        body.supportsAutoInstall === true &&
+        body.packageIds[0] === manual.f.packageId,
+    ),
+  );
+});
+test('failed upgrade reports a failed target, never an observed installation at that version', async (t) => {
+  const old = nativeFixture(t, 'required', {
+    releaseSequence: 1,
+    version: '1.8.0',
+  });
+  await old.run();
+  const current = nativeFixture(t, 'required', {
+    home: old.f.home,
+    installed: old.installed(),
+    releaseSequence: 2,
+    version: '2.0.0',
+    versionId: randomUUID(),
+  });
+  current.f.resource.envelope.signature.value = 'A'.repeat(86);
+  await current.run();
+  assert.deepEqual(current.writes, []);
+  assert.equal(current.installed().version, '1.8.0');
+  assert.deepEqual(current.reports[0].items, [
+    { packageId: current.f.packageId, status: 'failed', version: '2.0.0' },
+  ]);
+  const states = current.f.requests
+    .filter((r) => r.path.endsWith('/installation-reports'))
+    .map((r) => JSON.parse(r.options.body).state);
+  assert.deepEqual(states, ['failed']);
+});
 test('required distribution installs a verified package, enables it next launch, and restores after removal', async (t) => {
   const a = nativeFixture(t);
   await a.run();

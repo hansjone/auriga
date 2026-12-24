@@ -292,6 +292,7 @@ export function catalogRoutes(options) {
     try {
       const api = catalogApi({
         runtime,
+        supportsAutoInstall: pluginHost.supportsAutoInstall,
         current: options.current,
         fetchImpl: options.fetchImpl,
       });

@@ -150,22 +150,13 @@ export async function desktopPlan(
     ...(packageIds && { packageIds }),
   });
   const seen = new Set();
-  if (!Array.isArray(value?.items)) refuse('common.validation_failed');
+  requireSchema('UnifiedDesktopPlanResult', value);
   for (const item of value.items) {
     if (
       !uuid(item?.packageId) ||
       seen.has(item.packageId) ||
       (packageIds && !packageIds.includes(item.packageId)) ||
-      !['required', 'default', 'optional'].includes(item.installationMode) ||
-      (item.approvalVersionId !== undefined && !uuid(item.approvalVersionId)) ||
-      ![
-        'ready',
-        'incompatible',
-        'conflict',
-        'blocked',
-        'opted_out',
-        'approval_required',
-      ].includes(item.status)
+      (item.approvalVersionId !== undefined && !uuid(item.approvalVersionId))
     )
       refuse('common.validation_failed');
     seen.add(item.packageId);
@@ -194,6 +185,7 @@ export async function automaticDistribution(plan, check, apply) {
   for (const item of plan.items) {
     check();
     let status = item.status === 'approval_required' ? 'blocked' : item.status;
+    if (item.status === 'unsupported') status = 'skipped';
     if (item.status === 'ready') {
       status = 'skipped';
       if (['required', 'default'].includes(item.installationMode)) {

@@ -117,6 +117,7 @@ export function catalogService(options) {
     runtime: options.runtime,
     current: options.current,
     fetchImpl: options.fetchImpl,
+    supportsAutoInstall: options.pluginHost?.supportsAutoInstall,
     policy,
   });
   /** @type {ReturnType<typeof desktopSkills>|undefined} */ let desktop;
@@ -531,9 +532,11 @@ export function catalogService(options) {
   /** All compatible installs, including queued downloads, validate the
    * signed release against the current clock and the locked local ledger.
    * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} gate
-   * @param {any} release @param {any} download @param {boolean} strict */
-  async function checkPluginRelease(gate, release, download, strict) {
-    if (strict) {
+   * @param {any} release @param {any} download */
+  async function checkPluginRelease(gate, release, download) {
+    // Only the cloud Agent has a separate trust boundary. A standalone
+    // desktop has no launcher metadata but must verify the same evidence.
+    if (!portal) {
       const roots = await trust();
       const list = parseStrictJson(download.revocations, true);
       if (
@@ -551,14 +554,8 @@ export function catalogService(options) {
 
   /** Revalidate and stage the exact current server selection; never resolve latest on retry.
    * @param {any[]} rows
-   * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} [gate]
-   * @param {boolean} [strict] */
-  async function prepareRows(
-    rows,
-    explicitPlugin = false,
-    gate,
-    strict = false,
-  ) {
+   * @param {Awaited<ReturnType<typeof openPluginReleaseGate>>} [gate] */
+  async function prepareRows(rows, explicitPlugin = false, gate) {
     if (!explicitPlugin && !desktop) refuse('resource.storage_unavailable');
     if (!explicitPlugin) desktop?.available();
     const downloads = [];
@@ -643,7 +640,7 @@ export function catalogService(options) {
           }
           if (explicitPlugin && plugin) {
             if (!gate) refuse('resource.storage_unavailable');
-            await checkPluginRelease(gate, release, download, strict);
+            await checkPluginRelease(gate, release, download);
           }
         });
         downloads.push(download);
@@ -1213,11 +1210,6 @@ export function catalogService(options) {
     upgrade,
     { prefetched, automatic, manualPlanId },
   ) {
-    const strict = !!(
-      automatic ||
-      manualPlanId ||
-      process.env.AURIGA_DESKTOP_DSH_VERSION
-    );
     const gate = await openPluginReleaseGate({
       home: options.home,
       who,
@@ -1230,7 +1222,7 @@ export function catalogService(options) {
         try {
           const ready = await pluginProgress(row, 'verifying', async () => {
             const item = await prefetched;
-            await checkPluginRelease(gate, item.release, item.download, strict);
+            await checkPluginRelease(gate, item.release, item.download);
             return item;
           });
           if (ready) downloads = [ready.download];
@@ -1248,11 +1240,11 @@ export function catalogService(options) {
           }
         }
         if (shouldFallback && !row.pluginFailure) {
-          ({ downloads } = await prepareRows([row], true, gate, strict));
+          ({ downloads } = await prepareRows([row], true, gate));
         }
       } else {
         automatic?.check();
-        ({ downloads } = await prepareRows([row], true, gate, strict));
+        ({ downloads } = await prepareRows([row], true, gate));
       }
       if (row.pluginFailure || !downloads?.length) return;
       const download = downloads[0];
@@ -1653,10 +1645,15 @@ export function catalogService(options) {
       api.check();
     };
     check();
-    const snapshot = await options.pluginHost.snapshot(true);
+    const snapshot =
+      options.pluginHost.supportsAutoInstall?.() === true
+        ? await options.pluginHost.snapshot(true)
+        : undefined;
     check();
     const plan = await resolvePlan();
     const results = await automaticDistribution(plan, check, async (item) => {
+      if (!snapshot || options.pluginHost.supportsAutoInstall?.() !== true)
+        return 'skipped';
       return serial(async () => {
         await pluginInstallTail;
         check();

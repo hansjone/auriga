@@ -12,11 +12,12 @@ export function catalogIdentity(runtime) {
   const r = memberIdentity(runtime);
   return { tenantId: r.tenantId, ownerId: r.ownerId, hostId: r.clientId };
 }
-/** @param {{runtime:any,current:()=>any,fetchImpl?:typeof fetch,policy?:{read:()=>boolean,write:(allowed:boolean)=>void}}} options */
+/** @param {{runtime:any,current:()=>any,fetchImpl?:typeof fetch,supportsAutoInstall?:()=>boolean,policy?:{read:()=>boolean,write:(allowed:boolean)=>void}}} options */
 export function catalogApi({
   runtime,
   current,
   fetchImpl: _fetchImpl,
+  supportsAutoInstall,
   policy,
 }) {
   const who = catalogIdentity(runtime),
@@ -170,7 +171,12 @@ export function catalogApi({
     request,
     /** @param {any} body */
     requestDesktopPlan: (body) =>
-      request(base + '/member/desktop-plan', { body }),
+      request(base + '/member/desktop-plan', {
+        body: {
+          ...body,
+          supportsAutoInstall: supportsAutoInstall?.() === true,
+        },
+      }),
     /** @param {any[]} items @param {()=>void} checkCurrent */
     async reportDesktopResults(items, checkCurrent) {
       const runId = randomUUID();
