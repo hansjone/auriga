@@ -275,7 +275,25 @@ for (const [label, opts] of [
     assert.equal(f.pack.upgradeAvailable, true);
     assert.equal(f.pack.upgradeFromVersion, '1.2.0');
     assert.equal(f.pack.upgradeOverwriteConfirm, true);
-    const result = await f.service.apply(f.input);
+    await assert.rejects(f.service.apply(f.input), {
+      code: 'resource.state_conflict',
+    });
+    await assert.rejects(f.service.apply(f.input, true), {
+      code: 'resource.state_conflict',
+    });
+    assert.deepEqual(f.calls, []);
+    assert.equal(
+      f.requests.some((r) => r.options.method === 'POST'),
+      false,
+    );
+    const result = await f.service.apply({
+      ...f.input,
+      overwriteConfirmed: true,
+    });
+    assert.equal(
+      f.requests.some((r) => r.options.body?.includes('overwriteConfirmed')),
+      false,
+    );
     assert.equal(result.accepted, true);
     assert.equal(result.installation.pluginObservation.version, '1.3.0');
     assert.equal(f.calls.length, 1);
@@ -389,12 +407,64 @@ test('wrong receipt scope still allows owned overwrite upgrade', async (t) => {
   await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
   assert.equal(f.pack.upgradeAvailable, true);
   assert.equal(f.pack.upgradeOverwriteConfirm, true);
-  const result = await f.service.apply(f.input);
+  const result = await f.service.apply({
+    ...f.input,
+    overwriteConfirmed: true,
+  });
   assert.equal(result.accepted, true);
   assert.equal(result.installation.pluginObservation.version, '1.3.0');
   assert.equal(f.calls.length, 1);
 });
 
+test('a prior ordinary upgrade offer cannot authorize a changed source', async (t) => {
+  const f = setup(t);
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.upgradeAvailable, true);
+  assert.equal(f.pack.upgradeOverwriteConfirm, undefined);
+  f.setTarget({
+    name: f.manifest.plugin.packageName,
+    installed: true,
+    availability: 'profile',
+    official: false,
+    removable: true,
+    source: 'npm:outside',
+    enabled: true,
+    version: '1.2.0',
+    rows: [],
+  });
+  await assert.rejects(f.service.apply(f.input, true), {
+    code: 'resource.state_conflict',
+  });
+  assert.deepEqual(f.calls, []);
+  assert.equal(
+    f.requests.some((r) => r.options.method === 'POST'),
+    false,
+  );
+});
+test('native write refuses a source swap after confirmation and final authorization', async (t) => {
+  const f = setup(t, { unproven: true });
+  let tickets = 0;
+  f.setFetchHook((url) => {
+    if (url.pathname.endsWith('/download-tickets') && ++tickets === 2)
+      f.setTarget({
+        name: f.manifest.plugin.packageName,
+        installed: true,
+        availability: 'profile',
+        official: false,
+        removable: true,
+        source: 'npm:outside',
+        enabled: true,
+        version: '1.2.0',
+        rows: [],
+      });
+  });
+  await assert.rejects(
+    f.service.apply({ ...f.input, overwriteConfirmed: true }),
+    { code: 'resource.state_conflict' },
+  );
+  assert.equal(tickets, 2);
+  assert.deepEqual(f.calls, []);
+});
 test('ordinary install never replaces an eligible live plugin', async (t) => {
   const f = setup(t);
   const { upgrade: _upgrade, ...input } = f.input;

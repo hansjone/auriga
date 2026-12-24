@@ -473,7 +473,10 @@ export function catalogRoutes(options) {
                 !row.installAccess || row.installAccess.state === 'allowed',
             )
           : undefined;
-        await service(runtime, api.who).annotatePluginUpgrades?.(
+        const catalog = service(runtime, api.who);
+        if (pathname === 'packages' && Array.isArray(value.items))
+          catalog.rememberMarketNames?.(value.items);
+        await catalog.annotatePluginUpgrades?.(
           eligible ? { ...value, items: eligible } : value,
           pathname,
         );
@@ -658,7 +661,10 @@ export function catalogRoutes(options) {
             'key',
             'confirmation',
           ]) ||
-          (input.upgrade === true &&
+          (input.action === 'install' &&
+            input.upgrade === true &&
+            (input.overwriteConfirmed === undefined ||
+              input.overwriteConfirmed === true) &&
             exact(input, [
               'packageId',
               'versionId',
@@ -666,6 +672,9 @@ export function catalogRoutes(options) {
               'revision',
               'key',
               'upgrade',
+              ...(input.overwriteConfirmed === true
+                ? ['overwriteConfirmed']
+                : []),
             ])))
       ) {
         try {

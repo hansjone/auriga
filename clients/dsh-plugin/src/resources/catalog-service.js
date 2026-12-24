@@ -698,6 +698,10 @@ export function catalogService(options) {
   }
   /** Native observations are facts; cloud selection and old ledgers never repair them. */
   const pluginNames = new Map();
+  // Display slugs are hints only. Never use them to assert ownership or
+  // installation state. Each session retains a bounded window of market rows.
+  /** @type {Map<string,string>} */
+  const marketNames = new Map();
   /** @param {any[]} rows @param {{allowInstalling?:boolean,check?:()=>void,checkReport?:()=>void,batch?:any}} [optionsOverride] */
   async function syncPlugins(rows, optionsOverride = {}) {
     const guard = optionsOverride.check ?? api.check;
@@ -1325,8 +1329,7 @@ export function catalogService(options) {
               fresh.version !== upgrade.prior.version ||
               fresh.enabled !== upgrade.prior.enabled ||
               Boolean(fresh.overwrite) !== Boolean(upgrade.prior.overwrite) ||
-              (!upgrade.prior.overwrite &&
-                fresh.source !== upgrade.prior.source)
+              fresh.source !== upgrade.prior.source
             )
               refuse('resource.state_conflict');
           }
@@ -1904,6 +1907,20 @@ export function catalogService(options) {
         result.push({ ...row, localOnly: true });
       return result;
     },
+    /** @param {any[]} rows */
+    rememberMarketNames(rows) {
+      for (const row of rows) {
+        if (row?.kind !== 'plugin' || !uuid(row.id)) continue;
+        const name = row.packageName ?? row.market?.packageName ?? row.name;
+        if (typeof name !== 'string' || !name) continue;
+        marketNames.delete(row.id);
+        marketNames.set(row.id, name);
+        if (marketNames.size > 1000)
+          marketNames.delete(
+            /** @type {string} */ (marketNames.keys().next().value),
+          );
+      }
+    },
     /** Attach advisory eligibility for a market row or a trusted compatible
      * plan. Native writes recheck the selection and live ownership.
      * @param {any} value @param {string} pathname */
@@ -1970,10 +1987,24 @@ export function catalogService(options) {
               receipt?.market?.name ??
               receipt?.legacy?.name ??
               pluginNames.get(packageId);
-            if (
-              hint ? snapshot.lookup(hint, true)?.installed !== true : !receipt
-            )
-              return;
+            if (hint && snapshot.lookup(hint, true)?.installed !== true) return;
+            if (!hint && !receipt) {
+              if (!snapshot.resources?.length) return;
+              const slug = marketNames.get(packageId)?.split('/').pop();
+              if (
+                !slug ||
+                !snapshot.resources.some(
+                  (/** @type {any} */ local) =>
+                    local.name?.split('/').pop() === slug,
+                )
+              ) {
+                // Unresolved: a later authorized exact-version lookup may
+                // identify an installed npm package even for unrelated slugs.
+                delete row.upgradeAvailable;
+                delete row.upgradeOverwriteConfirm;
+                return;
+              }
+            }
           }
           const detail =
             versions || pathname !== 'packages'
@@ -2344,7 +2375,7 @@ export function catalogService(options) {
         throw error;
       }
     },
-    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string,upgrade?:true}} input @param {boolean} [deferPlugin] */
+    /** @param {{packageId:string,versionId:string,action:string,revision:number,key:string,confirmation?:string,upgrade?:true,overwriteConfirmed?:true}} input @param {boolean} [deferPlugin] */
     apply(input, deferPlugin = false) {
       return serial(async () => {
         fastFollow = true;
@@ -2356,6 +2387,8 @@ export function catalogService(options) {
           !['install', 'enable', 'disable', 'remove'].includes(input.action) ||
           (input.upgrade !== undefined &&
             (input.upgrade !== true || input.action !== 'install')) ||
+          (input.overwriteConfirmed !== undefined &&
+            (input.upgrade !== true || input.overwriteConfirmed !== true)) ||
           !Number.isSafeInteger(input.revision) ||
           input.revision < 0 ||
           !/^[A-Za-z0-9_-]{1,64}$/.test(input.key)
@@ -2545,6 +2578,8 @@ export function catalogService(options) {
               receipt ??
                 readLegacyPluginReceipt(receiptOptions(input.packageId)),
             );
+            if (prior.overwrite && input.overwriteConfirmed !== true)
+              refuse('resource.state_conflict');
             upgrade = { name, version: identity.version, prior };
           } else {
             const actual = await options.pluginHost.observe(name, true);

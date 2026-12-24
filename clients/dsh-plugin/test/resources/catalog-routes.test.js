@@ -83,6 +83,42 @@ test('catalog mutations require native admission, runtime admission, same-origin
   await native(request(input), rejected);
   assert.equal(rejected.status, 401);
 });
+test('overwrite confirmation is accepted only as a true flag on an explicit upgrade', async (t) => {
+  const f = catalogFixture(t);
+  const calls = [];
+  const route = catalogRoutes({
+    ...f,
+    service: () => ({
+      apply: async (input) => {
+        calls.push(input);
+        return { accepted: true };
+      },
+    }),
+  });
+  const input = {
+    packageId: f.packageId,
+    versionId: f.versionId,
+    action: 'install',
+    revision: 1,
+    key: 'upgrade',
+    upgrade: true,
+    overwriteConfirmed: true,
+  };
+  for (const override of [
+    { upgrade: undefined },
+    { overwriteConfirmed: false },
+    { overwriteConfirmed: 'true' },
+    { action: 'remove' },
+  ]) {
+    const res = response();
+    await route(request({ ...input, ...override }), res);
+    assert.equal(res.status, 400);
+  }
+  const res = response();
+  await route(request(input), res);
+  assert.equal(res.status, 202);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [input]);
+});
 test('desktop plan request rejects renderer-supplied authority and capabilities', async (t) => {
   const f = catalogFixture(t);
   const route = catalogRoutes({ ...f, service: () => ({}) });
