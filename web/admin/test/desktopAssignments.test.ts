@@ -1,0 +1,391 @@
+import { mount, flushPromises } from '@vue/test-utils';
+import { afterEach, expect, it, vi } from 'vitest';
+import { ApiError, createAurigaI18n } from '@auriga/shared';
+import { apiClient, orgApi } from '../src/api';
+import { orgAdminApi } from '../src/admin/orgApi';
+import { resourceCatalogApi as catalog } from '../src/admin/resourceCatalogApi';
+import { bindStepUp } from '../src/admin/stepUp';
+import Assignments from '../src/views/resources/ResourceAssignments.vue';
+
+const base = '/api/resource/v1/admin/catalog/desktop-assignments';
+const preview = '/api/resource/v1/admin/catalog/desktop-preview';
+const draft = {
+  packageId: 'p',
+  scope: 'tenant',
+  targetId: 't',
+  installationMode: 'optional',
+  versionPolicy: 'latest_compatible',
+};
+const row = { ...draft, id: 'r', revision: 7, active: true };
+const members = Array.from({ length: 51 }, (_, i) => ({
+  id: String(i),
+  displayName: 'Alice ' + i,
+  status: 'active',
+}));
+const access = [
+  'resource.distributions.manage',
+  'org.members.read',
+  'org.groups.read',
+  'resource.packages.read',
+];
+const membership = (permissions = access) =>
+  ({
+    member: { id: 'admin' },
+    tenant: { id: 't', displayName: 'Example' },
+    permissions,
+  }) as never;
+let cleanup: () => void;
+afterEach(() => {
+  cleanup?.();
+  vi.restoreAllMocks();
+});
+async function setup(permissions = access, locale: 'zh-CN' | 'en' = 'zh-CN') {
+  vi.spyOn(catalog, 'assignments').mockResolvedValue({ items: [] });
+  vi.spyOn(catalog, 'get').mockResolvedValue({
+    data: { name: 'Alpha' } as never,
+    etag: null,
+  });
+  vi.spyOn(catalog, 'packages').mockImplementation(async (cursor) => ({
+    items: (cursor
+      ? [{ id: 'q', name: 'Beta' }]
+      : [{ id: 'p', name: 'Alpha' }]
+    ).map((p) => ({
+      ...p,
+      enabled: true,
+      kind: 'plugin',
+      tenantId: 't',
+    })) as never,
+    nextCursor: cursor ? undefined : 'more',
+  }));
+  vi.spyOn(catalog, 'versions').mockResolvedValue({
+    items: [
+      {
+        id: 'v',
+        packageId: 'q',
+        kind: 'plugin',
+        state: 'published',
+        version: '1.2.3',
+      },
+      {
+        id: 'draft',
+        packageId: 'q',
+        kind: 'plugin',
+        state: 'draft',
+        version: '2.0.0',
+      },
+    ] as never,
+  });
+  vi.spyOn(orgAdminApi, 'groups').mockResolvedValue({
+    items: [
+      { id: 'parent', name: 'Product' },
+      { id: 'g', parentId: 'parent', name: 'UX', source: 'mapped' },
+    ] as never,
+  });
+  const list = vi
+    .spyOn(orgApi, 'listMembers')
+    .mockImplementation(async (query) =>
+      query?.cursor || query?.q
+        ? { items: members.slice(50) as never }
+        : { items: members.slice(0, 50) as never, nextCursor: 'tail' },
+    );
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockResolvedValue({ items: [row], total: 2, nextCursor: 'n+' });
+  const request = vi
+    .spyOn(apiClient, 'request')
+    .mockImplementation(async (url, init) => {
+      if (url !== preview) return row;
+      const body = JSON.parse(String(init?.body));
+      return {
+        items: body.memberIds.map((memberId: string) => ({
+          memberId,
+          status: memberId === '1' ? 'blocked' : 'allowed',
+          devices:
+            memberId === '0'
+              ? [
+                  {
+                    clientId: 'desk',
+                    status: 'ready',
+                    targetVersion: '2.0',
+                    state: 'disabled',
+                    version: '1.0',
+                    lastSeenAt: '2026-01-02T12:00:00Z',
+                    updatedAt: '2026-01-01T12:00:00Z',
+                  },
+                  { clientId: 'old', status: 'incompatible' },
+                ]
+              : [],
+        })),
+      };
+    });
+  const view = mount(Assignments, {
+    props: { kind: 'plugin', member: membership(permissions) },
+    global: { plugins: [createAurigaI18n(locale)] },
+  });
+  cleanup = () => view.unmount();
+  const el = (id: string) => view.get('[data-testid="' + id + '"]');
+  const click = async (id: string) => {
+    await el(id).trigger('click');
+    await flushPromises();
+  };
+  const set = async (id: string, value: string | boolean) => {
+    await el(id).setValue(value);
+    await flushPromises();
+  };
+  const start = async () => {
+    await click('desktop-create');
+    await set('plugin-p', true);
+  };
+  await flushPromises();
+  return { view, el, click, set, start, get, list, request };
+}
+
+it('defaults to desktop for plugins, filters and pages, retaining history and skill distribution', async () => {
+  const { view, get, click, set, el } = await setup(access, 'en');
+  expect(get).toHaveBeenCalledWith(base + '?limit=20', expect.anything());
+  expect(el('desktop-tab').attributes('aria-pressed')).toBe('true');
+  expect(el('desktop-rules').text()).toContain('Latest compatible');
+  await set('desktop-filter-scope', 'group');
+  await set('desktop-filter-mode', 'required');
+  await view
+    .get('[data-testid="desktop-rules"] button[aria-label="Next page"]')
+    .trigger('click');
+  await flushPromises();
+  expect(get).toHaveBeenLastCalledWith(
+    base + '?limit=20&cursor=n%2B&scope=group&installationMode=required',
+    expect.anything(),
+  );
+  await click('history-tab');
+  expect(view.find('[data-testid="desktop-rules"]').exists()).toBe(false);
+  expect(el('assignment-create').text()).toBeTruthy();
+  await view.setProps({ kind: 'skill' });
+  expect(view.find('[data-testid="desktop-tab"]').exists()).toBe(false);
+});
+it('previews every direct group member in chunks for mixed policies and retries only the uncertain package', async () => {
+  const { view, el, click, set, start, list, request } = await setup();
+  await start();
+  await set('plugin-q', true);
+  await set('policy-q', 'fixed');
+  expect(el('version-q').text()).not.toContain('2.0.0');
+  await set('version-q', 'v');
+  await set('desktop-scope', 'group');
+  expect(el('desktop-group').text()).toContain('Product / UX');
+  await set('desktop-group', 'g');
+  await set('desktop-mode', 'required');
+  await click('desktop-preview');
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ groupId: 'g', cursor: 'tail', status: 'active' }),
+  );
+  const calls = request.mock.calls;
+  expect(calls).toHaveLength(4);
+  const previewKeys = calls.map(([, init]) => {
+    expect(init?.method).toBe('POST');
+    const headers = new Headers(init?.headers);
+    expect(headers.get('If-Match')).toBe('"0"');
+    expect(headers.get('Idempotency-Key')).toBeTruthy();
+    return headers.get('Idempotency-Key');
+  });
+  expect(new Set(previewKeys).size).toBe(4);
+  expect(
+    calls.map(([url, init]) => [
+      url,
+      JSON.parse(String(init?.body)).memberIds.length,
+    ]),
+  ).toEqual([
+    [preview, 50],
+    [preview, 1],
+    [preview, 50],
+    [preview, 1],
+  ]);
+  const p = {
+    ...draft,
+    scope: 'group',
+    targetId: 'g',
+    installationMode: 'required',
+  };
+  const q = { ...p, packageId: 'q', versionPolicy: 'fixed', versionId: 'v' };
+  expect(JSON.parse(String(calls[3]![1]?.body))).toEqual({
+    rule: q,
+    memberIds: ['50'],
+  });
+  expect(view.text()).toContain('未知 50');
+  expect(view.text()).toContain('缺少授权 1');
+  expect(view.text()).toContain('无兼容版 1');
+  request
+    .mockResolvedValueOnce(row)
+    .mockRejectedValueOnce(new Error('network'));
+  await click('desktop-save');
+  expect(JSON.parse(String(calls[4]![1]?.body))).toEqual(p);
+  expect(JSON.parse(String(calls[5]![1]?.body))).toEqual(q);
+  const headers = (i: number) => new Headers(calls[i]![1]?.headers);
+  expect(calls[4]![0]).toBe(base);
+  expect(calls[4]![1]?.method).toBe('POST');
+  expect(headers(4).get('Idempotency-Key')).toBeTruthy();
+  expect(previewKeys).not.toContain(headers(4).get('Idempotency-Key'));
+  expect(headers(4).get('If-Match')).toBe('"0"');
+  expect(headers(4).get('Idempotency-Key')).not.toBe(
+    headers(5).get('Idempotency-Key'),
+  );
+  expect(view.text()).toContain('已登记');
+  await click('desktop-retry');
+  expect(calls).toHaveLength(7);
+  expect(calls[6]).toEqual(calls[5]);
+});
+it('searches names and email, clears and pages beyond 50, previews only the selected member and blocks conflicts', async () => {
+  const { el, set, start, click, request, list, view } = await setup();
+  await start();
+  await set('desktop-scope', 'member');
+  await set('member-query', 'alice@example.com');
+  await el('member-query').trigger('keydown.enter');
+  await flushPromises();
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: 'alice@example.com' }),
+  );
+  await set('member-query', '');
+  await click('member-next');
+  expect(el('desktop-member').text()).toContain('Alice 50');
+  await set('desktop-member', '50');
+  await set('desktop-mode', 'default');
+  request.mockResolvedValueOnce({
+    items: [
+      {
+        memberId: '50',
+        status: 'allowed',
+        devices: [{ clientId: 'x', status: 'conflict' }],
+      },
+    ],
+  });
+  await click('desktop-preview');
+  expect(JSON.parse(String(request.mock.calls[0]![1]?.body))).toEqual({
+    memberIds: ['50'],
+    rule: {
+      ...draft,
+      scope: 'member',
+      targetId: '50',
+      installationMode: 'default',
+    },
+  });
+  expect(el('desktop-save').attributes('disabled')).toBeDefined();
+  expect(view.text()).toContain('策略冲突');
+  await click('desktop-edit');
+  await set('desktop-scope', 'tenant');
+  expect(view.find('[data-testid="desktop-save"]').exists()).toBe(false);
+});
+it('queries device status separately from registration, steps up and deactivates with the exact revision', async () => {
+  const { view, click, request } = await setup();
+  const verify = vi.fn().mockResolvedValue(undefined);
+  const unbind = bindStepUp(verify);
+  try {
+    request.mockRejectedValueOnce(
+      new ApiError({
+        title: 'Verify',
+        status: 403,
+        code: 'iam.step_up_required',
+      }),
+    );
+    await click('desktop-status');
+    expect(verify).toHaveBeenCalledOnce();
+    expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
+    expect(view.text()).toContain('已停用');
+    expect(view.text()).toContain('desk');
+    expect(view.text()).toContain('1.0');
+    expect(view.text()).toContain('2.0');
+    expect(JSON.parse(String(request.mock.calls[0]![1]?.body)).rule).toEqual(
+      draft,
+    );
+    await click('desktop-close');
+    await click('desktop-remove');
+    request.mockRejectedValueOnce(new Error('network')).mockRejectedValueOnce(
+      new ApiError({
+        title: 'Changed',
+        status: 412,
+        code: 'common.precondition_failed',
+      }),
+    );
+    await click('confirm-action');
+    await click('desktop-remove-retry');
+    await click('confirm-action');
+    const calls = request.mock.calls.slice(-2);
+    expect(calls[0]).toEqual(calls[1]);
+    expect(calls[0]![0]).toBe(base + '/r');
+    expect(calls[0]![1]?.method).toBe('DELETE');
+    expect(
+      new Headers(calls[0]![1]?.headers).get('Idempotency-Key'),
+    ).toBeTruthy();
+    expect(new Headers(calls[0]![1]?.headers).get('If-Match')).toBe('"7"');
+    expect(view.text()).toContain('数据已变化');
+  } finally {
+    unbind();
+  }
+});
+it('does not expose incomplete previews or stale results when permissions change', async () => {
+  const { view, click, start, request, el } = await setup();
+  await start();
+  request.mockResolvedValueOnce({ items: [] });
+  await click('desktop-preview');
+  expect(view.find('[data-testid="desktop-save"]').exists()).toBe(false);
+  expect(view.text()).toContain('预览不完整');
+  await click('desktop-preview');
+  expect(el('desktop-save').attributes('disabled')).toBeUndefined();
+  await view.setProps({ member: membership([access[0]!]) });
+  await flushPromises();
+  expect(view.find('[data-testid="desktop-save"]').exists()).toBe(false);
+  expect(view.text()).not.toContain('Alice 0');
+  expect(el('desktop-create').attributes('disabled')).toBeDefined();
+  expect(el('desktop-status').attributes('disabled')).toBeDefined();
+  await view.setProps({ member: membership([]) });
+  await flushPromises();
+  expect(view.find('[data-testid="desktop-create"]').exists()).toBe(false);
+});
+
+it('ignores late member search responses after switching to a group', async () => {
+  const { start, set, el, list, click, request } = await setup();
+  await start();
+  await set('desktop-scope', 'member');
+  let resolve!: (value: Awaited<ReturnType<typeof orgApi.listMembers>>) => void;
+  list.mockImplementationOnce(
+    () =>
+      new Promise<Awaited<ReturnType<typeof orgApi.listMembers>>>((done) => {
+        resolve = done;
+      }),
+  );
+  await set('member-query', 'Alice');
+  await el('member-query').trigger('keydown.enter');
+  await set('desktop-scope', 'group');
+  await set('desktop-group', 'g');
+  resolve({ items: members.slice(0, 1) as never });
+  await flushPromises();
+  expect(el('desktop-group').text()).not.toContain('Alice');
+  await click('desktop-preview');
+  expect(
+    JSON.parse(String(request.mock.calls[0]![1]?.body)).rule.targetId,
+  ).toBe('g');
+});
+
+it('stops the batch if verification is cancelled and continues with the original key only on explicit retry', async () => {
+  const { start, set, click, request } = await setup();
+  await start();
+  await set('plugin-q', true);
+  await click('desktop-preview');
+  request.mockClear();
+  const unbind = bindStepUp(() => Promise.reject(new Error('Cancelled')));
+  try {
+    request.mockRejectedValueOnce(
+      new ApiError({
+        title: 'Verify',
+        status: 403,
+        code: 'iam.step_up_required',
+      }),
+    );
+    await click('desktop-save');
+    expect(request).toHaveBeenCalledTimes(1);
+    await click('desktop-retry');
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
+    expect(JSON.parse(String(request.mock.calls[2]![1]?.body)).packageId).toBe(
+      'q',
+    );
+  } finally {
+    unbind();
+  }
+});

@@ -35,6 +35,8 @@ import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
 import AdminCopyableId from '../../admin/ui/AdminCopyableId.vue';
 import ResourceNameCell from '../../admin/ui/ResourceNameCell.vue';
 import ResourcePicker from '../../admin/ui/ResourcePicker.vue';
+import DesktopAssignments from './DesktopAssignments.vue';
+import { desktopMessages } from './desktopMessages';
 
 const props = defineProps<{
   kind: CatalogKind;
@@ -42,7 +44,22 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ locked: [value: boolean] }>();
-const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
+const { t, locale } = useI18n({ useScope: 'local', messages: catalogMessages });
+const tabs = computed(
+  () => desktopMessages[locale.value === 'en' ? 'en' : 'zh-CN'],
+);
+const historical = ref(false);
+const desktopLocked = ref(false);
+watch(
+  () => props.kind,
+  () => {
+    historical.value = false;
+  },
+);
+function lockDesktop(value: boolean) {
+  desktopLocked.value = value;
+  emit('locked', value);
+}
 
 type Scope = 'tenant' | 'member' | 'group';
 type Mode = CatalogAssignment['installationMode'];
@@ -489,7 +506,40 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
 </script>
 
 <template>
-  <section class="assignment-panel">
+  <template v-if="kind === 'plugin' && allowed && member">
+    <div class="assignment-tabs">
+      <ElButton
+        data-testid="desktop-tab"
+        :aria-pressed="!historical"
+        :type="!historical ? 'primary' : 'default'"
+        :disabled="locked || desktopLocked"
+        @click="historical = false"
+        >{{ tabs.desktopTab }}</ElButton
+      >
+      <ElButton
+        data-testid="history-tab"
+        :aria-pressed="historical"
+        :type="historical ? 'primary' : 'default'"
+        :disabled="locked || desktopLocked"
+        @click="historical = true"
+        >{{ tabs.historyTab }}</ElButton
+      >
+    </div>
+    <DesktopAssignments
+      v-if="!historical"
+      :key="
+        [member.tenant.id, member.member.id, ...member.permissions].join(':')
+      "
+      :member="member"
+      :disabled="disabled"
+      @locked="lockDesktop"
+    />
+    <p v-else>{{ tabs.historyHint }}</p>
+  </template>
+  <section
+    v-show="kind !== 'plugin' || historical || !allowed"
+    class="assignment-panel"
+  >
     <AdminTableToolbar>
       <template #filters>
         <ElSelect
@@ -990,6 +1040,9 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
 </template>
 
 <style scoped>
+.assignment-tabs {
+  margin-bottom: 12px;
+}
 .assignment-panel {
   display: grid;
   gap: 12px;
