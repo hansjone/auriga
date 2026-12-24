@@ -8692,8 +8692,7 @@
       "type": "object",
       "properties": {
         "accepted": {
-          "type": "boolean",
-          "const": true
+          "type": "boolean"
         }
       },
       "required": [
