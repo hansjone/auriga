@@ -68,6 +68,7 @@ class CatalogWorkflowTest {
   LocalObjectStore store;
   CatalogWorkflow catalog;
   ResourceAccess access;
+  private final Set<String> deniedDevices = new HashSet<>();
   private final Set<String> desktops = new HashSet<>();
   private final Set<UUID> withoutRead = new HashSet<>();
   private final Set<UUID> ordinaryAuthors = new HashSet<>();
@@ -190,6 +191,12 @@ class CatalogWorkflowTest {
             new auriga.iam.api.DevicePermissionAuthority() {
               public boolean allowed(
                   UUID tenant, String account, String device, String permission) {
+                return !deniedDevices.contains(device)
+                    && validSession(tenant, account, device, permission);
+              }
+
+              private boolean validSession(
+                  UUID tenant, String account, String device, String permission) {
                 return tenant.equals(TENANT)
                     && (account.equals(GENERAL.toString())
                         || account.equals(AUTHOR.toString())
@@ -199,7 +206,7 @@ class CatalogWorkflowTest {
               }
 
               public boolean desktopSessionActive(UUID tenant, String account, String device) {
-                return allowed(tenant, account, device, ResourceAccess.READ);
+                return validSession(tenant, account, device, ResourceAccess.READ);
               }
             },
             client -> cloudBinding.test(client));
@@ -552,6 +559,71 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void activeDesktopWithoutReadKeepsOnlyTheMarketSummary() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "plugin");
+          approvePublish(u);
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var env =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("os", "windows")
+                  .put("arch", "x64")
+                  .put("nodeVersion", "24.22.3")
+                  .put("dshVersion", "2.0.0");
+          env.putArray("packageIds").add(u.pkg.toString());
+          for (boolean revoked : List.of(false, true)) {
+            if (revoked) deniedDevices.add(client.toString());
+            var user =
+                catalogPrincipal(
+                    GENERAL,
+                    TokenContext.DEVICE,
+                    client,
+                    revoked ? Set.of(ResourceAccess.READ) : Set.of());
+            var summary =
+                catalog
+                    .list(
+                        user,
+                        null,
+                        "plugin",
+                        50,
+                        null,
+                        null,
+                        1,
+                        u.value.path("manifest").path("name").asString(),
+                        null,
+                        false,
+                        null,
+                        null,
+                        true,
+                        null,
+                        false,
+                        true)
+                    .path("items")
+                    .path(0);
+            assertEquals(u.pkg.toString(), summary.path("id").asString());
+            assertTrue(summary.has("market"));
+            assertFalse(summary.has("latestVersion"));
+            var decision = summary.path("installAccess");
+            assertEquals("restricted", decision.path("state").asString());
+            assertFalse(decision.path("reason").asString().isBlank());
+            assertError(
+                CommonErrors.FORBIDDEN, () -> delivery().desktop().plan(user, env, key(), "\"0\""));
+            assertError(
+                CommonErrors.FORBIDDEN,
+                () -> catalog.installAccess().request(user, u.pkg, reason(), key()));
+            assertError(
+                CommonErrors.FORBIDDEN,
+                () -> catalog.download(user, u.pkg, u.version, null, false));
+          }
+          return null;
+        });
+  }
+
+  @Test
   void inheritedGroupStillRequiresReadAfterUnrelatedPolicyEdits() throws Exception {
     TenantContext.call(
         TENANT,
@@ -752,7 +824,8 @@ class CatalogWorkflowTest {
                   tx.read(
                       () -> {
                         var page = JSON.createObjectNode();
-                        var item = page.putArray("items").addObject().put("id", current.pkg.toString());
+                        var item =
+                            page.putArray("items").addObject().put("id", current.pkg.toString());
                         acl.decorate(reader, page);
                         return item.path("installAccess");
                       });
@@ -761,22 +834,29 @@ class CatalogWorkflowTest {
           var grant = reason().put("decision", "approve");
           var firstExpiry = now.plusSeconds(120).toString();
           acl.decide(
-              manager, uuid(first, "id"), grant.deepCopy().put("expiresAt", firstExpiry), key(), etag(first));
+              manager,
+              uuid(first, "id"),
+              grant.deepCopy().put("expiresAt", firstExpiry),
+              key(),
+              etag(first));
           var other =
-              acl.request(user, older.pkg, reason().put("versionId", older.version.toString()), key());
+              acl.request(
+                  user, older.pkg, reason().put("versionId", older.version.toString()), key());
           // A pending request for a different version must not hide the current grant's expiry.
           assertEquals(firstExpiry, market.get().path("expiresAt").asString());
           if (seconds > 0) grant.put("expiresAt", now.plusSeconds(seconds).toString());
           acl.decide(manager, uuid(other, "id"), grant, key(), etag(other));
           var expected = JSON.createObjectNode().put("state", "allowed");
-          if (seconds > 0) expected.put("expiresAt", now.plusSeconds(Math.max(seconds, 120)).toString());
+          if (seconds > 0)
+            expected.put("expiresAt", now.plusSeconds(Math.max(seconds, 120)).toString());
           assertEquals(expected, market.get());
           advance(120);
           if (seconds == 60) {
             assertEquals("requestable", market.get().path("state").asString());
             assertFalse(market.get().has("expiresAt"));
             assertError(
-                CommonErrors.NOT_FOUND, () -> catalog.detail(user, current.pkg, current.version, false));
+                CommonErrors.NOT_FOUND,
+                () -> catalog.detail(user, current.pkg, current.version, false));
           } else {
             assertEquals(expected, market.get());
             assertNotNull(catalog.detail(user, current.pkg, current.version, false));
