@@ -31,7 +31,21 @@ export function canReadPackage(pack: SkillPackage) {
 }
 
 export function needsDesktopPlan(pack: SkillPackage) {
-  return pack.kind === 'plugin' && pack.installAccess && active(pack);
+  const access = pack.installAccess;
+  return (
+    pack.kind === 'plugin' &&
+    access &&
+    active(pack) &&
+    !(access.state === 'restricted' && access.reason)
+  );
+}
+
+export function canRequest(pack: SkillPackage) {
+  const { desktopPlan: plan, installAccess: access } = pack;
+  return (
+    (access?.state === 'requestable' || access?.state === 'rejected') &&
+    (!plan || (plan !== 'unavailable' && plan.status === 'approval_required'))
+  );
 }
 
 export function plannedTarget(pack: SkillPackage) {
@@ -72,15 +86,18 @@ export function applyDesktopPlan(packages: SkillPackage[], items: unknown) {
       Number.isSafeInteger(plan.installationRevision) &&
       plan.installationRevision >= 0;
     // A version awaiting approval is never a readable or installable target.
-    if (plan?.status === 'approval_required')
+    if (plan?.status === 'approval_required') {
+      const candidate = valid && isUuid(plan.approvalVersionId);
       return {
         ...pack,
-        desktopPlan: plan,
-        installAccess:
-          valid && isUuid(plan.approvalVersionId)
-            ? approvalAccess(plan.approvalState, plan.approvalReason, readable)
-            : { state: 'restricted' },
+        desktopPlan: candidate ? plan : 'unavailable',
+        installAccess: candidate
+          ? approvalAccess(plan.approvalState, plan.approvalReason, readable)
+          : readable
+            ? { state: 'restricted' }
+            : pack.installAccess,
       };
+    }
     const usable =
       valid &&
       plan.approvalVersionId === undefined &&
@@ -105,10 +122,14 @@ export function applyDesktopPlan(packages: SkillPackage[], items: unknown) {
           (target.versionId !== pack.defaultVersionId ||
             !pack.market ||
             pack.market.version === target.version)));
-    // A device grant permits only the selected install, never package reads.
+    // Failure to select a target does not erase a directory decision.
+    if (!usable || plan.status !== 'ready')
+      return { ...pack, desktopPlan: usable ? plan : 'unavailable' };
     return {
       ...pack,
-      desktopPlan: usable ? plan : 'unavailable',
+      desktopPlan: plan,
+      packageName: plan.packageName ?? pack.packageName,
+      localObservation: plan.localObservation ?? pack.localObservation,
       installAccess: readable
         ? pack.installAccess
         : { state: 'restricted', expiresAt: pack.installAccess?.expiresAt },
