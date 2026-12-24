@@ -65,6 +65,8 @@ function accept(value: InstallPolicy) {
     !validTargets(value.groupIds) ||
     !validTargets(value.memberIds) ||
     typeof value.requestable !== 'boolean' ||
+    (value.requiresRead !== undefined &&
+      typeof value.requiresRead !== 'boolean') ||
     !catalogRevisionEtag(value.revision)
   ) {
     stale.value = true;
@@ -171,7 +173,9 @@ onBeforeUnmount(() => controller.abort());
               name="install-scope"
               type="radio"
               value="tenant"
-            />{{ t('installTenant') }}</label
+            />{{
+              t(policy.requiresRead ? 'installTenantWithRead' : 'installTenant')
+            }}</label
           >
           <label
             ><input
@@ -190,7 +194,10 @@ onBeforeUnmount(() => controller.abort());
             />{{ t('installSelected') }}</label
           >
         </div>
-        <p>{{ t('installHint') }}</p>
+        <p v-if="policy.requiresRead" role="note">
+          {{ t('installLegacyRead') }}
+        </p>
+        <p v-else>{{ t('installHint') }}</p>
         <div
           v-if="
             policy.scope !== 'tenant' ||

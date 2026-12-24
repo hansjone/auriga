@@ -1,3 +1,4 @@
+import type { components } from '../../../shared/src/generated/resource';
 import { apiClient } from '../api';
 import { adminApi } from './api';
 import { catalogKey, catalogRevisionEtag } from './resourceCatalogApi';
@@ -7,14 +8,7 @@ import { requestStepUp, withStepUp } from './stepUp';
 export const maxInstallTargets = 200;
 export const installPermission = 'resource.distributions.manage';
 export type InstallActor = Awaited<ReturnType<typeof adminApi.membership>>;
-export interface InstallPolicy {
-  packageId: string;
-  scope: 'tenant' | 'members' | 'selected';
-  groupIds: string[];
-  memberIds: string[];
-  requestable: boolean;
-  revision: number;
-}
+export type InstallPolicy = components['schemas']['CatalogInstallPolicy'];
 export const statuses = [
   'pending',
   'approved',
@@ -101,7 +95,7 @@ export const installApi = {
         groupIds,
         memberIds,
         requestable,
-      },
+      } satisfies components['schemas']['CatalogInstallPolicyInput'],
       init,
     );
   },

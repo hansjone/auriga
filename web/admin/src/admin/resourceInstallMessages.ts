@@ -5,6 +5,9 @@ export const installMessages = {
     installRequests: '安装申请',
     installScope: '谁可以直接安装',
     installTenant: '租户全员（含外部协作者）',
+    installTenantWithRead: '租户内有资源读取权限的用户',
+    installLegacyRead:
+      '此包沿用原有读取限制。按租户、正式成员或分组范围直接安装的用户须已有资源读取权限。指定个人和获批的申请人不受此额外限制。保存策略不会解除该限制。',
     installMembers: '正式成员',
     installSelected: '仅指定分组和个人',
     installLimit: '最多可选 {count} 项。',
@@ -57,6 +60,9 @@ export const installMessages = {
     installRequests: 'Installation requests',
     installScope: 'Who can install directly?',
     installTenant: 'Everyone in this tenant, including external collaborators',
+    installTenantWithRead: 'Tenant users with resource read permission',
+    installLegacyRead:
+      'This package retains its original access restriction. Users installing through tenant, full member or group access must already have resource read permission. Named individuals and approved applicants are exempt from this extra requirement. Saving the policy keeps the restriction in place.',
     installMembers: 'Full members',
     installSelected: 'Selected groups and individuals only',
     installLimit: 'Select up to {count} items.',

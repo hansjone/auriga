@@ -584,3 +584,92 @@ it('stops a step-up replay when directory access is denied during verification',
   expect(view.get('[role="alert"]').text()).toContain('目录');
   expect(view.text()).not.toContain('安装权限已保存');
 });
+
+it.each([
+  {
+    locale: 'zh-CN',
+    restriction: '已有资源读取权限',
+    exceptions: '指定个人和获批的申请人',
+    tenant: '租户内有资源读取权限的用户',
+    save: '保存安装权限',
+  },
+  {
+    locale: 'en',
+    restriction: 'already have resource read permission',
+    exceptions: 'Named individuals and approved applicants',
+    tenant: 'Tenant users with resource read permission',
+    save: 'Save installation access',
+  },
+] as const)(
+  'keeps the legacy read restriction visible in $locale without writing it back',
+  async ({ locale, restriction, exceptions, tenant, save }) => {
+    const legacy = { ...policy, requiresRead: true };
+    vi.spyOn(apiClient, 'get').mockImplementation(async (path) =>
+      path.endsWith('/install-policy') ? legacy : directory(path),
+    );
+    let revision = legacy.revision;
+    const write = vi
+      .spyOn(apiClient, 'request')
+      .mockImplementation(async (_url, init) => ({
+        ...legacy,
+        ...JSON.parse(String(init?.body)),
+        revision: ++revision,
+      }));
+    await open(true, locale);
+    expect(view.get('[role="note"]').text()).toContain(restriction);
+    expect(view.get('[role="note"]').text()).toContain(exceptions);
+    expect(view.text()).toContain(tenant);
+    expect(view.find('[name="requiresRead"]').exists()).toBe(false);
+    await view.get('[name="requestable"]').setValue(true);
+    await button(save).trigger('click');
+    await flushPromises();
+    expect(view.get('[role="note"]').text()).toContain(restriction);
+    await view.get('input[value="first"]').setValue(true);
+    await button(save).trigger('click');
+    await flushPromises();
+    await view.get('input[value="first"]').setValue(false);
+    await button(save).trigger('click');
+    await flushPromises();
+    expect(write).toHaveBeenCalledTimes(3);
+    for (const [i, call] of write.mock.calls.entries()) {
+      expect(captured(call)).toEqual({
+        url: base + '/packages/p1/install-policy',
+        method: 'PUT',
+        match: '"' + (7 + i) + '"',
+        body: {
+          scope: 'selected',
+          groupIds: ['g0'],
+          memberIds: i === 1 ? ['old', 'first'] : ['old'],
+          requestable: true,
+        },
+      });
+    }
+    expect(view.get('[role="note"]').text()).toContain(exceptions);
+  },
+);
+it.each([false, undefined])(
+  'does not infer a legacy restriction from scope or revision when requiresRead is %s',
+  async (requiresRead) => {
+    const current = {
+      ...policy,
+      scope: 'tenant',
+      revision: 1,
+      ...(requiresRead === undefined ? {} : { requiresRead }),
+    };
+    vi.spyOn(apiClient, 'get').mockImplementation(async (path) =>
+      path.endsWith('/install-policy') ? current : directory(path),
+    );
+    await open(true);
+    expect(view.find('[role="note"]').exists()).toBe(false);
+    expect(view.text()).toContain('租户全员（含外部协作者）');
+  },
+);
+it('rejects a malformed legacy read flag before editing', async () => {
+  vi.spyOn(apiClient, 'get').mockResolvedValue({
+    ...policy,
+    requiresRead: 'true',
+  });
+  await open(true);
+  expect(view.text()).toContain('无法核对');
+  expect(button('保存安装权限')).toBeUndefined();
+});
