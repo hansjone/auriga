@@ -2840,8 +2840,7 @@ export interface components {
       }[];
     };
     UnifiedDesktopResultsReceipt: {
-      /** @constant */
-      accepted: true;
+      accepted: boolean;
     };
     FieldError: {
       /** @description JSON Pointer，例如 `/email`。 */

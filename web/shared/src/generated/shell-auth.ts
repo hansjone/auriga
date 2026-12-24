@@ -4492,8 +4492,7 @@ export interface components {
       body: components['schemas']['ShellAuthresource_unified_schema_json__defs_UnifiedDesktopPlanResult'];
     };
     ShellAuthresource_unified_schema_json__defs_UnifiedDesktopResultsReceipt: {
-      /** @constant */
-      accepted: true;
+      accepted: boolean;
     };
     ShellAuthOutput_UnifiedDesktopResults: {
       statusCode: number;
