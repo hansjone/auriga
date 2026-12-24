@@ -389,3 +389,155 @@ it('stops the batch if verification is cancelled and continues with the original
     unbind();
   }
 });
+
+it('keeps the last automatic run independent of manual changes and missing reports', async () => {
+  const { view, click, list, request } = await setup();
+  const reportedAt = '2026-01-02T12:00:00Z';
+  const updatedAt = '2026-01-03T14:00:00Z';
+  const device = {
+    clientId: 'desktop-a',
+    lastSeenAt: '2026-01-04T12:00:00Z',
+    status: 'ready',
+    targetVersion: '3.0',
+    state: 'disabled',
+    version: '2.0',
+    updatedAt,
+  };
+  list.mockResolvedValueOnce({ items: members.slice(0, 1) as never });
+  request.mockResolvedValueOnce({
+    items: [
+      {
+        memberId: '0',
+        status: 'allowed',
+        devices: [
+          {
+            ...device,
+            lastRun: {
+              runId: 'first',
+              status: 'applied',
+              version: '1.0',
+              reportedAt,
+            },
+          },
+          { ...device, clientId: 'desktop-b', state: 'applied' },
+          {
+            ...device,
+            clientId: 'desktop-c',
+            state: 'removed',
+            lastRun: { runId: 'second', status: 'skipped', reportedAt },
+          },
+        ],
+      },
+    ],
+  });
+  await click('desktop-status');
+  const devices = view.findAll('article dl');
+  expect(devices).toHaveLength(3);
+  const first = devices[0]!;
+  const run = first.get('[data-testid="last-run"]');
+  expect(run.text()).toContain('上次自动执行');
+  expect(run.text()).toContain('已应用');
+  expect(run.text()).toContain('1.0');
+  expect(run.text()).toContain(new Date(reportedAt).toLocaleString('zh-CN'));
+  expect(run.text()).not.toContain('2.0');
+  const current = first.get('[data-testid="last-known"]');
+  expect(current.text()).toContain('已停用');
+  expect(current.text()).toContain('2.0');
+  expect(current.text()).toContain(new Date(updatedAt).toLocaleString('zh-CN'));
+  expect(current.text()).not.toContain('1.0');
+  expect(devices[1]!.get('[data-testid="last-run"] dd').text()).toBe(
+    '暂无上报',
+  );
+  const skipped = devices[2]!.get('[data-testid="last-run"]');
+  expect(skipped.text()).toContain('已跳过');
+  expect(skipped.text()).not.toMatch(/2\.0|3\.0/);
+});
+
+it('translates all automatic outcomes without treating past conflicts as current ones', async () => {
+  const { view, start, click, el, request, list } = await setup(access, 'en');
+  await start();
+  const statuses = [
+    'applied',
+    'failed',
+    'skipped',
+    'incompatible',
+    'conflict',
+    'blocked',
+    'opted_out',
+    'unknown',
+  ];
+  const reportedAt = '2026-01-02T12:00:00Z';
+  list.mockResolvedValueOnce({ items: members.slice(0, 1) as never });
+  request.mockResolvedValueOnce({
+    items: [
+      {
+        memberId: '0',
+        status: 'allowed',
+        devices: statuses.map((status) => ({
+          clientId: status,
+          lastSeenAt: reportedAt,
+          status: 'ready',
+          lastRun: { runId: 'run-' + status, status, reportedAt },
+        })),
+      },
+    ],
+  });
+  await click('desktop-preview');
+  const runs = view.findAll('[data-testid="last-run"]');
+  expect(runs).toHaveLength(statuses.length);
+  expect(runs[0]!.get('dt').text()).toBe('Last automatic run');
+  expect(runs.map((r) => r.get('dd').text())).toEqual(
+    [
+      'Applied',
+      'Failed',
+      'Skipped',
+      'No compatible version',
+      'Policy conflict',
+      'Blocked',
+      'Opted out',
+      'Unknown',
+    ].map((label) => expect.stringContaining(label)),
+  );
+  expect(el('desktop-save').attributes('disabled')).toBeUndefined();
+});
+
+it('surfaces current conflicts first even for a member beyond the first page with no device', async () => {
+  const { view, start, click, el, request } = await setup();
+  await start();
+  request
+    .mockResolvedValueOnce({
+      items: members
+        .slice(0, 50)
+        .map((m) => ({ memberId: m.id, status: 'blocked', devices: [] })),
+    })
+    .mockResolvedValueOnce({
+      items: [{ memberId: '50', status: 'conflict', devices: [] }],
+    });
+  await click('desktop-preview');
+  expect(view.text()).toContain('冲突成员 1');
+  expect(view.text()).toContain('缺少授权 50');
+  const details = view.get('details:has(article)');
+  expect(details.attributes('open')).toBeDefined();
+  expect(details.get('article').text()).toContain('Alice 50');
+  expect(details.get('article').text()).toContain('版本策略冲突');
+  expect(el('desktop-save').attributes('disabled')).toBeDefined();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it.each(['zh-CN', 'en'] as const)(
+  'prompts for an exact employee ID and preserves leading zeros in %s',
+  async (locale) => {
+    const { start, set, el, list } = await setup(access, locale);
+    await start();
+    await set('desktop-scope', 'member');
+    const hint = locale === 'en' ? 'exact employee ID' : '完整工号';
+    expect(el('member-query').attributes('placeholder')).toContain(hint);
+    expect(el('member-query').attributes('aria-label')).toContain(hint);
+    await set('member-query', '000123');
+    await el('member-query').trigger('keydown.enter');
+    await flushPromises();
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: '000123' }),
+    );
+  },
+);

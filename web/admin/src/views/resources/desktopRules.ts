@@ -1,4 +1,5 @@
 import { isApiError } from '@auriga/shared';
+import type { components } from '../../../../shared/src/generated/resource';
 import { apiClient, orgApi } from '../../api';
 import { requestStepUp, withStepUp } from '../../admin/stepUp';
 import {
@@ -21,18 +22,26 @@ export type Draft = Pick<
 export type Rule = Draft &
   Pick<CatalogAssignment, 'id' | 'active' | 'revision'>;
 
-type Device = {
-  clientId: string;
-  lastSeenAt: string;
-  status: 'ready' | 'incompatible' | 'conflict' | 'blocked' | 'opted_out';
-  targetVersion?: string;
-  state?: string;
-  version?: string;
-  updatedAt?: string;
+type Device = components['schemas']['UnifiedDesktopDevice'] & {
+  lastRun?: {
+    runId: string;
+    status:
+      | 'applied'
+      | 'failed'
+      | 'skipped'
+      | 'incompatible'
+      | 'conflict'
+      | 'blocked'
+      | 'opted_out'
+      | 'unknown';
+    version?: string;
+    reportedAt: string;
+  };
 };
-export type Result = {
-  memberId: string;
-  status: 'allowed' | 'blocked' | 'conflict' | 'outside';
+export type Result = Omit<
+  components['schemas']['UnifiedDesktopMember'],
+  'devices'
+> & {
   devices: Device[];
 };
 export type Impact = Result & { name: string };

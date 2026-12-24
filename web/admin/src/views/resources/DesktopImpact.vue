@@ -11,6 +11,17 @@ const { t, te, locale } = useI18n({
 });
 const page = ref(0);
 const size = 10;
+// Only current policy matches affect the preview. A previous run can
+// report a conflict that has since been resolved.
+const grouped = computed(() => {
+  const conflicts: Impact[] = [];
+  const others: Impact[] = [];
+  for (const member of props.rows) {
+    if (hasConflict(member)) conflicts.push(member);
+    else others.push(member);
+  }
+  return { rows: conflicts.concat(others), conflicts: conflicts.length };
+});
 const counts = computed(() => {
   const members = props.rows;
   const devices = members.flatMap((m) => m.devices);
@@ -22,7 +33,7 @@ const counts = computed(() => {
     incompatibleCount: devices.filter((d) => d.status === 'incompatible')
       .length,
     blockedDevices: devices.filter((d) => d.status === 'blocked').length,
-    conflicts: members.filter(hasConflict).length,
+    conflicts: grouped.value.conflicts,
     optedOut: devices.filter((d) => d.status === 'opted_out').length,
     outsideCount: members.filter((m) => m.status === 'outside').length,
   };
@@ -53,14 +64,17 @@ function time(value?: string) {
         >{{ t(key, { n }) }}</span
       >
     </div>
-    <details :open="expanded">
+    <details :open="expanded || counts.conflicts > 0">
       <summary>{{ t('viewDevices') }}</summary>
       <article
-        v-for="m in rows.slice(page * size, (page + 1) * size)"
+        v-for="m in grouped.rows.slice(page * size, (page + 1) * size)"
         :key="m.memberId"
       >
         <strong :title="m.memberId">{{ m.name }}</strong> ·
-        {{ t('match_' + m.status) }}
+        <strong v-if="hasConflict(m)" class="risk">{{
+          t('match_conflict')
+        }}</strong>
+        <span v-if="m.status !== 'conflict'">{{ t('match_' + m.status) }}</span>
         <span v-if="!m.devices.length">
           · {{ t('device') }} {{ t('unknown') }}</span
         >
@@ -78,7 +92,19 @@ function time(value?: string) {
               {{ d.targetVersion || '—' }}
             </dd>
           </div>
-          <div>
+          <div data-testid="last-run">
+            <dt>{{ t('lastRun') }}</dt>
+            <dd v-if="d.lastRun">
+              {{
+                te('run_' + d.lastRun.status)
+                  ? t('run_' + d.lastRun.status)
+                  : t('run_unknown')
+              }}
+              {{ d.lastRun.version }}<br />{{ time(d.lastRun.reportedAt) }}
+            </dd>
+            <dd v-else>{{ t('noRun') }}</dd>
+          </div>
+          <div data-testid="last-known">
             <dt>{{ t('reported') }}</dt>
             <dd>
               {{
@@ -125,16 +151,27 @@ summary {
   color: var(--auriga-focus);
 }
 article {
+  container-type: inline-size;
   border-top: 1px solid var(--auriga-border);
   padding: 8px 0;
 }
 dl {
   display: grid;
   gap: 8px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   margin: 6px 0;
   background: var(--auriga-field-bg);
   padding: 8px;
+}
+@container (min-width: 340px) {
+  dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 660px) {
+  dl {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 dt {
   font-size: 12px;
