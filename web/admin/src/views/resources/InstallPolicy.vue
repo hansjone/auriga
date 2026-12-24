@@ -1,0 +1,269 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { ElButton } from 'element-plus';
+import { useI18n } from 'vue-i18n';
+import { isApiError } from '@auriga/shared';
+import {
+  installApi,
+  installPermission,
+  maxInstallTargets,
+  InstallAccessLost,
+  type InstallActor,
+  type InstallPolicy,
+} from '../../admin/resourceInstallApi';
+import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { catalogRevisionEtag } from '../../admin/resourceCatalogApi';
+import { resourceOperationError } from '../../admin/resourceOperationError';
+import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
+import InstallTargetPicker from './InstallTargetPicker.vue';
+
+const props = defineProps<{ packageId: string; actor: InstallActor }>();
+const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
+const policy = ref<InstallPolicy>();
+const initial = ref('');
+const busy = ref(false);
+const error = ref('');
+const stale = ref(false);
+const saved = ref(false);
+const controller = new globalThis.AbortController();
+const allowed = computed(() =>
+  props.actor.permissions.includes(installPermission),
+);
+const empty = computed(
+  () =>
+    policy.value?.scope === 'selected' &&
+    !policy.value.groupIds.length &&
+    !policy.value.memberIds.length,
+);
+function validTargets(ids: string[]) {
+  return (
+    Array.isArray(ids) &&
+    ids.length <= maxInstallTargets &&
+    new Set(ids).size === ids.length &&
+    ids.every((id) => typeof id === 'string' && id.trim())
+  );
+}
+function accept(value: InstallPolicy) {
+  if (
+    value.packageId !== props.packageId ||
+    !['tenant', 'members', 'selected'].includes(value.scope) ||
+    !validTargets(value.groupIds) ||
+    !validTargets(value.memberIds) ||
+    typeof value.requestable !== 'boolean' ||
+    !catalogRevisionEtag(value.revision)
+  ) {
+    stale.value = true;
+    error.value = t('installFailed');
+    return;
+  }
+  policy.value = { ...value };
+  initial.value = JSON.stringify(value);
+}
+const dirty = computed(() => JSON.stringify(policy.value) !== initial.value);
+async function load() {
+  if (busy.value || !allowed.value) return;
+  busy.value = true;
+  error.value = '';
+  policy.value = undefined;
+  saved.value = false;
+  stale.value = false;
+  try {
+    accept(await installApi.policy(props.packageId));
+  } catch (e) {
+    error.value = resourceOperationError(e, t);
+  } finally {
+    busy.value = false;
+  }
+}
+async function save() {
+  if (
+    !policy.value ||
+    !allowed.value ||
+    busy.value ||
+    stale.value ||
+    empty.value ||
+    !dirty.value
+  )
+    return;
+  busy.value = true;
+  error.value = '';
+  saved.value = false;
+  try {
+    const result = await installApi.save(
+      props.actor,
+      policy.value,
+      controller.signal,
+    );
+    accept(result);
+    saved.value = !error.value;
+  } catch (e) {
+    if (
+      e instanceof InstallAccessLost ||
+      (isApiError(e) &&
+        e.status === 403 &&
+        e.problem.code !== 'iam.step_up_required')
+    ) {
+      policy.value = undefined;
+      error.value = t('forbidden');
+    } else {
+      stale.value = isApiError(e) && [409, 412].includes(e.status);
+      error.value = resourceOperationError(
+        e,
+        t,
+        stale.value ? t('conflict') : undefined,
+      );
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+onMounted(load);
+onBeforeUnmount(() => controller.abort());
+</script>
+
+<template>
+  <section v-if="allowed" class="resource-content-block access">
+    <div class="resource-phase-toolbar">
+      <h3>{{ t('installPolicy') }}</h3>
+      <RouterLink
+        :to="{ path: '/resources/install-requests', query: { packageId } }"
+        >{{ t('installForPackage') }}</RouterLink
+      >
+    </div>
+    <AdminAsyncState v-if="!policy && busy" state="loading" />
+    <AdminAsyncState
+      v-else-if="!policy && error"
+      state="error"
+      :message="error"
+      :retry-label="t('retryAction')"
+      @retry="load"
+    />
+    <template v-else-if="policy">
+      <fieldset :disabled="busy || stale">
+        <legend>{{ t('installScope') }}</legend>
+        <div class="choices">
+          <label
+            ><input
+              v-model="policy.scope"
+              name="install-scope"
+              type="radio"
+              value="tenant"
+            />{{ t('installTenant') }}</label
+          >
+          <label
+            ><input
+              v-model="policy.scope"
+              name="install-scope"
+              type="radio"
+              value="members"
+            />{{ t('installMembers') }}</label
+          >
+          <label
+            ><input
+              v-model="policy.scope"
+              name="install-scope"
+              type="radio"
+              value="selected"
+            />{{ t('installSelected') }}</label
+          >
+        </div>
+        <p>{{ t('installHint') }}</p>
+        <div
+          v-if="
+            policy.scope !== 'tenant' ||
+            policy.groupIds.length ||
+            policy.memberIds.length
+          "
+          class="targets"
+        >
+          <InstallTargetPicker
+            v-model="policy.groupIds"
+            kind="groups"
+            :permissions="actor.permissions"
+            :locked="busy || stale"
+          />
+          <InstallTargetPicker
+            v-model="policy.memberIds"
+            kind="members"
+            :permissions="actor.permissions"
+            :locked="busy || stale"
+          />
+        </div>
+        <p v-if="empty" role="status">{{ t('installEmpty') }}</p>
+        <template v-if="policy.scope !== 'tenant'">
+          <label
+            ><input
+              v-model="policy.requestable"
+              type="checkbox"
+              name="requestable"
+            />{{ t('installOthers') }}</label
+          >
+          <p v-if="!policy.requestable">{{ t('installReadOnly') }}</p>
+        </template>
+      </fieldset>
+      <p v-if="error" role="alert" class="org-error">{{ error }}</p>
+      <p v-if="saved && !dirty" class="org-notice" role="status">
+        {{ t('installSaved') }}
+      </p>
+      <div>
+        <ElButton
+          type="primary"
+          :loading="busy"
+          :disabled="empty || stale || !dirty"
+          @click="save"
+          >{{ t('installSave') }}</ElButton
+        >
+        <ElButton :disabled="busy" @click="load">{{ t('refresh') }}</ElButton>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.access {
+  font-size: var(--auriga-font-md);
+}
+fieldset {
+  padding: 0;
+  margin: 0 0 16px;
+  min-width: 0;
+  border: 0;
+}
+legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 10px;
+}
+.choices,
+label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.choices {
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+.targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+  gap: 22px;
+  border-block: 1px solid var(--auriga-border);
+  padding: 16px 0;
+  margin: 16px 0;
+}
+fieldset p {
+  margin-block: 10px;
+  color: var(--auriga-muted);
+  font-size: var(--auriga-font-sm);
+  line-height: 1.6;
+}
+.access .org-error {
+  color: var(--auriga-danger);
+  margin-bottom: 10px;
+}
+a {
+  color: var(--auriga-text);
+  text-underline-offset: 4px;
+}
+</style>

@@ -53,6 +53,8 @@ import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
 import VersionCleanupBar from '../../admin/VersionCleanupBar.vue';
 import VersionCleanupCell from '../../admin/VersionCleanupCell.vue';
 import { useVersionCleanup } from '../../admin/versionCleanup';
+import InstallPolicy from './InstallPolicy.vue';
+import { installPermission } from '../../admin/resourceInstallApi';
 import ResourcePurge from './ResourcePurge.vue';
 import AdminDialog from '../../admin/AdminDialog.vue';
 import '../../admin/org-module.css';
@@ -70,7 +72,8 @@ const { t, locale } = useI18n({
   messages: catalogMessages,
 });
 
-type Tab = 'overview' | 'versions' | 'permissions' | 'files' | 'review';
+type Tab =
+  'install' | 'overview' | 'versions' | 'permissions' | 'files' | 'review';
 type FileState =
   'idle' | 'loading' | 'ready' | 'empty' | 'unavailable' | 'failed';
 
@@ -119,7 +122,6 @@ const impactLoading = ref(false);
 const impactError = ref('');
 
 const editPkgOpen = ref(false);
-const editVisibility = ref<'tenant' | 'members' | 'groups'>('tenant');
 const editEnabled = ref(false);
 const editDefaultVersionId = ref<string>('');
 
@@ -444,11 +446,15 @@ const isOwner = computed(
     !!member.value &&
     pack.value.ownerId === member.value.member.id,
 );
-const canEditPackage = computed(
+const canInstallManage = computed(
   () =>
-    !!pack.value &&
+    pack.value?.id === props.packageId &&
+    pack.value.kind === props.kind &&
     !pack.value.archived &&
-    (isPublisher.value || (isOwner.value && can('resource.packages.upload'))),
+    can(installPermission),
+);
+const canEditPackage = computed(
+  () => !!pack.value && !pack.value.archived && isPublisher.value,
 );
 const canDeletePackage = computed(
   () =>
@@ -536,7 +542,6 @@ async function runLifecycle(fn: () => Promise<void>) {
 
 function openEditPackage() {
   if (!pack.value || !canEditPackage.value) return;
-  editVisibility.value = pack.value.visibility;
   editEnabled.value = pack.value.enabled;
   editDefaultVersionId.value = pack.value.defaultVersionId ?? '';
   error.value = '';
@@ -548,12 +553,6 @@ async function confirmEditPackage() {
   const etag = p ? catalogRevisionEtag(p.revision) : null;
   if (!p || !etag || lifecycleBusy.value) return;
   const patch: CatalogPackagePatch = {};
-  if (
-    editVisibility.value !== p.visibility &&
-    editVisibility.value !== 'groups'
-  ) {
-    patch.visibility = editVisibility.value;
-  }
   if (isPublisher.value) {
     if (editEnabled.value !== p.enabled) patch.enabled = editEnabled.value;
     const nextDef = editDefaultVersionId.value || null;
@@ -1015,6 +1014,17 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
       </header>
+      <ElButton
+        v-if="canInstallManage && tab !== 'install'"
+        @click="setTab('install')"
+        >{{ t('installPolicy') }}</ElButton
+      >
+      <InstallPolicy
+        v-if="tab === 'install' && canInstallManage && member"
+        :key="packageId"
+        :package-id="packageId"
+        :actor="member"
+      />
     </template>
 
     <template v-if="pack && selected">
@@ -1188,7 +1198,22 @@ onBeforeUnmount(() => {
         >
           {{ t(item.label) }}
         </button>
+        <button
+          v-if="canInstallManage"
+          type="button"
+          role="tab"
+          :aria-selected="tab === 'install'"
+          @click="setTab('install')"
+        >
+          {{ t('installPolicy') }}
+        </button>
       </nav>
+      <InstallPolicy
+        v-if="tab === 'install' && canInstallManage && member"
+        :key="packageId"
+        :package-id="packageId"
+        :actor="member"
+      />
 
       <section v-show="tab === 'overview'" class="resource-detail-panel">
         <section class="resource-content-block">
@@ -1230,7 +1255,7 @@ onBeforeUnmount(() => {
               <dd>{{ t('platform_' + selected.manifest.artifacts[0].os) }}</dd>
             </div>
             <div>
-              <dt>{{ t('visibility') }}</dt>
+              <dt>{{ t('legacyVisibility') }}</dt>
               <dd>{{ t(pack.visibility) }}</dd>
             </div>
             <div>
@@ -1724,13 +1749,6 @@ onBeforeUnmount(() => {
         <p v-if="verifyNeeded" class="resource-blocker">
           <ElButton size="small" @click="verify">{{ t('stepup') }}</ElButton>
         </p>
-        <label>
-          {{ t('visibility') }}
-          <ElSelect v-model="editVisibility" data-testid="edit-pkg-visibility">
-            <ElOption :label="t('tenant')" value="tenant" />
-            <ElOption :label="t('members')" value="members" />
-          </ElSelect>
-        </label>
         <template v-if="isPublisher">
           <label
             class="resource-attr"

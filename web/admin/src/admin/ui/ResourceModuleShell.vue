@@ -14,6 +14,7 @@ const kindTabs = [
   { path: '/resources/skills', key: 'skill' as const },
   { path: '/resources/tools', key: 'tool' as const },
   { path: '/resources/taxonomy', key: 'taxonomy' as const },
+  { path: '/resources/install-requests', key: 'installRequests' as const },
 ];
 
 function kindCurrent(path: string) {
