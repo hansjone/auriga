@@ -151,12 +151,14 @@ exit $LASTEXITCODE
       join(startMenu, 'Auriga DSH.lnk'),
       join(startMenu, '卸载 Auriga DSH.lnk'),
     ];
-    const checkIcons = () => {
+    const checkIcons = (fallback = false) => {
       const bytes = readFileSync(join(launcherDir, 'auriga.ico'));
       const icon = join(
         installDir,
         'bin',
-        `auriga-icon-${createHash('sha256').update(bytes).digest('hex')}.ico`,
+        fallback
+          ? 'auriga.ico'
+          : `auriga-icon-${createHash('sha256').update(bytes).digest('hex')}.ico`,
       );
       assert.deepEqual(readFileSync(icon), bytes);
       const inspected = spawnSync(
@@ -194,5 +196,14 @@ exit $LASTEXITCODE
       newIcon,
       'identical image keeps the same icon path',
     );
+    // A stale directory occupying the cached path must not prevent shell integration.
+    appendFileSync(join(launcherDir, 'auriga.ico'), 'blocked cache fixture');
+    const blockedHash = createHash('sha256')
+      .update(readFileSync(join(launcherDir, 'auriga.ico')))
+      .digest('hex');
+    mkdirSync(join(installDir, 'bin', `auriga-icon-${blockedHash}.ico`));
+    const fallback = install('1.3.0-clm');
+    assert.equal(fallback.status, 0, fallback.stdout + fallback.stderr);
+    assert.equal(checkIcons(true), join(installDir, 'bin', 'auriga.ico'));
   },
 );

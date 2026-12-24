@@ -772,6 +772,8 @@ sealed class TrayApp : ApplicationContext
                     key.SetValue("DisplayVersion", Desktop.Str(snapshot, "version") ?? "");
                     key.SetValue("Publisher", "Auriga");
                     string ico = DesktopShortcut.CacheIcon(root);
+                    if (Path.GetFileName(ico) == "auriga.ico" && File.Exists(ico))
+                        Log("could not cache shortcut icon; using existing icon path");
                     if (File.Exists(ico)) key.SetValue("DisplayIcon", ico);
                     EnsureShortcuts(ico);
                 }
@@ -802,14 +804,18 @@ sealed class TrayApp : ApplicationContext
         foreach (string link in links)
         {
             if (!File.Exists(link) || !link.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
-            string target = DesktopShortcut.GetTarget(link);
-            if (Desktop.SamePath(target, launcher))
+            try
             {
-                if (start == null) start = link;
-                if (File.Exists(ico)) DesktopShortcut.SetIcon(link, launcher, ico);
+                string target = DesktopShortcut.GetTarget(link);
+                if (Desktop.SamePath(target, launcher))
+                {
+                    if (start == null) start = link;
+                    if (File.Exists(ico)) DesktopShortcut.SetIcon(link, launcher, ico);
+                }
+                else if (Desktop.SamePath(target, cmd) && File.Exists(ico))
+                    DesktopShortcut.SetIcon(link, cmd, ico);
             }
-            else if (Desktop.SamePath(target, cmd) && File.Exists(ico))
-                DesktopShortcut.SetIcon(link, cmd, ico);
+            catch (Exception e) { Log("shortcut icon refresh failed: " + e.Message); }
         }
         if (start == null) return;
         string uninstall = Path.Combine(Path.GetDirectoryName(start), DesktopShortcut.UninstallLabel(Path.GetFileName(start)));

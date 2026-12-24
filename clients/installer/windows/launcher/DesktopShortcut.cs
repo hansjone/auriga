@@ -31,15 +31,20 @@ namespace Auriga.Windows
         {
             string source = Path.Combine(root, "bin", "auriga.ico");
             if (!File.Exists(source)) return source;
-            byte[] image = File.ReadAllBytes(source);
-            using (var sha = SHA256.Create())
+            try
             {
-                string hash = BitConverter.ToString(sha.ComputeHash(image)).Replace("-", "").ToLowerInvariant();
-                string path = Path.Combine(root, "bin", "auriga-icon-" + hash + ".ico");
-                if (!File.Exists(path) || BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant() != hash)
-                    File.WriteAllBytes(path, image);
-                return path;
+                byte[] image = File.ReadAllBytes(source);
+                using (var sha = SHA256.Create())
+                {
+                    string hash = BitConverter.ToString(sha.ComputeHash(image)).Replace("-", "").ToLowerInvariant();
+                    string path = Path.Combine(root, "bin", "auriga-icon-" + hash + ".ico");
+                    if (!File.Exists(path) || BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-", "").ToLowerInvariant() != hash)
+                        File.WriteAllBytes(path, image);
+                    return path;
+                }
             }
+            catch (IOException) { return source; }
+            catch (UnauthorizedAccessException) { return source; }
         }
 
         public static string GetTarget(string path)
