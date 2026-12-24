@@ -7,6 +7,7 @@ import {
   desktopSkillRestartAvailable,
 } from './catalog-service.js';
 import { catalogApi, catalogIdentity } from './catalog-api.js';
+import { desktopPlan } from './desktop-distribution.js';
 import { catalogHost } from './catalog-host.js';
 import { resourceHost } from './host.js';
 import { createPrivateSkills } from './private-skills.js';
@@ -532,6 +533,11 @@ export function catalogRoutes(options) {
         undefined,
         personal,
       );
+      if (path === 'desktop-plan') {
+        if (!exact(input, ['packageIds']) || !Array.isArray(input.packageIds))
+          refuse('common.validation_failed');
+        return send(200, await desktopPlan(api, runtime, input.packageIds));
+      }
       if (personal) {
         // Member-local only. Never forward skill files or edits to the platform.
         const home = process.env.DSH_HOME;

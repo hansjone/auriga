@@ -26,6 +26,7 @@ import {
   createCloudNetworkProvider,
 } from './network/cloud-provider.js';
 import { installObservability, logEvent } from './observability/index.js';
+import { watchDesktopConnection } from './resources/desktop-distribution.js';
 import { installResourceChannel } from './resources/channel.js';
 import { portalCatalog } from './resources/portal-catalog.js';
 import { installBundledSkill } from './resources/bundled-skill.js';
@@ -208,7 +209,11 @@ export async function apply(ctx, config) {
   installBundledSkill(ctx, 'auriga-messaging');
   installBundledSkill(ctx, 'auriga-mail');
   installBundledSkill(ctx, 'auriga-plugin-postgres');
+  let distributionService;
   installResourceChannel(ctx, {
+    bindDesktopService(service) {
+      distributionService = service;
+    },
     desktopSubmission: !market,
     auth: admission.nativeAuth,
     current: () => market ?? current()?.runtime,
@@ -493,7 +498,7 @@ export async function apply(ctx, config) {
       ['tools', 'sessions', 'sessionController'],
       async (connectCtx) => {
         let owned, networkProvider, modelProvider;
-        let detachNetwork, detachModels;
+        let detachNetwork, detachModels, detachDistribution;
         let disposed = false;
         let unsubscribe, retryTimer, attemptedOrigin;
         let retryDelay = 1000;
@@ -511,6 +516,7 @@ export async function apply(ctx, config) {
             unsubscribe?.();
             if (binding === owned) binding = undefined;
             if (cloudNetwork === ownedCloudNetwork) cloudNetwork = undefined;
+            detachDistribution?.();
             if (owned) resources.detach(owned.runtime);
             return Promise.allSettled([
               owned?.runtime.close(),
@@ -550,6 +556,8 @@ export async function apply(ctx, config) {
         const invalidate = async (origin) => {
           if (!active() || owned?.runtime.config.platformOrigin === origin)
             return;
+          detachDistribution?.();
+          detachDistribution = undefined;
           const previous = owned;
           if (binding === previous) binding = undefined;
           owned = undefined;
@@ -617,6 +625,30 @@ export async function apply(ctx, config) {
               binding = owned;
               retryDelay = 1000;
               attachResources(runtime);
+              if (
+                distributionService &&
+                !market &&
+                process.env.AURIGA_DESKTOP_DSH_VERSION
+              ) {
+                const bound = runtime;
+                const registration = connectCtx.inject(
+                  ['pluginManager'],
+                  (managerCtx) => {
+                    if (current()?.runtime !== bound) return;
+                    managerCtx.effect(
+                      () =>
+                        watchDesktopConnection(
+                          bound,
+                          () => current()?.runtime,
+                          (check) =>
+                            distributionService(bound).distribute(check),
+                        ),
+                      'auriga-dsh: first authenticated desktop distribution',
+                    );
+                  },
+                );
+                detachDistribution = () => registration?.dispose?.();
+              }
             } catch (error) {
               const delay = active() ? retryDelay : undefined;
               logEvent(

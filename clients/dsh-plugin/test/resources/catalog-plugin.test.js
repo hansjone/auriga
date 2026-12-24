@@ -169,6 +169,7 @@ test('native adapter exposes inventory/observe/install and lets native installat
     }),
   });
   assert.deepEqual(Object.keys(host).sort(), [
+    'enableManaged',
     'install',
     'invalidate',
     'list',

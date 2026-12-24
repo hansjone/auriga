@@ -223,8 +223,8 @@ export function catalogApi({
       }
       refuse('common.validation_failed');
     },
-    /** @param {any} selection @param {number} revision @param {string} key */
-    async select(selection, revision, key) {
+    /** @param {any} selection @param {number} revision @param {string} key @param {string} [desktopPlanId] */
+    async select(selection, revision, key, desktopPlanId) {
       requireSchema('UnifiedSelection', selection);
       if (
         selection.identity.tenantId !== who.tenantId ||
@@ -232,7 +232,11 @@ export function catalogApi({
       )
         refuse('common.forbidden');
       const result = await request(base + '/member/installations', {
-        body: { clientId: who.hostId, selection },
+        body: {
+          clientId: who.hostId,
+          selection,
+          ...(desktopPlanId && { desktopPlanId }),
+        },
         etag: '"' + revision + '"',
         key,
       });

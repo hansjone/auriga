@@ -83,6 +83,25 @@ test('catalog mutations require native admission, runtime admission, same-origin
   await native(request(input), rejected);
   assert.equal(rejected.status, 401);
 });
+test('desktop plan request rejects renderer-supplied authority and capabilities', async (t) => {
+  const f = catalogFixture(t);
+  const route = catalogRoutes({ ...f, service: () => ({}) });
+  for (const extra of [
+    { clientId: f.who.hostId },
+    { dshVersion: '99.0.0' },
+    { os: 'linux' },
+    { packageIds: undefined },
+    { planId: f.packageId },
+  ]) {
+    const res = response();
+    const req = request({ packageIds: [f.packageId], ...extra });
+    req.url = '/auriga/resources/catalog/desktop-plan';
+    await route(req, res);
+    assert.equal(res.status, 400);
+  }
+  assert.equal(f.requests.length, 0);
+});
+
 test('portal writes require the account and generation of the current worker', async (t) => {
   const f = catalogFixture(t);
   const ownerId = f.who.ownerId;

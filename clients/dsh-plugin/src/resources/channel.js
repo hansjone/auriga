@@ -186,7 +186,7 @@ export function createResourceHandler({
   });
 }
 
-/** @param {any} ctx @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any,memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>,desktopSubmission?:boolean}} options */
+/** @param {any} ctx @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any,memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>,desktopSubmission?:boolean,bindDesktopService?:(service:(runtime:any)=>any)=>void}} options */
 export function installResourceChannel(ctx, options) {
   if (
     typeof ctx.effect !== 'function' ||
@@ -195,6 +195,7 @@ export function installResourceChannel(ctx, options) {
     return false;
   const handler = createResourceHandler({ ...options, ctx });
   if (options.desktopSubmission) {
+    options.bindDesktopService?.(handler.memberService);
     installBundledSkill(ctx, 'auriga-resource-submit');
     installBundledSkill(ctx, 'auriga-resource-admin');
     // Desktop only. Pre-warm local inventory, host clock/drive checks and trust roots
