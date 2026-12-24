@@ -2983,7 +2983,7 @@ export class SkillPanel {
           'Plan unavailable. Refresh.',
         ),
       );
-    else if (plan) {
+    else if (plan && plan.status !== 'opted_out') {
       if (plan.status === 'ready') {
         const target = plan.identity;
         if (target && target.version !== pack.market?.version)
@@ -3003,7 +3003,6 @@ export class SkillPanel {
             ),
             conflict: this.#text('分发规则冲突。', 'Rule conflict.'),
             blocked: this.#text('安装受限。', 'Installation blocked.'),
-            opted_out: this.#text('已停止自动安装。', 'Auto-install off.'),
           }[plan.status],
         );
     }
@@ -4015,31 +4014,6 @@ export class SkillPanel {
         tags.append(element('span', tag, 'resource-tag'));
       main.append(tags);
     }
-    const plan = pack.desktopPlan;
-    if (plan && plan !== 'unavailable' && plan.status === 'ready') {
-      const mode = plan.installationMode;
-      if (mode === 'required' || mode === 'default')
-        main.append(
-          element(
-            'h3',
-            this.#text('安装策略', 'Installation policy'),
-            'resource-detail-section-title',
-          ),
-          element(
-            'p',
-            mode === 'required'
-              ? this.#text(
-                  '每次启动后首次连接云平台时自动安装并启用，可停用或卸载。',
-                  'Installs and enables on first connection per launch. Disable or uninstall anytime.',
-                )
-              : this.#text(
-                  '默认安装，可停用或卸载。',
-                  'Default install. Disable or uninstall anytime.',
-                ),
-            'resource-detail-summary',
-          ),
-        );
-    }
     if (
       defaultVersion &&
       installedRow &&
@@ -4185,11 +4159,10 @@ export class SkillPanel {
   #detailInfo(pack: Package, defaultVersion: Version | undefined) {
     const list = element('dl', undefined, 'resource-detail-info');
     const add = (label: string, value: Node | string | undefined) => {
-      if (value == null || value === '') return;
-      list.append(element('dt', label));
+      if (!value) return;
       const dd = element('dd');
       dd.append(value);
-      list.append(dd);
+      list.append(element('dt', label), dd);
     };
     const author =
       (pack.market && marketAuthor(pack.market)) ||
@@ -4220,6 +4193,26 @@ export class SkillPanel {
         this.#text('npm 包名', 'npm package'),
         defaultVersion.manifest.plugin?.packageName,
       );
+    const plan = pack.desktopPlan;
+    if (plan && plan !== 'unavailable') {
+      const mode =
+        plan.status === 'ready' ? plan.installationMode : plan.status;
+      if (mode === 'required' || mode === 'default' || mode === 'opted_out')
+        add(
+          this.#text('安装策略', 'Installation policy'),
+          mode === 'opted_out'
+            ? this.#text('已停止自动安装。', 'Auto-install off.')
+            : mode === 'required'
+              ? this.#text(
+                  '每次启动首次连接云平台时自动安装并启用，可停用或卸载。',
+                  'Auto-install and enable on first connection per launch. Disable or uninstall anytime.',
+                )
+              : this.#text(
+                  '默认安装，可停用或卸载。',
+                  'Auto-install. Disable or uninstall anytime.',
+                ),
+        );
+    }
     return list;
   }
 
@@ -5825,6 +5818,11 @@ export class SkillPanel {
             version?.version ?? market?.version ?? latestVersion?.version;
           const statuses =
             lifecycle === 'published' ? [] : [this.#status(lifecycle)];
+          const mode = this.kind === 'skill' && row?.resource.installationMode;
+          if (mode === 'required' || mode === 'default')
+            statuses.push(
+              this.#text(mode === 'required' ? '必装' : '默认安装', mode),
+            );
           const tags = readable
             ? this.#resourceTags(pack, version)
             : (market?.tags ?? []);

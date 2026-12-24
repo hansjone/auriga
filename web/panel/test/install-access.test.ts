@@ -902,20 +902,21 @@ it('batches desktop plugins, blocks unusable targets and installs only the plann
 });
 
 it.each([
-  ['required', '自动安装并启用'],
-  ['default', '默认安装'],
-  ['optional', ''],
+  ['required', 'ready', '自动安装并启用'],
+  ['default', 'ready', '默认安装'],
+  ['default', 'opted_out', '已停止自动安装'],
+  ['optional', 'ready', ''],
 ])(
-  'shows %s policy only in the overview',
-  async (installationMode, message) => {
+  'shows %s policy (%s) only in the overview',
+  async (installationMode, status, message) => {
     await open([pack(4, 'allowed')], {
-      plan: [{ ...ready(4), installationMode }],
+      plan: [{ ...ready(4), installationMode, status }],
     });
     expect(w.get(card(4)).text()).not.toMatch(
-      /必装|默认安装|自动安装并启用|停用或卸载/,
+      /必装|默认安装|自动安装|停用或卸载/,
     );
     await click(card(4) + ' .resource-card-detail-btn');
-    const overview = w.get('.resource-detail-main').text();
+    const overview = w.get('.resource-detail-layout').text();
     if (message) {
       expect(overview).toContain('安装策略');
       expect(overview).toContain(message);
