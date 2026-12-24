@@ -374,6 +374,23 @@ function nativeFixture(t, mode = 'required', opts = {}) {
     ...f,
     pluginHost: host,
     fetchImpl: async (url, options) => {
+      if (url.pathname.endsWith('/packages'))
+        return Response.json({
+          items: [
+            {
+              kind: 'plugin',
+              id: f.packageId,
+              name: 'catalog-plugin',
+              installAccess: { state: 'requestable' },
+            },
+            ...(opts.extraTargets ?? []).map((item, i) => ({
+              kind: 'plugin',
+              id: item.packageId,
+              name: 'other-' + i,
+              installAccess: { state: 'requestable' },
+            })),
+          ],
+        });
       if (url.pathname.endsWith('/desktop-plan')) {
         const body = JSON.parse(options.body);
         inputs.push(body);
@@ -468,7 +485,7 @@ function nativeFixture(t, mode = 'required', opts = {}) {
         revision: f.getRow().installationRevision,
       }),
     run: (get = plan) => service.distribute(() => {}, get),
-    panelPlan: async () => {
+    panelPlan: async (list = false) => {
       const route = catalogRoutes({
         current: f.current,
         service: () => service,
@@ -499,6 +516,17 @@ function nativeFixture(t, mode = 'required', opts = {}) {
           this.body = body;
         },
       };
+      if (list) {
+        await route(
+          {
+            url: '/auriga/resources/catalog/packages?page=1',
+            method: 'GET',
+            headers: { 'x-auriga-catalog-view': 'summary' },
+          },
+          res,
+        );
+        assert.equal(res.status, 200);
+      }
       await route(req, res);
       assert.equal(res.status, 200, String(res.body));
       return JSON.parse(res.body).items;
@@ -612,6 +640,7 @@ test('desktop plan skips uninstalled packages and never turns a same-name extern
   assert.ok(items.every((item) => item.upgradeAvailable === false));
   assert.equal(a.f.requests.length, 0);
   const external = nativeFixture(t, 'optional', {
+    extraTargets: targets,
     installed: {
       name: a.f.manifest.plugin.packageName,
       version: '0.7.0',
@@ -625,9 +654,24 @@ test('desktop plan skips uninstalled packages and never turns a same-name extern
     },
   });
   const [offer] = await external.panelPlan();
-  assert.equal(offer.upgradeAvailable, false);
+  assert.equal(Object.hasOwn(offer, 'upgradeAvailable'), false);
+  assert.equal(Object.hasOwn(offer, 'upgradeOverwriteConfirm'), false);
   assert.equal(external.f.requests.length, 0);
   await assert.rejects(external.manual(), { code: 'resource.state_conflict' });
+  assert.deepEqual(external.writes, []);
+  const [manual] = await external.panelPlan(true);
+  assert.equal(manual.upgradeAvailable, true);
+  assert.equal(manual.upgradeOverwriteConfirm, true);
+  assert.equal(manual.upgradeFromVersion, '0.7.0');
+  assert.equal(
+    external.f.requests.some(({ path }) =>
+      targets.some(({ packageId }) => path.includes(packageId)),
+    ),
+    false,
+  );
+  await assert.rejects(external.manual(true), {
+    code: 'resource.state_conflict',
+  });
   assert.deepEqual(external.writes, []);
 });
 test('desktop plan requires confirmation for unknown provenance and rejects mismatched candidate digest', async (t) => {

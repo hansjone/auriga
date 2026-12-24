@@ -355,8 +355,8 @@ export function resourceHost(ctx) {
             actual.version !== prior.version ||
             actual.enabled !== prior.enabled ||
             !higherPluginVersion(selection?.version, actual.version) ||
-            (!prior.overwrite &&
-              (!actual.source || actual.source !== prior.source))
+            (!prior.overwrite && !actual.source) ||
+            actual.source !== prior.source
           : actual.state !== 'not_installed'
       )
         refuse('resource.state_conflict');
