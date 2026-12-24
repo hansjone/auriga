@@ -18,6 +18,7 @@ import {
   applyDesktopPlan,
   canReadPackage,
   installVersionId,
+  needsDesktopPlan,
 } from './install-access';
 import type {
   InstallAccess,
@@ -764,15 +765,19 @@ export class DesktopCatalog {
 
   #rememberPage(page: MarketPage, at = Date.now()) {
     // A search or filter can return a more recent decision than another cached page.
-    const access = new Map(
-      page.packages.map((pack) => [pack.id, pack.installAccess]),
+    const decision = (pack: SkillPackage) => [
+      pack.installAccess,
+      pack.desktopPlan,
+    ];
+    const latest = new Map(
+      page.packages.map((pack) => [pack.id, decision(pack)]),
     );
     for (const [key, entry] of this.#marketPages) {
       if (
         entry.page.packages.some(
           (pack) =>
-            access.has(pack.id) &&
-            !sameCatalogValue(pack.installAccess, access.get(pack.id)),
+            latest.has(pack.id) &&
+            !sameCatalogValue(decision(pack), latest.get(pack.id)),
         )
       )
         this.#marketPages.delete(key);
@@ -1601,12 +1606,7 @@ export class DesktopCatalog {
   }
 
   async #plan(packages: SkillPackage[], signal: AbortSignal) {
-    const packageIds = packages
-      .filter(
-        (pack) =>
-          pack.kind === 'plugin' && pack.installAccess && canReadPackage(pack),
-      )
-      .map((pack) => pack.id);
+    const packageIds = packages.filter(needsDesktopPlan).map((pack) => pack.id);
     if (this.scope.portal || !packageIds.length) return packages;
     let items: unknown;
     try {
@@ -2245,25 +2245,27 @@ export class DesktopCatalog {
     };
   }
 
-  async requestInstall(packageId: string, reason: string, key: string) {
-    const pack = this.#currentPackage(packageId);
-    const state = pack?.installAccess?.state;
+  async requestInstall(pack: SkillPackage, reason: string, key: string) {
+    const { id: packageId, desktopPlan, kind } = pack;
+    const state = pack.installAccess?.state;
+    reason = reason.trim();
     if (
       this.scope.portal ||
       this.stale ||
-      !pack ||
-      pack.kind === 'tool' ||
+      !sameCatalogValue(pack, this.#currentPackage(packageId)) ||
+      desktopPlan === 'unavailable' ||
+      kind === 'tool' ||
       (state !== 'requestable' && state !== 'rejected') ||
-      !reason.trim()
+      !reason
     )
       throw new Error('unavailable');
-    const kind = pack.kind;
+    const versionId = desktopPlan?.approvalVersionId;
     return this.mutate(async (signal) => {
       const result = await catalogRequest(
         this.fetch,
         'install-requests',
         signal,
-        { packageId, reason: reason.trim(), key },
+        { packageId, reason, key, versionId },
         this.scope,
       );
       signal.throwIfAborted();
@@ -2271,7 +2273,8 @@ export class DesktopCatalog {
       if (
         !snapshot ||
         result?.packageId !== packageId ||
-        result.kind !== pack.kind ||
+        (versionId && result.versionId !== versionId) ||
+        result.kind !== kind ||
         result.accountId !== this.scope.ownerId ||
         !['pending', 'approved', 'rejected', 'revoked', 'expired'].includes(
           result.status,
@@ -2283,10 +2286,7 @@ export class DesktopCatalog {
           result.status === 'pending' || result.status === 'rejected'
             ? result.status
             : 'restricted',
-        reason:
-          typeof result.decisionReason === 'string'
-            ? result.decisionReason
-            : undefined,
+        reason: result.decisionReason,
       };
       // Only a fresh directory read can grant access, even on an immediate approval.
       const patch = (item: SkillPackage) =>

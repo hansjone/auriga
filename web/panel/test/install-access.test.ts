@@ -40,6 +40,13 @@ const ready = (n: number) => ({
     manifestDigest: 'sha256:' + 'a'.repeat(64),
   },
 });
+const approval = (n: number, approvalVersionId = id(200 + n)) => ({
+  packageId: id(n),
+  installationMode: 'optional',
+  installationRevision: 0,
+  status: 'approval_required',
+  approvalVersionId,
+});
 let w: NativeWrapper;
 afterEach(() => {
   if (!w) return;
@@ -224,19 +231,11 @@ it.each(['rejected', 'permissions'])(
   'allows a new application after %s, then fences pending duplicates',
   async (mode) => {
     const rejected = mode === 'rejected';
-    const reason = rejected ? '请补充项目名称' : '本机兼容版本需要重新确认权限';
+    const reason = rejected ? '请补充项目名称' : '兼容版本需重新授权';
     const item = pack(4, rejected ? 'rejected' : 'allowed');
     if (rejected) item.installAccess.reason = reason;
     const { bodies, details } = await open([item], {
-      plan: [
-        {
-          packageId: item.id,
-          status: 'blocked',
-          installationMode: 'optional',
-          installationRevision: 0,
-          installAccess: { state: 'requestable', reason },
-        },
-      ],
+      plan: [approval(4)],
       inventory: {
         localResources: [
           {
@@ -250,6 +249,7 @@ it.each(['rejected', 'permissions'])(
       request: () =>
         Response.json({
           packageId: item.id,
+          versionId: rejected ? item.defaultVersionId : id(204),
           kind: item.kind,
           accountId: scope.ownerId,
           status: 'pending',
@@ -273,7 +273,12 @@ it.each(['rejected', 'permissions'])(
     submit.click();
     await flushPromises();
     expect(bodies('install-requests')).toEqual([
-      { packageId: item.id, reason: '研发项目', key: expect.any(String) },
+      {
+        packageId: item.id,
+        reason: '研发项目',
+        key: expect.any(String),
+        ...(rejected ? {} : { versionId: id(204) }),
+      },
     ]);
     expect(w.get(card(4)).text()).toContain('待审批');
     expect(w.find(button).exists()).toBe(false);
@@ -283,12 +288,15 @@ it.each(['rejected', 'permissions'])(
   },
 );
 
-it('never offers requests for a generic block or a pending compatibility review', async () => {
-  const pending = { state: 'pending' };
-  await open([pack(4, 'allowed'), pack(5, 'allowed')], {
+it('ignores legacy plan access and never offers requests for blocked or pending packages', async () => {
+  await open([pack(4, 'allowed'), pack(5, 'pending')], {
     plan: [
-      { ...ready(4), status: 'blocked' },
-      { ...ready(5), status: 'blocked', installAccess: pending },
+      {
+        ...ready(4),
+        status: 'blocked',
+        installAccess: { state: 'requestable' },
+      },
+      approval(5),
     ],
   });
   expect(w.get(card(5)).text()).toContain('待审批');
@@ -296,22 +304,163 @@ it('never offers requests for a generic block or a pending compatibility review'
   expect(w.find(card(5) + ' .resource-card-detail-btn').exists()).toBe(false);
 });
 
-it('explains a compatibility reapproval without server copy and waits for the approved target', async () => {
-  const plan: unknown[] = [
+it('rejects malformed approval targets and contradictory ready plans', async () => {
+  await open(
+    [4, 5, 6].map((n) => pack(n, 'allowed')),
     {
-      packageId: id(4),
-      status: 'blocked',
-      installationMode: 'optional',
-      installationRevision: 0,
-      installAccess: { state: 'requestable' },
+      plan: [
+        { ...approval(4), approvalVersionId: undefined },
+        approval(5, 'not-a-uuid'),
+        { ...ready(6), approvalVersionId: id(206) },
+      ],
     },
-  ];
+  );
+  expect(w.find('.resource-card-action').exists()).toBe(false);
+  for (const n of [4, 5])
+    expect(w.find(card(n) + ' .resource-star').exists()).toBe(false);
+});
+
+it.each([undefined, id(104)])(
+  'rejects a compatibility receipt with version %s',
+  async (versionId) => {
+    const { bodies, details } = await open([pack(4, 'allowed')], {
+      plan: [approval(4)],
+      request: () =>
+        Response.json({
+          packageId: id(4),
+          accountId: scope.ownerId,
+          kind: 'plugin',
+          status: 'approved',
+          versionId,
+        }),
+    });
+    await click(card(4) + ' .resource-card-action');
+    await w.get('textarea').setValue('导出报表');
+    w.get('button[type=submit]').element.click();
+    await flushPromises();
+    expect(w.find('[role=alert]').exists()).toBe(true);
+    expect(w.get('textarea').element.value).toBe('导出报表');
+    expect(bodies('desktop-plan')).toHaveLength(1);
+    expect(bodies('actions')).toEqual([]);
+    expect(details()).toEqual([]);
+  },
+);
+
+it('keeps the target after rejection and waits for a ready plan even on immediate approval', async () => {
+  let status = 'rejected';
+  const { bodies, details } = await open([pack(4, 'allowed')], {
+    plan: [approval(4)],
+    request: () =>
+      Response.json({
+        packageId: id(4),
+        accountId: scope.ownerId,
+        versionId: id(204),
+        kind: 'plugin',
+        status,
+        decisionReason: status === 'rejected' ? '请注明项目' : undefined,
+      }),
+  });
+  const button = card(4) + ' .resource-card-action';
+  for (const reason of ['报表', '研发项目报表']) {
+    await click(button);
+    await w.get('textarea').setValue(reason);
+    w.get('button[type=submit]').element.click();
+    await flushPromises();
+    if (status === 'rejected') {
+      expect(w.get(card(4)).text()).toContain('请注明项目');
+      status = 'approved';
+    }
+  }
+  const requests = bodies('install-requests');
+  expect(requests.map((r) => r.versionId)).toEqual([id(204), id(204)]);
+  expect(requests[0].key).not.toBe(requests[1].key);
+  expect(bodies('desktop-plan')).toHaveLength(2);
+  expect(w.get(button).text()).toBe('重新申请');
+  expect(bodies('actions')).toEqual([]);
+  expect(details()).toEqual([]);
+});
+
+it('drops a stale draft and retry key when the approval version changes', async () => {
+  const plan = [approval(4)];
+  const { bodies } = await open([pack(4, 'allowed')], {
+    plan,
+    request: () => Response.json({}, { status: 503 }),
+  });
+  const button = card(4) + ' .resource-card-action';
+  await click(button);
+  await w.get('textarea').setValue('导出报表');
+  const form = w.get('form.resource-request').element;
+  w.get('button[type=submit]').element.click();
+  await flushPromises();
+  plan[0] = approval(4, id(304));
+  await click('.resource-refresh');
+  expect(w.find('textarea').exists()).toBe(false);
+  form.dispatchEvent(new Event('submit', { cancelable: true }));
+  await flushPromises();
+  expect(bodies('install-requests')).toHaveLength(1);
+  await click(button);
+  await w.get('textarea').setValue('导出报表');
+  w.get('button[type=submit]').element.click();
+  await flushPromises();
+  const requests = bodies('install-requests');
+  expect(requests.map((r) => r.versionId)).toEqual([id(204), id(304)]);
+  expect(requests[0].key).not.toBe(requests[1].key);
+});
+
+it('invalidates cached ready and approval pages when a search changes the target', async () => {
+  let plan: unknown = ready(4);
+  const actions: string[] = [];
+  const catalog = new DesktopCatalog(async (path) => {
+    if (path === 'catalog/actions') actions.push(path);
+    if (path.startsWith('catalog/packages?'))
+      return Response.json({ items: [pack(4, 'allowed')], total: 1 });
+    if (path === 'catalog/desktop-plan')
+      return Response.json({ items: [plan] });
+    return Response.json({ identity, items: [] });
+  }, scope);
+  const query = { page: 1, pageSize: 24, search: '', sort: '' as const };
+  try {
+    await catalog.refresh(undefined, query);
+    for (const version of [204, 304]) {
+      plan = approval(4, id(version));
+      await catalog.refresh(
+        undefined,
+        { ...query, search: String(version) },
+        false,
+      );
+      await catalog.refresh(undefined, query, false);
+      const current = catalog.pageFor(query)!.packages[0];
+      expect(current.installAccess?.state).toBe('requestable');
+      expect(current.desktopPlan).toMatchObject({
+        approvalVersionId: id(version),
+      });
+      await expect(
+        catalog.act(
+          {
+            packageId: id(4),
+            action: 'install',
+            versionId: id(204),
+            revision: 7,
+          },
+          'plugin',
+        ),
+      ).rejects.toThrow();
+      expect(actions).toEqual([]);
+    }
+  } finally {
+    catalog.dispose();
+  }
+});
+
+it('explains a compatibility reapproval without server copy and waits for the approved target', async () => {
+  const plan: unknown[] = [approval(4)];
   const { bodies } = await open([pack(4, 'allowed')], {
     plan,
     request: () =>
       Response.json({
         packageId: id(4),
         accountId: scope.ownerId,
+        versionId: id(204),
         kind: 'plugin',
         status: 'pending',
       }),
