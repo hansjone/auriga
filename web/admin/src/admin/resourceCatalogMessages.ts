@@ -1,7 +1,9 @@
+import { installMessages } from './resourceInstallMessages';
 import { taxonomyMessages } from './resourceTaxonomyMessages';
 export const catalogMessages = {
   'zh-CN': {
     ...taxonomyMessages['zh-CN'],
+    ...installMessages['zh-CN'],
     preview_nameInvalid:
       '读取到的目录名称需要调整：请使用不超过 64 个字符的小写字母、数字和连字符。',
     preview_versionInvalid:
@@ -475,6 +477,7 @@ export const catalogMessages = {
   },
   en: {
     ...taxonomyMessages.en,
+    ...installMessages.en,
     preview_nameInvalid:
       'Adjust the catalog name below: use lowercase letters, numbers and hyphens, up to 64 characters.',
     preview_versionInvalid:

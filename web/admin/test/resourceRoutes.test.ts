@@ -173,3 +173,17 @@ it('does not mount an old controller or forward old parameters on a fresh site',
   await routes.push('/members/old?panel=migration');
   expect(routes.currentRoute.value.fullPath).toBe('/members');
 });
+
+it('exposes installation requests in governance and guards direct links', async () => {
+  const path = '/resources/install-requests';
+  expect(
+    navigation
+      .find((item) => item.path === '/resources')
+      ?.children.map(([url]) => url),
+  ).toContain(path);
+  const get = vi.spyOn(apiClient, 'get');
+  const { view } = await open(path, ['resource.versions.review']);
+  expect(view.text()).toContain('Permission denied');
+  expect(view.get('a[aria-current="page"]').attributes('href')).toBe(path);
+  expect(get).not.toHaveBeenCalled();
+});

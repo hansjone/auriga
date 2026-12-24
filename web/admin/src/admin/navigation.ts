@@ -14,6 +14,7 @@ export const navigation = [
       ['/resources/skills', 'resourceSkills'],
       ['/resources/tools', 'resourceTools'],
       ['/resources/taxonomy', 'resourceTaxonomy'],
+      ['/resources/install-requests', 'installRequests'],
     ],
   },
   {

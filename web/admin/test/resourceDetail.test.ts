@@ -92,11 +92,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function setup(publisher = false, versions = [version], resource = pack) {
+async function setup(
+  publisher = false,
+  versions = [version],
+  resource = pack,
+  extra: string[] = [],
+) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id: 'reviewer' },
     tenant: { id: 'tenant' },
     permissions: [
+      ...extra,
       'resource.packages.read',
       'resource.versions.review',
       ...(publisher ? ['resource.versions.publish'] : []),
@@ -534,3 +540,41 @@ it('requires matching preview name and ETag before allowing a publisher to purge
   await flushPromises();
   expect(view.get(confirmPurge).attributes('disabled')).toBeDefined();
 });
+
+it('keeps legacy group visibility read-only even for an uploader', async () => {
+  const view = await setup(
+    false,
+    [version],
+    { ...pack, ownerId: 'reviewer', visibility: 'groups', groupIds: ['g1'] },
+    ['resource.packages.upload'],
+  );
+  expect(view.text()).not.toContain('安装权限');
+  expect(view.find('[data-testid="detail-edit-package"]').exists()).toBe(false);
+  expect(view.text()).toContain('原可见范围');
+});
+it.each(['plugin', 'skill'] as const)(
+  'opens the package-level %s policy only on demand',
+  async (kind) => {
+    const get = vi.spyOn(apiClient, 'get').mockResolvedValue({
+      packageId: 'p1',
+      scope: 'members',
+      groupIds: [],
+      memberIds: [],
+      requestable: true,
+      revision: 1,
+    });
+    const view = await setup(false, [{ ...version, kind }], { ...pack, kind }, [
+      'resource.distributions.manage',
+    ]);
+    expect(get).not.toHaveBeenCalled();
+    await view
+      .findAll('[role="tab"]')
+      .find((b) => b.text() === '安装权限')!
+      .trigger('click');
+    await flushPromises();
+    expect(get.mock.calls[0]?.[0]).toBe(
+      '/api/resource/v1/admin/catalog/packages/p1/install-policy',
+    );
+    expect(view.text()).toContain('正式成员');
+  },
+);
