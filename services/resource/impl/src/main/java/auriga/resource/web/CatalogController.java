@@ -38,7 +38,7 @@ public class CatalogController {
   }
 
   @GetMapping("/catalog/packages")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> list(
       @RequestParam(required = false) String kind,
       @RequestParam(defaultValue = "50") int limit,
@@ -53,6 +53,11 @@ public class CatalogController {
       @RequestParam(defaultValue = "false") boolean includeCategories,
       HttpServletRequest request) {
     var current = actor();
+    var requested = request.getParameterValues("includeInstallAccess");
+    if (requested != null
+        && (requested.length != 1 || !Set.of("true", "false").contains(requested[0])))
+      throw invalid();
+    boolean includeAccess = requested != null && requested[0].equals("true");
     var categories = request.getParameterValues("category");
     if (categories != null && categories.length != 1) throw invalid();
     var body =
@@ -71,7 +76,8 @@ public class CatalogController {
             tagLocale,
             includeDownloadCount,
             categories == null ? null : categories[0],
-            includeCategories);
+            includeCategories,
+            includeAccess);
     var validators = request.getHeaders(HttpHeaders.IF_NONE_MATCH);
     // Spring MVC handles the ordinary weak tag comparison. A lone wildcard matches any
     // authorized representation, including an empty list.

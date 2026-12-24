@@ -124,6 +124,7 @@ public final class CatalogDelivery {
     var row = catalog.ver(r, p, v, false);
     if (!identity(r, row).equals(identity)) throw missing();
     if (active && catalog.revoked(row)) throw missing();
+    if (active && r.desktop()) catalog.installAccess().checkVersion(r, p, v);
     if (active) {
       String state = row.get("state").toString();
       boolean publishedAndEnabled =
@@ -366,11 +367,30 @@ public final class CatalogDelivery {
         });
   }
 
+  // A revoked desktop may still report the state of its own existing installation. This query
+  // cannot mint a ticket, expose another version or re-enable a selection.
+  private Map<String, Object> observation(ResourceAccess.Reader r, UUID c, JsonNode id) {
+    var version =
+        db.row(
+            """
+            SELECT v.* FROM resource.catalog_package p
+            JOIN resource.catalog_version v ON v.tenant_id=p.tenant_id AND v.package_id=p.id
+            JOIN resource.catalog_installation i ON i.tenant_id=p.tenant_id AND i.package_id=p.id
+              AND i.version_id=v.id
+            WHERE p.tenant_id=:tenant AND p.id=:p AND v.id=:v AND i.owner_id=:o AND i.client_id=:c
+            FOR UPDATE OF p,v
+            """,
+            db.args(
+                "p", uuid(id, "packageId"), "v", uuid(id, "versionId"), "o", r.account(), "c", c));
+    if (!identity(r, version).equals(id)) throw missing();
+    return version;
+  }
+
   private ObjectNode bound(
       ResourceAccess.Reader r, UUID c, JsonNode body, String etag, boolean active) {
     var id = body.path("identity");
     // Match the package-before-installation lock order used by selection updates.
-    var version = admit(r, id, active);
+    var version = !active && r.desktop() ? observation(r, c, id) : admit(r, id, active);
     // Preserve removal acknowledgements without allowing a retired plug-in to be reactivated.
     if (version.get("cleanup_state") != null && !"removed".equals(body.path("state").asString("")))
       throw missing();

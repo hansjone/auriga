@@ -165,6 +165,15 @@ class CatalogWorkflowTest {
               public boolean groupExists(UUID t, UUID group) {
                 return knownGroups.contains(group);
               }
+            },
+            new auriga.iam.api.DevicePermissionAuthority() {
+              public boolean allowed(UUID t, String account, String device, String permission) {
+                return TENANT.equals(t) && device != null;
+              }
+
+              public boolean desktopSessionActive(UUID t, String account, String device) {
+                return TENANT.equals(t) && device != null;
+              }
             });
     var keys = KeyPairGenerator.getInstance("Ed25519");
     releaseKey = keys.generateKeyPair();
@@ -222,6 +231,124 @@ class CatalogWorkflowTest {
         clock.instant(),
         clock.instant(),
         "test");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"plugin", "skill"})
+  void installAccessLifecycle(String kind) throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, kind);
+          approvePublish(u);
+          var manager = actor(PUBLISHER);
+          var client = UUID.randomUUID();
+          var desktop =
+              new AurigaPrincipal(
+                  GENERAL.toString(),
+                  TENANT,
+                  PrincipalType.DEVICE,
+                  TokenContext.DEVICE,
+                  null,
+                  client.toString(),
+                  "member",
+                  List.of(),
+                  PERMS,
+                  clock.instant(),
+                  null,
+                  "desktop");
+          var acl = catalog.installAccess();
+          var rules = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          rules.putArray("groupIds");
+          rules.putArray("memberIds");
+          var policy = acl.put(manager, u.pkg, rules, key(), etag(acl.policy(manager, u.pkg)));
+          assertError(
+              CommonErrors.PRECONDITION_FAILED,
+              () -> acl.put(manager, u.pkg, rules, key(), "\"0\""));
+          assertError(CommonErrors.FORBIDDEN, () -> acl.policy(desktop, u.pkg));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(desktop, u.pkg, u.version, false));
+          var page =
+              catalog.list(
+                  desktop,
+                  null,
+                  kind,
+                  50,
+                  null,
+                  null,
+                  1,
+                  u.value.path("manifest").path("name").asString(),
+                  null,
+                  false,
+                  null,
+                  null,
+                  true,
+                  null,
+                  false,
+                  true);
+          var summary = page.path("items").path(0);
+          assertEquals("requestable", summary.path("installAccess").path("state").asString());
+          assertTrue(summary.has("market"));
+          assertFalse(summary.has("latestVersion"));
+          assertTrue(summary.path("groupIds").isEmpty());
+          var input = JSON.createObjectNode().put("reason", "needed");
+          var req = acl.request(desktop, u.pkg, input, key());
+          assertEquals(req, acl.request(desktop, u.pkg, input, key()));
+          var id = uuid(req, "id");
+          assertEquals(1, acl.requests(manager, "pending", u.pkg, 1, null).path("total").asInt());
+          var grant =
+              JSON.createObjectNode()
+                  .put("decision", "approve")
+                  .put("reason", "approved")
+                  .put("expiresAt", clock.instant().plusSeconds(300).toString());
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () -> acl.decide(actor(GENERAL), id, grant, key(), etag(req)));
+          var accepted = acl.decide(manager, id, grant, key(), etag(req));
+          assertEquals("approved", accepted.path("status").asString());
+          var d = delivery();
+          d.select(desktop, choose(client, u, "install"), key(), "\"0\"");
+          var ticket =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("installationRevision", 1);
+          ticket.set("identity", identity(u));
+          var issued = d.ticket(desktop, ticket, key(), "\"1\"");
+          acl.decide(
+              manager,
+              id,
+              JSON.createObjectNode().put("decision", "revoke").put("reason", "revoked"),
+              key(),
+              etag(accepted));
+          assertError(CommonErrors.NOT_FOUND, () -> d.ticket(desktop, ticket, key(), "\"1\""));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(desktop, u.pkg, u.version, "payload", false));
+          var download =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("ticket", issued.path("ticket").asString())
+                  .put("artifactId", "payload");
+          assertError(
+              CommonErrors.NOT_FOUND, () -> d.download(desktop, download, key(), "\"1\"", false));
+          var again = acl.request(desktop, u.pkg, input, key());
+          acl.decide(manager, uuid(again, "id"), grant, key(), etag(again));
+          advance(301);
+          assertEquals(1, acl.requests(manager, "expired", u.pkg, 50, null).path("total").asInt());
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(desktop, u.pkg, u.version, false));
+          var group = UUID.randomUUID();
+          knownGroups.add(group);
+          groups.put(GENERAL, Set.of(group));
+          rules.putArray("groupIds").add(group.toString());
+          acl.put(manager, u.pkg, rules, key(), etag(policy));
+          assertNotNull(catalog.detail(desktop, u.pkg, u.version, false));
+          groups.remove(GENERAL);
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(desktop, u.pkg, u.version, false));
+          assertNotNull(catalog.detail(actor(GENERAL), u.pkg, u.version, false));
+          return null;
+        });
   }
 
   JsonNode approvePublish(Upload upload) {
