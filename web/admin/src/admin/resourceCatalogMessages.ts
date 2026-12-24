@@ -43,6 +43,8 @@ export const catalogMessages = {
     selectTarget: '选择目标',
     advancedConfig: '高级配置',
     targetMember: '目标成员',
+    memberPickerDenied: '选择目标成员需要成员查看权限。',
+    groupPickerDenied: '选择目标分组需要分组查看权限。',
     targetGroup: '目标分组',
     targetTenant: '目标租户',
     registerFromRecord: '登记精确版本',
@@ -524,6 +526,9 @@ export const catalogMessages = {
     selectTarget: 'Select target',
     advancedConfig: 'Advanced',
     targetMember: 'Target member',
+    memberPickerDenied:
+      'Member read permission is required to select a member.',
+    groupPickerDenied: 'Group read permission is required to select a group.',
     targetGroup: 'Target group',
     targetTenant: 'Target tenant',
     registerFromRecord: 'Register exact version',
