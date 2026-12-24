@@ -1,10 +1,7 @@
 -- Native state is independent from a desired-state refresh and from the startup result.
 ALTER TABLE catalog_installation ADD COLUMN desktop_observation jsonb;
-ALTER TABLE catalog_installation DISABLE ROW LEVEL SECURITY;
-UPDATE catalog_installation SET desktop_observation=document->'report'
- WHERE desktop_reported_at IS NOT NULL;
-ALTER TABLE catalog_installation ENABLE ROW LEVEL SECURITY;
-ALTER TABLE catalog_installation FORCE ROW LEVEL SECURITY;
+-- V29 introduced desktop_reported_at in this same release. Existing rows have no
+-- desktop observation until a device reports one. Never relax tenant isolation.
 
 CREATE TABLE catalog_desktop_result (
  tenant_id uuid NOT NULL, owner_id uuid NOT NULL, client_id uuid NOT NULL,
