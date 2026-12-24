@@ -901,6 +901,29 @@ it('batches desktop plugins, blocks unusable targets and installs only the plann
   ]);
 });
 
+it.each([
+  ['required', '自动安装并启用'],
+  ['default', '默认安装'],
+  ['optional', ''],
+])(
+  'shows %s policy only in the overview',
+  async (installationMode, message) => {
+    await open([pack(4, 'allowed')], {
+      plan: [{ ...ready(4), installationMode }],
+    });
+    expect(w.get(card(4)).text()).not.toMatch(
+      /必装|默认安装|自动安装并启用|停用或卸载/,
+    );
+    await click(card(4) + ' .resource-card-detail-btn');
+    const overview = w.get('.resource-detail-main').text();
+    if (message) {
+      expect(overview).toContain('安装策略');
+      expect(overview).toContain(message);
+      expect(w.get('.resource-detail').text().split(message)).toHaveLength(2);
+    } else expect(overview).not.toContain('安装策略');
+  },
+);
+
 it('closes an open detail and suppresses further version reads on revocation', async () => {
   const items = [pack(4, 'allowed')];
   const plan = [ready(4)];

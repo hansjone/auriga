@@ -2990,20 +2990,6 @@ export class SkillPanel {
           note(
             this.#text('本机兼容版本 ', 'Compatible version ') + target.version,
           );
-        if (plan.installationMode === 'required')
-          note(
-            this.#text(
-              '每次启动首次连接云平台时自动安装并启用，可停用或卸载。',
-              'Installs and enables on first connection per launch. Disable or uninstall anytime.',
-            ),
-          );
-        if (plan.installationMode === 'default')
-          note(
-            this.#text(
-              '默认安装，可停用或卸载。',
-              'Default install. Disable or uninstall anytime.',
-            ),
-          );
       } else if (plan.status !== 'approval_required' || access?.reapply)
         note(
           {
@@ -4028,6 +4014,31 @@ export class SkillPanel {
       for (const tag of labels)
         tags.append(element('span', tag, 'resource-tag'));
       main.append(tags);
+    }
+    const plan = pack.desktopPlan;
+    if (plan && plan !== 'unavailable' && plan.status === 'ready') {
+      const mode = plan.installationMode;
+      if (mode === 'required' || mode === 'default')
+        main.append(
+          element(
+            'h3',
+            this.#text('安装策略', 'Installation policy'),
+            'resource-detail-section-title',
+          ),
+          element(
+            'p',
+            mode === 'required'
+              ? this.#text(
+                  '每次启动后首次连接云平台时自动安装并启用，可停用或卸载。',
+                  'Installs and enables on first connection per launch. Disable or uninstall anytime.',
+                )
+              : this.#text(
+                  '默认安装，可停用或卸载。',
+                  'Default install. Disable or uninstall anytime.',
+                ),
+            'resource-detail-summary',
+          ),
+        );
     }
     if (
       defaultVersion &&
@@ -5814,18 +5825,6 @@ export class SkillPanel {
             version?.version ?? market?.version ?? latestVersion?.version;
           const statuses =
             lifecycle === 'published' ? [] : [this.#status(lifecycle)];
-          if (
-            row?.resource.installationMode === 'required' ||
-            row?.resource.installationMode === 'default'
-          )
-            statuses.push(
-              this.#text(
-                { required: '必装', default: '默认安装' }[
-                  row.resource.installationMode
-                ],
-                row.resource.installationMode,
-              ),
-            );
           const tags = readable
             ? this.#resourceTags(pack, version)
             : (market?.tags ?? []);
