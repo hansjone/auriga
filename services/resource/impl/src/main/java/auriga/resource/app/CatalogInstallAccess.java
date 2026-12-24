@@ -195,6 +195,13 @@ public final class CatalogInstallAccess {
   // Evaluate only the returned window, including the most recent request, in a fixed number of
   // queries.
   private List<Map<String, Object>> states(ResourceAccess.Reader reader, List<UUID> packages) {
+    return states(reader, packages, null);
+  }
+
+  // A pending request reserves the entire package. Decisions about a different release must not
+  // be shown as a rejection for the version that this device can install.
+  private List<Map<String, Object>> states(
+      ResourceAccess.Reader reader, List<UUID> packages, UUID selectedVersion) {
     return db.rows(
         "SELECT p.id,p.default_version_id,p.install_requestable,"
             + DIRECT
@@ -206,11 +213,13 @@ public final class CatalogInstallAccess {
       FROM resource.catalog_package p
       LEFT JOIN LATERAL (SELECT q.status,q.decision_reason,q.expires_at FROM resource.catalog_install_request q
         WHERE q.tenant_id=p.tenant_id AND q.package_id=p.id AND q.account_id=:installAccount
-        ORDER BY q.id DESC LIMIT 1) last_request ON true
+          AND (q.status='pending' OR COALESCE(q.version_id,p.default_version_id)
+            = COALESCE(CAST(:selectedVersion AS uuid),p.default_version_id))
+        ORDER BY (q.status='pending') DESC,q.id DESC LIMIT 1) last_request ON true
       WHERE p.tenant_id=:tenant AND p.id IN (:packages)
       """
             + LISTED,
-        catalog.args(reader, "packages", packages));
+        catalog.args(reader, "packages", packages, "selectedVersion", selectedVersion));
   }
 
   private ObjectNode state(ResourceAccess.Reader reader, Map<String, Object> row) {
@@ -257,10 +266,17 @@ public final class CatalogInstallAccess {
     if (!allowsVersion(r, p, version)) throw new AurigaException(CommonErrors.NOT_FOUND);
   }
 
-  boolean canRequest(ResourceAccess.Reader r, UUID p) {
-    return r.desktop()
-        && states(r, List.of(p)).stream()
-            .anyMatch(row -> Boolean.TRUE.equals(row.get("install_requestable")));
+  ObjectNode approvalRequired(ResourceAccess.Reader r, UUID p, UUID candidate, ObjectNode item) {
+    var rows = states(r, List.of(p), candidate);
+    if (!r.desktop() || rows.isEmpty() || !Boolean.TRUE.equals(rows.getFirst().get("install_requestable")))
+      return item.put("status", "blocked");
+    var row = rows.getFirst();
+    item.put("status", "approval_required").put("approvalVersionId", candidate.toString());
+    if ("pending".equals(row.get("status"))) return item.put("approvalState", "pending");
+    if ("rejected".equals(row.get("status")))
+      return item.put("approvalState", "rejected")
+          .put("approvalReason", row.get("decision_reason").toString());
+    return item.put("approvalState", "requestable");
   }
 
   private Map<String, Object> eligible(ResourceAccess.Reader r, UUID p, UUID version) {

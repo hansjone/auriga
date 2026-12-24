@@ -477,6 +477,52 @@ class CatalogWorkflowTest {
   }
 
   @Test
+  void desktopReviewerSeesOtherAuthorsWithinExistingGroupScope() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false);
+          var reviewId = uuid(submit(u), "reviewId");
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var reviewer =
+              catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+          var group = UUID.randomUUID();
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_package SET visibility='groups',group_ids=ARRAY[CAST(:g AS uuid)],install_scope='selected' WHERE tenant_id=:tenant AND id=:p",
+                      db.args("p", u.pkg, "g", group)));
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.reviewDetail(reviewer, reviewId));
+          groups.put(GENERAL, Set.of(group));
+          var pending = queuedReview(reviewer, "skill", reviewId);
+          assertNotNull(pending);
+          assertEquals("pending", catalog.reviewDetail(reviewer, reviewId).path("status").asString());
+          assertNotNull(catalog.governancePackage(reviewer, u.pkg));
+          assertNotNull(catalog.governanceVersion(reviewer, u.pkg, u.version));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(reviewer, u.pkg, u.version, false));
+          var version = pending.path("version");
+          var approved =
+              catalog.decide(
+                  reviewer,
+                  reviewId,
+                  JSON.createObjectNode()
+                      .put("decision", "approve")
+                      .put("reason", "checked")
+                      .put("role", "general")
+                      .put("versionRevision", version.path("revision").asLong())
+                      .put("digest", version.path("digest").asString()),
+                  key(),
+                  etag(pending));
+          assertEquals("approved", approved.path("status").asString());
+          groups.remove(GENERAL);
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.reviewDetail(reviewer, reviewId));
+          return null;
+        });
+  }
+
+  @Test
   void externalGrantIsDesktopOnlyAndVersionBound() throws Exception {
     TenantContext.call(
         TENANT,
@@ -521,6 +567,18 @@ class CatalogWorkflowTest {
                   reason.deepCopy().put("versionId", next.version.toString()),
                   key());
           assertEquals(next.version.toString(), request.path("versionId").asString());
+          var reader = access.catalogMember(user);
+          // A pending request on the default release also prevents a second submission for
+          // another compatible release, even when those releases have different permissions.
+          java.util.function.Supplier<ObjectNode> compatible =
+              () ->
+                  tx.read(
+                      () ->
+                          acl.approvalRequired(
+                              reader, first.pkg, first.version, JSON.createObjectNode()));
+          assertEquals("pending", compatible.get().path("approvalState").asString());
+          var alternative = reason.deepCopy().put("versionId", first.version.toString());
+          assertError(CommonErrors.CONFLICT, () -> acl.request(user, first.pkg, alternative, key()));
           var approve =
               JSON.createObjectNode().put("decision", "approve").put("reason", "verified");
           acl.decide(manager, uuid(request, "id"), approve, key(), etag(request));
@@ -530,6 +588,18 @@ class CatalogWorkflowTest {
           assertError(
               CommonErrors.NOT_FOUND,
               () -> catalog.download(user, first.pkg, first.version, null, false));
+          assertEquals("requestable", compatible.get().path("approvalState").asString());
+          var rejected = acl.request(user, first.pkg, alternative, key());
+          assertEquals("pending", compatible.get().path("approvalState").asString());
+          acl.decide(
+              manager,
+              uuid(rejected, "id"),
+              JSON.createObjectNode().put("decision", "reject").put("reason", "need details"),
+              key(),
+              etag(rejected));
+          assertEquals("rejected", compatible.get().path("approvalState").asString());
+          assertEquals("need details", compatible.get().path("approvalReason").asString());
+          assertNotNull(catalog.detail(user, next.pkg, next.version, false));
           var expanded =
               acl.request(
                   user,
@@ -3197,9 +3267,13 @@ class CatalogWorkflowTest {
   }
 
   private JsonNode queuedReview(String kind, UUID id) {
+    return queuedReview(actor(GENERAL), kind, id);
+  }
+
+  private JsonNode queuedReview(AurigaPrincipal reviewer, String kind, UUID id) {
     String cursor = null;
     do {
-      var page = catalog.list(actor(GENERAL), null, kind, 50, cursor, "review");
+      var page = catalog.list(reviewer, null, kind, 50, cursor, "review");
       for (var item : page.path("items")) {
         if (id.equals(uuid(item, "reviewId"))) return item;
       }
@@ -3652,6 +3726,25 @@ class CatalogWorkflowTest {
             assertEquals(u.version.toString(), approval.path("approvalVersionId").asString());
             assertFalse(approval.has("identity"));
             assertFalse(approval.has("planId"));
+            assertEquals("requestable", approval.path("approvalState").asString());
+            var application =
+                acl.request(
+                    user,
+                    u.pkg,
+                    JSON.createObjectNode().put("reason", "work").put("versionId", u.version.toString()),
+                    key());
+            var pending = desktop.plan(user, manual, key(), "\"0\"").path("items").get(0);
+            assertEquals("pending", pending.path("approvalState").asString());
+            assertFalse(pending.has("approvalReason"));
+            acl.decide(
+                admin,
+                uuid(application, "id"),
+                JSON.createObjectNode().put("decision", "reject").put("reason", "more details"),
+                key(),
+                etag(application));
+            var rejected = desktop.plan(user, manual, key(), "\"0\"").path("items").get(0);
+            assertEquals("rejected", rejected.path("approvalState").asString());
+            assertEquals("more details", rejected.path("approvalReason").asString());
           } catch (Exception e) {
             throw new RuntimeException(e);
           }

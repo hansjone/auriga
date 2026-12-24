@@ -407,12 +407,8 @@ public final class DesktopAssignments {
     if (v == null) return item.put("status", "incompatible");
     var versionId = (UUID) v.get("id");
     var permissions = catalog.installAccess();
-    if (!permissions.allowsVersion(r, p, versionId)) {
-      if (permissions.canRequest(r, p))
-        return item.put("status", "approval_required")
-            .put("approvalVersionId", versionId.toString());
-      return item.put("status", "blocked");
-    }
+    if (!permissions.allowsVersion(r, p, versionId))
+      return permissions.approvalRequired(r, p, versionId, item);
     // Historical rules remain explicit constraints but never start a desktop installation.
     var old = delivery.legacyAssignment(r, p);
     if (old != null

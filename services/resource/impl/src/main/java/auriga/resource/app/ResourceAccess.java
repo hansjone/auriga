@@ -272,7 +272,7 @@ public final class ResourceAccess {
   }
 
   private Reader desktopAdministrator(AurigaPrincipal principal, Set<String> anyPermission) {
-    var contributor = desktopContributor(principal);
+    var contributor = activeDesktopMember(principal);
     try {
       var permissions = inputs.permissions(contributor.tenant(), contributor.account());
       if (permissions.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
@@ -306,6 +306,12 @@ public final class ResourceAccess {
   }
 
   Reader desktopContributor(AurigaPrincipal principal) {
+    return activeDesktopMember(principal).metadata();
+  }
+
+  // Reviewers and publishers must keep their normal catalog scope. Only submission operations
+  // narrow a desktop member to the packages that they own.
+  private Reader activeDesktopMember(AurigaPrincipal principal) {
     if (principal == null) throw new AurigaException(CommonErrors.UNAUTHENTICATED);
     UUID tenant = principal.tenantId();
     if (principal.type() != PrincipalType.DEVICE
@@ -323,14 +329,13 @@ public final class ResourceAccess {
           || member.getMemberType() != MemberType.MEMBER_TYPE_MEMBER)
         throw new AurigaException(CommonErrors.FORBIDDEN);
       return new Reader(
-              tenant,
-              account,
-              false,
-              member.getGroupIdsList().stream()
-                  .map(UUID::fromString)
-                  .collect(Collectors.toUnmodifiableSet()),
-              false)
-          .metadata();
+          tenant,
+          account,
+          false,
+          member.getGroupIdsList().stream()
+              .map(UUID::fromString)
+              .collect(Collectors.toUnmodifiableSet()),
+          false);
     } catch (AurigaException e) {
       if (e.errorCode().equals(CommonErrors.NOT_FOUND))
         throw new AurigaException(CommonErrors.FORBIDDEN);
