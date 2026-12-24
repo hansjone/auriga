@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { registrationSession } from '../network/host/native/host-port.js';
 import { catalogIdentity } from './catalog-api.js';
+import { invalid } from './submission-files.js';
+import { higherPluginVersion } from './plugin-version.js';
 import { diagnoseResource } from './diagnostics.js';
 import { exact, refuse, uuid } from './trust.js';
 import documents from './schema-data.js';
@@ -16,18 +18,26 @@ const maxReviewReason = 1024;
 const maxChangeNotes = 4096;
 const str = { type: 'string', minLength: 1 };
 const permissionsSchema = documents.package.$defs.Permissions;
+const marketTags = [
+  '演示文稿=presentation 电子表格=spreadsheet 主题=theme 搜索=search 图示=diagram 排障=troubleshooting 架构=architecture',
+  '自动化=automation 上下文=context 验收=verification 壁纸=wallpaper 绘图=drawing 画布=canvas 视频=video',
+  '重试=retry 电脑操控=computer-use 自动继续=auto-continue 代码审查=code-review 测试=testing 构建=build 调试=debugging',
+  '部署=deployment 监控=monitoring 日志分析=log-analysis 网络诊断=network-diagnostics 权限管理=permissions 合规检查=compliance 数据查询=query',
+  '数据清洗=data-cleaning 报表=reporting 图表=chart 文档转换=document-conversion 文字识别=ocr 写作=writing 翻译=translation',
+  '摘要=summary 笔记=notes 知识库=knowledge-base 记忆=memory 联网=web 资料调研=research 消息=messaging',
+  '邮件=email 会议纪要=meeting-notes 任务管理=task-management 定时任务=scheduling 批处理=batch 工作流=workflow 提示词=prompts',
+  '模型管理=models 智能体编排=agent-orchestration 图片处理=image-processing PDF=pdf',
+].join(' ');
 const metadataFields = {
   name: {
-    ...str,
-    maxLength: 64,
+    ...documents.package.$defs.Name,
     description:
-      '可选。目录资源名，仅允许小写字母、数字和短横线（^[a-z0-9]+(-[a-z0-9]+)*$），不要带 npm @scope；留空将自动从 package.json 或 SKILL.md 提取。/ Optional catalog slug (lowercase kebab-case without @scope). Omit to auto-derive.',
+      '可选。目录资源名，仅允许小写字母、数字和短横线（^[a-z0-9]+(-[a-z0-9]+)*$），不要带 npm @scope；省略时从 package.json 或 SKILL.md 提取。升级保持技术名和 npm 包名不变。/ Optional catalog slug (lowercase kebab-case without @scope). Omit to auto-derive.',
   },
   version: {
-    ...str,
-    maxLength: 128,
+    ...documents.package.$defs.Version,
     description:
-      '严格 SemVer 版本号，如 1.0.0。技能必填；插件默认读取 package.json 的 version，升级时须递增。/ Strict SemVer (e.g. 1.0.0). Required for skills; plugins use package.json version.',
+      '严格 SemVer 版本号，如 1.0.0。技能必填；插件取 package.json 的 version，显式提供时须一致。升级须高于已有版本。/ Strict SemVer (e.g. 1.0.0). Required for skills; plugins use package.json version.',
   },
   displayName: {
     type: 'object',
@@ -61,7 +71,7 @@ const metadataFields = {
     type: 'string',
     enum: documents.package.$defs.PluginArtifact.properties.os.enum,
     description:
-      '仅限插件。填写 windows（仅 Windows）、linux（仅 Linux）或 any（通用，默认）。/ Plugin target OS only.',
+      '仅限插件。填写 windows（仅 Windows）、linux（仅 Linux）或 any（通用，默认），与预检所在系统无关。npm 中 Windows 仍写 win32。两套归档须用不同技术名分别送审。/ Plugin target OS only.',
   },
   dshVersionRange: {
     ...str,
@@ -96,7 +106,8 @@ const hints = {
   'common.forbidden':
     '请检查租户成员身份及目标资源归属，并在桌面主会话中操作。',
   'common.not_found': '检查目标资源 ID，或在当前会话重新预检取得有效句柄。',
-  'common.conflict': '检查目标资源和版本。若更改提交参数，重新预检。',
+  'common.conflict':
+    '用 auriga_resource_versions 核对已有版本，版本冲突时递增版本号。修改版本或提交参数后重新预检。',
   'common.precondition_failed':
     '目标资源有并发更新，确认最新状态后用原参数重试。',
   'common.rate_limited': '等待当前工作结束或旧句柄到期后重试。',
@@ -149,8 +160,18 @@ function toolFailure(error, action) {
   if (action === 'prepare' && code === 'common.validation_failed') {
     const path = diagnosticText(error.path, 240);
     const reason = diagnosticText(error.reason, 240);
-    if (path && !/^[/\\]|^[a-z]:/i.test(path) && reason)
+    if (path && !/^[/\\]|^[a-z]:/i.test(path) && reason) {
       detail = path + ': ' + reason + ' ';
+      if (path === 'auriga-resource.json')
+        detail +=
+          '请在资源根目录补齐 localizedTags 和 usage 的 en、zh-CN，按实际用途填写。';
+      if (path === 'SKILL.md')
+        detail +=
+          '请检查文件及 YAML 头的 name、单行 description（与 metadata.description.en 一致）。';
+      if (path === 'package.json')
+        detail +=
+          '请核对 npm 名、版本、英文简介、许可证和 dsh.bundle.patch 所指文件。';
+    }
   }
   if (stage === 'upload' && Object.hasOwn(uploadRules, error?.rule))
     detail =
@@ -182,30 +203,64 @@ function checkPrepare(args) {
   )
     validationFailed();
   const { permissions, ...fields } = args.metadata;
-  /** @param {unknown} value @param {number} max */
-  const bilingualOk = (value, max) =>
-    !!value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    text(/** @type {{en?:unknown}} */ (value).en, max) &&
-    text(/** @type {{'zh-CN'?:unknown}} */ (value)['zh-CN'], max);
-  if (
-    !bilingualOk(fields.displayName, 128) ||
-    !bilingualOk(fields.description, 1024) ||
-    Object.entries(fields).some(([key, value]) => {
-      if (!Object.hasOwn(metadataFields, key)) return true;
-      if (key === 'displayName' || key === 'description') return false;
-      if (key === 'os')
-        return (
-          args.kind !== 'plugin' || !metadataFields.os.enum.includes(value)
+  for (const field of ['displayName', 'description']) {
+    const value = fields[field];
+    const max =
+      field === 'displayName'
+        ? metadataFields.displayName.properties.en.maxLength
+        : metadataFields.description.properties.en.maxLength;
+    for (const locale of ['en', 'zh-CN']) {
+      if (!text(value?.[locale], max) || value[locale] !== value[locale].trim())
+        invalid(
+          'metadata.' + field + '.' + locale,
+          '请填写 1–' + max + ' 字符的非空文本，去掉首尾空白。',
         );
-      return !text(value, key === 'changeNotes' ? maxChangeNotes : 1024);
-    }) ||
-    (args.kind === 'skill' &&
-      (!text(fields.version) || !text(fields.license))) ||
-    !schemaValid('package', 'Permissions', permissions)
+    }
+    if (!exact(value, ['en', 'zh-CN']))
+      invalid('metadata.' + field, '仅填写 en 和 zh-CN。');
+  }
+  for (const key of /** @type {(keyof typeof metadataFields)[]} */ (
+    Object.keys(fields)
+  )) {
+    const value = fields[key];
+    if (!Object.hasOwn(metadataFields, key))
+      invalid(
+        'metadata',
+        '请移除未声明字段。提交人由平台记录，安装授权和分发由管理台配置。',
+      );
+    if (key === 'displayName' || key === 'description') continue;
+    if (key === 'os') {
+      if (args.kind !== 'plugin' || !metadataFields.os.enum.includes(value))
+        invalid(
+          'metadata.os',
+          '技能省略此项，插件按实际兼容性选择 windows、linux 或 any。',
+        );
+      continue;
+    }
+    const max = metadataFields[key].maxLength;
+    if (!text(value, max))
+      invalid('metadata.' + key, '请填写 1–' + max + ' 字符的非空文本。');
+  }
+  if (fields.name !== undefined && !schemaValid('package', 'Name', fields.name))
+    invalid(
+      'metadata.name',
+      '只用小写字母、数字和短横线，不填 npm @scope，省略时从源文件提取。',
+    );
+  if (
+    (args.kind === 'skill' || fields.version !== undefined) &&
+    !schemaValid('package', 'Version', fields.version)
   )
-    validationFailed();
+    invalid('metadata.version', '请填写严格的 SemVer 版本号，如 1.0.0。');
+  if (
+    args.kind === 'skill' &&
+    !text(fields.license, metadataFields.license.maxLength)
+  )
+    invalid('metadata.license', '请补充技能的实际许可证。');
+  if (!schemaValid('package', 'Permissions', permissions))
+    invalid(
+      'metadata.permissions',
+      '仅声明制品所需的 tools、outboundHosts 和 dataAccess 三个数组，未使用的填 []。',
+    );
 }
 
 /** @param {'plugin'|'skill'} kind @param {any} permissions @param {boolean} [hasScripts] */
@@ -403,12 +458,16 @@ export function installSubmissionTools(
                   publishedVersion: match.publishedVersion ?? null,
                   versionsComplete: match.versionsComplete !== false,
                 };
-                if (
-                  match.latestVersion === manifest.version ||
-                  match.publishedVersion === manifest.version
-                ) {
+                const conflict = [
+                  match.latestVersion,
+                  match.publishedVersion,
+                ].find(
+                  (version) =>
+                    version && !higherPluginVersion(manifest.version, version),
+                );
+                if (conflict) {
                   warnings.push(
-                    `版本 ${manifest.version} 已存在，升级请先递增版本号后重新预检。`,
+                    `版本 ${manifest.version} 未高于已有版本 ${conflict}，请先递增 ${kind === 'plugin' ? 'package.json 的 version' : 'metadata.version'} 后重新预检。`,
                   );
                 } else if (match.versionsComplete === false) {
                   warnings.push(
@@ -470,6 +529,8 @@ export function installSubmissionTools(
           return {
             handle,
             mode,
+            nextStep:
+              '仅预检，尚未上传。展示名称、双语资料、版本、模式、平台、权限、变更、文件数、大小、摘要和预估风险。先解决警告，用户明确要求送审后才可用本句柄调用 auriga_resource_submit。文件变动须重新预检。',
             kind,
             name: manifest.name,
             version: manifest.version,
@@ -890,7 +951,7 @@ export function installSubmissionTools(
               {
                 name: 'auriga_resource_list',
                 description:
-                  '查询当前登录用户在 Auriga 目录中已发布的或待审核的插件/技能，获取 packageId、当前最新版本和状态，用于升级已有资源或追踪审核状态。/ List catalog plugins and skills owned by the authenticated user for upgrades and status checks.',
+                  '用户要把插件或技能发布到 Auriga、上传送审、更新已有包或查审核进度时，先查本人资源，核对 kind、技术名、packageId 和最新状态。complete 或 versionsComplete 为 false 时记录不全。再用 auriga_resource_versions 查版本，auriga_resource_prepare 做预检。/ List owned packages before submission, upgrades or status checks.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -913,27 +974,33 @@ export function installSubmissionTools(
               {
                 name: 'auriga_resource_prepare',
                 description:
-                  '预检当前会话工作目录内的 DSH 插件或技能，返回短期送审句柄及完整摘要（含是否命中已有资源升级）。从资源根目录 auriga-resource.json 读取双语标签和使用说明。平台自动记录提交人。/ Preflight a plugin or skill directory and read bilingual tags and usage from its root auriga-resource.json. The platform records the author.',
+                  '桌面主会话上传送审或更新插件、技能时，先用 auriga_resource_list 核对已有包。本工具仅预检，冻结本地归档并返回摘要和句柄，不上传。先依据 README、SKILL.md 或 package.json 整理资料，在资源根目录新建或更新 auriga-resource.json，保留其他有效字段。两种语言 en、zh-CN 均需 localizedTags（各 1–5 个不同标签，每个至多 32 字符）和 usage（各 1–4096 字符，写入口、步骤或示例）。只询问无法核实的事实。提交人由平台记录，不填 author，不接受安装授权或分发对象。/ Preflight only. Prepare bilingual tags and usage in the root manifest before calling.',
                 parameters: {
                   type: 'object',
                   properties: {
                     kind: {
                       type: 'string',
                       enum: ['plugin', 'skill'],
-                      description: '资源类型：plugin 或 skill。',
+                      description:
+                        'plugin 需 package.json、dsh.bundle.patch 所指文件、入口与打包的运行依赖，移除生命周期脚本和原生构建声明。skill 需 SKILL.md（YAML 头含 name 和单行 description），附件限 scripts/、references/、assets/ 的支持文件与根目录依赖清单。正文无需双语。',
                     },
                     directory: {
                       ...str,
                       description:
-                        '相对会话工作目录，例如 skills/example 或 plugins/my-plugin / Relative directory, e.g. skills/example',
+                        '相对会话工作目录，例如 skills/example 或 plugins/example，根目录用 .。不要使用绝对路径、越界路径或链接。/ Relative directory under the current workspace.',
                     },
                     metadata: {
                       type: 'object',
                       description:
-                        '资源元数据。作者身份由平台认证信息自动填充，请勿填写 author。',
+                        '技能必填 version、license。标签和用法只写入 auriga-resource.json，例如 {"localizedTags":{"en":["search"],"zh-CN":["搜索"]},"usage":{"en":"Enter a keyword.","zh-CN":"输入关键词。"}}。按实际功能同序选取中英词对，避免同义词、作者、版本、平台和宣传词。无适用词时用简短中文和短横线连接的小写英文。词库 ' +
+                        marketTags,
                       properties: {
                         ...metadataFields,
-                        permissions: permissionsSchema,
+                        permissions: {
+                          ...permissionsSchema,
+                          description:
+                            '只声明运行所需工具名、外连主机（不含协议或路径）和数据访问，未使用的数组填 []。不授予安装权限。/ Runtime requirements only.',
+                        },
                       },
                       required: ['displayName', 'description', 'permissions'],
                       additionalProperties: false,
@@ -952,7 +1019,7 @@ export function installSubmissionTools(
               {
                 name: 'auriga_resource_submit',
                 description:
-                  '使用同一会话的预检句柄提交成员资源审核（支持首次发布与版本升级）。升级已有资源时自动关联预检匹配的 packageId 或显式传入 packageId，并建议提供变更说明 changeNotes。/ Submit the prepared resource for review (create or upgrade).',
+                  '仅在用户明确要求送审或提交更新、资料齐全且已解决预检警告后调用。只要求预检时不得提交。使用同一账号、设备和会话的 15 分钟句柄，升级自动关联已有 packageId，建议提供 changeNotes。文件修改、换账号或句柄失效须重新预检，断线恢复后用原句柄和相同参数重试。成功后报告待审核（pending_review）、packageId、versionId 和 digest，不宣称已上架。安装授权、审批与分发由管理台处理。/ Submit for review only on explicit request. Retry with identical arguments.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -991,7 +1058,7 @@ export function installSubmissionTools(
               {
                 name: 'auriga_resource_versions',
                 description:
-                  '查询指定资源的包详情及所有版本记录（含 versionId、版本号、状态、revision、reviewId 与变更说明），用于追踪审核进度或准备撤回/删除未发布版本。/ List versions and status for a catalog package.',
+                  '用 auriga_resource_list 返回的 packageId 查看版本、versionId、state、reviewId 和变更说明。complete=false 时记录不全。rejected 表示已驳回，查驳回原因时，具备审核权限者可按 auriga-resource-admin 用 auriga_resource_admin_query 的 review_detail 和 reviewId 查看 decisions 中的 reject 理由。无权或未返回时说明原因不可见，不得猜测。修正后递增版本并重新预检。/ Track versions and reviews. Report only verified rejection reasons.',
                 parameters: {
                   type: 'object',
                   properties: {
@@ -1013,7 +1080,7 @@ export function installSubmissionTools(
               {
                 name: 'auriga_resource_manage',
                 description:
-                  "作者管理自己权限内的未发布资源：cancel_submission（撤回待审核投稿为草稿）、delete_version（删除自己的草稿/被拒版本）、delete_package（删除从未发布且无引用的空包/草稿包）。/ Manage the current user's own unpublished submissions, drafts, or packages.",
+                  '仅管理本人未发布资源。先用 auriga_resource_versions 核对状态。cancel_submission 将 pending_review 撤回为 draft，须填 reason。delete_version 仅限从未发布且无引用的 draft 或 rejected 版本。delete_package 仅限从未发布、未归档、无引用的空包或全部版本均满足上述条件的包。删除不可逆，先列包名、packageId、受影响版本号、versionId 和状态，结束本轮，等用户下一轮逐项明确授权后再执行，禁止同轮连调。正式审核、发布或下架按 auriga-resource-admin 办理，禁止自审自发。/ Manage own drafts. Require explicit confirmation in a subsequent turn before deletion.',
                 parameters: {
                   type: 'object',
                   properties: {

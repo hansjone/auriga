@@ -1,64 +1,81 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { fixture } from '../network/host/native/fixtures.js';
+import { installResourceChannel } from '../../src/resources/channel.js';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installBundledSkill } from '../../src/resources/bundled-skill.js';
 
-const name = 'auriga-resource-submit';
-const assertSkill = (skill) => {
-  assert.equal(skill.name, name);
-  assert.doesNotMatch(skill.content, /分类|categoryIds|taxonomy/iu);
-  const pairs = [
-    ...skill.content.matchAll(/^\| ([^| ]+) +\| `([a-z0-9-]+)` +\|$/gmu),
-  ];
-  assert.ok(pairs.length >= 50);
-  for (const column of [1, 2]) {
-    const labels = pairs.map((pair) => pair[column]);
-    assert.equal(new Set(labels).size, labels.length);
-    assert.ok(labels.every((label) => label.length <= 32));
-  }
-  assert.ok(
-    pairs.some(([, zh, en]) => zh === '演示文稿' && en === 'presentation'),
-  );
-  assert.match(skill.description, /发布到 Auriga/);
-  assert.deepEqual(skill.invocation, {
-    modelInvocable: true,
-    userInvocable: true,
-  });
-  for (const item of [
-    'auriga_resource_prepare',
-    'auriga_resource_submit',
-    'auriga_resource_versions',
-    'auriga_resource_manage',
-    'cancel_submission',
-    'delete_version',
-    'delete_package',
-    'auriga-resource-admin',
-    'skills/example/SKILL.md',
-    'plugins/example/package.json',
-    'pending_review',
-    'common.not_found',
-    'displayName',
-    'zh-CN',
-    '只改别名',
-    'metadata.description.zh-CN',
-    'metadata.os',
-    '"os": "windows"',
-    'python -m pip',
-    '个人环境',
-  ])
-    assert.ok(skill.content.includes(item), item);
-};
+const name = 'auriga-resource-admin';
 
-test('desktop submission skill loads the actual packaged instructions through the injected registry', () => {
-  const ctx = {
-    inject(services, callback) {
-      assert.deepEqual(services, ['skills']);
-      callback({ skills: { register: assertSkill } });
-    },
-  };
-  installBundledSkill(ctx, name);
+test('desktop channel exposes native author tools independently of skills and leaves cloud unchanged', (t) => {
+  const originalHome = process.env.DSH_HOME;
+  const home = mkdtempSync(join(tmpdir(), 'auriga-channel-'));
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (originalHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = originalHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  for (const [desktopSubmission, withSkills] of [
+    [true, true],
+    [true, false],
+    [false, true],
+  ]) {
+    const tools = new Map(),
+      skills = [],
+      disposers = [];
+    const { ctx } = fixture();
+    Object.assign(ctx, {
+      webServer: { register: () => () => {} },
+      tools: {
+        register(tool) {
+          assert.ok(!tools.has(tool.name));
+          tools.set(tool.name, tool);
+          return () => tools.delete(tool.name);
+        },
+      },
+      ...(withSkills
+        ? { skills: { register: (skill) => skills.push(skill.name) } }
+        : {}),
+      inject(deps, use) {
+        if (deps.every((key) => this[key])) use(this);
+      },
+      effect(start) {
+        disposers.push(start());
+      },
+    });
+    try {
+      assert.ok(
+        installResourceChannel(ctx, {
+          desktopSubmission,
+          current: () => undefined,
+          auth: { requestRejection: () => 401 },
+        }),
+      );
+      assert.deepEqual(skills, desktopSubmission && withSkills ? [name] : []);
+      assert.deepEqual(
+        [...tools.keys()],
+        desktopSubmission
+          ? [
+              'list',
+              'prepare',
+              'submit',
+              'versions',
+              'manage',
+              'admin_query',
+              'admin_action',
+            ].map((key) => 'auriga_resource_' + key)
+          : [],
+      );
+    } finally {
+      for (const dispose of disposers.reverse()) dispose?.();
+    }
+    assert.equal(tools.size, 0);
+  }
 });
 
 test('desktop skill-creator documents managed Python for scripted skills', () => {
@@ -80,6 +97,9 @@ test('desktop skill-creator documents managed Python for scripted skills', () =>
     'skill-creator',
   );
   assert.equal(registered.name, 'skill-creator');
+  assert.doesNotMatch(registered.content, /auriga-resource-submit/);
+  for (const tool of ['list', 'prepare', 'submit'])
+    assert.ok(registered.content.includes('auriga_resource_' + tool));
   assert.match(registered.description, /创建|编辑或验证/);
   for (const item of ['python -m pip', '个人环境', '开箱可'])
     assert.ok(registered.content.includes(item), item);
@@ -213,7 +233,15 @@ test(
         (skill) => skill.name === name && skill.invocation.modelInvocable,
       ),
     );
-    assertSkill(await ctx.skills.get(name));
+    assert.ok(
+      !(await ctx.skills.list()).some(
+        (skill) => skill.name === 'auriga-resource-submit',
+      ),
+    );
+    assert.match(
+      (await ctx.skills.get(name)).content,
+      /auriga_resource_admin_query/,
+    );
     const creator = await ctx.skills.get('skill-creator');
     assert.equal(creator.provider, 'auriga-dsh');
     assert.equal(creator.source, 'bundled');

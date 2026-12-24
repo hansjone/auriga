@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf51{}
 
 // ShellAuthBusinessCallCallOneOf51 struct for ShellAuthBusinessCallCallOneOf51
 type ShellAuthBusinessCallCallOneOf51 struct {
-	Operation string                               `json:"operation"`
-	Input     ShellAuthInputCreateAiChatCompletion `json:"input"`
+	Operation string                              `json:"operation"`
+	Input     ShellAuthInputUnifiedDesktopResults `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf51 ShellAuthBusinessCallCallOneOf51
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf51 ShellAuthBusinessCallCallOneOf51
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf51(operation string, input ShellAuthInputCreateAiChatCompletion) *ShellAuthBusinessCallCallOneOf51 {
+func NewShellAuthBusinessCallCallOneOf51(operation string, input ShellAuthInputUnifiedDesktopResults) *ShellAuthBusinessCallCallOneOf51 {
 	this := ShellAuthBusinessCallCallOneOf51{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf51) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf51) GetInput() ShellAuthInputCreateAiChatCompletion {
+func (o *ShellAuthBusinessCallCallOneOf51) GetInput() ShellAuthInputUnifiedDesktopResults {
 	if o == nil {
-		var ret ShellAuthInputCreateAiChatCompletion
+		var ret ShellAuthInputUnifiedDesktopResults
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf51) GetInput() ShellAuthInputCreateAiChat
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf51) GetInputOk() (*ShellAuthInputCreateAiChatCompletion, bool) {
+func (o *ShellAuthBusinessCallCallOneOf51) GetInputOk() (*ShellAuthInputUnifiedDesktopResults, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf51) GetInputOk() (*ShellAuthInputCreateAi
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf51) SetInput(v ShellAuthInputCreateAiChatCompletion) {
+func (o *ShellAuthBusinessCallCallOneOf51) SetInput(v ShellAuthInputUnifiedDesktopResults) {
 	o.Input = v
 }
 

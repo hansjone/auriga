@@ -40,6 +40,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
   auriga.resource.web.DesktopController.class,
   ResourceController.class,
   auriga.resource.web.CatalogController.class,
+  auriga.resource.web.CatalogInstallController.class,
   auriga.resource.web.CatalogDeliveryController.class,
   ResourceMetadataController.class,
   ResourceAdministrationController.class,
@@ -130,6 +131,9 @@ public class ResourceRuntimeConfiguration {
         clock);
   }
 
+  @org.springframework.beans.factory.annotation.Autowired
+  private Environment catalogEnvironment = new org.springframework.core.env.StandardEnvironment();
+
   @Bean
   ResourceAccess resourceAccess(
       ResourceAccessInputs inputs,
@@ -137,9 +141,16 @@ public class ResourceRuntimeConfiguration {
     var authority = devices.getIfAvailable();
     if (authority == null) {
       LOG.warn("DevicePermissionAuthority is unavailable. Device resource access is denied");
-      return new ResourceAccess(inputs);
+      authority = (tenant, account, device, permission) -> false;
     }
-    return new ResourceAccess(inputs, authority);
+    var trustedProxies =
+        org.springframework.boot.context.properties.bind.Binder.get(catalogEnvironment)
+            .bind(
+                "auriga.links.trusted-proxies",
+                org.springframework.boot.context.properties.bind.Bindable.listOf(String.class))
+            .orElse(java.util.List.of());
+    return new ResourceAccess(
+        inputs, authority, new auriga.resource.web.CloudCatalogProxy(trustedProxies));
   }
 
   @Bean

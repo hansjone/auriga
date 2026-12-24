@@ -62,11 +62,19 @@ class CatalogWorkflowTest {
           "resource.versions.review",
           "resource.versions.publish",
           "resource.distributions.manage",
+          "org.members.read",
           CatalogReviewPolicy.permission());
   @TempDir Path objects;
   LocalObjectStore store;
   CatalogWorkflow catalog;
   ResourceAccess access;
+  private final Set<String> deniedDevices = new HashSet<>();
+  private final Set<String> desktops = new HashSet<>();
+  private final Set<UUID> withoutRead = new HashSet<>();
+  private final Set<UUID> ordinaryAuthors = new HashSet<>();
+  // Legacy delivery tests model trusted cloud traffic unless the case explicitly exercises a
+  // portal.
+  private java.util.function.Predicate<UUID> cloudBinding = client -> client != null;
   AtomicBoolean enabled = new AtomicBoolean(true);
   Set<UUID> security = new HashSet<>();
   Map<UUID, Set<UUID>> groups = new HashMap<>();
@@ -153,7 +161,9 @@ class CatalogWorkflowTest {
                                 : MemberType.MEMBER_TYPE_MEMBER)
                         .setStatus(MemberStatus.MEMBER_STATUS_ACTIVE);
                 for (String p : PERMS)
-                  if (!p.equals(CatalogReviewPolicy.permission()) || security.contains(a))
+                  if ((!p.equals(CatalogReviewPolicy.permission()) || security.contains(a))
+                      && (!p.equals(ResourceAccess.READ) || !withoutRead.contains(a))
+                      && (!ordinaryAuthors.contains(a) || !p.startsWith("resource.versions.")))
                     b.addPermissions(p);
                 return b.build();
               }
@@ -162,10 +172,44 @@ class CatalogWorkflowTest {
                 return personalAllowed.get();
               }
 
+              public boolean overlapsGroup(
+                  UUID tenant, UUID group, UUID target, boolean otherGroup) {
+                return groups.entrySet().stream()
+                    .anyMatch(
+                        entry ->
+                            entry.getValue().contains(group)
+                                && (otherGroup
+                                    ? entry.getValue().contains(target)
+                                    : target.equals(entry.getKey())));
+              }
+
+              @Override
               public boolean groupExists(UUID t, UUID group) {
                 return knownGroups.contains(group);
               }
-            });
+            },
+            new auriga.iam.api.DevicePermissionAuthority() {
+              public boolean allowed(
+                  UUID tenant, String account, String device, String permission) {
+                return !deniedDevices.contains(device)
+                    && validSession(tenant, account, device, permission);
+              }
+
+              private boolean validSession(
+                  UUID tenant, String account, String device, String permission) {
+                return tenant.equals(TENANT)
+                    && (account.equals(GENERAL.toString())
+                        || account.equals(AUTHOR.toString())
+                        || account.equals(PUBLISHER.toString()))
+                    && desktops.contains(device)
+                    && permission.equals(ResourceAccess.READ);
+              }
+
+              public boolean desktopSessionActive(UUID tenant, String account, String device) {
+                return validSession(tenant, account, device, ResourceAccess.READ);
+              }
+            },
+            client -> cloudBinding.test(client));
     var keys = KeyPairGenerator.getInstance("Ed25519");
     releaseKey = keys.generateKeyPair();
     revocationKey = keys.generateKeyPair();
@@ -222,6 +266,603 @@ class CatalogWorkflowTest {
         clock.instant(),
         clock.instant(),
         "test");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"plugin", "skill"})
+  void installAccessLifecycle(String kind) throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, kind);
+          approvePublish(u);
+          var manager = actor(PUBLISHER);
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var desktop =
+              new AurigaPrincipal(
+                  GENERAL.toString(),
+                  TENANT,
+                  PrincipalType.DEVICE,
+                  TokenContext.DEVICE,
+                  null,
+                  client.toString(),
+                  "member",
+                  List.of(),
+                  PERMS,
+                  clock.instant(),
+                  null,
+                  "desktop");
+          cloudBinding = ignored -> false;
+          var portal =
+              catalogPrincipal(GENERAL, TokenContext.PORTAL, null, Set.of(ResourceAccess.READ));
+          var ordinaryAdmin =
+              catalogPrincipal(GENERAL, TokenContext.ADMIN, null, Set.of(ResourceAccess.READ));
+          var acl = catalog.installAccess();
+          var rules = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          rules.putArray("groupIds");
+          rules.putArray("memberIds");
+          var policy = acl.put(manager, u.pkg, rules, key(), etag(acl.policy(manager, u.pkg)));
+          assertError(
+              CommonErrors.PRECONDITION_FAILED,
+              () -> acl.put(manager, u.pkg, rules, key(), "\"0\""));
+          assertError(CommonErrors.FORBIDDEN, () -> acl.policy(desktop, u.pkg));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(desktop, u.pkg, u.version, false));
+          var page =
+              catalog.list(
+                  desktop,
+                  null,
+                  kind,
+                  50,
+                  null,
+                  null,
+                  1,
+                  u.value.path("manifest").path("name").asString(),
+                  null,
+                  false,
+                  null,
+                  null,
+                  true,
+                  null,
+                  false,
+                  true);
+          var summary = page.path("items").path(0);
+          assertEquals("requestable", summary.path("installAccess").path("state").asString());
+          assertTrue(summary.has("market"));
+          assertFalse(summary.has("latestVersion"));
+          assertTrue(summary.path("groupIds").isEmpty());
+          var input = JSON.createObjectNode().put("reason", "needed");
+          var req = acl.request(desktop, u.pkg, input, key());
+          assertEquals(req, acl.request(desktop, u.pkg, input, key()));
+          var id = uuid(req, "id");
+          assertEquals(1, acl.requests(manager, "pending", u.pkg, 1, null).path("total").asInt());
+          var grant =
+              JSON.createObjectNode()
+                  .put("decision", "approve")
+                  .put("reason", "approved")
+                  .put("expiresAt", clock.instant().plusSeconds(300).toString());
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () -> acl.decide(actor(GENERAL), id, grant, key(), etag(req)));
+          var accepted = acl.decide(manager, id, grant, key(), etag(req));
+          assertEquals("approved", accepted.path("status").asString());
+          var d = delivery();
+          d.select(desktop, choose(client, u, "install"), key(), "\"0\"");
+          var ticket =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("installationRevision", 1);
+          ticket.set("identity", identity(u));
+          var issued = d.ticket(desktop, ticket, key(), "\"1\"");
+          assertError(CommonErrors.NOT_FOUND, () -> d.ticket(portal, ticket, key(), "\"1\""));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> d.installations(portal, client, kind, 50, null));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(portal, u.pkg, u.version, null, false));
+          acl.decide(
+              manager,
+              id,
+              JSON.createObjectNode().put("decision", "revoke").put("reason", "revoked"),
+              key(),
+              etag(accepted));
+          assertError(CommonErrors.NOT_FOUND, () -> d.ticket(desktop, ticket, key(), "\"1\""));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(desktop, u.pkg, u.version, "payload", false));
+          var download =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("ticket", issued.path("ticket").asString())
+                  .put("artifactId", "payload");
+          assertError(
+              CommonErrors.NOT_FOUND, () -> d.download(desktop, download, key(), "\"1\"", false));
+          for (var other : List.of(portal, ordinaryAdmin)) {
+            assertError(
+                CommonErrors.NOT_FOUND, () -> catalog.detail(other, u.pkg, u.version, false));
+            assertError(
+                CommonErrors.NOT_FOUND,
+                () -> catalog.download(other, u.pkg, u.version, null, false));
+            assertError(
+                CommonErrors.NOT_FOUND,
+                () -> catalog.download(other, u.pkg, u.version, "payload", false));
+            assertError(
+                CommonErrors.NOT_FOUND, () -> d.download(other, download, key(), "\"1\"", false));
+            assertTrue(catalog.list(other, u.pkg, null, 50, null, null).path("items").isEmpty());
+          }
+          for (var cloud : List.of(UUID.randomUUID(), UUID.randomUUID())) {
+            cloudBinding = id2 -> id2 == null || cloud.equals(id2);
+            assertNotNull(catalog.detail(portal, u.pkg, u.version, false));
+            try (var manifest = catalog.download(portal, u.pkg, u.version, null, false)) {
+              assertArrayEquals(u.manifest, manifest.readAllBytes());
+            }
+            assertError(
+                CommonErrors.NOT_FOUND, () -> d.download(portal, download, key(), "\"1\"", false));
+            assertNotNull(d.installations(portal, cloud, kind, 50, null));
+          }
+          cloudBinding = ignored -> false;
+          var again = acl.request(desktop, u.pkg, input, key());
+          acl.decide(manager, uuid(again, "id"), grant, key(), etag(again));
+          advance(301);
+          assertEquals(1, acl.requests(manager, "expired", u.pkg, 50, null).path("total").asInt());
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(desktop, u.pkg, u.version, false));
+          var group = UUID.randomUUID();
+          knownGroups.add(group);
+          groups.put(GENERAL, Set.of(group));
+          rules.putArray("groupIds").add(group.toString());
+          acl.put(manager, u.pkg, rules, key(), etag(policy));
+          assertNotNull(catalog.detail(desktop, u.pkg, u.version, false));
+          groups.remove(GENERAL);
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(desktop, u.pkg, u.version, false));
+          assertNotNull(catalog.detail(actor(GENERAL), u.pkg, u.version, false));
+          return null;
+        });
+  }
+
+  private AurigaPrincipal catalogPrincipal(
+      UUID account, TokenContext context, UUID client, Set<String> permissions) {
+    return new AurigaPrincipal(
+        account.toString(),
+        TENANT,
+        client == null ? PrincipalType.USER : PrincipalType.DEVICE,
+        context,
+        client == null ? "test" : null,
+        client == null ? null : client.toString(),
+        "member",
+        List.of(),
+        permissions,
+        clock.instant(),
+        null,
+        "catalog");
+  }
+
+  @Test
+  void restrictedAuthorCanFindAndWithdrawOwnSubmissionButCannotInstall() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false);
+          approvePublish(u);
+          var draft = draftSkillVersion(u, "1.1.0");
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var author =
+              catalogPrincipal(AUTHOR, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+          var manager =
+              catalogPrincipal(
+                  PUBLISHER, TokenContext.ADMIN, null, Set.of(CatalogInstallAccess.MANAGE));
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_package SET visibility='groups', group_ids=ARRAY[CAST(:g AS uuid)], install_scope='selected' WHERE tenant_id=:tenant AND id=:p",
+                      db.args("p", u.pkg, "g", UUID.randomUUID())));
+          assertNotNull(catalog.packageDetail(manager, u.pkg));
+          assertNotNull(catalog.packageDetail(author, u.pkg));
+          assertTrue(
+              catalog
+                  .list(author, u.pkg, null, 50, null, null)
+                  .path("items")
+                  .toString()
+                  .contains(draft.version.toString()));
+          var row = catalog.detail(author, u.pkg, draft.version, false);
+          var why = JSON.createObjectNode().put("reason", "update");
+          catalog.submit(author, u.pkg, draft.version, why, key(), etag(row));
+          var pending = catalog.detail(author, u.pkg, draft.version, false);
+          assertEquals(
+              "draft",
+              catalog
+                  .cancelSubmission(author, u.pkg, draft.version, why, key(), etag(pending))
+                  .path("state")
+                  .asString());
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(author, u.pkg, u.version, null, false));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> delivery().select(author, choose(client, u, "install"), key(), "\"0\""));
+          return null;
+        });
+  }
+
+  private AurigaPrincipal activeDesktop(UUID account) {
+    var client = UUID.randomUUID();
+    desktops.add(client.toString());
+    return catalogPrincipal(account, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+  }
+
+  @Test
+  void desktopReviewerSeesOtherAuthorsWithinExistingGroupScope() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var author = activeDesktop(AUTHOR);
+          var reviewer = activeDesktop(GENERAL);
+          var publisher = activeDesktop(PUBLISHER);
+          var u = upload(author, false, "skill");
+          ordinaryAuthors.add(GENERAL);
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(reviewer, u.pkg, u.version, false));
+          assertError(
+              CommonErrors.FORBIDDEN, () -> catalog.governanceVersion(reviewer, u.pkg, u.version));
+          ordinaryAuthors.remove(GENERAL);
+          var reviewId =
+              uuid(
+                  catalog.submit(author, u.pkg, u.version, reason(), key(), etag(u.value)),
+                  "reviewId");
+          var group = UUID.randomUUID();
+          groups.put(AUTHOR, Set.of(group));
+          groups.put(PUBLISHER, Set.of(group));
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_package SET visibility='groups',group_ids=ARRAY[CAST(:g AS uuid)],install_scope='selected' WHERE tenant_id=:tenant AND id=:p",
+                      db.args("p", u.pkg, "g", group)));
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.reviewDetail(reviewer, reviewId));
+          groups.put(GENERAL, Set.of(group));
+          var pending = queuedReview(reviewer, "skill", reviewId);
+          assertNotNull(pending);
+          assertEquals(
+              "pending", catalog.reviewDetail(reviewer, reviewId).path("status").asString());
+          assertNotNull(catalog.governancePackage(reviewer, u.pkg));
+          assertNotNull(catalog.governanceVersion(reviewer, u.pkg, u.version));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(reviewer, u.pkg, u.version, false));
+          var version = pending.path("version");
+          var decision =
+              JSON.createObjectNode()
+                  .put("decision", "approve")
+                  .put("reason", "checked")
+                  .put("role", "general")
+                  .put("versionRevision", version.path("revision").asLong())
+                  .put("digest", version.path("digest").asString());
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () -> catalog.decide(author, reviewId, decision, key(), etag(pending)));
+          var approved = catalog.decide(reviewer, reviewId, decision, key(), etag(pending));
+          assertEquals("approved", approved.path("status").asString());
+          String revision = etag(approved.path("version"));
+          assertError(
+              CommonErrors.FORBIDDEN,
+              () -> catalog.publish(author, u.pkg, u.version, reason(), key(), revision));
+          var published = catalog.publish(publisher, u.pkg, u.version, reason(), key(), revision);
+          assertEquals("published", published.path("state").asString());
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(reviewer, u.pkg, u.version, null, false));
+          groups.remove(GENERAL);
+          assertError(CommonErrors.NOT_FOUND, () -> catalog.reviewDetail(reviewer, reviewId));
+          return null;
+        });
+  }
+
+  @Test
+  void activeDesktopWithoutReadKeepsOnlyTheMarketSummary() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "plugin");
+          approvePublish(u);
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var env =
+              JSON.createObjectNode()
+                  .put("clientId", client.toString())
+                  .put("os", "windows")
+                  .put("arch", "x64")
+                  .put("nodeVersion", "24.22.3")
+                  .put("dshVersion", "2.0.0");
+          env.putArray("packageIds").add(u.pkg.toString());
+          for (boolean revoked : List.of(false, true)) {
+            if (revoked) deniedDevices.add(client.toString());
+            var user =
+                catalogPrincipal(
+                    GENERAL,
+                    TokenContext.DEVICE,
+                    client,
+                    revoked ? Set.of(ResourceAccess.READ) : Set.of());
+            var summary =
+                catalog
+                    .list(
+                        user,
+                        null,
+                        "plugin",
+                        50,
+                        null,
+                        null,
+                        1,
+                        u.value.path("manifest").path("name").asString(),
+                        null,
+                        false,
+                        null,
+                        null,
+                        true,
+                        null,
+                        false,
+                        true)
+                    .path("items")
+                    .path(0);
+            assertEquals(u.pkg.toString(), summary.path("id").asString());
+            assertTrue(summary.has("market"));
+            assertFalse(summary.has("latestVersion"));
+            var decision = summary.path("installAccess");
+            assertEquals("restricted", decision.path("state").asString());
+            assertFalse(decision.path("reason").asString().isBlank());
+            assertError(
+                CommonErrors.FORBIDDEN, () -> delivery().desktop().plan(user, env, key(), "\"0\""));
+            assertError(
+                CommonErrors.FORBIDDEN,
+                () -> catalog.installAccess().request(user, u.pkg, reason(), key()));
+            assertError(
+                CommonErrors.FORBIDDEN,
+                () -> catalog.download(user, u.pkg, u.version, null, false));
+          }
+          return null;
+        });
+  }
+
+  @Test
+  void inheritedGroupStillRequiresReadAfterUnrelatedPolicyEdits() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "plugin");
+          approvePublish(u);
+          var manager = actor(PUBLISHER);
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var user = catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of());
+          var group = UUID.randomUUID();
+          knownGroups.add(group);
+          groups.put(GENERAL, Set.of(group));
+          externalMembers.add(GENERAL);
+          withoutRead.add(GENERAL);
+          var acl = catalog.installAccess();
+          assertFalse(acl.policy(manager, u.pkg).path("requiresRead").asBoolean(true));
+          tx.write(
+              () ->
+                  db.update(
+                      """
+                      UPDATE resource.catalog_package SET install_scope='selected',
+                        install_groups=ARRAY[CAST(:g AS uuid)],install_requestable=false,
+                        install_requires_read=true,install_revision=4 WHERE tenant_id=:tenant AND id=:p
+                      """,
+                      db.args("p", u.pkg, "g", group)));
+          var edit = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          edit.putArray("groupIds").add(group.toString());
+          var members = edit.putArray("memberIds");
+          java.util.function.Supplier<JsonNode> save =
+              () -> acl.put(manager, u.pkg, edit, key(), etag(acl.policy(manager, u.pkg)));
+          Runnable denied =
+              () -> {
+                assertTrue(acl.policy(manager, u.pkg).path("requiresRead").asBoolean());
+                assertError(
+                    CommonErrors.NOT_FOUND, () -> catalog.detail(user, u.pkg, u.version, false));
+                assertError(
+                    CommonErrors.NOT_FOUND,
+                    () -> catalog.download(user, u.pkg, u.version, null, false));
+              };
+          denied.run();
+          save.get();
+          denied.run();
+          members.add(AUTHOR.toString());
+          save.get();
+          denied.run();
+          members.removeAll();
+          save.get();
+          denied.run();
+          edit.put("requestable", false);
+          save.get();
+          denied.run();
+          members.add(GENERAL.toString());
+          save.get();
+          assertNotNull(catalog.detail(user, u.pkg, u.version, false));
+          members.removeAll();
+          save.get();
+          denied.run();
+          withoutRead.remove(GENERAL);
+          var reader =
+              catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of(ResourceAccess.READ));
+          assertNotNull(catalog.detail(reader, u.pkg, u.version, false));
+          return null;
+        });
+  }
+
+  @Test
+  void externalGrantIsDesktopOnlyAndVersionBound() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var first = upload(false);
+          approvePublish(first);
+          var next = nextSkillVersion(first, "1.1.0");
+          var legacy = upload(false);
+          approvePublish(legacy);
+          var manager = actor(PUBLISHER);
+          var client = UUID.randomUUID();
+          desktops.add(client.toString());
+          var user = catalogPrincipal(GENERAL, TokenContext.DEVICE, client, Set.of());
+          externalMembers.add(GENERAL);
+          withoutRead.add(GENERAL);
+          var acl = catalog.installAccess();
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_package SET install_scope='tenant',install_requestable=false,install_requires_read=true WHERE tenant_id=:tenant AND id=:p",
+                      db.args("p", legacy.pkg)));
+          assertError(CommonErrors.FORBIDDEN, () -> access.member(user));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.detail(user, legacy.pkg, legacy.version, false));
+          var policy = JSON.createObjectNode().put("scope", "selected").put("requestable", false);
+          policy.putArray("groupIds");
+          policy.putArray("memberIds").add(GENERAL.toString());
+          acl.put(manager, legacy.pkg, policy, key(), etag(acl.policy(manager, legacy.pkg)));
+          assertNotNull(catalog.detail(user, legacy.pkg, legacy.version, false));
+          // Simulate the compatible release requiring a capability absent from the current default.
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_version SET manifest=jsonb_set(manifest,'{permissions,tools}', jsonb_build_array('extra'::text)) WHERE tenant_id=:tenant AND id=:v",
+                      db.args("v", first.version)));
+          var reason = JSON.createObjectNode().put("reason", "use");
+          var request =
+              acl.request(
+                  user,
+                  first.pkg,
+                  reason.deepCopy().put("versionId", next.version.toString()),
+                  key());
+          assertEquals(next.version.toString(), request.path("versionId").asString());
+          var reader = access.catalogMember(user);
+          // A pending request on the default release also prevents a second submission for
+          // another compatible release, even when those releases have different permissions.
+          java.util.function.Supplier<ObjectNode> compatible =
+              () ->
+                  tx.read(
+                      () ->
+                          acl.approvalRequired(
+                              reader, first.pkg, first.version, JSON.createObjectNode()));
+          assertEquals("pending", compatible.get().path("approvalState").asString());
+          var alternative = reason.deepCopy().put("versionId", first.version.toString());
+          assertError(
+              CommonErrors.CONFLICT, () -> acl.request(user, first.pkg, alternative, key()));
+          var approve =
+              JSON.createObjectNode().put("decision", "approve").put("reason", "verified");
+          acl.decide(manager, uuid(request, "id"), approve, key(), etag(request));
+          assertNotNull(catalog.detail(user, next.pkg, next.version, false));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(user, first.pkg, first.version, false));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.download(user, first.pkg, first.version, null, false));
+          assertEquals("requestable", compatible.get().path("approvalState").asString());
+          var rejected = acl.request(user, first.pkg, alternative, key());
+          assertEquals("pending", compatible.get().path("approvalState").asString());
+          acl.decide(
+              manager,
+              uuid(rejected, "id"),
+              JSON.createObjectNode().put("decision", "reject").put("reason", "need details"),
+              key(),
+              etag(rejected));
+          assertEquals("rejected", compatible.get().path("approvalState").asString());
+          assertEquals("need details", compatible.get().path("approvalReason").asString());
+          assertNotNull(catalog.detail(user, next.pkg, next.version, false));
+          var expanded =
+              acl.request(
+                  user,
+                  first.pkg,
+                  reason.deepCopy().put("versionId", first.version.toString()),
+                  key());
+          assertEquals(first.version.toString(), expanded.path("versionId").asString());
+          acl.decide(manager, uuid(expanded, "id"), approve, key(), etag(expanded));
+          assertNotNull(catalog.detail(user, first.pkg, first.version, false));
+          assertNotNull(delivery().select(user, choose(client, next, "install"), key(), "\"0\""));
+          // A later expansion of the default must not invalidate the already approved older target.
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_version SET manifest=jsonb_set(manifest,'{permissions,tools}', jsonb_build_array('newer'::text)) WHERE tenant_id=:tenant AND id=:v",
+                      db.args("v", next.version)));
+          assertError(
+              CommonErrors.NOT_FOUND, () -> catalog.detail(user, next.pkg, next.version, false));
+          assertNotNull(catalog.detail(user, first.pkg, first.version, false));
+          assertTrue(tx.<Boolean>read(() -> acl.allowsVersion(reader, first.pkg, first.version)));
+          assertFalse(tx.<Boolean>read(() -> acl.allowsVersion(reader, next.pkg, next.version)));
+          desktops.remove(client.toString());
+          assertError(
+              CommonErrors.FORBIDDEN, () -> catalog.detail(user, next.pkg, next.version, false));
+          return null;
+        });
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, 60, 300})
+  void marketExpiryFollowsLongestCoveringGrantAcrossVersions(int seconds) throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var older = upload(false);
+          approvePublish(older);
+          var current = nextSkillVersion(older, "1.1.0");
+          var manager = actor(PUBLISHER);
+          var user = activeDesktop(GENERAL);
+          var reader = access.catalogMember(user);
+          var acl = catalog.installAccess();
+          var policy = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          policy.putArray("groupIds");
+          policy.putArray("memberIds");
+          acl.put(manager, current.pkg, policy, key(), etag(acl.policy(manager, current.pkg)));
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_version SET manifest=jsonb_set(manifest,'{permissions,tools}', jsonb_build_array('extra'::text)) WHERE tenant_id=:tenant AND id=:v",
+                      db.args("v", older.version)));
+          java.util.function.Supplier<JsonNode> market =
+              () ->
+                  tx.read(
+                      () -> {
+                        var page = JSON.createObjectNode();
+                        var item =
+                            page.putArray("items").addObject().put("id", current.pkg.toString());
+                        acl.decorate(reader, page);
+                        return item.path("installAccess");
+                      });
+          var now = clock.instant();
+          var first = acl.request(user, current.pkg, reason(), key());
+          var grant = reason().put("decision", "approve");
+          var firstExpiry = now.plusSeconds(120).toString();
+          acl.decide(
+              manager,
+              uuid(first, "id"),
+              grant.deepCopy().put("expiresAt", firstExpiry),
+              key(),
+              etag(first));
+          var other =
+              acl.request(
+                  user, older.pkg, reason().put("versionId", older.version.toString()), key());
+          // A pending request for a different version must not hide the current grant's expiry.
+          assertEquals(firstExpiry, market.get().path("expiresAt").asString());
+          if (seconds > 0) grant.put("expiresAt", now.plusSeconds(seconds).toString());
+          acl.decide(manager, uuid(other, "id"), grant, key(), etag(other));
+          var expected = JSON.createObjectNode().put("state", "allowed");
+          if (seconds > 0)
+            expected.put("expiresAt", now.plusSeconds(Math.max(seconds, 120)).toString());
+          assertEquals(expected, market.get());
+          advance(120);
+          if (seconds == 60) {
+            assertEquals("requestable", market.get().path("state").asString());
+            assertFalse(market.get().has("expiresAt"));
+            assertError(
+                CommonErrors.NOT_FOUND,
+                () -> catalog.detail(user, current.pkg, current.version, false));
+          } else {
+            assertEquals(expected, market.get());
+            assertNotNull(catalog.detail(user, current.pkg, current.version, false));
+          }
+          return null;
+        });
   }
 
   JsonNode approvePublish(Upload upload) {
@@ -2874,9 +3515,13 @@ class CatalogWorkflowTest {
   }
 
   private JsonNode queuedReview(String kind, UUID id) {
+    return queuedReview(actor(GENERAL), kind, id);
+  }
+
+  private JsonNode queuedReview(AurigaPrincipal reviewer, String kind, UUID id) {
     String cursor = null;
     do {
-      var page = catalog.list(actor(GENERAL), null, kind, 50, cursor, "review");
+      var page = catalog.list(reviewer, null, kind, 50, cursor, "review");
       for (var item : page.path("items")) {
         if (id.equals(uuid(item, "reviewId"))) return item;
       }
@@ -3045,6 +3690,484 @@ class CatalogWorkflowTest {
     CatalogManifest.url("http://192.0.2.1/path");
     for (String url : List.of("https://u:p@example.com", "https://example.com/?token=secret"))
       assertError(CommonErrors.VALIDATION_FAILED, () -> CatalogManifest.url(url));
+  }
+
+  @Test
+  void desktopGovernanceChecksOverlappingMembersEvenWithoutInstallAccess() throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, "plugin");
+          approvePublish(u);
+          var admin = actor(PUBLISHER);
+          var acl = catalog.installAccess();
+          var deny = JSON.createObjectNode().put("scope", "selected").put("requestable", false);
+          deny.putArray("memberIds");
+          deny.putArray("groupIds");
+          acl.put(admin, u.pkg, deny, key(), etag(acl.policy(admin, u.pkg)));
+          var d = delivery().desktop();
+          UUID a = UUID.randomUUID(), b = UUID.randomUUID();
+          knownGroups.addAll(Set.of(a, b));
+          groups.put(GENERAL, Set.of(a, b));
+          groups.put(PUBLISHER, Set.of(a));
+          tx.write(
+              () ->
+                  db.update(
+                      "UPDATE resource.catalog_package SET visibility='groups',group_ids=CAST(:groups AS uuid[]) WHERE tenant_id=:tenant AND id=:p",
+                      db.args("p", u.pkg, "groups", "{" + a + "}")));
+          var rule =
+              JSON.createObjectNode()
+                  .put("packageId", u.pkg.toString())
+                  .put("scope", "group")
+                  .put("targetId", a.toString())
+                  .put("installationMode", "required")
+                  .put("versionPolicy", "latest_compatible");
+          var initial = d.create(admin, rule, key(), "\"0\"");
+          groups.remove(PUBLISHER);
+          assertTrue(
+              d.list(admin, 200, null, "group", "required")
+                  .path("items")
+                  .toString()
+                  .contains(initial.path("id").asString()));
+          var other =
+              rule.deepCopy()
+                  .put("targetId", b.toString())
+                  .put("versionPolicy", "fixed")
+                  .put("versionId", u.version.toString());
+          var request = JSON.createObjectNode();
+          request.set("rule", other);
+          request.putArray("memberIds").add(GENERAL.toString());
+          assertEquals(
+              "conflict",
+              d.preview(admin, request, key(), "\"0\"")
+                  .path("items")
+                  .get(0)
+                  .path("status")
+                  .asString());
+          assertError(CommonErrors.CONFLICT, () -> d.create(admin, other, key(), "\"0\""));
+          var individual =
+              other.deepCopy().put("scope", "member").put("targetId", GENERAL.toString());
+          assertError(CommonErrors.CONFLICT, () -> d.create(admin, individual, key(), "\"0\""));
+          d.remove(admin, uuid(initial, "id"), key(), "\"1\"");
+          var replacement = d.create(admin, individual, key(), "\"0\"");
+          assertError(CommonErrors.CONFLICT, () -> d.create(admin, rule, key(), "\"0\""));
+          d.remove(admin, uuid(replacement, "id"), key(), "\"1\"");
+          return null;
+        });
+  }
+
+  @Test
+  void desktopUpgradeFailurePreservesObservationAndFirstRequestUsesCompatibleRelease()
+      throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var first = upload(false, "plugin");
+          approvePublish(first);
+          var admin = actor(PUBLISHER);
+          var id = UUID.randomUUID();
+          desktops.add(id.toString());
+          var user =
+              catalogPrincipal(GENERAL, TokenContext.DEVICE, id, Set.of(ResourceAccess.READ));
+          var d = delivery();
+          var desktop = d.desktop();
+          var env =
+              JSON.createObjectNode()
+                  .put("clientId", id.toString())
+                  .put("os", "windows")
+                  .put("arch", "x64")
+                  .put("nodeVersion", "24.22.3")
+                  .put("dshVersion", "2.0.0")
+                  .put("supportsAutoInstall", false);
+          var rule =
+              JSON.createObjectNode()
+                  .put("packageId", first.pkg.toString())
+                  .put("scope", "member")
+                  .put("targetId", GENERAL.toString())
+                  .put("installationMode", "required")
+                  .put("versionPolicy", "latest_compatible");
+          var created = desktop.create(admin, rule, key(), "\"0\"");
+          var preview = JSON.createObjectNode();
+          preview.set("rule", rule);
+          preview.putArray("memberIds").add(GENERAL.toString());
+          java.util.function.Supplier<JsonNode> observed =
+              () -> {
+                for (var device :
+                    desktop
+                        .preview(admin, preview, key(), "\"0\"")
+                        .path("items")
+                        .get(0)
+                        .path("devices"))
+                  if (device.path("clientId").asString().equals(id.toString())) return device;
+                throw new AssertionError("Device missing from preview");
+              };
+          java.util.function.Supplier<JsonNode> plan =
+              () -> {
+                for (var item : desktop.plan(user, env, key(), "\"0\"").path("items"))
+                  if (item.path("packageId").asString().equals(first.pkg.toString())) return item;
+                throw new AssertionError("Missing desktop target");
+              };
+          var unsupported = plan.get();
+          assertEquals("unsupported", unsupported.path("status").asString());
+          assertFalse(unsupported.has("identity"));
+          assertFalse(unsupported.has("planId"));
+          assertFalse(observed.get().path("supportsAutoInstall").asBoolean(true));
+          assertEquals("unsupported", observed.get().path("status").asString());
+          env.put("supportsAutoInstall", true);
+          var installed =
+              d.select(
+                  user,
+                  choose(id, first, "install")
+                      .put("desktopPlanId", plan.get().path("planId").asString()),
+                  key(),
+                  "\"0\"");
+          d.report(user, memberReport(installed, "applied"), key(), "\"1\"");
+          var original = observed.get();
+          assertTrue(original.path("supportsAutoInstall").asBoolean());
+          assertTrue(original.has("updatedAt"));
+          advance(5);
+          var manifest = (ObjectNode) first.value.path("manifest").deepCopy();
+          manifest.put("version", "2.0.0");
+          var plugin = (ObjectNode) manifest.path("plugin");
+          plugin.put("dshVersionRange", ">=2.0.0");
+          var bytes =
+              pluginArchive(
+                  plugin.path("packageName").asString(),
+                  "2.0.0",
+                  "package/package.json",
+                  false,
+                  false);
+          ((ObjectNode) manifest.path("artifacts").get(0))
+              .put("digest", CatalogManifest.digest(bytes))
+              .put("sizeBytes", bytes.length);
+          var raw = manifest.toString().getBytes(StandardCharsets.UTF_8);
+          var uploaded =
+              catalog.upload(
+                  actor(AUTHOR),
+                  first.pkg,
+                  uploadMetadata(raw, "2.0.0"),
+                  raw,
+                  List.of(new ByteArrayInputStream(bytes)),
+                  key(),
+                  etag(catalog.detail(actor(AUTHOR), first.pkg, null, false)));
+          var next = new Upload(first.pkg, uuid(uploaded, "id"), uploaded, raw, bytes);
+          approvePublish(next);
+          var upgrade =
+              d.select(
+                  user,
+                  choose(id, next, "install")
+                      .put("desktopPlanId", plan.get().path("planId").asString()),
+                  key(),
+                  "\"1\"");
+          d.report(user, memberReport(upgrade, "pending_restart"), key(), "\"2\"");
+          d.report(
+              user,
+              memberReport(upgrade, "failed").put("errorCode", "verification_failed"),
+              key(),
+              "\"2\"");
+          var batch =
+              JSON.createObjectNode()
+                  .put("clientId", id.toString())
+                  .put("runId", UUID.randomUUID().toString());
+          batch
+              .putArray("items")
+              .addObject()
+              .put("packageId", first.pkg.toString())
+              .put("status", "failed")
+              .put("version", "2.0.0");
+          desktop.results(user, batch, key(), "\"0\"");
+          var after = observed.get();
+          assertEquals("failed", after.path("lastRun").path("status").asString());
+          assertEquals("2.0.0", after.path("lastRun").path("version").asString());
+          assertEquals("applied", after.path("state").asString());
+          assertEquals("1.0.0", after.path("version").asString());
+          assertEquals(original.path("updatedAt"), after.path("updatedAt"));
+          desktop.remove(admin, uuid(created, "id"), key(), "\"1\"");
+          var acl = catalog.installAccess();
+          var restricted =
+              JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+          restricted.putArray("groupIds");
+          restricted.putArray("memberIds");
+          acl.put(admin, first.pkg, restricted, key(), etag(acl.policy(admin, first.pkg)));
+          var other = UUID.randomUUID();
+          desktops.add(other.toString());
+          var applicant =
+              catalogPrincipal(GENERAL, TokenContext.DEVICE, other, Set.of(ResourceAccess.READ));
+          var manual =
+              env.deepCopy()
+                  .put("clientId", other.toString())
+                  .put("dshVersion", "1.8.0")
+                  .put("supportsAutoInstall", false);
+          manual.putArray("packageIds").add(first.pkg.toString());
+          var target = desktop.plan(applicant, manual, key(), "\"0\"").path("items").get(0);
+          assertEquals("approval_required", target.path("status").asString());
+          assertEquals("requestable", target.path("approvalState").asString());
+          assertEquals(first.version.toString(), target.path("approvalVersionId").asString());
+          assertFalse(target.has("identity") || target.has("planId") || target.has("manifest"));
+          var application =
+              acl.request(
+                  applicant,
+                  first.pkg,
+                  JSON.createObjectNode()
+                      .put("reason", "use")
+                      .put("versionId", target.path("approvalVersionId").asString()),
+                  key());
+          assertEquals(first.version.toString(), application.path("versionId").asString());
+          assertEquals(
+              "pending",
+              desktop
+                  .plan(applicant, manual, key(), "\"0\"")
+                  .path("items")
+                  .get(0)
+                  .path("approvalState")
+                  .asString());
+          return null;
+        });
+  }
+
+  @Test
+  void desktopRulesRequireActiveDesktopAndResolvePerDevice() {
+    TenantContext.run(
+        TENANT,
+        () -> {
+          try {
+            var u = upload(false, "plugin");
+            approvePublish(u);
+            var d = delivery();
+            var desktop = d.desktop();
+            var id = UUID.randomUUID();
+            var user =
+                new AurigaPrincipal(
+                    GENERAL.toString(),
+                    TENANT,
+                    PrincipalType.DEVICE,
+                    TokenContext.DEVICE,
+                    null,
+                    id.toString(),
+                    "member",
+                    List.of(),
+                    Set.of(ResourceAccess.READ),
+                    clock.instant(),
+                    null,
+                    "desktop-test");
+            var env =
+                JSON.createObjectNode()
+                    .put("clientId", id.toString())
+                    .put("os", "windows")
+                    .put("arch", "x64")
+                    .put("dshVersion", "0.3.0-rc.3")
+                    .put("nodeVersion", "24.22.3");
+            var rule =
+                JSON.createObjectNode()
+                    .put("packageId", u.pkg.toString())
+                    .put("scope", "member")
+                    .put("targetId", GENERAL.toString())
+                    .put("installationMode", "required")
+                    .put("versionPolicy", "latest_compatible");
+            var admin = actor(PUBLISHER);
+            assertError(CommonErrors.FORBIDDEN, () -> desktop.plan(admin, env, key(), "\"0\""));
+            assertError(CommonErrors.FORBIDDEN, () -> desktop.plan(user, env, key(), "\"0\""));
+            desktops.add(id.toString());
+            assertError(
+                CommonErrors.FORBIDDEN,
+                () ->
+                    desktop.plan(
+                        user,
+                        env.deepCopy().put("clientId", UUID.randomUUID().toString()),
+                        key(),
+                        "\"0\""));
+            var created = desktop.create(admin, rule, key(), "\"0\"");
+            assertEquals(
+                created, desktop.list(admin, 20, null, "member", "required").path("items").get(0));
+            assertError(CommonErrors.CONFLICT, () -> desktop.create(admin, rule, key(), "\"0\""));
+            var items = desktop.plan(user, env, key(), "\"0\"").path("items");
+            JsonNode ready = null;
+            for (var item : items)
+              if (item.path("packageId").asString().equals(u.pkg.toString())) ready = item;
+            assertNotNull(ready);
+            assertEquals("ready", ready.path("status").asString());
+            assertEquals(identity(u), ready.path("identity"));
+            var request = JSON.createObjectNode();
+            request.set("rule", rule);
+            request.putArray("memberIds").add(GENERAL.toString());
+            var preview = desktop.preview(admin, request, key(), "\"0\"");
+            assertEquals("allowed", preview.path("items").path(0).path("status").asString());
+            assertTrue(
+                preview.path("items").path(0).path("devices").toString().contains(id.toString()));
+            var choice =
+                choose(id, u, "install").put("desktopPlanId", ready.path("planId").asString());
+            assertError(
+                CommonErrors.NOT_FOUND,
+                () ->
+                    d.select(
+                        user,
+                        choice.deepCopy().put("desktopPlanId", UUID.randomUUID().toString()),
+                        key(),
+                        "\"0\""));
+            var selected = d.select(user, choice, key(), "\"0\"");
+            assertEquals(1, selected.path("installationRevision").asLong());
+            assertEquals("required", selected.path("resource").path("installationMode").asString());
+            var batch =
+                JSON.createObjectNode()
+                    .put("clientId", id.toString())
+                    .put("runId", UUID.randomUUID().toString());
+            batch
+                .putArray("items")
+                .addObject()
+                .put("packageId", u.pkg.toString())
+                .put("status", "applied")
+                .put("version", identity(u).path("version").asString());
+            assertError(
+                CommonErrors.FORBIDDEN, () -> desktop.results(admin, batch, key(), "\"0\""));
+            assertTrue(desktop.results(user, batch, key(), "\"0\"").path("accepted").asBoolean());
+            var other = upload(false, "plugin");
+            approvePublish(other);
+            var otherRule = rule.deepCopy().put("packageId", other.pkg.toString());
+            var otherAssignment = desktop.create(admin, otherRule, key(), "\"0\"");
+            var nextPage = batch.deepCopy();
+            nextPage
+                .putArray("items")
+                .addObject()
+                .put("packageId", other.pkg.toString())
+                .put("status", "incompatible");
+            assertTrue(
+                desktop.results(user, nextPage, key(), "\"0\"").path("accepted").asBoolean());
+            var otherPreview = request.deepCopy();
+            otherPreview.set("rule", otherRule);
+            var otherDevices =
+                desktop
+                    .preview(admin, otherPreview, key(), "\"0\"")
+                    .path("items")
+                    .get(0)
+                    .path("devices");
+            assertTrue(otherDevices.toString().contains(batch.path("runId").asString()));
+            assertTrue(otherDevices.toString().contains("incompatible"));
+            desktop.remove(admin, uuid(otherAssignment, "id"), key(), "\"1\"");
+            d.report(user, memberReport(selected, "applied"), key(), "\"1\"");
+            var repeat = desktop.plan(user, env, key(), "\"0\"").path("items");
+            assertTrue(repeat.toString().contains(ready.path("planId").asString()));
+            var manual = env.deepCopy();
+            manual.putArray("packageIds").add(u.pkg.toString());
+            var manualPlan = desktop.plan(user, manual, key(), "\"0\"").path("items").path(0);
+            assertEquals("required", manualPlan.path("installationMode").asString());
+            assertNotEquals(ready.path("planId"), manualPlan.path("planId"));
+            var ticket =
+                JSON.createObjectNode()
+                    .put("clientId", id.toString())
+                    .put("installationRevision", 1);
+            ticket.set("identity", identity(u));
+            d.ticket(user, ticket, key(), "\"1\"");
+            desktop.remove(admin, uuid(created, "id"), key(), "\"1\"");
+            assertError(CommonErrors.CONFLICT, () -> d.ticket(user, ticket, key(), "\"1\""));
+            assertError(CommonErrors.CONFLICT, () -> d.select(user, choice, key(), "\"1\""));
+            d.select(user, choose(id, u, "remove"), key(), "\"1\"");
+            assertEquals(
+                "optional",
+                desktop
+                    .plan(user, manual, key(), "\"0\"")
+                    .path("items")
+                    .path(0)
+                    .path("installationMode")
+                    .asString());
+            var defaultRule =
+                desktop.create(
+                    admin, rule.deepCopy().put("installationMode", "default"), key(), "\"0\"");
+            var defaultPlan = desktop.plan(user, manual, key(), "\"0\"").path("items").path(0);
+            assertEquals("default", defaultPlan.path("installationMode").asString());
+            assertEquals("ready", defaultPlan.path("status").asString());
+            var explicit =
+                d.select(
+                    user,
+                    choose(id, u, "install")
+                        .put("desktopPlanId", defaultPlan.path("planId").asString()),
+                    key(),
+                    "\"2\"");
+            assertEquals("optional", explicit.path("resource").path("installationMode").asString());
+            assertEquals(
+                "DISABLED",
+                d.select(user, choose(id, u, "disable"), key(), "\"3\"")
+                    .path("resource")
+                    .path("desiredState")
+                    .asString());
+            assertEquals(
+                "REMOVED",
+                d.select(user, choose(id, u, "remove"), key(), "\"4\"")
+                    .path("resource")
+                    .path("desiredState")
+                    .asString());
+            desktop.remove(admin, uuid(defaultRule, "id"), key(), "\"1\"");
+            // Legacy rules must not restore a desktop selection just because the user reconnects.
+            var legacy = assign(d, u, "member", GENERAL, "required");
+            var removed = d.installations(user, id, "plugin", 50, null).path("items").get(0);
+            assertEquals("REMOVED", removed.path("resource").path("desiredState").asString());
+            var rev = removed.path("installationRevision").asLong();
+            d.report(user, memberReport(removed, "removed"), key(), "\"" + rev + "\"");
+            d.select(user, choose(id, u, "install"), key(), "\"" + rev + "\"");
+            var disabled = d.select(user, choose(id, u, "disable"), key(), "\"" + (rev + 1) + "\"");
+            d.report(user, memberReport(disabled, "disabled"), key(), "\"" + (rev + 2) + "\"");
+            for (int i = 0; i < 2; i++)
+              assertEquals(
+                  "DISABLED",
+                  d.installations(user, id, "plugin", 50, null)
+                      .path("items")
+                      .get(0)
+                      .path("resource")
+                      .path("desiredState")
+                      .asString());
+            d.removeAssignment(admin, uuid(legacy, "id"), key(), etag(legacy));
+            d.installations(user, id, "plugin", 50, null);
+            var devices =
+                desktop
+                    .preview(admin, request, key(), "\"0\"")
+                    .path("items")
+                    .get(0)
+                    .path("devices");
+            boolean observed = false;
+            for (var device : devices)
+              if (id.toString().equals(device.path("clientId").asString())) {
+                observed = true;
+                assertEquals("disabled", device.path("state").asString());
+                assertTrue(device.has("updatedAt"));
+                assertEquals("applied", device.path("lastRun").path("status").asString());
+                assertEquals(batch.path("runId"), device.path("lastRun").path("runId"));
+                assertTrue(device.path("lastRun").has("reportedAt"));
+              }
+            assertTrue(observed);
+            var acl = catalog.installAccess();
+            var deny = JSON.createObjectNode().put("scope", "selected").put("requestable", true);
+            deny.putArray("memberIds");
+            deny.putArray("groupIds");
+            acl.put(admin, u.pkg, deny, key(), etag(acl.policy(admin, u.pkg)));
+            var approval = desktop.plan(user, manual, key(), "\"0\"").path("items").get(0);
+            assertEquals("approval_required", approval.path("status").asString());
+            assertEquals(u.version.toString(), approval.path("approvalVersionId").asString());
+            assertFalse(approval.has("identity"));
+            assertFalse(approval.has("planId"));
+            assertEquals("requestable", approval.path("approvalState").asString());
+            var application =
+                acl.request(
+                    user,
+                    u.pkg,
+                    JSON.createObjectNode()
+                        .put("reason", "work")
+                        .put("versionId", u.version.toString()),
+                    key());
+            var pending = desktop.plan(user, manual, key(), "\"0\"").path("items").get(0);
+            assertEquals("pending", pending.path("approvalState").asString());
+            assertFalse(pending.has("approvalReason"));
+            acl.decide(
+                admin,
+                uuid(application, "id"),
+                JSON.createObjectNode().put("decision", "reject").put("reason", "more details"),
+                key(),
+                etag(application));
+            var rejected = desktop.plan(user, manual, key(), "\"0\"").path("items").get(0);
+            assertEquals("rejected", rejected.path("approvalState").asString());
+            assertEquals("more details", rejected.path("approvalReason").asString());
+          } catch (Exception e) {
+            throw new RuntimeException(e);
+          }
+        });
   }
 
   CatalogDelivery delivery() {

@@ -31,8 +31,99 @@ public class CatalogDeliveryController {
     return ResourceWorkflowController.response(n, status);
   }
 
+  @PostMapping("/catalog/member/desktop-plan")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> desktopPlan(HttpServletRequest request) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag("\"0\"")
+        .body(
+            delivery
+                .desktop()
+                .plan(
+                    actor(),
+                    read(request, null, Set.of()),
+                    header(request, "Idempotency-Key"),
+                    header(request, "If-Match")));
+  }
+
+  @PostMapping("/catalog/member/desktop-results")
+  @AuthenticatedOnly
+  public ResponseEntity<JsonNode> desktopResults(HttpServletRequest request) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag("\"0\"")
+        .body(
+            delivery
+                .desktop()
+                .results(
+                    actor(),
+                    read(request, null, Set.of()),
+                    header(request, "Idempotency-Key"),
+                    header(request, "If-Match")));
+  }
+
+  @PostMapping("/admin/catalog/desktop-preview")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopPreview(HttpServletRequest request) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .eTag("\"0\"")
+        .body(
+            delivery
+                .desktop()
+                .preview(
+                    actor(),
+                    read(request, null, Set.of()),
+                    header(request, "Idempotency-Key"),
+                    header(request, "If-Match")));
+  }
+
+  @PostMapping("/admin/catalog/desktop-assignments")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopAssign(HttpServletRequest request) {
+    return response(
+        delivery
+            .desktop()
+            .create(
+                actor(),
+                read(request, null, Set.of()),
+                header(request, "Idempotency-Key"),
+                header(request, "If-Match")),
+        201);
+  }
+
+  @DeleteMapping("/admin/catalog/desktop-assignments/{assignmentId}")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopRemove(
+      @PathVariable UUID assignmentId, HttpServletRequest request) {
+    return response(
+        delivery
+            .desktop()
+            .remove(
+                actor(),
+                assignmentId,
+                header(request, "Idempotency-Key"),
+                header(request, "If-Match")),
+        200);
+  }
+
+  @GetMapping("/admin/catalog/desktop-assignments")
+  @RequiresPermission(DesktopAssignments.MANAGE)
+  @RequiresRecentStepUp
+  public ResponseEntity<JsonNode> desktopList(
+      @RequestParam(defaultValue = "50") int limit,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(required = false) String scope,
+      @RequestParam(required = false) String installationMode) {
+    return response(delivery.desktop().list(actor(), limit, cursor, scope, installationMode), 200);
+  }
+
   @PostMapping("/catalog/member/installations")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> select(HttpServletRequest r) {
     var n =
         delivery.select(
@@ -44,7 +135,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/download-tickets")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> ticket(HttpServletRequest r) {
     var body = read(r, null, Set.of());
     var n = delivery.ticket(actor(), body, header(r, "Idempotency-Key"), header(r, "If-Match"));
@@ -55,7 +146,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/renewals")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> renew(HttpServletRequest r) {
     var body = read(r, null, Set.of());
     var n = delivery.renew(actor(), body, header(r, "Idempotency-Key"), header(r, "If-Match"));
@@ -66,7 +157,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/installation-reports")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> report(HttpServletRequest r) {
     var n =
         delivery.report(
@@ -78,7 +169,7 @@ public class CatalogDeliveryController {
   }
 
   @PostMapping("/catalog/member/downloads")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<InputStreamResource> download(HttpServletRequest r) {
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())
@@ -95,7 +186,7 @@ public class CatalogDeliveryController {
   }
 
   @GetMapping("/catalog/member/installations")
-  @RequiresPermission(ResourceAccess.READ)
+  @AuthenticatedOnly
   public ResponseEntity<JsonNode> list(
       @RequestParam UUID clientId,
       @RequestParam(required = false) String kind,

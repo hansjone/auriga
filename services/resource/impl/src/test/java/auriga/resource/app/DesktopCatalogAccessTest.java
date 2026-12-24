@@ -126,6 +126,8 @@ class DesktopCatalogAccessTest {
 
           var rReview = access.catalogAdministrator(adminDevice, "resource.versions.review");
           assertEquals(ADMIN, rReview.account());
+          assertFalse(rReview.authorMetadata());
+          assertFalse(rReview.governance());
           assertTrue(access.isCatalogPublisher(adminDevice));
           assertTrue(
               access.hasCatalogAdminPermission(
@@ -152,6 +154,7 @@ class DesktopCatalogAccessTest {
           var writer =
               access.catalogWriter(authorDevice, ResourceAccess.UPLOAD, Instant.now(), true);
           assertEquals(AUTHOR, writer.account());
+          assertTrue(writer.authorMetadata());
           return null;
         });
   }

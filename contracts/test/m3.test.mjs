@@ -383,7 +383,7 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
       }
     }
   }
-  assert.equal(count, 117);
+  assert.equal(count, 128);
   for (const id of [
     'requestResourceDistribution',
     'getResourceDistribution',
@@ -402,7 +402,7 @@ test('AI/资源每个操作引用唯一权限和错误目录，管理面标注�
     assert(!ids.has(id), id);
   assert(ids.has('UnifiedGetAssignment'));
   assert(ids.has('listRelayProviderModels'));
-  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 58);
+  assert.equal(assertSensitiveAdminStepup(apiSpecs).length, 66);
   const assignments = catalog.permissions['resource.distributions.manage'];
   assert(assignments.adminOnly && assignments.sensitive);
   assert.deepEqual(assignments.builtinRoles, ['owner', 'admin']);
@@ -969,7 +969,7 @@ test('通用路径替换本轮Skill路径，查询按kind筛选且上传保留�
   const paths = Object.entries(spec.paths).filter(([p]) =>
     p.includes('/catalog/'),
   );
-  assert.equal(paths.length, 41);
+  assert.equal(paths.length, 50);
   const taxonomy = spec.paths['/api/resource/v1/admin/catalog/taxonomy'];
   assert.deepEqual(taxonomy.get['x-permission-any'], [
     'resource.versions.review',
@@ -1005,6 +1005,8 @@ test('通用路径替换本轮Skill路径，查询按kind筛选且上传保留�
         method === 'get' &&
         !path.includes('{') &&
         !path.endsWith('/assignments') &&
+        !path.endsWith('/install-requests') &&
+        !path.endsWith('/desktop-assignments') &&
         !path.endsWith('/taxonomy')
       ) {
         const kind = operation.parameters.find((p) => p.name === 'kind');

@@ -12,7 +12,7 @@ import {
   ElDropdownItem,
   ElMessage,
 } from 'element-plus';
-import { isApiError } from '@auriga/shared';
+import { isApiError, type Member } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
 import { orgAdminApi } from '../../admin/orgApi';
 import {
@@ -34,7 +34,11 @@ import AdminAsyncState from '../../admin/ui/AdminAsyncState.vue';
 import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
 import AdminCopyableId from '../../admin/ui/AdminCopyableId.vue';
 import ResourceNameCell from '../../admin/ui/ResourceNameCell.vue';
+import MemberPicker from '../../admin/ui/MemberPicker.vue';
+import GroupPicker from '../../admin/ui/GroupPicker.vue';
 import ResourcePicker from '../../admin/ui/ResourcePicker.vue';
+import DesktopAssignments from './DesktopAssignments.vue';
+import { desktopMessages } from './desktopMessages';
 
 const props = defineProps<{
   kind: CatalogKind;
@@ -42,7 +46,22 @@ const props = defineProps<{
   disabled?: boolean;
 }>();
 const emit = defineEmits<{ locked: [value: boolean] }>();
-const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
+const { t, locale } = useI18n({ useScope: 'local', messages: catalogMessages });
+const tabs = computed(
+  () => desktopMessages[locale.value === 'en' ? 'en' : 'zh-CN'],
+);
+const historical = ref(false);
+const desktopLocked = ref(false);
+watch(
+  () => props.kind,
+  () => {
+    historical.value = false;
+  },
+);
+function lockDesktop(value: boolean) {
+  desktopLocked.value = value;
+  emit('locked', value);
+}
 
 type Scope = 'tenant' | 'member' | 'group';
 type Mode = CatalogAssignment['installationMode'];
@@ -55,7 +74,32 @@ const targetNames = shallowRef<Record<string, string>>({});
 const pid = ref('');
 const vid = ref('');
 const scope = ref<Scope>('tenant');
-const target = ref('');
+const pickedMembers = shallowRef<Member[]>([]);
+const pickedGroups = ref<string[]>([]);
+const manualTarget = ref('');
+const targetReady = ref(false);
+const targetDenied = ref('');
+const target = computed({
+  get: () =>
+    manualTarget.value ||
+    (scope.value === 'member'
+      ? pickedMembers.value[0]?.id
+      : pickedGroups.value[0]) ||
+    '',
+  set: (value: string) => {
+    pickedMembers.value = [];
+    pickedGroups.value = [];
+    manualTarget.value = value;
+  },
+});
+const canReadTarget = computed(
+  () =>
+    scope.value === 'tenant' ||
+    !!props.member?.permissions.includes(
+      scope.value === 'member' ? 'org.members.read' : 'org.groups.read',
+    ),
+);
+
 const mode = ref<Mode>('optional');
 
 const filterScope = ref<'' | Scope>('');
@@ -76,18 +120,18 @@ const total = ref<number>();
 const next = ref<string>();
 const history = ref<(string | undefined)[]>([]);
 
-const groupOptions = shallowRef<{ id: string; name: string }[]>([]);
-const memberOptions = shallowRef<{ id: string; name: string }[]>([]);
-const optionsLoading = ref(false);
-const optionsError = ref('');
-
 const tenantName = computed(
   () => props.member?.tenant?.displayName?.trim() || '',
 );
 const canCreate = computed(() => {
   if (!pid.value.trim() || !vid.value.trim() || !allowed.value) return false;
   if (scope.value === 'tenant') return !!props.member?.tenant?.id;
-  return !!target.value.trim();
+  return (
+    canReadTarget.value &&
+    !targetDenied.value &&
+    (targetReady.value || !!manualTarget.value) &&
+    !!target.value.trim()
+  );
 });
 function targetFieldLabel(s: Scope) {
   if (s === 'member') return t('targetMember');
@@ -136,7 +180,6 @@ const emptyMessage = computed(() => {
 let alive = true;
 let epoch = 0;
 let enrichEpoch = 0;
-let optionsEpoch = 0;
 
 watch(
   () => busy.value || !!pending.value,
@@ -285,57 +328,44 @@ function openCreate() {
   pid.value = '';
   vid.value = '';
   scope.value = 'tenant';
-  target.value = '';
   mode.value = 'optional';
   advancedOpen.value = false;
-  optionsError.value = '';
   createOpen.value = true;
-  void loadTargetOptions('tenant');
 }
 
-async function loadTargetOptions(s: Scope) {
-  const e = ++optionsEpoch;
-  optionsLoading.value = true;
-  optionsError.value = '';
-  if (s === 'tenant') {
-    optionsLoading.value = false;
-    return;
-  }
-  try {
-    if (s === 'group') {
-      const page = await orgAdminApi.groups();
-      if (!alive || e !== optionsEpoch) return;
-      groupOptions.value = page.items.map((g) => ({
-        id: g.id,
-        name: g.name,
-      }));
-    } else if (s === 'member') {
-      const page = await orgAdminApi.members(undefined, 50);
-      if (!alive || e !== optionsEpoch) return;
-      memberOptions.value = page.items.map((m) => ({
-        id: m.id,
-        name: m.displayName || m.email || m.id,
-      }));
-    }
-  } catch (err) {
-    if (alive && e === optionsEpoch) {
-      optionsError.value = resourceOperationError(
-        err,
-        t,
-        t('pickerLoadFailed'),
-      );
-      advancedOpen.value = true;
-    }
-  } finally {
-    if (alive && e === optionsEpoch) optionsLoading.value = false;
-  }
-}
-
-watch(scope, (s, prev) => {
-  if (s === prev) return;
+function resetTarget() {
   target.value = '';
-  if (createOpen.value) void loadTargetOptions(s);
+  targetReady.value = false;
+  targetDenied.value = '';
+}
+watch([scope, createOpen], resetTarget);
+function invalidateTarget() {
+  resetTarget();
+  if (pending.value && !pending.value.started) {
+    pending.value = undefined;
+    confirming.value = false;
+    error.value = t('forbidden');
+  }
+}
+watch(canReadTarget, (read) => {
+  if (!read) invalidateTarget();
 });
+watch(
+  [
+    allowed,
+    () => props.member?.tenant?.id,
+    () => props.member?.member?.id,
+    () => props.kind,
+  ],
+  () => {
+    createOpen.value = false;
+    invalidateTarget();
+  },
+);
+function denyTarget(message: string) {
+  resetTarget();
+  targetDenied.value = message;
+}
 
 async function create() {
   if (locked.value || loading.value || !allowed.value || !canCreate.value)
@@ -354,7 +384,14 @@ async function create() {
   error.value = '';
   try {
     const [pack, version] = await Promise.all([api.get(p), api.version(p, v)]);
-    if (!alive) return;
+    if (
+      !alive ||
+      !createOpen.value ||
+      !canCreate.value ||
+      scope.value !== s ||
+      (s !== 'tenant' && target.value.trim() !== targetId)
+    )
+      return;
     const value = version.data;
     if (
       pack.data.id !== p ||
@@ -477,7 +514,6 @@ onBeforeUnmount(() => {
   alive = false;
   ++epoch;
   ++enrichEpoch;
-  ++optionsEpoch;
   pending.value = undefined;
   emit('locked', false);
 });
@@ -489,7 +525,40 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
 </script>
 
 <template>
-  <section class="assignment-panel">
+  <template v-if="kind === 'plugin' && allowed && member">
+    <div class="assignment-tabs">
+      <ElButton
+        data-testid="desktop-tab"
+        :aria-pressed="!historical"
+        :type="!historical ? 'primary' : 'default'"
+        :disabled="locked || desktopLocked"
+        @click="historical = false"
+        >{{ tabs.desktopTab }}</ElButton
+      >
+      <ElButton
+        data-testid="history-tab"
+        :aria-pressed="historical"
+        :type="historical ? 'primary' : 'default'"
+        :disabled="locked || desktopLocked"
+        @click="historical = true"
+        >{{ tabs.historyTab }}</ElButton
+      >
+    </div>
+    <DesktopAssignments
+      v-if="!historical"
+      :key="
+        [member.tenant.id, member.member.id, ...member.permissions].join(':')
+      "
+      :member="member"
+      :disabled="disabled"
+      @locked="lockDesktop"
+    />
+    <p v-else>{{ tabs.historyHint }}</p>
+  </template>
+  <section
+    v-show="kind !== 'plugin' || historical || !allowed"
+    class="assignment-panel"
+  >
     <AdminTableToolbar>
       <template #filters>
         <ElSelect
@@ -742,39 +811,46 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
               }}</span>
               <strong>{{ tenantName || t('tenant') }}</strong>
             </div>
-            <label v-else>
-              {{ targetFieldLabel(scope) }}
-              <ElSelect
-                v-model="target"
-                filterable
-                clearable
-                :loading="optionsLoading"
-                :disabled="locked || optionsLoading"
-                :placeholder="t('selectTarget')"
-                data-testid="assignment-target-select"
-                style="width: 100%"
-              >
-                <template v-if="scope === 'group'">
-                  <ElOption
-                    v-for="g in groupOptions"
-                    :key="g.id"
-                    :label="g.name"
-                    :value="g.id"
-                  />
-                </template>
-                <template v-else-if="scope === 'member'">
-                  <ElOption
-                    v-for="m in memberOptions"
-                    :key="m.id"
-                    :label="m.name"
-                    :value="m.id"
-                  />
-                </template>
-              </ElSelect>
-            </label>
+            <div v-else class="assignment-target-tenant">
+              <span class="assignment-field-label">{{
+                targetFieldLabel(scope)
+              }}</span>
+              <strong v-if="scope === 'member' && pickedMembers.length">{{
+                pickedMembers[0].displayName
+              }}</strong>
+              <span v-else-if="manualTarget">{{ manualTarget }}</span>
+              <GroupPicker
+                v-if="
+                  scope === 'group' && canReadTarget && !targetDenied && allowed
+                "
+                :model-value="pickedGroups"
+                :disabled="locked || loading"
+                @update:model-value="
+                  pickedGroups = $event;
+                  manualTarget = '';
+                "
+                @ready="targetReady = $event"
+                @denied="denyTarget"
+              />
+            </div>
           </div>
-          <p v-if="optionsError" role="alert">{{ optionsError }}</p>
-
+          <p v-if="!canReadTarget || targetDenied" role="alert">
+            {{
+              targetDenied ||
+              t(scope === 'member' ? 'memberPickerDenied' : 'groupPickerDenied')
+            }}
+          </p>
+          <MemberPicker
+            v-else-if="scope === 'member' && allowed"
+            :model-value="pickedMembers"
+            :disabled="locked || loading"
+            @update:model-value="
+              pickedMembers = $event;
+              manualTarget = '';
+            "
+            @ready="targetReady = $event"
+            @denied="denyTarget"
+          />
           <div class="assignment-mode-block">
             <div class="assignment-field-label">
               {{ t('installationMode') }}
@@ -852,7 +928,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
               <input
                 v-model="target"
                 data-testid="assignment-target"
-                :disabled="locked"
+                :disabled="locked || !canReadTarget || !!targetDenied"
               />
             </label>
             <div v-else class="assignment-target-tenant">
@@ -990,6 +1066,9 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
 </template>
 
 <style scoped>
+.assignment-tabs {
+  margin-bottom: 12px;
+}
 .assignment-panel {
   display: grid;
   gap: 12px;
@@ -1062,6 +1141,8 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
   color: var(--auriga-text);
 }
 .assignment-target-tenant {
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 4px;

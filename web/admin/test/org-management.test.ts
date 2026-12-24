@@ -900,13 +900,195 @@ describe('group management', () => {
     expect(wrapper!.text()).not.toContain('Engineering');
     expect(wrapper!.text()).toContain('分组已删除');
   });
+  async function openMembers() {
+    await render(GroupsView);
+    await click('详情');
+    await click('分组成员');
+    await click('加入成员');
+  }
+  it('loads immediately, marks existing members and retries only failed selections across pages', async () => {
+    const bob = {
+      ...members[0],
+      id: 'bob',
+      displayName: 'Bob',
+      email: 'bob@example.com',
+    };
+    const joined = {
+      ...bob,
+      id: 'joined',
+      displayName: 'Existing',
+      groupIds: [groupId],
+    };
+    intercept = (path) => {
+      if (path.startsWith('/api/org/v1/admin/members?'))
+        return Promise.resolve(
+          json(
+            path.includes('cursor=next%2B%2F')
+              ? { items: [bob] }
+              : { items: [members[0], joined], nextCursor: 'next+/' },
+          ),
+        );
+    };
+    fail = {
+      path: `/api/org/v1/admin/groups/${groupId}/members/bob`,
+      method: 'PUT',
+      status: 503,
+      code: 'common.unavailable',
+    };
+    await openMembers();
+    const picker = () => wrapper!.get('.member-picker');
+    expect(picker().text()).toContain('已加入');
+    const inputs = picker().findAll('input[type=checkbox]');
+    expect(inputs[1].attributes('disabled')).toBeDefined();
+    await inputs[0].setValue(true);
+    await picker().get('button[aria-label="下一页"]').trigger('click');
+    await flushPromises();
+    await picker().get('input[type=checkbox]').setValue(true);
+    expect(picker().text()).toContain('已选 2 人');
+    await click('确认加入');
+    expect(writes()).toHaveLength(0);
+    await confirm();
+    expect(writes().map((c) => c.path.split('/').pop())).toEqual([
+      memberId,
+      'bob',
+    ]);
+    expect(wrapper!.text()).toContain('common.unavailable');
+    expect(wrapper!.text()).toContain('已加入 1 人');
+    expect(picker().text()).toContain('已选 1 人');
+    expect(wrapper!.text()).not.toContain('Sensitive detail');
+    fail = undefined;
+    intercept = (path) =>
+      path.endsWith('/members/bob') ? Promise.resolve(noContent()) : undefined;
+    await click('确认加入');
+    await confirm();
+    expect(writes().map((c) => c.path.split('/').pop())).toEqual([
+      memberId,
+      'bob',
+      'bob',
+    ]);
+    expect(wrapper!.find('.member-picker').exists()).toBe(false);
+    expect(wrapper!.get('[aria-label="分组成员"]').text()).toContain('Alice');
+  });
+  it('keeps earlier successes disabled on repeated partial retries', async () => {
+    members.push({
+      ...members[0],
+      id: 'bob',
+      displayName: 'Bob',
+      email: 'bob@example.com',
+    });
+    fail = {
+      path: `/api/org/v1/admin/groups/${groupId}/members/bob`,
+      method: 'PUT',
+      status: 503,
+      code: 'common.unavailable',
+    };
+    await openMembers();
+    for (const input of wrapper!.findAll('.member-picker input[type=checkbox]'))
+      await input.setValue(true);
+    for (let i = 0; i < 2; i++) {
+      await click('确认加入');
+      await confirm();
+      expect(
+        wrapper!
+          .get('.member-picker input[type=checkbox]')
+          .attributes('disabled'),
+      ).toBeDefined();
+    }
+    expect(writes().map((c) => c.path.split('/').pop())).toEqual([
+      memberId,
+      'bob',
+      'bob',
+    ]);
+  });
+  it('retries a failed page on its original cursor and ignores stale responses after switching groups', async () => {
+    let finish!: (response: Response) => void;
+    intercept = (path) => {
+      if (path.includes('cursor=after%2B'))
+        return Promise.resolve(
+          json(
+            { status: 503, code: 'common.unavailable', title: 'Unavailable' },
+            503,
+          ),
+        );
+      if (path.includes('/admin/members?'))
+        return Promise.resolve(json({ items: members, nextCursor: 'after+' }));
+    };
+    await openMembers();
+    await wrapper!
+      .get('.member-picker button[aria-label="下一页"]')
+      .trigger('click');
+    await flushPromises();
+    expect(wrapper!.get('.member-picker').text()).not.toContain('Alice');
+    intercept = (path) =>
+      path.includes('cursor=after%2B')
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : undefined;
+    await click('重新加载选项');
+    expect(
+      calls.filter((c) => c.path.includes('cursor=after%2B')),
+    ).toHaveLength(2);
+    const details = wrapper!
+      .findAll('button')
+      .filter((b) => b.text() === '详情');
+    await details[1].trigger('click');
+    await flushPromises();
+    await click('分组成员');
+    await click('加入成员');
+    finish(json({ items: [{ ...members[0], displayName: 'Stale' }] }));
+    await flushPromises();
+    expect(wrapper!.get('.member-picker').text()).toContain('Alice');
+    expect(wrapper!.text()).not.toContain('Stale');
+  });
+  it('drops selected people when a new search returns forbidden', async () => {
+    await openMembers();
+    await wrapper!.get('.member-picker input[type=checkbox]').setValue(true);
+    intercept = (path) =>
+      path.includes('/admin/members?')
+        ? Promise.resolve(
+            json(
+              { status: 403, code: 'common.forbidden', title: 'Denied' },
+              403,
+            ),
+          )
+        : undefined;
+    const search = wrapper!.get('.member-picker input[aria-label="搜索成员"]');
+    await search.setValue('Bob');
+    await search.trigger('keydown.enter');
+    await flushPromises();
+    expect(wrapper!.text()).toContain('common.forbidden');
+    expect(wrapper!.text()).not.toContain('Alice');
+    expect(writes()).toHaveLength(0);
+  });
+  it('stops the batch when member read permission is revoked between writes', async () => {
+    members.push({
+      ...members[0],
+      id: 'bob',
+      displayName: 'Bob',
+      email: 'bob@example.com',
+    });
+    await openMembers();
+    for (const input of wrapper!.findAll('.member-picker input[type=checkbox]'))
+      await input.setValue(true);
+    intercept = (_, init) => {
+      if (init.method === 'PUT')
+        permissions = ['org.groups.read', 'org.groups.write'];
+      return undefined;
+    };
+    await click('确认加入');
+    await confirm();
+    expect(writes()).toHaveLength(1);
+    expect(wrapper!.text()).toContain('common.forbidden');
+    expect(wrapper!.text()).not.toContain('Bob');
+    expect(wrapper!.find('.member-picker').exists()).toBe(false);
+  });
   it('selects a real member to add and confirms removal from a group', async () => {
     await render(GroupsView);
     await click('详情');
     await click('分组成员');
     await click('加入成员');
-    await click('搜索成员');
-    await choose('选择要加入的成员', memberId);
+    await wrapper!.get('.member-picker input[type=checkbox]').setValue(true);
     await click('确认加入');
     await confirm();
     expect(writes()[0].path).toBe(
@@ -930,7 +1112,6 @@ describe('group management', () => {
     await click('详情');
     await click('分组成员');
     await click('加入成员');
-    await click('搜索成员');
     expect(wrapper!.text()).toContain('选项加载失败');
     expect(
       wrapper!
@@ -940,7 +1121,7 @@ describe('group management', () => {
     ).toBeDefined();
     fail = undefined;
     await click('重新加载选项');
-    await choose('选择要加入的成员', memberId);
+    await wrapper!.get('.member-picker input[type=checkbox]').setValue(true);
     await click('确认加入');
     await confirm();
     expect(writes()).toHaveLength(1);
@@ -973,8 +1154,7 @@ describe('group management', () => {
     await click('详情');
     await click('分组成员');
     await click('加入成员');
-    await click('搜索成员');
-    await choose('选择要加入的成员', memberId);
+    await wrapper!.get('.member-picker input[type=checkbox]').setValue(true);
     await click('确认加入');
     await confirm();
     expect(wrapper!.text()).toContain('org.grant_exceeds_own');
@@ -1013,8 +1193,7 @@ describe('group management', () => {
     await click('详情');
     await click('分组成员');
     await click('加入成员');
-    await click('搜索成员');
-    await choose('选择要加入的成员', memberId);
+    await wrapper!.get('.member-picker input[type=checkbox]').setValue(true);
     const detailsButtons = wrapper!
       .findAll('button')
       .filter((button) => button.text() === '详情');
@@ -1058,8 +1237,7 @@ describe('permissions and API boundaries', () => {
     await click('详情');
     await click('分组成员');
     await click('加入成员');
-    await click('搜索成员');
-    await choose('选择要加入的成员', memberId);
+    await wrapper!.get('.member-picker input[type=checkbox]').setValue(true);
     await click('确认加入');
     permissions = ['org.groups.read', 'org.groups.write'];
     await confirm();

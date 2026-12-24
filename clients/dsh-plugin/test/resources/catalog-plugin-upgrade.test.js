@@ -275,7 +275,33 @@ for (const [label, opts] of [
     assert.equal(f.pack.upgradeAvailable, true);
     assert.equal(f.pack.upgradeFromVersion, '1.2.0');
     assert.equal(f.pack.upgradeOverwriteConfirm, true);
-    const result = await f.service.apply(f.input);
+    assert.match(f.pack.overwriteSourceId, /^[a-f0-9]{64}$/);
+    await assert.rejects(
+      f.service.apply({ ...f.input, overwriteFromVersion: '1.2.0' }),
+      { code: 'resource.state_conflict' },
+    );
+    await assert.rejects(f.service.apply(f.input), {
+      code: 'resource.state_conflict',
+    });
+    await assert.rejects(f.service.apply(f.input, true), {
+      code: 'resource.state_conflict',
+    });
+    assert.deepEqual(f.calls, []);
+    assert.equal(
+      f.requests.some((r) => r.options.method === 'POST'),
+      false,
+    );
+    const result = await f.service.apply({
+      ...f.input,
+      overwriteFromVersion: '1.2.0',
+      overwriteSourceId: f.pack.overwriteSourceId,
+    });
+    assert.equal(
+      f.requests.some((r) =>
+        /overwriteFromVersion|overwriteSourceId/.test(r.options.body),
+      ),
+      false,
+    );
     assert.equal(result.accepted, true);
     assert.equal(result.installation.pluginObservation.version, '1.3.0');
     assert.equal(f.calls.length, 1);
@@ -389,12 +415,201 @@ test('wrong receipt scope still allows owned overwrite upgrade', async (t) => {
   await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
   assert.equal(f.pack.upgradeAvailable, true);
   assert.equal(f.pack.upgradeOverwriteConfirm, true);
-  const result = await f.service.apply(f.input);
+  const result = await f.service.apply({
+    ...f.input,
+    overwriteFromVersion: '1.2.0',
+    overwriteSourceId: f.pack.overwriteSourceId,
+  });
   assert.equal(result.accepted, true);
   assert.equal(result.installation.pluginObservation.version, '1.3.0');
   assert.equal(f.calls.length, 1);
 });
 
+test('a prior ordinary upgrade offer cannot authorize a changed source', async (t) => {
+  const f = setup(t);
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.upgradeAvailable, true);
+  assert.equal(f.pack.upgradeOverwriteConfirm, undefined);
+  f.setTarget({
+    name: f.manifest.plugin.packageName,
+    installed: true,
+    availability: 'profile',
+    official: false,
+    removable: true,
+    source: 'npm:outside',
+    enabled: true,
+    version: '1.2.0',
+    rows: [],
+  });
+  await assert.rejects(f.service.apply(f.input, true), {
+    code: 'resource.state_conflict',
+  });
+  assert.deepEqual(f.calls, []);
+  assert.equal(
+    f.requests.some((r) => r.options.method === 'POST'),
+    false,
+  );
+});
+test('an overwrite confirmation expires when the local version changes before the click', async (t) => {
+  const f = setup(t, { unproven: true });
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.upgradeOverwriteConfirm, true);
+  const confirmed = f.pack.upgradeFromVersion;
+  assert.equal(confirmed, '1.2.0');
+  f.setTarget({
+    name: f.manifest.plugin.packageName,
+    installed: true,
+    availability: 'profile',
+    official: false,
+    removable: true,
+    source: oldSpec,
+    enabled: true,
+    version: '1.2.1',
+    rows: [],
+  });
+  await assert.rejects(
+    f.service.apply(
+      {
+        ...f.input,
+        overwriteFromVersion: confirmed,
+        overwriteSourceId: f.pack.overwriteSourceId,
+      },
+      true,
+    ),
+    { code: 'resource.state_conflict' },
+  );
+  await assert.rejects(
+    f.service.apply({
+      ...f.input,
+      overwriteFromVersion: '1.2.1+other',
+      overwriteSourceId: f.pack.overwriteSourceId,
+    }),
+    { code: 'resource.state_conflict' },
+  );
+  assert.deepEqual(f.calls, []);
+  assert.equal(
+    f.requests.some((r) => r.options.method === 'POST'),
+    false,
+  );
+  const result = await f.service.apply({
+    ...f.input,
+    overwriteFromVersion: '1.2.1',
+    overwriteSourceId: f.pack.overwriteSourceId,
+  });
+  assert.equal(result.accepted, true);
+  assert.equal(f.calls.length, 1);
+});
+test('ordinary market updates also reject a stale explicit overwrite version', async (t) => {
+  const f = setup(t);
+  await assert.rejects(
+    f.service.apply({ ...f.input, overwriteFromVersion: '1.1.9' }),
+    { code: 'resource.state_conflict' },
+  );
+  assert.deepEqual(f.calls, []);
+});
+test('native write refuses a source swap after confirmation and final authorization', async (t) => {
+  const f = setup(t, { unproven: true });
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  let tickets = 0;
+  f.setFetchHook((url) => {
+    if (url.pathname.endsWith('/download-tickets') && ++tickets === 2)
+      f.setTarget({
+        name: f.manifest.plugin.packageName,
+        installed: true,
+        availability: 'profile',
+        official: false,
+        removable: true,
+        source: 'npm:outside',
+        enabled: true,
+        version: '1.2.0',
+        rows: [],
+      });
+  });
+  await assert.rejects(
+    f.service.apply({
+      ...f.input,
+      overwriteFromVersion: '1.2.0',
+      overwriteSourceId: f.pack.overwriteSourceId,
+    }),
+    { code: 'resource.state_conflict' },
+  );
+  assert.equal(tickets, 2);
+  assert.deepEqual(f.calls, []);
+});
+for (const stage of ['before click', 'after download', 'before native write'])
+  test(
+    'external source change ' + stage + ' invalidates the opaque confirmation',
+    async (t) => {
+      const f = setup(t, {
+        unproven: true,
+        inventory: { source: 'https://private.invalid/a.tgz' },
+      });
+      await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+      const { overwriteSourceId, upgradeFromVersion: overwriteFromVersion } =
+        f.pack;
+      assert.match(overwriteSourceId, /^[a-f0-9]{64}$/);
+      assert.equal(JSON.stringify(f.pack).includes('private.invalid'), false);
+      const change = () =>
+        f.setTarget({
+          name: f.manifest.plugin.packageName,
+          installed: true,
+          availability: 'profile',
+          official: false,
+          removable: true,
+          source: 'https://private.invalid/b.tgz',
+          enabled: true,
+          version: '1.2.0',
+          rows: [],
+        });
+      let tickets = 0;
+      if (stage === 'before click') change();
+      f.setFetchHook((url) => {
+        if (url.pathname.endsWith('/download-tickets')) tickets++;
+        if (
+          (stage === 'after download' && url.pathname.endsWith('/downloads')) ||
+          (stage === 'before native write' && tickets === 2)
+        )
+          change();
+      });
+      await assert.rejects(
+        f.service.apply({
+          ...f.input,
+          overwriteSourceId,
+          overwriteFromVersion,
+        }),
+        { code: 'resource.state_conflict' },
+      );
+      assert.equal(
+        tickets,
+        stage === 'before click' ? 0 : stage === 'after download' ? 1 : 2,
+      );
+      if (stage === 'before click')
+        assert.equal(
+          f.requests.some((r) => r.options.method === 'POST'),
+          false,
+        );
+      assert.deepEqual(f.calls, []);
+    },
+  );
+test('a genuinely absent source still requires the matching version', async (t) => {
+  const f = setup(t, { unproven: true, inventory: { source: undefined } });
+  await f.service.annotatePluginUpgrades(f.pack, 'packages/' + f.packageId);
+  assert.equal(f.pack.upgradeOverwriteConfirm, true);
+  assert.equal(f.pack.overwriteSourceId, undefined);
+  await assert.rejects(
+    f.service.apply({
+      ...f.input,
+      overwriteFromVersion: '1.2.0',
+      overwriteSourceId: 'a'.repeat(64),
+    }),
+    { code: 'resource.state_conflict' },
+  );
+  const result = await f.service.apply({
+    ...f.input,
+    overwriteFromVersion: '1.2.0',
+  });
+  assert.equal(result.accepted, true);
+});
 test('ordinary install never replaces an eligible live plugin', async (t) => {
   const f = setup(t);
   const { upgrade: _upgrade, ...input } = f.input;

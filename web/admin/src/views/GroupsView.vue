@@ -18,8 +18,8 @@ import {
   ElFormItem,
 } from 'element-plus';
 import type { Member } from '@auriga/shared';
-import { ApiError } from '@auriga/shared';
-import { orgApi } from '../api';
+import { ApiError, isApiError } from '@auriga/shared';
+import MemberPicker from '../admin/ui/MemberPicker.vue';
 import { useAdminI18n } from '../admin/messages';
 import {
   orgAdminApi,
@@ -68,10 +68,21 @@ const editTarget = shallowRef<Group>();
 const name = ref('');
 const description = ref('');
 const parentId = ref('');
-const memberQuery = ref('');
-const candidateId = ref('');
 const memberPageSize = ref(20);
-const candidatePageSize = ref(20);
+const candidates = shallowRef<Member[]>([]);
+const pickerReady = ref(false);
+const batch = ref<{ id: string; name: string; failure: string }[]>([]);
+const processed = ref(0);
+const batchSize = ref(0);
+const addedIds = computed(() =>
+  batch.value.filter((r) => !r.failure).map((r) => r.id),
+);
+const summary = computed(() =>
+  t('batchSummary', {
+    success: String(addedIds.value.length),
+    failed: String(batch.value.length - addedIds.value.length),
+  }),
+);
 const canPickMembers = computed(() =>
   permissions.value.includes('org.members.read'),
 );
@@ -92,15 +103,6 @@ const members = useCursorList<Member>(
       : Promise.resolve({ items: [] }),
   (e) => orgError(e, t),
 );
-const candidates = useCursorList<Member>(
-  (cursor) =>
-    orgApi.listMembers({
-      q: memberQuery.value.trim() || undefined,
-      limit: candidatePageSize.value,
-      cursor,
-    }),
-  (e) => orgError(e, t),
-);
 const {
   items: memberItems,
   loading: membersLoading,
@@ -108,25 +110,21 @@ const {
   history: memberHistory,
   nextCursor: memberNext,
 } = members;
-const {
-  items: candidateItems,
-  loading: candidatesLoading,
-  error: candidatesError,
-  history: candidateHistory,
-  nextCursor: candidateNext,
-} = candidates;
 const memberPageIndex = computed(() => memberHistory.value.length + 1);
-const candidatePageIndex = computed(() => candidateHistory.value.length + 1);
 
+function closePicker() {
+  pickerOpen.value = false;
+  pickerReady.value = false;
+  candidates.value = [];
+  batch.value = [];
+}
 function clearDetail() {
   ++detailVersion;
   selected.value = undefined;
   detailLoading.value = false;
   detailTab.value = 'basic';
-  pickerOpen.value = false;
+  closePicker();
   members.clear();
-  candidates.clear();
-  candidateId.value = '';
   editor.value = false;
 }
 onBeforeUnmount(clearDetail);
@@ -137,16 +135,8 @@ watch(canRead, (allowed) => {
     groupsError.value = '';
   }
 });
-watch(canPickMembers, (allowed) => {
-  if (!allowed) {
-    candidates.clear();
-    candidateId.value = '';
-    pickerOpen.value = false;
-  }
-});
-watch(memberQuery, () => {
-  candidates.clear();
-  candidateId.value = '';
+watch([canPickMembers, writableGroup], ([read, write]) => {
+  if (!read || !write) closePicker();
 });
 
 async function loadGroups() {
@@ -182,11 +172,8 @@ async function select(group: Group) {
   selected.value = undefined;
   detailLoading.value = true;
   detailTab.value = 'basic';
-  pickerOpen.value = false;
+  closePicker();
   members.clear();
-  candidates.clear();
-  candidateId.value = '';
-  memberQuery.value = '';
   editor.value = false;
   error.value = '';
   try {
@@ -293,49 +280,110 @@ function removeGroup() {
 }
 function openPicker() {
   if (!writableGroup.value || !canPickMembers.value || disabled.value) return;
-  memberQuery.value = '';
-  candidateId.value = '';
-  candidates.clear();
+  error.value = '';
+  notice.value = '';
   pickerOpen.value = true;
 }
-async function searchMembers() {
-  if (disabled.value || candidatesLoading.value || !canPickMembers.value)
-    return;
-  candidateId.value = '';
-  candidates.clear();
-  await candidates.load();
+function denyPicker(message: string) {
+  error.value = message;
+  permissions.value = permissions.value.filter((p) => p !== 'org.members.read');
 }
-function addMember() {
+function addMembers() {
   const group = selected.value;
-  const member = candidateItems.value.find(
-    (item) => item.id === candidateId.value,
-  );
   if (
     !group ||
-    !member ||
     !canPickMembers.value ||
     !writableGroup.value ||
     disabled.value ||
-    candidatesLoading.value ||
-    candidatesError.value
+    !pickerReady.value ||
+    !candidates.value.length
   )
     return;
-  access.ask(
-    t('addMemberConfirm', { name: member.displayName, group: group.name }),
-    async () => {
-      if (!canPickMembers.value)
-        throw new ApiError({
-          status: 403,
-          code: 'common.forbidden',
-          title: t('forbidden'),
+  const people = candidates.value;
+  const prompt =
+    people.length === 1
+      ? t('addMemberConfirm', {
+          name: people[0].displayName,
+          group: group.name,
+        })
+      : t('batchConfirm', { count: String(people.length), group: group.name });
+  access.ask(prompt, async () => {
+    batch.value = batch.value.filter((r) => !r.failure);
+    processed.value = 0;
+    batchSize.value = people.length;
+    let saved = 0;
+    try {
+      for (const [index, member] of people.entries()) {
+        // confirm() refreshed access for the first write. Check again between writes.
+        if (index && !(await access.authorize())) return;
+        if (
+          !canPickMembers.value ||
+          !writableGroup.value ||
+          selected.value?.id !== group.id
+        ) {
+          throw new ApiError({
+            status: 403,
+            code: 'common.forbidden',
+            title: t('forbidden'),
+          });
+        }
+        let failure = '';
+        try {
+          await orgAdminApi.addMember(group.id, member.id);
+          saved++;
+        } catch (e) {
+          if (
+            isApiError(e) &&
+            (e.status === 401 ||
+              (e.status === 403 && e.problem.code !== 'org.grant_exceeds_own'))
+          )
+            throw e;
+          failure = orgError(e, t);
+        }
+        if (!access.isAlive()) return;
+        processed.value++;
+        batch.value.push({
+          id: member.id,
+          name: member.displayName + ' (' + (member.email || member.id) + ')',
+          failure,
         });
-      await orgAdminApi.addMember(group.id, member.id);
-      if (!access.isAlive()) return;
-      notice.value = t('membershipSaved');
-      pickerOpen.value = false;
+      }
+    } catch (e) {
+      if (access.isAlive()) {
+        closePicker();
+        notice.value = t('batchInterrupted', { success: String(saved) });
+      }
+      throw e;
+    }
+    if (saved === people.length) {
+      notice.value = t('batchComplete', {
+        count: String(addedIds.value.length),
+      });
       await afterWrite(group.id);
-    },
-  );
+      if (selected.value?.id === group.id) detailTab.value = 'members';
+      return;
+    }
+    candidates.value = people.filter((m) => !addedIds.value.includes(m.id));
+    // Keep failed selections available while reconciling the actual group and member count.
+    const result = summary.value;
+    if (!(await loadGroups())) {
+      if (access.isAlive()) {
+        clearDetail();
+        notice.value = result;
+        error.value ||= t('refreshFailedAfterWrite');
+      }
+      return;
+    }
+    selected.value = allGroups.value.find((g) => g.id === group.id);
+    if (!selected.value || !canPickMembers.value || !writableGroup.value) {
+      closePicker();
+      notice.value = result;
+      error.value = t('forbidden');
+      return;
+    }
+    members.clear();
+    await members.load();
+  });
 }
 function removeMember(member: Member) {
   const group = selected.value;
@@ -347,6 +395,7 @@ function removeMember(member: Member) {
       if (!access.isAlive()) return;
       notice.value = t('membershipSaved');
       await afterWrite(group.id);
+      if (selected.value?.id === group.id) detailTab.value = 'members';
     },
   );
 }
@@ -358,11 +407,6 @@ async function changeMemberPageSize(size: number) {
   memberPageSize.value = size;
   members.clear();
   await members.load();
-}
-async function changeCandidatePageSize(size: number) {
-  candidatePageSize.value = size;
-  candidates.clear();
-  await candidates.load();
 }
 </script>
 
@@ -439,7 +483,10 @@ async function changeCandidatePageSize(size: number) {
             type="button"
             class="org-link-btn"
             :disabled="disabled"
-            @click="select(row as Group)"
+            @click="
+              notice = '';
+              select(row as Group);
+            "
           >
             {{ t('details') }}
           </button>
@@ -580,6 +627,8 @@ async function changeCandidatePageSize(size: number) {
           <p v-if="writableGroup && !canPickMembers" class="org-muted">
             {{ t('memberReadRequired') }}
           </p>
+          <p v-if="error" class="org-error" role="alert">{{ error }}</p>
+          <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
           <p v-if="membersLoading" role="status">{{ t('loading') }}</p>
           <p v-if="membersError" class="org-error" role="alert">
             {{ membersError }}
@@ -660,98 +709,59 @@ async function changeCandidatePageSize(size: number) {
     </AdminDetailDrawer>
 
     <AdminFormDialog
-      :open="pickerOpen && writableGroup"
-      :title="t('pickMemberTitle')"
-      width="480px"
+      :open="pickerOpen && writableGroup && canPickMembers"
+      :title="t('pickMemberTitle') + ' · ' + selected?.name"
+      width="600px"
       :locked="locked"
-      @close="pickerOpen = false"
+      @close="closePicker"
     >
-      <p v-if="!canPickMembers" class="org-muted">
-        {{ t('memberReadRequired') }}
+      <p v-if="busy" role="status">
+        {{
+          t('batchPending', {
+            done: String(processed),
+            count: String(batchSize),
+          })
+        }}
       </p>
-      <template v-else>
-        <AdminTableToolbar>
-          <template #filters>
-            <ElInput
-              v-model="memberQuery"
-              :aria-label="t('searchMembers')"
-              :placeholder="t('searchMembers')"
-              :disabled="disabled || candidatesLoading"
-            />
-          </template>
-          <template #actions>
-            <ElButton
-              :disabled="disabled || candidatesLoading"
-              @click="searchMembers"
-              >{{ t('searchMembers') }}</ElButton
-            >
-          </template>
-        </AdminTableToolbar>
-        <p v-if="candidatesLoading" role="status">{{ t('loading') }}</p>
-        <p v-if="candidatesError" class="org-error" role="alert">
-          {{ t('optionsFailed') }} {{ candidatesError }}
-          <ElButton
-            :disabled="disabled || candidatesLoading"
-            @click="searchMembers"
-            >{{ t('reloadOptions') }}</ElButton
+      <template v-else-if="batch.length">
+        <p role="alert">{{ summary }}</p>
+        <ul class="batch-results">
+          <li
+            v-for="result in batch"
+            :key="result.id"
+            :class="{ 'org-error': result.failure }"
           >
+            {{ result.name }} ·
+            {{
+              result.failure
+                ? t('batchFailed') + ' · ' + result.failure
+                : t('alreadyJoined')
+            }}
+          </li>
+        </ul>
+        <p v-if="membersError" role="alert" class="org-error">
+          {{ membersError }}
         </p>
-        <ElSelect
-          v-model="candidateId"
-          :aria-label="t('selectMember')"
-          :no-data-text="t('empty')"
-          :placeholder="t('selectMember')"
-          :disabled="disabled || candidatesLoading || !!candidatesError"
-          style="width: 100%"
-        >
-          <ElOption
-            v-for="member in candidateItems"
-            :key="member.id"
-            :value="member.id"
-            :disabled="!!selected && member.groupIds.includes(selected.id)"
-            :label="`${member.displayName} (${member.email || member.id})`"
-          />
-        </ElSelect>
-        <AdminPagination
-          :loading="disabled || candidatesLoading"
-          :can-previous="!!candidateHistory.length"
-          :can-next="!!candidateNext"
-          :total="candidates.total.value"
-          :item-count="candidateItems.length"
-          :page="candidatePageIndex"
-          :page-size="candidatePageSize"
-          :page-size-options="[...ORG_PAGE_SIZE_OPTIONS]"
-          :max-limit="ORG_PAGE_LIMIT_MAX"
-          :summary="t('pageItems', { count: String(candidateItems.length) })"
-          :page-size-label="t('pageSize')"
-          :page-label="t('pageNumber', { page: String(candidatePageIndex) })"
-          :previous-label="t('previous')"
-          :next-label="t('next')"
-          @previous="
-            candidateId = '';
-            candidates.previous();
-          "
-          @next="
-            candidateId = '';
-            candidates.next();
-          "
-          @update:page-size="changeCandidatePageSize"
-        />
       </template>
+      <MemberPicker
+        v-model="candidates"
+        multiple
+        :group-id="selected?.id"
+        :added-ids="addedIds"
+        :disabled="disabled"
+        @ready="pickerReady = $event"
+        @denied="denyPicker"
+      />
       <template #footer>
-        <ElButton :disabled="locked" @click="pickerOpen = false">{{
+        <ElButton :disabled="locked" @click="closePicker">{{
           t('cancel')
         }}</ElButton>
         <ElButton
           type="primary"
           :disabled="
-            disabled ||
-            candidatesLoading ||
-            !!candidatesError ||
-            !candidateId ||
-            !canPickMembers
+            disabled || !pickerReady || !candidates.length || !canPickMembers
           "
-          @click="addMember"
+          @click="addMembers"
           >{{ t('confirmAddMember') }}</ElButton
         >
       </template>
@@ -826,3 +836,14 @@ async function changeCandidatePageSize(size: number) {
     />
   </OrgModuleShell>
 </template>
+
+<style scoped>
+.batch-results {
+  flex-shrink: 0;
+  margin: 0;
+  max-height: 9rem;
+  overflow: auto;
+  padding-left: 20px;
+  overflow-wrap: anywhere;
+}
+</style>

@@ -716,7 +716,8 @@ class ResourceReadAssemblyTest {
     deviceStatus(404, deviceRequest(path, crossTenant.token(), null));
     assertEquals(ALICE.toString(), pack.path("ownerId").asString());
     deviceStatus(200, deviceRequest(path, grant.token(), null));
-    deviceStatus(403, deviceRequest(path, foreign.token(), null));
+    // Unpublished packages are absent from every other contributor's directory.
+    deviceStatus(404, deviceRequest(path, foreign.token(), null));
     var compressed = new java.io.ByteArrayOutputStream();
     try (var gzip =
             new org.apache.commons.compress.compressors.gzip.GzipCompressorOutputStream(
@@ -779,7 +780,7 @@ class ResourceReadAssemblyTest {
         "multipart/form-data; boundary=catalog-fixture",
         pack.path("revision").asString(),
         "foreign",
-        403);
+        404);
     var uploaded =
         catalogPost(
             path + "/versions",
@@ -794,7 +795,7 @@ class ResourceReadAssemblyTest {
     var submit = version + "/submissions";
     var reason = "{\"reason\":\"Review fixture\"}";
     String revision = uploaded.path("revision").asString();
-    catalogPost(submit, foreign.token(), reason, revision, "foreign-submit", 403);
+    catalogPost(submit, foreign.token(), reason, revision, "foreign-submit", 404);
     var review = catalogPost(submit, grant.token(), reason, revision, "submit", 201);
     assertEquals("pending_review", review.path("version").path("state").asString());
     assertEquals(review, catalogPost(submit, grant.token(), reason, revision, "submit", 201));
@@ -816,7 +817,13 @@ class ResourceReadAssemblyTest {
             .toString();
     String reviewRevision = review.path("revision").asString();
     catalogPost(decision, grant.token(), approve, reviewRevision, "device-approve", 403);
-    catalogPost(publication, grant.token(), reason, revision, "device-publish", 403);
+    catalogPost(
+        publication,
+        grant.token(),
+        reason,
+        review.path("version").path("revision").asString(),
+        "device-publish",
+        403);
     catalogPost(decision, workflowToken(ALICE), approve, reviewRevision, "self-approve", 403);
     var approved =
         catalogPost(decision, workflowToken(BOB), approve, reviewRevision, "approve", 200);

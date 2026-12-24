@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf63{}
 
 // ShellAuthBusinessCallCallOneOf63 struct for ShellAuthBusinessCallCallOneOf63
 type ShellAuthBusinessCallCallOneOf63 struct {
-	Operation string                   `json:"operation"`
-	Input     ShellAuthInputUploadOpen `json:"input"`
+	Operation string                 `json:"operation"`
+	Input     ShellAuthInputTeamPing `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf63 ShellAuthBusinessCallCallOneOf63
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf63 ShellAuthBusinessCallCallOneOf63
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf63(operation string, input ShellAuthInputUploadOpen) *ShellAuthBusinessCallCallOneOf63 {
+func NewShellAuthBusinessCallCallOneOf63(operation string, input ShellAuthInputTeamPing) *ShellAuthBusinessCallCallOneOf63 {
 	this := ShellAuthBusinessCallCallOneOf63{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf63) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf63) GetInput() ShellAuthInputUploadOpen {
+func (o *ShellAuthBusinessCallCallOneOf63) GetInput() ShellAuthInputTeamPing {
 	if o == nil {
-		var ret ShellAuthInputUploadOpen
+		var ret ShellAuthInputTeamPing
 		return ret
 	}
 
@@ -82,7 +82,7 @@ func (o *ShellAuthBusinessCallCallOneOf63) GetInput() ShellAuthInputUploadOpen {
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf63) GetInputOk() (*ShellAuthInputUploadOpen, bool) {
+func (o *ShellAuthBusinessCallCallOneOf63) GetInputOk() (*ShellAuthInputTeamPing, bool) {
 	if o == nil {
 		return nil, false
 	}
@@ -90,7 +90,7 @@ func (o *ShellAuthBusinessCallCallOneOf63) GetInputOk() (*ShellAuthInputUploadOp
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf63) SetInput(v ShellAuthInputUploadOpen) {
+func (o *ShellAuthBusinessCallCallOneOf63) SetInput(v ShellAuthInputTeamPing) {
 	o.Input = v
 }
 

@@ -1,7 +1,9 @@
+import { installMessages } from './resourceInstallMessages';
 import { taxonomyMessages } from './resourceTaxonomyMessages';
 export const catalogMessages = {
   'zh-CN': {
     ...taxonomyMessages['zh-CN'],
+    ...installMessages['zh-CN'],
     preview_nameInvalid:
       '读取到的目录名称需要调整：请使用不超过 64 个字符的小写字母、数字和连字符。',
     preview_versionInvalid:
@@ -43,6 +45,8 @@ export const catalogMessages = {
     selectTarget: '选择目标',
     advancedConfig: '高级配置',
     targetMember: '目标成员',
+    memberPickerDenied: '选择目标成员需要成员查看权限。',
+    groupPickerDenied: '选择目标分组需要分组查看权限。',
     targetGroup: '目标分组',
     targetTenant: '目标租户',
     registerFromRecord: '登记精确版本',
@@ -473,6 +477,7 @@ export const catalogMessages = {
   },
   en: {
     ...taxonomyMessages.en,
+    ...installMessages.en,
     preview_nameInvalid:
       'Adjust the catalog name below: use lowercase letters, numbers and hyphens, up to 64 characters.',
     preview_versionInvalid:
@@ -524,6 +529,9 @@ export const catalogMessages = {
     selectTarget: 'Select target',
     advancedConfig: 'Advanced',
     targetMember: 'Target member',
+    memberPickerDenied:
+      'Member read permission is required to select a member.',
+    groupPickerDenied: 'Group read permission is required to select a group.',
     targetGroup: 'Target group',
     targetTenant: 'Target tenant',
     registerFromRecord: 'Register exact version',

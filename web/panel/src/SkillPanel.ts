@@ -1,6 +1,14 @@
 import { CategoryStrip } from '../../shared/src/category-strip';
 import { pickResourceText } from '../../shared/src/locale';
 import { type ResourceTagOptions } from '../../shared/src/resource-metadata';
+import {
+  canInstallVersion,
+  canReadPackage,
+  canRequest,
+  installVersionId,
+  plannedTarget,
+} from './install-access';
+import { compareVersions } from './version';
 import type { NativePluginBundle } from './resources';
 import {
   marketAuthor,
@@ -52,6 +60,7 @@ import {
   type MarketListQuery,
 } from './desktop-catalog';
 import type {
+  LocalObservation,
   LocalResource,
   PanelContext,
   SkillPackage as Package,
@@ -451,7 +460,7 @@ export class SkillPanel {
     this.#installationSnapshot(snapshot?.installations ?? { items: [] });
     if (this.#selected) {
       this.#selected = this.#packages.find(
-        (pack) => pack.id === this.#selected?.id,
+        (pack) => pack.id === this.#selected?.id && canReadPackage(pack),
       );
       const details = this.#selected && desktop.versions.get(this.#selected.id);
       this.#versions = details?.items ?? [];
@@ -600,21 +609,8 @@ export class SkillPanel {
       const { reason, trace_id, stage, detail } = serverFailure;
       const effectiveDetail = detail?.trim() || fallbackDetail?.trim();
       const headline = pluginFailureHeadline({ reason, stage }, !this.#zh);
-      if (compactPack) {
-        const pill = document.createElement('button');
-        pill.type = 'button';
-        pill.className = 'resource-card-alert';
-        pill.textContent = this.#text(
-          `状态异常 · ${headline} · 查看原因`,
-          `Issue · ${headline} · View details`,
-        );
-        pill.onclick = (event) => {
-          event.stopPropagation();
-          void this.#open(compactPack);
-        };
-        card.append(pill);
-        return;
-      }
+      if (compactPack)
+        return card.append(this.#detailButton(compactPack, headline));
       card.append(this.#badge(headline));
       card.append(
         element(
@@ -656,21 +652,8 @@ export class SkillPanel {
       { reason: local.reason },
       !this.#zh,
     );
-    if (compactPack) {
-      const pill = document.createElement('button');
-      pill.type = 'button';
-      pill.className = 'resource-card-alert';
-      pill.textContent = this.#text(
-        `状态异常 · ${localHeadline} · 查看原因`,
-        `Issue · ${localHeadline} · View details`,
-      );
-      pill.onclick = (event) => {
-        event.stopPropagation();
-        void this.#open(compactPack);
-      };
-      card.append(pill);
-      return;
-    }
+    if (compactPack)
+      return card.append(this.#detailButton(compactPack, localHeadline));
     card.append(this.#badge(localHeadline));
     card.append(element('p', local.message, 'notice'));
     const localFallback = fallbackDetail?.trim();
@@ -1011,7 +994,7 @@ export class SkillPanel {
           : row?.state === 'pending_restart'
             ? this.#text(
                 '当前更改需重启 DSH 后生效。请保存工作，退出并重新打开 Auriga 客户端；仅重载插件不会生效。',
-                'Current changes require a DSH restart. Please restart DSH to apply. Save your work, quit and reopen the Auriga client; reloading the plugin is not sufficient.',
+                'Save your work and restart DSH. Quit and reopen Auriga because reloading the plugin is not sufficient.',
               )
             : this.#text(
                 '正在确认安装结果，请稍候。',
@@ -1062,7 +1045,7 @@ export class SkillPanel {
         requestId
           ? this.#text(
               '启用此技能需要重启 DSH。请保存工作，重启会断开当前会话。',
-              'Enabling this skill requires restarting DSH. Save your work before restarting, which disconnects the current session.',
+              'Restart DSH to enable this skill. Save your work first. Restarting disconnects this session.',
             )
           : row.activationRestart === 'unavailable'
             ? this.#text(
@@ -1404,7 +1387,12 @@ export class SkillPanel {
   #detailVersionError?: string;
   #failedVersionCursor?: string;
   async #open(pack: Package) {
-    if (this.#detailBlocked) return;
+    const available = () =>
+      !this.#detailBlocked &&
+      this.#packages.some(
+        (item) => item.id === pack.id && canReadPackage(item),
+      );
+    if (!canReadPackage(pack) || !available()) return;
     this.#dismissNotice();
     const request = ++this.#detailRequest;
     const marketKey = marketQueryKey(this.#marketQuery());
@@ -1412,8 +1400,7 @@ export class SkillPanel {
     const current = () =>
       request === this.#detailRequest &&
       !this.#controller?.signal.aborted &&
-      !this.#detailBlocked &&
-      this.#packages.some((item) => item.id === pack.id) &&
+      available() &&
       marketKey === marketQueryKey(this.#marketQuery());
     const show = (page?: { items: Version[]; nextCursor?: string }) => {
       this.#pendingListScroll =
@@ -1557,12 +1544,14 @@ export class SkillPanel {
     confirmation?: string,
     key: string = crypto.randomUUID(),
     kind: 'plugin' | 'skill' = this.kind,
-    upgrade = false,
+    upgrade: boolean | { from: string; overwriteSourceId?: string } = false,
   ): Promise<void> | undefined {
     if (this.#pending || this.#actionsBlocked) return;
+    const pack = this.#packages.find((item) => item.id === packageId);
+    if (action === 'install' && pack && !canInstallVersion(pack, versionId))
+      return;
     if (kind === 'plugin') {
       const row = this.#installation(packageId);
-      const pack = this.#packages.find((item) => item.id === packageId);
       const summary = this.#summaries.get(packageId);
       const version =
         this.#versions.find((item) => item.id === versionId) ??
@@ -1574,9 +1563,10 @@ export class SkillPanel {
         this.#pluginInProgress(packageId, row, versionId, kind) ||
         (version
           ? version.state !== 'published'
-          : versionId !== pack.defaultVersionId) ||
+          : versionId !== installVersionId(pack)) ||
         (upgrade
-          ? !this.#pluginUpgrade(pack, row, versionId, version)
+          ? this.#pluginUpgrade(pack, row, versionId, version)?.overwrite !==
+            (typeof upgrade === 'object')
           : !(
               this.#retryPluginInstall(row, versionId, kind) ||
               (this.#canInstallPlugin(row) &&
@@ -1595,12 +1585,21 @@ export class SkillPanel {
         packageId,
         versionId,
         action,
-        revision: old?.localOnly
-          ? (old.platformRevision ?? 0)
-          : (old?.installationRevision ?? 0),
+        revision:
+          pack?.desktopPlan && pack.desktopPlan !== 'unavailable'
+            ? pack.desktopPlan.installationRevision
+            : old?.localOnly
+              ? (old.platformRevision ?? 0)
+              : (old?.installationRevision ?? 0),
         key,
         ...(confirmation ? { confirmation } : {}),
         ...(upgrade ? { upgrade: true as const } : {}),
+        ...(typeof upgrade === 'object'
+          ? {
+              overwriteFromVersion: upgrade.from,
+              overwriteSourceId: upgrade.overwriteSourceId,
+            }
+          : {}),
       };
       let result;
       try {
@@ -2439,8 +2438,11 @@ export class SkillPanel {
     targetId: string,
     version?: Version,
   ) {
+    const targetVersion = plannedTarget(pack)?.version ?? pack.market?.version;
+    const marketTarget = pack.market && installVersionId(pack) === targetId;
     if (
       pack.kind !== 'plugin' ||
+      !canInstallVersion(pack, targetId) ||
       pack.enabled !== true ||
       pack.archived ||
       !this.desktop?.snapshot ||
@@ -2453,9 +2455,7 @@ export class SkillPanel {
           version.packageId !== pack.id ||
           version.kind !== 'plugin' ||
           version.state !== 'published' ||
-          (pack.defaultVersionId === targetId &&
-            !!pack.market &&
-            version.version !== pack.market.version))) ||
+          (marketTarget && version.version !== targetVersion))) ||
       (pack.latestVersion?.versionId === targetId &&
         pack.latestVersion.state !== 'published')
     )
@@ -2463,16 +2463,22 @@ export class SkillPanel {
 
     // Only the native catalog may attest to market provenance for this offer.
     // A local/npm name match (even exact) is never evidence of that provenance.
-    const defaultOffer =
-      pack.market &&
-      pack.defaultVersionId === targetId &&
-      (!version || version.version === pack.market.version)
-        ? pack
-        : undefined;
+    // An unresolved plan can use an exact native version offer, never another build.
+    const plan = pack.desktopPlan;
     const offer =
-      defaultOffer?.upgradeAvailable === true ? defaultOffer : version;
+      plan &&
+      plan !== 'unavailable' &&
+      (plan.localObservation ||
+        plan.packageName ||
+        plan.upgradeAvailable !== undefined)
+        ? plan
+        : marketTarget &&
+            targetId === pack.defaultVersionId &&
+            pack.upgradeAvailable === true
+          ? pack
+          : version;
     const from = offer?.upgradeFromVersion;
-    const target = version?.version ?? defaultOffer?.market?.version;
+    const target = version?.version ?? targetVersion;
     if (
       offer?.upgradeAvailable !== true ||
       typeof from !== 'string' ||
@@ -2483,35 +2489,30 @@ export class SkillPanel {
 
     // Offers can outlive a native inventory refresh. Don't honor a stale offer
     // when the current observations disagree with its installed version.
-    const local = this.#nativeObservation(pack, version);
+    const local: (LocalObservation & { lastKnown?: true }) | undefined =
+      this.#nativeObservation(pack, version);
     const observations = [
       local,
       row?.pluginObservation,
       offer.localObservation,
     ];
     if (
-      (local && 'lastKnown' in local && local.lastKnown) ||
-      !observations.some(
-        (observed) =>
-          observed?.state === 'installed' &&
-          'version' in observed &&
-          observed.version === from,
-      ) ||
+      local?.lastKnown ||
+      !observations.some((o) => o?.version === from) ||
       observations.some(
-        (observed) =>
-          observed &&
-          (observed.state !== 'installed' ||
-            ('installed' in observed && observed.installed === false) ||
-            ('version' in observed &&
-              observed.version !== undefined &&
-              observed.version !== from)),
+        (o) =>
+          o &&
+          (o.state !== 'installed' ||
+            o.installed === false ||
+            (o.version !== undefined && o.version !== from)),
       )
     )
-      return undefined;
+      return;
     return {
       from,
       target,
       overwrite: offer.upgradeOverwriteConfirm === true,
+      overwriteSourceId: offer.overwriteSourceId,
     };
   }
 
@@ -2519,7 +2520,12 @@ export class SkillPanel {
     pack: Package,
     row: Installation | undefined,
     versionId: string,
-    upgrade: { from: string; target: string; overwrite?: boolean },
+    upgrade: {
+      from: string;
+      target: string;
+      overwrite?: boolean;
+      overwriteSourceId?: string;
+    },
     className: string,
   ) {
     const button = this.#button(
@@ -2529,11 +2535,10 @@ export class SkillPanel {
       () => {
         if (
           upgrade.overwrite &&
-          typeof window !== 'undefined' &&
           !window.confirm(
             this.#text(
-              `本机插件来源未核实。用市场版 ${upgrade.target} 覆盖本机版 ${upgrade.from}？`,
-              `Unverified source. Replace local ${upgrade.from} with market ${upgrade.target}?`,
+              `本机来源未核实。用 ${upgrade.target} 覆盖 ${upgrade.from}？`,
+              `Unverified source. Replace ${upgrade.from} with ${upgrade.target}?`,
             ),
           )
         )
@@ -2545,7 +2550,7 @@ export class SkillPanel {
           undefined,
           undefined,
           'plugin',
-          true,
+          upgrade.overwrite ? upgrade : true,
         );
       },
       this.#actionsBlocked ||
@@ -2584,7 +2589,8 @@ export class SkillPanel {
       };
     }
     if (observed?.state !== 'installed') return undefined;
-    const target = version?.version ?? pack.market?.version;
+    const target =
+      plannedTarget(pack)?.version ?? version?.version ?? pack.market?.version;
     const lifecycle = version?.state ?? pack.latestVersion?.state;
     if (
       pack.enabled === true &&
@@ -2646,8 +2652,8 @@ export class SkillPanel {
       element(
         'p',
         this.#text(
-          '本机插件受宿主锁定或不可卸载，因此不能在此覆盖更新。请在 DSH 侧栏 → 插件 → 已安装中管理，或从可信来源获取新版本。',
-          'This local plugin is locked or non-removable on the host, so Auriga cannot overwrite it here. Manage it in DSH sidebar → Plugins → Installed, or obtain a newer package from a trusted source.',
+          '请在 DSH 侧栏 → 插件 → 已安装中管理，或从可信来源获取新版。',
+          'Use DSH sidebar → Plugins → Installed, or obtain a newer package from a trusted source.',
         ),
       ),
     );
@@ -2663,10 +2669,9 @@ export class SkillPanel {
   ) {
     const kind = this.#resourceKind(pack);
     const lifecycle = version?.state ?? pack.latestVersion?.state;
-    if (
-      !pack.defaultVersionId ||
-      (lifecycle && lifecycle !== 'published' && !pack.market)
-    ) {
+    const targetId = installVersionId(pack);
+    if (!targetId && (pack.desktopPlan || !canReadPackage(pack))) return;
+    if (!targetId || (lifecycle && lifecycle !== 'published' && !pack.market)) {
       const button = this.#button(
         this.#status(lifecycle ?? 'draft') +
           this.#text(' · 不可安装', ' · Not installable'),
@@ -2676,8 +2681,8 @@ export class SkillPanel {
       button.className = 'secondary resource-card-action';
       return button;
     }
-    const defaultId = version?.id ?? pack.defaultVersionId;
-    if (kind === 'plugin' && defaultId === pack.defaultVersionId) {
+    const defaultId = pack.desktopPlan ? targetId : (version?.id ?? targetId);
+    if (kind === 'plugin' && defaultId === targetId) {
       const upgrade = this.#pluginUpgrade(pack, row, defaultId, version);
       if (upgrade)
         return this.#pluginUpdateButton(
@@ -2702,7 +2707,8 @@ export class SkillPanel {
       return button;
     }
     // Skill status is shared with the installed and update filters.
-    const defaultVersion = version?.version ?? pack.market?.version;
+    const defaultVersion =
+      plannedTarget(pack)?.version ?? version?.version ?? pack.market?.version;
     if (!defaultId || !defaultVersion) return undefined;
     if (kind === 'plugin') {
       const retry = this.#retryPluginInstall(row, defaultId, kind);
@@ -2959,6 +2965,183 @@ export class SkillPanel {
     return feedback;
   }
 
+  #appendPlanNotice(container: HTMLElement, pack: Package) {
+    const { installAccess: access, desktopPlan: plan } = pack;
+    const note = (line: string) =>
+      container.append(element('span', line, 'resource-access-note'));
+    if (typeof access?.reason === 'string' && access.reason.trim())
+      note(access.reason);
+    if (access?.expiresAt && canReadPackage(pack))
+      note(
+        this.#text('授权有效至 ', 'Access until ') +
+          this.#formatTime(access.expiresAt),
+      );
+    if (plan === 'unavailable')
+      note(
+        this.#text(
+          '设备选版不可用，请刷新确认版本。',
+          'Plan unavailable. Refresh.',
+        ),
+      );
+    else if (plan) {
+      if (plan.status === 'ready') {
+        const target = plan.identity;
+        if (target && target.version !== pack.market?.version)
+          note(
+            this.#text('本机兼容版本 ', 'Compatible version ') + target.version,
+          );
+        if (plan.installationMode === 'required')
+          note(
+            this.#text(
+              '每次启动首次连接云平台时自动安装并启用，可停用或卸载。',
+              'Installs and enables on first connection per launch. Disable or uninstall anytime.',
+            ),
+          );
+        if (plan.installationMode === 'default')
+          note(
+            this.#text(
+              '默认安装，可停用或卸载。',
+              'Default install. Disable or uninstall anytime.',
+            ),
+          );
+      } else if (plan.status !== 'approval_required' || access?.reapply)
+        note(
+          {
+            approval_required: this.#text(
+              '兼容版本需重新授权',
+              'Compatible version needs approval',
+            ),
+            incompatible: this.#text(
+              '暂无兼容版本。',
+              'No compatible version.',
+            ),
+            conflict: this.#text('分发规则冲突。', 'Rule conflict.'),
+            blocked: this.#text('安装受限。', 'Installation blocked.'),
+            opted_out: this.#text('已停止自动安装。', 'Auto-install off.'),
+          }[plan.status],
+        );
+    }
+  }
+
+  #application?: { pack: Package; reason: string; key?: string };
+
+  #restrictedFooter(card: HTMLElement, pack: Package) {
+    const state = pack.installAccess?.state;
+    const footer = element('div', undefined, 'resource-card-footer');
+    card.append(footer);
+    if (installVersionId(pack)) {
+      const install = this.#marketPrimaryButton(
+        pack,
+        this.#installation(pack.id),
+        undefined,
+      );
+      if (install) footer.append(install);
+      return;
+    }
+    if (state !== 'requestable') {
+      const status =
+        state === 'pending'
+          ? this.#text('待审批', 'Pending')
+          : state === 'rejected'
+            ? this.#text('申请已驳回', 'Rejected')
+            : state === 'allowed'
+              ? this.#text('授权已到期，请刷新', 'Access expired. Refresh.')
+              : this.#text('仅查看', 'View only');
+      const label = element('span', status, 'resource-access-note');
+      label.setAttribute('role', 'status');
+      footer.append(label);
+    }
+    const desktop = this.desktop;
+    if (!desktop || !canRequest(pack) || this.context.catalogSession?.portal)
+      return;
+    const draft = this.#application;
+    if (draft?.pack !== pack) {
+      const start = this.#button(
+        state === 'rejected' || pack.installAccess?.reapply
+          ? this.#text('重新申请', 'Request again')
+          : this.#text('申请安装', 'Request install'),
+        () => {
+          this.#application = {
+            pack,
+            reason: '',
+          };
+          this.render(pack.id);
+        },
+        this.#actionsBlocked,
+      );
+      start.className = 'secondary resource-card-action resource-accent';
+      footer.append(start);
+      return;
+    }
+    const form = element('form', undefined, 'resource-request');
+    const input = element('textarea');
+    input.ariaLabel = input.placeholder = this.#text('申请理由', 'Reason');
+    input.required = true;
+    input.maxLength = 1024;
+    input.value = draft.reason;
+    input.disabled = this.#pending;
+    const cancel = this.#button(this.#text('取消', 'Cancel'), () => {
+      this.#application = undefined;
+      this.render(pack.id);
+    });
+    cancel.className = 'secondary';
+    const submit = element(
+      'button',
+      this.#text('提交申请', 'Submit'),
+      'primary',
+    );
+    submit.type = 'submit';
+    const blocked = () =>
+      this.#pending || this.#actionsBlocked || !draft.reason.trim();
+    submit.disabled = blocked();
+    input.oninput = () => {
+      if (input.value.trim() !== draft.reason.trim()) draft.key = undefined;
+      draft.reason = input.value;
+      submit.disabled = blocked();
+    };
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (blocked() || draft !== this.#application) return;
+      void this.#run(async () => {
+        const status = await desktop.requestInstall(
+          pack,
+          draft.reason,
+          (draft.key ??= crypto.randomUUID()),
+        );
+        this.#application = undefined;
+        if (status === 'approved') {
+          await this.#load({ force: true });
+          this.#notice = this.#text('申请已批准。', 'Request approved.');
+        } else if (status === 'revoked')
+          this.#notice = this.#text('授权已撤销。', 'Access revoked.');
+        else if (status === 'expired')
+          this.#notice = this.#text('授权已到期。', 'Access expired.');
+      });
+    };
+    form.append(input, cancel, submit);
+    footer.append(form);
+  }
+
+  #detailButton(pack: Package, headline?: string) {
+    const details = element(
+      'button',
+      headline
+        ? this.#text(
+            `状态异常 · ${headline} · 查看原因`,
+            `Issue · ${headline} · View details`,
+          )
+        : this.#text('详情', 'Details'),
+      headline ? 'resource-card-alert' : 'resource-card-detail-btn',
+    );
+    details.type = 'button';
+    details.disabled = this.#detailBlocked;
+    details.onclick = (event) => {
+      event.stopPropagation();
+      void this.#open(pack);
+    };
+    return details;
+  }
+
   #marketCardFooter(
     pack: Package,
     row: Installation | undefined,
@@ -2973,16 +3156,7 @@ export class SkillPanel {
       );
     footer.append(meta);
     const actions = element('div', undefined, 'resource-card-actions');
-    const details = document.createElement('button');
-    details.type = 'button';
-    details.className = 'resource-card-detail-btn';
-    details.disabled = this.#detailBlocked;
-    details.textContent = this.#text('详情', 'Details');
-    details.onclick = (event) => {
-      event.stopPropagation();
-      void this.#open(pack);
-    };
-    actions.append(details);
+    actions.append(this.#detailButton(pack));
     const primary = this.#marketPrimaryButton(pack, row, version);
     if (primary) {
       if (primary.matches('button.resource-card-action'))
@@ -3051,7 +3225,7 @@ export class SkillPanel {
     const message = nativeWhileBusy
       ? this.#text(
           '本机清单可查看。共享资源同步尚未完成，暂不能更改资源。',
-          'Local inventory is visible. Resource changes are unavailable until shared resource synchronization completes.',
+          'Local inventory is read-only until shared resources sync.',
         )
       : this.#desktopError && !quietBusy
         ? this.#errorMessage(this.#desktopError)
@@ -3199,6 +3373,10 @@ export class SkillPanel {
   #defaultDetailVersion(pack: Package) {
     const summary = this.#summaries.get(pack.id);
     if (summary) return summary;
+    if (pack.desktopPlan)
+      return this.#versions.find(
+        (version) => version.id === installVersionId(pack),
+      );
     const marketVersion = pack.market?.version;
     return (
       this.#versions.find(
@@ -3271,7 +3449,10 @@ export class SkillPanel {
       element('h2', title, 'resource-detail-title'),
       element(
         'span',
-        defaultVersion?.version ?? pack.market?.version ?? '—',
+        plannedTarget(pack)?.version ??
+          defaultVersion?.version ??
+          pack.market?.version ??
+          '—',
         'resource-detail-version',
       ),
     );
@@ -3299,6 +3480,7 @@ export class SkillPanel {
       !installed.skillUnconfirmed
     )
       meta.append(this.#badge(this.#installationStatus(installed)));
+    this.#appendPlanNotice(meta, pack);
     if (this.#detailTab === 'versions') return hero;
     const primary = this.#marketPrimaryButton(
       pack,
@@ -4326,7 +4508,14 @@ export class SkillPanel {
     const rows = this.#rows;
     const installed = new Map(
       rows
-        .filter((row) => row.state !== 'removed' && row.state !== 'superseded')
+        .filter((row) => {
+          if (row.state === 'removed' || row.state === 'superseded')
+            return false;
+          return (
+            this.desktop?.canReadInstalled(row.resource.identity.packageId) ??
+            true
+          );
+        })
         .map((row) => [row.resource.identity.versionId, row.resource.identity]),
     );
     for (const id of this.#mineVersions.keys())
@@ -4445,18 +4634,7 @@ export class SkillPanel {
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
 
-    if (pack) {
-      const details = document.createElement('button');
-      details.type = 'button';
-      details.className = 'resource-card-detail-btn';
-      details.disabled = this.#detailBlocked;
-      details.textContent = this.#text('详情', 'Details');
-      details.onclick = (event) => {
-        event.stopPropagation();
-        void this.#open(pack);
-      };
-      actions.append(details);
-    }
+    if (pack && canReadPackage(pack)) actions.append(this.#detailButton(pack));
 
     if (
       local &&
@@ -4471,18 +4649,19 @@ export class SkillPanel {
       this.#appendMyPlatformSkillActions(actions, row);
     }
 
-    if (pack && this.kind === 'plugin' && pack.defaultVersionId) {
+    const targetId = pack && installVersionId(pack);
+    if (pack && this.kind === 'plugin' && targetId) {
       const upgrade = this.#pluginUpgrade(
         pack,
         row ?? this.#installation(pack.id),
-        pack.defaultVersionId,
+        targetId,
       );
       if (upgrade) {
         actions.append(
           this.#pluginUpdateButton(
             pack,
             row ?? this.#installation(pack.id),
-            pack.defaultVersionId,
+            targetId,
             upgrade,
             'primary resource-card-action',
           ),
@@ -4841,8 +5020,8 @@ export class SkillPanel {
         sub.snapshotId
           ? this.#text('已读取发布清单。', 'Release manifest loaded.')
           : this.#text(
-              '请选择发布清单。可让 Agent 使用 Auriga 资源提交技能准备该文件。',
-              'Choose the release manifest. The Auriga resource submission skill can prepare it.',
+              '请选择发布清单。可让 Agent 用 Auriga 内置工具准备。',
+              'Choose a release manifest or ask Auriga to prepare it.',
             ),
         'muted',
       ),
@@ -5208,7 +5387,7 @@ export class SkillPanel {
           'p',
           this.#text(
             '平台暂不可用：本机盘点仍可查看，平台记录为最后已知结果，联网确认前不可执行云端操作。',
-            'Platform unavailable: local inventory remains visible; platform records are last known results and cloud actions are disabled until verified online.',
+            'Offline. Local inventory shown, platform records are last known results. Cloud actions disabled.',
           ),
           'notice',
         ),
@@ -5369,12 +5548,14 @@ export class SkillPanel {
       }
       const upgradablePlugins = !this.mine
         ? displayed.filter((pack) => {
-            if (pack.kind !== 'plugin' || !pack.defaultVersionId) return false;
+            const targetId = installVersionId(pack);
+            if (pack.kind !== 'plugin' || !targetId) return false;
             const row = this.#installation(pack.id);
             const upgrade = this.#pluginUpgrade(
               pack,
               row,
-              pack.defaultVersionId,
+              targetId,
+              this.#summaries.get(pack.id),
             );
             // Overwrite needs the per-card confirm; keep it out of Update all.
             return !!upgrade && upgrade.overwrite !== true;
@@ -5383,6 +5564,8 @@ export class SkillPanel {
       const filteredDisplayed = !this.mine
         ? displayed.filter((pack) => {
             if (this.#statusFilter === 'all') return true;
+            const targetId = installVersionId(pack);
+            if (!targetId && !canReadPackage(pack)) return false;
             const row = this.#installation(pack.id);
             if (this.#statusFilter === 'failed')
               return (
@@ -5398,8 +5581,13 @@ export class SkillPanel {
             }
             if (this.#statusFilter === 'upgradable')
               return (
-                !!pack.defaultVersionId &&
-                !!this.#pluginUpgrade(pack, row, pack.defaultVersionId)
+                !!targetId &&
+                !!this.#pluginUpgrade(
+                  pack,
+                  row,
+                  targetId,
+                  this.#summaries.get(pack.id),
+                )
               );
             const observed = this.#pluginObservation(
               pack,
@@ -5492,20 +5680,23 @@ export class SkillPanel {
               this.render();
               for (const pack of upgradablePlugins) {
                 if (state.cancelled) break;
-                if (!pack.defaultVersionId) continue;
+                const targetId = installVersionId(pack);
+                if (!targetId) continue;
                 this.#failed = false;
                 this.#pluginActionErrors.delete(pack.id);
                 let threw = false;
                 try {
-                  await this.#action(
+                  const operation = this.#action(
                     pack.id,
-                    pack.defaultVersionId,
+                    targetId,
                     'install',
                     undefined,
                     crypto.randomUUID(),
                     'plugin',
                     true,
                   );
+                  if (!operation) threw = true;
+                  else await operation;
                 } catch {
                   threw = true;
                 } finally {
@@ -5606,42 +5797,21 @@ export class SkillPanel {
           }
         }
         for (const pack of filteredDisplayed) {
-          const version = this.#summaries.get(pack.id),
-            row = this.#installation(pack.id);
+          const readable = canReadPackage(pack);
+          const version = readable ? this.#summaries.get(pack.id) : undefined;
+          const latestVersion = readable ? pack.latestVersion : undefined;
+          const row = readable ? this.#installation(pack.id) : undefined;
           const card = element('article', undefined, 'card resource-card');
-          card.tabIndex = this.#detailBlocked ? -1 : 0;
           card.dataset.packageId = pack.id;
-          if (this.#detailBlocked) card.setAttribute('aria-disabled', 'true');
           const locale = this.#zh ? 'zh-CN' : 'en';
-          const title = marketTitle(pack, locale);
-          card.setAttribute(
-            'aria-label',
-            this.#text(
-              '查看 ' + title + ' 的版本与权限',
-              'Review versions and permissions for ' + title,
-            ),
-          );
-          const openDetails = () => void this.#open(pack);
-          card.onclick = (event) => {
-            if ((event.target as HTMLElement).closest('button,a,input,details'))
-              return;
-            openDetails();
-          };
-          card.onkeydown = (event) => {
-            if (event.key !== 'Enter' && event.key !== ' ') return;
-            if ((event.target as HTMLElement).closest('button,a,input,details'))
-              return;
-            event.preventDefault();
-            openDetails();
-          };
+          const { market, name } = pack;
+          const title = marketTitle({ market, name, latestVersion }, locale);
           const lifecycle =
-            pack.enabled && pack.defaultVersionId
+            !readable || (pack.enabled && pack.defaultVersionId)
               ? 'published'
-              : (version?.state ?? pack.latestVersion?.state ?? 'draft');
+              : (version?.state ?? latestVersion?.state ?? 'draft');
           const shownVersion =
-            version?.version ??
-            pack.market?.version ??
-            pack.latestVersion?.version;
+            version?.version ?? market?.version ?? latestVersion?.version;
           const statuses =
             lifecycle === 'published' ? [] : [this.#status(lifecycle)];
           if (
@@ -5656,7 +5826,9 @@ export class SkillPanel {
                 row.resource.installationMode,
               ),
             );
-          const tags = this.#resourceTags(pack, version);
+          const tags = readable
+            ? this.#resourceTags(pack, version)
+            : (market?.tags ?? []);
           const feedback = this.#appendResourceCardContent(
             card,
             title,
@@ -5667,14 +5839,44 @@ export class SkillPanel {
             this.#marketIcon(pack, version, tags),
             marketSummary(
               {
-                market: pack.market,
-                latestVersion: version?.manifest ?? pack.latestVersion,
+                market,
+                latestVersion: version?.manifest ?? latestVersion,
               },
               locale,
             ),
             tags,
-            marketCategories(pack),
+            readable ? marketCategories(pack) : undefined,
           );
+          this.#appendPlanNotice(feedback, pack);
+          if (!readable) {
+            card.setAttribute('aria-label', title);
+            this.#restrictedFooter(card, pack);
+            cards.append(card);
+            if (focusPackageId === pack.id)
+              card
+                .querySelector<HTMLElement>('textarea,.resource-card-action')
+                ?.focus({ preventScroll: true });
+            continue;
+          }
+          card.tabIndex = this.#detailBlocked ? -1 : 0;
+          if (this.#detailBlocked) card.setAttribute('aria-disabled', 'true');
+          card.setAttribute(
+            'aria-label',
+            this.#text(
+              '查看 ' + title + ' 的版本与权限',
+              'Review versions and permissions for ' + title,
+            ),
+          );
+          const openDetails = (event: Event) => {
+            if ((event.target as HTMLElement).closest('button,a,input,details'))
+              return;
+            event.preventDefault();
+            void this.#open(pack);
+          };
+          card.onclick = openDetails;
+          card.onkeydown = (event) => {
+            if (event.key === 'Enter' || event.key === ' ') openDetails(event);
+          };
           this.#pluginFailure(feedback, row, pack.id, pack);
           if (
             this.#resourceKind(pack) === 'skill' &&
@@ -5695,7 +5897,9 @@ export class SkillPanel {
           if (skillProgress) feedback.append(skillProgress);
           card.append(this.#marketCardFooter(pack, row, version));
           card.dataset.cardKey = JSON.stringify([
-            pack.defaultVersionId ?? null,
+            installVersionId(pack) ?? null,
+            pack.desktopPlan,
+            pack.installAccess,
             row?.installationRevision ?? null,
             row?.state ?? null,
             row?.pluginFailure?.trace_id ?? null,
@@ -5774,73 +5978,4 @@ export class SkillPanel {
       }
     }
   }
-}
-
-/**
- * Adapted from dshmarket 1.66.14 src/updates.ts (https://github.com/dsh-market/dsh-market).
- * MIT License
- *
- * Copyright (c) 2026 fkysly and dsh-market contributors
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- */
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-function parseSemver(v: string): { core: number[]; pre: string[] } | null {
-  const m = SEMVER.exec(v.trim());
-  if (m === null) return null;
-  const core = m.slice(1, 4);
-  const pre = m[4]?.split('.') ?? [];
-  if (
-    core.some((n) => !Number.isSafeInteger(Number(n))) ||
-    pre.some((n) => /^0\d+$/.test(n))
-  )
-    return null;
-  return { core: core.map(Number), pre };
-}
-
-/**
- * Semver precedence: negative / 0 / positive like a comparator, or null when
- * either side isn't a plain semver version. Build metadata is ignored, a
- * release outranks any prerelease of the same core, and prerelease
- * identifiers compare numerically when both are numeric (so `rc.10` > `rc.9`).
- */
-function compareVersions(a: string, b: string): number | null {
-  const pa = parseSemver(a);
-  const pb = parseSemver(b);
-  if (pa === null || pb === null) return null;
-  for (let i = 0; i < 3; i++) {
-    if (pa.core[i] !== pb.core[i]) return pa.core[i] - pb.core[i];
-  }
-  if (pa.pre.length === 0 || pb.pre.length === 0)
-    return pb.pre.length - pa.pre.length;
-  for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
-    const x = pa.pre[i];
-    const y = pb.pre[i];
-    if (x === undefined) return -1;
-    if (y === undefined) return 1;
-    if (x === y) continue;
-    const nx = /^\d+$/.test(x);
-    const ny = /^\d+$/.test(y);
-    if (nx && ny) return Number(x) - Number(y);
-    if (nx !== ny) return nx ? -1 : 1;
-    return x < y ? -1 : 1;
-  }
-  return 0;
 }

@@ -92,6 +92,12 @@ export function dispatchResource(broker, operation, input) {
       return broker.call('UnifiedListInstallations', input);
     case 'UnifiedSelectInstallation':
       return broker.call('UnifiedSelectInstallation', input);
+    case 'UnifiedRequestCatalogInstallAccess':
+      return broker.call('UnifiedRequestCatalogInstallAccess', input);
+    case 'UnifiedDesktopResults':
+      return broker.call('UnifiedDesktopResults', input);
+    case 'UnifiedDesktopPlan':
+      return broker.call('UnifiedDesktopPlan', input);
     case 'UnifiedReportInstallation':
       return broker.call('UnifiedReportInstallation', input);
     case 'UnifiedRenewInstallation':

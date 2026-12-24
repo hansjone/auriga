@@ -25,14 +25,37 @@ export interface LocalResource {
 }
 // Desktop catalog projection, not cloud package metadata or native name matching.
 interface PluginUpgradeOffer {
-  upgradeAvailable?: true;
+  upgradeAvailable?: boolean;
   upgradeFromVersion?: string;
   /** Owned local install without verified market receipt/source; UI confirms overwrite. */
-  upgradeOverwriteConfirm?: true;
+  upgradeOverwriteConfirm?: boolean;
+  overwriteSourceId?: string;
 }
+
+export type InstallAccess = {
+  state: 'allowed' | 'requestable' | 'pending' | 'rejected' | 'restricted';
+  /** The default grant does not cover this device's candidate. */
+  reapply?: boolean;
+  reason?: string;
+  expiresAt?: string;
+};
+
+type DesktopTarget = components['schemas']['UnifiedDesktopTarget'];
+// Manual market plans reject automatic-only outcomes in applyDesktopPlan.
+export type DesktopPlan = DesktopTarget &
+  PluginUpgradeOffer & {
+    status: Exclude<DesktopTarget['status'], 'unsupported'>;
+    packageName?: string;
+    localObservation?: LocalObservation;
+    approvalState?: 'pending' | 'rejected' | 'requestable';
+    approvalReason?: string;
+  };
 
 export type SkillPackage = components['schemas']['UnifiedPackage'] &
   PluginUpgradeOffer & {
+    installAccess?: InstallAccess;
+    /** Resolved locally from desktop-plan, never from a list response. */
+    desktopPlan?: DesktopPlan | 'unavailable';
     packageName?: string;
     market?: NonNullable<components['schemas']['UnifiedPackage']['market']> & {
       packageName?: string;
@@ -161,6 +184,7 @@ const oneOf = (value: unknown, choices: string[]) =>
   typeof value === 'string' && choices.includes(value);
 const id = (value: unknown): value is string =>
   typeof value === 'string' && uuid.test(value);
+export { id as isUuid };
 const shortText = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= max;
 const revision = (value: unknown) =>

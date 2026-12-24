@@ -215,6 +215,7 @@ final class CatalogAssignments {
         db.rows(
             "SELECT v.*,a.installation_mode FROM resource.catalog_assignment a JOIN resource.catalog_package p ON p.tenant_id=a.tenant_id AND p.id=a.package_id JOIN resource.catalog_version v ON v.tenant_id=a.tenant_id AND v.id=a.version_id WHERE a.tenant_id=:tenant AND a.active AND v.state='published' AND p.enabled"
                 + catalog.visible(r)
+                + (r.desktop() ? " AND " + CatalogInstallAccess.VERSION_VISIBLE : "")
                 + " AND (a.scope='tenant' OR (a.scope='member' AND a.target_id=:owner) OR (a.scope='group' AND a.target_id=ANY(CAST(:groups AS uuid[])))) ORDER BY a.package_id,a.id",
             catalog.args(
                 r,

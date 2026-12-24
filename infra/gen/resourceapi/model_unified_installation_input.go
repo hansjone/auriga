@@ -21,8 +21,9 @@ var _ MappedNullable = &UnifiedInstallationInput{}
 
 // UnifiedInstallationInput struct for UnifiedInstallationInput
 type UnifiedInstallationInput struct {
-	ClientId  string           `json:"clientId"`
-	Selection UnifiedSelection `json:"selection"`
+	ClientId      string           `json:"clientId"`
+	Selection     UnifiedSelection `json:"selection"`
+	DesktopPlanId *string          `json:"desktopPlanId,omitempty"`
 }
 
 type _UnifiedInstallationInput UnifiedInstallationInput
@@ -94,6 +95,38 @@ func (o *UnifiedInstallationInput) SetSelection(v UnifiedSelection) {
 	o.Selection = v
 }
 
+// GetDesktopPlanId returns the DesktopPlanId field value if set, zero value otherwise.
+func (o *UnifiedInstallationInput) GetDesktopPlanId() string {
+	if o == nil || IsNil(o.DesktopPlanId) {
+		var ret string
+		return ret
+	}
+	return *o.DesktopPlanId
+}
+
+// GetDesktopPlanIdOk returns a tuple with the DesktopPlanId field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedInstallationInput) GetDesktopPlanIdOk() (*string, bool) {
+	if o == nil || IsNil(o.DesktopPlanId) {
+		return nil, false
+	}
+	return o.DesktopPlanId, true
+}
+
+// HasDesktopPlanId returns a boolean if a field has been set.
+func (o *UnifiedInstallationInput) HasDesktopPlanId() bool {
+	if o != nil && !IsNil(o.DesktopPlanId) {
+		return true
+	}
+
+	return false
+}
+
+// SetDesktopPlanId gets a reference to the given string and assigns it to the DesktopPlanId field.
+func (o *UnifiedInstallationInput) SetDesktopPlanId(v string) {
+	o.DesktopPlanId = &v
+}
+
 func (o UnifiedInstallationInput) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -106,6 +139,9 @@ func (o UnifiedInstallationInput) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
 	toSerialize["clientId"] = o.ClientId
 	toSerialize["selection"] = o.Selection
+	if !IsNil(o.DesktopPlanId) {
+		toSerialize["desktopPlanId"] = o.DesktopPlanId
+	}
 	return toSerialize, nil
 }
 

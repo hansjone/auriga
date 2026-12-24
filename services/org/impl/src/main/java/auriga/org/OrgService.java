@@ -315,10 +315,14 @@ public final class OrgService {
             args.add(memberType);
           }
           if (q != null && !q.isBlank()) {
-            sql.append(" AND (display_name ILIKE ? OR email ILIKE ?)");
+            sql.append(
+                " AND (display_name ILIKE ? OR email ILIKE ? OR EXISTS ("
+                    + "SELECT 1 FROM uac_employee_binding b WHERE b.tenant_id=member.tenant_id"
+                    + " AND b.account_id=member.id AND b.employee=?))");
             String like = "%" + q.trim() + "%";
             args.add(like);
             args.add(like);
+            args.add(q.strip());
           }
           if (groupId != null) {
             sql.append(
@@ -742,6 +746,24 @@ public final class OrgService {
           }
           return null;
         });
+  }
+
+  public boolean overlapsGroup(UUID group, UUID target, boolean otherGroup) {
+    return store.tx(
+        () ->
+            Boolean.TRUE.equals(
+                store
+                    .jdbc()
+                    .queryForObject(
+                        "SELECT EXISTS(SELECT 1 FROM group_member m WHERE m.tenant_id=? AND m.group_id=? AND "
+                            + (otherGroup
+                                ? "EXISTS(SELECT 1 FROM group_member b WHERE b.tenant_id=m.tenant_id AND b.group_id=? AND b.account_id=m.account_id)"
+                                : "m.account_id=?")
+                            + ")",
+                        Boolean.class,
+                        store.tenantId(),
+                        group,
+                        target)));
   }
 
   public ObjectNode listGroupMembers(UUID groupId, int limit, String cursor) {

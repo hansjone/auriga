@@ -18,6 +18,11 @@ public interface ResourceAccessInputs {
     return "";
   }
 
+  /** Check the current organization independently of a member's resource permissions. */
+  default boolean overlapsGroup(UUID tenantId, UUID group, UUID target, boolean otherGroup) {
+    throw new UnsupportedOperationException("Organization overlap lookup unavailable");
+  }
+
   default boolean groupExists(UUID tenantId, UUID groupId) {
     return false;
   }

@@ -58,6 +58,28 @@ function setup(t, config = {}) {
   };
 }
 
+test('legacy manual install must reauthorize the selection even when download already succeeded', async (t) => {
+  const f = setup(t);
+  let tickets = 0;
+  const service = catalogService({
+    ...f,
+    host: {},
+    privateSkills: {},
+    fetchImpl: async (url, options) => {
+      if (url.pathname.endsWith('/download-tickets') && ++tickets === 2)
+        return new Response(null, { status: 403 });
+      return f.fetchImpl(url, options);
+    },
+  });
+  await assert.rejects(service.apply(f.input), { code: 'common.forbidden' });
+  assert.equal(tickets, 2);
+  assert.deepEqual(f.calls, []);
+  assert.equal(
+    f.requests.filter((r) => r.path.endsWith('/downloads')).length,
+    1,
+  );
+});
+
 test('only explicit install downloads and installs; list and restart never repair user uninstall', async (t) => {
   const f = setup(t);
   await f.service.list();
@@ -169,11 +191,13 @@ test('native adapter exposes inventory/observe/install and lets native installat
     }),
   });
   assert.deepEqual(Object.keys(host).sort(), [
+    'enableManaged',
     'install',
     'invalidate',
     'list',
     'observe',
     'snapshot',
+    'supportsAutoInstall',
   ]);
   await host.install(join(tmpdir(), 'example.tgz'), 'example');
   assert.equal(calls.length, 1);
@@ -250,7 +274,16 @@ for (const observation of [
     },
   );
 
-test('expired release envelope and empty trust roots still allow plugin installation without release_expired error', async (t) => {
+function standaloneDesktop(t) {
+  const version = process.env.AURIGA_DESKTOP_DSH_VERSION;
+  delete process.env.AURIGA_DESKTOP_DSH_VERSION;
+  t.after(() => {
+    if (version !== undefined) process.env.AURIGA_DESKTOP_DSH_VERSION = version;
+  });
+}
+
+test('standalone desktop rejects expired release envelope and empty trust roots without launcher metadata', async (t) => {
+  standaloneDesktop(t);
   const f = setup(t, { nowMillis: Date.now() - 48 * 3600 * 1000 });
   const service = catalogService({
     ...f,
@@ -260,7 +293,21 @@ test('expired release envelope and empty trust roots still allow plugin installa
     pluginHost: f.pluginHost,
   });
   const result = await service.apply(f.input);
-  assert.equal(result.installation.pluginFailure, undefined);
+  assert.ok(result.installation.pluginFailure);
+  assert.equal(result.installation.state, 'failed');
+  assert.deepEqual(f.calls, []);
+});
+
+test('cloud catalog session keeps its host trust path without desktop trust roots', async (t) => {
+  const f = setup(t);
+  f.runtime.catalogSession = { ownerId: f.who.ownerId };
+  const service = catalogService({
+    ...f,
+    host: {},
+    privateSkills: {},
+    roots: async () => assert.fail('desktop roots unavailable on cloud'),
+  });
+  const result = await service.apply(f.input);
   assert.equal(result.installation.state, 'applied');
   assert.deepEqual(f.calls, ['install']);
 });
@@ -352,7 +399,8 @@ test('plugin observation works without storage but explicit install fails closed
 });
 
 for (const restartRequired of [false, true])
-  test(`explicit install persists release 2 and allows installing release 1 without watermark blocking (restart=${restartRequired})`, async (t) => {
+  test(`standalone desktop persists release 2 and refuses installing release 1 (restart=${restartRequired})`, async (t) => {
+    standaloneDesktop(t);
     const keys = {
       release: generateKeyPairSync('ed25519'),
       revocation: generateKeyPairSync('ed25519'),
@@ -382,8 +430,9 @@ for (const restartRequired of [false, true])
     assert.equal(persisted.watermarks.entries[0].releaseSequence, 2);
     const lower = setup(t, { ...keys, home: f.home, releaseSequence: 1 });
     const result = await lower.service.apply(lower.input);
-    assert.equal(result.installation.pluginFailure, undefined);
-    assert.deepEqual(lower.calls, ['install']);
+    assert.ok(result.installation.pluginFailure);
+    assert.equal(result.installation.state, 'failed');
+    assert.deepEqual(lower.calls, []);
   });
 
 test('native restart-required is retained even when native inventory has not appeared yet', async (t) => {

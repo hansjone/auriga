@@ -85,7 +85,7 @@ export async function resourceRequest(runtime, path, options = {}) {
   for (const [key, value] of url.searchParams) {
     if (Object.hasOwn(input, key)) fail();
     if (
-      (key === 'includeCategories' &&
+      (['includeCategories', 'includeInstallAccess'].includes(key) &&
         operation.operation === 'UnifiedListResourcePackages') ||
       (key === 'includeDownloadCount' &&
         ['UnifiedListResourcePackages', 'UnifiedGetResourcePackage'].includes(

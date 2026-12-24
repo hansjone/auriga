@@ -56,19 +56,27 @@ test('list skips path-traversal module names instead of inventing packages', asy
   ]);
 });
 
-test('core install refuses before accessing manager; no lifecycle write methods exist', async () => {
+test('core install and managed enable refuse before accessing manager', async () => {
   const host = resourceHost({
     get: () => assert.fail('must not access profile'),
   });
   await assert.rejects(host.install(file, 'auriga-dsh'), {
     code: 'resource.apply_failed',
   });
+  await assert.rejects(
+    host.enableManaged('auriga-dsh', '1.0.0', '', () => {}),
+    {
+      code: 'resource.state_conflict',
+    },
+  );
   assert.deepEqual(Object.keys(host).sort(), [
+    'enableManaged',
     'install',
     'invalidate',
     'list',
     'observe',
     'snapshot',
+    'supportsAutoInstall',
   ]);
 });
 

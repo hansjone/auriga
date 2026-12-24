@@ -308,6 +308,9 @@ test('manifest ACL is rechecked on every read and old/new event digest fields ca
     resolveKind: true,
     allowedKinds: ['plugin', 'skill', 'tool'],
     locatorGrantsAccess: false,
+    desktop: 'authenticated-active-member',
+    desktopPolicy: 'live-package-install-access',
+    cloud: 'authenticated-edge-bound-instance',
     checkEveryRead: true,
   });
   const allowed = (c) =>
@@ -533,6 +536,19 @@ test('versioned Unified mutations require If-Match and advertise success ETags',
         ),
         operation.operationId,
       );
+      if (
+        path === '/api/resource/v1/catalog/packages/{packageId}/install-requests' &&
+        method === 'post'
+      ) {
+        assert.equal(operation.operationId, 'UnifiedRequestCatalogInstallAccess');
+        assert.equal(operation['x-permission'], 'resource.packages.read');
+        assert.deepEqual(
+          spec.components.schemas.CatalogInstallRequestInput.required,
+          ['reason'],
+        );
+        assert(operation.responses['200'].headers.ETag);
+        continue;
+      }
       if (path === memberPreferencePath && method === 'post') {
         assert.equal(operation.operationId, 'UnifiedSetPluginStar');
         assert.equal(operation['x-permission'], 'resource.packages.read');
@@ -563,6 +579,10 @@ test('assignment management requires permission and recent step-up on every rout
     paths[collection].post,
     paths[detail].get,
     paths[detail].delete,
+    paths['/api/resource/v1/admin/catalog/packages/{packageId}/install-policy'].get,
+    paths['/api/resource/v1/admin/catalog/packages/{packageId}/install-policy'].put,
+    paths['/api/resource/v1/admin/catalog/install-requests'].get,
+    paths['/api/resource/v1/admin/catalog/install-requests/{requestId}/decisions'].post,
   ]) {
     assert.equal(op['x-permission'], 'resource.distributions.manage');
     assert.equal(op['x-step-up-max-age-seconds'], 600);
@@ -851,6 +871,73 @@ test('range assignments pin identities and validate installation modes for plugi
     check('unified', 'UnifiedInstallationPage', {
       items: [],
       allowPersonalPlugins: false,
+    }),
+  );
+});
+
+test('desktop plans are device bound and only new assignments opt into automatic execution', () => {
+  const id = '9ec5e09c-0191-4fbc-b501-e68fb77b3410';
+  const env = {
+    clientId: id,
+    os: 'windows',
+    arch: 'x64',
+    dshVersion: '0.3.0-rc.3',
+    nodeVersion: '24.22.3',
+  };
+  assert(check('unified', 'UnifiedDesktopPlanInput', env));
+  const batch = {
+    clientId: id,
+    runId: id,
+    items: [{ packageId: id, status: 'applied', version: '1.0.0' }],
+  };
+  assert(check('unified', 'UnifiedDesktopResultsInput', batch));
+  for (const bad of [
+    { ...batch, ownerId: id },
+    { ...batch, runId: undefined },
+    { ...batch, items: [] },
+    { ...batch, items: Array(201).fill(batch.items[0]) },
+    { ...batch, items: [{ packageId: id, status: 'pending' }] },
+  ]) {
+    assert(!check('unified', 'UnifiedDesktopResultsInput', bad));
+  }
+  assert(check('unified', 'UnifiedDesktopTarget', {
+    packageId: id, installationMode: 'required', installationRevision: 0,
+    status: 'approval_required', approvalVersionId: id,
+    approvalState: 'rejected', approvalReason: '请说明用途',
+  }));
+  for (const bad of [
+    { ...env, clientId: undefined },
+    { ...env, ownerId: id },
+    { ...env, os: 'any' },
+    { ...env, packageIds: [] },
+  ]) {
+    assert(!check('unified', 'UnifiedDesktopPlanInput', bad));
+  }
+  const rule = {
+    packageId: id,
+    scope: 'member',
+    targetId: id,
+    installationMode: 'default',
+    versionPolicy: 'latest_compatible',
+  };
+  assert(check('unified', 'UnifiedDesktopAssignmentInput', rule));
+  assert(
+    !check('unified', 'UnifiedDesktopAssignmentInput', {
+      ...rule,
+      scope: 'instance',
+    }),
+  );
+  assert(
+    !check('unified', 'UnifiedDesktopAssignmentInput', {
+      ...rule,
+      versionPolicy: 'latest',
+    }),
+  );
+  assert(
+    check('unified', 'UnifiedDesktopAssignmentInput', {
+      ...rule,
+      versionPolicy: 'fixed',
+      versionId: id,
     }),
   );
 });

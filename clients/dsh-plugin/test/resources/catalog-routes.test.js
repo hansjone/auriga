@@ -83,6 +83,68 @@ test('catalog mutations require native admission, runtime admission, same-origin
   await native(request(input), rejected);
   assert.equal(rejected.status, 401);
 });
+test('overwrite confirmation requires exact semver on an explicit upgrade', async (t) => {
+  const f = catalogFixture(t);
+  const calls = [];
+  const route = catalogRoutes({
+    ...f,
+    service: () => ({
+      apply: async (input) => {
+        calls.push(input);
+        return { accepted: true };
+      },
+    }),
+  });
+  const input = {
+    packageId: f.packageId,
+    versionId: f.versionId,
+    action: 'install',
+    revision: 1,
+    key: 'upgrade',
+    upgrade: true,
+    overwriteFromVersion: '1.2.0-rc.1+build',
+    overwriteSourceId: 'f'.repeat(64),
+  };
+  for (const override of [
+    { upgrade: undefined },
+    { overwriteFromVersion: undefined, overwriteConfirmed: true },
+    { overwriteFromVersion: undefined },
+    { overwriteSourceId: 'not-valid' },
+    { overwriteFromVersion: true },
+    { overwriteFromVersion: '1.2' },
+    { overwriteFromVersion: '01.2.3' },
+    { overwriteFromVersion: '1.2.3-01' },
+    { overwriteFromVersion: '1.2.3 ' },
+    { action: 'remove' },
+  ]) {
+    const res = response();
+    await route(request({ ...input, ...override }), res);
+    assert.equal(res.status, 400);
+  }
+  const res = response();
+  await route(request(input), res);
+  assert.equal(res.status, 202);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [input]);
+});
+test('desktop plan request rejects renderer-supplied authority and capabilities', async (t) => {
+  const f = catalogFixture(t);
+  const route = catalogRoutes({ ...f, service: () => ({}) });
+  for (const extra of [
+    { clientId: f.who.hostId },
+    { dshVersion: '99.0.0' },
+    { os: 'linux' },
+    { packageIds: undefined },
+    { planId: f.packageId },
+  ]) {
+    const res = response();
+    const req = request({ packageIds: [f.packageId], ...extra });
+    req.url = '/auriga/resources/catalog/desktop-plan';
+    await route(req, res);
+    assert.equal(res.status, 400);
+  }
+  assert.equal(f.requests.length, 0);
+});
+
 test('portal writes require the account and generation of the current worker', async (t) => {
   const f = catalogFixture(t);
   const ownerId = f.who.ownerId;
@@ -496,6 +558,101 @@ test('a live desktop runtime creates installation services for each owner and na
   assert.equal((await list(firstOwner, firstGeneration)).status, 401);
 });
 
+test('desktop install requests bind the current member and accept only reason, package and retry key', async (t) => {
+  const f = catalogFixture(t);
+  const calls = [];
+  const route = catalogRoutes({
+    ...f,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return Response.json({ status: 'pending' });
+    },
+  });
+  const send = async (body, headers = {}) => {
+    const req = request(body, headers);
+    req.url = '/auriga/resources/catalog/install-requests';
+    const res = response();
+    await route(req, res);
+    return res;
+  };
+  const input = {
+    packageId: f.packageId,
+    reason: '  project access  ',
+    key: 'req-1',
+  };
+  for (const override of [
+    { accountId: f.who.ownerId },
+    { decision: 'approve' },
+    { reason: '  ' },
+    { reason: 'a'.repeat(1025) },
+    { key: 'x\ny' },
+    { packageId: '../packages' },
+    { versionId: '../versions' },
+  ]) {
+    assert.equal((await send({ ...input, ...override })).status, 400);
+  }
+  assert.equal(
+    (await send(input, { origin: 'https://evil.test' })).status,
+    403,
+  );
+  assert.equal(calls.length, 0);
+  assert.equal((await send(input)).status, 200);
+  assert.equal(calls.length, 1);
+  const [{ url, init }] = calls;
+  assert.equal(
+    url.pathname,
+    '/api/resource/v1/catalog/packages/' + f.packageId + '/install-requests',
+  );
+  assert.equal(init.method, 'POST');
+  assert.equal(init.headers['idempotency-key'], input.key);
+  assert.deepEqual(JSON.parse(init.body), { reason: 'project access' });
+  assert.equal(
+    (await send({ ...input, versionId: f.versionId, key: 'req-2' })).status,
+    200,
+  );
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    reason: 'project access',
+    versionId: f.versionId,
+  });
+});
+
+test('desktop market does not probe restricted package versions for upgrades', async (t) => {
+  const f = catalogFixture(t);
+  const seen = [];
+  const probes = [];
+  const route = catalogRoutes({
+    ...f,
+    service: () => ({
+      annotatePluginUpgrades: ({ items }) => probes.push(...items),
+    }),
+    fetchImpl: async (url) => {
+      seen.push(url.searchParams.get('includeInstallAccess'));
+      return Response.json({
+        items: ['pending', 'restricted', 'allowed'].map((state) => ({
+          kind: 'plugin',
+          installAccess: { state },
+        })),
+      });
+    },
+  });
+  const res = response();
+  await route(
+    {
+      method: 'GET',
+      url: '/auriga/resources/catalog/packages?page=1',
+      headers: { 'x-auriga-catalog-view': 'summary' },
+    },
+    res,
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(seen, ['true']);
+  assert.equal(JSON.parse(res.body).items.length, 3);
+  assert.deepEqual(
+    probes.map((row) => row.installAccess.state),
+    ['allowed'],
+  );
+});
+
 test('market query parameters default to page=1 and cannot be combined with a cursor', async (t) => {
   const f = catalogFixture(t);
   const seen = [];
@@ -528,7 +685,7 @@ test('market query parameters default to page=1 and cannot be combined with a cu
   );
   assert.match(
     seen.at(-1),
-    /limit=5&sort=publishedAt&page=1&includeDownloadCount=true&includeCategories=true$/,
+    /limit=5&sort=publishedAt&page=1&includeDownloadCount=true&includeCategories=true&includeInstallAccess=true$/,
   );
 
   assert.equal(
@@ -538,7 +695,7 @@ test('market query parameters default to page=1 and cannot be combined with a cu
   );
   assert.match(
     seen.at(-1),
-    /search=netx&limit=5&page=1&includeDownloadCount=true&includeCategories=true$/,
+    /search=netx&limit=5&page=1&includeDownloadCount=true&includeCategories=true&includeInstallAccess=true$/,
   );
   assert.equal(
     (await get('/auriga/resources/catalog/packages?tag=automation&search=netx'))
@@ -547,7 +704,7 @@ test('market query parameters default to page=1 and cannot be combined with a cu
   );
   assert.match(
     seen.at(-1),
-    /tag=automation&search=netx&page=1&includeDownloadCount=true&includeCategories=true$/,
+    /tag=automation&search=netx&page=1&includeDownloadCount=true&includeCategories=true&includeInstallAccess=true$/,
   );
 
   assert.equal(
@@ -565,7 +722,7 @@ test('market query parameters default to page=1 and cannot be combined with a cu
   );
   assert.match(
     seen.at(-1),
-    /category=data-analysis&tag=sql&page=1&includeDownloadCount=true&includeCategories=true$/,
+    /category=data-analysis&tag=sql&page=1&includeDownloadCount=true&includeCategories=true&includeInstallAccess=true$/,
   );
   for (const query of [
     'cursor=abc&tag=automation',

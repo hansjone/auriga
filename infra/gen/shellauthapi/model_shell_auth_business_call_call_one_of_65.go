@@ -21,8 +21,8 @@ var _ MappedNullable = &ShellAuthBusinessCallCallOneOf65{}
 
 // ShellAuthBusinessCallCallOneOf65 struct for ShellAuthBusinessCallCallOneOf65
 type ShellAuthBusinessCallCallOneOf65 struct {
-	Operation string                    `json:"operation"`
-	Input     ShellAuthInputNetworkSend `json:"input"`
+	Operation string                 `json:"operation"`
+	Input     map[string]interface{} `json:"input"`
 }
 
 type _ShellAuthBusinessCallCallOneOf65 ShellAuthBusinessCallCallOneOf65
@@ -31,7 +31,7 @@ type _ShellAuthBusinessCallCallOneOf65 ShellAuthBusinessCallCallOneOf65
 // This constructor will assign default values to properties that have it defined,
 // and makes sure properties required by API are set, but the set of arguments
 // will change when the set of required properties is changed
-func NewShellAuthBusinessCallCallOneOf65(operation string, input ShellAuthInputNetworkSend) *ShellAuthBusinessCallCallOneOf65 {
+func NewShellAuthBusinessCallCallOneOf65(operation string, input map[string]interface{}) *ShellAuthBusinessCallCallOneOf65 {
 	this := ShellAuthBusinessCallCallOneOf65{}
 	this.Operation = operation
 	this.Input = input
@@ -71,9 +71,9 @@ func (o *ShellAuthBusinessCallCallOneOf65) SetOperation(v string) {
 }
 
 // GetInput returns the Input field value
-func (o *ShellAuthBusinessCallCallOneOf65) GetInput() ShellAuthInputNetworkSend {
+func (o *ShellAuthBusinessCallCallOneOf65) GetInput() map[string]interface{} {
 	if o == nil {
-		var ret ShellAuthInputNetworkSend
+		var ret map[string]interface{}
 		return ret
 	}
 
@@ -82,15 +82,15 @@ func (o *ShellAuthBusinessCallCallOneOf65) GetInput() ShellAuthInputNetworkSend 
 
 // GetInputOk returns a tuple with the Input field value
 // and a boolean to check if the value has been set.
-func (o *ShellAuthBusinessCallCallOneOf65) GetInputOk() (*ShellAuthInputNetworkSend, bool) {
+func (o *ShellAuthBusinessCallCallOneOf65) GetInputOk() (map[string]interface{}, bool) {
 	if o == nil {
-		return nil, false
+		return map[string]interface{}{}, false
 	}
-	return &o.Input, true
+	return o.Input, true
 }
 
 // SetInput sets field value
-func (o *ShellAuthBusinessCallCallOneOf65) SetInput(v ShellAuthInputNetworkSend) {
+func (o *ShellAuthBusinessCallCallOneOf65) SetInput(v map[string]interface{}) {
 	o.Input = v
 }
 

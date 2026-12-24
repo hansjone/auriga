@@ -7,8 +7,13 @@ import {
   desktopSkillRestartAvailable,
 } from './catalog-service.js';
 import { catalogApi, catalogIdentity } from './catalog-api.js';
+import { desktopPlan } from './desktop-distribution.js';
 import { catalogHost } from './catalog-host.js';
 import { resourceHost } from './host.js';
+import {
+  validPluginVersion,
+  validOverwriteSourceId,
+} from './plugin-version.js';
 import { createPrivateSkills } from './private-skills.js';
 import { exact, refuse, uuid } from './trust.js';
 import { parseStrictJson, canonicalize } from './json.js';
@@ -291,6 +296,7 @@ export function catalogRoutes(options) {
     try {
       const api = catalogApi({
         runtime,
+        supportsAutoInstall: pluginHost.supportsAutoInstall,
         current: options.current,
         fetchImpl: options.fetchImpl,
       });
@@ -381,6 +387,15 @@ export function catalogRoutes(options) {
           params.set('includeDownloadCount', 'true');
         if (pathname === 'packages' && params.has('page'))
           params.set('includeCategories', 'true');
+        if (
+          pathname === 'packages' &&
+          !runtime.catalogSession &&
+          runtime.operations?.some(
+            (/** @type {any} */ op) =>
+              op.operation === 'UnifiedRequestCatalogInstallAccess',
+          )
+        )
+          params.set('includeInstallAccess', 'true');
         const read = () =>
           api.request(
             '/api/resource/v1/catalog/' +
@@ -388,6 +403,15 @@ export function catalogRoutes(options) {
               (params.size ? '?' + params : ''),
           );
         const { value } = await read()
+          .catch((error) => {
+            if (
+              error?.code !== 'common.validation_failed' ||
+              !params.has('includeInstallAccess')
+            )
+              throw error;
+            params.delete('includeInstallAccess');
+            return read();
+          })
           .catch((error) => {
             if (
               error?.code !== 'common.validation_failed' ||
@@ -445,9 +469,20 @@ export function catalogRoutes(options) {
           delete row.upgradeAvailable;
           delete row.upgradeFromVersion;
           delete row.upgradeOverwriteConfirm;
+          delete row.overwriteSourceId;
         }
-        await service(runtime, api.who).annotatePluginUpgrades?.(
-          value,
+        // Restricted market summaries do not grant access to version metadata.
+        const eligible = Array.isArray(value.items)
+          ? value.items.filter(
+              (/** @type {any} */ row) =>
+                !row.installAccess || row.installAccess.state === 'allowed',
+            )
+          : undefined;
+        const catalog = service(runtime, api.who);
+        if (pathname === 'packages' && Array.isArray(value.items))
+          catalog.rememberMarketNames?.(value.items);
+        await catalog.annotatePluginUpgrades?.(
+          eligible ? { ...value, items: eligible } : value,
           pathname,
         );
         api.check();
@@ -507,6 +542,17 @@ export function catalogRoutes(options) {
         undefined,
         personal,
       );
+      if (path === 'desktop-plan') {
+        if (!exact(input, ['packageIds']) || !Array.isArray(input.packageIds))
+          refuse('common.validation_failed');
+        const plan = await desktopPlan(api, runtime, input.packageIds);
+        const items = plan.items.filter(
+          (/** @type {any} */ item) => item.status === 'ready',
+        );
+        if (items.length) await s.annotatePluginUpgrades?.({ items }, path);
+        api.check();
+        return send(200, plan);
+      }
       if (personal) {
         // Member-local only. Never forward skill files or edits to the platform.
         const home = process.env.DSH_HOME;
@@ -556,6 +602,38 @@ export function catalogRoutes(options) {
         if (!accepted) refuse('common.conflict');
         return send(202, { accepted: true });
       }
+      if (path === 'install-requests') {
+        if (runtime.catalogSession)
+          return send(403, { code: 'common.forbidden' });
+        if (
+          !(
+            exact(input, ['packageId', 'reason', 'key']) ||
+            (exact(input, ['packageId', 'versionId', 'reason', 'key']) &&
+              uuid(input.versionId))
+          ) ||
+          !uuid(input.packageId) ||
+          typeof input.reason !== 'string' ||
+          !input.reason.trim() ||
+          input.reason.length > 1024 ||
+          typeof input.key !== 'string' ||
+          !/^[\x21-\x7e]{1,128}$/.test(input.key)
+        )
+          refuse('common.validation_failed');
+        const { value } = await api.request(
+          '/api/resource/v1/catalog/packages/' +
+            input.packageId +
+            '/install-requests',
+          {
+            body: {
+              reason: input.reason.trim(),
+              ...(input.versionId && { versionId: input.versionId }),
+            },
+            key: input.key,
+          },
+        );
+        api.check();
+        return send(200, value);
+      }
       const star = /^packages\/([a-f0-9-]{36})\/star$/.exec(path);
       if (star) {
         if (
@@ -588,7 +666,13 @@ export function catalogRoutes(options) {
             'key',
             'confirmation',
           ]) ||
-          (input.upgrade === true &&
+          (input.action === 'install' &&
+            input.upgrade === true &&
+            (input.overwriteFromVersion === undefined ||
+              validPluginVersion(input.overwriteFromVersion)) &&
+            (input.overwriteSourceId === undefined ||
+              (input.overwriteFromVersion !== undefined &&
+                validOverwriteSourceId(input.overwriteSourceId))) &&
             exact(input, [
               'packageId',
               'versionId',
@@ -596,6 +680,12 @@ export function catalogRoutes(options) {
               'revision',
               'key',
               'upgrade',
+              ...(input.overwriteFromVersion !== undefined
+                ? ['overwriteFromVersion']
+                : []),
+              ...(input.overwriteSourceId !== undefined
+                ? ['overwriteSourceId']
+                : []),
             ])))
       ) {
         try {

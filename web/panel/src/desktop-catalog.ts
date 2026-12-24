@@ -14,6 +14,15 @@ import {
   ResourceDiagnosticError,
   resourceResponseError,
 } from './resource-diagnostics';
+import {
+  applyDesktopPlan,
+  approvalAccess,
+  canInstallVersion,
+  canReadPackage,
+  canRequest,
+  installVersionId,
+  needsDesktopPlan,
+} from './install-access';
 import type {
   PanelContext,
   LocalResource,
@@ -34,12 +43,16 @@ type Action = {
   key?: string;
   action?: string;
   upgrade?: true;
+  overwriteFromVersion?: string;
+  overwriteSourceId?: string;
 };
 const samePluginSelection = (a: Action, b: Action) =>
   a.packageId === b.packageId &&
   a.versionId === b.versionId &&
   a.action === b.action &&
-  a.upgrade === b.upgrade;
+  a.upgrade === b.upgrade &&
+  a.overwriteFromVersion === b.overwriteFromVersion &&
+  a.overwriteSourceId === b.overwriteSourceId;
 
 type PluginOperation = {
   packageId: string;
@@ -478,6 +491,8 @@ export function readMarketPage(
 export const marketQueryKey = marketPath;
 
 export function marketVersionId(pack: SkillPackage) {
+  if (!canReadPackage(pack)) return;
+  if (pack.desktopPlan) return installVersionId(pack);
   if (!pack.enabled && pack.latestVersion) return pack.latestVersion.versionId;
   return pack.defaultVersionId ?? pack.latestVersion?.versionId;
 }
@@ -534,17 +549,17 @@ export class DesktopCatalog {
   readonly versions = new Map<string, VersionPage>();
   versionFailure?: { packageId: string; error: unknown };
   #versionCachedAt = new Map<string, number>();
-  #rememberVersion(id: string, page: VersionPage) {
+  #forgetVersion(id: string) {
     this.versions.delete(id);
-    this.versions.set(id, page);
     this.#versionCachedAt.delete(id);
+  }
+  #rememberVersion(id: string, page: VersionPage) {
+    this.#forgetVersion(id);
+    this.versions.set(id, page);
     this.#versionCachedAt.set(id, Date.now());
     if (this.versions.size > versionCacheLimit) {
       const oldest = this.versions.keys().next().value;
-      if (oldest !== undefined) {
-        this.versions.delete(oldest);
-        this.#versionCachedAt.delete(oldest);
-      }
+      if (oldest !== undefined) this.#forgetVersion(oldest);
     }
   }
   #clearVersions() {
@@ -755,6 +770,26 @@ export class DesktopCatalog {
   }
 
   #rememberPage(page: MarketPage, at = Date.now()) {
+    // A search or filter can return a more recent decision than another cached page.
+    const decision = (pack: SkillPackage) => [
+      pack.installAccess,
+      pack.desktopPlan,
+    ];
+    const latest = new Map(
+      page.packages.map((pack) => [pack.id, decision(pack)]),
+    );
+    for (const [key, entry] of this.#marketPages) {
+      if (
+        entry.page.packages.some(
+          (pack) =>
+            latest.has(pack.id) &&
+            !sameCatalogValue(decision(pack), latest.get(pack.id)),
+        )
+      )
+        this.#marketPages.delete(key);
+    }
+    for (const pack of page.packages)
+      if (!canReadPackage(pack)) this.#forgetVersion(pack.id);
     const key = marketQueryKey(page.query);
     this.#marketPages.delete(key);
     this.#marketPages.set(key, { page, at });
@@ -1561,6 +1596,39 @@ export class DesktopCatalog {
     }
   }
 
+  #hasAccessDecisions = false;
+  #directory(items: SkillPackage[]) {
+    return items.map((pack) => {
+      const item = { ...pack };
+      delete item.desktopPlan;
+      if (this.scope.portal) delete item.installAccess;
+      else if (item.installAccess !== undefined)
+        this.#hasAccessDecisions = true;
+      return item;
+    });
+  }
+
+  async #plan(packages: SkillPackage[], signal: AbortSignal) {
+    const packageIds = packages.filter(needsDesktopPlan).map((pack) => pack.id);
+    if (this.scope.portal || !packageIds.length) return packages;
+    let items: unknown;
+    try {
+      const result = await catalogRequest(
+        this.fetch,
+        'desktop-plan',
+        signal,
+        { packageIds },
+        this.scope,
+      );
+      items = result?.items;
+    } catch (error) {
+      if (signal.aborted || isCatalogAccessError(error)) throw error;
+      // Old hosts lack this route. An outage is not permission to install the latest.
+      if ([404, 405, 501].includes(catalogStatus(error) ?? 0)) return packages;
+    }
+    return applyDesktopPlan(packages, items);
+  }
+
   async #packages(kind: Kind, signal: AbortSignal, cursor?: string) {
     const { items, nextCursor } = await this.get(
       'packages?' +
@@ -1580,7 +1648,7 @@ export class DesktopCatalog {
     )
       throw new Error('invalid');
     return {
-      packages: items as SkillPackage[],
+      packages: await this.#plan(this.#directory(items), signal),
       cursor: nextCursor || undefined,
     };
   }
@@ -1609,6 +1677,7 @@ export class DesktopCatalog {
     }
     return {
       ...page,
+      packages: this.#directory(page.packages),
       summaries: new Map<string, SkillVersion>(),
       query,
       requestedPage: query.page,
@@ -1724,7 +1793,14 @@ export class DesktopCatalog {
       if (cached && this.snapshot) {
         this.#lastQuery = query;
         if (cached !== this.snapshot.marketPage) {
-          this.snapshot = { ...this.snapshot, marketPage: cached };
+          this.snapshot = {
+            ...this.snapshot,
+            marketPage: cached,
+            market: {
+              plugin: kindListing(cached, 'plugin'),
+              skill: kindListing(cached, 'skill'),
+            },
+          };
           this.#emit();
         }
         if (this.#cachedPage(query)) return;
@@ -1773,9 +1849,11 @@ export class DesktopCatalog {
             this.#preview = page;
             this.#emit();
           }
+          const packages = await this.#plan(page.packages, signal);
           completedPage = {
             ...page,
-            summaries: await this.#summaries(page.packages, signal),
+            packages,
+            summaries: await this.#summaries(packages, signal),
           };
           return completedPage;
         });
@@ -1826,7 +1904,9 @@ export class DesktopCatalog {
         }
         const current =
           selected &&
-          marketPage.packages.find((pack) => pack.id === selected.id);
+          marketPage.packages.find(
+            (pack) => pack.id === selected.id && canReadPackage(pack),
+          );
         // Inventory + market already succeeded; a selected-version 503 must not
         // discard them. Soft-fail versions only; 401/403/identity still throw.
         let details: VersionPage | undefined;
@@ -1936,7 +2016,10 @@ export class DesktopCatalog {
       if (new Set(packages.map((pack) => pack.id)).size !== packages.length)
         throw new Error('invalid');
       const current =
-        selected && packages.find((pack) => pack.id === selected.id);
+        selected &&
+        packages.find(
+          (pack) => pack.id === selected.id && canReadPackage(pack),
+        );
       let summaries: Map<string, SkillVersion>;
       let details: VersionPage | undefined;
       try {
@@ -2062,8 +2145,28 @@ export class DesktopCatalog {
     return page as VersionPage;
   }
 
+  #currentPackage(id: string) {
+    const market = this.snapshot?.market;
+    return (
+      market?.plugin.packages.find((pack) => pack.id === id) ??
+      market?.skill.packages.find((pack) => pack.id === id)
+    );
+  }
+
+  canReadInstalled(id: string) {
+    const pack = this.#currentPackage(id);
+    // A Mine-only legacy session has no market snapshot. Preserve its scoped
+    // installed-version lookup until a directory with access decisions is known.
+    return pack ? canReadPackage(pack) : !this.#hasAccessDecisions;
+  }
+
   async versionsFor(pack: SkillPackage, signal: AbortSignal, cursor?: string) {
     if (this.#lifetime.signal.aborted || !this.snapshot)
+      throw new Error('unavailable');
+    if (
+      !canReadPackage(pack) ||
+      !canReadPackage(this.#currentPackage(pack.id) ?? pack)
+    )
       throw new Error('unavailable');
     const existing = this.versions.get(pack.id);
     const cachedAt = this.#versionCachedAt.get(pack.id);
@@ -2100,7 +2203,12 @@ export class DesktopCatalog {
 
   async star(pack: SkillPackage, selected?: SkillPackage) {
     const market = pack.market;
-    if (!market) return;
+    if (
+      !market ||
+      !canReadPackage(pack) ||
+      !canReadPackage(this.#currentPackage(pack.id) ?? pack)
+    )
+      return;
     const changed = await this.mutate(async (signal) => {
       const result = validateStar(
         await catalogRequest(
@@ -2116,32 +2224,86 @@ export class DesktopCatalog {
         item.id === pack.id && item.market
           ? { ...item, market: { ...item.market, ...result } }
           : item;
-      const listing = this.snapshot.market.plugin;
-      const marketPage = this.snapshot.marketPage;
-      this.#marketPages.clear();
-      this.#refreshes.clear();
-      this.snapshot = {
-        ...this.snapshot,
-        market: {
-          ...this.snapshot.market,
-          plugin: {
-            ...listing,
-            packages: listing.packages.map(patch),
-          },
-        },
-        marketPage: marketPage
-          ? {
-              ...marketPage,
-              packages: marketPage.packages.map(patch),
-            }
-          : marketPage,
-      };
+      this.#patchPackages(this.snapshot, 'plugin', patch);
       return true;
     });
     if (changed && this.#lastQuery) await this.refresh(selected);
   }
 
+  #patchPackages(
+    snapshot: Snapshot,
+    kind: Kind,
+    patch: (pack: SkillPackage) => SkillPackage,
+  ) {
+    const update = <T extends Listing>(listing: T) => ({
+      ...listing,
+      packages: listing.packages.map(patch),
+    });
+    this.#marketPages.clear();
+    this.#refreshes.clear();
+    this.snapshot = {
+      ...snapshot,
+      market: { ...snapshot.market, [kind]: update(snapshot.market[kind]) },
+      marketPage: snapshot.marketPage && update(snapshot.marketPage),
+    };
+  }
+
+  async requestInstall(pack: SkillPackage, reason: string, key: string) {
+    const { id: packageId, desktopPlan, kind } = pack;
+    reason = reason.trim();
+    if (
+      this.scope.portal ||
+      this.stale ||
+      !sameCatalogValue(pack, this.#currentPackage(packageId)) ||
+      desktopPlan === 'unavailable' ||
+      kind === 'tool' ||
+      !canRequest(pack) ||
+      !reason
+    )
+      throw new Error('unavailable');
+    const versionId = desktopPlan?.approvalVersionId;
+    return this.mutate(async (signal) => {
+      const result = await catalogRequest(
+        this.fetch,
+        'install-requests',
+        signal,
+        { packageId, reason, key, versionId },
+        this.scope,
+      );
+      signal.throwIfAborted();
+      const snapshot = this.snapshot;
+      if (
+        !snapshot ||
+        result?.packageId !== packageId ||
+        (versionId && result.versionId !== versionId) ||
+        result.kind !== kind ||
+        result.accountId !== this.scope.ownerId ||
+        !['pending', 'approved', 'rejected', 'revoked', 'expired'].includes(
+          result.status,
+        )
+      )
+        throw new Error('invalid');
+      const access = approvalAccess(result.status, result.decisionReason);
+      // Only a fresh directory read can grant access, even on an immediate approval.
+      const patch = (item: SkillPackage) =>
+        item.id === packageId ? { ...item, installAccess: access } : item;
+      this.#patchPackages(snapshot, kind, patch);
+      return result.status as
+        'pending' | 'approved' | 'rejected' | 'revoked' | 'expired';
+    });
+  }
+
   async act<T extends Action>(body: T, kind: Kind) {
+    const pack = this.#currentPackage(body.packageId);
+    if (
+      pack &&
+      body.action === 'install' &&
+      (!canInstallVersion(pack, body.versionId) ||
+        (pack.desktopPlan &&
+          (pack.desktopPlan === 'unavailable' ||
+            pack.desktopPlan.installationRevision !== body.revision)))
+    )
+      throw new Error('unavailable');
     if (kind === 'plugin' && this.#pendingPlugins.has(body.packageId))
       throw new Error('unavailable');
     return this.mutate(async (signal) => {

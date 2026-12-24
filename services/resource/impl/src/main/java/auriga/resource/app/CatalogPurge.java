@@ -37,7 +37,8 @@ record CatalogPurge(
           + """
       SELECT (SELECT count(*) FROM installations) AS installs,
              (SELECT count(*) FROM resource.catalog_assignment
-               WHERE tenant_id=:tenant AND package_id=:p AND active) AS assignments,
+               WHERE tenant_id=:tenant AND package_id=:p AND active)
+             + (SELECT count(*) FROM resource.catalog_desktop_assignment WHERE tenant_id=:tenant AND package_id=:p AND active) AS assignments,
              EXISTS (SELECT 1 FROM resource.catalog_review
                       WHERE tenant_id=:tenant AND package_id=:p AND status='pending') AS review,
              EXISTS (SELECT 1 FROM resource.catalog_ticket
@@ -188,6 +189,7 @@ record CatalogPurge(
             "installation",
             "assignment_failure",
             "assignment",
+            "desktop_assignment",
             "plugin_star",
             "review",
             "artifact",

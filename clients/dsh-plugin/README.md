@@ -267,4 +267,107 @@ relative time and HTTP status; they omit URLs, credentials and response bodies.
 
 ## 桌面对话送审
 
-在已连接 Auriga 的桌面 DSH 中，打开工作目录包含源码的主会话。对 Agent 说「把这个技能发布到 Auriga」可使用内置 `auriga-resource-submit` 技能。它会预检当前会话中的目录，并按你的要求提交成员审核。提交成功时可用返回的资源和版本 ID 跟踪待审核记录。参数、两类目录示例和错误处理见 [auriga-resource-submit](skills/auriga-resource-submit/SKILL.md)。
+在已连接 Auriga 的桌面 DSH 主会话中打开源码所在工作目录，直接说「把这个插件上传送审」「更新这个技能」或「只预检，不送审」。投稿工具随桌面端注册，无需另装技能。个人技能不会被移除。云端入口不变。
+
+1. `auriga_resource_list` 查询本人资源。升级时保留目录技术名和 npm 包名，改名只改别名。核对已有版本和 `packageId`，递增版本号，写清变更说明。
+2. `auriga_resource_prepare` 只在本地打包，查询已有包并返回摘要和句柄。检查 `mode`、`existingPackage`、`warnings`、双语资料、版本、适用系统、权限、变更说明、文件数、归档大小、摘要和预估风险。结果不完整时先核实目标。修正资料或修改文件后重新预检。
+3. 用户明确要求送审后用 `auriga_resource_submit` 提交。成功回执 `pending_review` 表示待审核，记录 `packageId`、`versionId` 与制品 `digest`。正式发布仍须通过平台审核和发布流程。提交人由平台记录，不填 `author`。安装授权、审批和分发由管理员在管理台处理。
+4. `auriga_resource_versions` 查询版本和审核状态。遇到 `rejected`，有审核权限者可按[管理技能](skills/auriga-resource-admin/SKILL.md)通过 `review_detail` 查对应 `reviewId` 的驳回意见。普通版本列表不提供理由，无权限时请审核人员说明。修正后递增版本重新预检。
+5. `auriga_resource_manage` 支持用 `cancel_submission` 和撤回理由将本人的待审核版本退回草稿。删除从未发布、无引用的草稿或被拒版本用 `delete_version`，删除从未发布、未归档、无引用且只含上述版本的包（含空包）用 `delete_package`。删除不可逆，必须先展示包名、包 ID、涉及的全部版本号、版本 ID 和状态，等待用户下一轮逐项确认。
+
+### 资源清单
+
+首次投稿和更新都需要中英别名和简介。资源根目录的 `auriga-resource.json` 另含双语功能标签和用法。按实际功能逐项对应，每种语言选 1–5 个不重复的标签，每个至多 32 字符。使用说明每种语言 1–4096 字符。已有清单保留其他有效字段，工具只读取以下两项。正文无需双语。
+
+例如，分析日志并定位故障的资源可以这样写：
+
+```json
+{
+  "localizedTags": {
+    "en": ["log-analysis", "troubleshooting"],
+    "zh-CN": ["日志分析", "排障"]
+  },
+  "usage": {
+    "en": "Attach a log file and ask the assistant to locate the first error.",
+    "zh-CN": "附上日志文件，请助手定位首个错误。"
+  }
+}
+```
+
+### 技能目录示例
+
+```text
+<会话工作目录>/
+  skills/example/SKILL.md
+  skills/example/auriga-resource.json
+  skills/example/requirements.txt      # 可选：根目录依赖清单（requirements.txt / pyproject.toml / package.json / uv.lock / poetry.lock）
+  skills/example/scripts/run.py        # 可选：UTF-8 脚本（.py / .sh / .ps1 / .js / .ts 等）
+  skills/example/references/guide.md   # 可选：参考文档与配置
+  skills/example/assets/template.json  # 可选：文本模板与数据文件
+```
+
+`SKILL.md` 需要 YAML front matter，包含 `name` 和单行 `description`（与 `metadata.description.en` 一致）。如实说明脚本、依赖和权限，风险与审核要求以平台给出的结果为准。
+
+```json
+{
+  "kind": "skill",
+  "directory": "skills/example",
+  "metadata": {
+    "version": "1.0.0",
+    "license": "MIT",
+    "displayName": {
+      "en": "Example checklist",
+      "zh-CN": "示例排查清单"
+    },
+    "description": {
+      "en": "Standard troubleshooting steps and checklist for field ops.",
+      "zh-CN": "现场排障标准步骤与检查清单。"
+    },
+    "changeNotes": "首次发布：提供标准排查步骤与检查清单",
+    "permissions": { "tools": [], "outboundHosts": [], "dataAccess": [] }
+  }
+}
+```
+
+### 插件目录示例
+
+```text
+<会话工作目录>/
+  plugins/example/package.json
+  plugins/example/auriga-resource.json
+  plugins/example/cordis.patch.yml
+  plugins/example/src/index.js
+```
+
+```json
+{
+  "kind": "plugin",
+  "directory": "plugins/example",
+  "metadata": {
+    "displayName": {
+      "en": "Example ops helper",
+      "zh-CN": "示例运维助手"
+    },
+    "description": {
+      "en": "Adds export helpers for operations workflows.",
+      "zh-CN": "为运维流程提供导出辅助能力。"
+    },
+    "os": "windows",
+    "changeNotes": "v1.1.0：新增导出能力，无新增外连域名或文件权限",
+    "permissions": { "tools": [], "outboundHosts": [], "dataAccess": [] }
+  }
+}
+```
+
+`package.json` 声明 npm 名、版本、与 `metadata.description.en` 一致的英文简介、许可证和 `dsh.bundle.patch`。将所声明的 patch 和运行时依赖一并放在目录内，交由工具核对归档。插件目录须符合统一资源的归档要求，包括移除包脚本与原生构建声明。插件版本取自 `package.json`，提供 `metadata.version` 时两者必须一致。技能的技术名和 frontmatter 简介须与清单一致；市场中英别名/简介走 `metadata.displayName` / `metadata.description`。插件已有 `engines.dsh` 时，它须与显式 DSH 版本范围一致。
+
+插件按实际兼容性填 `metadata.os`（`any`、`linux` 或 `windows`），技能省略。实际声明中完整填写工具名、外连主机，以及适用的 `workspace_read`、`workspace_write` 或 `user_selected_files`。保留运行所需依赖，并如实说明权限。
+
+### 提交参数与错误处理
+
+`auriga_resource_submit` 接受 `handle`、1 至 1024 字符的非空 `reason`，以及可选的 `packageId` 与 `changeNotes`。句柄在同一登录、设备和会话中有效 15 分钟。
+
+- `common.validation_failed` 时，按错误中指明的具体字段检查相对目录、种类、版本、清单中的双语标签和使用说明、别名、简介、权限和归档内容，修正后重新预检。
+- `common.unauthenticated` 时，请用户确认 Auriga 已登录，再重新预检。遇到 `common.forbidden` 时，检查当前是否为有效桌面主会话、当前身份是否仍是租户内部成员以及目标资源是否属于当前用户。
+- `common.not_found` 时，在当前会话重新预检。遇到 `common.conflict`（例如版本已存在或送审参数变化）时，递增版本号或重新预检后再提交。
+- `common.unavailable` 时，待连接恢复后使用同一组提交参数重试。遇到 `common.rate_limited` 时，等待当前预检完成或旧句柄到期。

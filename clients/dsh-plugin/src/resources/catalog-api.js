@@ -12,11 +12,12 @@ export function catalogIdentity(runtime) {
   const r = memberIdentity(runtime);
   return { tenantId: r.tenantId, ownerId: r.ownerId, hostId: r.clientId };
 }
-/** @param {{runtime:any,current:()=>any,fetchImpl?:typeof fetch,policy?:{read:()=>boolean,write:(allowed:boolean)=>void}}} options */
+/** @param {{runtime:any,current:()=>any,fetchImpl?:typeof fetch,supportsAutoInstall?:()=>boolean,policy?:{read:()=>boolean,write:(allowed:boolean)=>void}}} options */
 export function catalogApi({
   runtime,
   current,
   fetchImpl: _fetchImpl,
+  supportsAutoInstall,
   policy,
 }) {
   const who = catalogIdentity(runtime),
@@ -168,6 +169,26 @@ export function catalogApi({
     who,
     check,
     request,
+    /** @param {any} body */
+    requestDesktopPlan: (body) =>
+      request(base + '/member/desktop-plan', {
+        body: {
+          ...body,
+          supportsAutoInstall: supportsAutoInstall?.() === true,
+        },
+      }),
+    /** @param {any[]} items @param {()=>void} checkCurrent */
+    async reportDesktopResults(items, checkCurrent) {
+      const runId = randomUUID();
+      for (let i = 0; i < items.length; i += 200) {
+        checkCurrent();
+        const { value } = await request(base + '/member/desktop-results', {
+          body: { clientId: who.hostId, runId, items: items.slice(i, i + 200) },
+          checkCurrent,
+        });
+        if (value?.accepted !== true) refuse('common.validation_failed');
+      }
+    },
     personalPluginsAllowed: () => allowPersonalPlugins,
     policyCacheUnavailable: () => policyCacheUnavailable,
     async list() {
@@ -223,8 +244,8 @@ export function catalogApi({
       }
       refuse('common.validation_failed');
     },
-    /** @param {any} selection @param {number} revision @param {string} key */
-    async select(selection, revision, key) {
+    /** @param {any} selection @param {number} revision @param {string} key @param {string} [desktopPlanId] */
+    async select(selection, revision, key, desktopPlanId) {
       requireSchema('UnifiedSelection', selection);
       if (
         selection.identity.tenantId !== who.tenantId ||
@@ -232,7 +253,11 @@ export function catalogApi({
       )
         refuse('common.forbidden');
       const result = await request(base + '/member/installations', {
-        body: { clientId: who.hostId, selection },
+        body: {
+          clientId: who.hostId,
+          selection,
+          ...(desktopPlanId && { desktopPlanId }),
+        },
         etag: '"' + revision + '"',
         key,
       });
@@ -254,7 +279,7 @@ export function catalogApi({
       return row;
     },
     /** @param {any} row */
-    async download(row) {
+    async downloadTicket(row) {
       requireSchema('UnifiedInstallation', row);
       const selected = row.resource;
       const body = {
@@ -343,6 +368,11 @@ export function catalogApi({
       )
         refuse('resource.signature_invalid');
       if (renew) row.resource = expected;
+      return ticket;
+    },
+    /** @param {any} row */
+    async download(row) {
+      const ticket = await this.downloadTicket(row);
       const ref = ticket.resource,
         id = ref.identity;
       if (

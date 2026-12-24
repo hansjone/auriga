@@ -146,6 +146,31 @@ class UacOrgPolicyPostgresTest {
   }
 
   @Test
+  void memberSearchMatchesVerifiedEmployeeExactlyEvenAfterRename() {
+    UUID account = UuidV7.next();
+    store.tenant(
+        tenant,
+        () -> {
+          assertTrue(policy.provisionVerifiedMember(provider, "001Ab", account, "Test member"));
+          store
+              .jdbc()
+              .update(
+                  "UPDATE member SET display_name='Renamed' WHERE tenant_id=? AND id=?",
+                  tenant,
+                  account);
+          var found = org.listMembers(" 001Ab ", "active", "member", null, 20, null);
+          assertEquals(1, found.path("total").asInt());
+          assertEquals(account.toString(), found.path("items").path(0).path("id").asString());
+          for (String other : List.of("1Ab", "001ab", "001A_", "001%")) {
+            assertTrue(org.listMembers(other, null, null, null, 20, null).path("items").isEmpty());
+          }
+          assertTrue(
+              org.listMembers("001Ab", "disabled", null, null, 20, null).path("items").isEmpty());
+          return null;
+        });
+  }
+
+  @Test
   void verifiedSelfProvisioningDoesNotReuseAnAccountOrRestoreInactiveBindings() {
     UUID candidate = UuidV7.next();
     store.tenant(
