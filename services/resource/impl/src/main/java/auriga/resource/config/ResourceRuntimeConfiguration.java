@@ -40,6 +40,7 @@ import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandl
   auriga.resource.web.DesktopController.class,
   ResourceController.class,
   auriga.resource.web.CatalogController.class,
+  auriga.resource.web.CatalogInstallController.class,
   auriga.resource.web.CatalogDeliveryController.class,
   ResourceMetadataController.class,
   ResourceAdministrationController.class,

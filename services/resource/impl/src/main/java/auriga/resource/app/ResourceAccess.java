@@ -51,7 +51,51 @@ public final class ResourceAccess {
   }
 
   public record Reader(
-      UUID tenant, UUID account, boolean external, Set<UUID> groups, boolean personalPlugins) {}
+      UUID tenant,
+      UUID account,
+      boolean external,
+      Set<UUID> groups,
+      boolean personalPlugins,
+      boolean desktop) {
+    public Reader(
+        UUID tenant, UUID account, boolean external, Set<UUID> groups, boolean personalPlugins) {
+      this(tenant, account, external, groups, personalPlugins, false);
+    }
+
+    Reader asDesktop() {
+      return new Reader(tenant, account, external, groups, personalPlugins, true);
+    }
+  }
+
+  public Reader desktopTarget(UUID tenant, UUID account) {
+    return target(tenant, account).asDesktop();
+  }
+
+  // A connected desktop can discover published descriptions but cannot acquire package content
+  // without the ordinary live resource permission, device scope and package-level authorization.
+  Reader marketViewer(AurigaPrincipal principal) {
+    if (principal == null
+        || principal.type() != PrincipalType.DEVICE
+        || principal.context() != auriga.common.security.TokenContext.DEVICE
+        || principal.deviceId() == null
+        || !principal.tenantId().equals(TenantContext.require())
+        || !devices.desktopSessionActive(
+            principal.tenantId(), principal.subject(), principal.deviceId()))
+      throw new AurigaException(CommonErrors.FORBIDDEN);
+    UUID tenant = principal.tenantId();
+    UUID account = UUID.fromString(principal.subject());
+    var m = member(tenant, account);
+    if (!m.getTenantId().equals(tenant.toString())
+        || !m.getAccountId().equals(account.toString())
+        || m.getStatus() != MemberStatus.MEMBER_STATUS_ACTIVE
+        || !Set.of(MemberType.MEMBER_TYPE_MEMBER, MemberType.MEMBER_TYPE_EXTERNAL)
+            .contains(m.getMemberType())) throw new AurigaException(CommonErrors.FORBIDDEN);
+    if (!principal.hasPermission(READ)
+        || !devices.allowed(tenant, principal.subject(), principal.deviceId(), READ))
+      return new Reader(
+          tenant, account, m.getMemberType() == MemberType.MEMBER_TYPE_EXTERNAL, Set.of(), false);
+    return member(principal);
+  }
 
   public Reader resolve(AurigaPrincipal principal) {
     return resolve(principal, READ);
@@ -77,7 +121,8 @@ public final class ResourceAccess {
             && (principal.context() == auriga.common.security.TokenContext.PORTAL
                 || principal.context() == auriga.common.security.TokenContext.ADMIN);
     if (!device && !user) throw new AurigaException(CommonErrors.FORBIDDEN);
-    return resolve(principal, READ);
+    var reader = resolve(principal, READ);
+    return device ? reader.asDesktop() : reader;
   }
 
   public Reader administrator(AurigaPrincipal principal, String permission) {

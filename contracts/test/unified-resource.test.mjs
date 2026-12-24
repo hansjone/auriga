@@ -533,6 +533,19 @@ test('versioned Unified mutations require If-Match and advertise success ETags',
         ),
         operation.operationId,
       );
+      if (
+        path === '/api/resource/v1/catalog/packages/{packageId}/install-requests' &&
+        method === 'post'
+      ) {
+        assert.equal(operation.operationId, 'UnifiedRequestCatalogInstallAccess');
+        assert.equal(operation['x-permission'], 'resource.packages.read');
+        assert.deepEqual(
+          spec.components.schemas.CatalogInstallRequestInput.required,
+          ['reason'],
+        );
+        assert(operation.responses['200'].headers.ETag);
+        continue;
+      }
       if (path === memberPreferencePath && method === 'post') {
         assert.equal(operation.operationId, 'UnifiedSetPluginStar');
         assert.equal(operation['x-permission'], 'resource.packages.read');
@@ -563,6 +576,10 @@ test('assignment management requires permission and recent step-up on every rout
     paths[collection].post,
     paths[detail].get,
     paths[detail].delete,
+    paths['/api/resource/v1/admin/catalog/packages/{packageId}/install-policy'].get,
+    paths['/api/resource/v1/admin/catalog/packages/{packageId}/install-policy'].put,
+    paths['/api/resource/v1/admin/catalog/install-requests'].get,
+    paths['/api/resource/v1/admin/catalog/install-requests/{requestId}/decisions'].post,
   ]) {
     assert.equal(op['x-permission'], 'resource.distributions.manage');
     assert.equal(op['x-step-up-max-age-seconds'], 600);
