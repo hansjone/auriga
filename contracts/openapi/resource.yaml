@@ -19946,6 +19946,9 @@
           "versionId": {
             "type": "string",
             "format": "uuid"
+          },
+          "version": {
+            "type": "string"
           }
         },
         "required": [

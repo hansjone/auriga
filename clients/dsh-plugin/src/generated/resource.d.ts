@@ -2673,6 +2673,7 @@ export interface components {
       expiresAt?: string;
       /** Format: uuid */
       versionId?: string;
+      version?: string;
     };
     CatalogInstallRequestPage: {
       items: components['schemas']['CatalogInstallRequest'][];

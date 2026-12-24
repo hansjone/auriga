@@ -276,7 +276,8 @@ onBeforeUnmount(() => {
                     '/packages/' +
                     encodeURIComponent(row.packageId)
                   "
-                  >{{ row.packageName }}</RouterLink
+                  >{{ row.packageName
+                  }}{{ row.version ? ' · ' + row.version : '' }}</RouterLink
                 >
                 <small
                   >{{ t(row.kind) }} ·
@@ -384,7 +385,8 @@ onBeforeUnmount(() => {
             {{ target.displayName }} · {{ target.accountId }}<br />{{
               target.packageName
             }}
-            · {{ target.packageId }}
+            <strong v-if="target.version"> · {{ target.version }}</strong> ·
+            {{ target.packageId }}
           </div>
           <div class="reason">{{ target.reason }}</div>
           <p v-if="decision === 'revoke'">{{ t('installRevokeHint') }}</p>

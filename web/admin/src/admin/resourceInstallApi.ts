@@ -26,6 +26,8 @@ export interface InstallRequest {
   id: string;
   packageId: string;
   packageName: string;
+  versionId?: string;
+  version?: string;
   kind: CatalogKind;
   accountId: string;
   displayName: string;

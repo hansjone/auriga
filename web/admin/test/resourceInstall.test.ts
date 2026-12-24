@@ -21,6 +21,7 @@ const request = {
   id: 'r/1',
   packageId: 'p1',
   packageName: 'Sample',
+  version: '1.8.2',
   kind: 'plugin',
   accountId: 'alice',
   displayName: 'Alice',
@@ -201,6 +202,7 @@ it('filters and paginates requests, suppresses self review and only revokes appr
     .spyOn(apiClient, 'request')
     .mockResolvedValue({ ...request, status: 'revoked' });
   await open();
+  expect(view.text()).toContain('Sample · 1.8.2');
   expect(button('批准')).toBeUndefined();
   expect(button('驳回')).toBeUndefined();
   await view.get('select').setValue('approved');
