@@ -315,10 +315,14 @@ public final class OrgService {
             args.add(memberType);
           }
           if (q != null && !q.isBlank()) {
-            sql.append(" AND (display_name ILIKE ? OR email ILIKE ?)");
+            sql.append(
+                " AND (display_name ILIKE ? OR email ILIKE ? OR EXISTS ("
+                    + "SELECT 1 FROM uac_employee_binding b WHERE b.tenant_id=member.tenant_id"
+                    + " AND b.account_id=member.id AND b.employee=?))");
             String like = "%" + q.trim() + "%";
             args.add(like);
             args.add(like);
+            args.add(q.strip());
           }
           if (groupId != null) {
             sql.append(
