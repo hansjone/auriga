@@ -1646,9 +1646,17 @@ it.each(['skill', 'plugin'] as const)(
   },
 );
 
-it.each([true, false])(
-  'merges local and platform rows only with host native identity (%s)',
-  async (linked) => {
+it.each([
+  [false, 'a'.repeat(64), 'a'.repeat(64)],
+  [true, undefined, undefined],
+  [true, undefined, 'a'.repeat(64)],
+  [true, 'a'.repeat(64), undefined],
+  [true, '', ''],
+  [true, 'invalid', 'invalid'],
+  [true, 'z'.repeat(64), 'z'.repeat(64)],
+] as const)(
+  'keeps plugin rows separate without a host identity and two valid fingerprints (%s, %s, %s)',
+  async (linked, platformSource, localSource) => {
     const f = fixture('plugin');
     const name = f.pack.name;
     const w = await render(
@@ -1660,6 +1668,7 @@ it.each([true, false])(
             items: [
               {
                 ...f.row,
+                nativeSourceId: platformSource,
                 ...(linked ? { nativeResourceId: 'plugin:' + name } : {}),
               },
             ],
@@ -1668,6 +1677,7 @@ it.each([true, false])(
               {
                 id: 'plugin:' + name,
                 name,
+                nativeSourceId: localSource,
                 kind: 'plugin',
                 state: 'installed',
                 version: '1.3.0',
@@ -1680,7 +1690,7 @@ it.each([true, false])(
     );
     await click(w, 'My resources');
     await click(w, 'Plugins');
-    expect(w.findAll('.cards .resource-card')).toHaveLength(linked ? 1 : 2);
+    expect(w.findAll('.cards .resource-card')).toHaveLength(2);
     expect(w.text()).toContain('1.3.0');
   },
 );
@@ -1731,14 +1741,84 @@ it.each([true, false])(
     expect(w.findAll('.cards .resource-card')).toHaveLength(same ? 1 : 2);
     await click(w, 'Uninstall');
     expect(w.text()).toContain('Confirm uninstall');
-    source = 'c'.repeat(64);
-    await click(w, 'Refresh');
-    expect(w.text()).not.toContain('Confirm uninstall');
+    const original = source;
+    for (const current of ['c'.repeat(64), original]) {
+      source = current;
+      await click(w, 'Refresh');
+      expect(w.text()).not.toContain('Confirm uninstall');
+    }
     expect(
       w.findAll('button').filter((b) => b.text() === 'Uninstall'),
     ).toHaveLength(1);
   },
 );
+
+it('forgets uninstall confirmation after native observation loss and recovery', async () => {
+  const f = fixture('plugin');
+  const name = '@example/npm-original';
+  let mode = 'available';
+  const removeBundle = vi.fn();
+  const w = await render(
+    'plugin',
+    async (path, init) => {
+      if (
+        path === 'catalog/installations' ||
+        path === 'catalog/local-inventory'
+      )
+        return json({
+          identity: desktopOwner,
+          items: [],
+          localInventory: {
+            ...availableInventory,
+            plugins: mode === 'missing' ? 'unknown' : 'available',
+          },
+          localResources:
+            mode === 'missing'
+              ? []
+              : [
+                  {
+                    id: 'plugin:' + name,
+                    name,
+                    kind: 'plugin',
+                    state: 'installed',
+                    enabled: true,
+                    version: '1.0.0',
+                    nativeSourceId:
+                      mode === 'unidentified' ? undefined : 'a'.repeat(64),
+                  },
+                ],
+          unknownPlugins: mode === 'ambiguous' ? [name] : [],
+        });
+      return f.fetch(path, init);
+    },
+    {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+      nativePluginManager: {
+        inspect: async () => null,
+        setBundleEnabled: vi.fn(),
+        setPluginEnabled: vi.fn(),
+        removeBundle,
+      },
+    },
+  );
+  await click(w, 'My resources');
+  await click(w, 'Plugins');
+  for (const loss of ['missing', 'unidentified', 'ambiguous']) {
+    await click(w, 'Uninstall');
+    expect(w.text()).toContain('Confirm uninstall');
+    mode = loss;
+    await click(w, 'Refresh');
+    expect(w.text()).toContain(name);
+    expect(w.text()).not.toContain('Confirm uninstall');
+    expect(w.text()).not.toContain('Uninstall');
+    if (loss !== 'unidentified') expect(w.text()).not.toContain('Disable');
+    mode = 'available';
+    await click(w, 'Refresh');
+    expect(w.text()).not.toContain('Confirm uninstall');
+    expect(w.text()).toContain('Uninstall');
+  }
+  expect(removeBundle).not.toHaveBeenCalled();
+});
 
 it('publishes independent local inventory while market and cloud ledger both hang', async () => {
   const w = await render(

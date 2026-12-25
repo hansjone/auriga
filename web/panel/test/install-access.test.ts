@@ -1247,19 +1247,23 @@ it('retains local controls without fetching restricted metadata in My resources'
   const item = pack(4, 'restricted');
   const { details } = await open([item], {
     inventory: {
+      localInventory: { plugins: 'available', skills: 'available' },
       items: [
         {
           resource: {
             identity: ready(4).identity,
+            envelope: { statement: { name: item.name } },
             installationMode: 'required',
           },
           state: 'applied',
           nativeResourceId: 'plugin:@example/native',
+          nativeSourceId: 'e'.repeat(64),
         },
       ],
       localResources: [
         {
           id: 'plugin:@example/native',
+          nativeSourceId: 'e'.repeat(64),
           name: '@example/native',
           state: 'installed',
           kind: 'plugin',
@@ -1283,6 +1287,7 @@ it('retains local controls without fetching restricted metadata in My resources'
     await flushPromises();
   };
   await button('我的资源');
+  expect(w.findAll('.cards .resource-card')).toHaveLength(1);
   await button('停用');
   await button('卸载');
   await button('确认卸载');

@@ -22,7 +22,6 @@ export function inventoryComplete(snapshot) {
 export function inventoryReader(load, now = Date.now, cacheable = () => true) {
   /** @type {Promise<T> | undefined} */ let pending;
   /** @type {T | undefined} */ let value;
-  /** @type {T | undefined} */ let stale;
   let expires = 0;
   /** @param {boolean} refresh */
   const start = (refresh) => {
@@ -30,7 +29,7 @@ export function inventoryReader(load, now = Date.now, cacheable = () => true) {
       .then(() => load(refresh))
       .then((snapshot) => {
         if (pending === read && cacheable(snapshot)) {
-          value = stale = snapshot;
+          value = snapshot;
           expires = now() + inventoryTtl;
         }
         return snapshot;
@@ -42,19 +41,15 @@ export function inventoryReader(load, now = Date.now, cacheable = () => true) {
     return read;
   };
   return {
-    /** @param {boolean} [refresh] @param {{staleWhileRevalidate?:boolean}} [options] */
-    read(refresh = false, options = {}) {
+    /** @param {boolean} [refresh] */
+    read(refresh = false) {
       if (!refresh && value && now() < expires) return Promise.resolve(value);
-      if (!refresh && options.staleWhileRevalidate && stale) {
-        if (!pending) void start(false).catch(() => {});
-        return Promise.resolve(stale);
-      }
       if (pending) return pending;
       value = undefined;
       return start(refresh);
     },
     invalidate() {
-      value = stale = pending = undefined;
+      value = pending = undefined;
       expires = 0;
     },
   };
@@ -86,14 +81,12 @@ export async function localInventory(options) {
       if (typeof row?.name !== 'string') throw new Error('invalid inventory');
       const item = project(row, 'plugin');
       const actual = plugins.value.lookup?.(row.name, true);
-      if (
-        actual?.owned &&
-        actual.source &&
-        actual.sourceId &&
-        !actual.development
-      ) {
+      // The opaque identity also distinguishes independent installs and links.
+      // Only an owned market tarball can supply evidence for a market receipt.
+      if (actual?.installed === true && actual.sourceId) {
         item.nativeSourceId = actual.sourceId;
-        pluginEvidence.set(item, actual);
+        if (actual.owned && actual.source && !actual.development)
+          pluginEvidence.set(item, actual);
       }
       localResources.push(item);
     }
