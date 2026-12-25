@@ -882,11 +882,15 @@ async function verify() {
   }
 }
 watch(
-  () => [props.phase, kind.value],
+  () => [props.phase, kind.value, router?.currentRoute.value.query.state],
   () => {
     ++upgradeEpoch;
     upgradeTarget.value = undefined;
     resetFilters();
+    const state = router?.currentRoute.value.query.state;
+    if (typeof state === 'string' && statusOptions.value.includes(state)) {
+      statusFilter.value = applied.value.state = state;
+    }
     cursor.value = undefined;
     history.value = [];
     void load();

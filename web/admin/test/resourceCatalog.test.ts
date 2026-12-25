@@ -1023,3 +1023,27 @@ it('finds a plugin by latest version from a later directory page', async () => {
   expect(view.text()).toContain('late-plugin');
   expect(view.text()).not.toContain('other');
 });
+
+it('opens the dashboard review filter and ignores unsupported states', async () => {
+  const view = setup();
+  const router = view.vm.$.appContext.config.globalProperties.$router;
+  await flushPromises();
+  vi.mocked(api.reviews).mockResolvedValue({
+    items: [
+      r,
+      {
+        ...r,
+        reviewId: 'other',
+        version: { ...v, state: 'approved' },
+        status: 'approved',
+      },
+    ],
+  });
+  await router.push('/resources/skills/review?state=pending_review');
+  await flushPromises();
+  expect(api.reviews).toHaveBeenLastCalledWith(undefined, 'skill', 200);
+  expect(view.findAll('[data-testid="catalog-review"]')).toHaveLength(1);
+  await router.push('/resources/skills/review?state=invalid');
+  await flushPromises();
+  expect(view.findAll('[data-testid="catalog-review"]')).toHaveLength(2);
+});
