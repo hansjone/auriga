@@ -903,6 +903,7 @@ it('batches desktop plugins, blocks unusable targets and installs only the plann
 
 it.each([
   ['required', 'ready', '自动安装并启用'],
+  ['required', 'no_downgrade', '自动安装并启用'],
   ['default', 'ready', '默认安装'],
   ['default', 'opted_out', '已停止自动安装'],
   ['optional', 'ready', ''],
@@ -914,7 +915,7 @@ it.each([
     });
     expect(w.get(card(4)).text()).not.toMatch(/默认安装|自动安装|停用或卸载/);
     expect(w.get(card(4)).text().includes('必装')).toBe(
-      installationMode === 'required' && status === 'ready',
+      installationMode === 'required',
     );
     await click(card(4) + ' .resource-card-detail-btn');
     const overview = w.get('.resource-detail-layout').text();

@@ -3756,6 +3756,45 @@ class CatalogWorkflowTest {
         });
   }
 
+  private void checkLocalRunResults(
+      DesktopAssignments desktop,
+      AurigaPrincipal user,
+      ObjectNode batch,
+      java.util.function.Supplier<JsonNode> observed) {
+    var local = batch.deepCopy();
+    var item = (ObjectNode) local.path("items").get(0);
+    var before = observed.get();
+    for (String status : List.of("local_development", "local_newer")) {
+      local.put("runId", UUID.randomUUID().toString());
+      item.put("status", status).remove("enabled");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      item.put("enabled", "false");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      boolean enabled = status.equals("local_newer");
+      item.put("enabled", enabled).remove("version");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      item.put("version", "not-a-version");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      var version = enabled ? "3.0.0" : "0.9.0-dev.2";
+      item.put("version", version);
+      desktop.results(user, local, key(), "\"0\"");
+      var device = observed.get();
+      var last = device.path("lastRun");
+      assertEquals(status, last.path("status").asString());
+      assertEquals(version, last.path("version").asString());
+      assertTrue(last.path("enabled").isBoolean());
+      assertEquals(enabled, last.path("enabled").asBoolean());
+      for (String field : List.of("status", "targetVersion", "state", "version", "updatedAt"))
+        assertEquals(before.path(field), device.path(field));
+    }
+    item.put("status", "applied");
+    assertError(CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+  }
+
   @Test
   void desktopUpgradeFailurePreservesObservationAndFirstRequestUsesCompatibleRelease()
       throws Exception {
@@ -3875,13 +3914,41 @@ class CatalogWorkflowTest {
               .put("packageId", first.pkg.toString())
               .put("status", "failed")
               .put("version", "2.0.0");
+          checkLocalRunResults(desktop, user, batch, observed);
           desktop.results(user, batch, key(), "\"0\"");
           var after = observed.get();
+          assertFalse(after.path("lastRun").has("enabled"));
           assertEquals("failed", after.path("lastRun").path("status").asString());
           assertEquals("2.0.0", after.path("lastRun").path("version").asString());
           assertEquals("applied", after.path("state").asString());
           assertEquals("1.0.0", after.path("version").asString());
           assertEquals(original.path("updatedAt"), after.path("updatedAt"));
+          env.put("dshVersion", "1.8.0");
+          var sibling = upload(false, "plugin");
+          approvePublish(sibling);
+          var parallel =
+              desktop.create(
+                  admin, rule.deepCopy().put("packageId", sibling.pkg.toString()), key(), "\"0\"");
+          var legacyItems = desktop.plan(user, env, key(), "\"0\"").path("items");
+          assertEquals(2, legacyItems.size());
+          for (var item : legacyItems) {
+            if (item.path("packageId").asString().equals(first.pkg.toString())) {
+              assertEquals("conflict", item.path("status").asString());
+              assertFalse(item.has("identity") || item.has("planId"));
+            } else {
+              assertEquals("ready", item.path("status").asString());
+              assertTrue(item.has("planId"));
+            }
+          }
+          desktop.remove(admin, uuid(parallel, "id"), key(), "\"1\"");
+          env.put("supportsNoDowngrade", true);
+          var older = plan.get();
+          assertEquals("no_downgrade", older.path("status").asString());
+          assertFalse(older.has("planId"));
+          assertEquals(
+              first.version.toString(), older.path("identity").path("versionId").asString());
+          assertEquals("1.0.0", observed.get().path("targetVersion").asString());
+          env.put("dshVersion", "2.0.0");
           desktop.remove(admin, uuid(created, "id"), key(), "\"1\"");
           var acl = catalog.installAccess();
           var restricted =

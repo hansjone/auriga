@@ -419,8 +419,15 @@ public final class DesktopAssignments {
         && number(v, "release_sequence") <= old.sequence()) return item.put("status", "conflict");
     var prev = doc.path("resource");
     var seq = number(v, "release_sequence");
-    if (seq < prev.path("releaseSequence").asLong(0)) return item.put("status", "conflict");
     var identity = delivery.identity(r, v);
+    // The authorized target is for comparison only. Never issue an installation
+    // plan or relax the signed release sequence when a rule points backwards.
+    if (seq < prev.path("releaseSequence").asLong(0)) {
+      // Older clients validate the entire batch against a closed status enum.
+      if (!env.path("supportsNoDowngrade").asBoolean(false)) return item.put("status", "conflict");
+      item.set("identity", identity);
+      return item.put("status", "no_downgrade").put("releaseSequence", seq);
+    }
     item.put("status", "ready").put("releaseSequence", seq);
     item.set("identity", identity);
     if (persist)
@@ -497,8 +504,13 @@ public final class DesktopAssignments {
     access.requireDesktop(actor, c);
     ResourceOperations.match(etag, 0);
     var batch = new TreeMap<UUID, JsonNode>();
-    for (var item : body.path("items"))
+    for (var item : body.path("items")) {
+      if (Set.of("local_development", "local_newer").contains(item.path("status").asString())) {
+        if (!item.path("enabled").isBoolean() || !ResourceSemver.valid(text(item, "version", 128)))
+          throw invalid();
+      } else if (item.has("enabled")) throw invalid();
       if (batch.put(uuid(item, "packageId"), item) != null) throw invalid();
+    }
     return catalog.mutate(
         actor,
         ResourceAccess.READ,
@@ -521,12 +533,22 @@ public final class DesktopAssignments {
             if (!current.containsKey(p) || policy(current.get(p)).mode().equals("optional"))
               continue;
             var item = entry.getValue();
+            // Older platforms understand skipped and leave new columns untouched.
+            // Bind extra observations to their run so rollback writes cannot revive them.
+            var local =
+                item.has("enabled")
+                    ? JSON.createObjectNode()
+                        .put("runId", run.toString())
+                        .put("status", item.path("status").asString())
+                        .put("enabled", item.path("enabled").asBoolean())
+                        .toString()
+                    : null;
             db.update(
                 """
-            INSERT INTO resource.catalog_desktop_result AS prev(tenant_id,owner_id,client_id,package_id,run_id,status,version,reported_at)
-            VALUES(:tenant,:owner,:c,:p,:run,:status,:version,:now)
+            INSERT INTO resource.catalog_desktop_result AS prev(tenant_id,owner_id,client_id,package_id,run_id,status,version,local_result,reported_at)
+            VALUES(:tenant,:owner,:c,:p,:run,:status,:version,CAST(:local AS jsonb),:now)
             ON CONFLICT(tenant_id,owner_id,client_id,package_id) DO UPDATE
-            SET run_id=excluded.run_id,status=excluded.status,version=excluded.version,reported_at=excluded.reported_at
+            SET run_id=excluded.run_id,status=excluded.status,version=excluded.version,local_result=excluded.local_result,reported_at=excluded.reported_at
             WHERE prev.run_id<>excluded.run_id AND prev.reported_at<=excluded.reported_at
             """,
                 db.args(
@@ -539,9 +561,11 @@ public final class DesktopAssignments {
                     "run",
                     run,
                     "status",
-                    item.path("status").asString(),
+                    local == null ? item.path("status").asString() : "skipped",
                     "version",
                     item.has("version") ? item.path("version").asString() : null,
+                    "local",
+                    local,
                     "now",
                     now));
           }
@@ -673,7 +697,7 @@ public final class DesktopAssignments {
             for (var device :
                 db.rows(
                     """
-                    SELECT dev.*,res.run_id,res.status,res.version,res.reported_at
+                    SELECT dev.*,res.run_id,res.status,res.version,res.local_result,res.reported_at
                     FROM resource.catalog_desktop_device dev LEFT JOIN resource.catalog_desktop_result res
                       ON res.tenant_id=dev.tenant_id AND res.owner_id=dev.owner_id AND res.client_id=dev.client_id AND res.package_id=:p
                     WHERE dev.tenant_id=:tenant AND dev.owner_id=:owner ORDER BY dev.client_id
@@ -707,6 +731,12 @@ public final class DesktopAssignments {
                             ((Timestamp) device.get("reported_at")).toInstant().toString());
                 if (device.get("version") != null)
                   last.put("version", device.get("version").toString());
+                var local = json(device, "local_result");
+                if (last.path("status").asString().equals("skipped")
+                    && last.path("runId").equals(local.path("runId"))) {
+                  last.put("status", local.path("status").asString());
+                  last.put("enabled", local.path("enabled").asBoolean());
+                }
               }
               if (prior.get("desktop_observation") != null
                   && prior.get("desktop_reported_at") != null) {

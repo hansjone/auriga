@@ -453,6 +453,63 @@ it('keeps the last automatic run independent of manual changes and missing repor
   expect(skipped.text()).not.toMatch(/2\.0|3\.0/);
 });
 
+it.each(['zh-CN', 'en'] as const)(
+  'shows local versions and enablement separately from market state in %s',
+  async (locale) => {
+    const { view, click, request, list } = await setup(access, locale);
+    const reportedAt = '2026-01-02T12:00:00Z';
+    list.mockResolvedValueOnce({ items: members.slice(0, 1) as never });
+    request.mockResolvedValueOnce({
+      items: [
+        {
+          memberId: '0',
+          status: 'allowed',
+          devices: [
+            {
+              status: 'local_development',
+              version: '0.9.0-dev',
+              enabled: false,
+            },
+            { status: 'local_newer', version: '3.0.0', enabled: true },
+          ].map((run) => ({
+            clientId: run.status,
+            lastSeenAt: reportedAt,
+            status: run.status === 'local_newer' ? 'no_downgrade' : 'ready',
+            targetVersion: '2.0.0',
+            state: 'applied',
+            version: '1.0.0',
+            updatedAt: reportedAt,
+            lastRun: { ...run, runId: 'run-' + run.status, reportedAt },
+          })),
+        },
+      ],
+    });
+    await click('desktop-status');
+    const runs = view
+      .findAll('[data-testid="last-run"] dd')
+      .map((r) => r.text().replace(/\s+/g, ' '));
+    expect(runs[0]).toContain(
+      locale === 'en'
+        ? 'Local development build 0.9.0-dev · Disabled'
+        : '本地开发版 0.9.0-dev · 已停用',
+    );
+    expect(view.text()).toContain(
+      locale === 'en'
+        ? 'Automatic downgrade blocked'
+        : '保留本地版本，不自动降级',
+    );
+    expect(runs[1]).toContain(
+      locale === 'en'
+        ? 'Newer installed marketplace version 3.0.0 · Enabled'
+        : '本地市场版本较高 3.0.0 · 已启用',
+    );
+    for (const state of view.findAll('[data-testid="last-known"] dd')) {
+      expect(state.text()).toContain('1.0.0');
+      expect(state.text()).not.toMatch(/0\.9\.0-dev|3\.0\.0/);
+    }
+  },
+);
+
 it('translates all automatic outcomes without treating past conflicts as current ones', async () => {
   const { view, start, click, el, request, list } = await setup(access, 'en');
   await start();

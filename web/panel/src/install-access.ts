@@ -101,9 +101,14 @@ export function applyDesktopPlan(packages: SkillPackage[], items: unknown) {
     const usable =
       valid &&
       plan.approvalVersionId === undefined &&
-      ['ready', 'incompatible', 'conflict', 'blocked', 'opted_out'].includes(
-        plan.status,
-      ) &&
+      [
+        'ready',
+        'incompatible',
+        'conflict',
+        'blocked',
+        'opted_out',
+        'no_downgrade',
+      ].includes(plan.status) &&
       (plan.status !== 'ready' ||
         (target?.packageId === pack.id &&
           target.kind === pack.kind &&

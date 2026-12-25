@@ -93,6 +93,7 @@ test('manual plan supplies only trusted runtime inputs, refuses extra packages a
     requestDesktopPlan: async (body) => {
       assert.equal(body.clientId, f.who.clientId);
       assert.equal(body.nodeVersion, process.versions.node);
+      assert.equal(body.supportsNoDowngrade, true);
       assert.equal(body.dshVersion, '0.3.0-rc.3');
       assert.deepEqual(body.packageIds, [id]);
       return { value: { items: [item] } };
@@ -1014,4 +1015,104 @@ test('real desktop IPC correlates a single claim and ignores stale replies', asy
     deviceId: who.clientId,
   });
   assert.deepEqual(received[1], { ran: true });
+});
+
+test('required directory links report only local version and switch, with no writes even after a market install', async (t) => {
+  const old = nativeFixture(t);
+  await old.run();
+  for (const [version, enabled] of [
+    ['0.1.0', true],
+    ['3.0.0', false],
+    [old.installed().version, true],
+  ]) {
+    const linked = nativeFixture(t, 'required', {
+      home: old.f.home,
+      installed: {
+        ...old.installed(),
+        source: 'link:' + old.f.home,
+        version,
+        enabled,
+      },
+    });
+    linked.f.setRow({ ...linked.f.getRow(), state: 'removed' });
+    await linked.run();
+    const inventory = await linked.refresh();
+    assert.equal(linked.f.getRow().state, 'removed');
+    assert.equal(JSON.stringify(inventory).includes(old.f.home), false);
+    assert.equal(inventory.items[0].pluginObservation?.development, undefined);
+
+    assert.deepEqual(linked.writes, []);
+    assert.deepEqual(linked.selections, []);
+    assert.deepEqual(linked.reports[0].items, [
+      {
+        packageId: linked.f.packageId,
+        status: 'local_development',
+        version,
+        enabled,
+      },
+    ]);
+  }
+  for (const source of ['link:relative', 'file:' + old.f.home, 'npm:other']) {
+    const other = nativeFixture(t, 'required', {
+      installed: { ...old.installed(), source },
+    });
+    await other.run();
+    assert.equal(other.reports[0].items[0].status, 'unknown');
+    assert.deepEqual(other.writes, []);
+  }
+});
+
+test('newer verified market install is reported without downgrading, enabling or acknowledging an older target', async (t) => {
+  const old = nativeFixture(t, 'required', {
+    version: '2.0.0',
+    releaseSequence: 5,
+  });
+  await old.run();
+  for (const enabled of [true, false]) {
+    const next = nativeFixture(t, 'required', {
+      home: old.f.home,
+      installed: { ...old.installed(), enabled },
+      version: '1.0.0',
+      versionId: randomUUID(),
+      releaseSequence: 4,
+    });
+    await next.run();
+    assert.deepEqual(next.writes, []);
+    assert.deepEqual(next.selections, []);
+    assert.deepEqual(next.reports[0].items, [
+      {
+        packageId: next.f.packageId,
+        status: 'local_newer',
+        version: '2.0.0',
+        enabled,
+      },
+    ]);
+  }
+});
+
+test('sequence rollback comparison cannot install a missing plugin or mutate an existing one', async (t) => {
+  const current = nativeFixture(t, 'required', {
+    version: '2.0.0',
+    releaseSequence: 4,
+  });
+  await current.run();
+  for (const installed of [current.installed(), undefined]) {
+    const next = nativeFixture(t, 'required', {
+      home: current.f.home,
+      installed,
+      version: '1.0.0',
+      versionId: randomUUID(),
+      releaseSequence: 3,
+    });
+    const plan = next.plan();
+    plan.items[0].status = 'no_downgrade';
+    delete plan.items[0].planId;
+    await next.run(() => plan);
+    assert.deepEqual(next.writes, []);
+    assert.deepEqual(next.selections, []);
+    assert.equal(
+      next.reports[0].items[0].status,
+      installed ? 'local_newer' : 'conflict',
+    );
+  }
 });

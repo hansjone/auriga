@@ -14,7 +14,8 @@ final class DesktopCompatibility {
     }
     if (!matches(
         env.path("dshVersion").asString(),
-        manifest.path("plugin").path("dshVersionRange").asString(""))) return false;
+        manifest.path("plugin").path("dshVersionRange").asString(""),
+        true)) return false;
     for (var runtime : manifest.path("runtimes")) {
       if (!runtime.path("kind").asString().equals("node")
           || !matches(
@@ -33,11 +34,17 @@ final class DesktopCompatibility {
   }
 
   static boolean matches(String version, String range) {
+    return matches(version, range, false);
+  }
+
+  // dsh-app-boot checks engines.dsh with includePrerelease: true. Runtime
+  // checks (Node) retain normal SemVer prerelease gating.
+  private static boolean matches(String version, String range, boolean includePrerelease) {
     if (!ResourceSemver.valid(version)) return false;
     if (range.equals("*")) return true;
     for (String branch : range.split("\\|\\|", -1)) {
       boolean accepted = !branch.isBlank();
-      boolean explicit = !prerelease(version);
+      boolean explicit = includePrerelease || !prerelease(version);
       for (String term : branch.trim().split("\\s+")) {
         String v = term.replaceFirst("^(?:>=|<=|>|<|=|\\^|~)", "");
         if (!ResourceSemver.valid(v)) return false;

@@ -28,6 +28,7 @@ type UnifiedDesktopPlanInput struct {
 	NodeVersion         string   `json:"nodeVersion"`
 	PackageIds          []string `json:"packageIds,omitempty"`
 	SupportsAutoInstall *bool    `json:"supportsAutoInstall,omitempty"`
+	SupportsNoDowngrade *bool    `json:"supportsNoDowngrade,omitempty"`
 }
 
 type _UnifiedDesktopPlanInput UnifiedDesktopPlanInput
@@ -238,6 +239,38 @@ func (o *UnifiedDesktopPlanInput) SetSupportsAutoInstall(v bool) {
 	o.SupportsAutoInstall = &v
 }
 
+// GetSupportsNoDowngrade returns the SupportsNoDowngrade field value if set, zero value otherwise.
+func (o *UnifiedDesktopPlanInput) GetSupportsNoDowngrade() bool {
+	if o == nil || IsNil(o.SupportsNoDowngrade) {
+		var ret bool
+		return ret
+	}
+	return *o.SupportsNoDowngrade
+}
+
+// GetSupportsNoDowngradeOk returns a tuple with the SupportsNoDowngrade field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedDesktopPlanInput) GetSupportsNoDowngradeOk() (*bool, bool) {
+	if o == nil || IsNil(o.SupportsNoDowngrade) {
+		return nil, false
+	}
+	return o.SupportsNoDowngrade, true
+}
+
+// HasSupportsNoDowngrade returns a boolean if a field has been set.
+func (o *UnifiedDesktopPlanInput) HasSupportsNoDowngrade() bool {
+	if o != nil && !IsNil(o.SupportsNoDowngrade) {
+		return true
+	}
+
+	return false
+}
+
+// SetSupportsNoDowngrade gets a reference to the given bool and assigns it to the SupportsNoDowngrade field.
+func (o *UnifiedDesktopPlanInput) SetSupportsNoDowngrade(v bool) {
+	o.SupportsNoDowngrade = &v
+}
+
 func (o UnifiedDesktopPlanInput) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -258,6 +291,9 @@ func (o UnifiedDesktopPlanInput) ToMap() (map[string]interface{}, error) {
 	}
 	if !IsNil(o.SupportsAutoInstall) {
 		toSerialize["supportsAutoInstall"] = o.SupportsAutoInstall
+	}
+	if !IsNil(o.SupportsNoDowngrade) {
+		toSerialize["supportsNoDowngrade"] = o.SupportsNoDowngrade
 	}
 	return toSerialize, nil
 }
