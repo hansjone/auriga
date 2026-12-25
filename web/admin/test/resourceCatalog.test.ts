@@ -190,8 +190,9 @@ function setup(
   phase: 'directory' | 'review' | 'published' | 'distribution' = 'review',
   locale: 'en' | 'zh-CN' = 'zh-CN',
   memberId = 'reviewer',
+  security = false,
 ) {
-  member(memberId);
+  member(memberId, security);
   vi.spyOn(api, 'assignments').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'reviews').mockResolvedValue({ items: [r] });
   vi.spyOn(api, 'review').mockResolvedValue({ data: r, etag: '"review-tag"' });
@@ -799,7 +800,7 @@ it('continues a definitely rejected submission from the saved version details wi
       expectedDigest: v.digest,
     },
   });
-  const view = setup('directory');
+  const view = setup('directory', 'zh-CN', 'author');
   vi.mocked(api.version).mockResolvedValue({
     data: draft,
     etag: '"latest-draft"',
@@ -823,6 +824,12 @@ it('continues a definitely rejected submission from the saved version details wi
   await openDecision(view, 'submit');
   expect(view.find('[data-testid="catalog-reason"]').exists()).toBe(true);
   expect(api.upload).toHaveBeenCalledTimes(1);
+  vi.mocked(api.submit).mockResolvedValue(r);
+  await confirmDecision(view, 'Ready for review');
+  await view.get('[data-testid="confirm"]').trigger('click');
+  await flushPromises();
+  expect(view.text()).toContain('作者不能审核或发布自己的版本');
+  expect(view.find('[data-testid="catalog-approve"]').exists()).toBe(false);
 });
 it.each(['withdrawn', 'malicious'] as const)(
   'sends %s with the version ETag, including revocation after withdrawal',
@@ -852,6 +859,115 @@ it.each(['withdrawn', 'malicious'] as const)(
     );
   },
 );
+it.each(['plugin', 'skill'] as const)(
+  'resets security duty after membership refresh on an R1 %s review',
+  async (kind) => {
+    if (v.manifest.kind !== 'skill') throw new Error('Skill fixture');
+    const { skill, ...base } = v.manifest;
+    const permissions = { ...base.permissions, tools: [] };
+    const review: CatalogReview = {
+      ...r,
+      version: {
+        ...v,
+        kind,
+        manifest:
+          kind === 'plugin'
+            ? {
+                ...base,
+                kind,
+                permissions,
+                plugin: {
+                  packageName: '@example/sample',
+                  dshVersionRange: '*',
+                },
+              }
+            : { ...base, kind, permissions, skill },
+        risk: {
+          level: 'r1',
+          minimumLevel: 'r1',
+          requiredReviewers: 1,
+          requiredSecurityReviewers: 0,
+        },
+      },
+    };
+    const view = setupWorkbench('zh-CN', 'reviewer', review, true);
+    await flushPromises();
+    expect(view.text()).toContain('安全审核（服务端核资格）');
+    await selectSecurityAndCancel(view);
+
+    member();
+    const next = {
+      ...review,
+      reviewId: 'review-2',
+      version: { ...review.version, id: 'v2' },
+    };
+    vi.mocked(api.review).mockResolvedValue({ data: next, etag: '"next"' });
+    await view.setProps({ reviewId: next.reviewId });
+    await flushPromises();
+    expect(view.text()).not.toContain('安全审核（服务端核资格）');
+    expect(
+      view.findAll('.resource-progress__row strong').map((n) => n.text()),
+    ).toEqual(['0/1', '0/0']);
+    await expectGeneralDecision(view, next);
+  },
+);
+
+it('clears security duty when the catalog reloads membership and reopens review evidence', async () => {
+  const view = setup('published', 'zh-CN', 'reviewer', true);
+  // The publication row is a snapshot. The admin review supplies the current decision state.
+  vi.spyOn(api, 'published').mockResolvedValue({
+    items: [{ ...v, state: 'approved', reviewId: r.reviewId }],
+  });
+  await flushPromises();
+  await view.get('[data-testid="catalog-version"]').trigger('click');
+  await flushPromises();
+  await selectSecurityAndCancel(view);
+
+  member();
+  await view
+    .findAll('button')
+    .find((b) => b.text() === '刷新')!
+    .trigger('click');
+  await flushPromises();
+  await view.get('[data-testid="catalog-version"]').trigger('click');
+  await flushPromises();
+  await expectGeneralDecision(view, r);
+});
+
+async function selectSecurityAndCancel(view: ReturnType<typeof mount>) {
+  await openDecision(view, 'approve');
+  const role = view.get('[data-testid="catalog-role"]');
+  await role.setValue('security');
+  expect(role.element).toHaveProperty('value', 'security');
+  await view
+    .findAll('.resource-decision-form button')
+    .find((b) => b.text() === '取消')!
+    .trigger('click');
+  await flushPromises();
+  expect(view.find('[data-testid="catalog-role"]').exists()).toBe(false);
+}
+
+async function expectGeneralDecision(
+  view: ReturnType<typeof mount>,
+  review: CatalogReview,
+) {
+  const decide = vi.spyOn(api, 'decide').mockResolvedValue(review);
+  await openDecision(view, 'approve');
+  const role = view.get('[data-testid="catalog-role"]');
+  expect(role.find('option[value="security"]').exists()).toBe(false);
+  expect(role.element).toHaveProperty('value', 'general');
+  await confirmDecision(view, 'Checked');
+  await view.get('[data-testid="confirm"]').trigger('click');
+  await flushPromises();
+  expect(decide).toHaveBeenCalledTimes(1);
+  expect(decide.mock.calls[0]?.[0]).toBe(review.reviewId);
+  expect(decide.mock.calls[0]?.[1]).toMatchObject({
+    decision: 'approve',
+    role: 'general',
+    riskLevel: review.version.risk.level,
+  });
+}
+
 it('offers only general review without the security permission', async () => {
   const view = setupWorkbench();
   await flushPromises();
