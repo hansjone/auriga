@@ -2158,6 +2158,7 @@ export default {
             uniqueItems: true,
           },
           supportsAutoInstall: { type: 'boolean' },
+          supportsNoDowngrade: { type: 'boolean' },
         },
         required: ['clientId', 'os', 'arch', 'dshVersion', 'nodeVersion'],
         additionalProperties: false,

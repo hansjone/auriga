@@ -3924,6 +3924,24 @@ class CatalogWorkflowTest {
           assertEquals("1.0.0", after.path("version").asString());
           assertEquals(original.path("updatedAt"), after.path("updatedAt"));
           env.put("dshVersion", "1.8.0");
+          var sibling = upload(false, "plugin");
+          approvePublish(sibling);
+          var parallel =
+              desktop.create(
+                  admin, rule.deepCopy().put("packageId", sibling.pkg.toString()), key(), "\"0\"");
+          var legacyItems = desktop.plan(user, env, key(), "\"0\"").path("items");
+          assertEquals(2, legacyItems.size());
+          for (var item : legacyItems) {
+            if (item.path("packageId").asString().equals(first.pkg.toString())) {
+              assertEquals("conflict", item.path("status").asString());
+              assertFalse(item.has("identity") || item.has("planId"));
+            } else {
+              assertEquals("ready", item.path("status").asString());
+              assertTrue(item.has("planId"));
+            }
+          }
+          desktop.remove(admin, uuid(parallel, "id"), key(), "\"1\"");
+          env.put("supportsNoDowngrade", true);
           var older = plan.get();
           assertEquals("no_downgrade", older.path("status").asString());
           assertFalse(older.has("planId"));

@@ -93,6 +93,7 @@ test('manual plan supplies only trusted runtime inputs, refuses extra packages a
     requestDesktopPlan: async (body) => {
       assert.equal(body.clientId, f.who.clientId);
       assert.equal(body.nodeVersion, process.versions.node);
+      assert.equal(body.supportsNoDowngrade, true);
       assert.equal(body.dshVersion, '0.3.0-rc.3');
       assert.deepEqual(body.packageIds, [id]);
       return { value: { items: [item] } };

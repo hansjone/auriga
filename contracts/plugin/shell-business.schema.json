@@ -8436,6 +8436,9 @@
         },
         "supportsAutoInstall": {
           "type": "boolean"
+        },
+        "supportsNoDowngrade": {
+          "type": "boolean"
         }
       },
       "required": [

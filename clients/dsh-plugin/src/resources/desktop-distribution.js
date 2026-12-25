@@ -147,6 +147,7 @@ export async function desktopPlan(
     arch: process.arch,
     dshVersion,
     nodeVersion: process.versions.node,
+    supportsNoDowngrade: true,
     ...(packageIds && { packageIds }),
   });
   const seen = new Set();

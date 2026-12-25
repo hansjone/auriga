@@ -2665,6 +2665,7 @@ export interface components {
       nodeVersion: string;
       packageIds?: string[];
       supportsAutoInstall?: boolean;
+      supportsNoDowngrade?: boolean;
     };
     ShellAuthInput_UnifiedDesktopPlan: {
       headers: {

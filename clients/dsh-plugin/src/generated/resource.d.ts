@@ -2742,6 +2742,7 @@ export interface components {
       nodeVersion: string;
       packageIds?: string[];
       supportsAutoInstall?: boolean;
+      supportsNoDowngrade?: boolean;
     };
     UnifiedDesktopTarget: {
       /** Format: uuid */

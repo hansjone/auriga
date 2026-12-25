@@ -28,6 +28,7 @@ type ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput struct {
 	NodeVersion         string   `json:"nodeVersion"`
 	PackageIds          []string `json:"packageIds,omitempty"`
 	SupportsAutoInstall *bool    `json:"supportsAutoInstall,omitempty"`
+	SupportsNoDowngrade *bool    `json:"supportsNoDowngrade,omitempty"`
 }
 
 type _ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput
@@ -238,6 +239,38 @@ func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput) SetSuppo
 	o.SupportsAutoInstall = &v
 }
 
+// GetSupportsNoDowngrade returns the SupportsNoDowngrade field value if set, zero value otherwise.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput) GetSupportsNoDowngrade() bool {
+	if o == nil || IsNil(o.SupportsNoDowngrade) {
+		var ret bool
+		return ret
+	}
+	return *o.SupportsNoDowngrade
+}
+
+// GetSupportsNoDowngradeOk returns a tuple with the SupportsNoDowngrade field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput) GetSupportsNoDowngradeOk() (*bool, bool) {
+	if o == nil || IsNil(o.SupportsNoDowngrade) {
+		return nil, false
+	}
+	return o.SupportsNoDowngrade, true
+}
+
+// HasSupportsNoDowngrade returns a boolean if a field has been set.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput) HasSupportsNoDowngrade() bool {
+	if o != nil && !IsNil(o.SupportsNoDowngrade) {
+		return true
+	}
+
+	return false
+}
+
+// SetSupportsNoDowngrade gets a reference to the given bool and assigns it to the SupportsNoDowngrade field.
+func (o *ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput) SetSupportsNoDowngrade(v bool) {
+	o.SupportsNoDowngrade = &v
+}
+
 func (o ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -258,6 +291,9 @@ func (o ShellAuthresourceUnifiedSchemaJsonDefsUnifiedDesktopPlanInput) ToMap() (
 	}
 	if !IsNil(o.SupportsAutoInstall) {
 		toSerialize["supportsAutoInstall"] = o.SupportsAutoInstall
+	}
+	if !IsNil(o.SupportsNoDowngrade) {
+		toSerialize["supportsNoDowngrade"] = o.SupportsNoDowngrade
 	}
 	return toSerialize, nil
 }
