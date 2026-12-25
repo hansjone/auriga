@@ -4414,6 +4414,9 @@ export class SkillPanel {
         (entry) =>
           entry.source === 'local' &&
           row.nativeResourceId === entry.item.id &&
+          (entry.item.kind !== 'plugin' ||
+            (entry.item.nativeSourceId === row.nativeSourceId &&
+              !entry.item.lastKnown)) &&
           (entry.item.kind !== 'skill' ||
             entry.item.provider === 'auriga-shared'),
       );
@@ -4658,7 +4661,11 @@ export class SkillPanel {
       this.desktop
     ) {
       this.#appendPrivateSkillActions(actions, local);
-    } else if (this.kind === 'plugin' && this.context.nativePluginManager) {
+    } else if (
+      entry.source === 'local' &&
+      this.kind === 'plugin' &&
+      this.context.nativePluginManager
+    ) {
       this.#appendMyPluginNativeActions(actions, entry);
     } else if (this.kind === 'skill' && row) {
       this.#appendMyPlatformSkillActions(actions, row);
@@ -5185,10 +5192,13 @@ export class SkillPanel {
       : undefined;
   }
 
-  #appendMyPluginNativeActions(actions: HTMLElement, entry: MyResource) {
+  #appendMyPluginNativeActions(
+    actions: HTMLElement,
+    entry: Extract<MyResource, { source: 'local' }>,
+  ) {
     const manager = this.context.nativePluginManager;
     if (!manager) return;
-    const pkgName = this.#resolveMyPluginPackageName(entry);
+    const pkgName = entry.item.name;
     if (!pkgName) return;
     const busy = this.#mineNativeBusy.has(pkgName);
     const enabled = this.#myResourceIsEnabled(entry);
@@ -5220,14 +5230,15 @@ export class SkillPanel {
     );
     toggleBundle.className = 'secondary resource-card-action';
     if (!enabled) toggleBundle.classList.add('resource-accent');
-    const confirmingUninstall = this.#confirmUninstallPlugin === pkgName;
+    const target = JSON.stringify([pkgName, entry.item.nativeSourceId]);
+    const confirmingUninstall = this.#confirmUninstallPlugin === target;
     const uninstallBundle = this.#button(
       confirmingUninstall
         ? this.#text('确认卸载', 'Confirm uninstall')
         : this.#text('卸载', 'Uninstall'),
       () => {
         if (!confirmingUninstall) {
-          this.#confirmUninstallPlugin = pkgName;
+          this.#confirmUninstallPlugin = target;
           this.render();
           return;
         }

@@ -12,6 +12,7 @@ export interface LocalObservation {
   active?: boolean;
 }
 export interface LocalResource {
+  nativeSourceId?: string;
   lastKnown?: true;
   id: string;
   kind: 'plugin' | 'skill';
@@ -69,6 +70,7 @@ export type SkillVersion = components['schemas']['UnifiedVersion'] &
 export type SkillInstallation = components['schemas']['UnifiedInstallation'] & {
   /** Host-resolved native identity; never derived from a market display name. */
   nativeResourceId?: string;
+  nativeSourceId?: string;
   /** Display-only device release. Never reuse the installer's selection. */
   localOnly?: true;
   platformRevision?: number;
