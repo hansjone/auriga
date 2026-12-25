@@ -122,6 +122,11 @@
         '平台拒绝登录请求，请联系管理员检查客户端配置。',
         'The platform rejected the sign-in request. Ask your administrator to check the client configuration.',
       );
+    if (snapshot.loginError?.code === 'clock_skew')
+      status.textContent = t(
+        '本机系统时间与云平台时间偏差过大，请同步系统时间后重新登录。',
+        'This device clock is too far out of sync with the platform. Sync your system time and sign in again.',
+      );
     if (snapshot.loginError)
       status.textContent += ` ${snapshot.loginError.code} (${snapshot.loginError.correlationId})`;
   }

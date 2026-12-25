@@ -1444,3 +1444,48 @@ for (const resident of [true, false])
       { action: resident ? 'reconnect' : 'retry_local_uac' },
     ]);
   });
+
+for (const locale of ['zh', 'en'])
+  test(
+    'settings shows clock skew guidance instead of unreachable: ' + locale,
+    async (t) => {
+      const calls = [];
+      const f = harness(async (url, init) => {
+        if (url.endsWith('/uac/status'))
+          return Response.json({ available: true, state: 'authenticated' });
+        if (url.endsWith('/shell/command')) {
+          calls.push(JSON.parse(init.body));
+          return Response.json({});
+        }
+        if (url.endsWith('/shell/status'))
+          return Response.json({
+            platform: 'reauth_required',
+            reason: 'expired',
+            loggedIn: false,
+            connected: false,
+            canRetryLocalUac: true,
+            csrf: 'test',
+            loginError: {
+              code: 'clock_skew',
+              correlationId: '00000000-0000-4000-8000-000000000099',
+            },
+          });
+        return Response.json(settings);
+      }, locale);
+      t.after(() => f.dispose());
+      f.render();
+      await setImmediate();
+      const tree = f.render();
+      assert.match(
+        text(tree),
+        locale === 'zh'
+          ? /本机系统时间与云平台时间偏差过大/
+          : /Device clock is too far out of sync with the platform/,
+      );
+      await button(
+        tree,
+        locale === 'zh' ? '重试连接' : 'Retry connection',
+      ).props.onClick();
+      assert.deepEqual(calls, [{ action: 'retry_local_uac' }]);
+    },
+  );
