@@ -77,6 +77,43 @@ static class Setup
     static extern bool CreateDirectory(string path, IntPtr securityAttributes);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern uint GetDriveTypeW(string lpRootPathName);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr GetModuleHandle(string lpModuleName);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadImage(IntPtr hInst, IntPtr lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool DestroyIcon(IntPtr hIcon);
+
+    public static Icon LoadEmbeddedIcon(int width, int height)
+    {
+        try
+        {
+            IntPtr hMod = GetModuleHandle(null);
+            if (hMod != IntPtr.Zero)
+            {
+                IntPtr hIcon = LoadImage(hMod, new IntPtr(32512), 1, width, height, 0);
+                if (hIcon != IntPtr.Zero)
+                {
+                    try
+                    {
+                        using (Icon tmp = Icon.FromHandle(hIcon))
+                            return (Icon)tmp.Clone();
+                    }
+                    finally { DestroyIcon(hIcon); }
+                }
+            }
+        }
+        catch (Exception) { }
+        return Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+    }
+
+    public static Bitmap LoadEmbeddedBitmap(int size)
+    {
+        using (Icon ic = LoadEmbeddedIcon(size, size))
+            return ic != null ? ic.ToBitmap() : null;
+    }
+
     const uint DRIVE_FIXED = 3;
 
     static bool HasStdHandle(IntPtr handle)
@@ -1542,8 +1579,8 @@ sealed class LanguagePickerDialog : Form
         Font = new Font("Microsoft YaHei UI", 9);
         try
         {
-            Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
-            iconBox.Image = new Icon(Icon, 36, 36).ToBitmap();
+            Icon = Setup.LoadEmbeddedIcon(32, 32);
+            iconBox.Image = Setup.LoadEmbeddedBitmap(64);
         }
         catch (Exception) { }
 
@@ -1751,10 +1788,10 @@ sealed class Wizard : Form
 
         try
         {
-            Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
-            var bmp48 = new Icon(Icon, 48, 48).ToBitmap();
-            logo.Image = bmp48;
-            sideLogo.Image = bmp48;
+            Icon = Setup.LoadEmbeddedIcon(32, 32);
+            var bmp = Setup.LoadEmbeddedBitmap(128);
+            logo.Image = bmp;
+            sideLogo.Image = bmp;
         }
         catch (Exception) { }
 
