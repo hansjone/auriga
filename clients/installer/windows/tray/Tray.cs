@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Reflection;
@@ -24,6 +25,137 @@ static class Desktop
 {
     public const string Brand = "Auriga DSH";
     public static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 8388608 };
+    static volatile bool useEnglish = DefaultUseEnglish();
+
+    public static bool UseEnglish { get { return useEnglish; } }
+
+    public static string T(string zh, string en) { return useEnglish ? en : zh; }
+
+    public static string NormalizeLocaleTag(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        string trimmed = value.Trim().Replace('_', '-');
+        if (trimmed.Equals("zh", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("zh-", StringComparison.OrdinalIgnoreCase)) return "zh";
+        if (trimmed.Equals("en", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("en-", StringComparison.OrdinalIgnoreCase)) return "en";
+        return null;
+    }
+
+    public static bool DefaultUseEnglish()
+    {
+        try
+        {
+            string fromEnv = NormalizeLocaleTag(Environment.GetEnvironmentVariable("AURIGA_LOCALE"));
+            if (fromEnv != null) return fromEnv == "en";
+            return !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception) { return false; }
+    }
+
+    public static string ExtractLocaleFromPatch(string source)
+    {
+        if (string.IsNullOrEmpty(source)) return null;
+        string trimmed = source.TrimStart();
+        if (trimmed.StartsWith("[", StringComparison.Ordinal))
+        {
+            try
+            {
+                var list = Json.Deserialize<object[]>(trimmed);
+                if (list != null)
+                {
+                    string jsonFound = null;
+                    foreach (object item in list)
+                    {
+                        var map = item as Dictionary<string, object>;
+                        object idObj, cfgObj;
+                        if (map != null && map.TryGetValue("id", out idObj) && Convert.ToString(idObj) == "locale"
+                            && map.TryGetValue("config", out cfgObj))
+                        {
+                            var cfg = cfgObj as Dictionary<string, object>;
+                            object prefObj;
+                            if (cfg != null && cfg.TryGetValue("preference", out prefObj))
+                                jsonFound = NormalizeLocaleTag(Convert.ToString(prefObj));
+                        }
+                    }
+                    if (jsonFound != null) return jsonFound;
+                }
+            }
+            catch (Exception) { }
+        }
+        string found = null;
+        bool inLocaleEntry = false;
+        bool inConfig = false;
+        int configIndent = 0;
+        foreach (string rawLine in source.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+        {
+            string line = Regex.Replace(rawLine, "\\s+#.*$", "");
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var itemMatch = Regex.Match(line, "^(\\s*)-\\s+(.*)$");
+            if (itemMatch.Success)
+            {
+                if (itemMatch.Groups[1].Value.Length == 0)
+                {
+                    inLocaleEntry = Regex.IsMatch(itemMatch.Groups[2].Value.Trim(), "^id\\s*:\\s*['\"]?locale['\"]?\\s*$");
+                    inConfig = false;
+                }
+                continue;
+            }
+            if (!inLocaleEntry) continue;
+            int lineIndent = line.Length - line.TrimStart().Length;
+            if (lineIndent == 0) { inLocaleEntry = false; inConfig = false; continue; }
+            string content = line.Trim();
+            var inlineCfg = Regex.Match(content, "^config\\s*:\\s*\\{.*preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
+            if (inlineCfg.Success)
+            {
+                string norm = NormalizeLocaleTag(inlineCfg.Groups[1].Value);
+                if (norm != null) found = norm;
+                inConfig = false;
+                continue;
+            }
+            if (Regex.IsMatch(content, "^config\\s*:\\s*$"))
+            {
+                inConfig = true;
+                configIndent = lineIndent;
+                continue;
+            }
+            if (inConfig)
+            {
+                if (lineIndent <= configIndent) { inConfig = false; continue; }
+                var prefMatch = Regex.Match(content, "^preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?\\s*$");
+                if (prefMatch.Success)
+                {
+                    string norm = NormalizeLocaleTag(prefMatch.Groups[1].Value);
+                    if (norm != null) found = norm;
+                }
+            }
+        }
+        return found;
+    }
+
+    public static void RefreshLocale(string root)
+    {
+        try
+        {
+            string dataHome = null;
+            if (!string.IsNullOrEmpty(root))
+            {
+                var state = ReadJson(Path.Combine(root, "install.json"));
+                dataHome = Str(state, "dataHome");
+            }
+            if (!string.IsNullOrEmpty(dataHome))
+            {
+                string patchFile = Path.Combine(dataHome, "cordis.patch.yml");
+                if (File.Exists(patchFile))
+                {
+                    string pref = ExtractLocaleFromPatch(File.ReadAllText(patchFile, Encoding.UTF8));
+                    if (pref != null) { useEnglish = pref == "en"; return; }
+                }
+            }
+        }
+        catch (Exception) { }
+        useEnglish = DefaultUseEnglish();
+    }
 
     // The compiled tray test compares this with LAUNCH_FAILURE_CODES in launch-log.mjs.
     static readonly HashSet<string> LaunchFailureCodes = new HashSet<string>(StringComparer.Ordinal) {
@@ -53,13 +185,21 @@ static class Desktop
     {
         switch (code) {
             case "desktop.strict_proxy_invalid": case "strict_proxy_invalid":
-                return "代理设置缺失或已更改，已阻止启动。请检查代理配置并完全退出后重新打开。";
+                return T(
+                    "代理设置缺失或已更改，已阻止启动。请检查代理配置并完全退出后重新打开。",
+                    "Proxy settings are missing or changed; startup blocked. Check proxy configuration, exit completely, and reopen.");
             case "desktop.strict_proxy_unavailable": case "strict_proxy_unavailable":
-                return "系统网络隔离不可用，已阻止启动。请检查 Windows 网络隔离组件和权限。";
+                return T(
+                    "系统网络隔离不可用，已阻止启动。请检查 Windows 网络隔离组件和权限。",
+                    "System network isolation is unavailable; startup blocked. Check Windows network isolation components and permissions.");
             case "desktop.strict_proxy_port": case "strict_proxy_port":
-                return "本机端口配置无效，已阻止启动。请检查桌面服务端口。";
+                return T(
+                    "本机端口配置无效，已阻止启动。请检查桌面服务端口。",
+                    "Local port configuration is invalid; startup blocked. Check desktop service ports.");
             case "desktop.strict_proxy_restart": case "strict_proxy_restart":
-                return "代理设置已更改。请完全退出后重新打开客户端。";
+                return T(
+                    "代理设置已更改。请完全退出后重新打开客户端。",
+                    "Proxy settings changed. Exit completely and reopen the client.");
             default: return null;
         }
     }
@@ -488,22 +628,22 @@ static class Desktop
     {
         switch (state)
         {
-            case "authenticated": return "平台已连接（已登录）";
-            case "authenticating": return "平台：正在登录…";
-            case "signed_out": return "平台未登录";
-            case "reauth_required": return "平台登录已过期，请重新登录";
-            case "unreachable": return "平台暂不可达（网络或平台服务不可用）";
-            case null: return "平台：等待状态…";
+            case "authenticated": return T("平台已连接（已登录）", "Platform connected (signed in)");
+            case "authenticating": return T("平台：正在登录…", "Platform: signing in...");
+            case "signed_out": return T("平台未登录", "Platform signed out");
+            case "reauth_required": return T("平台登录已过期，请重新登录", "Platform sign-in expired, please sign in again");
+            case "unreachable": return T("平台暂不可达（网络或平台服务不可用）", "Platform unreachable (network or service unavailable)");
+            case null: return T("平台：等待状态…", "Platform: waiting for status...");
         }
         switch (reason)
         {
-            case "not_configured": return "平台未接入：安装时未配置平台地址";
-            case "origin_rejected": return "平台未接入：平台地址不受信任（需要 HTTPS 或已确认的内网 IP）";
-            case "helper_missing": return "平台未接入：缺少认证组件，请重新安装";
-            case "acl_failed": return "平台未接入：无法保护本地凭据目录（权限不足）";
-            case "reparse_rejected": return "平台未接入：数据目录含链接或重解析点";
-            case "component_missing": return "平台未接入：此版本不含平台认证组件";
-            default: return "平台连接暂不可用（" + (reason ?? "unknown") + "）";
+            case "not_configured": return T("平台未接入：安装时未配置平台地址", "Platform not configured during installation");
+            case "origin_rejected": return T("平台未接入：平台地址不受信任（需要 HTTPS 或已确认的内网 IP）", "Platform unavailable: untrusted URL (HTTPS or confirmed LAN IP required)");
+            case "helper_missing": return T("平台未接入：缺少认证组件，请重新安装", "Platform unavailable: missing auth component, please reinstall");
+            case "acl_failed": return T("平台未接入：无法保护本地凭据目录（权限不足）", "Platform unavailable: cannot protect credential folder (access denied)");
+            case "reparse_rejected": return T("平台未接入：数据目录含链接或重解析点", "Platform unavailable: data folder contains links or reparse points");
+            case "component_missing": return T("平台未接入：此版本不含平台认证组件", "Platform unavailable: this build lacks the auth component");
+            default: return T("平台连接暂不可用（" + (reason ?? "unknown") + "）", "Platform unavailable (" + (reason ?? "unknown") + ")");
         }
     }
 
@@ -522,7 +662,7 @@ sealed class TrayApp : ApplicationContext
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly Control ui = new Control();
     readonly ToolStripMenuItem openItem, fallbackLoginItem, statusItem, platformItem, checkItem, updateItem, restartItem,
-        autostartItem, autoCheckItem, autoDownloadItem, originItem, pythonResetItem, logsItem, aboutItem, exitItem;
+        settingsItem, autostartItem, autoCheckItem, autoDownloadItem, originItem, pythonResetItem, startupDiagnosticsItem, logsItem, aboutItem, exitItem;
     readonly System.Windows.Forms.Timer checkTimer = new System.Windows.Forms.Timer();
     readonly System.Windows.Forms.Timer pendingTimer = new System.Windows.Forms.Timer();
     Process launcher;
@@ -547,34 +687,36 @@ sealed class TrayApp : ApplicationContext
     {
         this.root = root;
         this.autostart = autostart;
+        Desktop.RefreshLocale(root);
+        downloadDetail = Desktop.T("正在下载更新包…", "Downloading update...");
         ui.CreateControl();
         icon.Icon = Desktop.AppIcon();
         icon.Text = Desktop.Brand;
-        openItem = new ToolStripMenuItem("打开 Auriga", null, delegate { OpenAuriga(); }) { Font = new Font(menu.Font, FontStyle.Bold) };
-        fallbackLoginItem = new ToolStripMenuItem("\u6d4f\u89c8\u5668\u767b\u5f55\uff08\u5907\u7528\uff09", null, delegate { Send("login-fallback"); });
-        statusItem = new ToolStripMenuItem("正在启动…") { Enabled = false };
+        openItem = new ToolStripMenuItem(Desktop.T("打开 Auriga", "Open Auriga"), null, delegate { OpenAuriga(); }) { Font = new Font(menu.Font, FontStyle.Bold) };
+        fallbackLoginItem = new ToolStripMenuItem(Desktop.T("浏览器登录（备用）", "Browser sign-in (fallback)"), null, delegate { Send("login-fallback"); });
+        statusItem = new ToolStripMenuItem(Desktop.T("正在启动…", "Starting...")) { Enabled = false };
         platformItem = new ToolStripMenuItem(Desktop.PlatformText(null, null)) { Enabled = false };
-        checkItem = new ToolStripMenuItem("检查更新", null, delegate { CheckUpdate(true); });
-        updateItem = new ToolStripMenuItem("立即更新", null, delegate { DownloadUpdate(); }) { Visible = false };
-        restartItem = new ToolStripMenuItem("重启以完成更新", null, delegate { RestartForUpdate(); }) { Visible = false };
-        autostartItem = new ToolStripMenuItem("开机自动启动", null, delegate { ToggleAutostart(); });
-        autoCheckItem = new ToolStripMenuItem("自动检查更新", null, delegate { ToggleAutoCheck(); });
-        autoDownloadItem = new ToolStripMenuItem("自动下载并预备更新（重启生效）", null, delegate { ToggleAutoDownload(); });
-        originItem = new ToolStripMenuItem("平台地址：未配置", null, delegate { CopyOrigin(); });
-        pythonResetItem = new ToolStripMenuItem("重置个人 Python 环境", null, delegate { ResetPython(); });
-        var settings = new ToolStripMenuItem("设置");
-        settings.DropDownOpening += delegate { RefreshPlatformOrigin(); };
-        settings.DropDownItems.AddRange(new ToolStripItem[] { autostartItem, autoCheckItem, autoDownloadItem, new ToolStripSeparator(), originItem, pythonResetItem });
-        logsItem = new ToolStripMenuItem("打开日志目录", null, delegate { OpenLogs(); });
-        var startupDiagnosticsItem = new ToolStripMenuItem("诊断客户端启动", null, delegate { DiagnoseStartup(); });
-        aboutItem = new ToolStripMenuItem("关于 " + Desktop.Brand, null, delegate { About(); });
-        exitItem = new ToolStripMenuItem("退出", null, delegate { ExitApp(); });
+        checkItem = new ToolStripMenuItem(Desktop.T("检查更新", "Check for updates"), null, delegate { CheckUpdate(true); });
+        updateItem = new ToolStripMenuItem(Desktop.T("立即更新", "Update now"), null, delegate { DownloadUpdate(); }) { Visible = false };
+        restartItem = new ToolStripMenuItem(Desktop.T("重启以完成更新", "Restart to complete update"), null, delegate { RestartForUpdate(); }) { Visible = false };
+        autostartItem = new ToolStripMenuItem(Desktop.T("开机自动启动", "Launch at sign-in"), null, delegate { ToggleAutostart(); });
+        autoCheckItem = new ToolStripMenuItem(Desktop.T("自动检查更新", "Automatically check for updates"), null, delegate { ToggleAutoCheck(); });
+        autoDownloadItem = new ToolStripMenuItem(Desktop.T("自动下载并预备更新（重启生效）", "Automatically download and prepare updates (apply on restart)"), null, delegate { ToggleAutoDownload(); });
+        originItem = new ToolStripMenuItem(Desktop.T("平台地址：未配置", "Platform URL: Not configured"), null, delegate { CopyOrigin(); });
+        pythonResetItem = new ToolStripMenuItem(Desktop.T("重置个人 Python 环境", "Reset personal Python environment"), null, delegate { ResetPython(); });
+        settingsItem = new ToolStripMenuItem(Desktop.T("设置", "Settings"));
+        settingsItem.DropDownOpening += delegate { Desktop.RefreshLocale(root); RefreshPlatformOrigin(); };
+        settingsItem.DropDownItems.AddRange(new ToolStripItem[] { autostartItem, autoCheckItem, autoDownloadItem, new ToolStripSeparator(), originItem, pythonResetItem });
+        logsItem = new ToolStripMenuItem(Desktop.T("打开日志目录", "Open logs folder"), null, delegate { OpenLogs(); });
+        startupDiagnosticsItem = new ToolStripMenuItem(Desktop.T("诊断客户端启动", "Diagnose startup"), null, delegate { DiagnoseStartup(); });
+        aboutItem = new ToolStripMenuItem(Desktop.T("关于 " + Desktop.Brand, "About " + Desktop.Brand), null, delegate { About(); });
+        exitItem = new ToolStripMenuItem(Desktop.T("退出", "Exit"), null, delegate { ExitApp(); });
         menu.Items.AddRange(new ToolStripItem[] {
             openItem, fallbackLoginItem, statusItem, platformItem, new ToolStripSeparator(),
             checkItem, updateItem, restartItem, new ToolStripSeparator(),
-            settings, startupDiagnosticsItem, logsItem, aboutItem, new ToolStripSeparator(), exitItem });
+            settingsItem, startupDiagnosticsItem, logsItem, aboutItem, new ToolStripSeparator(), exitItem });
         icon.ContextMenuStrip = menu;
-        menu.Opening += delegate { SyncCurrentVersionIfChanged(); UpdateMenu(); };
+        menu.Opening += delegate { Desktop.RefreshLocale(root); SyncCurrentVersionIfChanged(); UpdateMenu(); };
         icon.MouseDoubleClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) OpenAuriga(); };
         icon.BalloonTipClicked += delegate { if (restartRequired && !updateApplying && !restarting && !exiting) RestartForUpdate(); };
         icon.Visible = true;
@@ -720,7 +862,7 @@ sealed class TrayApp : ApplicationContext
         if (Desktop.Flag(update, "manualRetryRequired"))
         {
             var failure = Desktop.Obj(update, "failure");
-            restartItem.Text = "重试更新（" + (Desktop.Str(failure, "code") ?? "updateFailed") + "/" + (Desktop.Str(failure, "stage") ?? "unknown") + "）";
+            restartItem.Text = Desktop.T("重试更新（", "Retry update (") + (Desktop.Str(failure, "code") ?? "updateFailed") + "/" + (Desktop.Str(failure, "stage") ?? "unknown") + Desktop.T("）", ")");
         }
         else if (!updateApplying)
         {
@@ -733,7 +875,7 @@ sealed class TrayApp : ApplicationContext
         checkItem.Enabled = configured;
         autoCheckItem.Enabled = configured;
         autoDownloadItem.Enabled = configured;
-        if (!configured) checkItem.Text = "检查更新（此版本未配置更新，需手动安装新版一次）";
+        if (!configured) checkItem.Text = Desktop.T("检查更新（此版本未配置更新，需手动安装新版一次）", "Check for updates (not configured in this build)");
         if (restartRequired && !string.IsNullOrEmpty(pendingVersion) &&
             pendingVersion != notifiedPendingVersion && !updateApplying && !restarting && !exiting)
         {
@@ -743,7 +885,9 @@ sealed class TrayApp : ApplicationContext
                 icon.ShowBalloonTip(
                     5000,
                     Desktop.Brand,
-                    "新版本 v" + pendingVersion + " 已在后台准备就绪，点击此处或右键托盘重启完成更新。",
+                    Desktop.T(
+                        "新版本 v" + pendingVersion + " 已在后台准备就绪，点击此处或右键托盘重启完成更新。",
+                        "Version v" + pendingVersion + " is ready. Click here or right-click the tray icon to restart and update."),
                     ToolTipIcon.Info);
             }
             catch (Exception) { }
@@ -835,8 +979,8 @@ sealed class TrayApp : ApplicationContext
     string RestartMenuLabel()
     {
         return string.IsNullOrEmpty(pendingVersion)
-            ? "重启以完成更新"
-            : "重启以更新到 " + pendingVersion;
+            ? Desktop.T("重启以完成更新", "Restart to complete update")
+            : Desktop.T("重启以更新到 " + pendingVersion, "Restart to update to " + pendingVersion);
     }
 
     bool AutoDownload
@@ -864,36 +1008,50 @@ sealed class TrayApp : ApplicationContext
     void UpdateMenu()
     {
         bool running = launcher != null && !launcher.HasExited;
-        statusItem.Text = exiting ? "正在退出…"
-            : updateApplying ? (updateStageText ?? "正在安装更新…")
-            : restarting ? "正在安装更新…"
-            : running ? "运行中 · 版本 " + (Desktop.Str(info, "version") ?? "?")
-            : "未运行（点“打开 Auriga”启动）";
-        platformItem.Text = running ? Desktop.PlatformText(platformState, platformReason) : "平台：未运行";
+        openItem.Text = Desktop.T("打开 Auriga", "Open Auriga");
+        fallbackLoginItem.Text = Desktop.T("浏览器登录（备用）", "Browser sign-in (fallback)");
+        settingsItem.Text = Desktop.T("设置", "Settings");
+        autostartItem.Text = Desktop.T("开机自动启动", "Launch at sign-in");
+        autoCheckItem.Text = Desktop.T("自动检查更新", "Automatically check for updates");
+        autoDownloadItem.Text = Desktop.T("自动下载并预备更新（重启生效）", "Automatically download and prepare updates (apply on restart)");
+        pythonResetItem.Text = Desktop.T("重置个人 Python 环境", "Reset personal Python environment");
+        startupDiagnosticsItem.Text = Desktop.T("诊断客户端启动", "Diagnose startup");
+        logsItem.Text = Desktop.T("打开日志目录", "Open logs folder");
+        aboutItem.Text = Desktop.T("关于 " + Desktop.Brand, "About " + Desktop.Brand);
+        statusItem.Text = exiting ? Desktop.T("正在退出…", "Exiting...")
+            : updateApplying ? (updateStageText ?? Desktop.T("正在安装更新…", "Installing update..."))
+            : restarting ? Desktop.T("正在安装更新…", "Installing update...")
+            : running ? Desktop.T("运行中 · 版本 ", "Running · v") + (Desktop.Str(info, "version") ?? "?")
+            : Desktop.T("未运行（点“打开 Auriga”启动）", "Not running (click \"Open Auriga\" to start)");
+        platformItem.Text = running ? Desktop.PlatformText(platformState, platformReason) : Desktop.T("平台：未运行", "Platform: not running");
         updateItem.Visible = availableVersion != null && !restartRequired && !updateApplying;
-        updateItem.Text = "立即更新到 " + availableVersion;
+        updateItem.Text = Desktop.T("立即更新到 " + availableVersion, "Update now to " + availableVersion);
         updateItem.Enabled = !busy && !updateApplying && !exiting;
         restartItem.Visible = (restartRequired || updateApplying || restarting) && !exiting;
         restartItem.Font = restartRequired && !updateApplying && !restarting
             ? new Font(menu.Font, FontStyle.Bold)
             : menu.Font;
-        if (updateApplying || restarting) restartItem.Text = "正在安装更新…（查看进度）";
-        else if (!restartItem.Text.StartsWith("重试更新")) restartItem.Text = RestartMenuLabel();
+        if (updateApplying || restarting) restartItem.Text = Desktop.T("正在安装更新…（查看进度）", "Installing update... (view progress)");
+        else if (!restartItem.Text.StartsWith("重试更新") && !restartItem.Text.StartsWith("Retry update")) restartItem.Text = RestartMenuLabel();
         updateEnabled = ReadUpdateEnabled();
         autoCheckItem.Checked = updateEnabled;
         autoDownloadItem.Checked = AutoDownload;
         fallbackLoginItem.Enabled = launcher != null && !launcher.HasExited && platformState != "authenticated" && !exiting;
-        checkItem.Text = downloadingUpdate ? "查看更新进度" : checkingUpdate ? "正在检查更新…" : "检查更新";
-        checkItem.Enabled = (!busy || downloadingUpdate || checkingUpdate) && !updateApplying && !restarting && !exiting && Desktop.Flag(info, "updatesConfigured");
+        bool configured = Desktop.Flag(info, "updatesConfigured");
+        checkItem.Text = !configured ? Desktop.T("检查更新（此版本未配置更新，需手动安装新版一次）", "Check for updates (not configured in this build)")
+            : downloadingUpdate ? Desktop.T("查看更新进度", "View update progress")
+            : checkingUpdate ? Desktop.T("正在检查更新…", "Checking for updates...")
+            : Desktop.T("检查更新", "Check for updates");
+        checkItem.Enabled = (!busy || downloadingUpdate || checkingUpdate) && !updateApplying && !restarting && !exiting && configured;
         pythonResetItem.Enabled = !busy && !restarting && !updateApplying && !exiting;
         exitItem.Enabled = !exiting;
-        exitItem.Text = exiting ? "正在退出…" : "退出";
-        string tip = Desktop.Brand + " · " + (exiting ? "正在退出"
-            : updateApplying || restarting ? "正在更新"
-            : restartRequired && !string.IsNullOrEmpty(pendingVersion) ? "v" + pendingVersion + " 已就绪，右键重启更新"
-            : downloadingUpdate ? "正在下载更新…"
-            : running ? (platformState == "authenticated" ? "已连接" : "运行中")
-            : "未运行");
+        exitItem.Text = exiting ? Desktop.T("正在退出…", "Exiting...") : Desktop.T("退出", "Exit");
+        string tip = Desktop.Brand + " · " + (exiting ? Desktop.T("正在退出", "Exiting")
+            : updateApplying || restarting ? Desktop.T("正在更新", "Updating")
+            : restartRequired && !string.IsNullOrEmpty(pendingVersion) ? Desktop.T("v" + pendingVersion + " 已就绪，右键重启更新", "v" + pendingVersion + " ready, right-click to restart")
+            : downloadingUpdate ? Desktop.T("正在下载更新…", "Downloading update...")
+            : running ? (platformState == "authenticated" ? Desktop.T("已连接", "Connected") : Desktop.T("运行中", "Running"))
+            : Desktop.T("未运行", "Stopped"));
         icon.Text = tip.Substring(0, Math.Min(63, tip.Length));
     }
 
@@ -970,9 +1128,9 @@ sealed class TrayApp : ApplicationContext
         if (line == "[desktop.https_migration_failed]" || line == "[desktop.https_identity_mismatch]")
         {
             string hint = code == "desktop.https_identity_mismatch"
-                ? "站点身份与签名授权不符，请联系站点管理员。"
-                : "请核对签名迁移配置、HTTPS 服务和站点证书链后重启。";
-            icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移待完成，继续使用原平台地址。" + hint, ToolTipIcon.Warning);
+                ? Desktop.T("站点身份与签名授权不符，请联系站点管理员。", "Site identity does not match signed authorization. Contact your site administrator.")
+                : Desktop.T("请核对签名迁移配置、HTTPS 服务和站点证书链后重启。", "Check signed migration config, HTTPS service, and certificate chain, then restart.");
+            icon.ShowBalloonTip(12000, Desktop.Brand, Desktop.T("HTTPS 迁移待完成，继续使用原平台地址。", "HTTPS migration pending; continuing with the previous platform URL. ") + hint, ToolTipIcon.Warning);
             return;
         }
         if (code != null) lastError = code;
@@ -981,11 +1139,11 @@ sealed class TrayApp : ApplicationContext
     static string UpdateStageMessage(string phase, string stage)
     {
         if (phase == "retrying")
-            return "正在重试：" + UpdateStageDetail(stage) + "（请稍候）";
+            return Desktop.T("正在重试：" + UpdateStageDetail(stage) + "（请稍候）", "Retrying: " + UpdateStageDetail(stage) + " (please wait)");
         if (phase == "verifying" || phase == "downloading")
             return UpdateDownloadMessage(phase, stage);
         if (phase == "installing" && (stage == "verify-package" || stage == "verify"))
-            return "正在复核待安装文件…";
+            return Desktop.T("正在复核待安装文件…", "Re-verifying files to install...");
         return UpdateStageDetail(stage);
     }
 
@@ -1000,27 +1158,27 @@ sealed class TrayApp : ApplicationContext
     {
         switch (stage)
         {
-            case "download": return "正在下载更新包…";
-            case "verify-current": return "正在读取当前安装信息…";
-            case "verify-release": return "正在核验更新签名…";
-            case "check-release": return "正在确认发布仍有效…";
-            case "verify-archive": return "正在校验安装包完整性（整包摘要）…";
-            case "extract": return "正在解压更新包…";
+            case "download": return Desktop.T("正在下载更新包…", "Downloading update package...");
+            case "verify-current": return Desktop.T("正在读取当前安装信息…", "Reading current installation info...");
+            case "verify-release": return Desktop.T("正在核验更新签名…", "Verifying update signature...");
+            case "check-release": return Desktop.T("正在确认发布仍有效…", "Confirming release validity...");
+            case "verify-archive": return Desktop.T("正在校验安装包完整性（整包摘要）…", "Verifying package integrity (archive digest)...");
+            case "extract": return Desktop.T("正在解压更新包…", "Extracting update package...");
             case "verify-package":
-            case "verify": return "正在校验包内文件清单…";
-            case "prepare": return "正在预备新版本…";
-            case "queue": return "正在写入待重启更新…";
-            case "install": return "正在准备写入新版本…";
-            case "copy": return "正在复制程序文件…";
-            case "verify-copy": return "正在校验已复制的文件…";
-            case "wait-files": return "正在等待系统释放文件占用，最多等待 30 秒…";
-            case "profile": return "正在同步配置与插件…";
-            case "smoke": return "正在验证新版本能否启动…";
-            case "commit": return "正在切换至新版本…";
-            case "done": return "更新步骤已完成…";
+            case "verify": return Desktop.T("正在校验包内文件清单…", "Verifying package file manifest...");
+            case "prepare": return Desktop.T("正在预备新版本…", "Preparing new version...");
+            case "queue": return Desktop.T("正在写入待重启更新…", "Queueing update for restart...");
+            case "install": return Desktop.T("正在准备写入新版本…", "Preparing to install new version...");
+            case "copy": return Desktop.T("正在复制程序文件…", "Copying application files...");
+            case "verify-copy": return Desktop.T("正在校验已复制的文件…", "Verifying copied files...");
+            case "wait-files": return Desktop.T("正在等待系统释放文件占用，最多等待 30 秒…", "Waiting for files to be released (up to 30 seconds)...");
+            case "profile": return Desktop.T("正在同步配置与插件…", "Syncing settings and plugins...");
+            case "smoke": return Desktop.T("正在验证新版本能否启动…", "Verifying new version startup...");
+            case "commit": return Desktop.T("正在切换至新版本…", "Switching to new version...");
+            case "done": return Desktop.T("更新步骤已完成…", "Update steps completed...");
             default: return string.IsNullOrEmpty(stage)
-                ? "正在安装更新，请稍候…"
-                : "正在安装更新（" + stage + "）…";
+                ? Desktop.T("正在安装更新，请稍候…", "Installing update, please wait...")
+                : Desktop.T("正在安装更新（" + stage + "）…", "Installing update (" + stage + ")...");
         }
     }
 
@@ -1034,7 +1192,7 @@ sealed class TrayApp : ApplicationContext
             updateForm.Activate();
             return;
         }
-        updateForm = new ProgressForm(title ?? "正在安装更新", message, false);
+        updateForm = new ProgressForm(title ?? Desktop.T("正在安装更新", "Installing Update"), message, false);
         updateForm.Show();
         updateForm.BringToFront();
         updateForm.Activate();
@@ -1066,7 +1224,7 @@ sealed class TrayApp : ApplicationContext
             {
                 Interlocked.Exchange(ref lastUpdateActivityTicks, DateTime.UtcNow.Ticks);
                 if (updateForm != null && !updateForm.IsDisposed)
-                    updateForm.Report("Auriga 已停止，正在准备安装更新…", -1);
+                    updateForm.Report(Desktop.T("Auriga 已停止，正在准备安装更新…", "Auriga stopped; preparing to install update..."), -1);
             }
             return;
         }
@@ -1088,22 +1246,22 @@ sealed class TrayApp : ApplicationContext
                 updateStageText = null;
                 if (!restarting) CloseUpdateProgress();
                 restartRequired = File.Exists(Path.Combine(root, "desktop-pending", "release.json"));
-                restartItem.Text = "重试更新（" + (code ?? "updateFailed") + "/" + (stage ?? "unknown") + "）";
+                restartItem.Text = Desktop.T("重试更新（", "Retry update (") + (code ?? "updateFailed") + "/" + (stage ?? "unknown") + Desktop.T("）", ")");
                 string logsDir = Desktop.Str(info, "logs") ?? root;
-                icon.ShowBalloonTip(8000, Desktop.Brand, "更新失败，原版本已保留。" + (code ?? "updateFailed") + " / " + (stage ?? "unknown") + "。详情见日志目录：" + logsDir, ToolTipIcon.Warning);
+                icon.ShowBalloonTip(8000, Desktop.Brand, Desktop.T("更新失败，原版本已保留。", "Update failed. Previous version preserved. ") + (code ?? "updateFailed") + " / " + (stage ?? "unknown") + Desktop.T("。详情见日志目录：", ". Logs: ") + logsDir, ToolTipIcon.Warning);
             }
             else if (phase == "installed")
             {
                 updateApplying = false;
                 updateStageText = null;
                 restartRequired = false;
-                restartItem.Text = "重启以完成更新";
+                restartItem.Text = Desktop.T("重启以完成更新", "Restart to complete update");
                 if (!restarting)
                 {
                     CloseUpdateProgress();
                     RefreshInfo();
                     RefreshShellIntegration();
-                    icon.ShowBalloonTip(6000, Desktop.Brand, "已更新到 " + (Desktop.Str(info, "version") ?? "新版本") + "。", ToolTipIcon.Info);
+                    icon.ShowBalloonTip(6000, Desktop.Brand, Desktop.T("已更新到 " + (Desktop.Str(info, "version") ?? "新版本") + "。", "Updated to " + (Desktop.Str(info, "version") ?? "the new version") + "."), ToolTipIcon.Info);
                 }
             }
             UpdateMenu();
@@ -1116,11 +1274,11 @@ sealed class TrayApp : ApplicationContext
             platformReason = Desktop.Str(e, "reason");
             Log("[stdout] platform_event");
             if (platformState == "authenticated" && previous != null && previous != "authenticated")
-                icon.ShowBalloonTip(4000, Desktop.Brand, "已登录 Auriga 平台。", ToolTipIcon.Info);
+                icon.ShowBalloonTip(4000, Desktop.Brand, Desktop.T("已登录 Auriga 平台。", "Signed in to Auriga platform."), ToolTipIcon.Info);
             MaybeOpen();
         }
         if (kind == "fallback-login" && !Desktop.Flag(e, "opened"))
-            icon.ShowBalloonTip(3000, Desktop.Brand, "\u5907\u7528\u767b\u5f55\u6682\u4e0d\u53ef\u7528", ToolTipIcon.Info);
+            icon.ShowBalloonTip(3000, Desktop.Brand, Desktop.T("备用登录暂不可用", "Fallback sign-in is temporarily unavailable"), ToolTipIcon.Info);
         UpdateMenu();
     }
 
@@ -1204,7 +1362,7 @@ sealed class TrayApp : ApplicationContext
             return;
         }
         if (platformState == null)
-            icon.ShowBalloonTip(3000, Desktop.Brand, "Auriga 正在启动，稍后自动打开。", ToolTipIcon.Info);
+            icon.ShowBalloonTip(3000, Desktop.Brand, Desktop.T("Auriga 正在启动，稍后自动打开。", "Auriga is starting and will open shortly."), ToolTipIcon.Info);
         openWhenReady = true;
         MaybeOpen();
     }
@@ -1227,9 +1385,9 @@ sealed class TrayApp : ApplicationContext
             if (Desktop.Flag(update, "manualRetryRequired"))
             {
                 var failure = Desktop.Obj(update, "failure");
-                restartItem.Text = "重试更新（" + (Desktop.Str(failure, "code") ?? "updateFailed") + "/" + (Desktop.Str(failure, "stage") ?? "unknown") + "）";
+                restartItem.Text = Desktop.T("重试更新（", "Retry update (") + (Desktop.Str(failure, "code") ?? "updateFailed") + "/" + (Desktop.Str(failure, "stage") ?? "unknown") + Desktop.T("）", ")");
             }
-            else restartItem.Text = "重启以完成更新";
+            else restartItem.Text = Desktop.T("重启以完成更新", "Restart to complete update");
         }
         if (!restarting)
         {
@@ -1242,17 +1400,17 @@ sealed class TrayApp : ApplicationContext
         if (!exiting && !restarting)
         {
             if (lastError == "desktop.in_use")
-                MessageBox.Show(Desktop.Brand + " 已在运行（可能是旧版窗口），请先关闭它后再从开始菜单打开。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(Desktop.T(Desktop.Brand + " 已在运行（可能是旧版窗口），请先关闭它后再从开始菜单打开。", Desktop.Brand + " is already running (possibly an older instance). Close it first and launch again from the Start Menu."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             else if (lastError == "desktop.python_runtime_modified")
-                icon.ShowBalloonTip(12000, Desktop.Brand, "Python 运行时校验失败。请退出客户端，重新运行同版本安装包修复。详情见日志目录。", ToolTipIcon.Error);
+                icon.ShowBalloonTip(12000, Desktop.Brand, Desktop.T("Python 运行时校验失败。请退出客户端，重新运行同版本安装包修复。详情见日志目录。", "Python runtime verification failed. Exit the client and re-run the installer of the same version to repair. See logs for details."), ToolTipIcon.Error);
             else if (Desktop.ProxyFailureHint(lastError) != null)
                 icon.ShowBalloonTip(12000, Desktop.Brand, Desktop.ProxyFailureHint(lastError), ToolTipIcon.Error);
             else if (lastError == "desktop.https_migration_failed")
-                icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。", ToolTipIcon.Error);
+                icon.ShowBalloonTip(12000, Desktop.Brand, Desktop.T("HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。", "HTTPS migration failed. Verify signed migration config, HTTPS service, and certificates, then restart."), ToolTipIcon.Error);
             else if (lastError == "desktop.https_identity_mismatch")
-                icon.ShowBalloonTip(12000, Desktop.Brand, "HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。", ToolTipIcon.Error);
+                icon.ShowBalloonTip(12000, Desktop.Brand, Desktop.T("HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。", "HTTPS migration failed. Site identity does not match signed authorization; contact your site administrator."), ToolTipIcon.Error);
             else if (code != 0)
-                icon.ShowBalloonTip(5000, Desktop.Brand, "Auriga 已停止（代码 " + code + "）。点“打开 Auriga”重新启动，详情见日志目录。", ToolTipIcon.Warning);
+                icon.ShowBalloonTip(5000, Desktop.Brand, Desktop.T("Auriga 已停止（代码 " + code + "）。点“打开 Auriga”重新启动，详情见日志目录。", "Auriga stopped (code " + code + "). Click \"Open Auriga\" to restart; see logs for details."), ToolTipIcon.Warning);
             lastError = null;
         }
         UpdateMenu();
@@ -1327,7 +1485,7 @@ sealed class TrayApp : ApplicationContext
         {
             // Observing an automatic download must not turn it into a cancellable
             // foreground job or change its failure/approval policy.
-            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, false, true);
+            downloadForm = new ProgressForm(Desktop.T("正在准备更新 " + availableVersion, "Preparing update " + availableVersion), downloadDetail, false, true);
             downloadForm.ControlBox = true; // Closing this observer never cancels the worker.
             downloadForm.Show();
         }
@@ -1382,8 +1540,8 @@ sealed class TrayApp : ApplicationContext
                         string logsDir = Desktop.Str(info, "logs") ?? root;
                         string summary = (error ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
                         if (summary.Length > 240) summary = summary.Substring(0, 237) + "...";
-                        string reasonLine = string.IsNullOrEmpty(summary) ? "" : "\n原因：" + summary;
-                        MessageBox.Show("检查更新失败（阶段：check）：无法连接平台或发行信息无效。" + reasonLine + "\n日志目录：" + logsDir + "\n请稍后重试。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        string reasonLine = string.IsNullOrEmpty(summary) ? "" : Desktop.T("\n原因：", "\nReason: ") + summary;
+                        MessageBox.Show(Desktop.T("检查更新失败（阶段：check）：无法连接平台或发行信息无效。", "Update check failed (stage: check): could not reach platform or release info is invalid.") + reasonLine + Desktop.T("\n日志目录：", "\nLogs: ") + logsDir + Desktop.T("\n请稍后重试。", "\nPlease try again later."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }
                 }
                 else
@@ -1418,7 +1576,7 @@ sealed class TrayApp : ApplicationContext
                     }
                     else if (manual)
                     {
-                        MessageBox.Show("当前已是最新版本（" + (Desktop.Str(info, "version") ?? "?") + "）。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        MessageBox.Show(Desktop.T("当前已是最新版本（" + (Desktop.Str(info, "version") ?? "?") + "）。", "You are up to date (" + (Desktop.Str(info, "version") ?? "?") + ")."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }
                 }
                 UpdateMenu();
@@ -1434,12 +1592,12 @@ sealed class TrayApp : ApplicationContext
         CloseDownloadProgress();
         manualDownloadPending = manual || !background;
         downloadingUpdate = true;
-        downloadDetail = "正在下载更新包…";
+        downloadDetail = Desktop.T("正在下载更新包…", "Downloading update package...");
         downloadPercent = -1;
         busy = true; UpdateMenu();
         if (!background)
         {
-            downloadForm = new ProgressForm("正在准备更新 " + availableVersion, downloadDetail, true, true);
+            downloadForm = new ProgressForm(Desktop.T("正在准备更新 " + availableVersion, "Preparing update " + availableVersion), downloadDetail, true, true);
             downloadForm.Cancelled += delegate { StopUpdateWorker(); };
             downloadForm.Show();
         }
@@ -1485,7 +1643,7 @@ sealed class TrayApp : ApplicationContext
                         Post(delegate
                         {
                             string detail = UpdateDownloadMessage(phase, stage);
-                            downloadDetail = detail ?? string.Format("已下载 {0:0.0} / {1:0.0} MB", done / 1048576.0, total / 1048576.0);
+                            downloadDetail = detail ?? string.Format(Desktop.T("已下载 {0:0.0} / {1:0.0} MB", "Downloaded {0:0.0} / {1:0.0} MB"), done / 1048576.0, total / 1048576.0);
                             downloadPercent = detail != null || total <= 0 ? -1 : (int)(done * 100 / total);
                             if (downloadForm != null && !downloadForm.IsDisposed)
                                 downloadForm.Report(downloadDetail, downloadPercent);
@@ -1549,7 +1707,7 @@ sealed class TrayApp : ApplicationContext
     {
         if (downloadForm == null || downloadForm.IsDisposed)
         {
-            downloadForm = new ProgressForm("更新已准备就绪", "", false, true);
+            downloadForm = new ProgressForm(Desktop.T("更新已准备就绪", "Update Ready"), "", false, true);
             downloadForm.ShowReady(pendingVersion, RestartForUpdate);
             downloadForm.Show();
         }
@@ -1562,27 +1720,27 @@ sealed class TrayApp : ApplicationContext
         string detail;
         switch (stage)
         {
-            case "staging": detail = "准备本地更新暂存目录失败。"; break;
-            case "download": detail = "获取更新包失败。"; break;
-            case "verify-archive": detail = "校验安装包完整性失败。"; break;
-            case "extract": detail = "解压更新包失败。"; break;
-            case "verify-package": detail = "校验包内文件清单失败。"; break;
-            case "prepare": detail = "预备新版本文件失败。"; break;
-            case "wait-files": detail = "新版本目录重命名失败。"; break;
-            case "smoke": detail = "新版本启动检查失败。"; break;
-            case "check-release": detail = "重新确认发行信息失败。"; break;
-            case "queue": detail = "写入待重启更新失败。"; break;
-            default: detail = "准备更新失败。"; break;
+            case "staging": detail = Desktop.T("准备本地更新暂存目录失败。", "Failed to prepare local update staging folder."); break;
+            case "download": detail = Desktop.T("获取更新包失败。", "Failed to download update package."); break;
+            case "verify-archive": detail = Desktop.T("校验安装包完整性失败。", "Failed to verify update package integrity."); break;
+            case "extract": detail = Desktop.T("解压更新包失败。", "Failed to extract update package."); break;
+            case "verify-package": detail = Desktop.T("校验包内文件清单失败。", "Failed to verify update file manifest."); break;
+            case "prepare": detail = Desktop.T("预备新版本文件失败。", "Failed to prepare new version files."); break;
+            case "wait-files": detail = Desktop.T("新版本目录重命名失败。", "Failed to rename new version folder."); break;
+            case "smoke": detail = Desktop.T("新版本启动检查失败。", "New version startup check failed."); break;
+            case "check-release": detail = Desktop.T("重新确认发行信息失败。", "Failed to re-verify release info."); break;
+            case "queue": detail = Desktop.T("写入待重启更新失败。", "Failed to queue update for restart."); break;
+            default: detail = Desktop.T("准备更新失败。", "Failed to prepare update."); break;
         }
         if (code == "desktop.in_use")
-            detail = "已有后台更新或检查任务正在进行，请等待完成后再试。";
+            detail = Desktop.T("已有后台更新或检查任务正在进行，请等待完成后再试。", "Another background update or check is already in progress. Please wait and try again.");
         else if (code == "EPERM" || code == "EACCES" || code == "EBUSY")
-            detail += " 本地文件访问被拒绝或文件正被占用。";
+            detail += Desktop.T(" 本地文件访问被拒绝或文件正被占用。", " Local file access was denied or files are in use.");
         string logsDir = Desktop.Str(info, "logs") ?? root;
         string summary = (errorDetail ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
         if (summary.Length > 240) summary = summary.Substring(0, 237) + "...";
-        string reasonLine = string.IsNullOrEmpty(summary) ? "" : "\n原因：" + summary;
-        MessageBox.Show(detail + "\n当前版本仍可继续使用，请稍后重试。\n错误：" + code + " / " + (stage ?? "unknown") + reasonLine + "\n日志目录：" + logsDir, Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        string reasonLine = string.IsNullOrEmpty(summary) ? "" : Desktop.T("\n原因：", "\nReason: ") + summary;
+        MessageBox.Show(detail + Desktop.T("\n当前版本仍可继续使用，请稍后重试。\n错误：", "\nYour current version remains usable. Please try again later.\nError: ") + code + " / " + (stage ?? "unknown") + reasonLine + Desktop.T("\n日志目录：", "\nLogs: ") + logsDir, Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
 
     void RestartForUpdate()
@@ -1590,13 +1748,13 @@ sealed class TrayApp : ApplicationContext
         // Never silently ignore a click: always surface the progress window or an explanation.
         if (updateApplying || restarting)
         {
-            ShowOrUpdateProgress(updateStageText ?? (restarting ? "正在准备安装更新，请稍候…" : "正在安装更新，请稍候…"));
+            ShowOrUpdateProgress(updateStageText ?? (restarting ? Desktop.T("正在准备安装更新，请稍候…", "Preparing to install update, please wait...") : Desktop.T("正在安装更新，请稍候…", "Installing update, please wait...")));
             return;
         }
         if (exiting) return;
         if (busy)
         {
-            MessageBox.Show("当前有其他操作进行中（如下载或检查更新）。请稍候再点击“重启以完成更新”。",
+            MessageBox.Show(Desktop.T("当前有其他操作进行中（如下载或检查更新）。请稍候再点击“重启以完成更新”。", "Another operation (such as checking or downloading updates) is in progress. Please wait before restarting to update."),
                 Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
@@ -1605,14 +1763,14 @@ sealed class TrayApp : ApplicationContext
             CloseDownloadProgress();
             restartRequired = false;
             UpdateMenu();
-            MessageBox.Show("没有待安装的更新。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(Desktop.T("没有待安装的更新。", "No pending update to install."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         CloseDownloadProgress();
         dshStopTimedOut = false;
         restarting = true; busy = true; UpdateMenu();
         string before = Desktop.Current(root);
-        ShowOrUpdateProgress("正在准备安装更新，请稍候…");
+        ShowOrUpdateProgress(Desktop.T("正在准备安装更新，请稍候…", "Preparing to install update, please wait..."));
         ThreadPool.QueueUserWorkItem(delegate
         {
             string error;
@@ -1632,15 +1790,15 @@ sealed class TrayApp : ApplicationContext
                     UpdateMenu();
                     if (updateApplying)
                     {
-                        ShowOrUpdateProgress(updateStageText ?? "正在安装更新，请稍候…");
+                        ShowOrUpdateProgress(updateStageText ?? Desktop.T("正在安装更新，请稍候…", "Installing update, please wait..."));
                         return;
                     }
                     string logsDir = Desktop.Str(info, "logs") ?? root;
                     string summary = (error ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
                     if (summary.Length > 240) summary = summary.Substring(0, 237) + "...";
-                    string reasonLine = string.IsNullOrEmpty(summary) ? "" : "\n原因：" + summary;
+                    string reasonLine = string.IsNullOrEmpty(summary) ? "" : Desktop.T("\n原因：", "\nReason: ") + summary;
                     MessageBox.Show(
-                        "当前无法启动更新安装（阶段：approve，可能已有更新操作正在进行，或待安装更新已被清理）。" + reasonLine + "\n日志目录：" + logsDir + "\n请稍候再试。",
+                        Desktop.T("当前无法启动更新安装（阶段：approve，可能已有更新操作正在进行，或待安装更新已被清理）。", "Cannot start update installation (stage: approve; another update may be running or the pending update was cleared).") + reasonLine + Desktop.T("\n日志目录：", "\nLogs: ") + logsDir + Desktop.T("\n请稍候再试。", "\nPlease try again later."),
                         Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 });
                 return;
@@ -1650,8 +1808,8 @@ sealed class TrayApp : ApplicationContext
                 if (exiting) { CloseUpdateProgress(); busy = false; restarting = false; return; }
                 bool hadRunningLauncher = launcher != null && !launcher.HasExited;
                 ShowOrUpdateProgress(hadRunningLauncher
-                    ? "正在停止 Auriga 并安装更新，请稍候…"
-                    : "正在启动更新程序并安装更新，请稍候…");
+                    ? Desktop.T("正在停止 Auriga 并安装更新，请稍候…", "Stopping Auriga and installing update, please wait...")
+                    : Desktop.T("正在启动更新程序并安装更新，请稍候…", "Starting updater and installing update, please wait..."));
                 if (!hadRunningLauncher) StartLauncher();
                 var targetLauncher = launcher;
                 ThreadPool.QueueUserWorkItem(delegate
@@ -1694,7 +1852,7 @@ sealed class TrayApp : ApplicationContext
                         if (stopped && after != before)
                         {
                             Log("update installed " + before + " -> " + after);
-                            ShowOrUpdateProgress("更新完成，正在启动新版本…");
+                            ShowOrUpdateProgress(Desktop.T("更新完成，正在启动新版本…", "Update complete; launching new version..."));
                             // Continue from the new version's tray (new menu, runtime and icon).
                             string next = Path.Combine(root, "versions", after, "auriga", "tray", "AurigaDesktop.exe");
                             if (File.Exists(next))
@@ -1714,7 +1872,7 @@ sealed class TrayApp : ApplicationContext
                                     restartRequired = false;
                                     RefreshInfo();
                                     StartLauncher();
-                                    MessageBox.Show("新版本已安装，但无法自动启动托盘程序。请从开始菜单重新打开 " + Desktop.Brand + "。",
+                                    MessageBox.Show(Desktop.T("新版本已安装，但无法自动启动托盘程序。请从开始菜单重新打开 " + Desktop.Brand + "。", "The new version was installed, but the tray could not start automatically. Please open " + Desktop.Brand + " from the Start Menu."),
                                         Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                                     UpdateMenu();
                                     return;
@@ -1728,7 +1886,7 @@ sealed class TrayApp : ApplicationContext
                             RefreshInfo();
                             openWhenReady = true;
                             StartLauncher();
-                            icon.ShowBalloonTip(6000, Desktop.Brand, "已更新到 " + Desktop.Str(info, "version") + "。", ToolTipIcon.Info);
+                            icon.ShowBalloonTip(6000, Desktop.Brand, Desktop.T("已更新到 " + Desktop.Str(info, "version") + "。", "Updated to " + Desktop.Str(info, "version") + "."), ToolTipIcon.Info);
                         }
                         else
                         {
@@ -1742,10 +1900,10 @@ sealed class TrayApp : ApplicationContext
                             string failCode = Desktop.Str(failObj, "code") ?? (stopped ? "updateFailed" : "timeout");
                             string logsDir = Desktop.Str(info, "logs") ?? root;
                             string reason = !stopped && dshStopTimedOut
-                                ? "DSH 停止超时，本次安装已中止。请从托盘再次选择“重启以完成更新”。\n日志目录：" + logsDir
+                                ? Desktop.T("DSH 停止超时，本次安装已中止。请从托盘再次选择“重启以完成更新”。\n日志目录：", "Timed out waiting for DSH to stop. Update aborted; please select \"Restart to complete update\" again.\nLogs: ") + logsDir
                                 : stopped
-                                ? "更新安装失败，已保留原版本。\n错误：" + failCode + " / " + failStage + "\n日志目录：" + logsDir
-                                : "更新或停止 Auriga 超时（或更新程序未能启动），本次未完成更新。\n错误：" + failCode + " / " + failStage + "\n日志目录：" + logsDir;
+                                ? Desktop.T("更新安装失败，已保留原版本。\n错误：", "Update installation failed. Previous version preserved.\nError: ") + failCode + " / " + failStage + Desktop.T("\n日志目录：", "\nLogs: ") + logsDir
+                                : Desktop.T("更新或停止 Auriga 超时（或更新程序未能启动），本次未完成更新。\n错误：", "Timed out stopping Auriga or starting updater; update did not complete.\nError: ") + failCode + " / " + failStage + Desktop.T("\n日志目录：", "\nLogs: ") + logsDir;
                             MessageBox.Show(reason, Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         }
                         UpdateMenu();
@@ -1782,7 +1940,7 @@ sealed class TrayApp : ApplicationContext
         var result = Desktop.RunJson(root, "update configure --root " + Desktop.Quote(root) + " --enabled " + (enable ? "true" : "false"), out error);
         if (result == null)
         {
-            MessageBox.Show("无法修改：当前版本低于平台要求的最低版本时必须保持更新检查。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(Desktop.T("无法修改：当前版本低于平台要求的最低版本时必须保持更新检查。", "Cannot change: update checks must remain enabled when the current version is below the platform minimum."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         updateEnabled = Desktop.Flag(result, "enabled");
@@ -1792,7 +1950,7 @@ sealed class TrayApp : ApplicationContext
     void ResetPython()
     {
         if (busy || restarting) return;
-        if (MessageBox.Show("将停止 Auriga，删除个人安装的 Python 包并重建环境。索引设置会保留。是否继续？", Desktop.Brand,
+        if (MessageBox.Show(Desktop.T("将停止 Auriga，删除个人安装的 Python 包并重建环境。索引设置会保留。是否继续？", "This will stop Auriga, remove personally installed Python packages, and rebuild the environment. Index settings are preserved. Continue?"), Desktop.Brand,
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
         bool wasRunning = launcher != null && !launcher.HasExited;
         busy = true;
@@ -1821,7 +1979,7 @@ sealed class TrayApp : ApplicationContext
                 if (exiting) return;
                 RefreshInfo();
                 if (wasRunning) StartLauncher();
-                MessageBox.Show(result != null ? "个人 Python 环境已重置。" : "重置失败，请检查日志后重试。", Desktop.Brand,
+                MessageBox.Show(result != null ? Desktop.T("个人 Python 环境已重置。", "Personal Python environment has been reset.") : Desktop.T("重置失败，请检查日志后重试。", "Reset failed. Check the logs and try again."), Desktop.Brand,
                     MessageBoxButtons.OK, result != null ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             });
         });
@@ -1835,7 +1993,7 @@ sealed class TrayApp : ApplicationContext
         if (result == null)
         {
             Log("autoDownload configure failed: " + error);
-            MessageBox.Show("修改自动下载设置失败，请稍后重试。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(Desktop.T("修改自动下载设置失败，请稍后重试。", "Failed to change automatic download setting. Please try again later."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         bool saved = Desktop.Flag(result, "autoDownload");
@@ -1854,7 +2012,9 @@ sealed class TrayApp : ApplicationContext
     {
         var binding = Desktop.ReadJson(Path.Combine(root, "desktop-origin.json"));
         displayedOrigin = Desktop.Str(binding, "origin");
-        originItem.Text = "平台地址：" + (displayedOrigin ?? "未配置") + (displayedOrigin != null ? "（点击复制）" : "");
+        originItem.Text = Desktop.T("平台地址：", "Platform URL: ")
+            + (displayedOrigin ?? Desktop.T("未配置", "Not configured"))
+            + (displayedOrigin != null ? Desktop.T("（点击复制）", " (click to copy)") : "");
         originItem.Enabled = displayedOrigin != null;
     }
 
@@ -1891,8 +2051,10 @@ sealed class TrayApp : ApplicationContext
                 var core = Desktop.Str(result, "core");
                 var profile = Desktop.Str(result, "profile");
                 var message = core == "ready"
-                    ? (profile == "invalid" ? "内置核心可以启动。业务插件配置损坏，请保留用户数据并查看日志。" : "内置核心可以启动，业务插件清单可读取。")
-                    : "客户端核心校验或启动失败。请保留用户数据，使用同版本签名安装包离线修复。";
+                    ? (profile == "invalid"
+                        ? Desktop.T("内置核心可以启动。业务插件配置损坏，请保留用户数据并查看日志。", "Bundled core is ready, but business plugin configuration is damaged. Keep user data and inspect logs.")
+                        : Desktop.T("内置核心可以启动，业务插件清单可读取。", "Bundled core is ready and the business plugin manifest is readable."))
+                    : Desktop.T("客户端核心校验或启动失败。请保留用户数据，使用同版本签名安装包离线修复。", "Client core verification or startup failed. Keep user data and repair offline with the signed installer of the same version.");
                 MessageBox.Show(message, Desktop.Brand, MessageBoxButtons.OK,
                     core == "ready" && profile == "readable" ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             });
@@ -1901,15 +2063,18 @@ sealed class TrayApp : ApplicationContext
 
     void About()
     {
+        Desktop.RefreshLocale(root);
         RefreshInfo();
         var c = Desktop.Obj(info, "components");
-        string text = Desktop.Brand + "\n\n版本：" + Desktop.Str(info, "version") +
-            "\n包标识：" + Desktop.Str(info, "packageId") +
-            "\n\nDSH：" + Desktop.Str(c, "dsh") + "\nNode.js：" + Desktop.Str(c, "node") +
-            "\nAuriga 插件：" + Desktop.Str(c, "plugin") + "\npnpm：" + Desktop.Str(c, "pnpm") +
-            "\n\n安装位置：" + root + "\n数据目录：" + Desktop.Str(info, "dataHome") +
-            "\n\n基于开源 DSH（MIT），非 DeepSeek 官方产品。";
-        MessageBox.Show(text, "关于 " + Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        string text = Desktop.Brand
+            + Desktop.T("\n\n版本：", "\n\nVersion: ") + Desktop.Str(info, "version")
+            + Desktop.T("\n包标识：", "\nPackage ID: ") + Desktop.Str(info, "packageId")
+            + "\n\nDSH: " + Desktop.Str(c, "dsh") + "\nNode.js: " + Desktop.Str(c, "node")
+            + Desktop.T("\nAuriga 插件：", "\nAuriga plugin: ") + Desktop.Str(c, "plugin") + "\npnpm: " + Desktop.Str(c, "pnpm")
+            + Desktop.T("\n\n安装位置：", "\nInstall location: ") + root
+            + Desktop.T("\n数据目录：", "\nData directory: ") + Desktop.Str(info, "dataHome")
+            + Desktop.T("\n\n基于开源 DSH（MIT），非 DeepSeek 官方产品。", "\n\nBuilt on open-source DSH (MIT). Not an official DeepSeek product.");
+        MessageBox.Show(text, Desktop.T("关于 " + Desktop.Brand, "About " + Desktop.Brand), MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     public void ExitApp()
@@ -1918,8 +2083,8 @@ sealed class TrayApp : ApplicationContext
         exiting = true;
         UpdateMenu();
         ShowOrUpdateProgress(
-            updateApplying || restarting ? "正在退出（等待更新步骤结束）…" : "正在退出 Auriga…",
-            "正在退出");
+            updateApplying || restarting ? Desktop.T("正在退出（等待更新步骤结束）…", "Exiting (waiting for update step to finish)...") : Desktop.T("正在退出 Auriga…", "Exiting Auriga..."),
+            Desktop.T("正在退出", "Exiting"));
         // Normal exit must not wait minutes for a graceful stop; force after a short grace.
         // Updates still get a longer window so an in-flight apply can finish or roll back cleanly.
         int stopSeconds = updateApplying || restarting ? 60 : 15;
@@ -1948,7 +2113,7 @@ sealed class TrayApp : ApplicationContext
 
     public void AnnounceUpdated()
     {
-        icon.ShowBalloonTip(6000, Desktop.Brand, "已更新到 " + Desktop.Str(info, "version") + "。", ToolTipIcon.Info);
+        icon.ShowBalloonTip(6000, Desktop.Brand, Desktop.T("已更新到 " + Desktop.Str(info, "version") + "。", "Updated to " + Desktop.Str(info, "version") + "."), ToolTipIcon.Info);
     }
 }
 
@@ -1956,7 +2121,7 @@ sealed class ProgressForm : Form
 {
     readonly Label label = new Label { Left = 20, Top = 18, Width = 380, Height = 48 };
     readonly ProgressBar bar = new ProgressBar { Left = 20, Top = 72, Width = 380, Height = 18, Style = ProgressBarStyle.Marquee };
-    readonly Button cancel = new Button { Text = "取消", Left = 310, Top = 104, Width = 90 };
+    readonly Button cancel = new Button { Left = 310, Top = 104, Width = 90 };
     bool readyShown;
     Button applyButton;
     Button laterButton;
@@ -1977,19 +2142,23 @@ sealed class ProgressForm : Form
         TopMost = true;
         Font = new Font("Microsoft YaHei UI", 9);
         label.Text = text;
+        cancel.Text = Desktop.T("取消", "Cancel");
         Controls.Add(label); Controls.Add(bar);
         if (cancellable)
         {
-            cancel.Click += delegate { WasCancelled = true; cancel.Enabled = false; label.Text = "正在取消…（已下载部分保留，下次可续传）"; if (Cancelled != null) Cancelled(this, EventArgs.Empty); };
+            cancel.Click += delegate { WasCancelled = true; cancel.Enabled = false; label.Text = Desktop.T("正在取消…（已下载部分保留，下次可续传）", "Cancelling... (downloaded bytes are kept to resume next time)"); if (Cancelled != null) Cancelled(this, EventArgs.Empty); };
             Controls.Add(cancel);
         }
     }
 
     public void ShowReady(string version, Action restart)
     {
-        Text = "更新已准备就绪";
-        label.Text = (string.IsNullOrEmpty(version) ? "新版本" : "新版本 " + version)
-            + " 已准备就绪。重启 Auriga 后生效。\n也可稍后从托盘菜单重启。";
+        Text = Desktop.T("更新已准备就绪", "Update Ready");
+        label.Text = Desktop.T(
+            (string.IsNullOrEmpty(version) ? "新版本" : "新版本 " + version)
+                + " 已准备就绪。重启 Auriga 后生效。\n也可稍后从托盘菜单重启。",
+            (string.IsNullOrEmpty(version) ? "The new version" : "Version " + version)
+                + " is ready. Restart Auriga to apply.\nYou can also restart later from the tray menu.");
         readyRestart = restart;
         if (readyShown) return;
         readyShown = true;
@@ -1997,8 +2166,8 @@ sealed class ProgressForm : Form
         bar.Visible = false;
         cancel.Visible = false;
         ControlBox = true;
-        laterButton = new Button { Text = "稍后", Left = 310, Top = 104, Width = 90, DialogResult = DialogResult.Cancel };
-        applyButton = new Button { Text = "立即重启", Left = 208, Top = 104, Width = 90 };
+        laterButton = new Button { Text = Desktop.T("稍后", "Later"), Left = 310, Top = 104, Width = 90, DialogResult = DialogResult.Cancel };
+        applyButton = new Button { Text = Desktop.T("立即重启", "Restart Now"), Left = 196, Top = 104, Width = 104 };
         laterButton.Click += delegate { Close(); };
         applyButton.Click += delegate { if (readyRestart != null) readyRestart(); };
         Controls.AddRange(new Control[] { applyButton, laterButton });
@@ -2020,25 +2189,31 @@ sealed class UninstallForm : Form
     readonly string root;
     readonly Label title = new Label { Left = 24, Top = 18, Width = 440, Height = 30, Font = new Font("Microsoft YaHei UI", 13) };
     readonly Label text = new Label { Left = 24, Top = 56, Width = 440, Height = 48 };
-    readonly CheckBox purge = new CheckBox { Left = 24, Top = 108, Width = 440, Text = "同时删除用户数据（配置、会话和登录信息）" };
+    readonly CheckBox purge = new CheckBox { Left = 24, Top = 108, Width = 440 };
     readonly ProgressBar bar = new ProgressBar { Left = 24, Top = 140, Width = 440, Height = 18, Visible = false };
-    readonly Button go = new Button { Text = "卸载", Left = 274, Top = 176, Width = 90 };
-    readonly Button close = new Button { Text = "取消", Left = 374, Top = 176, Width = 90 };
+    readonly Button go = new Button { Left = 274, Top = 176, Width = 90 };
+    readonly Button close = new Button { Left = 374, Top = 176, Width = 90 };
     bool uninstalling;
     public int Result;
 
     public UninstallForm(string root)
     {
         this.root = root;
-        Text = "卸载 " + Desktop.Brand;
+        Desktop.RefreshLocale(root);
+        Text = Desktop.T("卸载 " + Desktop.Brand, "Uninstall " + Desktop.Brand);
         Icon = Desktop.AppIcon();
         ClientSize = new Size(490, 216);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Microsoft YaHei UI", 9);
-        title.Text = "卸载 " + Desktop.Brand;
-        text.Text = "将从此电脑删除 " + Desktop.Brand + "（安装位置：" + root + "）。\n默认保留用户数据，重新安装后可继续使用。";
+        title.Text = Desktop.T("卸载 " + Desktop.Brand, "Uninstall " + Desktop.Brand);
+        text.Text = Desktop.T(
+            "将从此电脑删除 " + Desktop.Brand + "（安装位置：" + root + "）。\n默认保留用户数据，重新安装后可继续使用。",
+            "This will remove " + Desktop.Brand + " from this computer (location: " + root + ").\nUser data is kept by default so you can reuse it if you reinstall.");
+        purge.Text = Desktop.T("同时删除用户数据（配置、会话和登录信息）", "Also remove user data (settings, sessions, and sign-in state)");
+        go.Text = Desktop.T("卸载", "Uninstall");
+        close.Text = Desktop.T("取消", "Cancel");
         go.Click += delegate { Run(); };
         close.Click += delegate { Close(); };
         FormClosing += delegate (object sender, FormClosingEventArgs e) { e.Cancel = uninstalling; };
@@ -2058,16 +2233,16 @@ sealed class UninstallForm : Form
         uninstalling = true;
         go.Enabled = false; close.Enabled = false; purge.Enabled = false; bar.Visible = true;
         bool purgeData = purge.Checked;
-        Step("正在退出 " + Desktop.Brand + "…", 10);
+        Step(Desktop.T("正在退出 " + Desktop.Brand + "…", "Stopping " + Desktop.Brand + "..."), 10);
         if (!Program.StopRunning(root, 300))
         {
             uninstalling = false;
             Result = 1;
-            Step("无法退出正在运行的 " + Desktop.Brand + "。请先从托盘菜单退出后重试。", 10);
-            close.Enabled = true; close.Text = "关闭";
+            Step(Desktop.T("无法退出正在运行的 " + Desktop.Brand + "。请先从托盘菜单退出后重试。", "Could not stop the running " + Desktop.Brand + ". Exit it from the tray menu and try again."), 10);
+            close.Enabled = true; close.Text = Desktop.T("关闭", "Close");
             return;
         }
-        Step("正在删除程序文件、快捷方式和应用登记…", 40);
+        Step(Desktop.T("正在删除程序文件、快捷方式和应用登记…", "Removing program files, shortcuts, and registration..."), 40);
         bar.Style = ProgressBarStyle.Marquee;
         int code = -1;
         bool dataKept = true;
@@ -2094,19 +2269,19 @@ sealed class UninstallForm : Form
         if (code == 0 || code == 3010)
         {
             Result = code;
-            string done = !dataKept ? "已卸载。该安装独占的用户数据已删除。"
-                : purgeData ? "已卸载。无法确认数据目录独占或部分数据仍在使用，未完成数据删除。"
-                : "已卸载。用户数据已保留，重新安装后可继续使用。";
-            if (code == 3010) done += "\n仍被占用的文件会在下次登录 Windows 时清理。";
+            string done = !dataKept ? Desktop.T("已卸载。该安装独占的用户数据已删除。", "Uninstalled. User data owned by this installation was removed.")
+                : purgeData ? Desktop.T("已卸载。无法确认数据目录独占或部分数据仍在使用，未完成数据删除。", "Uninstalled. Could not confirm exclusive ownership or some data is in use, so user data was kept.")
+                : Desktop.T("已卸载。用户数据已保留，重新安装后可继续使用。", "Uninstalled. User data was preserved and will be reused if you reinstall.");
+            if (code == 3010) done += Desktop.T("\n仍被占用的文件会在下次登录 Windows 时清理。", "\nFiles still in use will be cleaned up at next Windows sign-in.");
             Step(done, 100);
         }
         else
         {
             Result = 1;
-            Step("卸载未完成（代码 " + code + "）。请关闭所有 " + Desktop.Brand + " 窗口后重试。", bar.Value);
+            Step(Desktop.T("卸载未完成（代码 " + code + "）。请关闭所有 " + Desktop.Brand + " 窗口后重试。", "Uninstall did not complete (code " + code + "). Close all " + Desktop.Brand + " windows and try again."), bar.Value);
         }
         uninstalling = false;
-        close.Text = "完成"; close.Enabled = true;
+        close.Text = Desktop.T("完成", "Finish"); close.Enabled = true;
     }
 }
 
@@ -2159,7 +2334,7 @@ static class Program
         string root = RootFromExe();
         if (!File.Exists(Path.Combine(root, ".auriga-desktop-install")) || !File.Exists(Path.Combine(root, "current.txt")))
         {
-            MessageBox.Show("未找到 " + Desktop.Brand + " 安装。", Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(Desktop.T("未找到 " + Desktop.Brand + " 安装。", Desktop.Brand + " installation not found."), Desktop.Brand, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 2;
         }
         bool restarted = Array.Exists(args, a => a.Equals("/restarted", StringComparison.OrdinalIgnoreCase));

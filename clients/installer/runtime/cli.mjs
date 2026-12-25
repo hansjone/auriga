@@ -112,6 +112,7 @@ try {
         typeof values['platform-origin'] === 'string'
           ? values['platform-origin']
           : defaults.platformOrigin,
+      ...(typeof values.locale === 'string' ? { locale: values.locale } : {}),
     });
     console.log(JSON.stringify(result));
   } else if (command === 'rollback') {

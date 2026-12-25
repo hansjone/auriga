@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-locale="">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -28,7 +28,9 @@
           --subtle: rgba(240, 246, 252, 0.06);
         }
       }
-      * { box-sizing: border-box; }
+      * {
+        box-sizing: border-box;
+      }
       body {
         margin: 0;
         min-height: 100vh;
@@ -38,7 +40,9 @@
         padding: 24px;
         background: var(--bg);
         color: var(--text);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Microsoft YaHei', sans-serif;
         -webkit-font-smoothing: antialiased;
       }
       main {
@@ -68,7 +72,9 @@
         color: var(--muted);
         font-variant-numeric: tabular-nums;
       }
-      #attempt:empty { display: none; }
+      #attempt:empty {
+        display: none;
+      }
       .notice {
         margin: 0 0 20px;
         padding: 12px 14px;
@@ -95,10 +101,18 @@
         font-size: 14px;
         font-weight: 500;
         cursor: pointer;
-        transition: background-color 0.15s ease, filter 0.15s ease, opacity 0.15s ease;
+        transition:
+          background-color 0.15s ease,
+          filter 0.15s ease,
+          opacity 0.15s ease;
       }
-      button:hover:not(:disabled) { background: var(--subtle); }
-      button:disabled { opacity: 0.45; cursor: default; }
+      button:hover:not(:disabled) {
+        background: var(--subtle);
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
       #login {
         background: var(--accent);
         border-color: transparent;
@@ -126,7 +140,7 @@
       <h1>Auriga Desktop</h1>
       <p id="status">正在连接本机启动器…</p>
       <p id="attempt"></p>
-      <p class="notice">
+      <p id="notice" class="notice">
         请只在自己刚发起的门户设备确认页输入或核对用户码、设备和权限。完成登录后仍需人工批准。
       </p>
       <div class="actions">

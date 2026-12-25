@@ -19,6 +19,7 @@ param(
   [switch]$MovePayload,
   [switch]$ArchiveVerified,
   [switch]$RecoverPluginProfile,
+  [string]$Locale = $env:AURIGA_INSTALL_LOCALE,
   [string]$CancelFile
 )
 $ErrorActionPreference = 'Stop'
@@ -95,6 +96,7 @@ if ($CancelFile) { $argList += @('--cancel-file', $CancelFile) }
 if ($PlatformOrigin) { $argList += @('--platform-origin', $PlatformOrigin) }
 if ($PlatformAccessMode) { $argList += @('--platform-access-mode', $PlatformAccessMode) }
 if ($ConfirmPlatformOrigin) { $argList += @('--confirm-platform-origin', $ConfirmPlatformOrigin) }
+if ($Locale) { $argList += @('--locale', $Locale) }
 & $node @argList
 if ($LASTEXITCODE -eq 2 -and $CancelFile) { exit 2 }
 if ($LASTEXITCODE -ne 0) { throw "install failed ($LASTEXITCODE)" }

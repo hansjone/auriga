@@ -14,6 +14,7 @@ DataHome="${AURIGA_DATA_HOME:-$XdgData/auriga-desktop/home}"
 PlatformOrigin="${AURIGA_PLATFORM_ORIGIN:-}"
 PlatformAccessMode="${AURIGA_PLATFORM_ACCESS_MODE:-}"
 ConfirmPlatformOrigin="${AURIGA_CONFIRM_PLATFORM_ORIGIN:-}"
+InstallLocale="${AURIGA_INSTALL_LOCALE:-}"
 NoDesktopShortcut=0
 NoShortcuts=0
 Autostart=0
@@ -31,6 +32,7 @@ Usage: ./install.sh [options]
   --platform-origin URL
   --platform-access-mode MODE
   --confirm-platform-origin URL
+  --locale zh|en
   --no-desktop-shortcut
   --no-shortcuts
   --autostart | --no-autostart
@@ -47,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --platform-origin) PlatformOrigin=$2; shift 2 ;;
     --platform-access-mode) PlatformAccessMode=$2; shift 2 ;;
     --confirm-platform-origin) ConfirmPlatformOrigin=$2; shift 2 ;;
+    --locale) InstallLocale=$2; shift 2 ;;
     --no-desktop-shortcut) NoDesktopShortcut=1; shift ;;
     --no-shortcuts) NoShortcuts=1; shift ;;
     --autostart) Autostart=1; shift ;;
@@ -81,6 +84,7 @@ Args=("$Cli" install --payload "$Payload" --root "$InstallDir" --data-home "$Dat
 [[ -n "$PlatformOrigin" ]] && Args+=(--platform-origin "$PlatformOrigin")
 [[ -n "$PlatformAccessMode" ]] && Args+=(--platform-access-mode "$PlatformAccessMode")
 [[ -n "$ConfirmPlatformOrigin" ]] && Args+=(--confirm-platform-origin "$ConfirmPlatformOrigin")
+[[ -n "$InstallLocale" ]] && Args+=(--locale "$InstallLocale")
 
 set +e
 "$Node" "${Args[@]}"

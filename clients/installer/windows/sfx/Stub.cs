@@ -207,17 +207,23 @@ static class Setup
 
     internal static void RequireInstallIntegrity(Func<int> readIntegrity)
     {
+        bool en = DefaultUseEnglish();
         int integrity;
         try { integrity = readIntegrity(); }
         catch (Exception error)
         {
-            throw new InvalidOperationException("无法读取安装进程的 TokenIntegrityLevel；为安全起见已拒绝安装，未创建日志或暂存目录。", error);
+            throw new InvalidOperationException(en
+                ? "Cannot read TokenIntegrityLevel of the setup process. Setup was rejected before creating logs or staging directories."
+                : "无法读取安装进程的 TokenIntegrityLevel；为安全起见已拒绝安装，未创建日志或暂存目录。", error);
         }
         if (integrity < 8192)
-            throw new InvalidOperationException("安装进程完整性级别过低（TokenIntegrityLevel=" + integrity
-                + "，要求至少 Medium/8192），已拒绝安装，未创建日志或暂存目录。"
-                + "安装 EXE 继承 Low 强制完整性标签会使启动进程受到写入限制；管理员组成员身份或提升标志不代表高完整性。"
-                + "请由构建/发布维护者核查 EXE 的完整性标签及其继承来源。");
+            throw new InvalidOperationException(en
+                ? "Setup process integrity level is too low (TokenIntegrityLevel=" + integrity
+                    + ", at least Medium/8192 is required). Setup was rejected before creating logs or staging directories."
+                : "安装进程完整性级别过低（TokenIntegrityLevel=" + integrity
+                    + "，要求至少 Medium/8192），已拒绝安装，未创建日志或暂存目录。"
+                    + "安装 EXE 继承 Low 强制完整性标签会使启动进程受到写入限制；管理员组成员身份或提升标志不代表高完整性。"
+                    + "请由构建/发布维护者核查 EXE 的完整性标签及其继承来源。");
     }
 
     public static bool IsSafeVersionId(string id)
@@ -316,7 +322,16 @@ static class Setup
             // uses that lane with all its privilege checks.
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var wizard = new Wizard()) { Application.Run(wizard); return wizard.ExitCode; }
+            bool useEnglish = DefaultUseEnglish();
+            if (!HasExplicitLanguageOverride(args))
+            {
+                using (var picker = new LanguagePickerDialog(useEnglish))
+                {
+                    if (picker.ShowDialog() != DialogResult.OK) return 2;
+                    useEnglish = picker.UseEnglish;
+                }
+            }
+            using (var wizard = new Wizard(useEnglish)) { Application.Run(wizard); return wizard.ExitCode; }
         }
         AttachParentConsoleIfNeeded();
         args = Array.FindAll(args, a =>
@@ -1184,21 +1199,174 @@ static class Setup
         return Regex.IsMatch(command, "^\"(" + versions + "\\\\[A-Za-z0-9._-]+\\\\auriga\\\\tray\\\\AurigaDesktop\\.exe)\" /autostart$", RegexOptions.IgnoreCase);
     }
 
+    public static string NormalizeLocaleTag(string value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+        string trimmed = value.Trim().Replace('_', '-');
+        if (trimmed.Equals("zh", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("zh-", StringComparison.OrdinalIgnoreCase)) return "zh";
+        if (trimmed.Equals("en", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("en-", StringComparison.OrdinalIgnoreCase)) return "en";
+        return null;
+    }
+
+    public static string ExtractLocaleFromPatch(string source)
+    {
+        if (string.IsNullOrEmpty(source)) return null;
+        string trimmed = source.TrimStart();
+        if (trimmed.StartsWith("[", StringComparison.Ordinal))
+        {
+            try
+            {
+                var serializer = new JavaScriptSerializer();
+                var list = serializer.Deserialize<object[]>(trimmed);
+                if (list != null)
+                {
+                    string jsonFound = null;
+                    foreach (object item in list)
+                    {
+                        var map = item as Dictionary<string, object>;
+                        object idObj, cfgObj;
+                        if (map != null && map.TryGetValue("id", out idObj) && Convert.ToString(idObj) == "locale"
+                            && map.TryGetValue("config", out cfgObj))
+                        {
+                            var cfg = cfgObj as Dictionary<string, object>;
+                            object prefObj;
+                            if (cfg != null && cfg.TryGetValue("preference", out prefObj))
+                                jsonFound = NormalizeLocaleTag(Convert.ToString(prefObj));
+                        }
+                    }
+                    if (jsonFound != null) return jsonFound;
+                }
+            }
+            catch (Exception) { }
+        }
+        string found = null;
+        bool inLocaleEntry = false;
+        bool inConfig = false;
+        int configIndent = 0;
+        foreach (string rawLine in source.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
+        {
+            string line = Regex.Replace(rawLine, "\\s+#.*$", "");
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var itemMatch = Regex.Match(line, "^(\\s*)-\\s+(.*)$");
+            if (itemMatch.Success)
+            {
+                int indent = itemMatch.Groups[1].Value.Length;
+                string rest = itemMatch.Groups[2].Value.Trim();
+                if (indent == 0)
+                {
+                    inLocaleEntry = Regex.IsMatch(rest, "^id\\s*:\\s*['\"]?locale['\"]?\\s*$");
+                    inConfig = false;
+                }
+                else if (inLocaleEntry && indent == 0)
+                {
+                    inLocaleEntry = false;
+                    inConfig = false;
+                }
+                continue;
+            }
+            if (!inLocaleEntry) continue;
+            int lineIndent = line.Length - line.TrimStart().Length;
+            if (lineIndent == 0) { inLocaleEntry = false; inConfig = false; continue; }
+            string content = line.Trim();
+            var inlineCfg = Regex.Match(content, "^config\\s*:\\s*\\{.*preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
+            if (inlineCfg.Success)
+            {
+                string norm = NormalizeLocaleTag(inlineCfg.Groups[1].Value);
+                if (norm != null) found = norm;
+                inConfig = false;
+                continue;
+            }
+            if (Regex.IsMatch(content, "^config\\s*:\\s*$"))
+            {
+                inConfig = true;
+                configIndent = lineIndent;
+                continue;
+            }
+            if (inConfig)
+            {
+                if (lineIndent <= configIndent) { inConfig = false; continue; }
+                var prefMatch = Regex.Match(content, "^preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?\\s*$");
+                if (prefMatch.Success)
+                {
+                    string norm = NormalizeLocaleTag(prefMatch.Groups[1].Value);
+                    if (norm != null) found = norm;
+                }
+            }
+        }
+        return found;
+    }
+
+    public static string ReadInstalledLocalePreference()
+    {
+        try
+        {
+            string dataHome = null;
+            string existing = FindExistingInstallRoot();
+            if (!string.IsNullOrEmpty(existing))
+            {
+                string stateFile = Path.Combine(existing, "install.json");
+                if (File.Exists(stateFile))
+                {
+                    var state = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                        File.ReadAllText(stateFile, Encoding.UTF8));
+                    object dh;
+                    if (state != null && state.TryGetValue("dataHome", out dh) && dh != null)
+                        dataHome = Convert.ToString(dh);
+                }
+            }
+            if (string.IsNullOrEmpty(dataHome)) dataHome = DefaultDataHome();
+            string patchFile = Path.Combine(dataHome, "cordis.patch.yml");
+            if (!File.Exists(patchFile)) return null;
+            return ExtractLocaleFromPatch(File.ReadAllText(patchFile, Encoding.UTF8));
+        }
+        catch (Exception) { return null; }
+    }
+
+    public static bool HasExplicitLanguageOverride(string[] args)
+    {
+        string envLang = Environment.GetEnvironmentVariable("AURIGA_SETUP_LANG");
+        if (NormalizeLocaleTag(envLang) != null) return true;
+        if (args != null)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (arg.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("/LANG=", StringComparison.OrdinalIgnoreCase))
+                    return NormalizeLocaleTag(arg.Substring(arg.IndexOf('=') + 1)) != null;
+                if (arg.Equals("-Locale", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    return NormalizeLocaleTag(args[i + 1]) != null;
+            }
+        }
+        return false;
+    }
+
     public static bool DefaultUseEnglish()
     {
         try
         {
-            string envLang = Environment.GetEnvironmentVariable("AURIGA_SETUP_LANG");
-            if (!string.IsNullOrEmpty(envLang))
+            string envLang = NormalizeLocaleTag(Environment.GetEnvironmentVariable("AURIGA_SETUP_LANG"));
+            if (envLang != null) return envLang == "en";
+            string[] cliArgs = Environment.GetCommandLineArgs();
+            for (int i = 0; i < cliArgs.Length; i++)
             {
-                if (envLang.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return true;
-                if (envLang.StartsWith("zh", StringComparison.OrdinalIgnoreCase)) return false;
+                string arg = cliArgs[i];
+                if (arg.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("/LANG=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string parsed = NormalizeLocaleTag(arg.Substring(arg.IndexOf('=') + 1));
+                    if (parsed != null) return parsed == "en";
+                }
+                if (arg.Equals("-Locale", StringComparison.OrdinalIgnoreCase) && i + 1 < cliArgs.Length)
+                {
+                    string parsed = NormalizeLocaleTag(cliArgs[i + 1]);
+                    if (parsed != null) return parsed == "en";
+                }
             }
-            foreach (string arg in Environment.GetCommandLineArgs())
-            {
-                if (string.Equals(arg, "--lang=en", StringComparison.OrdinalIgnoreCase) || string.Equals(arg, "/LANG=en", StringComparison.OrdinalIgnoreCase)) return true;
-                if (string.Equals(arg, "--lang=zh", StringComparison.OrdinalIgnoreCase) || string.Equals(arg, "/LANG=zh", StringComparison.OrdinalIgnoreCase)) return false;
-            }
+            string installed = ReadInstalledLocalePreference();
+            if (installed != null) return installed == "en";
             return !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception) { return false; }
@@ -1276,6 +1444,61 @@ static class Setup
             "",
             "Copyright (c) Auriga Contributors. All rights reserved."
         });
+    }
+}
+
+sealed class LanguagePickerDialog : Form
+{
+    readonly PictureBox iconBox = new PictureBox { Left = 20, Top = 18, Width = 36, Height = 36, SizeMode = PictureBoxSizeMode.Zoom };
+    readonly Label promptLabel = new Label { Left = 68, Top = 18, Width = 266, Height = 38 };
+    readonly ComboBox langCombo = new ComboBox { Left = 68, Top = 66, Width = 260, DropDownStyle = ComboBoxStyle.DropDownList };
+    readonly Label syncHint = new Label { Left = 68, Top = 96, Width = 266, Height = 20, ForeColor = Color.FromArgb(95, 105, 118), Font = new Font("Microsoft YaHei UI", 8.25f) };
+    readonly Button okButton = new Button { Width = 84, Height = 28, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.System };
+    readonly Button cancelButton = new Button { Width = 84, Height = 28, DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.System };
+
+    public bool UseEnglish { get { return langCombo.SelectedIndex == 1; } }
+
+    public LanguagePickerDialog(bool initialEnglish)
+    {
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(354, 168);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        Font = new Font("Microsoft YaHei UI", 9);
+        try
+        {
+            Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+            iconBox.Image = new Icon(Icon, 36, 36).ToBitmap();
+        }
+        catch (Exception) { }
+
+        langCombo.Items.AddRange(new object[] { "简体中文 (Simplified Chinese)", "English" });
+        langCombo.SelectedIndex = initialEnglish ? 1 : 0;
+        langCombo.SelectedIndexChanged += delegate { UpdateLabels(); };
+
+        okButton.Location = new Point(154, 128);
+        cancelButton.Location = new Point(244, 128);
+        AcceptButton = okButton;
+        CancelButton = cancelButton;
+        Controls.AddRange(new Control[] { iconBox, promptLabel, langCombo, syncHint, okButton, cancelButton });
+        UpdateLabels();
+    }
+
+    void UpdateLabels()
+    {
+        bool en = UseEnglish;
+        Text = en ? "Select Setup Language" : "选择安装语言";
+        promptLabel.Text = en
+            ? "Select the language to use during installation:"
+            : "选择安装过程中使用的语言：";
+        syncHint.Text = en
+            ? "This language will also be applied to " + Setup.Brand + "."
+            : "所选语言也将同步应用到 " + Setup.Brand + "。";
+        okButton.Text = en ? "OK" : "确定";
+        cancelButton.Text = en ? "Cancel" : "取消";
     }
 }
 
@@ -1439,8 +1662,11 @@ sealed class Wizard : Form
         Show(page);
     }
 
-    public Wizard()
+    public Wizard() : this(Setup.DefaultUseEnglish()) { }
+
+    public Wizard(bool initialEnglish)
     {
+        en = initialEnglish;
         SuspendLayout();
         Text = Setup.Brand + " 安装程序";
         AutoScaleDimensions = new SizeF(96F, 96F);
@@ -1714,6 +1940,11 @@ sealed class Wizard : Form
         lines.Add("");
         lines.Add(T("用户数据目录（配置、会话与登录状态）：", "User Data Directory (settings, sessions, and sign-in state):"));
         lines.Add("    " + Setup.DefaultDataHome());
+        lines.Add("");
+        lines.Add(T("语言设置：", "Language:"));
+        lines.Add(en
+            ? "    English (will also be applied to " + Setup.Brand + ")"
+            : "    简体中文（安装后同步应用到 " + Setup.Brand + "）");
         lines.Add("");
         lines.Add(T("附加任务：", "Additional Tasks:"));
         lines.Add(T("    · 创建开始菜单快捷方式及卸载入口", "    - Create Start Menu shortcuts and Uninstall entry"));
@@ -2085,6 +2316,7 @@ sealed class Wizard : Form
                     + " -Progress -MovePayload"
                     + (archiveVerified ? " -ArchiveVerified" : "")
                     + " -CancelFile " + Setup.Quote(cancelFile)
+                    + " -Locale " + (en ? "en" : "zh")
                     + (recoverPlugins ? " -RecoverPluginProfile" : "")
                     + (desktop || upgrade ? "" : " -NoDesktopShortcut")
                     + (autostart ? " -Autostart" : " -NoAutostart");

@@ -36,6 +36,7 @@ import {
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { upgradeSkillPatch, yamlParser } from './skill-config.mjs';
+import { normalizeLocale, writeDshLocalePreference } from './locale-config.mjs';
 import * as processTreeModule from './process-tree.mjs';
 const {
   ProcessTree,
@@ -506,6 +507,19 @@ function configureSharedSkills(dataHome, target, patch, marker) {
     console.error(
       `${BRAND_NAME} 共享技能配置未启用。[shared_skill_setup_failed]`,
     );
+  }
+}
+
+function configureDshLocale(dataHome, target, locale) {
+  const normalized = normalizeLocale(locale);
+  if (!normalized) return;
+  try {
+    const yaml = createRequire(join(target, 'upstream', 'app', 'package.json'))(
+      'yaml',
+    );
+    writeDshLocalePreference(dataHome, yamlParser(yaml), normalized);
+  } catch {
+    console.error(`${BRAND_NAME} 语言配置写入失败。[locale_setup_failed]`);
   }
 }
 
@@ -1766,6 +1780,7 @@ function installStopped({
   dataHome,
   platformOrigin,
   platformBinding = {},
+  locale,
   smoke = defaultSmoke,
   fault = noFault,
   progress = () => {},
@@ -2037,6 +2052,7 @@ function installStopped({
   progress('done', 1);
   if (selectedBinding && (explicitConfirmation || !previousBinding))
     writeJsonAtomic(bindingFile, selectedBinding);
+  if (locale) configureDshLocale(dataHome, versionDir(root, id), locale);
   return {
     id,
     previous,

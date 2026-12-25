@@ -98,3 +98,62 @@ test('control page displays only its own device code, polls across revisions and
   assert.deepEqual(navigations, [false, true]);
   assert.equal(f.broker.state, 'signed_out');
 });
+
+test('control page renders English UI when loopback locale is en', async (t) => {
+  const f = fixture();
+  const loop = await createLoopback({
+    broker: f.broker,
+    validate: valid,
+    getLocale: () => 'en',
+  });
+  t.after(async () => {
+    await loop.close();
+    await f.broker.close();
+  });
+  const html = await (await fetch(loop.origin + '/')).text();
+  assert.match(html, /<html lang="en" data-locale="en">/);
+
+  const opened = loop.issue();
+  class Button {
+    disabled = true;
+    textContent = '';
+    onclick;
+  }
+  const nodes = Object.fromEntries(
+    ['login', 'cancel', 'skip', 'local-login'].map((id) => [id, new Button()]),
+  );
+  nodes.status = { textContent: '' };
+  nodes.attempt = { textContent: '' };
+  nodes.notice = { textContent: '' };
+  const docEl = { lang: 'zh-CN', dataset: { locale: 'en' } };
+  await runInNewContext(
+    readFileSync(new URL('../public/page.js', import.meta.url), 'utf8'),
+    {
+      location: new URL(opened),
+      history: { replaceState: () => {} },
+      document: {
+        documentElement: docEl,
+        getElementById: (id) => nodes[id],
+      },
+      HTMLButtonElement: Button,
+      crypto: webcrypto,
+      btoa: (value) => Buffer.from(value, 'binary').toString('base64'),
+      setInterval: () => {},
+      fetch: (path, options) =>
+        fetch(new URL(path, loop.origin), {
+          ...options,
+          headers: {
+            ...options.headers,
+            Origin: loop.origin,
+            'Sec-Fetch-Site': 'same-origin',
+            'Sec-Fetch-Mode': 'cors',
+            'Sec-Fetch-Dest': 'empty',
+          },
+        }),
+    },
+  );
+  assert.equal(docEl.lang, 'en');
+  assert.equal(nodes.login.textContent, 'Sign in to platform');
+  assert.equal(nodes.skip.textContent, 'Skip and use local DSH');
+  assert.match(nodes.status.textContent, /Signed out/);
+});
