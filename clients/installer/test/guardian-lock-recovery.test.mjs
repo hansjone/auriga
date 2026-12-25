@@ -119,6 +119,35 @@ test('superviseDsh recovers guardian lock after abnormal DSH crash (0xC0000409)'
   assert.equal(recoverCalls, 1);
 });
 
+test('superviseDsh does not block exit when recoverLock throws', async () => {
+  const child = new EventEmitter();
+  child.pid = 7848;
+  child.connected = true;
+
+  const status = await superviseDsh({
+    start: () => child,
+    tree: {
+      attach: () => {},
+      refresh: () => {},
+      stopTree: async () => {},
+    },
+    supervisor: {
+      reconcile: async () => {
+        child.emit('exit', 1, null);
+        return {};
+      },
+      recoverLock: async () => {
+        throw new Error('simulated lock recovery error');
+      },
+    },
+    session: { child: () => {} },
+    poll: async () => {},
+    stopRequested: () => false,
+  });
+
+  assert.equal(status, 1);
+});
+
 test('classifyLaunchError distinguishes guardian lock recovery failures', () => {
   assert.equal(
     classifyLaunchError(

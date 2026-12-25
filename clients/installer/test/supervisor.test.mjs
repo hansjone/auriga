@@ -297,6 +297,68 @@ test('unknown live lock owner is refused even when lease expired, and probe fail
     /unknown stale lock/,
   );
   assert.equal(existsSync(lockDir), true);
+
+  // Malformed clock (empty bootId) must fail closed rather than treating as boot_changed.
+  const badClockSupervisor = new Supervisor(f.home, liveTree, f.trust, {
+    time: () => ({ bootId: '', monotonicMillis: Number.NaN }),
+  });
+  await assert.rejects(
+    () => badClockSupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+
+  // Missing tree.list probe must fail closed.
+  const noProbeSupervisor = new Supervisor(
+    f.home,
+    {
+      record: { launcher: null, root: null, children: [] },
+      isStopped: async () => true,
+      stopTree: async () => {},
+    },
+    f.trust,
+    { time: expiredTime },
+  );
+  await assert.rejects(
+    () => noProbeSupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+
+  // Invalid createdAt in process list must fail closed.
+  const badIdentitySupervisor = new Supervisor(
+    f.home,
+    {
+      record: { launcher: null, root: null, children: [] },
+      list: () => [{ pid: owner.pid, createdAt: 'not-a-timestamp' }],
+      isStopped: async () => true,
+      stopTree: async () => {},
+    },
+    f.trust,
+    { time: expiredTime },
+  );
+  await assert.rejects(
+    () => badIdentitySupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+});
+
+test('recoverLock refuses to clear an active acquire gate held by a live process', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const guardian = join(f.home, 'auriga/guardian');
+  mkdirSync(guardian, { recursive: true });
+  const gate = join(guardian, 'host.lock.gate.d');
+  mkdirSync(gate);
+  writeFileSync(join(gate, 'holder'), `${id(12)}\n${process.pid}\n`);
+  const tree = {
+    record: { launcher: null, root: null, children: [] },
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const supervisor = new Supervisor(f.home, tree, f.trust);
+  await assert.rejects(() => supervisor.recoverLock(), /lock owner changed/);
+  assert.equal(existsSync(gate), true);
 });
 
 test('recoverLock clears gate markers even without host.lock.d', async (t) => {

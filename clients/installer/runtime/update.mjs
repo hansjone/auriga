@@ -165,31 +165,51 @@ export function describeUpdateError(error) {
   if (releaseDiag && typeof releaseDiag === 'object') {
     info.releaseCheck = {
       ...(typeof releaseDiag.reason === 'string'
-        ? { reason: releaseDiag.reason }
+        ? { reason: sanitizeDiagnosticText(releaseDiag.reason, 64) }
         : {}),
       ...(typeof releaseDiag.channel === 'string'
-        ? { channel: releaseDiag.channel }
+        ? { channel: sanitizeDiagnosticText(releaseDiag.channel, 64) }
         : {}),
       ...(typeof releaseDiag.currentVersion === 'string'
-        ? { currentVersion: releaseDiag.currentVersion }
+        ? {
+            currentVersion: sanitizeDiagnosticText(
+              releaseDiag.currentVersion,
+              64,
+            ),
+          }
         : {}),
       ...(typeof releaseDiag.remoteVersion === 'string'
-        ? { remoteVersion: releaseDiag.remoteVersion }
+        ? {
+            remoteVersion: sanitizeDiagnosticText(
+              releaseDiag.remoteVersion,
+              64,
+            ),
+          }
         : {}),
       ...(Number.isSafeInteger(releaseDiag.remoteSequence)
         ? { remoteSequence: releaseDiag.remoteSequence }
         : {}),
       ...(typeof releaseDiag.minimumVersion === 'string'
-        ? { minimumVersion: releaseDiag.minimumVersion }
+        ? {
+            minimumVersion: sanitizeDiagnosticText(
+              releaseDiag.minimumVersion,
+              64,
+            ),
+          }
         : {}),
       ...(typeof releaseDiag.highestVersion === 'string'
-        ? { highestVersion: releaseDiag.highestVersion }
+        ? {
+            highestVersion: sanitizeDiagnosticText(
+              releaseDiag.highestVersion,
+              64,
+            ),
+          }
         : {}),
       ...(Number.isSafeInteger(releaseDiag.highestSequence)
         ? { highestSequence: releaseDiag.highestSequence }
         : {}),
       ...(typeof releaseDiag.rollbackFrom === 'string'
-        ? { rollbackFrom: releaseDiag.rollbackFrom }
+        ? { rollbackFrom: sanitizeDiagnosticText(releaseDiag.rollbackFrom, 64) }
         : {}),
     };
   }

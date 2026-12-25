@@ -1,6 +1,7 @@
 import {
   existsSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmdirSync,
   unlinkSync,
@@ -212,11 +213,61 @@ export class Supervisor {
     }
   }
 
+  hasLiveAcquireGate() {
+    const gateDir = join(this.guardian.directory, 'host.lock.gate.d');
+    if (!existsSync(gateDir)) return false;
+    try {
+      assertLocalPath(gateDir);
+      const st = lstatSync(gateDir);
+      if (!st.isDirectory() || st.isSymbolicLink()) return false;
+      const names = readdirSync(gateDir);
+      if (names.length === 0) {
+        // Fresh empty gate directory may be mid-creation (mkdir -> write holder).
+        return Date.now() - st.mtimeMs <= 5000;
+      }
+      if (names.length !== 1 || names[0] !== 'holder') return false;
+      const holderFile = join(gateDir, 'holder');
+      const holderInfo = lstatSync(holderFile);
+      if (!holderInfo.isFile() || holderInfo.isSymbolicLink()) return false;
+      const body = readFileSync(holderFile, 'utf8');
+      const match =
+        /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\n([1-9]\d*)\n$/i.exec(
+          body,
+        );
+      // Truncated or malformed holder files are intentionally left for recoverLock to clear.
+      if (!match) return false;
+      const holderPid = Number(match[2]);
+      if (holderPid === process.pid) return true;
+      try {
+        process.kill(holderPid, 0);
+        return true;
+      } catch (error) {
+        return error?.code === 'EPERM';
+      }
+    } catch {
+      return false;
+    }
+  }
+
   inspectUnknownLockOwner(owner) {
     let clock;
     try {
       clock = this.guardian.lockTime();
     } catch {
+      return {
+        recoverable: false,
+        reason: 'clock_unavailable',
+        ownerAlive: null,
+        bootIdMatched: null,
+        leaseExpired: null,
+      };
+    }
+    if (
+      !clock ||
+      typeof clock.bootId !== 'string' ||
+      clock.bootId.length === 0 ||
+      !Number.isFinite(clock.monotonicMillis)
+    ) {
       return {
         recoverable: false,
         reason: 'clock_unavailable',
@@ -261,6 +312,18 @@ export class Supervisor {
       };
     }
     if (!Array.isArray(processes)) {
+      return {
+        recoverable: false,
+        reason: 'process_probe_failed',
+        ownerAlive: null,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    if (
+      this.tree.list === processList &&
+      !processes.some((p) => p && p.pid === process.pid)
+    ) {
       return {
         recoverable: false,
         reason: 'process_probe_failed',
@@ -331,6 +394,7 @@ export class Supervisor {
       await this.tree.stopTree();
       if (!(await this.tree.isStopped()))
         throw new Error('writers remain alive');
+      if (this.hasLiveAcquireGate()) throw retryError('lock owner changed');
       this.clearAcquireGateMarkers();
       return;
     }
@@ -391,6 +455,7 @@ export class Supervisor {
     // Singleton acquired, no DSH/C launch has happened, and all managed writers must stop.
     await this.tree.stopTree();
     if (!(await this.tree.isStopped())) throw new Error('writers remain alive');
+    if (this.hasLiveAcquireGate()) throw retryError('lock owner changed');
     if (
       owner
         ? !existsSync(ownerFile) ||
@@ -399,10 +464,17 @@ export class Supervisor {
           canonicalize(readdirSync(directory).sort()) !== canonicalize(names)
     )
       throw retryError('lock owner changed');
-    // Writers are stopped: clear crash-left acquire gate markers before retiring the lock.
+    // Writers are stopped and no live acquire gate exists: clear crash-left gate markers before retiring the lock.
     this.clearAcquireGateMarkers();
     const retired = `${directory}.${randomUUID()}.retired`;
     renameSync(directory, retired);
+    const restoreRetired = () => {
+      try {
+        if (!existsSync(directory)) renameSync(retired, directory);
+      } catch {
+        // Best-effort restore if another writer already replaced the lock.
+      }
+    };
     if (owner) {
       const movedOwnerFile = join(retired, 'owner.json');
       let movedLockId = null;
@@ -412,16 +484,14 @@ export class Supervisor {
         movedLockId = null;
       }
       if (movedLockId !== owner.lockId) {
-        try {
-          if (!existsSync(directory)) renameSync(retired, directory);
-        } catch {
-          // Best-effort restore if another writer already replaced the lock.
-        }
+        restoreRetired();
         throw retryError('lock owner changed');
       }
     }
-    if (canonicalize(readdirSync(retired).sort()) !== canonicalize(names))
+    if (canonicalize(readdirSync(retired).sort()) !== canonicalize(names)) {
+      restoreRetired();
       throw new Error('stale lock changed');
+    }
     for (const name of names) {
       assertLocalPath(join(retired, name));
       unlinkSync(join(retired, name));
