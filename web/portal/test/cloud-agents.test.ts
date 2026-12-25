@@ -70,7 +70,12 @@ async function home(fetcher: typeof fetch) {
 }
 
 describe('cloud agent portal', () => {
-  it.each([undefined, 'http://example.com/img', 'https://example.com/img'])(
+  it.each([
+    undefined,
+    'http://example.com/img',
+    'https://example.com/img',
+    'HTTPS://example.com/img',
+  ])(
     'uses only HTTPS avatars and falls back to the first character (%s)',
     async (avatarUrl) => {
       const wrapper = await home(async (path) =>
@@ -90,7 +95,7 @@ describe('cloud agent portal', () => {
       expect(document.querySelector('.account-info')?.textContent).toContain(
         '陈晨 00123456',
       );
-      if (avatarUrl?.startsWith('https:')) {
+      if (avatarUrl?.toLowerCase().startsWith('https:')) {
         const image = wrapper.get('img.user-avatar');
         expect(image.attributes('src')).toBe(avatarUrl);
         expect(image.attributes('referrerpolicy')).toBe('no-referrer');

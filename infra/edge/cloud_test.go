@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -89,7 +90,10 @@ func (c *cloudMock) RenameAgent(_ context.Context, r *wv.RenameAgentRequest, _ .
 	if g == nil || g.NameRevision != r.ExpectedNameRevision {
 		return nil, status.Error(codes.FailedPrecondition, "")
 	}
-	c.rows[r.Target.DeploymentId] = &wv.CloudGrant{Target: r.Target, Revision: g.Revision, MemberId: g.MemberId, DisplayName: r.Name, NameRevision: g.NameRevision + 1}
+	next := proto.CloneOf(g)
+	next.DisplayName = r.Name
+	next.NameRevision++
+	c.rows[r.Target.DeploymentId] = next
 	return &wv.RenameAgentResponse{}, nil
 }
 

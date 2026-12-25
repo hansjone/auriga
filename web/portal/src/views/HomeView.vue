@@ -41,7 +41,7 @@ const failedAvatar = ref('');
 const avatarUrl = computed(() => {
   const url = me.value?.account.avatarUrl;
   return typeof url === 'string' &&
-    url.startsWith('https://') &&
+    url.slice(0, 8).toLowerCase() === 'https://' &&
     url !== failedAvatar.value
     ? url
     : '';
