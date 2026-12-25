@@ -305,6 +305,19 @@ async function createInvitation() {
 }
 
 describe('invitation management', () => {
+  it('opens the active invitations filter from the dashboard', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/invitations', component: InvitationsView }],
+    });
+    await router.push('/invitations?status=active');
+    const read = vi.spyOn(orgAdminApi, 'invitations');
+    wrapper = mount(InvitationsView, {
+      global: { plugins: [router, createAurigaI18n('zh-CN'), ElementPlus] },
+    });
+    await flushPromises();
+    expect(read.mock.calls[0][0]).toBe('active');
+  });
   it('submits the chosen external type and multiple initial roles', async () => {
     await render(InvitationsView);
     await click('创建成员邀请');

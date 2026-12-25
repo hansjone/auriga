@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router';
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import {
   opsApi,
@@ -106,6 +107,9 @@ async function confirm() {
   <section class="management ops-page">
     <header class="head">
       <h1>{{ t('notifications') }}</h1>
+      <RouterLink v-if="ui.can('ops.alerts.read')" to="/ops/alerts">{{
+        t('alerts')
+      }}</RouterLink>
       <button :disabled="loading || busy || !!pending" @click="load">
         {{ t('refresh') }}
       </button>
@@ -114,7 +118,6 @@ async function confirm() {
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
     <p v-if="!available" role="alert">{{ t('keyUnavailable') }}</p>
-    <p class="muted">{{ t('smtp') }}</p>
     <p class="muted">{{ t('routeHint') }}</p>
     <button
       :disabled="

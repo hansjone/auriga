@@ -320,6 +320,7 @@ describe('independent cloud agents', () => {
       [{ ...agent, mode: 'unpublished' }],
       [{ ...agent, memberId: agent.instanceId }],
       [{ ...agent, accessVersion: 42 }],
+      [{ ...agent, networkDeviceId: agent.instanceId }],
       [{ ...agent, deploymentName: 'private' }],
       [{ ...agent, nameVersion: agent.accessVersion }],
     ]) {

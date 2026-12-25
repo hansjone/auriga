@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { routeLocationKey } from 'vue-router';
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ElButton,
   ElTable,
@@ -42,7 +43,11 @@ const access = useOrgActions(
   t,
 );
 const { busy, error, notice, pending, canRead, canWrite, locked } = access;
-const status = ref<InvitationStatus | ''>('');
+const status = ref<InvitationStatus | ''>(
+  inject(routeLocationKey, undefined)?.query.status === 'active'
+    ? 'active'
+    : '',
+);
 const pageSize = ref(20);
 const statuses: InvitationStatus[] = ['active', 'used', 'expired', 'revoked'];
 const statusOptions = computed(() => [

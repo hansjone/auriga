@@ -191,8 +191,10 @@ async function submit() {
   }
 }
 watch(
-  () => route.query.packageId,
-  (id) => {
+  [() => route.query.packageId, () => route.query.status],
+  ([id, requested], previous) => {
+    if (requested === 'pending' && requested !== previous[1])
+      status.value = 'pending';
     packageId.value = typeof id === 'string' ? id : '';
     target.value = undefined;
     void load();

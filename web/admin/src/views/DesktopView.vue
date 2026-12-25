@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /* global File, Blob, Event, HTMLInputElement, TextEncoder, btoa, atob */
-import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { useAdminI18n } from '../admin/messages';
 import { adminApi } from '../admin/api';
@@ -17,7 +17,43 @@ import type { components } from '../../../shared/src/generated/resource';
 type Ledger = components['schemas']['DesktopReleaseLedger'];
 type Manifest = components['schemas']['DesktopManifest'];
 type Preflight = components['schemas']['DesktopReleasePreflight'];
-const { t, locale } = useAdminI18n();
+const { t, locale, mergeLocaleMessage } = useAdminI18n();
+mergeLocaleMessage('zh-CN', {
+  ledgerUnavailable:
+    '未找到客户端发布服务。请检查平台是否已启用发布目录、发布公钥和发布租户，并核对资源服务路由。设备上报可单独查看。',
+  targetDevices: '同渠道设备 {count}',
+  targetFailures: '目标版本失败 {count}',
+  currentFailure: '目标版本失败或回退',
+  recentFailure: '最近尝试失败或回退',
+  historicalFailure: '历史记录',
+  channelTarget: '渠道目标',
+  clearDeviceFilters: '清除筛选',
+  reportedVersion: '上报版本',
+  registeredVersion: '登记版本',
+  reportTime: '最近上报',
+  deviceScope:
+    '仅对比已知平台和渠道的上报版本，不代表已命中灰度。目标版本失败指最近尝试该版本失败或回退，且上报版本仍不同。上报不含尝试时的渠道和发行序号。',
+  versionMatches: '版本一致',
+  versionDiffers: '版本不同',
+});
+mergeLocaleMessage('en', {
+  ledgerUnavailable:
+    'Desktop release service not found. Check the release directory, public key, publisher tenant and resource route. Device reports are available separately.',
+  targetDevices: 'Channel devices {count}',
+  targetFailures: 'Target failures {count}',
+  currentFailure: 'Failed or rolled back at target version',
+  recentFailure: 'Last attempt failed or rolled back',
+  historicalFailure: 'History',
+  channelTarget: 'Channel target',
+  clearDeviceFilters: 'Clear filters',
+  reportedVersion: 'Reported version',
+  registeredVersion: 'Registered version',
+  reportTime: 'Last report',
+  deviceScope:
+    'Versions are compared for known platforms and channels, regardless of rollout eligibility. Target failures are failed or rolled-back last attempts at that version with a different reported version. Attempt channel and release sequence are unavailable.',
+  versionMatches: 'Version matches',
+  versionDiffers: 'Version differs',
+});
 const ledger = shallowRef<Ledger>();
 const allowed = ref(false);
 const loading = ref(true);
@@ -86,7 +122,7 @@ const distribution = computed(() => {
   return [...counts].sort(([a], [b]) => a.localeCompare(b));
 });
 type Platform = Manifest['platform'];
-type Report = NonNullable<AdminDevice['desktopReport']>;
+
 function registeredTarget(platform: string) {
   switch (platform.toLowerCase()) {
     case 'win-x64':
@@ -99,19 +135,6 @@ function registeredTarget(platform: string) {
       return 'linux-x64';
   }
 }
-// Switching channels does not replace the installed version. Search both
-// channels, including withdrawn releases a device may still have installed.
-const releaseTargets = computed(() => {
-  const index = new Map<string, Set<Platform>>();
-  function remember(release: Manifest) {
-    const targets = index.get(release.version) ?? new Set<Platform>();
-    targets.add(release.platform);
-    index.set(release.version, targets);
-  }
-  for (const item of items.value) remember(item.manifest);
-  for (const { release } of channelList.value) if (release) remember(release);
-  return index;
-});
 const cleanup = useVersionCleanup(
   () => (allowed.value && items.value.length ? base + '/cleanup' : ''),
   () => ledger.value,
@@ -220,7 +243,13 @@ const UNREPORTED_VERSION = '__unreported__';
 const deviceQuery = ref('');
 const deviceVersionFilter = ref('');
 const deviceStateFilter = ref<
-  '' | 'updated' | 'pending' | 'failed' | 'unknown' | 'unreported'
+  | ''
+  | 'updated'
+  | 'pending'
+  | 'failed'
+  | 'currentFailure'
+  | 'unknown'
+  | 'unreported'
 >('');
 const devicePage = ref(1);
 const DEVICE_PAGE_SIZE = 10;
@@ -236,8 +265,11 @@ interface DeviceDetailRow {
   platform: string;
   version: string;
   channel?: Manifest['channel'];
-  state:
-    'updated' | 'pending' | 'failed' | 'rolled_back' | 'unknown' | 'unreported';
+  state: 'updated' | 'pending' | 'unknown' | 'unreported';
+  target?: Manifest;
+  online: AdminDevice['online'];
+  failure?: 'failed' | 'rolled_back';
+  currentFailure: boolean;
   tone: 'ok' | 'warn' | 'bad' | 'neutral';
   stateLabel: string;
   failureHint: string;
@@ -251,55 +283,50 @@ const activeDeviceRows = computed<DeviceDetailRow[]>(() => {
     const report = device.desktopReport;
     const version =
       report?.clientVersion?.trim() || device.clientVersion?.trim() || '';
-    let state: DeviceDetailRow['state'];
-    let tone: DeviceDetailRow['tone'];
-    let stateLabel: string;
-    let failureHint = '';
-    if (!report) {
-      state = 'unreported';
-      tone = 'neutral';
-      stateLabel = t('desktopDeviceStatusUnreported');
-    } else if (report.lastUpdate?.result === 'rolled_back') {
-      state = 'rolled_back';
-      tone = 'bad';
-      stateLabel = t('desktopDeviceStatusRolledBack');
-      failureHint = [
-        report.lastUpdate.targetVersion
-          ? t('desktopDeviceTargetHint', {
-              version: report.lastUpdate.targetVersion,
-            })
-          : '',
-        report.lastUpdate.reasonCode || '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-    } else if (report.lastUpdate?.result === 'failed') {
-      state = 'failed';
-      tone = 'bad';
-      stateLabel = t('desktopDeviceStatusFailed');
-      failureHint = [
-        report.lastUpdate.targetVersion
-          ? t('desktopDeviceTargetHint', {
-              version: report.lastUpdate.targetVersion,
-            })
-          : '',
-        report.lastUpdate.reasonCode || '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-    } else {
-      const status = updateStatus(report, device.platform);
-      state = status;
-      tone =
-        status === 'updated' ? 'ok' : status === 'pending' ? 'warn' : 'neutral';
-      stateLabel = t(
-        status === 'updated'
-          ? 'desktopDeviceStatusUpdated'
-          : status === 'pending'
-            ? 'desktopDeviceStatusPending'
-            : 'desktopDeviceStatusUnknown',
-      );
-    }
+    const platform = registeredTarget(device.platform ?? '');
+    const target =
+      platform && report ? currentRelease(platform, report.channel) : undefined;
+    const state = !report
+      ? 'unreported'
+      : !target || !report.clientVersion?.trim()
+        ? 'unknown'
+        : report.clientVersion.trim() === target.version
+          ? 'updated'
+          : 'pending';
+    const attempt = report?.lastUpdate;
+    const failure =
+      attempt?.result === 'failed' || attempt?.result === 'rolled_back'
+        ? attempt.result
+        : undefined;
+    const currentFailure =
+      !!failure &&
+      state === 'pending' &&
+      attempt?.targetVersion === target?.version;
+    const failureHint = failure
+      ? [
+          currentFailure ? '' : t('historicalFailure'),
+          t(
+            failure === 'rolled_back'
+              ? 'desktopDeviceStatusRolledBack'
+              : 'desktopDeviceStatusFailed',
+          ),
+          attempt?.targetVersion
+            ? t('desktopDeviceTargetHint', { version: attempt.targetVersion })
+            : '',
+          attempt?.stage,
+          attempt?.reasonCode,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '';
+    const stateLabel = t(
+      {
+        updated: 'versionMatches',
+        pending: 'versionDiffers',
+        unknown: 'desktopDeviceStatusUnknown',
+        unreported: 'desktopDeviceStatusUnreported',
+      }[state],
+    );
     rows.push({
       key: device.id || `${device.accountId || 'dev'}-${idx++}`,
       member: device.memberName || device.accountId || '—',
@@ -308,30 +335,76 @@ const activeDeviceRows = computed<DeviceDetailRow[]>(() => {
       version,
       channel: report?.channel,
       state,
-      tone,
+      tone: currentFailure
+        ? 'bad'
+        : state === 'updated'
+          ? 'ok'
+          : state === 'pending'
+            ? 'warn'
+            : 'neutral',
       stateLabel,
+      target,
+      online: device.online,
+      failure,
+      currentFailure,
       failureHint,
-      reportedAt: report?.reportedAt || device.lastSeenAt,
+      reportedAt: report?.reportedAt,
     });
   }
   const rank: Record<DeviceDetailRow['state'], number> = {
-    rolled_back: 0,
-    failed: 1,
     pending: 2,
     unknown: 3,
     unreported: 4,
     updated: 5,
   };
   return rows.sort(
-    (a, b) => rank[a.state] - rank[b.state] || a.member.localeCompare(b.member),
+    (a, b) =>
+      Number(b.currentFailure) - Number(a.currentFailure) ||
+      rank[a.state] - rank[b.state] ||
+      a.member.localeCompare(b.member),
   );
 });
 const deviceVersionOptions = computed(() =>
   distribution.value.map(([version]) => version).filter(Boolean),
 );
+const scope = shallowRef<Manifest>();
+const details = ref<globalThis.HTMLElement>();
+function matchesRelease(row: DeviceDetailRow, release: Manifest) {
+  return (
+    row.target?.platform === release.platform &&
+    row.target.channel === release.channel &&
+    row.target.sequence === release.sequence
+  );
+}
+const targetCounts = computed(() => {
+  const counts = new Map<Manifest, { devices: number; failures: number }>();
+  for (const row of activeDeviceRows.value) {
+    if (!row.target) continue;
+    const entry = counts.get(row.target) ?? { devices: 0, failures: 0 };
+    entry.devices++;
+    if (row.currentFailure) entry.failures++;
+    counts.set(row.target, entry);
+  }
+  return counts;
+});
+function filterDevices(release?: Manifest, failures = false) {
+  scope.value = release;
+  deviceStateFilter.value = failures ? 'currentFailure' : '';
+  deviceQuery.value = deviceVersionFilter.value = '';
+  devicePage.value = 1;
+  if (release)
+    void nextTick(() => {
+      details.value?.focus({ preventScroll: true });
+      details.value?.scrollIntoView?.({ block: 'start' });
+    });
+}
+watch(ledger, () => {
+  if (scope.value && !isCurrentRelease(scope.value)) filterDevices();
+});
 const filteredDeviceRows = computed(() => {
   const q = deviceQuery.value.trim().toLowerCase();
   return activeDeviceRows.value.filter((row) => {
+    if (scope.value && !matchesRelease(row, scope.value)) return false;
     if (q) {
       const hay = `${row.member} ${row.name} ${row.version}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -345,7 +418,9 @@ const filteredDeviceRows = computed(() => {
     }
     if (deviceStateFilter.value) {
       if (deviceStateFilter.value === 'failed') {
-        if (row.state !== 'failed' && row.state !== 'rolled_back') return false;
+        if (!row.failure) return false;
+      } else if (deviceStateFilter.value === 'currentFailure') {
+        if (!row.currentFailure) return false;
       } else if (row.state !== deviceStateFilter.value) {
         return false;
       }
@@ -373,24 +448,6 @@ watch(devicePageCount, () => {
   if (devicePage.value > devicePageCount.value)
     devicePage.value = devicePageCount.value;
 });
-function updateStatus(report: Report, platform?: string) {
-  function compare(target: Platform) {
-    const release = currentRelease(target, report.channel);
-    if (!release) return 'unknown';
-    return release.version === report.clientVersion ? 'updated' : 'pending';
-  }
-  if (platform) {
-    const target = registeredTarget(platform);
-    return target ? compare(target) : 'unknown';
-  }
-  // Older reports have no platform. A known installed version narrows the
-  // possible targets. Otherwise a conclusion must hold for both platforms.
-  const candidates =
-    releaseTargets.value.get(report.clientVersion) ?? desktopTargets;
-  const outcomes = new Set(Array.from(candidates, compare));
-  const [status] = outcomes;
-  return outcomes.size === 1 && status ? status : 'unknown';
-}
 const updateSummary = computed(() => {
   const result = {
     reported: 0,
@@ -401,21 +458,11 @@ const updateSummary = computed(() => {
     failed: 0,
     rolledBack: 0,
   };
-  for (const device of devices.value ?? []) {
-    if (device.status !== 'active') continue;
-    const report = device.desktopReport;
-    if (!report) {
-      result.unreported++;
-      continue;
-    }
-    result.reported++;
-    result[updateStatus(report, device.platform)]++;
-    if (
-      report.lastUpdate?.result === 'failed' ||
-      report.lastUpdate?.result === 'rolled_back'
-    )
-      result.failed++;
-    if (report.lastUpdate?.result === 'rolled_back') result.rolledBack++;
+  for (const row of activeDeviceRows.value) {
+    result[row.state]++;
+    if (row.state !== 'unreported') result.reported++;
+    if (row.failure) result.failed++;
+    if (row.failure === 'rolled_back') result.rolledBack++;
   }
   return result;
 });
@@ -544,7 +591,10 @@ async function loadLedger() {
     ledger.value = await apiClient.get<Ledger>(base, { cache: 'no-store' });
   } catch (error) {
     ledger.value = undefined;
-    loadError.value = reason(error);
+    loadError.value =
+      isApiError(error) && error.status === 404
+        ? t('ledgerUnavailable')
+        : reason(error);
     throw error;
   } finally {
     loading.value = false;
@@ -770,6 +820,34 @@ onMounted(async () => {
               >
                 {{ t('desktopExpired') }}
               </p>
+              <div v-if="devices" class="filter-bar">
+                <button
+                  type="button"
+                  class="btn-sm"
+                  :data-test="'channel-devices-' + platform + '-' + channel"
+                  :disabled="!targetCounts.get(release)?.devices"
+                  @click="filterDevices(release)"
+                >
+                  {{
+                    t('targetDevices', {
+                      count: targetCounts.get(release)?.devices ?? 0,
+                    })
+                  }}
+                </button>
+                <button
+                  type="button"
+                  class="btn-sm"
+                  :data-test="'channel-failures-' + platform + '-' + channel"
+                  :disabled="!targetCounts.get(release)?.failures"
+                  @click="filterDevices(release, true)"
+                >
+                  {{
+                    t('targetFailures', {
+                      count: targetCounts.get(release)?.failures ?? 0,
+                    })
+                  }}
+                </button>
+              </div>
             </template>
             <p v-else class="muted channel-empty">{{ t('desktopNoActive') }}</p>
           </article>
@@ -808,7 +886,7 @@ onMounted(async () => {
           <template v-else>
             <dl class="kpi-grid" data-test="update-summary">
               <div class="kpi-card kpi-card--ok">
-                <dt>{{ t('desktopUpdatedDevices') }}</dt>
+                <dt>{{ t('versionMatches') }}</dt>
                 <dd data-test="updated">
                   {{
                     t('desktopDeviceCount', { count: updateSummary.updated })
@@ -816,7 +894,7 @@ onMounted(async () => {
                 </dd>
               </div>
               <div class="kpi-card kpi-card--warn">
-                <dt>{{ t('desktopPendingDevices') }}</dt>
+                <dt>{{ t('versionDiffers') }}</dt>
                 <dd data-test="pending">
                   {{
                     t('desktopDeviceCount', { count: updateSummary.pending })
@@ -848,7 +926,7 @@ onMounted(async () => {
                 </dd>
               </div>
             </dl>
-            <p class="muted section-help">{{ t('desktopUpdateCountsHelp') }}</p>
+            <p class="muted section-help">{{ t('deviceScope') }}</p>
           </template>
 
           <div class="distribution-bar">
@@ -897,11 +975,27 @@ onMounted(async () => {
           <!-- 终端版本明细表 -->
           <div
             v-if="activeDeviceRows.length"
+            ref="details"
             class="device-details"
+            tabindex="-1"
             data-test="device-details"
           >
             <div class="subsection-head">
-              <h3>{{ t('desktopDeviceDetails') }}</h3>
+              <h3>
+                {{ t('desktopDeviceDetails') }} ·
+                {{ filteredDeviceRows.length }}
+                <span v-if="scope" class="pill pill--accent"
+                  >{{ platforms[scope.platform] }} ·
+                  {{
+                    t(
+                      scope.channel === 'beta'
+                        ? 'desktopBeta'
+                        : 'desktopStable',
+                    )
+                  }}
+                  · {{ scope.version }} #{{ scope.sequence }}</span
+                >
+              </h3>
               <div class="filter-bar">
                 <input
                   v-model="deviceQuery"
@@ -934,13 +1028,16 @@ onMounted(async () => {
                 >
                   <option value="">{{ t('desktopAllStatuses') }}</option>
                   <option value="updated">
-                    {{ t('desktopDeviceStatusUpdated') }}
+                    {{ t('versionMatches') }}
                   </option>
                   <option value="pending">
-                    {{ t('desktopDeviceStatusPending') }}
+                    {{ t('versionDiffers') }}
+                  </option>
+                  <option value="currentFailure">
+                    {{ t('currentFailure') }}
                   </option>
                   <option value="failed">
-                    {{ t('desktopDeviceStatusFailed') }}
+                    {{ t('recentFailure') }}
                   </option>
                   <option value="unknown">
                     {{ t('desktopDeviceStatusUnknown') }}
@@ -949,6 +1046,14 @@ onMounted(async () => {
                     {{ t('desktopDeviceStatusUnreported') }}
                   </option>
                 </select>
+                <button
+                  type="button"
+                  class="btn-sm"
+                  data-test="clear-device-filters"
+                  @click="filterDevices()"
+                >
+                  {{ t('clearDeviceFilters') }}
+                </button>
               </div>
             </div>
 
@@ -959,15 +1064,17 @@ onMounted(async () => {
                     <th>{{ t('desktopDeviceColumnMember') }}</th>
                     <th>{{ t('desktopDeviceColumnName') }}</th>
                     <th>{{ t('desktopDeviceColumnPlatform') }}</th>
-                    <th>{{ t('desktopDeviceColumnVersion') }}</th>
+                    <th>{{ t('devicesOnline') }}</th>
+                    <th>{{ t('reportedVersion') }}</th>
+                    <th>{{ t('channelTarget') }}</th>
                     <th>{{ t('desktopDeviceColumnChannel') }}</th>
                     <th>{{ t('desktopDeviceColumnState') }}</th>
-                    <th>{{ t('desktopDeviceColumnReportedAt') }}</th>
+                    <th>{{ t('reportTime') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-if="!pagedDeviceRows.length">
-                    <td colspan="7" class="empty-cell muted">
+                    <td colspan="9" class="empty-cell muted">
                       {{ t('desktopDeviceDetailEmpty') }}
                     </td>
                   </tr>
@@ -980,13 +1087,28 @@ onMounted(async () => {
                     <td>{{ row.name }}</td>
                     <td class="muted">{{ row.platform }}</td>
                     <td>
+                      {{
+                        t(
+                          row.online === 'online'
+                            ? 'devicesOnlineValue'
+                            : row.online === 'offline'
+                              ? 'devicesOfflineValue'
+                              : 'devicesStateUnknown',
+                        )
+                      }}
+                    </td>
+                    <td>
                       <code v-if="row.version" class="version-code">{{
                         row.version
                       }}</code>
                       <span v-else class="muted">{{
                         t('desktopUnreported')
                       }}</span>
+                      <small v-if="row.version && row.state === 'unreported'">{{
+                        t('registeredVersion')
+                      }}</small>
                     </td>
+                    <td>{{ row.target?.version ?? '—' }}</td>
                     <td>
                       <span
                         v-if="row.channel"
@@ -1007,7 +1129,10 @@ onMounted(async () => {
                     </td>
                     <td>
                       <AdminStatus :label="row.stateLabel" :tone="row.tone" />
-                      <div v-if="row.failureHint" class="failure-hint">
+                      <div
+                        v-if="row.failureHint"
+                        :class="row.currentFailure ? 'failure-hint' : 'muted'"
+                      >
                         {{ row.failureHint }}
                       </div>
                     </td>
@@ -1263,7 +1388,7 @@ onMounted(async () => {
       </section>
 
       <!-- 4. 上传发布与可折叠流程说明 -->
-      <section class="panel-card" aria-labelledby="upload-title">
+      <section v-if="ledger" class="panel-card" aria-labelledby="upload-title">
         <div class="section-head">
           <div>
             <h2 id="upload-title">{{ t('desktopUpload') }}</h2>

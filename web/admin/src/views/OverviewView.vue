@@ -20,23 +20,6 @@ const warnIcon =
 const lockIcon = 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v10H6z';
 const alertIcon = 'M12 8v5M12 16h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z';
 const chevronIcon = 'M9 18l6-6-6-6';
-const todoIcons: Record<string, string> = {
-  pendingReviews: iconPaths.resources,
-  pendingPluginReviews: iconPaths.resources,
-  pendingSkillReviews: iconPaths.resources,
-  activeInvitations: iconPaths.members,
-  offlineNodes: iconPaths.runtime,
-  failedInstances: iconPaths.runtime,
-};
-const resourceIcons: Record<string, string> = {
-  plugins: iconPaths.resources,
-  skills: iconPaths.resources,
-  tools: iconPaths.resources,
-};
-const runtimeIcons: Record<string, string> = {
-  devices: iconPaths.runtime,
-};
-
 const { t, te, locale } = useI18n({
   useScope: 'local',
   messages: {
@@ -74,7 +57,6 @@ const { t, te, locale } = useI18n({
       resources: '资源治理',
       published: '已发布 {count}',
       pending: '待审核 {count}',
-      unavailable: '流程尚未开放',
       audit: '近期活动',
       auditAll: '全部审计',
       auditEmpty: '暂无审计事件',
@@ -86,14 +68,18 @@ const { t, te, locale } = useI18n({
       success: '成功',
       failure: '失败',
       denied: '拒绝',
-      devices: '现场终端',
+      devices: '消息网络',
+      field: '现场终端',
+      system: '系统 DSH',
+      client: '其他客户端',
       plugins: '插件',
       skills: '技能',
-      tools: '托管工具',
-      pendingReviews: '待审核资源',
       pendingPluginReviews: '待审核插件',
       pendingSkillReviews: '待审核技能',
-      activeInvitations: '待处理邀请',
+      activeInvitations: '有效邀请',
+      approvedPlugin: '待发布插件',
+      approvedSkill: '待发布技能',
+      pendingInstalls: '待审批安装申请',
       status: {
         active: '启用',
         disabled: '停用',
@@ -135,7 +121,6 @@ const { t, te, locale } = useI18n({
       resources: 'Resource governance',
       published: '{count} published',
       pending: '{count} pending review',
-      unavailable: 'Workflow not open yet',
       audit: 'Recent activity',
       auditAll: 'Full audit log',
       auditEmpty: 'No audit events',
@@ -147,14 +132,18 @@ const { t, te, locale } = useI18n({
       success: 'Success',
       failure: 'Failure',
       denied: 'Denied',
-      devices: 'Field terminals',
+      devices: 'Message network',
+      field: 'Field terminals',
+      system: 'System DSH',
+      client: 'Other clients',
       plugins: 'Plugins',
       skills: 'Skills',
-      tools: 'Hosted tools',
-      pendingReviews: 'Pending resource reviews',
       pendingPluginReviews: 'Pending plugin reviews',
       pendingSkillReviews: 'Pending skill reviews',
-      activeInvitations: 'Open invitations',
+      activeInvitations: 'Active invitations',
+      approvedPlugin: 'Plugins awaiting publication',
+      approvedSkill: 'Skills awaiting publication',
+      pendingInstalls: 'Pending install requests',
       status: {
         active: 'Active',
         disabled: 'Disabled',
@@ -306,6 +295,16 @@ onBeforeUnmount(() => {
         to="/members"
       />
       <MetricCard
+        v-if="data.invitations.state !== 'idle'"
+        data-summary="invitations"
+        :title="t('activeInvitations')"
+        :value="data.invitations.data"
+        :loading="data.invitations.state === 'loading'"
+        :error="errText(data.invitations.error)"
+        :icon-path="iconPaths.members"
+        to="/invitations?status=active"
+      />
+      <MetricCard
         data-summary="models"
         :title="t('models')"
         :value="data.models.data?.providers"
@@ -315,7 +314,7 @@ onBeforeUnmount(() => {
                 pools: data.models.data.pools,
                 models: data.models.data.models,
               })
-            : t('modelsHint', { pools: 0, models: 0 })
+            : ''
         "
         :loading="data.models.state === 'loading'"
         :error="errText(data.models.error)"
@@ -328,11 +327,7 @@ onBeforeUnmount(() => {
       <DashboardSection :title="t('runtime')">
         <ul class="overview-rows">
           <li v-for="row in rows" :key="row.key">
-            <RouterLink
-              class="overview-row"
-              :class="{ 'is-muted': row.unavailable }"
-              :to="row.path"
-            >
+            <RouterLink class="overview-row" :to="row.path">
               <svg
                 class="overview-row__icon"
                 viewBox="0 0 24 24"
@@ -343,29 +338,31 @@ onBeforeUnmount(() => {
                 stroke-linejoin="round"
                 aria-hidden="true"
               >
-                <path :d="runtimeIcons[row.key] || iconPaths.runtime" />
+                <path :d="iconPaths.runtime" />
               </svg>
               <div class="overview-row__body">
                 <span class="overview-row__title">{{
                   runtimeTitle(row.key)
                 }}</span>
-                <span v-if="row.unavailable" class="overview-row__meta">{{
-                  t('unavailable')
-                }}</span>
-                <span v-else-if="row.error" class="overview-row__meta">{{
+                <span v-if="row.error" class="overview-row__meta">{{
                   errText(row.error)
                 }}</span>
                 <span v-else-if="row.loading" class="overview-row__meta">{{
                   t('loading')
                 }}</span>
+                <span
+                  v-else-if="row.buckets?.length"
+                  class="overview-row__meta"
+                >
+                  {{
+                    row.buckets
+                      .map((b) => t(b.key) + ' ' + formatNumber(b.count))
+                      .join(' · ')
+                  }}
+                </span>
               </div>
               <span
-                v-if="
-                  row.key !== 'agents' &&
-                  !row.unavailable &&
-                  !row.error &&
-                  !row.loading
-                "
+                v-if="row.key !== 'agents' && !row.error && !row.loading"
                 class="overview-row__value"
                 >{{ formatNumber(row.total) }}</span
               >
@@ -428,12 +425,15 @@ onBeforeUnmount(() => {
                 stroke-linejoin="round"
                 aria-hidden="true"
               >
-                <path :d="todoIcons[item.key] || iconPaths.overview" />
+                <path :d="iconPaths.resources" />
               </svg>
               <div class="overview-row__body">
                 <span class="overview-row__title">{{ t(item.key) }}</span>
               </div>
-              <strong class="overview-row__value" :data-tone="item.tone">{{
+              <span v-if="item.error" role="alert" class="overview-row__meta">{{
+                errText(item.error)
+              }}</span>
+              <strong v-else class="overview-row__value" data-tone="warn">{{
                 item.count
               }}</strong>
               <svg
@@ -548,8 +548,9 @@ onBeforeUnmount(() => {
           <li v-for="row in data.resources.data" :key="row.key">
             <RouterLink
               class="overview-row"
-              :class="{ 'is-muted': row.unavailable }"
-              :to="row.path"
+              :to="
+                row.total.state === 'idle' ? row.path + '/published' : row.path
+              "
             >
               <svg
                 class="overview-row__icon"
@@ -561,23 +562,29 @@ onBeforeUnmount(() => {
                 stroke-linejoin="round"
                 aria-hidden="true"
               >
-                <path :d="resourceIcons[row.key] || iconPaths.resources" />
+                <path :d="iconPaths.resources" />
               </svg>
               <div class="overview-row__body">
                 <span class="overview-row__title">{{ t(row.key) }}</span>
-                <span v-if="row.unavailable" class="overview-row__meta">{{
-                  t('unavailable')
-                }}</span>
-                <span v-else class="overview-row__meta">
-                  {{ t('published', { count: row.published ?? 0 }) }}
-                  <template v-if="(row.pending ?? 0) > 0">
-                    · {{ t('pending', { count: row.pending }) }}
-                  </template>
+                <span
+                  v-if="row.published.state !== 'idle'"
+                  class="overview-row__meta"
+                >
+                  {{
+                    row.published.error
+                      ? errText(row.published.error)
+                      : t('published', { count: row.published.data })
+                  }}
                 </span>
               </div>
-              <span v-if="!row.unavailable" class="overview-row__value">{{
-                formatNumber(row.total)
+              <span v-if="row.total.error" class="overview-row__meta">{{
+                errText(row.total.error)
               }}</span>
+              <span
+                v-else-if="row.total.state === 'ready'"
+                class="overview-row__value"
+                >{{ formatNumber(row.total.data) }}</span
+              >
               <svg
                 class="overview-row__chevron"
                 viewBox="0 0 24 24"

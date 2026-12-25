@@ -162,11 +162,13 @@ const device = {
   online: 'unknown' as const,
   accessMode: 'native_tx' as const,
 };
-function page() {
+import { routeLocationKey } from 'vue-router';
+function page(mainDevice?: string) {
   wrapper = mount(DevicesView, {
     attachTo: document.body,
     global: {
       plugins: [ElementPlus, createAurigaI18n()],
+      provide: { [routeLocationKey as symbol]: { query: { mainDevice } } },
       stubs: {
         RouterLink: { template: '<a><slot /></a>', props: ['to'] },
       },
@@ -175,6 +177,32 @@ function page() {
   return wrapper;
 }
 describe('field terminals page', () => {
+  it.each(['cloud', 'missing'])(
+    'scopes agent network list to %s',
+    async (mainDevice) => {
+      vi.spyOn(adminApi, 'membership').mockResolvedValue({
+        permissions: ['iam.network.manage'],
+      } as never);
+      vi.spyOn(devicesApi, 'list').mockResolvedValue({
+        items: [
+          device,
+          {
+            ...device,
+            id: 'cloud',
+            endpointType: 'client',
+            name: 'Cloud worker',
+          },
+        ],
+      });
+      const view = page(mainDevice);
+      await flushPromises();
+      expect(view.text()).not.toContain('Desktop');
+      expect(view.text().includes('Cloud worker')).toBe(mainDevice === 'cloud');
+      expect(view.text().includes('未找到主进程')).toBe(
+        mainDevice === 'missing',
+      );
+    },
+  );
   it('reads back a 503 revocation, updates the drawer and permits retrying disconnect', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({
       permissions: ['iam.network.manage'],

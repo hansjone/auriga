@@ -27,6 +27,7 @@ const { t } = useI18n({
       name: '名称',
       status: '状态',
       version: '镜像版本',
+      network: '查看主进程消息网络',
       details: '部署详情',
       deployment: '部署名称',
       instance: '实例 ID',
@@ -56,6 +57,7 @@ const { t } = useI18n({
       name: 'Name',
       status: 'Status',
       version: 'Image version',
+      network: 'Main process messaging',
       details: 'Deployment details',
       deployment: 'Deployment name',
       instance: 'Instance ID',
@@ -86,6 +88,7 @@ const { t } = useI18n({
 });
 const route = useRoute();
 const router = useRouter();
+const canReadNetwork = ref(false);
 const canReadMembers = ref(false);
 const names = ref<Record<string, string>>({});
 const notice = ref('');
@@ -98,6 +101,7 @@ async function authorize() {
       code: 'common.forbidden',
       title: 'Forbidden',
     });
+  canReadNetwork.value = permissions.includes('iam.network.manage');
   canReadMembers.value = permissions.includes('org.members.read');
   return true;
 }
@@ -239,6 +243,14 @@ onMounted(reload);
                     <code>{{ agent.imageId || '—' }}</code>
                   </dd>
                 </dl>
+                <RouterLink
+                  v-if="canReadNetwork && agent.networkDeviceId"
+                  :to="{
+                    path: '/runtime/devices',
+                    query: { mainDevice: agent.networkDeviceId },
+                  }"
+                  >{{ t('network') }}</RouterLink
+                >
               </details>
             </th>
             <td>

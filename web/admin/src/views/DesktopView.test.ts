@@ -124,6 +124,20 @@ beforeEach(() => {
     path.endsWith('/preflight') ? { publicKeyFingerprint: fingerprint } : body,
   );
 });
+it('发布服务缺失时保留设备上报并隐藏上传表单', async () => {
+  api.get.mockImplementation(async (path) => {
+    if (path === base) throw denied('common.not_found', 404);
+    return { items: [] };
+  });
+  const wrapper = view();
+  await flushPromises();
+  expect(wrapper.text()).toContain('发布公钥');
+  expect(wrapper.find('form').exists()).toBe(false);
+  expect(api.get.mock.calls.some(([path]) => path.startsWith('/api/iam'))).toBe(
+    true,
+  );
+  wrapper.unmount();
+});
 it('无发布权限不读取发行记录', async () => {
   api.membership.mockResolvedValue({ permissions: [] });
   const wrapper = view();
@@ -376,6 +390,7 @@ it.each([0, 55, 56, 64, 65, 4194305])(
 it('按真实渠道上报统计已更新、未更新、失败和回退，旧登记不冒充上报', async () => {
   const report = (version: string, channel: string, result?: string) => ({
     status: 'active',
+    platform: 'win32/x64',
     clientVersion: version,
     desktopReport: {
       clientVersion: version,
@@ -497,7 +512,7 @@ it('Linux 发布后即使旧服务返回 Windows 同版同渠道清单也会提�
   wrapper.unmount();
 });
 
-it('缺少平台的真实上报按已发行版本推断，双平台结论冲突时保持未知', async () => {
+it('缺少平台时不从版本号推断，即使历史中只有一个平台发行过该版本', async () => {
   const win = { ...body, version: '3.0.0', platform: 'win-x64' };
   const linux = { ...body, version: '4.0.0', platform: 'linux-x64' };
   const history = [win, linux, { ...linux, version: '3.0.0' }];
@@ -531,9 +546,9 @@ it('缺少平台的真实上报按已发行版本推断，双平台结论冲突�
   );
   const wrapper = view();
   await flushPromises();
-  expect(wrapper.get('[data-test=updated]').text()).toContain('2');
-  expect(wrapper.get('[data-test=pending]').text()).toContain('2');
-  expect(wrapper.get('[data-test=unknown]').text()).toContain('1');
+  expect(wrapper.get('[data-test=updated]').text()).toContain('1');
+  expect(wrapper.get('[data-test=pending]').text()).toContain('1');
+  expect(wrapper.get('[data-test=unknown]').text()).toContain('3');
   wrapper.unmount();
 });
 
@@ -861,5 +876,124 @@ it('发行台账支持按平台与渠道筛选，并在超过一页时分页展�
   const platformSelect = wrapper.get('select[aria-label="目标平台"]');
   await platformSelect.setValue('linux-x64');
   expect(wrapper.findAll('article.release')).toHaveLength(6);
+  wrapper.unmount();
+});
+
+it('按平台渠道定位设备和目标版本失败，历史失败、已恢复、其他平台及旧登记不混入', async () => {
+  const device = (name: string, version: string, targetVersion: string) => ({
+    id: name,
+    name,
+    status: 'active',
+    platform: 'win32/x64',
+    online: 'unknown',
+    desktopReport: {
+      clientVersion: version,
+      channel: 'beta',
+      reportedAt: '2026-12-10T10:00:00Z',
+      lastUpdate: {
+        targetVersion,
+        result: 'failed',
+        reasonCode: 'EBUSY',
+        stage: 'install',
+      },
+    },
+  });
+  const failure = device('retry', '1.0.0', '2.0.0');
+  const devices = [
+    failure,
+    { ...device('offline', '1.1.0', '1.2.0'), online: 'offline' },
+    { ...device('recovered', '2.0.0', '2.0.0'), online: 'online' },
+    {
+      ...failure,
+      id: 'rollback',
+      name: 'rollback',
+      desktopReport: {
+        ...failure.desktopReport,
+        lastUpdate: {
+          ...failure.desktopReport.lastUpdate,
+          result: 'rolled_back',
+        },
+      },
+    },
+    { ...failure, id: 'linux', name: 'linux', platform: 'linux/x64' },
+    {
+      ...failure,
+      id: 'stable',
+      name: 'stable',
+      desktopReport: { ...failure.desktopReport, channel: 'stable' },
+    },
+    { ...failure, id: 'retired', name: 'retired', status: 'revoked' },
+    {
+      ...failure,
+      id: 'old',
+      name: 'old',
+      desktopReport: undefined,
+      clientVersion: '2.0.0',
+      lastSeenAt: '2026-12-10T10:00:00Z',
+    },
+    { ...failure, id: 'unknown', name: 'unknown', platform: undefined },
+  ];
+  let release = body;
+  api.get.mockImplementation(async (path) =>
+    path.startsWith('/api/iam')
+      ? { items: devices }
+      : {
+          ...ledger,
+          platforms: {
+            'win-x64': {
+              beta: release,
+              stable: { ...body, channel: 'stable', sequence: 3 },
+            },
+            'linux-x64': {
+              beta: { ...body, platform: 'linux-x64', sequence: 4 },
+            },
+          },
+        },
+  );
+  const wrapper = view();
+  await flushPromises();
+  const targets = wrapper.get('[data-test=channel-devices-win-x64-beta]');
+  const failures = wrapper.get('[data-test=channel-failures-win-x64-beta]');
+  expect(targets.text()).toContain('4');
+  expect(failures.text()).toContain('2');
+  const rows = () => wrapper.findAll('[data-test=device-detail-row]');
+  await wrapper.get('.device-details input').setValue('no matches');
+  await failures.trigger('click');
+  expect(rows()).toHaveLength(2);
+  expect(
+    rows().every(
+      (row) => row.text().includes('EBUSY') && row.text().includes('状态未知'),
+    ),
+  ).toBe(true);
+  expect(rows().some((row) => row.text().includes('已回滚'))).toBe(true);
+  await targets.trigger('click');
+  expect(rows()).toHaveLength(4);
+  expect(
+    rows()
+      .find((row) => row.text().includes('offline'))!
+      .text(),
+  ).toMatch(/离线.*1.1.0.*2.0.0.*历史记录.*1.2.0/);
+  expect(
+    rows()
+      .find((row) => row.text().includes('recovered'))!
+      .text(),
+  ).toMatch(/在线.*版本一致.*历史记录/);
+  await wrapper.get('[data-test=clear-device-filters]').trigger('click');
+  expect(rows()).toHaveLength(8);
+  expect(
+    rows()
+      .find((row) => row.text().includes('old'))!
+      .text(),
+  ).toContain('登记版本');
+  await failures.trigger('click');
+  release = { ...body, version: '2.1.0', sequence: 5 };
+  await wrapper.get('.page-head button').trigger('click');
+  await flushPromises();
+  expect(rows()).toHaveLength(8);
+  expect(
+    wrapper
+      .get('[data-test=channel-failures-win-x64-beta]')
+      .attributes('disabled'),
+  ).toBeDefined();
   wrapper.unmount();
 });

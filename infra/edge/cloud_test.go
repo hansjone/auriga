@@ -581,6 +581,9 @@ func TestCloudAssignment(t *testing.T) {
 			e.visit("admin", "POST", rename, changeName, "default", nil, 412)
 			after := e.list("admin", 1)[0]
 			visible := e.list("portal", 1)[0]
+			if after.NetworkDeviceID == "" || after.NetworkDeviceID != admin.NetworkDeviceID || visible.NetworkDeviceID != "" {
+				t.Fatal("main network identity must be stable and admin-only")
+			}
 			if after.Name != "网络助手" || after.DeploymentName != "独立工作台" || after.NameVersion == admin.NameVersion || visible.Name != after.Name || visible.DeploymentName != "" || visible.NameVersion != "" || visible.AccessVersion != card.AccessVersion {
 				t.Fatal("incorrect name or version after rename")
 			}

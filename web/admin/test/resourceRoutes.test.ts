@@ -187,3 +187,50 @@ it('exposes installation requests in governance and guards direct links', async 
   expect(view.get('a[aria-current="page"]').attributes('href')).toBe(path);
   expect(get).not.toHaveBeenCalled();
 });
+
+it('resolves every menu entry to a page without a placeholder', async () => {
+  const routes = memoryRouter();
+  const paths = navigation.flatMap((item) => [
+    item.path,
+    ...item.children.map(([path]) => path),
+  ]);
+  expect(paths).not.toContain('/resources/tools');
+  for (const path of new Set(paths)) {
+    await routes.push(path);
+    const route = routes.currentRoute.value;
+    expect(route.meta.missing, path).not.toBe(true);
+    const page = route.matched.at(-1)?.components?.default;
+    expect(page, path).toBeTruthy();
+    expect(page, path).not.toBe(WorkflowUnavailableView);
+  }
+});
+
+it('redirects retired bookmarks to working tabs and removes the tools tab', async () => {
+  vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [] });
+  const { routes, view } = await open('/resources/tools?obsolete=1#old', [
+    'resource.packages.read',
+  ]);
+  expect(routes.currentRoute.value.fullPath).toBe('/resources/plugins');
+  expect(view.text()).toContain('The Tools page has been removed');
+  expect(view.find('a[href="/resources/tools"]').exists()).toBe(false);
+  await routes.push('/resources/skills');
+  await flushPromises();
+  expect(view.text()).not.toContain('The Tools page has been removed');
+  const modelRoutes = memoryRouter();
+  await modelRoutes.push('/models/providers-legacy?panel=pools');
+  expect(modelRoutes.currentRoute.value.fullPath).toBe(
+    '/models/manage?panel=providers',
+  );
+});
+
+it('links alert results and notification channels for authorized users', async () => {
+  vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [], available: true });
+  const { routes, view } = await open('/ops/alerts', [
+    'ops.alerts.read',
+    'ops.notifications.read',
+  ]);
+  await view.get('a[href="/ops/notifications"]').trigger('click');
+  await flushPromises();
+  expect(routes.currentRoute.value.path).toBe('/ops/notifications');
+  expect(view.get('a[href="/ops/alerts"]').text()).toBe('Alerts & errors');
+});

@@ -28,53 +28,12 @@ import WorkflowUnavailableView from './views/WorkflowUnavailableView.vue';
 import OverviewView from './views/OverviewView.vue';
 import RelayView from './views/models/RelayView.vue';
 import ModelsManageView from './views/models/ModelsManageView.vue';
-import ProvidersView from './views/models/ProvidersView.vue';
 import PoolDetailView from './views/models/PoolDetailView.vue';
 import KeysView from './views/models/KeysView.vue';
 import UsageView from './views/models/UsageView.vue';
-import { navigation } from './admin/navigation';
 
 import AlertsView from './views/ops/AlertsView.vue';
 import NotificationsView from './views/ops/NotificationsView.vue';
-
-const existing = new Set([
-  '/runtime/agents',
-  '/ops/desktop',
-  '/security/entries',
-  '/security/egress',
-  '/security/credentials',
-  '/runtime/devices',
-  '/ops/inventory',
-  '/ops/backups',
-  '/audit',
-  '/ops/alerts',
-  '/ops/notifications',
-  '/overview',
-  '/models/providers',
-  '/settings',
-  '/resources',
-  '/resources/plugins',
-  '/resources/skills',
-  '/resources/taxonomy',
-  '/resources/install-requests',
-  '/members',
-  '/groups',
-  '/invitations',
-  '/roles',
-  '/providers',
-  '/models/relay',
-  '/models/manage',
-  '/models/usage',
-  '/models/keys',
-]);
-const unavailable = [
-  ...new Set(
-    navigation.flatMap((item) => [
-      item.path,
-      ...item.children.map((child) => child[0]),
-    ]),
-  ),
-].filter((path) => !existing.has(path));
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -97,6 +56,10 @@ export const router = createRouter({
         { path: 'ops/alerts', component: AlertsView },
         { path: 'ops/notifications', component: NotificationsView },
         { path: 'resources', redirect: '/resources/plugins' },
+        {
+          path: 'resources/tools',
+          redirect: () => ({ path: '/resources/plugins', query: {}, hash: '' }),
+        },
         {
           path: 'resources/taxonomy',
           component: () => import('./views/resources/ResourceTaxonomyView.vue'),
@@ -156,6 +119,7 @@ export const router = createRouter({
         { path: 'models/manage', component: ModelsManageView },
         {
           path: 'models/providers',
+          alias: 'models/providers-legacy',
           redirect: { path: '/models/manage', query: { panel: 'providers' } },
         },
         {
@@ -169,12 +133,6 @@ export const router = createRouter({
         },
         { path: 'models/keys', component: KeysView },
         { path: 'models/usage', component: UsageView },
-        // Keep for tests that mount ProvidersView directly without the shell.
-        { path: 'models/providers-legacy', component: ProvidersView },
-        ...unavailable.map((path) => ({
-          path: path.slice(1),
-          component: WorkflowUnavailableView,
-        })),
         {
           path: ':pathMatch(.*)*',
           component: WorkflowUnavailableView,

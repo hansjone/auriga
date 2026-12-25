@@ -19,7 +19,6 @@ import * as uploadHelpers from '../src/admin/resourceUploadParser';
 import * as stepUp from '../src/admin/stepUp';
 import Catalog from '../src/views/resources/ResourceCatalogView.vue';
 import Workbench from '../src/views/resources/ResourceReviewWorkbenchView.vue';
-import Unavailable from '../src/views/WorkflowUnavailableView.vue';
 
 const v: CatalogVersion = {
   id: 'v1',
@@ -892,25 +891,6 @@ it('reads reviewer evidence through the admin endpoint when member version reads
   expect(view.find('[data-testid="catalog-approve"]').exists()).toBe(true);
   expect(api.version).not.toHaveBeenCalled();
 });
-it.each(['zh-CN', 'en'] as const)(
-  'explains unavailable tools without losing existing navigation translations (%s)',
-  async (locale) => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/resources/tools', component: Unavailable }],
-    });
-    await router.push('/resources/tools');
-    const view = mount(Unavailable, {
-      global: { plugins: [router, createAurigaI18n(locale)] },
-    });
-    views.push(view);
-    expect(view.text()).toContain(
-      locale === 'en' ? 'Tools are not available yet' : '工具暂未开放',
-    );
-    expect(view.text()).not.toContain('navNotOpen');
-    expect(view.text()).not.toContain('resourceTools');
-  },
-);
 
 it('combines submitter and status across review cursors, pages matches and resets', async () => {
   const view = setup();
@@ -1021,5 +1001,31 @@ it('finds a plugin by latest version from a later directory page', async () => {
   await flushPromises();
   expect(api.packages).toHaveBeenLastCalledWith('more', 'plugin', 200, false);
   expect(view.text()).toContain('late-plugin');
+  expect(view.text()).toContain('演示');
+  expect(view.text()).not.toContain('Demo');
   expect(view.text()).not.toContain('other');
+});
+
+it('opens the dashboard review filter and ignores unsupported states', async () => {
+  const view = setup();
+  const router = view.vm.$.appContext.config.globalProperties.$router;
+  await flushPromises();
+  vi.mocked(api.reviews).mockResolvedValue({
+    items: [
+      r,
+      {
+        ...r,
+        reviewId: 'other',
+        version: { ...v, state: 'approved' },
+        status: 'approved',
+      },
+    ],
+  });
+  await router.push('/resources/skills/review?state=pending_review');
+  await flushPromises();
+  expect(api.reviews).toHaveBeenLastCalledWith(undefined, 'skill', 200);
+  expect(view.findAll('[data-testid="catalog-review"]')).toHaveLength(1);
+  await router.push('/resources/skills/review?state=invalid');
+  await flushPromises();
+  expect(view.findAll('[data-testid="catalog-review"]')).toHaveLength(2);
 });

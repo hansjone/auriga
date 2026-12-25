@@ -6,6 +6,7 @@ import { adminApi } from '../src/admin/api';
 import { orgApi } from '../src/api';
 import { router } from '../src/router';
 import { relayApi } from '../src/admin/relayApi';
+import { installApi } from '../src/admin/resourceInstallApi';
 import { devicesApi } from '../src/admin/devicesApi';
 import { resourceCatalogApi } from '../src/admin/resourceCatalogApi';
 import { orgAdminApi } from '../src/admin/orgApi';
@@ -23,6 +24,7 @@ function stubDashboardApis() {
   vi.spyOn(relayApi, 'providers').mockResolvedValue({ items: [] });
   vi.spyOn(relayApi, 'pools').mockResolvedValue({ items: [] });
   vi.spyOn(relayApi, 'keys').mockResolvedValue({ items: [] });
+  vi.spyOn(installApi, 'list').mockResolvedValue({ items: [], total: 0 });
   vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [] });
   vi.spyOn(resourceCatalogApi, 'packages').mockResolvedValue({ items: [] });
   vi.spyOn(resourceCatalogApi, 'published').mockResolvedValue({ items: [] });
@@ -30,7 +32,15 @@ function stubDashboardApis() {
   vi.spyOn(orgAdminApi, 'invitations').mockResolvedValue({ items: [] });
   vi.spyOn(aiUsageApi, 'page').mockResolvedValue({ items: [] });
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
-    permissions: ['audit.events.read'],
+    permissions: [
+      'audit.events.read',
+      'org.invitations.read',
+      'iam.network.manage',
+      'resource.packages.read',
+      'resource.versions.review',
+      'resource.versions.publish',
+      'resource.distributions.manage',
+    ],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
   vi.spyOn(auditApi, 'list').mockResolvedValue({ items: [] });
 }
@@ -49,7 +59,9 @@ describe('overview snapshots', () => {
       await flushPromises();
       expect(wrapper.find('[data-summary="instances"]').exists()).toBe(false);
       expect(wrapper.text()).not.toMatch(/运行节点|成员实例|总部 Agent/);
-      expect(wrapper.text()).toContain('现场终端');
+      expect(wrapper.text()).toContain('消息网络');
+      expect(devicesApi.list).toHaveBeenCalledWith('', '', true);
+      expect(wrapper.text()).not.toContain('托管工具');
     } finally {
       wrapper.unmount();
     }
@@ -100,6 +112,10 @@ describe('overview snapshots', () => {
     expect(wrapper.get('[data-summary="models"]').text()).toContain(
       '暂时无法获取数据',
     );
+    expect(wrapper.get('[data-summary="models"]').text()).not.toContain(
+      '0 模型池',
+    );
+    expect(relayApi.keys).not.toHaveBeenCalled();
     expect(wrapper.get('[data-summary="members"]').text()).toContain('0');
     expect(wrapper.get('[data-summary="members"]').text()).not.toContain(
       '暂无数据',
@@ -151,10 +167,104 @@ describe('overview snapshots', () => {
     wrapper.unmount();
   });
 
+  it('separates queues by kind and state and links to the matching filters', async () => {
+    stubDashboardApis();
+    vi.spyOn(orgApi, 'listMembers').mockResolvedValue({ items: [] });
+    vi.mocked(devicesApi.list).mockResolvedValue({
+      items: [
+        { status: 'revoked' },
+        { endpointType: 'system' },
+        { endpointType: 'client' },
+      ] as Awaited<ReturnType<typeof devicesApi.list>>['items'],
+    });
+    vi.mocked(installApi.list).mockResolvedValue({ items: [], total: 32 });
+    vi.mocked(resourceCatalogApi.published).mockImplementation(
+      async (cursor, kind) => {
+        const states = cursor
+          ? ['approved', 'withdrawn']
+          : ['published', 'deprecated'];
+        return {
+          items: states.map((state) => ({ kind, state })) as Awaited<
+            ReturnType<typeof resourceCatalogApi.published>
+          >['items'],
+          nextCursor: cursor ? undefined : 'more',
+        };
+      },
+    );
+    vi.mocked(resourceCatalogApi.reviews).mockImplementation(
+      async (_, kind) => ({
+        items: ['pending_review', 'approved'].map((state) => ({
+          version: { kind, state },
+        })) as Awaited<ReturnType<typeof resourceCatalogApi.reviews>>['items'],
+      }),
+    );
+    const wrapper = mount(OverviewView, {
+      global: {
+        plugins: [createAurigaI18n('zh-CN')],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.get('a[to="/runtime/devices"]').text()).toMatch(
+      /现场终端 1.*系统 DSH 1|系统 DSH 1.*现场终端 1/,
+    );
+    expect(
+      wrapper.get('a[to="/runtime/devices"] .overview-row__value').text(),
+    ).toBe('3');
+    expect(
+      wrapper.get('a[to="/resources/install-requests?status=pending"]').text(),
+    ).toContain('32');
+    expect(
+      wrapper
+        .get('a[to="/resources/skills/review?state=pending_review"]')
+        .text(),
+    ).toContain('待审核技能1');
+    expect(
+      wrapper.get('a[to="/resources/plugins/published?state=approved"]').text(),
+    ).toContain('待发布插件1');
+    expect(wrapper.get('a[to="/resources/plugins"]').text()).toContain(
+      '已发布 1',
+    );
+    expect(wrapper.get('[data-summary="invitations"]').attributes('to')).toBe(
+      '/invitations?status=active',
+    );
+    expect(wrapper.text()).not.toContain('待处理邀请');
+    wrapper.unmount();
+  });
+
+  it('keeps readable work when a single queue fails and skips inaccessible sources', async () => {
+    stubDashboardApis();
+    vi.spyOn(orgApi, 'listMembers').mockResolvedValue({ items: [] });
+    vi.mocked(adminApi.membership).mockResolvedValue({
+      permissions: [
+        'resource.versions.publish',
+        'resource.distributions.manage',
+      ],
+    } as Awaited<ReturnType<typeof adminApi.membership>>);
+    vi.mocked(resourceCatalogApi.published).mockRejectedValueOnce(
+      new Error('offline'),
+    );
+    vi.mocked(installApi.list).mockResolvedValue({ items: [], total: 4 });
+    const wrapper = mount(OverviewView, {
+      global: {
+        plugins: [createAurigaI18n('zh-CN')],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    });
+    await flushPromises();
+    expect(resourceCatalogApi.reviews).not.toHaveBeenCalled();
+    expect(orgAdminApi.invitations).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('待审批安装申请4');
+    expect(
+      wrapper.get('a[to="/resources/plugins/published?state=approved"]').text(),
+    ).toContain('暂时无法获取数据');
+    expect(wrapper.text()).not.toContain('当前没有需要处理的事项');
+    wrapper.unmount();
+  });
   it('does not claim all todos done when todo sources fail', async () => {
     stubDashboardApis();
     vi.spyOn(orgApi, 'listMembers').mockResolvedValue({ items: [] });
-    vi.spyOn(resourceCatalogApi, 'packages').mockRejectedValue(
+    vi.spyOn(resourceCatalogApi, 'reviews').mockRejectedValue(
       new ApiError({
         status: 403,
         code: 'common.forbidden',

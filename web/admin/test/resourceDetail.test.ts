@@ -120,7 +120,6 @@ async function setup(
       },
       { path: '/resources/skills', component: { template: '<div />' } },
       { path: '/resources/plugins', component: { template: '<div />' } },
-      { path: '/resources/tools', component: { template: '<div />' } },
     ],
   });
   await router.push('/resources/skills/packages/p1?version=v1');

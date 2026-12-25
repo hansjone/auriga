@@ -5,6 +5,7 @@ import ElementPlus from 'element-plus';
 import { adminApi } from '../src/admin/api';
 import { ApiError } from '@auriga/shared';
 import { opsRuntimeApi } from '../src/admin/opsRuntimeApi';
+import { staleReport } from '../src/admin/useOpsRuntime';
 import BackupsView from '../src/views/ops/BackupsView.vue';
 import ServiceStatusView from '../src/views/ops/ServiceStatusView.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
@@ -95,7 +96,7 @@ describe('runtime backend workflows', () => {
       .mockRejectedValueOnce(new Error('unavailable'));
     const w = render(ServiceStatusView);
     await flushPromises();
-    expect(w.text()).toContain('此站点尚未提供服务状态');
+    expect(w.text()).toContain('此站点未提供镜像清单');
     expect(w.find('[role="alert"]').exists()).toBe(false);
     await w.get('button').trigger('click');
     await flushPromises();
@@ -275,4 +276,13 @@ describe('runtime backend workflows', () => {
     expect(w.findComponent(ActionConfirm).exists()).toBe(false);
     expect(opsRuntimeApi.inventory).toHaveBeenCalledOnce();
   });
+});
+
+it('flags expired, malformed and future reports using server tolerances', () => {
+  const now = Date.now();
+  for (const offset of [-180000, 0, 30000])
+    expect(staleReport(new Date(now + offset).toISOString(), now)).toBe(false);
+  for (const offset of [-180001, 30001])
+    expect(staleReport(new Date(now + offset).toISOString(), now)).toBe(true);
+  expect(staleReport('invalid', now)).toBe(true);
 });
