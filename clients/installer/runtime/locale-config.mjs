@@ -19,8 +19,8 @@ export function normalizeLocale(value) {
 
 /**
  * Lightweight, zero-dependency extractor for `id: locale` -> `config.preference`
- * from `$DSH_HOME/cordis.patch.yml` (handles both JSON arrays and YAML block
- * sequences). Never evaluates `!!js` expressions.
+ * from `$DSH_HOME/cordis.patch.yml` (handles JSON arrays and YAML block
+ * sequences regardless of key ordering). Never evaluates `!!js` expressions.
  */
 export function extractLocalePreference(source) {
   if (typeof source !== 'string' || !source.trim()) return null;
@@ -35,66 +35,80 @@ export function extractLocalePreference(source) {
   }
   const lines = source.split(/\r?\n/);
   let found = null;
-  let inLocaleEntry = false;
-  let entryIndent = 0;
+  let itemId = null;
+  let itemPref = null;
+  let inItem = false;
   let inConfig = false;
   let configIndent = 0;
+
+  const commitItem = () => {
+    if (inItem && itemId === 'locale' && itemPref) found = itemPref;
+    itemId = null;
+    itemPref = null;
+    inConfig = false;
+  };
+
   for (const rawLine of lines) {
     const line = rawLine.replace(/\s+#.*$/, '');
-    if (!line.trim()) continue;
-    const itemMatch = /^(\s*)-\s+(.*)$/.exec(line);
+    if (!line.trim() || line.trim() === '---' || line.trim() === '...') {
+      if (line.trim() === '...') commitItem();
+      continue;
+    }
+    const itemMatch = /^-\s+(.*)$/.exec(line);
     if (itemMatch) {
-      const indent = itemMatch[1].length;
-      const rest = itemMatch[2].trim();
-      if (indent === 0) {
-        inLocaleEntry = /^id\s*:\s*['"]?locale['"]?\s*$/.test(rest);
-        entryIndent = 0;
-        inConfig = false;
-        continue;
-      }
-      if (inLocaleEntry && indent <= entryIndent) {
-        inLocaleEntry = false;
-        inConfig = false;
+      commitItem();
+      inItem = true;
+      const rest = itemMatch[1].trim();
+      const idMatch = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(rest);
+      if (idMatch) {
+        itemId = idMatch[1].trim();
+      } else if (/^config\s*:\s*\{/.test(rest)) {
+        const inlinePref = /preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
+          rest,
+        );
+        if (inlinePref) itemPref = inlinePref[1];
+      } else if (/^config\s*:\s*$/.test(rest)) {
+        inConfig = true;
+        configIndent = 2;
       }
       continue;
     }
-    if (!inLocaleEntry) continue;
+    if (!inItem) continue;
     const indent = /^(\s*)/.exec(line)[1].length;
-    if (indent <= entryIndent) {
-      inLocaleEntry = false;
+    if (indent === 0) {
+      commitItem();
+      inItem = false;
+      continue;
+    }
+    if (inConfig && indent <= configIndent) {
       inConfig = false;
-      continue;
     }
-    const trimmedLine = line.trim();
-    const idMatch = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(trimmedLine);
-    if (idMatch && !inConfig) {
-      inLocaleEntry = idMatch[1].trim() === 'locale';
-      continue;
-    }
-    if (/^config\s*:\s*\{/.test(trimmedLine)) {
-      const inlinePref = /preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
-        trimmedLine,
+    const content = line.trim();
+    if (inConfig) {
+      const prefMatch = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(
+        content,
       );
-      if (inlinePref) found = inlinePref[1];
-      inConfig = false;
+      if (prefMatch) itemPref = prefMatch[1];
       continue;
     }
-    if (/^config\s*:\s*$/.test(trimmedLine)) {
+    const idMatch = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(content);
+    if (idMatch) {
+      itemId = idMatch[1].trim();
+      continue;
+    }
+    if (/^config\s*:\s*\{/.test(content)) {
+      const inlinePref = /preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
+        content,
+      );
+      if (inlinePref) itemPref = inlinePref[1];
+      continue;
+    }
+    if (/^config\s*:\s*$/.test(content)) {
       inConfig = true;
       configIndent = indent;
-      continue;
-    }
-    if (inConfig) {
-      if (indent <= configIndent) {
-        inConfig = false;
-        continue;
-      }
-      const prefMatch = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(
-        trimmedLine,
-      );
-      if (prefMatch) found = prefMatch[1];
     }
   }
+  commitItem();
   return found;
 }
 
@@ -149,6 +163,32 @@ export function resolveDesktopLocale({ dataHome, parse, fallbackLocale } = {}) {
   return 'en';
 }
 
+function updateInlineConfigLine(line, normalized) {
+  const match = /^(\s*config\s*:\s*\{)([^}]*)(\}\s*(?:#.*)?)$/.exec(line);
+  if (!match) return null;
+  const [, prefix, inner, suffix] = match;
+  if (/(^|,)\s*preference\s*:/.test(inner)) {
+    const updatedInner = inner.replace(
+      /((?:^|,)\s*preference\s*:\s*)['"]?[A-Za-z0-9_-]+['"]?/,
+      `$1${normalized}`,
+    );
+    return `${prefix}${updatedInner}${suffix}`;
+  }
+  const trimmedInner = inner.trim();
+  const nextInner = trimmedInner
+    ? ` ${trimmedInner}, preference: ${normalized} `
+    : ` preference: ${normalized} `;
+  return `${prefix}${nextInner}${suffix}`;
+}
+
+function verifyMergedPatch(result, parse, normalized) {
+  if (typeof parse !== 'function') return;
+  const verified = parse(result);
+  if (!Array.isArray(verified) || findLocaleInRows(verified) !== normalized) {
+    throw new Error('merged locale patch failed verification');
+  }
+}
+
 /**
  * Merge `- id: locale / config: { preference }` into `$DSH_HOME/cordis.patch.yml`
  * without evaluating `!!js` tags or reserializing unrelated entries.
@@ -157,9 +197,15 @@ export function mergeLocalePatch(source, parse, locale) {
   const normalized = normalizeLocale(locale);
   if (!normalized) throw new Error(`unsupported locale: ${locale}`);
   const block = `- id: locale\n  config:\n    preference: ${normalized}\n`;
-  if (!source || !source.trim()) return block;
+  if (!source || !source.trim()) {
+    verifyMergedPatch(block, parse, normalized);
+    return block;
+  }
   const trimmed = source.trim();
-  if (trimmed === '[]') return block;
+  if (trimmed === '[]') {
+    verifyMergedPatch(block, parse, normalized);
+    return block;
+  }
 
   // Validate syntax via upstream YAML parser when provided.
   const rows = typeof parse === 'function' ? (parse(source) ?? []) : null;
@@ -200,54 +246,80 @@ export function mergeLocalePatch(source, parse, locale) {
     if (!updated) {
       parsed.push({ id: 'locale', config: { preference: normalized } });
     }
-    return JSON.stringify(parsed, null, 2) + '\n';
+    const result = JSON.stringify(parsed, null, 2) + '\n';
+    verifyMergedPatch(result, parse, normalized);
+    return result;
   }
 
-  // Try to update an existing YAML `- id: locale` block in-place so we don't
-  // accumulate duplicate locale entries across upgrades.
+  // Try to update the last YAML entry with `id: locale` in-place (scoping strictly
+  // to its `config:` block so outer keys named `preference` are never touched).
   const newline = source.includes('\r\n') ? '\r\n' : '\n';
   const lines = source.split(/\r?\n/);
   let localeStart = -1;
   let localeEnd = -1;
   for (let i = 0; i < lines.length; i += 1) {
-    const m = /^- id\s*:\s*['"]?locale['"]?\s*(?:#.*)?$/.exec(lines[i]);
-    if (m) {
+    if (!/^-\s+/.test(lines[i])) continue;
+    let end = i + 1;
+    while (end < lines.length) {
+      const next = lines[end];
+      if (next.trim() && !/^\s/.test(next)) break;
+      end += 1;
+    }
+    const entryLines = lines.slice(i, end);
+    const hasLocaleId = entryLines.some((l, idx) => {
+      const clean = l.replace(/\s+#.*$/, '');
+      if (idx === 0)
+        return /^-\s+id\s*:\s*['"]?locale['"]?\s*$/.test(clean.trim());
+      const indent = /^(\s*)/.exec(clean)[1].length;
+      return (
+        indent === 2 && /^id\s*:\s*['"]?locale['"]?\s*$/.test(clean.trim())
+      );
+    });
+    if (hasLocaleId) {
       localeStart = i;
-      localeEnd = i + 1;
-      while (localeEnd < lines.length) {
-        const next = lines[localeEnd];
-        if (next.trim() && !/^\s/.test(next)) break;
-        localeEnd += 1;
-      }
+      localeEnd = end;
     }
   }
   if (localeStart >= 0) {
     const slice = lines.slice(localeStart, localeEnd);
+    let inConfig = false;
+    let configIndent = 0;
     let replaced = false;
-    const nextSlice = slice.map((line) => {
-      if (
-        !replaced &&
-        /^(\s+)preference\s*:\s*['"]?[A-Za-z0-9_-]+['"]?(\s*(?:#.*)?)$/.test(
-          line,
-        )
-      ) {
-        replaced = true;
-        return line.replace(
-          /^(\s+)preference\s*:\s*['"]?[A-Za-z0-9_-]+['"]?(\s*(?:#.*)?)$/,
-          `$1preference: ${normalized}$2`,
-        );
+    const nextSlice = slice.map((line, idx) => {
+      if (replaced) return line;
+      const clean = line.replace(/\s+#.*$/, '');
+      if (!clean.trim()) return line;
+      const indent = idx === 0 ? 2 : /^(\s*)/.exec(clean)[1].length;
+      const body = idx === 0 ? clean.replace(/^-\s+/, '') : clean.trim();
+      if (inConfig && indent <= configIndent) {
+        inConfig = false;
       }
-      if (
-        !replaced &&
-        /^(\s+)config\s*:\s*\{\s*preference\s*:\s*['"]?[A-Za-z0-9_-]+['"]?\s*\}(\s*(?:#.*)?)$/.test(
-          line,
-        )
-      ) {
-        replaced = true;
-        return line.replace(
-          /^(\s+)config\s*:\s*\{\s*preference\s*:\s*['"]?[A-Za-z0-9_-]+['"]?\s*\}(\s*(?:#.*)?)$/,
-          `$1config: { preference: ${normalized} }$2`,
-        );
+      if (inConfig) {
+        if (
+          /^(\s+)preference\s*:\s*['"]?[A-Za-z0-9_-]+['"]?(\s*(?:#.*)?)$/.test(
+            line,
+          )
+        ) {
+          replaced = true;
+          return line.replace(
+            /^(\s+)preference\s*:\s*['"]?[A-Za-z0-9_-]+['"]?(\s*(?:#.*)?)$/,
+            `$1preference: ${normalized}$2`,
+          );
+        }
+        return line;
+      }
+      if (/^config\s*:\s*\{/.test(body)) {
+        const prefixDash = idx === 0 ? '- ' : '';
+        const targetLine = idx === 0 ? line.replace(/^-\s+/, '') : line;
+        const updatedInline = updateInlineConfigLine(targetLine, normalized);
+        if (updatedInline !== null) {
+          replaced = true;
+          return prefixDash + updatedInline;
+        }
+      }
+      if (/^config\s*:\s*$/.test(body)) {
+        inConfig = true;
+        configIndent = indent;
       }
       return line;
     });
@@ -257,15 +329,27 @@ export function mergeLocalePatch(source, parse, locale) {
         ...nextSlice,
         ...lines.slice(localeEnd),
       ].join(newline);
+      verifyMergedPatch(result, parse, normalized);
       return result;
     }
   }
 
-  // Otherwise append a clean block entry (Cordis applies patches in order so
-  // the appended entry takes precedence).
+  // Insert before a trailing YAML document-end marker (`...`) if present,
+  // otherwise append cleanly at the end of the sequence.
   const normalizedBlock = block.replaceAll('\n', newline);
-  const sep = source.endsWith('\n') ? '' : newline;
-  return source + sep + normalizedBlock;
+  const docEndIndex = lines.findIndex((l) => l.trim() === '...');
+  let result;
+  if (docEndIndex >= 0) {
+    const before = lines.slice(0, docEndIndex).join(newline);
+    const after = lines.slice(docEndIndex).join(newline);
+    const sep = before.length > 0 && !before.endsWith(newline) ? newline : '';
+    result = before + sep + normalizedBlock + after;
+  } else {
+    const sep = source.endsWith('\n') ? '' : newline;
+    result = source + sep + normalizedBlock;
+  }
+  verifyMergedPatch(result, parse, normalized);
+  return result;
 }
 
 /**

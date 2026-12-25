@@ -71,6 +71,55 @@ test('mergeLocalePatch creates, updates in-place, and preserves unrelated !!js e
     { id: 'default-model', config: { provider: 'auriga' } },
     { id: 'locale', config: { preference: 'zh' } },
   ]);
+
+  // FM-3: outer `preference:` before `config:` must not be clobbered.
+  const outerPref = [
+    '- id: locale',
+    '  preference: outer-value',
+    '  config:',
+    '    preference: en',
+    '',
+  ].join('\n');
+  const outerUpdated = mergeLocalePatch(outerPref, null, 'zh');
+  assert.ok(outerUpdated.includes('  preference: outer-value\n'));
+  assert.equal(extractLocalePreference(outerUpdated), 'zh');
+
+  // FM-3: multi-key inline config and empty inline config update in place.
+  const multiInline =
+    '- id: locale\n  config: { fallback: zh, preference: en }\n';
+  const multiUpdated = mergeLocalePatch(multiInline, null, 'zh');
+  assert.equal((multiUpdated.match(/- id: locale/g) ?? []).length, 1);
+  assert.equal(extractLocalePreference(multiUpdated), 'zh');
+  assert.ok(multiUpdated.includes('fallback: zh'));
+
+  const emptyInline = '- id: locale\n  config: {}\n';
+  const emptyUpdated = mergeLocalePatch(emptyInline, null, 'en');
+  assert.equal((emptyUpdated.match(/- id: locale/g) ?? []).length, 1);
+  assert.equal(extractLocalePreference(emptyUpdated), 'en');
+
+  // FM-3: YAML document-end marker `...` keeps new entry before `...`.
+  const withDocEnd = '- id: other\n  config: {}\n...\n';
+  const beforeEnd = mergeLocalePatch(withDocEnd, null, 'en');
+  assert.ok(beforeEnd.indexOf('- id: locale') < beforeEnd.indexOf('...'));
+  assert.equal(extractLocalePreference(beforeEnd), 'en');
+
+  // HM-1: `config:` appearing before `id: locale` and CRLF line endings.
+  const reversedKeys = '- config:\r\n    preference: en\r\n  id: locale\r\n';
+  assert.equal(extractLocalePreference(reversedKeys), 'en');
+  const reversedUpdated = mergeLocalePatch(reversedKeys, null, 'zh');
+  assert.equal(extractLocalePreference(reversedUpdated), 'zh');
+  assert.ok(reversedUpdated.includes('\r\n'));
+
+  // FM-3: post-merge parse verification rejects broken merge results.
+  assert.throws(
+    () =>
+      mergeLocalePatch(
+        '- id: other\n',
+        (src) => (src.includes('locale') ? [] : [{ id: 'other' }]),
+        'en',
+      ),
+    /failed verification/,
+  );
 });
 
 test('writeDshLocalePreference and resolveDesktopLocale round-trip via $DSH_HOME/cordis.patch.yml', (t) => {
@@ -148,7 +197,13 @@ test(
         $setup = $stubAsm.GetType('Setup')
         $extract = $setup.GetMethod('ExtractLocaleFromPatch')
         if ($extract.Invoke($null, @("- id: locale\`n  config:\`n    preference: en\`n")) -ne 'en') { throw 'stub yaml en failed' }
+        if ($extract.Invoke($null, @("- config:\`n    preference: en\`n  id: locale\`n")) -ne 'en') { throw 'stub reversed yaml en failed' }
         if ($extract.Invoke($null, @('[{"id":"locale","config":{"preference":"zh-CN"}}]')) -ne 'zh') { throw 'stub json zh failed' }
+        $normSilent = $setup.GetMethod('NormalizeSilentLanguageArgs')
+        $silentArgs = $normSilent.Invoke($null, @(,[string[]]@('--lang=en', '-NoAutostart')))
+        if (($silentArgs -join ' ') -ne '-NoAutostart -Locale en') { throw "silent lang normalize failed: $($silentArgs -join ' ')" }
+        $hasOverride = $setup.GetMethod('HasExplicitLanguageOverride')
+        if (-not $hasOverride.Invoke($null, @(,[string[]]@('--lang=invalid', '/LANG=en')))) { throw 'HasExplicitLanguageOverride skipped valid arg' }
         $pickerType = $stubAsm.GetType('LanguagePickerDialog')
         $picker = [Activator]::CreateInstance($pickerType, @($true))
         if (-not $picker.UseEnglish) { throw 'picker initial en failed' }
@@ -160,7 +215,7 @@ test(
         $enPlatform = $desktop.GetMethod('PlatformText').Invoke($null, @('authenticated', $null))
         if ($enPlatform -notmatch 'Platform connected') { throw "expected en platform text, got: $enPlatform" }
 
-        [IO.File]::WriteAllText((Join-Path $env:TEST_DATA_HOME 'cordis.patch.yml'), "- id: locale\`n  config:\`n    preference: zh\`n")
+        [IO.File]::WriteAllText((Join-Path $env:TEST_DATA_HOME 'cordis.patch.yml'), "- config:\`n    preference: zh\`n  id: locale\`n")
         $desktop.GetMethod('RefreshLocale').Invoke($null, @($env:TEST_ROOT))
         $zhPlatform = $desktop.GetMethod('PlatformText').Invoke($null, @('authenticated', $null))
         if ($zhPlatform -notmatch '平台已连接') { throw "expected zh platform text, got: $zhPlatform" }

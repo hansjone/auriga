@@ -41,57 +41,76 @@ function readDshLocaleFromEnv() {
       }
     }
     let found = '';
-    let inLocale = false;
+    let itemId = '';
+    let itemPref = '';
+    let inItem = false;
     let inConfig = false;
     let configIndent = 0;
+    const commit = () => {
+      if (inItem && itemId === 'locale' && itemPref) found = itemPref;
+      itemId = '';
+      itemPref = '';
+      inConfig = false;
+    };
     for (const rawLine of source.split(/\r?\n/)) {
       const line = rawLine.replace(/\s+#.*$/, '');
-      if (!line.trim()) continue;
-      const item = /^(\s*)-\s+(.*)$/.exec(line);
+      const t = line.trim();
+      if (!t || t === '---' || t === '...') {
+        if (t === '...') commit();
+        continue;
+      }
+      const item = /^-\s+(.*)$/.exec(line);
       if (item) {
-        if (item[1].length === 0) {
-          inLocale = /^id\s*:\s*['"]?locale['"]?\s*$/.test(item[2].trim());
-          inConfig = false;
+        commit();
+        inItem = true;
+        const rest = item[1].trim();
+        const idM = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(rest);
+        if (idM) itemId = idM[1].trim();
+        else if (/^config\s*:\s*\{/.test(rest)) {
+          const inlineM = /preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
+            rest,
+          );
+          if (inlineM) itemPref = normalizeLocaleTag(inlineM[1]);
+        } else if (/^config\s*:\s*$/.test(rest)) {
+          inConfig = true;
+          configIndent = 2;
         }
         continue;
       }
-      if (!inLocale) continue;
+      if (!inItem) continue;
       const indent = /^(\s*)/.exec(line)[1].length;
       if (indent === 0) {
-        inLocale = false;
-        inConfig = false;
+        commit();
+        inItem = false;
         continue;
       }
-      const content = line.trim();
-      const inline =
-        /^config\s*:\s*\{.*preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
-          content,
-        );
-      if (inline) {
-        const norm = normalizeLocaleTag(inline[1]);
-        if (norm) found = norm;
-        inConfig = false;
-        continue;
-      }
-      if (/^config\s*:\s*$/.test(content)) {
-        inConfig = true;
-        configIndent = indent;
-        continue;
-      }
+      if (inConfig && indent <= configIndent) inConfig = false;
       if (inConfig) {
-        if (indent <= configIndent) {
-          inConfig = false;
-          continue;
-        }
-        const pref = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(
-          content,
-        );
+        const pref = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(t);
         if (pref) {
           const norm = normalizeLocaleTag(pref[1]);
-          if (norm) found = norm;
+          if (norm) itemPref = norm;
         }
+        continue;
+      }
+      const subId = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(t);
+      if (subId) {
+        itemId = subId[1].trim();
+        continue;
+      }
+      const inline =
+        /^config\s*:\s*\{.*preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(t);
+      if (inline) {
+        const norm = normalizeLocaleTag(inline[1]);
+        if (norm) itemPref = norm;
+        continue;
+      }
+      if (/^config\s*:\s*$/.test(t)) {
+        inConfig = true;
+        configIndent = indent;
       }
     }
+    commit();
     return found;
   } catch {
     return '';

@@ -334,10 +334,10 @@ static class Setup
             using (var wizard = new Wizard(useEnglish)) { Application.Run(wizard); return wizard.ExitCode; }
         }
         AttachParentConsoleIfNeeded();
-        args = Array.FindAll(args, a =>
+        args = NormalizeSilentLanguageArgs(Array.FindAll(args, a =>
             !a.Equals("/VERYSILENT", StringComparison.OrdinalIgnoreCase) &&
             !a.Equals("/ELEVATED", StringComparison.OrdinalIgnoreCase) &&
-            !a.Equals("/NOELEVATE", StringComparison.OrdinalIgnoreCase));
+            !a.Equals("/NOELEVATE", StringComparison.OrdinalIgnoreCase)));
         return Install(args);
     }
 
@@ -1210,6 +1210,53 @@ static class Setup
         return null;
     }
 
+    /// Strip --lang= / /LANG= so they are never bound positionally to install.ps1's
+    /// $DataHome parameter, and forward them as -Locale when -Locale is not already set.
+    public static string[] NormalizeSilentLanguageArgs(string[] args)
+    {
+        var output = new List<string>();
+        bool hasExplicitLocale = false;
+        string fromLangFlag = null;
+        if (args != null)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (arg.Equals("-Locale", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasExplicitLocale = true;
+                    output.Add(arg);
+                    if (i + 1 < args.Length) output.Add(args[++i]);
+                    continue;
+                }
+                if (arg.StartsWith("-Locale:", StringComparison.OrdinalIgnoreCase))
+                {
+                    hasExplicitLocale = true;
+                    output.Add(arg);
+                    continue;
+                }
+                if (arg.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase) ||
+                    arg.StartsWith("/LANG=", StringComparison.OrdinalIgnoreCase))
+                {
+                    string parsed = NormalizeLocaleTag(arg.Substring(arg.IndexOf('=') + 1));
+                    if (parsed != null) fromLangFlag = parsed;
+                    continue;
+                }
+                output.Add(arg);
+            }
+        }
+        if (!hasExplicitLocale)
+        {
+            string resolved = fromLangFlag ?? NormalizeLocaleTag(Environment.GetEnvironmentVariable("AURIGA_SETUP_LANG"));
+            if (resolved != null)
+            {
+                output.Add("-Locale");
+                output.Add(resolved);
+            }
+        }
+        return output.ToArray();
+    }
+
     public static string ExtractLocaleFromPatch(string source)
     {
         if (string.IsNullOrEmpty(source)) return null;
@@ -1233,7 +1280,10 @@ static class Setup
                             var cfg = cfgObj as Dictionary<string, object>;
                             object prefObj;
                             if (cfg != null && cfg.TryGetValue("preference", out prefObj))
-                                jsonFound = NormalizeLocaleTag(Convert.ToString(prefObj));
+                            {
+                                string norm = NormalizeLocaleTag(Convert.ToString(prefObj));
+                                if (norm != null) jsonFound = norm;
+                            }
                         }
                     }
                     if (jsonFound != null) return jsonFound;
@@ -1242,59 +1292,77 @@ static class Setup
             catch (Exception) { }
         }
         string found = null;
-        bool inLocaleEntry = false;
+        string itemId = null;
+        string itemPref = null;
+        bool inItem = false;
         bool inConfig = false;
         int configIndent = 0;
+        Action commit = () =>
+        {
+            if (inItem && itemId == "locale" && itemPref != null) found = itemPref;
+            itemId = null;
+            itemPref = null;
+            inConfig = false;
+        };
         foreach (string rawLine in source.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
         {
             string line = Regex.Replace(rawLine, "\\s+#.*$", "");
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var itemMatch = Regex.Match(line, "^(\\s*)-\\s+(.*)$");
+            string t = line.Trim();
+            if (string.IsNullOrEmpty(t) || t == "---" || t == "...")
+            {
+                if (t == "...") commit();
+                continue;
+            }
+            var itemMatch = Regex.Match(line, "^-\\s+(.*)$");
             if (itemMatch.Success)
             {
-                int indent = itemMatch.Groups[1].Value.Length;
-                string rest = itemMatch.Groups[2].Value.Trim();
-                if (indent == 0)
+                commit();
+                inItem = true;
+                string rest = itemMatch.Groups[1].Value.Trim();
+                var idM = Regex.Match(rest, "^id\\s*:\\s*['\"]?([^'\"]+)['\"]?\\s*$");
+                if (idM.Success) itemId = idM.Groups[1].Value.Trim();
+                else if (Regex.IsMatch(rest, "^config\\s*:\\s*\\{"))
                 {
-                    inLocaleEntry = Regex.IsMatch(rest, "^id\\s*:\\s*['\"]?locale['\"]?\\s*$");
-                    inConfig = false;
+                    var inlineM = Regex.Match(rest, "preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
+                    if (inlineM.Success) itemPref = NormalizeLocaleTag(inlineM.Groups[1].Value);
                 }
-                else if (inLocaleEntry && indent == 0)
+                else if (Regex.IsMatch(rest, "^config\\s*:\\s*$"))
                 {
-                    inLocaleEntry = false;
-                    inConfig = false;
+                    inConfig = true;
+                    configIndent = 2;
                 }
                 continue;
             }
-            if (!inLocaleEntry) continue;
+            if (!inItem) continue;
             int lineIndent = line.Length - line.TrimStart().Length;
-            if (lineIndent == 0) { inLocaleEntry = false; inConfig = false; continue; }
-            string content = line.Trim();
-            var inlineCfg = Regex.Match(content, "^config\\s*:\\s*\\{.*preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
-            if (inlineCfg.Success)
-            {
-                string norm = NormalizeLocaleTag(inlineCfg.Groups[1].Value);
-                if (norm != null) found = norm;
-                inConfig = false;
-                continue;
-            }
-            if (Regex.IsMatch(content, "^config\\s*:\\s*$"))
-            {
-                inConfig = true;
-                configIndent = lineIndent;
-                continue;
-            }
+            if (lineIndent == 0) { commit(); inItem = false; continue; }
+            if (inConfig && lineIndent <= configIndent) inConfig = false;
             if (inConfig)
             {
-                if (lineIndent <= configIndent) { inConfig = false; continue; }
-                var prefMatch = Regex.Match(content, "^preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?\\s*$");
+                var prefMatch = Regex.Match(t, "^preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?\\s*$");
                 if (prefMatch.Success)
                 {
                     string norm = NormalizeLocaleTag(prefMatch.Groups[1].Value);
-                    if (norm != null) found = norm;
+                    if (norm != null) itemPref = norm;
                 }
+                continue;
+            }
+            var subId = Regex.Match(t, "^id\\s*:\\s*['\"]?([^'\"]+)['\"]?\\s*$");
+            if (subId.Success) { itemId = subId.Groups[1].Value.Trim(); continue; }
+            var inlineCfg = Regex.Match(t, "^config\\s*:\\s*\\{.*preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
+            if (inlineCfg.Success)
+            {
+                string norm = NormalizeLocaleTag(inlineCfg.Groups[1].Value);
+                if (norm != null) itemPref = norm;
+                continue;
+            }
+            if (Regex.IsMatch(t, "^config\\s*:\\s*$"))
+            {
+                inConfig = true;
+                configIndent = lineIndent;
             }
         }
+        commit();
         return found;
     }
 
@@ -1335,9 +1403,13 @@ static class Setup
                 string arg = args[i];
                 if (arg.StartsWith("--lang=", StringComparison.OrdinalIgnoreCase) ||
                     arg.StartsWith("/LANG=", StringComparison.OrdinalIgnoreCase))
-                    return NormalizeLocaleTag(arg.Substring(arg.IndexOf('=') + 1)) != null;
+                {
+                    if (NormalizeLocaleTag(arg.Substring(arg.IndexOf('=') + 1)) != null) return true;
+                }
                 if (arg.Equals("-Locale", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
-                    return NormalizeLocaleTag(args[i + 1]) != null;
+                {
+                    if (NormalizeLocaleTag(args[i + 1]) != null) return true;
+                }
             }
         }
         return false;
@@ -1452,7 +1524,7 @@ sealed class LanguagePickerDialog : Form
     readonly PictureBox iconBox = new PictureBox { Left = 20, Top = 18, Width = 36, Height = 36, SizeMode = PictureBoxSizeMode.Zoom };
     readonly Label promptLabel = new Label { Left = 68, Top = 18, Width = 266, Height = 38 };
     readonly ComboBox langCombo = new ComboBox { Left = 68, Top = 66, Width = 260, DropDownStyle = ComboBoxStyle.DropDownList };
-    readonly Label syncHint = new Label { Left = 68, Top = 96, Width = 266, Height = 20, ForeColor = Color.FromArgb(95, 105, 118), Font = new Font("Microsoft YaHei UI", 8.25f) };
+    readonly Label syncHint = new Label { Left = 68, Top = 96, Width = 266, Height = 34, ForeColor = Color.FromArgb(95, 105, 118), Font = new Font("Microsoft YaHei UI", 8.25f) };
     readonly Button okButton = new Button { Width = 84, Height = 28, DialogResult = DialogResult.OK, FlatStyle = FlatStyle.System };
     readonly Button cancelButton = new Button { Width = 84, Height = 28, DialogResult = DialogResult.Cancel, FlatStyle = FlatStyle.System };
 
@@ -1462,7 +1534,7 @@ sealed class LanguagePickerDialog : Form
     {
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(354, 168);
+        ClientSize = new Size(354, 184);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -1479,8 +1551,8 @@ sealed class LanguagePickerDialog : Form
         langCombo.SelectedIndex = initialEnglish ? 1 : 0;
         langCombo.SelectedIndexChanged += delegate { UpdateLabels(); };
 
-        okButton.Location = new Point(154, 128);
-        cancelButton.Location = new Point(244, 128);
+        okButton.Location = new Point(154, 142);
+        cancelButton.Location = new Point(244, 142);
         AcceptButton = okButton;
         CancelButton = cancelButton;
         Controls.AddRange(new Control[] { iconBox, promptLabel, langCombo, syncHint, okButton, cancelButton });

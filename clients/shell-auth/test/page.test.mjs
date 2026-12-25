@@ -1,7 +1,9 @@
 import { test } from 'node:test';
 /* global fetch */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomUUID, webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { fixture, command, OWNER } from './fixtures.mjs';
@@ -156,4 +158,27 @@ test('control page renders English UI when loopback locale is en', async (t) => 
   assert.equal(nodes.login.textContent, 'Sign in to platform');
   assert.equal(nodes.skip.textContent, 'Skip and use local DSH');
   assert.match(nodes.status.textContent, /Signed out/);
+});
+
+test('loopback reads real DSH_HOME/cordis.patch.yml locale preference', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'auriga-shell-auth-locale-'));
+  const prevHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = dir;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  writeFileSync(
+    join(dir, 'cordis.patch.yml'),
+    '- config:\n    preference: en\n  id: locale\n',
+  );
+  const f = fixture();
+  const loop = await createLoopback({ broker: f.broker, validate: valid });
+  t.after(async () => {
+    await loop.close();
+    await f.broker.close();
+  });
+  const html = await (await fetch(loop.origin + '/')).text();
+  assert.match(html, /<html lang="en" data-locale="en">/);
 });

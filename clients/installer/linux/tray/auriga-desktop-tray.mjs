@@ -369,7 +369,8 @@ function readDshLocaleFromDataHome(dataHome) {
               row?.id === 'locale' &&
               typeof row?.config?.preference === 'string'
             ) {
-              found = normalizeLocaleTag(row.config.preference);
+              const norm = normalizeLocaleTag(row.config.preference);
+              if (norm) found = norm;
             }
           }
           if (found) return found;
@@ -379,57 +380,76 @@ function readDshLocaleFromDataHome(dataHome) {
       }
     }
     let found = null;
-    let inLocale = false;
+    let itemId = null;
+    let itemPref = null;
+    let inItem = false;
     let inConfig = false;
     let configIndent = 0;
+    const commit = () => {
+      if (inItem && itemId === 'locale' && itemPref) found = itemPref;
+      itemId = null;
+      itemPref = null;
+      inConfig = false;
+    };
     for (const rawLine of source.split(/\r?\n/)) {
       const line = rawLine.replace(/\s+#.*$/, '');
-      if (!line.trim()) continue;
-      const item = /^(\s*)-\s+(.*)$/.exec(line);
+      const t = line.trim();
+      if (!t || t === '---' || t === '...') {
+        if (t === '...') commit();
+        continue;
+      }
+      const item = /^-\s+(.*)$/.exec(line);
       if (item) {
-        if (item[1].length === 0) {
-          inLocale = /^id\s*:\s*['"]?locale['"]?\s*$/.test(item[2].trim());
-          inConfig = false;
+        commit();
+        inItem = true;
+        const rest = item[1].trim();
+        const idM = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(rest);
+        if (idM) itemId = idM[1].trim();
+        else if (/^config\s*:\s*\{/.test(rest)) {
+          const inlineM = /preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
+            rest,
+          );
+          if (inlineM) itemPref = normalizeLocaleTag(inlineM[1]);
+        } else if (/^config\s*:\s*$/.test(rest)) {
+          inConfig = true;
+          configIndent = 2;
         }
         continue;
       }
-      if (!inLocale) continue;
+      if (!inItem) continue;
       const indent = /^(\s*)/.exec(line)[1].length;
       if (indent === 0) {
-        inLocale = false;
-        inConfig = false;
+        commit();
+        inItem = false;
         continue;
       }
-      const content = line.trim();
-      const inline =
-        /^config\s*:\s*\{.*preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
-          content,
-        );
-      if (inline) {
-        const norm = normalizeLocaleTag(inline[1]);
-        if (norm) found = norm;
-        inConfig = false;
-        continue;
-      }
-      if (/^config\s*:\s*$/.test(content)) {
-        inConfig = true;
-        configIndent = indent;
-        continue;
-      }
+      if (inConfig && indent <= configIndent) inConfig = false;
       if (inConfig) {
-        if (indent <= configIndent) {
-          inConfig = false;
-          continue;
-        }
-        const pref = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(
-          content,
-        );
+        const pref = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(t);
         if (pref) {
           const norm = normalizeLocaleTag(pref[1]);
-          if (norm) found = norm;
+          if (norm) itemPref = norm;
         }
+        continue;
+      }
+      const subId = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(t);
+      if (subId) {
+        itemId = subId[1].trim();
+        continue;
+      }
+      const inline =
+        /^config\s*:\s*\{.*preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(t);
+      if (inline) {
+        const norm = normalizeLocaleTag(inline[1]);
+        if (norm) itemPref = norm;
+        continue;
+      }
+      if (/^config\s*:\s*$/.test(t)) {
+        inConfig = true;
+        configIndent = indent;
       }
     }
+    commit();
     return found;
   } catch {
     return null;
@@ -447,7 +467,7 @@ function trayUseEnglish(dataHome) {
     '';
   const norm = normalizeLocaleTag(envLang.split('.')[0]);
   if (norm) return norm === 'en';
-  return false;
+  return true;
 }
 
 function tFor(en, zh, enText) {
@@ -1456,25 +1476,28 @@ async function runTray(root, dirs, socketPath, ownerFd) {
           /^(?:Auriga DSH 启动失败。)?\[(?:desktop\.)?strict_proxy_(invalid|unavailable|port|restart)\]$/.exec(
             safe,
           );
-        if (failure)
+        if (failure) {
+          const en = enNow();
+          const L = (zh, enText) => tFor(en, zh, enText);
           proxyFailure = {
-            invalid: tr(
+            invalid: L(
               '代理设置缺失或已更改，已阻止启动。请检查代理配置并完全退出后重新打开。',
               'Proxy configuration is missing or changed; startup blocked. Check proxy settings and restart.',
             ),
-            unavailable: tr(
+            unavailable: L(
               '系统网络隔离不可用，已阻止启动。请检查 Linux 命名空间支持和用户权限。',
               'System network isolation is unavailable; startup blocked. Check Linux namespace support and permissions.',
             ),
-            port: tr(
+            port: L(
               '本机端口配置无效，已阻止启动。请检查桌面服务端口。',
               'Local port configuration is invalid; startup blocked. Check desktop service ports.',
             ),
-            restart: tr(
+            restart: L(
               '代理设置已更改。请完全退出后重新打开客户端。',
               'Proxy settings changed. Exit completely and reopen the client.',
             ),
           }[failure[1]];
+        }
         if (safe.endsWith('[desktop.https_migration_failed]'))
           migrationFailure = tr(
             'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。',

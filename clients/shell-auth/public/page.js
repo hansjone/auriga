@@ -77,8 +77,8 @@
     snapshot = result.snapshot;
     document.getElementById('attempt').textContent = snapshot.deviceAttempt
       ? t(
-          `用户码：${snapshot.deviceAttempt.userCode}；有效至 ${new Date(snapshot.deviceAttempt.expiresAt).toLocaleTimeString()}。请在自己刚发起的门户中逐字核对。`,
-          `User code: ${snapshot.deviceAttempt.userCode} (valid until ${new Date(snapshot.deviceAttempt.expiresAt).toLocaleTimeString()}). Verify it verbatim in the portal you just opened.`,
+          `用户码：${snapshot.deviceAttempt.userCode}；有效至 ${new Date(snapshot.deviceAttempt.expiresAt).toLocaleTimeString('zh-CN')}。请在自己刚发起的门户中逐字核对。`,
+          `User code: ${snapshot.deviceAttempt.userCode} (valid until ${new Date(snapshot.deviceAttempt.expiresAt).toLocaleTimeString('en-US')}). Verify it verbatim in the portal you just opened.`,
         )
       : '';
     status.textContent = {

@@ -75,7 +75,10 @@ static class Desktop
                             var cfg = cfgObj as Dictionary<string, object>;
                             object prefObj;
                             if (cfg != null && cfg.TryGetValue("preference", out prefObj))
-                                jsonFound = NormalizeLocaleTag(Convert.ToString(prefObj));
+                            {
+                                string norm = NormalizeLocaleTag(Convert.ToString(prefObj));
+                                if (norm != null) jsonFound = norm;
+                            }
                         }
                     }
                     if (jsonFound != null) return jsonFound;
@@ -84,52 +87,77 @@ static class Desktop
             catch (Exception) { }
         }
         string found = null;
-        bool inLocaleEntry = false;
+        string itemId = null;
+        string itemPref = null;
+        bool inItem = false;
         bool inConfig = false;
         int configIndent = 0;
+        Action commit = () =>
+        {
+            if (inItem && itemId == "locale" && itemPref != null) found = itemPref;
+            itemId = null;
+            itemPref = null;
+            inConfig = false;
+        };
         foreach (string rawLine in source.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None))
         {
             string line = Regex.Replace(rawLine, "\\s+#.*$", "");
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var itemMatch = Regex.Match(line, "^(\\s*)-\\s+(.*)$");
+            string t = line.Trim();
+            if (string.IsNullOrEmpty(t) || t == "---" || t == "...")
+            {
+                if (t == "...") commit();
+                continue;
+            }
+            var itemMatch = Regex.Match(line, "^-\\s+(.*)$");
             if (itemMatch.Success)
             {
-                if (itemMatch.Groups[1].Value.Length == 0)
+                commit();
+                inItem = true;
+                string rest = itemMatch.Groups[1].Value.Trim();
+                var idM = Regex.Match(rest, "^id\\s*:\\s*['\"]?([^'\"]+)['\"]?\\s*$");
+                if (idM.Success) itemId = idM.Groups[1].Value.Trim();
+                else if (Regex.IsMatch(rest, "^config\\s*:\\s*\\{"))
                 {
-                    inLocaleEntry = Regex.IsMatch(itemMatch.Groups[2].Value.Trim(), "^id\\s*:\\s*['\"]?locale['\"]?\\s*$");
-                    inConfig = false;
+                    var inlineM = Regex.Match(rest, "preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
+                    if (inlineM.Success) itemPref = NormalizeLocaleTag(inlineM.Groups[1].Value);
+                }
+                else if (Regex.IsMatch(rest, "^config\\s*:\\s*$"))
+                {
+                    inConfig = true;
+                    configIndent = 2;
                 }
                 continue;
             }
-            if (!inLocaleEntry) continue;
+            if (!inItem) continue;
             int lineIndent = line.Length - line.TrimStart().Length;
-            if (lineIndent == 0) { inLocaleEntry = false; inConfig = false; continue; }
-            string content = line.Trim();
-            var inlineCfg = Regex.Match(content, "^config\\s*:\\s*\\{.*preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
-            if (inlineCfg.Success)
-            {
-                string norm = NormalizeLocaleTag(inlineCfg.Groups[1].Value);
-                if (norm != null) found = norm;
-                inConfig = false;
-                continue;
-            }
-            if (Regex.IsMatch(content, "^config\\s*:\\s*$"))
-            {
-                inConfig = true;
-                configIndent = lineIndent;
-                continue;
-            }
+            if (lineIndent == 0) { commit(); inItem = false; continue; }
+            if (inConfig && lineIndent <= configIndent) inConfig = false;
             if (inConfig)
             {
-                if (lineIndent <= configIndent) { inConfig = false; continue; }
-                var prefMatch = Regex.Match(content, "^preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?\\s*$");
+                var prefMatch = Regex.Match(t, "^preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?\\s*$");
                 if (prefMatch.Success)
                 {
                     string norm = NormalizeLocaleTag(prefMatch.Groups[1].Value);
-                    if (norm != null) found = norm;
+                    if (norm != null) itemPref = norm;
                 }
+                continue;
+            }
+            var subId = Regex.Match(t, "^id\\s*:\\s*['\"]?([^'\"]+)['\"]?\\s*$");
+            if (subId.Success) { itemId = subId.Groups[1].Value.Trim(); continue; }
+            var inlineCfg = Regex.Match(t, "^config\\s*:\\s*\\{.*preference\\s*:\\s*['\"]?([A-Za-z0-9_-]+)['\"]?");
+            if (inlineCfg.Success)
+            {
+                string norm = NormalizeLocaleTag(inlineCfg.Groups[1].Value);
+                if (norm != null) itemPref = norm;
+                continue;
+            }
+            if (Regex.IsMatch(t, "^config\\s*:\\s*$"))
+            {
+                inConfig = true;
+                configIndent = lineIndent;
             }
         }
+        commit();
         return found;
     }
 
@@ -679,7 +707,8 @@ sealed class TrayApp : ApplicationContext
     long lastUpdateActivityTicks;
     bool dshStopTimedOut;
     volatile bool updateApplying;
-    bool openWhenReady, exiting, restarting, busy, restartRequired, updateEnabled = true, versionSyncing;
+    bool openWhenReady, exiting, restarting, busy, restartRequired, updateEnabled = true, versionSyncing, manualRetryRequired;
+    string retryFailureCode, retryFailureStage;
     DateTime nextSyncAttemptUtc = DateTime.MinValue;
     Dictionary<string, object> info;
 
@@ -730,6 +759,7 @@ sealed class TrayApp : ApplicationContext
         pendingTimer.Interval = 30 * 1000;
         pendingTimer.Tick += delegate
         {
+            Desktop.RefreshLocale(root);
             SyncCurrentVersionIfChanged();
             var pendingRelease = Desktop.ReadJson(Path.Combine(root, "desktop-pending", "release.json"));
             bool queued = pendingRelease != null;
@@ -862,11 +892,15 @@ sealed class TrayApp : ApplicationContext
         if (Desktop.Flag(update, "manualRetryRequired"))
         {
             var failure = Desktop.Obj(update, "failure");
-            restartItem.Text = Desktop.T("重试更新（", "Retry update (") + (Desktop.Str(failure, "code") ?? "updateFailed") + "/" + (Desktop.Str(failure, "stage") ?? "unknown") + Desktop.T("）", ")");
+            manualRetryRequired = true;
+            retryFailureCode = Desktop.Str(failure, "code") ?? "updateFailed";
+            retryFailureStage = Desktop.Str(failure, "stage") ?? "unknown";
         }
         else if (!updateApplying)
         {
-            restartItem.Text = RestartMenuLabel();
+            manualRetryRequired = false;
+            retryFailureCode = null;
+            retryFailureStage = null;
         }
         autostartItem.Checked = Desktop.OwnsStartup(root, Registry.GetValue(RunKey, Desktop.RegistryName(root), null) as string);
         autoCheckItem.Checked = updateEnabled;
@@ -1032,7 +1066,8 @@ sealed class TrayApp : ApplicationContext
             ? new Font(menu.Font, FontStyle.Bold)
             : menu.Font;
         if (updateApplying || restarting) restartItem.Text = Desktop.T("正在安装更新…（查看进度）", "Installing update... (view progress)");
-        else if (!restartItem.Text.StartsWith("重试更新") && !restartItem.Text.StartsWith("Retry update")) restartItem.Text = RestartMenuLabel();
+        else if (manualRetryRequired) restartItem.Text = Desktop.T("重试更新（", "Retry update (") + (retryFailureCode ?? "updateFailed") + "/" + (retryFailureStage ?? "unknown") + Desktop.T("）", ")");
+        else restartItem.Text = RestartMenuLabel();
         updateEnabled = ReadUpdateEnabled();
         autoCheckItem.Checked = updateEnabled;
         autoDownloadItem.Checked = AutoDownload;
@@ -1209,6 +1244,7 @@ sealed class TrayApp : ApplicationContext
 
     void OnEvent(Dictionary<string, object> e)
     {
+        Desktop.RefreshLocale(root);
         string kind = Desktop.Str(e, "event");
         if (kind == "update-restart")
         {
@@ -1246,16 +1282,20 @@ sealed class TrayApp : ApplicationContext
                 updateStageText = null;
                 if (!restarting) CloseUpdateProgress();
                 restartRequired = File.Exists(Path.Combine(root, "desktop-pending", "release.json"));
-                restartItem.Text = Desktop.T("重试更新（", "Retry update (") + (code ?? "updateFailed") + "/" + (stage ?? "unknown") + Desktop.T("）", ")");
+                manualRetryRequired = true;
+                retryFailureCode = code ?? "updateFailed";
+                retryFailureStage = stage ?? "unknown";
                 string logsDir = Desktop.Str(info, "logs") ?? root;
-                icon.ShowBalloonTip(8000, Desktop.Brand, Desktop.T("更新失败，原版本已保留。", "Update failed. Previous version preserved. ") + (code ?? "updateFailed") + " / " + (stage ?? "unknown") + Desktop.T("。详情见日志目录：", ". Logs: ") + logsDir, ToolTipIcon.Warning);
+                icon.ShowBalloonTip(8000, Desktop.Brand, Desktop.T("更新失败，原版本已保留。", "Update failed. Previous version preserved. ") + retryFailureCode + " / " + retryFailureStage + Desktop.T("。详情见日志目录：", ". Logs: ") + logsDir, ToolTipIcon.Warning);
             }
             else if (phase == "installed")
             {
                 updateApplying = false;
                 updateStageText = null;
                 restartRequired = false;
-                restartItem.Text = Desktop.T("重启以完成更新", "Restart to complete update");
+                manualRetryRequired = false;
+                retryFailureCode = null;
+                retryFailureStage = null;
                 if (!restarting)
                 {
                     CloseUpdateProgress();
@@ -1385,9 +1425,16 @@ sealed class TrayApp : ApplicationContext
             if (Desktop.Flag(update, "manualRetryRequired"))
             {
                 var failure = Desktop.Obj(update, "failure");
-                restartItem.Text = Desktop.T("重试更新（", "Retry update (") + (Desktop.Str(failure, "code") ?? "updateFailed") + "/" + (Desktop.Str(failure, "stage") ?? "unknown") + Desktop.T("）", ")");
+                manualRetryRequired = true;
+                retryFailureCode = Desktop.Str(failure, "code") ?? "updateFailed";
+                retryFailureStage = Desktop.Str(failure, "stage") ?? "unknown";
             }
-            else restartItem.Text = Desktop.T("重启以完成更新", "Restart to complete update");
+            else
+            {
+                manualRetryRequired = false;
+                retryFailureCode = null;
+                retryFailureStage = null;
+            }
         }
         if (!restarting)
         {
@@ -2188,11 +2235,11 @@ sealed class UninstallForm : Form
 {
     readonly string root;
     readonly Label title = new Label { Left = 24, Top = 18, Width = 440, Height = 30, Font = new Font("Microsoft YaHei UI", 13) };
-    readonly Label text = new Label { Left = 24, Top = 56, Width = 440, Height = 48 };
-    readonly CheckBox purge = new CheckBox { Left = 24, Top = 108, Width = 440 };
-    readonly ProgressBar bar = new ProgressBar { Left = 24, Top = 140, Width = 440, Height = 18, Visible = false };
-    readonly Button go = new Button { Left = 274, Top = 176, Width = 90 };
-    readonly Button close = new Button { Left = 374, Top = 176, Width = 90 };
+    readonly Label text = new Label { Left = 24, Top = 54, Width = 440, Height = 68 };
+    readonly CheckBox purge = new CheckBox { Left = 24, Top = 128, Width = 440 };
+    readonly ProgressBar bar = new ProgressBar { Left = 24, Top = 160, Width = 440, Height = 18, Visible = false };
+    readonly Button go = new Button { Left = 274, Top = 196, Width = 90 };
+    readonly Button close = new Button { Left = 374, Top = 196, Width = 90 };
     bool uninstalling;
     public int Result;
 
@@ -2202,7 +2249,9 @@ sealed class UninstallForm : Form
         Desktop.RefreshLocale(root);
         Text = Desktop.T("卸载 " + Desktop.Brand, "Uninstall " + Desktop.Brand);
         Icon = Desktop.AppIcon();
-        ClientSize = new Size(490, 216);
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(490, 236);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
