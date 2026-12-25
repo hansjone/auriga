@@ -990,16 +990,6 @@ export class DesktopCatalog {
     ].join('|');
   }
 
-  /** Full progress fingerprint including phase/attempt (diagnostics / tests). */
-  get pluginProgressKey() {
-    const op = this.pluginOperation;
-    return [
-      this.pluginTrackingKey,
-      op?.phase ?? '',
-      op?.attempt ? `${op.attempt.index}/${op.attempt.total}` : '',
-    ].join('|');
-  }
-
   get pendingPluginResult() {
     return this.#pendingPlugin;
   }
