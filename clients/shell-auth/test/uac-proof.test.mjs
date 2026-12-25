@@ -900,3 +900,103 @@ test('hosts without local proof capability reject publication and release peers 
   assert.doesNotThrow(() => host.close());
   assert.equal(authority.listenerCount('changed'), 0);
 });
+
+test('clock skew on login_tx_expired reports clock_skew instead of unreachable offline backoff and recovers on explicit retry', async () => {
+  const f = setup();
+  let skewMs = 205000;
+  let elapsed = 0;
+  f.broker.mono = () => elapsed;
+  const baseNow = Date.now();
+  f.broker.now = () => baseNow;
+  const session = f.platform.loginSession;
+  f.platform.loginSession = (...args) => {
+    const request = session(...args);
+    return async (path, options) => {
+      if (path.endsWith('/challenges') && skewMs > 25000) {
+        throw Object.assign(new Error('expired'), {
+          status: 409,
+          code: 'iam.login_tx_expired',
+          serverTime: baseNow + skewMs,
+        });
+      }
+      return request(path, options);
+    };
+  };
+  await f.publish();
+  await f.broker.check();
+  const snap = f.broker.snapshot();
+  assert.equal(snap.state, 'reauth_required');
+  assert.equal(snap.reason, 'expired');
+  assert.equal(snap.loginError?.code, 'clock_skew');
+  assert.equal(f.broker.attempt, undefined);
+  assert.equal(f.exchanges(), 0);
+
+  // Background check does not loop in unreachable backoff while clock is still skewed.
+  elapsed += 60000;
+  await f.broker.check();
+  assert.equal(
+    f.requests.filter((r) => r.path.endsWith('/challenges')).length,
+    0,
+  );
+
+  // After syncing system time, explicit retry succeeds without re-scanning.
+  skewMs = 0;
+  await f.publish();
+  await f.broker.checkProof(true);
+  assert.equal(f.exchanges(), 1);
+  assert.equal(f.broker.snapshot().state, 'authenticated');
+  assert.equal(f.broker.snapshot().loginError, undefined);
+  await f.broker.close();
+});
+
+test('clock skew detected via platform.observedServerTime when 409 omits Date header', async () => {
+  const f = setup();
+  const baseNow = Date.now();
+  f.broker.now = () => baseNow;
+  f.platform.observedServerTime = () => baseNow - 60000;
+  const session = f.platform.loginSession;
+  f.platform.loginSession = (...args) => {
+    const request = session(...args);
+    return async (path, options) => {
+      if (path.endsWith('/challenges')) {
+        throw Object.assign(new Error('expired'), {
+          status: 409,
+          code: 'iam.login_tx_expired',
+        });
+      }
+      return request(path, options);
+    };
+  };
+  await f.publish();
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'reauth_required');
+  assert.equal(f.broker.snapshot().reason, 'expired');
+  assert.equal(f.broker.snapshot().loginError?.code, 'clock_skew');
+  await f.broker.close();
+});
+
+test('login_tx_expired with small clock drift (<= 25s) keeps unreachable offline backoff', async () => {
+  const f = setup();
+  const baseNow = Date.now();
+  f.broker.now = () => baseNow;
+  const session = f.platform.loginSession;
+  f.platform.loginSession = (...args) => {
+    const request = session(...args);
+    return async (path, options) => {
+      if (path.endsWith('/challenges')) {
+        throw Object.assign(new Error('expired'), {
+          status: 409,
+          code: 'iam.login_tx_expired',
+          serverTime: baseNow + 10000,
+        });
+      }
+      return request(path, options);
+    };
+  };
+  await f.publish();
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  assert.equal(f.broker.snapshot().reason, 'offline');
+  assert.equal(f.broker.snapshot().loginError?.code, 'iam.login_tx_expired');
+  await f.broker.close();
+});

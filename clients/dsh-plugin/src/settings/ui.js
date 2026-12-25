@@ -55,6 +55,10 @@ const platformLabels = {
     '平台无法验证本机身份。请重试，若仍失败请管理员核对身份配置',
     'Local identity could not be verified. Retry, then ask an administrator to check the identity configuration if it persists',
   ],
+  platformClockSkew: [
+    '本机系统时间与云平台时间偏差过大，请同步系统时间后重试',
+    'Device clock is too far out of sync with the platform; sync your system time and retry',
+  ],
   platformDenied: [
     '身份验证失败，请检查登录信息后重试',
     'Verification failed; check your sign-in details and retry',
@@ -130,6 +134,8 @@ export function platformConnectionView(shell, localSignedIn) {
       label: shell.reason === 'rate_limited' ? 'proofBackoff' : 'proofRetry',
       action: null,
     };
+  if (shell.loginError?.code === 'clock_skew')
+    return { label: 'platformClockSkew', action: loginAction };
   if (
     [
       'iam.uac_proof_subject_required',

@@ -463,3 +463,105 @@ test('verifyDevice caches JWKS by kid and refreshes on unknown kid', async () =>
   await platform.verifyDevice(mint(keyB.privateKey, jwkB.kid));
   assert.equal(jwksCalls, 2);
 });
+
+test('HTTP Date header records server clock and verifyDevice classifies future iat as clock_skew', async () => {
+  const config = trustedConfig({ platformOrigin: 'https://example.com' });
+  const serverNow = Date.now() + 205000;
+  const serverDate = new Date(serverNow).toUTCString();
+  const platform = createPlatform(config, async () =>
+    Response.json(
+      { code: 'iam.login_tx_expired' },
+      { status: 409, headers: { Date: serverDate } },
+    ),
+  );
+  await assert.rejects(
+    platform.request('/api/iam/v1/login/uac/challenges', {
+      method: 'POST',
+      body: {},
+    }),
+    (error) => {
+      assert.equal(error.status, 409);
+      assert.equal(error.code, 'iam.login_tx_expired');
+      assert.equal(error.serverTime, Date.parse(serverDate));
+      return true;
+    },
+  );
+  const observed = platform.observedServerTime();
+  assert.ok(
+    Number.isFinite(observed) &&
+      Math.abs(observed - Date.parse(serverDate)) < 2000,
+  );
+
+  const now = Math.floor(Date.now() / 1000);
+  const futureBody = [
+    Buffer.from(JSON.stringify({ alg: 'ES256', kid: 'kid-1' })).toString(
+      'base64url',
+    ),
+    Buffer.from(
+      JSON.stringify({
+        iss: config.issuer,
+        aud: 'auriga',
+        ptyp: 'device',
+        ctx: 'device',
+        scope: 'auriga.connect',
+        sub: randomUUID(),
+        tid: randomUUID(),
+        did: randomUUID(),
+        iat: now + 205,
+        exp: now + 505,
+      }),
+    ).toString('base64url'),
+  ].join('.');
+  await assert.rejects(platform.verifyDevice(`${futureBody}.AAAA`), (error) => {
+    assert.equal(error.code, 'clock_skew');
+    return true;
+  });
+
+  // Expired tokens (exp <= now) must not be misclassified as clock_skew.
+  const expiredBody = [
+    Buffer.from(JSON.stringify({ alg: 'ES256', kid: 'kid-1' })).toString(
+      'base64url',
+    ),
+    Buffer.from(
+      JSON.stringify({
+        iss: config.issuer,
+        aud: 'auriga',
+        ptyp: 'device',
+        ctx: 'device',
+        scope: 'auriga.connect',
+        sub: randomUUID(),
+        tid: randomUUID(),
+        did: randomUUID(),
+        iat: now - 600,
+        exp: now - 60,
+      }),
+    ).toString('base64url'),
+  ].join('.');
+  await assert.rejects(
+    platform.verifyDevice(`${expiredBody}.AAAA`),
+    (error) => {
+      assert.match(error.message, /invalid credential/);
+      assert.equal(error.code, undefined);
+      return true;
+    },
+  );
+
+  // Implausible Date headers (e.g. epoch 0) must be ignored.
+  const epochPlatform = createPlatform(config, async () =>
+    Response.json(
+      { code: 'iam.login_tx_expired' },
+      { status: 409, headers: { Date: 'Thu, 01 Jan 1970 00:00:00 GMT' } },
+    ),
+  );
+  await assert.rejects(
+    epochPlatform.request('/api/iam/v1/login/uac/challenges', {
+      method: 'POST',
+      body: {},
+    }),
+    (error) => {
+      assert.equal(error.serverTime, undefined);
+      return true;
+    },
+  );
+  assert.equal(epochPlatform.observedServerTime(), undefined);
+});

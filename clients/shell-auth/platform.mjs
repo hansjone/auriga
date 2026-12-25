@@ -125,6 +125,22 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
   const JWKS_STALE_MAX_MS = 60 * 60 * 1000;
   let jwksCache;
   let jwksPending;
+  let lastServerClock;
+  const SERVER_CLOCK_TTL_MS = 60 * 1000;
+  function recordServerClock(response) {
+    const rawDate = response?.headers?.get?.('date');
+    if (typeof rawDate !== 'string' || !rawDate) return undefined;
+    const parsed = Date.parse(rawDate);
+    if (!Number.isFinite(parsed) || parsed < 946684800000) return undefined;
+    lastServerClock = { serverTime: parsed, mono: performance.now() };
+    return parsed;
+  }
+  function observedServerTime() {
+    if (!lastServerClock) return undefined;
+    const elapsed = performance.now() - lastServerClock.mono;
+    if (elapsed < 0 || elapsed > SERVER_CLOCK_TTL_MS) return undefined;
+    return lastServerClock.serverTime + elapsed;
+  }
   const matchingKeys = (jwks, kid) =>
     jwks?.keys?.filter(
       (k) =>
@@ -250,6 +266,7 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
         )
           value ? cookieJar.set(name, value) : cookieJar.delete(name);
       }
+    const serverTime = recordServerClock(response);
     const rawCorrelationId = response.headers.get('x-auriga-correlation-id');
     const correlationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(
       rawCorrelationId ?? '',
@@ -284,7 +301,10 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
           response.status,
           typeof data?.error === 'string' ? data.error : data?.code,
         ),
-        { correlationId },
+        {
+          correlationId,
+          ...(serverTime !== undefined ? { serverTime } : {}),
+        },
       );
     if (
       correlationId &&
@@ -361,16 +381,21 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
       claims.sid !== undefined ||
       claims.instanceId !== undefined ||
       !Number.isSafeInteger(claims.exp) ||
-      claims.exp <= now ||
       !Number.isSafeInteger(claims.iat) ||
-      claims.iat > now + 30 ||
-      (claims.nbf !== undefined &&
-        (!Number.isSafeInteger(claims.nbf) || claims.nbf > now + 30)) ||
+      (claims.nbf !== undefined && !Number.isSafeInteger(claims.nbf)) ||
       ![claims.tid, claims.sub, claims.did].every(
         (s) => typeof s === 'string' && /^[0-9a-f-]{36}$/i.test(s),
       )
     )
       throw new Error('invalid credential');
+    if (
+      claims.iat > now + 30 ||
+      (claims.nbf !== undefined && claims.nbf > now + 30)
+    )
+      throw Object.assign(new Error('invalid credential: clock skew'), {
+        code: 'clock_skew',
+      });
+    if (claims.exp <= now) throw new Error('invalid credential');
     if (
       audience === 'auriga.ai-gateway' &&
       (header.typ !== 'at+jwt' ||
@@ -412,6 +437,7 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
     config,
     request,
     verifyDevice,
+    observedServerTime,
     loginSession: (signal) => {
       const cookieJar = new Map();
       return (path, options = {}) => {

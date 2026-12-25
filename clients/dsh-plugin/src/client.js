@@ -341,6 +341,7 @@ window.__ModuleLoader__.load({
       platform_unreachable: '平台不可达',
       platform_recovering: '平台不可达，正在自动恢复',
       platform_reauth: '平台登录已过期',
+      platform_clockSkew: '系统时间偏差',
       platform_signedOut: '未登录平台',
       platform_connected: '平台已连接',
       platform_degraded: '已登录，平台连接不可用',
@@ -363,6 +364,8 @@ window.__ModuleLoader__.load({
       loginProofBackoff: '平台暂不可达，稍后将自动重试身份验证。',
       loginProofRequired:
         '平台无法验证本机身份。可以重试，或请管理员核对平台配置。',
+      loginClockSkew:
+        '本机系统时间与云平台时间偏差过大，请同步系统时间后重新登录。',
       loginPlatformFailed: '平台连接需要重试',
       retryLocalUac: '用本机身份重新连接平台',
       homeTitle: '探索未至之境',
@@ -749,6 +752,7 @@ window.__ModuleLoader__.load({
       platform_unreachable: 'Platform unreachable',
       platform_recovering: 'Platform unreachable; reconnecting',
       platform_reauth: 'Platform sign-in expired',
+      platform_clockSkew: 'System clock out of sync',
       platform_signedOut: 'Not signed in to platform',
       platform_connected: 'Platform connected',
       platform_degraded: 'Signed in; platform connection unavailable',
@@ -778,6 +782,8 @@ window.__ModuleLoader__.load({
         'Platform verification will retry automatically after a delay.',
       loginProofRequired:
         'The platform could not verify your local identity. Try again or ask your administrator to check the platform configuration.',
+      loginClockSkew:
+        'This device clock is too far out of sync with the platform. Sync your system time and sign in again.',
       loginPlatformFailed: 'Platform connection needs attention',
       retryLocalUac: 'Reconnect with local identity',
       homeTitle: 'Explore the uncharted',
@@ -5803,6 +5809,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             !proofBackoff &&
             (shell?.canRetryLocalUac === true ||
               (view.kind === 'unreachable' && !resident && localSignedIn));
+          const clockSkew = shell?.loginError?.code === 'clock_skew';
           const proofFailed = canRetryLocal && !!shell?.loginError;
           const previous = React.useRef(view.kind);
           React.useEffect(() => {
@@ -5814,7 +5821,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               view.kind === 'connected' || view.kind === 'degraded'
                 ? 'loginDone'
                 : view.kind === 'reauth'
-                  ? shell?.reason === 'expired'
+                  ? !clockSkew && shell?.reason === 'expired'
                     ? 'loginExpired'
                     : ''
                   : view.kind === 'unreachable'
@@ -5824,7 +5831,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       : 'loginDenied',
             );
             intent.current = null;
-          }, [view.kind]);
+          }, [view.kind, clockSkew, shell?.reason]);
           const command = (action, input) => {
             intent.current = action === 'cancel_login' ? 'cancel' : action;
             setBusy(true);
@@ -6084,13 +6091,18 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   'strong',
                   { role: 'status' },
                   t(
-                    proofFailed
-                      ? 'loginPlatformFailed'
-                      : 'platform_' + view.kind,
+                    clockSkew
+                      ? 'platform_clockSkew'
+                      : proofFailed
+                        ? 'loginPlatformFailed'
+                        : 'platform_' + view.kind,
                   ),
                 ),
               ),
-            !modal && !proofFailed && h('p', null, t('platformHint_' + hint)),
+            !modal &&
+              !proofFailed &&
+              !clockSkew &&
+              h('p', null, t('platformHint_' + hint)),
             shell?.loggedIn &&
               h(
                 'dl',
@@ -6151,6 +6163,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   className: modal ? 'auriga-login-error' : undefined,
                 },
                 t('loginRateLimited'),
+              ),
+            clockSkew &&
+              h(
+                'p',
+                {
+                  role: 'alert',
+                  className: modal ? 'auriga-login-error' : undefined,
+                },
+                t('loginClockSkew'),
               ),
             [
               'iam.uac_proof_subject_required',

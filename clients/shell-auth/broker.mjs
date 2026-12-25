@@ -220,8 +220,21 @@ const retryableProofErrors = new Set([
   'iam.uac_proof_subject_required',
   'iam.uac_proof_rejected',
   'iam.uac_proof_provider_required',
+  'clock_skew',
 ]);
 const maxProofRetryMs = 300000;
+const clockSkewThresholdMs = 25000;
+function isClockSkewError(error, now, observedServerTime) {
+  if (error?.code === 'clock_skew') return true;
+  if (error?.code !== 'iam.login_tx_expired') return false;
+  const serverTime = Number.isFinite(error.serverTime)
+    ? error.serverTime
+    : observedServerTime;
+  return (
+    Number.isFinite(serverTime) &&
+    Math.abs(serverTime - now) > clockSkewThresholdMs
+  );
+}
 function loginFailure(error, fallbackCorrelationId) {
   const code =
     typeof error.code === 'string' &&
@@ -235,9 +248,12 @@ function loginFailure(error, fallbackCorrelationId) {
     : fallbackCorrelationId;
   const shortCode = code.replace(/^iam\./, '');
   if (
-    ['expired_token', 'login_tx_expired', 'device_expired'].includes(
-      shortCode,
-    ) ||
+    [
+      'expired_token',
+      'login_tx_expired',
+      'device_expired',
+      'clock_skew',
+    ].includes(shortCode) ||
     error?.name === 'TimeoutError'
   )
     return {
@@ -934,18 +950,30 @@ export class Broker extends EventEmitter {
       if (this.record.tokens === tokens) delete this.record.tokens;
       if (tokens) await this.queueRevoke(tokens).catch(() => {});
       if (!this.current(attempt)) return;
+      const clockSkew = isClockSkewError(
+        error,
+        this.now(),
+        this.platform.observedServerTime?.(),
+      );
+      const effectiveError = clockSkew
+        ? Object.assign(new Error('clock_skew'), {
+            code: 'clock_skew',
+            status: error.status,
+            correlationId: error.correlationId,
+          })
+        : error;
       const beforeExchange =
         attempt.proof && !attempt.exchangeStarted && !input;
-      const expiredTransaction = [
-        'iam.login_tx_expired',
-        'expired_token',
-      ].includes(error.code);
+      const expiredTransaction =
+        !clockSkew &&
+        ['iam.login_tx_expired', 'expired_token'].includes(effectiveError.code);
       if (
         beforeExchange &&
+        !clockSkew &&
         (expiredTransaction ||
-          error.status === 429 ||
-          !error.status ||
-          error.status >= 500)
+          effectiveError.status === 429 ||
+          !effectiveError.status ||
+          effectiveError.status >= 500)
       ) {
         if (expiredTransaction) {
           // The server rejected the old login transaction before exchange. A new
@@ -964,11 +992,15 @@ export class Broker extends EventEmitter {
             maxProofRetryMs,
             5000 * 2 ** Math.min(attempt.failures - 1, 6),
           );
-        const reason = error.status === 429 ? 'rate_limited' : 'offline';
-        this.loginError = loginFailure(error, attempt.correlationId).error;
+        const reason =
+          effectiveError.status === 429 ? 'rate_limited' : 'offline';
+        this.loginError = loginFailure(
+          effectiveError,
+          attempt.correlationId,
+        ).error;
         if (this.state !== 'unreachable' || this.reason !== reason)
           this.transition('unreachable', reason);
-        this.logLoginFailure(error, this.loginError);
+        this.logLoginFailure(effectiveError, this.loginError);
         return;
       }
       if (attempt.proof) {
@@ -978,7 +1010,11 @@ export class Broker extends EventEmitter {
           !this.record.rejectedProofGeneration;
         this.record.manualLoginRequired = true;
         this.record.allowAutomaticProof = false;
-        if (!hardGate && beforeExchange && retryableProofErrors.has(error.code))
+        if (
+          !hardGate &&
+          beforeExchange &&
+          retryableProofErrors.has(effectiveError.code)
+        )
           this.record.rejectedProofGeneration = attempt.proof.generation;
         else delete this.record.rejectedProofGeneration;
         await this.save();
@@ -987,16 +1023,16 @@ export class Broker extends EventEmitter {
       await attempt.inline.cancel();
       if (!this.current(attempt)) return;
       this.attempt = undefined;
-      const failure = loginFailure(error, attempt.correlationId);
+      const failure = loginFailure(effectiveError, attempt.correlationId);
       if (attempt.proof) {
         failure.state = 'reauth_required';
-        if (error.code === 'iam.provider_disabled')
+        if (effectiveError.code === 'iam.provider_disabled')
           failure.reason = 'source_disabled';
-        if (error.status === 429) failure.reason = 'rate_limited';
+        if (effectiveError.status === 429) failure.reason = 'rate_limited';
       }
       this.loginError = failure.error;
       this.transition(failure.state, failure.reason);
-      this.logLoginFailure(error, failure.error);
+      this.logLoginFailure(effectiveError, failure.error);
     }
   }
   logLoginFailure(error, { code, correlationId }) {

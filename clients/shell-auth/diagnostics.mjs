@@ -60,6 +60,8 @@ const allowed = {
     'invalid_scope',
     'access_denied',
     'expired_token',
+    'clock_skew',
+    'iam.login_tx_expired',
     'common.unavailable',
     'common.unauthenticated',
     'common.forbidden',
