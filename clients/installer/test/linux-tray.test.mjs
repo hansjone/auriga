@@ -108,7 +108,10 @@ test(
       },
     });
     assert.equal(result.status, 1, result.stderr);
-    assert.match(result.stderr, /系统网络隔离不可用，已阻止启动/);
+    assert.match(
+      result.stderr,
+      /系统网络隔离不可用，已阻止启动|System network isolation is unavailable; startup blocked/,
+    );
     assert.equal(
       result.stderr.match(/desktop\.strict_proxy_unavailable/g)?.length,
       1,
