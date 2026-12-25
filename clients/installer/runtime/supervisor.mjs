@@ -1,6 +1,7 @@
 import {
   existsSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmdirSync,
   unlinkSync,
@@ -12,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { DesktopGuardian } from './guardian.mjs';
 import { assertLocalPath, durableJson } from './host-lock.mjs';
+import { processIdentity, processList } from './process-tree.mjs';
 import {
   observeLedgers,
   readRecord,
@@ -196,6 +198,185 @@ export class Supervisor {
     }
   }
 
+  logLockDiagnostic(fields) {
+    try {
+      console.error(
+        '[guardian_lock] %s',
+        JSON.stringify({
+          stage: 'guardian_prepare',
+          operation: 'recoverLock',
+          ...fields,
+        }),
+      );
+    } catch {
+      // Diagnostic logging must never break lock recovery.
+    }
+  }
+
+  hasLiveAcquireGate() {
+    const gateDir = join(this.guardian.directory, 'host.lock.gate.d');
+    if (!existsSync(gateDir)) return false;
+    try {
+      assertLocalPath(gateDir);
+      const st = lstatSync(gateDir);
+      if (!st.isDirectory() || st.isSymbolicLink()) return false;
+      const names = readdirSync(gateDir);
+      if (names.length === 0) {
+        // Fresh empty gate directory may be mid-creation (mkdir -> write holder).
+        return Date.now() - st.mtimeMs <= 5000;
+      }
+      if (names.length !== 1 || names[0] !== 'holder') return false;
+      const holderFile = join(gateDir, 'holder');
+      const holderInfo = lstatSync(holderFile);
+      if (!holderInfo.isFile() || holderInfo.isSymbolicLink()) return false;
+      const body = readFileSync(holderFile, 'utf8');
+      const match =
+        /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\n([1-9]\d*)\n$/i.exec(
+          body,
+        );
+      // Truncated or malformed holder files are intentionally left for recoverLock to clear.
+      if (!match) return false;
+      const holderPid = Number(match[2]);
+      if (holderPid === process.pid) return true;
+      try {
+        process.kill(holderPid, 0);
+        return true;
+      } catch (error) {
+        return error?.code === 'EPERM';
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  inspectUnknownLockOwner(owner) {
+    let clock;
+    try {
+      clock = this.guardian.lockTime();
+    } catch {
+      return {
+        recoverable: false,
+        reason: 'clock_unavailable',
+        ownerAlive: null,
+        bootIdMatched: null,
+        leaseExpired: null,
+      };
+    }
+    if (
+      !clock ||
+      typeof clock.bootId !== 'string' ||
+      clock.bootId.length === 0 ||
+      !Number.isFinite(clock.monotonicMillis)
+    ) {
+      return {
+        recoverable: false,
+        reason: 'clock_unavailable',
+        ownerAlive: null,
+        bootIdMatched: null,
+        leaseExpired: null,
+      };
+    }
+    const bootIdMatched = clock.bootId === owner.bootId;
+    const leaseDurationMillis = owner.leaseDurationMillis || 30000;
+    const leaseExpired =
+      !bootIdMatched ||
+      clock.monotonicMillis - owner.monotonicMillis > leaseDurationMillis;
+    if (!bootIdMatched) {
+      return {
+        recoverable: true,
+        reason: 'boot_changed',
+        ownerAlive: false,
+        bootIdMatched: false,
+        leaseExpired: true,
+      };
+    }
+    if (typeof this.tree.list !== 'function') {
+      return {
+        recoverable: false,
+        reason: 'process_probe_unavailable',
+        ownerAlive: null,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    let processes;
+    try {
+      processes = this.tree.list();
+    } catch {
+      return {
+        recoverable: false,
+        reason: 'process_probe_failed',
+        ownerAlive: null,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    if (!Array.isArray(processes)) {
+      return {
+        recoverable: false,
+        reason: 'process_probe_failed',
+        ownerAlive: null,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    if (
+      this.tree.list === processList &&
+      !processes.some((p) => p && p.pid === process.pid)
+    ) {
+      return {
+        recoverable: false,
+        reason: 'process_probe_failed',
+        ownerAlive: null,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    let current = processes.find((p) => p && p.pid === owner.pid) ?? null;
+    if (!current && this.tree.list === processList) {
+      current = processIdentity(owner.pid);
+    }
+    if (!current) {
+      return {
+        recoverable: true,
+        reason: 'owner_dead',
+        ownerAlive: false,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    const currentStartedMs = Date.parse(current.createdAt);
+    const ownerStartedMs = Date.parse(owner.processStartedAt);
+    if (
+      !Number.isFinite(currentStartedMs) ||
+      !Number.isFinite(ownerStartedMs)
+    ) {
+      return {
+        recoverable: false,
+        reason: 'process_identity_unverifiable',
+        ownerAlive: true,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    if (Math.abs(currentStartedMs - ownerStartedMs) > 2000) {
+      return {
+        recoverable: true,
+        reason: 'owner_pid_reused',
+        ownerAlive: false,
+        bootIdMatched: true,
+        leaseExpired,
+      };
+    }
+    return {
+      recoverable: false,
+      reason: 'unknown_live_lock_owner',
+      ownerAlive: true,
+      bootIdMatched: true,
+      leaseExpired,
+    };
+  }
+
   async recoverLock() {
     const directory = join(this.guardian.directory, 'host.lock.d');
     assertLocalPath(directory);
@@ -213,6 +394,7 @@ export class Supervisor {
       await this.tree.stopTree();
       if (!(await this.tree.isStopped()))
         throw new Error('writers remain alive');
+      if (this.hasLiveAcquireGate()) throw retryError('lock owner changed');
       this.clearAcquireGateMarkers();
       return;
     }
@@ -230,46 +412,102 @@ export class Supervisor {
           !/^owner\.json\.[0-9a-f-]{36}\.tmp$/.test(n) ||
           !lstatSync(join(directory, n)).isFile(),
       )
-    )
+    ) {
+      this.logLockDiagnostic({
+        reason: 'unknown_incomplete_lock_contents',
+        knownProcessMatched: false,
+        recoveryAction: 'refused',
+      });
       throw new Error('unknown incomplete lock contents');
+    }
     const known = [
       this.previousLauncher,
       this.tree.record.root,
       ...this.tree.record.children,
       ...(this.tree.stoppedWriters ?? []),
     ].filter(Boolean);
-    if (
+    const knownProcessMatched = Boolean(
       owner &&
-      !known.some(
+      known.some(
         (p) =>
           p.pid === owner.pid &&
           Math.abs(
             Date.parse(p.createdAt) - Date.parse(owner.processStartedAt),
           ) <= 2000,
-      )
-    )
-      throw new Error('unknown stale lock owner; refusing recovery');
+      ),
+    );
+    let unknownRecovery = null;
+    if (owner && !knownProcessMatched) {
+      unknownRecovery = this.inspectUnknownLockOwner(owner);
+      if (!unknownRecovery.recoverable) {
+        this.logLockDiagnostic({
+          reason: unknownRecovery.reason,
+          ownerPid: owner.pid,
+          ownerAlive: unknownRecovery.ownerAlive,
+          bootIdMatched: unknownRecovery.bootIdMatched,
+          leaseExpired: unknownRecovery.leaseExpired,
+          knownProcessMatched: false,
+          recoveryAction: 'refused',
+        });
+        throw new Error('unknown stale lock owner; refusing recovery');
+      }
+    }
     // Singleton acquired, no DSH/C launch has happened, and all managed writers must stop.
     await this.tree.stopTree();
     if (!(await this.tree.isStopped())) throw new Error('writers remain alive');
+    if (this.hasLiveAcquireGate()) throw retryError('lock owner changed');
     if (
       owner
-        ? readRecord(ownerFile, 'UnifiedHostLockOwner').lockId !== owner.lockId
+        ? !existsSync(ownerFile) ||
+          readRecord(ownerFile, 'UnifiedHostLockOwner').lockId !== owner.lockId
         : existsSync(ownerFile) ||
           canonicalize(readdirSync(directory).sort()) !== canonicalize(names)
     )
       throw retryError('lock owner changed');
-    // Writers are stopped: clear crash-left acquire gate markers before retiring the lock.
+    // Writers are stopped and no live acquire gate exists: clear crash-left gate markers before retiring the lock.
     this.clearAcquireGateMarkers();
     const retired = `${directory}.${randomUUID()}.retired`;
     renameSync(directory, retired);
-    if (canonicalize(readdirSync(retired).sort()) !== canonicalize(names))
+    const restoreRetired = () => {
+      try {
+        if (!existsSync(directory)) renameSync(retired, directory);
+      } catch {
+        // Best-effort restore if another writer already replaced the lock.
+      }
+    };
+    if (owner) {
+      const movedOwnerFile = join(retired, 'owner.json');
+      let movedLockId = null;
+      try {
+        movedLockId = readRecord(movedOwnerFile, 'UnifiedHostLockOwner').lockId;
+      } catch {
+        movedLockId = null;
+      }
+      if (movedLockId !== owner.lockId) {
+        restoreRetired();
+        throw retryError('lock owner changed');
+      }
+    }
+    if (canonicalize(readdirSync(retired).sort()) !== canonicalize(names)) {
+      restoreRetired();
       throw new Error('stale lock changed');
+    }
     for (const name of names) {
       assertLocalPath(join(retired, name));
       unlinkSync(join(retired, name));
     }
     rmdirSync(retired);
+    if (unknownRecovery) {
+      this.logLockDiagnostic({
+        reason: unknownRecovery.reason,
+        ownerPid: owner.pid,
+        ownerAlive: unknownRecovery.ownerAlive,
+        bootIdMatched: unknownRecovery.bootIdMatched,
+        leaseExpired: unknownRecovery.leaseExpired,
+        knownProcessMatched: false,
+        recoveryAction: 'reclaimed',
+      });
+    }
   }
 
   snapshot() {

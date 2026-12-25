@@ -160,6 +160,58 @@ export function describeUpdateError(error) {
   if (typeof rawDetail === 'string' && rawDetail.trim()) {
     info.detail = sanitizeDiagnosticText(rawDetail, 1024);
   }
+  const releaseDiag = error.releaseDiagnostic ?? error.cause?.releaseDiagnostic;
+  if (releaseDiag && typeof releaseDiag === 'object') {
+    info.releaseCheck = {
+      ...(typeof releaseDiag.reason === 'string'
+        ? { reason: sanitizeDiagnosticText(releaseDiag.reason, 64) }
+        : {}),
+      ...(typeof releaseDiag.channel === 'string'
+        ? { channel: sanitizeDiagnosticText(releaseDiag.channel, 64) }
+        : {}),
+      ...(typeof releaseDiag.currentVersion === 'string'
+        ? {
+            currentVersion: sanitizeDiagnosticText(
+              releaseDiag.currentVersion,
+              64,
+            ),
+          }
+        : {}),
+      ...(typeof releaseDiag.remoteVersion === 'string'
+        ? {
+            remoteVersion: sanitizeDiagnosticText(
+              releaseDiag.remoteVersion,
+              64,
+            ),
+          }
+        : {}),
+      ...(Number.isSafeInteger(releaseDiag.remoteSequence)
+        ? { remoteSequence: releaseDiag.remoteSequence }
+        : {}),
+      ...(typeof releaseDiag.minimumVersion === 'string'
+        ? {
+            minimumVersion: sanitizeDiagnosticText(
+              releaseDiag.minimumVersion,
+              64,
+            ),
+          }
+        : {}),
+      ...(typeof releaseDiag.highestVersion === 'string'
+        ? {
+            highestVersion: sanitizeDiagnosticText(
+              releaseDiag.highestVersion,
+              64,
+            ),
+          }
+        : {}),
+      ...(Number.isSafeInteger(releaseDiag.highestSequence)
+        ? { highestSequence: releaseDiag.highestSequence }
+        : {}),
+      ...(typeof releaseDiag.rollbackFrom === 'string'
+        ? { rollbackFrom: sanitizeDiagnosticText(releaseDiag.rollbackFrom, 64) }
+        : {}),
+    };
+  }
   const backupDiag = error.profileBackupDiagnostic;
   if (backupDiag && typeof backupDiag === 'object') {
     info.profileBackup = {

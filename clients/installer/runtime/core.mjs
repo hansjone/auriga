@@ -3047,6 +3047,11 @@ async function launchLocked({
         } finally {
           try {
             await tree.stopTree();
+            try {
+              await supervisor?.recoverLock?.();
+            } catch {
+              // Best-effort lock cleanup on launcher exit; next startup also recovers.
+            }
           } finally {
             await guard?.close();
           }

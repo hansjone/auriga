@@ -165,7 +165,7 @@ test('prepared staging authorizes before applied receipt', async (t) => {
   );
 });
 
-test('unknown stale lock retained, known quiesced writer lock reclaimed', async (t) => {
+test('unknown live lock retained, known quiesced writer lock reclaimed', async (t) => {
   const f = resourceFixture(tempBase(t));
   const lockDir = join(f.home, 'auriga/guardian/host.lock.d');
   const time = () => ({ bootId: id(9), monotonicMillis: 1000 });
@@ -173,10 +173,11 @@ test('unknown stale lock retained, known quiesced writer lock reclaimed', async 
   const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'));
   const tree = {
     record: { launcher: null, root: null, children: [] },
+    list: () => [{ pid: owner.pid, createdAt: owner.processStartedAt }],
     isStopped: async () => true,
     stopTree: async () => {},
   };
-  const supervisor = new Supervisor(f.home, tree, f.trust);
+  const supervisor = new Supervisor(f.home, tree, f.trust, { time });
   await assert.rejects(() => supervisor.recoverLock(), /unknown stale lock/);
 
   tree.record.children.push({
@@ -186,6 +187,178 @@ test('unknown stale lock retained, known quiesced writer lock reclaimed', async 
   await supervisor.recoverLock();
   assert.equal(existsSync(lockDir), false);
   assert.ok(lock);
+});
+
+test('unknown stale lock from previous OS boot is safely reclaimed even after process journal overwrite', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const lockDir = join(f.home, 'auriga/guardian/host.lock.d');
+  const oldBootTime = () => ({ bootId: id(9), monotonicMillis: 3195095656 });
+  const newBootTime = () => ({ bootId: id(10), monotonicMillis: 45000 });
+  acquireHostLock(f.home, 'C', oldBootTime);
+  const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'));
+  let stoppedCalled = 0;
+  const tree = {
+    record: {
+      launcher: { pid: owner.pid + 100, createdAt: new Date().toISOString() },
+      root: null,
+      children: [],
+    },
+    // Even if the new boot happens to reuse the PID for an unrelated process,
+    // bootId mismatch proves the lock belongs to the previous boot.
+    list: () => [{ pid: owner.pid, createdAt: new Date().toISOString() }],
+    isStopped: async () => true,
+    stopTree: async () => {
+      stoppedCalled++;
+    },
+  };
+  const supervisor = new Supervisor(f.home, tree, f.trust, {
+    time: newBootTime,
+  });
+  await supervisor.recoverLock();
+  assert.equal(existsSync(lockDir), false);
+  assert.equal(stoppedCalled, 1);
+});
+
+test('unknown stale lock on same boot is reclaimed when owner PID is dead or reused', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const lockDir = join(f.home, 'auriga/guardian/host.lock.d');
+  const time = () => ({ bootId: id(9), monotonicMillis: 5000 });
+  acquireHostLock(f.home, 'C', time);
+  const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'));
+
+  // Case 1: owner PID is dead (absent from process list) and journal was cleared.
+  const deadTree = {
+    record: { launcher: null, root: null, children: [] },
+    list: () => [],
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const deadSupervisor = new Supervisor(f.home, deadTree, f.trust, { time });
+  await deadSupervisor.recoverLock();
+  assert.equal(existsSync(lockDir), false);
+
+  // Case 2: owner PID reused by a newer unrelated process (>2000ms apart).
+  acquireHostLock(f.home, 'C', time);
+  const reusedStartedAt = new Date(
+    Date.parse(owner.processStartedAt) + 60000,
+  ).toISOString();
+  const reusedTree = {
+    record: { launcher: null, root: null, children: [] },
+    list: () => [{ pid: owner.pid, createdAt: reusedStartedAt }],
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const reusedSupervisor = new Supervisor(f.home, reusedTree, f.trust, {
+    time,
+  });
+  await reusedSupervisor.recoverLock();
+  assert.equal(existsSync(lockDir), false);
+});
+
+test('unknown live lock owner is refused even when lease expired, and probe failure fails closed', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const lockDir = join(f.home, 'auriga/guardian/host.lock.d');
+  const acquireTime = () => ({ bootId: id(9), monotonicMillis: 1000 });
+  const expiredTime = () => ({ bootId: id(9), monotonicMillis: 120000 });
+  acquireHostLock(f.home, 'C', acquireTime);
+  const owner = JSON.parse(readFileSync(join(lockDir, 'owner.json'), 'utf8'));
+
+  const liveTree = {
+    record: { launcher: null, root: null, children: [] },
+    list: () => [{ pid: owner.pid, createdAt: owner.processStartedAt }],
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const liveSupervisor = new Supervisor(f.home, liveTree, f.trust, {
+    time: expiredTime,
+  });
+  await assert.rejects(
+    () => liveSupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+
+  const failingProbeTree = {
+    record: { launcher: null, root: null, children: [] },
+    list: () => {
+      throw new Error('WMI unavailable');
+    },
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const failClosedSupervisor = new Supervisor(
+    f.home,
+    failingProbeTree,
+    f.trust,
+    { time: expiredTime },
+  );
+  await assert.rejects(
+    () => failClosedSupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+
+  // Malformed clock (empty bootId) must fail closed rather than treating as boot_changed.
+  const badClockSupervisor = new Supervisor(f.home, liveTree, f.trust, {
+    time: () => ({ bootId: '', monotonicMillis: Number.NaN }),
+  });
+  await assert.rejects(
+    () => badClockSupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+
+  // Missing tree.list probe must fail closed.
+  const noProbeSupervisor = new Supervisor(
+    f.home,
+    {
+      record: { launcher: null, root: null, children: [] },
+      isStopped: async () => true,
+      stopTree: async () => {},
+    },
+    f.trust,
+    { time: expiredTime },
+  );
+  await assert.rejects(
+    () => noProbeSupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+
+  // Invalid createdAt in process list must fail closed.
+  const badIdentitySupervisor = new Supervisor(
+    f.home,
+    {
+      record: { launcher: null, root: null, children: [] },
+      list: () => [{ pid: owner.pid, createdAt: 'not-a-timestamp' }],
+      isStopped: async () => true,
+      stopTree: async () => {},
+    },
+    f.trust,
+    { time: expiredTime },
+  );
+  await assert.rejects(
+    () => badIdentitySupervisor.recoverLock(),
+    /unknown stale lock/,
+  );
+  assert.equal(existsSync(lockDir), true);
+});
+
+test('recoverLock refuses to clear an active acquire gate held by a live process', async (t) => {
+  const f = resourceFixture(tempBase(t));
+  const guardian = join(f.home, 'auriga/guardian');
+  mkdirSync(guardian, { recursive: true });
+  const gate = join(guardian, 'host.lock.gate.d');
+  mkdirSync(gate);
+  writeFileSync(join(gate, 'holder'), `${id(12)}\n${process.pid}\n`);
+  const tree = {
+    record: { launcher: null, root: null, children: [] },
+    isStopped: async () => true,
+    stopTree: async () => {},
+  };
+  const supervisor = new Supervisor(f.home, tree, f.trust);
+  await assert.rejects(() => supervisor.recoverLock(), /lock owner changed/);
+  assert.equal(existsSync(gate), true);
 });
 
 test('recoverLock clears gate markers even without host.lock.d', async (t) => {
