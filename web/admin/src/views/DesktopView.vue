@@ -19,6 +19,8 @@ type Manifest = components['schemas']['DesktopManifest'];
 type Preflight = components['schemas']['DesktopReleasePreflight'];
 const { t, locale, mergeLocaleMessage } = useAdminI18n();
 mergeLocaleMessage('zh-CN', {
+  ledgerUnavailable:
+    '未找到客户端发布服务。请检查平台是否已启用发布目录、发布公钥和发布租户，并核对资源服务路由。设备上报可单独查看。',
   targetDevices: '同渠道设备 {count}',
   targetFailures: '目标版本失败 {count}',
   currentFailure: '目标版本失败或回退',
@@ -35,6 +37,8 @@ mergeLocaleMessage('zh-CN', {
   versionDiffers: '版本不同',
 });
 mergeLocaleMessage('en', {
+  ledgerUnavailable:
+    'Desktop release service not found. Check the release directory, public key, publisher tenant and resource route. Device reports are available separately.',
   targetDevices: 'Channel devices {count}',
   targetFailures: 'Target failures {count}',
   currentFailure: 'Failed or rolled back at target version',
@@ -587,7 +591,10 @@ async function loadLedger() {
     ledger.value = await apiClient.get<Ledger>(base, { cache: 'no-store' });
   } catch (error) {
     ledger.value = undefined;
-    loadError.value = reason(error);
+    loadError.value =
+      isApiError(error) && error.status === 404
+        ? t('ledgerUnavailable')
+        : reason(error);
     throw error;
   } finally {
     loading.value = false;
@@ -1381,7 +1388,7 @@ onMounted(async () => {
       </section>
 
       <!-- 4. 上传发布与可折叠流程说明 -->
-      <section class="panel-card" aria-labelledby="upload-title">
+      <section v-if="ledger" class="panel-card" aria-labelledby="upload-title">
         <div class="section-head">
           <div>
             <h2 id="upload-title">{{ t('desktopUpload') }}</h2>

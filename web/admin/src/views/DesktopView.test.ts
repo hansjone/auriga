@@ -124,6 +124,20 @@ beforeEach(() => {
     path.endsWith('/preflight') ? { publicKeyFingerprint: fingerprint } : body,
   );
 });
+it('发布服务缺失时保留设备上报并隐藏上传表单', async () => {
+  api.get.mockImplementation(async (path) => {
+    if (path === base) throw denied('common.not_found', 404);
+    return { items: [] };
+  });
+  const wrapper = view();
+  await flushPromises();
+  expect(wrapper.text()).toContain('发布公钥');
+  expect(wrapper.find('form').exists()).toBe(false);
+  expect(api.get.mock.calls.some(([path]) => path.startsWith('/api/iam'))).toBe(
+    true,
+  );
+  wrapper.unmount();
+});
 it('无发布权限不读取发行记录', async () => {
   api.membership.mockResolvedValue({ permissions: [] });
   const wrapper = view();

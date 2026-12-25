@@ -89,6 +89,24 @@ describe('ops pages', () => {
           delivered_at: null,
           next_attempt_at: '2099-11-11T00:00:00Z',
         },
+        {
+          id: 'done',
+          channelId: 'c',
+          channelName: 'primary',
+          status: 'sent',
+          attempts: 1,
+          delivered_at: '2025-10-11T00:00:00Z',
+          next_attempt_at: null,
+        },
+        {
+          id: 'queued',
+          channelId: 'c',
+          channelName: 'primary',
+          status: 'pending',
+          attempts: 1,
+          delivered_at: null,
+          next_attempt_at: '2027-11-11T00:00:00Z',
+        },
       ],
     });
     await w.get('tbody td:nth-child(2) button').trigger('click');
@@ -97,6 +115,8 @@ describe('ops pages', () => {
     expect(w.text()).toContain('primary');
     expect(w.text()).toContain('Webhook 投递失败');
     expect(w.text()).not.toContain('2099');
+    expect(w.text()).toContain('2025');
+    expect(w.text()).toContain('2027');
 
     expect(
       w

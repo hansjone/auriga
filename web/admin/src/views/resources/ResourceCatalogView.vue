@@ -1098,8 +1098,8 @@ onBeforeUnmount(() => {
                 :kind="kind"
                 :name="row.name"
                 :description="
-                  row.latestVersion?.description ||
-                  row.market?.description ||
+                  pickResourceText(row.latestVersion?.description, locale) ||
+                  pickResourceText(row.market?.description, locale) ||
                   t('noDescription')
                 "
                 :disabled="locked"

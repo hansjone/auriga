@@ -1001,6 +1001,8 @@ it('finds a plugin by latest version from a later directory page', async () => {
   await flushPromises();
   expect(api.packages).toHaveBeenLastCalledWith('more', 'plugin', 200, false);
   expect(view.text()).toContain('late-plugin');
+  expect(view.text()).toContain('演示');
+  expect(view.text()).not.toContain('Demo');
   expect(view.text()).not.toContain('other');
 });
 
