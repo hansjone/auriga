@@ -138,6 +138,14 @@ export async function superviseDsh({
         console.error('DSH 未在正常停止窗口内退出，正在清理剩余进程。');
         await tree.stopTree();
         console.error('DSH 进程树清理完成。');
+        try {
+          await supervisor?.recoverLock?.();
+        } catch (error) {
+          console.error(
+            'DSH 强制清理后回收 Guardian 锁失败：%s',
+            error?.message ?? String(error),
+          );
+        }
       }
     }
     const result = await exited;
@@ -158,7 +166,30 @@ export async function superviseDsh({
     }
     if (!child.pid) spawned?.('ok');
     const code = result.code ?? 1;
-    if (!forced) await tree.stopTree();
+    if (!forced) {
+      if (code !== 0 && !stopRequested() && !restartReason) {
+        const hex = Number.isInteger(result.code)
+          ? `0x${(result.code >>> 0).toString(16).toUpperCase().padStart(8, '0')}`
+          : 'none';
+        console.error(
+          'DSH 异常退出 exit_code=%s hex=%s signal=%s',
+          result.code ?? 'null',
+          hex,
+          result.signal ?? 'none',
+        );
+      }
+      await tree.stopTree();
+      if (code !== 0 || stopRequested()) {
+        try {
+          await supervisor?.recoverLock?.();
+        } catch (error) {
+          console.error(
+            'DSH 退出后回收 Guardian 锁失败：%s',
+            error?.message ?? String(error),
+          );
+        }
+      }
+    }
     if (stopRequested()) return forced ? 1 : code;
     if (!restartReason) return code;
     notify();

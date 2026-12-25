@@ -160,6 +160,39 @@ export function describeUpdateError(error) {
   if (typeof rawDetail === 'string' && rawDetail.trim()) {
     info.detail = sanitizeDiagnosticText(rawDetail, 1024);
   }
+  const releaseDiag =
+    error.releaseDiagnostic ?? error.cause?.releaseDiagnostic;
+  if (releaseDiag && typeof releaseDiag === 'object') {
+    info.releaseCheck = {
+      ...(typeof releaseDiag.reason === 'string'
+        ? { reason: releaseDiag.reason }
+        : {}),
+      ...(typeof releaseDiag.channel === 'string'
+        ? { channel: releaseDiag.channel }
+        : {}),
+      ...(typeof releaseDiag.currentVersion === 'string'
+        ? { currentVersion: releaseDiag.currentVersion }
+        : {}),
+      ...(typeof releaseDiag.remoteVersion === 'string'
+        ? { remoteVersion: releaseDiag.remoteVersion }
+        : {}),
+      ...(Number.isSafeInteger(releaseDiag.remoteSequence)
+        ? { remoteSequence: releaseDiag.remoteSequence }
+        : {}),
+      ...(typeof releaseDiag.minimumVersion === 'string'
+        ? { minimumVersion: releaseDiag.minimumVersion }
+        : {}),
+      ...(typeof releaseDiag.highestVersion === 'string'
+        ? { highestVersion: releaseDiag.highestVersion }
+        : {}),
+      ...(Number.isSafeInteger(releaseDiag.highestSequence)
+        ? { highestSequence: releaseDiag.highestSequence }
+        : {}),
+      ...(typeof releaseDiag.rollbackFrom === 'string'
+        ? { rollbackFrom: releaseDiag.rollbackFrom }
+        : {}),
+    };
+  }
   const backupDiag = error.profileBackupDiagnostic;
   if (backupDiag && typeof backupDiag === 'object') {
     info.profileBackup = {

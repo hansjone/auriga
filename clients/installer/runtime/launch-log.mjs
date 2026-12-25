@@ -123,6 +123,10 @@ const knownMessages = new Map([
   ['unowned shared view; startup blocked', 'guardian_isolation_failed'],
   ['writers remain alive', 'guardian_writers_alive'],
   ['DSH tree still running', 'guardian_writers_alive'],
+  ['unknown stale lock owner; refusing recovery', 'guardian_lock_owner_unknown'],
+  ['unknown incomplete lock contents', 'guardian_lock_incomplete'],
+  ['stale lock changed', 'guardian_lock_changed'],
+  ['lock owner changed', 'guardian_lock_changed'],
   ['DSH exited before process identity was recorded', 'dsh_spawn_failed'],
 ]);
 const stageFailures = new Map([

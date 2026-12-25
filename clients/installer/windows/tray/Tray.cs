@@ -202,6 +202,7 @@ static class Desktop
         "component_missing", "update_incomplete", "update_invalid", "update_extract_failed", "update_withdrawn",
         "update_replaced", "update_not_configured", "update_smoke_failed", "lock_invalid", "local_volume_required",
         "ntfs_required", "guardian_state_invalid", "guardian_isolation_failed", "guardian_writers_alive",
+        "guardian_lock_owner_unknown", "guardian_lock_incomplete", "guardian_lock_changed",
         "dsh_spawn_failed", "volume_check_failed", "release_invalid", "update_failed", "guardian_prepare_failed",
         "broker_start_failed", "vault_acl_failed", "dsh_supervision_failed", "unexpected_failure", "lock_access_denied",
         "dsh_start_timeout", "dsh_stop_timeout", "dsh_nonzero_exit", "dsh_signaled",

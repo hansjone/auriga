@@ -146,23 +146,45 @@ export function verifyRelease(
   // accept its replacement, provided its own installed version is not lowered.
   const installedRollback = rollback && body.rollbackFrom === currentVersion;
   const seenRollback = rollback && body.rollbackFrom === highestVersion;
-  if (
-    (compare(body.version, currentVersion) < 0 && !installedRollback) ||
-    (highestVersion &&
-      compare(body.version, highestVersion) < 0 &&
-      !installedRollback &&
-      !seenRollback) ||
+  const baseDiagnostic = {
+    channel: body.channel,
+    currentVersion,
+    remoteVersion: body.version,
+    remoteSequence: body.sequence,
+    minimumVersion: body.minimumVersion,
+    highestVersion: highestVersion ?? null,
+    highestSequence,
+    rollbackFrom: body.schema === 2 ? body.rollbackFrom : null,
+  };
+  const downgradeReason =
     compare(body.minimumVersion, body.version) > 0
-  )
-    throw new Error('release downgrade or minimum version');
-  if (
-    (highestPublishedAt && published < Date.parse(highestPublishedAt)) ||
-    body.sequence < highestSequence ||
-    (body.sequence === highestSequence &&
-      (body.sha256 !== acceptedDigest ||
-        (acceptedEnvelope && releaseDigest(body) !== acceptedEnvelope)))
-  )
-    throw new Error('release replay');
+      ? 'minimum_version_unmet'
+      : compare(body.version, currentVersion) < 0 && !installedRollback
+        ? 'version_below_installed'
+        : highestVersion &&
+            compare(body.version, highestVersion) < 0 &&
+            !installedRollback &&
+            !seenRollback
+          ? 'version_below_highest_seen'
+          : null;
+  if (downgradeReason)
+    throw Object.assign(new Error('release downgrade or minimum version'), {
+      releaseDiagnostic: { ...baseDiagnostic, reason: downgradeReason },
+    });
+  const replayReason =
+    body.sequence < highestSequence
+      ? 'sequence_rollback'
+      : highestPublishedAt && published < Date.parse(highestPublishedAt)
+        ? 'published_at_rollback'
+        : body.sequence === highestSequence &&
+            (body.sha256 !== acceptedDigest ||
+              (acceptedEnvelope && releaseDigest(body) !== acceptedEnvelope))
+          ? 'sequence_digest_mismatch'
+          : null;
+  if (replayReason)
+    throw Object.assign(new Error('release replay'), {
+      releaseDiagnostic: { ...baseDiagnostic, reason: replayReason },
+    });
   return body;
 }
 
