@@ -497,8 +497,13 @@ public final class DesktopAssignments {
     access.requireDesktop(actor, c);
     ResourceOperations.match(etag, 0);
     var batch = new TreeMap<UUID, JsonNode>();
-    for (var item : body.path("items"))
+    for (var item : body.path("items")) {
+      if (Set.of("local_development", "local_newer").contains(item.path("status").asString())) {
+        if (!item.path("enabled").isBoolean() || !ResourceSemver.valid(text(item, "version", 128)))
+          throw invalid();
+      } else if (item.has("enabled")) throw invalid();
       if (batch.put(uuid(item, "packageId"), item) != null) throw invalid();
+    }
     return catalog.mutate(
         actor,
         ResourceAccess.READ,
@@ -523,10 +528,10 @@ public final class DesktopAssignments {
             var item = entry.getValue();
             db.update(
                 """
-            INSERT INTO resource.catalog_desktop_result AS prev(tenant_id,owner_id,client_id,package_id,run_id,status,version,reported_at)
-            VALUES(:tenant,:owner,:c,:p,:run,:status,:version,:now)
+            INSERT INTO resource.catalog_desktop_result AS prev(tenant_id,owner_id,client_id,package_id,run_id,status,version,enabled,reported_at)
+            VALUES(:tenant,:owner,:c,:p,:run,:status,:version,:enabled,:now)
             ON CONFLICT(tenant_id,owner_id,client_id,package_id) DO UPDATE
-            SET run_id=excluded.run_id,status=excluded.status,version=excluded.version,reported_at=excluded.reported_at
+            SET run_id=excluded.run_id,status=excluded.status,version=excluded.version,enabled=excluded.enabled,reported_at=excluded.reported_at
             WHERE prev.run_id<>excluded.run_id AND prev.reported_at<=excluded.reported_at
             """,
                 db.args(
@@ -542,6 +547,8 @@ public final class DesktopAssignments {
                     item.path("status").asString(),
                     "version",
                     item.has("version") ? item.path("version").asString() : null,
+                    "enabled",
+                    item.has("enabled") ? item.path("enabled").asBoolean() : null,
                     "now",
                     now));
           }
@@ -673,7 +680,7 @@ public final class DesktopAssignments {
             for (var device :
                 db.rows(
                     """
-                    SELECT dev.*,res.run_id,res.status,res.version,res.reported_at
+                    SELECT dev.*,res.run_id,res.status,res.version,res.enabled,res.reported_at
                     FROM resource.catalog_desktop_device dev LEFT JOIN resource.catalog_desktop_result res
                       ON res.tenant_id=dev.tenant_id AND res.owner_id=dev.owner_id AND res.client_id=dev.client_id AND res.package_id=:p
                     WHERE dev.tenant_id=:tenant AND dev.owner_id=:owner ORDER BY dev.client_id
@@ -707,6 +714,7 @@ public final class DesktopAssignments {
                             ((Timestamp) device.get("reported_at")).toInstant().toString());
                 if (device.get("version") != null)
                   last.put("version", device.get("version").toString());
+                if (device.get("enabled") instanceof Boolean enabled) last.put("enabled", enabled);
               }
               if (prior.get("desktop_observation") != null
                   && prior.get("desktop_reported_at") != null) {

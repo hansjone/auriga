@@ -3756,6 +3756,45 @@ class CatalogWorkflowTest {
         });
   }
 
+  private void checkLocalRunResults(
+      DesktopAssignments desktop,
+      AurigaPrincipal user,
+      ObjectNode batch,
+      java.util.function.Supplier<JsonNode> observed) {
+    var local = batch.deepCopy();
+    var item = (ObjectNode) local.path("items").get(0);
+    var before = observed.get();
+    for (String status : List.of("local_development", "local_newer")) {
+      local.put("runId", UUID.randomUUID().toString());
+      item.put("status", status).remove("enabled");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      item.put("enabled", "false");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      boolean enabled = status.equals("local_newer");
+      item.put("enabled", enabled).remove("version");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      item.put("version", "not-a-version");
+      assertError(
+          CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+      var version = enabled ? "3.0.0" : "0.9.0-dev.2";
+      item.put("version", version);
+      desktop.results(user, local, key(), "\"0\"");
+      var device = observed.get();
+      var last = device.path("lastRun");
+      assertEquals(status, last.path("status").asString());
+      assertEquals(version, last.path("version").asString());
+      assertTrue(last.path("enabled").isBoolean());
+      assertEquals(enabled, last.path("enabled").asBoolean());
+      for (String field : List.of("status", "targetVersion", "state", "version", "updatedAt"))
+        assertEquals(before.path(field), device.path(field));
+    }
+    item.put("status", "applied");
+    assertError(CommonErrors.VALIDATION_FAILED, () -> desktop.results(user, local, key(), "\"0\""));
+  }
+
   @Test
   void desktopUpgradeFailurePreservesObservationAndFirstRequestUsesCompatibleRelease()
       throws Exception {
@@ -3875,8 +3914,10 @@ class CatalogWorkflowTest {
               .put("packageId", first.pkg.toString())
               .put("status", "failed")
               .put("version", "2.0.0");
+          checkLocalRunResults(desktop, user, batch, observed);
           desktop.results(user, batch, key(), "\"0\"");
           var after = observed.get();
+          assertFalse(after.path("lastRun").has("enabled"));
           assertEquals("failed", after.path("lastRun").path("status").asString());
           assertEquals("2.0.0", after.path("lastRun").path("version").asString());
           assertEquals("applied", after.path("state").asString());

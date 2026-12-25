@@ -170,7 +170,12 @@ function time(value?: string) {
                   ? t('run_' + d.lastRun.status)
                   : t('run_unknown')
               }}
-              {{ d.lastRun.version }}<br />{{ time(d.lastRun.reportedAt) }}
+              {{ d.lastRun.version }}
+              <template v-if="d.lastRun.enabled !== undefined">
+                ·
+                {{ t(d.lastRun.enabled ? 'state_enabled' : 'state_disabled') }}
+              </template>
+              <br />{{ time(d.lastRun.reportedAt) }}
             </dd>
             <dd v-else>{{ t('noRun') }}</dd>
           </div>
