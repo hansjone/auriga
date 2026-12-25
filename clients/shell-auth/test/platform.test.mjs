@@ -516,4 +516,52 @@ test('HTTP Date header records server clock and verifyDevice classifies future i
     assert.equal(error.code, 'clock_skew');
     return true;
   });
+
+  // Expired tokens (exp <= now) must not be misclassified as clock_skew.
+  const expiredBody = [
+    Buffer.from(JSON.stringify({ alg: 'ES256', kid: 'kid-1' })).toString(
+      'base64url',
+    ),
+    Buffer.from(
+      JSON.stringify({
+        iss: config.issuer,
+        aud: 'auriga',
+        ptyp: 'device',
+        ctx: 'device',
+        scope: 'auriga.connect',
+        sub: randomUUID(),
+        tid: randomUUID(),
+        did: randomUUID(),
+        iat: now - 600,
+        exp: now - 60,
+      }),
+    ).toString('base64url'),
+  ].join('.');
+  await assert.rejects(
+    platform.verifyDevice(`${expiredBody}.AAAA`),
+    (error) => {
+      assert.match(error.message, /invalid credential/);
+      assert.equal(error.code, undefined);
+      return true;
+    },
+  );
+
+  // Implausible Date headers (e.g. epoch 0) must be ignored.
+  const epochPlatform = createPlatform(config, async () =>
+    Response.json(
+      { code: 'iam.login_tx_expired' },
+      { status: 409, headers: { Date: 'Thu, 01 Jan 1970 00:00:00 GMT' } },
+    ),
+  );
+  await assert.rejects(
+    epochPlatform.request('/api/iam/v1/login/uac/challenges', {
+      method: 'POST',
+      body: {},
+    }),
+    (error) => {
+      assert.equal(error.serverTime, undefined);
+      return true;
+    },
+  );
+  assert.equal(epochPlatform.observedServerTime(), undefined);
 });

@@ -131,7 +131,7 @@ export function createPlatform(config, fetcher = globalThis.fetch) {
     const rawDate = response?.headers?.get?.('date');
     if (typeof rawDate !== 'string' || !rawDate) return undefined;
     const parsed = Date.parse(rawDate);
-    if (!Number.isFinite(parsed)) return undefined;
+    if (!Number.isFinite(parsed) || parsed < 946684800000) return undefined;
     lastServerClock = { serverTime: parsed, mono: performance.now() };
     return parsed;
   }

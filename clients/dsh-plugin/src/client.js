@@ -350,8 +350,6 @@ window.__ModuleLoader__.load({
       platformHint_unreachable: '本机 DSH 照常可用；网络恢复后可重新连接。',
       platformHint_recovering: '正在使用已有身份恢复平台连接。',
       platformHint_reauth: '请重新登录平台；本机 DSH 和已有任务不受影响。',
-      platformHint_clockSkew:
-        '本机系统时间与云平台时间偏差过大，请同步系统时间后重新连接；本机 DSH 照常可用。',
       platformHint_signedOut: '登录平台后可使用资源市场、Team 工具和云端互通。',
       platformHint_connected: '平台认证有效，可使用已获授权的平台资源。',
       platformHint_degraded: '平台登录信息已保留，请检查平台连接或稍后重试。',
@@ -767,8 +765,6 @@ window.__ModuleLoader__.load({
       platformHint_recovering: 'Reconnecting with the existing identity.',
       platformHint_reauth:
         'Sign in to the platform again. Local DSH and running tasks are unaffected.',
-      platformHint_clockSkew:
-        'This device clock differs too much from the platform. Sync your system time and reconnect; local DSH keeps working.',
       platformHint_signedOut:
         'Sign in to use Marketplace, Team tools and cloud interop.',
       platformHint_connected:
@@ -5825,11 +5821,9 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               view.kind === 'connected' || view.kind === 'degraded'
                 ? 'loginDone'
                 : view.kind === 'reauth'
-                  ? clockSkew
-                    ? 'loginClockSkew'
-                    : shell?.reason === 'expired'
-                      ? 'loginExpired'
-                      : ''
+                  ? !clockSkew && shell?.reason === 'expired'
+                    ? 'loginExpired'
+                    : ''
                   : view.kind === 'unreachable'
                     ? 'loginUnreachable'
                     : intent.current === 'cancel'
@@ -5837,7 +5831,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       : 'loginDenied',
             );
             intent.current = null;
-          }, [view.kind]);
+          }, [view.kind, clockSkew, shell?.reason]);
           const command = (action, input) => {
             intent.current = action === 'cancel_login' ? 'cancel' : action;
             setBusy(true);
@@ -6070,15 +6064,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 ),
             );
           const account = shell?.account;
-          const hint = clockSkew
-            ? 'clockSkew'
-            : ['source_disabled', 'admin_disabled', 'member_disabled'].includes(
-                  shell?.reason,
-                )
-              ? 'accessDisabled'
-              : view.kind === 'unreachable' && !shell?.brokerAvailable
-                ? 'brokerUnavailable'
-                : view.kind;
+          const hint = [
+            'source_disabled',
+            'admin_disabled',
+            'member_disabled',
+          ].includes(shell?.reason)
+            ? 'accessDisabled'
+            : view.kind === 'unreachable' && !shell?.brokerAvailable
+              ? 'brokerUnavailable'
+              : view.kind;
           return h(
             'section',
             {
@@ -6106,7 +6100,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 ),
               ),
             !modal &&
-              (!proofFailed || clockSkew) &&
+              !proofFailed &&
+              !clockSkew &&
               h('p', null, t('platformHint_' + hint)),
             shell?.loggedIn &&
               h(

@@ -974,3 +974,29 @@ test('clock skew detected via platform.observedServerTime when 409 omits Date he
   assert.equal(f.broker.snapshot().loginError?.code, 'clock_skew');
   await f.broker.close();
 });
+
+test('login_tx_expired with small clock drift (<= 25s) keeps unreachable offline backoff', async () => {
+  const f = setup();
+  const baseNow = Date.now();
+  f.broker.now = () => baseNow;
+  const session = f.platform.loginSession;
+  f.platform.loginSession = (...args) => {
+    const request = session(...args);
+    return async (path, options) => {
+      if (path.endsWith('/challenges')) {
+        throw Object.assign(new Error('expired'), {
+          status: 409,
+          code: 'iam.login_tx_expired',
+          serverTime: baseNow + 10000,
+        });
+      }
+      return request(path, options);
+    };
+  };
+  await f.publish();
+  await f.broker.check();
+  assert.equal(f.broker.snapshot().state, 'unreachable');
+  assert.equal(f.broker.snapshot().reason, 'offline');
+  assert.equal(f.broker.snapshot().loginError?.code, 'iam.login_tx_expired');
+  await f.broker.close();
+});
