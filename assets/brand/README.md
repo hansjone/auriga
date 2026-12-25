@@ -5,7 +5,7 @@
 - `auriga-dsh-wordmark.svg`：横版主标（深色背景适用），文字采用 Segoe UI / Arial 回退。
 - `auriga-dsh-icon.svg`：方形主标，1080 × 1080 画布，作为图形源文件。
 - `favicon.svg`、`favicon-32.png`、`apple-touch-icon.png`（180 × 180）：浏览器图标。
-- `auriga-dsh.ico`：Windows 图标，包含 16、24、32、48、64、128、256 像素七帧，32 位 PNG 编码。
+- `auriga-dsh.ico`：Windows 图标，包含 16、20、24、28、32、40、48、64、128、256 像素十帧（覆盖 Windows 100%–300% DPI 托盘与窗口尺寸；16–128 为 32 位 BGRA DIB，256 为 32 位 PNG）。
 
 门户与管理台的 `public/brand/` 保存浏览器资源副本；共用 Vue 标志是 `web/shared/src/BrandMark.vue`，修改标志时须同步。容器构建会包含 public 资源。
 

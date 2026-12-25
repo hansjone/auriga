@@ -588,3 +588,105 @@ test(
     await until(() => !alive(parentProc.pid) && !alive(childPid), 10000);
   },
 );
+
+test('auriga-dsh.ico embeds HiDPI tray frames as 32-bit DIBs plus 256px PNG', () => {
+  const buf = readFileSync(icon);
+  assert.equal(buf.readUInt16LE(0), 0);
+  assert.equal(buf.readUInt16LE(2), 1);
+  const count = buf.readUInt16LE(4);
+  const frames = [];
+  for (let i = 0; i < count; i++) {
+    const off = 6 + i * 16;
+    const width = buf[off] || 256;
+    const height = buf[off + 1] || 256;
+    const bpp = buf.readUInt16LE(off + 6);
+    const size = buf.readUInt32LE(off + 8);
+    const imgOff = buf.readUInt32LE(off + 12);
+    const isPng =
+      buf.subarray(imgOff, imgOff + 4).toString('hex') === '89504e47';
+    const dibHeaderSize = isPng ? null : buf.readUInt32LE(imgOff);
+    frames.push({ width, height, bpp, size, isPng, dibHeaderSize });
+  }
+  assert.deepEqual(
+    frames.map((f) => f.width),
+    [16, 20, 24, 28, 32, 40, 48, 64, 128, 256],
+  );
+  for (const frame of frames) {
+    assert.equal(frame.width, frame.height);
+    assert.equal(frame.bpp, 32);
+    if (frame.width === 256) {
+      assert.equal(frame.isPng, true);
+    } else {
+      assert.equal(frame.isPng, false);
+      assert.equal(frame.dibHeaderSize, 40);
+    }
+  }
+});
+
+test(
+  'compiled AurigaDesktop.exe extracts exact HiDPI tray icons via LoadImage',
+  { skip: process.platform !== 'win32' },
+  (t) => {
+    const base = tempBase(t, 'auriga-tray-icon-');
+    const tray = compileTray(join(base, 'AurigaDesktop.exe'), icon);
+    const probe = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Drawing
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class TrayIconTestNative {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+    [DllImport("kernel32.dll")]
+    public static extern bool FreeLibrary(IntPtr hModule);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr LoadImage(IntPtr hInst, IntPtr lpszName, uint uType, int cx, int cy, uint fuLoad);
+    [DllImport("user32.dll")]
+    public static extern bool DestroyIcon(IntPtr hIcon);
+}
+"@
+        $hMod = [TrayIconTestNative]::LoadLibraryEx($env:AURIGA_TRAY, [IntPtr]::Zero, 2)
+        if ($hMod -eq [IntPtr]::Zero) { throw 'LoadLibraryEx failed' }
+        try {
+          $results = @()
+          foreach ($sz in @(16, 20, 24, 28, 32, 40, 48)) {
+            $h = [TrayIconTestNative]::LoadImage($hMod, [IntPtr]32512, 1, $sz, $sz, 0)
+            if ($h -eq [IntPtr]::Zero) { throw "LoadImage failed for $sz" }
+            try {
+              $ic = [System.Drawing.Icon]::FromHandle($h)
+              $bmp = $ic.ToBitmap()
+              $results += [ordered]@{ req = $sz; w = $bmp.Width; h = $bmp.Height; fmt = $bmp.PixelFormat.ToString() }
+              $bmp.Dispose()
+              $ic.Dispose()
+            } finally {
+              [void][TrayIconTestNative]::DestroyIcon($h)
+            }
+          }
+          $results | ConvertTo-Json -Compress
+        } finally {
+          [void][TrayIconTestNative]::FreeLibrary($hMod)
+        }
+        `,
+      ],
+      {
+        env: { ...process.env, AURIGA_TRAY: tray },
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 30000,
+      },
+    );
+    assert.equal(probe.status, 0, probe.error?.message ?? probe.stderr);
+    const items = JSON.parse(probe.stdout);
+    assert.deepEqual(
+      items.map((x) => [x.req, x.w, x.h, x.fmt]),
+      [16, 20, 24, 28, 32, 40, 48].map((sz) => [sz, sz, sz, 'Format32bppArgb']),
+    );
+  },
+);

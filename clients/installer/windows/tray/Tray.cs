@@ -676,10 +676,112 @@ static class Desktop
         }
     }
 
+    const int SM_CXICON = 11;
+    const int SM_CYICON = 12;
+    const int SM_CXSMICON = 49;
+    const int SM_CYSMICON = 50;
+    const uint IMAGE_ICON = 1;
+    static readonly IntPtr IDI_APPLICATION = new IntPtr(32512);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern IntPtr LoadImage(IntPtr hInst, IntPtr lpszName, uint uType, int cxDesired, int cyDesired, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+    [DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    public static Size GetTrayIconSize()
+    {
+        int cx = 0, cy = 0;
+        try
+        {
+            IntPtr trayHwnd = FindWindow("Shell_TrayWnd", null);
+            if (trayHwnd != IntPtr.Zero)
+            {
+                uint dpi = GetDpiForWindow(trayHwnd);
+                if (dpi >= 96)
+                {
+                    cx = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+                    cy = GetSystemMetricsForDpi(SM_CYSMICON, dpi);
+                }
+            }
+        }
+        catch (EntryPointNotFoundException) { }
+        catch (Exception) { }
+
+        if (cx <= 0 || cy <= 0)
+        {
+            try
+            {
+                cx = GetSystemMetrics(SM_CXSMICON);
+                cy = GetSystemMetrics(SM_CYSMICON);
+            }
+            catch (Exception) { }
+        }
+        return new Size(Math.Max(16, cx), Math.Max(16, cy));
+    }
+
+    public static Icon LoadEmbeddedIcon(int width, int height)
+    {
+        try
+        {
+            IntPtr hMod = GetModuleHandle(null);
+            if (hMod != IntPtr.Zero)
+            {
+                IntPtr hIcon = LoadImage(hMod, IDI_APPLICATION, IMAGE_ICON, width, height, 0);
+                if (hIcon != IntPtr.Zero)
+                {
+                    try
+                    {
+                        using (Icon tmp = Icon.FromHandle(hIcon))
+                            return (Icon)tmp.Clone();
+                    }
+                    finally { DestroyIcon(hIcon); }
+                }
+            }
+        }
+        catch (Exception) { }
+
+        try
+        {
+            Icon fallback = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+            if (fallback != null) return fallback;
+        }
+        catch (Exception) { }
+        return (Icon)SystemIcons.Application.Clone();
+    }
+
+    public static Icon TrayIcon()
+    {
+        Size size = GetTrayIconSize();
+        return LoadEmbeddedIcon(size.Width, size.Height);
+    }
+
     public static Icon AppIcon()
     {
-        try { return Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location); }
-        catch (Exception) { return SystemIcons.Application; }
+        int cx = 32, cy = 32;
+        try
+        {
+            cx = Math.Max(16, GetSystemMetrics(SM_CXICON));
+            cy = Math.Max(16, GetSystemMetrics(SM_CYICON));
+        }
+        catch (Exception) { }
+        return LoadEmbeddedIcon(cx, cy);
     }
 }
 
@@ -688,6 +790,8 @@ sealed class TrayApp : ApplicationContext
     readonly string root;
     readonly bool autostart;
     readonly NotifyIcon icon = new NotifyIcon();
+    Icon trayIcon;
+    EventHandler displaySettingsChanged;
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly Control ui = new Control();
     readonly ToolStripMenuItem openItem, fallbackLoginItem, statusItem, platformItem, checkItem, updateItem, restartItem,
@@ -720,7 +824,9 @@ sealed class TrayApp : ApplicationContext
         Desktop.RefreshLocale(root);
         downloadDetail = Desktop.T("正在下载更新包…", "Downloading update...");
         ui.CreateControl();
-        icon.Icon = Desktop.AppIcon();
+        ApplyTrayIcon();
+        displaySettingsChanged = delegate { Post(ApplyTrayIcon); };
+        SystemEvents.DisplaySettingsChanged += displaySettingsChanged;
         icon.Text = Desktop.Brand;
         openItem = new ToolStripMenuItem(Desktop.T("打开 Auriga", "Open Auriga"), null, delegate { OpenAuriga(); }) { Font = new Font(menu.Font, FontStyle.Bold) };
         fallbackLoginItem = new ToolStripMenuItem(Desktop.T("浏览器登录（备用）", "Browser sign-in (fallback)"), null, delegate { Send("login-fallback"); });
@@ -2148,14 +2254,34 @@ sealed class TrayApp : ApplicationContext
 
     public void ShowRequested() { OpenAuriga(); }
 
+    void ApplyTrayIcon()
+    {
+        if (exiting || ui.IsDisposed) return;
+        Icon next = Desktop.TrayIcon();
+        Icon prev = trayIcon;
+        trayIcon = next;
+        icon.Icon = next;
+        if (prev != null) { try { prev.Dispose(); } catch (Exception) { } }
+    }
+
     void Quit()
     {
+        if (displaySettingsChanged != null)
+        {
+            SystemEvents.DisplaySettingsChanged -= displaySettingsChanged;
+            displaySettingsChanged = null;
+        }
         CloseDownloadProgress();
         CloseUpdateProgress();
         checkTimer.Stop();
         pendingTimer.Stop();
         icon.Visible = false;
         icon.Dispose();
+        if (trayIcon != null)
+        {
+            try { trayIcon.Dispose(); } catch (Exception) { }
+            trayIcon = null;
+        }
         ExitThread();
     }
 
