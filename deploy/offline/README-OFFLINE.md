@@ -53,7 +53,7 @@ id=01234567-89ab-7cde-8abc-1234567890ab
 tenant=01234567-89ab-7cde-8abc-1234567890cd
 image=$(docker image inspect --format '{{.Id}}' "${APPROVED_IMAGE:?请指定已核验的本地镜像}")
 
-./auriga dsh deploy --data "$data" --id "$id" --tenant "$tenant" --name '工作台一' --image "$image"
+./auriga dsh deploy --data "$data" --id "$id" --tenant "$tenant" --name '通用助手' --image "$image"
 ./auriga dsh list --data "$data"
 ./auriga dsh status --data "$data" --id "$id"
 ```

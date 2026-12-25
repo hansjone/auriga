@@ -311,6 +311,29 @@ class CloudDshAuthorizationTest {
   }
 
   @Test
+  void renameRequiresLiveMaintenanceAuthority() {
+    var rename =
+        RenameAgentRequest.newBuilder()
+            .setActor(admin)
+            .setTarget(target)
+            .setName("网络助手")
+            .build();
+    when(grants.rename(rename)).thenReturn(RenameAgentResponse.getDefaultInstance());
+    as(
+        edge,
+        () -> {
+          denied(
+              CommonErrors.FORBIDDEN,
+              () -> grpc.renameAgent(rename.toBuilder().setActor(portal).build(), observer()));
+          session.put("audience", "admin");
+          grpc.renameAgent(rename, observer());
+          when(permissions.resolve(tenant, account, "admin")).thenReturn(Set.of());
+          denied(CommonErrors.FORBIDDEN, () -> grpc.renameAgent(rename, observer()));
+          verify(grants).rename(rename);
+        });
+  }
+
+  @Test
   void sharingChangesRequireTheSameLiveMaintenanceAuthorityAsPersonalAssignment() {
     var add =
         SetSharingRequest.newBuilder()

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import {
   ElButton,
@@ -15,10 +16,10 @@ import {
 } from '../../../shared/src/native-login/login-info';
 import CloudAgentList from './CloudAgentList.vue';
 import DesktopDownload from '../components/DesktopDownload.vue';
-import AurigaBackdrop from '../components/AurigaBackdrop.vue';
 import { portalMessages } from '../portal-messages';
 import { requirePortalSession } from '../portal-session';
 
+const router = useRouter();
 const { t, locale } = useI18n();
 const { t: portalT } = useI18n({
   useScope: 'local',
@@ -29,6 +30,22 @@ const signingOut = ref(false);
 const logoutFailed = ref(false);
 const loginInfo = ref<Me['uacLoginInfo']>();
 const department = computed(() => loginInfoText(loginInfo.value, locale.value));
+// Keep the full account label in the menu, including any appended staff number.
+const shortName = computed(() => {
+  const name = me.value?.account.displayName?.trim() ?? '';
+  if (!me.value?.session.uacSessionBinding && !me.value?.uacLoginInfo)
+    return name;
+  return name.replace(/\s+\d+$/, '') || name;
+});
+const failedAvatar = ref('');
+const avatarUrl = computed(() => {
+  const url = me.value?.account.avatarUrl;
+  return typeof url === 'string' &&
+    url.startsWith('https://') &&
+    url !== failedAvatar.value
+    ? url
+    : '';
+});
 const avatarInitial = computed(() => {
   const name = me.value?.account.displayName?.trim();
   return name ? [...name][0]!.toUpperCase() : 'A';
@@ -54,19 +71,30 @@ async function loadMe() {
     const value = requirePortalSession(await iamApi.getMe());
     if (active) {
       me.value = value;
-      infoMonitor = watchLoginInfo(value, () => iamApi.getMe(), {
-        onInfo: (info) => {
-          loginInfo.value = info;
+      // The avatar can arrive with a pending department lookup. Apply the
+      // latest account only after watchLoginInfo has checked session ownership.
+      let latest = value;
+      infoMonitor = watchLoginInfo(
+        value,
+        async () => {
+          latest = await iamApi.getMe();
+          return latest;
         },
-        onIdentityChanged: () => {
-          me.value = null;
-          redirectToLogin();
+        {
+          onInfo: (info) => {
+            if (info && latest.uacLoginInfo === info) me.value = latest;
+            loginInfo.value = info;
+          },
+          onIdentityChanged: () => {
+            me.value = null;
+            redirectToLogin();
+          },
+          onExpired: () => {
+            me.value = null;
+            redirectToLogin();
+          },
         },
-        onExpired: () => {
-          me.value = null;
-          redirectToLogin();
-        },
-      });
+      );
     }
   } catch (error) {
     if (!active) return;
@@ -109,29 +137,61 @@ async function logout() {
 
 <template>
   <div class="shell" :class="{ light }">
-    <AurigaBackdrop :light="light" variant="workspace" />
     <header class="topbar">
       <div class="topbar-inner">
         <RouterLink class="brand" to="/" :aria-label="t('home.title')"
-          ><BrandMark :size="28" /><span>{{ t('brand') }}</span></RouterLink
+          ><BrandMark :size="32" /><span>{{ t('brand') }}</span></RouterLink
         >
         <nav class="actions">
-          <RouterLink class="nav-link security-link" to="/account/security">{{
-            portalT('security')
-          }}</RouterLink>
-          <span class="nav-divider" aria-hidden="true" />
-          <ElButton class="nav-btn" text @click="language">{{
-            t('language')
-          }}</ElButton>
-          <ElButton class="nav-btn" text @click="theme">{{
-            t('theme')
-          }}</ElButton>
-          <ElDropdown v-if="me" trigger="click">
-            <ElButton class="nav-btn user-trigger" text>
-              <span class="user-avatar" aria-hidden="true">{{
+          <ElButton
+            class="nav-btn"
+            text
+            :aria-label="t('language')"
+            :title="t('language')"
+            @click="language"
+            >{{ locale === 'en' ? '中文' : 'EN' }}</ElButton
+          >
+          <ElButton
+            class="nav-btn"
+            text
+            :aria-label="t('theme')"
+            :title="t('theme')"
+            @click="theme"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <path v-if="light" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+              <g v-else>
+                <circle cx="12" cy="12" r="4" />
+                <path
+                  d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"
+                />
+              </g>
+            </svg>
+          </ElButton>
+          <ElDropdown v-if="me" trigger="click" placement="bottom-end">
+            <ElButton class="nav-btn user-trigger" text :aria-label="shortName">
+              <img
+                v-if="avatarUrl"
+                :key="avatarUrl"
+                :src="avatarUrl"
+                class="user-avatar"
+                alt=""
+                referrerpolicy="no-referrer"
+                @error="failedAvatar = avatarUrl"
+              />
+              <span v-else class="user-avatar" aria-hidden="true">{{
                 avatarInitial
               }}</span>
-              <span class="user-name">{{ me.account.displayName }}</span>
+              <span class="user-name">{{ shortName }}</span>
               <svg
                 class="user-chevron"
                 width="14"
@@ -151,7 +211,16 @@ async function logout() {
             </ElButton>
             <template #dropdown>
               <ElDropdownMenu>
-                <ElDropdownItem @click="logout">{{
+                <li role="presentation" class="account-info">
+                  <strong>{{ me.account.displayName }}</strong>
+                  <p v-if="department" data-testid="uac-department">
+                    {{ department }}
+                  </p>
+                </li>
+                <ElDropdownItem @click="router.push('/account/security')">{{
+                  portalT('security')
+                }}</ElDropdownItem>
+                <ElDropdownItem :disabled="signingOut" @click="logout">{{
                   t('login.logout')
                 }}</ElDropdownItem>
               </ElDropdownMenu>
@@ -171,36 +240,9 @@ async function logout() {
         }}</ElButton>
       </div>
       <template v-if="me">
-        <div v-if="department" class="context-bar">
-          <p class="department-pill" data-testid="uac-department">
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 16 16"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M2.5 13.5h11M4 13.5V4.5l4-2 4 2v9M6.5 7h3M6.5 9.5h3"
-                stroke="currentColor"
-                stroke-width="1.3"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <span>{{ department }}</span>
-          </p>
-        </div>
-        <section class="content auriga-glass agents-card">
-          <CloudAgentList v-if="!signingOut" />
-        </section>
-        <section class="auriga-glass downloads-card">
-          <header class="downloads-head">
-            <div>
-              <h2>{{ portalT('desktopTitle') }}</h2>
-              <p>{{ portalT('desktopSubtitle') }}</p>
-            </div>
-          </header>
+        <CloudAgentList v-if="!signingOut" />
+        <section class="downloads-row">
+          <h2>{{ portalT('desktopTitle') }}</h2>
           <DesktopDownload class="downloads" variant="compact" />
         </section>
       </template>
@@ -215,20 +257,26 @@ async function logout() {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
-  background: #04070e;
-  --portal-row-bg: rgba(15, 24, 41, 0.56);
-  --portal-row-hover: rgba(21, 34, 58, 0.74);
-  --portal-row-border: rgba(154, 190, 232, 0.13);
-  --portal-row-border-hover: rgba(154, 198, 244, 0.3);
-  --portal-row-shadow-hover: 0 14px 30px -18px rgba(0, 0, 0, 0.58);
+  background:
+    radial-gradient(ellipse at 65% 0, #132b46, transparent 55%), #080f1b;
+  --auriga-text: #edf4fe;
+  --auriga-muted: #acbfd7;
+  --portal-row-bg: linear-gradient(110deg, #14263c, #101c2e);
+  --portal-row-border: #314762;
+  --portal-link: #98c4ff;
+  --portal-ready: #68e2bf;
+  --portal-personal: #8cc5eb;
 }
 .shell.light {
-  background: #f2f6fb;
-  --portal-row-bg: #f6f9fd;
-  --portal-row-hover: #ffffff;
-  --portal-row-border: rgba(30, 58, 95, 0.11);
-  --portal-row-border-hover: rgba(37, 99, 235, 0.28);
-  --portal-row-shadow-hover: 0 12px 26px -18px rgba(15, 36, 62, 0.18);
+  background:
+    radial-gradient(ellipse at 65% 0, #deecfa, transparent 55%), #f2f6fb;
+  --auriga-text: #172d40;
+  --auriga-muted: #526b80;
+  --portal-row-bg: #fff;
+  --portal-row-border: #cfdfed;
+  --portal-link: #235f99;
+  --portal-ready: #136b59;
+  --portal-personal: #1e5b8a;
 }
 .topbar {
   position: sticky;
@@ -261,7 +309,7 @@ async function logout() {
   align-items: center;
   gap: 10px;
   letter-spacing: -0.02em;
-  font-size: 15px;
+  font-size: 17px;
   transition: opacity 0.16s ease;
 }
 .brand:hover {
@@ -273,12 +321,11 @@ async function logout() {
   align-items: center;
   gap: 4px;
 }
-.nav-link,
 .actions :deep(.nav-btn.el-button) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 40px;
   padding: 0 10px;
   margin: 0;
   border-radius: 8px;
@@ -291,16 +338,26 @@ async function logout() {
     color 0.16s ease,
     background-color 0.16s ease;
 }
-.nav-link:hover,
 .actions :deep(.nav-btn.el-button:hover) {
   color: var(--auriga-text);
   background: var(--auriga-field-hover);
 }
-.nav-divider {
-  width: 1px;
-  height: 14px;
-  margin: 0 4px;
-  background: var(--auriga-border);
+.actions :deep(.user-trigger > span) {
+  gap: 9px;
+}
+.account-info {
+  box-sizing: border-box;
+  width: min(270px, calc(100vw - 40px));
+  padding: 10px 16px 14px;
+  overflow-wrap: anywhere;
+  color: var(--auriga-text);
+  border-bottom: 1px solid var(--auriga-border);
+}
+.account-info p {
+  margin: 6px 0 0;
+  color: var(--auriga-muted);
+  font-size: 13px;
+  line-height: 1.6;
 }
 .actions :deep(.user-trigger.el-button) {
   padding-left: 6px;
@@ -311,13 +368,15 @@ async function logout() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 34px;
+  height: 34px;
+  box-sizing: border-box;
+  object-fit: cover;
   border-radius: 50%;
   background: rgba(91, 147, 189, 0.22);
   border: 1px solid rgba(91, 147, 189, 0.35);
   color: var(--auriga-text);
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 650;
   line-height: 1;
 }
@@ -339,30 +398,11 @@ async function logout() {
 .portal-main {
   position: relative;
   z-index: 1;
-  width: min(760px, calc(100% - 2rem));
-  margin: 2rem auto 3rem;
+  width: min(808px, 90%);
+  margin: clamp(42px, 10vh, 100px) auto 3rem;
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
-}
-.context-bar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding: 0 0.25rem;
-}
-.department-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  padding: 6px 14px;
-  border-radius: 999px;
-  font-size: var(--auriga-font-xs);
-  color: var(--auriga-muted);
-  background: var(--auriga-surface);
-  border: 1px solid var(--auriga-border);
-  backdrop-filter: blur(12px);
 }
 .alert-banner {
   padding: 0.85rem 1.15rem;
@@ -384,90 +424,53 @@ async function logout() {
   color: var(--auriga-danger);
   font-size: var(--auriga-font-md);
 }
-.agents-card {
-  padding: 1.65rem 1.75rem 1.55rem;
-  border-radius: 16px;
-  border: 1px solid rgba(154, 190, 232, 0.14);
-  background: rgba(10, 17, 30, 0.72);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 24px 60px -30px rgba(0, 0, 0, 0.72);
-  animation: cardReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.downloads-card {
-  padding: 1.35rem 1.75rem 1.45rem;
-  border-radius: 16px;
-  border: 1px solid rgba(154, 190, 232, 0.12);
-  background: rgba(10, 17, 30, 0.64);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 18px 48px -28px rgba(0, 0, 0, 0.64);
-  animation: cardReveal 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.06s both;
-}
-.shell.light .agents-card,
-.shell.light .downloads-card {
-  border-color: rgba(30, 58, 95, 0.11);
-  background: rgba(255, 255, 255, 0.84);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 18px 44px -26px rgba(15, 36, 62, 0.16);
-}
-@keyframes cardReveal {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .agents-card,
-  .downloads-card {
-    animation: none;
-  }
-}
-.downloads-head {
+.downloads-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  margin-bottom: 1.25rem;
+  border-top: 1px solid var(--auriga-border);
+  padding-top: 1rem;
+  margin-top: 0.75rem;
 }
-.downloads-head h2 {
+.downloads-row h2 {
   margin: 0;
-  font-size: var(--auriga-font-lg);
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.02em;
+  flex-shrink: 0;
   color: var(--auriga-text);
 }
-.downloads-head p {
-  margin: 0.35rem 0 0;
-  font-size: var(--auriga-font-sm);
-  color: var(--auriga-muted);
-}
 .downloads {
-  margin: 0;
+  min-width: 0;
 }
-@media (max-width: 640px) {
+@media (max-width: 760px) {
+  .downloads-row {
+    display: block;
+  }
+  .downloads-row h2 {
+    margin-bottom: 0.5rem;
+  }
   .topbar-inner {
     padding: 0.7rem 1rem;
+    gap: 4px;
   }
-  .nav-divider {
-    display: none;
+  .actions {
+    gap: 0;
   }
-  .portal-main {
-    width: calc(100% - 1.5rem);
-    margin: 1.5rem auto 2.5rem;
-    gap: 1.25rem;
-  }
-  .agents-card,
-  .downloads-card {
-    padding: 1.4rem 1.2rem;
+  .actions :deep(.nav-btn.el-button) {
+    padding: 0 7px;
   }
   .user-name {
-    max-width: 110px;
+    max-width: 90px;
+  }
+}
+@media (max-width: 520px) {
+  .user-name {
+    display: none;
+  }
+  .brand {
+    font-size: 15px;
+    gap: 6px;
   }
 }
 </style>

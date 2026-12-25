@@ -81,6 +81,43 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: 'common.yaml#/components/schemas/Problem' }
+  /admin/agents/{instanceId}/name:
+    post:
+      tags: [cloud-agents]
+      operationId: renameCloudAgent
+      summary: 修改云端 Agent 的显示名称
+      security:
+        - adminSessionCookie: []
+      x-admin-only: true
+      x-permission: workspace.agents.write
+      description: 仅管理台。检查 Origin、CSRF 和名称版本，保留部署名称、授权与活动会话。
+      parameters:
+        - $ref: '#/components/parameters/InstanceId'
+        - $ref: '#/components/parameters/CloudCsrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, nameVersion]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                nameVersion: { $ref: '#/components/schemas/CloudVersion' }
+      responses:
+        '204':
+          description: 显示名称已保存
+        '400': { $ref: 'common.yaml#/components/responses/BadRequest' }
+        '401': { $ref: 'common.yaml#/components/responses/Unauthenticated' }
+        '403': { $ref: 'common.yaml#/components/responses/Forbidden' }
+        '404': { $ref: 'common.yaml#/components/responses/NotFound' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
+        '503':
+          description: 服务或目标客户端不可用
+          content:
+            application/problem+json:
+              schema: { $ref: 'common.yaml#/components/schemas/Problem' }
   /admin/agents/{instanceId}/access:
     post:
       tags: [cloud-agents]
@@ -304,6 +341,14 @@ components:
       properties:
         instanceId: { $ref: 'common.yaml#/components/schemas/Uuid' }
         name: { type: string, minLength: 1, maxLength: 128 }
+        deploymentName:
+          description: 仅管理入口返回宿主登记名称。
+          type: string
+          minLength: 1
+          maxLength: 128
+        nameVersion:
+          description: 仅管理入口返回，独立于授权版本。
+          $ref: '#/components/schemas/CloudVersion'
         mode: { type: string, enum: [unpublished, personal, shared] }
         status: { type: string, enum: [ready, unavailable] }
         accessVersion: { $ref: '#/components/schemas/CloudVersion' }

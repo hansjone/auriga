@@ -21,6 +21,11 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ close: [] }>();
 const slots = useSlots();
+// Guard before Element Plus hides its internal dialog on Escape or close.
+// The model update arrives after the leave transition and cannot veto it.
+function beforeClose(done: () => void) {
+  if (!props.locked) done();
+}
 function update(value: boolean) {
   if (!value && !props.locked) emit('close');
 }
@@ -36,6 +41,7 @@ function update(value: boolean) {
     :class="{ 'admin-dialog--footed': !!slots.footer }"
     align-center
     :append-to-body="false"
+    :before-close="beforeClose"
     :close-on-click-modal="false"
     @update:model-value="update"
   >

@@ -79,6 +79,20 @@ func (c *cloudMock) CheckAccess(_ context.Context, r *wv.CheckAccessRequest, _ .
 	return &wv.CheckAccessResponse{Grant: grant}, nil
 }
 
+func (c *cloudMock) RenameAgent(_ context.Context, r *wv.RenameAgentRequest, _ ...grpc.CallOption) (*wv.RenameAgentResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r.Actor.Audience != sessionAudience("admin") {
+		return nil, status.Error(codes.PermissionDenied, "")
+	}
+	g := c.rows[r.Target.DeploymentId]
+	if g == nil || g.NameRevision != r.ExpectedNameRevision {
+		return nil, status.Error(codes.FailedPrecondition, "")
+	}
+	c.rows[r.Target.DeploymentId] = &wv.CloudGrant{Target: r.Target, Revision: g.Revision, MemberId: g.MemberId, DisplayName: r.Name, NameRevision: g.NameRevision + 1}
+	return &wv.RenameAgentResponse{}, nil
+}
+
 func (c *cloudMock) SetAccess(_ context.Context, r *wv.SetAccessRequest, _ ...grpc.CallOption) (*wv.SetAccessResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -508,6 +522,12 @@ func TestCloudRegisteredDirectoryOutage(t *testing.T) {
 	e.list("other", 0)
 }
 
+func TestCloudDisplayName(t *testing.T) {
+	if cloudDisplayName("ToolBox-Agent-01", "", "shared") != "通用助手" || cloudDisplayName("ToolBox-Agent-01", "", "personal") != "我的助手" || cloudDisplayName("支持组", "", "shared") != "支持组" || cloudDisplayName("ToolBox-Agent-01", "自定义", "personal") != "自定义" {
+		t.Fatal("display name precedence")
+	}
+}
+
 func TestCloudAssignment(t *testing.T) {
 	for _, domain := range []bool{false, true} {
 		t.Run(map[bool]string{true: "domain", false: "ip"}[domain], func(t *testing.T) {
@@ -546,6 +566,20 @@ func TestCloudAssignment(t *testing.T) {
 			e.visit("admin", "POST", access, set, "default", nil, 412)
 			e.list("other", 0)
 			card := e.list("portal", 1)[0]
+			rename := cloudAdminAPI + "/" + testCloudID + "/name"
+			changeName := `{"nameVersion":"` + admin.NameVersion + `","name":"网络助手"}`
+			e.visit("admin", "POST", rename, changeName, "https://bad.invalid", nil, 403)
+			e.visit("portal", "POST", cloudMemberAPI+"/"+testCloudID+"/name", changeName, "default", nil, 404)
+			for _, invalid := range []string{" ", strings.Repeat("字", 65), "a\u202eb"} {
+				e.visit("admin", "POST", rename, strings.ReplaceAll(changeName, "网络助手", invalid), "default", nil, 400)
+			}
+			e.visit("admin", "POST", rename, changeName, "default", nil, 204)
+			e.visit("admin", "POST", rename, changeName, "default", nil, 412)
+			after := e.list("admin", 1)[0]
+			visible := e.list("portal", 1)[0]
+			if after.Name != "网络助手" || after.DeploymentName != "独立工作台" || after.NameVersion == admin.NameVersion || visible.Name != after.Name || visible.DeploymentName != "" || visible.NameVersion != "" || visible.AccessVersion != card.AccessVersion {
+				t.Fatal("incorrect name or version after rename")
+			}
 			if card.Mode != "personal" || card.MemberID != "" || card.ImageID != "" {
 				t.Fatal("portal exposed maintenance metadata")
 			}

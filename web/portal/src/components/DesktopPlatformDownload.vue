@@ -175,9 +175,6 @@ onMounted(load);
             platform: platformName,
           })
         }}</span>
-        <span v-if="variant === 'compact'" class="version-tag">{{
-          release.version
-        }}</span>
       </a>
       <details ref="details" class="release-details">
         <summary :aria-label="`${platformName} · ${t('details')}`">
@@ -359,60 +356,30 @@ summary::-webkit-details-marker {
 }
 .platform-download.is-compact .download-controls {
   display: flex;
-  width: 100%;
-  box-shadow: none;
 }
 .platform-download.is-compact .download-button {
-  flex: 1;
   min-width: 0;
-  gap: 9px;
-  padding: 11px 14px;
-  background: var(--auriga-field-bg);
-  color: var(--auriga-text);
-  border: 1px solid var(--auriga-border);
-  border-right: 0;
-  border-radius: 10px 0 0 10px;
+  flex: 1;
+}
+.platform-download.is-compact .download-button,
+.platform-download.is-compact .release-details summary {
+  padding: 9px 7px;
+  background: transparent;
+  color: var(--portal-link);
+  border: none;
   backdrop-filter: none;
   box-shadow: none;
-  font-size: 13.5px;
-  font-weight: 550;
-}
-.platform-download.is-compact .download-button:hover {
-  filter: none;
-  background: var(--auriga-field-hover);
-  border-color: var(--auriga-border-strong);
+  font-size: 14px;
 }
 .platform-download.is-compact .download-icon {
-  color: var(--auriga-accent-line);
+  color: currentColor;
 }
-.version-tag {
-  margin-left: auto;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--auriga-muted);
-  background: var(--auriga-field-hover);
-  border: 1px solid var(--auriga-border);
-  flex-shrink: 0;
-}
-.platform-download.is-compact .release-details summary {
-  padding: 11px 12px;
-  background: var(--auriga-field-bg);
-  color: var(--auriga-muted);
-  border: 1px solid var(--auriga-border);
-  border-radius: 0 10px 10px 0;
-  backdrop-filter: none;
-  box-shadow: none;
-}
+.platform-download.is-compact .download-button:hover,
 .platform-download.is-compact .release-details summary:hover {
-  filter: none;
   background: var(--auriga-field-hover);
-  border-color: var(--auriga-border-strong);
+  filter: none;
   color: var(--auriga-text);
 }
-
 /* Release details popover */
 .release-panel {
   position: absolute;
@@ -433,18 +400,18 @@ summary::-webkit-details-marker {
     0 22px 48px -14px rgba(0, 0, 0, 0.72);
   text-align: left;
 }
-:global([data-theme='light']) .platform-download.is-compact .release-panel {
-  background: rgba(255, 255, 255, 0.96);
+.platform-download.is-compact .release-panel {
+  background: var(--el-bg-color-overlay);
   color: var(--auriga-text);
   border-color: var(--auriga-border-strong);
   box-shadow: 0 18px 40px -14px rgba(15, 36, 62, 0.18);
-}
-.platform-download.is-compact .release-panel {
-  top: auto;
-  bottom: calc(100% + 10px);
+
   left: auto;
   right: 0;
   transform: none;
+}
+.panel-header strong {
+  overflow-wrap: anywhere;
 }
 .panel-header {
   display: flex;
@@ -489,8 +456,8 @@ code {
   font-size: 11.5px;
   line-height: 1.5;
 }
-:global([data-theme='light']) .platform-download.is-compact code {
-  background: #f4f7fb;
+.platform-download.is-compact code {
+  background: var(--auriga-field-bg);
   border-color: var(--auriga-border);
   color: var(--auriga-text);
 }
@@ -523,7 +490,7 @@ button:hover {
   border-color: rgba(164, 206, 252, 0.5);
   background: rgba(34, 54, 86, 0.85);
 }
-:global([data-theme='light']) .platform-download.is-compact button {
+.platform-download.is-compact button {
   color: var(--auriga-text);
   background: var(--auriga-field-hover);
   border-color: var(--auriga-border-strong);
@@ -556,8 +523,9 @@ button:focus-visible {
 .platform-download.is-compact .download-error {
   display: flex;
   width: 100%;
-  background: var(--auriga-field-bg);
-  border-color: var(--auriga-border);
+  background: transparent;
+  border: none;
+  padding: 6px;
   color: var(--auriga-muted);
   backdrop-filter: none;
 }

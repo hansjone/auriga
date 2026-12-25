@@ -70,6 +70,46 @@ async function home(fetcher: typeof fetch) {
 }
 
 describe('cloud agent portal', () => {
+  it.each([undefined, 'http://example.com/img', 'https://example.com/img'])(
+    'uses only HTTPS avatars and falls back to the first character (%s)',
+    async (avatarUrl) => {
+      const wrapper = await home(async (path) =>
+        String(path).endsWith('/me')
+          ? json({
+              ...me,
+              uacLoginInfo: { purpose: 'login_info', status: 'unavailable' },
+              account: {
+                ...me.account,
+                displayName: '陈晨 00123456',
+                avatarUrl,
+              },
+            })
+          : json({ items: [] }),
+      );
+      expect(wrapper.get('.user-name').text()).toBe('陈晨');
+      expect(document.querySelector('.account-info')?.textContent).toContain(
+        '陈晨 00123456',
+      );
+      if (avatarUrl?.startsWith('https:')) {
+        const image = wrapper.get('img.user-avatar');
+        expect(image.attributes('src')).toBe(avatarUrl);
+        expect(image.attributes('referrerpolicy')).toBe('no-referrer');
+        await image.trigger('error');
+      }
+      expect(wrapper.find('img.user-avatar').exists()).toBe(false);
+      expect(wrapper.get('.user-avatar').text()).toBe('陈');
+      wrapper.unmount();
+    },
+  );
+  it('keeps numeric parts of team account labels intact', async () => {
+    const wrapper = await home(async (path) =>
+      String(path).endsWith('/me')
+        ? json({ ...me, account: { ...me.account, displayName: 'Team 02' } })
+        : json({ items: [] }),
+    );
+    expect(wrapper.get('.user-name').text()).toBe('Team 02');
+    wrapper.unmount();
+  });
   it.each(['admin', 'device', undefined])(
     'does not query the directory for audience %s',
     async (audience) => {
@@ -100,6 +140,8 @@ describe('cloud agent portal', () => {
     wrapper.unmount();
   });
   it.each([
+    { deploymentName: 'Hidden' },
+    { nameVersion: 'a'.repeat(64) },
     { memberId: id },
     { sharedMemberIds: [id] },
     { imageId: 'sha256:' + 'b'.repeat(64) },
@@ -122,13 +164,17 @@ describe('cloud agent portal', () => {
       '/api/iam/v1/me',
       base,
     ]);
-    expect(wrapper.text()).toContain('我的 Agent');
+    expect(wrapper.text()).toContain('云端工作台');
     expect(wrapper.text()).toContain('个人独享');
     expect(wrapper.text()).toContain('Lab');
     expect(wrapper.text()).not.toMatch(/管理界面|门户访问/);
     expect(wrapper.findAll('[data-open-agent]')).toHaveLength(1);
-    expect(wrapper.get('[data-open-agent]').text()).toContain('进入');
-    expect(wrapper.find('a[href="/account/security"]').exists()).toBe(true);
+    expect(wrapper.get('[data-open-agent]').text()).toBe('进入工作台');
+    wrapper.findAllComponents(ElDropdownItem)[0]!.vm.$emit('click');
+    await flushPromises();
+    expect(wrapper.vm.$router.currentRoute.value.path).toBe(
+      '/account/security',
+    );
     wrapper.unmount();
   });
   it('handles empty, error and unavailable responses without falling back', async () => {
@@ -238,7 +284,7 @@ describe('cloud agent portal', () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const wrapper = await home(fetcher);
     await wrapper.get('[data-open-agent]').trigger('click');
-    wrapper.getComponent(ElDropdownItem).vm.$emit('click');
+    wrapper.findAllComponents(ElDropdownItem)[1]!.vm.$emit('click');
     await flushPromises();
     expect(fetcher.mock.calls[3][0]).toBe('/api/iam/v1/logout');
     expect(tab.close).toHaveBeenCalledTimes(1);

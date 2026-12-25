@@ -35,6 +35,8 @@ type cloudAgent struct {
 type cloudCard struct {
 	InstanceID      string   `json:"instanceId"`
 	Name            string   `json:"name"`
+	DeploymentName  string   `json:"deploymentName,omitempty"`
+	NameVersion     string   `json:"nameVersion,omitempty"`
 	Mode            string   `json:"mode"`
 	Status          string   `json:"status"`
 	AccessVersion   string   `json:"accessVersion"`
@@ -267,13 +269,16 @@ func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error
 		if s.Audience == "portal" && current == nil {
 			continue
 		}
-		card := cloudCard{InstanceID: id, Name: a.Name, Mode: "unpublished", Status: "unavailable", AccessVersion: a.version(current.GetRevision())}
+		card := cloudCard{InstanceID: id, Mode: "unpublished", Status: "unavailable", AccessVersion: a.version(current.GetRevision())}
 		if current.GetMultiUser() {
 			card.Mode = "shared"
 		} else if current.GetMemberId() != "" {
 			card.Mode = "personal"
 		}
+		card.Name = cloudDisplayName(a.Name, current.GetDisplayName(), card.Mode)
 		if s.Audience == "admin" {
+			card.DeploymentName = a.Name
+			card.NameVersion = a.nameVersion(current.GetNameRevision())
 			card.ImageID = a.ImageID
 			card.MemberID = current.GetMemberId()
 			card.AllUsers = current.GetAllUsers()

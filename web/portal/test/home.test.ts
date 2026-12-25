@@ -72,6 +72,10 @@ describe('HomeView', () => {
       })
       .mockResolvedValue({
         ...initial,
+        account: {
+          ...initial.account,
+          avatarUrl: 'https://example.com/photo.jpg',
+        },
         uacLoginInfo: {
           purpose: 'login_info',
           status: 'available',
@@ -97,15 +101,22 @@ describe('HomeView', () => {
       },
     });
     await flushPromises();
-    expect(wrapper.get('[data-testid=uac-department]').text()).toBe(
-      '部门信息暂不可用',
-    );
+    expect(
+      document
+        .querySelector('[data-testid=uac-department]')
+        ?.textContent?.trim(),
+    ).toBe('部门信息暂不可用');
     await vi.advanceTimersByTimeAsync(2000);
     await flushPromises();
-    expect(wrapper.get('[data-testid=uac-department]').text()).toContain(
-      '所属部门：Synthetic department',
-    );
+    expect(
+      document
+        .querySelector('[data-testid=uac-department]')
+        ?.textContent?.trim(),
+    ).toContain('所属部门：Synthetic department');
     expect(read).toHaveBeenCalledTimes(2);
+    expect(wrapper.get('img.user-avatar').attributes('src')).toBe(
+      'https://example.com/photo.jpg',
+    );
     wrapper.unmount();
     await vi.advanceTimersByTimeAsync(10000);
     expect(read).toHaveBeenCalledTimes(2);
@@ -134,9 +145,11 @@ describe('HomeView', () => {
       },
     });
     await flushPromises();
-    expect(wrapper.get('[data-testid=uac-department]').text()).toBe(
-      '部门信息暂不可用',
-    );
+    expect(
+      document
+        .querySelector('[data-testid=uac-department]')
+        ?.textContent?.trim(),
+    ).toBe('部门信息暂不可用');
     expect(wrapper.find('cloud-agent-list-stub').exists()).toBe(true);
     wrapper.unmount();
   });

@@ -5,11 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	workspacev1 "github.com/hansjone/auriga/infra/gen/auriga/workspace/v1"
 )
@@ -17,6 +20,30 @@ import (
 const cloudAdminAPI = "/api/workspace/v1/admin/agents"
 const cloudMemberAPI = "/api/workspace/v1/me/agents"
 const cloudExchange = "/_auriga/cloud-ticket"
+
+// Never include name metadata in the version used for active sessions.
+func (a cloudAgent) nameVersion(revision int64) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte("cloud/name/v1/"+a.version(revision))))
+}
+
+func validDisplayName(name string) bool {
+	return name != "" && name == strings.TrimSpace(name) && utf8.RuneCountInString(name) <= 64 &&
+		strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || r == utf8.RuneError }) < 0
+}
+
+func cloudDisplayName(deployment, alias, mode string) string {
+	if alias != "" {
+		return alias
+	}
+	// Preserve intentional deployment names. Only replace the legacy default.
+	if strings.EqualFold(deployment, "ToolBox-Agent-01") {
+		if mode == "personal" {
+			return "我的助手"
+		}
+		return "通用助手"
+	}
+	return deployment
+}
 
 func (g *Gateway) setCloudAccess(ctx context.Context, s *Session, agent cloudAgent, grant *workspacev1.CloudGrant, member string) (*workspacev1.CloudGrant, error) {
 	if grant.MultiUser {
@@ -133,11 +160,16 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		return
 	}
 	id, op, ok := strings.Cut(strings.TrimPrefix(path, base+"/"), "/")
-	if !ok || !cloudUUID.MatchString(id) || r.Method != http.MethodPost || op != "open" && (want != "admin" || op != "access" && op != "members" && op != "sharing") {
+	if !ok || !cloudUUID.MatchString(id) || r.Method != http.MethodPost || op != "open" && (want != "admin" || op != "name" && op != "access" && op != "members" && op != "sharing") {
 		fail(errCloudMissing)
 		return
 	}
-	keys := []string{"accessVersion"}
+	versionKey := "accessVersion"
+	keys := []string{versionKey}
+	if op == "name" {
+		versionKey = "nameVersion"
+		keys = []string{versionKey, "name"}
+	}
 	if op == "access" || op == "members" {
 		keys = append(keys, "memberId")
 	}
@@ -149,8 +181,14 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		fail(err)
 		return
 	}
-	var version, member, action string
-	if json.Unmarshal(body["accessVersion"], &version) != nil || !cloudHash.MatchString(version) {
+	var version, member, action, name string
+	if op == "name" {
+		if json.Unmarshal(body["name"], &name) != nil || !validDisplayName(name) {
+			fail(errCloudRequest)
+			return
+		}
+	}
+	if json.Unmarshal(body[versionKey], &version) != nil || !cloudHash.MatchString(version) {
 		fail(errCloudRequest)
 		return
 	}
@@ -183,7 +221,11 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		fail(err)
 		return
 	}
-	if version != agent.version(grant.Revision) {
+	expected := agent.version(grant.Revision)
+	if op == "name" {
+		expected = agent.nameVersion(grant.NameRevision)
+	}
+	if version != expected {
 		fail(errCloudStale)
 		return
 	}
@@ -194,6 +236,24 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 	}
 	if !g.cloudSessionValid(s, want) {
 		fail(ErrSessionNotFound)
+		return
+	}
+	if op == "name" {
+		call, cancel, err := g.Cloud.rpc(r.Context(), s)
+		if err != nil {
+			fail(err)
+			return
+		}
+		defer cancel()
+		_, err = g.Cloud.authority.RenameAgent(call, &workspacev1.RenameAgentRequest{
+			Actor: cloudActor(s), Target: agent.target(), ExpectedNameRevision: grant.NameRevision, Name: name,
+		})
+		if err != nil {
+			fail(err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if op == "sharing" || op == "members" {
