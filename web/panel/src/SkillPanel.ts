@@ -73,6 +73,10 @@ type MyResource = { name: string } & (
   | { source: 'platform'; row: Installation }
 );
 type MarketStatus = 'all' | 'installed' | 'upgradable' | 'failed';
+function validNativeSource(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+}
+
 type MineStatus = 'all' | 'enabled' | 'disabled' | 'private';
 type MarketMenu = 'kind' | 'tag' | 'status' | 'sort';
 const marketPageSizes: readonly number[] = [24, defaultMarketPageSize, 100];
@@ -225,7 +229,7 @@ export class SkillPanel {
   };
   #mineNativeBusy = new Set<string>();
   #confirmDeletePrivateSkill?: string;
-  #confirmUninstallPlugin?: string;
+  #confirmUninstallPlugin?: { name: string; source: string };
   #privateEditor?: {
     name: string;
     enabled: boolean;
@@ -383,6 +387,18 @@ export class SkillPanel {
     if (this.#paused) return;
     const desktop = this.desktop!;
     const snapshot = desktop.snapshot;
+    const confirmation = this.#confirmUninstallPlugin;
+    if (confirmation) {
+      const item = nativeIndex(desktop.nativeInventory)?.byName.plugin.get(
+        confirmation.name,
+      );
+      if (
+        !item ||
+        !this.#currentLocalPlugin(item) ||
+        item.nativeSourceId !== confirmation.source
+      )
+        this.#confirmUninstallPlugin = undefined;
+    }
     // Snapshots and version pages are replaced, not mutated. A progress tick
     // need not serialize every resource and every previously opened detail.
     // Phase/attempt omitted so progress ticks only hit syncPluginProgress.
@@ -4415,8 +4431,9 @@ export class SkillPanel {
           entry.source === 'local' &&
           row.nativeResourceId === entry.item.id &&
           (entry.item.kind !== 'plugin' ||
-            (entry.item.nativeSourceId === row.nativeSourceId &&
-              !entry.item.lastKnown)) &&
+            (validNativeSource(row.nativeSourceId) &&
+              entry.item.nativeSourceId === row.nativeSourceId &&
+              this.#currentLocalPlugin(entry.item))) &&
           (entry.item.kind !== 'skill' ||
             entry.item.provider === 'auriga-shared'),
       );
@@ -5192,6 +5209,16 @@ export class SkillPanel {
       : undefined;
   }
 
+  #currentLocalPlugin(item: LocalResource) {
+    const inventory = this.desktop?.nativeInventory;
+    return (
+      !this.desktop?.stale &&
+      inventory?.localInventory?.plugins === 'available' &&
+      !item.lastKnown &&
+      !inventory.unknownPlugins?.includes(item.name)
+    );
+  }
+
   #appendMyPluginNativeActions(
     actions: HTMLElement,
     entry: Extract<MyResource, { source: 'local' }>,
@@ -5199,7 +5226,7 @@ export class SkillPanel {
     const manager = this.context.nativePluginManager;
     if (!manager) return;
     const pkgName = entry.item.name;
-    if (!pkgName) return;
+    if (!pkgName || !this.#currentLocalPlugin(entry.item)) return;
     const busy = this.#mineNativeBusy.has(pkgName);
     const enabled = this.#myResourceIsEnabled(entry);
     const toggleBundle = this.#button(
@@ -5230,15 +5257,19 @@ export class SkillPanel {
     );
     toggleBundle.className = 'secondary resource-card-action';
     if (!enabled) toggleBundle.classList.add('resource-accent');
-    const target = JSON.stringify([pkgName, entry.item.nativeSourceId]);
-    const confirmingUninstall = this.#confirmUninstallPlugin === target;
+    actions.append(toggleBundle);
+    const source = entry.item.nativeSourceId;
+    if (!validNativeSource(source)) return;
+    const confirmingUninstall =
+      this.#confirmUninstallPlugin?.name === pkgName &&
+      this.#confirmUninstallPlugin.source === source;
     const uninstallBundle = this.#button(
       confirmingUninstall
         ? this.#text('确认卸载', 'Confirm uninstall')
         : this.#text('卸载', 'Uninstall'),
       () => {
         if (!confirmingUninstall) {
-          this.#confirmUninstallPlugin = target;
+          this.#confirmUninstallPlugin = { name: pkgName, source };
           this.render();
           return;
         }
@@ -5280,7 +5311,7 @@ export class SkillPanel {
       busy,
     );
     uninstallBundle.className = 'secondary resource-card-action';
-    actions.append(toggleBundle, uninstallBundle);
+    actions.append(uninstallBundle);
   }
 
   #appendMyPlatformSkillActions(actions: HTMLElement, row: Installation) {

@@ -197,7 +197,8 @@ export function catalogRoutes(options) {
   };
   const inventory = (refresh = false) => {
     checkInventoryIdentity(options.current());
-    return reader.read(refresh, { staleWhileRevalidate: !refresh });
+    // Expired observations must never attest to the current installation.
+    return reader.read(refresh);
   };
   options.ctx?.on?.('plugin-manager/changed', () => {
     invalidateInventory();
