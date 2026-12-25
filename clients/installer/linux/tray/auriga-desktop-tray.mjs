@@ -343,20 +343,161 @@ function readTrayInfo(root) {
   };
 }
 
-function platformText(state, reason) {
+function normalizeLocaleTag(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().toLowerCase().replaceAll('_', '-');
+  if (!trimmed) return null;
+  if (trimmed === 'zh' || trimmed.startsWith('zh-')) return 'zh';
+  if (trimmed === 'en' || trimmed.startsWith('en-')) return 'en';
+  return null;
+}
+
+function readDshLocaleFromDataHome(dataHome) {
+  if (!dataHome) return null;
+  const file = join(dataHome, 'cordis.patch.yml');
+  try {
+    if (!existsSync(file)) return null;
+    const source = readFileSync(file, 'utf8');
+    const trimmed = source.trimStart();
+    if (trimmed.startsWith('[')) {
+      try {
+        const rows = JSON.parse(trimmed);
+        if (Array.isArray(rows)) {
+          let found = null;
+          for (const row of rows) {
+            if (
+              row?.id === 'locale' &&
+              typeof row?.config?.preference === 'string'
+            ) {
+              const norm = normalizeLocaleTag(row.config.preference);
+              if (norm) found = norm;
+            }
+          }
+          if (found) return found;
+        }
+      } catch {
+        // Fall through to YAML scan.
+      }
+    }
+    let found = null;
+    let itemId = null;
+    let itemPref = null;
+    let inItem = false;
+    let inConfig = false;
+    let configIndent = 0;
+    const commit = () => {
+      if (inItem && itemId === 'locale' && itemPref) found = itemPref;
+      itemId = null;
+      itemPref = null;
+      inConfig = false;
+    };
+    for (const rawLine of source.split(/\r?\n/)) {
+      const line = rawLine.replace(/\s+#.*$/, '');
+      const t = line.trim();
+      if (!t || t === '---' || t === '...') {
+        if (t === '...') commit();
+        continue;
+      }
+      const item = /^-\s+(.*)$/.exec(line);
+      if (item) {
+        commit();
+        inItem = true;
+        const rest = item[1].trim();
+        const idM = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(rest);
+        if (idM) itemId = idM[1].trim();
+        else if (/^config\s*:\s*\{/.test(rest)) {
+          const inlineM = /preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
+            rest,
+          );
+          if (inlineM) itemPref = normalizeLocaleTag(inlineM[1]);
+        } else if (/^config\s*:\s*$/.test(rest)) {
+          inConfig = true;
+          configIndent = 2;
+        }
+        continue;
+      }
+      if (!inItem) continue;
+      const indent = /^(\s*)/.exec(line)[1].length;
+      if (indent === 0) {
+        commit();
+        inItem = false;
+        continue;
+      }
+      if (inConfig && indent <= configIndent) inConfig = false;
+      if (inConfig) {
+        const pref = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(t);
+        if (pref) {
+          const norm = normalizeLocaleTag(pref[1]);
+          if (norm) itemPref = norm;
+        }
+        continue;
+      }
+      const subId = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(t);
+      if (subId) {
+        itemId = subId[1].trim();
+        continue;
+      }
+      const inline =
+        /^config\s*:\s*\{.*preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(t);
+      if (inline) {
+        const norm = normalizeLocaleTag(inline[1]);
+        if (norm) itemPref = norm;
+        continue;
+      }
+      if (/^config\s*:\s*$/.test(t)) {
+        inConfig = true;
+        configIndent = indent;
+      }
+    }
+    commit();
+    return found;
+  } catch {
+    return null;
+  }
+}
+
+function trayUseEnglish(dataHome) {
+  const fromDsh = readDshLocaleFromDataHome(dataHome);
+  if (fromDsh) return fromDsh === 'en';
+  const envLang =
+    process.env.AURIGA_LOCALE ||
+    process.env.LC_ALL ||
+    process.env.LC_MESSAGES ||
+    process.env.LANG ||
+    '';
+  const norm = normalizeLocaleTag(envLang.split('.')[0]);
+  if (norm) return norm === 'en';
+  return true;
+}
+
+function tFor(en, zh, enText) {
+  return en ? enText : zh;
+}
+
+function platformText(state, reason, en = false) {
   switch (state) {
     case 'authenticated':
-      return '平台已连接';
+      return tFor(en, '平台已连接', 'Platform connected');
     case 'login_required':
-      return '需要登录平台';
+      return tFor(en, '需要登录平台', 'Platform sign-in required');
     case 'connecting':
-      return '正在连接平台…';
+      return tFor(en, '正在连接平台…', 'Connecting to platform...');
     case 'unconfigured':
-      return '平台未配置';
+      return tFor(en, '平台未配置', 'Platform not configured');
     case 'error':
-      return `平台连接异常（${reason || 'unknown'}）`;
+      return tFor(
+        en,
+        `平台连接异常（${reason || 'unknown'}）`,
+        `Platform error (${reason || 'unknown'})`,
+      );
     default:
-      return reason ? `平台连接暂不可用（${reason}）` : '平台连接状态未知';
+      return reason
+        ? tFor(
+            en,
+            `平台连接暂不可用（${reason}）`,
+            `Platform unavailable (${reason})`,
+          )
+        : tFor(en, '平台连接状态未知', 'Platform status unknown');
   }
 }
 
@@ -666,98 +807,156 @@ async function runTray(root, dirs, socketPath, ownerFd) {
     // Only a stuck launcher and its isolated group need this final fallback.
     armKillTimer(30000);
   };
+  const enNow = () => trayUseEnglish(readTrayInfo(root).dataHome);
+  const tr = (zh, enText) => tFor(enNow(), zh, enText);
   const pushTrayState = () => {
     if (!indicatorReady || !indicator || indicator.killed) return;
     const info = readTrayInfo(root);
+    const en = trayUseEnglish(info.dataHome);
+    const L = (zh, enText) => tFor(en, zh, enText);
     const busy = Boolean(busyAction || restartingForUpdate || stopping);
-    let statusLabel = '正在启动…';
-    if (stopping) statusLabel = '正在退出…';
-    else if (restartingForUpdate) statusLabel = '正在重启安装更新…';
-    else if (busyAction === 'checking') statusLabel = '正在检查更新…';
-    else if (busyAction === 'downloading') statusLabel = '正在下载更新…';
+    let statusLabel = L('正在启动…', 'Starting...');
+    if (stopping) statusLabel = L('正在退出…', 'Exiting...');
+    else if (restartingForUpdate)
+      statusLabel = L('正在重启安装更新…', 'Restarting to install update...');
+    else if (busyAction === 'checking')
+      statusLabel = L('正在检查更新…', 'Checking for updates...');
+    else if (busyAction === 'downloading')
+      statusLabel = L('正在下载更新…', 'Downloading update...');
     else if (busyAction === 'resetting-python')
-      statusLabel = '正在重置 Python 环境…';
-    else if (busyAction === 'diagnosing') statusLabel = '正在诊断启动…';
+      statusLabel = L(
+        '正在重置 Python 环境…',
+        'Resetting Python environment...',
+      );
+    else if (busyAction === 'diagnosing')
+      statusLabel = L('正在诊断启动…', 'Running startup diagnostics...');
     else if (dshUrl)
-      statusLabel = info.version ? `运行中 (v${info.version})` : '运行中';
+      statusLabel = info.version
+        ? L(`运行中 (v${info.version})`, `Running (v${info.version})`)
+        : L('运行中', 'Running');
 
     let tooltip = info.version ? `${BRAND} — v${info.version}` : BRAND;
     if (info.restartRequired) {
-      tooltip = `${BRAND} — 新版本 v${info.pendingVersion} 已就绪，点击重启更新`;
+      tooltip = L(
+        `${BRAND} — 新版本 v${info.pendingVersion} 已就绪，点击重启更新`,
+        `${BRAND} — v${info.pendingVersion} ready, click to restart and update`,
+      );
     } else if (info.availableVersion) {
-      tooltip = `${BRAND} — 发现新版本 v${info.availableVersion}`;
+      tooltip = L(
+        `${BRAND} — 发现新版本 v${info.availableVersion}`,
+        `${BRAND} — Update v${info.availableVersion} available`,
+      );
     }
 
     const menu = [
-      { id: 'open', label: '打开 Auriga', enabled: !stopping, bold: true },
+      {
+        id: 'open',
+        label: L('打开 Auriga', 'Open Auriga'),
+        enabled: !stopping,
+        bold: true,
+      },
       {
         id: 'fallback-login',
-        label: '浏览器登录（备用）',
+        label: L('浏览器登录（备用）', 'Browser sign-in (fallback)'),
         visible: platformState !== 'authenticated',
         enabled: Boolean(launcher && !stopping && !restartingForUpdate),
       },
       { label: statusLabel, enabled: false },
-      { label: platformText(platformState, platformReason), enabled: false },
+      {
+        label: platformText(platformState, platformReason, en),
+        enabled: false,
+      },
       { type: 'separator' },
-      { id: 'check-update', label: '检查更新', enabled: !busy },
+      {
+        id: 'check-update',
+        label: L('检查更新', 'Check for updates'),
+        enabled: !busy,
+      },
       {
         id: 'download-update',
         label: info.availableVersion
-          ? `立即更新 (v${info.availableVersion})`
-          : '立即更新',
+          ? L(
+              `立即更新 (v${info.availableVersion})`,
+              `Update now (v${info.availableVersion})`,
+            )
+          : L('立即更新', 'Update now'),
         visible: Boolean(info.availableVersion && !info.restartRequired),
         enabled: !busy,
       },
       {
         id: 'restart-update',
         label: info.pendingVersion
-          ? `立即重启并更新 (v${info.pendingVersion})`
-          : '重启以完成更新',
+          ? L(
+              `立即重启并更新 (v${info.pendingVersion})`,
+              `Restart to update (v${info.pendingVersion})`,
+            )
+          : L('重启以完成更新', 'Restart to complete update'),
         visible: info.restartRequired,
         enabled: !stopping && !restartingForUpdate && !busyAction,
         bold: true,
       },
       { type: 'separator' },
       {
-        label: '设置',
+        label: L('设置', 'Settings'),
         enabled: !stopping,
         submenu: [
           {
             id: 'toggle-autostart',
-            label: '开机自动启动',
+            label: L('开机自动启动', 'Launch at sign-in'),
             checked: isAutostartEnabled(root),
             enabled: !stopping,
           },
           {
             id: 'toggle-auto-check',
-            label: '自动检查更新',
+            label: L('自动检查更新', 'Automatically check for updates'),
             checked: info.updateEnabled,
             enabled: !busy,
           },
           {
             id: 'toggle-auto-download',
-            label: '自动下载并预备更新（重启生效）',
+            label: L(
+              '自动下载并预备更新（重启生效）',
+              'Automatically download and prepare updates (apply on restart)',
+            ),
             checked: info.autoDownload,
             enabled: !busy,
           },
           { type: 'separator' },
           {
             id: 'copy-origin',
-            label: `平台地址：${info.origin || '未配置'}`,
+            label: L(
+              `平台地址：${info.origin || '未配置'}`,
+              `Platform URL: ${info.origin || 'Not configured'}`,
+            ),
             enabled: Boolean(info.origin),
           },
           {
             id: 'reset-python',
-            label: '重置个人 Python 环境',
+            label: L(
+              '重置个人 Python 环境',
+              'Reset personal Python environment',
+            ),
             enabled: !busy,
           },
         ],
       },
-      { id: 'diagnose-startup', label: '诊断客户端启动', enabled: !busy },
-      { id: 'open-logs', label: '打开日志目录', enabled: !stopping },
-      { id: 'about', label: `关于 ${BRAND}`, enabled: true },
+      {
+        id: 'diagnose-startup',
+        label: L('诊断客户端启动', 'Diagnose startup'),
+        enabled: !busy,
+      },
+      {
+        id: 'open-logs',
+        label: L('打开日志目录', 'Open logs folder'),
+        enabled: !stopping,
+      },
+      {
+        id: 'about',
+        label: L(`关于 ${BRAND}`, `About ${BRAND}`),
+        enabled: true,
+      },
       { type: 'separator' },
-      { id: 'exit', label: '退出', enabled: !stopping },
+      { id: 'exit', label: L('退出', 'Exit'), enabled: !stopping },
     ];
 
     try {
@@ -785,7 +984,10 @@ async function runTray(root, dirs, socketPath, ownerFd) {
     if (pendingVersion !== notifiedPendingVersion) {
       notifiedPendingVersion = pendingVersion;
       notify(
-        `新版本 v${pendingVersion} 已准备就绪，请在托盘菜单或客户端内点击“立即重启并更新”完成升级。`,
+        tr(
+          `新版本 v${pendingVersion} 已准备就绪，请在托盘菜单或客户端内点击“立即重启并更新”完成升级。`,
+          `Version v${pendingVersion} is ready. Click "Restart to update" in the tray menu or app to finish upgrading.`,
+        ),
       );
     }
   };
@@ -797,13 +999,20 @@ async function runTray(root, dirs, socketPath, ownerFd) {
       versionBeforeRestart = null;
     }
     pushTrayState();
-    notify('正在重启以完成 Auriga 更新…');
+    notify(
+      tr('正在重启以完成 Auriga 更新…', 'Restarting to apply Auriga update...'),
+    );
     const approved = await approvePendingUpdate(root);
     if (stopping || launcher !== currentLauncher) return;
     if (!approved) {
       restartingForUpdate = false;
       pushTrayState();
-      notify('无法确认待安装的更新，请稍后重试。');
+      notify(
+        tr(
+          '无法确认待安装的更新，请稍后重试。',
+          'Could not confirm the pending update. Please try again later.',
+        ),
+      );
       return;
     }
     currentLauncher.stdin.end('stop\n');
@@ -850,10 +1059,20 @@ async function runTray(root, dirs, socketPath, ownerFd) {
                 ? result.available.version.trim()
                 : '';
           if (avail)
-            notify(`发现新版本 v${avail}，可在托盘菜单点击“立即更新”。`);
-          else notify('当前已是最新版本。');
+            notify(
+              tr(
+                `发现新版本 v${avail}，可在托盘菜单点击“立即更新”。`,
+                `Update v${avail} available. Click "Update now" in the tray menu.`,
+              ),
+            );
+          else notify(tr('当前已是最新版本。', 'You are up to date.'));
         } catch {
-          notify('检查更新失败，请检查网络连接或查看日志。');
+          notify(
+            tr(
+              '检查更新失败，请检查网络连接或查看日志。',
+              'Failed to check for updates. Check your network connection or view logs.',
+            ),
+          );
         } finally {
           busyAction = null;
           pushTrayState();
@@ -863,7 +1082,12 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         if (busyAction || restartingForUpdate) return;
         busyAction = 'downloading';
         pushTrayState();
-        notify('正在后台下载并校验更新包…');
+        notify(
+          tr(
+            '正在后台下载并校验更新包…',
+            'Downloading and verifying update in the background...',
+          ),
+        );
         try {
           await runCliJson(
             root,
@@ -873,12 +1097,22 @@ async function runTray(root, dirs, socketPath, ownerFd) {
           const readyVer = readPendingVersion(root);
           if (readyVer) {
             notifiedPendingVersion = readyVer;
-            notify(`新版本 v${readyVer} 已准备就绪，请点击“立即重启并更新”。`);
+            notify(
+              tr(
+                `新版本 v${readyVer} 已准备就绪，请点击“立即重启并更新”。`,
+                `Version v${readyVer} is ready. Click "Restart to update".`,
+              ),
+            );
           } else {
-            notify('更新包下载完成。');
+            notify(tr('更新包下载完成。', 'Update download complete.'));
           }
         } catch {
-          notify('下载更新失败，请稍后重试。');
+          notify(
+            tr(
+              '下载更新失败，请稍后重试。',
+              'Failed to download update. Please try again later.',
+            ),
+          );
         } finally {
           busyAction = null;
           pushTrayState();
@@ -887,9 +1121,18 @@ async function runTray(root, dirs, socketPath, ownerFd) {
       case 'toggle-autostart':
         try {
           const next = setAutostartEnabled(root, !isAutostartEnabled(root));
-          notify(next ? '已开启开机自动启动' : '已关闭开机自动启动');
+          notify(
+            next
+              ? tr('已开启开机自动启动', 'Launch at sign-in enabled')
+              : tr('已关闭开机自动启动', 'Launch at sign-in disabled'),
+          );
         } catch {
-          notify('无法修改开机自动启动配置。');
+          notify(
+            tr(
+              '无法修改开机自动启动配置。',
+              'Could not change launch at sign-in setting.',
+            ),
+          );
         }
         pushTrayState();
         return;
@@ -912,7 +1155,12 @@ async function runTray(root, dirs, socketPath, ownerFd) {
             30000,
           );
         } catch {
-          notify('修改自动检查更新设置失败。');
+          notify(
+            tr(
+              '修改自动检查更新设置失败。',
+              'Failed to change automatic update check setting.',
+            ),
+          );
         } finally {
           busyAction = null;
           pushTrayState();
@@ -938,7 +1186,12 @@ async function runTray(root, dirs, socketPath, ownerFd) {
             30000,
           );
         } catch {
-          notify('修改自动下载更新设置失败。');
+          notify(
+            tr(
+              '修改自动下载更新设置失败。',
+              'Failed to change automatic update download setting.',
+            ),
+          );
         } finally {
           busyAction = null;
           pushTrayState();
@@ -951,8 +1204,11 @@ async function runTray(root, dirs, socketPath, ownerFd) {
           const copied = copyTextToClipboard(info.origin);
           notify(
             copied
-              ? `已复制平台地址：${info.origin}`
-              : `平台地址：${info.origin}`,
+              ? tr(
+                  `已复制平台地址：${info.origin}`,
+                  `Copied platform URL: ${info.origin}`,
+                )
+              : tr(`平台地址：${info.origin}`, `Platform URL: ${info.origin}`),
           );
         }
         return;
@@ -961,12 +1217,27 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         if (busyAction || restartingForUpdate) return;
         busyAction = 'resetting-python';
         pushTrayState();
-        notify('正在重置个人 Python 环境…');
+        notify(
+          tr(
+            '正在重置个人 Python 环境…',
+            'Resetting personal Python environment...',
+          ),
+        );
         try {
           await runCliJson(root, ['python', 'reset', '--root', root], 180000);
-          notify('个人 Python 环境已重置。');
+          notify(
+            tr(
+              '个人 Python 环境已重置。',
+              'Personal Python environment has been reset.',
+            ),
+          );
         } catch {
-          notify('重置个人 Python 环境失败，请查看日志。');
+          notify(
+            tr(
+              '重置个人 Python 环境失败，请查看日志。',
+              'Failed to reset personal Python environment. Please check logs.',
+            ),
+          );
         } finally {
           busyAction = null;
           pushTrayState();
@@ -984,11 +1255,19 @@ async function runTray(root, dirs, socketPath, ownerFd) {
           );
           notify(
             diag?.ok === false
-              ? `启动诊断发现异常：${diag.summary || diag.code || '请查看日志'}`
-              : '客户端启动诊断正常。',
+              ? tr(
+                  `启动诊断发现异常：${diag.summary || diag.code || '请查看日志'}`,
+                  `Startup diagnostics found an issue: ${diag.summary || diag.code || 'check logs'}`,
+                )
+              : tr('客户端启动诊断正常。', 'Startup diagnostics passed.'),
           );
         } catch {
-          notify('启动诊断执行失败，请查看日志。');
+          notify(
+            tr(
+              '启动诊断执行失败，请查看日志。',
+              'Failed to run startup diagnostics. Please check logs.',
+            ),
+          );
         } finally {
           busyAction = null;
           pushTrayState();
@@ -1000,7 +1279,7 @@ async function runTray(root, dirs, socketPath, ownerFd) {
       case 'about': {
         const info = readTrayInfo(root);
         notify(
-          `${info.product} ${info.version ? 'v' + info.version : ''}${info.dataHome ? '\n数据目录：' + info.dataHome : ''}`,
+          `${info.product} ${info.version ? 'v' + info.version : ''}${info.dataHome ? tr('\n数据目录：', '\nData directory: ') + info.dataHome : ''}`,
         );
         return;
       }
@@ -1150,7 +1429,7 @@ async function runTray(root, dirs, socketPath, ownerFd) {
             maybeOpen();
           }
           if (event?.event === 'fallback-login' && event.opened)
-            notify('已打开平台登录页');
+            notify(tr('已打开平台登录页', 'Opened platform sign-in page'));
           if (
             event?.event === 'update-restart' &&
             event.key === updateRestartKey &&
@@ -1166,7 +1445,12 @@ async function runTray(root, dirs, socketPath, ownerFd) {
             if (event.phase === 'applied' && typeof event.version === 'string')
               appliedVersion = event.version;
             else if (event.phase === 'failed')
-              notify('更新安装失败，已保留当前版本。');
+              notify(
+                tr(
+                  '更新安装失败，已保留当前版本。',
+                  'Update failed. Your current version was preserved.',
+                ),
+              );
           }
         } else {
           const url = authorizationUrl(line);
@@ -1192,26 +1476,49 @@ async function runTray(root, dirs, socketPath, ownerFd) {
           /^(?:Auriga DSH 启动失败。)?\[(?:desktop\.)?strict_proxy_(invalid|unavailable|port|restart)\]$/.exec(
             safe,
           );
-        if (failure)
+        if (failure) {
+          const en = enNow();
+          const L = (zh, enText) => tFor(en, zh, enText);
           proxyFailure = {
-            invalid:
+            invalid: L(
               '代理设置缺失或已更改，已阻止启动。请检查代理配置并完全退出后重新打开。',
-            unavailable:
+              'Proxy configuration is missing or changed; startup blocked. Check proxy settings and restart.',
+            ),
+            unavailable: L(
               '系统网络隔离不可用，已阻止启动。请检查 Linux 命名空间支持和用户权限。',
-            port: '本机端口配置无效，已阻止启动。请检查桌面服务端口。',
-            restart: '代理设置已更改。请完全退出后重新打开客户端。',
+              'System network isolation is unavailable; startup blocked. Check Linux namespace support and permissions.',
+            ),
+            port: L(
+              '本机端口配置无效，已阻止启动。请检查桌面服务端口。',
+              'Local port configuration is invalid; startup blocked. Check desktop service ports.',
+            ),
+            restart: L(
+              '代理设置已更改。请完全退出后重新打开客户端。',
+              'Proxy settings changed. Exit completely and reopen the client.',
+            ),
           }[failure[1]];
+        }
         if (safe.endsWith('[desktop.https_migration_failed]'))
-          migrationFailure =
-            'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。';
+          migrationFailure = tr(
+            'HTTPS 迁移失败。请核对签名迁移配置、HTTPS 服务和站点证书链后重启。',
+            'HTTPS migration failed. Verify signed migration config, HTTPS service, and certificates, then restart.',
+          );
         else if (safe.endsWith('[desktop.https_identity_mismatch]'))
-          migrationFailure =
-            'HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。';
+          migrationFailure = tr(
+            'HTTPS 迁移失败。站点身份与签名授权不符，请联系站点管理员。',
+            'HTTPS migration failed. Site identity does not match signed authorization; contact your site administrator.',
+          );
         if (
           safe === '[desktop.https_migration_failed]' ||
           safe === '[desktop.https_identity_mismatch]'
         )
-          notify(migrationFailure + '继续使用原平台地址。');
+          notify(
+            migrationFailure +
+              tr(
+                '继续使用原平台地址。',
+                ' Continuing with the previous platform URL.',
+              ),
+          );
         process.stderr.write(safe + '\n');
       });
 
@@ -1244,14 +1551,23 @@ async function runTray(root, dirs, socketPath, ownerFd) {
         appliedVersion = null;
         pendingTargetVersion = null;
         versionBeforeRestart = null;
-        if (upgradedVersion) notify(`Auriga 已更新至 v${upgradedVersion}`);
+        if (upgradedVersion)
+          notify(
+            tr(
+              `Auriga 已更新至 v${upgradedVersion}`,
+              `Auriga updated to v${upgradedVersion}`,
+            ),
+          );
         continue;
       }
       if (!stopping) {
         notify(
           proxyFailure ??
             migrationFailure ??
-            `Desktop 已退出 (${code ?? 'signal'})`,
+            tr(
+              `Desktop 已退出 (${code ?? 'signal'})`,
+              `Desktop exited (${code ?? 'signal'})`,
+            ),
         );
         process.exitCode = code ?? 1;
       }

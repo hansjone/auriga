@@ -1,7 +1,121 @@
 import { createServer } from 'node:http';
 import { randomBytes, createHash, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+
+function normalizeLocaleTag(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim().toLowerCase().replaceAll('_', '-');
+  if (trimmed === 'zh' || trimmed.startsWith('zh-')) return 'zh';
+  if (trimmed === 'en' || trimmed.startsWith('en-')) return 'en';
+  return '';
+}
+
+function readDshLocaleFromEnv() {
+  const home = process.env.DSH_HOME;
+  if (!home) return '';
+  const file = join(home, 'cordis.patch.yml');
+  try {
+    if (!existsSync(file)) return '';
+    const source = readFileSync(file, 'utf8');
+    const trimmed = source.trimStart();
+    if (trimmed.startsWith('[')) {
+      try {
+        const rows = JSON.parse(trimmed);
+        if (Array.isArray(rows)) {
+          let found = '';
+          for (const row of rows) {
+            if (
+              row?.id === 'locale' &&
+              typeof row?.config?.preference === 'string'
+            ) {
+              const norm = normalizeLocaleTag(row.config.preference);
+              if (norm) found = norm;
+            }
+          }
+          if (found) return found;
+        }
+      } catch {
+        // Fall through to YAML line scan.
+      }
+    }
+    let found = '';
+    let itemId = '';
+    let itemPref = '';
+    let inItem = false;
+    let inConfig = false;
+    let configIndent = 0;
+    const commit = () => {
+      if (inItem && itemId === 'locale' && itemPref) found = itemPref;
+      itemId = '';
+      itemPref = '';
+      inConfig = false;
+    };
+    for (const rawLine of source.split(/\r?\n/)) {
+      const line = rawLine.replace(/\s+#.*$/, '');
+      const t = line.trim();
+      if (!t || t === '---' || t === '...') {
+        if (t === '...') commit();
+        continue;
+      }
+      const item = /^-\s+(.*)$/.exec(line);
+      if (item) {
+        commit();
+        inItem = true;
+        const rest = item[1].trim();
+        const idM = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(rest);
+        if (idM) itemId = idM[1].trim();
+        else if (/^config\s*:\s*\{/.test(rest)) {
+          const inlineM = /preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(
+            rest,
+          );
+          if (inlineM) itemPref = normalizeLocaleTag(inlineM[1]);
+        } else if (/^config\s*:\s*$/.test(rest)) {
+          inConfig = true;
+          configIndent = 2;
+        }
+        continue;
+      }
+      if (!inItem) continue;
+      const indent = /^(\s*)/.exec(line)[1].length;
+      if (indent === 0) {
+        commit();
+        inItem = false;
+        continue;
+      }
+      if (inConfig && indent <= configIndent) inConfig = false;
+      if (inConfig) {
+        const pref = /^preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?\s*$/.exec(t);
+        if (pref) {
+          const norm = normalizeLocaleTag(pref[1]);
+          if (norm) itemPref = norm;
+        }
+        continue;
+      }
+      const subId = /^id\s*:\s*['"]?([^'"]+)['"]?\s*$/.exec(t);
+      if (subId) {
+        itemId = subId[1].trim();
+        continue;
+      }
+      const inline =
+        /^config\s*:\s*\{.*preference\s*:\s*['"]?([A-Za-z0-9_-]+)['"]?/.exec(t);
+      if (inline) {
+        const norm = normalizeLocaleTag(inline[1]);
+        if (norm) itemPref = norm;
+        continue;
+      }
+      if (/^config\s*:\s*$/.test(t)) {
+        inConfig = true;
+        configIndent = indent;
+      }
+    }
+    commit();
+    return found;
+  } catch {
+    return '';
+  }
+}
 
 const secret = () => randomBytes(32).toString('base64url');
 const digest = (s) => createHash('sha256').update(s).digest('hex');
@@ -15,6 +129,7 @@ export async function createLoopback({
   validate,
   onSkipLogin = () => {},
   siteLoginOnly = false,
+  getLocale = readDshLocaleFromEnv,
   now = () => performance.now(),
 }) {
   if (typeof validate !== 'function')
@@ -51,7 +166,22 @@ export async function createLoopback({
             ? 'text/html; charset=utf-8'
             : 'text/javascript; charset=utf-8',
         });
-        res.end(readFileSync(new URL(`./public/${file}`, import.meta.url)));
+        if (file === 'index.html') {
+          const locale = normalizeLocaleTag(getLocale?.() ?? '');
+          let html = readFileSync(
+            new URL('./public/index.html', import.meta.url),
+            'utf8',
+          );
+          if (locale) {
+            html = html.replace(
+              '<html lang="zh-CN" data-locale="">',
+              `<html lang="${locale === 'en' ? 'en' : 'zh-CN'}" data-locale="${locale}">`,
+            );
+          }
+          res.end(html);
+        } else {
+          res.end(readFileSync(new URL(`./public/${file}`, import.meta.url)));
+        }
         return;
       }
       if (

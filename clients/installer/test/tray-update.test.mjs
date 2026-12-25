@@ -35,7 +35,7 @@ test('tray automatic download completion stays silent and schedules retry', () =
   assert.match(download, /downloadForm = null;/);
   assert.match(
     source,
-    /phase == "installing" && \(stage == "verify-package" \|\| stage == "verify"\)\)\s*return "正在复核待安装文件…"/,
+    /phase == "installing" && \(stage == "verify-package" \|\| stage == "verify"\)\)\s*return Desktop\.T\("正在复核待安装文件…"/,
   );
   assert.match(download, /downloadingUpdate = false;/);
   assert.match(download, /updateRetryFailures = 0;/);
@@ -100,6 +100,7 @@ class ThreadPool {
 }
 class Desktop {
  public const string Brand = "Test";
+ public static string T(string zh, string en) { return zh; }
  public static Dictionary<string,object> Result;
  public static int Workers;
  public static bool Flag(Dictionary<string,object> d,string k) { return d != null && d.ContainsKey(k) && d[k] is bool && (bool)d[k]; }
