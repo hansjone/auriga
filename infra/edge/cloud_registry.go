@@ -35,6 +35,7 @@ type cloudAgent struct {
 type cloudCard struct {
 	InstanceID      string   `json:"instanceId"`
 	Name            string   `json:"name"`
+	NetworkDeviceID string   `json:"networkDeviceId,omitempty"`
 	DeploymentName  string   `json:"deploymentName,omitempty"`
 	NameVersion     string   `json:"nameVersion,omitempty"`
 	Mode            string   `json:"mode"`
@@ -277,6 +278,7 @@ func (c *cloudGateway) list(ctx context.Context, s *Session) ([]cloudCard, error
 		}
 		card.Name = cloudDisplayName(a.Name, current.GetDisplayName(), card.Mode)
 		if s.Audience == "admin" {
+			card.NetworkDeviceID = cloudNetworkDevice(a, "default")
 			card.DeploymentName = a.Name
 			card.NameVersion = a.nameVersion(current.GetNameRevision())
 			card.ImageID = a.ImageID

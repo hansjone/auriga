@@ -37,7 +37,6 @@ export type ModelsMetric = {
   pools: number;
   poolsEnabled: number;
   models: number;
-  keys: number;
 };
 
 export type RuntimeRow = {
@@ -153,10 +152,9 @@ async function loadModels(
   signal: AbortSignal,
 ): Promise<MetricSnapshot<ModelsMetric>> {
   try {
-    const [providers, pools, keys] = await Promise.all([
+    const [providers, pools] = await Promise.all([
       relayApi.providers(signal),
       relayApi.pools(signal),
-      relayApi.keys(signal),
     ]);
     const providerItems = providers.items as RelayProvider[];
     const poolItems = pools.items as RelayPool[];
@@ -167,7 +165,6 @@ async function loadModels(
       pools: poolItems.length,
       poolsEnabled: poolItems.filter((p) => p.enabled).length,
       models: uniqueModels(poolItems),
-      keys: keys.items.length,
     });
   } catch (error) {
     return failed(error);

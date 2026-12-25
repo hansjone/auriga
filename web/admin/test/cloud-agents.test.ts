@@ -20,6 +20,7 @@ const item = {
   mode: 'personal',
   name: 'Lab',
   deploymentName: 'ToolBox-Agent-01',
+  networkDeviceId: '99999999-9999-8999-8999-999999999999',
   nameVersion: 'f'.repeat(64),
   memberId: member.id,
   imageId: 'sha256:' + 'b'.repeat(64),
@@ -33,6 +34,7 @@ const other = {
   memberId: undefined,
   name: 'Writing',
   deploymentName: undefined,
+  networkDeviceId: undefined,
   nameVersion: undefined,
 };
 const permission = 'workspace.agents.write';
@@ -160,12 +162,26 @@ async function confirm() {
   await flushPromises();
 }
 describe('cloud agent administration', () => {
+  it('links the main process only with network management access', async () => {
+    const { wrapper, local } = await render(undefined, [
+      permission,
+      'iam.network.manage',
+    ]);
+    const links = wrapper.findAll('details a');
+    expect(links).toHaveLength(1);
+    await links[0]!.trigger('click');
+    await flushPromises();
+    expect(local.currentRoute.value.fullPath).toBe(
+      '/runtime/devices?mainDevice=' + item.networkDeviceId,
+    );
+  });
   it('keeps deployment details separate and renames with a dedicated revision and CSRF', async () => {
     const { wrapper, rows, calls, save } = await render(undefined, [
       permission,
     ]);
     expect(wrapper.findAll('[data-rename-agent]')).toHaveLength(1);
     const details = wrapper.get('details');
+    expect(details.find('a').exists()).toBe(false);
     expect(details.attributes('open')).toBeUndefined();
     expect(details.text()).toContain(item.deploymentName);
     expect(details.text()).toContain(item.instanceId);

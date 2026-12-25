@@ -1,4 +1,8 @@
 ﻿export const devicesZh = {
+  devicesMain: '仅显示所选 Agent 的主进程，不含共享成员进程。',
+  devicesMainMissing:
+    '当前列表未找到主进程节点。请清除筛选，检查 Agent 是否已启动并完成消息网络注册。',
+  devicesShowAll: '全部实例',
   devicesTitle: '消息网络',
   devicesType: '实例类型',
   devicesField: '现场终端',
@@ -44,6 +48,11 @@
     '在线实例排在前面。刷新可查看最新连接状态，监控不可用时显示状态未知。',
 };
 export const devicesEn = {
+  devicesMain:
+    'Showing only the main process of this agent, excluding shared member processes.',
+  devicesMainMissing:
+    'Main process not found. Clear filters and check whether the agent has started and registered for messaging.',
+  devicesShowAll: 'All instances',
   devicesTitle: 'Message network',
   devicesType: 'Instance type',
   devicesField: 'Field terminal',

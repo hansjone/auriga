@@ -63,6 +63,7 @@ function validAccess(agent: CloudAgent, scope: Scope) {
   if (scope === 'me')
     return (
       (agent.mode === 'personal' || agent.mode === 'shared') &&
+      agent.networkDeviceId === undefined &&
       agent.deploymentName === undefined &&
       agent.nameVersion === undefined &&
       agent.imageId === undefined &&
@@ -94,6 +95,9 @@ function validAgent(agent: CloudAgent, scope: Scope) {
     typeof agent.name === 'string' &&
     agent.name.trim().length > 0 &&
     [...agent.name].length <= 128 &&
+    (agent.networkDeviceId === undefined ||
+      (typeof agent.networkDeviceId === 'string' &&
+        uuid.test(agent.networkDeviceId))) &&
     (agent.deploymentName === undefined ||
       (typeof agent.deploymentName === 'string' &&
         agent.deploymentName.trim().length > 0 &&

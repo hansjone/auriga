@@ -341,6 +341,9 @@ components:
       properties:
         instanceId: { $ref: 'common.yaml#/components/schemas/Uuid' }
         name: { type: string, minLength: 1, maxLength: 128 }
+        networkDeviceId:
+          description: 仅管理入口返回主进程的消息网络设备 ID。关联标识不代表已注册或在线。
+          $ref: 'common.yaml#/components/schemas/Uuid'
         deploymentName:
           description: 仅管理入口返回宿主登记名称。
           type: string

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import {
   ElButton,
   ElInput,
@@ -28,6 +29,12 @@ import '../admin/management.css';
 
 const { t } = useAdminI18n();
 type Endpoint = AdminDevice;
+const route = useRoute();
+const mainDevice = computed(() => route?.query?.mainDevice);
+watch(mainDevice, () => {
+  page.value = 1;
+  close();
+});
 const typeFilter = ref('');
 const versionFilter = ref('');
 const UNREPORTED_VERSION = '__unreported__';
@@ -113,6 +120,11 @@ const versionOptions = computed(() => {
 });
 const filtered = computed(() =>
   items.value.filter((row) => {
+    if (
+      mainDevice.value !== undefined &&
+      (row.id !== mainDevice.value || row.endpointType !== 'client')
+    )
+      return false;
     if (typeFilter.value && (row.endpointType ?? 'field') !== typeFilter.value)
       return false;
     if (versionFilter.value) {
@@ -223,6 +235,18 @@ onMounted(() => void load());
 
 <template>
   <RuntimeModuleShell>
+    <p v-if="mainDevice !== undefined && asyncState === 'ready'" role="status">
+      {{
+        t(
+          items.some(
+            (row) => row.id === mainDevice && row.endpointType === 'client',
+          )
+            ? 'devicesMain'
+            : 'devicesMainMissing',
+        )
+      }}
+      <RouterLink to="/runtime/devices">{{ t('devicesShowAll') }}</RouterLink>
+    </p>
     <AdminTableToolbar>
       <template #filters>
         <ElInput

@@ -314,7 +314,7 @@ onBeforeUnmount(() => {
                 pools: data.models.data.pools,
                 models: data.models.data.models,
               })
-            : t('modelsHint', { pools: 0, models: 0 })
+            : ''
         "
         :loading="data.models.state === 'loading'"
         :error="errText(data.models.error)"

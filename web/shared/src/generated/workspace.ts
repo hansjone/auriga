@@ -268,6 +268,8 @@ export interface components {
     CloudAgent: {
       instanceId: components['schemas']['Uuid'];
       name: string;
+      /** @description 仅管理入口返回主进程的消息网络设备 ID。关联标识不代表已注册或在线。 */
+      networkDeviceId?: components['schemas']['Uuid'];
       /** @description 仅管理入口返回宿主登记名称。 */
       deploymentName?: string;
       /** @description 仅管理入口返回，独立于授权版本。 */

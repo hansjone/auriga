@@ -112,6 +112,10 @@ describe('overview snapshots', () => {
     expect(wrapper.get('[data-summary="models"]').text()).toContain(
       '暂时无法获取数据',
     );
+    expect(wrapper.get('[data-summary="models"]').text()).not.toContain(
+      '0 模型池',
+    );
+    expect(relayApi.keys).not.toHaveBeenCalled();
     expect(wrapper.get('[data-summary="members"]').text()).toContain('0');
     expect(wrapper.get('[data-summary="members"]').text()).not.toContain(
       '暂无数据',
