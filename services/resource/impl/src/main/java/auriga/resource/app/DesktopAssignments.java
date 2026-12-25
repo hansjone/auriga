@@ -419,8 +419,13 @@ public final class DesktopAssignments {
         && number(v, "release_sequence") <= old.sequence()) return item.put("status", "conflict");
     var prev = doc.path("resource");
     var seq = number(v, "release_sequence");
-    if (seq < prev.path("releaseSequence").asLong(0)) return item.put("status", "conflict");
     var identity = delivery.identity(r, v);
+    // The authorized target is for comparison only. Never issue an installation
+    // plan or relax the signed release sequence when a rule points backwards.
+    if (seq < prev.path("releaseSequence").asLong(0)) {
+      item.set("identity", identity);
+      return item.put("status", "no_downgrade").put("releaseSequence", seq);
+    }
     item.put("status", "ready").put("releaseSequence", seq);
     item.set("identity", identity);
     if (persist)

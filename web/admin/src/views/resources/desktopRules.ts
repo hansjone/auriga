@@ -163,6 +163,7 @@ export async function inspectRule(
               'ready',
               'incompatible',
               'unsupported',
+              'no_downgrade',
               'conflict',
               'blocked',
               'approval_required',

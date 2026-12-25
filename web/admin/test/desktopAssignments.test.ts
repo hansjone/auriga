@@ -474,7 +474,7 @@ it.each(['zh-CN', 'en'] as const)(
           ].map((run) => ({
             clientId: run.status,
             lastSeenAt: reportedAt,
-            status: 'ready',
+            status: run.status === 'local_newer' ? 'no_downgrade' : 'ready',
             targetVersion: '2.0.0',
             state: 'applied',
             version: '1.0.0',
@@ -492,6 +492,11 @@ it.each(['zh-CN', 'en'] as const)(
       locale === 'en'
         ? 'Local development build 0.9.0-dev · Disabled'
         : '本地开发版 0.9.0-dev · 已停用',
+    );
+    expect(view.text()).toContain(
+      locale === 'en'
+        ? 'Automatic downgrade blocked'
+        : '保留本地版本，不自动降级',
     );
     expect(runs[1]).toContain(
       locale === 'en'

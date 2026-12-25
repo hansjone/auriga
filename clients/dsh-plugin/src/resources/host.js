@@ -137,7 +137,7 @@ export function resourceHost(ctx) {
       entriesByName.get(name).push(entry);
     }
     /** @param {string} name @param {boolean} [authority]
-     * @returns {{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string,sourceId?:string}} */
+     * @returns {{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,development?:boolean,source?:string,sourceId?:string}} */
     function observation(name, authority = false) {
       const row = byName.get(name);
       if (row === null) return { state: 'unknown' };
@@ -181,6 +181,9 @@ export function resourceHost(ctx) {
             (/** @type {any} */ entry) =>
               entry && (!entry.enabled || entry.fiberPhase === 'active'),
           ),
+        ...(typeof row.source === 'string' &&
+          row.source.startsWith('link:') &&
+          isAbsolute(row.source.slice(5)) && { development: true }),
         ...(authority && {
           owned:
             row.installed === true &&
@@ -276,7 +279,7 @@ export function resourceHost(ctx) {
       return (await reader.read(refresh)).resources;
     },
     /** @param {string} name @param {boolean} [authority]
-     * @returns {Promise<{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,source?:string,sourceId?:string}>} */
+     * @returns {Promise<{state:string,installed?:boolean,name?:string,version?:string,enabled?:boolean,active?:boolean,owned?:boolean,development?:boolean,source?:string,sourceId?:string}>} */
     async observe(name, authority = false) {
       try {
         const { byName, lookup } = await readSnapshot();

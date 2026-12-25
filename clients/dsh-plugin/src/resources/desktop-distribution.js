@@ -160,10 +160,12 @@ export async function desktopPlan(
     )
       refuse('common.validation_failed');
     seen.add(item.packageId);
-    if (item.status === 'ready') {
+    if (item.status === 'ready' || item.status === 'no_downgrade') {
       requireSchema('UnifiedResourceIdentity', item.identity);
       if (
-        !uuid(item.planId) ||
+        (item.status === 'ready'
+          ? !uuid(item.planId)
+          : item.planId !== undefined) ||
         item.identity.tenantId !== api.who.tenantId ||
         item.identity.packageId !== item.packageId ||
         item.identity.kind !== 'plugin' ||
@@ -179,18 +181,29 @@ export async function desktopPlan(
 }
 
 /** One bad package cannot prevent the rest. A lost session cancels the batch.
- * @param {any} plan @param {()=>void} check @param {(item:any)=>Promise<string|void>} apply */
+ * @param {any} plan @param {()=>void} check @param {(item:any)=>Promise<string|void|{status:string,version:string,enabled:boolean}>} apply */
 export async function automaticDistribution(plan, check, apply) {
   const results = [];
   for (const item of plan.items) {
     check();
     let status = item.status === 'approval_required' ? 'blocked' : item.status;
     if (item.status === 'unsupported') status = 'skipped';
-    if (item.status === 'ready') {
+    if (item.status === 'ready' || item.status === 'no_downgrade') {
       status = 'skipped';
       if (['required', 'default'].includes(item.installationMode)) {
         try {
-          status = (await apply(item)) ?? 'unknown';
+          const outcome = await apply(item);
+          if (outcome && typeof outcome === 'object') {
+            const { status, version, enabled } = outcome;
+            results.push({
+              packageId: item.packageId,
+              status,
+              version,
+              enabled,
+            });
+            continue;
+          }
+          status = outcome ?? 'unknown';
         } catch (error) {
           check();
           diagnoseResource(error, 'plugin');

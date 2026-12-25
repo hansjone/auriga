@@ -2755,6 +2755,7 @@ export interface components {
         | 'conflict'
         | 'opted_out'
         | 'approval_required'
+        | 'no_downgrade'
         | 'unsupported';
       /** Format: int64 */
       installationRevision: number;
@@ -2789,6 +2790,7 @@ export interface components {
         | 'conflict'
         | 'opted_out'
         | 'approval_required'
+        | 'no_downgrade'
         | 'unsupported';
       targetVersion?: string;
       state?: string;
@@ -2809,10 +2811,13 @@ export interface components {
           | 'conflict'
           | 'blocked'
           | 'opted_out'
-          | 'unknown';
+          | 'unknown'
+          | 'local_development'
+          | 'local_newer';
         version?: string;
         /** Format: date-time */
         reportedAt: string;
+        enabled?: boolean;
       };
       supportsAutoInstall?: boolean;
     };
@@ -2843,8 +2848,11 @@ export interface components {
           | 'conflict'
           | 'blocked'
           | 'opted_out'
-          | 'unknown';
+          | 'unknown'
+          | 'local_development'
+          | 'local_newer';
         version?: string;
+        enabled?: boolean;
       }[];
     };
     UnifiedDesktopResultsReceipt: {

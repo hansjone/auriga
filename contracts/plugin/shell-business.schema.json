@@ -8517,6 +8517,7 @@
             "conflict",
             "opted_out",
             "approval_required",
+            "no_downgrade",
             "unsupported"
           ]
         },
@@ -8644,13 +8645,18 @@
                   "conflict",
                   "blocked",
                   "opted_out",
-                  "unknown"
+                  "unknown",
+                  "local_development",
+                  "local_newer"
                 ]
               },
               "version": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 128
+              },
+              "enabled": {
+                "type": "boolean"
               }
             },
             "required": [

@@ -366,7 +366,7 @@ export class SkillPanel {
       search: this.#search,
       category: this.#activeCategory || undefined,
       tag: this.#activeTag || undefined,
-      tagLocale: this.#activeTag ? (this.#zh ? 'zh-CN' : 'en') : undefined,
+      tagLocale: this.#activeTag ? this.#locale : undefined,
       sort: this.#sort,
     };
   }
@@ -530,6 +530,9 @@ export class SkillPanel {
   }
   get #zh() {
     return !this.context.locale?.startsWith('en');
+  }
+  get #locale(): 'zh-CN' | 'en' {
+    return this.#zh ? 'zh-CN' : 'en';
   }
   #text(zh: string, en: string) {
     return this.#zh ? zh : en;
@@ -1742,7 +1745,7 @@ export class SkillPanel {
     if (this.#cloudSessionUnavailable(error))
       return this.#text(
         '云端会话暂不可用，可在首页查看连接状态。',
-        'The cloud session is unavailable. Connection status is available on Home.',
+        'The cloud session is unavailable. See Home.',
       );
     return resourceErrorMessage(error, !this.#zh);
   }
@@ -1967,7 +1970,7 @@ export class SkillPanel {
     }
     const status = this.#text('安装状态', 'Installation status');
     const tagFilter = this.#text('标签', 'Tags');
-    const locale = this.#zh ? 'zh-CN' : 'en';
+    const locale = this.#locale;
     const tags = new Set(
       this.#tagOptions?.[locale] ??
         this.#packages.flatMap((pack) =>
@@ -2108,7 +2111,7 @@ export class SkillPanel {
       this.#categories!.update(
         this.#categoryOptions ?? [],
         this.#activeCategory,
-        this.#zh ? 'zh-CN' : 'en',
+        this.#locale,
         this.#kindNavigationBlocked,
       );
       const clear =
@@ -2303,7 +2306,7 @@ export class SkillPanel {
   }
 
   #formatTime(value: string | number | undefined) {
-    return formatResourceTime(value, this.#zh ? 'zh-CN' : 'en');
+    return formatResourceTime(value, this.#locale);
   }
 
   #departmentNode(path: string) {
@@ -2847,7 +2850,7 @@ export class SkillPanel {
       (pack?.localizedTags ??
         (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
           ? manifest.localizedTags
-          : undefined))?.[this.#zh ? 'zh-CN' : 'en'] ??
+          : undefined))?.[this.#locale] ??
       pack?.market?.tags ??
       (metadata as { tags?: unknown } | undefined)?.tags ??
       (manifest as { tags?: unknown } | undefined)?.tags;
@@ -2933,9 +2936,7 @@ export class SkillPanel {
       const chips = element('div', undefined, 'resource-tags');
       for (const chip of [...categories, ...tags.slice(0, 5)]) {
         const category = typeof chip !== 'string';
-        const name = category
-          ? categoryLabel(chip, this.#zh ? 'zh-CN' : 'en')
-          : chip;
+        const name = category ? categoryLabel(chip, this.#locale) : chip;
         const button = element(
           'button',
           name,
@@ -2969,7 +2970,9 @@ export class SkillPanel {
     return (
       plan &&
       plan !== 'unavailable' &&
-      (plan.status === 'ready' ? plan.installationMode : plan.status)
+      (plan.status === 'ready' || plan.status === 'no_downgrade'
+        ? plan.installationMode
+        : plan.status === 'opted_out' && plan.status)
     );
   }
 
@@ -2991,7 +2994,11 @@ export class SkillPanel {
           'Plan unavailable. Refresh.',
         ),
       );
-    else if (plan && plan.status !== 'opted_out') {
+    else if (
+      plan &&
+      plan.status !== 'opted_out' &&
+      plan.status !== 'no_downgrade'
+    ) {
       if (plan.status === 'ready') {
         const target = plan.identity;
         if (target && target.version !== pack.market?.version)
@@ -3382,7 +3389,7 @@ export class SkillPanel {
   }
 
   #renderMarketDetail(pack: Package) {
-    const locale = this.#zh ? 'zh-CN' : 'en';
+    const locale = this.#locale;
     const kind = this.#resourceKind(pack);
     const title = marketTitle(pack, locale);
     const summary = marketSummary(pack, locale) || '';
@@ -3733,7 +3740,7 @@ export class SkillPanel {
           error ||
             this.#text(
               '未在 DSH 原生插件列表中找到该插件，可刷新重试。',
-              'Plugin was not found in DSH native inventory. Refresh to retry.',
+              'Plugin missing in DSH. Refresh.',
             ),
           error ? 'native-plugin-error' : 'muted',
         ),
@@ -4012,7 +4019,7 @@ export class SkillPanel {
       );
     const labels = [
       ...marketCategories(pack).map((item) =>
-        categoryLabel(item, this.#zh ? 'zh-CN' : 'en'),
+        categoryLabel(item, this.#locale),
       ),
       ...this.#resourceTags(pack, defaultVersion),
     ];
@@ -4100,7 +4107,7 @@ export class SkillPanel {
       (manifest?.kind === 'plugin' || manifest?.kind === 'skill'
         ? manifest.usage
         : undefined) ?? pack.usage,
-      this.#zh ? 'zh-CN' : 'en',
+      this.#locale,
     );
     if (usage) {
       const section = element('section', undefined, 'resource-detail-usage');
@@ -4202,7 +4209,7 @@ export class SkillPanel {
         defaultVersion.manifest.plugin?.packageName,
       );
     const mode = this.#installMode(pack);
-    if (mode === 'required' || mode === 'default' || mode === 'opted_out')
+    if (mode && mode !== 'optional')
       add(
         this.#text('安装策略', 'Installation policy'),
         mode === 'opted_out'
@@ -4210,7 +4217,7 @@ export class SkillPanel {
           : mode === 'required'
             ? this.#text(
                 '每次启动后首次连接云平台时自动安装并启用，可停用或卸载。',
-                'Auto-install and enable on first connection per launch. Disable or uninstall anytime.',
+                'Auto-install and enable on first connection each launch. Disable or uninstall anytime.',
               )
             : this.#text(
                 '默认安装，可停用或卸载。',
@@ -4341,11 +4348,11 @@ export class SkillPanel {
         element('p', notes, 'resource-detail-summary'),
       );
     const marketSummaryText = pack.market
-      ? marketSummary(pack, this.#zh ? 'zh-CN' : 'en')
+      ? marketSummary(pack, this.#locale)
       : '';
     const versionSummary = pickResourceText(
       version.manifest.description,
-      this.#zh ? 'zh-CN' : 'en',
+      this.#locale,
     );
     if (
       versionSummary &&
@@ -4419,7 +4426,7 @@ export class SkillPanel {
         });
     }
     // Names (even with matching versions) are not cross-source identities.
-    const names = new Intl.Collator(this.#zh ? 'zh-CN' : 'en', {
+    const names = new Intl.Collator(this.#locale, {
       numeric: true,
       sensitivity: 'base',
     });
@@ -4484,7 +4491,7 @@ export class SkillPanel {
   }
 
   #myResourceDisplay(entry: MyResource, pack?: Package) {
-    const locale = this.#zh ? 'zh-CN' : 'en';
+    const locale = this.#locale;
     const local = entry.source === 'local' ? entry.item : undefined;
     const version =
       this.#mineVersions.get(entry.row?.resource.identity.versionId ?? '') ??
@@ -5413,7 +5420,7 @@ export class SkillPanel {
           this.#sharedReason === 'platform_offline'
             ? this.#text(
                 '平台离线，共享资源状态待联网确认。本机插件请前往 DSH 管理。',
-                'The platform is offline; shared resource status awaits an online refresh. Manage local plugins in DSH.',
+                'The platform is offline. Refresh when online. Manage local plugins in DSH.',
               )
             : this.#sharedReason === 'local_storage_path'
               ? this.#text(
@@ -5713,9 +5720,7 @@ export class SkillPanel {
                     this.#failed ||
                     this.#pluginActionErrors.has(pack.id)
                   ) {
-                    state.failed.push(
-                      marketTitle(pack, this.#zh ? 'zh-CN' : 'en'),
-                    );
+                    state.failed.push(marketTitle(pack, this.#locale));
                   } else {
                     state.succeeded++;
                   }
@@ -5811,7 +5816,7 @@ export class SkillPanel {
           const row = readable ? this.#installation(pack.id) : undefined;
           const card = element('article', undefined, 'card resource-card');
           card.dataset.packageId = pack.id;
-          const locale = this.#zh ? 'zh-CN' : 'en';
+          const locale = this.#locale;
           const { market, name } = pack;
           const title = marketTitle({ market, name, latestVersion }, locale);
           const lifecycle =

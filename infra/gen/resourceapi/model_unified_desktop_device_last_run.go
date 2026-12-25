@@ -26,6 +26,7 @@ type UnifiedDesktopDeviceLastRun struct {
 	Status     string    `json:"status"`
 	Version    *string   `json:"version,omitempty"`
 	ReportedAt time.Time `json:"reportedAt"`
+	Enabled    *bool     `json:"enabled,omitempty"`
 }
 
 type _UnifiedDesktopDeviceLastRun UnifiedDesktopDeviceLastRun
@@ -154,6 +155,38 @@ func (o *UnifiedDesktopDeviceLastRun) SetReportedAt(v time.Time) {
 	o.ReportedAt = v
 }
 
+// GetEnabled returns the Enabled field value if set, zero value otherwise.
+func (o *UnifiedDesktopDeviceLastRun) GetEnabled() bool {
+	if o == nil || IsNil(o.Enabled) {
+		var ret bool
+		return ret
+	}
+	return *o.Enabled
+}
+
+// GetEnabledOk returns a tuple with the Enabled field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *UnifiedDesktopDeviceLastRun) GetEnabledOk() (*bool, bool) {
+	if o == nil || IsNil(o.Enabled) {
+		return nil, false
+	}
+	return o.Enabled, true
+}
+
+// HasEnabled returns a boolean if a field has been set.
+func (o *UnifiedDesktopDeviceLastRun) HasEnabled() bool {
+	if o != nil && !IsNil(o.Enabled) {
+		return true
+	}
+
+	return false
+}
+
+// SetEnabled gets a reference to the given bool and assigns it to the Enabled field.
+func (o *UnifiedDesktopDeviceLastRun) SetEnabled(v bool) {
+	o.Enabled = &v
+}
+
 func (o UnifiedDesktopDeviceLastRun) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -170,6 +203,9 @@ func (o UnifiedDesktopDeviceLastRun) ToMap() (map[string]interface{}, error) {
 		toSerialize["version"] = o.Version
 	}
 	toSerialize["reportedAt"] = o.ReportedAt
+	if !IsNil(o.Enabled) {
+		toSerialize["enabled"] = o.Enabled
+	}
 	return toSerialize, nil
 }
 

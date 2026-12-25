@@ -778,8 +778,17 @@ export function catalogService(options) {
         /* Unknown is not proof of absence, including lost cloud access. */
       }
       guard();
-      const { source, sourceId: _sourceId, owned, ...observation } = actual;
+      const {
+        source,
+        sourceId: _sourceId,
+        owned,
+        development,
+        ...observation
+      } = actual;
       row.pluginObservation = observation;
+      // A directory link can match the catalog version without being the
+      // selected market artifact. Keep it visible but never attest that release.
+      if (development) continue;
       if (row.pluginFailure || row.nativeRestartRequired) continue;
       if (
         nativeOutcome?.sameProcess &&
@@ -1697,6 +1706,7 @@ export function catalogService(options) {
             'owned',
             'source',
             'sourceId',
+            'development',
             'enabled',
           ].some((key) => initial[key] !== actual[key])
         )
@@ -1708,6 +1718,26 @@ export function catalogService(options) {
           actual.installed === true &&
           actual.owned === true;
         if (!installed && !missing) return 'unknown';
+        // A local observation never selects a release or acknowledges the target.
+        // Only the version and switch leave this device, never the source path.
+        const local = (/** @type {string} */ status) =>
+          validPluginVersion(actual.version) &&
+          actual.version.length <= 128 &&
+          typeof actual.enabled === 'boolean'
+            ? { status, version: actual.version, enabled: actual.enabled }
+            : 'unknown';
+        if (installed && actual.development === true)
+          return local('local_development');
+        const market = receipt?.market;
+        const managed =
+          installed &&
+          market &&
+          market.origin === options.runtime.config.platformOrigin &&
+          matchesPluginRelease(market, actual);
+        // The older target does not authorize enabling a different release.
+        if (managed && higherPluginVersion(actual.version, identity.version))
+          return local('local_newer');
+        if (item.status !== 'ready') return 'conflict';
         if (
           installationMode === 'default' &&
           (!missing ||
@@ -1718,14 +1748,7 @@ export function catalogService(options) {
 
         let upgrade;
         if (installed) {
-          const market = receipt?.market;
-          // Never enable or overwrite a local package based on npm name alone.
-          if (
-            !market ||
-            market.origin !== options.runtime.config.platformOrigin ||
-            !matchesPluginRelease(market, actual)
-          )
-            return 'unknown';
+          if (!managed) return 'unknown';
           if (actual.version !== identity.version) {
             const prior = await upgradePrior(
               packageId,

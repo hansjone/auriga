@@ -106,3 +106,11 @@ guardian 全部转移、守卫和动作见 guardian-transitions.json。未列转
 所有 Unified 写操作必填 If-Match 和 Idempotency-Key，成功响应提供 ETag。初次创建使用 `"0"`，已有对象使用服务端当前修订的 ETag。缺失前置条件返回 common.validation_failed，旧 ETag 返回412 common.precondition_failed。票据/下载 POST 的 ETag 绑定当前安装修订，不能绕过撤销或实时授权。成员列表必填 clientId，可带 kind、limit、cursor；分配规则列表支持 scope、installationMode、kind、limit、cursor。游标绑定认证租户、过滤条件和快照，拒绝换过滤条件复用。limit 默认50，范围1到200。
 
 所有 Unified 下载 locator 必须满足 Schema 同源相对路径，客户端拒绝绝对URL、`//`、编码路径穿越、query、fragment及重定向，不向其他来源携带凭据。管理员创建、列表、详情及删除分配规则都要求 resource.distributions.manage 和600秒内 step-up。
+
+## 桌面插件的本地版本
+
+桌面端在每次启动首次连接后核对必装插件。设备匹配 DSH 时与原生宿主一致，允许预发布版参与范围比较。空格连接的条件须同时满足，`||` 分隔的条件组满足任一组即可。Node 版本、平台和架构仍单独校验。跟随最新兼容版时仍排除插件自身的预发布版。
+
+若授权目标的发布序号低于设备已有记录，计划返回 `no_downgrade` 和供比较的目标身份，不签发 `planId`。客户端不得据此安装、降级或启用。多条规则指定了不同版本时仍为冲突。
+
+上次执行结果中，`local_development` 表示宿主识别到个人配置中的源码目录链接，`local_newer` 表示市场凭据与本机包、来源一致且本机语义版本较高。这两种结果必须提供本机实际 `version` 和布尔值 `enabled`。其他结果不带 `enabled`。仅记录观察值，不传本机路径，不作为授权依据，也不确认目标已应用。解除链接且插件确实缺失后，下次首次连接按有效计划补装。

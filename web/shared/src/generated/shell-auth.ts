@@ -2690,8 +2690,11 @@ export interface components {
           | 'conflict'
           | 'blocked'
           | 'opted_out'
-          | 'unknown';
+          | 'unknown'
+          | 'local_development'
+          | 'local_newer';
         version?: string;
+        enabled?: boolean;
       }[];
     };
     ShellAuthInput_UnifiedDesktopResults: {
@@ -4468,6 +4471,7 @@ export interface components {
         | 'conflict'
         | 'opted_out'
         | 'approval_required'
+        | 'no_downgrade'
         | 'unsupported';
       /** Format: int64 */
       installationRevision: number;

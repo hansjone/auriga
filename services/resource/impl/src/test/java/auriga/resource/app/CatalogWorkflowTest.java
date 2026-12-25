@@ -3923,6 +3923,14 @@ class CatalogWorkflowTest {
           assertEquals("applied", after.path("state").asString());
           assertEquals("1.0.0", after.path("version").asString());
           assertEquals(original.path("updatedAt"), after.path("updatedAt"));
+          env.put("dshVersion", "1.8.0");
+          var older = plan.get();
+          assertEquals("no_downgrade", older.path("status").asString());
+          assertFalse(older.has("planId"));
+          assertEquals(
+              first.version.toString(), older.path("identity").path("versionId").asString());
+          assertEquals("1.0.0", observed.get().path("targetVersion").asString());
+          env.put("dshVersion", "2.0.0");
           desktop.remove(admin, uuid(created, "id"), key(), "\"1\"");
           var acl = catalog.installAccess();
           var restricted =
