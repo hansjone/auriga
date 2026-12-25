@@ -140,7 +140,7 @@ async function confirmDecision(
   await view.get('.resource-decision-form').trigger('submit');
   await flushPromises();
 }
-function member(id = 'reviewer') {
+function member(id = 'reviewer', security = false) {
   vi.spyOn(taxonomyApi, 'read').mockResolvedValue({
     revision: 1,
     categories: [
@@ -180,6 +180,7 @@ function member(id = 'reviewer') {
       'resource.packages.upload',
       'resource.versions.submit',
       'resource.versions.review',
+      ...(security ? ['resource.versions.security_review'] : []),
       'resource.versions.publish',
       'resource.distributions.manage',
     ],
@@ -228,8 +229,9 @@ function setupWorkbench(
   locale: 'en' | 'zh-CN' = 'zh-CN',
   memberId = 'reviewer',
   reviewData: CatalogReview = r,
+  security = false,
 ) {
-  member(memberId);
+  member(memberId, security);
   vi.spyOn(api, 'review').mockResolvedValue({
     data: reviewData,
     etag: '"review-tag"',
@@ -850,8 +852,20 @@ it.each(['withdrawn', 'malicious'] as const)(
     );
   },
 );
-it('continues the identical review decision after explicit step-up and supports security duty', async () => {
+it('offers only general review without the security permission', async () => {
   const view = setupWorkbench();
+  await flushPromises();
+  await openDecision(view, 'approve');
+  expect(
+    view.find('[data-testid="catalog-role"] option[value="security"]').exists(),
+  ).toBe(false);
+  expect(
+    view.find('[data-testid="catalog-role"] option[value="general"]').exists(),
+  ).toBe(true);
+  expect(view.text()).not.toContain('安全审核（服务端核资格）');
+});
+it('continues the identical review decision after explicit step-up and supports security duty', async () => {
+  const view = setupWorkbench('zh-CN', 'reviewer', r, true);
   const decide = vi
     .spyOn(api, 'decide')
     .mockRejectedValueOnce(

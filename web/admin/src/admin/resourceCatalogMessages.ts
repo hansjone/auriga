@@ -22,13 +22,13 @@ export const catalogMessages = {
     openSavedDraft: '查看草稿并继续送审',
     nameUnavailable: '同名资源已存在但你无权查看，请换名或联系管理员。',
     pluginIntro:
-      '插件是供 DSH 使用的 npm 插件包（.tgz）。上传后由两名非作者审核，其中至少一名负责安全审核。',
+      '插件是供 DSH 使用的 npm 插件包（.tgz）。送审后由非作者审核，人数和安全审核要求见版本详情。',
     skillIntro: '技能是包含 SKILL.md 的文件夹，用文字说明 DSH 应如何完成任务。',
     toolsRedirect: '工具入口已移除，已转到插件目录。技能请到技能目录管理。',
     workflowIntro: '上传 → 审核 → 发布 → 分发（必装 / 默认装 / 可选装）。',
     directoryIntro: '在这里上传新资源或更新已有资源，确认内容与权限后送审。',
     reviewIntro:
-      '检查作者提交的内容和权限，记录审核意见；插件需两名非作者审核，含一名安全审核。',
+      '检查作者提交的内容和权限，记录审核意见；按当前版本的风险等级和审核要求处理。',
     publishedIntro: '在这里发布已通过审核的版本，或下架、撤销已有版本。',
     distributionIntro: '选择已发布的版本，按全体成员、分组或个人设置使用范围。',
     emptyPlugin: '还没有插件，上传一个 .tgz 开始。',
@@ -145,7 +145,7 @@ export const catalogMessages = {
     riskSnapshotReviewers: '风险快照 · 所需人数（独立 / 安全）',
     effectiveReviewers: '实际审核门槛（独立 / 安全）',
     effectiveReviewersHint:
-      '与发布校验一致：插件或非 R1 风险至少需要 2 名独立审核（含 1 名安全）。快照字段为送审时写入值，可能低于实际门槛。',
+      'R1 至少需要 1 名非作者审核。R2 和 R3 至少需要 2 名非作者审核，其中至少 1 名具备安全审核资格。若送审快照要求更高，按更高要求执行。',
     riskLevelField: '风险等级',
     riskFloorField: '风险下限',
     versionNotes: '版本说明',
@@ -496,7 +496,7 @@ export const catalogMessages = {
     nameUnavailable:
       'A package with this name already exists but is not visible to you. Choose another name or contact an administrator.',
     pluginIntro:
-      'Plugins are DSH npm packages (.tgz). They require two non-author reviewers, including a security reviewer.',
+      'Plugins are DSH npm packages (.tgz). See version details for independent and security review requirements.',
     skillIntro:
       'Skills are folders containing SKILL.md that describe how DSH should perform a task.',
     toolsRedirect:
@@ -506,7 +506,7 @@ export const catalogMessages = {
     directoryIntro:
       'Upload a new resource or update an existing one, check its content and permissions, then submit for review.',
     reviewIntro:
-      'Inspect submitted content and permissions. Plugins require two non-author reviewers, including a security reviewer.',
+      'Inspect submitted content and permissions. Check the risk level and review requirements for this version.',
     publishedIntro:
       'Publish approved versions here, or withdraw and revoke existing versions.',
     distributionIntro:
@@ -636,7 +636,7 @@ export const catalogMessages = {
     riskSnapshotReviewers: 'Risk snapshot · required (independent / security)',
     effectiveReviewers: 'Effective review gate (independent / security)',
     effectiveReviewersHint:
-      'Matches publish checks: plugins or non-R1 risk need at least 2 independent reviewers including 1 security. Snapshot values are stored at submit time and may be below the effective gate.',
+      'R1 needs at least one independent reviewer. R2 and R3 need at least two, including a security reviewer. Higher submission requirements still apply.',
     riskLevelField: 'Risk level',
     riskFloorField: 'Risk floor',
     versionNotes: 'Version notes',
