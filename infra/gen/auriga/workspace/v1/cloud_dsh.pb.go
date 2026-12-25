@@ -166,7 +166,9 @@ type CloudGrant struct {
 	// Maintenance audience only. Never sent to a portal caller.
 	SharedMemberIds []string `protobuf:"bytes,5,rep,name=shared_member_ids,json=sharedMemberIds,proto3" json:"shared_member_ids,omitempty"`
 	// Admin only. Keeps the explicit roster while all active tenant members have access.
-	AllUsers      bool `protobuf:"varint,6,opt,name=all_users,json=allUsers,proto3" json:"all_users,omitempty"`
+	AllUsers      bool   `protobuf:"varint,6,opt,name=all_users,json=allUsers,proto3" json:"all_users,omitempty"`
+	DisplayName   string `protobuf:"bytes,7,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	NameRevision  int64  `protobuf:"varint,8,opt,name=name_revision,json=nameRevision,proto3" json:"name_revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -243,6 +245,124 @@ func (x *CloudGrant) GetAllUsers() bool {
 	return false
 }
 
+func (x *CloudGrant) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CloudGrant) GetNameRevision() int64 {
+	if x != nil {
+		return x.NameRevision
+	}
+	return 0
+}
+
+type RenameAgentRequest struct {
+	state                protoimpl.MessageState `protogen:"open.v1"`
+	Actor                *CloudActor            `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
+	Target               *CloudTarget           `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	ExpectedNameRevision int64                  `protobuf:"varint,3,opt,name=expected_name_revision,json=expectedNameRevision,proto3" json:"expected_name_revision,omitempty"`
+	Name                 string                 `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
+}
+
+func (x *RenameAgentRequest) Reset() {
+	*x = RenameAgentRequest{}
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenameAgentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenameAgentRequest) ProtoMessage() {}
+
+func (x *RenameAgentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenameAgentRequest.ProtoReflect.Descriptor instead.
+func (*RenameAgentRequest) Descriptor() ([]byte, []int) {
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RenameAgentRequest) GetActor() *CloudActor {
+	if x != nil {
+		return x.Actor
+	}
+	return nil
+}
+
+func (x *RenameAgentRequest) GetTarget() *CloudTarget {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *RenameAgentRequest) GetExpectedNameRevision() int64 {
+	if x != nil {
+		return x.ExpectedNameRevision
+	}
+	return 0
+}
+
+func (x *RenameAgentRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type RenameAgentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenameAgentResponse) Reset() {
+	*x = RenameAgentResponse{}
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenameAgentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenameAgentResponse) ProtoMessage() {}
+
+func (x *RenameAgentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenameAgentResponse.ProtoReflect.Descriptor instead.
+func (*RenameAgentResponse) Descriptor() ([]byte, []int) {
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{4}
+}
+
 type ListAccessRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Actor         *CloudActor            `protobuf:"bytes,1,opt,name=actor,proto3" json:"actor,omitempty"`
@@ -252,7 +372,7 @@ type ListAccessRequest struct {
 
 func (x *ListAccessRequest) Reset() {
 	*x = ListAccessRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[3]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -264,7 +384,7 @@ func (x *ListAccessRequest) String() string {
 func (*ListAccessRequest) ProtoMessage() {}
 
 func (x *ListAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[3]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -277,7 +397,7 @@ func (x *ListAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAccessRequest.ProtoReflect.Descriptor instead.
 func (*ListAccessRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{3}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListAccessRequest) GetActor() *CloudActor {
@@ -296,7 +416,7 @@ type ListAccessResponse struct {
 
 func (x *ListAccessResponse) Reset() {
 	*x = ListAccessResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[4]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -308,7 +428,7 @@ func (x *ListAccessResponse) String() string {
 func (*ListAccessResponse) ProtoMessage() {}
 
 func (x *ListAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[4]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -321,7 +441,7 @@ func (x *ListAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAccessResponse.ProtoReflect.Descriptor instead.
 func (*ListAccessResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{4}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListAccessResponse) GetGrants() []*CloudGrant {
@@ -347,7 +467,7 @@ type CheckAccessRequest struct {
 
 func (x *CheckAccessRequest) Reset() {
 	*x = CheckAccessRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[5]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -359,7 +479,7 @@ func (x *CheckAccessRequest) String() string {
 func (*CheckAccessRequest) ProtoMessage() {}
 
 func (x *CheckAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[5]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -372,7 +492,7 @@ func (x *CheckAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckAccessRequest.ProtoReflect.Descriptor instead.
 func (*CheckAccessRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{5}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CheckAccessRequest) GetActor() *CloudActor {
@@ -414,7 +534,7 @@ type CloudDisplayProfile struct {
 
 func (x *CloudDisplayProfile) Reset() {
 	*x = CloudDisplayProfile{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[6]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -426,7 +546,7 @@ func (x *CloudDisplayProfile) String() string {
 func (*CloudDisplayProfile) ProtoMessage() {}
 
 func (x *CloudDisplayProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[6]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -439,7 +559,7 @@ func (x *CloudDisplayProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloudDisplayProfile.ProtoReflect.Descriptor instead.
 func (*CloudDisplayProfile) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{6}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *CloudDisplayProfile) GetDisplayName() string {
@@ -473,7 +593,7 @@ type CheckAccessResponse struct {
 
 func (x *CheckAccessResponse) Reset() {
 	*x = CheckAccessResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[7]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -485,7 +605,7 @@ func (x *CheckAccessResponse) String() string {
 func (*CheckAccessResponse) ProtoMessage() {}
 
 func (x *CheckAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[7]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -498,7 +618,7 @@ func (x *CheckAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckAccessResponse.ProtoReflect.Descriptor instead.
 func (*CheckAccessResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{7}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CheckAccessResponse) GetProfile() *CloudDisplayProfile {
@@ -528,7 +648,7 @@ type SetAccessRequest struct {
 
 func (x *SetAccessRequest) Reset() {
 	*x = SetAccessRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[8]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -540,7 +660,7 @@ func (x *SetAccessRequest) String() string {
 func (*SetAccessRequest) ProtoMessage() {}
 
 func (x *SetAccessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[8]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -553,7 +673,7 @@ func (x *SetAccessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAccessRequest.ProtoReflect.Descriptor instead.
 func (*SetAccessRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{8}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SetAccessRequest) GetActor() *CloudActor {
@@ -593,7 +713,7 @@ type SetAccessResponse struct {
 
 func (x *SetAccessResponse) Reset() {
 	*x = SetAccessResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -605,7 +725,7 @@ func (x *SetAccessResponse) String() string {
 func (*SetAccessResponse) ProtoMessage() {}
 
 func (x *SetAccessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[9]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -618,7 +738,7 @@ func (x *SetAccessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAccessResponse.ProtoReflect.Descriptor instead.
 func (*SetAccessResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{9}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SetAccessResponse) GetGrant() *CloudGrant {
@@ -646,7 +766,7 @@ type SetSharingRequest struct {
 
 func (x *SetSharingRequest) Reset() {
 	*x = SetSharingRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -658,7 +778,7 @@ func (x *SetSharingRequest) String() string {
 func (*SetSharingRequest) ProtoMessage() {}
 
 func (x *SetSharingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -671,7 +791,7 @@ func (x *SetSharingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSharingRequest.ProtoReflect.Descriptor instead.
 func (*SetSharingRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{10}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SetSharingRequest) GetActor() *CloudActor {
@@ -777,7 +897,7 @@ type SetSharingResponse struct {
 
 func (x *SetSharingResponse) Reset() {
 	*x = SetSharingResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[11]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -789,7 +909,7 @@ func (x *SetSharingResponse) String() string {
 func (*SetSharingResponse) ProtoMessage() {}
 
 func (x *SetSharingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[11]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -802,7 +922,7 @@ func (x *SetSharingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetSharingResponse.ProtoReflect.Descriptor instead.
 func (*SetSharingResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{11}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SetSharingResponse) GetGrant() *CloudGrant {
@@ -823,7 +943,7 @@ type TaskIdentityRequest struct {
 
 func (x *TaskIdentityRequest) Reset() {
 	*x = TaskIdentityRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[12]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -835,7 +955,7 @@ func (x *TaskIdentityRequest) String() string {
 func (*TaskIdentityRequest) ProtoMessage() {}
 
 func (x *TaskIdentityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[12]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -848,7 +968,7 @@ func (x *TaskIdentityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskIdentityRequest.ProtoReflect.Descriptor instead.
 func (*TaskIdentityRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{12}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *TaskIdentityRequest) GetActor() *CloudActor {
@@ -892,7 +1012,7 @@ type TaskIdentityResponse struct {
 
 func (x *TaskIdentityResponse) Reset() {
 	*x = TaskIdentityResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[13]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -904,7 +1024,7 @@ func (x *TaskIdentityResponse) String() string {
 func (*TaskIdentityResponse) ProtoMessage() {}
 
 func (x *TaskIdentityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[13]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -917,7 +1037,7 @@ func (x *TaskIdentityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskIdentityResponse.ProtoReflect.Descriptor instead.
 func (*TaskIdentityResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{13}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *TaskIdentityResponse) GetState() v1.SharedEnterpriseCredentialState {
@@ -974,7 +1094,7 @@ type ReadCloudNetworkConfigRequest struct {
 
 func (x *ReadCloudNetworkConfigRequest) Reset() {
 	*x = ReadCloudNetworkConfigRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[14]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -986,7 +1106,7 @@ func (x *ReadCloudNetworkConfigRequest) String() string {
 func (*ReadCloudNetworkConfigRequest) ProtoMessage() {}
 
 func (x *ReadCloudNetworkConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[14]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -999,7 +1119,7 @@ func (x *ReadCloudNetworkConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadCloudNetworkConfigRequest.ProtoReflect.Descriptor instead.
 func (*ReadCloudNetworkConfigRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{14}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ReadCloudNetworkConfigRequest) GetActor() *CloudActor {
@@ -1039,7 +1159,7 @@ type ReadCloudNetworkConfigResponse struct {
 
 func (x *ReadCloudNetworkConfigResponse) Reset() {
 	*x = ReadCloudNetworkConfigResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[15]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1051,7 +1171,7 @@ func (x *ReadCloudNetworkConfigResponse) String() string {
 func (*ReadCloudNetworkConfigResponse) ProtoMessage() {}
 
 func (x *ReadCloudNetworkConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[15]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1064,7 +1184,7 @@ func (x *ReadCloudNetworkConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadCloudNetworkConfigResponse.ProtoReflect.Descriptor instead.
 func (*ReadCloudNetworkConfigResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{15}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ReadCloudNetworkConfigResponse) GetNetworkConfigJson() []byte {
@@ -1087,7 +1207,7 @@ type RegisterCloudNetworkNodeRequest struct {
 
 func (x *RegisterCloudNetworkNodeRequest) Reset() {
 	*x = RegisterCloudNetworkNodeRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[16]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1219,7 @@ func (x *RegisterCloudNetworkNodeRequest) String() string {
 func (*RegisterCloudNetworkNodeRequest) ProtoMessage() {}
 
 func (x *RegisterCloudNetworkNodeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[16]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1232,7 @@ func (x *RegisterCloudNetworkNodeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterCloudNetworkNodeRequest.ProtoReflect.Descriptor instead.
 func (*RegisterCloudNetworkNodeRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{16}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *RegisterCloudNetworkNodeRequest) GetActor() *CloudActor {
@@ -1158,7 +1278,7 @@ type RegisterCloudNetworkNodeResponse struct {
 
 func (x *RegisterCloudNetworkNodeResponse) Reset() {
 	*x = RegisterCloudNetworkNodeResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[17]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1170,7 +1290,7 @@ func (x *RegisterCloudNetworkNodeResponse) String() string {
 func (*RegisterCloudNetworkNodeResponse) ProtoMessage() {}
 
 func (x *RegisterCloudNetworkNodeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[17]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1183,7 +1303,7 @@ func (x *RegisterCloudNetworkNodeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterCloudNetworkNodeResponse.ProtoReflect.Descriptor instead.
 func (*RegisterCloudNetworkNodeResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{17}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *RegisterCloudNetworkNodeResponse) GetRealm() string {
@@ -1234,7 +1354,7 @@ type PrepareCloudNetworkTicketRequest struct {
 
 func (x *PrepareCloudNetworkTicketRequest) Reset() {
 	*x = PrepareCloudNetworkTicketRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[18]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1246,7 +1366,7 @@ func (x *PrepareCloudNetworkTicketRequest) String() string {
 func (*PrepareCloudNetworkTicketRequest) ProtoMessage() {}
 
 func (x *PrepareCloudNetworkTicketRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[18]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1259,7 +1379,7 @@ func (x *PrepareCloudNetworkTicketRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrepareCloudNetworkTicketRequest.ProtoReflect.Descriptor instead.
 func (*PrepareCloudNetworkTicketRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{18}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PrepareCloudNetworkTicketRequest) GetActor() *CloudActor {
@@ -1311,7 +1431,7 @@ type PrepareCloudNetworkTicketResponse struct {
 
 func (x *PrepareCloudNetworkTicketResponse) Reset() {
 	*x = PrepareCloudNetworkTicketResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[19]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1323,7 +1443,7 @@ func (x *PrepareCloudNetworkTicketResponse) String() string {
 func (*PrepareCloudNetworkTicketResponse) ProtoMessage() {}
 
 func (x *PrepareCloudNetworkTicketResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[19]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1336,7 +1456,7 @@ func (x *PrepareCloudNetworkTicketResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use PrepareCloudNetworkTicketResponse.ProtoReflect.Descriptor instead.
 func (*PrepareCloudNetworkTicketResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{19}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PrepareCloudNetworkTicketResponse) GetTicket() string {
@@ -1393,7 +1513,7 @@ type IssueCloudNetworkSubmitTokenRequest struct {
 
 func (x *IssueCloudNetworkSubmitTokenRequest) Reset() {
 	*x = IssueCloudNetworkSubmitTokenRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[20]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1405,7 +1525,7 @@ func (x *IssueCloudNetworkSubmitTokenRequest) String() string {
 func (*IssueCloudNetworkSubmitTokenRequest) ProtoMessage() {}
 
 func (x *IssueCloudNetworkSubmitTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[20]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1418,7 +1538,7 @@ func (x *IssueCloudNetworkSubmitTokenRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use IssueCloudNetworkSubmitTokenRequest.ProtoReflect.Descriptor instead.
 func (*IssueCloudNetworkSubmitTokenRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{20}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *IssueCloudNetworkSubmitTokenRequest) GetActor() *CloudActor {
@@ -1459,7 +1579,7 @@ type IssueCloudNetworkSubmitTokenResponse struct {
 
 func (x *IssueCloudNetworkSubmitTokenResponse) Reset() {
 	*x = IssueCloudNetworkSubmitTokenResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[21]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +1591,7 @@ func (x *IssueCloudNetworkSubmitTokenResponse) String() string {
 func (*IssueCloudNetworkSubmitTokenResponse) ProtoMessage() {}
 
 func (x *IssueCloudNetworkSubmitTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[21]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +1604,7 @@ func (x *IssueCloudNetworkSubmitTokenResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use IssueCloudNetworkSubmitTokenResponse.ProtoReflect.Descriptor instead.
 func (*IssueCloudNetworkSubmitTokenResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{21}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *IssueCloudNetworkSubmitTokenResponse) GetAccessToken() string {
@@ -1513,7 +1633,7 @@ type IssueCloudModelTokenRequest struct {
 
 func (x *IssueCloudModelTokenRequest) Reset() {
 	*x = IssueCloudModelTokenRequest{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[22]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1525,7 +1645,7 @@ func (x *IssueCloudModelTokenRequest) String() string {
 func (*IssueCloudModelTokenRequest) ProtoMessage() {}
 
 func (x *IssueCloudModelTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[22]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1538,7 +1658,7 @@ func (x *IssueCloudModelTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssueCloudModelTokenRequest.ProtoReflect.Descriptor instead.
 func (*IssueCloudModelTokenRequest) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{22}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *IssueCloudModelTokenRequest) GetActor() *CloudActor {
@@ -1579,7 +1699,7 @@ type IssueCloudModelTokenResponse struct {
 
 func (x *IssueCloudModelTokenResponse) Reset() {
 	*x = IssueCloudModelTokenResponse{}
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[23]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1591,7 +1711,7 @@ func (x *IssueCloudModelTokenResponse) String() string {
 func (*IssueCloudModelTokenResponse) ProtoMessage() {}
 
 func (x *IssueCloudModelTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[23]
+	mi := &file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1604,7 +1724,7 @@ func (x *IssueCloudModelTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IssueCloudModelTokenResponse.ProtoReflect.Descriptor instead.
 func (*IssueCloudModelTokenResponse) Descriptor() ([]byte, []int) {
-	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{23}
+	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *IssueCloudModelTokenResponse) GetAccessToken() string {
@@ -1638,7 +1758,7 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\vCloudTarget\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
 	"instanceId\x12#\n" +
-	"\rdeployment_id\x18\x02 \x01(\tR\fdeploymentId\"\xe7\x01\n" +
+	"\rdeployment_id\x18\x02 \x01(\tR\fdeploymentId\"\xaf\x02\n" +
 	"\n" +
 	"CloudGrant\x128\n" +
 	"\x06target\x18\x01 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\x12\x1a\n" +
@@ -1647,7 +1767,15 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\n" +
 	"multi_user\x18\x04 \x01(\bR\tmultiUser\x12*\n" +
 	"\x11shared_member_ids\x18\x05 \x03(\tR\x0fsharedMemberIds\x12\x1b\n" +
-	"\tall_users\x18\x06 \x01(\bR\ballUsers\"J\n" +
+	"\tall_users\x18\x06 \x01(\bR\ballUsers\x12!\n" +
+	"\fdisplay_name\x18\a \x01(\tR\vdisplayName\x12#\n" +
+	"\rname_revision\x18\b \x01(\x03R\fnameRevision\"\xcf\x01\n" +
+	"\x12RenameAgentRequest\x125\n" +
+	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\x128\n" +
+	"\x06target\x18\x02 \x01(\v2 .auriga.workspace.v1.CloudTargetR\x06target\x124\n" +
+	"\x16expected_name_revision\x18\x03 \x01(\x03R\x14expectedNameRevision\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\"\x15\n" +
+	"\x13RenameAgentResponse\"J\n" +
 	"\x11ListAccessRequest\x125\n" +
 	"\x05actor\x18\x01 \x01(\v2\x1f.auriga.workspace.v1.CloudActorR\x05actor\"M\n" +
 	"\x12ListAccessResponse\x127\n" +
@@ -1747,14 +1875,16 @@ const file_auriga_workspace_v1_cloud_dsh_proto_rawDesc = "" +
 	"\x1cIssueCloudModelTokenResponse\x12!\n" +
 	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x129\n" +
 	"\n" +
-	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt2\xa0\t\n" +
+	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt2\x82\n" +
+	"\n" +
 	"\x0fCloudDshService\x12]\n" +
 	"\n" +
 	"ListAccess\x12&.auriga.workspace.v1.ListAccessRequest\x1a'.auriga.workspace.v1.ListAccessResponse\x12`\n" +
 	"\vCheckAccess\x12'.auriga.workspace.v1.CheckAccessRequest\x1a(.auriga.workspace.v1.CheckAccessResponse\x12Z\n" +
 	"\tSetAccess\x12%.auriga.workspace.v1.SetAccessRequest\x1a&.auriga.workspace.v1.SetAccessResponse\x12]\n" +
 	"\n" +
-	"SetSharing\x12&.auriga.workspace.v1.SetSharingRequest\x1a'.auriga.workspace.v1.SetSharingResponse\x12c\n" +
+	"SetSharing\x12&.auriga.workspace.v1.SetSharingRequest\x1a'.auriga.workspace.v1.SetSharingResponse\x12`\n" +
+	"\vRenameAgent\x12'.auriga.workspace.v1.RenameAgentRequest\x1a(.auriga.workspace.v1.RenameAgentResponse\x12c\n" +
 	"\fTaskIdentity\x12(.auriga.workspace.v1.TaskIdentityRequest\x1a).auriga.workspace.v1.TaskIdentityResponse\x12\x81\x01\n" +
 	"\x16ReadCloudNetworkConfig\x122.auriga.workspace.v1.ReadCloudNetworkConfigRequest\x1a3.auriga.workspace.v1.ReadCloudNetworkConfigResponse\x12\x87\x01\n" +
 	"\x18RegisterCloudNetworkNode\x124.auriga.workspace.v1.RegisterCloudNetworkNodeRequest\x1a5.auriga.workspace.v1.RegisterCloudNetworkNodeResponse\x12\x8a\x01\n" +
@@ -1775,94 +1905,100 @@ func file_auriga_workspace_v1_cloud_dsh_proto_rawDescGZIP() []byte {
 	return file_auriga_workspace_v1_cloud_dsh_proto_rawDescData
 }
 
-var file_auriga_workspace_v1_cloud_dsh_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_auriga_workspace_v1_cloud_dsh_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_auriga_workspace_v1_cloud_dsh_proto_goTypes = []any{
 	(*CloudActor)(nil),                           // 0: auriga.workspace.v1.CloudActor
 	(*CloudTarget)(nil),                          // 1: auriga.workspace.v1.CloudTarget
 	(*CloudGrant)(nil),                           // 2: auriga.workspace.v1.CloudGrant
-	(*ListAccessRequest)(nil),                    // 3: auriga.workspace.v1.ListAccessRequest
-	(*ListAccessResponse)(nil),                   // 4: auriga.workspace.v1.ListAccessResponse
-	(*CheckAccessRequest)(nil),                   // 5: auriga.workspace.v1.CheckAccessRequest
-	(*CloudDisplayProfile)(nil),                  // 6: auriga.workspace.v1.CloudDisplayProfile
-	(*CheckAccessResponse)(nil),                  // 7: auriga.workspace.v1.CheckAccessResponse
-	(*SetAccessRequest)(nil),                     // 8: auriga.workspace.v1.SetAccessRequest
-	(*SetAccessResponse)(nil),                    // 9: auriga.workspace.v1.SetAccessResponse
-	(*SetSharingRequest)(nil),                    // 10: auriga.workspace.v1.SetSharingRequest
-	(*SetSharingResponse)(nil),                   // 11: auriga.workspace.v1.SetSharingResponse
-	(*TaskIdentityRequest)(nil),                  // 12: auriga.workspace.v1.TaskIdentityRequest
-	(*TaskIdentityResponse)(nil),                 // 13: auriga.workspace.v1.TaskIdentityResponse
-	(*ReadCloudNetworkConfigRequest)(nil),        // 14: auriga.workspace.v1.ReadCloudNetworkConfigRequest
-	(*ReadCloudNetworkConfigResponse)(nil),       // 15: auriga.workspace.v1.ReadCloudNetworkConfigResponse
-	(*RegisterCloudNetworkNodeRequest)(nil),      // 16: auriga.workspace.v1.RegisterCloudNetworkNodeRequest
-	(*RegisterCloudNetworkNodeResponse)(nil),     // 17: auriga.workspace.v1.RegisterCloudNetworkNodeResponse
-	(*PrepareCloudNetworkTicketRequest)(nil),     // 18: auriga.workspace.v1.PrepareCloudNetworkTicketRequest
-	(*PrepareCloudNetworkTicketResponse)(nil),    // 19: auriga.workspace.v1.PrepareCloudNetworkTicketResponse
-	(*IssueCloudNetworkSubmitTokenRequest)(nil),  // 20: auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest
-	(*IssueCloudNetworkSubmitTokenResponse)(nil), // 21: auriga.workspace.v1.IssueCloudNetworkSubmitTokenResponse
-	(*IssueCloudModelTokenRequest)(nil),          // 22: auriga.workspace.v1.IssueCloudModelTokenRequest
-	(*IssueCloudModelTokenResponse)(nil),         // 23: auriga.workspace.v1.IssueCloudModelTokenResponse
-	(v1.SessionAudience)(0),                      // 24: auriga.iam.v1.SessionAudience
-	(v1.SharedEnterpriseCredentialState)(0),      // 25: auriga.iam.v1.SharedEnterpriseCredentialState
-	(*timestamppb.Timestamp)(nil),                // 26: google.protobuf.Timestamp
+	(*RenameAgentRequest)(nil),                   // 3: auriga.workspace.v1.RenameAgentRequest
+	(*RenameAgentResponse)(nil),                  // 4: auriga.workspace.v1.RenameAgentResponse
+	(*ListAccessRequest)(nil),                    // 5: auriga.workspace.v1.ListAccessRequest
+	(*ListAccessResponse)(nil),                   // 6: auriga.workspace.v1.ListAccessResponse
+	(*CheckAccessRequest)(nil),                   // 7: auriga.workspace.v1.CheckAccessRequest
+	(*CloudDisplayProfile)(nil),                  // 8: auriga.workspace.v1.CloudDisplayProfile
+	(*CheckAccessResponse)(nil),                  // 9: auriga.workspace.v1.CheckAccessResponse
+	(*SetAccessRequest)(nil),                     // 10: auriga.workspace.v1.SetAccessRequest
+	(*SetAccessResponse)(nil),                    // 11: auriga.workspace.v1.SetAccessResponse
+	(*SetSharingRequest)(nil),                    // 12: auriga.workspace.v1.SetSharingRequest
+	(*SetSharingResponse)(nil),                   // 13: auriga.workspace.v1.SetSharingResponse
+	(*TaskIdentityRequest)(nil),                  // 14: auriga.workspace.v1.TaskIdentityRequest
+	(*TaskIdentityResponse)(nil),                 // 15: auriga.workspace.v1.TaskIdentityResponse
+	(*ReadCloudNetworkConfigRequest)(nil),        // 16: auriga.workspace.v1.ReadCloudNetworkConfigRequest
+	(*ReadCloudNetworkConfigResponse)(nil),       // 17: auriga.workspace.v1.ReadCloudNetworkConfigResponse
+	(*RegisterCloudNetworkNodeRequest)(nil),      // 18: auriga.workspace.v1.RegisterCloudNetworkNodeRequest
+	(*RegisterCloudNetworkNodeResponse)(nil),     // 19: auriga.workspace.v1.RegisterCloudNetworkNodeResponse
+	(*PrepareCloudNetworkTicketRequest)(nil),     // 20: auriga.workspace.v1.PrepareCloudNetworkTicketRequest
+	(*PrepareCloudNetworkTicketResponse)(nil),    // 21: auriga.workspace.v1.PrepareCloudNetworkTicketResponse
+	(*IssueCloudNetworkSubmitTokenRequest)(nil),  // 22: auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest
+	(*IssueCloudNetworkSubmitTokenResponse)(nil), // 23: auriga.workspace.v1.IssueCloudNetworkSubmitTokenResponse
+	(*IssueCloudModelTokenRequest)(nil),          // 24: auriga.workspace.v1.IssueCloudModelTokenRequest
+	(*IssueCloudModelTokenResponse)(nil),         // 25: auriga.workspace.v1.IssueCloudModelTokenResponse
+	(v1.SessionAudience)(0),                      // 26: auriga.iam.v1.SessionAudience
+	(v1.SharedEnterpriseCredentialState)(0),      // 27: auriga.iam.v1.SharedEnterpriseCredentialState
+	(*timestamppb.Timestamp)(nil),                // 28: google.protobuf.Timestamp
 }
 var file_auriga_workspace_v1_cloud_dsh_proto_depIdxs = []int32{
-	24, // 0: auriga.workspace.v1.CloudActor.audience:type_name -> auriga.iam.v1.SessionAudience
+	26, // 0: auriga.workspace.v1.CloudActor.audience:type_name -> auriga.iam.v1.SessionAudience
 	1,  // 1: auriga.workspace.v1.CloudGrant.target:type_name -> auriga.workspace.v1.CloudTarget
-	0,  // 2: auriga.workspace.v1.ListAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	2,  // 3: auriga.workspace.v1.ListAccessResponse.grants:type_name -> auriga.workspace.v1.CloudGrant
-	0,  // 4: auriga.workspace.v1.CheckAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 5: auriga.workspace.v1.CheckAccessRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	6,  // 6: auriga.workspace.v1.CheckAccessResponse.profile:type_name -> auriga.workspace.v1.CloudDisplayProfile
-	2,  // 7: auriga.workspace.v1.CheckAccessResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
-	0,  // 8: auriga.workspace.v1.SetAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 9: auriga.workspace.v1.SetAccessRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	2,  // 10: auriga.workspace.v1.SetAccessResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
-	0,  // 11: auriga.workspace.v1.SetSharingRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 12: auriga.workspace.v1.SetSharingRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	2,  // 13: auriga.workspace.v1.SetSharingResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
-	0,  // 14: auriga.workspace.v1.TaskIdentityRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 15: auriga.workspace.v1.TaskIdentityRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	25, // 16: auriga.workspace.v1.TaskIdentityResponse.state:type_name -> auriga.iam.v1.SharedEnterpriseCredentialState
-	26, // 17: auriga.workspace.v1.TaskIdentityResponse.expires_at:type_name -> google.protobuf.Timestamp
-	0,  // 18: auriga.workspace.v1.ReadCloudNetworkConfigRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 19: auriga.workspace.v1.ReadCloudNetworkConfigRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	0,  // 20: auriga.workspace.v1.RegisterCloudNetworkNodeRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 21: auriga.workspace.v1.RegisterCloudNetworkNodeRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	0,  // 22: auriga.workspace.v1.PrepareCloudNetworkTicketRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 23: auriga.workspace.v1.PrepareCloudNetworkTicketRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	26, // 24: auriga.workspace.v1.PrepareCloudNetworkTicketResponse.expires_at:type_name -> google.protobuf.Timestamp
-	26, // 25: auriga.workspace.v1.PrepareCloudNetworkTicketResponse.connection_expires_at:type_name -> google.protobuf.Timestamp
-	0,  // 26: auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 27: auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	26, // 28: auriga.workspace.v1.IssueCloudNetworkSubmitTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	0,  // 29: auriga.workspace.v1.IssueCloudModelTokenRequest.actor:type_name -> auriga.workspace.v1.CloudActor
-	1,  // 30: auriga.workspace.v1.IssueCloudModelTokenRequest.target:type_name -> auriga.workspace.v1.CloudTarget
-	26, // 31: auriga.workspace.v1.IssueCloudModelTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	3,  // 32: auriga.workspace.v1.CloudDshService.ListAccess:input_type -> auriga.workspace.v1.ListAccessRequest
-	5,  // 33: auriga.workspace.v1.CloudDshService.CheckAccess:input_type -> auriga.workspace.v1.CheckAccessRequest
-	8,  // 34: auriga.workspace.v1.CloudDshService.SetAccess:input_type -> auriga.workspace.v1.SetAccessRequest
-	10, // 35: auriga.workspace.v1.CloudDshService.SetSharing:input_type -> auriga.workspace.v1.SetSharingRequest
-	12, // 36: auriga.workspace.v1.CloudDshService.TaskIdentity:input_type -> auriga.workspace.v1.TaskIdentityRequest
-	14, // 37: auriga.workspace.v1.CloudDshService.ReadCloudNetworkConfig:input_type -> auriga.workspace.v1.ReadCloudNetworkConfigRequest
-	16, // 38: auriga.workspace.v1.CloudDshService.RegisterCloudNetworkNode:input_type -> auriga.workspace.v1.RegisterCloudNetworkNodeRequest
-	18, // 39: auriga.workspace.v1.CloudDshService.PrepareCloudNetworkTicket:input_type -> auriga.workspace.v1.PrepareCloudNetworkTicketRequest
-	20, // 40: auriga.workspace.v1.CloudDshService.IssueCloudNetworkSubmitToken:input_type -> auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest
-	22, // 41: auriga.workspace.v1.CloudDshService.IssueCloudModelToken:input_type -> auriga.workspace.v1.IssueCloudModelTokenRequest
-	4,  // 42: auriga.workspace.v1.CloudDshService.ListAccess:output_type -> auriga.workspace.v1.ListAccessResponse
-	7,  // 43: auriga.workspace.v1.CloudDshService.CheckAccess:output_type -> auriga.workspace.v1.CheckAccessResponse
-	9,  // 44: auriga.workspace.v1.CloudDshService.SetAccess:output_type -> auriga.workspace.v1.SetAccessResponse
-	11, // 45: auriga.workspace.v1.CloudDshService.SetSharing:output_type -> auriga.workspace.v1.SetSharingResponse
-	13, // 46: auriga.workspace.v1.CloudDshService.TaskIdentity:output_type -> auriga.workspace.v1.TaskIdentityResponse
-	15, // 47: auriga.workspace.v1.CloudDshService.ReadCloudNetworkConfig:output_type -> auriga.workspace.v1.ReadCloudNetworkConfigResponse
-	17, // 48: auriga.workspace.v1.CloudDshService.RegisterCloudNetworkNode:output_type -> auriga.workspace.v1.RegisterCloudNetworkNodeResponse
-	19, // 49: auriga.workspace.v1.CloudDshService.PrepareCloudNetworkTicket:output_type -> auriga.workspace.v1.PrepareCloudNetworkTicketResponse
-	21, // 50: auriga.workspace.v1.CloudDshService.IssueCloudNetworkSubmitToken:output_type -> auriga.workspace.v1.IssueCloudNetworkSubmitTokenResponse
-	23, // 51: auriga.workspace.v1.CloudDshService.IssueCloudModelToken:output_type -> auriga.workspace.v1.IssueCloudModelTokenResponse
-	42, // [42:52] is the sub-list for method output_type
-	32, // [32:42] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	0,  // 2: auriga.workspace.v1.RenameAgentRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 3: auriga.workspace.v1.RenameAgentRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	0,  // 4: auriga.workspace.v1.ListAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	2,  // 5: auriga.workspace.v1.ListAccessResponse.grants:type_name -> auriga.workspace.v1.CloudGrant
+	0,  // 6: auriga.workspace.v1.CheckAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 7: auriga.workspace.v1.CheckAccessRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	8,  // 8: auriga.workspace.v1.CheckAccessResponse.profile:type_name -> auriga.workspace.v1.CloudDisplayProfile
+	2,  // 9: auriga.workspace.v1.CheckAccessResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
+	0,  // 10: auriga.workspace.v1.SetAccessRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 11: auriga.workspace.v1.SetAccessRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	2,  // 12: auriga.workspace.v1.SetAccessResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
+	0,  // 13: auriga.workspace.v1.SetSharingRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 14: auriga.workspace.v1.SetSharingRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	2,  // 15: auriga.workspace.v1.SetSharingResponse.grant:type_name -> auriga.workspace.v1.CloudGrant
+	0,  // 16: auriga.workspace.v1.TaskIdentityRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 17: auriga.workspace.v1.TaskIdentityRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	27, // 18: auriga.workspace.v1.TaskIdentityResponse.state:type_name -> auriga.iam.v1.SharedEnterpriseCredentialState
+	28, // 19: auriga.workspace.v1.TaskIdentityResponse.expires_at:type_name -> google.protobuf.Timestamp
+	0,  // 20: auriga.workspace.v1.ReadCloudNetworkConfigRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 21: auriga.workspace.v1.ReadCloudNetworkConfigRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	0,  // 22: auriga.workspace.v1.RegisterCloudNetworkNodeRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 23: auriga.workspace.v1.RegisterCloudNetworkNodeRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	0,  // 24: auriga.workspace.v1.PrepareCloudNetworkTicketRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 25: auriga.workspace.v1.PrepareCloudNetworkTicketRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	28, // 26: auriga.workspace.v1.PrepareCloudNetworkTicketResponse.expires_at:type_name -> google.protobuf.Timestamp
+	28, // 27: auriga.workspace.v1.PrepareCloudNetworkTicketResponse.connection_expires_at:type_name -> google.protobuf.Timestamp
+	0,  // 28: auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 29: auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	28, // 30: auriga.workspace.v1.IssueCloudNetworkSubmitTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	0,  // 31: auriga.workspace.v1.IssueCloudModelTokenRequest.actor:type_name -> auriga.workspace.v1.CloudActor
+	1,  // 32: auriga.workspace.v1.IssueCloudModelTokenRequest.target:type_name -> auriga.workspace.v1.CloudTarget
+	28, // 33: auriga.workspace.v1.IssueCloudModelTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	5,  // 34: auriga.workspace.v1.CloudDshService.ListAccess:input_type -> auriga.workspace.v1.ListAccessRequest
+	7,  // 35: auriga.workspace.v1.CloudDshService.CheckAccess:input_type -> auriga.workspace.v1.CheckAccessRequest
+	10, // 36: auriga.workspace.v1.CloudDshService.SetAccess:input_type -> auriga.workspace.v1.SetAccessRequest
+	12, // 37: auriga.workspace.v1.CloudDshService.SetSharing:input_type -> auriga.workspace.v1.SetSharingRequest
+	3,  // 38: auriga.workspace.v1.CloudDshService.RenameAgent:input_type -> auriga.workspace.v1.RenameAgentRequest
+	14, // 39: auriga.workspace.v1.CloudDshService.TaskIdentity:input_type -> auriga.workspace.v1.TaskIdentityRequest
+	16, // 40: auriga.workspace.v1.CloudDshService.ReadCloudNetworkConfig:input_type -> auriga.workspace.v1.ReadCloudNetworkConfigRequest
+	18, // 41: auriga.workspace.v1.CloudDshService.RegisterCloudNetworkNode:input_type -> auriga.workspace.v1.RegisterCloudNetworkNodeRequest
+	20, // 42: auriga.workspace.v1.CloudDshService.PrepareCloudNetworkTicket:input_type -> auriga.workspace.v1.PrepareCloudNetworkTicketRequest
+	22, // 43: auriga.workspace.v1.CloudDshService.IssueCloudNetworkSubmitToken:input_type -> auriga.workspace.v1.IssueCloudNetworkSubmitTokenRequest
+	24, // 44: auriga.workspace.v1.CloudDshService.IssueCloudModelToken:input_type -> auriga.workspace.v1.IssueCloudModelTokenRequest
+	6,  // 45: auriga.workspace.v1.CloudDshService.ListAccess:output_type -> auriga.workspace.v1.ListAccessResponse
+	9,  // 46: auriga.workspace.v1.CloudDshService.CheckAccess:output_type -> auriga.workspace.v1.CheckAccessResponse
+	11, // 47: auriga.workspace.v1.CloudDshService.SetAccess:output_type -> auriga.workspace.v1.SetAccessResponse
+	13, // 48: auriga.workspace.v1.CloudDshService.SetSharing:output_type -> auriga.workspace.v1.SetSharingResponse
+	4,  // 49: auriga.workspace.v1.CloudDshService.RenameAgent:output_type -> auriga.workspace.v1.RenameAgentResponse
+	15, // 50: auriga.workspace.v1.CloudDshService.TaskIdentity:output_type -> auriga.workspace.v1.TaskIdentityResponse
+	17, // 51: auriga.workspace.v1.CloudDshService.ReadCloudNetworkConfig:output_type -> auriga.workspace.v1.ReadCloudNetworkConfigResponse
+	19, // 52: auriga.workspace.v1.CloudDshService.RegisterCloudNetworkNode:output_type -> auriga.workspace.v1.RegisterCloudNetworkNodeResponse
+	21, // 53: auriga.workspace.v1.CloudDshService.PrepareCloudNetworkTicket:output_type -> auriga.workspace.v1.PrepareCloudNetworkTicketResponse
+	23, // 54: auriga.workspace.v1.CloudDshService.IssueCloudNetworkSubmitToken:output_type -> auriga.workspace.v1.IssueCloudNetworkSubmitTokenResponse
+	25, // 55: auriga.workspace.v1.CloudDshService.IssueCloudModelToken:output_type -> auriga.workspace.v1.IssueCloudModelTokenResponse
+	45, // [45:56] is the sub-list for method output_type
+	34, // [34:45] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_auriga_workspace_v1_cloud_dsh_proto_init() }
@@ -1870,7 +2006,7 @@ func file_auriga_workspace_v1_cloud_dsh_proto_init() {
 	if File_auriga_workspace_v1_cloud_dsh_proto != nil {
 		return
 	}
-	file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[10].OneofWrappers = []any{
+	file_auriga_workspace_v1_cloud_dsh_proto_msgTypes[12].OneofWrappers = []any{
 		(*SetSharingRequest_MultiUser)(nil),
 		(*SetSharingRequest_AddMemberId)(nil),
 		(*SetSharingRequest_RemoveMemberId)(nil),
@@ -1882,7 +2018,7 @@ func file_auriga_workspace_v1_cloud_dsh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_auriga_workspace_v1_cloud_dsh_proto_rawDesc), len(file_auriga_workspace_v1_cloud_dsh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   24,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

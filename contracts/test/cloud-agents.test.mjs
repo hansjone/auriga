@@ -9,7 +9,7 @@ const catalog = JSON.parse(read('../catalog/m3.json'));
 const permission = 'workspace.agents.write';
 const admin = [
   '/admin/agents',
-  ...['open', 'access', 'sharing', 'members'].map(
+  ...['open', 'access', 'sharing', 'members', 'name'].map(
     (action) => '/admin/agents/{instanceId}/' + action,
   ),
 ];

@@ -27,15 +27,13 @@ withDefaults(defineProps<{ variant?: 'hero' | 'compact' }>(), {
   gap: 12px;
 }
 .desktop-download.is-compact {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: stretch;
-  justify-content: stretch;
-  gap: 12px;
+  justify-content: flex-end;
 }
 @media (max-width: 760px) {
   .desktop-download.is-compact {
-    grid-template-columns: 1fr;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
 }
 @media (max-width: 640px) {

@@ -27,10 +27,10 @@ func (c *cloudMock) project(actor *wv.CloudActor, g *wv.CloudGrant) *wv.CloudGra
 		return g
 	}
 	if g.MultiUser && c.revisions[actor.AccountId] > 0 {
-		return &wv.CloudGrant{Target: g.Target, Revision: c.revisions[actor.AccountId], MultiUser: true, MemberId: actor.AccountId}
+		return &wv.CloudGrant{Target: g.Target, Revision: c.revisions[actor.AccountId], MultiUser: true, MemberId: actor.AccountId, DisplayName: g.DisplayName}
 	}
 	if g.MultiUser && g.AllUsers {
-		return &wv.CloudGrant{Target: g.Target, Revision: g.Revision, MultiUser: true, MemberId: actor.AccountId}
+		return &wv.CloudGrant{Target: g.Target, Revision: g.Revision, MultiUser: true, MemberId: actor.AccountId, DisplayName: g.DisplayName}
 	}
 	return nil
 }
@@ -45,7 +45,7 @@ func (c *cloudMock) SetSharing(_ context.Context, r *wv.SetSharingRequest, _ ...
 	if before.GetRevision() != r.ExpectedRevision || before.GetMemberId() != "" {
 		return nil, status.Error(codes.FailedPrecondition, "")
 	}
-	next := &wv.CloudGrant{Target: r.Target, Revision: r.ExpectedRevision + 1, MultiUser: before.GetMultiUser()}
+	next := &wv.CloudGrant{Target: r.Target, Revision: r.ExpectedRevision + 1, MultiUser: before.GetMultiUser(), DisplayName: before.GetDisplayName(), NameRevision: before.GetNameRevision()}
 	switch change := r.Change.(type) {
 	case *wv.SetSharingRequest_AllUsers:
 		next.AllUsers = change.AllUsers
@@ -156,6 +156,12 @@ func TestCloudSharing(t *testing.T) {
 			post(list(), "sharing", "all", "", 200)
 			if !list().AllUsers || e.list("other", 1)[0].AllUsers {
 				t.Fatal("invalid all-users projection")
+			}
+			beforeName := list()
+			e.visit("admin", "POST", base+"name", fmt.Sprintf(`{"name":"共享助手","nameVersion":"%s"}`, beforeName.NameVersion), "default", nil, 204)
+			renamed := list()
+			if renamed.Name != "共享助手" || renamed.Mode != "shared" || !renamed.AllUsers || !slices.Equal(renamed.SharedMemberIDs, []string{testCloudAccount}) || renamed.AccessVersion != beforeName.AccessVersion || e.list("other", 1)[0].Name != renamed.Name || e.list("portal", 1)[0].AccessVersion != pa.AccessVersion {
+				t.Fatal("rename changed shared access or failed to reach members")
 			}
 			post(list(), "members", "remove", testCloudAccount, 412)
 			post(list(), "sharing", "roster", "", 200)

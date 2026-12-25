@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { ElButton } from 'element-plus';
-import { ApiError, cloudAgentMessages, useCloudAgents } from '@auriga/shared';
+import {
+  ApiError,
+  type CloudAgent,
+  cloudAgentMessages,
+  useCloudAgents,
+} from '@auriga/shared';
 import { apiClient } from '../api';
 import { adminApi } from '../admin/api';
 import { manageAgentsPermission } from '../admin/navigation';
 import RuntimeModuleShell from '../admin/ui/RuntimeModuleShell.vue';
 import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
 import AdminStatus from '../admin/ui/AdminStatus.vue';
+import AgentRename from './AgentRename.vue';
 import AgentAccess from './AgentAccess.vue';
 import AgentSharing from './AgentSharing.vue';
 
@@ -20,7 +26,14 @@ const { t } = useI18n({
       ...cloudAgentMessages['zh-CN'],
       name: '名称',
       status: '状态',
-      version: '版本',
+      version: '镜像版本',
+      details: '部署详情',
+      deployment: '部署名称',
+      instance: '实例 ID',
+      rename: '重命名',
+      renamed: '显示名称已更新。',
+      nameChanged: '实例或名称已变化，请刷新后重新命名。',
+      nameUncertain: '未能核实新名称，请刷新列表后核对。',
       user: '使用人',
       actions: '操作',
       open: '打开管理界面',
@@ -42,7 +55,15 @@ const { t } = useI18n({
       ...cloudAgentMessages.en,
       name: 'Name',
       status: 'Status',
-      version: 'Version',
+      version: 'Image version',
+      details: 'Deployment details',
+      deployment: 'Deployment name',
+      instance: 'Instance ID',
+      rename: 'Rename',
+      renamed: 'Display name updated.',
+      nameChanged: 'The deployment or name changed. Refresh before renaming.',
+      nameUncertain:
+        'Could not verify the new name. Refresh to check the list.',
       user: 'Assigned to',
       actions: 'Actions',
       open: 'Open admin view',
@@ -68,6 +89,7 @@ const router = useRouter();
 const canReadMembers = ref(false);
 const names = ref<Record<string, string>>({});
 const notice = ref('');
+const editing = shallowRef<CloudAgent>();
 async function authorize() {
   const { permissions } = await adminApi.membership();
   if (!permissions.includes(manageAgentsPermission))
@@ -86,6 +108,7 @@ const selected = computed(() =>
 );
 
 watch(items, async (agents, _, onCleanup) => {
+  editing.value = undefined;
   names.value = {};
   if (!canReadMembers.value) return;
   let current = true;
@@ -138,7 +161,20 @@ async function saved(
     ? (action ?? 'updated')
     : 'readback';
 }
-function invalidated(reason: 'forbidden' | 'changed' | 'uncertain') {
+async function renamed(instanceId: string, name: string) {
+  editing.value = undefined;
+  await reload();
+  if (error.value || loading.value) return;
+  notice.value = items.value.some(
+    (agent) => agent.instanceId === instanceId && agent.name === name,
+  )
+    ? 'renamed'
+    : 'nameUncertain';
+}
+function invalidated(
+  reason:
+    'forbidden' | 'changed' | 'uncertain' | 'nameChanged' | 'nameUncertain',
+) {
   clear();
   notice.value = '';
   error.value = reason;
@@ -169,28 +205,47 @@ onMounted(reload);
           <tr>
             <th scope="col">{{ t('name') }}</th>
             <th scope="col">{{ t('status') }}</th>
-            <th scope="col">{{ t('version') }}</th>
             <th scope="col">{{ t('user') }}</th>
             <th scope="col">{{ t('actions') }}</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="agent in items" :key="agent.instanceId">
-            <th scope="row" :title="agent.instanceId">{{ agent.name }}</th>
+            <th scope="row">
+              <div class="agent-heading">
+                <span>{{ agent.name }}</span>
+                <ElButton
+                  v-if="agent.nameVersion"
+                  link
+                  type="primary"
+                  data-rename-agent
+                  @click="editing = agent"
+                  >{{ t('rename') }}</ElButton
+                >
+              </div>
+              <details>
+                <summary>{{ t('details') }}</summary>
+                <dl>
+                  <template v-if="agent.deploymentName">
+                    <dt>{{ t('deployment') }}</dt>
+                    <dd>{{ agent.deploymentName }}</dd>
+                  </template>
+                  <dt>{{ t('instance') }}</dt>
+                  <dd>
+                    <code>{{ agent.instanceId }}</code>
+                  </dd>
+                  <dt>{{ t('version') }}</dt>
+                  <dd>
+                    <code>{{ agent.imageId || '—' }}</code>
+                  </dd>
+                </dl>
+              </details>
+            </th>
             <td>
               <AdminStatus
                 :tone="agent.status === 'ready' ? 'ok' : 'neutral'"
                 :label="t(agent.status)"
               />
-            </td>
-            <td :data-label="t('version')">
-              <details v-if="agent.imageId">
-                <summary :title="agent.imageId">
-                  <code>{{ agent.imageId.slice(7, 19) }}</code>
-                </summary>
-                <code class="full-id">{{ agent.imageId }}</code>
-              </details>
-              <span v-else>—</span>
             </td>
             <td :data-label="t('user')">
               <span v-if="agent.mode === 'shared'">{{
@@ -228,6 +283,13 @@ onMounted(reload);
         </tbody>
       </table>
     </template>
+    <AgentRename
+      v-if="editing && !selected"
+      :agent="editing"
+      @close="editing = undefined"
+      @saved="renamed"
+      @invalidated="invalidated"
+    />
     <AgentSharing
       v-if="selected && route.query.sharing !== undefined"
       :key="route.fullPath"
@@ -301,18 +363,38 @@ td:last-child {
 td p {
   white-space: normal;
 }
+.agent-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+details {
+  font-size: var(--auriga-font-sm);
+  font-weight: 400;
+  margin-top: 0.35rem;
+}
+summary,
+dt {
+  color: var(--auriga-muted);
+}
 summary {
+  width: fit-content;
   cursor: pointer;
-  white-space: nowrap;
 }
 summary:focus-visible {
   outline: 2px solid var(--auriga-focus);
 }
-.full-id {
-  display: block;
-  max-width: 14rem;
+dl {
+  margin: 0;
+  max-width: 22rem;
+}
+dt {
+  margin-top: 0.55rem;
+}
+dd {
+  margin: 0.2rem 0 0;
   user-select: all;
-  margin-top: 0.4rem;
 }
 [role='alert'] {
   color: var(--auriga-danger);

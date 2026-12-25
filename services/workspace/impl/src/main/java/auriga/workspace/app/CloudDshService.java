@@ -25,21 +25,23 @@ public final class CloudDshService implements CloudDshGrants {
   // '*' cannot be a UUID. Its grant revision applies only to members outside the roster.
   private static final String ADMIN =
       """
-      SELECT instance_id,deployment_id,revision,member_id,
+      SELECT instance_id,deployment_id,COALESCE(revision,0) AS revision,member_id,display_name,name_revision,
              shared_revisions IS NOT NULL AS multi_user,
              (shared_revisions ->> '*') IS NOT NULL AS all_users,
              ARRAY(SELECT jsonb_object_keys(shared_revisions - '*'::text) ORDER BY 1) AS members
-        FROM cloud_dsh_grant WHERE tenant_id=?
+        FROM cloud_dsh_grant FULL JOIN cloud_dsh_name USING(tenant_id,instance_id,deployment_id)
+       WHERE tenant_id=?
       """;
   // Only project the caller's grant. Never materialize peers on the portal path.
   private static final String PORTAL =
       """
-      SELECT instance_id,deployment_id,
+      SELECT instance_id,deployment_id,display_name,0 AS name_revision,
              COALESCE((shared_revisions ->> viewer.account::text)::bigint,
                       (shared_revisions ->> '*')::bigint,revision) AS revision,
              viewer.account AS member_id,shared_revisions IS NOT NULL AS multi_user,
              false AS all_users, ARRAY[]::text[] AS members
-        FROM cloud_dsh_grant CROSS JOIN (VALUES (?::uuid,?::boolean)) AS viewer(account,sharing)
+        FROM cloud_dsh_grant LEFT JOIN cloud_dsh_name USING(tenant_id,instance_id,deployment_id)
+       CROSS JOIN (VALUES (?::uuid,?::boolean)) AS viewer(account,sharing)
        WHERE tenant_id=?
          AND (member_id=viewer.account OR
               (viewer.sharing AND ((shared_revisions ->> viewer.account::text) IS NOT NULL
@@ -141,6 +143,56 @@ public final class CloudDshService implements CloudDshGrants {
                   .detail("memberId", grant.getMemberId())
                   .build());
           return grant;
+        });
+  }
+
+  @Override
+  public RenameAgentResponse rename(RenameAgentRequest request) {
+    var actor = request.getActor();
+    var target = request.getTarget();
+    long expected = request.getExpectedNameRevision();
+    UUID tenant = authorizeEdit(actor, expected);
+    UUID instance = instance(target);
+    String name = request.getName();
+    if (name.isBlank()
+        || !name.equals(name.strip())
+        || name.codePointCount(0, name.length()) > 64
+        || name.codePoints()
+            .anyMatch(
+                c ->
+                    Character.isISOControl(c)
+                        || Character.getType(c) == Character.FORMAT
+                        || Character.getType(c) == Character.LINE_SEPARATOR
+                        || Character.getType(c) == Character.PARAGRAPH_SEPARATOR))
+      throw new AurigaException(CommonErrors.VALIDATION_FAILED);
+    return store.tx(
+        () -> {
+          int written =
+              expected == 0
+                  ? store.jdbc.update(
+                      """
+                      INSERT INTO cloud_dsh_name(id,tenant_id,instance_id,deployment_id,display_name,name_revision)
+                      VALUES(?,?,?,?,?,1) ON CONFLICT(tenant_id,instance_id,deployment_id) DO NOTHING
+                      """,
+                      UuidV7.next(),
+                      tenant,
+                      instance,
+                      target.getDeploymentId(),
+                      name)
+                  : store.jdbc.update(
+                      """
+                      UPDATE cloud_dsh_name SET display_name=?,name_revision=name_revision+1
+                      WHERE tenant_id=? AND instance_id=? AND deployment_id=? AND name_revision=?
+                      """,
+                      name,
+                      tenant,
+                      instance,
+                      target.getDeploymentId(),
+                      expected);
+          if (written != 1) throw new AurigaException(CommonErrors.PRECONDITION_FAILED);
+          audit.record(
+              entry(actor, target, expected + 1, "rename").detail("displayName", name).build());
+          return RenameAgentResponse.getDefaultInstance();
         });
   }
 
@@ -301,6 +353,8 @@ public final class CloudDshService implements CloudDshGrants {
     return CloudGrant.newBuilder()
         .setTarget(target)
         .setRevision(row.getLong("revision"))
+        .setDisplayName(Objects.toString(row.getString("display_name"), ""))
+        .setNameRevision(row.getLong("name_revision"))
         .setMemberId(Objects.toString(row.getString("member_id"), ""))
         .setMultiUser(row.getBoolean("multi_user"))
         .setAllUsers(row.getBoolean("all_users"))

@@ -63,6 +63,8 @@ function validAccess(agent: CloudAgent, scope: Scope) {
   if (scope === 'me')
     return (
       (agent.mode === 'personal' || agent.mode === 'shared') &&
+      agent.deploymentName === undefined &&
+      agent.nameVersion === undefined &&
       agent.imageId === undefined &&
       agent.memberId === undefined &&
       ids === undefined
@@ -92,6 +94,13 @@ function validAgent(agent: CloudAgent, scope: Scope) {
     typeof agent.name === 'string' &&
     agent.name.trim().length > 0 &&
     [...agent.name].length <= 128 &&
+    (agent.deploymentName === undefined ||
+      (typeof agent.deploymentName === 'string' &&
+        agent.deploymentName.trim().length > 0 &&
+        [...agent.deploymentName].length <= 128)) &&
+    (agent.nameVersion === undefined ||
+      (typeof agent.nameVersion === 'string' &&
+        version.test(agent.nameVersion))) &&
     (agent.imageId === undefined ||
       (typeof agent.imageId === 'string' &&
         /^sha256:[a-f0-9]{64}$/.test(agent.imageId))) &&

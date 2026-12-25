@@ -60,6 +60,7 @@ class CloudDshPostgresTest {
         List.of(
             "auriga_common_schema_history",
             "cloud_dsh_grant",
+            "cloud_dsh_name",
             "dead_letter_event",
             "flyway_schema_history",
             "outbox_event",
@@ -68,7 +69,7 @@ class CloudDshPostgresTest {
             "SELECT tablename FROM pg_tables WHERE schemaname='workspace' ORDER BY tablename",
             String.class));
     assertEquals(
-        List.of("28 BASELINE", "29 SQL"),
+        List.of("28 BASELINE", "29 SQL", "30 SQL"),
         owner.queryForList(
             "SELECT version || ' ' || type FROM workspace.flyway_schema_history ORDER BY installed_rank",
             String.class));
@@ -99,6 +100,42 @@ class CloudDshPostgresTest {
                   .setStatus(MemberStatus.MEMBER_STATUS_ACTIVE)
                   .build());
     }
+  }
+
+  @Test
+  void renameIsScopedToInstallationAndDoesNotGrantAccessOrInvalidateSessions() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          var changeName =
+              RenameAgentRequest.newBuilder().setActor(admin).setTarget(target).setName("通用助手");
+          assertThrows(
+              AurigaException.class,
+              () -> grants.rename(changeName.clone().setActor(alice).build()));
+          for (var invalid : List.of(" ", "a\nb", "x".repeat(65), "a\u202eb"))
+            assertThrows(
+                AurigaException.class,
+                () -> grants.rename(changeName.clone().setName(invalid).build()));
+          grants.rename(changeName.build());
+          assertEquals(0, grants.list(admin).getFirst().getRevision());
+          assertTrue(grants.list(alice).isEmpty());
+          assertThrows(AurigaException.class, () -> grants.rename(changeName.build()));
+          grants.set(change(target, 0, alice));
+          assertEquals("通用助手", grants.list(alice).getFirst().getDisplayName());
+          grants.rename(changeName.setExpectedNameRevision(1).setName("网络助手").build());
+          assertThrows(AurigaException.class, () -> grants.rename(changeName.build()));
+          assertEquals(2, grants.check(admin, target).getNameRevision());
+          var visible = grants.check(alice, target);
+          assertEquals("网络助手", visible.getDisplayName());
+          assertEquals(1, visible.getRevision());
+          assertEquals(0, visible.getNameRevision());
+          assertTrue(grants.list(bob).isEmpty());
+          assertTrue(
+              grants
+                  .check(admin, target.toBuilder().setDeploymentId("f".repeat(64)).build())
+                  .getDisplayName()
+                  .isEmpty());
+        });
   }
 
   @Test

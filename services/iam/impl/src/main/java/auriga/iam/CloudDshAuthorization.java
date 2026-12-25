@@ -121,7 +121,11 @@ public final class CloudDshAuthorization {
     return write(request.getActor(), request.getAddMemberId(), () -> grants.setSharing(request));
   }
 
-  private CloudGrant write(CloudActor actor, String member, Supplier<CloudGrant> operation) {
+  RenameAgentResponse rename(RenameAgentRequest request, CloudDshGrants grants) {
+    return write(request.getActor(), "", () -> grants.rename(request));
+  }
+
+  private <T> T write(CloudActor actor, String member, Supplier<T> operation) {
     requireEdge(actor);
     if (actor.getAudience() != SESSION_AUDIENCE_ADMIN)
       throw new AurigaException(CommonErrors.FORBIDDEN);

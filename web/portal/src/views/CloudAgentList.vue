@@ -10,22 +10,20 @@ const { t } = useI18n({
   messages: {
     'zh-CN': {
       ...cloudAgentMessages['zh-CN'],
-      title: '我的 Agent',
-      subtitle: '选择已授权的云端工作区直接进入',
+      title: '云端工作台',
       personal: '个人独享',
       shared: '团队共享',
-      enter: '进入',
-      empty: '暂时没有可用的 Agent。管理员为你开通访问后，刷新即可查看。',
+      enter: '进入工作台',
+      empty: '暂时没有可用的工作台。管理员为你开通访问后，刷新即可查看。',
     },
     en: {
       ...cloudAgentMessages.en,
-      title: 'My agents',
-      subtitle: 'Open an authorized cloud workspace directly',
+      title: 'Cloud workspaces',
       personal: 'Personal',
       shared: 'Team access',
-      enter: 'Open',
+      enter: 'Open workspace',
       empty:
-        'No agents have been assigned to you yet. Refresh after your administrator grants access.',
+        'No workspaces have been assigned to you yet. Refresh after your administrator grants access.',
     },
   },
 });
@@ -37,15 +35,7 @@ onMounted(refresh);
 <template>
   <section class="agent-section" :aria-busy="loading">
     <header class="agent-header">
-      <div class="agent-heading">
-        <div class="title-row">
-          <h1>{{ t('title') }}</h1>
-          <span v-if="!loading && !error && items.length" class="count-pill">{{
-            items.length
-          }}</span>
-        </div>
-        <p class="subtitle">{{ t('subtitle') }}</p>
-      </div>
+      <h1>{{ t('title') }}</h1>
       <ElButton
         class="refresh-btn"
         data-refresh-agents
@@ -130,82 +120,38 @@ onMounted(refresh);
     </div>
 
     <ul v-else class="agent-list">
-      <li
-        v-for="agent in items"
-        :key="agent.instanceId"
-        class="agent-item"
-        :class="{ unavailable: agent.status !== 'ready' }"
-      >
+      <li v-for="agent in items" :key="agent.instanceId" class="agent-item">
         <div
           class="agent-icon"
           :class="agent.mode === 'shared' ? 'is-shared' : 'is-personal'"
           aria-hidden="true"
         >
           <svg
-            v-if="agent.mode === 'shared'"
-            width="18"
-            height="18"
-            viewBox="0 0 20 20"
+            width="34"
+            height="34"
+            viewBox="0 0 32 32"
             fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
           >
-            <circle
-              cx="7.5"
-              cy="7"
-              r="2.5"
-              stroke="currentColor"
-              stroke-width="1.5"
-            />
             <path
-              d="M3 15.2c.45-2.1 2.2-3.45 4.5-3.45s4.05 1.35 4.5 3.45"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
+              d="M9 24H8a6 6 0 0 1-1-12 9 9 0 0 1 17 1 5.5 5.5 0 0 1 0 11h-2"
             />
-            <circle
-              cx="13.8"
-              cy="7.8"
-              r="2"
-              stroke="currentColor"
-              stroke-width="1.4"
-            />
-            <path
-              d="M13.5 12c1.65.15 2.95 1.25 3.4 2.9"
-              stroke="currentColor"
-              stroke-width="1.4"
-              stroke-linecap="round"
-            />
-          </svg>
-          <svg v-else width="18" height="18" viewBox="0 0 20 20" fill="none">
-            <rect
-              x="3.2"
-              y="4"
-              width="13.6"
-              height="9.6"
-              rx="2.2"
-              stroke="currentColor"
-              stroke-width="1.5"
-            />
-            <path
-              d="M7 16.5h6M10 13.6v2.9"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-            />
+            <path d="m12 18 4 4-4 4m6 0h5" />
           </svg>
         </div>
 
         <div class="agent-info">
           <strong class="agent-name">{{ agent.name }}</strong>
           <div class="agent-meta">
-            <span
-              class="mode-badge"
-              :class="agent.mode === 'shared' ? 'is-shared' : 'is-personal'"
-            >
-              {{ t(agent.mode === 'shared' ? 'shared' : 'personal') }}
-            </span>
             <span class="status" :class="{ ready: agent.status === 'ready' }">
               {{ t(agent.status) }}
             </span>
+            <span>{{
+              t(agent.mode === 'shared' ? 'shared' : 'personal')
+            }}</span>
           </div>
         </div>
 
@@ -220,23 +166,6 @@ onMounted(refresh);
           <span>{{
             t(opening.has(agent.instanceId) ? 'opening' : 'enter')
           }}</span>
-          <svg
-            v-if="!opening.has(agent.instanceId)"
-            class="open-arrow"
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M3.5 8h9m-3.25-3.25L12.5 8l-3.25 3.25"
-              stroke="currentColor"
-              stroke-width="1.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
         </ElButton>
 
         <p v-if="failures.has(agent.instanceId)" class="row-alert" role="alert">
@@ -251,77 +180,32 @@ onMounted(refresh);
 .agent-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   gap: 1rem;
   margin-bottom: 1.25rem;
 }
-.agent-heading {
-  min-width: 0;
-}
-.title-row {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-}
 h1 {
-  font-size: var(--auriga-font-xl);
+  font-size: clamp(21px, 4vw, 25px);
   font-weight: 650;
   letter-spacing: -0.025em;
   line-height: 1.25;
   margin: 0;
   color: var(--auriga-text);
 }
-.count-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  font-size: var(--auriga-font-xs);
-  font-weight: 600;
-  color: var(--auriga-accent-line);
-  background: rgba(91, 147, 189, 0.14);
-  border: 1px solid rgba(91, 147, 189, 0.28);
-}
-.subtitle {
-  margin: 0.35rem 0 0;
-  font-size: var(--auriga-font-sm);
+.refresh-btn,
+.refresh-btn:disabled {
+  padding: 0 4px;
+  height: 36px;
+  border: none;
+  background: transparent;
   color: var(--auriga-muted);
-  line-height: 1.5;
-}
-.refresh-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 13px;
-  border-radius: 9px;
-  border: 1px solid var(--auriga-border-strong);
-  background: var(--auriga-field-bg);
-  color: var(--auriga-text);
-  font-size: var(--auriga-font-sm);
-  font-weight: 500;
-  flex-shrink: 0;
-  transition:
-    border-color 0.16s ease,
-    background-color 0.16s ease,
-    color 0.16s ease;
 }
 .refresh-btn:hover:not(:disabled) {
-  border-color: var(--auriga-accent-line);
   background: var(--auriga-field-hover);
   color: var(--auriga-text);
 }
-.refresh-btn:disabled {
-  opacity: 0.55;
-  background: var(--auriga-field-bg);
-  border-color: var(--auriga-border);
-  color: var(--auriga-muted);
-}
 .refresh-icon {
-  flex-shrink: 0;
+  margin-right: 6px;
 }
 .refresh-icon.spinning {
   animation: spin 0.9s linear infinite;
@@ -427,49 +311,26 @@ h1 {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 0.5rem 1rem;
   align-items: center;
-  padding: 0.9rem 1.1rem;
-  border-radius: 12px;
-  border: 1px solid var(--portal-row-border, var(--auriga-border));
-  background: var(--portal-row-bg, var(--auriga-field-bg));
-  transition:
-    border-color 0.18s ease,
-    background-color 0.18s ease,
-    transform 0.18s ease,
-    box-shadow 0.18s ease;
+  padding: 30px;
+  border-radius: 15px;
+  border: 1px solid var(--portal-row-border);
+  background: var(--portal-row-bg);
 }
-.agent-item:not(.unavailable):hover {
-  border-color: var(--portal-row-border-hover, var(--auriga-border-strong));
-  background: var(--portal-row-hover, var(--auriga-field-hover));
-  transform: translateY(-1px);
-  box-shadow: var(
-    --portal-row-shadow-hover,
-    0 12px 28px -18px rgba(0, 0, 0, 0.48)
-  );
-}
-.agent-item.unavailable {
-  opacity: 0.72;
-}
-
 .agent-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 10px;
-  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
 }
 .agent-icon.is-personal {
-  color: #6cb0e0;
-  background: rgba(47, 110, 157, 0.18);
-  border: 1px solid rgba(91, 147, 189, 0.28);
+  color: var(--portal-personal);
+  background: rgba(47, 110, 157, 0.14);
 }
 .agent-icon.is-shared {
-  color: #6fd3bd;
+  color: var(--portal-ready);
   background: rgba(34, 150, 128, 0.16);
-  border: 1px solid rgba(72, 190, 165, 0.28);
 }
-
 .agent-info {
   min-width: 0;
   display: flex;
@@ -478,7 +339,7 @@ h1 {
 }
 .agent-name {
   overflow-wrap: anywhere;
-  font-size: 0.98rem;
+  font-size: clamp(18px, 3vw, 21px);
   font-weight: 600;
   line-height: 1.35;
   color: var(--auriga-text);
@@ -487,33 +348,15 @@ h1 {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.55rem 0.85rem;
+  gap: 4px 16px;
+  color: var(--auriga-muted);
+  font-size: 14px;
 }
-.mode-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: var(--auriga-font-xs);
-  font-weight: 500;
-  line-height: 1.45;
-}
-.mode-badge.is-personal {
-  color: #8cc5eb;
-  background: rgba(47, 110, 157, 0.18);
-  border: 1px solid rgba(91, 147, 189, 0.28);
-}
-.mode-badge.is-shared {
-  color: #7cd8c4;
-  background: rgba(34, 150, 128, 0.16);
-  border: 1px solid rgba(72, 190, 165, 0.28);
-}
-
 .status {
   display: inline-flex;
   align-items: center;
   gap: 0.42rem;
-  font-size: var(--auriga-font-xs);
+  font-size: 14px;
   font-weight: 500;
   color: var(--auriga-muted);
 }
@@ -527,60 +370,23 @@ h1 {
   flex-shrink: 0;
 }
 .status.ready {
-  color: #5cd69a;
+  color: var(--portal-ready);
 }
 .status.ready::before {
-  background: #34c77b;
-  border-color: #34c77b;
-  box-shadow: 0 0 0 3px rgba(52, 199, 123, 0.18);
+  background: currentColor;
 }
-
-:global([data-theme='light']) .agent-icon.is-personal,
-:global([data-theme='light']) .mode-badge.is-personal {
-  color: #1e5b8a;
-  background: rgba(42, 101, 149, 0.1);
-  border-color: rgba(42, 101, 149, 0.22);
-}
-:global([data-theme='light']) .agent-icon.is-shared,
-:global([data-theme='light']) .mode-badge.is-shared {
-  color: #136b59;
-  background: rgba(19, 107, 89, 0.1);
-  border-color: rgba(19, 107, 89, 0.22);
-}
-:global([data-theme='light']) .status.ready {
-  color: #157a47;
-}
-:global([data-theme='light']) .status.ready::before {
-  background: #1ea362;
-  border-color: #1ea362;
-  box-shadow: 0 0 0 3px rgba(30, 163, 98, 0.16);
-}
-
 .open-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 84px;
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 10px;
-  font-weight: 580;
-  border: 1px solid rgba(147, 197, 253, 0.32);
-  background: linear-gradient(180deg, #3b82f6 0%, #2563eb 100%);
-  color: #f8fbff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 8px 20px -10px rgba(37, 99, 235, 0.65);
-  transition:
-    filter 0.16s ease,
-    box-shadow 0.16s ease,
-    transform 0.16s ease;
+  height: 42px;
+  padding: 0 19px;
+  border-radius: 8px;
+  border: none;
+  background: #2860d8;
+  color: white;
 }
-.open-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 10px 24px -10px rgba(59, 130, 246, 0.78);
+.open-btn:hover:not(:disabled),
+.open-btn:focus-visible {
+  background: #1e51c0;
+  color: white;
 }
 .open-btn:disabled {
   opacity: 0.72;
@@ -589,13 +395,6 @@ h1 {
   color: var(--auriga-muted);
   box-shadow: none;
 }
-.open-arrow {
-  transition: transform 0.16s ease;
-}
-.open-btn:hover:not(:disabled) .open-arrow {
-  transform: translateX(2px);
-}
-
 .row-alert {
   grid-column: 1 / -1;
   margin: 0.25rem 0 0;
@@ -607,18 +406,21 @@ h1 {
 }
 
 @media (max-width: 600px) {
-  .agent-header {
-    align-items: center;
-  }
   .agent-item {
     grid-template-columns: auto minmax(0, 1fr);
-    padding: 0.9rem;
+    padding: 20px;
   }
   .open-btn {
     grid-column: 1 / -1;
     width: 100%;
     min-height: 40px;
     margin-top: 0.25rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-row,
+  .refresh-icon.spinning {
+    animation: none;
   }
 }
 </style>

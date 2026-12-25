@@ -23,6 +23,7 @@ const (
 	CloudDshService_CheckAccess_FullMethodName                  = "/auriga.workspace.v1.CloudDshService/CheckAccess"
 	CloudDshService_SetAccess_FullMethodName                    = "/auriga.workspace.v1.CloudDshService/SetAccess"
 	CloudDshService_SetSharing_FullMethodName                   = "/auriga.workspace.v1.CloudDshService/SetSharing"
+	CloudDshService_RenameAgent_FullMethodName                  = "/auriga.workspace.v1.CloudDshService/RenameAgent"
 	CloudDshService_TaskIdentity_FullMethodName                 = "/auriga.workspace.v1.CloudDshService/TaskIdentity"
 	CloudDshService_ReadCloudNetworkConfig_FullMethodName       = "/auriga.workspace.v1.CloudDshService/ReadCloudNetworkConfig"
 	CloudDshService_RegisterCloudNetworkNode_FullMethodName     = "/auriga.workspace.v1.CloudDshService/RegisterCloudNetworkNode"
@@ -53,6 +54,8 @@ type CloudDshServiceClient interface {
 	// Same maintenance and step-up requirements as SetAccess. A separate RPC
 	// prevents an older server interpreting a sharing change as a revocation.
 	SetSharing(ctx context.Context, in *SetSharingRequest, opts ...grpc.CallOption) (*SetSharingResponse, error)
+	// Admin only. Display metadata is versioned independently of grants.
+	RenameAgent(ctx context.Context, in *RenameAgentRequest, opts ...grpc.CallOption) (*RenameAgentResponse, error)
 	// Portal only, for the exact active grant revision. No credential fallback
 	// on a stale grant, invalid session, invalid UAC binding or provider error.
 	TaskIdentity(ctx context.Context, in *TaskIdentityRequest, opts ...grpc.CallOption) (*TaskIdentityResponse, error)
@@ -120,6 +123,16 @@ func (c *cloudDshServiceClient) SetSharing(ctx context.Context, in *SetSharingRe
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SetSharingResponse)
 	err := c.cc.Invoke(ctx, CloudDshService_SetSharing_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *cloudDshServiceClient) RenameAgent(ctx context.Context, in *RenameAgentRequest, opts ...grpc.CallOption) (*RenameAgentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenameAgentResponse)
+	err := c.cc.Invoke(ctx, CloudDshService_RenameAgent_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +221,8 @@ type CloudDshServiceServer interface {
 	// Same maintenance and step-up requirements as SetAccess. A separate RPC
 	// prevents an older server interpreting a sharing change as a revocation.
 	SetSharing(context.Context, *SetSharingRequest) (*SetSharingResponse, error)
+	// Admin only. Display metadata is versioned independently of grants.
+	RenameAgent(context.Context, *RenameAgentRequest) (*RenameAgentResponse, error)
 	// Portal only, for the exact active grant revision. No credential fallback
 	// on a stale grant, invalid session, invalid UAC binding or provider error.
 	TaskIdentity(context.Context, *TaskIdentityRequest) (*TaskIdentityResponse, error)
@@ -252,6 +267,9 @@ func (UnimplementedCloudDshServiceServer) SetAccess(context.Context, *SetAccessR
 }
 func (UnimplementedCloudDshServiceServer) SetSharing(context.Context, *SetSharingRequest) (*SetSharingResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetSharing not implemented")
+}
+func (UnimplementedCloudDshServiceServer) RenameAgent(context.Context, *RenameAgentRequest) (*RenameAgentResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RenameAgent not implemented")
 }
 func (UnimplementedCloudDshServiceServer) TaskIdentity(context.Context, *TaskIdentityRequest) (*TaskIdentityResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method TaskIdentity not implemented")
@@ -360,6 +378,24 @@ func _CloudDshService_SetSharing_Handler(srv interface{}, ctx context.Context, d
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(CloudDshServiceServer).SetSharing(ctx, req.(*SetSharingRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CloudDshService_RenameAgent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenameAgentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CloudDshServiceServer).RenameAgent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CloudDshService_RenameAgent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CloudDshServiceServer).RenameAgent(ctx, req.(*RenameAgentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -494,6 +530,10 @@ var CloudDshService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetSharing",
 			Handler:    _CloudDshService_SetSharing_Handler,
+		},
+		{
+			MethodName: "RenameAgent",
+			Handler:    _CloudDshService_RenameAgent_Handler,
 		},
 		{
 			MethodName: "TaskIdentity",

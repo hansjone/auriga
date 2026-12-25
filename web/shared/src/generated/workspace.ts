@@ -39,6 +39,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/admin/agents/{instanceId}/name': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 修改云端 Agent 的显示名称
+     * @description 仅管理台。检查 Origin、CSRF 和名称版本，保留部署名称、授权与活动会话。
+     */
+    post: operations['renameCloudAgent'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/admin/agents/{instanceId}/access': {
     parameters: {
       query?: never;
@@ -248,6 +268,10 @@ export interface components {
     CloudAgent: {
       instanceId: components['schemas']['Uuid'];
       name: string;
+      /** @description 仅管理入口返回宿主登记名称。 */
+      deploymentName?: string;
+      /** @description 仅管理入口返回，独立于授权版本。 */
+      nameVersion?: components['schemas']['CloudVersion'];
       /** @enum {string} */
       mode: 'unpublished' | 'personal' | 'shared';
       /** @enum {string} */
@@ -544,6 +568,49 @@ export interface operations {
         content: {
           'application/json': components['schemas']['CloudAgentOpen'];
         };
+      };
+      400: components['responses']['BadRequest'];
+      401: components['responses']['Unauthenticated'];
+      403: components['responses']['Forbidden'];
+      404: components['responses']['NotFound'];
+      412: components['responses']['PreconditionFailed'];
+      /** @description 服务或目标客户端不可用 */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  renameCloudAgent: {
+    parameters: {
+      query?: never;
+      header: {
+        'X-Auriga-CSRF': components['parameters']['CloudCsrf'];
+      };
+      path: {
+        instanceId: components['parameters']['InstanceId'];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          name: string;
+          nameVersion: components['schemas']['CloudVersion'];
+        };
+      };
+    };
+    responses: {
+      /** @description 显示名称已保存 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       400: components['responses']['BadRequest'];
       401: components['responses']['Unauthenticated'];

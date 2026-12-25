@@ -68,6 +68,14 @@ public class IamGrpcCloudDsh extends CloudDshServiceGrpc.CloudDshServiceImplBase
 
   @Override
   @AuthenticatedOnly
+  public void renameAgent(
+      RenameAgentRequest request, StreamObserver<RenameAgentResponse> observer) {
+    observer.onNext(auth.rename(request, grants));
+    observer.onCompleted();
+  }
+
+  @Override
+  @AuthenticatedOnly
   public void setSharing(SetSharingRequest request, StreamObserver<SetSharingResponse> observer) {
     observer.onNext(
         SetSharingResponse.newBuilder().setGrant(auth.setSharing(request, grants)).build());

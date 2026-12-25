@@ -28,6 +28,8 @@ service CloudDshService {
   // Same maintenance and step-up requirements as SetAccess. A separate RPC
   // prevents an older server interpreting a sharing change as a revocation.
   rpc SetSharing(SetSharingRequest) returns (SetSharingResponse);
+  // Admin only. Display metadata is versioned independently of grants.
+  rpc RenameAgent(RenameAgentRequest) returns (RenameAgentResponse);
   // Portal only, for the exact active grant revision. No credential fallback
   // on a stale grant, invalid session, invalid UAC binding or provider error.
   rpc TaskIdentity(TaskIdentityRequest) returns (TaskIdentityResponse);
@@ -81,7 +83,18 @@ message CloudGrant {
   repeated string shared_member_ids = 5;
   // Admin only. Keeps the explicit roster while all active tenant members have access.
   bool all_users = 6;
+  string display_name = 7;
+  int64 name_revision = 8;
 }
+
+message RenameAgentRequest {
+  CloudActor actor = 1;
+  CloudTarget target = 2;
+  int64 expected_name_revision = 3;
+  string name = 4;
+}
+
+message RenameAgentResponse {}
 
 message ListAccessRequest {
   CloudActor actor = 1;

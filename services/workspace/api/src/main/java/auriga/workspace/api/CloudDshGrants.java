@@ -15,6 +15,8 @@ public interface CloudDshGrants {
 
   CloudGrant set(SetAccessRequest request);
 
+  RenameAgentResponse rename(RenameAgentRequest request);
+
   CloudGrant setSharing(SetSharingRequest request);
 
   /** Run only while this exact personal grant is held against revocation or reassignment. */

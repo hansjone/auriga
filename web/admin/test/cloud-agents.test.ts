@@ -19,6 +19,8 @@ const item = {
   status: 'ready',
   mode: 'personal',
   name: 'Lab',
+  deploymentName: 'ToolBox-Agent-01',
+  nameVersion: 'f'.repeat(64),
   memberId: member.id,
   imageId: 'sha256:' + 'b'.repeat(64),
   accessVersion: 'a'.repeat(64),
@@ -30,6 +32,8 @@ const other = {
   mode: 'unpublished',
   memberId: undefined,
   name: 'Writing',
+  deploymentName: undefined,
+  nameVersion: undefined,
 };
 const permission = 'workspace.agents.write';
 const base = '/api/workspace/v1/admin/agents';
@@ -65,7 +69,7 @@ afterEach(() => {
 });
 
 function backend(permissions = [permission, 'org.members.read']) {
-  const save = vi.fn<(body: unknown) => Response>(() =>
+  const save = vi.fn<(body: unknown) => Response | Promise<Response>>(() =>
     json({ accessVersion: 'c'.repeat(64) }),
   );
   const rows = vi.fn(() => json({ items: [item, other] }));
@@ -103,7 +107,7 @@ function backend(permissions = [permission, 'org.members.read']) {
           },
         ],
       });
-    if (/\/(access|sharing|members)$/.test(p) && init?.method === 'POST')
+    if (/\/(access|sharing|members|name)$/.test(p) && init?.method === 'POST')
       return save(JSON.parse(String(init?.body)));
     if (p === base + '/' + item.instanceId + '/open')
       return json({
@@ -156,6 +160,112 @@ async function confirm() {
   await flushPromises();
 }
 describe('cloud agent administration', () => {
+  it('keeps deployment details separate and renames with a dedicated revision and CSRF', async () => {
+    const { wrapper, rows, calls, save } = await render(undefined, [
+      permission,
+    ]);
+    expect(wrapper.findAll('[data-rename-agent]')).toHaveLength(1);
+    const details = wrapper.get('details');
+    expect(details.attributes('open')).toBeUndefined();
+    expect(details.text()).toContain(item.deploymentName);
+    expect(details.text()).toContain(item.instanceId);
+    expect(details.text()).toContain(item.imageId);
+    await wrapper.get('[data-rename-agent]').trigger('click');
+    await flushPromises();
+    const field = wrapper.get<HTMLInputElement>('#agent-display-name');
+    expect(field.element.value).toBe(item.name);
+    const submit = button('[data-save-agent-name]');
+    expect(submit.disabled).toBe(true);
+    for (const invalid of ['  ', '云'.repeat(65)]) {
+      await field.setValue(invalid);
+      expect(submit.disabled).toBe(true);
+      await wrapper.get('form').trigger('submit');
+      expect(save).not.toHaveBeenCalled();
+    }
+    const name = '𠀀'.repeat(64);
+    await field.setValue('  ' + name + '  ');
+    expect(submit.disabled).toBe(false);
+    rows.mockReturnValueOnce(
+      json({ items: [{ ...item, name, nameVersion: 'd'.repeat(64) }] }),
+    );
+    save.mockReturnValueOnce(new Response(null, { status: 204 }));
+    submit.click();
+    submit.click();
+    await flushPromises();
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      name,
+      nameVersion: item.nameVersion,
+    });
+    const post = calls().find(
+      ({ url }) => url.pathname === base + '/' + item.instanceId + '/name',
+    )!;
+    expect(post.init?.method).toBe('POST');
+    expect(new Headers(post.init?.headers).get('X-Auriga-CSRF')).toBe('test');
+    expect(wrapper.text()).toContain(name);
+    expect(wrapper.text()).toContain(item.deploymentName);
+    expect(wrapper.text()).toContain('显示名称已更新');
+    expect(wrapper.find('#agent-display-name').exists()).toBe(false);
+    wrapper.unmount();
+  });
+  it.each([
+    [412, 'The deployment or name changed'],
+    [403, 'Managing agents requires'],
+    [503, 'Could not verify the new name'],
+  ] as const)(
+    'clears stale rows on rename failure %i',
+    async (status, text) => {
+      const { wrapper, save } = await render(undefined, [permission], 'en');
+      await wrapper.get('[data-rename-agent]').trigger('click');
+      await flushPromises();
+      await wrapper.get('#agent-display-name').setValue('New name');
+      save.mockReturnValueOnce(problem('common.error', status));
+      button('[data-save-agent-name]').click();
+      await flushPromises();
+      expect(wrapper.text()).toContain(text);
+      expect(wrapper.text()).not.toContain('DO-NOT-RENDER');
+      expect(wrapper.find('[data-rename-agent]').exists()).toBe(false);
+      wrapper.unmount();
+    },
+  );
+  it('leaves a pending edit visible when the dialog close button is clicked', async () => {
+    const { wrapper, save } = await render();
+    let fail!: (value: Response) => void;
+    save.mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        fail = resolve;
+      }),
+    );
+    await wrapper.get('[data-rename-agent]').trigger('click');
+    await flushPromises();
+    const field = wrapper.get<HTMLInputElement>('#agent-display-name');
+    await field.setValue('Draft');
+    button('[data-save-agent-name]').click();
+    await flushPromises();
+    expect(save).toHaveBeenCalledTimes(1);
+    button('.admin-dialog .el-dialog__headerbtn').click();
+    await flushPromises();
+    fail(problem('common.invalid', 400));
+    await flushPromises();
+    expect(field.isVisible()).toBe(true);
+    expect(field.element.value).toBe('Draft');
+    expect(wrapper.get('.admin-dialog [role="alert"]').text()).toContain(
+      '有效名称',
+    );
+    expect(button('[data-save-agent-name]').disabled).toBe(false);
+    wrapper.unmount();
+  });
+  it('does not claim success when the saved display name cannot be read back', async () => {
+    const { wrapper, save } = await render();
+    await wrapper.get('[data-rename-agent]').trigger('click');
+    await flushPromises();
+    await wrapper.get('#agent-display-name').setValue('New name');
+    save.mockReturnValueOnce(new Response(null, { status: 204 }));
+    button('[data-save-agent-name]').click();
+    await flushPromises();
+    expect(wrapper.text()).toContain('未能核实新名称');
+    expect(wrapper.text()).not.toContain('显示名称已更新');
+    wrapper.unmount();
+  });
   it('requires a fresh explicit confirmation and offers the empty member list after enabling', async () => {
     const { wrapper, rows, save, local, calls } = await render();
     const unassigned = { ...item, mode: 'unpublished', memberId: undefined };
