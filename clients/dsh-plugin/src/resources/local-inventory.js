@@ -1,5 +1,11 @@
 export const inventoryTtl = 7000;
 
+// Keep authority and paths private to the scan that produced the public row.
+/** @type {WeakMap<object,any>} */
+const pluginEvidence = new WeakMap();
+/** @param {object} item */
+export const inventoryPluginEvidence = (item) => pluginEvidence.get(item);
+
 /** @param {Awaited<ReturnType<typeof localInventory>>} snapshot */
 export function inventoryComplete(snapshot) {
   return (
@@ -78,7 +84,18 @@ export async function localInventory(options) {
     if (!Array.isArray(rows)) throw new Error('invalid inventory');
     for (const row of rows) {
       if (typeof row?.name !== 'string') throw new Error('invalid inventory');
-      localResources.push(project(row, 'plugin'));
+      const item = project(row, 'plugin');
+      const actual = plugins.value.lookup?.(row.name, true);
+      if (
+        actual?.owned &&
+        actual.source &&
+        actual.sourceId &&
+        !actual.development
+      ) {
+        item.nativeSourceId = actual.sourceId;
+        pluginEvidence.set(item, actual);
+      }
+      localResources.push(item);
     }
     availability.plugins = 'available';
     if (unknown?.length) unknownPlugins = unknown;

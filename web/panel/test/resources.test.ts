@@ -1685,6 +1685,61 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  'binds a market receipt only to its current host source (%s)',
+  async (same) => {
+    const f = fixture('plugin');
+    const name = '@example/npm-original';
+    const nativeResourceId = 'plugin:' + name;
+    let source = (same ? 'a' : 'b').repeat(64);
+    const w = await render(
+      'plugin',
+      async (path, init) => {
+        if (path === 'catalog/installations')
+          return json({
+            identity: desktopOwner,
+            items: [
+              { ...f.row, nativeResourceId, nativeSourceId: 'a'.repeat(64) },
+            ],
+            localInventory: availableInventory,
+            localResources: [
+              {
+                id: nativeResourceId,
+                name,
+                kind: 'plugin',
+                state: 'installed',
+                enabled: true,
+                version: '1.0.0',
+                nativeSourceId: source,
+              },
+            ],
+          });
+        return f.fetch(path, init);
+      },
+      {
+        catalogSession: { ownerId: desktopOwner.ownerId },
+        nativePluginManager: {
+          inspect: async () => null,
+          setBundleEnabled: vi.fn(),
+          setPluginEnabled: vi.fn(),
+          removeBundle: vi.fn(),
+        },
+      },
+    );
+    await click(w, 'My resources');
+    await click(w, 'Plugins');
+    expect(w.findAll('.cards .resource-card')).toHaveLength(same ? 1 : 2);
+    await click(w, 'Uninstall');
+    expect(w.text()).toContain('Confirm uninstall');
+    source = 'c'.repeat(64);
+    await click(w, 'Refresh');
+    expect(w.text()).not.toContain('Confirm uninstall');
+    expect(
+      w.findAll('button').filter((b) => b.text() === 'Uninstall'),
+    ).toHaveLength(1);
+  },
+);
+
 it('publishes independent local inventory while market and cloud ledger both hang', async () => {
   const w = await render(
     'plugin',

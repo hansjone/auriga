@@ -33,7 +33,7 @@ import {
   marketTarballSource,
   sameMarketTarballSource,
 } from './host.js';
-import { inventoryTtl } from './local-inventory.js';
+import { inventoryPluginEvidence, inventoryTtl } from './local-inventory.js';
 import {
   higherPluginVersion,
   marketPluginName,
@@ -1890,8 +1890,51 @@ export function catalogService(options) {
     },
     /** Merge only at the UI boundary. The platform owns selections and CAS
      * revisions, including explicit removals, failures and outstanding work.
-     * @param {any[]} items */
-    panelInstallations(items) {
+     * @param {any[]} items
+     * @param {any[]} [localResources] */
+    panelInstallations(items, localResources = []) {
+      // The async observation can be missing, stale, or based only on a manifest
+      // name. Bind the panel to this scan without awaiting a version RPC.
+      const pluginsByName = new Map(
+        localResources
+          .filter((item) => inventoryPluginEvidence(item))
+          .map((item) => [item.name, inventoryPluginEvidence(item)]),
+      );
+      items = items.map((row) => {
+        const id = row.resource.identity;
+        if (id.kind !== 'plugin') return row;
+        const projected = { ...row };
+        delete projected.nativeResourceId;
+        delete projected.nativeSourceId;
+        if (!options.home || !pluginsByName.size) return projected;
+        try {
+          const release = currentPluginOutcome(
+            readPluginReleaseReceipt(receiptOptions(id.packageId)),
+            row,
+          );
+          if (
+            !release ||
+            release.origin !== options.runtime.config.platformOrigin ||
+            release.version !== id.version
+          )
+            return projected;
+          const actual = pluginsByName.get(release.name);
+          if (matchesPluginRelease(release, actual)) {
+            projected.nativeResourceId = 'plugin:' + release.name;
+            projected.nativeSourceId = actual.sourceId;
+            projected.pluginObservation = {
+              state: 'installed',
+              installed: true,
+              enabled: actual.enabled,
+              active: actual.active,
+              version: actual.version,
+            };
+          }
+        } catch {
+          // An unreadable receipt cannot associate a native bundle with a selection.
+        }
+        return projected;
+      });
       if (!desktop?.installedSkills) return items;
       api.check();
       let local;
