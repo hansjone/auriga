@@ -535,11 +535,14 @@ public final class DesktopAssignments {
             var item = entry.getValue();
             // Older platforms understand skipped and leave new columns untouched.
             // Bind extra observations to their run so rollback writes cannot revive them.
-            var local = item.has("enabled")
-                ? JSON.createObjectNode().put("runId", run.toString())
-                    .put("status", item.path("status").asString())
-                    .put("enabled", item.path("enabled").asBoolean()).toString()
-                : null;
+            var local =
+                item.has("enabled")
+                    ? JSON.createObjectNode()
+                        .put("runId", run.toString())
+                        .put("status", item.path("status").asString())
+                        .put("enabled", item.path("enabled").asBoolean())
+                        .toString()
+                    : null;
             db.update(
                 """
             INSERT INTO resource.catalog_desktop_result AS prev(tenant_id,owner_id,client_id,package_id,run_id,status,version,local_result,reported_at)
