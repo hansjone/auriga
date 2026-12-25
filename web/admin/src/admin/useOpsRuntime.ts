@@ -123,3 +123,9 @@ export function useOpsRuntime<V>(
     confirm,
   };
 }
+
+// Mirror OpsRuntimeService.requireWorker only as a hint. The server decides whether to accept a request.
+export function staleReport(reportedAt: string, now = Date.now()) {
+  const age = now - Date.parse(reportedAt);
+  return !Number.isFinite(age) || age > 180000 || age < -30000;
+}

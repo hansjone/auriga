@@ -23,9 +23,8 @@ export const catalogMessages = {
     nameUnavailable: '同名资源已存在但你无权查看，请换名或联系管理员。',
     pluginIntro:
       '插件是供 DSH 使用的 npm 插件包（.tgz）。上传后由两名非作者审核，其中至少一名负责安全审核。',
-    skillIntro:
-      '技能是包含 SKILL.md 的文件夹，用文字说明 DSH 应如何完成任务。工具暂未开放。',
-    toolIntro: '工具暂未开放。插件和技能可从各自目录上传。',
+    skillIntro: '技能是包含 SKILL.md 的文件夹，用文字说明 DSH 应如何完成任务。',
+    toolsRedirect: '工具入口已移除，已转到插件目录。技能请到技能目录管理。',
     workflowIntro: '上传 → 审核 → 发布 → 分发（必装 / 默认装 / 可选装）。',
     directoryIntro: '在这里上传新资源或更新已有资源，确认内容与权限后送审。',
     reviewIntro:
@@ -344,7 +343,6 @@ export const catalogMessages = {
     kind: '资源类型',
     plugin: '插件',
     skill: '技能',
-    tool: '工具（后续开放）',
     directory: '目录',
     review: '审核',
     published: '已发布',
@@ -500,9 +498,9 @@ export const catalogMessages = {
     pluginIntro:
       'Plugins are DSH npm packages (.tgz). They require two non-author reviewers, including a security reviewer.',
     skillIntro:
-      'Skills are folders containing SKILL.md that describe how DSH should perform a task. Tools are not available yet.',
-    toolIntro:
-      'Tools are not available yet. Upload plugins and skills from their catalogs.',
+      'Skills are folders containing SKILL.md that describe how DSH should perform a task.',
+    toolsRedirect:
+      'The Tools page has been removed. You are in the plugin catalog. Manage skills in the skill catalog.',
     workflowIntro:
       'Upload ? Review ? Publish ? Distribute (required / default / optional).',
     directoryIntro:
@@ -855,7 +853,6 @@ export const catalogMessages = {
     kind: 'Resource kind',
     plugin: 'Plugins',
     skill: 'Skills',
-    tool: 'Tools (coming later)',
     directory: 'Catalog',
     review: 'Review',
     published: 'Published',

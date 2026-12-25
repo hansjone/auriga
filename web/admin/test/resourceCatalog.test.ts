@@ -19,7 +19,6 @@ import * as uploadHelpers from '../src/admin/resourceUploadParser';
 import * as stepUp from '../src/admin/stepUp';
 import Catalog from '../src/views/resources/ResourceCatalogView.vue';
 import Workbench from '../src/views/resources/ResourceReviewWorkbenchView.vue';
-import Unavailable from '../src/views/WorkflowUnavailableView.vue';
 
 const v: CatalogVersion = {
   id: 'v1',
@@ -892,25 +891,6 @@ it('reads reviewer evidence through the admin endpoint when member version reads
   expect(view.find('[data-testid="catalog-approve"]').exists()).toBe(true);
   expect(api.version).not.toHaveBeenCalled();
 });
-it.each(['zh-CN', 'en'] as const)(
-  'explains unavailable tools without losing existing navigation translations (%s)',
-  async (locale) => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/resources/tools', component: Unavailable }],
-    });
-    await router.push('/resources/tools');
-    const view = mount(Unavailable, {
-      global: { plugins: [router, createAurigaI18n(locale)] },
-    });
-    views.push(view);
-    expect(view.text()).toContain(
-      locale === 'en' ? 'Tools are not available yet' : '工具暂未开放',
-    );
-    expect(view.text()).not.toContain('navNotOpen');
-    expect(view.text()).not.toContain('resourceTools');
-  },
-);
 
 it('combines submitter and status across review cursors, pages matches and resets', async () => {
   const view = setup();

@@ -12,14 +12,12 @@ const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
 const kindTabs = [
   { path: '/resources/plugins', key: 'plugin' as const },
   { path: '/resources/skills', key: 'skill' as const },
-  { path: '/resources/tools', key: 'tool' as const },
   { path: '/resources/taxonomy', key: 'taxonomy' as const },
   { path: '/resources/install-requests', key: 'installRequests' as const },
 ];
 
 function kindCurrent(path: string) {
   const current = typeof route?.path === 'string' ? route.path : '';
-  if (path === '/resources/tools') return current === path;
   return current === path || current.startsWith(path + '/');
 }
 </script>
@@ -30,6 +28,13 @@ function kindCurrent(path: string) {
       :title="t('resourceModuleTitle')"
       :subtitle="t('resourceModuleSubtitle')"
     />
+    <p
+      v-if="route?.redirectedFrom?.path === '/resources/tools'"
+      role="status"
+      class="resource-notice"
+    >
+      {{ t('toolsRedirect') }}
+    </p>
     <nav class="org-module__tabs" :aria-label="t('resourceModuleTitle')">
       <RouterLink
         v-for="tab in kindTabs"

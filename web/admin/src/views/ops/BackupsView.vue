@@ -8,11 +8,25 @@ import {
   ElTableColumn,
 } from 'element-plus';
 import { opsRuntimeApi } from '../../admin/opsRuntimeApi';
-import { useOpsRuntime } from '../../admin/useOpsRuntime';
+import { useOpsRuntime, staleReport } from '../../admin/useOpsRuntime';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import { useAdminI18n } from '../../admin/messages';
 import '../../admin/management.css';
 const { t } = useAdminI18n();
+function backupStatus(status: string) {
+  switch (status) {
+    case 'queued':
+      return t('opsBackupQueued');
+    case 'running':
+      return t('opsBackupRunning');
+    case 'succeeded':
+      return t('opsBackupSucceeded');
+    case 'failed':
+      return t('opsBackupFailed');
+    default:
+      return status;
+  }
+}
 const {
   value,
   permissions,
@@ -130,9 +144,19 @@ onMounted(load);
       <p class="muted">
         {{ t('opsRetentionFloor', { count: Number(minimumSuccesses) || 1 }) }}
       </p>
-      <p>
-        {{ t('lastUpdated') }}: {{ value.worker?.reportedAt || t('unknown') }}
+      <p v-if="!value.worker?.reportedAt" role="status">
+        {{ t('opsWorkerMissing') }}
       </p>
+      <template v-else
+        ><p>{{ t('lastUpdated') }}: {{ value.worker.reportedAt }}</p>
+        <p
+          v-if="staleReport(value.worker.reportedAt)"
+          role="status"
+          class="error"
+        >
+          {{ t('opsReportOld') }}
+        </p></template
+      >
       <ElCheckbox
         v-model="enabled"
         :disabled="
@@ -231,13 +255,15 @@ onMounted(load);
         ><ElTableColumn
           prop="createdAt"
           :label="t('opsCreated')"
-        /><ElTableColumn prop="status" :label="t('status')" /><ElTableColumn
-          prop="sizeBytes"
-          :label="t('opsBytes')"
-        /><ElTableColumn prop="sha256" label="SHA-256" /><ElTableColumn
-          prop="reason"
-          :label="t('reasons')"
-        /><ElTableColumn :label="t('backupDownload')"
+        /><ElTableColumn prop="status" :label="t('status')"
+          ><template #default="{ row }">{{
+            backupStatus(row.status)
+          }}</template></ElTableColumn
+        ><ElTableColumn prop="sizeBytes" :label="t('opsBytes')" /><ElTableColumn
+          prop="sha256"
+          label="SHA-256"
+        /><ElTableColumn prop="reason" :label="t('reasons')" /><ElTableColumn
+          :label="t('backupDownload')"
           ><template #default="{ row }"
             ><ElButton
               v-if="row.status === 'succeeded' && !row.deleteRequestedAt"

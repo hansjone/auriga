@@ -12,7 +12,6 @@ export const navigation = [
     children: [
       ['/resources/plugins', 'resourcePlugins'],
       ['/resources/skills', 'resourceSkills'],
-      ['/resources/tools', 'resourceTools'],
       ['/resources/taxonomy', 'resourceTaxonomy'],
       ['/resources/install-requests', 'installRequests'],
     ],

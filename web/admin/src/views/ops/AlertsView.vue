@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router';
 import { computed, onMounted, ref, watch } from 'vue';
 import { opsApi, type OpsAlert, type OpsDelivery } from '../../admin/opsApi';
 import { useOpsI18n } from '../../admin/opsMessages';
@@ -67,6 +68,11 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
   <section class="management ops-page">
     <header class="head">
       <h1>{{ t('alerts') }}</h1>
+      <RouterLink
+        v-if="ui.can('ops.notifications.read')"
+        to="/ops/notifications"
+        >{{ t('notifications') }}</RouterLink
+      >
       <button :disabled="loading || busy" @click="load">
         {{ t('refresh') }}
       </button>
@@ -171,7 +177,7 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
             <th>{{ t('name') }}</th>
             <th>{{ t('status') }}</th>
             <th>{{ t('attempts') }}</th>
-            <th>{{ t('last') }}</th>
+            <th>{{ t('deliveryTime') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -179,12 +185,19 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
             <td>{{ delivery.channelName || delivery.channelId }}</td>
             <td>
               {{ t(delivery.status) }}
-              <span v-if="delivery.error">{{ t('failed') }}</span>
+              <div v-if="delivery.error === 'ops.delivery_failed'">
+                {{ t('deliveryFailure') }}
+              </div>
             </td>
             <td>{{ delivery.attempts }}</td>
             <td>
               {{
-                date(delivery.delivered_at || delivery.next_attempt_at || null)
+                date(
+                  delivery.delivered_at ||
+                    (delivery.status === 'pending'
+                      ? (delivery.next_attempt_at ?? null)
+                      : null),
+                )
               }}
             </td>
           </tr>

@@ -63,12 +63,6 @@ export const resourceZh = {
   marketDirectory: '资源目录',
   marketLoadFailed: '加载失败，请刷新重试。',
   marketScope: '仅显示当前可见范围内的共享插件版本，不含私人包。',
-  marketReviewMissing:
-    '审核证据与审核操作尚未接入，当前仅可查看待审版本元数据。',
-  marketPublishMissing: '签名、发布、下架、紧急撤销及等级管理尚未接入。',
-  marketDistributionMissing:
-    '分发策略与节点回报尚未接入，暂无可核实的分发结果。',
-  marketEvidenceMissing: '版本变更、归档文件清单、权限声明与审核记录尚未接入。',
   marketPackage: '资源编号',
   marketVersion: '版本',
   marketCreated: '创建时间',
@@ -91,9 +85,6 @@ export const resourceZh = {
   resourceReview: '审核队列',
   resourcePublished: '已发布资源',
   resourceDistribution: '分发策略',
-  resourceTools: '工具托管',
-  resourceBoundary:
-    '当前可管理包元数据和查询已有版本。上传、审核、发布、下架和分发尚未开放；创建包不代表资源已上架。',
   resourceScope:
     '仅列出当前账号获授权的资源；管理员不自动获得全部私有资源的读取权。',
   resourceSearch: '搜索当前页名称或所有者 ID',
@@ -112,9 +103,6 @@ export const resourceZh = {
   resourceVersions: '版本历史',
   resourceVersion: '固定版本详情',
   resourceVersionLabel: '资源版本',
-  resourceNoVersions: '暂无可读取的版本；上传与发布尚未开放。',
-  resourceVersionBoundary:
-    '版本状态来自服务端。变更说明、文件清单、权限声明和审核记录尚无可用查询接口；未提供不等于已通过核验。',
   resourceNoVersion: '选择一个服务端返回的固定版本查看详情。',
   resourceDigest: '内容摘要',
   resourceSize: '归档大小（字节）',
@@ -198,19 +186,13 @@ export const resourceZh = {
   navUsage: '用量',
   navKeys: '模型 API Key',
   navCredentials: '插件接入凭据',
-  navEntries: '访问入口',
+  navEntries: '访问地址',
   navEgress: '出网策略',
   navAlerts: '告警与异常',
-  navServiceStatus: '服务状态',
-  navBackups: '备份与恢复',
-  navNotifications: '通知公告',
-  navNotOpen: '此流程尚未开放',
+  navServiceStatus: '运行镜像',
+  navBackups: '数据库备份',
+  navNotifications: '告警通知',
   navMissing: '页面不存在',
-  navNotOpenDetail:
-    '此入口保留原型要求的业务位置，尚未接通可操作的后端流程，不显示示例统计或模拟成功。',
-  navModelsDetail:
-    '中转站配置、Auto 与外部模型凭据仍需各自正式能力接线；当前入口不发起模型调用或签发凭据。',
-  navOverviewDetail: '从概览查看当前状态。',
 };
 export const resourceEn = {
   marketRecoverDraft: 'Continue an existing draft (package and version IDs)',
@@ -283,14 +265,6 @@ export const resourceEn = {
   marketLoadFailed: 'Loading failed. Refresh to retry.',
   marketScope:
     'Shared plugin versions within your current visibility only; private packages excluded.',
-  marketReviewMissing:
-    'Review evidence and decisions are not connected. Pending version metadata is read-only.',
-  marketPublishMissing:
-    'Signing, publication, withdrawal, emergency revocation and level administration are not connected.',
-  marketDistributionMissing:
-    'Distribution policies and node observations are not connected. No verified results are available.',
-  marketEvidenceMissing:
-    'Version changes, archive files, permissions and review history are not connected.',
   marketPackage: 'Package ID',
   marketVersion: 'Version',
   marketCreated: 'Created',
@@ -313,9 +287,6 @@ export const resourceEn = {
   resourceReview: 'Review queue',
   resourcePublished: 'Published resources',
   resourceDistribution: 'Distribution',
-  resourceTools: 'Tool hosting',
-  resourceBoundary:
-    'Package metadata and existing versions are available. Upload, review, publication, withdrawal and distribution are not open. Creating a package does not publish a resource.',
   resourceScope:
     'Only resources authorized for this account are listed. Administrators do not automatically receive access to every private package.',
   resourceSearch: 'Search names or owner IDs on this page',
@@ -336,10 +307,6 @@ export const resourceEn = {
   resourceVersions: 'Version history',
   resourceVersion: 'Fixed version detail',
   resourceVersionLabel: 'Resource version',
-  resourceNoVersions:
-    'No readable versions. Upload and publication are not open.',
-  resourceVersionBoundary:
-    'Version states come from the server. Change notes, file lists, permission declarations and review records do not yet have available read endpoints. Missing data does not mean verification passed.',
   resourceNoVersion: 'Select a server-returned fixed version to inspect.',
   resourceDigest: 'Content digest',
   resourceSize: 'Archive size (bytes)',
@@ -426,17 +393,11 @@ export const resourceEn = {
   navUsage: 'Usage',
   navKeys: 'Model API keys',
   navCredentials: 'Plugin access credentials',
-  navEntries: 'Access entries',
+  navEntries: 'Access addresses',
   navEgress: 'Egress policy',
   navAlerts: 'Alerts & errors',
-  navServiceStatus: 'Service status',
-  navBackups: 'Backup & recovery',
-  navNotifications: 'Announcements',
-  navNotOpen: 'This workflow is not open yet',
+  navServiceStatus: 'Running images',
+  navBackups: 'Database backups',
+  navNotifications: 'Alert notifications',
   navMissing: 'Page not found',
-  navNotOpenDetail:
-    'This entry preserves the workflow in the design. No operational backend is connected; no sample statistics or simulated success are displayed.',
-  navModelsDetail:
-    'Relay configuration, Auto and external model keys require their own production integrations. This entry makes no model calls and issues no keys.',
-  navOverviewDetail: 'Check the overview for current status.',
 };

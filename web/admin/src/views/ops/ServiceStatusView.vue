@@ -4,7 +4,7 @@ import { isApiError } from '@auriga/shared';
 import { ElButton, ElTable, ElTableColumn } from 'element-plus';
 import { useAdminI18n } from '../../admin/messages';
 import { opsRuntimeApi } from '../../admin/opsRuntimeApi';
-import { useOpsRuntime } from '../../admin/useOpsRuntime';
+import { useOpsRuntime, staleReport } from '../../admin/useOpsRuntime';
 import '../../admin/management.css';
 const { t } = useAdminI18n();
 async function readStatus() {
@@ -38,6 +38,7 @@ onMounted(() => void loadOps());
       <p v-if="opsError" role="alert" class="error">
         {{ opsError }}
       </p>
+      <p class="muted">{{ t('opsSnapshot') }}</p>
       <p v-if="opsBusy" role="status">{{ t('loading') }}</p>
       <p v-else-if="deployment === null" role="status">
         {{ t('opsReportUnavailable') }}
@@ -52,6 +53,16 @@ onMounted(() => void loadOps());
         <p>
           {{ t('lastUpdated') }}:
           {{ deployment.inventory?.reportedAt || t('unknown') }}
+        </p>
+        <p
+          v-if="
+            deployment.inventory?.reportedAt &&
+            staleReport(deployment.inventory.reportedAt)
+          "
+          role="status"
+          class="error"
+        >
+          {{ t('opsReportOld') }}
         </p>
         <ElTable
           :data="deployment.inventory?.items || []"

@@ -83,11 +83,11 @@ describe('ops pages', () => {
           id: 'd',
           channelId: 'c',
           channelName: 'primary',
-          status: 'sent',
-          attempts: 1,
-          error: null,
-          delivered_at: '2026-11-11T00:00:00Z',
-          next_attempt_at: null,
+          status: 'failed',
+          attempts: 5,
+          error: 'ops.delivery_failed',
+          delivered_at: null,
+          next_attempt_at: '2099-11-11T00:00:00Z',
         },
       ],
     });
@@ -95,6 +95,8 @@ describe('ops pages', () => {
     await flushPromises();
     expect(delivery).toHaveBeenCalledWith('a', expect.any(AbortSignal));
     expect(w.text()).toContain('primary');
+    expect(w.text()).toContain('Webhook 投递失败');
+    expect(w.text()).not.toContain('2099');
 
     expect(
       w
@@ -127,7 +129,8 @@ describe('ops pages', () => {
     await w.get('input[name="bearer"]').setValue('secret');
     await w.get('form button[type="button"]').trigger('click');
     expect(w.find('input[name="bearer"]').exists()).toBe(false);
-    expect(w.text()).toContain('邮件尚未接入');
+    expect(w.text()).not.toContain('邮件尚未接入');
+    expect(w.get('h1').text()).toBe('告警通知');
     w.unmount();
   });
   it('fails closed with a clear missing-key message', async () => {

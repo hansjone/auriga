@@ -1,4 +1,11 @@
 export const runtimeZh = {
+  opsWorkerMissing: '未收到执行器上报，请联系运维确认已启用备份执行器。',
+  opsReportOld:
+    '上报时间与浏览器时间相差过大。请刷新并检查上报配置和系统时钟。',
+  opsBackupQueued: '排队中',
+  opsBackupRunning: '执行中',
+  opsBackupFailed: '失败',
+  opsBackupSucceeded: '成功',
   opsMinimumSuccesses: '保底成功备份（份）',
   opsRetentionFloor:
     '自动清理至少保留最近 {count} 份成功备份；显式手动删除不受此保底限制。',
@@ -16,8 +23,9 @@ export const runtimeZh = {
   opsAudit: '下载与删除审计',
   opsStorageAlert: '备份存储告警，请检查磁盘与保留清理结果。',
 
-  opsActualImages: '实际运行镜像',
-  opsReportUnavailable: '此站点尚未提供服务状态。可联系运维检查状态上报配置。',
+  opsActualImages: '最近上报的镜像清单',
+  opsSnapshot: '来自部署端的上报快照，未检测服务当前是否可用。',
+  opsReportUnavailable: '此站点未提供镜像清单，请联系运维检查上报配置。',
   opsReportEmpty: '尚未收到运行镜像清单。',
   opsImageId: '实际镜像摘要',
   opsSetup: '长任务执行中请等待回执后刷新；首次使用须由运维启用执行器。',
@@ -35,22 +43,28 @@ export const runtimeZh = {
   opsBackupConfirm: '确认触发 PG 备份？备份将消耗数据库和磁盘资源。',
   opsDownloadConfirm:
     '确认下载数据库归档？需近期验证，授权仅限本会话一次使用、60 秒有效。',
-  opsServiceStatus: '服务状态',
-  opsBackups: '备份与恢复',
+  opsServiceStatus: '运行镜像',
+  opsBackups: '数据库备份',
   runtimeImages: '镜像',
-  backupMissing:
-    'PG 备份计划、执行器与结果存储尚未接入，暂不能手动触发或下载备份。',
   backupScope: '备份范围',
   backupScopeText:
     '归档包含已配置的 auriga、bifrost 数据库和无口令角色定义，实际范围见结果表。Agent 数据目录、资源包和部署密钥需要单独备份。恢复角色口令需要使用原密钥。',
-  backupRestore: '恢复前检查',
+  backupRestore: '数据库恢复指引',
   backupRestoreText:
-    '请运维先确认目标库和维护窗口，备份当前数据后，在隔离的空库中用 pg_restore 验证归档、角色和扩展。按部署流程恢复后，检查数据库版本、登录、资源与 Agent 状态。此页仅提供指引。',
+    '由运维核对归档校验值和备份范围，在隔离环境准备角色、扩展和空库，用 pg_restore 逐库试恢复。演练通过后再安排维护窗口，备份当前数据，按部署流程恢复并检查版本、登录、资源和 Agent 状态。本页不执行恢复。',
   backupDownload: '下载与保存',
   backupDownloadText:
     '由浏览器下载管理器流式保存，请查看浏览器下载结果并刷新审计。校验 SHA-256 后离线加密保存；恢复能力须经隔离演练验证。',
 };
 export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
+  opsWorkerMissing:
+    'No worker report received. Ask your operator to check that the backup worker is enabled.',
+  opsReportOld:
+    'The report timestamp differs from the browser clock. Refresh and check reporting and system clocks.',
+  opsBackupQueued: 'Queued',
+  opsBackupRunning: 'Running',
+  opsBackupFailed: 'Failed',
+  opsBackupSucceeded: 'Succeeded',
   opsMinimumSuccesses: 'Minimum successful backups',
   opsRetentionFloor:
     'Automatic cleanup keeps at least the latest {count} successful backups. Explicit manual deletion can remove it.',
@@ -70,9 +84,11 @@ export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
   opsAudit: 'Download and deletion audit',
   opsStorageAlert:
     'Backup storage alert. Check disk space and retention cleanup.',
-  opsActualImages: 'Running images',
+  opsActualImages: 'Last reported image inventory',
+  opsSnapshot:
+    'Snapshot from the deployment reporter. Live service availability has not been tested.',
   opsReportUnavailable:
-    'Service status is unavailable on this site. Ask the operator to check reporting settings.',
+    'Image inventory is unavailable on this site. Ask the operator to check reporting settings.',
   opsReportEmpty: 'No running image inventory has been reported yet.',
   opsImageId: 'Actual image digest',
   opsSetup:
@@ -93,17 +109,15 @@ export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
   opsDownloadConfirm:
     'Download the database archive? Recent verification is required. The grant is single-use, bound to this session, and expires in 60 seconds.',
 
-  opsServiceStatus: 'Service status',
-  opsBackups: 'Backup and restore',
+  opsServiceStatus: 'Running images',
+  opsBackups: 'Database backups',
   runtimeImages: 'Image',
-  backupMissing:
-    'PG backup schedules, execution and result storage are not connected. Manual backup and download are unavailable.',
   backupScope: 'Backup scope',
   backupScopeText:
     'Archives include configured auriga and bifrost databases and roles without passwords. Check the coverage column. Agent data directories, resource archives and deployment keys require separate backups.',
-  backupRestore: 'Before restoring',
+  backupRestore: 'Database recovery guide',
   backupRestoreText:
-    'Confirm the database and maintenance window, then back up current data. Validate with pg_restore in an isolated empty database. Follow the restore procedure and verify the schema version, login, resources and agents. This page provides guidance only.',
+    'Have an operator verify the checksum and coverage. Prepare roles, extensions and empty databases in isolation. Rehearse each restore with pg_restore. After validation, schedule downtime, back up current data, follow the deployment recovery procedure and verify version, login, resources and agents. This page does not perform restores.',
   backupDownload: 'Download and retention',
   backupDownloadText:
     'Obtain the archive and checksum from controlled deployment backup storage, verify and retain offline. A backup inventory and successful restore validation are required to establish recoverability.',
