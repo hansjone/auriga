@@ -3,7 +3,8 @@ import { orgApi } from '../../api';
 import { adminApi } from '../api';
 import { auditApi, type AuditEvent } from '../auditApi';
 import { devicesApi, type AdminDevice } from '../devicesApi';
-import { orgAdminApi, type Invitation } from '../orgApi';
+import { installApi, installPermission } from '../resourceInstallApi';
+import { orgAdminApi } from '../orgApi';
 import { readAllPages } from '../pagination';
 import { relayApi, type RelayPool, type RelayProvider } from '../relayApi';
 import { resourceCatalogApi } from '../resourceCatalogApi';
@@ -44,25 +45,22 @@ export type RuntimeRow = {
   path: string;
   total?: number;
   buckets?: StatusBucket[];
-  unavailable?: boolean;
   error?: LoadError;
   loading?: boolean;
 };
 
 export type TodoItem = {
   key: string;
-  count: number;
+  count?: number;
   path: string;
-  tone: 'neutral' | 'warn' | 'bad';
+  error?: LoadError;
 };
 
 export type ResourceRow = {
   key: string;
   path: string;
-  total?: number;
-  published?: number;
-  pending?: number;
-  unavailable?: boolean;
+  total: MetricSnapshot<number>;
+  published: MetricSnapshot<number>;
 };
 
 export type UsageSnapshot = {
@@ -78,6 +76,7 @@ export type UsageSnapshot = {
 export type OverviewData = {
   updatedAt?: string;
   members: MetricSnapshot<CountMetric>;
+  invitations: MetricSnapshot<number>;
   models: MetricSnapshot<ModelsMetric>;
   devices: MetricSnapshot<CountMetric>;
   todos: MetricSnapshot<TodoItem[]>;
@@ -175,154 +174,100 @@ async function loadModels(
   }
 }
 
-async function loadDevices(
-  signal: AbortSignal,
-): Promise<MetricSnapshot<CountMetric>> {
+async function loadDevices(signal: AbortSignal): Promise<CountMetric> {
+  signal.throwIfAborted();
+  // Match the unfiltered network table, including retained records.
+  const { items } = await devicesApi.list('', '', true);
+  signal.throwIfAborted();
+  return {
+    total: items.length,
+    buckets: countBy(items, (d: AdminDevice) => d.endpointType ?? 'field'),
+  };
+}
+
+async function snapshot<T>(read: () => Promise<T>): Promise<MetricSnapshot<T>> {
   try {
-    signal.throwIfAborted();
-    const { items } = await devicesApi.list();
-    signal.throwIfAborted();
-    const active = (items as AdminDevice[]).filter(
-      (d) => d.status !== 'revoked',
-    );
-    return ready({
-      total: active.length,
-      buckets: countBy(active, (d) => d.online, {
-        online: 'ok',
-        offline: 'bad',
-        unknown: 'muted',
-      }),
-    });
+    return ready(await read());
   } catch (error) {
     return failed(error);
   }
 }
 
-async function countPendingReviews(
+type Permissions = MetricSnapshot<string[]>;
+
+async function authorized<T>(
+  permissions: Promise<Permissions>,
+  key: string,
+  read: () => Promise<T>,
+): Promise<MetricSnapshot<T>> {
+  const access = await permissions;
+  if (!access.data) return { state: 'error', error: access.error };
+  if (!access.data.includes(key)) return { state: 'idle' };
+  return snapshot(read);
+}
+
+async function loadCatalog(
   kind: 'plugin' | 'skill',
+  permissions: Promise<Permissions>,
   signal: AbortSignal,
 ) {
-  const items = await readAllPages(
-    (cursor) => resourceCatalogApi.reviews(cursor, kind),
-    signal,
-  );
-  return items.filter((item) => item.status === 'pending').length;
-}
-
-async function countPackages(kind: 'plugin' | 'skill', signal: AbortSignal) {
-  return (
-    await readAllPages(
-      (cursor) => resourceCatalogApi.packages(cursor, kind),
-      signal,
-    )
-  ).length;
-}
-
-async function countPublished(kind: 'plugin' | 'skill', signal: AbortSignal) {
-  return (
-    await readAllPages(
-      (cursor) => resourceCatalogApi.published(cursor, kind),
-      signal,
-    )
-  ).length;
-}
-
-async function loadResources(
-  signal: AbortSignal,
-): Promise<MetricSnapshot<ResourceRow[]>> {
-  try {
-    const [
-      pluginTotal,
-      skillTotal,
-      pluginPublished,
-      skillPublished,
-      pluginPending,
-      skillPending,
-    ] = await Promise.all([
-      countPackages('plugin', signal),
-      countPackages('skill', signal),
-      countPublished('plugin', signal),
-      countPublished('skill', signal),
-      countPendingReviews('plugin', signal),
-      countPendingReviews('skill', signal),
-    ]);
-    return ready([
-      {
-        key: 'plugins',
-        path: '/resources/plugins',
-        total: pluginTotal,
-        published: pluginPublished,
-        pending: pluginPending,
-      },
-      {
-        key: 'skills',
-        path: '/resources/skills',
-        total: skillTotal,
-        published: skillPublished,
-        pending: skillPending,
-      },
-      {
-        key: 'tools',
-        path: '/resources/tools',
-        unavailable: true,
-      },
-    ]);
-  } catch (error) {
-    return failed(error);
-  }
-}
-
-async function loadInvitations(signal: AbortSignal) {
-  return readAllPages<Invitation>(
-    (cursor) => orgAdminApi.invitations('active', cursor),
-    signal,
-  );
-}
-
-function buildTodos(
-  resources: MetricSnapshot<ResourceRow[]>,
-  invitations: MetricSnapshot<Invitation[]>,
-): MetricSnapshot<TodoItem[]> {
-  const items: TodoItem[] = [];
-  let primaryReady = false;
-  let lastError: LoadError | undefined;
-
-  // Primary sources decide whether "no open actions" is trustworthy.
-  if (resources.state === 'ready' && resources.data) {
-    primaryReady = true;
-    for (const row of resources.data) {
-      const pending = row.pending ?? 0;
-      if (pending <= 0) continue;
-      if (row.key === 'plugins')
-        items.push({
-          key: 'pendingPluginReviews',
-          count: pending,
-          path: '/resources/plugins/review',
-          tone: 'warn',
-        });
-      else if (row.key === 'skills')
-        items.push({
-          key: 'pendingSkillReviews',
-          count: pending,
-          path: '/resources/skills/review',
-          tone: 'warn',
-        });
-    }
-  } else if (resources.state === 'error') lastError = resources.error;
-
-  if (invitations.state === 'ready' && invitations.data) {
-    primaryReady = true;
-    if (invitations.data.length > 0)
-      items.push({
-        key: 'activeInvitations',
-        count: invitations.data.length,
-        path: '/invitations',
-        tone: 'neutral',
-      });
-  } else if (invitations.state === 'error') lastError = invitations.error;
-
-  if (!primaryReady) return { state: 'error', error: lastError ?? 'failed' };
-  return ready(items);
+  const [packages, reviews, releases] = await Promise.all([
+    authorized(permissions, 'resource.packages.read', async () => {
+      const items = await readAllPages(
+        (cursor) => resourceCatalogApi.packages(cursor, kind, 200),
+        signal,
+      );
+      return items.length;
+    }),
+    authorized(permissions, 'resource.versions.review', async () => {
+      const rows = await readAllPages(
+        (cursor) => resourceCatalogApi.reviews(cursor, kind, 200),
+        signal,
+      );
+      return rows.filter(
+        (r) => r.version.kind === kind && r.version.state === 'pending_review',
+      ).length;
+    }),
+    authorized(permissions, 'resource.versions.publish', async () => {
+      const rows = await readAllPages(
+        (cursor) => resourceCatalogApi.published(cursor, kind, 200),
+        signal,
+      );
+      const versions = rows.filter((v) => v.kind === kind);
+      return {
+        approved: versions.filter((v) => v.state === 'approved').length,
+        published: versions.filter((v) => v.state === 'published').length,
+      };
+    }),
+  ]);
+  const path = '/resources/' + kind + 's';
+  const label = kind === 'plugin' ? 'Plugin' : 'Skill';
+  const row: ResourceRow = {
+    key: kind + 's',
+    path,
+    total: packages,
+    published: {
+      state: releases.state,
+      error: releases.error,
+      data: releases.data?.published,
+    },
+  };
+  const todos: TodoItem[] = [];
+  if (reviews.data || reviews.error)
+    todos.push({
+      key: 'pending' + label + 'Reviews',
+      path: path + '/review?state=pending_review',
+      count: reviews.data,
+      error: reviews.error,
+    });
+  if (releases.data?.approved || releases.error)
+    todos.push({
+      key: 'approved' + label,
+      path: path + '/published?state=approved',
+      count: releases.data?.approved,
+      error: releases.error,
+    });
+  return { row, todos, sources: [reviews, releases] };
 }
 
 async function loadUsage(
@@ -399,12 +344,14 @@ async function loadUsage(
 
 async function loadAudit(
   signal: AbortSignal,
+  access: Promise<Permissions>,
 ): Promise<MetricSnapshot<AuditEvent[]>> {
   try {
     signal.throwIfAborted();
-    const member = await adminApi.membership();
+    const permissions = await access;
     signal.throwIfAborted();
-    if (!member.permissions.includes('audit.events.read'))
+    if (permissions.error) return { state: 'error', error: permissions.error };
+    if (!permissions.data?.includes('audit.events.read'))
       return { state: 'error', error: 'forbidden' };
     const page = await auditApi.list({
       from: '',
@@ -425,6 +372,7 @@ export function emptyOverview(): OverviewData {
   const loading = <T>(): MetricSnapshot<T> => ({ state: 'loading' });
   return {
     members: loading(),
+    invitations: loading(),
     models: loading(),
     devices: loading(),
     todos: loading(),
@@ -436,32 +384,83 @@ export function emptyOverview(): OverviewData {
 }
 
 export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
-  const invitationPromise = (async (): Promise<
-    MetricSnapshot<Invitation[]>
-  > => {
-    try {
-      return ready(await loadInvitations(signal));
-    } catch (error) {
-      return failed(error);
-    }
-  })();
+  const permissions = snapshot(async () => {
+    const member = await adminApi.membership();
+    signal.throwIfAborted();
+    return member.permissions;
+  });
+  const [
+    members,
+    models,
+    devices,
+    usage,
+    plugins,
+    skills,
+    audit,
+    invitations,
+    installs,
+  ] = await Promise.all([
+    loadMembers(signal),
+    loadModels(signal),
+    authorized(permissions, 'iam.network.manage', () => loadDevices(signal)),
+    loadUsage(signal),
+    loadCatalog('plugin', permissions, signal),
+    loadCatalog('skill', permissions, signal),
+    loadAudit(signal, permissions),
+    authorized(
+      permissions,
+      'org.invitations.read',
+      async () =>
+        (
+          await readAllPages(
+            (cursor) => orgAdminApi.invitations('active', cursor),
+            signal,
+          )
+        ).length,
+    ),
+    authorized(permissions, installPermission, async () => {
+      const page = await installApi.list('pending', '');
+      signal.throwIfAborted();
+      if (!Number.isSafeInteger(page.total) || page.total < page.items.length)
+        throw new Error('Invalid request total');
+      return page.total;
+    }),
+  ]);
 
-  const [members, models, devices, usage, resources, audit, invitations] =
-    await Promise.all([
-      loadMembers(signal),
-      loadModels(signal),
-      loadDevices(signal),
-      loadUsage(signal),
-      loadResources(signal),
-      loadAudit(signal),
-      invitationPromise,
-    ]);
-
-  const todos = buildTodos(resources, invitations);
-  const snapshots = [members, models, devices, todos, usage, resources, audit];
+  const actions = [...plugins.todos, ...skills.todos];
+  if (installs.data || installs.error)
+    actions.push({
+      key: 'pendingInstalls',
+      path: '/resources/install-requests?status=pending',
+      count: installs.data,
+      error: installs.error,
+    });
+  const sources = [...plugins.sources, ...skills.sources, installs];
+  const todos: MetricSnapshot<TodoItem[]> = sources.every(
+    (s) => s.state === 'idle',
+  )
+    ? { state: 'error', error: 'forbidden' }
+    : ready(actions);
+  const rows = [plugins.row, skills.row];
+  const resources: MetricSnapshot<ResourceRow[]> = rows.every(
+    (row) => row.total.state === 'idle' && row.published.state === 'idle',
+  )
+    ? { state: 'error', error: 'forbidden' }
+    : ready(rows);
+  const snapshots = [
+    members,
+    models,
+    devices,
+    usage,
+    audit,
+    invitations,
+    ...sources,
+    ...rows.map((row) => row.total),
+  ];
   return {
     updatedAt: new Date().toISOString(),
     members,
+    invitations,
     models,
     devices,
     todos,
@@ -479,7 +478,7 @@ export function runtimeRows(data: OverviewData): RuntimeRow[] {
       path: '/runtime/devices',
       total: data.devices.data?.total,
       buckets: data.devices.data?.buckets,
-      error: data.devices.error,
+      error: data.devices.state === 'idle' ? 'forbidden' : data.devices.error,
       loading: data.devices.state === 'loading',
     },
   ];
