@@ -160,8 +160,7 @@ export function describeUpdateError(error) {
   if (typeof rawDetail === 'string' && rawDetail.trim()) {
     info.detail = sanitizeDiagnosticText(rawDetail, 1024);
   }
-  const releaseDiag =
-    error.releaseDiagnostic ?? error.cause?.releaseDiagnostic;
+  const releaseDiag = error.releaseDiagnostic ?? error.cause?.releaseDiagnostic;
   if (releaseDiag && typeof releaseDiag === 'object') {
     info.releaseCheck = {
       ...(typeof releaseDiag.reason === 'string'

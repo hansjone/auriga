@@ -428,13 +428,13 @@ export class Supervisor {
     ].filter(Boolean);
     const knownProcessMatched = Boolean(
       owner &&
-        known.some(
-          (p) =>
-            p.pid === owner.pid &&
-            Math.abs(
-              Date.parse(p.createdAt) - Date.parse(owner.processStartedAt),
-            ) <= 2000,
-        ),
+      known.some(
+        (p) =>
+          p.pid === owner.pid &&
+          Math.abs(
+            Date.parse(p.createdAt) - Date.parse(owner.processStartedAt),
+          ) <= 2000,
+      ),
     );
     let unknownRecovery = null;
     if (owner && !knownProcessMatched) {
