@@ -337,6 +337,7 @@ function openDecisionDialog(
       risk.value = options[0];
   }
   categoryIds.value = [];
+  if (!can('resource.versions.security_review')) role.value = 'general';
   decisionDialog.value = kind;
 }
 function closeDecisionDialog() {
@@ -753,6 +754,7 @@ function decide(decision: 'approve' | 'reject') {
     !why ||
     !strongEtag(etag) ||
     !can('resource.versions.review') ||
+    (role.value === 'security' && !can('resource.versions.security_review')) ||
     r.status !== 'pending' ||
     !riskOptions(r).includes(risk.value)
   )
@@ -1922,7 +1924,12 @@ onBeforeUnmount(() => {
               {{ t('role') }}
               <select v-model="role" data-testid="catalog-role">
                 <option value="general">{{ t('general') }}</option>
-                <option value="security">{{ t('security') }}</option>
+                <option
+                  v-if="can('resource.versions.security_review')"
+                  value="security"
+                >
+                  {{ t('security') }}
+                </option>
               </select>
             </label>
             <label>
