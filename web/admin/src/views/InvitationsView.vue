@@ -145,33 +145,31 @@ async function loadRoles() {
 }
 const email = ref('');
 const displayName = ref('');
-const code = ref('');
-const invitationUrl = ref('');
+const createdLink = ref<{ url: string; expiresAt: string }>();
 const copyNotice = ref('');
 let resultVersion = 0;
-function clearCode() {
+function clearResult() {
   ++resultVersion;
-  code.value = '';
-  invitationUrl.value = '';
+  createdLink.value = undefined;
   copyNotice.value = '';
 }
-onBeforeUnmount(clearCode);
+onBeforeUnmount(clearResult);
 watch(canRead, (allowed) => {
   if (!allowed) {
-    clearCode();
+    clearResult();
     list.clear(true);
   }
 });
 onMounted(() => void list.load());
 watch(status, () => {
-  clearCode();
+  clearResult();
   creating.value = false;
   list.clear();
   void list.load();
 });
 async function refresh() {
   if (locked.value) return;
-  clearCode();
+  clearResult();
   creating.value = false;
   await list.refresh();
 }
@@ -181,7 +179,7 @@ async function retryList() {
   await list.refresh();
 }
 function newInvitation() {
-  clearCode();
+  clearResult();
   email.value = '';
   displayName.value = '';
   error.value = '';
@@ -242,7 +240,7 @@ function create() {
         error.value = t('forbidden');
         return;
       }
-      clearCode();
+      clearResult();
       const request = resultVersion;
       let result: Awaited<ReturnType<typeof orgAdminApi.createInvitation>>;
       try {
@@ -264,13 +262,15 @@ function create() {
         const parsed = new URL(result.url);
         valid =
           valid &&
-          (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+          (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+          !parsed.username &&
+          !parsed.password &&
+          parsed.origin !== globalThis.location.origin;
       } catch {
         valid = false;
       }
       if (valid) {
-        code.value = result.code;
-        invitationUrl.value = result.url;
+        createdLink.value = { url: result.url, expiresAt: result.expiresAt };
         notice.value = t('invitationCreated');
       } else error.value = t('invitationResultInvalid');
       copyNotice.value = '';
@@ -284,7 +284,7 @@ function create() {
   );
 }
 function revoke(invitation: Invitation) {
-  clearCode();
+  clearResult();
   access.ask(t('revokeConfirm', { id: invitation.id }), async () => {
     await orgAdminApi.revokeInvitation(invitation.id);
     if (!access.isAlive()) return;
@@ -293,17 +293,17 @@ function revoke(invitation: Invitation) {
       error.value = t('refreshFailedAfterWrite');
   });
 }
-async function copyResult(kind: 'code' | 'url') {
-  const value = kind === 'code' ? code.value : invitationUrl.value;
+async function copyLink() {
+  const value = createdLink.value?.url;
   if (!value) return;
   const request = resultVersion;
   try {
     await globalThis.navigator.clipboard.writeText(value);
     if (access.isAlive() && request === resultVersion)
-      copyNotice.value = t('copied');
+      copyNotice.value = t('invitationCopied');
   } catch {
     if (access.isAlive() && request === resultVersion)
-      copyNotice.value = t('copyFailed');
+      copyNotice.value = t('invitationCopyFailed');
   }
 }
 function inviteeName(row: Invitation) {
@@ -332,7 +332,7 @@ async function changePageSize(size: number) {
       <template #filters>
         <ElSelect
           v-model="status"
-          :disabled="locked || !!code"
+          :disabled="locked || !!createdLink"
           :aria-label="t('allStatuses')"
           :no-data-text="t('empty')"
           :placeholder="t('allStatuses')"
@@ -538,26 +538,27 @@ async function changePageSize(size: number) {
       @cancel="!busy && (pending = undefined)"
     />
     <ElDialog
-      :model-value="!!code"
-      :title="t('oneTimeCode')"
+      :model-value="!!createdLink"
+      :title="t('invitationLink')"
       :close-on-click-modal="false"
       width="480px"
       class="admin-dialog"
-      @close="clearCode"
+      @close="clearResult"
     >
-      <p class="org-muted">{{ t('codeWarning') }}</p>
+      <p class="org-muted">{{ t('invitationLinkWarning') }}</p>
+      <template v-if="createdLink">
+        <pre class="invitation-link" data-testid="invitation-url">{{
+          createdLink.url
+        }}</pre>
+        <p class="org-muted" data-testid="invitation-expiry">
+          {{ t('expires') }}
+          <AdminDateTime :value="createdLink.expiresAt" :locale="locale" />
+        </p>
+      </template>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
       <p v-if="listError" class="org-error" role="alert">
         {{ t('refreshFailedAfterWrite') }} {{ listError }}
       </p>
-      <p>{{ t('invitationLink') }}</p>
-      <pre class="invitation-code" data-testid="invitation-url">{{
-        invitationUrl
-      }}</pre>
-      <p>{{ t('oneTimeCode') }}</p>
-      <pre class="invitation-code" data-testid="invitation-code">{{
-        code
-      }}</pre>
       <p v-if="copyNotice" role="status">{{ copyNotice }}</p>
       <template #footer>
         <ElButton
@@ -566,12 +567,9 @@ async function changePageSize(size: number) {
           @click="retryList"
           >{{ t('retry') }}</ElButton
         >
-        <ElButton @click="copyResult('url')">{{
+        <ElButton @click="clearResult">{{ t('closeInvitation') }}</ElButton>
+        <ElButton type="primary" @click="copyLink">{{
           t('copyInvitationLink')
-        }}</ElButton>
-        <ElButton @click="copyResult('code')">{{ t('copyCode') }}</ElButton>
-        <ElButton type="primary" @click="clearCode">{{
-          t('clearCode')
         }}</ElButton>
       </template>
     </ElDialog>
@@ -588,7 +586,7 @@ async function changePageSize(size: number) {
 .org-invitee-cell__id {
   padding-left: 42px;
 }
-.invitation-code {
+.invitation-link {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: all;

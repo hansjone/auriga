@@ -143,17 +143,19 @@ HTTP：`/api/org/v1/**`，`/admin/**` 使用 `@AdminOnly` + `@RequiresPermission
 
 ## 邀请链接与部署前提
 
-创建邀请的正式 201 响应要求同时包含 `code` 和 `url`。链接只取受信装配提供、经过
-`DeploymentAccess.load` 校验的部署身份：必须恰好有一个 `DeploymentAccess` Bean，
-且其 `tenantId()` 与当前租户一致，才返回 `portalUrl() + "/invite/" + code`。
-保留该门户来源的 HTTP/HTTPS 和非默认端口，支持域名及纯 IP 部署。
+创建邀请的正式 201 响应要求同时包含 `code` 和 `url`。必须恰好有一个经过
+`DeploymentAccess.load` 校验的 `DeploymentAccess` Bean，且其 `tenantId()` 与当前租户一致。
+邀请链接由门户来源、`/invite/` 和一次性码组成。管理台只展示和复制完整链接。
+直接访问安装时的管理台时使用 `portalUrl()`，保留其协议和端口，支持域名及纯 IP 部署。
+经受信代理访问时，只在[允许列表](nas.md#按访问来源生成对外链接)中匹配门户别名。
+管理台与门户没有匹配关系时仍用安装门户，不把邀请指向当前管理台或任意其他服务。
 combined 部署复用 iam 已发布的部署访问 Bean（其文件配置见 [iam.md](iam.md)）；
 org 不增加请求可控的 URL 字段或另一套配置协议。
 
 缺少配置、存在多个部署身份（即使其中一个标为 `@Primary`），或租户不匹配时，
 创建邀请返回既有 `503 common.unavailable`，不会创建记录、生成并回显 code，
-也不会返回占位链接。配置应在启用邀请创建前完成；不从管理端 `Origin`、`Host`、
-`Forwarded`、`X-Forwarded-*` 或请求体推导门户地址。原三参数 `OrgService` 构造器
+也不会返回占位链接。配置应在启用邀请创建前完成。请求体和未经校验的请求头不能指定门户。
+原三参数 `OrgService` 构造器
 和无配置的 org 装配仍可用，非邀请 API 及已有邀请的预检、预览和兑换不依赖此配置。
 
 code 保持原有的 24 字节安全随机数，以无 padding 的 Base64URL 编码为固定 32 字符，
