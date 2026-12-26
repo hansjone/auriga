@@ -53,8 +53,11 @@ const { t } = useI18n({
         '允许本租户所有当前和今后的有效门户成员访问“{agent}”，包括外部成员。每人使用独立的工作区和会话。原指定名单保留。',
       rosterConfirm:
         '仅保留原名单中的 {count} 人对“{agent}”的访问权限。其他用户会断开连接，个人数据保留。',
+      emptyRosterConfirm:
+        '“{agent}”的指定名单为空。切回后，所有成员都将失去门户访问权限，现有连接将断开，个人数据保留。多用户仍开启。',
       allHint:
         '当前及今后的所有有效门户成员均可访问。原名单保留了 {count} 人。',
+      emptyRosterHint: '当前及今后的所有有效门户成员均可访问。指定名单为空。',
       team: '团队共享 · {count} 人',
       choose: '添加成员',
       noMembers: '还没有成员可以从门户进入。',
@@ -66,6 +69,8 @@ const { t } = useI18n({
         '允许 {member} 从门户进入“{agent}”。该成员使用自己的工作区、会话和个人插件，其他成员的授权保持不变。',
       removeConfirm:
         '移除 {member} 对“{agent}”的访问权限。该成员将断开连接，个人数据保留。其他成员可以继续使用。',
+      removeLastConfirm:
+        '移除 {member} 对“{agent}”的访问权限。该成员将断开连接，个人数据保留。移除后名单为空，多用户仍开启。',
       shareTitle: '团队共享',
       enableHint:
         '在新标签页的 Auriga 插件中选择“开启多用户”。确认后回到这里刷新授权，再添加成员。',
@@ -104,9 +109,13 @@ const { t } = useI18n({
       allConfirm:
         'Allow all active portal members of this tenant, including external and future members, to use “{agent}”. Each has a separate workspace and sessions. The current roster is retained.',
       rosterConfirm:
-        'Keep only the {count} selected members on “{agent}”. Others will disconnect and retain their personal data.',
+        'Only people on the saved list ({count}) will keep portal access to “{agent}”. Others will disconnect and retain their personal data.',
+      emptyRosterConfirm:
+        'The selected member list for “{agent}” is empty. Everyone will lose portal access and be disconnected. Personal data will be retained. Team access will stay enabled.',
       allHint:
-        'All current and future active portal members have access. The saved roster contains {count} members.',
+        'All current and future active portal members have access. Returning to selected members will limit access to the saved list ({count}).',
+      emptyRosterHint:
+        'All current and future active portal members have access. The selected member list is empty.',
       team: 'Team access · {count}',
       choose: 'Add a member',
       noMembers: 'Nobody has portal access yet.',
@@ -118,6 +127,8 @@ const { t } = useI18n({
         'Give {member} portal access to “{agent}” with their own workspace, conversations and personal plugins. Other members keep their access.',
       removeConfirm:
         'Disconnect {member} from “{agent}” and revoke their access. Their personal data will be retained. Other members can keep working.',
+      removeLastConfirm:
+        'Disconnect {member} from “{agent}” and revoke their access. Their personal data will be retained. Team access will stay enabled with no members.',
       shareTitle: 'Team access',
       enableHint:
         'In the new tab, enable multiple users in the Auriga plugin. After confirming, return here to refresh access and add members.',
@@ -223,18 +234,25 @@ const currentUser = computed(() =>
 const message = computed(() => {
   const value = pending.value;
   if (value === undefined) return undefined;
-  if (typeof value === 'boolean')
-    return t(value ? 'allConfirm' : 'rosterConfirm', {
+  if (typeof value === 'boolean') {
+    if (value) return t('allConfirm', { agent: props.agent.name });
+    if (!roster.value.length)
+      return t('emptyRosterConfirm', { agent: props.agent.name });
+    return t('rosterConfirm', {
       agent: props.agent.name,
       count: roster.value.length,
     });
+  }
   if (typeof value === 'string')
-    return t('removeConfirm', {
-      agent: props.agent.name,
-      member: names.value[value]
-        ? names.value[value] + ' (' + value + ')'
-        : value,
-    });
+    return t(
+      roster.value.length === 1 ? 'removeLastConfirm' : 'removeConfirm',
+      {
+        agent: props.agent.name,
+        member: names.value[value]
+          ? names.value[value] + ' (' + value + ')'
+          : value,
+      },
+    );
   const action = shared.value
     ? 'addConfirm'
     : !value
@@ -400,7 +418,11 @@ async function confirm() {
           >{{ t(agent.allUsers ? 'roster' : 'all') }}</ElButton
         >
         <p v-if="agent.allUsers">
-          {{ t('allHint', { count: roster.length }) }}
+          {{
+            roster.length
+              ? t('allHint', { count: roster.length })
+              : t('emptyRosterHint')
+          }}
         </p>
         <p v-else-if="!roster.length">{{ t('noMembers') }}</p>
         <ul v-else class="roster">

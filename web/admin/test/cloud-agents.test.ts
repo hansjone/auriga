@@ -156,6 +156,35 @@ function button(selector: string) {
   expect(node).toBeTruthy();
   return node!;
 }
+async function renderSharedRoster(
+  locale: 'zh-CN' | 'en',
+  sharedMemberIds?: string[],
+  allUsers = false,
+  disable = false,
+) {
+  const state = await render(undefined, undefined, locale);
+  const shared = {
+    ...item,
+    mode: 'shared',
+    memberId: undefined,
+    sharedMemberIds,
+    allUsers,
+  };
+  state.rows.mockImplementation(() => json({ items: [shared] }));
+  await state.wrapper.get('[data-refresh-agents]').trigger('click');
+  await flushPromises();
+  await state.local.replace({
+    path,
+    query: {
+      instanceId: item.instanceId,
+      ...(disable
+        ? { sharing: 'disable', accessVersion: item.accessVersion }
+        : {}),
+    },
+  });
+  await flushPromises();
+  return state;
+}
 async function confirm() {
   await flushPromises();
   button('[data-testid=confirm-action]').click();
@@ -502,6 +531,96 @@ describe('cloud agent administration', () => {
     expect(document.body.querySelector('[data-confirm-sharing]')).toBeNull();
     wrapper.unmount();
   });
+  it.each([
+    ['zh-CN', undefined, false, '当前指定名单为空', '撤销全部 0'],
+    ['en', [], false, 'The selected member list is empty', '0 members'],
+    ['zh-CN', [], true, '撤销所有用户的门户访问', '指定名单为空'],
+    [
+      'en',
+      undefined,
+      true,
+      'Revoke portal access for all users',
+      'list is empty',
+    ],
+    ['en', [member.id], false, 'Everyone on the list (1)', '1 members'],
+  ] as const)(
+    'describes disabling the active access scope in %s for %j and all=%s',
+    async (locale, ids, all, expected, absent) => {
+      const { wrapper, save } = await renderSharedRoster(
+        locale,
+        ids && [...ids],
+        all,
+        true,
+      );
+      expect(button('[data-confirm-sharing]').disabled).toBe(false);
+      expect(document.body.textContent).toContain(expected);
+      expect(document.body.textContent).not.toContain(absent);
+      expect(document.body.textContent).toContain(
+        locale === 'en' ? 'Personal data' : '个人数据',
+      );
+      expect(save).not.toHaveBeenCalled();
+      wrapper.unmount();
+    },
+  );
+  it.each(['zh-CN', 'en'] as const)(
+    'warns that returning to an empty selection removes everyone in %s',
+    async (locale) => {
+      const { wrapper, save } = await renderSharedRoster(
+        locale,
+        undefined,
+        true,
+      );
+      expect(document.body.textContent).toContain(
+        locale === 'en' ? 'The selected member list is empty' : '指定名单为空',
+      );
+      button('[data-agent-scope]').click();
+      await flushPromises();
+      expect(document.body.textContent).toContain(
+        locale === 'en'
+          ? 'Everyone will lose portal access'
+          : '所有成员都将失去门户访问权限',
+      );
+      expect(document.body.textContent).toContain(item.name);
+      expect(save).not.toHaveBeenCalled();
+      await confirm();
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(save).toHaveBeenCalledWith({
+        accessVersion: item.accessVersion,
+        action: 'roster',
+      });
+      wrapper.unmount();
+    },
+  );
+  it.each([
+    ['zh-CN', true, '移除后名单为空，多用户仍开启', '其他成员可以继续使用'],
+    ['zh-CN', false, '其他成员可以继续使用', '移除后名单为空'],
+    [
+      'en',
+      true,
+      'Team access will stay enabled with no members',
+      'Other members can keep working',
+    ],
+    ['en', false, 'Other members can keep working', 'with no members'],
+  ] as const)(
+    'confirms removing a member according to the actual roster in %s (last=%s)',
+    async (locale, last, expected, absent) => {
+      const { wrapper, save } = await renderSharedRoster(
+        locale,
+        last ? [member.id] : [member.id, other.instanceId],
+      );
+      button('[data-remove-member]').click();
+      await flushPromises();
+      const dialog = button('[data-testid=confirm-action]').closest(
+        '[role=dialog]',
+      );
+      expect(dialog?.textContent).toContain(member.id);
+      expect(dialog?.textContent).toContain(item.name);
+      expect(dialog?.textContent).toContain(expected);
+      expect(dialog?.textContent).not.toContain(absent);
+      expect(save).not.toHaveBeenCalled();
+      wrapper.unmount();
+    },
+  );
   it('keeps maintenance and usage independent and only selects the linked instance', async () => {
     const { wrapper, calls, save } = await render(item.instanceId);
     expect(wrapper.text()).toContain(item.name);

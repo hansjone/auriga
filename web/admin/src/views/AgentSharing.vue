@@ -34,8 +34,12 @@ const { t } = useI18n({
         '开启多用户后，消息网络保持可用：主进程保留默认地址，每位共享成员各自拥有独立消息网络地址（1+N）。初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件，仅向互相信任的团队成员开放。（旧版镜像仍会自动暂停消息网络。）',
       disableAllInfo:
         '将撤销所有用户的门户访问，清除指定名单并断开连接。个人数据保留。',
+      disableEmptyInfo:
+        '当前指定名单为空。关闭后，需重新开启多用户才能添加共享成员。个人数据保留。',
       disableInfo:
-        '将撤销全部 {count} 名成员的门户访问，并断开他们的连接。保留每个人的数据。主进程消息网络保持可用，若运行在旧版镜像上可稍后在维护界面恢复。',
+        '将撤销全部 {count} 名成员的门户访问，并断开他们的连接。个人数据保留。',
+      disableNetwork:
+        '主进程消息网络保持可用。若旧版镜像已暂停消息网络，可稍后在维护界面恢复。',
       resumeInfo:
         '这台 Agent 将恢复原来的消息网络设置，已配置的消息连接可以重新建立。此操作不授予门户访问权。',
       cancel: '取消',
@@ -57,8 +61,12 @@ const { t } = useI18n({
         'Messaging stays available with 1+N addresses: the main worker keeps the default address and each shared member gets an isolated messaging address. Add members after enabling team access. Each member has their own workspace, conversations and personal plugins. Only invite trusted teammates. (Legacy images still pause messaging automatically.)',
       disableAllInfo:
         'Revoke portal access for all users, clear the roster and disconnect users. Personal data is retained.',
+      disableEmptyInfo:
+        'The selected member list is empty. Enable team access again to add members later. Personal data will be retained.',
       disableInfo:
-        'Revoke portal access for all {count} members and disconnect them. Personal data will be retained. The main worker messaging stays available (legacy images stay paused until resumed from the admin view).',
+        'Everyone on the list ({count}) will lose portal access and be disconnected. Personal data will be retained.',
+      disableNetwork:
+        'Messaging stays available for the main worker. If a legacy image paused messaging, you can resume it in the admin view.',
       resumeInfo:
         'Allow the existing messaging connections to reconnect. This action does not grant portal access.',
       cancel: 'Cancel',
@@ -90,6 +98,14 @@ const change = computed<Change | undefined>(() => {
   )
     return { accessVersion: version, action };
   return undefined;
+});
+const description = computed(() => {
+  const action = change.value?.action;
+  if (!action) return '';
+  if (action !== 'disable') return t(action + 'Info');
+  if (props.agent.allUsers) return t('disableAllInfo');
+  const count = props.agent.sharedMemberIds?.length ?? 0;
+  return count ? t('disableInfo', { count }) : t('disableEmptyInfo');
 });
 async function confirm() {
   const body = change.value;
@@ -150,18 +166,8 @@ async function confirm() {
     <section>
       <h2>{{ agent.name }}</h2>
       <code>{{ agent.instanceId }}</code>
-      <p v-if="change">
-        {{
-          t(
-            change.action === 'disable' && agent.allUsers
-              ? 'disableAllInfo'
-              : change.action + 'Info',
-            {
-              count: agent.sharedMemberIds?.length ?? 0,
-            },
-          )
-        }}
-      </p>
+      <p v-if="change">{{ description }}</p>
+      <p v-if="change?.action === 'disable'">{{ t('disableNetwork') }}</p>
       <p v-if="error || !change" role="alert">{{ t(error || 'changed') }}</p>
     </section>
     <template #footer>
