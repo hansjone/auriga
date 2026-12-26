@@ -31,11 +31,8 @@ const zh = {
   desktopUpdateHelp:
     '客户端按渠道与灰度检查更新，验签后下载，重启应用。安装冒烟失败时回退到原版本。',
   desktopGuide: '查看 MAINTAIN.md 客户端发布操作说明',
-  desktopVerify: '验证身份',
-  desktopStepUpHint:
-    '发布/下架前需验证身份，读取台账无需验证。操作时平台会检查验证是否仍有效。',
-  desktopVerified: '本页已完成身份验证，发布/下架时平台仍会检查有效期。',
-  desktopStepUpRequired: '需要近期身份验证，请点击“验证身份”后重试。',
+  desktopStepUpRequired:
+    '需要近期身份验证。请重新登录管理台，刷新台账后再确认操作。',
   desktopLoginRequired: '会话已失效，请重新登录。',
   desktopServiceError: '服务或网络不可用，请刷新重试。',
   desktopRequestError: '请求未完成，请检查服务返回的错误码。',
@@ -239,13 +236,8 @@ const en = {
   desktopUpdateHelp:
     'Clients check their channel and rollout, verify and download, then apply on restart. Failed installation smoke checks restore the previous version.',
   desktopGuide: 'Read the client release instructions in MAINTAIN.md',
-  desktopVerify: 'Verify identity',
-  desktopStepUpHint:
-    'Verify identity before publishing or withdrawing. Reading the ledger requires no step-up. The platform checks verification freshness when you act.',
-  desktopVerified:
-    'Identity verified in this page. The platform still checks freshness when publishing or withdrawing.',
   desktopStepUpRequired:
-    'Recent identity verification required. Verify your identity and retry.',
+    'Recent verification required. Sign in to the admin console again, refresh the ledger and confirm the action.',
   desktopLoginRequired: 'Your session expired. Sign in again.',
   desktopServiceError:
     'The service or network is unavailable. Refresh and retry.',

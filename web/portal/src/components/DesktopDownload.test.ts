@@ -49,6 +49,91 @@ it('英文详情提供 Windows 完整安装建议，有效清单不提示过期'
   expect(view.text()).not.toContain('has expired');
   view.unmount();
 });
+it.each(['open-later', 'keep-open', 'return-to-page'] as const)(
+  '页面跨过有效期时更新提示并保留整包入口 %s',
+  async (scenario) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const start = Date.parse('2026-12-27T00:00:00Z');
+    vi.setSystemTime(start);
+    api.get.mockImplementation(async (url: string) => ({
+      ...manifest,
+      platform: url.includes('linux-x64') ? 'linux-x64' : 'win-x64',
+      notAfter: new Date(start + 3000).toISOString(),
+    }));
+    const view = mount(DesktopDownload, {
+      global: { plugins: [createAurigaI18n('zh-CN')] },
+    });
+    try {
+      await flushPromises();
+      const windows = view.get('[data-platform="win-x64"]');
+      const details = windows.get('details');
+      const open = async () => {
+        (details.element as HTMLDetailsElement).open = true;
+        await details.trigger('toggle');
+      };
+      expect(details.text()).toContain('自动更新清单有效至');
+      if (scenario === 'open-later') {
+        vi.setSystemTime(start + 4000);
+        await open();
+      } else {
+        await open();
+        if (scenario === 'keep-open') {
+          await vi.advanceTimersByTimeAsync(2999);
+          expect(details.text()).not.toContain('清单已过期');
+          await vi.advanceTimersByTimeAsync(1);
+        } else {
+          vi.setSystemTime(start + 4000);
+          document.dispatchEvent(new Event('visibilitychange'));
+          await flushPromises();
+        }
+      }
+      expect(details.text()).toContain('自动更新清单已过期');
+      expect(windows.get('a').attributes('href')).toBe(
+        '/api/resource/v1/desktop/packages/4',
+      );
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it('清单超过单个计时器范围时分段计时，面板关闭和卸载后释放计时器', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const start = Date.parse('2026-12-27T00:00:00Z');
+  const limit = 2_147_483_647;
+  vi.setSystemTime(start);
+  api.get.mockResolvedValue({
+    ...manifest,
+    notAfter: new Date(start + limit + 60000).toISOString(),
+  });
+  const view = mount(DesktopDownload, {
+    global: { plugins: [createAurigaI18n('zh-CN')] },
+  });
+  try {
+    await flushPromises();
+    const details = view.get('[data-platform="win-x64"] details');
+    const toggle = async (open: boolean) => {
+      (details.element as HTMLDetailsElement).open = open;
+      await details.trigger('toggle');
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await toggle(true);
+    await vi.advanceTimersByTimeAsync(limit);
+    expect(details.text()).toContain('有效至');
+    expect(vi.getTimerCount()).toBe(1);
+    await toggle(false);
+    expect(vi.getTimerCount()).toBe(0);
+    await toggle(true);
+    expect(vi.getTimerCount()).toBe(1);
+  } finally {
+    view.unmount();
+    const remaining = vi.getTimerCount();
+    vi.useRealTimers();
+    expect(remaining).toBe(0);
+  }
+});
+
 it('显示平台版本、摘要并链接到固定下载接口', async () => {
   api.get.mockResolvedValue({
     ...manifest,

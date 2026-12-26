@@ -313,10 +313,18 @@ onMounted(reload);
     />
     <AgentAccess
       v-else-if="selected"
-      :key="selected.instanceId"
+      :key="selected.instanceId + ':' + selected.accessVersion"
       :agent="selected"
+      :opening="opening.has(selected.instanceId)"
+      :open-error="
+        failures.has(selected.instanceId)
+          ? t(failures.get(selected.instanceId)!)
+          : undefined
+      "
       :member-name="selected.memberId ? names[selected.memberId] : undefined"
       :can-read-members="canReadMembers"
+      @manage="open"
+      @refresh="reload"
       @close="select()"
       @saved="saved"
       @invalidated="invalidated"

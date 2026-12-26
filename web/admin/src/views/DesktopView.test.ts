@@ -374,6 +374,11 @@ it.each(['common.forbidden', 'iam.step_up_required', 'common.unavailable'])(
     const wrapper = view();
     await flushPromises();
     expect(wrapper.find('[role="alert"]').text()).toContain(code);
+    if (code === 'iam.step_up_required') {
+      expect(wrapper.text()).toContain('重新登录管理台');
+      expect(wrapper.text()).not.toContain('点击“验证身份”');
+      expect(api.verify).not.toHaveBeenCalled();
+    }
     expect(wrapper.text()).not.toContain('暂无版本');
     expect(wrapper.text()).not.toContain('暂无生效版本');
     wrapper.unmount();
