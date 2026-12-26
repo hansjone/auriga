@@ -286,7 +286,7 @@ func (g *Gateway) uacPageHTML(r *http.Request) ([]byte, error) {
 			return nil, err
 		}
 	}
-	html, err = injectCloudEntry(html, g.cloudEntry())
+	html, err = injectCloudEntry(html, g.cloudEntry().forRequest(r))
 	if err != nil {
 		return nil, err
 	}

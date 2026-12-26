@@ -29,6 +29,7 @@ type accessEntry struct {
 	settingsWriteMarker bool
 	pluginCSRFToken     string
 	cloudCatalog        cloudCatalogIntent
+	cloudSite           cloudSite
 }
 
 var entryDNSProfile = idna.New(idna.ValidateForRegistration(), idna.VerifyDNSLength(true), idna.Transitional(false))
@@ -203,8 +204,12 @@ func (g *Gateway) accessHandler(next http.Handler) http.Handler {
 			fail(403, "common.forbidden")
 			return
 		}
-		r = r.WithContext(context.WithValue(r.Context(), linkOriginKey{}, g.Cfg.linkOrigin(r, scheme)))
+		presentation := g.Cfg.linkOrigin(r, scheme)
+		r = r.WithContext(context.WithValue(r.Context(), linkOriginKey{}, presentation))
 		e := accessEntry{role: role, scheme: scheme, host: host, port: port}
+		if g.Cloud != nil && presentation != "" {
+			e.cloudSite = g.Cfg.cloudSite(role, presentation)
+		}
 		if (role == "portal" || role == "admin") && r.Method == http.MethodPost {
 			connection := r.Header.Values("Connection")
 			// Carry only the write intent through header stripping. A hop-by-hop

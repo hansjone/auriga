@@ -89,7 +89,7 @@ func (s *spaFileServer) serveAccessIndex(w http.ResponseWriter, r *http.Request,
 		raw, err = injectAccessMode(raw, s.accessMode)
 	}
 	if err == nil {
-		raw, err = injectCloudEntry(raw, s.cloudPortal)
+		raw, err = injectCloudEntry(raw, s.cloudPortal.forRequest(r))
 	}
 	if err == nil {
 		raw, err = injectLoginPreference(raw, s.loginPreference)

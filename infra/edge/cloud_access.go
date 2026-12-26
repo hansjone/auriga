@@ -22,6 +22,7 @@ import (
 // against the registry, the current session and the platform authority.
 type cloudAccess struct {
 	agent    cloudAgent
+	site     cloudSite
 	revision int64
 	audience string
 	shared   bool
@@ -91,13 +92,11 @@ func (g *Gateway) cloudEntryProblem(w http.ResponseWriter, r *http.Request, path
 		if path == "/" && instanceNavigation(r) {
 			body := "请关闭此页，从原来的入口重新打开。"
 			if b != nil && b.cloud != nil {
-				o := g.Cfg.Access.PortalOrigin()
-				dest, label := "/", "返回门户"
+				label := "返回门户"
 				if b.cloud.audience == "admin" {
-					o = g.Cfg.Access.AdminOrigin()
-					dest, label = "/runtime/agents?instanceId="+b.cloud.agent.InstanceID, "返回管理台"
+					label = "返回管理台"
 				}
-				link := o.Scheme + "://" + originAuthority(o) + dest
+				link := g.cloudReturn(b.cloud)
 				body = `<a href="` + html.EscapeString(link) + `">` + label + `</a>`
 			}
 			w.Header().Set("Cache-Control", "no-store")
