@@ -60,6 +60,26 @@ const error = ref<'' | 'empty' | 'unavailable' | 'failed'>('');
 const copyStatus = ref<'' | 'copied' | 'copyFailed'>('');
 const loading = ref(false);
 const details = ref<globalThis.HTMLDetailsElement>();
+const now = ref(Date.now());
+let expiryTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+function clearExpiryTimer() {
+  if (expiryTimer !== undefined) globalThis.clearTimeout(expiryTimer);
+  expiryTimer = undefined;
+}
+function refreshExpiry() {
+  clearExpiryTimer();
+  now.value = Date.now();
+  const expires = release.value?.notAfter;
+  if (!details.value?.open || !expires) return;
+  const remaining = Date.parse(expires) - now.value;
+  if (remaining > 0) {
+    // Manifests can outlive the maximum signed 32-bit timer delay.
+    expiryTimer = globalThis.setTimeout(
+      refreshExpiry,
+      Math.min(remaining, 2_147_483_647),
+    );
+  }
+}
 function formatTime(value: string) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -86,8 +106,13 @@ function closeDetails(event: globalThis.Event) {
 onMounted(() => {
   document.addEventListener('keydown', closeDetails);
   document.addEventListener('click', closeDetails);
+  document.addEventListener('visibilitychange', refreshExpiry);
+  globalThis.addEventListener('focus', refreshExpiry);
 });
 onUnmounted(() => {
+  clearExpiryTimer();
+  document.removeEventListener('visibilitychange', refreshExpiry);
+  globalThis.removeEventListener('focus', refreshExpiry);
   document.removeEventListener('keydown', closeDetails);
   document.removeEventListener('click', closeDetails);
 });
@@ -119,6 +144,7 @@ async function load() {
       if (!isApiError(e) || e.status !== 404) throw e;
       release.value = await request('beta');
     }
+    refreshExpiry();
   } catch (e) {
     if (isApiError(e) && (e.status === 401 || e.status === 403)) {
       error.value = 'unavailable';
@@ -189,7 +215,7 @@ onMounted(load);
           })
         }}</span>
       </a>
-      <details ref="details" class="release-details">
+      <details ref="details" class="release-details" @toggle="refreshExpiry">
         <summary :aria-label="`${platformName} · ${t('details')}`">
           <svg
             class="chevron"
@@ -230,7 +256,7 @@ onMounted(load);
           </div>
           <p v-if="release.notAfter" class="update-help">
             {{
-              Date.parse(release.notAfter) <= Date.now()
+              Date.parse(release.notAfter) <= now
                 ? t('expired')
                 : t('validUntil', { time: formatTime(release.notAfter) })
             }}

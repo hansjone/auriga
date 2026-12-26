@@ -1,4 +1,10 @@
-import { onBeforeUnmount, ref, shallowRef, reactive } from 'vue';
+import {
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+  reactive,
+  shallowReactive,
+} from 'vue';
 import type { ApiClient } from './api/client';
 import { isApiError } from './api/problem';
 import {
@@ -67,16 +73,22 @@ export function useCloudAgents(
   const items = shallowRef<CloudAgent[]>([]);
   const loading = ref(false);
   const error = ref('');
-  const opening = reactive(new Set<string>());
+  const opening = shallowReactive(new Map<string, AbortController>());
   const failures = reactive(new Map<string, string>());
   let snapshot = new globalThis.AbortController();
+
+  function cancelOpen(id: string) {
+    const attempt = opening.get(id);
+    opening.delete(id);
+    attempt?.abort();
+  }
 
   function clear() {
     snapshot.abort();
     items.value = [];
     error.value = '';
     loading.value = false;
-    opening.clear();
+    for (const id of opening.keys()) cancelOpen(id);
     failures.clear();
   }
 
@@ -98,15 +110,17 @@ export function useCloudAgents(
   }
 
   async function open(agent: CloudAgent) {
-    const { signal } = snapshot;
     const id = agent.instanceId;
     if (
+      snapshot.signal.aborted ||
       !items.value.includes(agent) ||
       agent.status !== 'ready' ||
       opening.has(id)
     )
       return;
-    opening.add(id);
+    const attempt = new globalThis.AbortController();
+    const { signal } = attempt;
+    opening.set(id, attempt);
     failures.delete(id);
     try {
       await openCloudAgent(client, scope, agent, signal);
@@ -118,7 +132,8 @@ export function useCloudAgents(
         error.value = key;
       } else failures.set(id, key);
     } finally {
-      if (!signal.aborted) opening.delete(id);
+      // A cancelled request can settle after the user has retried this agent.
+      if (opening.get(id) === attempt) opening.delete(id);
     }
   }
 
@@ -132,5 +147,15 @@ export function useCloudAgents(
     globalThis.removeEventListener('pagehide', clear);
     globalThis.removeEventListener('pageshow', restore);
   });
-  return { items, loading, error, opening, failures, refresh, open, clear };
+  return {
+    items,
+    loading,
+    error,
+    opening,
+    failures,
+    refresh,
+    open,
+    cancelOpen,
+    clear,
+  };
 }

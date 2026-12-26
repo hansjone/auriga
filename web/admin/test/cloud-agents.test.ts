@@ -282,6 +282,30 @@ describe('cloud agent administration', () => {
     expect(wrapper.text()).not.toContain('显示名称已更新');
     wrapper.unmount();
   });
+  it('requires a fresh maintenance entry after an identity challenge instead of replaying the change', async () => {
+    const { wrapper, rows, save, local } = await render();
+    const empty = { ...item, mode: 'unpublished', memberId: undefined };
+    rows.mockImplementation(() => json({ items: [empty] }));
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    await local.replace({
+      path,
+      query: {
+        instanceId: item.instanceId,
+        sharing: 'enable',
+        accessVersion: item.accessVersion,
+      },
+    });
+    await flushPromises();
+    save.mockReturnValueOnce(problem('iam.step_up_required', 403));
+    button('[data-confirm-sharing]').click();
+    await flushPromises();
+    expect(document.body.textContent).toContain('重新登录管理台');
+    expect(document.body.textContent).toContain('重新打开管理界面');
+    expect(document.querySelector('[data-confirm-sharing]')).toBeNull();
+    expect(save).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
   it('requires a fresh explicit confirmation and offers the empty member list after enabling', async () => {
     const { wrapper, rows, save, local, calls } = await render();
     const unassigned = { ...item, mode: 'unpublished', memberId: undefined };
@@ -499,6 +523,238 @@ describe('cloud agent administration', () => {
     ).toBeDefined();
     wrapper.unmount();
   });
+  it.each(['issue', 'exchange'])(
+    'cancels a slow %s in the access drawer and protects a later retry',
+    async (phase) => {
+      const tabs = [0, 1].map(() => ({
+        opener: {},
+        closed: false,
+        close: vi.fn(),
+        location: { href: 'about:blank', replace: vi.fn() },
+      }));
+      const popup = vi
+        .fn()
+        .mockReturnValueOnce(tabs[0])
+        .mockReturnValueOnce(tabs[1]);
+      vi.stubGlobal('open', popup);
+      const { wrapper, fetcher, rows, save } = await render(item.instanceId);
+      rows.mockImplementation(() =>
+        json({
+          items: [{ ...item, mode: 'unpublished', memberId: undefined }],
+        }),
+      );
+      button('[data-refresh-access]').click();
+      await flushPromises();
+      const send = fetcher.getMockImplementation()!;
+      const pending: { signal: AbortSignal; finish: () => void }[] = [];
+      fetcher.mockImplementation(async (input, init) => {
+        const response = await send(input, init);
+        const suffix = phase === 'issue' ? '/open' : '/_auriga/cloud-ticket';
+        if (String(input).endsWith(suffix))
+          await new Promise<void>((resolve) => {
+            pending.push({ signal: init!.signal!, finish: resolve });
+          });
+        return response;
+      });
+      button('[data-setup-sharing]').click();
+      await flushPromises();
+      expect(pending).toHaveLength(1);
+      expect(button('[data-refresh-access]').disabled).toBe(true);
+      expect(button('[data-agent-grant]').disabled).toBe(true);
+      button('[data-cancel-open]').click();
+      await flushPromises();
+      expect(pending[0].signal.aborted).toBe(true);
+      expect(tabs[0].close).toHaveBeenCalledOnce();
+      expect(button('[data-setup-sharing]').disabled).toBe(false);
+      button('[data-setup-sharing]').click();
+      await flushPromises();
+      expect(pending).toHaveLength(2);
+      pending[0].finish();
+      await flushPromises();
+      expect(button('[data-setup-sharing]').disabled).toBe(true);
+      expect(tabs[0].location.replace).not.toHaveBeenCalled();
+      expect(tabs[1].close).not.toHaveBeenCalled();
+      expect(pending[1].signal.aborted).toBe(false);
+      pending[1].finish();
+      await flushPromises();
+      expect(tabs[1].location.replace).toHaveBeenCalledOnce();
+      expect(button('[data-refresh-access]').disabled).toBe(false);
+      expect(document.querySelector('[data-cancel-open]')).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+      wrapper.unmount();
+    },
+  );
+  it('closing the drawer only aborts the chosen agent while a second one opens', async () => {
+    const tabs = [0, 1].map(() => ({
+      opener: {},
+      closed: false,
+      close: vi.fn(),
+      location: { href: 'about:blank', replace: vi.fn() },
+    }));
+    vi.stubGlobal(
+      'open',
+      vi.fn().mockReturnValueOnce(tabs[0]).mockReturnValueOnce(tabs[1]),
+    );
+    const { wrapper, fetcher, rows, save, local } = await render();
+    const empty = { ...item, mode: 'unpublished', memberId: undefined };
+    rows.mockImplementation(() =>
+      json({ items: [empty, { ...other, status: 'ready' }] }),
+    );
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    const send = fetcher.getMockImplementation()!;
+    const waiting: { signal: AbortSignal; finish: () => void }[] = [];
+    fetcher.mockImplementation(async (input, init) => {
+      const address = String(input);
+      if (!address.endsWith('/open')) return send(input, init);
+      await new Promise<void>((resolve) =>
+        waiting.push({ signal: init!.signal!, finish: resolve }),
+      );
+      return send(base + '/' + item.instanceId + '/open', init);
+    });
+    await wrapper.findAll('[data-manage-agent]')[1].trigger('click');
+    await flushPromises();
+    await wrapper.findAll('[data-agent-access]')[0].trigger('click');
+    await flushPromises();
+    button('[data-setup-sharing]').click();
+    await flushPromises();
+    expect(waiting).toHaveLength(2);
+    button('.admin-detail-drawer .el-drawer__close-btn').click();
+    await flushPromises();
+    expect(local.currentRoute.value.query.instanceId).toBeUndefined();
+    expect(waiting[0].signal.aborted).toBe(false);
+    expect(waiting[1].signal.aborted).toBe(true);
+    expect(tabs[0].close).not.toHaveBeenCalled();
+    expect(tabs[1].close).toHaveBeenCalledOnce();
+    for (const attempt of waiting) attempt.finish();
+    await flushPromises();
+    expect(tabs[0].location.replace).toHaveBeenCalledOnce();
+    expect(tabs[1].location.replace).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+  it('opens the real maintenance flow from an unassigned drawer and reads shared mode back before adding anyone', async () => {
+    const tab = {
+      opener: {},
+      closed: false,
+      close: vi.fn(),
+      location: { href: 'about:blank', replace: vi.fn() },
+    };
+    const popup = vi.fn(() => tab);
+    vi.stubGlobal('open', popup);
+    const { wrapper, rows, save, calls, local } = await render(item.instanceId);
+    expect(document.querySelector('[data-setup-sharing]')).toBeNull();
+    const empty = { ...item, mode: 'unpublished', memberId: undefined };
+    rows.mockImplementation(() => json({ items: [empty] }));
+    button('[data-refresh-access]').click();
+    await flushPromises();
+    expect(popup).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('开启多用户');
+    button('[data-agent-member]').click();
+    await flushPromises();
+    expect(button('[data-agent-grant]').disabled).toBe(false);
+    button('[data-setup-sharing]').click();
+    await flushPromises();
+    expect(popup).toHaveBeenCalledTimes(1);
+    expect(tab.location.replace).toHaveBeenCalledOnce();
+    const request = calls().find(
+      ({ url }) => url.pathname === base + '/' + item.instanceId + '/open',
+    );
+    expect(request?.init?.body).toBe(
+      JSON.stringify({ accessVersion: item.accessVersion }),
+    );
+    expect(new Headers(request?.init?.headers).get('X-Auriga-CSRF')).toBe(
+      'test',
+    );
+    expect(button('[data-agent-grant]').disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    const shared = {
+      ...empty,
+      mode: 'shared',
+      accessVersion: 'b'.repeat(64),
+      sharedMemberIds: [],
+    };
+    rows.mockImplementation(() => json({ items: [shared] }));
+    button('[data-refresh-access]').click();
+    await flushPromises();
+    expect(document.body.textContent).toContain('还没有成员');
+    expect(document.querySelector('[data-setup-sharing]')).toBeNull();
+    expect(button('[data-agent-grant]').disabled).toBe(true);
+    expect(local.currentRoute.value.query).toEqual({
+      instanceId: item.instanceId,
+    });
+    button('[data-agent-member]').click();
+    await flushPromises();
+    button('[data-agent-grant]').click();
+    await flushPromises();
+    expect(save).not.toHaveBeenCalled();
+    await confirm();
+    expect(save).toHaveBeenCalledTimes(1);
+    const writes = calls().filter(
+      ({ url, init }) =>
+        init?.method === 'POST' &&
+        /\/(members|access|sharing)$/.test(url.pathname),
+    );
+    expect(writes.map(({ url }) => url.pathname)).toEqual([
+      base + '/' + item.instanceId + '/members',
+    ]);
+    expect(JSON.parse(String(writes[0].init?.body))).toMatchObject({
+      memberId: member.id,
+      accessVersion: shared.accessVersion,
+    });
+    wrapper.unmount();
+  });
+
+  it('explains a blocked maintenance popup in the drawer and never issues a grant or opens an unavailable agent', async () => {
+    const popup = vi.fn(() => null);
+    vi.stubGlobal('open', popup);
+    const { wrapper, rows, calls, save } = await render(item.instanceId, [
+      permission,
+    ]);
+    const empty = { ...item, mode: 'unpublished', memberId: undefined };
+    rows.mockImplementation(() => json({ items: [empty] }));
+    button('[data-refresh-access]').click();
+    await flushPromises();
+    button('[data-setup-sharing]').click();
+    await flushPromises();
+    expect(
+      document.querySelector('[data-access-open-error]')?.textContent,
+    ).toContain('允许弹窗');
+    expect(document.querySelector('[data-agent-grant]')).toBeNull();
+    rows.mockImplementation(() =>
+      json({ items: [{ ...empty, status: 'unavailable' }] }),
+    );
+    button('[data-refresh-access]').click();
+    await flushPromises();
+    expect(button('[data-setup-sharing]').disabled).toBe(true);
+    button('[data-setup-sharing]').click();
+    expect(popup).toHaveBeenCalledTimes(1);
+    expect(save).not.toHaveBeenCalled();
+    expect(calls().every(({ init }) => init?.method === 'GET')).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('refreshing the drawer rechecks member access and clears an unconfirmed selection', async () => {
+    const rights = [permission, 'org.members.read'];
+    const { wrapper, save } = await render(item.instanceId, rights);
+    button('[data-agent-member]:not(:disabled)').click();
+    await flushPromises();
+    expect(button('[data-agent-grant]').disabled).toBe(false);
+    rights.pop();
+    button('[data-refresh-access]').click();
+    await flushPromises();
+    expect(document.querySelector('[data-agent-member]')).toBeNull();
+    expect(document.querySelector('[data-agent-grant]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Carol');
+    expect(document.body.textContent).toContain('org.members.read');
+    rights.push('org.members.read');
+    button('[data-refresh-access]').click();
+    await flushPromises();
+    expect(button('[data-agent-grant]').disabled).toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
   it('opens a maintenance tab using the administrative CSRF client and current version', async () => {
     const tab = {
       opener: {},

@@ -105,8 +105,17 @@ async function authorize() {
   canReadMembers.value = permissions.includes('org.members.read');
   return true;
 }
-const { items, loading, error, refresh, open, opening, failures, clear } =
-  useCloudAgents(apiClient, 'admin', authorize);
+const {
+  items,
+  loading,
+  error,
+  refresh,
+  open,
+  opening,
+  cancelOpen,
+  failures,
+  clear,
+} = useCloudAgents(apiClient, 'admin', authorize);
 const selected = computed(() =>
   items.value.find((agent) => agent.instanceId === route.query.instanceId),
 );
@@ -313,10 +322,19 @@ onMounted(reload);
     />
     <AgentAccess
       v-else-if="selected"
-      :key="selected.instanceId"
+      :key="selected.instanceId + ':' + selected.accessVersion"
       :agent="selected"
+      :opening="opening.has(selected.instanceId)"
+      :open-error="
+        failures.has(selected.instanceId)
+          ? t(failures.get(selected.instanceId)!)
+          : undefined
+      "
       :member-name="selected.memberId ? names[selected.memberId] : undefined"
       :can-read-members="canReadMembers"
+      @manage="open"
+      @cancel-open="cancelOpen"
+      @refresh="reload"
       @close="select()"
       @saved="saved"
       @invalidated="invalidated"

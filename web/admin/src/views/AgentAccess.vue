@@ -22,14 +22,20 @@ import { useCursorList } from '../admin/useCursorList';
 import ActionConfirm from '../admin/ActionConfirm.vue';
 import AdminDetailDrawer from '../admin/ui/AdminDetailDrawer.vue';
 import AdminPagination from '../admin/ui/AdminPagination.vue';
+import AdminRefreshIcon from '../admin/ui/AdminRefreshIcon.vue';
 
 const props = defineProps<{
   agent: CloudAgent;
   memberName?: string;
   canReadMembers: boolean;
+  opening: boolean;
+  openError?: string;
 }>();
 const emit = defineEmits<{
   close: [];
+  manage: [agent: CloudAgent];
+  cancelOpen: [instanceId: string];
+  refresh: [];
   saved: [instanceId: string, accessVersion: string];
   invalidated: [reason: 'forbidden' | 'changed' | 'uncertain'];
 }>();
@@ -60,8 +66,15 @@ const { t } = useI18n({
         '允许 {member} 从门户进入“{agent}”。该成员使用自己的工作区、会话和个人插件，其他成员的授权保持不变。',
       removeConfirm:
         '移除 {member} 对“{agent}”的访问权限。该成员将断开连接，个人数据保留。其他成员可以继续使用。',
+      shareTitle: '团队共享',
       enableHint:
-        '如需多人使用，请从“打开管理界面”进入 Auriga 插件，开启多用户。开启前需撤销个人授权。',
+        '在新标签页的 Auriga 插件中选择“开启多用户”。确认后回到这里刷新授权，再添加成员。',
+      revokeFirst: '如需切换到团队共享，请先撤销当前的个人授权。',
+      notReady: 'Agent 暂不可用，恢复后请刷新授权。',
+      manage: '打开管理界面',
+      opening: '正在打开…',
+      cancelOpen: '取消打开',
+      refreshAccess: '刷新授权',
       searchLabel: '按姓名或邮箱搜索有效账号',
       search: '搜索',
       previous: '上一页',
@@ -79,7 +92,7 @@ const { t } = useI18n({
       revokeConfirm:
         '撤销 {member} 对“{agent}”的门户访问权限。保留该 Agent 的工作区、插件与历史会话，不删除文件。',
       invalidMember: '该账号已变更或不可用，请重新搜索并选择有效账号。',
-      verify: '需要在 10 分钟内完成二次验证，请重新确认操作。',
+      verify: '需要近期身份验证。请重新登录管理台，刷新授权后再确认操作。',
     },
     en: {
       title: 'Portal access',
@@ -105,8 +118,15 @@ const { t } = useI18n({
         'Give {member} portal access to “{agent}” with their own workspace, conversations and personal plugins. Other members keep their access.',
       removeConfirm:
         'Disconnect {member} from “{agent}” and revoke their access. Their personal data will be retained. Other members can keep working.',
+      shareTitle: 'Team access',
       enableHint:
-        'To share this agent, revoke any personal access, then open the admin view and enable multiple users in the Auriga plugin.',
+        'In the new tab, enable multiple users in the Auriga plugin. After confirming, return here to refresh access and add members.',
+      revokeFirst: 'Revoke personal access before switching to team access.',
+      notReady: 'This agent is unavailable. Refresh access when it is ready.',
+      manage: 'Open admin view',
+      opening: 'Opening…',
+      cancelOpen: 'Cancel opening',
+      refreshAccess: 'Refresh access',
       searchLabel: 'Search active accounts by name or email',
       search: 'Search',
       previous: 'Previous page',
@@ -126,7 +146,7 @@ const { t } = useI18n({
       invalidMember:
         'This account changed or is unavailable. Search again for an active account.',
       verify:
-        'Verification within the last 10 minutes is required. Confirm the action again.',
+        'Sign in to the admin console again and refresh access before confirming the action.',
     },
   },
 });
@@ -139,7 +159,8 @@ const busy = ref(false);
 const error = ref('');
 const controller = new globalThis.AbortController();
 const { signal } = controller;
-const locked = computed(() => busy.value || pending.value !== undefined);
+const saving = computed(() => busy.value || pending.value !== undefined);
+const locked = computed(() => saving.value || props.opening);
 const members = useCursorList<Member>(
   async (cursor) => {
     const page = await orgApi.listMembers({
@@ -229,8 +250,22 @@ const message = computed(() => {
   });
 });
 
+function closeAccess() {
+  if (saving.value) return;
+  if (props.opening) emit('cancelOpen', props.agent.instanceId);
+  emit('close');
+}
+function manage() {
+  const { agent } = props;
+  if (locked.value || agent.mode !== 'unpublished' || agent.status !== 'ready')
+    return;
+  selected.value = '';
+  error.value = '';
+  emit('manage', agent);
+}
 function findMembers() {
-  if (!props.canReadMembers || locked.value) return;
+  if (!props.canReadMembers || busy.value || pending.value !== undefined)
+    return;
   members.clear();
   error.value = '';
   void members.load();
@@ -331,13 +366,28 @@ async function confirm() {
 <template>
   <AdminDetailDrawer
     open
-    :locked="locked"
+    :locked="saving"
     :title="t('title')"
     size="min(480px, 100%)"
-    @close="emit('close')"
+    @close="closeAccess"
   >
     <section class="assignment">
-      <h2>{{ agent.name }}</h2>
+      <div class="access-heading">
+        <h2>{{ agent.name }}</h2>
+        <ElButton
+          v-if="opening"
+          data-cancel-open
+          @click="emit('cancelOpen', agent.instanceId)"
+          >{{ t('cancelOpen') }}</ElButton
+        >
+        <ElButton
+          data-refresh-access
+          :disabled="locked"
+          @click="emit('refresh')"
+        >
+          <AdminRefreshIcon />{{ t('refreshAccess') }}
+        </ElButton>
+      </div>
       <code>{{ agent.instanceId }}</code>
       <template v-if="shared">
         <h3>
@@ -375,7 +425,23 @@ async function confirm() {
       <template v-else>
         <p>{{ t('current') }}</p>
         <strong>{{ currentUser }}</strong>
-        <p>{{ t('enableHint') }}</p>
+        <section v-if="agent.mode === 'unpublished'" class="share-setup">
+          <h3>{{ t('shareTitle') }}</h3>
+          <p>{{ t(agent.status === 'ready' ? 'enableHint' : 'notReady') }}</p>
+          <ElButton
+            data-setup-sharing
+            type="primary"
+            plain
+            :disabled="locked || agent.status !== 'ready'"
+            @click="manage"
+          >
+            {{ t(opening ? 'opening' : 'manage') }}
+          </ElButton>
+          <p v-if="openError" data-access-open-error role="alert">
+            {{ openError }}
+          </p>
+        </section>
+        <p v-else>{{ t('revokeFirst') }}</p>
       </template>
       <p v-if="error" role="alert">{{ t(error) }}</p>
       <template v-if="!agent.allUsers">
@@ -473,6 +539,26 @@ async function confirm() {
 }
 .assignment {
   overflow-wrap: anywhere;
+}
+.access-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.4rem;
+}
+.share-setup {
+  margin-top: 1.5rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--auriga-border);
+}
+.share-setup h3 {
+  margin: 0;
+}
+.share-setup p {
+  margin: 0.6rem 0 0.85rem;
+  line-height: 1.6;
 }
 .roster {
   padding: 0;

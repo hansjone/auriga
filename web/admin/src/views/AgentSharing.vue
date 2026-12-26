@@ -43,7 +43,8 @@ const { t } = useI18n({
       forbidden:
         '本次登录未进入这台 Agent 的维护界面，或维护权限已变化。请重新打开管理界面。',
       busy: '上一次使用尚未结束。请稍候再试。',
-      verify: '请再次确认并完成二次验证。',
+      verify:
+        '需要近期身份验证。请重新登录管理台，重新打开管理界面后再确认多用户设置。',
       uncertain:
         '未能确认结果，消息网络可能保持暂停。请回维护界面刷新，核实当前状态后再试。',
     },
@@ -66,7 +67,8 @@ const { t } = useI18n({
       forbidden:
         'Reopen this agent from the admin console. The maintenance session is missing or your permissions have changed.',
       busy: 'The previous session is still closing. Try again shortly.',
-      verify: 'Confirm again and complete verification.',
+      verify:
+        'Sign in to the admin console again and reopen the agent admin view before confirming the settings.',
       uncertain:
         'The result is unknown. Messaging may still be paused. Refresh the admin view to check the current state.',
     },
@@ -167,7 +169,7 @@ async function confirm() {
         t('cancel')
       }}</ElButton>
       <ElButton
-        v-if="change && (!error || error === 'busy' || error === 'verify')"
+        v-if="change && (!error || error === 'busy')"
         :type="change.action === 'disable' ? 'danger' : 'primary'"
         data-confirm-sharing
         :disabled="busy"
