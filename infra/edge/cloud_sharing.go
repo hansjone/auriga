@@ -33,7 +33,6 @@ func (g *Gateway) sharingView(ctx context.Context, w http.ResponseWriter, r *htt
 	if !p.ready {
 		return errCloudUnavailable
 	}
-	admin := g.Cfg.Access.AdminOrigin()
 	cloudJSON(w, map[string]any{
 		"instanceId":      a.InstanceID,
 		"accessVersion":   a.version(grant.Revision),
@@ -44,19 +43,19 @@ func (g *Gateway) sharingView(ctx context.Context, w http.ResponseWriter, r *htt
 		"memberCount":     len(grant.SharedMemberIds),
 		"messagingPaused": p.paused,
 		"uncertain":       p.uncertain,
-		"adminOrigin":     admin.Scheme + "://" + originAuthority(admin),
+		"adminOrigin":     g.cloudOrigins(b.cloud.site).admin,
 	})
 	return nil
 }
 
 // A maintenance exchange must have completed for this deployment in the
 // very same login. Neither the portal binding nor a pending ticket suffices.
-func (m *MemoryTicketStore) maintenance(s *Session, key string, a cloudAgent) (*InstBinding, error) {
+func (m *MemoryTicketStore) maintenance(s *Session, key string, a cloudAgent, site cloudSite) (*InstBinding, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.now().UTC()
 	for _, b := range m.bindings {
-		if b.cloud != nil && b.cloud.audience == "admin" && s.Audience == "admin" &&
+		if b.cloud != nil && b.cloud.site == site && b.cloud.audience == "admin" && s.Audience == "admin" &&
 			b.SessionID == s.SessionID && b.SessionKey == key && b.AccountID == s.AccountID &&
 			b.TenantID == s.TenantID && now.Before(b.ExpiresAt) && b.cloud.agent == a &&
 			b.InstanceID == b.cloud.route(b.AccountID) {
@@ -94,7 +93,7 @@ func (g *Gateway) changeSharing(ctx context.Context, s *Session, key string, a c
 		if before.MultiUser != (action == "disable") {
 			return nil, errCloudStale
 		}
-		b, err := g.Cloud.tickets.maintenance(s, key, a)
+		b, err := g.Cloud.tickets.maintenance(s, key, a, requestCloudSite(ctx))
 		if err != nil {
 			return nil, err
 		}

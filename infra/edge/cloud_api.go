@@ -279,7 +279,7 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		fail(errCloudUnavailable)
 		return
 	}
-	a := &cloudAccess{agent: agent, revision: grant.Revision, audience: want, shared: shared}
+	a := &cloudAccess{agent: agent, revision: grant.Revision, audience: want, shared: shared, site: requestCloudSite(r.Context())}
 	route := a.route(s.AccountID)
 	target := g.instanceTarget(r, route)
 	if target.Mount == "" || target.Origin == "" {
@@ -287,12 +287,19 @@ func (g *Gateway) serveCloudAPI(w http.ResponseWriter, r *http.Request, path, au
 		return
 	}
 	// Exchange only by JSON POST from this exact origin. Never put a ticket in a URL.
-	ticket, err := g.Cloud.tickets.issue(a, s.SessionID, HashCookie(raw), s.AccountID, s.TenantID, route, HashCookie(r.Header.Get("Origin")), 60*time.Second, s.ExpiresAt, target)
+	// cloudSession has already verified the installed audience, Origin and
+	// CSRF. Bind the exchange to the exact browser site as well as the
+	// installation target. Never derive a destination from a submitted URL.
+	from, destination := r.Header.Get("Origin"), target.Origin
+	if a.site.portal != "" {
+		from, destination = a.site.origin(want), a.site.portal
+	}
+	ticket, err := g.Cloud.tickets.issue(a, s.SessionID, HashCookie(raw), s.AccountID, s.TenantID, route, HashCookie(from), 60*time.Second, s.ExpiresAt, target)
 	if err != nil {
 		fail(err)
 		return
 	}
-	cloudJSON(w, map[string]any{"ticket": ticket.FlowID + "." + ticket.Token, "expiresAt": ticket.ExpiresAt.Unix(), "exchangeUrl": target.Origin + target.Mount + strings.TrimPrefix(cloudExchange, "/")})
+	cloudJSON(w, map[string]any{"ticket": ticket.FlowID + "." + ticket.Token, "expiresAt": ticket.ExpiresAt.Unix(), "exchangeUrl": destination + target.Mount + strings.TrimPrefix(cloudExchange, "/")})
 }
 
 // Only this exact JSON ticket endpoint has its own cross-origin checks.
@@ -310,7 +317,16 @@ func (g *Gateway) cloudTicketRequest(r *http.Request) bool {
 }
 
 func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id string, target InstanceTarget) {
-	fail := func(err error) { cloudProblem(w, r, err) }
+	site := requestCloudSite(r.Context())
+	stage := "request"
+	fail := func(err error) {
+		if site.portal != "" && g.Log != nil {
+			code, _ := cloudStatus(err)
+			// Record only fixed stages, never the target, headers or request body.
+			g.Log.WarnContext(r.Context(), "Cloud entry exchange rejected", "stage", stage, "status", code, "preflight", r.Method == http.MethodOptions)
+		}
+		cloudProblem(w, r, err)
+	}
 	if !g.cloudSameSite() {
 		fail(errCloudUnavailable)
 		return
@@ -319,19 +335,25 @@ func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id strin
 		fail(errCloudDenied)
 		return
 	}
+	stage = "origin"
 	origin := r.Header.Get("Origin")
-	admin := g.Cfg.Access.AdminOrigin()
-	portal := g.Cfg.Access.PortalOrigin()
-	adminOrigin := admin.Scheme + "://" + originAuthority(admin)
-	portalOrigin := portal.Scheme + "://" + originAuthority(portal)
-	if origin != adminOrigin && origin != portalOrigin {
+	origins := g.cloudOrigins(site)
+	adminOrigin, portalOrigin := origins.admin, origins.portal
+	if origin == adminOrigin || origin == portalOrigin {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	} else if site.portal != "" && r.Method == http.MethodPost && origin == target.Origin &&
+		len(r.Header.Values("Sec-Fetch-Site")) == 1 && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+		// A trusted TLS bridge may translate only the exact same-origin
+		// portal POST to its installed authority. This is not a CORS grant.
+		origin = portalOrigin
+	} else {
 		fail(errCloudDenied)
 		return
 	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Credentials", "true")
 	w.Header().Add("Vary", "Origin")
 	w.Header().Set("Cache-Control", "no-store")
+	stage = "protocol"
 	if r.Method == http.MethodOptions {
 		if len(r.Header.Values("Access-Control-Request-Method")) != 1 || r.Header.Get("Access-Control-Request-Method") != "POST" || len(r.Header.Values("Access-Control-Request-Headers")) != 1 || !strings.EqualFold(strings.TrimSpace(r.Header.Get("Access-Control-Request-Headers")), "content-type") {
 			fail(errCloudDenied)
@@ -360,22 +382,26 @@ func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id strin
 	lock := g.Cloud.entryLock(id)
 	lock.Lock()
 	defer lock.Unlock()
+	stage = "binding"
 	t, err := g.Cloud.tickets.Redeem(token, flow)
-	if err != nil || t.cloud == nil || t.OriginHash != HashCookie(origin) || t.InstanceID != id || t.Target != target ||
+	if err != nil || t.cloud == nil || t.cloud.site != site || t.OriginHash != HashCookie(origin) || t.InstanceID != id || t.Target != target ||
 		t.cloud.audience == "admin" && origin != adminOrigin || t.cloud.audience == "portal" && origin != portalOrigin {
 		fail(errCloudDenied)
 		return
 	}
 	b := &InstBinding{cloud: t.cloud, SessionID: t.SessionID, SessionKey: t.SessionKey, AccountID: t.AccountID, TenantID: t.TenantID, InstanceID: id, Target: target, ExpiresAt: t.SessionExpiresAt}
+	stage = "authorization"
 	s, agent, err := g.liveCloud(r.Context(), b)
 	if err != nil {
 		fail(err)
 		return
 	}
+	stage = "activation"
 	if err = g.Cloud.runtime.activate(r.Context(), b, agent); err != nil {
 		fail(err)
 		return
 	}
+	stage = "session"
 	if _, _, err = g.liveCloud(r.Context(), b); err != nil {
 		fail(err)
 		return
@@ -385,6 +411,6 @@ func (g *Gateway) exchangeCloud(w http.ResponseWriter, r *http.Request, id strin
 		fail(err)
 		return
 	}
-	setInstanceCookie(w, g.requestSecureCookies(r), binding.CookieRaw, 0, target.Mount)
+	setInstanceCookie(w, site.portal != "" || g.requestSecureCookies(r), binding.CookieRaw, 0, target.Mount)
 	w.WriteHeader(http.StatusNoContent)
 }

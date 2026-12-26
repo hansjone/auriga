@@ -91,13 +91,14 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 		fail(errCloudDenied)
 		return
 	}
-	raw, err := uniqueInstanceCookie(r, instanceCookieName(g.requestSecureCookies(r), target.Mount))
+	site := requestCloudSite(r.Context())
+	raw, err := uniqueInstanceCookie(r, instanceCookieName(site.portal != "" || g.requestSecureCookies(r), target.Mount))
 	if err != nil {
 		fail(ErrSessionNotFound)
 		return
 	}
 	binding, err := g.Cloud.tickets.LookupInstance(raw)
-	if err != nil || binding.cloud == nil || binding.InstanceID != id || binding.Target != target {
+	if err != nil || binding.cloud == nil || binding.InstanceID != id || binding.Target != target || binding.cloud.site != site {
 		fail(ErrSessionNotFound)
 		return
 	}
@@ -142,15 +143,9 @@ func (g *Gateway) serveCloudInstance(w http.ResponseWriter, r *http.Request, id,
 			fail(errCloudRequest)
 			return
 		}
-		o := g.Cfg.Access.PortalOrigin()
-		dest := "/"
-		if binding.cloud.audience == "admin" {
-			o = g.Cfg.Access.AdminOrigin()
-			dest = "/runtime/agents?instanceId=" + a.InstanceID
-		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Location", o.Scheme+"://"+originAuthority(o)+dest)
+		w.Header().Set("Location", g.cloudReturn(binding.cloud))
 		w.WriteHeader(http.StatusSeeOther)
 		return
 	}
