@@ -11,7 +11,7 @@ import {
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
-import { createDeviceProvider } from '../../clients/dsh-plugin/src/network/device-provider.js';
+import { createDeviceProvider } from '../../clients/shell-auth/device-provider.mjs';
 import { testRoots } from '../../clients/dsh-plugin/test/network/trust/keyset-fixtures.js';
 const { WebSocket, WebSocketServer } = createRequire(
   new URL('../../clients/dsh-plugin/package.json', import.meta.url),
