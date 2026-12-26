@@ -4,13 +4,14 @@ import {
   computed,
   nextTick,
   onBeforeUnmount,
-  onMounted,
   ref,
   shallowRef,
   watch,
 } from 'vue';
 import { useRoute } from 'vue-router';
 import { isApiError } from '@auriga/shared';
+import { aiUsageApi } from '../../admin/aiUsageApi';
+import { readUsageWindow, usageDays } from '../../admin/usageWindow';
 import { adminApi } from '../../admin/api';
 import { relayApi, type RelayKey, type Usage } from '../../admin/relayApi';
 import { requestStepUp } from '../../admin/stepUp';
@@ -27,9 +28,18 @@ import '../../admin/org-module.css';
 const { t } = useRelayI18n();
 const route = useRoute();
 const members = useMemberNames();
+const TENANT = '__tenant';
+const tenant = computed(() => target.value === TENANT);
+const period = ref(7),
+  page = ref(0),
+  model = ref(''),
+  since = ref(0),
+  complete = ref(true);
+const history = ref<(string | undefined)[]>([undefined]);
+const directoryFailed = ref(false);
 const MANUAL = '__manual';
 const keys = shallowRef<RelayKey[]>([]),
-  target = ref('');
+  target = ref(TENANT);
 const memberKeys = computed(() =>
   keys.value
     .filter((k) => k.source === 'member')
@@ -43,8 +53,6 @@ const externalKeys = computed(() =>
     .sort((a, b) => a.name.localeCompare(b.name, undefined)),
 );
 const manual = computed(() => target.value === MANUAL);
-const lifetime = new globalThis.AbortController();
-onBeforeUnmount(() => lifetime.abort());
 const kind = ref<'accountId' | 'keyId'>('accountId'),
   identifier = ref(''),
   rows = shallowRef<Usage[]>([]),
@@ -54,11 +62,39 @@ const kind = ref<'accountId' | 'keyId'>('accountId'),
   total = ref<number>(),
   next = ref<string>(),
   verify = ref(false);
+const models = computed(() =>
+  [...new Set(rows.value.map((r) => r.modelId))].sort(),
+);
+const filtered = computed(() =>
+  model.value
+    ? rows.value.filter((r) => r.modelId === model.value)
+    : rows.value,
+);
+const visibleRows = computed(() =>
+  period.value
+    ? filtered.value.slice(page.value * 50, (page.value + 1) * 50)
+    : rows.value,
+);
+const trend = computed(() =>
+  usageDays(filtered.value, since.value, period.value),
+);
+const subjects = computed(
+  () => new Map(externalKeys.value.map((k) => [k.id, k.name])),
+);
+function subject(id: string) {
+  return subjects.value.get(id) ?? members.memberName(id);
+}
+watch(model, () => {
+  page.value = 0;
+});
 let generation = 0,
   alive = true,
   controller: InstanceType<typeof globalThis.AbortController> | undefined;
 function reset() {
   generation++;
+  model.value = '';
+  page.value = 0;
+  history.value = [undefined];
   controller?.abort();
   rows.value = [];
   total.value = undefined;
@@ -68,7 +104,7 @@ function reset() {
   verify.value = false;
   loading.value = false;
 }
-watch([kind, identifier], reset);
+watch([kind, identifier, period, target], reset, { flush: 'sync' });
 onBeforeUnmount(() => {
   alive = false;
   reset();
@@ -76,47 +112,71 @@ onBeforeUnmount(() => {
 watch(
   target,
   (value) => {
-    if (value === MANUAL) {
+    if (value === MANUAL || value === TENANT) {
       identifier.value = '';
       return;
     }
-    if (!value) {
-      identifier.value = '';
-      return;
-    }
+
     kind.value = 'keyId';
     identifier.value = value;
   },
   { flush: 'sync' },
 );
-onMounted(async () => {
-  rows.value = [];
-  total.value = undefined;
-  const preset = typeof route.query.key === 'string' ? route.query.key : '';
-  await Promise.all([
-    relayApi
-      .keys(lifetime.signal)
-      .then((page) => {
-        if (alive) keys.value = page.items;
-      })
-      .catch(() => {
-        /* key directory unavailable: manual ID entry still works */
-      }),
-    members.load(lifetime.signal),
-  ]);
-  if (!alive) return;
-  if (preset) {
-    target.value = keys.value.some((k) => k.id === preset) ? preset : MANUAL;
-    kind.value = 'keyId';
-    identifier.value = preset;
-    await nextTick();
-    await query();
+async function loadDirectory(
+  permissions: string[],
+  signal: globalThis.AbortSignal,
+) {
+  if (permissions.includes('org.members.read')) {
+    if (!members.names.value.size) void members.load(signal);
+  } else members.names.value = new Map();
+  directoryFailed.value = !permissions.includes('ai.providers.read');
+  if (directoryFailed.value) {
+    keys.value = [];
+    return;
   }
-});
-async function query(cursor?: string) {
+  if (keys.value.length) return;
+  try {
+    const result = await relayApi.keys(signal);
+    if (!signal.aborted) keys.value = result.items;
+  } catch {
+    if (!signal.aborted) directoryFailed.value = true;
+  }
+}
+watch(
+  () => route.query.key,
+  async (key) => {
+    reset();
+    const preset = typeof key === 'string' ? key : '';
+    target.value =
+      preset && /^[0-9a-f-]{36}$/.test(preset)
+        ? preset
+        : preset
+          ? MANUAL
+          : TENANT;
+    period.value = preset ? 0 : 7;
+    if (preset) {
+      kind.value = 'keyId';
+      identifier.value = preset;
+    }
+    await nextTick();
+    if (alive) await query();
+  },
+  { immediate: true },
+);
+function move(index: number) {
+  if (period.value) {
+    page.value = index;
+    return;
+  }
+  if (index > page.value) history.value[index] = next.value;
+  void query(index);
+}
+let retryPage = 0;
+async function query(index = 0) {
   if (loading.value) return;
   const value = identifier.value.trim();
   if (
+    !tenant.value &&
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
       value,
     )
@@ -124,6 +184,9 @@ async function query(cursor?: string) {
     error.value = t('invalid');
     return;
   }
+  retryPage = index;
+  if (!index) history.value = [undefined];
+  model.value = '';
   const version = ++generation;
   controller?.abort();
   controller = new globalThis.AbortController();
@@ -139,18 +202,43 @@ async function query(cursor?: string) {
     const membership = await adminApi.membership();
     signal.throwIfAborted();
     if (!membership.permissions.includes('ai.usage.admin')) {
+      keys.value = [];
+      members.names.value = new Map();
       error.value = t('forbidden');
       return;
     }
-    const result = await relayApi.usage(kind.value, value, cursor, signal);
-    if (alive && version === generation) {
+    void loadDirectory(membership.permissions, signal);
+    const read = (cursor?: string) =>
+      tenant.value
+        ? aiUsageApi.page(cursor, signal, period.value ? 200 : 50)
+        : relayApi.usage(kind.value, value, cursor, signal);
+    if (period.value) {
+      const result = await readUsageWindow(read, signal, period.value, 50);
+      if (!alive || version !== generation) return;
+      rows.value = result.rows;
+      since.value = result.since;
+      complete.value = result.complete;
+    } else {
+      const result = await read(history.value[index]);
+      if (!alive || version !== generation) return;
       rows.value = result.items;
-      total.value = result.total;
+      total.value =
+        'total' in result && typeof result.total === 'number'
+          ? result.total
+          : undefined;
       next.value = result.nextCursor;
+    }
+    if (alive && version === generation) {
+      page.value = index;
       snapshot.value = new Date().toISOString();
     }
   } catch (e) {
     if (alive && version === generation) {
+      if (isApiError(e) && (e.status === 401 || e.status === 403)) {
+        controller?.abort();
+        keys.value = [];
+        members.names.value = new Map();
+      }
       verify.value = isApiError(e) && e.problem.code === 'iam.step_up_required';
       error.value = t(
         verify.value
@@ -168,7 +256,7 @@ async function verifyAndQuery() {
   const current = generation;
   try {
     await requestStepUp();
-    if (alive && current === generation) await query();
+    if (alive && current === generation) await query(retryPage);
   } catch {
     if (alive && current === generation) error.value = t('stepup');
   }
@@ -177,6 +265,7 @@ async function verifyAndQuery() {
 <template>
   <ModelsModuleShell>
     <section class="model-usage">
+      <p>{{ t('ledger.scope') }}</p>
       <form class="usage-query" @submit.prevent="query()">
         <label class="org-filter usage-query__target">
           <select
@@ -184,7 +273,13 @@ async function verifyAndQuery() {
             name="usageTarget"
             :aria-label="t('selector')"
           >
-            <option value="" disabled>{{ t('chooseTarget') }}</option>
+            <option :value="TENANT">{{ t('ledger.tenant') }}</option>
+            <option
+              v-if="!manual && !tenant && !keys.some((k) => k.id === target)"
+              :value="target"
+            >
+              {{ target }}
+            </option>
             <optgroup v-if="memberKeys.length" :label="t('memberKeys')">
               <option v-for="k in memberKeys" :key="k.id" :value="k.id">
                 {{ members.keyLabel(k) }}
@@ -219,14 +314,28 @@ async function verifyAndQuery() {
             />
           </label>
         </template>
+        <label class="org-filter"
+          ><select
+            v-model="period"
+            name="usagePeriod"
+            :aria-label="t('ledger.window')"
+          >
+            <option :value="1">{{ t('ledger.today') }}</option>
+            <option v-for="n in [7, 30]" :key="n" :value="n">
+              {{ t('ledger.days', { n }) }}
+            </option>
+            <option :value="0">{{ t('ledger.history') }}</option>
+          </select></label
+        >
         <ElButton
           type="primary"
           native-type="submit"
-          :disabled="loading || !identifier"
+          :disabled="loading || (!tenant && !identifier)"
         >
           {{ t('query') }}
         </ElButton>
       </form>
+      <p v-if="directoryFailed">{{ t('ledger.directory') }}</p>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
       <p v-if="error" class="relay-error" role="alert">{{ error }}</p>
       <ElButton v-if="verify" :disabled="loading" @click="verifyAndQuery">
@@ -237,40 +346,99 @@ async function verifyAndQuery() {
         :message="t('usageGuideEmpty')"
       />
       <template v-else-if="snapshot">
+        <template v-if="period">
+          <h2>
+            {{
+              t('ledger.windowTotal', {
+                from: new Date(since).toISOString().slice(0, 10),
+                to: trend[trend.length - 1]?.day,
+              })
+            }}
+          </h2>
+          <p v-if="!complete" role="alert">{{ t('ledger.incomplete') }}</p>
+          <label v-if="models.length" class="org-filter"
+            >{{ t('ledger.model') }}
+            <select v-model="model" name="usageModel">
+              <option value="">{{ t('ledger.all') }}</option>
+              <option v-for="name in models" :key="name" :value="name">
+                {{ name }}
+              </option>
+            </select>
+          </label>
+          <UsageSummary v-if="filtered.length" :rows="filtered" />
+          <details v-if="complete && filtered.length">
+            <summary>{{ t('ledger.daily') }}</summary>
+            <div class="usage-table">
+              <table>
+                <thead>
+                  <tr>
+                    <th v-for="day in trend" :key="day.day">{{ day.day }}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td v-for="day in trend" :key="day.day">
+                      {{ day.requests }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </template>
         <p data-testid="usage-snapshot">
-          {{ t('pageSummary', { count: rows.length }) }}
+          {{ t('pageSummary', { count: visibleRows.length }) }}
         </p>
-        <p class="muted org-filter-hint">{{ t('pageScopeHint') }}</p>
-        <template v-if="!rows.length">
-          <AdminEmptyState :message="t('empty')" />
-          <div class="usage-table org-table-panel" aria-hidden="true">
-            <table class="org-data-table">
-              <thead>
-                <tr>
-                  <th>{{ t('time') }}</th>
-                  <th>{{ t('model') }}</th>
-                  <th>{{ t('tokens') }}</th>
-                  <th>{{ t('cost') }}</th>
-                </tr>
-              </thead>
-              <tbody />
-            </table>
-          </div>
+        <p v-if="!period" class="muted org-filter-hint">
+          {{ t('pageScopeHint') }}
+        </p>
+        <AdminEmptyState
+          v-if="!rows.length && (!period || complete)"
+          :message="t('empty')"
+        />
+        <template v-if="rows.length">
+          <UsageSummary v-if="!period" :rows="rows" />
+          <UsageRecords :rows="visibleRows" :member-name="subject" />
         </template>
-        <template v-else>
-          <UsageSummary :rows="rows" />
-          <UsageRecords :rows="rows" :member-name="members.memberName" />
-        </template>
-        <AdminPageSummary :total="total" :page-size="50" />
-        <ElButton v-if="next" :disabled="loading" @click="query(next)">
-          {{ t('next') }}
-        </ElButton>
+        <div class="usage-query">
+          <AdminPageSummary
+            :total="period ? (complete ? filtered.length : undefined) : total"
+            :page-size="50"
+          />
+          <span v-if="visibleRows.length">{{
+            t('ledger.page', { n: page + 1 })
+          }}</span>
+          <ElButton v-if="page" :disabled="loading" @click="move(page - 1)">{{
+            t('ledger.previous')
+          }}</ElButton>
+          <ElButton
+            v-if="period ? (page + 1) * 50 < filtered.length : next"
+            :disabled="loading"
+            @click="move(page + 1)"
+          >
+            {{ t('next') }}
+          </ElButton>
+        </div>
       </template>
     </section>
   </ModelsModuleShell>
 </template>
 
 <style scoped>
+.model-usage {
+  grid-template-columns: minmax(0, 1fr);
+}
+.model-usage details,
+.model-usage select {
+  min-width: 0;
+  max-width: 100%;
+}
+.model-usage summary {
+  cursor: pointer;
+}
+.model-usage :deep(.usage-summary dd) {
+  overflow-wrap: anywhere;
+}
 .usage-query {
   display: flex;
   flex-wrap: wrap;

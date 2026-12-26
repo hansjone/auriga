@@ -63,6 +63,7 @@ export function useMemberNames() {
         (cursor) => orgApi.listMembers({ cursor, limit: 100 }),
         signal,
       );
+      signal?.throwIfAborted();
       names.value = new Map(members.map((m) => [m.id, m.displayName]));
     } catch {
       /* directory unavailable: fall back to account IDs */

@@ -4,10 +4,17 @@ import { createAurigaI18n } from '@auriga/shared';
 import ProvidersView from './ProvidersView.vue';
 import { openAuto } from './autoPoolTestHelper';
 import KeysView from './KeysView.vue';
+import { aiUsageApi } from '../../admin/aiUsageApi';
+import RelayView from './RelayView.vue';
+import { securityApi } from '../../admin/securityApi';
 import UsageView from './UsageView.vue';
 import { relayApi } from '../../admin/relayApi';
 import { adminApi } from '../../admin/api';
 import { orgApi } from '../../api';
+vi.mock('../../admin/securityApi', () => ({
+  securityApi: { entries: vi.fn() },
+}));
+vi.mock('../../admin/aiUsageApi', () => ({ aiUsageApi: { page: vi.fn() } }));
 vi.mock('../../admin/relayApi', () => ({
   relayApi: {
     providers: vi.fn(),
@@ -32,6 +39,7 @@ const perms = [
   'ai.providers.write',
   'ai.credentials.rotate',
   'ai.usage.admin',
+  'org.members.read',
 ];
 const p = {
   id: '019a0000-0000-7000-8000-000000000001',
@@ -111,6 +119,7 @@ const global = {
   },
 };
 beforeEach(() => {
+  vi.mocked(aiUsageApi.page).mockResolvedValue({ items: [] });
   vi.mocked(adminApi.membership).mockResolvedValue({
     permissions: perms,
   } as Awaited<ReturnType<typeof adminApi.membership>>);
@@ -494,9 +503,10 @@ it('shows an issued external key once and preserves it after failed readback', a
   expect(w.find('[data-testid="issued-key"]').exists()).toBe(false);
   w.unmount();
 });
-it('does not query usage until an explicit identity is selected and clears stale rows', async () => {
+it('queries tenant usage first, switches to manual identity and clears stale rows', async () => {
   const w = mount(UsageView, { global });
   await flushPromises();
+  expect(aiUsageApi.page).toHaveBeenCalledOnce();
   expect(relayApi.usage).not.toHaveBeenCalled();
   await w.get('[name="usageTarget"]').setValue('__manual');
   await w.get('[name="usageId"]').setValue(p.id);
@@ -909,5 +919,103 @@ it('marks the auriga pool as the default model', async () => {
   const id = w.get('[name="poolId"]').element as HTMLInputElement;
   expect(id.value).toBe('auriga');
   expect(id.disabled).toBe(true);
+  w.unmount();
+});
+
+function grant(permissions: string[]) {
+  vi.mocked(adminApi.membership).mockResolvedValue({ permissions } as Awaited<
+    ReturnType<typeof adminApi.membership>
+  >);
+}
+it('uses the member portal origin, never the admin origin, for the relay endpoint', async () => {
+  grant([...perms, 'org.policies.read']);
+  vi.mocked(securityApi.entries).mockResolvedValue({
+    portalOrigin: 'https://portal.example.test:8443/',
+  } as Awaited<ReturnType<typeof securityApi.entries>>);
+  const w = mount(RelayView, { global });
+  await flushPromises();
+  expect(w.text()).toContain('https://portal.example.test:8443/ai/v1');
+  w.unmount();
+  grant(perms);
+  const fallback = mount(RelayView, { global });
+  await flushPromises();
+  expect(securityApi.entries).toHaveBeenCalledOnce();
+  expect(fallback.find('.relay-endpoint__row').exists()).toBe(false);
+  expect(fallback.text()).toContain('成员门户');
+  fallback.unmount();
+});
+it('limits key drilldown links to granted actions and warns about restoring old secrets', async () => {
+  grant(['ai.providers.read', 'ai.providers.write', 'audit.events.read']);
+  const key = {
+    id: p.id,
+    name: 'partner',
+    source: 'external' as const,
+    accountId: '',
+    active: true,
+    models: ['*'],
+    monthlyBudgetMicros: 0,
+    requestsPerMinute: 60,
+  };
+  vi.mocked(relayApi.keys).mockResolvedValue({ items: [key] });
+  const w = mount(KeysView, { global });
+  await flushPromises();
+  expect(w.find('[data-testid="key-usage"]').exists()).toBe(false);
+  expect(w.get('a[data-to]').attributes('data-to')).toEqual(
+    JSON.stringify({ path: '/audit', query: { q: key.id } }),
+  );
+  await w.get('[data-testid="revoke-key"]').trigger('click');
+  expect(w.text()).toContain('原密钥会恢复访问');
+  await w.get('[data-testid="confirm-action"]').trigger('click');
+  await flushPromises();
+  expect(relayApi.updateKey).toHaveBeenCalledWith(
+    key.id,
+    expect.objectContaining({ active: false }),
+    expect.any(AbortSignal),
+  );
+  w.unmount();
+});
+it('does not access the ledger or directories without usage permission', async () => {
+  grant(['ai.providers.read', 'org.members.read']);
+  const w = mount(UsageView, { global });
+  await flushPromises();
+  expect(aiUsageApi.page).not.toHaveBeenCalled();
+  expect(relayApi.keys).not.toHaveBeenCalled();
+  expect(orgApi.listMembers).not.toHaveBeenCalled();
+  expect(w.find('[role="alert"]').exists()).toBe(true);
+  w.unmount();
+});
+it('separates tenant window totals from page counts and filters by public model', async () => {
+  const now = new Date().toISOString();
+  const items = Array.from({ length: 51 }, (_, i) => ({
+    requestId: String(i),
+    accountId: p.id,
+    modelId: i ? 'auriga' : 'custom',
+    outcome: 'completed' as const,
+    usageQuality: 'confirmed' as const,
+    inputTokens: i ? 1 : null,
+    outputTokens: null,
+    costMicros: i ? 1 : null,
+    frozenMicros: 0,
+    frozenTokens: 0,
+    currency: 'USD',
+    dayPeriodStart: now,
+    monthPeriodStart: now,
+    priceVersion: '1',
+    createdAt: now,
+  }));
+  vi.mocked(aiUsageApi.page)
+    .mockResolvedValueOnce({ items: items.slice(0, 50), nextCursor: 'more' })
+    .mockResolvedValueOnce({ items: items.slice(50) });
+  const w = mount(UsageView, { global });
+  await flushPromises();
+  expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('50');
+  expect(w.get('.usage-summary').text()).toContain('请求数51');
+  expect(w.get('.usage-summary').text()).toContain('0.000050');
+  expect(w.get('[data-test="output-total"]').text()).toContain('未知');
+  expect(w.get('details').text()).toContain('51');
+  await w.get('[name="usageModel"]').setValue('custom');
+  expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('1');
+  expect(w.get('.usage-summary').text()).not.toContain('0.000050');
+  expect(w.get('[data-test="input-total"]').text()).toContain('未知');
   w.unmount();
 });

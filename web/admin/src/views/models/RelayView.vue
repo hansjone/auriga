@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElButton } from 'element-plus';
+import { securityApi } from '../../admin/securityApi';
 import { relayApi } from '../../admin/relayApi';
 import { useRelayI18n } from './relayMessages';
 import { useRelayUi } from './relayUi';
@@ -19,11 +20,23 @@ const counts = ref<{
   members: number;
 }>();
 const copied = ref(false);
-const baseUrl = computed(() => {
-  if (typeof globalThis.location === 'undefined')
-    return 'https://<portal>/ai/v1';
-  return `${globalThis.location.origin}/ai/v1`;
-});
+const baseUrl = ref('');
+const copyFailed = ref(false);
+async function readEndpoint() {
+  if (!ui.can('org.policies.read')) return '';
+  try {
+    const url = new URL((await securityApi.entries()).portalOrigin);
+    if (
+      ['https:', 'http:'].includes(url.protocol) &&
+      !url.password &&
+      !url.username
+    )
+      return url.origin + '/ai/v1';
+  } catch {
+    /* The member portal origin is optional for relay operators. */
+  }
+  return '';
+}
 const { loading, error } = ui;
 const asyncState = computed(() => {
   if (loading.value && !counts.value) return 'loading' as const;
@@ -35,14 +48,18 @@ const asyncState = computed(() => {
 async function load() {
   counts.value = undefined;
   copied.value = false;
+  copyFailed.value = false;
+  baseUrl.value = '';
   const data = await ui.read('ai.providers.read', () =>
     Promise.all([
       relayApi.providers(ui.signal),
       relayApi.pools(ui.signal),
       relayApi.keys(ui.signal),
+      readEndpoint(),
     ]),
   );
-  if (data)
+  if (data) {
+    baseUrl.value = data[3];
     counts.value = {
       providers: [
         data[0].items.filter((p) => p.configuration.enabled).length,
@@ -58,14 +75,17 @@ async function load() {
       ],
       members: data[2].items.filter((k) => k.source === 'member').length,
     };
+  }
 }
 
 async function copyBase() {
+  copyFailed.value = false;
   try {
     await globalThis.navigator.clipboard.writeText(baseUrl.value);
     copied.value = true;
   } catch {
     copied.value = false;
+    copyFailed.value = true;
   }
 }
 
@@ -80,6 +100,12 @@ onMounted(load);
         </p>
       </template>
       <template #actions>
+        <RouterLink
+          v-if="ui.can('ai.usage.admin')"
+          class="relay-link"
+          to="/models/usage"
+          >{{ t('ledger.usage') }}</RouterLink
+        >
         <ElButton :disabled="loading" @click="load">
           <AdminRefreshIcon />
           {{ t('refresh') }}
@@ -133,12 +159,14 @@ onMounted(load);
 
       <section class="relay-endpoint" aria-label="api">
         <h2>{{ t('endpoint') }}</h2>
-        <div class="relay-endpoint__row">
+        <div v-if="baseUrl" class="relay-endpoint__row">
           <code>{{ baseUrl }}</code>
           <ElButton size="small" @click="copyBase">{{
             copied ? t('copied') : t('copyEndpoint')
           }}</ElButton>
         </div>
+        <p v-else>{{ t('endpointHint') }}</p>
+        <p v-if="copyFailed" role="alert">{{ t('ledger.copyFailed') }}</p>
         <dl class="relay-endpoint__facts">
           <div>
             <dt>{{ t('endpointProtocol') }}</dt>
