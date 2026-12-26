@@ -397,6 +397,35 @@ describe('field terminals page', () => {
     expect(view.text()).toContain('Alice');
     expect(view.text()).toContain('尚未接入');
   });
+  it.each([
+    ['offline', 'confirmed', false],
+    ['offline', 'pending', true],
+    ['unknown', 'pending', true],
+    ['online', 'confirmed', true],
+  ] as const)(
+    '撤销后按连接状态 %s 和断开结果 %s 显示重试',
+    async (online, disconnectStatus, show) => {
+      vi.spyOn(adminApi, 'membership').mockResolvedValue({
+        permissions: ['iam.network.manage'],
+      } as never);
+      const revoked = {
+        ...device,
+        status: 'revoked' as const,
+        online,
+        disconnectStatus,
+      };
+      vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [revoked] });
+      vi.spyOn(devicesApi, 'get').mockResolvedValue(revoked);
+      const view = page();
+      await flushPromises();
+      await view
+        .findAll('button')
+        .find((b) => b.text() === '详情')!
+        .trigger('click');
+      await flushPromises();
+      expect(document.body.textContent?.includes('重试断开')).toBe(show);
+    },
+  );
   it('confirms revocation and displays the read-back result', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({
       permissions: ['iam.network.manage'],

@@ -170,15 +170,17 @@ export async function javaClasspath(root) {
   // the controlled child cwd. Keep those exact semantics, not access('').
   for (const path of classpath.split(delimiter)) await access(path || root);
   for (const name of [
-    'NetworkSourceJavaHost',
-    'NetworkSourceJavaFaults',
-    'NetworkSourceJavaPrivateFiles',
+    'iam/NetworkSourceJavaHost',
+    'iam/NetworkSourceJavaFaults',
+    'iam/NetworkSourceJavaPrivateFiles',
+    'iam/NetworkSourceJavaWeb',
+    'collab/network/keys/SourceInstallation',
   ]) {
     const source = join(
       root,
-      `services/platform-app/src/test/java/auriga/iam/${name}.java`,
+      `services/platform-app/src/test/java/auriga/${name}.java`,
     );
-    const compiled = join(own, `auriga/iam/${name}.class`);
+    const compiled = join(own, `auriga/${name}.class`);
     if (
       (await stat(source)).mtimeMs > (await stat(compiled)).mtimeMs ||
       (await stat(source)).mtimeMs > (await stat(report)).mtimeMs

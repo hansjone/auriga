@@ -277,7 +277,13 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
             <td>
               {{ deliveryStatus(delivery) }}
               <div v-if="delivery.error === 'ops.delivery_failed'">
-                {{ t('deliveryFailure') }}
+                {{
+                  t(
+                    delivery.status === 'cancelled'
+                      ? 'cancelledAfterFailure'
+                      : 'deliveryFailure',
+                  )
+                }}
               </div>
             </td>
             <td>{{ delivery.attempts }}</td>

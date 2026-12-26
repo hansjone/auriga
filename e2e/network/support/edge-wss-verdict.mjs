@@ -104,6 +104,8 @@ export function verdict(manifest, mode, exit) {
       'verified-ready',
       'websocket-ingress-binding',
       'replayed-ticket',
+      'online-heartbeat',
+      'online-revocation',
     ]);
   } else {
     assert.equal(mode, 'BypassUpstreamTLS');

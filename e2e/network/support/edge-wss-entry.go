@@ -121,7 +121,19 @@ func edgeWSSRun() error {
 		mu.Lock()
 		observed := append([]string{}, tlsErrors...)
 		mu.Unlock()
-		if err = emit(map[string]any{"stage": "reply", "id": request.ID, "dials": dials.Load(), "tlsErrors": observed}); err != nil {
+		// Observe the same heartbeat records used by the device drawer.
+		h := &gw.networkWSS.heartbeats
+		h.mu.Lock()
+		active := 0
+		var lastBeat int64
+		for _, record := range h.byAddress {
+			if !record.closed && !record.last.IsZero() {
+				active++
+				lastBeat = record.last.UnixMilli()
+			}
+		}
+		h.mu.Unlock()
+		if err = emit(map[string]any{"stage": "reply", "id": request.ID, "dials": dials.Load(), "tlsErrors": observed, "liveHeartbeats": active, "lastBeat": lastBeat}); err != nil {
 			return err
 		}
 	}

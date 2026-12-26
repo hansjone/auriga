@@ -277,7 +277,9 @@ test('driver retains real assembly and explicit opt-in; test-only overlay observ
   );
   assert.match(driver, /javaClasspath\(root\)/);
   assert.match(driver, /NetworkSourceJavaHost/);
-  assert.match(driver, /--run/);
+  assert.match(driver, /--run-device/);
+  // The cache directory must remain in scope before the first broker starts.
+  assert.equal(driver.match(/\b(?:const|let) target\b/g)?.length, 1);
   assert.match(driver, /assertBoundary\(proof, expected\)/);
   assert.match(build, /r\.redeemer\.onDecision\(a, c, e\)/);
   assert.doesNotMatch(build, /InsecureSkipVerify/);
