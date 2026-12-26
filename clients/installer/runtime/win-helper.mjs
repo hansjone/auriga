@@ -9,11 +9,20 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
+let relocatedHelperPath = null;
+
+export function setWinHelperPath(path) {
+  relocatedHelperPath = path || null;
+}
 
 export function winHelperPath() {
   if (process.platform !== 'win32') return null;
   const bundled = join(here, 'auriga-win-helper.exe');
-  return existsSync(bundled) ? bundled : null;
+  if (existsSync(bundled)) return bundled;
+  if (relocatedHelperPath && existsSync(relocatedHelperPath)) {
+    return relocatedHelperPath;
+  }
+  return null;
 }
 
 // Log only process metadata: the probe's arguments and output can contain

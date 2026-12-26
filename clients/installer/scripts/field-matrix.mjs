@@ -365,9 +365,13 @@ try {
   $dataHome = Join-Path $env:LOCALAPPDATA 'AurigaDesktop\\home'
   $exe = '${publicExe.replace(/'/g, "''")}'
 
-  & $exe /VERYSILENT *>&1 | Tee-Object -FilePath '${join(sharedDir, 'std-install.log').replace(/'/g, "''")}'
-  $result.installExit = $LASTEXITCODE
-  if ($result.installExit -ne 0) { throw "First install failed: $LASTEXITCODE" }
+  function Invoke-NativeChecked([string]$FilePath, [string[]]$ArgList, [string]$OutFile, [string]$ErrFile) {
+    $p = Start-Process -FilePath $FilePath -ArgumentList $ArgList -RedirectStandardOutput $OutFile -RedirectStandardError $ErrFile -WindowStyle Hidden -Wait -PassThru
+    return $p.ExitCode
+  }
+
+  $result.installExit = Invoke-NativeChecked $exe @('/VERYSILENT') '${join(sharedDir, 'std-install.log').replace(/'/g, "''")}' '${join(sharedDir, 'std-install-err.log').replace(/'/g, "''")}'
+  if ($result.installExit -ne 0) { throw "First install failed: $($result.installExit)" }
   if (-not (Test-Path -LiteralPath (Join-Path $installDir 'install.json'))) { throw 'install.json missing after standard user install' }
 
   # Verify DSH starts and responds as the standard user
@@ -397,14 +401,12 @@ try {
   }
 
   # Same-version overwrite reinstall as standard user
-  & $exe /VERYSILENT *>&1 | Tee-Object -FilePath '${join(sharedDir, 'std-reinstall.log').replace(/'/g, "''")}'
-  $result.reinstallExit = $LASTEXITCODE
-  if ($result.reinstallExit -ne 0) { throw "Reinstall failed: $LASTEXITCODE" }
+  $result.reinstallExit = Invoke-NativeChecked $exe @('/VERYSILENT') '${join(sharedDir, 'std-reinstall.log').replace(/'/g, "''")}' '${join(sharedDir, 'std-reinstall-err.log').replace(/'/g, "''")}'
+  if ($result.reinstallExit -ne 0) { throw "Reinstall failed: $($result.reinstallExit)" }
 
   # Quiet uninstall
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'bin\\uninstall.ps1') -Quiet *>&1 | Tee-Object -FilePath '${join(sharedDir, 'std-uninstall.log').replace(/'/g, "''")}'
-  $result.uninstallExit = $LASTEXITCODE
-  if ($result.uninstallExit -ne 0) { throw "Uninstall failed: $LASTEXITCODE" }
+  $result.uninstallExit = Invoke-NativeChecked 'powershell.exe' @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $installDir 'bin\\uninstall.ps1'), '-Quiet') '${join(sharedDir, 'std-uninstall.log').replace(/'/g, "''")}' '${join(sharedDir, 'std-uninstall-err.log').replace(/'/g, "''")}'
+  if ($result.uninstallExit -ne 0) { throw "Uninstall failed: $($result.uninstallExit)" }
   if (Test-Path -LiteralPath $installDir) { throw 'Install dir still exists after uninstall' }
   if (-not (Test-Path -LiteralPath $dataHome)) { throw 'Data home was unexpectedly removed' }
 } catch {
@@ -440,8 +442,11 @@ exit $p.ExitCode
 
   for (const name of [
     'std-install.log',
+    'std-install-err.log',
     'std-reinstall.log',
+    'std-reinstall-err.log',
     'std-uninstall.log',
+    'std-uninstall-err.log',
     'std-dsh-out.log',
     'std-dsh-err.log',
     'launcher-out.log',

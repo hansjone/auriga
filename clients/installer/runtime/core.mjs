@@ -140,6 +140,7 @@ import {
 } from './python-user.mjs';
 import { ensureDataHomeWritable } from './data-home-access.mjs';
 import { snapshotProfileBackup } from './profile-backup.mjs';
+import { setWinHelperPath } from './win-helper.mjs';
 
 export const PROFILE = 'auriga';
 /** Fixed loopback port for the published Auriga desktop DSH web UI. */
@@ -1472,6 +1473,7 @@ function movePayloadToStaging(payload, staging, step) {
   // `runtime/python` in place without copying thousands of files.
   try {
     renameWithRetry(payload, staging, { retries: 2 });
+    setWinHelperPath(join(staging, 'auriga', 'runtime', 'auriga-win-helper.exe'));
     step(1);
     return 'whole';
   } catch (error) {
@@ -2135,6 +2137,9 @@ function installStopped({
           checkpoint,
           onRename,
         });
+        setWinHelperPath(
+          join(target, 'auriga', 'runtime', 'auriga-win-helper.exe'),
+        );
       } catch (error) {
         cleanupAfterFailure(error, 'staged version cleanup', () => {
           if (
@@ -2144,6 +2149,7 @@ function installStopped({
           ) {
             try {
               renameWithRetry(staging, payload, { retries: 2 });
+              setWinHelperPath(null);
             } catch {
               rmWithRetry(staging, { recursive: true, force: true });
             }
