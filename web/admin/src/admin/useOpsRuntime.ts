@@ -44,6 +44,7 @@ export function useOpsRuntime<V>(
     busy.value = true;
     error.value = '';
     value.value = undefined;
+    notice.value = '';
     try {
       if (!(await authorize())) return;
       const result = await fetchValue();

@@ -24,6 +24,39 @@ export function riskOptions(review: CatalogReview) {
     (x) => rank[x] >= Math.max(rank[r.level], rank[r.minimumLevel]),
   );
 }
+function reviewVotes(review: CatalogReview, revision: number) {
+  const v = review.version;
+  const current = review.decisions.filter(
+    (d) =>
+      d.versionRevision === revision &&
+      d.digest === v.digest &&
+      d.reviewerId !== review.authorId,
+  );
+  const latest = new Map(current.map((d) => [d.reviewerId, d]));
+  const approvals = [...latest.values()].filter(
+    (d) => d.decision === 'approve',
+  );
+
+  return { latest, approvals };
+}
+
+// Publishing increments the version revision once without changing the reviewed
+// artifact. Only the historical display uses that snapshot, never the write gate.
+export function reviewStats(review: CatalogReview) {
+  const v = review.version;
+  const revision =
+    v.state === 'published' && review.status === 'approved'
+      ? v.revision - 1
+      : v.revision;
+  const { approvals } = reviewVotes(review, revision);
+  const quorum = effectiveReviewQuorum(v);
+  return {
+    ...quorum,
+    actual: approvals.length,
+    secActual: approvals.filter((d) => d.role === 'security').length,
+    secRequired: quorum.security,
+  };
+}
 export function publicationReady(review: CatalogReview, memberId: string) {
   return publicationBlockers(review, memberId).length === 0;
 }
@@ -34,16 +67,7 @@ export function publicationBlockers(review: CatalogReview, memberId: string) {
     issues.push({ code: 'author' });
   if (review.status !== 'approved' || v.state !== 'approved')
     issues.push({ code: 'awaitingApproval' });
-  const current = review.decisions.filter(
-    (d) =>
-      d.versionRevision === v.revision &&
-      d.digest === v.digest &&
-      d.reviewerId !== review.authorId,
-  );
-  const latest = new Map(current.map((d) => [d.reviewerId, d]));
-  const approvals = [...latest.values()].filter(
-    (d) => d.decision === 'approve',
-  );
+  const { latest, approvals } = reviewVotes(review, v.revision);
   const { required, security } = effectiveReviewQuorum(v);
   if ([...latest.values()].some((d) => d.decision === 'reject'))
     issues.push({ code: 'hasRejection' });
