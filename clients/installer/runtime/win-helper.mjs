@@ -5,7 +5,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -13,6 +13,20 @@ let relocatedHelperPath = null;
 
 export function setWinHelperPath(path) {
   relocatedHelperPath = path || null;
+}
+
+/**
+ * Only relocate the helper pointer when this running module itself lived inside
+ * `fromDir` (i.e. setup running out of the unpacked payload that was moved).
+ * Long-lived processes (e.g. in-app update prestage running from an installed
+ * version) never live inside `payload` and must not pollute global state.
+ */
+export function relocateWinHelperIfInside(fromDir, toDir) {
+  if (!fromDir || !toDir) return false;
+  const rel = relative(resolve(fromDir), resolve(here));
+  if (rel.startsWith('..') || isAbsolute(rel)) return false;
+  relocatedHelperPath = join(resolve(toDir), rel, 'auriga-win-helper.exe');
+  return true;
 }
 
 export function winHelperPath() {

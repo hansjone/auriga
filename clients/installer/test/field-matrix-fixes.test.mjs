@@ -4,7 +4,11 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { setWinHelperPath, winHelperPath } from '../runtime/win-helper.mjs';
+import {
+  relocateWinHelperIfInside,
+  setWinHelperPath,
+  winHelperPath,
+} from '../runtime/win-helper.mjs';
 import { tempBase } from './helpers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,6 +34,12 @@ test('setWinHelperPath registers and clears relocated helper path cleanly', (t) 
     assert.equal(resolved, null);
   }
   setWinHelperPath(null);
+  // After clearing, winHelperPath() must not keep pointing at the temporary fake helper.
+  assert.notEqual(winHelperPath(), fakeHelper);
+
+  // relocateWinHelperIfInside must NOT pollute global state when fromDir does not contain runtime/
+  assert.equal(relocateWinHelperIfInside(base, join(base, 'dest')), false);
+  assert.notEqual(winHelperPath(), fakeHelper);
 });
 
 test(

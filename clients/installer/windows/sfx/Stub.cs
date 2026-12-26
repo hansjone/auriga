@@ -786,10 +786,22 @@ static class Setup
                 // A tray launched right before or during payload extraction (e.g. Windows
                 // login autostart) may have created its instance lock after the initial check.
                 log("stage: stop-running-post-extract root=" + installRoot);
-                if (!StopRunning(installRoot, 30))
+                try
                 {
-                    string msg = Brand + " is still running and could not be stopped automatically.";
-                    log("stage: stop-running-post-extract timeout: " + msg);
+                    if (!StopRunning(installRoot, 30))
+                    {
+                        string msg = Brand + " is still running and could not be stopped automatically.";
+                        log("stage: stop-running-post-extract timeout: " + msg);
+                        Console.Error.WriteLine(msg);
+                        if (!string.IsNullOrEmpty(logPath))
+                            Console.Error.WriteLine("Setup log: " + logPath);
+                        return 1;
+                    }
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    string msg = "No permission to stop running " + Brand + ": " + ex.Message;
+                    log("stage: stop-running-post-extract denied: " + msg);
                     Console.Error.WriteLine(msg);
                     if (!string.IsNullOrEmpty(logPath))
                         Console.Error.WriteLine("Setup log: " + logPath);
@@ -1270,6 +1282,27 @@ static class Setup
             && File.Exists(FileSystemPath(Path.Combine(payload, "auriga", "runtime", "cli.mjs")));
     }
 
+    public static string ResolveFullPathArg(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return path;
+        string clean = SanitizePathArgument(path);
+        if (string.IsNullOrEmpty(clean)) return clean;
+        string full = Path.GetFullPath(clean);
+        string root = Path.GetPathRoot(full);
+        return string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ? full : full.TrimEnd('\\');
+    }
+
+    static bool ParseSwitchInlineValue(string inlineVal)
+    {
+        if (inlineVal == null) return true;
+        string trimmed = inlineVal.Trim();
+        if (trimmed.Equals("$false", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("false", StringComparison.OrdinalIgnoreCase)
+            || trimmed == "0")
+            return false;
+        return true;
+    }
+
     static string NormalizeComparePath(string path)
     {
         if (string.IsNullOrEmpty(path)) return "";
@@ -1305,7 +1338,7 @@ static class Setup
             return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical)), 0, 8).Replace("-", "");
     }
 
-    static int RunHelperCapture(string helperExe, string[] helperArgs, out string stdout)
+    static int RunHelperCapture(string helperExe, string[] helperArgs, out string stdout, int timeoutMs = 60000)
     {
         stdout = "";
         if (string.IsNullOrEmpty(helperExe) || !File.Exists(FileSystemPath(helperExe))) return -1;
@@ -1320,9 +1353,18 @@ static class Setup
         };
         using (var p = Process.Start(info))
         {
-            stdout = p.StandardOutput.ReadToEnd();
-            p.StandardError.ReadToEnd();
+            var outBuf = new StringBuilder();
+            p.OutputDataReceived += (s, e) => { if (e.Data != null) outBuf.AppendLine(e.Data); };
+            p.ErrorDataReceived += (s, e) => { };
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            if (!p.WaitForExit(timeoutMs))
+            {
+                try { p.Kill(); } catch (Exception) { }
+                return -1;
+            }
             p.WaitForExit();
+            stdout = outBuf.ToString();
             return p.ExitCode;
         }
     }
@@ -1384,15 +1426,56 @@ static class Setup
         foreach (string name in new[] { label + ".lnk", label + " (" + suffix + ").lnk" })
         {
             string candidate = Path.Combine(dir, name);
-            if (!File.Exists(FileSystemPath(candidate)))
+            string fsCandidate = FileSystemPath(candidate);
+            if (!File.Exists(fsCandidate) && !Directory.Exists(fsCandidate))
             {
                 if (available == null) available = candidate;
                 continue;
             }
-            string existingTarget = ReadShortcutTargetViaHelper(helperExe, candidate);
-            if (IsLauncherTarget(existingTarget, root)) return candidate;
+            if (File.Exists(fsCandidate))
+            {
+                string existingTarget = ReadShortcutTargetViaHelper(helperExe, candidate);
+                if (IsLauncherTarget(existingTarget, root)) return candidate;
+            }
         }
-        return available ?? Path.Combine(dir, label + " (" + suffix + ").lnk");
+        if (available != null) return available;
+        throw new IOException("Desktop shortcut name already belongs to another application.");
+    }
+
+    static void WithShellIntegrationLock(Action action)
+    {
+        Mutex mutex = null;
+        bool held = false;
+        try
+        {
+            using (var identity = WindowsIdentity.GetCurrent())
+            {
+                string sid = identity.User != null ? identity.User.Value : "";
+                if (!string.IsNullOrEmpty(sid))
+                {
+                    mutex = new Mutex(false, "Global\\AurigaDesktop-ShellIntegration-" + sid);
+                    try { held = mutex.WaitOne(15000); }
+                    catch (AbandonedMutexException) { held = true; }
+                }
+            }
+        }
+        catch (Exception)
+        {
+            if (mutex != null) { mutex.Dispose(); mutex = null; }
+            held = false;
+        }
+        try
+        {
+            action();
+        }
+        finally
+        {
+            if (mutex != null)
+            {
+                if (held) { try { mutex.ReleaseMutex(); } catch (Exception) { } }
+                mutex.Dispose();
+            }
+        }
     }
 
     static string ResolveDesktopStartupCommand(string root)
@@ -1481,20 +1564,20 @@ static class Setup
                 else if (key.Equals("-RegistryKey", StringComparison.OrdinalIgnoreCase)) registryKey = nextVal();
                 else if (key.Equals("-Locale", StringComparison.OrdinalIgnoreCase)) locale = nextVal();
                 else if (key.Equals("-CancelFile", StringComparison.OrdinalIgnoreCase)) cancelFile = nextVal();
-                else if (key.Equals("-NoDesktopShortcut", StringComparison.OrdinalIgnoreCase)) { noDesktopShortcut = true; explicitNoDesktopShortcut = true; }
-                else if (key.Equals("-NoShortcuts", StringComparison.OrdinalIgnoreCase)) noShortcuts = true;
-                else if (key.Equals("-Autostart", StringComparison.OrdinalIgnoreCase)) autostart = true;
-                else if (key.Equals("-NoAutostart", StringComparison.OrdinalIgnoreCase)) noAutostart = true;
-                else if (key.Equals("-Progress", StringComparison.OrdinalIgnoreCase)) progress = true;
-                else if (key.Equals("-MovePayload", StringComparison.OrdinalIgnoreCase)) movePayload = true;
-                else if (key.Equals("-ArchiveVerified", StringComparison.OrdinalIgnoreCase)) archiveVerified = true;
-                else if (key.Equals("-RecoverPluginProfile", StringComparison.OrdinalIgnoreCase)) recoverPluginProfile = true;
+                else if (key.Equals("-NoDesktopShortcut", StringComparison.OrdinalIgnoreCase)) { noDesktopShortcut = ParseSwitchInlineValue(inlineVal); explicitNoDesktopShortcut = true; }
+                else if (key.Equals("-NoShortcuts", StringComparison.OrdinalIgnoreCase)) noShortcuts = ParseSwitchInlineValue(inlineVal);
+                else if (key.Equals("-Autostart", StringComparison.OrdinalIgnoreCase)) autostart = ParseSwitchInlineValue(inlineVal);
+                else if (key.Equals("-NoAutostart", StringComparison.OrdinalIgnoreCase)) noAutostart = ParseSwitchInlineValue(inlineVal);
+                else if (key.Equals("-Progress", StringComparison.OrdinalIgnoreCase)) progress = ParseSwitchInlineValue(inlineVal);
+                else if (key.Equals("-MovePayload", StringComparison.OrdinalIgnoreCase)) movePayload = ParseSwitchInlineValue(inlineVal);
+                else if (key.Equals("-ArchiveVerified", StringComparison.OrdinalIgnoreCase)) archiveVerified = ParseSwitchInlineValue(inlineVal);
+                else if (key.Equals("-RecoverPluginProfile", StringComparison.OrdinalIgnoreCase)) recoverPluginProfile = ParseSwitchInlineValue(inlineVal);
             }
         }
 
         if (string.IsNullOrEmpty(installDir))
             installDir = ResolveSilentInstallDir(null);
-        installDir = NormalizeComparePath(installDir);
+        installDir = ResolveFullPathArg(installDir);
 
         string stateFile = Path.Combine(installDir, "install.json");
         bool upgrading = File.Exists(FileSystemPath(stateFile));
@@ -1512,16 +1595,16 @@ static class Setup
             if (!string.IsNullOrEmpty(prevDataHome)) dataHome = prevDataHome;
         }
         if (string.IsNullOrEmpty(dataHome)) dataHome = DefaultDataHome();
-        dataHome = NormalizeComparePath(dataHome);
+        dataHome = ResolveFullPathArg(dataHome);
 
         if (string.IsNullOrEmpty(startMenuDir))
             startMenuDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Start Menu", "Programs");
-        startMenuDir = NormalizeComparePath(startMenuDir);
+        startMenuDir = ResolveFullPathArg(startMenuDir);
 
         if (string.IsNullOrEmpty(desktopDir))
             desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (!string.IsNullOrEmpty(desktopDir))
-            desktopDir = NormalizeComparePath(desktopDir);
+            desktopDir = ResolveFullPathArg(desktopDir);
 
         string payloadHelper = Path.Combine(payload, "auriga", "runtime", "auriga-win-helper.exe");
         if (oldShell != null && !explicitNoDesktopShortcut && !string.IsNullOrEmpty(desktopDir))
@@ -1561,7 +1644,7 @@ static class Setup
         {
             var installedState = ReadJsonObject(stateFile);
             currentVersion = GetStringField(installedState, "current");
-            if (!string.IsNullOrEmpty(currentVersion))
+            if (IsSafeVersionId(currentVersion))
             {
                 installedHelper = Path.Combine(installDir, "versions", currentVersion, "auriga", "runtime", "auriga-win-helper.exe");
                 if (File.Exists(FileSystemPath(installedHelper)))
@@ -1582,8 +1665,19 @@ static class Setup
         }
 
         // Shell integration (best-effort: core installation already succeeded)
+        WithShellIntegrationLock(() =>
+        {
         try
         {
+            if (!IsSafeVersionId(currentVersion))
+            {
+                var installedState = ReadJsonObject(stateFile);
+                currentVersion = GetStringField(installedState, "current");
+            }
+            if (!IsSafeVersionId(currentVersion))
+                throw new InvalidOperationException("Invalid installed version id in install.json.");
+            if (string.IsNullOrEmpty(installedHelper))
+                installedHelper = Path.Combine(installDir, "versions", currentVersion, "auriga", "runtime", "auriga-win-helper.exe");
             string versionDir = Path.Combine(installDir, "versions", currentVersion);
             var manifest = ReadJsonObject(Path.Combine(versionDir, "manifest.json"));
             string ico = Path.Combine(installDir, "bin", "auriga.ico");
@@ -1755,9 +1849,9 @@ static class Setup
                         File.WriteAllText(shellJsonPath, shellJson, new UTF8Encoding(false));
                         break;
                     }
-                    catch (IOException)
+                    catch (Exception ex)
                     {
-                        if (attempt >= 5) throw;
+                        if (!(ex is IOException || ex is UnauthorizedAccessException) || attempt >= 5) throw;
                         Thread.Sleep(150 * (attempt + 1));
                     }
                 }
@@ -1770,6 +1864,7 @@ static class Setup
             log(warn);
             if (onLine != null) onLine("[stderr] " + warn);
         }
+        });
 
         string doneLine = "Installed " + Brand + " to " + installDir + ". Start with: " + Path.Combine(installDir, "bin", "auriga-desktop.cmd");
         if (onLine != null) onLine(doneLine);
@@ -1787,6 +1882,12 @@ static class Setup
     /// Ask a running tray of this root to exit (it stops DSH) and wait for its lock.
     public static bool StopRunning(string root, int seconds)
     {
+        return StopRunning(root, seconds, null);
+    }
+
+    public static bool StopRunning(string root, int seconds, Func<bool> cancelled)
+    {
+        if (cancelled != null && cancelled()) throw new OperationCanceledException();
         string key = Key(root);
         EventWaitHandle exit;
         if (EventWaitHandle.TryOpenExisting(key + "-exit", EventWaitHandleRights.Modify, out exit))
@@ -1794,6 +1895,7 @@ static class Setup
         DateTime until = DateTime.UtcNow.AddSeconds(seconds);
         for (;;)
         {
+            if (cancelled != null && cancelled()) throw new OperationCanceledException();
             Mutex trayLock;
             if (!Mutex.TryOpenExisting(key, MutexRights.Synchronize | MutexRights.Modify, out trayLock))
                 return true;
@@ -3007,9 +3109,19 @@ sealed class Wizard : Form
                 if (upgrade)
                 {
                     Log("stage: stop-running-post-extract root=" + root);
-                    if (!Setup.StopRunning(root, 30))
-                        throw new IOException(T(Setup.Brand + " 仍在运行且无法自动退出，请先退出托盘程序后重试。",
-                            Setup.Brand + " is still running and could not be stopped automatically."));
+                    try
+                    {
+                        if (!Setup.StopRunning(root, 30, () => cancelRequested))
+                            throw new IOException(T(Setup.Brand + " 仍在运行且无法自动退出，请先退出托盘程序后重试。",
+                                Setup.Brand + " is still running and could not be stopped automatically."));
+                    }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        Log("stage: stop-running-post-extract denied: " + ex.Message);
+                        throw new IOException(T("无权自动退出正在运行的 " + Setup.Brand + "，请先从托盘菜单退出后重试。",
+                            "No permission to stop the running " + Setup.Brand + ". Exit it from the tray menu and retry."), ex);
+                    }
+                    if (cancelRequested) throw new OperationCanceledException();
                 }
                 string lastError = null;
                 string firstError = null;

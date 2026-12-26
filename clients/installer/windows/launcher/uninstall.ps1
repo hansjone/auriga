@@ -90,6 +90,7 @@ $shellInfo = $null
 if (Test-Path -LiteralPath $shellFile) { $shellInfo = Get-Content -Raw -Encoding UTF8 -LiteralPath $shellFile | ConvertFrom-Json }
 # Run from a temp copy so the running node.exe and scripts do not lock the install root.
 $tmp = Join-Path $tempRoot ('auriga-desktop-uninstall-' + (New-DesktopTempSuffix))
+$prevWinHelper = $env:AURIGA_WIN_HELPER
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'uninstall-cleanup.ps1') -Destination $tmp
@@ -161,6 +162,11 @@ try {
     }
   }
 } finally {
+  if ($null -eq $prevWinHelper) {
+    Remove-Item Env:AURIGA_WIN_HELPER -ErrorAction SilentlyContinue
+  } else {
+    $env:AURIGA_WIN_HELPER = $prevWinHelper
+  }
   Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($ReportResult) { @{ dataKept = [bool]$result.dataKept } | ConvertTo-Json -Compress }
