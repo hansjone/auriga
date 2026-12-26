@@ -8,7 +8,8 @@ import { orgAdminApi } from '../orgApi';
 import { readAllPages } from '../pagination';
 import { relayApi, type RelayPool, type RelayProvider } from '../relayApi';
 import { resourceCatalogApi } from '../resourceCatalogApi';
-import { aiUsageApi, type TenantUsage } from '../aiUsageApi';
+import { readUsageWindow, usageDays } from '../usageWindow';
+import { aiUsageApi } from '../aiUsageApi';
 import { summarizeUsage } from '../../views/models/modelUsageState';
 
 export type LoadState = 'idle' | 'loading' | 'ready' | 'empty' | 'error';
@@ -84,9 +85,6 @@ export type OverviewData = {
   audit: MetricSnapshot<AuditEvent[]>;
   partialFailures: number;
 };
-
-const USAGE_MAX_PAGES = 8;
-const USAGE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 function mapError(error: unknown): LoadError {
   if (isApiError(error) && error.status === 403) return 'forbidden';
@@ -267,76 +265,29 @@ async function loadCatalog(
   return { row, todos, sources: [reviews, releases] };
 }
 
-async function loadUsage(
-  signal: AbortSignal,
-): Promise<MetricSnapshot<UsageSnapshot>> {
-  try {
-    const sinceMs = Date.now() - USAGE_WINDOW_MS;
-    const since = new Date(sinceMs).toISOString();
-    const rows: TenantUsage[] = [];
-    let cursor: string | undefined;
-    let windowComplete = true;
-    for (let page = 0; page < USAGE_MAX_PAGES; page++) {
-      signal.throwIfAborted();
-      const result = await aiUsageApi.page(cursor, signal);
-      signal.throwIfAborted();
-      if (!result.items.length) {
-        cursor = undefined;
-        break;
-      }
-      let reachedOlder = false;
-      for (const row of result.items) {
-        const created = Date.parse(row.createdAt);
-        if (Number.isFinite(created) && created < sinceMs) {
-          reachedOlder = true;
-          break;
-        }
-        rows.push(row);
-      }
-      if (reachedOlder) {
-        cursor = undefined;
-        break;
-      }
-      cursor = result.nextCursor ?? undefined;
-      if (!cursor) break;
-      if (page === USAGE_MAX_PAGES - 1) windowComplete = false;
-    }
-    if (cursor) windowComplete = false;
-
-    const summary = summarizeUsage(rows);
-    const dayMap = new Map<string, number>();
-    for (let i = 6; i >= 0; i--) {
-      const day = new Date(Date.now() - i * 24 * 60 * 60 * 1000)
-        .toISOString()
-        .slice(0, 10);
-      dayMap.set(day, 0);
-    }
-    for (const row of rows) {
-      const day = row.createdAt.slice(0, 10);
-      if (dayMap.has(day)) dayMap.set(day, (dayMap.get(day) ?? 0) + 1);
-    }
-
-    return ready({
-      requests: summary.requests,
-      inputTokens:
-        summary.requests === 0 || summary.missingInputTokens < summary.requests
-          ? summary.inputTokens
-          : null,
-      outputTokens:
-        summary.requests === 0 || summary.missingOutputTokens < summary.requests
-          ? summary.outputTokens
-          : null,
-      failed: summary.failed,
-      days: [...dayMap.entries()].map(([day, requests]) => ({
-        day,
-        requests,
-      })),
-      windowComplete,
-      since,
-    });
-  } catch (error) {
-    return failed(error);
-  }
+async function loadUsage(signal: AbortSignal): Promise<UsageSnapshot> {
+  const { rows, since, complete } = await readUsageWindow(
+    (cursor) => aiUsageApi.page(cursor, signal, 200),
+    signal,
+    7,
+    8,
+  );
+  const summary = summarizeUsage(rows);
+  return {
+    requests: summary.requests,
+    inputTokens:
+      !summary.missingInputTokens && Number.isSafeInteger(summary.inputTokens)
+        ? summary.inputTokens
+        : null,
+    outputTokens:
+      !summary.missingOutputTokens && Number.isSafeInteger(summary.outputTokens)
+        ? summary.outputTokens
+        : null,
+    failed: summary.failed,
+    days: complete ? usageDays(rows, since, 7) : [],
+    windowComplete: complete,
+    since: new Date(since).toISOString(),
+  };
 }
 
 async function loadAudit(
@@ -400,7 +351,7 @@ export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
     loadMembers(signal),
     loadModels(signal),
     authorized(permissions, 'iam.network.manage', () => loadDevices(signal)),
-    loadUsage(signal),
+    authorized(permissions, 'ai.usage.admin', () => loadUsage(signal)),
     loadCatalog('plugin', permissions, signal),
     loadCatalog('skill', permissions, signal),
     loadAudit(signal, permissions),

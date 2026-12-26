@@ -46,9 +46,8 @@ const { t, te, locale } = useI18n({
       usage: '模型用量',
       usageDetail: '用量明细',
       usageScope: '用量仅包含经过平台中转站的调用',
-      usageWindow: '最近 7 天',
-      usagePartial:
-        '接口无日期聚合，当前为有上限抽样；完整趋势需后端按日汇总能力',
+      usageWindow: '近 7 个 UTC 自然日（含今天）',
+      usagePartial: '只显示最近读取的记录，完整趋势暂不可用',
       usageEmpty: '最近 7 天暂无中转站用量记录',
       usageFailed: '暂时无法获取用量数据',
       requests: '调用次数',
@@ -110,9 +109,9 @@ const { t, te, locale } = useI18n({
       usage: 'Model usage',
       usageDetail: 'Usage details',
       usageScope: 'Counts only calls that passed through the platform relay',
-      usageWindow: 'Last 7 days',
+      usageWindow: 'Last 7 UTC calendar days including today',
       usagePartial:
-        'No date-bounded aggregate API; this is a capped sample. Daily totals need a backend rollup',
+        'Only the latest records are counted. The full trend is unavailable.',
       usageEmpty: 'No relay usage in the last 7 days',
       usageFailed: 'Usage data is temporarily unavailable',
       requests: 'Calls',
@@ -456,11 +455,12 @@ onBeforeUnmount(() => {
       <DashboardSection
         :title="t('usage')"
         :action-label="t('usageDetail')"
-        action-to="/models/usage"
+        :action-to="data.usage.state === 'ready' ? '/models/usage' : undefined"
       >
         <p class="overview-note">{{ t('usageScope') }}</p>
+        <div v-if="data.usage.state === 'idle'">{{ t('forbidden') }}</div>
         <div
-          v-if="data.usage.state === 'loading'"
+          v-else-if="data.usage.state === 'loading'"
           class="overview-state"
           role="status"
         >
@@ -482,7 +482,13 @@ onBeforeUnmount(() => {
             <path :d="alertIcon" />
           </svg>
           <div>
-            <div>{{ t('usageFailed') }}</div>
+            <div>
+              {{
+                data.usage.error === 'failed'
+                  ? t('usageFailed')
+                  : errText(data.usage.error)
+              }}
+            </div>
             <div class="overview-state__actions">
               <button type="button" :disabled="loading" @click="reload">
                 {{ t('retry') }}
@@ -512,10 +518,14 @@ onBeforeUnmount(() => {
             </template>
           </p>
           <UsageSparkline
-            v-if="data.usage.data.requests > 0"
+            v-if="
+              data.usage.data.requests > 0 && data.usage.data.windowComplete
+            "
             :days="data.usage.data.days"
           />
-          <p v-else class="overview-note">{{ t('usageEmpty') }}</p>
+          <p v-else-if="data.usage.data.windowComplete" class="overview-note">
+            {{ t('usageEmpty') }}
+          </p>
         </template>
       </DashboardSection>
 

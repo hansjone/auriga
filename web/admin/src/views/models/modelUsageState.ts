@@ -41,7 +41,9 @@ export function summarizeUsage(rows: Usage[]) {
     if (!unknownUsage(row) && safe(row.costMicros))
       amount.costMicros += row.costMicros;
     else amount.missing++;
-    amount.frozenMicros += row.frozenMicros;
+    amount.frozenMicros += safe(row.frozenMicros)
+      ? row.frozenMicros
+      : Number.NaN;
     money.set(row.currency, amount);
   }
   return {
