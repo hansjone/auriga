@@ -1166,7 +1166,46 @@ export class DesktopCatalog {
     );
   }
 
-  async #reconcileInstallations(signal: AbortSignal) {
+  // Native uninstall finishes before the background inventory report. A
+  // single read can start that report and still return the old installation.
+  followPluginRemoval(previous: SkillInstallation, view?: AbortSignal) {
+    const signal = this.#sessionSignal(view);
+    const delays = [1000, 3000, 7000];
+    const pending = () =>
+      !signal.aborted &&
+      !this.stale &&
+      !this.error &&
+      this.snapshot?.installations.items.some(
+        (row) =>
+          row.resource.identity.kind === 'plugin' &&
+          row.resource.identity.packageId ===
+            previous.resource.identity.packageId &&
+          row.resource.identity.versionId ===
+            previous.resource.identity.versionId &&
+          row.clientId === previous.clientId &&
+          row.selectionRevision === previous.selectionRevision &&
+          row.generation === previous.generation &&
+          !['removed', 'superseded', 'revoked', 'expired'].includes(row.state),
+      );
+    let timer: ReturnType<typeof setTimeout>;
+    const stop = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    };
+    const schedule = () => {
+      const delay = delays.shift();
+      if (!delay || !pending()) return stop();
+      timer = setTimeout(async () => {
+        if (!pending()) return stop();
+        await this.#reconcileInstallations(signal, true);
+        schedule();
+      }, delay);
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    schedule();
+  }
+
+  async #reconcileInstallations(signal: AbortSignal, afterRemoval = false) {
     if (
       this.mutating ||
       this.readOperation ||
@@ -1198,7 +1237,10 @@ export class DesktopCatalog {
         }
       }
     } catch (error) {
-      if (!signal.aborted && (this.#pollUntil || this.#skillPollUntil)) {
+      if (
+        !signal.aborted &&
+        (afterRemoval || this.#pollUntil || this.#skillPollUntil)
+      ) {
         if (
           isCatalogAccessError(error) ||
           error instanceof CatalogIdentityMismatch

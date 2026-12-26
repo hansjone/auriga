@@ -1296,3 +1296,116 @@ it('retains local controls without fetching restricted metadata in My resources'
   expect(details()).toHaveLength(0);
   expect(w.find('.resource-card-detail-btn').exists()).toBe(false);
 });
+
+async function removeNativePlugin(fail = false) {
+  const item = pack(4, 'restricted');
+  const local = {
+    id: 'plugin:@example/native',
+    name: '@example/native',
+    nativeSourceId: 'e'.repeat(64),
+    state: 'installed',
+    kind: 'plugin',
+    enabled: true,
+  };
+  const row = {
+    resource: {
+      identity: ready(4).identity,
+      envelope: { statement: { name: item.name } },
+      installationMode: 'required',
+    },
+    clientId: id(12),
+    state: 'applied',
+    installationRevision: 7,
+    selectionRevision: 3,
+    generation: 1,
+    nativeResourceId: local.id,
+    nativeSourceId: local.nativeSourceId,
+    pluginObservation: { state: 'installed' },
+  };
+  const inventory = {
+    identity: { ...identity },
+    localInventory: { plugins: 'available', skills: 'available' },
+    items: [row],
+    localResources: [local],
+  };
+  const { calls, details } = await open([item], { inventory });
+  const removeBundle = vi.fn(async () => {
+    if (fail) throw Error('remove failed');
+    // The native host has already removed the bundle, but reporting the
+    // change to the platform finishes after the first installation read.
+    inventory.localResources = [];
+    row.pluginObservation.state = 'unknown';
+    return {};
+  });
+  w.element.context!.nativePluginManager = {
+    removeBundle,
+    setBundleEnabled: async () => ({}),
+    inspect: async () => null,
+    setPluginEnabled: async () => ({}),
+  };
+  for (const label of ['我的资源', '卸载', '确认卸载']) {
+    const button = w.findAll('button').find((b) => b.text() === label);
+    expect(button, label).toBeDefined();
+    await button!.trigger('click');
+    await flushPromises();
+  }
+  const reads = () => calls('installations').length;
+  return { inventory, row, reads, initial: reads(), removeBundle, details };
+}
+
+it('reads the removal report back without leaving My resources or writing twice', async () => {
+  vi.useFakeTimers();
+  try {
+    const { row, reads, initial, removeBundle, details } =
+      await removeNativePlugin();
+    expect(w.get('.cards .resource-card').text()).toContain('状态待确认');
+    row.state = 'removed';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(w.findAll('.cards .resource-card')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(reads() - initial).toBe(1);
+    expect(removeBundle).toHaveBeenCalledTimes(1);
+    expect(details()).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps unresolved plugin state visible and bounds the follow-up reads', async () => {
+  vi.useFakeTimers();
+  try {
+    const { reads, initial, removeBundle } = await removeNativePlugin();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(reads() - initial).toBe(3);
+    expect(w.get('.cards .resource-card').text()).toContain('状态待确认');
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(reads() - initial).toBe(3);
+    expect(removeBundle).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['failure', 'new selection', 'sign out', 'owner mismatch'])(
+  'does not follow a stale or failed uninstall after %s',
+  async (reason) => {
+    vi.useFakeTimers();
+    try {
+      const { inventory, row, reads, initial, removeBundle } =
+        await removeNativePlugin(reason === 'failure');
+      if (reason === 'new selection') row.selectionRevision++;
+      if (reason === 'owner mismatch') inventory.identity.ownerId = id(99);
+      if (reason === 'sign out')
+        AurigaTeamPanel.clearCatalog(w.element.context!.catalogSession!);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(reads() - initial).toBe(
+        reason === 'new selection' || reason === 'owner mismatch' ? 1 : 0,
+      );
+      if (reason === 'owner mismatch')
+        expect(w.findAll('.cards .resource-card')).toHaveLength(0);
+      expect(removeBundle).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

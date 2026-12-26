@@ -3630,6 +3630,8 @@ export class SkillPanel {
   ) {
     if (this.#nativeBundleBusy) return;
     const packId = pack.id;
+    const removed = options?.removed ? this.#installation(packId) : undefined;
+    const view = this.#controller?.signal;
     const seq = ++this.#nativeActionSeq;
     this.#nativeBundleBusy = true;
     this.#nativeBundleError = '';
@@ -3677,6 +3679,7 @@ export class SkillPanel {
           true,
           { installationsOnly: this.mine },
         );
+        if (removed) this.desktop.followPluginRemoval(removed, view);
       }
     } catch (error) {
       if (this.#nativeActionSeq !== seq || this.#selected?.id !== packId)
@@ -5274,6 +5277,7 @@ export class SkillPanel {
           return;
         }
         this.#confirmUninstallPlugin = undefined;
+        const view = this.#controller?.signal;
         this.#mineNativeBusy.add(pkgName);
         this.render();
         void manager
@@ -5292,10 +5296,12 @@ export class SkillPanel {
                 // Best-effort cleanup of stale plugin failure diagnostics after uninstall.
               }
             }
-            return this.desktop?.refresh(undefined, undefined, true, {
+            await this.desktop?.refresh(undefined, undefined, true, {
               installationsOnly: true,
-              view: this.#controller?.signal,
+              view,
             });
+            if (platformRow)
+              this.desktop?.followPluginRemoval(platformRow, view);
           })
           .catch(() => {
             this.#notice = this.#text(
