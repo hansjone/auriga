@@ -42,6 +42,7 @@ class PlatformDiagnostics {
         installation.tenant(),
         ops,
         clock,
+        clock.instant(),
         () -> credentials.list(null, null, false),
         () -> org.getIfAvailable() == null ? null : org.getObject().securityEntries(),
         () -> store.getIfAvailable() == null ? null : store.getObject().read());
@@ -51,6 +52,7 @@ class PlatformDiagnostics {
     private final UUID tenant;
     private final OpsSignals ops;
     private final Clock clock;
+    private final Instant entryFailuresFrom;
     private final Supplier<JsonNode> credentials;
     private final Supplier<JsonNode> entries;
     private final Supplier<JsonNode> runtime;
@@ -62,12 +64,14 @@ class PlatformDiagnostics {
         UUID tenant,
         OpsSignals ops,
         Clock clock,
+        Instant startedAt,
         Supplier<JsonNode> credentials,
         Supplier<JsonNode> entries,
         Supplier<JsonNode> runtime) {
       this.tenant = tenant;
       this.ops = ops;
       this.clock = clock;
+      this.entryFailuresFrom = startedAt.plusSeconds(60);
       this.credentials = credentials;
       this.entries = entries;
       this.runtime = runtime;
@@ -114,7 +118,9 @@ class PlatformDiagnostics {
             && !reachable
             && !Set.of("timeout", "tls_error", "unreachable", "http_error").contains(state))
           continue;
-        ops.observe(tenant, "upstream_failed", "entry:" + name, "critical", !reachable);
+        // Edge may start after the platform. A later poll must not replay a cold-start failure.
+        if (reachable || !checked.isBefore(entryFailuresFrom))
+          ops.observe(tenant, "upstream_failed", "entry:" + name, "critical", !reachable);
         Instant expiry = time(probe, "expiresAt");
         if (expired) {
           ops.observe(tenant, "credential_expiring", "certificate:" + name, "critical", true);

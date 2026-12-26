@@ -20,6 +20,10 @@ class PlatformDiagnosticsTest {
   private final ObjectNode runtime = JSON.createObjectNode().put("tenantId", tenant.toString());
 
   private void sample() {
+    sample(now.minusSeconds(120));
+  }
+
+  private void sample(Instant startedAt) {
     observed.clear();
     try (var monitor =
         new Sampler(
@@ -30,6 +34,7 @@ class PlatformDiagnosticsTest {
               observed.put(source + "/" + subject, active ? severity : "resolved");
             },
             Clock.fixed(now, ZoneOffset.UTC),
+            startedAt,
             () -> {
               assertEquals(tenant, TenantContext.require());
               return credentials;
@@ -41,6 +46,27 @@ class PlatformDiagnosticsTest {
             () -> runtime)) {
       monitor.sample();
     }
+  }
+
+  @Test
+  void suppressesOnlyColdStartEntryFailuresUsingObservationTime() {
+    var probe =
+        entries.putObject("portalProbe").put("checkedAt", now.toString()).put("state", "timeout");
+    sample(now.minusSeconds(10));
+    assertTrue(observed.isEmpty());
+    probe.put("state", "reachable");
+    sample(now.minusSeconds(10));
+    assertEquals(Map.of("upstream_failed/entry:portal", "resolved"), observed);
+    probe.put("state", "certificate_expired");
+    sample(now.minusSeconds(10));
+    assertEquals(Map.of("credential_expiring/certificate:portal", "critical"), observed);
+    var started = now.minusSeconds(70);
+    probe.put("state", "http_error").put("checkedAt", started.plusSeconds(59).toString());
+    sample(started);
+    assertTrue(observed.isEmpty());
+    probe.put("checkedAt", started.plusSeconds(60).toString());
+    sample(started);
+    assertEquals(Map.of("upstream_failed/entry:portal", "critical"), observed);
   }
 
   @Test

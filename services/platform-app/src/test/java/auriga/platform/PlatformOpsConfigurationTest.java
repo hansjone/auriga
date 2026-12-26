@@ -83,6 +83,7 @@ class PlatformOpsConfigurationTest {
                       t,
                       ctx.getBean(OpsSignals.class),
                       java.time.Clock.systemUTC(),
+                      java.time.Instant.now().minusSeconds(120),
                       () -> entries,
                       () -> entries,
                       () -> null)) {
