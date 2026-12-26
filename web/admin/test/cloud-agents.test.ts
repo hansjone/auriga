@@ -575,12 +575,15 @@ describe('cloud agent administration', () => {
       );
       button('[data-agent-scope]').click();
       await flushPromises();
-      expect(document.body.textContent).toContain(
+      const dialog = button('[data-testid=confirm-action]').closest(
+        '[role=dialog]',
+      );
+      expect(dialog?.textContent).toContain(
         locale === 'en'
           ? 'Everyone will lose portal access'
           : '所有成员都将失去门户访问权限',
       );
-      expect(document.body.textContent).toContain(item.name);
+      expect(dialog?.textContent).toContain(item.name);
       expect(save).not.toHaveBeenCalled();
       await confirm();
       expect(save).toHaveBeenCalledTimes(1);

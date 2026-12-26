@@ -243,6 +243,181 @@ it.each([
     wrapper.unmount();
   },
 );
+function interruptedDownload(
+  bytes: Uint8Array,
+  headers?: Record<string, string>,
+) {
+  let first = true;
+  return new Response(
+    new globalThis.ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (first) {
+          first = false;
+          controller.enqueue(bytes);
+        } else controller.error(new TypeError('network interrupted'));
+      },
+    }),
+    { status: headers ? 206 : 200, headers },
+  );
+}
+
+it('中断后按实际字节续传并保留已读摘要，重新检查同一份清单', async () => {
+  // jsdom removes Range on every append, even without a no-cors guard.
+  // Use the native Fetch Headers implementation paired with Response.
+  vi.stubGlobal('Headers', new Response().headers.constructor);
+  const bytes = new Uint8Array(4 * 1024 * 1024 + 80).fill(4);
+  const offset = bytes.length - 12;
+  bytes[offset - 1] = 5;
+  const release = {
+    ...body,
+    sizeBytes: bytes.length,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+  api.get.mockResolvedValue({ ...ledger, channels: { beta: release } });
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(release))
+    .mockResolvedValueOnce(interruptedDownload(bytes.subarray(0, offset)))
+    .mockResolvedValueOnce(Response.json(release))
+    .mockResolvedValueOnce(
+      new Response(bytes.slice(offset), {
+        status: 206,
+        headers: {
+          'content-range': `bytes ${offset}-${bytes.length - 1}/${bytes.length}`,
+          'content-length': '12',
+        },
+      }),
+    )
+    .mockResolvedValueOnce(Response.json(release));
+  vi.stubGlobal('fetch', response);
+  const wrapper = view();
+  await flushPromises();
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('清单、大小和 SHA-256 一致');
+  expect(wrapper.get('a[download]').attributes('href')).toBe(
+    '/api/resource/v1/desktop/packages/2',
+  );
+  expect(response).toHaveBeenCalledTimes(5);
+  expect(response.mock.calls[2]![0]).toBe(response.mock.calls[0]![0]);
+  const [url, init] = response.mock.calls[3]!;
+  expect(url).toBe(response.mock.calls[1]![0]);
+  expect(init).toMatchObject({
+    method: 'GET',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  expect(init.headers.get('range')).toBe(`bytes=${offset}-`);
+  expect(api.request).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+
+it.each([
+  'changed',
+  'ignored',
+  'offset',
+  'total',
+  'length',
+  'bad-digest',
+  'withdrawn',
+] as const)('中途断线后拒绝清单或续传不一致的结果 · %s', async (kind) => {
+  const next = kind === 'changed' ? { ...body, version: '3.0.0' } : body;
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(interruptedDownload(new Uint8Array([122])))
+    .mockResolvedValueOnce(
+      kind === 'withdrawn'
+        ? new Response(null, { status: 404 })
+        : Response.json(next),
+    )
+    .mockResolvedValueOnce(
+      new Response(kind === 'bad-digest' ? 'ii' : 'ip', {
+        status: kind === 'ignored' ? 200 : 206,
+        headers: {
+          'content-range':
+            kind === 'offset'
+              ? 'bytes 0-2/3'
+              : kind === 'total'
+                ? 'bytes 1-2/4'
+                : 'bytes 1-2/3',
+          'content-length': kind === 'length' ? '4' : '2',
+        },
+      }),
+    );
+  vi.stubGlobal('fetch', response);
+  const wrapper = withOnlineVersion();
+  await flushPromises();
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  expect(response).toHaveBeenCalledTimes(
+    ['changed', 'withdrawn'].includes(kind) ? 3 : 4,
+  );
+  expect(wrapper.find('a[download]').exists()).toBe(false);
+  expect(wrapper.text()).toContain(
+    kind === 'changed'
+      ? '公开版本已变化'
+      : kind === 'bad-digest'
+        ? '安装包摘要不一致'
+        : kind === 'length'
+          ? '安装包大小不一致'
+          : '无法读取公开发行',
+  );
+  expect(api.request).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+it('续传次数有上限，断线不会反复提交请求', async () => {
+  const release = { ...body, sizeBytes: 5 };
+  api.get.mockResolvedValue({ ...ledger, channels: { beta: release } });
+  let offset = 0;
+  const response = vi.fn(async (url: string) => {
+    if (url.includes('/latest?')) return Response.json(release);
+    const start = offset++;
+    return interruptedDownload(
+      new Uint8Array([122]),
+      start ? { 'content-range': `bytes ${start}-4/5` } : undefined,
+    );
+  });
+  vi.stubGlobal('fetch', response);
+  const wrapper = view();
+  await flushPromises();
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('无法读取公开发行');
+  expect(
+    response.mock.calls.filter(([url]) => url.includes('/packages/')),
+  ).toHaveLength(4);
+  expect(wrapper.find('a[download]').exists()).toBe(false);
+  wrapper.unmount();
+});
+it('等待续传清单期间可取消，不再下载剩余字节', async () => {
+  let finish!: (response: Response) => void;
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(interruptedDownload(new Uint8Array([122])))
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        finish = resolve;
+      }),
+    );
+  vi.stubGlobal('fetch', response);
+  const wrapper = withOnlineVersion();
+  await flushPromises();
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('下载中断，正在续传');
+  await wrapper.get('[data-test="cancel-archive-check"]').trigger('click');
+  finish(Response.json(body));
+  await flushPromises();
+  expect(response).toHaveBeenCalledTimes(3);
+  expect(response.mock.calls[2]![1].signal.aborted).toBe(true);
+  expect(wrapper.find('a[download]').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('正在续传');
+  wrapper.unmount();
+});
+
 it('取消在线核验会中断读取，过期回包不能恢复链接', async () => {
   let complete!: (value: Response) => void;
   const pending = new Promise<Response>((resolve) => {
@@ -633,6 +808,39 @@ it('重新选择文件会清除已校验与人工确认状态', async () => {
   ).toBeDefined();
   wrapper.unmount();
 });
+it.each(['zh-CN', 'en'] as const)(
+  '大文件上传时展示等待提示，阻止重复提交并在完成后清除 · %s',
+  async (locale) => {
+    const wrapper = view(locale);
+    await flushPromises();
+    await select(wrapper);
+    let release!: (value: typeof body) => void;
+    api.request.mockReturnValueOnce(
+      new Promise<typeof body>((resolve) => {
+        release = resolve;
+      }),
+    );
+    await confirm(wrapper);
+    const selector = '[data-test="publish-progress"]';
+    expect(wrapper.get(selector).text()).toContain(
+      locale === 'en' ? 'Uploading' : '正在上传',
+    );
+    expect(wrapper.get(selector).text()).toContain(
+      locale === 'en' ? 'Keep this page open' : '请保持页面打开',
+    );
+    expect(
+      wrapper.get('form button[type="submit"]').attributes('disabled'),
+    ).toBeDefined();
+    await wrapper.find('form').trigger('submit');
+    await flushPromises();
+    expect(api.request).toHaveBeenCalledTimes(2);
+    release(body);
+    await flushPromises();
+    expect(wrapper.find(selector).exists()).toBe(false);
+    wrapper.unmount();
+  },
+);
+
 it('预检完成后必须人工确认，发布成功显示 latest 自检', async () => {
   const wrapper = view();
   await flushPromises();

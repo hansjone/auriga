@@ -60,6 +60,10 @@ mergeLocaleMessage('zh-CN', {
   versionDiffers: '版本不同',
   checkArchive: '核验在线安装包',
   archiveChecking: '正在核验 {percent}%',
+  archiveResuming: '下载中断，正在续传。已核验 {percent}%',
+  publishUploading:
+    '正在上传 {version} 的安装包并等待发布回执。请保持页面打开，无需重复提交。',
+  publishVerifying: '已收到发布回执，正在核对公开清单和发行台账。',
   archiveMatched: '清单、大小和 SHA-256 一致',
   archiveChanged: '公开版本已变化，请刷新台账后再核验。',
   archiveSizeMismatch: '安装包大小不一致，请核对文件和下载服务。',
@@ -90,6 +94,11 @@ mergeLocaleMessage('en', {
   versionDiffers: 'Version differs',
   checkArchive: 'Verify online installer',
   archiveChecking: 'Verifying {percent}%',
+  archiveResuming: 'Download interrupted. Resuming at {percent}% verified.',
+  publishUploading:
+    'Uploading the {version} installer and waiting for publication. Keep this page open and submit only once.',
+  publishVerifying:
+    'Release accepted. Checking the public manifest and the release ledger.',
   archiveMatched: 'Manifest, size and SHA-256 match',
   archiveChanged:
     'The public version changed. Refresh the ledger and try again.',
@@ -107,6 +116,7 @@ const ledger = shallowRef<Ledger>();
 const allowed = ref(false);
 const loading = ref(true);
 const busy = ref(false);
+const publishing = ref<'upload' | 'verify'>();
 const withdrawal = shallowRef<Manifest>();
 const checking = ref(false);
 const loadError = ref('');
@@ -115,6 +125,7 @@ const notice = ref('');
 const selfCheck = ref('');
 const checkedRelease = shallowRef<Manifest>();
 const checkProgress = ref(0);
+const resuming = ref(false);
 const checkResult = ref<PackageCheck>();
 const onlineRequest = shallowRef<globalThis.AbortController>();
 function clearOnlineCheck() {
@@ -123,6 +134,7 @@ function clearOnlineCheck() {
   checkedRelease.value = undefined;
   checkResult.value = undefined;
   checkProgress.value = 0;
+  resuming.value = false;
 }
 onBeforeUnmount(clearOnlineCheck);
 async function verifyOnline(release: Manifest) {
@@ -139,9 +151,16 @@ async function verifyOnline(release: Manifest) {
   const request = new globalThis.AbortController();
   onlineRequest.value = request;
   checkedRelease.value = release;
-  const result = await checkPublicPackage(release, request.signal, (p) => {
-    if (onlineRequest.value === request) checkProgress.value = p;
-  });
+  const result = await checkPublicPackage(
+    release,
+    request.signal,
+    (p) => {
+      if (onlineRequest.value === request) checkProgress.value = p;
+    },
+    (active) => {
+      if (onlineRequest.value === request) resuming.value = active;
+    },
+  );
   if (onlineRequest.value !== request) return;
   onlineRequest.value = undefined;
   checkResult.value = result;
@@ -758,6 +777,7 @@ async function publish() {
   actionError.value = '';
   notice.value = '';
   selfCheck.value = '';
+  publishing.value = 'upload';
   try {
     await apiClient.request(base, {
       method: 'POST',
@@ -769,6 +789,7 @@ async function publish() {
     });
     validated.value = false;
     confirmed.value = false;
+    publishing.value = 'verify';
     notice.value = t('desktopPublished');
     try {
       selfCheck.value = (await onlineManifestMatches(release))
@@ -805,6 +826,7 @@ async function publish() {
     if (isApiError(error))
       actionError.value += ` (${error.status} / ${error.problem.code})`;
   } finally {
+    publishing.value = undefined;
     busy.value = false;
   }
 }
@@ -921,7 +943,9 @@ onMounted(async () => {
               <div class="archive-check">
                 <template v-if="onlineRequest && checkedRelease === release">
                   <span class="channel-meta" role="status">{{
-                    t('archiveChecking', { percent: checkProgress })
+                    t(resuming ? 'archiveResuming' : 'archiveChecking', {
+                      percent: checkProgress,
+                    })
                   }}</span>
                   <button
                     type="button"
@@ -1618,7 +1642,19 @@ onMounted(async () => {
               <code>{{ ledger?.publicKeyFingerprint }}</code>
             </dd>
           </dl>
-          <p v-if="validated" class="notice-banner" role="status">
+          <p
+            v-if="publishing"
+            class="notice-banner"
+            role="status"
+            data-test="publish-progress"
+          >
+            {{
+              publishing === 'upload'
+                ? t('publishUploading', { version: preview?.version })
+                : t('publishVerifying')
+            }}
+          </p>
+          <p v-else-if="validated" class="notice-banner" role="status">
             {{ t('desktopValidationPassed') }}
           </p>
           <label class="confirmation">
