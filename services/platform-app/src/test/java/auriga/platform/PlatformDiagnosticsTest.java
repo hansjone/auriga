@@ -56,6 +56,10 @@ class PlatformDiagnosticsTest {
     probe.put("state", "certificate_expired").remove("expiresAt");
     sample();
     assertEquals("critical", observed.get("credential_expiring/certificate:admin"));
+    assertEquals("critical", observed.get("upstream_failed/entry:admin"));
+    probe.put("state", "tls_error");
+    sample();
+    assertEquals(Map.of("upstream_failed/entry:admin", "critical"), observed);
     probe.put("state", "reachable").put("expiresAt", now.plus(Duration.ofDays(31)).toString());
     sample();
     assertEquals("resolved", observed.get("credential_expiring/certificate:admin"));
@@ -92,6 +96,94 @@ class PlatformDiagnosticsTest {
     credential.put("status", "revoked").remove("expiresAt");
     sample();
     assertEquals("resolved", observed.get(id));
+  }
+
+  @Test
+  void dailyServiceTokenWarnsNearExpiryThenResolvesOnReissueAndCanWarnAgain() {
+    var token =
+        credentials
+            .putArray("items")
+            .addObject()
+            .put("type", "service")
+            .put("id", "service:admin")
+            .put("source", "iam-service-issuance")
+            .put("status", "active");
+    String id =
+        "credential_expiring/credential:"
+            + Sampler.digest("service\niam-service-issuance\nservice:admin");
+    var duration = Duration.ofDays(1);
+    var threshold = duration.dividedBy(10);
+    token.put("expiresAt", now.plus(duration).toString());
+    sample();
+    assertEquals(Map.of(id, "resolved"), observed);
+    token.put("expiresAt", now.plus(threshold).toString());
+    sample();
+    assertEquals(Map.of(id, "warning"), observed);
+    token.put("issuedAt", now.toString()).put("expiresAt", now.plus(duration).toString());
+    sample();
+    assertEquals(Map.of(id, "resolved"), observed);
+    token
+        .put("issuedAt", now.minus(duration).plus(threshold).toString())
+        .put("expiresAt", now.plus(threshold).toString());
+    sample();
+    assertEquals(Map.of(id, "warning"), observed);
+    token.put("issuedAt", now.minus(duration).toString()).put("expiresAt", now.toString());
+    sample();
+    assertEquals(Map.of(id, "critical"), observed);
+    token
+        .put("issuedAt", now.plus(duration).toString())
+        .put("expiresAt", now.plus(duration).toString());
+    sample();
+    assertTrue(observed.isEmpty());
+  }
+
+  @Test
+  void retainedSigningKeysAreNeverExpiryAlarmsEvenAfterVerificationGrace() {
+    var key =
+        credentials
+            .putArray("items")
+            .addObject()
+            .put("type", "signing")
+            .put("id", "rotated")
+            .put("status", "retiring")
+            .put("expiresAt", now.plusSeconds(360).toString());
+    String id = "credential_expiring/credential:" + Sampler.digest("signing\n\nrotated");
+    sample();
+    assertEquals(Map.of(id, "resolved"), observed);
+    key.put("status", "expired").put("expiresAt", now.minusSeconds(1).toString());
+    sample();
+    assertEquals(Map.of(id, "resolved"), observed);
+  }
+
+  @Test
+  void actualLifetimeCapsNoticesAndLongLivedCredentialsKeepSevenDayLimit() {
+    var item =
+        credentials
+            .putArray("items")
+            .addObject()
+            .put("type", "keyset")
+            .put("source", "panel-manifest")
+            .put("id", "manifest")
+            .put("status", "active");
+    String id =
+        "credential_expiring/credential:" + Sampler.digest("keyset\npanel-manifest\nmanifest");
+    item.put("issuedAt", now.toString()).put("expiresAt", now.plusSeconds(600).toString());
+    sample();
+    assertEquals(Map.of(id, "resolved"), observed);
+    item.put("issuedAt", now.minusSeconds(540).toString())
+        .put("expiresAt", now.plusSeconds(60).toString());
+    sample();
+    assertEquals(Map.of(id, "warning"), observed);
+    item.put("issuedAt", now.minus(Duration.ofDays(355)).toString())
+        .put("expiresAt", now.plus(Duration.ofDays(8)).toString());
+    sample();
+    assertEquals(Map.of(id, "resolved"), observed);
+    item.put("expiresAt", now.plus(Duration.ofDays(7)).toString());
+    sample();
+    assertEquals(Map.of(id, "warning"), observed);
+    item.put("status", "retiring");
+    sample();
+    assertEquals(Map.of(id, "resolved"), observed);
   }
 
   @Test
