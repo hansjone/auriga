@@ -120,7 +120,7 @@ public class IamAdminDevices {
                       "online",
                       "unknown",
                       "accessMode",
-                      "native_tx".equals(mode) || "manual".equals(mode) ? mode : "unknown");
+                      accessMode(mode));
               if ("field".equals(kind)) {
                 if (rs.getString("platform") != null) row.put("platform", rs.getString("platform"));
                 if (rs.getString("version") != null)
@@ -237,6 +237,13 @@ public class IamAdminDevices {
     }
   }
 
+  // Presentation only. Keep the standard device grant distinct for token and refresh checks.
+  private static String accessMode(String mode) {
+    if ("native_tx".equals(mode)) return "native_tx";
+    if ("manual".equals(mode) || StandardDevices.MODE.equals(mode)) return "manual";
+    return "unknown";
+  }
+
   private ObjectNode view(ObjectNode d) {
     String account = d.path("accountId").asString();
     ObjectNode owner = store.byId("account", account, false);
@@ -256,7 +263,7 @@ public class IamAdminDevices {
             "online",
             "unknown",
             "accessMode",
-            Set.of("native_tx", "manual").contains(mode) ? mode : "unknown");
+            accessMode(mode));
     for (String key : List.of("platform", "clientVersion", "createdAt", "lastSeenAt", "revokedAt"))
       if (d.has(key)) v.put(key, d.path(key).asString());
     if (d.has("desktopReport")) v.set("desktopReport", d.path("desktopReport").deepCopy());

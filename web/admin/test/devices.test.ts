@@ -261,7 +261,9 @@ describe('field terminals page', () => {
       ) as HTMLButtonElement
     ).click();
     await flushPromises();
-    expect(document.body.textContent).toContain('已读回：终端接入已撤销');
+    expect(
+      document.querySelector('.el-drawer [role=status]')?.textContent,
+    ).toContain('已读回：终端接入已撤销');
   });
   it('renders authoritative heartbeat and reports monitoring outages as unknown', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({
@@ -385,6 +387,38 @@ describe('field terminals page', () => {
     expect(revoke).toHaveBeenCalledWith(retained.id, retained);
     expect(view.text()).toContain(other.systemAddress);
     expect(view.text()).not.toContain(retained.systemAddress);
+  });
+  it('refreshes device code details and presence from inside the drawer', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['iam.network.manage'],
+    } as never);
+    const active = {
+      ...device,
+      accessMode: 'manual' as const,
+      online: 'online' as const,
+    };
+    const offline = { ...active, online: 'offline' as const };
+    vi.spyOn(devicesApi, 'list')
+      .mockResolvedValueOnce({ items: [active] })
+      .mockResolvedValue({ items: [offline] });
+    const get = vi
+      .spyOn(devicesApi, 'get')
+      .mockResolvedValueOnce(active)
+      .mockResolvedValue(offline);
+    const view = page();
+    await flushPromises();
+    await view.get('.el-table__row').trigger('click');
+    await flushPromises();
+    const drawer = () => document.querySelector('.el-drawer')!;
+    expect(drawer().textContent).toContain('设备码授权');
+    const refresh = Array.from(drawer().querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '刷新',
+    )!;
+    refresh.click();
+    await flushPromises();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(drawer().textContent).toContain('离线');
+    expect(view.get('.el-table__row').text()).toContain('离线');
   });
   it('shows real rows and honest unavailable telemetry', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({

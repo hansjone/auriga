@@ -65,7 +65,6 @@ const {
   items,
   selected,
   loading,
-  detailLoading,
   busy,
   locked,
   error,
@@ -460,9 +459,8 @@ onMounted(() => void load());
       />
     </div>
 
-    <p v-if="detailError" class="org-error" role="alert">{{ detailError }}</p>
-    <p v-if="revokeNotice" class="org-notice" role="status">
-      {{ revokeNotice }}
+    <p v-if="detailError && !selected" class="org-error" role="alert">
+      {{ detailError }}
     </p>
 
     <AdminDetailDrawer
@@ -472,7 +470,12 @@ onMounted(() => void load());
       @close="close"
     >
       <section v-if="selected" class="details" :aria-label="t('details')">
-        <p v-if="detailLoading" role="status">{{ t('loading') }}</p>
+        <p v-if="detailError" class="org-error" role="alert">
+          {{ detailError }}
+        </p>
+        <p v-else-if="revokeNotice" class="org-notice" role="status">
+          {{ revokeNotice }}
+        </p>
         <dl class="org-detail-dl">
           <dt>{{ t('id') }}</dt>
           <dd><AdminCopyableId :value="selected.id" compact /></dd>
@@ -550,7 +553,10 @@ onMounted(() => void load());
           </dd>
         </dl>
       </section>
-      <template v-if="selected && canWrite" #footer>
+      <template v-if="selected" #footer>
+        <ElButton :disabled="locked" @click="load()"
+          ><AdminRefreshIcon />{{ t('refresh') }}</ElButton
+        >
         <ElButton
           v-if="canRevoke"
           type="danger"
