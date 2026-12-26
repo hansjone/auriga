@@ -1664,7 +1664,8 @@ public final class OrgService {
           inv.put("code", code);
           inv.put(
               "url",
-              auriga.common.web.LinkOrigins.currentOr(deploymentAccess.portalUrl())
+              auriga.common.web.LinkOrigins.invitationPortal(
+                      deploymentAccess.portalUrl(), deploymentAccess.adminUrl())
                   + "/invite/"
                   + code);
           audit.record("org.invitation.create", "invitation", id, actor);

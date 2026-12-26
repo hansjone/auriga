@@ -12,7 +12,9 @@ import org.springframework.security.web.util.matcher.IpAddressMatcher;
  * Approved request origins for links and same-root issuers; never a principal or CSRF authority.
  */
 public final class LinkOrigins implements Filter {
-  private static final ScopedValue<String> CURRENT = ScopedValue.newInstance();
+  private record Presentation(String origin, Set<String> allowed) {}
+
+  private static final ScopedValue<Presentation> CURRENT = ScopedValue.newInstance();
   private final Set<String> allowed;
   private final List<IpAddressMatcher> proxies;
 
@@ -23,7 +25,38 @@ public final class LinkOrigins implements Filter {
   }
 
   public static String currentOr(String defaultOrigin) {
-    return CURRENT.isBound() && !CURRENT.get().isEmpty() ? CURRENT.get() : defaultOrigin;
+    return CURRENT.isBound() && !CURRENT.get().origin().isEmpty()
+        ? CURRENT.get().origin()
+        : defaultOrigin;
+  }
+
+  /**
+   * Invitations are redeemed on the portal even when created on the admin entry. Use the installed
+   * pair for direct access. For presentation proxies, select only an explicitly approved portal in
+   * the same request scope. Other approved services (e.g. relay) are not invitation destinations.
+   */
+  public static String invitationPortal(String portal, String admin) {
+    String origin = currentOr(portal);
+    if (origin.equals(portal) || origin.equals(admin)) return portal;
+    var allowed = CURRENT.get().allowed();
+    URI request = URI.create(origin);
+    String prefix = request.getScheme() + "://";
+    if (!request.getHost().startsWith("admin.")) {
+      return request.getHost().startsWith("portal.")
+              || allowed.contains(prefix + "admin." + request.getRawAuthority())
+          ? origin
+          : portal;
+    }
+    // Match a configured pair, including the port. Never return a synthesized hostname.
+    for (String candidate : allowed) {
+      if (!candidate.equals(admin)
+          && candidate.startsWith(prefix)
+          && !candidate.startsWith(prefix + "admin.")
+          && origin.equals(prefix + "admin." + candidate.substring(prefix.length()))) {
+        return candidate;
+      }
+    }
+    return portal;
   }
 
   /**
@@ -38,7 +71,7 @@ public final class LinkOrigins implements Filter {
 
   public <T, X extends Throwable> T call(
       HttpServletRequest request, ScopedValue.CallableOp<T, X> work) throws X {
-    return ScopedValue.where(CURRENT, select(request)).call(work);
+    return ScopedValue.where(CURRENT, new Presentation(select(request), allowed)).call(work);
   }
 
   private String select(HttpServletRequest request) {

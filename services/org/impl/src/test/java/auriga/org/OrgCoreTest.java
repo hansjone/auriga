@@ -266,6 +266,40 @@ class OrgCoreTest {
   }
 
   @Test
+  void invitationFromApprovedAdminProxyUsesItsApprovedPortalWithoutChangingIssuer() {
+    UUID owner = seedOwner();
+    var access = invitationAccess("ip-http.json", TENANT, 8080);
+    var service = new OrgService(store, events, clock, access);
+    String admin = "https://admin.team.example.com";
+    String portal = "https://team.example.com";
+    var links =
+        new auriga.common.web.LinkOrigins(
+            List.of(
+                access.portalUrl(),
+                "https://relay.team.example.com",
+                admin,
+                "https://instance.example.com:8443",
+                portal),
+            List.of("127.0.0.1"));
+    var request = new org.springframework.mock.web.MockHttpServletRequest();
+    request.setRemoteAddr("127.0.0.1");
+    request.addHeader("X-Forwarded-Host", URI.create(admin).getAuthority());
+    request.addHeader("X-Forwarded-Proto", "https");
+    var invitation =
+        links.call(
+            request,
+            () -> {
+              var result = preflightInvitation(service, owner, null);
+              assertEquals(admin, auriga.common.web.LinkOrigins.currentOr(access.issuer()));
+              return result;
+            });
+    URI link = URI.create(invitation.path("url").asString());
+    assertEquals(portal, link.getScheme() + "://" + link.getRawAuthority());
+    assertTrue(link.getRawPath().equals("/invite/" + invitation.path("code").asString()));
+    assertEquals("http://192.0.2.10:8080", access.issuer());
+  }
+
+  @Test
   void invitationLinksPreserveTrustedPortalOriginsAndSafeCode() {
     UUID owner = seedOwner();
     Set<String> codes = new HashSet<>();

@@ -425,9 +425,10 @@ describe('invitation management', () => {
       expect(clipboardWrite).toHaveBeenLastCalledWith(value);
       expect(wrapper!.find('a').exists()).toBe(false);
       expect(location.href).not.toContain(credential);
-      await click('复制邀请凭据');
-      expect(clipboardWrite).toHaveBeenLastCalledWith(credential);
-      await click('关闭并清除凭据');
+      expect(clipboardWrite).toHaveBeenCalledTimes(1);
+      expect(wrapper!.text()).not.toContain(credential);
+      expect(wrapper!.text()).not.toContain('复制邀请凭据');
+      await click('关闭');
       expect(wrapper!.text()).not.toContain(value);
       expect(wrapper!.text()).not.toContain(credential);
     },
@@ -488,7 +489,7 @@ describe('invitation management', () => {
     expect(clipboardWrite).toHaveBeenLastCalledWith(returnedUrl);
   });
   it.each([401, 403])(
-    'clears code and URL when a result readback returns %s',
+    'clears the invitation link when a result readback returns %s',
     async (status) => {
       let created = false;
       intercept = (path, init) => {
@@ -525,7 +526,7 @@ describe('invitation management', () => {
       expect(wrapper!.text()).not.toContain(credential);
       expect(
         wrapper!
-          .findAll('.invitation-code')
+          .findAll('[data-testid="invitation-url"]')
           .every((node) => node.text() === ''),
       ).toBe(true);
     },
@@ -549,6 +550,8 @@ describe('invitation management', () => {
     'javascript:alert(1)',
     'data:text/html,<b>example</b>',
     '/invite/relative',
+    `${location.origin}/invite/example-code`,
+    'https://user@portal.example.com/invite/example-code',
   ])(
     'does not present an unsupported returned URL as a usable invitation: %s',
     async (value) => {
@@ -585,7 +588,7 @@ describe('invitation management', () => {
     await render(InvitationsView);
     await createInvitation();
     await click('复制邀请链接');
-    await click('关闭并清除凭据');
+    await click('关闭');
     resolve();
     await flushPromises();
     expect(wrapper!.text()).not.toContain(returnedUrl);
@@ -603,7 +606,7 @@ describe('invitation management', () => {
     await render(InvitationsView);
     await createInvitation();
     await click('复制邀请链接');
-    await click('关闭并清除凭据');
+    await click('关闭');
     await createInvitation();
     reject(new Error('old-copy'));
     await flushPromises();
@@ -642,7 +645,7 @@ describe('invitation management', () => {
     await click('Copy invitation link');
     expect(clipboardWrite).toHaveBeenLastCalledWith(returnedUrl);
   });
-  it('defaults to a discovered member role invitation and shows the returned code and URL once', async () => {
+  it('shows just the full link and expiry for a default member invitation', async () => {
     await render(InvitationsView);
     await click('创建成员邀请');
     await wrapper!
@@ -663,9 +666,18 @@ describe('invitation management', () => {
     expect(new Headers(writes()[0].init.headers).get('X-Auriga-CSRF')).toBe(
       'example-csrf',
     );
-    expect(wrapper!.get('[data-testid="invitation-code"]').text()).toBe(
-      credential,
+    expect(wrapper!.find('[data-testid="invitation-code"]').exists()).toBe(
+      false,
     );
+    expect(wrapper!.text().split(credential)).toHaveLength(2);
+    expect(wrapper!.text()).not.toContain('邀请凭据');
+    expect(wrapper!.text()).toContain('只能使用一次');
+    expect(
+      wrapper!
+        .get('[data-testid="invitation-expiry"] time')
+        .attributes('datetime'),
+    ).toBe(invitations[0]!.expiresAt);
+    expect(clipboardWrite).not.toHaveBeenCalled();
     expect(wrapper!.get('[data-testid="invitation-url"]').text()).toBe(
       `https://portal.example.com/invite/${credential}`,
     );
@@ -675,16 +687,16 @@ describe('invitation management', () => {
     expect(document.cookie).not.toContain(credential);
     expect(JSON.stringify(localStorage)).not.toContain(credential);
     expect(JSON.stringify(sessionStorage)).not.toContain(credential);
-    await click('关闭并清除凭据');
+    await click('关闭');
     expect(wrapper!.text()).not.toContain(credential);
     await click('刷新');
     expect(wrapper!.text()).not.toContain(credential);
   });
-  it('copies explicitly and clears the credential on unmount', async () => {
+  it('copies the full URL explicitly and clears it on unmount', async () => {
     await render(InvitationsView);
     await createInvitation();
-    await click('复制邀请凭据');
-    expect(clipboardWrite).toHaveBeenCalledWith(credential);
+    await click('复制邀请链接');
+    expect(clipboardWrite).toHaveBeenCalledWith(returnedUrl);
     expect(wrapper!.text()).toContain('已复制');
     wrapper!.unmount();
     wrapper = undefined;
@@ -694,9 +706,9 @@ describe('invitation management', () => {
     clipboardWrite.mockRejectedValue(new Error(credential));
     await render(InvitationsView);
     await createInvitation();
-    await click('复制邀请凭据');
+    await click('复制邀请链接');
     expect(wrapper!.text()).toContain('无法访问剪贴板');
-    await click('关闭并清除凭据');
+    await click('关闭');
     expect(wrapper!.text()).not.toContain(credential);
   });
   it('cancels creation without making a write', async () => {
@@ -854,7 +866,8 @@ describe('invitation management', () => {
     await createInvitation();
     expect(creates).toBe(1);
     expect(wrapper!.text()).toContain('勿重复提交');
-    expect(wrapper!.text()).toContain(credential);
+    expect(wrapper!.text()).toContain('https://portal.example.com/example');
+    expect(wrapper!.text()).not.toContain(credential);
   });
 });
 
@@ -1402,6 +1415,18 @@ describe('permissions and API boundaries', () => {
     expect(wrapper!.text()).toContain('Invitations');
     await click('Create invitation');
     expect(wrapper!.text()).toContain('No email is sent automatically');
+    await wrapper!.findAll('form').at(-1)!.trigger('submit');
+    await flushPromises();
+    await confirm();
+    expect(wrapper!.text().replace(returnedUrl, '')).not.toContain(
+      'credential',
+    );
+    expect(wrapper!.text().split(returnedUrl)).toHaveLength(2);
+    await click('Copy invitation link');
+    expect(clipboardWrite).toHaveBeenCalledTimes(1);
+    expect(clipboardWrite).toHaveBeenCalledWith(returnedUrl);
+    await click('Close');
+    expect(wrapper!.text()).not.toContain(returnedUrl);
   });
   it('encodes group and invitation identifiers', async () => {
     intercept = () => Promise.resolve(noContent());

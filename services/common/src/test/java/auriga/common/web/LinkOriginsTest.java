@@ -31,6 +31,61 @@ class LinkOriginsTest {
   }
 
   @Test
+  void invitationsUseTheInstallationPairOrAnExactApprovedPortalAlias() {
+    String admin = "http://192.0.2.10:8084";
+    String portal = "https://team.example.com:9443";
+    String proxy = "https://admin.team.example.com:9443";
+    var aliases =
+        new LinkOrigins(
+            List.of(admin, proxy, "https://relay.team.example.com:9443", portal, DOMAIN),
+            List.of("192.0.2.20"));
+    assertEquals(IP, LinkOrigins.invitationPortal(IP, admin));
+    var cases =
+        java.util.Map.of(
+            admin,
+            IP,
+            proxy,
+            portal,
+            portal,
+            portal,
+            DOMAIN,
+            DOMAIN,
+            "https://relay.team.example.com:9443",
+            IP);
+    cases.forEach(
+        (from, expected) -> {
+          var request = request("192.0.2.20");
+          var uri = java.net.URI.create(from);
+          request.addHeader("X-Forwarded-Host", uri.getRawAuthority());
+          request.addHeader("X-Forwarded-Proto", uri.getScheme());
+          assertEquals(
+              expected, aliases.call(request, () -> LinkOrigins.invitationPortal(IP, admin)));
+          assertEquals(from, aliases.call(request, () -> LinkOrigins.currentOr(IP)));
+          assertEquals(IP, LinkOrigins.invitationPortal(IP, admin));
+        });
+  }
+
+  @Test
+  void invitationsNeverGuessAnUnapprovedPortalOrChangeSchemeOrPort() {
+    String admin = "https://admin.team.example.com";
+    var request = request("192.0.2.20");
+    request.addHeader("X-Forwarded-Host", "admin.team.example.com");
+    request.addHeader("X-Forwarded-Proto", "https");
+    var aliases =
+        new LinkOrigins(
+            List.of(admin, "http://team.example.com", "https://team.example.com:9443", DOMAIN),
+            List.of("192.0.2.20"));
+    assertEquals(
+        IP,
+        aliases.call(request, () -> LinkOrigins.invitationPortal(IP, "http://192.0.2.10:8084")));
+    var pair = new LinkOrigins(List.of(admin, "https://team.example.com"), List.of("192.0.2.20"));
+    assertEquals(DOMAIN, pair.call(request, () -> LinkOrigins.invitationPortal(DOMAIN, admin)));
+    request.setRemoteAddr("192.0.2.30");
+    assertEquals(
+        IP, pair.call(request, () -> LinkOrigins.invitationPortal(IP, "http://192.0.2.10:8084")));
+  }
+
+  @Test
   void unconfiguredInstallationOnlyUsesDefaultOrigin() {
     var request = request("192.0.2.20");
     request.removeHeader("Host");
