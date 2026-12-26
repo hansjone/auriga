@@ -41,7 +41,7 @@ type Preflight = components['schemas']['DesktopReleasePreflight'];
 const { t, locale, mergeLocaleMessage } = useAdminI18n();
 mergeLocaleMessage('zh-CN', {
   confirmWithdrawal:
-    '确认下架“{release}”吗？下架后将停止提供该安装包的下载，已安装的客户端不会自动回退。',
+    '确认下架“{release}”吗？此操作只停用该序号的下载，其他序号仍可能提供同一安装包。已安装的客户端不会自动回退。',
   ledgerUnavailable:
     '未找到客户端发布服务。请检查平台是否已启用发布目录、发布公钥和发布租户，并核对资源服务路由。设备上报可单独查看。',
   targetDevices: '同渠道设备 {count}',
@@ -71,7 +71,7 @@ mergeLocaleMessage('zh-CN', {
 });
 mergeLocaleMessage('en', {
   confirmWithdrawal:
-    'Withdraw {release}? The installer will no longer be available for download. Installed clients will not roll back automatically.',
+    'Withdraw {release}? This stops downloads for only this release number. Other releases may still offer the same installer. Installed clients will not roll back automatically.',
   ledgerUnavailable:
     'Desktop release service not found. Check the release directory, public key, publisher tenant and resource route. Device reports are available separately.',
   targetDevices: 'Channel devices {count}',

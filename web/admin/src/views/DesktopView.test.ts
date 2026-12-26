@@ -441,6 +441,45 @@ it('确认下架前展示平台、渠道、版本、序号和影响，确认只�
   expect(dialog.props('message')).toBeUndefined();
   wrapper.unmount();
 });
+it('同包续期只下架所选序号，保留仍然有效的旧序号', async () => {
+  const renewal = { ...body, sequence: 3, notAfter: '2099-12-31T00:00:00Z' };
+  let withdrawn = false;
+  api.get.mockImplementation(async (path: string) =>
+    path === base
+      ? {
+          ...ledger,
+          highestSequence: 3,
+          channels: { beta: withdrawn ? body : renewal },
+          items: [
+            { manifest: body, withdrawn: false },
+            { manifest: renewal, withdrawn },
+          ],
+        }
+      : { items: [] },
+  );
+  api.delete.mockImplementationOnce(async () => {
+    withdrawn = true;
+  });
+  const wrapper = view();
+  await flushPromises();
+  const dialog = await requestWithdrawal(wrapper);
+  expect(dialog.props('message')).toContain('只停用该序号的下载');
+  expect(dialog.props('message')).toContain('其他序号仍可能提供同一安装包');
+  expect(dialog.props('message')).toContain('#3');
+  expect(api.delete).not.toHaveBeenCalled();
+  await dialog.get('[data-testid="confirm-action"]').trigger('click');
+  await flushPromises();
+  expect(api.delete).toHaveBeenCalledTimes(1);
+  expect(api.delete).toHaveBeenCalledWith(`${base}/3`);
+  const rows = wrapper.findAll('.release');
+  expect(rows.find((row) => row.text().includes('#3'))!.text()).toContain(
+    '已下架',
+  );
+  expect(rows.find((row) => row.text().includes('#2'))!.text()).toContain(
+    '当前版本',
+  );
+  wrapper.unmount();
+});
 it('取消下架不提交、不刷新、不丢失核验结果，晚到确认无效', async () => {
   vi.stubGlobal(
     'fetch',
@@ -498,6 +537,10 @@ it('取消后改选另一平台正式版时只提交新目标，失败后关闭�
   const dialog = await requestWithdrawal(wrapper, 'Withdraw');
   for (const text of ['Linux x64', 'Stable', '3.1.1', '#3', 'download'])
     expect(dialog.props('message')).toContain(text);
+  expect(dialog.props('message')).toContain('only this release number');
+  expect(dialog.props('message')).toContain(
+    'Other releases may still offer the same installer',
+  );
   dialog.vm.$emit('cancel');
   await flushPromises();
   await wrapper
@@ -512,7 +555,9 @@ it('取消后改选另一平台正式版时只提交新目标，失败后关闭�
   expect(api.delete).toHaveBeenCalledTimes(1);
   expect(api.delete).toHaveBeenCalledWith(`${base}/2`);
   expect(dialog.props('message')).toBeUndefined();
-  expect(wrapper.get('[role=alert]').text()).toBeTruthy();
+  expect(wrapper.get('.desktop-console > [role=alert]').text()).toBe(
+    'The service or network is unavailable. Refresh and retry. (503 / common.unavailable)',
+  );
   expect(
     (await requestWithdrawal(wrapper, 'Withdraw')).props('message'),
   ).toContain('#3');
