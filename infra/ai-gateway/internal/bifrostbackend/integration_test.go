@@ -3,6 +3,7 @@ package bifrostbackend
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hansjone/auriga/infra/ai-gateway/internal/budget"
 	"github.com/hansjone/auriga/infra/ai-gateway/internal/testpg"
 	api "github.com/hansjone/auriga/infra/gen/aiapi"
 )
@@ -193,6 +195,13 @@ func testPostgresMemberKeyBudgetsRPMRevocationAndUsage(t *testing.T, tenant stri
 	if e != nil {
 		t.Fatal(e)
 	}
+	// A grant can change between the initial lookup and the locked RPM check.
+	// Denial must precede charging the one available request.
+	ungranted := pool
+	ungranted.Id = "other-pool"
+	if _, err = b.readKey(t.Context(), tenant, external.Key.Id, &ungranted); err != denied {
+		t.Fatalf("ungranted model: %v", err)
+	}
 	if code, raw := request("POST", "/v1/chat/completions", chat, external.Secret, false, tenant); code != 200 {
 		t.Fatalf("external chat %d %s", code, raw)
 	}
@@ -228,9 +237,67 @@ func testPostgresMemberKeyBudgetsRPMRevocationAndUsage(t *testing.T, tenant stri
 	if _, _, e = b.parseToken(strings.Replace(external.Secret, tenant, other, 1)); e == nil {
 		t.Fatal("forged tenant token accepted")
 	}
+	// Revocation removes access, never historical usage. Walk across owners.
+	counts := map[string]int{}
+	path := "/api/usage?limit=1"
+	for range 4 {
+		code, raw := request("GET", path, "", "", true, tenant)
+		var page api.UsagePage
+		if code != 200 || json.Unmarshal(raw, &page) != nil || len(page.Items) != 1 || bytes.Contains(raw, []byte(secret)) {
+			t.Fatalf("tenant usage %d %s", code, raw)
+		}
+		item := page.Items[0]
+		if item.PriceVersion != price.Version || item.Currency != "USD" || item.GetCostMicros() != 5 || item.GetInputTokens() != 3 || item.GetOutputTokens() != 2 || item.ModelId != pool.Id {
+			t.Fatalf("pricing %+v", item)
+		}
+		counts[item.AccountId]++
+		if page.NextCursor == nil {
+			break
+		}
+		path = "/api/usage?limit=1&cursor=" + *page.NextCursor
+		if code, _ := request("GET", path, "", "", true, other); code != 400 {
+			t.Fatalf("cross-tenant cursor %d", code)
+		}
+	}
+	if counts[member] != 2 || counts[external.Key.Id] != 1 || len(counts) != 2 {
+		t.Fatalf("usage by subject %v", counts)
+	}
+	if code, raw := request("GET", "/api/usage", "", "", true, other); code != 200 || !bytes.Contains(raw, []byte(`"items":[]`)) {
+		t.Fatalf("tenant isolation %d %s", code, raw)
+	}
 	providerList, e := b.ListProviders(t.Context(), tenant)
 	raw, _ := json.Marshal(providerList)
 	if e != nil || bytes.Contains(raw, []byte(secret)) {
 		t.Fatal("provider secret exposed")
+	}
+}
+
+func TestTenantUsageQueryGuard(t *testing.T) {
+	tenant, _ := newID()
+	b := &Backend{ledger: &budget.Ledger{}}
+	for _, query := range []string{"?limit=0", "?limit=201", "?limit=x", "?limit=2&limit=3", "?cursor=bad", "?tenant=forged", "?accountId=" + tenant, "?keyId=" + tenant} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/api/usage"+query, nil)
+		reject(w, b.management(w, r, tenant))
+		if w.Code != 400 {
+			t.Fatalf("query %s status %d", query, w.Code)
+		}
+	}
+	for _, tc := range []struct {
+		auth   bool
+		tenant string
+		status int
+	}{{false, tenant, 401}, {true, "", 403}} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/api/usage", nil)
+		if tc.auth {
+			r.SetBasicAuth("auriga", "fixture")
+		}
+		r.Header.Set("X-Auriga-Tenant", tc.tenant)
+		b.password = sha256.Sum256([]byte("fixture"))
+		b.ServeHTTP(w, r)
+		if w.Code != tc.status {
+			t.Fatalf("guard %v status %d", tc, w.Code)
+		}
 	}
 }

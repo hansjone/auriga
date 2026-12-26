@@ -110,3 +110,56 @@ func (l *Ledger) ListUsage(ctx context.Context, tenant, owner string, limit int,
 	}
 	return page, nil
 }
+
+// ListTenantUsage is only for authenticated tenant administrators. Read the
+// historical document directly, without joining live keys or repricing calls.
+// A request ID is unique per subject, so subject breaks timestamp/ID ties.
+func (l *Ledger) ListTenantUsage(ctx context.Context, tenant string, limit int, cursor string) (*api.UsagePage, error) {
+	if !identifiers.ValidUUID(tenant) || limit < 1 || limit > 200 || len(cursor) > 512 {
+		return nil, failure("common.validation_failed")
+	}
+	query := `SELECT document,recorded_at,request_id,subject
+		FROM ai.budget_usage WHERE tenant_id=$1`
+	args := []any{tenant, limit + 1}
+	if cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		parts := strings.Split(string(raw), "|")
+		if err != nil || len(parts) != 5 || parts[0] != "tenant-usage" || parts[1] != tenant || !identifiers.ValidUUID(parts[3]) || !identifiers.ValidUUID(parts[4]) {
+			return nil, failure("common.validation_failed")
+		}
+		at, err := time.Parse(time.RFC3339Nano, parts[2])
+		if err != nil {
+			return nil, failure("common.validation_failed")
+		}
+		query += " AND (recorded_at,request_id,subject)<($3,$4::uuid,$5::uuid)"
+		args = append(args, at, parts[3], parts[4])
+	}
+	query += " ORDER BY recorded_at DESC,request_id DESC,subject DESC LIMIT $2"
+	page := &api.UsagePage{Items: []api.Usage{}}
+	err := l.store.Transaction(ctx, tenant, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var at time.Time
+		var request, subject string
+		for rows.Next() {
+			if len(page.Items) == limit {
+				next := base64.RawURLEncoding.EncodeToString([]byte(strings.Join([]string{"tenant-usage", tenant, at.UTC().Format(time.RFC3339Nano), request, subject}, "|")))
+				page.NextCursor = &next
+				break
+			}
+			var usage api.Usage
+			if err = rows.Scan(&usage, &at, &request, &subject); err != nil {
+				return err
+			}
+			page.Items = append(page.Items, usage)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return page, nil
+}
