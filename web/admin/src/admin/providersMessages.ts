@@ -57,8 +57,21 @@ export const providersZh = {
   idpUnknown: '未知',
   idpReadPermission:
     '需要 iam.providers.read 才能读取身份源；写入还需要 iam.providers.write。',
-  idpUnsupported:
-    '连接测试、目录搜索、连接器安装/卸载尚无当前生产端点，本页不发送虚假请求；账号恢复和绑定迁移另走正式流程。',
+  idpTest: '测试连接',
+  idpTesting: '正在测试连接…',
+  idpTestOidc:
+    '从平台重新获取已保存的 OIDC 发现文档，仅校验配置与端点，不验证登录或客户端密钥。',
+  idpTestRemote:
+    '从平台调用远程连接器的配置校验接口并核对响应签名，不发起登录。',
+  idpTestOk: '连接测试通过',
+  idpTestInvalid: '配置校验失败，请检查已保存的配置与上游要求。',
+  idpTestTimeout: '连接超时，请检查网络和上游响应时间。',
+  idpTestFailed: '无法验证连接，请检查上游服务、网络和证书。',
+  idpTestBusy: '正在执行的连接测试较多，请稍后重试。',
+  idpTestChanged: '身份源配置已变更，请重新打开详情再测试。',
+  idpTestUnsupported: '此连接器没有可用的连接测试。',
+  idpTestLastFailure: '本页最近一次测试错误',
+  idpTargetMissing: '未找到告警关联的身份源，或当前账号无法查看。',
   idpStepup:
     '需要近期身份验证。请通过既有管理员登录流程完成验证后返回，并重新确认操作。',
   idpSecretRemoved:
@@ -129,8 +142,25 @@ export const providersEn = {
   idpUnknown: 'Unknown',
   idpReadPermission:
     'Reading requires iam.providers.read; writing additionally requires iam.providers.write.',
-  idpUnsupported:
-    'Connection tests, directory search and connector installation/removal have no current production endpoints. This page sends no simulated requests. Recovery and identity migration use separate workflows.',
+  idpTest: 'Test connection',
+  idpTesting: 'Testing connection…',
+  idpTestOidc:
+    'Retrieve fresh OIDC discovery metadata from the platform using the saved configuration. This does not verify sign-in or the client secret.',
+  idpTestRemote:
+    'Validate saved settings through the remote connector and check its response signature without starting a sign-in.',
+  idpTestOk: 'Connection test passed',
+  idpTestInvalid:
+    'Configuration validation failed. Check saved settings and provider requirements.',
+  idpTestTimeout:
+    'Connection timed out. Check the network and upstream response time.',
+  idpTestFailed:
+    'Unable to verify the connection. Check the upstream service, network and certificate.',
+  idpTestBusy: 'Too many tests in progress. Try again later.',
+  idpTestChanged:
+    'Provider configuration changed. Reopen the details and test again.',
+  idpTestUnsupported: 'The connector does not support connection testing.',
+  idpTestLastFailure: 'Latest test error on this page',
+  idpTargetMissing: 'The linked provider was not found or you cannot view it.',
   idpStepup:
     'Recent verification is required. Complete the existing administrator sign-in flow, return and confirm the action again.',
   idpSecretRemoved:
