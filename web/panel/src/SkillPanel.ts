@@ -316,6 +316,7 @@ export class SkillPanel {
     else void this.desktop?.refresh(undefined, this.#marketQuery(), false);
   }
   dispose() {
+    this.#resetNativeBundleState();
     this.#categories?.dispose();
     this.#gridResize?.disconnect();
     this.#mineVersionRead?.abort();
@@ -3630,6 +3631,8 @@ export class SkillPanel {
   ) {
     if (this.#nativeBundleBusy) return;
     const packId = pack.id;
+    const removed = options?.removed ? this.#installation(packId) : undefined;
+    const view = this.#controller?.signal;
     const seq = ++this.#nativeActionSeq;
     this.#nativeBundleBusy = true;
     this.#nativeBundleError = '';
@@ -3677,6 +3680,7 @@ export class SkillPanel {
           true,
           { installationsOnly: this.mine },
         );
+        if (removed) this.desktop.followPluginRemoval(removed, view);
       }
     } catch (error) {
       if (this.#nativeActionSeq !== seq || this.#selected?.id !== packId)
@@ -5274,11 +5278,13 @@ export class SkillPanel {
           return;
         }
         this.#confirmUninstallPlugin = undefined;
+        const view = this.#controller?.signal;
         this.#mineNativeBusy.add(pkgName);
         this.render();
         void manager
           .removeBundle(pkgName)
           .then(async () => {
+            if (view?.aborted) return;
             const platformRow = entry.row;
             if (platformRow) {
               this.#pluginActionErrors.delete(
@@ -5292,12 +5298,16 @@ export class SkillPanel {
                 // Best-effort cleanup of stale plugin failure diagnostics after uninstall.
               }
             }
-            return this.desktop?.refresh(undefined, undefined, true, {
+            if (view?.aborted) return;
+            await this.desktop?.refresh(undefined, undefined, true, {
               installationsOnly: true,
-              view: this.#controller?.signal,
+              view,
             });
+            if (platformRow)
+              this.desktop?.followPluginRemoval(platformRow, view);
           })
           .catch(() => {
+            if (view?.aborted) return;
             this.#notice = this.#text(
               '卸载本机插件失败。',
               'Failed to uninstall native plugin.',
@@ -5357,6 +5367,7 @@ export class SkillPanel {
   }
 
   render(focusPackageId?: string) {
+    if (this.#controller?.signal.aborted) return;
     this.#gridResize?.disconnect();
     const marketList = !this.mine && !this.#selected;
     const listPending =

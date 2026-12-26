@@ -1296,3 +1296,210 @@ it('retains local controls without fetching restricted metadata in My resources'
   expect(details()).toHaveLength(0);
   expect(w.find('.resource-card-detail-btn').exists()).toBe(false);
 });
+
+function nativeInventory() {
+  const item = pack(4, 'restricted');
+  const local = {
+    id: 'plugin:@example/native',
+    name: '@example/native',
+    nativeSourceId: 'e'.repeat(64),
+    state: 'installed',
+    kind: 'plugin',
+    enabled: true,
+  };
+  const row = {
+    resource: {
+      identity: ready(4).identity,
+      envelope: { statement: { name: item.name } },
+      installationMode: 'required',
+    },
+    clientId: id(12),
+    state: 'applied',
+    installationRevision: 7,
+    selectionRevision: 3,
+    generation: 1,
+    nativeResourceId: local.id,
+    nativeSourceId: local.nativeSourceId,
+    pluginObservation: { state: 'installed' },
+  };
+  const inventory = {
+    identity: { ...identity },
+    localInventory: { plugins: 'available', skills: 'available' },
+    items: [row],
+    localResources: [local],
+  };
+  return { item, row, inventory };
+}
+
+async function removeNativePlugin(fail = false, pending?: Promise<void>) {
+  const { item, row, inventory } = nativeInventory();
+  const { calls, details } = await open([item], { inventory });
+  const removeBundle = vi.fn(async () => {
+    await pending;
+    if (fail) throw Error('remove failed');
+    // The native host has already removed the bundle, but reporting the
+    // change to the platform finishes after the first installation read.
+    inventory.localResources = [];
+    row.pluginObservation.state = 'unknown';
+    return {};
+  });
+  w.element.context!.nativePluginManager = {
+    removeBundle,
+    setBundleEnabled: async () => ({}),
+    inspect: async () => null,
+    setPluginEnabled: async () => ({}),
+  };
+  for (const label of ['我的资源', '卸载', '确认卸载']) {
+    const button = w.findAll('button').find((b) => b.text() === label);
+    expect(button, label).toBeDefined();
+    await button!.trigger('click');
+    await flushPromises();
+  }
+  const reads = () => calls('installations').length;
+  return { inventory, row, reads, initial: reads(), removeBundle, details };
+}
+
+it('reads the removal report back without leaving My resources or writing twice', async () => {
+  vi.useFakeTimers();
+  try {
+    const { row, reads, initial, removeBundle, details } =
+      await removeNativePlugin();
+    expect(w.get('.cards .resource-card').text()).toContain('状态待确认');
+    row.state = 'removed';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(w.findAll('.cards .resource-card')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(reads() - initial).toBe(1);
+    expect(removeBundle).toHaveBeenCalledTimes(1);
+    expect(details()).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps unresolved plugin state visible and bounds the follow-up reads', async () => {
+  vi.useFakeTimers();
+  try {
+    const { reads, initial, removeBundle } = await removeNativePlugin();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(reads() - initial).toBe(3);
+    expect(w.get('.cards .resource-card').text()).toContain('状态待确认');
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(reads() - initial).toBe(3);
+    expect(removeBundle).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['failure', 'new selection', 'sign out', 'owner mismatch'])(
+  'does not follow a stale or failed uninstall after %s',
+  async (reason) => {
+    vi.useFakeTimers();
+    try {
+      const { inventory, row, reads, initial, removeBundle } =
+        await removeNativePlugin(reason === 'failure');
+      if (reason === 'new selection') row.selectionRevision++;
+      if (reason === 'owner mismatch') inventory.identity.ownerId = id(99);
+      if (reason === 'sign out')
+        AurigaTeamPanel.clearCatalog(w.element.context!.catalogSession!);
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(reads() - initial).toBe(
+        reason === 'new selection' || reason === 'owner mismatch' ? 1 : 0,
+      );
+      if (reason === 'owner mismatch')
+        expect(w.findAll('.cards .resource-card')).toHaveLength(0);
+      expect(removeBundle).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(['switch', 'destroy', 'failure'])(
+  'isolates a new account from a late native uninstall after %s',
+  async (mode) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { reads, initial, removeBundle } = await removeNativePlugin(
+      mode === 'failure',
+      pending,
+    );
+    const old = w.element.context!.catalogSession!;
+    const next = { ...scope, generation: 'new-session', ownerId: id(99) };
+    expect(w.findAll('.cards .resource-card')).toHaveLength(1);
+    w.element.setAttribute('tabs', 'host');
+    if (mode === 'destroy') w.element.destroy();
+    w.element.context = {
+      mode: 'connect',
+      protocol: 1,
+      locale: 'zh-CN',
+      catalogSession: next,
+      fetch: async () =>
+        Response.json({
+          identity: { ...identity, ownerId: next.ownerId },
+          items: [],
+          localInventory: { plugins: 'available', skills: 'available' },
+          localResources: [],
+        }),
+    };
+    w.element.showTab('mine');
+    await flushPromises();
+    expect(w.findAll('.cards .resource-card')).toHaveLength(0);
+    expect(w.text()).toContain('暂无已安装的插件');
+    finish();
+    await flushPromises();
+    expect(w.findAll('.cards .resource-card')).toHaveLength(0);
+    expect(w.text()).toContain('暂无已安装的插件');
+    expect(w.text()).not.toContain('卸载本机插件失败');
+    expect(removeBundle).toHaveBeenCalledTimes(1);
+    expect(reads()).toBe(initial);
+    AurigaTeamPanel.clearCatalog(old);
+  },
+);
+
+it('discards a late uninstall report once a newer foreground read lost access', async () => {
+  vi.useFakeTimers();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  let reads = 0;
+  const { inventory, row } = nativeInventory();
+  const catalog = new DesktopCatalog(async (path) => {
+    if (path !== 'catalog/installations') return Response.json(inventory);
+    reads++;
+    if (reads === 2) {
+      await pending;
+      return Response.json({
+        ...inventory,
+        items: [{ ...row, state: 'removed' }],
+        localResources: [],
+      });
+    }
+    if (reads > 2)
+      return Response.json({ code: 'common.forbidden' }, { status: 403 });
+    return Response.json(inventory);
+  }, scope);
+  try {
+    await catalog.refreshMine();
+    catalog.followPluginRemoval(catalog.snapshot!.installations.items[0]);
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(reads).toBe(2);
+    await catalog.refreshMine();
+    expect(catalog.stale).toBe(true);
+    finish();
+    await flushPromises();
+    expect(catalog.snapshot!.installations.items[0].state).toBe('applied');
+    expect(catalog.nativeInventory!.localResources).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(reads).toBe(3);
+    expect(catalog.stale).toBe(true);
+  } finally {
+    finish();
+    catalog.dispose();
+    vi.useRealTimers();
+  }
+});

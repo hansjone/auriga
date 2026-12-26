@@ -807,7 +807,7 @@ export class DesktopCatalog {
     return AbortSignal.any(signals);
   }
   #progressTimer?: ReturnType<typeof setTimeout>;
-  #installationPoll = false;
+  #installationPoll?: AbortController;
   #pollUntil = 0;
   #reconciliationRemaining?: number;
 
@@ -904,6 +904,7 @@ export class DesktopCatalog {
   }
 
   #recordFailure(error: unknown) {
+    this.#installationPoll?.abort();
     if (isHostBusy(error)) {
       this.#busy();
       return;
@@ -1166,7 +1167,46 @@ export class DesktopCatalog {
     );
   }
 
-  async #reconcileInstallations(signal: AbortSignal) {
+  // Native uninstall finishes before the background inventory report. A
+  // single read can start that report and still return the old installation.
+  followPluginRemoval(previous: SkillInstallation, view?: AbortSignal) {
+    const signal = this.#sessionSignal(view);
+    const delays = [1000, 3000, 7000];
+    const pending = () =>
+      !signal.aborted &&
+      !this.stale &&
+      !this.error &&
+      this.snapshot?.installations.items.some(
+        (row) =>
+          row.resource.identity.kind === 'plugin' &&
+          row.resource.identity.packageId ===
+            previous.resource.identity.packageId &&
+          row.resource.identity.versionId ===
+            previous.resource.identity.versionId &&
+          row.clientId === previous.clientId &&
+          row.selectionRevision === previous.selectionRevision &&
+          row.generation === previous.generation &&
+          !['removed', 'superseded', 'revoked', 'expired'].includes(row.state),
+      );
+    let timer: ReturnType<typeof setTimeout>;
+    const stop = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+    };
+    const schedule = () => {
+      const delay = delays.shift();
+      if (!delay || !pending()) return stop();
+      timer = setTimeout(async () => {
+        if (!pending()) return stop();
+        await this.#reconcileInstallations(signal, true);
+        schedule();
+      }, delay);
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    schedule();
+  }
+
+  async #reconcileInstallations(parent: AbortSignal, afterRemoval = false) {
     if (
       this.mutating ||
       this.readOperation ||
@@ -1175,7 +1215,8 @@ export class DesktopCatalog {
     )
       return;
     const before = this.snapshot;
-    this.#installationPoll = true;
+    this.#installationPoll = new AbortController();
+    const signal = AbortSignal.any([parent, this.#installationPoll.signal]);
     try {
       const installations = await this.#readInstallations(signal);
       if (
@@ -1198,7 +1239,10 @@ export class DesktopCatalog {
         }
       }
     } catch (error) {
-      if (!signal.aborted && (this.#pollUntil || this.#skillPollUntil)) {
+      if (
+        !signal.aborted &&
+        (afterRemoval || this.#pollUntil || this.#skillPollUntil)
+      ) {
         if (
           isCatalogAccessError(error) ||
           error instanceof CatalogIdentityMismatch
@@ -1210,7 +1254,7 @@ export class DesktopCatalog {
         }
       }
     } finally {
-      this.#installationPoll = false;
+      this.#installationPoll = undefined;
     }
   }
 
@@ -1546,6 +1590,9 @@ export class DesktopCatalog {
     } else this.syncState = 'syncing';
     const lifetime = this.#lifetime.signal;
     const operation = new AbortController();
+    // A newer read can deny access without replacing the displayed snapshot.
+    // Cancel the older poll before it can merge either inventory or receipts.
+    this.#installationPoll?.abort();
     this.readOperation = operation;
     const signal = AbortSignal.any([
       lifetime,
@@ -2393,6 +2440,7 @@ export class DesktopCatalog {
     if (this.syncReason === 'host_busy' || (this.stale && this.#busyNative))
       throw new ResourceDiagnosticError('host_busy');
     this.#mutationVersion++;
+    this.#installationPoll?.abort();
     this.readOperation?.abort();
     this.mutating = true;
     this.error = undefined;
