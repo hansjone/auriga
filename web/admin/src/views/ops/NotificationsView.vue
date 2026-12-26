@@ -14,7 +14,7 @@ import '../../admin/ops.css';
 const { t } = useOpsI18n(),
   ui = useRelayUi(t);
 const { loading, busy, error, notice } = ui;
-const available = ref(true);
+const available = ref<boolean>();
 const items = ref<OpsChannel[]>([]),
   editing = ref(false),
   key = ref('');
@@ -38,7 +38,7 @@ async function load() {
     opsApi.channels(ui.signal),
   );
   items.value = data?.items ?? [];
-  available.value = data?.available === true;
+  available.value = data?.available;
   if (!data) clear();
 }
 onMounted(load);
@@ -117,8 +117,10 @@ async function confirm() {
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
-    <p v-if="!available" role="alert">{{ t('keyUnavailable') }}</p>
-    <p class="muted">{{ t('routeHint') }}</p>
+    <p v-if="available === false && !error && !loading" role="alert">
+      {{ t('keyUnavailable') }}
+    </p>
+    <p class="muted">{{ t('routeHint') }} {{ t('channelsHint') }}</p>
     <button
       :disabled="
         busy ||
@@ -144,7 +146,8 @@ async function confirm() {
         <tr v-for="row in items" :key="row.id">
           <td>{{ row.name }}</td>
           <td>
-            {{ t('configured') }} / {{ row.enabled ? t('enabled') : '-' }}
+            {{ t('configured') }} /
+            {{ row.enabled ? t('enabled') : t('disabled') }}
           </td>
           <td>{{ t(row.minSeverity) }}</td>
           <td>

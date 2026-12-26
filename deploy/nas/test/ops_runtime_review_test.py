@@ -122,7 +122,10 @@ class ReviewRegressionTest(unittest.TestCase):
                 worker.tick(root, {'tenantId': worker.uuid7()})
             launch.assert_not_called()
             run.assert_not_called()
-            self.assertEqual({'items': []}, worker.read(root)['inventory'])
+            report = worker.read(root)['inventory']
+            self.assertEqual([], report['items'])
+            self.assertEqual(1024, report['minFreeMiB'])
+            self.assertGreaterEqual(report['freeMiB'], 0)
 
     def test_low_space_never_starts_database_command(self):
         with tempfile.TemporaryDirectory() as temporary:

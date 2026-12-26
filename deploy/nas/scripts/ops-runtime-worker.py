@@ -100,14 +100,37 @@ def write(root, state, settings):
 
 def inventory(settings):
     compose = settings['compose']
-    identifiers = subprocess.run(compose + ['ps', '-q'], capture_output=True, text=True, check=True, timeout=30).stdout.split()
+    identifiers = subprocess.run(compose + ['ps', '--all', '-q'], capture_output=True, text=True, check=True, timeout=30).stdout.split()
     items = []
     if identifiers:
         containers = json.loads(subprocess.run(['docker', 'inspect', *identifiers], capture_output=True, text=True, check=True, timeout=30).stdout)
         for container in containers:
             # Never serialize Env, mounts, or the rest of inspect (may contain secrets).
-            items.append({'name': container['Name'].lstrip('/'), 'image': container['Config']['Image'], 'imageId': container['Image'], 'state': container['State']['Status'], 'version': (container['Config'].get('Labels') or {}).get('org.opencontainers.image.version', '')})
+            item = {'name': container['Name'].lstrip('/'), 'image': container['Config']['Image'], 'imageId': container['Image'], 'state': container['State']['Status'], 'version': (container['Config'].get('Labels') or {}).get('org.opencontainers.image.version', '')}
+            health = (container['State'].get('Health') or {}).get('Status')
+            if health in ('healthy', 'unhealthy', 'starting'):
+                item['health'] = health
+                item['healthRef'] = hashlib.sha256(item['name'].encode('utf-8')).hexdigest()[:24]
+            items.append(item)
     return {'reportedAt': stamp(), 'items': items}
+
+
+def record_inventory(root, state, observed):
+    # Match the space check in backup(), never follow a substituted archive directory.
+    snapshot = dict(observed)
+    try:
+        with directory(root / 'backups', {}) as folder:
+            free = free_bytes(folder)
+    except FileNotFoundError:
+        try:
+            free = free_bytes(root)
+        except OSError:
+            free = None
+    except OSError:
+        free = None
+    if free is not None:
+        snapshot.update(freeMiB=free // 1048576, minFreeMiB=state.get('plan', {}).get('minFreeMiB', 1024))
+    state['inventory'] = snapshot
 
 
 def stop(process):
@@ -342,7 +365,7 @@ def tick_anchored(root, settings):
                     else:
                         item.update(status='failed', reason='pg_cancel_failed', cancelPending=True, finishedAt=stamp())
                         state['alerts'].append('backup_cancel_failed')
-            state['inventory'] = observed
+            record_inventory(root, state, observed)
             retain(root, state)
             schedule(state)
             work = None
@@ -367,7 +390,7 @@ def tick_anchored(root, settings):
                 retain(root, state)
                 # Long backups may outlive the previous inventory report.
                 try:
-                    state['inventory'] = inventory(settings)
+                    record_inventory(root, state, inventory(settings))
                 except (OSError, subprocess.SubprocessError, ValueError):
                     pass  # Preserve last known report time; API rejects stale workers.
                 write(root, state, settings)
