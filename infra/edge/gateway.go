@@ -35,6 +35,8 @@ type Gateway struct {
 	IAMTransport  http.RoundTripper
 	APITransports map[*url.URL]http.RoundTripper
 
+	desktopPublishTransport *http.Transport
+
 	iamURL       *url.URL
 	orgURL       *url.URL
 	workspaceURL *url.URL
@@ -187,6 +189,11 @@ func NewGateway(cfg Config, sessions SessionStore, signer IdentitySigner, log *s
 				return nil, err
 			}
 			g.APITransports[resourceURL] = transport
+			// A signed installer can take longer than a metadata request to
+			// finish verifying and committing after the upload has drained.
+			// Reuse a separate pool with the same trusted hop and no retries.
+			g.desktopPublishTransport = transport.Clone()
+			g.desktopPublishTransport.ResponseHeaderTimeout = 60 * time.Second
 		}
 		if collabURL != nil {
 			transport, err := newIAMHopTransport(cfg.CollabHop, collabURL)
