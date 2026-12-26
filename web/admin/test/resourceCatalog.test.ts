@@ -1189,3 +1189,29 @@ it('shows the signed snapshot after publishing but never allows a second publica
   expect(reviewStats(next).actual).toBe(0);
   expect(publicationReady(next, 'reviewer')).toBe(false);
 });
+
+it('keeps the latest reviewed snapshot through withdrawal and re-publication without pooling old votes', async () => {
+  const review: CatalogReview = {
+    ...r,
+    status: 'approved',
+    version: { ...v, state: 'published', revision: 5 },
+    decisions: [
+      { ...record('other'), versionRevision: 4, digest: 'different' },
+      record('a'),
+      record('b', 'security'),
+      { ...record('old', 'security'), versionRevision: 1 },
+      { ...record('future'), versionRevision: 6 },
+    ],
+  };
+  const view = setupWorkbench('zh-CN', 'reviewer', review);
+  await flushPromises();
+  expect(view.get('.resource-progress').text()).toContain('2/2');
+  expect(view.get('.resource-progress').text()).toContain('1/1');
+  expect(view.find('[data-testid=catalog-publish]').exists()).toBe(false);
+  const revised = {
+    ...review,
+    decisions: [{ ...record('c'), versionRevision: 3 }, ...review.decisions],
+  };
+  expect(reviewStats(revised)).toMatchObject({ actual: 1, secActual: 0 });
+  expect(publicationReady(revised, 'reviewer')).toBe(false);
+});

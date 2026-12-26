@@ -40,14 +40,26 @@ function reviewVotes(review: CatalogReview, revision: number) {
   return { latest, approvals };
 }
 
-// Publishing increments the version revision once without changing the reviewed
-// artifact. Only the historical display uses that snapshot, never the write gate.
+// The review contains decisions for this review ID only. Release, withdrawal
+// and re-publication advance the version revision without new votes. For
+// history, show only the latest reviewed revision of this exact artifact.
+// The publication gate below still requires the current version revision.
 export function reviewStats(review: CatalogReview) {
   const v = review.version;
-  const revision =
-    v.state === 'published' && review.status === 'approved'
-      ? v.revision - 1
-      : v.revision;
+  let revision = v.revision;
+  if (v.state === 'published' && review.status === 'approved') {
+    revision = 0;
+    for (const vote of review.decisions) {
+      if (
+        vote.digest === v.digest &&
+        vote.reviewerId !== review.authorId &&
+        vote.versionRevision < v.revision &&
+        vote.versionRevision > revision
+      ) {
+        revision = vote.versionRevision;
+      }
+    }
+  }
   const { approvals } = reviewVotes(review, revision);
   const quorum = effectiveReviewQuorum(v);
   return {
