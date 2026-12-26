@@ -5,11 +5,11 @@ description: Use Auriga's embedded lightweight PostgreSQL 17 database when devel
 
 # Auriga 内置插件 PostgreSQL 使用指南
 
-Auriga 在桌面端、云端独享和云端共享环境中统一内置了轻量级 PostgreSQL 17.5 实例，供所有插件直接读写。
+桌面端和云端客户端可选配 PostgreSQL 17.5。使用前先检查任务环境中是否有连接配置。
 
 ## 核心规则
 
-1. **只连当前用户专属库**：从环境变量 `AURIGA_PG_URL`（或标准 `PGHOST`/`PGPORT`/`PGUSER`/`PGDATABASE`）读取连接信息，默认已指向当前用户专属数据库 `u_<user_id>`（未登录兜底 `u_local`）。**禁止向默认 `postgres` 系统库建表或写数据**。
+1. **使用宿主分配的数据库**。从 `AURIGA_PG_URL` 或标准变量 `PGHOST`、`PGPORT`、`PGUSER`、`PGDATABASE` 读取连接。桌面端未登录时使用 `u_local`，登录后随账号切换。云端维护和个人独享使用 `u_maintenance`，团队共享按成员分库。任务和插件沿用所在进程的库。**禁止向默认 `postgres` 系统库建表或写数据**。
 2. **每个插件自建独立 Schema**：连接后先执行幂等建 Schema：
    `CREATE SCHEMA IF NOT EXISTS "<plugin_schema>";`
    所有业务表必须放在插件自己的 Schema 下（不要全部堆进 `public`），命名统一小写下划线（如 `dsh_memwiki`、`ops_cron`）。

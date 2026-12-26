@@ -271,7 +271,7 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
   );
   assert.ok(runtime.includes('ENTRYPOINT ["node", "/opt/fixture/start.mjs"]'));
   const layers = runtime.split(/\r?\n/).filter((s) => /^(COPY|RUN) /.test(s));
-  assert.equal(layers.length, 5);
+  assert.equal(layers.length, 6);
   assert.match(
     runtime,
     /USER 200000:200000\s+RUN --network=none node \/opt\/fixture\/runtime.mjs/,
@@ -286,11 +286,16 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
         `test ! -e ${dir} && cp -a ${mount} ${dir} && touch -h -d @0 /opt`,
     );
   }
-  assert.deepEqual(layers.slice(2), [
-    'COPY --from=build /opt/auriga-dsh /opt/auriga-dsh',
-    'COPY --from=build /opt/fixture /opt/fixture',
-    'RUN --network=none node /opt/fixture/runtime.mjs',
-  ]);
+  assert.deepEqual(
+    layers.slice(2).map((row) => row.replace(/ +/g, ' ')),
+    [
+      'COPY --from=build /opt/auriga-dsh /opt/auriga-dsh',
+      'COPY --from=build /opt/fixture /opt/fixture',
+      "RUN --network=none grep -q '^dsh:' /etc/group || echo 'dsh:x:200000:' >> /etc/group " +
+        "&& (grep -q '^dsh:' /etc/passwd || echo 'dsh:x:200000:200000:Auriga DSH:/home/dsh:/bin/sh' >> /etc/passwd)",
+      'RUN --network=none node /opt/fixture/runtime.mjs',
+    ],
+  );
 });
 
 test('the actual checked full-build context rejects wrong original bytes before any Docker callback', async (t) => {

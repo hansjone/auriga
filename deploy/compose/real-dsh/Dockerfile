@@ -22,6 +22,11 @@ RUN --network=none node /opt/fixture/tooling.mjs input /opt/runtime-input/pnpm.t
     && npm ci --offline --ignore-scripts --bin-links=false --no-audit --no-fund --cache /tmp/runtime-tool-cache \
     && node /opt/fixture/tooling.mjs installed \
     && find /opt/auriga-tools -exec touch -h -d @0 {} +
+COPY deploy/compose/real-dsh/postgres-input.mjs /opt/fixture/postgres-input.mjs
+COPY clients/installer/locks/postgres-linux-x64.json /opt/runtime-input/postgres-lock.json
+RUN --network=none --mount=type=bind,source=runtime-tooling,target=/offline \
+    node /opt/fixture/postgres-input.mjs install \
+    && find /opt/auriga-tools -exec touch -h -d @0 {} +
 
 FROM toolchain AS client
 WORKDIR /build

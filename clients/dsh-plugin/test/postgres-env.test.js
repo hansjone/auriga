@@ -110,6 +110,92 @@ test('cloud maintenance worker keeps u_maintenance instead of falling back to u_
   );
 });
 
+test('cloud maintenance and exclusive tasks keep the main worker database', async () => {
+  const instance = '8be53d47-a670-4082-95a8-9395a980ee79';
+  const env = {
+    PGHOST: '127.0.0.1',
+    PGPORT: '15435',
+    PGDATABASE: 'u_maintenance',
+    AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:15435/u_maintenance',
+    AURIGA_CLOUD_MEMBER: '0',
+    AURIGA_CLOUD_OWNER: instance,
+  };
+  const ensured = [];
+  let identity = instance;
+  const pg = createPluginPostgresEnvironment({
+    env,
+    getCurrentUserId: () => identity,
+    ensureDatabase: async (_endpoint, id) => {
+      ensured.push(id);
+      return { database: userDatabaseName(id), created: false };
+    },
+  });
+  assert.equal((await pg.ensureForUser(identity)).database, env.PGDATABASE);
+  for (identity of [instance, '', 'exclusive-employee']) {
+    const task = pg.contributor.resolve({});
+    assert.equal(task.PGDATABASE, env.PGDATABASE);
+    assert.equal(task.AURIGA_PG_URL, env.AURIGA_PG_URL);
+    assert.equal(pg.resolveForUser(identity).PGDATABASE, env.PGDATABASE);
+    assert.equal(
+      getPluginPostgresConfig('demo', { env, userId: identity }).database,
+      env.PGDATABASE,
+    );
+  }
+  assert.deepEqual(ensured, ['maintenance']);
+  assert.deepEqual(pg.contributor.resolve({ signal: { aborted: true } }), {});
+});
+
+test('cloud shared tasks follow their worker even when a local identity is present', async () => {
+  const owner = 'f5466e3a-8109-45f9-a027-8756455cf8aa';
+  const database = 'u_f5466e3a810945f9a0278756455cf8aa';
+  const env = {
+    PGHOST: '127.0.0.1',
+    PGPORT: '15435',
+    PGDATABASE: database,
+    AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:15435/' + database,
+    AURIGA_CLOUD_MEMBER: '1',
+    AURIGA_CLOUD_OWNER: owner,
+  };
+  const ensured = [];
+  const pg = createPluginPostgresEnvironment({
+    env,
+    getCurrentUserId: () => 'unrelated-local-user',
+    ensureDatabase: async (_endpoint, id) => {
+      ensured.push(id);
+      return { database: userDatabaseName(id), created: false };
+    },
+  });
+  assert.equal((await pg.ensureForUser('local')).database, database);
+  assert.equal(pg.contributor.resolve({}).AURIGA_PG_URL, env.AURIGA_PG_URL);
+  assert.equal(pg.resolveForUser('maintenance').PGDATABASE, database);
+  assert.equal(
+    getPluginPostgresConfig('demo', { env, userId: 'local' }).database,
+    database,
+  );
+  assert.deepEqual(ensured, [owner]);
+});
+
+test('cloud member without an owner never selects a different database', async () => {
+  const env = {
+    PGHOST: '127.0.0.1',
+    PGPORT: '15435',
+    AURIGA_CLOUD_MEMBER: '1',
+    AURIGA_CLOUD_OWNER: ' ',
+  };
+  let attempts = 0;
+  const pg = createPluginPostgresEnvironment({
+    env,
+    getCurrentUserId: () => 'employee',
+    ensureDatabase: async () => {
+      attempts += 1;
+    },
+  });
+  assert.equal(await pg.ensureForUser('employee'), null);
+  assert.deepEqual(pg.contributor.resolve({}), {});
+  assert.equal(getPluginPostgresConfig('demo', { env }), null);
+  assert.equal(attempts, 0);
+});
+
 test('getPluginPostgresConfig returns search_path URL and schema SQL for plugins', () => {
   assert.equal(getPluginPostgresConfig('my-plugin', { env: {} }), null);
   const cfg = getPluginPostgresConfig('@team/my-plugin', {
