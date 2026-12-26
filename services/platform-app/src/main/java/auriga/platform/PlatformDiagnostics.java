@@ -139,19 +139,40 @@ class PlatformDiagnostics {
             || type.isBlank()
             || !Set.of("active", "next", "retiring", "expired", "revoked").contains(status))
           continue;
+        String source = item.path("source").asString("");
+        String subject = "credential:" + digest(type + "\n" + source + "\n" + id);
+        // IAM signing rows expose retainUntil as expiresAt, even after the key has retired.
+        // This is a verification grace period, never the deadline of a live signing credential.
+        if (status.equals("retiring")
+            || status.equals("revoked")
+            || type.equals("signing") && source.isEmpty()) {
+          ops.observe(tenant, "credential_expiring", subject, "warning", false);
+          continue;
+        }
         Instant expiry = time(item, "expiresAt");
-        boolean revoked = status.equals("revoked");
-        if (!revoked && expiry == null) continue;
+        if (expiry == null) continue;
         Instant now = clock.instant();
-        boolean expired = !revoked && (status.equals("expired") || !expiry.isAfter(now));
-        String subject =
-            "credential:" + digest(type + "\n" + item.path("source").asString("") + "\n" + id);
+        boolean expired = status.equals("expired") || !expiry.isAfter(now);
+        Duration window = Duration.ofDays(7);
+        if (item.hasNonNull("issuedAt")) {
+          Instant issued = time(item, "issuedAt");
+          if (issued == null || !issued.isBefore(expiry)) {
+            if (expired) ops.observe(tenant, "credential_expiring", subject, "critical", true);
+            continue;
+          }
+          var tenth = Duration.between(issued, expiry).dividedBy(10);
+          if (tenth.compareTo(window) < 0) window = tenth;
+        } else if (type.equals("service")) {
+          window =
+              Duration.ofSeconds(auriga.iam.TokenService.INTERNAL_SERVICE_TTL_SECONDS)
+                  .dividedBy(10);
+        }
         ops.observe(
             tenant,
             "credential_expiring",
             subject,
             expired ? "critical" : "warning",
-            !revoked && (expired || !expiry.isAfter(now.plus(Duration.ofDays(7)))));
+            expired || !expiry.isAfter(now.plus(window)));
       }
     }
 

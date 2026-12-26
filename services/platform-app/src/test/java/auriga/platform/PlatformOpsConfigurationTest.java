@@ -110,6 +110,43 @@ class PlatformOpsConfigurationTest {
                                     jdbc.queryForObject(
                                         "SELECT count(*) FROM ops.alert WHERE source='upstream_failed' AND subject='entry:portal' AND resolved_at IS NOT NULL",
                                         Integer.class))));
+                var now = java.time.Instant.now();
+                var token =
+                    entries
+                        .putArray("items")
+                        .addObject()
+                        .put("type", "service")
+                        .put("source", "iam-service-issuance")
+                        .put("id", "service:qa")
+                        .put("status", "active")
+                        .put("issuedAt", now.minusSeconds(86400 - 600).toString())
+                        .put("expiresAt", now.plusSeconds(600).toString());
+                monitor.sample();
+                monitor.sample();
+                token
+                    .put("issuedAt", now.toString())
+                    .put("expiresAt", now.plusSeconds(86400).toString());
+                monitor.sample();
+                token
+                    .put("issuedAt", now.minusSeconds(86400 - 600).toString())
+                    .put("expiresAt", now.plusSeconds(600).toString());
+                monitor.sample();
+                TenantContext.run(
+                    t,
+                    () ->
+                        tx.executeWithoutResult(
+                            s -> {
+                              assertEquals(
+                                  1,
+                                  jdbc.queryForObject(
+                                      "SELECT count(*) FROM ops.alert WHERE source='credential_expiring' AND resolved_at IS NOT NULL",
+                                      Integer.class));
+                              assertEquals(
+                                  1,
+                                  jdbc.queryForObject(
+                                      "SELECT count(*) FROM ops.alert WHERE source='credential_expiring' AND resolved_at IS NULL",
+                                      Integer.class));
+                            }));
               }
               assertFalse(ctx.containsBean("opsNodeSignals"));
               assertFalse(ctx.containsBean("opsInstanceEvents"));
