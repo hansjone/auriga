@@ -2,9 +2,6 @@ name: Installer Windows Field Matrix
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - 'test/win-install-matrix'
 
 permissions:
   contents: read

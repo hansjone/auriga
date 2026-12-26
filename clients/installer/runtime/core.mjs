@@ -1473,7 +1473,9 @@ function movePayloadToStaging(payload, staging, step) {
   // `runtime/python` in place without copying thousands of files.
   try {
     renameWithRetry(payload, staging, { retries: 2 });
-    setWinHelperPath(join(staging, 'auriga', 'runtime', 'auriga-win-helper.exe'));
+    setWinHelperPath(
+      join(staging, 'auriga', 'runtime', 'auriga-win-helper.exe'),
+    );
     step(1);
     return 'whole';
   } catch (error) {

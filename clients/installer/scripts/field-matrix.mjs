@@ -227,12 +227,16 @@ function queryShortcut(linkPath) {
 function createBaseSandbox(prefix) {
   const localTemp = join(process.env.LOCALAPPDATA || 'C:\\Temp', 'Temp');
   mkdirSync(localTemp, { recursive: true });
-  const sandbox = join(
-    localTemp,
-    `${prefix}-${randomUUID().slice(0, 8)}`,
-  );
+  const sandbox = join(localTemp, `${prefix}-${randomUUID().slice(0, 8)}`);
   mkdirSync(sandbox, { recursive: true });
-  for (const sub of ['home', 'appdata', 'local', 'temp', 'startmenu', 'desktop']) {
+  for (const sub of [
+    'home',
+    'appdata',
+    'local',
+    'temp',
+    'startmenu',
+    'desktop',
+  ]) {
     mkdirSync(join(sandbox, sub), { recursive: true });
   }
   const registryKey = `AurigaField-${scenario}-${randomUUID().slice(0, 8)}`;
@@ -281,7 +285,10 @@ function buildIsolatedEnv(sandbox, root, dataHome, registryKey, extra = {}) {
 
 function collectSetupLogs(extraDirs = []) {
   const dirs = [
-    join(process.env.ProgramFiles || 'C:\\Program Files', 'AurigaDesktop Setup Logs'),
+    join(
+      process.env.ProgramFiles || 'C:\\Program Files',
+      'AurigaDesktop Setup Logs',
+    ),
     join(
       process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
       'AurigaDesktop Setup Logs',
@@ -319,7 +326,11 @@ function runUninstall(root, env, cwd, label) {
     { env, cwd },
   );
   writeLog(`uninstall-${label}`, res);
-  check(res.status === 0, `${label}: uninstall succeeded`, res.stderr.slice(0, 300));
+  check(
+    res.status === 0,
+    `${label}: uninstall succeeded`,
+    res.stderr.slice(0, 300),
+  );
   check(!existsSync(root), `${label}: install root removed`, root);
 }
 
@@ -329,14 +340,27 @@ function runUninstall(root, env, cwd, label) {
 async function scenarioStandardUser() {
   const username = `aurstd${randomBytes(3).toString('hex')}`;
   const password = `Au!${randomBytes(8).toString('base64url')}9z`;
-  const sharedDir = join('C:\\Users\\Public', `auriga-std-${randomUUID().slice(0, 8)}`);
+  const sharedDir = join(
+    'C:\\Users\\Public',
+    `auriga-std-${randomUUID().slice(0, 8)}`,
+  );
   mkdirSync(sharedDir, { recursive: true });
   const publicExe = join(sharedDir, 'AurigaDSH-Setup.exe');
   copyFileSync(setupExe, publicExe);
 
-  const addUser = runSync('net.exe', ['user', username, password, '/add', '/Y']);
+  const addUser = runSync('net.exe', [
+    'user',
+    username,
+    password,
+    '/add',
+    '/Y',
+  ]);
   writeLog('std-net-user-add', addUser);
-  check(addUser.status === 0, 'create disposable standard Windows user', username);
+  check(
+    addUser.status === 0,
+    'create disposable standard Windows user',
+    username,
+  );
 
   // Ensure the account is NOT in Administrators.
   runSync('net.exe', ['localgroup', 'Administrators', username, '/delete']);
@@ -351,7 +375,12 @@ async function scenarioStandardUser() {
   });
 
   // Grant the standard user full control over the shared test workspace.
-  const icacls = runSync('icacls.exe', [sharedDir, '/grant', `${username}:(OI)(CI)F`, '/T']);
+  const icacls = runSync('icacls.exe', [
+    sharedDir,
+    '/grant',
+    `${username}:(OI)(CI)F`,
+    '/T',
+  ]);
   check(icacls.status === 0, 'grant standard user access to shared workspace');
 
   const runnerPs1 = join(sharedDir, 'run-as-standard.ps1');
@@ -464,7 +493,14 @@ exit $p.ExitCode
   }
   collectSetupLogs([
     join('C:\\Users', username, 'AppData', 'Local', 'AurigaDesktop', 'logs'),
-    join('C:\\Users', username, 'AppData', 'Local', 'Temp', 'AurigaDesktop-logs'),
+    join(
+      'C:\\Users',
+      username,
+      'AppData',
+      'Local',
+      'Temp',
+      'AurigaDesktop-logs',
+    ),
   ]);
 
   check(existsSync(markerJson), 'standard user script produced result json');
@@ -475,7 +511,10 @@ exit $p.ExitCode
     res.error || res.whoami,
   );
   check(res.installExit === 0, 'standard user initial install succeeded');
-  check(res.dshOk === true, 'standard user DSH launched and served /auriga/settings/state');
+  check(
+    res.dshOk === true,
+    'standard user DSH launched and served /auriga/settings/state',
+  );
   check(res.reinstallExit === 0, 'standard user overwrite reinstall succeeded');
   check(res.uninstallExit === 0, 'standard user quiet uninstall succeeded');
 }
@@ -502,7 +541,11 @@ async function scenarioElevatedProgramFiles() {
   const first = runSync(setupExe, ['/VERYSILENT'], { env, cwd: sandbox });
   writeLog('pf-first-install', first);
   collectSetupLogs([join(sandbox, 'local', 'AurigaDesktop', 'logs')]);
-  check(first.status === 0, 'elevated Program Files install succeeded', first.stderr.slice(0, 300));
+  check(
+    first.status === 0,
+    'elevated Program Files install succeeded',
+    first.stderr.slice(0, 300),
+  );
   checkNoFatalShellWarning(first, 'elevated Program Files install');
 
   await verifyDshLaunch(pfRoot, env, sandbox, 'pf-first');
@@ -510,9 +553,16 @@ async function scenarioElevatedProgramFiles() {
   // Uninstall keeping data, then mark cordis.yml read-only + hidden.
   runUninstall(pfRoot, env, sandbox, 'pf-keep-data');
   const cordisYml = join(dataHome, 'profiles', 'auriga', 'cordis.yml');
-  check(existsSync(cordisYml), 'cordis.yml preserved after uninstall', cordisYml);
+  check(
+    existsSync(cordisYml),
+    'cordis.yml preserved after uninstall',
+    cordisYml,
+  );
   const attrib = runSync('attrib.exe', ['+R', '+H', cordisYml]);
-  check(attrib.status === 0, 'marked preserved cordis.yml read-only and hidden');
+  check(
+    attrib.status === 0,
+    'marked preserved cordis.yml read-only and hidden',
+  );
 
   // Reinstall into Program Files reusing the read-only/hidden kept data home.
   const second = runSync(setupExe, ['/VERYSILENT'], { env, cwd: sandbox });
@@ -559,13 +609,18 @@ async function scenarioUnicodeSpacesCp936() {
     join(sandbox, 'local', 'AurigaDesktop', 'logs'),
     join(tempDir, 'AurigaDesktop-logs'),
   ]);
-  check(res.status === 0, 'unicode/spaces/CP936 install succeeded', res.stderr.slice(0, 300));
+  check(
+    res.status === 0,
+    'unicode/spaces/CP936 install succeeded',
+    res.stderr.slice(0, 300),
+  );
   checkNoFatalShellWarning(res, 'unicode/spaces/CP936 install');
 
   const link = join(startMenu, 'Auriga DSH.lnk');
   const sc = queryShortcut(link);
   check(
-    sc.status === 0 && sc.stdout.trim().toLowerCase().startsWith(root.toLowerCase()),
+    sc.status === 0 &&
+      sc.stdout.trim().toLowerCase().startsWith(root.toLowerCase()),
     'unicode path Start Menu shortcut target matches install root',
     sc.stdout.trim(),
   );
@@ -579,7 +634,12 @@ async function scenarioUnicodeSpacesCp936() {
 // ---------------------------------------------------------------------------
 async function scenarioLongPathDisabled() {
   const regKey = 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem';
-  const prevQuery = runSync('reg.exe', ['query', regKey, '/v', 'LongPathsEnabled']);
+  const prevQuery = runSync('reg.exe', [
+    'query',
+    regKey,
+    '/v',
+    'LongPathsEnabled',
+  ]);
   const prevMatch = /LongPathsEnabled\s+REG_DWORD\s+0x([0-9a-fA-F]+)/.exec(
     prevQuery.stdout || '',
   );
@@ -632,7 +692,11 @@ async function scenarioLongPathDisabled() {
   const res = runSync(deepExe, ['/VERYSILENT'], { env, cwd: dlDir });
   writeLog('longpath-install', res);
   collectSetupLogs([join(sandbox, 'local', 'AurigaDesktop', 'logs')]);
-  check(res.status === 0, 'deep long-path install with LongPathsEnabled=0 succeeded', res.stderr.slice(0, 300));
+  check(
+    res.status === 0,
+    'deep long-path install with LongPathsEnabled=0 succeeded',
+    res.stderr.slice(0, 300),
+  );
   checkNoFatalShellWarning(res, 'long-path install');
 
   await verifyDshLaunch(root, env, sandbox, 'longpath');
@@ -649,7 +713,13 @@ async function scenarioEnvPollution() {
   const poisonBin = join(sandbox, 'poison-bin');
   mkdirSync(poisonBin, { recursive: true });
 
-  for (const tool of ['node.cmd', 'git.cmd', 'python.cmd', 'pnpm.cmd', 'psql.cmd']) {
+  for (const tool of [
+    'node.cmd',
+    'git.cmd',
+    'python.cmd',
+    'pnpm.cmd',
+    'psql.cmd',
+  ]) {
     writeFileSync(
       join(poisonBin, tool),
       `@echo off\r\necho POISONED ${tool} INVOKED 1>&2\r\nexit /b 99\r\n`,
@@ -675,9 +745,17 @@ async function scenarioEnvPollution() {
   const res = runSync(setupExe, ['/VERYSILENT'], { env, cwd: sandbox });
   writeLog('env-pollution-install', res);
   collectSetupLogs([join(sandbox, 'local', 'AurigaDesktop', 'logs')]);
-  check(res.status === 0, 'install succeeded under polluted environment & poisoned PATH', res.stderr.slice(0, 300));
+  check(
+    res.status === 0,
+    'install succeeded under polluted environment & poisoned PATH',
+    res.stderr.slice(0, 300),
+  );
   checkNoFatalShellWarning(res, 'env-pollution install');
-  check(existsSync(join(root, 'install.json')), 'quoted AURIGA_INSTALL_DIR normalized correctly', root);
+  check(
+    existsSync(join(root, 'install.json')),
+    'quoted AURIGA_INSTALL_DIR normalized correctly',
+    root,
+  );
 
   await verifyDshLaunch(root, env, sandbox, 'env-pollution');
   runUninstall(root, env, sandbox, 'env-pollution');
@@ -744,7 +822,11 @@ async function scenarioClmRestrictedPs() {
   const res = runSync(setupExe, ['/VERYSILENT'], { env, cwd: sandbox });
   writeLog('clm-install', res);
   collectSetupLogs([join(sandbox, 'local', 'AurigaDesktop', 'logs')]);
-  check(res.status === 0, 'install succeeded under PowerShell ConstrainedLanguageMode', res.stderr.slice(0, 300));
+  check(
+    res.status === 0,
+    'install succeeded under PowerShell ConstrainedLanguageMode',
+    res.stderr.slice(0, 300),
+  );
   checkNoFatalShellWarning(res, 'clm install');
 
   const link = join(sandbox, 'startmenu', 'Auriga DSH.lnk');
@@ -827,7 +909,14 @@ async function scenarioRunningUpgradeAndLock() {
   check(first.status === 0, 'initial install before running upgrade succeeded');
 
   const state = readJson(join(root, 'install.json'));
-  const trayExe = join(root, 'versions', state.current, 'auriga', 'tray', 'AurigaDesktop.exe');
+  const trayExe = join(
+    root,
+    'versions',
+    state.current,
+    'auriga',
+    'tray',
+    'AurigaDesktop.exe',
+  );
   check(existsSync(trayExe), 'tray executable exists', trayExe);
 
   // Plant a user marker to verify upgrade preserves data.
@@ -860,7 +949,10 @@ async function scenarioRunningUpgradeAndLock() {
     }
     await delay(500);
   }
-  check(Boolean(runningTree), 'tray started live launcher and DSH before upgrade');
+  check(
+    Boolean(runningTree),
+    'tray started live launcher and DSH before upgrade',
+  );
 
   // Spawn a background AV/EDR transient file-lock simulator on the install root.
   const lockSimScript = join(sandbox, 'av-lock-sim.ps1');
@@ -976,7 +1068,9 @@ async function scenarioDefenderAvScan() {
     enabledRealtime = enableRt.stdout.includes('enabled');
     note(
       'Defender realtime monitoring toggle',
-      enabledRealtime ? 'enabled for test' : enableRt.stdout.trim().slice(0, 200),
+      enabledRealtime
+        ? 'enabled for test'
+        : enableRt.stdout.trim().slice(0, 200),
     );
     if (enabledRealtime) {
       cleanups.push(() => {
@@ -1073,7 +1167,10 @@ async function scenarioDefenderAvScan() {
           '-DisableRemediation',
         ]);
       }
-      writeLog(`av-scan-${targetPath.endsWith('bin') ? 'bin' : 'auriga'}`, scanRes);
+      writeLog(
+        `av-scan-${targetPath.endsWith('bin') ? 'bin' : 'auriga'}`,
+        scanRes,
+      );
       check(
         scanRes.status === 0,
         `Microsoft Defender scan of ${targetPath} reported 0 threats`,
@@ -1108,7 +1205,9 @@ async function scenarioDefenderAvScan() {
 // ---------------------------------------------------------------------------
 async function scenarioCrossVersionUpgrade() {
   if (!setupExeNew) {
-    throw new Error('--exe-new <v2-setup.exe> is required for cross-version-upgrade');
+    throw new Error(
+      '--exe-new <v2-setup.exe> is required for cross-version-upgrade',
+    );
   }
   const { sandbox, registryKey, regPath } = createBaseSandbox('auriga-xver');
   const root = join(sandbox, 'root');
@@ -1118,7 +1217,11 @@ async function scenarioCrossVersionUpgrade() {
   // 1. Install v1 via native PowerShell-free Setup.exe
   const v1Res = runSync(setupExe, ['/VERYSILENT'], { env, cwd: sandbox });
   writeLog('xver-install-v1', v1Res);
-  check(v1Res.status === 0, 'install v1 package succeeded', v1Res.stderr.slice(0, 300));
+  check(
+    v1Res.status === 0,
+    'install v1 package succeeded',
+    v1Res.stderr.slice(0, 300),
+  );
   checkNoFatalShellWarning(v1Res, 'install v1');
 
   const stateV1 = readJson(join(root, 'install.json'));
@@ -1186,7 +1289,10 @@ async function scenarioCrossVersionUpgrade() {
     }
     await delay(500);
   }
-  check(Boolean(runningTree), 'v1 tray started live launcher and DSH before upgrade');
+  check(
+    Boolean(runningTree),
+    'v1 tray started live launcher and DSH before upgrade',
+  );
 
   const v2Res = runSync(setupExeNew, ['/VERYSILENT'], { env, cwd: sandbox });
   writeLog('xver-upgrade-v2', v2Res);
@@ -1217,7 +1323,8 @@ async function scenarioCrossVersionUpgrade() {
     manifestV2.bundleVersion,
   );
   check(
-    existsSync(marker) && readFileSync(marker, 'utf8').trim() === 'v1-user-data',
+    existsSync(marker) &&
+      readFileSync(marker, 'utf8').trim() === 'v1-user-data',
     'user data marker preserved across v1 -> v2 upgrade',
   );
   await verifyDshLaunch(root, env, sandbox, 'xver-v2');
@@ -1227,7 +1334,11 @@ async function scenarioCrossVersionUpgrade() {
   check(existsSync(rollbackCmd), 'rollback.cmd exists', rollbackCmd);
   const rb = runSync('cmd.exe', ['/c', rollbackCmd], { env, cwd: sandbox });
   writeLog('xver-rollback-v1', rb);
-  check(rb.status === 0, 'rollback.cmd from v2 to v1 succeeded', rb.stderr.slice(0, 300));
+  check(
+    rb.status === 0,
+    'rollback.cmd from v2 to v1 succeeded',
+    rb.stderr.slice(0, 300),
+  );
   const stateRb = readJson(join(root, 'install.json'));
   check(
     stateRb.current === stateV1.current,
@@ -1235,7 +1346,8 @@ async function scenarioCrossVersionUpgrade() {
     stateRb.current,
   );
   check(
-    existsSync(marker) && readFileSync(marker, 'utf8').trim() === 'v1-user-data',
+    existsSync(marker) &&
+      readFileSync(marker, 'utf8').trim() === 'v1-user-data',
     'user data marker preserved across rollback',
   );
   await verifyDshLaunch(root, env, sandbox, 'xver-rolled-back-v1');
@@ -1243,7 +1355,8 @@ async function scenarioCrossVersionUpgrade() {
   // 5. Quiet uninstall and verify data preservation.
   runUninstall(root, env, sandbox, 'xver-final');
   check(
-    existsSync(marker) && readFileSync(marker, 'utf8').trim() === 'v1-user-data',
+    existsSync(marker) &&
+      readFileSync(marker, 'utf8').trim() === 'v1-user-data',
     'user data marker preserved after uninstall',
   );
 }
@@ -1278,14 +1391,17 @@ try {
     JSON.stringify(summary, null, 2),
     'utf8',
   );
-  console.log(`\nScenario "${scenario}" PASSED in ${Math.round(summary.durationMs / 1000)}s`);
+  console.log(
+    `\nScenario "${scenario}" PASSED in ${Math.round(summary.durationMs / 1000)}s`,
+  );
 } catch (error) {
   collectSetupLogs();
   const summary = {
     ok: false,
     scenario,
     durationMs: Date.now() - startedAt,
-    error: error instanceof Error ? error.stack || error.message : String(error),
+    error:
+      error instanceof Error ? error.stack || error.message : String(error),
     steps,
   };
   writeFileSync(
