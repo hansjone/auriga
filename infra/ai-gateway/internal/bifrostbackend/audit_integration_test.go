@@ -225,6 +225,13 @@ func TestRelayAuditPoolAndInitialCredential(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg := provider.Configuration
+	cfg.Name = "edited"
+	for range 2 {
+		if _, err = b.SaveProvider(t.Context(), tenant, provider.Id, cfg, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	pool := api.RelayPool{Id: "audited-pool", Enabled: true, Routes: []api.RelayRoute{{ProviderId: provider.Id, Model: "m", Weight: 1}}, ContextWindow: 16, MaxOutputTokens: 8, Price: api.Price{Currency: "USD", Version: "v1", EffectiveAt: time.Now().Add(-time.Minute), InputMicrosPerMillionTokens: 1, OutputMicrosPerMillionTokens: 1}}
 	if err := b.CreatePool(t.Context(), tenant, pool); err != nil {
 		t.Fatal(err)
@@ -256,7 +263,7 @@ func TestRelayAuditPoolAndInitialCredential(t *testing.T) {
 			}
 			actions[event.Data.Action]++
 		}
-		for _, action := range []string{"ai.credential.create", "ai.pool.create", "ai.pool.update"} {
+		for _, action := range []string{"ai.provider.create", "ai.provider.update", "ai.credential.create", "ai.pool.create", "ai.pool.update"} {
 			if actions[action] != 1 {
 				t.Fatalf("one record per mutation: %v", actions)
 			}
@@ -391,6 +398,8 @@ func TestRelayAuditPage(t *testing.T) {
 			}
 		}
 	}
+	query("ai.provider.create", provider.Id)
+	query("ai.provider.update", provider.Id)
 	query("ai.credential.rotate", provider.Id)
 	query("ai.credential.revoke", provider.Id)
 	query("ai.relay_key.create", key.Key.Id)

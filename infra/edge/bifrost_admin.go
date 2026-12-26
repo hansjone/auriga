@@ -12,6 +12,7 @@ import (
 	"strings"
 )
 
+const tenantUsagePath = "/api/ai/v1/admin/usage"
 const relayAdminPrefix = "/api/ai/v1/admin/relay"
 
 var relayManagementPath = regexp.MustCompile(`^/(providers(?:/[a-zA-Z0-9_-]+(?:/(?:keys|models))?)?|pools|virtual-keys(?:/[a-zA-Z0-9_-]+)?|logs)$`)
@@ -50,9 +51,13 @@ func (g *Gateway) proxyRelayAdmin(w http.ResponseWriter, r *http.Request, audien
 		return
 	}
 	suffix := strings.TrimPrefix(r.URL.Path, relayAdminPrefix)
-	if r.URL.RawPath != "" || !relayManagementPath.MatchString(suffix) {
+	tenantUsage := r.URL.Path == tenantUsagePath
+	if r.URL.RawPath != "" || (!tenantUsage && !relayManagementPath.MatchString(suffix)) {
 		fail(404, "common.not_found")
 		return
+	}
+	if tenantUsage {
+		suffix = "/usage"
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodDelete {
 		fail(405, "common.validation_failed")
@@ -62,7 +67,7 @@ func (g *Gateway) proxyRelayAdmin(w http.ResponseWriter, r *http.Request, audien
 		fail(405, "common.validation_failed")
 		return
 	}
-	if strings.HasPrefix(suffix, "/logs") && r.Method != http.MethodGet {
+	if (tenantUsage || suffix == "/logs") && r.Method != http.MethodGet {
 		fail(405, "common.validation_failed")
 		return
 	}
@@ -132,7 +137,7 @@ func (g *Gateway) proxyRelayAdmin(w http.ResponseWriter, r *http.Request, audien
 	if strings.HasSuffix(suffix, "/keys") {
 		permission = "ai.credentials.rotate"
 	}
-	if strings.HasPrefix(suffix, "/logs") {
+	if tenantUsage || suffix == "/logs" {
 		permission = "ai.usage.admin"
 	}
 	if !relayAdministrator(response.AccessToken, fresh, permission) {

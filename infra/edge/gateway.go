@@ -374,7 +374,7 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if path == relayAdminPrefix || strings.HasPrefix(path, relayAdminPrefix+"/") {
+	if path == tenantUsagePath || path == relayAdminPrefix || strings.HasPrefix(path, relayAdminPrefix+"/") {
 		g.proxyRelayAdmin(w, r, audience, rid)
 		return
 	}

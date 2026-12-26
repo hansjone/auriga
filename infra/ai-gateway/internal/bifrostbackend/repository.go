@@ -173,7 +173,8 @@ func modelsValid(models []string) bool {
 	}
 	return !slices.Contains(models, "*") || len(models) == 1
 }
-func (b *Backend) readKey(ctx context.Context, tenant, id string, rpm bool) (api.RelayKey, error) {
+func (b *Backend) readKey(ctx context.Context, tenant, id string, chargePool *api.RelayPool) (api.RelayKey, error) {
+	rpm := chargePool != nil
 	var k api.RelayKey
 	err := b.db.Transaction(ctx, tenant, func(tx pgx.Tx) error {
 		var raw []byte
@@ -196,7 +197,7 @@ func (b *Backend) readKey(ctx context.Context, tenant, id string, rpm bool) (api
 		if k.GetMeteringOnly() && k.Source != "member" {
 			return denied
 		}
-		if !k.Active {
+		if !k.Active || (chargePool != nil && !chatAllows(k, *chargePool)) {
 			return denied
 		}
 		if !rpm || k.GetMeteringOnly() || k.RequestsPerMinute == 0 {
@@ -263,7 +264,7 @@ func (b *Backend) EnsureMember(ctx context.Context, m api.RelayMemberEnsure) (ap
 	if e != nil {
 		return out, e
 	}
-	k, e = b.readKey(ctx, m.TenantId, m.AccountId, false)
+	k, e = b.readKey(ctx, m.TenantId, m.AccountId, nil)
 	if e != nil {
 		return out, e
 	}
@@ -404,7 +405,7 @@ func providerValid(p api.RelayProviderInput, private bool) bool {
 }
 func (b *Backend) SaveProvider(ctx context.Context, tenant, id string, p api.RelayProviderInput, secret *string) (api.RelayProvider, error) {
 	var out api.RelayProvider
-	if secret == nil && !providerValid(p, b.allowPrivate) {
+	if (secret == nil || id == "") && !providerValid(p, b.allowPrivate) {
 		return out, invalid
 	}
 	var e error
@@ -420,6 +421,7 @@ func (b *Backend) SaveProvider(ctx context.Context, tenant, id string, p api.Rel
 	e = b.db.Transaction(ctx, tenant, func(tx pgx.Tx) error {
 		var sealed []byte
 		revokedCredential := false
+		configChanged := create
 		if !create {
 			var raw []byte
 			if err := tx.QueryRow(ctx, `SELECT document,secret FROM ai.relay_provider WHERE tenant_id=$1 AND id=$2 FOR UPDATE`, tenant, id).Scan(&raw, &sealed); err != nil {
@@ -434,7 +436,9 @@ func (b *Backend) SaveProvider(ctx context.Context, tenant, id string, p api.Rel
 			}
 			if secret != nil {
 				p = previous
-			} else if p.BaseUrl != previous.BaseUrl || p.Kind != previous.Kind {
+			}
+			configChanged = p != previous
+			if p.BaseUrl != previous.BaseUrl || p.Kind != previous.Kind {
 				revokedCredential = len(sealed) > 0
 				sealed = nil
 			}
@@ -461,6 +465,15 @@ func (b *Backend) SaveProvider(ctx context.Context, tenant, id string, p api.Rel
 		out = api.RelayProvider{Id: id, Configuration: p, HasCredential: len(sealed) > 0}
 		if err != nil {
 			return err
+		}
+		if configChanged {
+			action := "ai.provider.update"
+			if create {
+				action = "ai.provider.create"
+			}
+			if err := audit.Record(ctx, tx, tenant, action, "provider", id); err != nil {
+				return err
+			}
 		}
 		if secret != nil {
 			action := "ai.credential.rotate"

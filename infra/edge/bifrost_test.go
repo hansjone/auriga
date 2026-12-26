@@ -21,7 +21,7 @@ func TestBifrostAdminAuthority(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		u, p, ok := r.BasicAuth()
-		if !ok || u != "auriga" || p != strings.Repeat("s", 64) || (r.URL.Path != "/api/providers" && r.URL.Path != "/api/pools" && r.URL.Path != "/api/virtual-keys" && r.URL.Path != "/api/providers/019a0000-0000-7000-8000-000000000001/models") || r.Header.Get("X-Auriga-Tenant") == "forged" || r.Header.Get("Cookie") != "" {
+		if !ok || u != "auriga" || p != strings.Repeat("s", 64) || (r.URL.RequestURI() != "/api/usage?limit=1&cursor=abc" && r.URL.Path != "/api/providers" && r.URL.Path != "/api/pools" && r.URL.Path != "/api/virtual-keys" && r.URL.Path != "/api/providers/019a0000-0000-7000-8000-000000000001/models") || r.Header.Get("X-Auriga-Tenant") == "forged" || r.Header.Get("Cookie") != "" {
 			t.Error("unsafe management proxy")
 		}
 
@@ -76,6 +76,34 @@ func TestBifrostAdminAuthority(t *testing.T) {
 	code, _, _ = aiAdminRequest(t, g, addresses, "admin", "GET", relayAdminPrefix+"/virtual-keys", headers)
 	if code != 200 {
 		t.Fatalf("read-only key listing %d", code)
+	}
+	// Provider-read alone must never grant tenant-wide usage access.
+	n := calls.Load()
+	code, _, _ = aiAdminRequest(t, g, addresses, "admin", "GET", tenantUsagePath, headers)
+	if code != 403 || calls.Load() != n {
+		t.Fatalf("usage without permission %d", code)
+	}
+	usageClaims, _ := json.Marshal(map[string]any{"ctx": "admin", "tid": s.TenantID, "sub": s.AccountID, "perms": []string{"ai.usage.admin"}})
+	s.AccessToken = "e30." + base64.RawURLEncoding.EncodeToString(usageClaims) + ".fixture"
+	store.Put("admin", s)
+	for _, tc := range []struct {
+		role, method, path string
+		status             int
+	}{
+		{"portal", "GET", tenantUsagePath, 403},
+		{"admin", "POST", tenantUsagePath, 405},
+		{"admin", "GET", relayAdminPrefix + "/usage", 404},
+		{"admin", "GET", tenantUsagePath + "?limit=1&cursor=abc", 200},
+	} {
+		h := headers.Clone()
+		h.Set("Origin", "http://"+addresses[tc.role])
+		code, _, _ = aiAdminRequest(t, g, addresses, tc.role, tc.method, tc.path, h)
+		if code != tc.status {
+			t.Fatalf("%v got %d", tc, code)
+		}
+	}
+	if calls.Load() != n+1 {
+		t.Fatal("unsafe usage route")
 	}
 	s.AccessToken = writeToken
 	store.Put("admin", s)
