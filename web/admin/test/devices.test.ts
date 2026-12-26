@@ -395,7 +395,26 @@ describe('field terminals page', () => {
     await flushPromises();
     expect(view.text()).toContain('Desktop');
     expect(view.text()).toContain('Alice');
-    expect(view.text()).toContain('尚未接入');
+    expect(view.text()).toContain('系统未上报');
+  });
+  it('keeps online presence separate from missing platform telemetry', async () => {
+    const active = { ...device, online: 'online' as const, platform: '  ' };
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['iam.network.manage'],
+    } as never);
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [active] });
+    vi.spyOn(devicesApi, 'get').mockResolvedValue(active);
+    const view = page();
+    await flushPromises();
+    const row = view.get('.el-table__row');
+    expect(row.text()).toContain('在线');
+    expect(row.text()).toContain('系统未上报');
+    await row.trigger('click');
+    await flushPromises();
+    expect(document.body.textContent).not.toContain('尚未接入');
+    expect(document.querySelector('.el-drawer')?.textContent).toContain(
+      '系统未上报',
+    );
   });
   it.each([
     ['offline', 'confirmed', false],

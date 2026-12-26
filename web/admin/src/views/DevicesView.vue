@@ -49,8 +49,8 @@ const typeLabel = (kind?: string) =>
   );
 const name = (row: Endpoint) => row.name || typeLabel(row.endpointType);
 const subtitle = (row: Endpoint) =>
-  row.platform ||
-  (isField(row) ? t('devicesUnknown') : typeLabel(row.endpointType));
+  row.platform?.trim() ||
+  (isField(row) ? t('devicesPlatformUnknown') : typeLabel(row.endpointType));
 const versionText = (row: Endpoint) => {
   const version = row.clientVersion?.trim();
   if (version) return version;
@@ -485,7 +485,9 @@ onMounted(() => void load());
           <dd>{{ typeLabel(selected.endpointType) }}</dd>
           <template v-if="isField(selected)">
             <dt>{{ t('devicesPlatform') }}</dt>
-            <dd>{{ selected.platform || t('devicesUnknown') }}</dd>
+            <dd>
+              {{ selected.platform?.trim() || t('devicesPlatformUnknown') }}
+            </dd>
             <dt>{{ t('devicesVersion') }}</dt>
             <dd>
               {{
