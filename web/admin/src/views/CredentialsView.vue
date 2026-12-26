@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, shallowRef } from 'vue';
+import {
+  computed,
+  watch,
+  inject,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+} from 'vue';
 import { ElButton, ElTable, ElTableColumn } from 'element-plus';
+import { routeLocationKey } from 'vue-router';
+import { sha256 } from '../admin/resourceHash';
 import { isApiError } from '@auriga/shared';
 import {
   credentialsApi,
@@ -11,7 +21,49 @@ import { adminApi } from '../admin/api';
 import { useAdminI18n } from '../admin/messages';
 import '../admin/management.css';
 const { t, te } = useAdminI18n();
+const route = inject(routeLocationKey, null);
+const target = computed(() => {
+  const id = route?.query.credential;
+  return typeof id === 'string' && /^[0-9a-f]{24}$/.test(id) ? id : '';
+});
 const rows = shallowRef<Credential[]>([]);
+const matches = shallowRef<Credential[]>([]);
+const visibleRows = computed(() => (target.value ? matches.value : rows.value));
+const locating = ref(false);
+watch([rows, target], async ([items, key], _, onCleanup) => {
+  let active = true;
+  onCleanup(() => {
+    active = false;
+  });
+  matches.value = [];
+  locating.value = !!key && !!items.length;
+  if (!locating.value) return;
+  try {
+    const found: Credential[] = [];
+    for (const row of items) {
+      const digest = await sha256(
+        new globalThis.Blob([
+          row.type + '\n' + (row.source ?? '') + '\n' + row.id,
+        ]),
+      );
+      if (!active) return;
+      if (digest.slice(0, 24) === key) found.push(row);
+    }
+    matches.value = found;
+  } catch {
+    if (active) error.value = t('failed');
+  } finally {
+    if (active) locating.value = false;
+  }
+});
+function validity(row: Credential) {
+  if (row.status === 'revoked') return 'revoked';
+  if (row.type === 'signing' && !row.source && row.expiresAt)
+    return row.status === 'expired' ? 'retainedUntil' : 'retaining';
+  if (row.status === 'expired') return 'expired';
+  if (!Number.isFinite(Date.parse(row.expiresAt ?? ''))) return 'missing';
+  return row.expiringSoon ? 'soon' : 'known';
+}
 const type = ref(''),
   status = ref(''),
   soon = ref(false);
@@ -77,6 +129,7 @@ onMounted(load);
       <h1>{{ t('credentialTitle') }}</h1>
       <RouterLink to="/models/keys">{{ t('credentialRelay') }}</RouterLink>
     </header>
+    <p v-if="allowed" class="muted">{{ t('credentialWindow') }}</p>
     <div class="label-row">
       <label
         >{{ t('credentialType') }}
@@ -119,9 +172,19 @@ onMounted(load);
       }}</ElButton>
     </div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="loading" role="status">{{ t('loading') }}</p>
+    <p v-if="loading || locating" role="status">{{ t('loading') }}</p>
     <template v-if="allowed">
-      <ElTable :data="rows" :empty-text="t('credentialEmpty')">
+      <p v-if="target" class="muted">
+        {{ t('credentialTarget') }} ·
+        <RouterLink to="/security/credentials">{{
+          t('credentialAll')
+        }}</RouterLink>
+      </p>
+      <ElTable
+        v-if="!locating"
+        :data="visibleRows"
+        :empty-text="t(target ? 'credentialTargetMissing' : 'credentialEmpty')"
+      >
         <ElTableColumn :label="t('credentialType')" width="140"
           ><template #default="{ row }">{{
             typeName(row.type)
@@ -131,6 +194,18 @@ onMounted(load);
           ><template #default="{ row }">{{
             row.source ? sourceName(row.source) : typeName(row.type)
           }}</template></ElTableColumn
+        >
+        <ElTableColumn :label="t('credentialValidity')" min-width="145"
+          ><template #default="{ row }"
+            ><span
+              :class="{
+                error: ['expired', 'soon'].includes(
+                  validity(row as Credential),
+                ),
+              }"
+              >{{ t('validityLabels.' + validity(row as Credential)) }}</span
+            ></template
+          ></ElTableColumn
         >
         <ElTableColumn prop="id" :label="t('credentialId')" min-width="260" />
         <ElTableColumn :label="t('credentialVersion')" width="100"
@@ -156,7 +231,7 @@ onMounted(load);
       </ElTable>
       <p
         v-if="
-          rows.some((row) =>
+          visibleRows.some((row) =>
             ['identity-header', 'panel-manifest', 'network-keyset'].includes(
               row.source ?? '',
             ),

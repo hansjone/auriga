@@ -851,6 +851,16 @@ components:
   securitySchemes:
     bearerAuth: { $ref: 'common.yaml#/components/securitySchemes/bearerAuth' }
   schemas:
+    AdminEntryProbe:
+      type: object
+      additionalProperties: false
+      required: [state, checkedAt]
+      properties:
+        state: { type: string, enum: [reachable, http_error, timeout, tls_error, certificate_expired, unreachable] }
+        checkedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        httpStatus: { type: integer, minimum: 100, maximum: 599 }
+
     AdminSecNetEntries:
       type: object
       additionalProperties: false
@@ -862,6 +872,8 @@ components:
         instanceParentDomain: { type: string }
         ingressKind: { type: string, enum: [direct, trusted_proxy] }
         relayPublicUrl: { type: string, format: uri }
+        portalProbe: { $ref: '#/components/schemas/AdminEntryProbe' }
+        adminProbe: { $ref: '#/components/schemas/AdminEntryProbe' }
 
     AdminSecNetEgress:
       type: object
@@ -875,6 +887,17 @@ components:
         distributedVersion: { type: string, pattern: '^[1-9][0-9]*$' }
         appliedVersion: { type: string, pattern: '^[0-9]+$' }
         distributedAt: { type: string, format: date-time }
+        reportVersion: { type: string, pattern: '^[1-9][0-9]*$' }
+        publicationFailed: { type: boolean }
+        lastTunnel:
+          type: object
+          additionalProperties: false
+          required: [observedAt, family, scope, tunnels]
+          properties:
+            observedAt: { type: string, format: date-time }
+            family: { type: string, enum: [ipv4, ipv6] }
+            scope: { type: string, enum: [private, global, other] }
+            tunnels: { type: string, pattern: '^[1-9][0-9]*$' }
         reportedAt: { type: string, format: date-time }
         nodeId: { type: string }
         result: { type: string, enum: [applied, failed] }

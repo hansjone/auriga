@@ -106,6 +106,36 @@ public final class ProviderManager {
         });
   }
 
+  ObjectNode testConnection(String id, String match) {
+    ObjectNode row =
+        store.tx(
+            () -> {
+              ObjectNode current = store.get("idp_provider", id, false);
+              IamError.require(current != null, "not_found", 404);
+              if (match != null) UacProviderService.match(current, match);
+              return current;
+            });
+    String type = row.path("connectorType").asString();
+    var connector = registry.get(type);
+    if (!(connector instanceof OidcConnector || connector instanceof RemoteConnector)) {
+      return ProviderConnection.failure("iam.unsupported_capability");
+    }
+    // Never hold the tenant transaction across network I/O or take a target from the request.
+    var config = decryptedConfig(row);
+    var result = ProviderConnection.check(connector, config);
+    return store.tx(
+        () -> {
+          ObjectNode current = store.get("idp_provider", id, false);
+          IamError.require(current != null, "not_found", 404);
+          UacProviderService.match(current, UacProviderService.etag(row));
+          var entry = AuditEntry.builder("iam.provider.test").target("provider", id);
+          if (!result.path("ok").asBoolean())
+            entry.failure(result.path("problems").path(0).path("code").asString());
+          IamAudit.record(audit, entry.build());
+          return result;
+        });
+  }
+
   public ObjectNode get(String id) {
     return store.tx(
         () -> {

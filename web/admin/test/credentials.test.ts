@@ -48,6 +48,7 @@ it('shows missing metadata sources and forwards filters', async () => {
   const w = setup();
   await flushPromises();
   expect(w.text()).toContain('key-1');
+  expect(w.text()).toContain('缺少期限信息');
   expect(w.text()).toContain('\u672a\u914d\u7f6e');
   await w.get('[name="credentialType"]').setValue('signing');
   await w.get('[name="expiringSoon"]').setValue(true);
@@ -95,5 +96,18 @@ it('renders service and keyset metadata without retired instance controls', asyn
   expect(w.text()).toContain('42');
   expect(w.find('[data-testid="source-gaps"]').exists()).toBe(false);
   expect(w.text()).not.toContain('credentialSources.');
+  w.unmount();
+});
+
+it('labels normal signing key retirement as retention instead of expiry risk', async () => {
+  const w = setup();
+  vi.mocked(credentialsApi.list).mockResolvedValue({
+    items: [{ ...row, status: 'retiring', expiresAt: '2099-12-01T00:00:00Z' }],
+    serviceMetadataAvailable: false,
+    sourceGaps: [],
+  });
+  await flushPromises();
+  expect(w.text()).toContain('退役保留中');
+  expect(w.text()).toContain('不触发到期告警');
   w.unmount();
 });

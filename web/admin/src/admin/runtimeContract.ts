@@ -110,11 +110,16 @@ export interface components {
     OpsInventory: {
       /** Format: date-time */
       reportedAt: string;
+      freeMiB?: number;
+      minFreeMiB?: number;
       items: {
         name: string;
         image: string;
         imageId: string;
         state: string;
+        /** @enum {string} */
+        health?: 'healthy' | 'unhealthy' | 'starting';
+        healthRef?: string;
         version: string;
       }[];
     };

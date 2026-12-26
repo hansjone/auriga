@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import {
   computed,
+  inject,
+  reactive,
   onBeforeUnmount,
   onMounted,
   ref,
   shallowRef,
   watch,
 } from 'vue';
+import { routeLocationKey } from 'vue-router';
 import { ElButton, ElDrawer, ElDialog } from 'element-plus';
 import { isApiError, pickLocalized } from '@auriga/shared';
 import { useAdminI18n } from '../admin/messages';
@@ -87,6 +90,92 @@ const detailConnector = computed(() =>
     (c) => c.descriptor.type === detail.value?.connectorType,
   ),
 );
+const testKind = computed(() => {
+  const c = detailConnector.value;
+  if (
+    !c ||
+    c.loadError ||
+    !detail.value ||
+    builtin(detail.value) ||
+    detail.value.connectorType === 'uac'
+  )
+    return undefined;
+  if (c.source === 'remote') return 'idpTestRemote';
+  if (c.source === 'builtin' && c.descriptor.type === 'oidc')
+    return 'idpTestOidc';
+  return undefined;
+});
+type TestResult = { time: string; message: string };
+type TestHistory = { version: string; passed?: string; failure?: TestResult };
+const tests = reactive(new Map<string, TestHistory>());
+const version = computed(
+  () => detailTag.value ?? detail.value?.updatedAt ?? '',
+);
+const history = computed(() => {
+  const record = tests.get(selectedId.value);
+  return record?.version === version.value ? record : undefined;
+});
+const testing = ref(false);
+function problemMessage(code?: string) {
+  switch (code) {
+    case 'iam.connector_timeout':
+      return 'idpTestTimeout';
+    case 'iam.invalid_config':
+      return 'idpTestInvalid';
+    case 'iam.rate_limited':
+      return 'idpTestBusy';
+    case 'iam.unsupported_capability':
+      return 'idpTestUnsupported';
+    default:
+      return 'idpTestFailed';
+  }
+}
+async function testConnection() {
+  if (!testKind.value || !canWrite.value || locked.value || !detail.value)
+    return;
+  const id = detail.value.id;
+  const request = detailEpoch;
+  const signal = writes.signal;
+  const current = () =>
+    access.isAlive() &&
+    !signal.aborted &&
+    request === detailEpoch &&
+    canWrite.value;
+  const failureRecord = (message: string) =>
+    tests.set(id, {
+      version: version.value,
+      failure: { time: new Date().toLocaleString(locale.value), message },
+    });
+  busy.value = true;
+  testing.value = true;
+  error.value = '';
+  notice.value = '';
+  try {
+    if (!(await access.authorize()) || !current()) return;
+    const result = await providersApi.test(id, detailTag.value, signal);
+    if (!current()) return;
+    if (result.ok === true) {
+      tests.set(id, {
+        version: version.value,
+        passed: new Date().toLocaleString(locale.value),
+        failure: history.value?.failure,
+      });
+    } else {
+      failureRecord(problemMessage(result.problems?.[0]?.code));
+    }
+  } catch (e) {
+    if (!current()) return;
+    if (isApiError(e) && (e.status === 401 || e.status === 403))
+      error.value = failure(e);
+    else
+      failureRecord(
+        isApiError(e) && e.status === 412 ? 'idpTestChanged' : 'idpTestFailed',
+      );
+  } finally {
+    busy.value = false;
+    testing.value = false;
+  }
+}
 const readFields = computed(() =>
   configForm(detailConnector.value, detail.value?.config, false),
 );
@@ -123,6 +212,7 @@ watch(
   canWrite,
   (allowed) => {
     if (!allowed) {
+      tests.clear();
       writes.abort();
       writes = new globalThis.AbortController();
       clearEditor();
@@ -198,7 +288,25 @@ async function select(id: string) {
       detailLoading.value = false;
   }
 }
-onMounted(() => void load());
+const route = inject(routeLocationKey, null);
+const missingTarget = ref(false);
+function openLinkedProvider() {
+  const id = route?.query.provider;
+  missingTarget.value = false;
+  if (!id || !canRead.value || listError.value || loading.value || locked.value)
+    return;
+  if (providers.value.some((p) => p.id === id) && typeof id === 'string') {
+    tab.value = 'providers';
+    void select(id);
+  } else {
+    closeDetail();
+    missingTarget.value = true;
+  }
+}
+onMounted(async () => {
+  if (await load()) openLinkedProvider();
+});
+watch(() => route?.query.provider, openLinkedProvider);
 function changeConnector() {
   fields.value =
     connectorType.value === 'uac'
@@ -269,6 +377,7 @@ async function retryRead(id = selectedId.value) {
   error.value = '';
   const listed = await load();
   if (!access.isAlive() || !canRead.value) return;
+  if (listed && !id) openLinkedProvider();
   const got = id ? await select(id) : true;
   if (!access.isAlive() || !canRead.value) return;
   if (readback.value) {
@@ -562,7 +671,9 @@ function cancelConfirm() {
         {{ t('empty') }}
       </p>
     </div>
-    <p class="resource-muted">{{ t('idpUnsupported') }}</p>
+    <p v-if="canRead && missingTarget" class="resource-notice" role="status">
+      {{ t('idpTargetMissing') }}
+    </p>
     <ElDrawer
       :model-value="!!selectedId"
       :title="detail ? label(detail) : t('details')"
@@ -600,6 +711,28 @@ function cancelConfirm() {
           <dt>{{ t('idpCallback') }}</dt>
           <dd>{{ detail.callbackUrl }}</dd>
         </dl>
+        <section v-if="canWrite && testKind" class="provider-test">
+          <ElButton
+            data-testid="test-provider"
+            :disabled="locked"
+            :loading="testing"
+            @click="testConnection"
+          >
+            {{ t(testing ? 'idpTesting' : 'idpTest') }}
+          </ElButton>
+          <p class="resource-muted">{{ t(testKind) }}</p>
+          <p v-if="!testing && history?.passed" role="status">
+            {{ t('idpTestOk') }} · {{ history.passed }}
+          </p>
+          <p
+            v-if="history?.failure"
+            :class="history.passed ? 'resource-muted' : 'resource-error'"
+            :role="history.passed ? 'status' : 'alert'"
+          >
+            {{ t('idpTestLastFailure') }} · {{ history.failure.time }} ·
+            {{ t(history.failure.message) }}
+          </p>
+        </section>
         <UacSettings
           v-if="detail.connectorType === 'uac'"
           :key="detail.id"

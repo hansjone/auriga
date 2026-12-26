@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, shallowRef } from 'vue';
+import { inject, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue';
+import { routeLocationKey } from 'vue-router';
+import EntryObservation from './EntryObservation.vue';
 import { ElButton } from 'element-plus';
 import { isApiError } from '@auriga/shared';
 import { securityApi, type SecurityEntries } from '../../admin/securityApi';
@@ -10,9 +12,13 @@ const { t } = useAdminI18n();
 const entries = shallowRef<SecurityEntries>();
 const loading = ref(false),
   error = ref('');
+const route = inject(routeLocationKey, null);
+const now = ref(Date.now());
+let timer: ReturnType<typeof globalThis.setInterval> | undefined;
 let alive = true;
 onBeforeUnmount(() => {
   alive = false;
+  globalThis.clearInterval(timer);
 });
 async function load() {
   if (loading.value) return;
@@ -27,7 +33,10 @@ async function load() {
       return;
     }
     const result = await securityApi.entries();
-    if (alive) entries.value = result;
+    if (alive) {
+      now.value = Date.now();
+      entries.value = result;
+    }
   } catch (failure) {
     if (alive)
       error.value = t(
@@ -39,7 +48,12 @@ async function load() {
     if (alive) loading.value = false;
   }
 }
-onMounted(load);
+onMounted(() => {
+  void load();
+  timer = globalThis.setInterval(() => {
+    now.value = Date.now();
+  }, 15000);
+});
 </script>
 <template>
   <section class="management">
@@ -53,9 +67,23 @@ onMounted(load);
       <p class="muted">{{ t('securityEntryHint') }}</p>
       <dl>
         <dt>{{ t('securityPortal') }}</dt>
-        <dd>{{ entries.portalOrigin }}</dd>
+        <dd>
+          <EntryObservation
+            :origin="entries.portalOrigin"
+            :probe="entries.portalProbe"
+            :now="now"
+            :selected="route?.query.entry === 'portal'"
+          />
+        </dd>
         <dt>{{ t('securityAdmin') }}</dt>
-        <dd>{{ entries.adminOrigin }}</dd>
+        <dd>
+          <EntryObservation
+            :origin="entries.adminOrigin"
+            :probe="entries.adminProbe"
+            :now="now"
+            :selected="route?.query.entry === 'admin'"
+          />
+        </dd>
         <dt>{{ t('securityTransport') }}</dt>
         <dd>
           {{

@@ -1,5 +1,6 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { routeLocationKey } from 'vue-router';
 import { createServer } from 'node:http';
 import { transferableAbortController } from 'node:util';
 import type { AddressInfo } from 'node:net';
@@ -185,11 +186,12 @@ afterEach(() => {
   document.head.innerHTML = '';
   document.cookie = 'auriga_csrf=; Max-Age=0; path=/';
 });
-async function render(locale: 'zh-CN' | 'en' = 'zh-CN') {
+async function render(locale: 'zh-CN' | 'en' = 'zh-CN', linked?: string) {
   wrapper = mount(IdentityProvidersView, {
     attachTo: document.body,
     global: {
       plugins: [ElementPlus, createAurigaI18n(locale)],
+      provide: { [routeLocationKey]: { query: { provider: linked } } },
       stubs: { teleport: true },
     },
   });
@@ -479,6 +481,98 @@ describe('provider schema and secret preservation', () => {
     expect(form.createBlocked).toBe(true);
     expect(form.fields).toHaveLength(0);
     expect({}).not.toHaveProperty('polluted');
+  });
+});
+
+describe('saved provider connection checks', () => {
+  const path = base + '/' + id + '/test';
+  it('opens only a visible provider from an alert link', async () => {
+    await render('zh-CN', id);
+    expect(wrapper!.find('[data-testid=test-provider]').exists()).toBe(true);
+    expect(writes()).toHaveLength(0);
+  });
+  it('does not resolve an unknown alert target through the detail API', async () => {
+    await render('zh-CN', 'unknown');
+    expect(wrapper!.text()).toContain('未找到告警关联的身份源');
+    expect(calls.some((c) => c.path.includes('unknown'))).toBe(false);
+  });
+  it('checks saved configuration without sending a body, preserves recent errors and resets on a new version', async () => {
+    let tag = '"v1"';
+    let ok = false;
+    intercept = (url) => {
+      if (url === base + '/' + id) {
+        const response = json(provider);
+        response.headers.set('ETag', tag);
+        return response;
+      }
+      if (url === path)
+        return json({
+          ok,
+          problems: ok
+            ? []
+            : [
+                {
+                  code: 'iam.connector_timeout',
+                  path: secret,
+                  message: { en: secret },
+                },
+              ],
+        });
+      return;
+    };
+    await render();
+    await detail();
+    expect(wrapper!.text()).toContain('OIDC 发现文档');
+    await click('test-provider');
+    expect(writes()).toHaveLength(1);
+    const call = writes()[0]!;
+    expect(call.method).toBe('POST');
+    expect(call.path).toBe(path);
+    expect(call.init.body).toBeUndefined();
+    expect(new Headers(call.init.headers).get('If-Match')).toBe(tag);
+    expect(wrapper!.text()).toContain('连接超时');
+    expect(wrapper!.text()).not.toContain(secret);
+    ok = true;
+    await click('test-provider');
+    expect(wrapper!.text()).toContain('连接测试通过');
+    expect(wrapper!.text()).toContain('本页最近一次测试错误');
+    tag = '"v2"';
+    await detail();
+    expect(wrapper!.text()).not.toContain('连接超时');
+    expect(wrapper!.text()).not.toContain('连接测试通过');
+  });
+  it('reports remote validation failure without disclosing provider error data', async () => {
+    connector.source = 'remote';
+    connector.descriptor.type = provider.connectorType = 'remote-example';
+    intercept = (url) =>
+      url === path
+        ? json({
+            ok: false,
+            problems: [
+              { code: 'iam.invalid_config', path: '', message: { en: secret } },
+            ],
+          })
+        : undefined;
+    await render('en');
+    await detail();
+    await click('test-provider');
+    expect(wrapper!.text()).toContain('Configuration validation failed');
+    expect(wrapper!.text()).not.toContain(secret);
+  });
+  it('hides controls when write permission is lost before posting', async () => {
+    await render();
+    await detail();
+    permissions = [read];
+    await click('test-provider');
+    expect(writes()).toHaveLength(0);
+    expect(wrapper!.find('[data-testid=test-provider]').exists()).toBe(false);
+  });
+  it('does not offer a network test for arbitrary plugin connectors', async () => {
+    connector.source = 'plugin';
+    await render();
+    await detail();
+    expect(wrapper!.find('[data-testid=test-provider]').exists()).toBe(false);
+    expect(wrapper!.text()).not.toContain('连接器安装/卸载');
   });
 });
 

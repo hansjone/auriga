@@ -163,6 +163,12 @@ components:
         reportedAt:
           type: string
           format: date-time
+        freeMiB:
+          type: integer
+          minimum: 0
+        minFreeMiB:
+          type: integer
+          minimum: 1
         items:
           type: array
           items:
@@ -176,6 +182,12 @@ components:
                 type: string
               state:
                 type: string
+              health:
+                type: string
+                enum: [healthy, unhealthy, starting]
+              healthRef:
+                type: string
+                pattern: '^[0-9a-f]{24}$'
               version:
                 type: string
             required:

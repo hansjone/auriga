@@ -120,10 +120,19 @@ public final class OidcConnector implements IdentityConnector {
 
   @Override
   public void validateConfig(JsonNode config) {
+    validateFields(config);
+    metadata.get(config.path("issuer").asString());
+  }
+
+  void testConnection(JsonNode config) throws java.io.IOException {
+    validateFields(config);
+    metadata.probe(config.path("issuer").asString());
+  }
+
+  private void validateFields(JsonNode config) {
     OidcMetadata.requireIssuerUri(config.path("issuer").asString(""));
     IamError.require(!config.path("clientId").asString("").isBlank(), "invalid_config", 400);
     IamError.require(!config.path("clientSecret").asString("").isBlank(), "invalid_config", 400);
-    metadata.get(config.path("issuer").asString());
   }
 
   @Override

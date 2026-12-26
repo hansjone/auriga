@@ -25,6 +25,12 @@ export const providersApi = {
       signal,
       cache: 'no-store',
     }),
+  test: (id: string, etag: string | null, signal: AbortSignal) =>
+    apiClient.post<IAMComponents['schemas']['ValidateConfigResult']>(
+      `${base}/providers/${encodeURIComponent(id)}/test`,
+      undefined,
+      { signal, headers: etag ? { 'If-Match': etag } : {} },
+    ),
   create: (body: ProviderInput, signal?: AbortSignal) =>
     apiClient.post<Provider>(`${base}/providers`, body, { signal }),
   patch: (
