@@ -86,13 +86,24 @@ public final class OrgService {
         .orElseThrow(() -> OrgError.error("not_found", 404));
   }
 
-  public OrgStore.TenantRow updateTenant(String displayName, String locale, List<String> hosts) {
+  public OrgStore.TenantRow updateTenant(
+      String displayName, String locale, List<String> hosts, String ifMatch) {
     return store.tx(
         () -> {
           UUID id = TenantContext.require();
+          if (ifMatch != null) {
+            store.lockGroupHierarchy();
+            OrgError.require(
+                tenantEtag(tenantJson(getTenant())).equals(ifMatch), "precondition_failed", 412);
+          }
           store.updateTenant(id, displayName, locale, hosts);
+          audit.record("org.tenant.update", "tenant", id, actorId());
           return store.tenantById(id).orElseThrow(() -> OrgError.error("not_found", 404));
         });
+  }
+
+  static String tenantEtag(ObjectNode tenant) {
+    return '"' + hashCode(tenant.toString()) + '"';
   }
 
   public ObjectNode tenantJson(OrgStore.TenantRow t) {
@@ -643,11 +654,26 @@ public final class OrgService {
         });
   }
 
-  public ObjectNode updateGroup(UUID groupId, String name, String description, UUID parentId) {
+  private ObjectNode manualGroup(UUID groupId) {
+    ObjectNode group = getGroup(groupId);
+    OrgError.require("manual".equals(group.path("source").asString()), "conflict", 409);
+    return group;
+  }
+
+  private void checkRemoval(List<String> permissions) {
+    if (permissions.isEmpty()) return;
+    OrgError.require(
+        getEffectivePermissions(requireActor()).permissions().containsAll(permissions),
+        "grant_exceeds_own",
+        403);
+  }
+
+  public ObjectNode updateGroup(
+      UUID groupId, String name, String description, UUID parentId, boolean parentProvided) {
     return store.tx(
         () -> {
           store.lockGroupHierarchy();
-          ObjectNode g = getGroup(groupId);
+          ObjectNode g = manualGroup(groupId);
           if (parentId != null) {
             validateGroupParent(groupId, parentId);
             ensureGrantAllowed(requireActor(), null, parentId);
@@ -659,7 +685,7 @@ public final class OrgService {
                   ? description
                   : (g.hasNonNull("description") ? g.path("description").asString() : null);
           UUID newParent =
-              parentId != null
+              parentProvided
                   ? parentId
                   : (g.hasNonNull("parentId")
                       ? UUID.fromString(g.path("parentId").asString())
@@ -690,7 +716,8 @@ public final class OrgService {
     store.tx(
         () -> {
           store.lockGroupHierarchy();
-          getGroup(groupId);
+          manualGroup(groupId);
+          checkRemoval(store.groupEffectivePermissions(groupId));
           Integer children =
               store
                   .jdbc()
@@ -776,7 +803,8 @@ public final class OrgService {
   public void addGroupMember(UUID groupId, UUID accountId) {
     store.tx(
         () -> {
-          getGroup(groupId);
+          store.lockGroupHierarchy();
+          manualGroup(groupId);
           store.member(accountId).orElseThrow(() -> OrgError.error("not_found", 404));
           ensureGrantAllowed(requireActor(), null, groupId);
           List<String> before = roleKeysOf(accountId);
@@ -802,7 +830,9 @@ public final class OrgService {
   public void removeGroupMember(UUID groupId, UUID accountId) {
     store.tx(
         () -> {
-          getGroup(groupId);
+          store.lockGroupHierarchy();
+          manualGroup(groupId);
+          ensureGrantAllowed(requireActor(), null, groupId);
           List<String> before = roleKeysOf(accountId);
           int n =
               store
@@ -947,8 +977,10 @@ public final class OrgService {
       UUID roleId, JsonNode name, JsonNode description, List<String> permissions) {
     return store.tx(
         () -> {
+          store.lockGroupHierarchy();
           ObjectNode role = getRole(roleId);
           OrgError.require(!role.path("builtin").asBoolean(), "role_builtin", 409);
+          ensureGrantAllowed(requireActor(), List.of(roleId), null);
           if (permissions != null) {
             Set<String> grantor =
                 new LinkedHashSet<>(getEffectivePermissions(requireActor()).permissions());
@@ -999,6 +1031,7 @@ public final class OrgService {
           store.lockGroupHierarchy();
           ObjectNode role = getRole(roleId);
           OrgError.require(!role.path("builtin").asBoolean(), "role_builtin", 409);
+          checkRemoval(store.permissionsForRoleIds(List.of(roleId)));
           List<UUID> affected =
               store
                   .jdbc()
@@ -1307,6 +1340,8 @@ public final class OrgService {
                   actorId(),
                   store.tenantId(),
                   key);
+          if ("workspace".equals(key))
+            audit.record("org.policy.update", "workspace_policy", store.tenantId(), actorId());
           return getPolicy(key);
         });
   }
@@ -1987,19 +2022,7 @@ public final class OrgService {
           "not_found",
           404);
     }
-    for (UUID groupId : groupIds) {
-      OrgError.require(
-          Boolean.TRUE.equals(
-              store
-                  .jdbc()
-                  .queryForObject(
-                      "SELECT EXISTS (SELECT 1 FROM \"group\" WHERE tenant_id=? AND id=?)",
-                      Boolean.class,
-                      store.tenantId(),
-                      groupId)),
-          "not_found",
-          404);
-    }
+    for (UUID groupId : groupIds) manualGroup(groupId);
   }
 
   public ObjectNode previewInvitation(String code) {

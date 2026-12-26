@@ -26,14 +26,15 @@ public class OrgAdminController {
 
   @PatchMapping("/tenant")
   @RequiresPermission("org.tenant.write")
-  public ObjectNode updateTenant(@RequestBody ObjectNode body) {
+  public ObjectNode updateTenant(
+      @RequestBody ObjectNode body,
+      @RequestHeader(value = "If-Match", required = false) String ifMatch) {
     return org.tenantJson(
         org.updateTenant(
             text(body, "displayName"),
             text(body, "locale"),
-            body.has("hosts")
-                ? OrgJson.MAPPER.convertValue(body.path("hosts"), List.class)
-                : null));
+            body.has("hosts") ? OrgJson.MAPPER.convertValue(body.path("hosts"), List.class) : null,
+            ifMatch));
   }
 
   @GetMapping("/members")
@@ -128,10 +129,7 @@ public class OrgAdminController {
                 : UUID.fromString(body.path("parentId").asString()))
             : null;
     return org.updateGroup(
-        groupId,
-        text(body, "name"),
-        text(body, "description"),
-        body.has("parentId") ? parent : null);
+        groupId, text(body, "name"), text(body, "description"), parent, body.has("parentId"));
   }
 
   @DeleteMapping("/groups/{groupId}")

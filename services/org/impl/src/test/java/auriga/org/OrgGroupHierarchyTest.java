@@ -86,6 +86,54 @@ class OrgGroupHierarchyTest {
   }
 
   @Test
+  void parentPatchDistinguishesNullFromOmissionAndMappedGroupsStayReadOnly() {
+    UUID parent = create("top", null), child = create("child", parent);
+    var controller = new OrgAdminController(svc);
+    asActor(owner, () -> controller.updateGroup(child, OrgJson.object("name", "renamed")));
+    assertEquals(parent.toString(), get(child).path("parentId").asString());
+    asActor(owner, () -> controller.updateGroup(child, OrgJson.object().putNull("parentId")));
+    assertFalse(get(child).has("parentId"));
+    store.tenant(
+        TENANT,
+        () ->
+            store
+                .jdbc()
+                .update(
+                    "UPDATE \"group\" SET source='mapped' WHERE tenant_id=? AND id=?",
+                    TENANT,
+                    child));
+    assertError("org.conflict", () -> update(child, "changed", null, null));
+    assertError(
+        "org.conflict",
+        () ->
+            asActor(
+                owner,
+                () -> {
+                  svc.addGroupMember(child, owner);
+                  return null;
+                }));
+    assertError(
+        "org.conflict",
+        () ->
+            asActor(
+                owner,
+                () -> {
+                  svc.removeGroupMember(child, owner);
+                  return null;
+                }));
+    assertError(
+        "org.conflict",
+        () ->
+            asActor(
+                owner,
+                () -> {
+                  svc.deleteGroup(child);
+                  return null;
+                }));
+    assertEquals("renamed", get(child).path("name").asString());
+  }
+
+  @Test
   void rejectsThreeLevelCycleAndSelfParentWithoutWriting() {
     UUID a = create("a", null), b = create("b", a), c = create("c", b);
     assertError("common.conflict", () -> update(a, null, null, c));
@@ -308,10 +356,81 @@ class OrgGroupHierarchyTest {
         () -> asActor(admin, () -> svc.createGroup("denied", null, privileged)));
     assertError(
         "org.grant_exceeds_own",
-        () -> asActor(admin, () -> svc.updateGroup(ordinary, null, null, privileged)));
+        () -> asActor(admin, () -> svc.updateGroup(ordinary, null, null, privileged, true)));
     assertError(
         "org.grant_exceeds_own",
-        () -> asActor(admin, () -> svc.updateGroup(privileged, null, null, ordinary)));
+        () -> asActor(admin, () -> svc.updateGroup(privileged, null, null, ordinary, true)));
+  }
+
+  @Test
+  void adminCannotRemoveInheritedPermissionsOrStripCustomRole() {
+    UUID admin = UuidV7.next();
+    store.tenant(
+        TENANT,
+        () -> {
+          insertMember(admin);
+          bindRole(admin, OrgIds.ROLE_ADMIN);
+          return null;
+        });
+    UUID role =
+        UUID.fromString(
+            asActor(
+                    owner,
+                    () ->
+                        svc.createRole(
+                            "privileged-" + admin,
+                            OrgJson.object("en", "Fixture", "zh", "Fixture"),
+                            null,
+                            List.of("org.tenant.write")))
+                .path("id")
+                .asString());
+    UUID parent = create("privileged", null), child = create("child", parent);
+    asActor(owner, () -> svc.createRoleBinding(role, "group", parent));
+    asActor(
+        owner,
+        () -> {
+          svc.addGroupMember(child, owner);
+          return null;
+        });
+    assertError(
+        "org.grant_exceeds_own",
+        () ->
+            asActor(
+                admin,
+                () -> {
+                  svc.removeGroupMember(child, owner);
+                  return null;
+                }));
+    assertError(
+        "org.grant_exceeds_own",
+        () ->
+            asActor(
+                admin,
+                () -> {
+                  svc.deleteGroup(child);
+                  return null;
+                }));
+    assertError(
+        "org.grant_exceeds_own",
+        () -> asActor(admin, () -> svc.updateRole(role, null, null, List.of())));
+    assertError(
+        "org.grant_exceeds_own",
+        () ->
+            asActor(
+                admin,
+                () -> {
+                  svc.deleteRole(role);
+                  return null;
+                }));
+    assertEquals(1, get(child).path("memberCount").asInt());
+    asActor(
+        owner,
+        () -> {
+          svc.removeGroupMember(child, owner);
+          svc.deleteGroup(child);
+          svc.deleteRole(role);
+          return null;
+        });
   }
 
   private UUID create(String name, UUID parent) {
@@ -320,7 +439,7 @@ class OrgGroupHierarchyTest {
   }
 
   private ObjectNode update(UUID id, String name, String description, UUID parent) {
-    return asActor(owner, () -> svc.updateGroup(id, name, description, parent));
+    return asActor(owner, () -> svc.updateGroup(id, name, description, parent, parent != null));
   }
 
   private ObjectNode get(UUID id) {

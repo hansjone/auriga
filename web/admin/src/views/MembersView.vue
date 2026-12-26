@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OrgAuditLink from '../admin/OrgAuditLink.vue';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElButton, ElInput, ElTable, ElTableColumn } from 'element-plus';
 import type { Member } from '@auriga/shared';
@@ -215,6 +216,7 @@ async function changePageSize(size: number) {
         </ElInput>
       </template>
       <template #actions>
+        <OrgAuditLink :permissions="permissions" kind="member" />
         <ElButton :disabled="pageLocked" @click="load()">
           <AdminRefreshIcon />
           {{ t('refresh') }}

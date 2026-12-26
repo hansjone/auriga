@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OrgAuditLink from '../admin/OrgAuditLink.vue';
 import {
   computed,
   onBeforeUnmount,
@@ -19,6 +20,7 @@ import { adminApi } from '../admin/api';
 import {
   settingsApi,
   policyEtag,
+  tenantEtag,
   type Tenant,
   type Policy,
   type TenantPatch,
@@ -42,6 +44,7 @@ type Section = 'team' | 'workspace';
 const permissions = ref<string[]>([]);
 const tenant = shallowRef<Tenant>();
 const policy = shallowRef<Policy>();
+const teamTag = ref<string | null>(null);
 const etag = ref<string | null>(null);
 const teamDraft = reactive({ displayName: '', locale: '' });
 const draft = reactive(workspaceDraft(undefined));
@@ -50,7 +53,7 @@ const state = reactive({
   workspace: { loading: false, error: '', notice: '', readback: false },
 });
 const absent = ref(false);
-const conflict = ref(false);
+const conflict = reactive({ team: false, workspace: false });
 const busy = ref(false);
 const pending = shallowRef<{
   section: Section;
@@ -78,7 +81,9 @@ const teamLocked = computed(
     state.team.loading ||
     state.team.readback ||
     !canWriteTeam.value ||
-    !tenant.value,
+    !tenant.value ||
+    !tenantEtag(teamTag.value) ||
+    conflict.team,
 );
 const policyLocked = computed(
   () =>
@@ -89,7 +94,7 @@ const policyLocked = computed(
     !policy.value ||
     unsafe.value ||
     !policyEtag(etag.value) ||
-    conflict.value,
+    conflict.workspace,
 );
 let alive = true;
 // The page owns its business writes, not shared CSRF registration. Fetch rejects
@@ -108,12 +113,14 @@ function clear(section: Section) {
     pending.value = undefined;
   if (section === 'team') {
     tenant.value = undefined;
+    teamTag.value = null;
+    conflict.team = false;
     Object.assign(teamDraft, { displayName: '', locale: '' });
   } else {
     policy.value = undefined;
     etag.value = null;
     absent.value = false;
-    conflict.value = false;
+    conflict.workspace = false;
     Object.assign(draft, workspaceDraft(undefined));
   }
 }
@@ -174,10 +181,12 @@ async function read(section: Section) {
     if (section === 'team') {
       const result = await settingsApi.tenant();
       if (!current()) return false;
-      tenant.value = result;
+      tenant.value = result.data;
+      teamTag.value = result.etag;
+      conflict.team = false;
       Object.assign(teamDraft, {
-        displayName: result.displayName,
-        locale: result.locale,
+        displayName: result.data.displayName,
+        locale: result.data.locale,
       });
     } else {
       const result = await settingsApi.workspace();
@@ -186,7 +195,7 @@ async function read(section: Section) {
       etag.value = result.etag;
       Object.assign(draft, workspaceDraft(result.data.value));
       absent.value = false;
-      conflict.value = false;
+      conflict.workspace = false;
     }
     state[section].readback = false;
     return true;
@@ -220,7 +229,8 @@ async function reload(section: Section) {
   if (alive) state[section].loading = false;
 }
 function askTeam() {
-  if (teamLocked.value || !tenant.value) return;
+  const originalTag = teamTag.value;
+  if (teamLocked.value || !tenant.value || !tenantEtag(originalTag)) return;
   const body: TenantPatch = {};
   if (teamDraft.displayName !== tenant.value.displayName)
     body.displayName = teamDraft.displayName;
@@ -239,7 +249,8 @@ function askTeam() {
   pending.value = {
     section: 'team',
     message: t('settingsChanges', { changes, scope: t('settingsTeamScope') }),
-    run: () => settingsApi.patchTenant(body, writeController.signal),
+    run: () =>
+      settingsApi.patchTenant(body, originalTag, writeController.signal),
   };
 }
 function askWorkspace() {
@@ -290,9 +301,9 @@ async function confirm() {
     else if (alive) state[section].notice = t('settingsReadback');
   } catch (e) {
     if (alive) {
-      if (section === 'workspace' && isApiError(e) && e.status === 412) {
-        conflict.value = true;
-        state.workspace.error = t('settingsConflict');
+      if (isApiError(e) && e.status === 412) {
+        conflict[section] = true;
+        state[section].error = t('settingsConflict');
       } else handleError(section, e);
     }
   } finally {
@@ -326,6 +337,7 @@ onBeforeUnmount(() => {
     <h1>{{ t('systemSettings') }}</h1>
     <section class="details" data-testid="team-section">
       <h2>{{ t('settingsTeam') }}</h2>
+      <OrgAuditLink :permissions="permissions" kind="team" />
       <p class="muted">{{ t('settingsTeamScope') }}</p>
       <p v-if="state.team.loading" role="status">{{ t('loading') }}</p>
       <p v-if="state.team.error" class="error" role="alert">
@@ -336,6 +348,7 @@ onBeforeUnmount(() => {
       </p>
       <p v-if="!canWriteTeam">{{ t('readonly') }}</p>
       <template v-if="tenant">
+        <p v-if="!tenantEtag(teamTag)">{{ t('settingsEtag') }}</p>
         <dl>
           <dt>{{ t('id') }}</dt>
           <dd>{{ tenant.id }}</dd>
@@ -382,6 +395,11 @@ onBeforeUnmount(() => {
     </section>
     <section class="details" data-testid="workspace-section">
       <h2>{{ t('settingsWorkspace') }}</h2>
+      <OrgAuditLink
+        v-if="canReadPolicy"
+        :permissions="permissions"
+        kind="workspace"
+      />
       <p class="muted">{{ t('settingsWorkspaceScope') }}</p>
       <p v-if="state.workspace.loading" role="status">{{ t('loading') }}</p>
       <p v-if="state.workspace.error" class="error" role="alert">

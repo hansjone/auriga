@@ -256,7 +256,9 @@ function save() {
   const body: GroupInput = {
     name: name.value.trim(),
     description: description.value,
-    ...(parentId.value ? { parentId: parentId.value } : {}),
+    ...(parentId.value !== (target?.parentId || '')
+      ? { parentId: parentId.value || null }
+      : {}),
   };
   access.ask(t('groupConfirm', { name: body.name }), async () => {
     const result = target
@@ -802,11 +804,7 @@ async function changeMemberPageSize(size: number) {
             :placeholder="t('parentGroup')"
             style="width: 100%"
           >
-            <ElOption
-              v-if="!editTarget?.parentId"
-              value=""
-              :label="t('noParent')"
-            />
+            <ElOption value="" :label="t('noParent')" />
             <ElOption
               v-for="parent in parents"
               :key="parent.id"

@@ -97,6 +97,8 @@ paths:
       responses:
         '200':
           description: 当前租户
+          headers:
+            ETag: { $ref: 'common.yaml#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Tenant' }
@@ -106,6 +108,8 @@ paths:
       operationId: updateTenant
       x-admin-only: true
       x-permission: org.tenant.write
+      parameters:
+        - $ref: 'common.yaml#/components/parameters/IfMatch'
       requestBody:
         required: true
         content:
@@ -122,6 +126,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Tenant' }
+        '412': { $ref: 'common.yaml#/components/responses/PreconditionFailed' }
 
   # ---------------- 成员 ----------------
   /admin/members:
@@ -939,7 +944,11 @@ components:
       properties:
         name: { type: string, maxLength: 100 }
         description: { type: string, maxLength: 500 }
-        parentId: { $ref: 'common.yaml#/components/schemas/Uuid' }
+        parentId:
+          description: PATCH 时省略保留原父组，显式 null 解除父组。
+          anyOf:
+            - { $ref: 'common.yaml#/components/schemas/Uuid' }
+            - { type: 'null' }
       required: [name]
     Group:
       type: object

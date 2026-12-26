@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OrgAuditLink from '../admin/OrgAuditLink.vue';
 import { routeLocationKey } from 'vue-router';
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
@@ -340,6 +341,10 @@ async function changePageSize(size: number) {
         />
       </template>
       <template #actions>
+        <OrgAuditLink
+          :permissions="access.permissions.value"
+          kind="invitation"
+        />
         <ElButton :disabled="locked || loading" @click="refresh">
           <AdminRefreshIcon />
           {{ t('refresh') }}

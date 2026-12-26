@@ -238,6 +238,43 @@ class OrgAuditPublicationTest {
   }
 
   @Test
+  void settingsProtectStaleProfilesAndOnlyAuditCommittedWrites() {
+    String originalTag =
+        request(
+            () -> {
+              var admin = new OrgAdminController(service);
+              var portal = new OrgPortalController(service);
+              var tag = portal.tenant().getHeaders().getETag();
+              assertNotNull(tag);
+              String displayName = "team-" + member;
+              admin.updateTenant(OrgJson.object("displayName", displayName), tag);
+              assertNotEquals(tag, portal.tenant().getHeaders().getETag());
+              return tag;
+            });
+    request(
+        () -> {
+          var error =
+              assertThrows(
+                  auriga.common.error.AurigaException.class,
+                  () -> service.updateTenant("stale", null, null, originalTag));
+          assertEquals("org.precondition_failed", error.errorCode().code());
+          return null;
+        });
+    request(
+        () -> {
+          assertEquals("team-" + member, service.getTenant().displayName());
+          assertEquals(1, audit("org.tenant.update", TENANT).size());
+          var workspace = service.getPolicy("workspace");
+          service.putPolicy(
+              "workspace",
+              OrgJson.object("allowPersonalPlugins", false),
+              workspace.path("version").asLong());
+          assertEquals(1, audit("org.policy.update", TENANT).size());
+          return null;
+        });
+  }
+
+  @Test
   void rolesAndBindingsHaveOneRecordPerMutation() {
     request(
         () -> {

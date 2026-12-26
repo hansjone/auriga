@@ -15,10 +15,13 @@ type PolicyPut =
   OrgPaths['/admin/policies/{key}']['put']['requestBody']['content']['application/json'];
 const base = '/api/org/v1';
 export const settingsApi = {
-  tenant: () => apiClient.get<Tenant>(`${base}/tenant`, { cache: 'no-store' }),
-  patchTenant: (body: TenantPatch, signal?: AbortSignal) =>
+  tenant: () => readResource<Tenant>(`${base}/tenant`),
+  patchTenant: (body: TenantPatch, etag: string, signal?: AbortSignal) =>
     apiClient.patch<Tenant>(`${base}/admin/tenant`, body, {
-      headers: { 'Content-Type': 'application/merge-patch+json' },
+      headers: {
+        'If-Match': etag,
+        'Content-Type': 'application/merge-patch+json',
+      },
       signal,
     }),
   workspace: () => readResource<Policy>(`${base}/admin/policies/workspace`),
@@ -32,6 +35,10 @@ export const settingsApi = {
       },
     ),
 };
+
+export function tenantEtag(value: string | null): value is string {
+  return !!value && /^"[0-9a-f]{64}"$/.test(value);
+}
 
 // The current service parses a quoted signed Java long, not an arbitrary opaque tag.
 export function policyEtag(value: string | null): value is string {
