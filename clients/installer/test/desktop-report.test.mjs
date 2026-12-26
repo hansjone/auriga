@@ -67,6 +67,23 @@ function fixture(t, fetcher) {
   };
 }
 
+test('old IAM accepts the same sequence without platform on validation failure', async (t) => {
+  const calls = [];
+  const f = fixture(t, async (_, request) => {
+    calls.push(JSON.parse(request.body));
+    return new Response(null, { status: calls.length === 1 ? 400 : 204 });
+  });
+  await f.reporter.tick();
+  await f.reporter.tick();
+  assert.equal(calls.length, 2);
+  const { platform, ...legacy } = calls[0];
+  assert.equal(
+    platform,
+    process.platform === 'linux' ? 'linux-x64' : 'win-x64',
+  );
+  assert.deepEqual(calls[1], legacy);
+});
+
 test('offline reporting retries the same durable sequence and never throws into startup', async (t) => {
   const calls = [];
   const f = fixture(t, async (url, request) => {

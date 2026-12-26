@@ -123,6 +123,9 @@ const distribution = computed(() => {
 });
 type Platform = Manifest['platform'];
 
+function desktopPlatform(device: AdminDevice) {
+  return device.desktopReport?.platform ?? device.platform;
+}
 function registeredTarget(platform: string) {
   switch (platform.toLowerCase()) {
     case 'win-x64':
@@ -146,7 +149,7 @@ const cleanup = useVersionCleanup(
       const version =
         device.desktopReport?.clientVersion || device.clientVersion?.trim();
       if (!version) continue;
-      const target = registeredTarget(device.platform ?? '');
+      const target = registeredTarget(desktopPlatform(device) ?? '');
       if (!target) {
         unknown.add(version);
         continue;
@@ -283,7 +286,7 @@ const activeDeviceRows = computed<DeviceDetailRow[]>(() => {
     const report = device.desktopReport;
     const version =
       report?.clientVersion?.trim() || device.clientVersion?.trim() || '';
-    const platform = registeredTarget(device.platform ?? '');
+    const platform = registeredTarget(desktopPlatform(device) ?? '');
     const target =
       platform && report ? currentRelease(platform, report.channel) : undefined;
     const state = !report
@@ -331,7 +334,7 @@ const activeDeviceRows = computed<DeviceDetailRow[]>(() => {
       key: device.id || `${device.accountId || 'dev'}-${idx++}`,
       member: device.memberName || device.accountId || '—',
       name: device.name || 'DSH',
-      platform: platformDisplay(device.platform),
+      platform: platformDisplay(desktopPlatform(device)),
       version,
       channel: report?.channel,
       state,
