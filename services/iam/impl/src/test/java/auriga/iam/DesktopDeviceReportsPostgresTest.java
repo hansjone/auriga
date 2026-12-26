@@ -118,12 +118,44 @@ class DesktopDeviceReportsPostgresTest {
     TenantContext.run(
         fixture.tenant,
         () -> {
-          var view =
-              new IamAdminDevices(NativeConnectPostgresTest.store, fixture.clock, fixture.audit)
-                  .get(device);
+          var devices =
+              new IamAdminDevices(NativeConnectPostgresTest.store, fixture.clock, fixture.audit);
+          var view = devices.get(device);
           assertEquals("0.2.0", view.path("desktopReport").path("clientVersion").asString());
           assertEquals("win-x64", view.path("desktopReport").path("platform").asString());
+          assertEquals("win-x64", view.path("platform").asString());
+          var detail = devices.get(device, true);
+          assertEquals("win-x64", detail.path("platform").asString());
+          assertFalse(detail.has("desktopReport"));
+          assertFalse(detail.has("installationId"));
+          assertFalse(detail.has("refreshHash"));
+          var list = devices.list(null, null, true).path("items");
+          assertTrue(list.valueStream().anyMatch(detail::equals));
           assertFalse(view.has("refreshHash"));
+        });
+  }
+
+  @Test
+  void networkInventoryUsesCurrentInstallationPlatformAndFallsBackForLegacyReports() {
+    var store = NativeConnectPostgresTest.store;
+    var devices = new IamAdminDevices(store, fixture.clock, fixture.audit);
+    TenantContext.run(
+        fixture.tenant,
+        () -> {
+          store.tx(
+              () -> {
+                var d = store.get("device", device, true);
+                store.save("device", d.put("platform", "windows/amd64"));
+                return null;
+              });
+          send(body());
+          assertEquals("windows/amd64", devices.get(device, true).path("platform").asString());
+          send(body().put("sequence", 2).put("platform", "linux-x64"));
+          assertEquals("linux-x64", devices.get(device, true).path("platform").asString());
+          assertEquals("linux-x64", devices.get(device).path("platform").asString());
+          send(body().put("sequence", 3));
+          assertEquals("windows/amd64", devices.get(device, true).path("platform").asString());
+          assertEquals("windows/amd64", devices.get(device).path("platform").asString());
         });
   }
 

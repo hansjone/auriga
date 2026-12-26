@@ -287,6 +287,7 @@ class AdminDevicesPostgresTest {
                           false);
                   if (standard) {
                     device.put("kind", "dsh_connect").put("authorizationMode", "standard_device");
+                    device.set("desktopReport", Json.object("platform", "linux-x64"));
                   } else {
                     device.put("deviceType", "managed");
                   }
@@ -321,6 +322,8 @@ class AdminDevicesPostgresTest {
           assertEquals(0, devices.list(null, null).path("items").size());
           var all = devices.list(null, null, true);
           assertEquals(1, all.path("items").size());
+          assertFalse(all.path("items").get(0).has("platform"));
+          assertFalse(all.path("items").get(0).has("desktopReport"));
           assertEquals(1, devices.list("alice", null, true).path("items").size());
           assertFalse(all.toString().contains("never-expose"));
           assertFalse(all.toString().contains(retired.toString()));
