@@ -531,6 +531,17 @@ export interface components {
       appliedVersion?: string;
       /** Format: date-time */
       distributedAt?: string;
+      reportVersion?: string;
+      publicationFailed?: boolean;
+      lastTunnel?: {
+        /** Format: date-time */
+        observedAt: string;
+        /** @enum {string} */
+        family: 'ipv4' | 'ipv6';
+        /** @enum {string} */
+        scope: 'private' | 'global' | 'other';
+        tunnels: string;
+      };
       /** Format: date-time */
       reportedAt?: string;
       nodeId: string;

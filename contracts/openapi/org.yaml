@@ -875,6 +875,17 @@ components:
         distributedVersion: { type: string, pattern: '^[1-9][0-9]*$' }
         appliedVersion: { type: string, pattern: '^[0-9]+$' }
         distributedAt: { type: string, format: date-time }
+        reportVersion: { type: string, pattern: '^[1-9][0-9]*$' }
+        publicationFailed: { type: boolean }
+        lastTunnel:
+          type: object
+          additionalProperties: false
+          required: [observedAt, family, scope, tunnels]
+          properties:
+            observedAt: { type: string, format: date-time }
+            family: { type: string, enum: [ipv4, ipv6] }
+            scope: { type: string, enum: [private, global, other] }
+            tunnels: { type: string, pattern: '^[1-9][0-9]*$' }
         reportedAt: { type: string, format: date-time }
         nodeId: { type: string }
         result: { type: string, enum: [applied, failed] }

@@ -230,3 +230,60 @@ func TestPersistenceFailureReportsUnappliedVersion(t *testing.T) {
 		t.Fatal(result, a.calls)
 	}
 }
+
+type observingApplier struct{ sample ExitSample }
+
+func (a *observingApplier) ApplyPolicy(Value)      { a.sample = ExitSample{} }
+func (a *observingApplier) LastTunnel() ExitSample { return a.sample }
+
+func TestExitSampleBoundToCurrentHeartbeat(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(dir, "policy.json")
+	report := filepath.Join(dir, "report.json")
+	raw := `{"schemaVersion":1,"tenantId":"00000000-0000-0000-0000-000000000001","version":1,"value":{"mode":"open","categories":[],"allowDomains":[],"denyDomains":[]}}`
+	if err := os.WriteFile(source, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	applier := &observingApplier{}
+	runner, err := New(source, filepath.Join(dir, "state.json"), report, "egress-primary", applier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	runner.now = func() time.Time { return now }
+	if err := runner.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(report + ".exit"); !os.IsNotExist(err) {
+		t.Fatal("invented sample")
+	}
+	applier.sample = ExitSample{ObservedAt: now.UTC().Format(time.RFC3339Nano), Scope: "private", Family: "ipv4", Tunnels: 2}
+	now = now.Add(31 * time.Second)
+	if err := runner.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(report + ".exit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sample ExitSample
+	if err := json.Unmarshal(data, &sample); err != nil {
+		t.Fatal(err)
+	}
+	if sample.Tunnels != 2 || sample.NodeId != "egress-primary" || sample.TenantId != runner.current.TenantId || sample.Digest != runner.digest || sample.Version != 1 || sample.ReportedAt != now.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano) {
+		t.Fatalf("wrong binding: %+v", sample)
+	}
+	if err := os.WriteFile(source, []byte(strings.Replace(raw, "\"version\":1", "\"version\":2", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(report + ".exit")
+	if err != nil || string(old) != string(data) {
+		t.Fatal("old sample was rebound to a newer policy")
+	}
+	if runner.current.Version != 2 || applier.sample.Tunnels != 0 {
+		t.Fatal("stale observation")
+	}
+}

@@ -37,6 +37,8 @@ type Server struct {
 	deniedHosts []string
 	tunnels     sync.WaitGroup
 	policy      policy.Value
+	epoch       uint64
+	lastTunnel  policy.ExitSample
 }
 
 // ApplyPolicy revokes only tunnels whose targets are no longer allowed.
@@ -44,6 +46,8 @@ type Server struct {
 func (s *Server) ApplyPolicy(value policy.Value) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.epoch++
+	s.lastTunnel = policy.ExitSample{}
 	s.policy = policy.Value{Mode: policy.EffectiveMode(value), AllowDomains: append([]string(nil), value.AllowDomains...), DenyDomains: append([]string(nil), value.DenyDomains...)}
 	for t := range s.live {
 		if !s.allowedLocked(t.host) {
@@ -69,10 +73,49 @@ func (s *Server) allowedLocked(host string) bool {
 	return false
 }
 
-func (s *Server) allowed(host string) bool {
+func (s *Server) admission(host string) (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.allowedLocked(host)
+	return s.epoch, s.allowedLocked(host)
+}
+
+// LastTunnel contains no addresses or request details. The local TCP source is
+// what the instance proxy sees before any external NAT, not the model relay.
+func (s *Server) LastTunnel() policy.ExitSample {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastTunnel
+}
+
+func (s *Server) recordTunnel(epoch uint64, address net.Addr) {
+	tcp, ok := address.(*net.TCPAddr)
+	if !ok {
+		return
+	}
+	ip := tcp.AddrPort().Addr().Unmap()
+	if !ip.IsValid() || ip.IsUnspecified() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A policy change during resolution, dial or hijack invalidates the sample.
+	if epoch != s.epoch {
+		return
+	}
+	s.lastTunnel.Family = "ipv4"
+	if ip.Is6() {
+		s.lastTunnel.Family = "ipv6"
+	}
+	switch {
+	case ip.IsPrivate():
+		s.lastTunnel.Scope = "private"
+	case publicAddress(ip):
+		s.lastTunnel.Scope = "global"
+	default:
+		s.lastTunnel.Scope = "other"
+	}
+	s.lastTunnel.ObservedAt = time.Now().UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
+	s.lastTunnel.Tunnels++
 }
 
 // SetDeniedHosts installs trusted deployment origins before serving. Public
@@ -177,7 +220,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !s.allowed(host) {
+	epoch, allowed := s.admission(host)
+	if !allowed {
 		http.Error(w, "target denied", http.StatusForbidden)
 		return
 	}
@@ -234,6 +278,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err = buffered.Flush(); err != nil {
 		return
 	}
+	s.recordTunnel(epoch, upstream.LocalAddr())
 	// Preserve TLS bytes already read beyond the CONNECT headers.
 	done := make(chan struct{})
 	go func() {
