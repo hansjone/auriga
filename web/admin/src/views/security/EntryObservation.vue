@@ -13,7 +13,7 @@ const age = computed(
   () => props.now - Date.parse(props.probe?.checkedAt ?? ''),
 );
 const stale = computed(
-  () => !Number.isFinite(age.value) || age.value > 300000 || age.value < -60000,
+  () => !Number.isFinite(age.value) || age.value > 300000 || age.value < -30000,
 );
 const expiry = computed(
   () => Date.parse(props.probe?.expiresAt ?? '') - props.now,

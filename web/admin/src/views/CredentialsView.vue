@@ -58,6 +58,8 @@ watch([rows, target], async ([items, key], _, onCleanup) => {
 });
 function validity(row: Credential) {
   if (row.status === 'revoked') return 'revoked';
+  if (row.type === 'signing' && !row.source && row.expiresAt)
+    return row.status === 'expired' ? 'retainedUntil' : 'retaining';
   if (row.status === 'expired') return 'expired';
   if (!Number.isFinite(Date.parse(row.expiresAt ?? ''))) return 'missing';
   return row.expiringSoon ? 'soon' : 'known';
@@ -127,6 +129,7 @@ onMounted(load);
       <h1>{{ t('credentialTitle') }}</h1>
       <RouterLink to="/models/keys">{{ t('credentialRelay') }}</RouterLink>
     </header>
+    <p v-if="allowed" class="muted">{{ t('credentialWindow') }}</p>
     <div class="label-row">
       <label
         >{{ t('credentialType') }}

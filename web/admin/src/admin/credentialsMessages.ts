@@ -1,8 +1,12 @@
 export const credentialsZh = {
+  credentialWindow:
+    '七天筛选按到期或保留期限显示。已知有效期的凭据在最后 10% 的时间内预警，最长提前七天。签名密钥的退役保留期不触发到期告警。',
   credentialValidity: '期限检查',
   credentialTarget: '仅显示告警关联凭据',
   credentialTargetMissing: '当前筛选下没有匹配的告警凭据',
   validityLabels: {
+    retaining: '退役保留中',
+    retainedUntil: '保留期已结束',
     missing: '缺少期限信息',
     known: '未到期',
     soon: '七天内到期',
@@ -54,10 +58,14 @@ export const credentialsZh = {
   },
 };
 export const credentialsEn = {
+  credentialWindow:
+    'The seven-day filter includes expiry and retention deadlines. Alerts use the final 10% of a known lifetime, capped at seven days. Retirement retention does not trigger expiry alerts.',
   credentialValidity: 'Validity window',
   credentialTarget: 'Showing the credential linked to this alert',
   credentialTargetMissing: 'No linked credential matches the current filters',
   validityLabels: {
+    retaining: 'Retained after rotation',
+    retainedUntil: 'Retention ended',
     missing: 'Expiry unavailable',
     known: 'Not expired',
     soon: 'Expires within seven days',

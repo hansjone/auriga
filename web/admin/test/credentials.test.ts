@@ -98,3 +98,16 @@ it('renders service and keyset metadata without retired instance controls', asyn
   expect(w.text()).not.toContain('credentialSources.');
   w.unmount();
 });
+
+it('labels normal signing key retirement as retention instead of expiry risk', async () => {
+  const w = setup();
+  vi.mocked(credentialsApi.list).mockResolvedValue({
+    items: [{ ...row, status: 'retiring', expiresAt: '2099-12-01T00:00:00Z' }],
+    serviceMetadataAvailable: false,
+    sourceGaps: [],
+  });
+  await flushPromises();
+  expect(w.text()).toContain('退役保留中');
+  expect(w.text()).toContain('不触发到期告警');
+  w.unmount();
+});
