@@ -11,6 +11,7 @@ import {
 } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { useAdminI18n } from '../admin/messages';
+import ActionConfirm from '../admin/ActionConfirm.vue';
 import { adminApi } from '../admin/api';
 import { sha256 } from '../admin/resourceHash';
 import {
@@ -39,6 +40,8 @@ type Manifest = components['schemas']['DesktopManifest'];
 type Preflight = components['schemas']['DesktopReleasePreflight'];
 const { t, locale, mergeLocaleMessage } = useAdminI18n();
 mergeLocaleMessage('zh-CN', {
+  confirmWithdrawal:
+    '确认下架“{release}”吗？此操作只停用该序号的下载，其他序号仍可能提供同一安装包。已安装的客户端不会自动回退。',
   ledgerUnavailable:
     '未找到客户端发布服务。请检查平台是否已启用发布目录、发布公钥和发布租户，并核对资源服务路由。设备上报可单独查看。',
   targetDevices: '同渠道设备 {count}',
@@ -67,6 +70,8 @@ mergeLocaleMessage('zh-CN', {
     '旧版 Windows 客户端无法识别新版包时，请先核对摘要，再退出客户端并覆盖安装。保留原数据目录。',
 });
 mergeLocaleMessage('en', {
+  confirmWithdrawal:
+    'Withdraw {release}? This stops downloads for only this release number. Other releases may still offer the same installer. Installed clients will not roll back automatically.',
   ledgerUnavailable:
     'Desktop release service not found. Check the release directory, public key, publisher tenant and resource route. Device reports are available separately.',
   targetDevices: 'Channel devices {count}',
@@ -102,6 +107,7 @@ const ledger = shallowRef<Ledger>();
 const allowed = ref(false);
 const loading = ref(true);
 const busy = ref(false);
+const withdrawal = shallowRef<Manifest>();
 const checking = ref(false);
 const loadError = ref('');
 const actionError = ref('');
@@ -196,6 +202,14 @@ const distribution = computed(() => {
 });
 type Platform = Manifest['platform'];
 
+function releaseLabel(m: Manifest) {
+  return [
+    platforms[m.platform],
+    t(m.channel === 'beta' ? 'desktopBeta' : 'desktopStable'),
+    m.version,
+    '#' + m.sequence,
+  ].join(' · ');
+}
 function desktopPlatform(device: AdminDevice) {
   return device.desktopReport?.platform ?? device.platform;
 }
@@ -227,12 +241,7 @@ const cleanup = useVersionCleanup(
         recent.set(group, (recent.get(group) ?? 0) + 1);
       return {
         id,
-        label: [
-          platforms[m.platform],
-          t(m.channel === 'beta' ? 'desktopBeta' : 'desktopStable'),
-          m.version,
-          '#' + id,
-        ].join(' · '),
+        label: releaseLabel(m),
         keep: (recent.get(group) ?? 0) <= 2,
         devices:
           devices.value && !unknown.has(m.version)
@@ -647,6 +656,7 @@ async function validate() {
   }
 }
 async function loadLedger() {
+  withdrawal.value = undefined;
   clearOnlineCheck();
   loading.value = true;
   loadError.value = '';
@@ -692,8 +702,17 @@ async function refresh() {
   selfCheck.value = '';
   await Promise.allSettled([loadLedger(), loadDevices()]);
 }
-async function withdraw(sequence: number) {
-  if (busy.value || checking.value) return;
+async function withdraw() {
+  const target = withdrawal.value;
+  if (!target || busy.value || checking.value || loading.value) return;
+  if (
+    !allowed.value ||
+    cleanup.removed(String(target.sequence)) ||
+    !items.value.some((item) => item.manifest === target && !item.withdrawn)
+  ) {
+    withdrawal.value = undefined;
+    return;
+  }
   clearOnlineCheck();
   pendingRelease = undefined;
   busy.value = true;
@@ -701,7 +720,7 @@ async function withdraw(sequence: number) {
   notice.value = '';
   selfCheck.value = '';
   try {
-    await apiClient.delete(`${base}/${sequence}`);
+    await apiClient.delete(`${base}/${target.sequence}`);
     notice.value = t('desktopWithdrawCompleted');
     try {
       await loadLedger();
@@ -711,6 +730,7 @@ async function withdraw(sequence: number) {
   } catch (error) {
     actionError.value = reason(error);
   } finally {
+    withdrawal.value = undefined;
     busy.value = false;
   }
 }
@@ -1421,8 +1441,8 @@ onMounted(async () => {
                     v-else
                     type="button"
                     class="btn-secondary btn-sm"
-                    :disabled="busy || checking"
-                    @click="withdraw(item.manifest.sequence)"
+                    :disabled="busy || checking || loading || !!withdrawal"
+                    @click="withdrawal = item.manifest"
                   >
                     {{ t('desktopWithdraw') }}
                   </button>
@@ -1650,6 +1670,16 @@ onMounted(async () => {
           </section>
         </details>
       </section>
+      <ActionConfirm
+        :message="
+          withdrawal
+            ? t('confirmWithdrawal', { release: releaseLabel(withdrawal) })
+            : undefined
+        "
+        :busy="busy"
+        @cancel="withdrawal = undefined"
+        @confirm="withdraw"
+      />
     </template>
   </section>
 </template>
