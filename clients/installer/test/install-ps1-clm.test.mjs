@@ -12,7 +12,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { compileHelper } from '../scripts/make-exe.mjs';
+import { compileHelper, compileLauncher } from '../scripts/make-exe.mjs';
 import { tempBase } from './helpers.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -43,10 +43,15 @@ test(
       resolve(here, '../../../assets/brand/auriga-dsh.ico'),
       join(launcherDir, 'auriga.ico'),
     );
-    // Copy current node.exe and compiled auriga-win-helper.exe into payload fixture.
+    // Copy current node.exe, compiled auriga-win-helper.exe, and AurigaDesktop.exe launcher into payload fixture.
     copyFileSync(process.execPath, join(nodeDir, 'node.exe'));
     const helper = compileHelper(join(runtimeDir, 'auriga-win-helper.exe'));
     assert.ok(existsSync(helper));
+    const launcherExe = compileLauncher(
+      join(launcherDir, 'AurigaDesktop.exe'),
+      join(launcherDir, 'auriga.ico'),
+    );
+    assert.ok(existsSync(launcherExe));
 
     // Stub cli.mjs writes minimal install.json + manifest.json + bin files so install.ps1
     // exercises post-install ACL, shortcuts, and registry registration under CLM.
@@ -73,6 +78,7 @@ writeFileSync(join(root, 'install.json'), JSON.stringify({ current: version, dat
 writeFileSync(join(verDir, 'manifest.json'), JSON.stringify({ bundleVersion: version, files: [{ size: 2048 }] }));
 writeFileSync(join(root, 'bin', 'auriga-desktop.cmd'), '@echo off\\r\\n');
 writeFileSync(join(root, 'bin', 'uninstall.cmd'), '@echo off\\r\\n');
+copyFileSync(join(payload, 'auriga', 'launcher', 'AurigaDesktop.exe'), join(root, 'bin', 'AurigaDesktop.exe'));
 copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(verDir, 'auriga', 'launcher', 'auriga.ico'));
 copyFileSync(join(payload, 'auriga', 'launcher', 'auriga.ico'), join(root, 'bin', 'auriga.ico'));
 `,
@@ -125,6 +131,26 @@ exit $LASTEXITCODE
           },
         },
       );
+    // Seed a legacy standalone uninstall shortcut to verify install/upgrade removes it.
+    mkdirSync(startMenu, { recursive: true });
+    mkdirSync(join(installDir, 'bin'), { recursive: true });
+    writeFileSync(join(installDir, 'bin', 'uninstall.cmd'), '@echo off\r\n');
+    const legacyUninstallLink = join(startMenu, '卸载 Auriga DSH.lnk');
+    const seededUninstall = spawnSync(
+      helper,
+      [
+        'shortcut-save',
+        legacyUninstallLink,
+        join(installDir, 'bin', 'uninstall.cmd'),
+        installDir,
+        '卸载 Auriga DSH',
+        join(launcherDir, 'auriga.ico'),
+      ],
+      { encoding: 'utf8', windowsHide: true, timeout: 10000 },
+    );
+    assert.equal(seededUninstall.status, 0, seededUninstall.stderr);
+    assert.ok(existsSync(legacyUninstallLink));
+
     const res = install('1.0.0-clm');
     assert.equal(res.status, 0, res.stdout + res.stderr);
     assert.ok(
@@ -146,11 +172,34 @@ exit $LASTEXITCODE
       existsSync(join(desktop, 'Auriga DSH.lnk')),
       'desktop shortcut should be created via auriga-win-helper.exe under CLM',
     );
+    assert.equal(
+      existsSync(legacyUninstallLink),
+      false,
+      'legacy standalone Start menu uninstall shortcut must be removed',
+    );
+    assert.equal(
+      shell.shortcuts.some((s) => s.includes('卸载 Auriga DSH')),
+      false,
+      'shell.json must not retain standalone uninstall shortcut',
+    );
     const links = [
       join(desktop, 'Auriga DSH.lnk'),
       join(startMenu, 'Auriga DSH.lnk'),
-      join(startMenu, '卸载 Auriga DSH.lnk'),
     ];
+    const expectedLauncher = join(installDir, 'bin', 'AurigaDesktop.exe');
+    for (const path of links) {
+      const targetCheck = spawnSync(helper, ['shortcut-get', path], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 10000,
+      });
+      assert.equal(
+        targetCheck.status,
+        0,
+        targetCheck.stderr || String(targetCheck.error),
+      );
+      assert.equal(targetCheck.stdout.trim(), expectedLauncher);
+    }
     const checkIcons = (fallback = false) => {
       const bytes = readFileSync(join(launcherDir, 'auriga.ico'));
       const icon = join(

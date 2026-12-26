@@ -83,7 +83,7 @@ if ($oldShell -and -not ($installArgs.Keys -contains 'NoDesktopShortcut')) {
     $oldDesktop = @($oldShell.shortcuts | Where-Object {
       (Test-DesktopPath (Split-Path -Parent $_) $DesktopDir) -and
       (Test-Path -LiteralPath $_ -PathType Leaf) -and
-      (Test-DesktopPath (Get-DesktopShortcutTarget $_) (Join-Path $InstallDir 'bin\auriga-desktop.cmd'))
+      (Test-DesktopLauncherTarget (Get-DesktopShortcutTarget $_) $InstallDir)
     })
     $NoDesktopShortcut = $oldDesktop.Count -eq 0
 }
@@ -147,17 +147,30 @@ try {
   $bundledHelper = Join-Path $installedVersionDir 'auriga\runtime\auriga-win-helper.exe'
   if (Test-Path -LiteralPath $bundledHelper -PathType Leaf) { $env:AURIGA_WIN_HELPER = $bundledHelper }
   $ico = Get-DesktopShortcutIcon $InstallDir
-  $launcher = Join-Path $InstallDir 'bin\auriga-desktop.cmd'
+  $launcher = Get-DesktopLauncherTarget $InstallDir
+  $launcherTargets = @(
+    (Join-Path $InstallDir 'bin\AurigaDesktop.exe'),
+    (Join-Path $InstallDir 'bin\auriga-desktop.cmd')
+  )
   $suffix = Get-DesktopRootSuffix $InstallDir
   $links = @()
   $removeTarget = Join-Path $InstallDir 'bin\uninstall.cmd'
   if ($oldShell) {
-    $links += @($oldShell.shortcuts | Where-Object {
-      if (-not $_ -or -not ($_ -like '*.lnk') -or
-          -not (Test-Path -LiteralPath $_ -PathType Leaf)) { return $false }
-      $target = Get-DesktopShortcutTarget $_
-      (Test-DesktopPath $target $launcher) -or (Test-DesktopPath $target $removeTarget)
-    })
+    foreach ($existingLink in @($oldShell.shortcuts)) {
+      if (-not $existingLink -or -not ($existingLink -like '*.lnk') -or
+          -not (Test-Path -LiteralPath $existingLink -PathType Leaf)) { continue }
+      $target = Get-DesktopShortcutTarget $existingLink
+      if (Test-DesktopLauncherTarget $target $InstallDir) {
+        if ($links -notcontains $existingLink) { $links += $existingLink }
+      } elseif (Test-DesktopPath $target $removeTarget) {
+        # Remove legacy standalone Start menu uninstall shortcut; Windows exposes Uninstall
+        # directly on the .exe Start menu entry via the Uninstall registry registration.
+        Remove-Item -LiteralPath $existingLink -Force -ErrorAction SilentlyContinue
+        if ((Test-Path -LiteralPath $existingLink -PathType Leaf) -and ($links -notcontains $existingLink)) {
+          $links += $existingLink
+        }
+      }
+    }
   }
   if (-not $NoShortcuts) {
     try {
@@ -166,19 +179,23 @@ try {
       if (-not $NoDesktopShortcut -and $DesktopDir) { $shortcutDirs += $DesktopDir }
       foreach ($dir in $shortcutDirs) {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
-        $path = Find-DesktopShortcutPath $dir $BrandName $launcher $suffix
+        $path = Find-DesktopShortcutPath $dir $BrandName $launcherTargets $suffix
         Save-DesktopShortcut $path $launcher $InstallDir $BrandName $ico
         $oldPath = Join-Path $dir 'Auriga Desktop.lnk'
         if (Test-Path -LiteralPath $oldPath) {
-          if (Test-DesktopPath (Get-DesktopShortcutTarget $oldPath) $launcher) { Remove-Item -LiteralPath $oldPath -Force }
+          if (Test-DesktopLauncherTarget (Get-DesktopShortcutTarget $oldPath) $InstallDir) { Remove-Item -LiteralPath $oldPath -Force }
         }
         if ($links -notcontains $path) { $links += $path }
       }
-      # Start menu uninstall entry (the Apps & features entry and bin\uninstall.cmd open the same uninstaller).
+      # Clean up any legacy standalone Start menu uninstall shortcuts left by older versions.
       $removeLabel = Get-DesktopUninstallLabel $BrandName
-      $removeLink = Find-DesktopShortcutPath $StartMenuDir $removeLabel $removeTarget $suffix
-      Save-DesktopShortcut $removeLink $removeTarget (Get-DesktopSystemDirectory) $removeLabel $ico
-      if ($links -notcontains $removeLink) { $links += $removeLink }
+      foreach ($legacyRemoveName in @("$removeLabel.lnk", "$removeLabel ($suffix).lnk")) {
+        $legacyRemoveLink = Join-Path $StartMenuDir $legacyRemoveName
+        if ((Test-Path -LiteralPath $legacyRemoveLink -PathType Leaf) -and
+            (Test-DesktopPath (Get-DesktopShortcutTarget $legacyRemoveLink) $removeTarget)) {
+          Remove-Item -LiteralPath $legacyRemoveLink -Force -ErrorAction SilentlyContinue
+        }
+      }
     } catch {
       Write-Warning "Shortcut creation failed (non-fatal; continuing registration): $_"
     }

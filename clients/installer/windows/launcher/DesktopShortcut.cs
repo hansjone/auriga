@@ -12,13 +12,51 @@ namespace Auriga.Windows
     public static class DesktopShortcut
     {
         const uint SLGP_RAWPATH = 4;
+        const int SW_SHOWNORMAL = 1;
         const int SW_SHOWMINNOACTIVE = 7;
         const uint SHCNE_UPDATEITEM = 0x00002000;
+        const uint SHCNE_ASSOCCHANGED = 0x08000000;
+        const uint SHCNF_IDLIST = 0x0000;
         const uint SHCNF_PATHW = 0x0005;
         const uint SHCNF_FLUSHNOWAIT = 0x2000;
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern void SHChangeNotify(uint eventId, uint flags, string item1, IntPtr item2);
+
+        [DllImport("shell32.dll", EntryPoint = "SHChangeNotify", ExactSpelling = true)]
+        static extern void SHChangeNotifyRaw(uint eventId, uint flags, IntPtr item1, IntPtr item2);
+
+        static void NotifyShellUpdated(string path, bool refreshAssoc)
+        {
+            SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
+            if (refreshAssoc)
+                SHChangeNotifyRaw(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSHNOWAIT, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        static bool SamePath(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            try
+            {
+                return string.Equals(
+                    Path.GetFullPath(a).TrimEnd('\\', '/'),
+                    Path.GetFullPath(b).TrimEnd('\\', '/'),
+                    StringComparison.OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return string.Equals(a.TrimEnd('\\', '/'), b.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        static int ShowCmdForTarget(string target)
+        {
+            if (!string.IsNullOrEmpty(target) &&
+                (target.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
+                 target.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
+                return SW_SHOWMINNOACTIVE;
+            return SW_SHOWNORMAL;
+        }
 
         public static string UninstallLabel(string name)
         {
@@ -72,18 +110,33 @@ namespace Auriga.Windows
 
         public static void Save(string path, string target, string directory, string description, string icon)
         {
+            bool existed = File.Exists(path);
+            string prevTarget = existed ? GetTarget(path) : "";
+            string prevIcon = "";
+            if (existed)
+            {
+                try { prevIcon = GetIcon(path); }
+                catch (COMException) { }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
             var link = (IShellLinkW)new ShellLink();
             try
             {
                 var file = (IPersistFile)link;
-                if (File.Exists(path)) file.Load(path, 0);
                 link.SetPath(target);
                 link.SetWorkingDirectory(directory);
-                link.SetShowCmd(SW_SHOWMINNOACTIVE);
+                link.SetShowCmd(ShowCmdForTarget(target));
                 link.SetDescription(description);
-                if (File.Exists(icon)) link.SetIconLocation(icon, 0);
+                bool hasIcon = !string.IsNullOrEmpty(icon) && File.Exists(icon);
+                if (hasIcon) link.SetIconLocation(icon, 0);
+                else link.SetIconLocation("", 0);
                 file.Save(path, true);
-                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
+                bool iconChanged = hasIcon
+                    ? !string.Equals(prevIcon, icon + ",0", StringComparison.OrdinalIgnoreCase)
+                    : !string.IsNullOrEmpty(prevIcon) && !string.Equals(prevIcon, ",0", StringComparison.OrdinalIgnoreCase);
+                bool changed = !existed || !SamePath(prevTarget, target) || iconChanged;
+                NotifyShellUpdated(path, changed);
             }
             finally { Marshal.FinalReleaseComObject(link); }
         }
@@ -95,11 +148,11 @@ namespace Auriga.Windows
             {
                 var file = (IPersistFile)link;
                 file.Load(path, 0);
-                if (!String.Equals(PathFrom(link), expectedTarget, StringComparison.OrdinalIgnoreCase)) return;
+                if (!SamePath(PathFrom(link), expectedTarget)) return;
                 if (String.Equals(IconFrom(link), icon + ",0", StringComparison.OrdinalIgnoreCase)) return;
                 link.SetIconLocation(icon, 0);
                 file.Save(path, true);
-                SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, path, IntPtr.Zero);
+                NotifyShellUpdated(path, true);
             }
             finally { Marshal.FinalReleaseComObject(link); }
         }
