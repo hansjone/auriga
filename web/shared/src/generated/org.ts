@@ -607,7 +607,8 @@ export interface components {
     GroupInput: {
       name: string;
       description?: string;
-      parentId?: components['schemas']['Uuid'];
+      /** @description PATCH 时省略保留原父组，显式 null 解除父组。 */
+      parentId?: components['schemas']['Uuid'] | null;
     };
     Group: {
       id: components['schemas']['Uuid'];
@@ -844,8 +845,8 @@ export interface components {
         'application/problem+json': components['schemas']['Problem'];
       };
     };
-    /** @description 资源不存在（common.not_found）。 */
-    NotFound: {
+    /** @description If-Match 不匹配（common.precondition_failed）。 */
+    PreconditionFailed: {
       headers: {
         [name: string]: unknown;
       };
@@ -853,8 +854,8 @@ export interface components {
         'application/problem+json': components['schemas']['Problem'];
       };
     };
-    /** @description If-Match 不匹配（common.precondition_failed）。 */
-    PreconditionFailed: {
+    /** @description 资源不存在（common.not_found）。 */
+    NotFound: {
       headers: {
         [name: string]: unknown;
       };
@@ -895,11 +896,11 @@ export interface components {
     AccountId: components['schemas']['Uuid'];
     GroupId: components['schemas']['Uuid'];
     RoleId: components['schemas']['Uuid'];
+    /** @description 资源的 ETag；不匹配返回 412。 */
+    IfMatch: string;
     Limit: number;
     /** @description 上一页响应里的 nextCursor。 */
     Cursor: string;
-    /** @description 资源的 ETag；不匹配返回 412。 */
-    IfMatch: string;
     IdempotencyKey: string;
   };
   requestBodies: never;
@@ -1029,6 +1030,7 @@ export interface operations {
       /** @description 当前租户 */
       200: {
         headers: {
+          ETag: components['headers']['ETag'];
           [name: string]: unknown;
         };
         content: {
@@ -1040,7 +1042,10 @@ export interface operations {
   updateTenant: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description 资源的 ETag；不匹配返回 412。 */
+        'If-Match'?: components['parameters']['IfMatch'];
+      };
       path?: never;
       cookie?: never;
     };
@@ -1063,6 +1068,7 @@ export interface operations {
           'application/json': components['schemas']['Tenant'];
         };
       };
+      412: components['responses']['PreconditionFailed'];
     };
   };
   listMembers: {

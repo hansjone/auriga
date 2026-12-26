@@ -1718,6 +1718,16 @@ onBeforeUnmount(() => {
             <p v-if="review">{{ t('reviewId') }}: {{ review.reviewId }}</p>
             <p>{{ t('packageId') }}: {{ selected.packageId }}</p>
             <p>{{ t('versionId') }}: {{ selected.id }}</p>
+            <RouterLink
+              v-if="phase === 'published' && can('audit.events.read')"
+              :to="{
+                path: '/audit',
+                query: { action: 'resource.version.publish', q: selected.id },
+              }"
+              >{{
+                locale === 'en' ? 'Publication audit' : '发布审计'
+              }}</RouterLink
+            >
             <p>{{ t('digest') }}: {{ selected.digest }}</p>
             <h3>{{ t('manifest') }}</h3>
             <pre>{{ JSON.stringify(selected.manifest, null, 2) }}</pre>

@@ -135,13 +135,14 @@ async function load(preserve = false) {
     Promise.all([relayApi.keys(ui.signal), relayApi.pools(ui.signal)]),
   );
   if (result) {
+    if (ui.can('org.members.read')) void members.load(ui.signal);
+    else members.names.value = new Map();
     keys.value = result[0].items;
     pools.value = result[1].items;
   }
 }
 onMounted(() => {
   void load();
-  void members.load(ui.signal);
 });
 function edit(row?: RelayKey) {
   if (!canPrepare()) return;
@@ -215,7 +216,9 @@ function ask() {
   if (!body) return;
   hide();
   const row = selected.value;
-  const message = t(row ? 'confirmSave' : 'confirmIssue', { name: body.name });
+  const message =
+    t(row ? 'confirmSave' : 'confirmIssue', { name: body.name }) +
+    (row && row.active !== body.active ? ' ' + t('revokeNote') : '');
   pending.value = row
     ? writeIntent.createAction(
         'ai.providers.write',
@@ -410,6 +413,18 @@ async function confirm() {
               </td>
               <td class="relay-row-actions">
                 <RouterLink
+                  v-if="ui.can('audit.events.read')"
+                  class="relay-link"
+                  :to="{
+                    path: '/audit',
+                    query: {
+                      q: row.source === 'member' ? row.accountId : row.id,
+                    },
+                  }"
+                  >{{ t('ledger.audit') }}</RouterLink
+                >
+                <RouterLink
+                  v-if="ui.can('ai.usage.admin')"
                   class="relay-link"
                   data-testid="key-usage"
                   :to="{ path: '/models/usage', query: { key: row.id } }"

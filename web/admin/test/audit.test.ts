@@ -1,3 +1,5 @@
+import { reactive } from 'vue';
+import { routeLocationKey } from 'vue-router';
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createAurigaI18n } from '@auriga/shared';
@@ -81,4 +83,37 @@ it('exports the applied filters and offers a CSV download', async () => {
   expect(click).toHaveBeenCalled();
   w.unmount();
   vi.unstubAllGlobals();
+});
+
+it('applies linked filters again on navigation and rejects malformed links', async () => {
+  vi.spyOn(adminApi, 'membership').mockResolvedValue({
+    permissions: ['audit.events.read'],
+  } as Awaited<ReturnType<typeof adminApi.membership>>);
+  const list = vi
+    .spyOn(auditApi, 'list')
+    .mockResolvedValue({ items: [row], nextCursor: 'next', total: 51 });
+  const route = reactive<{ query: Record<string, string> }>({
+    query: { action: 'resource.version.publish', q: 'v-1' },
+  });
+  const view = mount(AuditView, {
+    global: {
+      plugins: [createAurigaI18n('zh-CN')],
+      provide: { [routeLocationKey as symbol]: route },
+    },
+  });
+  await flushPromises();
+  expect(list.mock.calls[0]?.[0]).toMatchObject(route.query);
+  await view.get('[data-next]').trigger('click');
+  await flushPromises();
+  route.query = { q: 'pool2' };
+  await flushPromises();
+  expect(list.mock.calls.at(-1)).toEqual([
+    expect.objectContaining({ q: 'pool2', action: '' }),
+    undefined,
+  ]);
+  route.query = { q: 'x'.repeat(201) };
+  await flushPromises();
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(view.text()).not.toContain('alice');
+  view.unmount();
 });

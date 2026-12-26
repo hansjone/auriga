@@ -72,9 +72,9 @@ export const orgZh = {
   mapped: '身份源映射',
   mappedWarning: '此分组由身份源映射维护，本页仅查看。',
   parentLimit:
-    '当前接口不支持清除已有父组；请保留或选择另一个有效父组。父组变化会影响继承权限。',
+    '更换或解除父组不会改变成员已有的角色。分组操作的权限校验会随父组变化。',
   groupConfirm:
-    '确认保存分组「{name}」？父组设置可能改变继承权限，仍由服务端验证授权。',
+    '确认保存分组「{name}」？服务端会校验本组及祖先组的权限。成员不会自动获得上级分组的角色。',
   groupSaved: '分组已保存。',
   deleteGroup: '删除分组',
   deleteGroupConfirm:
@@ -96,7 +96,8 @@ export const orgZh = {
   alreadyJoined: '已加入',
   groupQueryHint: '搜索分组名称或路径',
   directGroupMembers: '仅包含所选分组的直接成员，不含子组。',
-  batchConfirm: '将所选 {count} 人加入「{group}」？他们将获得该组的有效权限。',
+  batchConfirm:
+    '将所选 {count} 人加入「{group}」？他们将获得直接绑定到该组的角色，不会自动获得上级分组的角色。',
   batchComplete: '已加入 {count} 人。',
   batchSummary: '已加入 {success} 人，{failed} 人未确认加入。',
   batchInterrupted: '已加入 {success} 人，其余操作已停止。请刷新分组核对成员。',
@@ -104,9 +105,9 @@ export const orgZh = {
   batchFailed: '未确认加入',
   memberReadRequired: '选择新成员需要成员查看权限。现有分组成员仍可查看。',
   addMemberConfirm:
-    '确认将「{name}」加入「{group}」？成员会获得该组的有效权限；超出操作者权限时服务端拒绝。',
+    '确认将「{name}」加入「{group}」？成员将获得直接绑定到该组的角色。服务端还会检查您是否拥有上级分组的权限。',
   removeMemberConfirm:
-    '确认将「{name}」移出「{group}」？该成员将失去通过此组获得的权限。',
+    '确认将「{name}」移出「{group}」？成员将失去此组提供的角色，其他途径授予的权限保持不变。',
   membershipSaved: '分组成员关系已保存，正在重新读取实际数据。',
   optionsFailed: '选项加载失败，请重试后再提交。',
   reloadOptions: '重新加载选项',
@@ -192,9 +193,9 @@ export const orgEn = {
   mappedWarning:
     'This group is maintained by an identity provider. This page is read-only.',
   parentLimit:
-    'The current API cannot clear an existing parent. Keep it or select another valid parent. Reparenting affects inherited permissions.',
+    'Changing or removing the parent changes which permissions are checked for group operations. Members keep their current roles.',
   groupConfirm:
-    'Save group “{name}”? Parent changes may affect inherited permissions. The server still validates authorization.',
+    'Save group “{name}”? The server checks permissions on this group and its ancestors. Members do not automatically receive ancestor roles.',
   groupSaved: 'Group saved.',
   deleteGroup: 'Delete group',
   deleteGroupConfirm:
@@ -219,7 +220,7 @@ export const orgEn = {
   directGroupMembers:
     'Only direct members of the selected groups are included. Subgroups are excluded.',
   batchConfirm:
-    'Add the selected members ({count}) to “{group}”? They will gain its effective permissions.',
+    'Add the selected members ({count}) to “{group}”? They receive roles bound directly to this group. Ancestor roles are not granted automatically.',
   batchComplete: 'Members added ({count}).',
   batchSummary: 'Added {success}. Unconfirmed additions: {failed}.',
   batchInterrupted:
@@ -229,9 +230,9 @@ export const orgEn = {
   memberReadRequired:
     'Selecting new members requires member read permission. Existing group members remain viewable.',
   addMemberConfirm:
-    'Add “{name}” to “{group}”? The member gains the group’s effective permissions; the server rejects grants exceeding your own.',
+    'Add “{name}” to “{group}”? The member receives roles bound directly to this group. The server also checks that you hold the permissions of its ancestors.',
   removeMemberConfirm:
-    'Remove “{name}” from “{group}”? The member loses permissions inherited through this group.',
+    'Remove “{name}” from “{group}”? The member loses roles granted through this group. Permissions from other sources remain in place.',
   membershipSaved: 'Membership saved. Reloading actual data.',
   optionsFailed: 'Options failed to load. Retry before submitting.',
   reloadOptions: 'Reload options',

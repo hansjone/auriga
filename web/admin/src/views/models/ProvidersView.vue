@@ -671,6 +671,12 @@ async function confirm() {
                 }}
               </td>
               <td class="relay-row-actions">
+                <RouterLink
+                  v-if="ui.can('audit.events.read')"
+                  class="relay-link"
+                  :to="{ path: '/audit', query: { q: row.id } }"
+                  >{{ t('ledger.audit') }}</RouterLink
+                >
                 <button
                   data-testid="import-provider"
                   :disabled="
@@ -944,7 +950,13 @@ async function confirm() {
                   t('unknown')
                 }}
               </td>
-              <td>
+              <td class="relay-row-actions">
+                <RouterLink
+                  v-if="ui.can('audit.events.read')"
+                  class="relay-link"
+                  :to="{ path: '/audit', query: { q: pool.id } }"
+                  >{{ t('ledger.audit') }}</RouterLink
+                >
                 <button
                   data-testid="edit-pool"
                   :disabled="

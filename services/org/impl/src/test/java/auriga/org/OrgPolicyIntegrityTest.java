@@ -111,7 +111,7 @@ class OrgPolicyIntegrityTest {
     assertError(
         "common.validation_failed", () -> put("workspace", OrgJson.MAPPER.readTree(raw), 1L));
     assertEquals(before, get("workspace"));
-    assertEquals(0, eventCount());
+    assertWorkspaceAudits(0);
   }
 
   @Test
@@ -123,7 +123,7 @@ class OrgPolicyIntegrityTest {
     assertEquals(value, get("workspace").path("value"));
     assertEquals(OrgJson.object(), put("workspace", OrgJson.object(), 2L).path("value"));
     assertEquals(3, get("workspace").path("version").asLong());
-    assertEquals(0, eventCount());
+    assertWorkspaceAudits(2);
   }
 
   @ParameterizedTest
@@ -142,7 +142,7 @@ class OrgPolicyIntegrityTest {
                   throw new IllegalStateException("rollback");
                 }));
     assertEquals(before, get(key));
-    assertEquals(0, eventCount());
+    assertWorkspaceAudits(0);
   }
 
   static Stream<Arguments> races() {
@@ -171,7 +171,11 @@ class OrgPolicyIntegrityTest {
     boolean secondCommitted = expected.equals("committed");
     assertEquals(secondCommitted ? 3 : 2, get(key).path("version").asLong());
     assertEquals(secondCommitted ? "second" : "first", marker(key, get(key).path("value")));
-    assertEquals(0, eventCount());
+    // The login race seeds workspace via put() before either concurrent writer runs.
+    // Its later sibling update is direct SQL and must not publish another audit.
+    int setupAudits = key.equals("login") ? 1 : 0;
+    int committedAudits = key.equals("workspace") ? (secondCommitted ? 2 : 1) : 0;
+    assertWorkspaceAudits(setupAudits + committedAudits);
   }
 
   @Test
@@ -297,6 +301,7 @@ class OrgPolicyIntegrityTest {
       throws Exception {
     String sibling = key.equals("login") ? "workspace" : "login";
     put(sibling, OrgJson.object("rollback", "before"), 1L);
+    assertWorkspaceAudits(sibling.equals("workspace") ? 1 : 0);
     var firstWritten = new CountDownLatch(1);
     var releaseFirst = new CountDownLatch(1);
     var secondStarted = new CountDownLatch(1);
@@ -417,14 +422,28 @@ class OrgPolicyIntegrityTest {
     return TenantContext.call(TENANT, () -> authorizedPut(key, value, etag));
   }
 
-  private static int eventCount() {
-    return store.tenant(
+  private static void assertWorkspaceAudits(int expected) {
+    store.tenant(
         TENANT,
-        () ->
-            store
-                .jdbc()
-                .queryForObject(
-                    "SELECT count(*) FROM outbox_event WHERE tenant_id=?", Integer.class, TENANT));
+        () -> {
+          var events =
+              store
+                  .jdbc()
+                  .queryForList(
+                      "SELECT event_type, envelope::jsonb->'data'->>'action' AS action,"
+                          + " envelope::jsonb->'data'->'target'->>'type' AS target_type,"
+                          + " envelope::jsonb->'data'->'target'->>'id' AS target_id"
+                          + " FROM outbox_event WHERE tenant_id=?",
+                      TENANT);
+          assertEquals(expected, events.size());
+          for (var event : events) {
+            assertEquals("audit.recorded", event.get("event_type"));
+            assertEquals("org.policy.update", event.get("action"));
+            assertEquals("workspace_policy", event.get("target_type"));
+            assertEquals(TENANT.toString(), event.get("target_id"));
+          }
+          return null;
+        });
   }
 
   private static void assertError(String code, Runnable work) {

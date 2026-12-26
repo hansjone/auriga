@@ -5,14 +5,23 @@ import {
   unknownUsage,
   useModelUsageI18n,
 } from './modelUsageState';
-import { formatDateTime, shortId } from './relayFormat';
+import { shortId } from './relayFormat';
 defineProps<{
   rows: Usage[];
   memberName?: (accountId: string) => string;
 }>();
 const { t } = useModelUsageI18n();
+function utcTime(value: string) {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime())
+    ? date.toISOString().slice(0, 19).replace('T', ' ')
+    : t('unknown');
+}
 const tokens = (row: Usage, value: number | null) =>
-  unknownUsage(row) || value === null || !Number.isSafeInteger(value)
+  unknownUsage(row) ||
+  value === null ||
+  !Number.isSafeInteger(value) ||
+  value < 0
     ? t('unknown')
     : value;
 </script>
@@ -27,7 +36,7 @@ const tokens = (row: Usage, value: number | null) =>
             v-for="label in [
               'time',
               'request',
-              'member',
+              'subject',
               'model',
               'outcome',
               'quality',
@@ -45,15 +54,15 @@ const tokens = (row: Usage, value: number | null) =>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="row in rows" :key="row.requestId">
-          <td :title="row.createdAt">{{ formatDateTime(row.createdAt) }}</td>
+        <tr v-for="row in rows" :key="row.accountId + row.requestId">
+          <td :title="row.createdAt">{{ utcTime(row.createdAt) }}</td>
           <td class="relay-mono" :title="row.requestId">
             {{ shortId(row.requestId) }}
           </td>
           <td :title="row.accountId">
             {{ memberName ? memberName(row.accountId) : row.accountId }}
           </td>
-          <td>{{ row.modelId }}</td>
+          <td>{{ row.modelId || t('unknown') }}</td>
           <td>
             {{ t(row.outcome === 'failed' ? 'failedState' : row.outcome) }}
           </td>
@@ -72,7 +81,13 @@ const tokens = (row: Usage, value: number | null) =>
             {{ formatMicros(row.frozenMicros) ?? t('unknown') }}
             {{ row.currency }}
           </td>
-          <td>{{ row.frozenTokens }}</td>
+          <td>
+            {{
+              Number.isSafeInteger(row.frozenTokens) && row.frozenTokens >= 0
+                ? row.frozenTokens
+                : t('unknown')
+            }}
+          </td>
         </tr>
       </tbody>
     </table>

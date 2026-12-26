@@ -98,7 +98,7 @@ class OrgCoreTest {
     store.tenant(
         TENANT,
         () -> {
-          svc.updateTenant(null, null, List.of("portal.example.com"));
+          svc.updateTenant(null, null, List.of("portal.example.com"), null);
           return null;
         });
     var hit = svc.resolveTenantByHost("portal.example.com");

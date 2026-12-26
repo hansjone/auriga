@@ -142,7 +142,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reject(w, e)
 			return
 		}
-		k, e := b.readKey(r.Context(), tenant, id, false)
+		k, e := b.readKey(r.Context(), tenant, id, nil)
 		if e != nil {
 			reject(w, e)
 			return
@@ -160,7 +160,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reject(w, e)
 			return
 		}
-		k, e := b.readKey(r.Context(), tenant, id, false)
+		k, e := b.readKey(r.Context(), tenant, id, nil)
 		if e != nil {
 			reject(w, e)
 			return
@@ -240,6 +240,25 @@ func (b *Backend) management(w http.ResponseWriter, r *http.Request, tenant stri
 		if err != nil {
 			return err
 		}
+	}
+	if r.URL.Path == "/api/usage" && r.Method == http.MethodGet {
+		q, err := urlQuery(r)
+		if err != nil || q["accountId"] != "" || q["keyId"] != "" {
+			return invalid
+		}
+		limit := 50
+		if q["limit"] != "" {
+			limit, err = strconv.Atoi(q["limit"])
+			if err != nil {
+				return invalid
+			}
+		}
+		out, err := b.ledger.ListTenantUsage(r.Context(), tenant, limit, q["cursor"])
+		if err != nil {
+			return err
+		}
+		respond(w, out)
+		return nil
 	}
 	if !list && parts[0] != "logs" && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
 		return invalid
@@ -501,7 +520,7 @@ func (b *Backend) chat(w http.ResponseWriter, r *http.Request, tenant string, ke
 			return
 		}
 	}
-	key, e = b.readKey(r.Context(), tenant, key.Id, true)
+	key, e = b.readKey(r.Context(), tenant, key.Id, &pool)
 	if e != nil {
 		reject(w, e)
 		return

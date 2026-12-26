@@ -20,7 +20,10 @@
 - `GetReservation(ctx, Ref)`：供可信监督器在重启/提交结果不明后读取持久状态与 CAS revision。
   读取 dispatching 不授予执行权；后续监督器须从耐久请求表发现待恢复请求，本包不运行扫描服务。
 - `ListUsage(ctx, tenant, owner, limit, cursor)`：按指定主人读取已终结用量，limit 1–200；
-  持久 `(recorded_at,request_id)` 升序游标绑定 tenant/owner，不承诺跨分页事务的全库快照。
+  持久 `(recorded_at,request_id)` 降序游标绑定 tenant/owner，不承诺跨分页事务的全库快照。
+- `ListTenantUsage(ctx, tenant, limit, cursor)`：仅限已验证的租户用量管理员，按
+  `(recorded_at,request_id,subject)` 降序查询租户内全部主体，含已撤销的密钥。
+  保留历史价格与未知值，游标仅适用于该租户用量列表。
 
 ### 内部恢复观察（不执行恢复）
 

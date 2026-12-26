@@ -1,3 +1,4 @@
+import { messages as usageLabels } from './modelUsageMessages';
 import { useI18n } from 'vue-i18n';
 const zh = {
   writeUncertain:
@@ -39,7 +40,7 @@ const zh = {
   credentialStatus: '密钥状态',
   keyModelsModeAll: '全部模型（含未来新增）',
   keyModelsModeSelected: '指定模型',
-  usageGuideEmpty: '选择成员或 API 密钥后查询用量。',
+  usageGuideEmpty: '选择范围和时间后点击查询。',
   usageAdvanced: '高级：手动输入 ID',
   time: '时间',
   tokens: 'Token',
@@ -239,8 +240,8 @@ const zh = {
   member: '成员',
   external: '对外',
   account: '成员 ID',
-  revoke: '吊销',
-  revokeNote: '吊销后此 Key 的新请求立即被拒绝。',
+  revoke: '停用',
+  revokeNote: '停用后将拒绝新请求。重新启用后，原密钥会恢复访问。',
   issued: 'Key 已签发，请立即安全保存',
   issuedNote: '仅在当前页面展示；关闭、刷新或离开页面后不再展示。',
   clearSecret: '关闭密钥展示',
@@ -261,7 +262,8 @@ const zh = {
   confirmSave: '确认保存「{name}」？新请求将采用该配置。',
   confirmSecret: '确认替换「{name}」的供应商密钥？',
   confirmIssue: '确认签发「{name}」，按填写的预算、限流与模型范围授权？',
-  confirmRevoke: '确认吊销「{name}」？已有持有者将无法再使用此 Key。',
+  confirmRevoke:
+    '确认停用「{name}」？停用后将拒绝新请求。重新启用后，原密钥会恢复访问。',
   readOnly: '当前权限仅允许查看',
   close: '关闭编辑',
   endpoint: 'API 接入',
@@ -347,7 +349,7 @@ const en: Record<keyof typeof zh, string> = {
   credentialStatus: 'Credential',
   keyModelsModeAll: 'All models (including future)',
   keyModelsModeSelected: 'Selected models',
-  usageGuideEmpty: 'Select a member or API key to query usage.',
+  usageGuideEmpty: 'Choose a scope and period, then run the query.',
   usageAdvanced: 'Advanced: enter an ID manually',
   time: 'Time',
   tokens: 'Tokens',
@@ -550,7 +552,7 @@ const en: Record<keyof typeof zh, string> = {
   member: 'Member',
   external: 'External',
   account: 'Account ID',
-  revoke: 'Revoke',
+  revoke: 'Disable',
   issued: 'Key issued. Save it securely now.',
   clearSecret: 'Hide issued key',
   keyId: 'Key ID',
@@ -600,13 +602,15 @@ const en: Record<keyof typeof zh, string> = {
   emptyRoutes: 'No upstream routes',
   emptyAurigaHint:
     'The default pool may stay unbound; calls fail until routes are added in admin.',
-  revokeNote: 'Revocation immediately blocks new requests using this key.',
+  revokeNote:
+    'Disabling blocks new requests. Re-enabling restores access with the original key.',
   issuedNote:
     'Shown in this page only. Closing, refreshing or leaving clears the secret.',
   confirmSave: 'Save “{name}”? New requests use the updated configuration.',
   confirmSecret: 'Replace the provider credential for “{name}”?',
   confirmIssue: 'Issue “{name}” with the selected budget, limits and models?',
-  confirmRevoke: 'Revoke “{name}”? Existing holders will lose access.',
+  confirmRevoke:
+    'Disable “{name}”? New requests will be blocked. Re-enabling restores access with the original key.',
   scope: 'Only calls through the platform relay are included.',
   budgetNote: 'Enter US dollars (precision 0.000001). Zero blocks calls.',
   routes: 'Pool providers',
@@ -639,4 +643,10 @@ const en: Record<keyof typeof zh, string> = {
   inactive: 'Disabled',
 };
 export const useRelayI18n = () =>
-  useI18n({ useScope: 'local', messages: { 'zh-CN': zh, en } });
+  useI18n({
+    useScope: 'local',
+    messages: {
+      'zh-CN': { ...zh, ledger: usageLabels['zh-CN'] },
+      en: { ...en, ledger: usageLabels.en },
+    },
+  });
