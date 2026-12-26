@@ -363,7 +363,7 @@ class OrgGroupHierarchyTest {
   }
 
   @Test
-  void adminCannotRemoveInheritedPermissionsOrStripCustomRole() {
+  void ancestorRolesRestrictManagementWithoutGrantingPrivilegesToChildMembers() {
     UUID admin = UuidV7.next();
     store.tenant(
         TENANT,
@@ -389,7 +389,11 @@ class OrgGroupHierarchyTest {
     asActor(
         owner,
         () -> {
-          svc.addGroupMember(child, owner);
+          svc.addGroupMember(child, admin);
+          assertFalse(
+              svc.getEffectivePermissions(admin).permissions().contains("org.tenant.write"));
+          assertTrue(
+              svc.checkGrant(admin, List.of(), child).exceeding().contains("org.tenant.write"));
           return null;
         });
     assertError(
@@ -398,7 +402,7 @@ class OrgGroupHierarchyTest {
             asActor(
                 admin,
                 () -> {
-                  svc.removeGroupMember(child, owner);
+                  svc.removeGroupMember(child, admin);
                   return null;
                 }));
     assertError(
@@ -426,7 +430,7 @@ class OrgGroupHierarchyTest {
     asActor(
         owner,
         () -> {
-          svc.removeGroupMember(child, owner);
+          svc.removeGroupMember(child, admin);
           svc.deleteGroup(child);
           svc.deleteRole(role);
           return null;
