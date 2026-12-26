@@ -182,6 +182,18 @@ function Get-DesktopUninstallLabel([string]$Name) {
   return ([char]0x5378 + [char]0x8f7d + ' ' + $Name)
 }
 
+function Get-DesktopLauncherTarget([string]$Root) {
+  $exe = Join-Path $Root 'bin\AurigaDesktop.exe'
+  if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+  return (Join-Path $Root 'bin\auriga-desktop.cmd')
+}
+
+function Test-DesktopLauncherTarget([string]$Target, [string]$Root) {
+  if (-not $Target -or -not $Root) { return $false }
+  return (Test-DesktopPath $Target (Join-Path $Root 'bin\AurigaDesktop.exe')) -or
+         (Test-DesktopPath $Target (Join-Path $Root 'bin\auriga-desktop.cmd'))
+}
+
 function Get-DesktopShortcutTarget([string]$Path) {
   $helper = Resolve-DesktopWinHelper
   if ($helper) {
@@ -231,7 +243,7 @@ function Save-DesktopShortcut([string]$Path, [string]$Target, [string]$Directory
   [Auriga.Windows.DesktopShortcut]::Save($Path, $Target, $Directory, $Description, $Icon)
 }
 
-function Find-DesktopShortcutPath([string]$Directory, [string]$Label, [string]$Target, [string]$Suffix) {
+function Find-DesktopShortcutPath([string]$Directory, [string]$Label, [string[]]$Targets, [string]$Suffix) {
   $available = $null
   foreach ($name in @("$Label.lnk", "$Label ($Suffix).lnk")) {
     $path = Join-Path $Directory $name
@@ -239,21 +251,26 @@ function Find-DesktopShortcutPath([string]$Directory, [string]$Label, [string]$T
       if (-not $available) { $available = $path }
       continue
     }
-    if ((Test-Path -LiteralPath $path -PathType Leaf) -and
-        (Test-DesktopPath (Get-DesktopShortcutTarget $path) $Target)) { return $path }
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+      $existingTarget = Get-DesktopShortcutTarget $path
+      foreach ($t in $Targets) {
+        if ($t -and (Test-DesktopPath $existingTarget $t)) { return $path }
+      }
+    }
   }
   if ($available) { return $available }
   throw "Desktop shortcut name already in use: $Label"
 }
 
 function Remove-DesktopOwnedShortcuts([string]$Root, [string[]]$Shortcuts) {
+  $launcherExe = Join-Path $Root 'bin\AurigaDesktop.exe'
   $launcher = Join-Path $Root 'bin\auriga-desktop.cmd'
   $uninstaller = Join-Path $Root 'bin\uninstall.cmd'
   foreach ($link in $Shortcuts) {
     if (-not $link -or -not $link.EndsWith('.lnk', [StringComparison]::OrdinalIgnoreCase) -or
         -not (Test-Path -LiteralPath $link -PathType Leaf)) { continue }
     $target = Get-DesktopShortcutTarget $link
-    if ((Test-DesktopPath $target $launcher) -or (Test-DesktopPath $target $uninstaller)) {
+    if ((Test-DesktopPath $target $launcherExe) -or (Test-DesktopPath $target $launcher) -or (Test-DesktopPath $target $uninstaller)) {
       Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
     }
   }

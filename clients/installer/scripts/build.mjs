@@ -41,7 +41,12 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { compileHelper, compileTray, makeExe } from './make-exe.mjs';
+import {
+  compileHelper,
+  compileLauncher,
+  compileTray,
+  makeExe,
+} from './make-exe.mjs';
 import {
   copyBrokerArtifact,
   verifyBrokerArtifact,
@@ -832,6 +837,12 @@ export async function build(args, expectedTools) {
     cpSync(
       resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
       join(payload, 'auriga', 'launcher', 'auriga.ico'),
+    );
+    // Stable native .exe shortcut target placed in bin\AurigaDesktop.exe on install/upgrade.
+    compileLauncher(
+      join(payload, 'auriga', 'launcher', 'AurigaDesktop.exe'),
+      resolve(installerDir, '../../assets/brand/auriga-dsh.ico'),
+      { version: desktopVersion },
     );
     // Tray app (Start menu entry, update/exit owner), built with the Windows C# compiler.
     compileTray(

@@ -1068,8 +1068,9 @@ sealed class TrayApp : ApplicationContext
         catch (Exception e) { Log("shell refresh failed: " + e.Message); }
     }
 
-    /// Installs upgraded in-app from versions without an uninstall shortcut get one next to the
-    /// recorded Start menu entry; it is added to shell.json so the uninstaller removes it.
+    /// Refreshes shortcut icons/targets on startup or after in-app updates: migrates legacy
+    /// .cmd shortcuts to bin\AurigaDesktop.exe (so Windows exposes Uninstall / Pin to taskbar
+    /// directly on the Start menu entry) and removes legacy standalone uninstall shortcuts.
     void EnsureShortcuts(string ico)
     {
         string file = Path.Combine(root, "shell.json");
@@ -1084,34 +1085,66 @@ sealed class TrayApp : ApplicationContext
             foreach (object item in (System.Collections.IEnumerable)raw)
                 if (item != null) links.Add(Convert.ToString(item));
         }
-        string launcher = Path.Combine(root, "bin", "auriga-desktop.cmd");
+        string launcherExe = Path.Combine(root, "bin", "AurigaDesktop.exe");
+        string legacyLauncher = Path.Combine(root, "bin", "auriga-desktop.cmd");
+        string desiredLauncher = File.Exists(launcherExe) ? launcherExe : legacyLauncher;
         string cmd = Path.Combine(root, "bin", "uninstall.cmd");
         string start = null;
+        var kept = new List<string>();
+        bool shellChanged = false;
         foreach (string link in links)
         {
-            if (!File.Exists(link) || !link.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+            if (string.IsNullOrEmpty(link) || !link.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            {
+                kept.Add(link);
+                continue;
+            }
+            if (!File.Exists(link))
+            {
+                kept.Add(link);
+                continue;
+            }
             try
             {
                 string target = DesktopShortcut.GetTarget(link);
-                if (Desktop.SamePath(target, launcher))
+                if (Desktop.SamePath(target, launcherExe) || Desktop.SamePath(target, legacyLauncher))
                 {
                     if (start == null) start = link;
-                    if (File.Exists(ico)) DesktopShortcut.SetIcon(link, launcher, ico);
+                    if (!Desktop.SamePath(target, desiredLauncher))
+                        DesktopShortcut.Save(link, desiredLauncher, root, Desktop.Brand, ico);
+                    else if (File.Exists(ico))
+                        DesktopShortcut.SetIcon(link, desiredLauncher, ico);
+                    kept.Add(link);
                 }
-                else if (Desktop.SamePath(target, cmd) && File.Exists(ico))
-                    DesktopShortcut.SetIcon(link, cmd, ico);
+                else if (Desktop.SamePath(target, cmd))
+                {
+                    try { File.Delete(link); }
+                    catch (Exception e) { Log("legacy uninstall shortcut removal failed: " + e.Message); }
+                    shellChanged = true;
+                }
+                else
+                {
+                    kept.Add(link);
+                }
             }
-            catch (Exception e) { Log("shortcut icon refresh failed: " + e.Message); }
+            catch (Exception e)
+            {
+                Log("shortcut icon refresh failed: " + e.Message);
+                kept.Add(link);
+            }
         }
-        if (start == null) return;
-        string uninstall = Path.Combine(Path.GetDirectoryName(start), DesktopShortcut.UninstallLabel(Path.GetFileName(start)));
-        if (!File.Exists(cmd)) return;
-        if (links.Exists(l => l.Equals(uninstall, StringComparison.OrdinalIgnoreCase)) && File.Exists(uninstall)) return;
-        if (File.Exists(uninstall) && !Desktop.SamePath(DesktopShortcut.GetTarget(uninstall), cmd))
-            return;
-        DesktopShortcut.Save(uninstall, cmd, Desktop.NativeSystemDirectory(false), DesktopShortcut.UninstallLabel(Desktop.Brand), ico);
-        if (!links.Exists(l => l.Equals(uninstall, StringComparison.OrdinalIgnoreCase))) links.Add(uninstall);
-        shell["shortcuts"] = links.ToArray();
+        if (start != null)
+        {
+            try
+            {
+                string legacyUninstall = Path.Combine(Path.GetDirectoryName(start), DesktopShortcut.UninstallLabel(Path.GetFileName(start)));
+                if (File.Exists(legacyUninstall) && Desktop.SamePath(DesktopShortcut.GetTarget(legacyUninstall), cmd))
+                    File.Delete(legacyUninstall);
+            }
+            catch (Exception e) { Log("legacy uninstall shortcut cleanup failed: " + e.Message); }
+        }
+        if (!shellChanged) return;
+        shell["shortcuts"] = kept.ToArray();
         File.WriteAllText(file + ".tmp", Desktop.Json.Serialize(shell), new UTF8Encoding(false));
         File.Copy(file + ".tmp", file, true);
         File.Delete(file + ".tmp");

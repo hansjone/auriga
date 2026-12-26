@@ -171,6 +171,41 @@ export function compileTray(output, icon, options = {}) {
   );
 }
 
+/** Native Win32 launcher placed in bin\AurigaDesktop.exe: stable .exe shortcut target with embedded icon. */
+export function compileLauncher(output, icon, options = {}) {
+  if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);
+  mkdirSync(dirname(output), { recursive: true });
+  return withAssemblyInfo(
+    {
+      title: 'Auriga DSH',
+      description: 'Auriga DSH',
+      version: options.version,
+    },
+    (assemblyInfo) => {
+      const result = spawnSync(
+        CSC,
+        [
+          '/nologo',
+          '/codepage:65001',
+          '/target:winexe',
+          '/platform:x86',
+          '/optimize+',
+          '/debug-',
+          `/win32manifest:${join(here, '../windows/tray/app.manifest')}`,
+          ...(icon ? [`/win32icon:${icon}`] : []),
+          `/out:${output}`,
+          assemblyInfo,
+          join(here, '..', 'windows', 'tray', 'Launcher.cs'),
+        ],
+        { encoding: 'utf8' },
+      );
+      if (result.status !== 0)
+        throw new Error(`csc failed: ${result.stdout}${result.stderr}`);
+      return output;
+    },
+  );
+}
+
 /** Native Win32 helper (windows/helper/WinHelper.cs): fast NTFS/process/ACL ops without PowerShell cold starts. */
 export function compileHelper(output, { x86 = false, version } = {}) {
   if (!existsSync(CSC)) throw new Error(`C# compiler not found: ${CSC}`);

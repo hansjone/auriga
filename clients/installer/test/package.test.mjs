@@ -214,6 +214,7 @@ test(
       'auriga/runtime/core.mjs',
       'auriga/runtime/desktop-core-policy.mjs',
       'auriga/runtime/cli.mjs',
+      'auriga/launcher/AurigaDesktop.exe',
       'auriga/launcher/auriga-desktop.cmd',
       'auriga/launcher/uninstall.ps1',
       'upstream/app/package-lock.json',

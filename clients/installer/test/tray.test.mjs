@@ -15,6 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   compileHelper,
+  compileLauncher,
   compileStub,
   compileTray,
   normalizeAssemblyVersion,
@@ -235,8 +236,10 @@ test(
     );
     copyFileSync(icon, oldIcon);
     const target = join(bin, 'auriga-desktop.cmd');
+    const targetExe = join(bin, 'AurigaDesktop.exe');
     const uninstall = join(bin, 'uninstall.cmd');
     writeFileSync(target, '@echo off');
+    compileLauncher(targetExe, icon);
     writeFileSync(uninstall, '@echo off');
     const start = join(base, 'start');
     const desktop = join(base, 'desktop');
@@ -344,7 +347,19 @@ if (command === 'status') {
     assert.match(launchLine, /--stdin-control -- --no-open --port 12721/);
     const launcherPid = Number(launchLine.split(' ')[1]);
     await until(() => {
-      const locations = shortcuts.map((path) => {
+      if (existsSync(shortcuts[2])) return false;
+      const appLinks = shortcuts.slice(0, 2);
+      const targetsMigrated = appLinks.every((path) => {
+        const checked = runHelper(['shortcut-get', path]);
+        assert.equal(
+          checked.status,
+          0,
+          checked.stderr || String(checked.error),
+        );
+        return checked.stdout.trim() === targetExe;
+      });
+      if (!targetsMigrated) return false;
+      const appIcons = appLinks.map((path) => {
         const checked = runHelper(['shortcut-get-icon', path]);
         assert.equal(
           checked.status,
@@ -353,22 +368,41 @@ if (command === 'status') {
         );
         return checked.stdout.trim();
       });
+      const foreignIcon = runHelper(['shortcut-get-icon', shortcuts[3]]);
       assert.equal(
-        locations[3],
+        foreignIcon.status,
+        0,
+        foreignIcon.stderr || String(foreignIcon.error),
+      );
+      assert.equal(
+        foreignIcon.stdout.trim(),
         `${oldIcon},0`,
         'foreign shortcut must remain untouched',
       );
-      return locations
-        .slice(0, 3)
-        .every((location) => location === `${newIcon},0`);
+      return appIcons.every((location) => location === `${newIcon},0`);
     });
+    const refreshedShell = JSON.parse(
+      readFileSync(join(root, 'shell.json'), 'utf8'),
+    );
+    assert.equal(
+      refreshedShell.shortcuts.some((s) => s.includes('卸载 Auriga DSH')),
+      false,
+      'legacy standalone uninstall shortcut must be removed from shell.json',
+    );
     assert.deepEqual(readFileSync(newIcon), readFileSync(icon));
     // Startup opens DSH directly and never requests the loopback login page.
     await delay(500);
     assert.doesNotMatch(journalText(), /command login/);
-    // A second start reopens DSH without asking the launcher for browser login.
-    const second = spawnSync(tray, [], { timeout: 20000, env });
+    // A second start via bin\AurigaDesktop.exe forwards to the versioned tray and reopens DSH.
+    const second = spawnSync(targetExe, [], { timeout: 20000, env });
     assert.equal(second.status, 0);
+    await until(
+      () =>
+        existsSync(opened) &&
+        readFileSync(opened, 'utf8').trim().split(/\r?\n/).filter(Boolean)
+          .length >= 2,
+      10000,
+    );
     assert.doesNotMatch(journalText(), /command login/);
     assert.equal(
       journalText()
@@ -410,12 +444,18 @@ test(
     const base = tempBase(t);
     const stub = join(base, 'stub.exe');
     const tray = join(base, 'AurigaDesktop.exe');
+    const launcherExe = join(base, 'bin', 'AurigaDesktop.exe');
     const helper = join(base, 'auriga-win-helper.exe');
     compileStub(stub, icon, { version: '0.2.7-beta.1' });
     compileTray(tray, icon, { version: '0.2.7-beta.1' });
+    compileLauncher(launcherExe, icon, { version: '0.2.7-beta.1' });
     compileHelper(helper, { version: '0.2.7-beta.1' });
+    const launcherBytes = readFileSync(launcherExe);
+    const launcherPeOffset = launcherBytes.readUInt32LE(0x3c);
+    assert.equal(launcherBytes.readUInt16LE(launcherPeOffset + 0x5c), 2);
+    assert.match(launcherBytes.toString('utf8'), /level="asInvoker"/);
 
-    // Verify PE FileVersionInfo metadata on all three compiled EXEs.
+    // Verify PE FileVersionInfo metadata on all four compiled EXEs.
     const shell = join(
       process.env.SystemRoot ?? 'C:\\Windows',
       'SysWOW64',
@@ -431,7 +471,7 @@ test(
         '-Command',
         `
         $ErrorActionPreference = 'Stop'
-        $items = @($env:AURIGA_STUB, $env:AURIGA_TRAY, $env:AURIGA_HELPER) | ForEach-Object {
+        $items = @($env:AURIGA_STUB, $env:AURIGA_TRAY, $env:AURIGA_LAUNCHER, $env:AURIGA_HELPER) | ForEach-Object {
           $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($_)
           @{
             file = [IO.Path]::GetFileName($_)
@@ -450,6 +490,7 @@ test(
           ...process.env,
           AURIGA_STUB: stub,
           AURIGA_TRAY: tray,
+          AURIGA_LAUNCHER: launcherExe,
           AURIGA_HELPER: helper,
         },
         encoding: 'utf8',
@@ -463,7 +504,7 @@ test(
       metaProbe.error?.message ?? metaProbe.stderr,
     );
     const meta = JSON.parse(metaProbe.stdout);
-    assert.equal(meta.length, 3);
+    assert.equal(meta.length, 4);
     for (const item of meta) {
       assert.equal(item.product, 'Auriga DSH');
       assert.equal(item.company, 'Auriga');
