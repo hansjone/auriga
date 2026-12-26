@@ -1,4 +1,6 @@
+import { egressZh, egressEn } from './egressMessages';
 export const securityZh = {
+  ...egressZh,
   securityEntries: '访问地址',
   securityEgress: '出网策略',
   securityConfigured: '部署配置（只读）',
@@ -58,13 +60,10 @@ export const securityZh = {
   securityLegacy: '旧策略已兼容：不支持项已忽略，保存可确认当前规则。',
   securityReportInvalid:
     '节点回报不一致或策略版本落后，下发记录已保留；请核对出口状态。',
-  securityExitUnobserved: '由中转站与容器运行配置决定，尚未接入出口观测',
   securityNode: '出口节点',
   securityReportedAt: '节点回报时间',
   securityEmptyAllow:
     '开放模式按拒绝项收紧；白名单模式只允许列表内目标，空列表将拒绝全部。仅受影响的连接会断开。',
-  securityExit: '中转默认上游出口',
-  securityDirect: '直连（单提供商代理以中转站配置为准；不受实例出网策略管理）',
   securityConfirm:
     '保存并下发出网策略？此操作需要近期身份验证；仅新策略拒绝的现有连接会断开。',
   securityUnsupported: '当前策略包含此编辑器不支持的字段或分类，暂不可编辑。',
@@ -73,6 +72,7 @@ export const securityZh = {
     '仅支持小写域名，可用 *.example.com；不接受地址、URL、端口或内部域名。',
 };
 export const securityEn: typeof securityZh = {
+  ...egressEn,
   securityEntries: 'Access addresses',
   securityEgress: 'Egress policy',
   securityConfigured: 'Installation configuration (read only)',
@@ -133,15 +133,10 @@ export const securityEn: typeof securityZh = {
     'Legacy policy adjusted: unsupported items were omitted. Save to confirm the current rules.',
   securityReportInvalid:
     'The node report is inconsistent or the policy version is behind. The delivery record was retained; check the exit status.',
-  securityExitUnobserved:
-    'Determined by relay and container configuration; upstream exit observation is unavailable',
   securityNode: 'Exit node',
   securityReportedAt: 'Node report time',
   securityEmptyAllow:
     'Open mode applies deny rules. Allowlist mode permits only listed domains; an empty list denies all. Only affected tunnels are closed.',
-  securityExit: 'Default relay upstream exit',
-  securityDirect:
-    'Direct (per-provider proxies follow relay configuration; instance egress policy does not apply)',
   securityConfirm:
     'Save and distribute egress policy? Recent identity verification is required. Only existing tunnels denied by the new policy will close.',
   securityUnsupported:

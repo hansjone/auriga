@@ -25,6 +25,8 @@ public final class OrgEgressDistribution {
   private final String node;
   private final Path policies;
   private final Path reports;
+  // Transient health of this process's publisher; retry on the next reconciliation.
+  private volatile long failedPublication;
 
   public OrgEgressDistribution(
       OrgService org, Clock clock, UUID tenant, String node, Path policies, Path reports) {
@@ -84,7 +86,13 @@ public final class OrgEgressDistribution {
                   }
                   // Publish before committing the delivery marker. Crash recovery rewrites the same
                   // bytes.
-                  writeSnapshot(snapshot);
+                  try {
+                    writeSnapshot(snapshot);
+                    failedPublication = 0;
+                  } catch (UncheckedIOException error) {
+                    failedPublication = version;
+                    throw error;
+                  }
                   store
                       .jdbc()
                       .update(
@@ -214,6 +222,17 @@ public final class OrgEgressDistribution {
   public ObjectNode status() {
     if (tenant == null || !tenant.equals(org.store().tenantId()))
       throw new AurigaException(CommonErrors.UNAVAILABLE);
+    var status = statusSnapshot();
+    var digest = status.get("digest");
+    status.remove("digest");
+    if (digest != null && "effective".equals(status.path("phase").asString())) {
+      EgressTunnelObservation.append(
+          status, reports.resolve("report.json.exit"), tenant, digest.asString());
+    }
+    return status;
+  }
+
+  private ObjectNode statusSnapshot() {
     return org.store()
         .tx(
             () -> {
@@ -250,37 +269,40 @@ public final class OrgEgressDistribution {
                   org.store()
                       .jdbc()
                       .queryForList(
-                          "SELECT version,result,applied_version,reported_at FROM egress_policy_report WHERE tenant_id=? AND node_id=? ORDER BY version DESC LIMIT 1",
+                          "SELECT version,result,applied_version,reported_at,digest FROM egress_policy_report WHERE tenant_id=? AND node_id=? ORDER BY version DESC LIMIT 1",
                           tenant,
                           node);
               if (!rows.isEmpty()) {
                 var row = rows.getFirst();
                 Instant at = ((Timestamp) row.get("reported_at")).toInstant();
+                out.put("digest", row.get("digest").toString());
+                out.put("reportVersion", row.get("version").toString());
                 out.put("appliedVersion", row.get("applied_version").toString());
                 out.put("reportedAt", at.toString());
                 out.put("result", row.get("result").toString());
                 if (((Number) row.get("version")).longValue() == saved) {
                   out.put(
                       "phase",
-                      row.get("result").equals("failed")
-                          ? "failed"
-                          : Duration.between(at, clock.instant()).compareTo(Duration.ofSeconds(90))
-                                  > 0
-                              ? "stale"
-                              : "effective");
+                      Duration.between(at, clock.instant()).compareTo(Duration.ofSeconds(90)) > 0
+                          ? "stale"
+                          : row.get("result").equals("failed") ? "failed" : "effective");
                 }
               }
               if (!delivery.isEmpty()) {
                 var row = delivery.getFirst();
-                if (row.get("report_error") != null
-                    || ((Number) row.get("version")).longValue() > saved) {
+                long published = ((Number) row.get("version")).longValue();
+                if ((published == saved && row.get("report_error") != null) || published > saved) {
                   out.put("phase", "failed");
                   out.put(
                       "reportError",
-                      row.get("report_error") != null
-                          ? row.get("report_error").toString()
-                          : "policy_version_regression");
+                      published > saved
+                          ? "policy_version_regression"
+                          : row.get("report_error").toString());
                 }
+              }
+              if (failedPublication == saved) {
+                out.put("publicationFailed", true);
+                out.put("phase", "failed");
               }
               return out;
             });

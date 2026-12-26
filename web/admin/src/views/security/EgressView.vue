@@ -35,6 +35,33 @@ const loading = ref(false),
 const pending = shallowRef<EgressValue>();
 const mode = ref<'open' | 'allowlist'>('open');
 const status = shallowRef<EgressStatus>();
+const changed = computed(
+  () =>
+    status.value &&
+    policy.value &&
+    status.value.savedVersion !== String(policy.value.version),
+);
+const tunnel = computed(() => {
+  const s = status.value;
+  if (
+    !s ||
+    changed.value ||
+    s.phase !== 'effective' ||
+    s.reportVersion !== s.savedVersion ||
+    s.appliedVersion !== s.savedVersion ||
+    s.distributedVersion !== s.savedVersion ||
+    s.reportError ||
+    s.publicationFailed ||
+    s.result !== 'applied'
+  )
+    return;
+  return s.lastTunnel;
+});
+const scopeLabels = {
+  private: 'exitScopePrivate',
+  global: 'exitScopeGlobal',
+  other: 'exitScopeOther',
+} as const;
 const phase = computed(() => {
   const keys = {
     unconfigured: 'securityUnconfigured',
@@ -57,10 +84,14 @@ const confirmation = computed(() => {
   return t('securityConfirm');
 });
 let alive = true;
+let timer: ReturnType<typeof globalThis.setInterval> | undefined;
+let sequence = 0;
+let reading = false;
 const abort = new globalThis.AbortController();
 onBeforeUnmount(() => {
   alive = false;
   abort.abort();
+  globalThis.clearInterval(timer);
 });
 const canWrite = computed(() =>
   permissions.value.includes('org.policies.write'),
@@ -71,6 +102,7 @@ const locked = computed(
     busy.value ||
     !!pending.value ||
     uncertain.value ||
+    changed.value ||
     unsupported.value ||
     !canWrite.value ||
     !policyEtag(etag.value) ||
@@ -78,6 +110,8 @@ const locked = computed(
 );
 async function load() {
   if (loading.value || busy.value) return;
+  sequence++;
+  reading = false;
   pending.value = undefined;
   policy.value = undefined;
   status.value = undefined;
@@ -129,23 +163,7 @@ async function load() {
       ? value.denyDomains.join('\n')
       : '';
     uncertain.value = false;
-    try {
-      const observation = await securityApi.status();
-      if (alive) status.value = observation;
-    } catch (failure) {
-      if (alive) {
-        status.value = undefined;
-        if (
-          isApiError(failure) &&
-          (failure.status === 401 || failure.status === 403)
-        ) {
-          policy.value = undefined;
-          permissions.value = [];
-          etag.value = null;
-          error.value = t('forbidden');
-        }
-      }
-    }
+    await refreshStatus();
   } catch (failure) {
     if (alive) {
       policy.value = undefined;
@@ -158,6 +176,38 @@ async function load() {
     }
   } finally {
     if (alive) loading.value = false;
+  }
+}
+async function refreshStatus() {
+  const current = policy.value;
+  if (!current || reading) return;
+  const id = ++sequence;
+  reading = true;
+  try {
+    const observation = await securityApi.status();
+    if (alive && id === sequence && policy.value === current) {
+      status.value = observation;
+      if (changed.value) {
+        uncertain.value = true;
+        pending.value = undefined;
+      }
+    }
+  } catch (failure) {
+    if (alive && id === sequence && policy.value === current) {
+      status.value = undefined;
+      if (
+        isApiError(failure) &&
+        (failure.status === 401 || failure.status === 403)
+      ) {
+        policy.value = undefined;
+        permissions.value = [];
+        pending.value = undefined;
+        etag.value = null;
+        error.value = t('forbidden');
+      }
+    }
+  } finally {
+    if (id === sequence) reading = false;
   }
 }
 function confirm(restore = false) {
@@ -227,7 +277,12 @@ async function save() {
     }
   }
 }
-onMounted(load);
+onMounted(() => {
+  void load();
+  timer = globalThis.setInterval(() => {
+    if (!loading.value && !busy.value) void refreshStatus();
+  }, 30000);
+});
 </script>
 <template>
   <section class="management">
@@ -252,9 +307,27 @@ onMounted(load);
         <dd data-testid="egress-phase">{{ phase }}</dd>
         <dt>{{ t('securityNode') }}</dt>
         <dd>{{ status?.nodeId ?? t('unknown') }}</dd>
+        <dt>{{ t('exitReportVersion') }}</dt>
+        <dd>{{ status?.reportVersion ?? t('unknown') }}</dd>
         <dt>{{ t('securityReportedAt') }}</dt>
         <dd>{{ status?.reportedAt ?? t('unknown') }}</dd>
       </dl>
+      <p v-if="changed" role="alert">{{ t('exitPolicyChanged') }}</p>
+      <p v-if="status?.phase === 'distributed'" role="status">
+        {{ t('exitWait') }}
+      </p>
+      <p v-if="status?.publicationFailed" role="alert">
+        {{ t('exitPublishFailed') }}
+      </p>
+      <p
+        v-if="
+          status?.result === 'failed' &&
+          status.reportVersion === status.savedVersion
+        "
+        role="alert"
+      >
+        {{ t('exitApplyFailed') }}
+      </p>
       <p class="muted">{{ t('securityEmptyAllow') }}</p>
       <p v-if="status?.legacyAdjusted" role="alert">
         {{ t('securityLegacy') }}
@@ -265,9 +338,22 @@ onMounted(load);
       <dl>
         <dt>{{ t('securityRelay') }}</dt>
         <dd>{{ status?.relayPublicUrl ?? t('unknown') }}</dd>
-        <dt>{{ t('securityExit') }}</dt>
-        <dd>{{ t('securityExitUnobserved') }}</dd>
+        <dt>{{ t('exitProbe') }}</dt>
+        <dd data-testid="exit-observation">
+          <template v-if="tunnel"
+            >{{ tunnel.family === 'ipv4' ? 'IPv4' : 'IPv6' }} ·
+            {{ t(scopeLabels[tunnel.scope]) }}</template
+          >
+          <template v-else>{{ t('exitNoSample') }}</template>
+        </dd>
+        <template v-if="tunnel">
+          <dt>{{ t('exitTime') }}</dt>
+          <dd>{{ tunnel.observedAt }}</dd>
+          <dt>{{ t('exitCount') }}</dt>
+          <dd>{{ tunnel.tunnels }}</dd>
+        </template>
       </dl>
+      <p class="muted">{{ t('exitBoundary') }}</p>
       <p v-if="unsupported" role="alert">{{ t('securityUnsupported') }}</p>
       <p v-if="!canWrite">{{ t('readonly') }}</p>
       <ElForm

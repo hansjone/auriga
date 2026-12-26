@@ -72,6 +72,12 @@ class OrgEgressDistributionTest {
         new OrgEgressDistribution(
             svc, Clock.systemUTC(), TENANT, "egress-primary", policies, reports);
     assertEquals("saved", TenantContext.call(TENANT, channel::status).path("phase").asString());
+    java.nio.file.Files.delete(policies);
+    assertThrows(java.io.UncheckedIOException.class, channel::reconcile);
+    var failed = TenantContext.call(TENANT, channel::status);
+    assertEquals("failed", failed.path("phase").asString());
+    assertTrue(failed.path("publicationFailed").asBoolean());
+    java.nio.file.Files.createDirectory(policies);
     channel.reconcile();
     assertEquals(
         "distributed", TenantContext.call(TENANT, channel::status).path("phase").asString());
@@ -101,6 +107,19 @@ class OrgEgressDistributionTest {
     java.nio.file.Files.writeString(reports.resolve("report.json"), report.toString());
     channel.reconcile();
     assertEquals("effective", TenantContext.call(TENANT, channel::status).path("phase").asString());
+    var sample = report.deepCopy();
+    sample.remove("result");
+    sample.remove("appliedVersion");
+    sample.put(
+        "reportedAt", TenantContext.call(TENANT, channel::status).path("reportedAt").asString());
+    sample.put("observedAt", sample.path("reportedAt").asString());
+    sample.put("scope", "private");
+    sample.put("family", "ipv4");
+    sample.put("tunnels", 4);
+    java.nio.file.Files.writeString(reports.resolve("report.json.exit"), sample.toString());
+    var observed = TenantContext.call(TENANT, channel::status);
+    assertEquals("4", observed.path("lastTunnel").path("tunnels").asString());
+    assertFalse(observed.has("digest"));
     var restarted =
         new OrgEgressDistribution(
             svc, Clock.systemUTC(), TENANT, "egress-primary", policies, reports);
@@ -146,6 +165,9 @@ class OrgEgressDistributionTest {
     restarted.reconcile();
     assertEquals(
         "effective", TenantContext.call(TENANT, restarted::status).path("phase").asString());
+    var next = TenantContext.call(TENANT, restarted::status);
+    assertFalse(next.has("lastTunnel"));
+    assertEquals("2", next.path("reportVersion").asString());
     var later =
         new OrgEgressDistribution(
             svc,
