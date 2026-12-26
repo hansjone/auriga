@@ -3,6 +3,8 @@ import type { adminApi } from './api';
 import { manageAgentsPermission, navigation } from './navigation';
 
 type Membership = Awaited<ReturnType<typeof adminApi.membership>>;
+export const refreshAccessKey: InjectionKey<() => Promise<Membership>> =
+  Symbol('refreshAdminAccess');
 export type Entry = (path: string) => string | undefined;
 export const adminEntryKey: InjectionKey<Readonly<Ref<Entry>>> =
   Symbol('adminEntry');

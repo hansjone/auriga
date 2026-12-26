@@ -11,6 +11,8 @@ import {
   runtimeRows,
   type OverviewData,
 } from '../admin/overview/loadOverview';
+import { refreshAccessKey } from '../admin/adminEntry';
+import { adminApi } from '../admin/api';
 import { agentAccessKey, iconPaths } from '../admin/navigation';
 import '../admin/overview/overview.css';
 
@@ -189,6 +191,7 @@ function runtimeTitle(key: string) {
   return t(key);
 }
 
+const refreshAccess = inject(refreshAccessKey, () => adminApi.membership());
 const agentAccess = inject(agentAccessKey, undefined);
 const rows = computed(() => {
   const active = runtimeRows(data.value);
@@ -229,7 +232,9 @@ async function reload() {
   notice.value = '';
   data.value = emptyOverview();
   try {
-    const next = await loadOverview(controller.signal);
+    const { permissions } = await refreshAccess();
+    if (current !== version) return;
+    const next = await loadOverview(controller.signal, permissions);
     if (current !== version) return;
     data.value = next;
     notice.value = next.partialFailures > 0 ? t('partialFail') : '';
@@ -297,8 +302,13 @@ onBeforeUnmount(() => {
       <span>{{ notice }}</span>
     </p>
 
+    <p v-if="!loading && !data.updatedAt" role="alert">{{ notice }}</p>
     <p v-if="noMetrics" role="status">{{ t('noMetrics') }}</p>
-    <div class="overview-metrics" data-testid="overview-metrics">
+    <div
+      v-if="data.updatedAt"
+      class="overview-metrics"
+      data-testid="overview-metrics"
+    >
       <MetricCard
         v-if="data.members.state !== 'idle'"
         data-summary="members"
@@ -342,7 +352,7 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <div class="overview-split">
+    <div v-if="data.updatedAt" class="overview-split">
       <DashboardSection v-if="rows.length" :title="t('runtime')">
         <ul class="overview-rows">
           <li v-for="row in rows" :key="row.key">
@@ -471,7 +481,7 @@ onBeforeUnmount(() => {
       </DashboardSection>
     </div>
 
-    <div class="overview-split">
+    <div v-if="data.updatedAt" class="overview-split">
       <DashboardSection
         v-if="data.usage.state !== 'idle'"
         :title="t('usage')"
@@ -635,7 +645,7 @@ onBeforeUnmount(() => {
     </div>
 
     <DashboardSection
-      v-if="data.audit.state !== 'idle'"
+      v-if="data.updatedAt && data.audit.state !== 'idle'"
       :title="t('audit')"
       :action-label="canOpenAudit ? t('auditAll') : undefined"
       :action-to="canOpenAudit ? '/audit' : undefined"

@@ -1,6 +1,6 @@
 import { isApiError, type Member } from '@auriga/shared';
 import { orgApi } from '../../api';
-import { adminApi } from '../api';
+
 import { auditApi, type AuditEvent } from '../auditApi';
 import { devicesApi, type AdminDevice } from '../devicesApi';
 import { installApi, installPermission } from '../resourceInstallApi';
@@ -176,22 +176,20 @@ async function snapshot<T>(read: () => Promise<T>): Promise<MetricSnapshot<T>> {
   }
 }
 
-type Permissions = MetricSnapshot<string[]>;
+type Permissions = readonly string[];
 
 async function authorized<T>(
-  permissions: Promise<Permissions>,
+  permissions: Permissions,
   key: string,
   read: () => Promise<T>,
 ): Promise<MetricSnapshot<T>> {
-  const access = await permissions;
-  if (!access.data) return { state: 'error', error: access.error };
-  if (!access.data.includes(key)) return { state: 'idle' };
+  if (!permissions.includes(key)) return { state: 'idle' };
   return snapshot(read);
 }
 
 async function loadCatalog(
   kind: 'plugin' | 'skill',
-  permissions: Promise<Permissions>,
+  permissions: Permissions,
   signal: AbortSignal,
 ) {
   const [packages, reviews, releases] = await Promise.all([
@@ -280,15 +278,11 @@ async function loadUsage(signal: AbortSignal): Promise<UsageSnapshot> {
 
 async function loadAudit(
   signal: AbortSignal,
-  access: Promise<Permissions>,
+  access: Permissions,
 ): Promise<MetricSnapshot<AuditEvent[]>> {
   try {
     signal.throwIfAborted();
-    const permissions = await access;
-    signal.throwIfAborted();
-    if (permissions.error) return { state: 'error', error: permissions.error };
-    if (!permissions.data?.includes('audit.events.read'))
-      return { state: 'idle' };
+    if (!access.includes('audit.events.read')) return { state: 'idle' };
     const page = await auditApi.list({
       from: '',
       to: '',
@@ -319,12 +313,11 @@ export function emptyOverview(): OverviewData {
   };
 }
 
-export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
-  const permissions = snapshot(async () => {
-    const member = await adminApi.membership();
-    signal.throwIfAborted();
-    return member.permissions;
-  });
+export async function loadOverview(
+  signal: AbortSignal,
+  permissions: Permissions,
+): Promise<OverviewData> {
+  signal.throwIfAborted();
   const [
     members,
     models,

@@ -21,6 +21,7 @@ import {
   agentAccessKey,
 } from '../admin/navigation';
 import { adminEntryKey, resolveEntry } from '../admin/adminEntry';
+import { refreshAccessKey } from '../admin/adminEntry';
 import { adminApi } from '../admin/api';
 import StepUpDialog from '../admin/StepUpDialog.vue';
 import '../admin/resources.css';
@@ -125,20 +126,6 @@ const restricted = computed(
 const denied = computed(
   () => restricted.value && !entry.value(currentPage.value),
 );
-watch(
-  [currentPage, entry],
-  ([path, resolve]) => {
-    if (path !== '/resources/plugins' && path !== '/resources/skills') return;
-    const destination = resolve(path);
-    if (destination && destination !== path)
-      void router.replace({
-        path: destination,
-        query: route.query,
-        hash: route.hash,
-      });
-  },
-  { immediate: true },
-);
 onMounted(async () => {
   document.addEventListener('pointerdown', onDocPointer, true);
   document.addEventListener('keydown', onDocKey);
@@ -154,26 +141,51 @@ onMounted(async () => {
   }
 });
 
-watch([me, () => route.path, retry], async ([session], _, onCleanup) => {
+let generation = 0;
+async function refreshAccess() {
+  const id = ++generation;
+  membership.value = undefined;
   accessFailed.value = false;
-  if (session?.session.audience !== 'admin') {
-    membership.value = undefined;
-    return;
-  }
-  let pending = true;
-  onCleanup(() => {
-    pending = false;
-  });
   try {
     const next = await adminApi.membership();
-    if (pending && alive) membership.value = next;
-  } catch {
-    if (pending && alive) {
-      membership.value = undefined;
-      accessFailed.value = true;
-    }
+    if (!alive || id !== generation) throw new Error('stale');
+    membership.value = next;
+    return next;
+  } catch (error) {
+    if (alive && id === generation) accessFailed.value = true;
+    throw error;
   }
-});
+}
+provide(refreshAccessKey, refreshAccess);
+watch(
+  [me, currentPage, retry],
+  async ([session, path]) => {
+    generation++;
+    membership.value = undefined;
+    accessFailed.value = false;
+    if (session?.session.audience !== 'admin' || path === '/overview') return;
+    try {
+      const next = await refreshAccess();
+      if (
+        !alive ||
+        path !== currentPage.value ||
+        membership.value === undefined
+      )
+        return;
+      if (path !== '/resources/plugins' && path !== '/resources/skills') return;
+      const destination = resolveEntry(next)(path);
+      if (destination && destination !== path)
+        void router.replace({
+          path: destination,
+          query: route.query,
+          hash: route.hash,
+        });
+    } catch {
+      // The layout exposes a retry without mounting a restricted page.
+    }
+  },
+  { flush: 'sync' },
+);
 watch(
   () => route.fullPath,
   () => {
@@ -473,7 +485,11 @@ async function logout() {
             >{{ adminT(key) }}</RouterLink
           >
         </nav>
-        <p v-if="accessFailed" role="alert" class="resource-error">
+        <p
+          v-if="accessFailed && currentPage !== '/overview'"
+          role="alert"
+          class="resource-error"
+        >
           {{ adminT('failed') }}
           <button type="button" @click="retry++">{{ adminT('retry') }}</button>
         </p>
@@ -486,7 +502,7 @@ async function logout() {
         </p>
         <router-view
           v-else-if="
-            !denied && (!signingOut || route.path !== '/runtime/agents')
+            me && !denied && (!signingOut || route.path !== '/runtime/agents')
           "
         />
       </main>
