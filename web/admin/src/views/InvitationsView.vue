@@ -285,7 +285,7 @@ function create() {
 }
 function revoke(invitation: Invitation) {
   clearResult();
-  access.ask(t('revokeConfirm', { id: invitation.id }), async () => {
+  access.ask(t('invitationRevokeConfirm', { id: invitation.id }), async () => {
     await orgAdminApi.revokeInvitation(invitation.id);
     if (!access.isAlive()) return;
     notice.value = t('invitationRevoked');

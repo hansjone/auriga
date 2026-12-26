@@ -776,6 +776,9 @@ describe('invitation management', () => {
   it('confirms revocation and rereads actual status', async () => {
     await render(InvitationsView);
     await click('撤销邀请');
+    expect(
+      wrapper!.getComponent({ name: 'ActionConfirm' }).props('message'),
+    ).toBe(`确认撤销邀请「${invitationId}」？撤销后不能再用此邀请加入。`);
     expect(writes()).toHaveLength(0);
     await confirm();
     expect(writes()[0].method).toBe('DELETE');
@@ -786,6 +789,21 @@ describe('invitation management', () => {
         .find((item) => item.text() === '撤销邀请')!
         .attributes('disabled'),
     ).toBeDefined();
+  });
+  it('names the invitation in English and cancels without revoking it', async () => {
+    await render(InvitationsView, 'en');
+    await click('Revoke invitation');
+    const dialog = wrapper!.getComponent({ name: 'ActionConfirm' });
+    expect(dialog.props('message')).toBe(
+      `Revoke invitation “${invitationId}”? It can no longer be used to join.`,
+    );
+    await dialog
+      .findAll('button')
+      .find((button) => button.text() === 'Cancel')!
+      .trigger('click');
+    await flushPromises();
+    expect(dialog.props('message')).toBeFalsy();
+    expect(writes()).toHaveLength(0);
   });
   it('blocks a write after permission revocation', async () => {
     await render(InvitationsView);

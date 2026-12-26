@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRoute, useRouter } from 'vue-router';
 import { isApiError, mapProblemMessage } from '@auriga/shared';
@@ -17,24 +17,52 @@ const preview = ref<{
   inviterName?: string;
 } | null>(null);
 
-onMounted(async () => {
-  const code = String(route.params.code || '');
-  try {
-    preview.value = await orgApi.previewInvitation(code);
-  } catch (e) {
-    error.value = isApiError(e)
-      ? mapProblemMessage(e.problem, t)
-      : t('errors.unknown');
-  } finally {
-    loading.value = false;
-  }
+const invitationText = computed(() => {
+  const { tenantName, inviterName } = preview.value ?? {};
+  const tenant = typeof tenantName === 'string' ? tenantName.trim() : '';
+  const name = typeof inviterName === 'string' ? inviterName.trim() : '';
+  if (!tenant) return t('invite.generic');
+  return name
+    ? t('invite.inviter', { name, tenant })
+    : t('invite.tenantOnly', { tenant });
 });
 
+let previewedCode = '';
+watch(
+  () => route.params.code,
+  async (code, _oldCode, onCleanup) => {
+    let current = true;
+    onCleanup(() => {
+      current = false;
+    });
+    previewedCode = '';
+    preview.value = null;
+    error.value = '';
+    loading.value = typeof code === 'string' && !!code;
+    if (typeof code !== 'string' || !code) return;
+    try {
+      const result = await orgApi.previewInvitation(code);
+      if (!current) return;
+      preview.value = result;
+      if (result.valid) previewedCode = code;
+    } catch (e) {
+      if (!current) return;
+      error.value = isApiError(e)
+        ? mapProblemMessage(e.problem, t)
+        : t('errors.unknown');
+    } finally {
+      if (current) loading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
 function start() {
+  if (!previewedCode || route.params.code !== previewedCode) return;
   void router.push({
     path: '/login',
     query: {
-      invitation: String(route.params.code || ''),
+      invitation: previewedCode,
       returnTo: '/',
     },
   });
@@ -48,14 +76,7 @@ function start() {
     <p v-if="loading" class="muted">{{ t('login.loading') }}</p>
     <p v-else-if="error" class="error" role="alert">{{ error }}</p>
     <template v-else-if="preview?.valid">
-      <p class="muted">
-        {{
-          t('invite.inviter', {
-            name: preview.inviterName || '—',
-            tenant: preview.tenantName || '—',
-          })
-        }}
-      </p>
+      <p class="muted">{{ invitationText }}</p>
       <button type="button" class="primary" @click="start">
         {{ t('invite.start') }}
       </button>

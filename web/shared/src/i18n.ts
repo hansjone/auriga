@@ -71,6 +71,8 @@ export const messages = {
       title: '加入团队',
       invalid: '邀请无效或已失效',
       inviter: '{name} 邀请你加入 {tenant}',
+      tenantOnly: '你已受邀加入 {tenant}',
+      generic: '你已收到团队邀请',
       start: '开始注册',
     },
     qrConfirm: {
@@ -146,6 +148,8 @@ export const messages = {
       title: 'Join the team',
       invalid: 'This invitation is invalid or expired',
       inviter: '{name} invited you to {tenant}',
+      tenantOnly: 'You have been invited to join {tenant}',
+      generic: 'You have been invited to join a team',
       start: 'Start registration',
     },
     qrConfirm: {

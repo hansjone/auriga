@@ -42,7 +42,7 @@ export const orgZh = {
   anyEmail: '不限邮箱',
   invalidEmail: '请输入有效邮箱。',
   revokeInvitation: '撤销邀请',
-  revokeConfirm: '确认撤销邀请「{id}」？撤销后不能再用此邀请加入。',
+  invitationRevokeConfirm: '确认撤销邀请「{id}」？撤销后不能再用此邀请加入。',
   invitationCreated: '邀请已创建，没有发送邮件。',
   invitationRevoked: '邀请已撤销。',
   invitationLink: '一次性邀请链接',
@@ -158,7 +158,8 @@ export const orgEn = {
   anyEmail: 'Any email',
   invalidEmail: 'Enter a valid email address.',
   revokeInvitation: 'Revoke invitation',
-  revokeConfirm: 'Revoke invitation “{id}”? It can no longer be used to join.',
+  invitationRevokeConfirm:
+    'Revoke invitation “{id}”? It can no longer be used to join.',
   invitationCreated: 'Invitation created. No email was sent.',
   invitationRevoked: 'Invitation revoked.',
   invitationLink: 'One-time invitation link',
