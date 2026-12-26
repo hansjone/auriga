@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -53,6 +55,76 @@ func TestDesktopPublishWaitsForCommitWithoutReplaying(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != http.StatusCreated || calls.Load() != 1 {
 		t.Fatalf("publish status=%d upstream requests=%d", res.StatusCode, calls.Load())
+	}
+}
+
+func TestDesktopPublishTransportIsScopedAndHonorsDisconnect(t *testing.T) {
+	const path = "/api/resource/v1/admin/desktop/releases"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var dials, uploads atomic.Int32
+	cancelled := make(chan struct{}, 1)
+	g, addresses, store := accessFixtureConfigured(t, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if uploads.Add(1) != 1 {
+			t.Error("replayed a disconnected publish")
+			return
+		}
+		if r.Header.Get("Idempotency-Key") != "publish-once" {
+			t.Error("missing publish idempotency key")
+		}
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Error(err)
+			return
+		}
+		cancel() // disconnect the browser after the upload, before response headers
+		select {
+		case <-r.Context().Done():
+			cancelled <- struct{}{}
+		case <-time.After(5 * time.Second):
+			t.Error("client disconnect did not reach the upstream")
+		}
+	}), func(c *Config, _ map[string]any) { c.Upstreams["resource"] = c.Upstreams["iam"] })
+	closeAIAdminTransports(t, g)
+	t.Cleanup(g.desktopPublishTransport.CloseIdleConnections)
+	dial := g.desktopPublishTransport.DialContext
+	g.desktopPublishTransport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return dial(ctx, network, addr)
+	}
+	backend, _ := browserRPCFixture(t, g, store)
+	putBrowserSession(g, backend, "admin", "admin").AccessToken = "admin-token"
+	store.Put("admin", backend.rows["admin"])
+	g.AdminCSRF = aiAdminCSRF{}
+	headers := http.Header{"Cookie": {"auriga_admin_session=admin; auriga_csrf=csrf"}, "Origin": {g.Cfg.Access.AdminURL()}, "X-Auriga-CSRF": {"csrf"}}
+	for _, op := range []struct{ method, path string }{{"GET", path}, {"POST", "/api/resource/v1/packages"}} {
+		status, _, _ := aiAdminRequest(t, g, addresses, "admin", op.method, op.path, headers)
+		if status != http.StatusOK || dials.Load() != 0 {
+			t.Fatalf("unexpected transport for %s %s: %d, publish dials=%d", op.method, op.path, status, dials.Load())
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://"+addresses["admin"]+path, strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host, req.Header = g.Cfg.AdminHost, headers
+	req.Header.Set("Idempotency-Key", "publish-once")
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second}
+	defer client.CloseIdleConnections()
+	if res, err := client.Do(req); err == nil {
+		_ = res.Body.Close()
+		t.Fatalf("expected a cancelled request, got %d", res.StatusCode)
+	}
+	select {
+	case <-cancelled:
+		if uploads.Load() != 1 || dials.Load() != 1 {
+			t.Fatalf("unexpected publish uploads=%d dials=%d", uploads.Load(), dials.Load())
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("did not observe cancellation")
 	}
 }
 

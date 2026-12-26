@@ -68,6 +68,9 @@ func run(args []string, out, logs io.Writer) error {
 	if transport, ok := gw.IAMTransport.(interface{ CloseIdleConnections() }); ok {
 		defer transport.CloseIdleConnections()
 	}
+	if gw.desktopPublishTransport != nil {
+		defer gw.desktopPublishTransport.CloseIdleConnections()
+	}
 	for _, component := range gw.APITransports {
 		if transport, ok := component.(interface{ CloseIdleConnections() }); ok {
 			defer transport.CloseIdleConnections()
