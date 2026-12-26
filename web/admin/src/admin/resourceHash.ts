@@ -5,6 +5,19 @@ export async function sha256(
   file: Blob,
   update: (percentage: number) => void = () => {},
 ) {
+  return sha256FromReader(
+    file.size,
+    (start, end) => file.slice(start, end).arrayBuffer(),
+    update,
+  );
+}
+
+// Local files and streamed packages share the same bounded, block-aligned reads.
+export async function sha256FromReader(
+  size: number,
+  read: (start: number, end: number) => Promise<ArrayBuffer>,
+  update: (percentage: number) => void,
+) {
   const constants = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
     0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
@@ -66,29 +79,22 @@ export async function sha256(
   }
   let tail = new Uint8Array();
   const chunkSize = 4 * 1024 * 1024;
-  for (let offset = 0; offset < file.size; offset += chunkSize) {
-    const bytes = new Uint8Array(
-      await file.slice(offset, offset + chunkSize).arrayBuffer(),
-    );
+  for (let offset = 0; offset < size; offset += chunkSize) {
+    const end = Math.min(offset + chunkSize, size);
+    const bytes = new Uint8Array(await read(offset, end));
+    if (bytes.length !== end - offset) throw new Error('Unexpected chunk size');
     const full = bytes.length - (bytes.length % 64);
     const data = new DataView(bytes.buffer);
     for (let start = 0; start < full; start += 64) block(data, start);
     tail = bytes.slice(full);
-    update(
-      Math.round(
-        (Math.min(offset + bytes.length, file.size) / file.size) * 100,
-      ),
-    );
+    update(Math.round((end / size) * 100));
   }
   const padded = new Uint8Array(tail.length < 56 ? 64 : 128);
   padded.set(tail);
   padded[tail.length] = 0x80;
   const ending = new DataView(padded.buffer);
-  ending.setUint32(
-    padded.length - 8,
-    Math.floor((file.size * 8) / 0x100000000),
-  );
-  ending.setUint32(padded.length - 4, (file.size * 8) >>> 0);
+  ending.setUint32(padded.length - 8, Math.floor((size * 8) / 0x100000000));
+  ending.setUint32(padded.length - 4, (size * 8) >>> 0);
   for (let offset = 0; offset < padded.length; offset += 64)
     block(ending, offset);
   return Array.from(hash, (value) => value.toString(16).padStart(8, '0')).join(

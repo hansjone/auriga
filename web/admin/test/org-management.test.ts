@@ -453,6 +453,34 @@ describe('invitation management', () => {
     expect(wrapper!.text()).not.toContain(returnedUrl);
     expect(wrapper!.text()).not.toContain(credential);
   });
+  it('clears the invitation link if the post-create membership check fails', async () => {
+    let created = false;
+    let checked = false;
+    intercept = (path, init) => {
+      if (path === '/api/org/v1/admin/invitations' && init.method === 'POST') {
+        created = true;
+        return Promise.resolve(
+          json({ ...invitations[0], code: credential, url: returnedUrl }, 201),
+        );
+      }
+      if (created && path === '/api/org/v1/me') {
+        checked = true;
+        return Promise.resolve(
+          json(
+            { status: 503, code: 'common.unavailable', title: 'Unavailable' },
+            503,
+          ),
+        );
+      }
+    };
+    await render(InvitationsView);
+    await createInvitation();
+    expect(checked).toBe(true);
+    expect(writes()).toHaveLength(1);
+    expect(wrapper!.text()).not.toContain(returnedUrl);
+    expect(wrapper!.text()).not.toContain(credential);
+    expect(wrapper!.text()).not.toContain('复制邀请链接');
+  });
   it('preserves a one-time result after list failure and retries only GET without discarding it', async () => {
     let created = false;
     intercept = (path, init) => {

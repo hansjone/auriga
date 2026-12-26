@@ -1,10 +1,25 @@
 <script setup lang="ts">
 /* global File, Blob, Event, HTMLInputElement, TextEncoder, btoa, atob */
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue';
 import { isApiError } from '@auriga/shared';
 import { useAdminI18n } from '../admin/messages';
 import { adminApi } from '../admin/api';
 import { sha256 } from '../admin/resourceHash';
+import {
+  checkPublicPackage,
+  onlineManifestMatches,
+  packagePath,
+  sameManifest,
+  type PackageCheck,
+} from '../admin/desktopDownload';
 import { devicesApi, type AdminDevice } from '../admin/devicesApi';
 import {
   platformDisplay,
@@ -40,6 +55,16 @@ mergeLocaleMessage('zh-CN', {
     '仅对比已知平台和渠道的上报版本，不代表已命中灰度。目标版本失败指最近尝试该版本失败或回退，且上报版本仍不同。上报不含尝试时的渠道和发行序号。',
   versionMatches: '版本一致',
   versionDiffers: '版本不同',
+  checkArchive: '核验在线安装包',
+  archiveChecking: '正在核验 {percent}%',
+  archiveMatched: '清单、大小和 SHA-256 一致',
+  archiveChanged: '公开版本已变化，请刷新台账后再核验。',
+  archiveSizeMismatch: '安装包大小不一致，请核对文件和下载服务。',
+  archiveHashMismatch: '安装包摘要不一致，请暂停分发并检查发布文件。',
+  archiveUnavailable: '无法读取公开发行，请检查下载服务或刷新台账。',
+  archiveDownload: '下载完整安装包',
+  archiveLegacy:
+    '旧版 Windows 客户端无法识别新版包时，请先核对摘要，再退出客户端并覆盖安装。保留原数据目录。',
 });
 mergeLocaleMessage('en', {
   ledgerUnavailable:
@@ -58,6 +83,20 @@ mergeLocaleMessage('en', {
     'Versions are compared for known platforms and channels, regardless of rollout eligibility. Target failures are failed or rolled-back last attempts at that version with a different reported version. Attempt channel and release sequence are unavailable.',
   versionMatches: 'Version matches',
   versionDiffers: 'Version differs',
+  checkArchive: 'Verify online installer',
+  archiveChecking: 'Verifying {percent}%',
+  archiveMatched: 'Manifest, size and SHA-256 match',
+  archiveChanged:
+    'The public version changed. Refresh the ledger and try again.',
+  archiveSizeMismatch:
+    'Installer size mismatch. Check the file and download service.',
+  archiveHashMismatch:
+    'Installer checksum mismatch. Pause distribution and check the published file.',
+  archiveUnavailable:
+    'Cannot read the public release. Check the download service or refresh the ledger.',
+  archiveDownload: 'Download full installer',
+  archiveLegacy:
+    'If an older Windows client cannot read the new package, verify the checksum, exit the client and reinstall in the existing folder. Keep the data directory.',
 });
 const ledger = shallowRef<Ledger>();
 const allowed = ref(false);
@@ -68,6 +107,39 @@ const loadError = ref('');
 const actionError = ref('');
 const notice = ref('');
 const selfCheck = ref('');
+const checkedRelease = shallowRef<Manifest>();
+const checkProgress = ref(0);
+const checkResult = ref<PackageCheck>();
+const onlineRequest = shallowRef<globalThis.AbortController>();
+function clearOnlineCheck() {
+  onlineRequest.value?.abort();
+  onlineRequest.value = undefined;
+  checkedRelease.value = undefined;
+  checkResult.value = undefined;
+  checkProgress.value = 0;
+}
+onBeforeUnmount(clearOnlineCheck);
+async function verifyOnline(release: Manifest) {
+  if (
+    onlineRequest.value ||
+    loading.value ||
+    busy.value ||
+    checking.value ||
+    !isCurrentRelease(release)
+  )
+    return;
+  clearOnlineCheck();
+  selfCheck.value = '';
+  const request = new globalThis.AbortController();
+  onlineRequest.value = request;
+  checkedRelease.value = release;
+  const result = await checkPublicPackage(release, request.signal, (p) => {
+    if (onlineRequest.value === request) checkProgress.value = p;
+  });
+  if (onlineRequest.value !== request) return;
+  onlineRequest.value = undefined;
+  checkResult.value = result;
+}
 const manifest = shallowRef<File>();
 const archive = shallowRef<File>();
 const preview = shallowRef<Manifest>();
@@ -575,6 +647,7 @@ async function validate() {
   }
 }
 async function loadLedger() {
+  clearOnlineCheck();
   loading.value = true;
   loadError.value = '';
   validated.value = false;
@@ -616,10 +689,12 @@ async function loadDevices() {
   }
 }
 async function refresh() {
+  selfCheck.value = '';
   await Promise.allSettled([loadLedger(), loadDevices()]);
 }
 async function withdraw(sequence: number) {
   if (busy.value || checking.value) return;
+  clearOnlineCheck();
   pendingRelease = undefined;
   busy.value = true;
   actionError.value = '';
@@ -639,27 +714,6 @@ async function withdraw(sequence: number) {
     busy.value = false;
   }
 }
-function sameManifest(a: Manifest, b: Manifest) {
-  // Property order is irrelevant to signed integer-canonical JSON.
-  const canonical = (value: unknown): string => {
-    if (value && typeof value === 'object' && !Array.isArray(value))
-      return (
-        '{' +
-        Object.keys(value)
-          .sort()
-          .map(
-            (key) =>
-              JSON.stringify(key) +
-              ':' +
-              canonical((value as Record<string, unknown>)[key]),
-          )
-          .join(',') +
-        '}'
-      );
-    return JSON.stringify(value);
-  };
-  return canonical(a) === canonical(b);
-}
 async function publish() {
   if (
     !validated.value ||
@@ -670,6 +724,7 @@ async function publish() {
     checking.value
   )
     return;
+  clearOnlineCheck();
   const release = preview.value;
   const file = archive.value;
   const bytes = new TextEncoder().encode(manifestText);
@@ -696,14 +751,12 @@ async function publish() {
     confirmed.value = false;
     notice.value = t('desktopPublished');
     try {
-      const latest = await apiClient.get<Manifest>(
-        `/api/resource/v1/desktop/latest?channel=${release.channel}&platform=${release.platform}`,
-        { cache: 'no-store' },
-      );
-      if (!sameManifest(latest, release)) throw new Error('latest mismatch');
-      selfCheck.value = t('desktopLatestPassed');
+      selfCheck.value = (await onlineManifestMatches(release))
+        ? t('desktopLatestPassed')
+        : `${t('desktopLatestFailed')} ${t('archiveChanged')}`;
     } catch (error) {
-      selfCheck.value = `${t('desktopLatestFailed')} ${reason(error)}`;
+      selfCheck.value = `${t('desktopLatestFailed')} ${t('archiveUnavailable')}`;
+      if (isApiError(error)) selfCheck.value += ` (${error.status})`;
     }
     try {
       await loadLedger();
@@ -845,6 +898,51 @@ onMounted(async () => {
               >
                 {{ t('desktopExpired') }}
               </p>
+              <div class="archive-check">
+                <template v-if="onlineRequest && checkedRelease === release">
+                  <span class="channel-meta" role="status">{{
+                    t('archiveChecking', { percent: checkProgress })
+                  }}</span>
+                  <button
+                    type="button"
+                    class="btn-sm"
+                    data-test="cancel-archive-check"
+                    @click="clearOnlineCheck"
+                  >
+                    {{ t('cancel') }}
+                  </button>
+                </template>
+                <button
+                  v-else
+                  type="button"
+                  class="btn-sm"
+                  :disabled="!!onlineRequest || loading || busy || checking"
+                  :data-test="'check-archive-' + platform + '-' + channel"
+                  @click="verifyOnline(release)"
+                >
+                  {{ t('checkArchive') }} ·
+                  {{ (release.sizeBytes / 1048576).toFixed(1) }} MiB
+                </button>
+              </div>
+              <template v-if="checkedRelease === release && checkResult">
+                <template v-if="checkResult === 'archiveMatched'">
+                  <p class="channel-meta" role="status">{{ t(checkResult) }}</p>
+                  <code class="archive-digest">{{ release.sha256 }}</code>
+                  <a
+                    class="archive-download"
+                    :href="packagePath(release)"
+                    download
+                    rel="noreferrer"
+                    >{{ t('archiveDownload') }}</a
+                  >
+                  <p v-if="platform === 'win-x64'" class="muted channel-meta">
+                    {{ t('archiveLegacy') }}
+                  </p>
+                </template>
+                <p v-else class="error channel-meta" role="alert">
+                  {{ t(checkResult) }}
+                </p>
+              </template>
               <div v-if="devices" class="filter-bar">
                 <button
                   type="button"
@@ -1690,6 +1788,22 @@ small {
 }
 .channel--empty {
   opacity: 0.8;
+}
+.archive-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.archive-digest {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.archive-download {
+  justify-self: start;
+  font-size: 13px;
+  color: var(--auriga-accent);
+  text-underline-offset: 3px;
 }
 .channel-head {
   display: flex;

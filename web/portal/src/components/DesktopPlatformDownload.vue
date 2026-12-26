@@ -30,6 +30,10 @@ const { t, locale } = useI18n({
       copied: '已复制',
       copyFailed: '复制失败，请手动复制',
       loading: '正在读取版本…',
+      validUntil: '自动更新清单有效至 {time}',
+      expired: '自动更新清单已过期，仍可下载完整安装包。请联系管理员续签。',
+      upgrade:
+        '若旧版 Windows 客户端无法识别新版安装包，请先核对 SHA-256，再退出客户端，选择原安装目录覆盖安装，保留原数据目录。摘要不符时请勿安装。',
     },
     en: {
       download: 'Download for {platform}',
@@ -43,6 +47,11 @@ const { t, locale } = useI18n({
       copied: 'Copied',
       copyFailed: 'Copy failed; select and copy manually',
       loading: 'Loading release…',
+      validUntil: 'Update manifest valid until {time}',
+      expired:
+        'The update manifest has expired. You can still download the full installer. Ask an administrator to renew the manifest.',
+      upgrade:
+        'If an older Windows client cannot read the new installer, verify SHA-256, exit the client and reinstall in the existing installation folder. Keep your data directory. Do not install if the checksum differs.',
     },
   },
 });
@@ -51,16 +60,15 @@ const error = ref<'' | 'empty' | 'unavailable' | 'failed'>('');
 const copyStatus = ref<'' | 'copied' | 'copyFailed'>('');
 const loading = ref(false);
 const details = ref<globalThis.HTMLDetailsElement>();
-const publishedAt = computed(() => {
-  if (!release.value) return '';
-  const date = new Date(release.value.publishedAt);
+function formatTime(value: string) {
+  const date = new Date(value);
   return Number.isNaN(date.getTime())
-    ? release.value.publishedAt
+    ? value
     : new Intl.DateTimeFormat(locale.value, {
         dateStyle: 'medium',
         timeStyle: 'short',
       }).format(date);
-});
+}
 function closeDetails(event: globalThis.Event) {
   const node = details.value;
   if (!node?.open) return;
@@ -207,7 +215,9 @@ onMounted(load);
               >{{ (release.sizeBytes / 1048576).toFixed(1) }} MiB</span
             >
           </div>
-          <time :datetime="release.publishedAt">{{ publishedAt }}</time>
+          <time :datetime="release.publishedAt">{{
+            formatTime(release.publishedAt)
+          }}</time>
           <p class="checksum">
             <span class="checksum-label">SHA-256</span>
             <code>{{ release.sha256 }}</code>
@@ -218,6 +228,16 @@ onMounted(load);
               {{ t(copyStatus) }}
             </p>
           </div>
+          <p v-if="release.notAfter" class="update-help">
+            {{
+              Date.parse(release.notAfter) <= Date.now()
+                ? t('expired')
+                : t('validUntil', { time: formatTime(release.notAfter) })
+            }}
+          </p>
+          <p v-if="platform === 'win-x64'" class="update-help">
+            {{ t('upgrade') }}
+          </p>
         </div>
       </details>
     </div>
@@ -393,6 +413,8 @@ summary::-webkit-details-marker {
 /* Release details popover */
 .release-panel {
   position: absolute;
+  max-height: min(65vh, 420px);
+  overflow-y: auto;
   z-index: 15;
   top: calc(100% + 8px);
   left: 50%;
@@ -409,6 +431,12 @@ summary::-webkit-details-marker {
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 22px 48px -14px rgba(0, 0, 0, 0.72);
   text-align: left;
+}
+.update-help {
+  margin: 10px 0 0;
+  line-height: 1.55;
+  font-size: 12.5px;
+  white-space: normal;
 }
 .platform-download.is-compact .release-panel {
   background: var(--el-bg-color-overlay);

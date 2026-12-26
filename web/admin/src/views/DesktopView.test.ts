@@ -1,5 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils';
-import { beforeEach, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { createHash, generateKeyPairSync } from 'node:crypto';
 import { Blob as NodeBlob } from 'node:buffer';
 import { ApiError, createAurigaI18n } from '@auriga/shared';
@@ -107,9 +107,15 @@ async function confirm(wrapper: ReturnType<typeof view>) {
   await wrapper.find('form').trigger('submit');
   await flushPromises();
 }
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 beforeEach(() => {
   vi.resetAllMocks();
   vi.stubGlobal('Blob', NodeBlob);
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) =>
+    Response.json(await api.get(url, init)),
+  );
   api.membership.mockResolvedValue({
     permissions: ['resource.versions.publish', 'iam.network.manage'],
   });
@@ -123,6 +129,219 @@ beforeEach(() => {
   api.request.mockImplementation(async (path: string) =>
     path.endsWith('/preflight') ? { publicKeyFingerprint: fingerprint } : body,
   );
+});
+const checkPackage = '[data-test="check-archive-win-x64-beta"]';
+function withOnlineVersion() {
+  api.get.mockResolvedValue({
+    ...ledger,
+    channels: { beta: body },
+    items: [{ manifest: body, withdrawn: false }],
+  });
+  return view();
+}
+
+it('手动按渠道核验公开清单、在线文件及最终清单，刷新后清掉下载入口', async () => {
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(new Response('zip'))
+    .mockResolvedValueOnce(Response.json({ ...body }));
+  vi.stubGlobal('fetch', response);
+  const wrapper = withOnlineVersion();
+  await flushPromises();
+  expect(response).not.toHaveBeenCalled();
+  expect(wrapper.findAll('[data-test^="check-archive-"]')).toHaveLength(1);
+  expect(wrapper.find('a[download]').exists()).toBe(false);
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  const latest =
+    '/api/resource/v1/desktop/latest?channel=beta&platform=win-x64';
+  expect(response.mock.calls.map(([url]) => url)).toEqual([
+    latest,
+    '/api/resource/v1/desktop/packages/2',
+    latest,
+  ]);
+  for (const [, options] of response.mock.calls) {
+    expect(options).toMatchObject({
+      method: 'GET',
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+    });
+  }
+  expect(wrapper.text()).toContain('清单、大小和 SHA-256 一致');
+  expect(wrapper.text()).toContain(body.sha256);
+  expect(wrapper.get('a[download]').attributes('href')).toBe(
+    '/api/resource/v1/desktop/packages/2',
+  );
+  await wrapper.get('.page-head button').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('a[download]').exists()).toBe(false);
+  expect(api.request).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+it.each([
+  ['公开版本已变化', () => [Response.json({ ...body, sequence: 9 })]],
+  [
+    '公开版本已变化',
+    () => [
+      Response.json(body),
+      new Response('zip'),
+      Response.json({
+        ...body,
+        signature: { ...body.signature, value: 'other' },
+      }),
+    ],
+  ],
+  ['安装包大小不一致', () => [Response.json(body), new Response('zi')]],
+  ['安装包大小不一致', () => [Response.json(body), new Response('zip!')]],
+  [
+    '安装包大小不一致',
+    () => [
+      Response.json(body),
+      new Response('zip', { headers: { 'content-length': '4' } }),
+    ],
+  ],
+  ['安装包摘要不一致', () => [Response.json(body), new Response('bad')]],
+  [
+    '无法读取公开发行',
+    () => [
+      Response.json(
+        { status: 401, code: 'common.unauthenticated' },
+        { status: 401 },
+      ),
+    ],
+  ],
+  [
+    '无法读取公开发行',
+    () => [Response.json(body), new Response('zip', { status: 206 })],
+  ],
+  [
+    '无法读取公开发行',
+    () => [
+      Response.json(body),
+      new Response('zip'),
+      new Response(null, { status: 404 }),
+    ],
+  ],
+] as const)(
+  '核验异常时不提供安装包也不触发发布 · %s',
+  async (message, responses) => {
+    const pending = [...responses()];
+    const response = vi.fn(async () => pending.shift()!);
+    vi.stubGlobal('fetch', response);
+    const wrapper = withOnlineVersion();
+    await flushPromises();
+    await wrapper.get(checkPackage).trigger('click');
+    await flushPromises();
+    expect(wrapper.get('.channel [role="alert"]').text()).toContain(message);
+    expect(pending).toHaveLength(0);
+    expect(wrapper.find('a[download]').exists()).toBe(false);
+    expect(api.request).not.toHaveBeenCalled();
+    expect(api.verify).not.toHaveBeenCalled();
+    wrapper.unmount();
+  },
+);
+it('取消在线核验会中断读取，过期回包不能恢复链接', async () => {
+  let complete!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    complete = resolve;
+  });
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(body))
+    .mockReturnValueOnce(pending);
+  vi.stubGlobal('fetch', response);
+  const wrapper = withOnlineVersion();
+  await flushPromises();
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  const signal = response.mock.calls[1]![1].signal;
+  expect(signal.aborted).toBe(false);
+  await wrapper.get('[data-test="cancel-archive-check"]').trigger('click');
+  expect(signal.aborted).toBe(true);
+  complete(new Response('zip'));
+  await flushPromises();
+  expect(response).toHaveBeenCalledTimes(2);
+  expect(wrapper.find('a[download]').exists()).toBe(false);
+  expect(wrapper.find('.channel [role="alert"]').exists()).toBe(false);
+  wrapper.unmount();
+});
+it.each(['刷新', '离开'])('%s页面时中断已开始的流式核验', async (action) => {
+  const cancel = vi.fn();
+  const stream = new globalThis.ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([0]));
+    },
+    cancel,
+  });
+  const get = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(new Response(stream));
+  vi.stubGlobal('fetch', get);
+  const wrapper = withOnlineVersion();
+  await flushPromises();
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  expect(stream.locked).toBe(true);
+  expect(wrapper.get('.channel [role="status"]').text()).toContain('正在核验');
+  if (action === '刷新')
+    await wrapper.get('.page-head button').trigger('click');
+  else wrapper.unmount();
+  await flushPromises();
+  expect(cancel).toHaveBeenCalledTimes(1);
+  expect(stream.locked).toBe(false);
+  expect(get).toHaveBeenCalledTimes(2);
+  if (action === '刷新') {
+    expect(wrapper.find('a[download]').exists()).toBe(false);
+    expect(wrapper.get(checkPackage).attributes('disabled')).toBeUndefined();
+    wrapper.unmount();
+  }
+});
+it('核验较大的 Linux 稳定版支持不等长分片和同一缓冲区内的偏移量', async () => {
+  const archive = new Uint8Array(4 * 1024 * 1024 + 67).fill(3);
+  const release = {
+    ...body,
+    platform: 'linux-x64',
+    channel: 'stable',
+    sequence: 32,
+    sizeBytes: archive.length,
+    sha256: createHash('sha256').update(archive).digest('hex'),
+  };
+  api.get.mockResolvedValue({
+    ...ledger,
+    platforms: { 'linux-x64': { stable: release } },
+  });
+  const chunks = new globalThis.ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(archive.subarray(0, 55));
+      controller.enqueue(archive.subarray(55, 4123));
+      controller.enqueue(archive.subarray(4123));
+      controller.close();
+    },
+  });
+  const response = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(release))
+    .mockResolvedValueOnce(new Response(chunks))
+    .mockResolvedValueOnce(Response.json(release));
+  vi.stubGlobal('fetch', response);
+  const wrapper = view('en');
+  await flushPromises();
+  await wrapper
+    .get('[data-test="check-archive-linux-x64-stable"]')
+    .trigger('click');
+  await flushPromises();
+  expect(response.mock.calls[0]![0]).toContain(
+    'channel=stable&platform=linux-x64',
+  );
+  expect(wrapper.get('a[download]').attributes('href')).toBe(
+    '/api/resource/v1/desktop/packages/32',
+  );
+  expect(wrapper.text()).toContain('Download full installer');
+  expect(wrapper.text()).not.toContain('older Windows');
+  wrapper.unmount();
 });
 it('发布服务缺失时保留设备上报并隐藏上传表单', async () => {
   api.get.mockImplementation(async (path) => {
@@ -348,6 +567,28 @@ it('发布成功后续验过期只提示刷新台账，不误报失败或再次�
   expect(api.request).toHaveBeenCalledTimes(2);
   expect(wrapper.text()).toContain('发行已发布，台账刷新失败');
   expect(wrapper.text()).toContain('latest 自检通过');
+  wrapper.unmount();
+});
+it('发布后公开自检 401 提示检查下载，不要求管理员重新登录或重发', async () => {
+  const wrapper = view();
+  await flushPromises();
+  await select(wrapper);
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          { status: 401, code: 'common.unauthenticated' },
+          { status: 401 },
+        ),
+      ),
+  );
+  await confirm(wrapper);
+  expect(wrapper.text()).toContain('发行已发布');
+  expect(wrapper.text()).toContain('无法读取公开发行');
+  expect(wrapper.text()).not.toContain('会话已失效');
+  expect(api.request).toHaveBeenCalledTimes(2);
   wrapper.unmount();
 });
 it('latest 自检失败保留发布成功并提示先核台账', async () => {

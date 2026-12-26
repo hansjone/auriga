@@ -14,6 +14,41 @@ const manifest = {
   publishedAt: '2026-11-12T00:00:00Z',
   sha256: 'a'.repeat(64),
 };
+it('完整包详情提示旧 Windows 更新器的升级办法，区分更新清单过期和文件下载', async () => {
+  api.get.mockImplementation(async (url: string) => ({
+    ...manifest,
+    platform: url.includes('linux-x64') ? 'linux-x64' : 'win-x64',
+    notAfter: '2020-01-01T00:00:00Z',
+  }));
+  const view = mount(DesktopDownload, {
+    global: { plugins: [createAurigaI18n('zh-CN')] },
+  });
+  await flushPromises();
+  const windows = view.get('[data-platform="win-x64"]');
+  const linux = view.get('[data-platform="linux-x64"]');
+  expect(windows.get('details').text()).toContain('覆盖安装');
+  expect(windows.text()).toContain('保留原数据');
+  expect(linux.text()).not.toContain('覆盖安装');
+  for (const platform of [windows, linux]) {
+    expect(platform.text()).toContain('自动更新清单已过期');
+    expect(platform.get('a').attributes('href')).toBe(
+      '/api/resource/v1/desktop/packages/4',
+    );
+  }
+  view.unmount();
+});
+it('英文详情提供 Windows 完整安装建议，有效清单不提示过期', async () => {
+  api.get.mockResolvedValue({ ...manifest, notAfter: '2099-01-01T00:00:00Z' });
+  const view = mount(DesktopDownload, {
+    global: { plugins: [createAurigaI18n('en')] },
+  });
+  await flushPromises();
+  expect(view.get('[data-platform="win-x64"] details').text()).toContain(
+    'existing installation folder',
+  );
+  expect(view.text()).not.toContain('has expired');
+  view.unmount();
+});
 it('显示平台版本、摘要并链接到固定下载接口', async () => {
   api.get.mockResolvedValue({
     ...manifest,
