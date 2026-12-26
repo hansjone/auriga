@@ -13,6 +13,11 @@ const {
   error,
 } = useOpsRuntime('ops.inventory.read', opsRuntimeApi.inventory, t);
 const inventory = computed(() => report.value?.inventory);
+// Vite includes the entry chunk hash even when a local build has no provenance.
+const entry = globalThis.document
+  .querySelector('script[type="module"][src^="/assets/index-"]')
+  ?.getAttribute('src')
+  ?.match(/^\/assets\/(index-[a-zA-Z0-9_-]+\.js)$/)?.[1];
 const now = ref(Date.now());
 let timer: number;
 onMounted(() => {
@@ -27,7 +32,8 @@ const labels = computed(() =>
     ? {
         title: 'About',
         version: 'Admin console release',
-        services: 'Service versions at last report',
+        bundle: 'Admin entry bundle',
+        services: 'Service image version labels at last report',
         missing: 'No service versions reported',
         expired: 'Report expired',
         unknown: 'Unknown',
@@ -46,7 +52,8 @@ const labels = computed(() =>
     : {
         title: '关于',
         version: '管理台发行版本',
-        services: '服务端版本（最近上报）',
+        bundle: '管理台入口文件',
+        services: '服务端镜像版本标签（最近上报）',
         missing: '尚无服务端版本上报',
         expired: '上报已过期',
         unknown: '未知',
@@ -109,6 +116,9 @@ onMounted(async () => {
     <div class="head">
       <h1>{{ labels.title }}</h1>
     </div>
+    <p v-if="entry">
+      {{ labels.bundle }} · <code>{{ entry }}</code>
+    </p>
     <p v-if="loading" role="status">{{ labels.loading }}</p>
     <div v-else-if="source" class="details">
       <dl>
