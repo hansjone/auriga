@@ -50,6 +50,12 @@ const zh = {
   save: '保存渠道',
   remove: '删除',
   test: '发送测试',
+  confirmTest: '向“{name}”发送一条测试通知？即使渠道已停用，仍会发送。',
+  confirmRemove: '删除渠道“{name}”？该渠道将停止接收通知。',
+  confirmSave: '保存渠道“{name}”？地址和令牌将按本次填写的内容保存。',
+  testAccepted: '“{name}”的接收端已返回成功响应。',
+  testLimited: '请在上次测试或自动投递至少 30 秒后再试。',
+  testInvalid: '无法使用此通知目标，请检查公网 HTTPS 地址和域名解析。',
   configured: '已配置',
   secretHint: '地址与令牌只写不回显；修改时重新填写。仅支持 HTTPS 公网地址。',
   signalHint:
@@ -131,6 +137,14 @@ const en = {
   save: 'Save channel',
   remove: 'Delete',
   test: 'Send test',
+  confirmTest:
+    'Send a test notification to “{name}”? Tests also go to disabled channels.',
+  confirmRemove: 'Delete “{name}” and stop notifications to this channel?',
+  confirmSave: 'Save “{name}” with the URL and token entered here?',
+  testAccepted: 'The endpoint for “{name}” returned a successful response.',
+  testLimited:
+    'Wait at least 30 seconds after the last test or automatic delivery.',
+  testInvalid: 'Check that the HTTPS destination resolves to a public address.',
   configured: 'Configured',
   secretHint:
     'URL and token are write-only. Re-enter both when editing. Public HTTPS destinations only.',

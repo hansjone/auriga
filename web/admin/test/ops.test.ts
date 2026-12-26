@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createAurigaI18n } from '@auriga/shared';
+import { ApiError, createAurigaI18n } from '@auriga/shared';
 import AlertsView from '../src/views/ops/AlertsView.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
 import NotificationsView from '../src/views/ops/NotificationsView.vue';
@@ -14,6 +14,70 @@ function permissions(perms: string[]) {
 }
 afterEach(() => vi.restoreAllMocks());
 describe('ops pages', () => {
+  it('identifies disabled test destinations and distinguishes success, throttle and rejection', async () => {
+    permissions(['ops.notifications.read', 'ops.notifications.write']);
+    vi.spyOn(opsApi, 'channels').mockResolvedValue({
+      items: [
+        {
+          id: 'c',
+          name: 'primary',
+          enabled: false,
+          minSeverity: 'critical',
+          configured: true,
+        },
+      ],
+      available: true,
+    });
+    const test = vi
+      .spyOn(opsApi, 'test')
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 429,
+          code: 'ops.test_limited',
+          title: 'limited',
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError({
+          status: 502,
+          code: 'ops.delivery_failed',
+          title: 'failed',
+        }),
+      )
+      .mockRejectedValueOnce(
+        new ApiError({ status: 400, code: 'ops.invalid', title: 'invalid' }),
+      );
+    const w = mount(NotificationsView, { global: { plugins: plugins() } });
+    await flushPromises();
+    const click = async (name: string) =>
+      w
+        .findAll('button')
+        .find((b) => b.text() === name)!
+        .trigger('click');
+    const dialog = w.getComponent(ActionConfirm);
+    for (const [i, expected] of [
+      '接收端已返回成功响应',
+      '30 秒',
+      'Webhook 投递失败',
+      '域名解析',
+    ].entries()) {
+      await click('发送测试');
+      expect(dialog.props('message')).toContain('primary');
+      expect(dialog.props('message')).toContain('停用');
+      expect(test).toHaveBeenCalledTimes(i);
+      dialog.vm.$emit('confirm');
+      await flushPromises();
+      expect(test).toHaveBeenCalledWith('c', expect.any(AbortSignal));
+      expect(w.text()).toContain(expected);
+      if (i) expect(w.text()).not.toContain('成功响应');
+    }
+    await click('删除');
+    expect(dialog.props('message')).toContain('删除渠道“primary”');
+    dialog.vm.$emit('cancel');
+    await flushPromises();
+    w.unmount();
+  });
   it('creates only after confirmation and clears the credential', async () => {
     permissions(['ops.notifications.read', 'ops.notifications.write']);
     vi.spyOn(opsApi, 'channels').mockResolvedValue({

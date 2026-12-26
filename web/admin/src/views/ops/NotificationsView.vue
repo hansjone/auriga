@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isApiError } from '@auriga/shared';
 import { RouterLink } from 'vue-router';
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import {
@@ -26,7 +27,12 @@ const blank = (): OpsChannelInput => ({
   minSeverity: 'warning',
 });
 const draft = ref<OpsChannelInput>(blank());
-const pending = ref<{ run: () => Promise<void>; clear: boolean }>();
+const pending = ref<{
+  run: () => Promise<void>;
+  action: 'confirmTest' | 'confirmRemove' | 'confirmSave';
+  name: string;
+  id?: string;
+}>();
 function clear() {
   draft.value = blank();
   editing.value = false;
@@ -80,14 +86,24 @@ function save() {
       if (id) await opsApi.save(id, body, ui.signal);
       else await opsApi.create(body, ui.signal);
     },
-    clear: true,
+    action: 'confirmSave',
+    name: body.name,
   };
 }
-function askTest(id: string) {
-  pending.value = { run: () => opsApi.test(id, ui.signal), clear: false };
+function askTest({ id, name }: OpsChannel) {
+  pending.value = {
+    run: () => opsApi.test(id, ui.signal),
+    name,
+    action: 'confirmTest',
+  };
 }
-function askRemove(id: string) {
-  pending.value = { run: () => opsApi.remove(id, ui.signal), clear: false };
+function askRemove({ id, name }: OpsChannel) {
+  pending.value = {
+    run: () => opsApi.remove(id, ui.signal),
+    id,
+    name,
+    action: 'confirmRemove',
+  };
 }
 async function confirm() {
   const p = pending.value;
@@ -96,9 +112,29 @@ async function confirm() {
     'ops.notifications.write',
     p.run,
     () => {
-      if (p.clear) clear();
+      if (
+        p.action === 'confirmSave' ||
+        (p.action === 'confirmRemove' && key.value === p.id)
+      )
+        clear();
     },
     load,
+    p.action === 'confirmTest'
+      ? {
+          success: () => t('testAccepted', { name: p.name }),
+          failure: (e) => {
+            if (!isApiError(e)) return;
+            switch (e.problem.code) {
+              case 'ops.test_limited':
+                return t('testLimited');
+              case 'ops.invalid':
+                return t('testInvalid');
+              case 'ops.delivery_failed':
+                return t('deliveryFailure');
+            }
+          },
+        }
+      : undefined,
   );
   pending.value = undefined;
 }
@@ -168,7 +204,7 @@ async function confirm() {
                 !available ||
                 !ui.can('ops.notifications.write')
               "
-              @click="askTest(row.id)"
+              @click="askTest(row)"
             >
               {{ t('test') }}</button
             ><button
@@ -178,7 +214,7 @@ async function confirm() {
                 !available ||
                 !ui.can('ops.notifications.write')
               "
-              @click="askRemove(row.id)"
+              @click="askRemove(row)"
             >
               {{ t('remove') }}
             </button>
@@ -233,7 +269,7 @@ async function confirm() {
       </fieldset>
     </form>
     <ActionConfirm
-      :message="pending ? t('confirmText') : undefined"
+      :message="pending ? t(pending.action, { name: pending.name }) : undefined"
       :busy="busy"
       @confirm="confirm"
       @cancel="pending = undefined"

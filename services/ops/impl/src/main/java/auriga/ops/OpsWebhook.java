@@ -145,19 +145,26 @@ class OpsWebhook {
         tls.getOutputStream().write(head.getBytes(StandardCharsets.US_ASCII));
         tls.getOutputStream().write(bytes);
         tls.getOutputStream().flush();
-        var input = tls.getInputStream();
-        var line = new ByteArrayOutputStream();
-        long deadline = System.nanoTime() + 5_000_000_000L;
-        for (int c; (c = input.read()) != -1 && c != '\n'; ) {
-          if (line.size() >= 1024 || System.nanoTime() > deadline)
-            throw OpsError.error("delivery_failed", 502);
-          line.write(c);
-        }
-        if (!line.toString(StandardCharsets.US_ASCII).matches("HTTP/1\\.[01] 2[0-9]{2} .*"))
-          throw OpsError.error("delivery_failed", 502);
+        requireSuccess(tls.getInputStream());
       }
     } catch (IOException e) {
       throw OpsError.error("delivery_failed", 502);
     }
+  }
+
+  // Read only a complete, bounded status line. The final CR belongs to CRLF.
+  static void requireSuccess(InputStream input) throws IOException {
+    var line = new ByteArrayOutputStream();
+    long deadline = System.nanoTime() + 5_000_000_000L;
+    while (true) {
+      int c = input.read();
+      if (c == -1 || line.size() >= 1024 || System.nanoTime() > deadline)
+        throw OpsError.error("delivery_failed", 502);
+      if (c == '\n') break;
+      line.write(c);
+    }
+    if (!line.toString(StandardCharsets.ISO_8859_1)
+        .matches("HTTP/1\\.[01] 2[0-9]{2} [\\t\\x20-\\x7e\\x80-\\xff]*\\r?"))
+      throw OpsError.error("delivery_failed", 502);
   }
 }
