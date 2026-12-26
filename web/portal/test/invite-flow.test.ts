@@ -57,7 +57,10 @@ afterEach(() => {
   wrapper = undefined;
   vi.unstubAllGlobals();
 });
-async function openInvite(code = 'invite-code') {
+async function openInvite(
+  code = 'invite-code',
+  locale: 'zh-CN' | 'en' = 'zh-CN',
+) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -69,13 +72,64 @@ async function openInvite(code = 'invite-code') {
   bindApiRouter(router);
   await router.push(`/invite/${encodeURIComponent(code)}`);
   wrapper = mount(RouterView, {
-    global: { plugins: [router, createAurigaI18n('zh-CN')] },
+    global: { plugins: [router, createAurigaI18n(locale)] },
   });
   await flushPromises();
   return router;
 }
 
 describe('portal invitation flow', () => {
+  it.each([
+    ['zh-CN', { tenantName: 'Example' }, '你已受邀加入 Example'],
+    [
+      'en',
+      { tenantName: ' Example ', inviterName: '   ' },
+      'You have been invited to join Example',
+    ],
+    ['zh-CN', { tenantName: ' ', inviterName: 'Admin' }, '你已收到团队邀请'],
+    ['en', {}, 'You have been invited to join a team'],
+  ] as const)(
+    'renders a valid %s preview with optional names %o',
+    async (locale, names, message) => {
+      vi.stubGlobal('fetch', () =>
+        Promise.resolve(json({ valid: true, ...names })),
+      );
+      await openInvite(undefined, locale);
+      expect(wrapper!.get('.invite-card .muted').text()).toBe(message);
+      expect(wrapper!.find('button').exists()).toBe(true);
+    },
+  );
+
+  it('drops the previous preview and ignores a late response for a different invitation', async () => {
+    let finish!: (response: Response) => void;
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(json({ valid: true, tenantName: 'First' }))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(json({ valid: false, reason: 'revoked' }));
+    vi.stubGlobal('fetch', fetch);
+    const router = await openInvite();
+    expect(wrapper!.text()).toContain('First');
+    await router.push('/invite/second');
+    await flushPromises();
+    expect(wrapper!.text()).not.toContain('First');
+    expect(wrapper!.find('button').exists()).toBe(false);
+    await router.push('/invite/third');
+    await flushPromises();
+    expect(wrapper!.text()).toContain('邀请无效或已失效');
+    finish(json({ valid: true, tenantName: 'Second' }));
+    await flushPromises();
+    expect(wrapper!.text()).toContain('邀请无效或已失效');
+    expect(wrapper!.text()).not.toContain('Second');
+    expect(wrapper!.find('button').exists()).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it('carries the invitation through preview, registration and first TOTP to the portal', async () => {
     const fetch = vi
       .fn()
@@ -97,7 +151,7 @@ describe('portal invitation flow', () => {
     expect(fetch.mock.calls[0]?.[0]).toBe(
       '/api/org/v1/invitations/preview/invite%2Bcode',
     );
-    expect(wrapper!.text()).toContain('Example');
+    expect(wrapper!.text()).toContain('Admin 邀请你加入 Example');
     await wrapper!.get('button').trigger('click');
     await flushPromises();
     expect(router.currentRoute.value.query).toEqual({
