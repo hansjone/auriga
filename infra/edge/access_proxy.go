@@ -238,9 +238,10 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 	if public && !loginWrite {
 		bearer = ""
 	}
+	desktopUpload := target == g.resourceURL && r.Method == http.MethodPost && r.URL.Path == "/api/resource/v1/admin/desktop/releases"
 	if r.Body != nil && r.Body != http.NoBody {
 		limit := int64(maxAPIBodyBytes)
-		if target == g.resourceURL && r.Method == http.MethodPost && r.URL.Path == "/api/resource/v1/admin/desktop/releases" {
+		if desktopUpload {
 			limit = 4 << 30
 		}
 		if target == g.resourceURL && r.Method == http.MethodPost && resourceUploadPath.MatchString(r.URL.Path) {
@@ -276,6 +277,8 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 	}
 	if iam {
 		transport = g.devicesTransport(transport)
+	} else if desktopUpload && audience == "admin" && g.desktopPublishTransport != nil {
+		transport = g.desktopPublishTransport
 	}
 	proxy := newReverseProxy(target, transport, true)
 	if target == g.collabURL {

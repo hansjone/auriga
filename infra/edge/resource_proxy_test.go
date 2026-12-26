@@ -7,7 +7,54 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestDesktopPublishWaitsForCommitWithoutReplaying(t *testing.T) {
+	const path = "/api/resource/v1/admin/desktop/releases"
+	var calls atomic.Int32
+	g, addresses, store := accessFixtureConfigured(t, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Authorization") != "Bearer admin-token" || r.URL.Path != path || r.Method != http.MethodPost {
+			t.Error("unexpected desktop publish request")
+		}
+		if n, err := io.Copy(io.Discard, r.Body); err != nil || n != 2<<20 {
+			t.Errorf("upload: bytes=%d, err=%v", n, err)
+		}
+		// The service has consumed the body but still needs to verify and commit.
+		time.Sleep(5500 * time.Millisecond)
+		w.WriteHeader(http.StatusCreated)
+	}), func(c *Config, _ map[string]any) { c.Upstreams["resource"] = c.Upstreams["iam"] })
+	closeAIAdminTransports(t, g)
+	t.Cleanup(g.desktopPublishTransport.CloseIdleConnections)
+	regular := g.APITransports[g.resourceURL].(*http.Transport)
+	if regular.ResponseHeaderTimeout != 5*time.Second || g.desktopPublishTransport.ResponseHeaderTimeout != time.Minute {
+		t.Fatal("desktop timeout must be bounded and independent of resource reads")
+	}
+	backend, _ := browserRPCFixture(t, g, store)
+	putBrowserSession(g, backend, "admin", "admin").AccessToken = "admin-token"
+	store.Put("admin", backend.rows["admin"])
+	g.AdminCSRF = aiAdminCSRF{}
+	req, err := http.NewRequest(http.MethodPost, "http://"+addresses["admin"]+path, bytes.NewReader(make([]byte, 2<<20)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = g.Cfg.AdminHost
+	req.Header.Set("Cookie", "auriga_admin_session=admin; auriga_csrf=csrf")
+	req.Header.Set("Origin", g.Cfg.Access.AdminURL())
+	req.Header.Set("X-Auriga-CSRF", "csrf")
+	req.Header.Set("Content-Type", "application/octet-stream")
+	client := &http.Client{Transport: &http.Transport{}, Timeout: 20 * time.Second}
+	defer client.CloseIdleConnections()
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusCreated || calls.Load() != 1 {
+		t.Fatalf("publish status=%d upstream requests=%d", res.StatusCode, calls.Load())
+	}
+}
 
 func TestResourceMetadataRoutes(t *testing.T) {
 	for _, domain := range []bool{false, true} {
