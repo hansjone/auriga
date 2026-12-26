@@ -903,7 +903,7 @@ describe('group management', () => {
     await render(GroupsView);
     await click('详情');
     await click('修改分组');
-    expect(wrapper!.text()).toContain('解除父组');
+    expect(wrapper!.text()).toContain('解除父组不会改变成员已有的角色');
     const options = wrapper!
       .findAllComponents({ name: 'ElSelect' })
       .find((item) => item.props('ariaLabel') === '父组')!
@@ -912,6 +912,9 @@ describe('group management', () => {
     await choose('父组', '');
     await wrapper!.findAll('form').at(-1)!.trigger('submit');
     await flushPromises();
+    expect(
+      wrapper!.getComponent({ name: 'ActionConfirm' }).props('message'),
+    ).toContain('成员不会自动获得上级分组的角色');
     await confirm();
     expect(JSON.parse(String(writes()[0].init.body))).toMatchObject({
       parentId: null,
