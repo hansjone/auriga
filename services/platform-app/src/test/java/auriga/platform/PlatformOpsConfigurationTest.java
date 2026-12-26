@@ -71,6 +71,46 @@ class PlatformOpsConfigurationTest {
                                     "SELECT count(*) FROM ops.alert", Integer.class));
                             return null;
                           }));
+              var entries =
+                  tools.jackson.databind.json.JsonMapper.builder().build().createObjectNode();
+              var probe =
+                  entries
+                      .putObject("portalProbe")
+                      .put("checkedAt", java.time.Instant.now().toString())
+                      .put("state", "timeout");
+              try (var monitor =
+                  new PlatformDiagnostics.Sampler(
+                      t,
+                      ctx.getBean(OpsSignals.class),
+                      java.time.Clock.systemUTC(),
+                      () -> entries,
+                      () -> entries,
+                      () -> null)) {
+                monitor.sample();
+                monitor.sample();
+                TenantContext.run(
+                    t,
+                    () ->
+                        tx.executeWithoutResult(
+                            s ->
+                                assertEquals(
+                                    1,
+                                    jdbc.queryForObject(
+                                        "SELECT count(*) FROM ops.alert WHERE source='upstream_failed' AND subject='entry:portal' AND resolved_at IS NULL",
+                                        Integer.class))));
+                probe.put("state", "reachable");
+                monitor.sample();
+                TenantContext.run(
+                    t,
+                    () ->
+                        tx.executeWithoutResult(
+                            s ->
+                                assertEquals(
+                                    1,
+                                    jdbc.queryForObject(
+                                        "SELECT count(*) FROM ops.alert WHERE source='upstream_failed' AND subject='entry:portal' AND resolved_at IS NOT NULL",
+                                        Integer.class))));
+              }
               assertFalse(ctx.containsBean("opsNodeSignals"));
               assertFalse(ctx.containsBean("opsInstanceEvents"));
               assertFalse(ctx.containsBean("opsInstanceConsumer"));

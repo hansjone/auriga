@@ -56,7 +56,18 @@ class OpsStoreTest {
           ops.action(id, "unsilence", 60);
           assertTrue(ops.alerts().path("items").get(0).path("silenced_until").isNull());
         });
+    var before = TenantContext.call(t, () -> ops.alerts().path("items").get(0));
     ops.observe(t, "upstream_failed", "node-a", "critical", false);
+    TenantContext.run(
+        t,
+        () -> {
+          var resolved = ops.alerts().path("items").get(0);
+          assertEquals(before.path("last_seen"), resolved.path("last_seen"));
+          assertFalse(resolved.path("resolved_at").isNull());
+          assertThrows(
+              AurigaException.class,
+              () -> ops.action(UUID.fromString(resolved.path("id").asString()), "silence", 60));
+        });
     ops.observe(t, "upstream_failed", "node-a", "critical", true);
     TenantContext.run(t, () -> assertEquals(2, ops.alerts().path("items").size()));
   }
