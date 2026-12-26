@@ -76,13 +76,21 @@ function checkSourceTree(directory) {
 
 // Check checkout paths before copying any bytes. Only the listed inputs go to Docker.
 export async function withRealDshContext(root, inputs, build, prefix = '') {
+  const full = inputs.includes(`${recipePath}/Dockerfile`);
+  const postgres = process.env.AURIGA_REAL_DSH_POSTGRES_ARCHIVE;
+  if (!full && postgres !== undefined)
+    throw new Error('Changing plugin PostgreSQL requires a full build');
+  const pgCode = `${recipePath}/postgres-input.mjs`;
+  const pgLock = 'clients/installer/locks/postgres-linux-x64.json';
   const modeModule = sourcePath(root, modeScript);
   const { normalizeSourceModes } = await import(pathToFileURL(modeModule).href);
   const clientModule = sourcePath(root, clientScript);
   const { clientInputs, clientTrees } = await import(
     pathToFileURL(clientModule).href
   );
-  const sources = [...new Set([...inputs, ...clientInputs])].map((relative) => {
+  const sources = [
+    ...new Set([...inputs, ...clientInputs, ...(full ? [pgCode, pgLock] : [])]),
+  ].map((relative) => {
     const directory =
       relative === pluginSource || clientTrees.includes(relative);
     const path = sourcePath(root, relative, directory);
@@ -100,7 +108,7 @@ export async function withRealDshContext(root, inputs, build, prefix = '') {
       // Docker COPY carries permission bits from the staged public inputs.
       normalizeSourceModes(destination);
     }
-    if (inputs.includes(`${recipePath}/Dockerfile`)) {
+    if (full) {
       const { findToolingTarball, toolingInputs, verifyToolingTarball } =
         await import(
           pathToFileURL(sourcePath(root, `${recipePath}/tooling.mjs`)).href
@@ -130,6 +138,14 @@ export async function withRealDshContext(root, inputs, build, prefix = '') {
       cpSync(source, destination);
       normalizeSourceModes(destination);
       verifyToolingTarball(destination, pin);
+      const { stagePostgres } = await import(
+        pathToFileURL(join(payload, pgCode)).href
+      );
+      stagePostgres(
+        postgres,
+        json(pgLock),
+        join(payload, 'runtime-tooling/postgres.tgz'),
+      );
       const { stageDependencies, verifyDependencies, hashDependencyFile } =
         await import(
           pathToFileURL(sourcePath(root, `${recipePath}/dependencies.mjs`)).href
