@@ -6,6 +6,38 @@ import java.net.InetAddress;
 import org.junit.jupiter.api.Test;
 
 class OpsWebhookTest {
+  private static void status(String response) throws Exception {
+    OpsWebhook.requireSuccess(
+        new java.io.ByteArrayInputStream(
+            response.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+  }
+
+  @Test
+  void acceptsNormalWebhookSuccessLines() throws Exception {
+    status("HTTP/1.1 204 No Content\r\n\r\n");
+    status("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    status("HTTP/1.0 202 \r\n");
+    status("HTTP/1.1 200 OK\n");
+  }
+
+  @Test
+  void rejectsTruncatedMalformedAndUnsuccessfulStatus() {
+    for (String line :
+        new String[] {
+          "",
+          "HTTP/1.1 200 OK",
+          "HTTP/1.1 204 OK\r",
+          "HTTP/1.1 200 OK\rX\n",
+          "HTTP/1.1 2000 OK\r\n",
+          "HTTP/1.1 301 Moved\r\nHTTP/1.1 200 OK\r\n",
+          "HTTP/1.1 429 Wait\r\n",
+          "HTTP/1.1 503 Down\r\n",
+          "HTTP/1.1 200 " + "a".repeat(1024) + "\r\n"
+        }) {
+      assertThrows(auriga.common.error.AurigaException.class, () -> status(line));
+    }
+  }
+
   @Test
   void blocksPrivateMetadataAndAmbiguousTargets() throws Exception {
     for (String host :

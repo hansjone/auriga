@@ -68,6 +68,10 @@ export function useRelayUi(t: (key: string) => string) {
     request: () => Promise<T>,
     saved: (result: T) => void,
     reload: () => Promise<void>,
+    feedback?: {
+      success: () => string;
+      failure: (e: unknown) => string | undefined;
+    },
   ) {
     if (busy.value) return;
     busy.value = true;
@@ -82,12 +86,12 @@ export function useRelayUi(t: (key: string) => string) {
       const result = await request();
       if (!alive) return;
       saved(result);
-      notice.value = t('saved');
+      notice.value = feedback?.success() ?? t('saved');
       await reload();
       if (error.value) notice.value = t('readbackFailed');
     } catch (e) {
       if (alive) {
-        error.value = message(e);
+        error.value = feedback?.failure(e) ?? message(e);
         if (isApiError(e) && (e.status === 401 || e.status === 403))
           permissions.value = [];
       }
