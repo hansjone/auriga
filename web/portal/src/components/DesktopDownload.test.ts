@@ -155,6 +155,35 @@ it.each(['beta', 'missing', 'failure', 'wrong-platform', 'wrong-channel'])(
   },
 );
 
+it('Windows 正式版返回 503 时不查询公测，重试后重新判断渠道', async () => {
+  let recovered = false;
+  api.get.mockClear();
+  api.get.mockImplementation(async (path: string) => {
+    if (path.includes('linux-x64'))
+      return { ...manifest, platform: 'linux-x64' };
+    if (path.includes('beta')) return { ...manifest, channel: 'beta' };
+    throw new ApiError({
+      title: 'Unavailable',
+      status: recovered ? 404 : 503,
+      code: recovered ? 'common.not_found' : 'common.unavailable',
+    });
+  });
+  const wrapper = mount(DesktopDownload, {
+    global: { plugins: [createAurigaI18n('zh-CN')] },
+  });
+  await flushPromises();
+  const win = wrapper.get('[data-platform="win-x64"]');
+  expect(win.text()).toContain('无法读取版本');
+  expect(api.get.mock.calls.some(([path]) => path.includes('beta'))).toBe(
+    false,
+  );
+  recovered = true;
+  await win.get('button').trigger('click');
+  await flushPromises();
+  expect(win.get('a').text()).toContain('Windows 公测版');
+  wrapper.unmount();
+});
+
 it('Linux 稳定版空缺时提供明确标注的公测版，Windows 独立下载', async () => {
   const missing = new ApiError({
     title: 'Missing',

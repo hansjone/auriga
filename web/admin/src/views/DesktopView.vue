@@ -636,6 +636,27 @@ async function withdraw(sequence: number) {
     busy.value = false;
   }
 }
+function sameManifest(a: Manifest, b: Manifest) {
+  // Property order is irrelevant to signed integer-canonical JSON.
+  const canonical = (value: unknown): string => {
+    if (value && typeof value === 'object' && !Array.isArray(value))
+      return (
+        '{' +
+        Object.keys(value)
+          .sort()
+          .map(
+            (key) =>
+              JSON.stringify(key) +
+              ':' +
+              canonical((value as Record<string, unknown>)[key]),
+          )
+          .join(',') +
+        '}'
+      );
+    return JSON.stringify(value);
+  };
+  return canonical(a) === canonical(b);
+}
 async function publish() {
   if (
     !validated.value ||
@@ -676,28 +697,7 @@ async function publish() {
         `/api/resource/v1/desktop/latest?channel=${release.channel}&platform=${release.platform}`,
         { cache: 'no-store' },
       );
-      if (JSON.stringify(latest) !== JSON.stringify(release)) {
-        // Property order is irrelevant to signed integer-canonical JSON.
-        const canonical = (value: unknown): string => {
-          if (value && typeof value === 'object' && !Array.isArray(value))
-            return (
-              '{' +
-              Object.keys(value)
-                .sort()
-                .map(
-                  (key) =>
-                    JSON.stringify(key) +
-                    ':' +
-                    canonical((value as Record<string, unknown>)[key]),
-                )
-                .join(',') +
-              '}'
-            );
-          return JSON.stringify(value);
-        };
-        if (canonical(latest) !== canonical(release))
-          throw new Error('latest mismatch');
-      }
+      if (!sameManifest(latest, release)) throw new Error('latest mismatch');
       selfCheck.value = t('desktopLatestPassed');
     } catch (error) {
       selfCheck.value = `${t('desktopLatestFailed')} ${reason(error)}`;
@@ -708,7 +708,33 @@ async function publish() {
       notice.value = t('desktopPublishedRefreshFailed');
     }
   } catch (error) {
-    actionError.value = reason(error);
+    if (
+      isApiError(error) &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      error.status !== 408
+    ) {
+      actionError.value = reason(error);
+      return;
+    }
+    // The upload may have committed before the proxy lost its response.
+    try {
+      await loadLedger();
+      if (
+        ledger.value?.items?.some(
+          (item) =>
+            item.withdrawn === false && sameManifest(item.manifest, release),
+        )
+      ) {
+        notice.value = t('desktopPublishedVerified');
+        return;
+      }
+    } catch {
+      // loadLedger already reports the read failure.
+    }
+    actionError.value = t('desktopPublishUnknown');
+    if (isApiError(error))
+      actionError.value += ` (${error.status} / ${error.problem.code})`;
   } finally {
     busy.value = false;
   }

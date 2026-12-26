@@ -276,6 +276,48 @@ it('预检完成后必须人工确认，发布成功显示 latest 自检', async
   expect(wrapper.text()).toContain('latest 自检通过');
   wrapper.unmount();
 });
+it.each(['same', 'withdrawn', 'different', 'unavailable', 'conflict'])(
+  '发布响应异常后核对完整台账，不自动重发：%s',
+  async (scenario) => {
+    const wrapper = view();
+    await flushPromises();
+    await select(wrapper);
+    const conflict = scenario === 'conflict';
+    api.request.mockRejectedValueOnce(
+      conflict
+        ? denied('common.conflict', 409)
+        : denied('common.unavailable', 503),
+    );
+    api.get.mockClear();
+    if (scenario === 'unavailable')
+      api.get.mockRejectedValueOnce(denied('common.unavailable', 503));
+    else
+      api.get.mockResolvedValueOnce({
+        ...ledger,
+        items: [
+          {
+            manifest:
+              scenario === 'different' ? { ...body, notes: '不同清单' } : body,
+            withdrawn: scenario === 'withdrawn',
+          },
+        ],
+      });
+    await confirm(wrapper);
+    expect(api.request).toHaveBeenCalledTimes(2);
+    expect(api.get.mock.calls.filter(([path]) => path === base)).toHaveLength(
+      conflict ? 0 : 1,
+    );
+    expect(wrapper.text().includes('已从台账核实')).toBe(scenario === 'same');
+    expect(wrapper.text().includes('发布结果尚未确认')).toBe(
+      !conflict && scenario !== 'same',
+    );
+    if (!conflict && scenario !== 'unavailable') {
+      await wrapper.find('form').trigger('submit');
+      expect(api.request).toHaveBeenCalledTimes(2);
+    }
+    wrapper.unmount();
+  },
+);
 it('发布成功后续验过期只提示刷新台账，不误报失败或再次发布', async () => {
   const wrapper = view();
   await flushPromises();
