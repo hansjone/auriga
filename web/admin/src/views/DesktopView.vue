@@ -64,6 +64,7 @@ mergeLocaleMessage('zh-CN', {
   publishUploading:
     '正在上传 {version} 的安装包并等待发布回执。请保持页面打开，无需重复提交。',
   publishVerifying: '已收到发布回执，正在核对公开清单和发行台账。',
+  publishReconciling: '未能确认发布结果，正在回查发行台账。请勿重复提交。',
   archiveMatched: '清单、大小和 SHA-256 一致',
   archiveChanged: '公开版本已变化，请刷新台账后再核验。',
   archiveSizeMismatch: '安装包大小不一致，请核对文件和下载服务。',
@@ -99,6 +100,8 @@ mergeLocaleMessage('en', {
     'Uploading the {version} installer and waiting for publication. Keep this page open and submit only once.',
   publishVerifying:
     'Release accepted. Checking the public manifest and the release ledger.',
+  publishReconciling:
+    'Publication is unconfirmed. Checking the release ledger. Do not resubmit.',
   archiveMatched: 'Manifest, size and SHA-256 match',
   archiveChanged:
     'The public version changed. Refresh the ledger and try again.',
@@ -116,7 +119,7 @@ const ledger = shallowRef<Ledger>();
 const allowed = ref(false);
 const loading = ref(true);
 const busy = ref(false);
-const publishing = ref<'upload' | 'verify'>();
+const publishing = ref<'upload' | 'verify' | 'reconcile'>();
 const withdrawal = shallowRef<Manifest>();
 const checking = ref(false);
 const loadError = ref('');
@@ -155,7 +158,9 @@ async function verifyOnline(release: Manifest) {
     release,
     request.signal,
     (p) => {
-      if (onlineRequest.value === request) checkProgress.value = p;
+      // The hash helper rounds chunk progress. Completion also needs the final manifest check.
+      if (onlineRequest.value === request)
+        checkProgress.value = Math.min(p, 99);
     },
     (active) => {
       if (onlineRequest.value === request) resuming.value = active;
@@ -815,6 +820,7 @@ async function publish() {
       return;
     }
     // The upload may have committed before the proxy lost its response.
+    publishing.value = 'reconcile';
     pendingRelease = release;
     try {
       await loadLedger();
@@ -1651,7 +1657,11 @@ onMounted(async () => {
             {{
               publishing === 'upload'
                 ? t('publishUploading', { version: preview?.version })
-                : t('publishVerifying')
+                : t(
+                    publishing === 'reconcile'
+                      ? 'publishReconciling'
+                      : 'publishVerifying',
+                  )
             }}
           </p>
           <p v-else-if="validated" class="notice-banner" role="status">

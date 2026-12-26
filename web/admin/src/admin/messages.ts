@@ -178,6 +178,10 @@ const zh = {
   conflict: '数据已变化或当前状态不允许操作，请刷新详情后重试。',
   limited: '请求过于频繁，请稍后重试。',
   unavailable: '服务暂时不可用，请稍后重试。',
+  inventoryDisabled:
+    '本站尚未启用运行镜像上报。请联系站点运维人员配置上报服务。',
+  backupsDisabled:
+    '本站尚未启用数据库备份管理。请联系站点运维人员配置备份服务。',
   retryAfter: '建议等待：{value}',
   name: '名称',
   status: '状态',
@@ -396,6 +400,10 @@ const en = {
     'The data changed or the current state prevents this operation. Refresh details before retrying.',
   limited: 'Too many requests. Please retry later.',
   unavailable: 'Service unavailable. Please retry later.',
+  inventoryDisabled:
+    'Image reporting is not enabled on this site. Ask the site operator to configure reporting.',
+  backupsDisabled:
+    'Database backup management is not enabled on this site. Ask the site operator to configure backups.',
   retryAfter: 'Suggested wait: {value}',
   name: 'Name',
   status: 'Status',

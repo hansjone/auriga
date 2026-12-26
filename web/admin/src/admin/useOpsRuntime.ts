@@ -1,4 +1,5 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue';
+import { isApiError } from '@auriga/shared';
 import { adminApi } from './api';
 import { orgError } from './useOrgActions';
 type T = (key: string) => string;
@@ -21,6 +22,29 @@ export function useOpsRuntime<V>(
   }>();
   const controller = new globalThis.AbortController();
   let alive = true;
+  async function refresh() {
+    try {
+      const result = await fetchValue();
+      if (alive) {
+        value.value = result;
+        uncertain.value = false;
+      }
+    } catch (e) {
+      if (!alive) return;
+      value.value = undefined;
+      error.value =
+        isApiError(e) &&
+        e.status === 503 &&
+        e.problem.code === 'common.unavailable' &&
+        e.problem.params?.reason === 'ops.runtime_disabled'
+          ? t(
+              read === 'ops.inventory.read'
+                ? 'inventoryDisabled'
+                : 'backupsDisabled',
+            )
+          : orgError(e, t);
+    }
+  }
   async function authorize() {
     const membership = await adminApi.membership();
     if (!alive) return false;
@@ -47,11 +71,7 @@ export function useOpsRuntime<V>(
     notice.value = '';
     try {
       if (!(await authorize())) return;
-      const result = await fetchValue();
-      if (alive) {
-        value.value = result;
-        uncertain.value = false;
-      }
+      await refresh();
     } catch (e) {
       if (alive) error.value = orgError(e, t);
     } finally {
@@ -89,11 +109,7 @@ export function useOpsRuntime<V>(
       await action.run(controller.signal);
       if (!alive) return;
       notice.value = t('accepted');
-      const result = await fetchValue();
-      if (alive) {
-        value.value = result;
-        uncertain.value = false;
-      }
+      await refresh();
     } catch (e) {
       if (alive) {
         value.value = undefined;
