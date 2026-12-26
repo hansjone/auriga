@@ -34,6 +34,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   close: [];
   manage: [agent: CloudAgent];
+  cancelOpen: [instanceId: string];
   refresh: [];
   saved: [instanceId: string, accessVersion: string];
   invalidated: [reason: 'forbidden' | 'changed' | 'uncertain'];
@@ -72,6 +73,7 @@ const { t } = useI18n({
       notReady: 'Agent 暂不可用，恢复后请刷新授权。',
       manage: '打开管理界面',
       opening: '正在打开…',
+      cancelOpen: '取消打开',
       refreshAccess: '刷新授权',
       searchLabel: '按姓名或邮箱搜索有效账号',
       search: '搜索',
@@ -123,6 +125,7 @@ const { t } = useI18n({
       notReady: 'This agent is unavailable. Refresh access when it is ready.',
       manage: 'Open admin view',
       opening: 'Opening…',
+      cancelOpen: 'Cancel opening',
       refreshAccess: 'Refresh access',
       searchLabel: 'Search active accounts by name or email',
       search: 'Search',
@@ -156,9 +159,8 @@ const busy = ref(false);
 const error = ref('');
 const controller = new globalThis.AbortController();
 const { signal } = controller;
-const locked = computed(
-  () => busy.value || pending.value !== undefined || props.opening,
-);
+const saving = computed(() => busy.value || pending.value !== undefined);
+const locked = computed(() => saving.value || props.opening);
 const members = useCursorList<Member>(
   async (cursor) => {
     const page = await orgApi.listMembers({
@@ -248,6 +250,11 @@ const message = computed(() => {
   });
 });
 
+function closeAccess() {
+  if (saving.value) return;
+  if (props.opening) emit('cancelOpen', props.agent.instanceId);
+  emit('close');
+}
 function manage() {
   const { agent } = props;
   if (locked.value || agent.mode !== 'unpublished' || agent.status !== 'ready')
@@ -359,14 +366,20 @@ async function confirm() {
 <template>
   <AdminDetailDrawer
     open
-    :locked="locked"
+    :locked="saving"
     :title="t('title')"
     size="min(480px, 100%)"
-    @close="emit('close')"
+    @close="closeAccess"
   >
     <section class="assignment">
       <div class="access-heading">
         <h2>{{ agent.name }}</h2>
+        <ElButton
+          v-if="opening"
+          data-cancel-open
+          @click="emit('cancelOpen', agent.instanceId)"
+          >{{ t('cancelOpen') }}</ElButton
+        >
         <ElButton
           data-refresh-access
           :disabled="locked"

@@ -523,6 +523,116 @@ describe('cloud agent administration', () => {
     ).toBeDefined();
     wrapper.unmount();
   });
+  it.each(['issue', 'exchange'])(
+    'cancels a slow %s in the access drawer and protects a later retry',
+    async (phase) => {
+      const tabs = [0, 1].map(() => ({
+        opener: {},
+        closed: false,
+        close: vi.fn(),
+        location: { href: 'about:blank', replace: vi.fn() },
+      }));
+      const popup = vi
+        .fn()
+        .mockReturnValueOnce(tabs[0])
+        .mockReturnValueOnce(tabs[1]);
+      vi.stubGlobal('open', popup);
+      const { wrapper, fetcher, rows, save } = await render(item.instanceId);
+      rows.mockImplementation(() =>
+        json({
+          items: [{ ...item, mode: 'unpublished', memberId: undefined }],
+        }),
+      );
+      button('[data-refresh-access]').click();
+      await flushPromises();
+      const send = fetcher.getMockImplementation()!;
+      const pending: { signal: AbortSignal; finish: () => void }[] = [];
+      fetcher.mockImplementation(async (input, init) => {
+        const response = await send(input, init);
+        const suffix = phase === 'issue' ? '/open' : '/_auriga/cloud-ticket';
+        if (String(input).endsWith(suffix))
+          await new Promise<void>((resolve) => {
+            pending.push({ signal: init!.signal!, finish: resolve });
+          });
+        return response;
+      });
+      button('[data-setup-sharing]').click();
+      await flushPromises();
+      expect(pending).toHaveLength(1);
+      expect(button('[data-refresh-access]').disabled).toBe(true);
+      expect(button('[data-agent-grant]').disabled).toBe(true);
+      button('[data-cancel-open]').click();
+      await flushPromises();
+      expect(pending[0].signal.aborted).toBe(true);
+      expect(tabs[0].close).toHaveBeenCalledOnce();
+      expect(button('[data-setup-sharing]').disabled).toBe(false);
+      button('[data-setup-sharing]').click();
+      await flushPromises();
+      expect(pending).toHaveLength(2);
+      pending[0].finish();
+      await flushPromises();
+      expect(button('[data-setup-sharing]').disabled).toBe(true);
+      expect(tabs[0].location.replace).not.toHaveBeenCalled();
+      expect(tabs[1].close).not.toHaveBeenCalled();
+      expect(pending[1].signal.aborted).toBe(false);
+      pending[1].finish();
+      await flushPromises();
+      expect(tabs[1].location.replace).toHaveBeenCalledOnce();
+      expect(button('[data-refresh-access]').disabled).toBe(false);
+      expect(document.querySelector('[data-cancel-open]')).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+      wrapper.unmount();
+    },
+  );
+  it('closing the drawer only aborts the chosen agent while a second one opens', async () => {
+    const tabs = [0, 1].map(() => ({
+      opener: {},
+      closed: false,
+      close: vi.fn(),
+      location: { href: 'about:blank', replace: vi.fn() },
+    }));
+    vi.stubGlobal(
+      'open',
+      vi.fn().mockReturnValueOnce(tabs[0]).mockReturnValueOnce(tabs[1]),
+    );
+    const { wrapper, fetcher, rows, save, local } = await render();
+    const empty = { ...item, mode: 'unpublished', memberId: undefined };
+    rows.mockImplementation(() =>
+      json({ items: [empty, { ...other, status: 'ready' }] }),
+    );
+    await wrapper.get('[data-refresh-agents]').trigger('click');
+    await flushPromises();
+    const send = fetcher.getMockImplementation()!;
+    const waiting: { signal: AbortSignal; finish: () => void }[] = [];
+    fetcher.mockImplementation(async (input, init) => {
+      const address = String(input);
+      if (!address.endsWith('/open')) return send(input, init);
+      await new Promise<void>((resolve) =>
+        waiting.push({ signal: init!.signal!, finish: resolve }),
+      );
+      return send(base + '/' + item.instanceId + '/open', init);
+    });
+    await wrapper.findAll('[data-manage-agent]')[1].trigger('click');
+    await flushPromises();
+    await wrapper.findAll('[data-agent-access]')[0].trigger('click');
+    await flushPromises();
+    button('[data-setup-sharing]').click();
+    await flushPromises();
+    expect(waiting).toHaveLength(2);
+    button('.admin-detail-drawer .el-drawer__close-btn').click();
+    await flushPromises();
+    expect(local.currentRoute.value.query.instanceId).toBeUndefined();
+    expect(waiting[0].signal.aborted).toBe(false);
+    expect(waiting[1].signal.aborted).toBe(true);
+    expect(tabs[0].close).not.toHaveBeenCalled();
+    expect(tabs[1].close).toHaveBeenCalledOnce();
+    for (const attempt of waiting) attempt.finish();
+    await flushPromises();
+    expect(tabs[0].location.replace).toHaveBeenCalledOnce();
+    expect(tabs[1].location.replace).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
   it('opens the real maintenance flow from an unassigned drawer and reads shared mode back before adding anyone', async () => {
     const tab = {
       opener: {},
