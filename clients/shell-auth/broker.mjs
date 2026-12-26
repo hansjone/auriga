@@ -9,6 +9,7 @@ import { storedDeviceIssuer } from './platform.mjs';
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const IPC_HEARTBEAT_MS = 10000;
 const KEEPALIVE_MS = 180000;
+const DENIAL_PROBE_INTERVAL_MS = 15000;
 const KEEPALIVE_TOKEN_MARGIN_MS = 120000;
 const WAKE_SETTLE_MS = 2000;
 const DEGRADED_RETRY_MS = 15000;
@@ -438,6 +439,7 @@ export class Broker extends EventEmitter {
   }
   advanceGeneration() {
     const generation = ++this.generation;
+    this.denialProbe = undefined;
     this.wakeController?.abort();
     this.wakeController = undefined;
     return generation;
@@ -1417,12 +1419,32 @@ export class Broker extends EventEmitter {
   notePlatformAlive(context) {
     // A response from a superseded identity or an expired session cannot
     // suppress its successor's health check or restore authority.
+    // Even a public diagnostic may succeed while IAM is unavailable.
+    if (this.denialProbe?.pending) return;
     try {
       this.assert(context, { allowRevisionAdvance: true });
     } catch {
       return;
     }
     this.markLinkHealthy();
+  }
+  recheckDeniedSession(context, token) {
+    // A denied business operation is neither a keepalive nor proof of
+    // revocation. Only the normal IAM check can invalidate the current grant.
+    this.assert(context, { allowRevisionAdvance: true });
+    if (token !== this.record.tokens?.access_token) return;
+    const now = this.mono();
+    this.denialProbe = {
+      retryAt: this.denialProbe?.retryAt ?? 0,
+      pending: true,
+    };
+    if (
+      this.tokenRefreshing ||
+      now < this.denialProbe.retryAt ||
+      (this.linkHealth.state === 'degraded' && now < this.linkHealth.retryAt)
+    )
+      return;
+    this.track(this.refreshTokens(false, context.generation));
   }
   markLinkHealthy() {
     clearTimeout(this.linkGraceTimer);
@@ -1489,6 +1511,8 @@ export class Broker extends EventEmitter {
     )
       return;
     const margin = Math.max(KEEPALIVE_TOKEN_MARGIN_MS, this.refreshMargin());
+    if (this.denialProbe?.pending && nowMono >= this.denialProbe.retryAt)
+      return this.check();
     if (
       link.state === 'healthy' &&
       this.authState === 'authenticated' &&
@@ -1783,6 +1807,11 @@ export class Broker extends EventEmitter {
         return { rotated: false, generation: this.generation };
       const generation = this.generation,
         old = this.record.tokens;
+      // Only a successful IAM check started after a denial can clear it.
+      // A newer denial replaces this object while this request is in flight.
+      const denial = this.denialProbe;
+      if (denial?.pending)
+        denial.retryAt = this.mono() + DENIAL_PROBE_INTERVAL_MS;
       const linkGraceVersion = this.linkGraceVersion;
       const staleLinkProbe = () => {
         this.expireLinkGrace();
@@ -1866,6 +1895,7 @@ export class Broker extends EventEmitter {
         // A verified response restores authenticated state even if the link grace
         // boundary elapsed while the network round-trip was in flight.
         this.acceptVerified(verified);
+        if (denial) denial.pending = false;
         if (
           this.state !== 'authenticated' ||
           JSON.stringify(verified.projection) !==
