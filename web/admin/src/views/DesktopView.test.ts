@@ -402,7 +402,14 @@ it('按真实渠道上报统计已更新、未更新、失败和回退，旧登�
     path.startsWith('/api/iam')
       ? {
           items: [
-            report('2.0.0', 'beta', 'succeeded'),
+            {
+              ...report('2.0.0', 'beta', 'succeeded'),
+              platform: undefined,
+              desktopReport: {
+                ...report('2.0.0', 'beta', 'succeeded').desktopReport,
+                platform: 'win-x64',
+              },
+            },
             report('1.0.0', 'beta', 'failed'),
             report('1.0.0', 'beta', 'rolled_back'),
             report('1.0.0', 'stable'),

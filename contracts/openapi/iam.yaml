@@ -2543,6 +2543,7 @@ components:
         sequence: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
         clientVersion: { type: string, maxLength: 128, pattern: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$' }
         channel: { type: string, enum: [stable, beta] }
+        platform: { type: string, enum: [win-x64, linux-x64] }
         lastUpdate:
           type: object
           additionalProperties: false
@@ -2561,6 +2562,7 @@ components:
         sequence: { $ref: '#/components/schemas/DesktopDeviceReport/properties/sequence' }
         clientVersion: { $ref: '#/components/schemas/DesktopDeviceReport/properties/clientVersion' }
         channel: { $ref: '#/components/schemas/DesktopDeviceReport/properties/channel' }
+        platform: { $ref: '#/components/schemas/DesktopDeviceReport/properties/platform' }
         lastUpdate: { $ref: '#/components/schemas/DesktopDeviceReport/properties/lastUpdate' }
         reportedAt: { type: string, format: date-time }
     AdminDevicesDevice:

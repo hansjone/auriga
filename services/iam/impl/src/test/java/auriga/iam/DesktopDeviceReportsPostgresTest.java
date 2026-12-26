@@ -94,11 +94,22 @@ class DesktopDeviceReportsPostgresTest {
   }
 
   @Test
+  void rejectUnsupportedPlatform() {
+    assertThrows(
+        AurigaException.class,
+        () -> DesktopDeviceReports.validate(body().put("platform", "win32")));
+    assertThrows(
+        AurigaException.class, () -> DesktopDeviceReports.validate(body().putNull("platform")));
+    DesktopDeviceReports.validate(body().put("platform", "linux-x64"));
+  }
+
+  @Test
   void ownReportIsProjectedWithoutSecretsAndRetriesCannotOverwriteNewerFacts() {
     send(body());
     assertEquals("0.1.9", row().path("clientVersion").asString());
     var newer = body().put("sequence", 2).put("clientVersion", "0.2.0");
     newer.remove("lastUpdate");
+    newer.put("platform", "win-x64");
     send(newer);
     send(body());
     send(newer);
@@ -111,6 +122,7 @@ class DesktopDeviceReportsPostgresTest {
               new IamAdminDevices(NativeConnectPostgresTest.store, fixture.clock, fixture.audit)
                   .get(device);
           assertEquals("0.2.0", view.path("desktopReport").path("clientVersion").asString());
+          assertEquals("win-x64", view.path("desktopReport").path("platform").asString());
           assertFalse(view.has("refreshHash"));
         });
   }

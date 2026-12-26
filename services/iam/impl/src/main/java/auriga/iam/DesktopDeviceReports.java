@@ -57,13 +57,15 @@ final class DesktopDeviceReports {
   }
 
   static void validate(ObjectNode body) {
+    var fields = new java.util.HashSet<>(body.propertyNames());
+    fields.remove("lastUpdate");
+    if (fields.remove("platform")) {
+      IamError.validate(
+          body.path("platform").isString()
+              && Set.of("win-x64", "linux-x64").contains(body.path("platform").asString()));
+    }
     IamError.validate(
-        body.propertyNames()
-                .equals(Set.of("installationId", "sequence", "clientVersion", "channel"))
-            || body.propertyNames()
-                .equals(
-                    Set.of(
-                        "installationId", "sequence", "clientVersion", "channel", "lastUpdate")));
+        fields.equals(Set.of("installationId", "sequence", "clientVersion", "channel")));
     try {
       IamError.validate(
           body.path("installationId")

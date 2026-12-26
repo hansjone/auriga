@@ -1882,6 +1882,8 @@ export interface components {
       clientVersion: string;
       /** @enum {string} */
       channel: 'stable' | 'beta';
+      /** @enum {string} */
+      platform?: 'win-x64' | 'linux-x64';
       lastUpdate?: {
         /** Format: uuid */
         attemptId: string;
@@ -1934,6 +1936,7 @@ export interface components {
       sequence: components['schemas']['DesktopDeviceReport']['sequence'];
       clientVersion: components['schemas']['DesktopDeviceReport']['clientVersion'];
       channel: components['schemas']['DesktopDeviceReport']['channel'];
+      platform?: components['schemas']['DesktopDeviceReport']['platform'];
       lastUpdate?: components['schemas']['DesktopDeviceReport']['lastUpdate'];
       /** Format: date-time */
       reportedAt: string;

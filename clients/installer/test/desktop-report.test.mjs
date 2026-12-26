@@ -67,6 +67,52 @@ function fixture(t, fetcher) {
   };
 }
 
+test('old IAM gets a durable legacy payload and a new sequence after upgrade', async (t) => {
+  const calls = [];
+  const f = fixture(t, async (_, request) => {
+    calls.push(JSON.parse(request.body));
+    return new Response(null, { status: calls.length === 1 ? 400 : 204 });
+  });
+  await f.reporter.tick();
+  await f.reporter.tick();
+  assert.equal(calls.length, 2);
+  const { platform, ...legacy } = calls[0];
+  assert.equal(
+    platform,
+    process.platform === 'linux' ? 'linux-x64' : 'win-x64',
+  );
+  assert.deepEqual(calls[1], { ...legacy, sequence: 2 });
+  assert.equal(readUpdateState(f.root).desktopReport.facts.platform, undefined);
+  const later = Date.now() + 16 * 60_000;
+  t.mock.method(Date, 'now', () => later);
+  await f.reporter.tick();
+  await f.reporter.tick();
+  assert.deepEqual(calls.slice(2), [{ ...calls[0], sequence: 3 }]);
+});
+
+test('cold restart upgrades the last legacy report even after a lost acknowledgement', async (t) => {
+  const calls = [];
+  const f = fixture(t, async (_, request) => {
+    calls.push(JSON.parse(request.body));
+    if (calls.length === 1) return new Response(null, { status: 400 });
+    throw Error('ack lost');
+  });
+  await f.reporter.tick();
+  f.reporter.close();
+  const restarted = createDesktopReporter({
+    root: f.root,
+    getAuth: () => f.auth,
+    fetcher: async (_, request) => {
+      calls.push(JSON.parse(request.body));
+      return new Response(null, { status: 204 });
+    },
+  });
+  t.after(() => restarted.close());
+  await restarted.tick();
+  assert.equal(calls[1].platform, undefined);
+  assert.deepEqual(calls[2], { ...calls[0], sequence: calls[1].sequence + 1 });
+});
+
 test('offline reporting retries the same durable sequence and never throws into startup', async (t) => {
   const calls = [];
   const f = fixture(t, async (url, request) => {

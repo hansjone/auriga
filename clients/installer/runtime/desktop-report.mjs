@@ -1,3 +1,4 @@
+import { hostDesktopTarget } from './desktop-platform.mjs';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -110,7 +111,9 @@ export function createDesktopReporter({
     timer,
     lastSent = '';
   const auth = getAuth();
-  function payload() {
+  // Re-probe periodically so a running client notices an IAM upgrade.
+  let legacyUntil = 0;
+  function payload(includePlatform) {
     const installed = readState(root);
     if (!installed) return null;
     const version = JSON.parse(
@@ -122,6 +125,7 @@ export function createDesktopReporter({
     const state = readUpdateState(root);
     const facts = {
       clientVersion: version,
+      ...(includePlatform ? { platform: hostDesktopTarget() } : {}),
       channel: state.channel ?? 'stable',
       ...(state.lastAttempt?.result
         ? {
@@ -173,38 +177,52 @@ export function createDesktopReporter({
       );
       updateOrigin(binding.origin, binding);
       if (broker.platform.config.platformOrigin !== binding.origin) return;
-      const body = payload();
+      let body = payload(Date.now() >= legacyUntil);
       if (!body) return;
-      const stamp = JSON.stringify([
-        identity.tenantId,
-        identity.memberId,
-        identity.deviceId,
-        body,
-      ]);
-      if (stamp === lastSent) return;
+      const stamp = () =>
+        JSON.stringify([
+          identity.tenantId,
+          identity.memberId,
+          identity.deviceId,
+          body,
+        ]);
+      if (stamp() === lastSent) return;
       const token = await broker.tokenFor('auriga', context);
       broker.assert(context);
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 5000);
       timeout.unref?.();
       try {
-        const response = await fetcher(
-          new URL('/api/iam/v1/me/desktop-report', binding.origin).href,
-          {
-            method: 'POST',
-            credentials: 'omit',
-            redirect: 'error',
-            signal: controller.signal,
-            headers: {
-              Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
+        const send = (payload) =>
+          fetcher(
+            new URL('/api/iam/v1/me/desktop-report', binding.origin).href,
+            {
+              method: 'POST',
+              credentials: 'omit',
+              redirect: 'error',
+              signal: controller.signal,
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify(payload),
             },
-            body: JSON.stringify(body),
-          },
-        );
+          );
+        let response = await send(body);
         await response.body?.cancel();
+        // Older IAM releases reject extra JSON fields. Retry the original
+        // schema once under the same identity and timeout. Persist the
+        // actual facts before sending, including if the response is lost.
+        if (response.status === 400 && body.platform && !closed) {
+          broker.assert(context);
+          legacyUntil = Date.now() + 15 * 60_000;
+          body = payload(false);
+          if (!body) return;
+          response = await send(body);
+          await response.body?.cancel();
+        }
         broker.assert(context);
-        if (response.ok && !closed) lastSent = stamp;
+        if (response.ok && !closed) lastSent = stamp();
       } finally {
         clearTimeout(timeout);
         controller = undefined;
