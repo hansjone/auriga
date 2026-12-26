@@ -320,30 +320,130 @@ test('ordinary denials share a probe and cannot keep a later revocation alive', 
   assert.equal(f.broker.snapshot().state, 'revoked');
 });
 
-test('a denial during a transient device check preserves the grant and backoff', async (t) => {
+test('an in-flight keepalive cannot consume a later denial, even across a polling tick', async (t) => {
   const f = fixture();
+  let elapsed = 0;
+  f.broker.mono = () => elapsed;
   await login(f);
+  const started = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const profile = f.platform.profile;
   let probes = 0;
-  f.platform.profile = async () => {
-    probes++;
-    throw Object.assign(new Error('offline'), { status: 503 });
+  f.platform.profile = async (...args) => {
+    if (++probes === 1) {
+      const previous = await profile(...args);
+      started.resolve();
+      await reply.promise;
+      return previous;
+    }
+    throw Object.assign(new Error('revoked'), {
+      status: 401,
+      code: 'common.unauthenticated',
+    });
   };
   const proxy = new BusinessProxy(f.broker, async () =>
     Response.json({}, { status: 403 }),
   );
   t.after(async () => {
+    reply.resolve();
     proxy.close();
     await f.broker.close();
   });
-  for (let i = 0; i < 2; i++) {
-    await proxy.call(call(f.broker, 'UnifiedListResourcePackages', {}), OWNER);
-    await Promise.all([...f.broker.inflight]);
-  }
+  elapsed = 180000;
+  const oldHealth = f.broker.pollHealth();
+  await started.promise;
+  elapsed += 1000;
+  await proxy.call(call(f.broker, 'UnifiedListResourcePackages', {}), OWNER);
+  elapsed += 15000;
+  const overlapping = f.broker.pollHealth();
+  assert.equal(probes, 1);
+  reply.resolve();
+  await Promise.all([oldHealth, overlapping]);
+  elapsed += 15000;
+  await f.broker.pollHealth();
+  assert.equal(probes, 2);
+  assert.equal(f.broker.snapshot().state, 'revoked');
+  assert.equal(f.broker.record.tokens, undefined);
+});
+
+test('a public diagnostic cannot clear a denied session check during IAM backoff', async (t) => {
+  const f = fixture();
+  let elapsed = 0;
+  f.broker.mono = () => elapsed;
+  await login(f);
+  let probes = 0;
+  f.platform.profile = async () => {
+    probes++;
+    if (probes === 1)
+      throw Object.assign(new Error('offline'), { status: 503 });
+    throw Object.assign(new Error('revoked'), {
+      status: 401,
+      code: 'common.unauthenticated',
+    });
+  };
+  const proxy = new BusinessProxy(f.broker, async (url) =>
+    url.includes('/catalog/packages')
+      ? Response.json({}, { status: 403 })
+      : Response.json({ items: [] }),
+  );
+  t.after(async () => {
+    proxy.close();
+    await f.broker.close();
+  });
+  await proxy.call(call(f.broker, 'UnifiedListResourcePackages', {}), OWNER);
+  await Promise.all([...f.broker.inflight]);
+  const diagnostic = await proxy.call(
+    call(f.broker, 'provider_diagnostic', {}),
+    OWNER,
+  );
+  assert.ok(diagnostic.output);
+  elapsed = 14999;
+  await f.broker.pollHealth();
   assert.equal(probes, 1);
   assert.equal(f.broker.linkHealth.state, 'degraded');
   assert.equal(f.broker.snapshot().state, 'authenticated');
   assert.ok(f.broker.record.tokens);
   assert.equal(f.revoked.length, 0);
+  elapsed++;
+  await f.broker.pollHealth();
+  assert.equal(probes, 2);
+  assert.equal(f.broker.snapshot().state, 'revoked');
+});
+
+test('a denial during existing backoff survives other successful business calls', async (t) => {
+  const f = fixture();
+  let elapsed = 0;
+  f.broker.mono = () => elapsed;
+  await login(f);
+  let probes = 0;
+  f.platform.profile = async () => {
+    if (++probes === 1)
+      throw Object.assign(new Error('offline'), { status: 503 });
+    throw Object.assign(new Error('revoked'), {
+      status: 401,
+      code: 'iam.invalid_token',
+    });
+  };
+  const proxy = new BusinessProxy(f.broker, async (url) =>
+    url.includes('/catalog/packages')
+      ? Response.json({}, { status: 403 })
+      : Response.json({ items: [] }),
+  );
+  t.after(async () => {
+    proxy.close();
+    await f.broker.close();
+  });
+  await f.broker.check();
+  assert.equal(f.broker.linkHealth.state, 'degraded');
+  elapsed = 100;
+  await proxy.call(call(f.broker, 'UnifiedListResourcePackages', {}), OWNER);
+  await proxy.call(call(f.broker, 'provider_diagnostic', {}), OWNER);
+  await Promise.all([...f.broker.inflight]);
+  assert.equal(probes, 1);
+  elapsed = 15000;
+  await f.broker.pollHealth();
+  assert.equal(probes, 2);
+  assert.equal(f.broker.snapshot().state, 'revoked');
 });
 
 test('a late denial cannot probe a rotated token or a replacement login', async (t) => {
