@@ -248,14 +248,17 @@ const firstLoad = computed(
   () =>
     props.phase !== 'distribution' && loading.value && listCount.value === 0,
 );
-const permission = computed(() =>
-  props.phase === 'review'
+const phasePermission = (phase: typeof props.phase) =>
+  phase === 'review'
     ? 'resource.versions.review'
-    : props.phase === 'published'
+    : phase === 'published'
       ? 'resource.versions.publish'
-      : props.phase === 'distribution'
+      : phase === 'distribution'
         ? 'resource.distributions.manage'
-        : 'resource.packages.read',
+        : 'resource.packages.read';
+const permission = computed(() => phasePermission(props.phase));
+const visiblePhases = computed(() =>
+  phases.filter((p) => can(phasePermission(p))),
 );
 const author = computed(
   () => !!review.value && review.value.authorId === member.value?.member.id,
@@ -955,7 +958,7 @@ onBeforeUnmount(() => {
         <div class="resource-phase-toolbar__left">
           <div class="org-segmented" role="tablist" :aria-label="t(kind)">
             <RouterLink
-              v-for="p in phases"
+              v-for="p in visiblePhases"
               :key="p"
               :to="phaseTo(p)"
               class="org-segmented__link"

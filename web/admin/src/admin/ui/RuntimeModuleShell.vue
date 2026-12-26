@@ -1,20 +1,14 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue';
+import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAdminI18n } from '../messages';
 import AdminPageHeader from './AdminPageHeader.vue';
-import { agentAccessKey, navigation } from '../navigation';
+import { useModuleTabs } from '../adminEntry';
 import '../org-module.css';
 
 const route = useRoute();
 const { t } = useAdminI18n();
-const agentAccess = inject(agentAccessKey, undefined);
-const runtimeNav = navigation.find((item) => item.key === 'navRuntime');
-const tabs = computed(() =>
-  (runtimeNav?.children ?? []).filter(
-    ([path]) => path !== '/runtime/agents' || agentAccess?.value,
-  ),
-);
+const tabs = useModuleTabs('navRuntime');
 const currentPath = computed(() =>
   typeof route?.path === 'string' ? route.path : '',
 );

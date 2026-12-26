@@ -425,3 +425,12 @@
     justify-content: flex-end;
   }
 }
+
+.overview-split > :only-child,
+.overview-metrics > :only-child {
+  grid-column: 1 / -1;
+}
+.overview-split:empty,
+.overview-metrics:empty {
+  display: none;
+}

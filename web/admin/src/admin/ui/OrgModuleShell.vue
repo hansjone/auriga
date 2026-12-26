@@ -3,13 +3,12 @@ import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAdminI18n } from '../messages';
 import AdminPageHeader from './AdminPageHeader.vue';
-import { navigation } from '../navigation';
+import { useModuleTabs } from '../adminEntry';
 import '../org-module.css';
 
 const route = useRoute();
 const { t } = useAdminI18n();
-const membersNav = navigation.find((item) => item.path === '/members');
-const tabs = membersNav?.children ?? [];
+const tabs = useModuleTabs('navMembers');
 const currentPath = computed(() =>
   typeof route?.path === 'string' ? route.path : '',
 );

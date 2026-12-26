@@ -19,8 +19,8 @@ import {
   navigationGroups,
   iconPaths,
   agentAccessKey,
-  manageAgentsPermission,
 } from '../admin/navigation';
+import { adminEntryKey, resolveEntry } from '../admin/adminEntry';
 import { adminApi } from '../admin/api';
 import StepUpDialog from '../admin/StepUpDialog.vue';
 import '../admin/resources.css';
@@ -31,7 +31,12 @@ const router = useRouter();
 const route = useRoute();
 const me = ref<Me | null>(null);
 const signingOut = ref(false);
-const agentAccess = ref(false);
+const membership = ref<Awaited<ReturnType<typeof adminApi.membership>>>();
+const entry = computed(() => resolveEntry(membership.value));
+provide(adminEntryKey, entry);
+const agentAccess = computed(() => !!entry.value('/runtime/agents'));
+const retry = ref(0);
+const accessFailed = ref(false);
 provide(agentAccessKey, readonly(agentAccess));
 
 const THEME_KEY = 'auriga.admin.theme';
@@ -74,23 +79,66 @@ onBeforeUnmount(() => {
 const inSection = (path: string) =>
   route.path === path || route.path.startsWith(path + '/');
 
+const visible = computed(() =>
+  navigation
+    .map((item) => {
+      const children = item.children.filter(([path]) => entry.value(path));
+      const first = children[0]?.[0] ?? item.path;
+      return { ...item, children, target: entry.value(first) };
+    })
+    .filter((item) => item.target),
+);
 const active = computed(() =>
-  navigation.find(
+  visible.value.find(
     (item) =>
       item.path === route.path ||
-      item.children.some(([path]) => inSection(path)),
+      item.children.some(
+        ([path]) =>
+          inSection(path) ||
+          (path === '/models/manage' && inSection('/models/pools')),
+      ),
   ),
 );
-
 const groupedNavigation = computed(() =>
-  navigationGroups.map((group) => ({
-    key: group.key,
-    items: group.items
-      .map((key) => navigation.find((item) => item.key === key))
-      .filter((item): item is (typeof navigation)[number] => !!item),
-  })),
+  navigationGroups
+    .map((group) => ({
+      key: group.key,
+      items: visible.value.filter((item) =>
+        group.items.some((key) => key === item.key),
+      ),
+    }))
+    .filter((group) => group.items.length),
 );
-
+// Let detail pages validate their own record-specific permissions.
+const currentPage = computed(() => route.path.replace(/\/$/, ''));
+const restricted = computed(
+  () =>
+    navigation.some(
+      (item) =>
+        item.path === currentPage.value ||
+        item.children.some(([path]) => path === currentPage.value),
+    ) ||
+    /^\/resources\/(plugins|skills)\/(review|published|distribution)$/.test(
+      currentPage.value,
+    ),
+);
+const denied = computed(
+  () => restricted.value && !entry.value(currentPage.value),
+);
+watch(
+  [currentPage, entry],
+  ([path, resolve]) => {
+    if (path !== '/resources/plugins' && path !== '/resources/skills') return;
+    const destination = resolve(path);
+    if (destination && destination !== path)
+      void router.replace({
+        path: destination,
+        query: route.query,
+        hash: route.hash,
+      });
+  },
+  { immediate: true },
+);
 onMounted(async () => {
   document.addEventListener('pointerdown', onDocPointer, true);
   document.addEventListener('keydown', onDocKey);
@@ -106,22 +154,26 @@ onMounted(async () => {
   }
 });
 
-watch([me, () => route.path], async ([session], _, onCleanup) => {
-  agentAccess.value = false;
-  if (session?.session.audience !== 'admin') return;
+watch([me, () => route.path, retry], async ([session], _, onCleanup) => {
+  accessFailed.value = false;
+  if (session?.session.audience !== 'admin') {
+    membership.value = undefined;
+    return;
+  }
   let pending = true;
   onCleanup(() => {
     pending = false;
   });
   try {
-    const { permissions } = await adminApi.membership();
-    if (pending && alive)
-      agentAccess.value = permissions.includes(manageAgentsPermission);
+    const next = await adminApi.membership();
+    if (pending && alive) membership.value = next;
   } catch {
-    // The route and each backend action also check access directly.
+    if (pending && alive) {
+      membership.value = undefined;
+      accessFailed.value = true;
+    }
   }
 });
-
 watch(
   () => route.fullPath,
   () => {
@@ -237,11 +289,7 @@ async function logout() {
           <RouterLink
             v-for="item in group.items"
             :key="item.path"
-            :to="
-              item.key === 'navRuntime' && !agentAccess
-                ? '/runtime/devices'
-                : item.path
-            "
+            :to="item.target!"
             class="admin-navlink"
             :aria-current="active?.key === item.key ? 'page' : undefined"
             :aria-label="adminT(item.key)"
@@ -425,7 +473,22 @@ async function logout() {
             >{{ adminT(key) }}</RouterLink
           >
         </nav>
-        <router-view v-if="!signingOut || route.path !== '/runtime/agents'" />
+        <p v-if="accessFailed" role="alert" class="resource-error">
+          {{ adminT('failed') }}
+          <button type="button" @click="retry++">{{ adminT('retry') }}</button>
+        </p>
+        <p v-if="denied && !membership && !accessFailed" role="status">
+          {{ adminT('loading') }}
+        </p>
+        <p v-if="denied && membership" role="alert" class="resource-error">
+          {{ adminT('forbidden') }}
+          <RouterLink to="/overview">{{ adminT('navOverview') }}</RouterLink>
+        </p>
+        <router-view
+          v-else-if="
+            !denied && (!signingOut || route.path !== '/runtime/agents')
+          "
+        />
       </main>
     </div>
     <StepUpDialog :me="me" />

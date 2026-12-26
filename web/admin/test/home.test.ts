@@ -1,5 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import ElementPlus from 'element-plus';
@@ -10,6 +10,10 @@ import {
   resetMockState,
   setMockSession,
 } from '@auriga/shared';
+import { adminApi } from '../src/admin/api';
+import { resolveEntry } from '../src/admin/adminEntry';
+type Membership = Awaited<ReturnType<typeof adminApi.membership>>;
+const access = (...permissions: string[]) => ({ permissions }) as Membership;
 import AdminLayout from '../src/layouts/AdminLayout.vue';
 
 beforeEach(async () => {
@@ -19,11 +23,23 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   disableAurigaMock();
 });
 
 describe('AdminLayout', () => {
   it('renders sidebar navigation', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue(
+      access(
+        'org.members.read',
+        'resource.packages.read',
+        'iam.network.manage',
+        'ai.providers.read',
+        'iam.providers.read',
+        'ops.alerts.read',
+        'audit.events.read',
+      ),
+    );
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -81,4 +97,65 @@ describe('AdminLayout', () => {
     expect(wrapper.text()).toContain('身份源');
     wrapper.unmount();
   });
+});
+
+it('picks the first permitted destination, hides empty groups, and handles retry and revocation', async () => {
+  const membership = vi
+    .spyOn(adminApi, 'membership')
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue(
+      access(
+        'org.roles.read',
+        'ai.usage.admin',
+        'ops.notifications.read',
+        'resource.versions.review',
+      ),
+    );
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/:all(.*)*', component: { template: '<div data-mounted />' } },
+    ],
+  });
+  await router.push('/models/keys');
+  const wrapper = mount(AdminLayout, {
+    global: { plugins: [router, createAurigaI18n('zh-CN'), ElementPlus] },
+  });
+  await flushPromises();
+  const paths = () =>
+    wrapper.findAll('.admin-navlink').map((link) => link.attributes('href'));
+  expect(paths()).toEqual(['/overview']);
+  expect(wrapper.find('[data-mounted]').exists()).toBe(false);
+  await wrapper.get('[role=alert] button').trigger('click');
+  await flushPromises();
+  expect(paths()).toEqual([
+    '/overview',
+    '/resources/plugins/review',
+    '/roles',
+    '/models/usage',
+    '/ops/notifications',
+  ]);
+  expect(wrapper.find('[data-mounted]').exists()).toBe(false);
+  await router.push('/models/usage');
+  await flushPromises();
+  expect(wrapper.find('[data-mounted]').exists()).toBe(true);
+  membership.mockResolvedValue(access());
+  await router.push('/roles');
+  await flushPromises();
+  expect(paths()).toEqual(['/overview']);
+  expect(wrapper.find('[data-mounted]').exists()).toBe(false);
+  expect(wrapper.findAll('.admin-nav-group')).toHaveLength(1);
+  wrapper.unmount();
+});
+it('keeps owner-only inventory separate from ordinary read rights', () => {
+  const member = access('ops.inventory.read');
+  expect(resolveEntry(member)('/ops/inventory')).toBeUndefined();
+  member.member = {
+    memberType: 'member',
+    status: 'active',
+    roleKeys: ['owner'],
+  } as Membership['member'];
+  expect(resolveEntry(member)('/ops/inventory')).toBe('/ops/inventory');
+  member.member.status = 'disabled';
+  expect(resolveEntry(member)('/ops/inventory')).toBeUndefined();
 });

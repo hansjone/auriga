@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { useEntry } from '../adminEntry';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import AdminPageHeader from './AdminPageHeader.vue';
@@ -9,12 +11,15 @@ import '../resource-module.css';
 const route = useRoute();
 const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
 
-const kindTabs = [
-  { path: '/resources/plugins', key: 'plugin' as const },
-  { path: '/resources/skills', key: 'skill' as const },
-  { path: '/resources/taxonomy', key: 'taxonomy' as const },
-  { path: '/resources/install-requests', key: 'installRequests' as const },
-];
+const entry = useEntry();
+const kindTabs = computed(() =>
+  [
+    { path: '/resources/plugins', key: 'plugin' as const },
+    { path: '/resources/skills', key: 'skill' as const },
+    { path: '/resources/taxonomy', key: 'taxonomy' as const },
+    { path: '/resources/install-requests', key: 'installRequests' as const },
+  ].filter((tab) => entry.value(tab.path)),
+);
 
 function kindCurrent(path: string) {
   const current = typeof route?.path === 'string' ? route.path : '';
@@ -39,7 +44,7 @@ function kindCurrent(path: string) {
       <RouterLink
         v-for="tab in kindTabs"
         :key="tab.path"
-        :to="tab.path"
+        :to="entry(tab.path)!"
         :aria-current="kindCurrent(tab.path) ? 'page' : undefined"
       >
         {{ t(tab.key) }}
