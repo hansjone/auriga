@@ -316,6 +316,7 @@ export class SkillPanel {
     else void this.desktop?.refresh(undefined, this.#marketQuery(), false);
   }
   dispose() {
+    this.#resetNativeBundleState();
     this.#categories?.dispose();
     this.#gridResize?.disconnect();
     this.#mineVersionRead?.abort();
@@ -5283,6 +5284,7 @@ export class SkillPanel {
         void manager
           .removeBundle(pkgName)
           .then(async () => {
+            if (view?.aborted) return;
             const platformRow = entry.row;
             if (platformRow) {
               this.#pluginActionErrors.delete(
@@ -5296,6 +5298,7 @@ export class SkillPanel {
                 // Best-effort cleanup of stale plugin failure diagnostics after uninstall.
               }
             }
+            if (view?.aborted) return;
             await this.desktop?.refresh(undefined, undefined, true, {
               installationsOnly: true,
               view,
@@ -5304,6 +5307,7 @@ export class SkillPanel {
               this.desktop?.followPluginRemoval(platformRow, view);
           })
           .catch(() => {
+            if (view?.aborted) return;
             this.#notice = this.#text(
               '卸载本机插件失败。',
               'Failed to uninstall native plugin.',
@@ -5363,6 +5367,7 @@ export class SkillPanel {
   }
 
   render(focusPackageId?: string) {
+    if (this.#controller?.signal.aborted) return;
     this.#gridResize?.disconnect();
     const marketList = !this.mine && !this.#selected;
     const listPending =

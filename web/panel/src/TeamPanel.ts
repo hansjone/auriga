@@ -193,9 +193,13 @@ export class AurigaTeamPanel extends HTMLElement {
       !this.#hostActive
     )
       return;
-    this.#root.append(this.#content);
     const key = this.#tab === 'market' ? 'market' : 'mine:' + this.#kind;
-    if (!this.#view || this.#viewKey !== key) {
+    const newView = !this.#view || this.#viewKey !== key;
+    // A disposed view may still have a native action in flight. Its callbacks
+    // must never own the next account's (or tab's) content node.
+    if (newView) this.#content = document.createElement('section');
+    this.#root.append(this.#content);
+    if (newView) {
       this.#view?.dispose();
       this.#viewKey = key;
       this.#view = new SkillPanel(

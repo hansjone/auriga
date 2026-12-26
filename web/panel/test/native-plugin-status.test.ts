@@ -164,7 +164,7 @@ it('strips plugin: prefix and inspects the host package name (R1 #1)', async () 
   expect(wrapper.text()).toContain('@example/a');
 });
 
-it('drops late uninstall results after navigating to another detail (R1 #6)', async () => {
+async function pendingDetailRemoval() {
   let finishRemove!: () => void;
   const removeWait = new Promise<void>((resolve) => {
     finishRemove = resolve;
@@ -228,8 +228,18 @@ it('drops late uninstall results after navigating to another detail (R1 #6)', as
   await flushPromises();
   await openPack(wrapper, 'Plugin A');
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
-  await click(wrapper, 'Uninstall');
-  await flushPromises();
+  try {
+    await click(wrapper, 'Uninstall');
+    await flushPromises();
+    expect(nativePluginManager.removeBundle).toHaveBeenCalledTimes(1);
+    return { wrapper, inspect, finishRemove };
+  } finally {
+    confirm.mockRestore();
+  }
+}
+
+it('drops late uninstall results after navigating to another detail (R1 #6)', async () => {
+  const { wrapper, inspect, finishRemove } = await pendingDetailRemoval();
   await click(wrapper, 'Marketplace');
   await openPack(wrapper, 'Plugin B');
   expect(inspect).toHaveBeenCalledWith('@example/b');
@@ -238,7 +248,34 @@ it('drops late uninstall results after navigating to another detail (R1 #6)', as
   await flushPromises();
   expect(wrapper.text()).not.toMatch(/Plugin uninstalled|插件已卸载/);
   expect(wrapper.text()).toContain('@example/b');
-  confirm.mockRestore();
+});
+
+it('does not restore a previous account’s plugin detail after host reuse', async () => {
+  const { wrapper, finishRemove } = await pendingDetailRemoval();
+  const panel = wrapper.element;
+  panel.setAttribute('tabs', 'host');
+  panel.destroy();
+  panel.context = {
+    mode: 'connect',
+    protocol: 1,
+    locale: 'en',
+    catalogSession: { ownerId: id(90), generation: 'new-user' },
+    fetch: async () =>
+      Response.json({
+        items: [],
+        total: 0,
+        sharedAvailable: true,
+        identity: { ownerId: id(90), tenantId: id(1) },
+      }),
+  };
+  panel.showTab('mine');
+  await flushPromises();
+  expect(wrapper.text()).not.toContain('@example/a');
+  finishRemove();
+  await flushPromises();
+  expect(wrapper.text()).not.toMatch(/@example\/a|Plugin A|Plugin uninstalled/);
+  expect(wrapper.find('.resource-detail').exists()).toBe(false);
+  panel.destroy();
 });
 
 it('does not inspect the previous pack name when opening uncached detail (R1 #7)', async () => {
