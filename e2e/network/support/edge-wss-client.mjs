@@ -46,6 +46,7 @@ const provider = await prepareDevice(
 const registration = await provider.register(signal);
 const tickets = new Map();
 const links = new Set();
+let live;
 const emit = (v) => process.stdout.write(JSON.stringify(v) + '\n');
 const input = createInterface({ input: process.stdin });
 emit({
@@ -60,7 +61,18 @@ try {
     const command = JSON.parse(line);
     const result = { stage: 'reply', id: command.id };
     try {
-      if (command.op === 'ticket') {
+      if (command.op === 'liveness') {
+        assert.ok(live);
+        Object.assign(result, live.status());
+      } else if (command.op === 'post-revoke-ticket') {
+        try {
+          await provider.getTicket(signal);
+          result.accepted = true;
+        } catch (error) {
+          result.status = error.status;
+          result.code = error.code;
+        }
+      } else if (command.op === 'ticket') {
         const ticket = await provider.getTicket(signal);
         tickets.set(command.id, ticket);
         result.handle = command.id;
@@ -80,6 +92,8 @@ try {
           ? invalidTicketVector.ingress
           : saved.subjects.downSubject.split('.').at(-1);
         const wire = createWireObserver();
+        let pongs = 0,
+          closed = false;
         const socketClosures = [];
         const observations = {
           upgraded: false,
@@ -96,6 +110,7 @@ try {
           ...saved.subjects,
           epoch: 1,
           connectTimeoutMs: 5000,
+          pingIntervalMs: 1000,
           createSocket(url) {
             // The same production factory used by connection-runtime, with
             // installation-owned Origin; the wrapper observes events only.
@@ -108,10 +123,12 @@ try {
             });
             socket.on('message', (data) => {
               wire.message(data);
+              if (Buffer.from(data).equals(Buffer.from('PONG\r\n'))) pongs++;
             });
             socketClosures.push(
               new Promise((resolve) =>
                 socket.once('close', (code, reason) => {
+                  closed = true;
                   wire.close(code, reason);
                   resolve();
                 }),
@@ -179,14 +196,26 @@ try {
               timeoutMs: 10000,
             });
             result.readyResult = output.readyResult;
+            const baseline = pongs;
+            live = {
+              link,
+              status: () => ({
+                state: link.state,
+                closed,
+                pongs: pongs - baseline,
+                ingress: result.expectedIngress,
+              }),
+            };
           }
         } catch (error) {
           result.errorCode = error.code ?? 'unclassified';
           if (Number.isInteger(error.status)) result.httpStatus = error.status;
         } finally {
-          await link.close();
-          await Promise.race([Promise.all(socketClosures), delay(1000)]);
-          links.delete(link);
+          if (live?.link !== link) {
+            await link.close();
+            await Promise.race([Promise.all(socketClosures), delay(1000)]);
+            links.delete(link);
+          }
         }
         observations.wire = wire.evidence();
         observations.natsAuthError =

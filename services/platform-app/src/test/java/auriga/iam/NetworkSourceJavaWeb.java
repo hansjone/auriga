@@ -1,6 +1,6 @@
 package auriga.iam;
 
-import auriga.collab.network.keys.NetworkKeysController;
+import auriga.collab.network.keys.*;
 import auriga.common.security.AccessTokenDecoders;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -68,6 +68,20 @@ final class NetworkSourceJavaWeb implements AutoCloseable {
     }
 
     @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        name = "auriga.test.wss.v2",
+        havingValue = "true")
+    MsgnetRenewalController networkV2(NetworkSourceJavaHost host) {
+      var service = host.installation.renewal;
+      return new MsgnetRenewalController(
+          service, new MsgnetNetworkRenewal(service, null, null), null, null);
+    }
+
+    @Bean
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        name = "auriga.test.wss.v2",
+        havingValue = "false",
+        matchIfMissing = true)
     NetworkKeysController networkKeys(NetworkSourceJavaHost host) {
       return new NetworkKeysController(host.publications, host.keySettings);
     }

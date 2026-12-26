@@ -9,6 +9,7 @@ const zh = {
   sending: '投递中',
   sent: '已投递',
   cancelled: '已取消',
+  cancelledAfterFailure: '此前投递失败，已停止重试。',
   alerts: '告警与异常',
   deliveryTime: '投递时间 / 下次尝试',
   deliveryFailure: 'Webhook 投递失败，请检查接收端、地址与凭据。',
@@ -88,6 +89,7 @@ const en = {
   sending: 'Sending',
   sent: 'Delivered',
   cancelled: 'Cancelled',
+  cancelledAfterFailure: 'An earlier delivery failed. Retries have stopped.',
   alerts: 'Alerts & errors',
   deliveryTime: 'Delivered / next attempt',
   deliveryFailure:

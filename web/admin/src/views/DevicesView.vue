@@ -196,6 +196,15 @@ const disconnectPending = computed(
     (selected.value.disconnectStatus === 'pending' ||
       selected.value.online !== 'offline'),
 );
+const canRevoke = computed(() => {
+  const d = selected.value;
+  return (
+    canWrite.value &&
+    d &&
+    isField(d) &&
+    (d.status !== 'revoked' || !!d.systemAddress || disconnectPending.value)
+  );
+});
 const revokeNotice = computed(() =>
   selected.value?.status === 'revoked' && isField(selected.value)
     ? selected.value.systemAddress
@@ -206,7 +215,7 @@ const revokeNotice = computed(() =>
 
 function revoke() {
   const device = selected.value;
-  if (device && isField(device))
+  if (device && canRevoke.value)
     ask({
       message: t(
         device.systemAddress
@@ -541,7 +550,7 @@ onMounted(() => void load());
       </section>
       <template v-if="selected && canWrite" #footer>
         <ElButton
-          v-if="isField(selected)"
+          v-if="canRevoke"
           type="danger"
           :disabled="locked"
           @click="revoke"

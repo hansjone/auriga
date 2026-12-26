@@ -99,6 +99,16 @@ describe('ops pages', () => {
           next_attempt_at: null,
         },
         {
+          id: 'cancelled',
+          channelId: 'c',
+          channelName: 'previous',
+          status: 'cancelled',
+          attempts: 3,
+          delivered_at: null,
+          error: 'ops.delivery_failed',
+          next_attempt_at: '2099-12-11T00:00:00Z',
+        },
+        {
           id: 'queued',
           channelId: 'c',
           channelName: 'primary',
@@ -113,7 +123,8 @@ describe('ops pages', () => {
     await flushPromises();
     expect(delivery).toHaveBeenCalledWith('a', expect.any(AbortSignal));
     expect(w.text()).toContain('primary');
-    expect(w.text()).toContain('Webhook 投递失败');
+    expect(w.text().match(/Webhook 投递失败/g)).toHaveLength(1);
+    expect(w.text()).toContain('此前投递失败，已停止重试。');
     expect(w.text()).toContain('等待重试');
     expect(w.text()).toContain('重试已结束');
     expect(w.text()).not.toContain('2099');

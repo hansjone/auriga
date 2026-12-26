@@ -15,7 +15,11 @@ Run 串行执行 Control 与 BypassUpstreamTLS 两个独立归档。Java bridge 
 
 原生 Node 客户端使用生产 device provider 经 edge HTTPS 登记、取票和刷新签名公钥；使用生产 socket 工厂、NatsLink、bootstrapReady 验证真实签名 READY。socket Origin 来自校验后的 platformOrigin，独立于 WSS 地址。正控不手工补 Origin，也不关闭 TLS 验证。
 
-必须完整通过以下八项：wrong-origin、admin-entry、wrong-ca、wrong-name、invalid-ticket、verified-ready、websocket-ingress-binding、replayed-ticket。入口负例要求 HTTP 403、无 Broker 拨号和无 IAM Redeem；上游 CA/名称负例要求真实 typed x509 错误、502、无 IAM Redeem；无效和重放票据要求真实 websocket Upgrade、有效客户端 TLS、Broker CONNECT 鉴权拒绝及 IAM PermissionDenied。该拒绝必须来自本次 socket 的精确 `-ERR Authorization Violation` 协议行，或关闭码1008且原因为固定白名单 `Authentication Failure`；Broker INFO、唯一 callout decision、唯一 Redeem 的 serverID/clientID 必须一致，Redeem ingress 必须等于本次预期。SDK 的 errorCode 只保留原始诊断，模糊连接丢失、超时、无关或重复callout均不能算拒绝。无效票据固定向量由生产 provider 的真实 subjects 投影逻辑在局部守卫中校验，不能把被测 callout 返回值当预期。观察器正确解码SDK的ArrayBuffer模式，只输出有界身份与白名单枚举，禁止归档原始帧、CONNECT、JWT或票据。正控要求 IAM OK、实际 callout clientType=websocket、保留 anchor 的 ingress/serverID/clientID 与观测一致，以及签名 READY；重放不得增加 anchor。
+必须完整通过以下十项，包括 wrong-origin、admin-entry、wrong-ca、wrong-name、invalid-ticket、verified-ready、websocket-ingress-binding、replayed-ticket、online-heartbeat、online-revocation。入口负例要求 HTTP 403、无 Broker 拨号和无 IAM Redeem；上游 CA/名称负例要求真实 typed x509 错误、502、无 IAM Redeem；无效和重放票据要求真实 websocket Upgrade、有效客户端 TLS、Broker CONNECT 鉴权拒绝及 IAM PermissionDenied。该拒绝必须来自本次 socket 的精确 `-ERR Authorization Violation` 协议行，或关闭码1008且原因为固定白名单 `Authentication Failure`；Broker INFO、唯一 callout decision、唯一 Redeem 的 serverID/clientID 必须一致，Redeem ingress 必须等于本次预期。SDK 的 errorCode 只保留原始诊断，模糊连接丢失、超时、无关或重复callout均不能算拒绝。无效票据固定向量由生产 provider 的真实 subjects 投影逻辑在局部守卫中校验，不能把被测 callout 返回值当预期。观察器正确解码SDK的ArrayBuffer模式，只输出有界身份与白名单枚举，禁止归档原始帧、CONNECT、JWT或票据。正控要求 IAM OK、实际 callout clientType=websocket、保留 anchor 的 ingress/serverID/clientID 与观测一致，以及签名 READY；重放不得增加 anchor。
+
+WSS 宿主在隔离数据库中调用生产 V2 发布服务，使用本次生成的安装根和运行期授权。契约向量仅提供策略结构，不复用向量中的签名或密钥。旧版桥接测试仍使用原来的独立配置。
+
+正控保持签名 READY 对应的连接，要求收到至少两次新的 NATS PONG，并从 edge 读取活跃心跳。撤销成员角色绑定后，必须观察到底层连接关闭、edge 活跃心跳归零和新票据请求被拒。也可在仓库根目录完成桥接测试后单独运行 `node e2e/network/source-edge-wss.mjs --run-device`，通过 IAM 管理服务撤销该设备，重复相同检查。该模式不代表浏览器点击验收。
 
 反证只改归档内 `infra/edge/network_wss_tls.go` 的 TLS config，加入 InsecureSkipVerify。测试保持完全相同；只有 wrong-ca 的 `upstream TLS must reject HTTP upgrade` 断言失败、各真实子进程均正常退出且无其他失败才算检出。编译、初始化、证书生成、SQL或清理错误均不算反证。归档日志和每个 probe 的阶段证据保存在输出目录。
 

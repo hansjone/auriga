@@ -55,12 +55,14 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
   SessionManager sessions;
   OAuthProvider oauth;
   AccessTokenVerifier verifier;
+  SourceInstallation installation;
   NetworkSigningKeys signing;
   NetworkKeyOperations publications;
   NetworkKeySettings keySettings;
   ObjectNode protocolSigning;
   NetworkSourceJavaFaults faults = new NetworkSourceJavaFaults(false, event -> {});
   IamNetworkAuthority network;
+  IamAdminDevices adminDevices;
   GrpcServer iam, mailbox;
   HttpClient http;
   boolean started, stopped;
@@ -124,7 +126,7 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
                             null));
                 UUID role = UuidV7.next();
                 orgJdbc.update(
-                    "INSERT INTO org.role(id,tenant_id,key,name_en,name_zh,permissions) VALUES(?,?,'bridge_revocation_admin','Bridge revocation administrator','Bridge revocation administrator',ARRAY['org.roles.grant','auriga.connect','auriga.connect.collab.use'])",
+                    "INSERT INTO org.role(id,tenant_id,key,name_en,name_zh,permissions) VALUES(?,?,'bridge_revocation_admin','Bridge revocation administrator','Bridge revocation administrator',ARRAY['org.roles.grant','auriga.connect','auriga.connect.collab.use','iam.network.manage'])",
                     role,
                     tenant);
                 orgJdbc.update(
@@ -163,6 +165,7 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
                       true)),
               permissions);
       var devices = oauth.deviceAuthority();
+      adminDevices = new IamAdminDevices(store, clock, audit);
       network = new IamNetworkAuthority(store, devices, audit, clock, Set.of("server-a"));
       var sources =
           new IamNetworkSourceAuthority(
@@ -202,14 +205,51 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
                         String.class,
                         tenant);
               });
-      signing =
-          new NetworkSigningKeys(
-              clock,
-              1,
-              directory.resolve("network-key-state.json"),
-              (keys, signature) ->
-                  publications.signApproved(keys.publicKeysJson(realm), signature));
-      installNetworkKeys(realm);
+      if (Boolean.getBoolean("auriga.test.wss.v2")) {
+        signing = new NetworkSigningKeys(clock, 1);
+        installation = new SourceInstallation(jdbc, tx, tenant, realm, clock);
+        installation.install(signing);
+        var snapshot = NetworkJson.parse(signing.publicKeysJson(realm));
+        var protocol =
+            snapshot
+                .path("keys")
+                .valueStream()
+                .filter(
+                    k ->
+                        "protocol_response".equals(k.path("purpose").asString())
+                            && "active".equals(k.path("state").asString()))
+                .findFirst()
+                .orElseThrow();
+        exportProtocolSigner(
+            installation.protocol(protocol),
+            protocol.path("kid").asString(),
+            snapshot.path("keyset_version").asString(),
+            Instant.parse(protocol.path("not_before").asString()),
+            Instant.parse(protocol.path("not_after").asString()));
+        var publicFile = directory.resolve("network-root.der");
+        Files.write(publicFile, installation.rootPublic().getEncoded());
+        keySettings =
+            new NetworkKeySettings(
+                tenant,
+                realm,
+                "bridge-root",
+                publicFile,
+                RootKeyPublication.fingerprint(installation.rootPublic()),
+                directory.resolve("signed.json"),
+                directory.resolve("announcement.json"),
+                directory.resolve("state.json"),
+                "1",
+                Map.of());
+      } else {
+        signing =
+            new NetworkSigningKeys(
+                clock,
+                1,
+                directory.resolve("network-key-state.json"),
+                (keys, signature) ->
+                    publications.signApproved(keys.publicKeysJson(realm), signature));
+        installNetworkKeys(realm);
+      }
       var locals = new LocalRegistry(jdbc, tx, authority, client, clock);
       var wire =
           new NetworkMailboxWireService(
@@ -459,7 +499,7 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
     if (response.statusCode() != 200)
       throw new AssertionError("HTTPS register status " + response.statusCode());
     var result = NetworkJson.parse(response.body());
-    if (publications == null) installNetworkKeys(result.path("realm").asString());
+    if (keySettings == null) installNetworkKeys(result.path("realm").asString());
     return result;
   }
 
@@ -594,6 +634,10 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
   }
 
   void revoke(Device device) {
+    revoke(device, false);
+  }
+
+  private void revoke(Device device, boolean terminal) {
     var actor =
         new AurigaPrincipal(
             revocationActor.toString(),
@@ -604,13 +648,24 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
             null,
             "member",
             List.of("bridge_revocation_admin"),
-            Set.of("org.roles.grant", "auriga.connect", "auriga.connect.collab.use"),
+            Set.of(
+                "org.roles.grant",
+                "auriga.connect",
+                "auriga.connect.collab.use",
+                "iam.network.manage"),
             clock.instant(),
             clock.instant(),
             UuidV7.next().toString());
     RequestContext.start("network-source-org-revoke", null)
         .withPrincipal(actor)
-        .run(() -> TenantContext.run(tenant, () -> org.deleteRoleBinding(device.binding())));
+        .run(
+            () ->
+                TenantContext.run(
+                    tenant,
+                    () -> {
+                      if (terminal) adminDevices.revoke(device.device());
+                      else org.deleteRoleBinding(device.binding());
+                    }));
   }
 
   void assertRedeemFacts(NetworkAuthorityConnection connection, Device device) {
@@ -722,6 +777,7 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
           }
           case "keys" -> {
             if (signing != null) signing.close();
+            if (installation != null) installation.close();
           }
           case "pg" -> {
             if (database != null) database.close();
@@ -790,6 +846,9 @@ public final class NetworkSourceJavaHost implements AutoCloseable {
           external = host.refreshDevice(external);
           host.export(device, external);
           System.out.println(Json.object("stage", "refreshed"));
+        } else if (host.installation != null && command.equals("revoke-device")) {
+          host.revoke(device, true);
+          System.out.println(Json.object("stage", "device-revoked"));
         } else if (command.equals("revoke-member")) {
           host.revoke(device);
           System.out.println(Json.object("stage", "member-revoked"));

@@ -10,6 +10,7 @@ import {
   childProcess,
   javaClasspath,
   stopChild,
+  waitUntil,
 } from './support/assembly-process.mjs';
 import { createNatsBinaryPreparer } from '../../clients/dsh-plugin/test/network/transport/support/nats-binary.js';
 import { buildEdgeWSS } from './support/edge-wss-build.mjs';
@@ -26,7 +27,7 @@ async function freePort() {
   await new Promise((ok, fail) => server.close((e) => (e ? fail(e) : ok())));
   return port;
 }
-export async function runEdgeWSS() {
+export async function runEdgeWSS(revokeDevice = false) {
   const target = join(root, 'e2e/network/target');
   await mkdir(target, { recursive: true });
   const artifacts = await mkdtemp(join(target, 'edge-wss-'));
@@ -64,7 +65,12 @@ export async function runEdgeWSS() {
       : 'java';
     java = childProcess(
       javaBin,
-      ['-cp', await javaClasspath(root), 'auriga.iam.NetworkSourceJavaHost'],
+      [
+        '-Dauriga.test.wss.v2=true',
+        '-cp',
+        await javaClasspath(root),
+        'auriga.iam.NetworkSourceJavaHost',
+      ],
       { cwd: root },
     );
     children.push(['java', java, 'stop']);
@@ -300,6 +306,55 @@ export async function runEdgeWSS() {
       replaySnapshot['iam.network_connection_anchor'],
       snapshot['iam.network_connection_anchor'],
     );
+    phase = 'online-heartbeat';
+    const status = async () => {
+      const s = await client.request({ op: 'liveness' });
+      assert.equal(s.ingress, ticket.ingress);
+      return s;
+    };
+    await waitUntil(
+      async () => {
+        const s = await status();
+        assert.equal(s.closed, false);
+        assert.equal(s.state, 'ready');
+        return s.pongs >= 2;
+      },
+      phase,
+      12000,
+    );
+    const edgeStats = () => valid.edge.request({ op: 'stats' });
+    const online = await status();
+    assert.equal((await edgeStats()).liveHeartbeats, 1);
+    assert.equal(online.state, 'ready');
+    assert.equal(online.closed, false);
+    manifest.checks.push(phase);
+    phase = 'online-revocation';
+    const target = revokeDevice ? 'device' : 'member';
+    manifest.revocationTarget = target;
+    java.write('revoke-' + target);
+    await java.wait((v) => v.stage === target + '-revoked', phase, 15000);
+    await waitUntil(
+      async () => {
+        const s = await status();
+        return (
+          s.closed &&
+          s.state === 'closed' &&
+          (await edgeStats()).liveHeartbeats === 0
+        );
+      },
+      phase,
+      45000,
+    );
+    const denied = await client.request({ op: 'post-revoke-ticket' });
+    await writeFile(
+      join(artifacts, 'revocation.json'),
+      JSON.stringify({ online, offline: await status(), denied }, null, 2),
+    );
+    assert.ok(
+      [401, 403].includes(denied.status),
+      'expected authorization denial for fresh ticket',
+    );
+    manifest.checks.push(phase);
     manifest.completed = true;
   } catch (error) {
     manifest.failurePhase = phase;
@@ -346,7 +401,8 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  if (process.argv.slice(2).join(' ') !== '--run')
+  const mode = process.argv.slice(2).join(' ');
+  if (!['--run', '--run-device'].includes(mode))
     throw new Error('explicit --run required; real PG/Broker/edge');
-  console.log(JSON.stringify(await runEdgeWSS()));
+  console.log(JSON.stringify(await runEdgeWSS(mode === '--run-device')));
 }
