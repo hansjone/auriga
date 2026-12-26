@@ -35,7 +35,12 @@ afterEach(async () => {
     .querySelectorAll('meta[name="auriga-login-preference"]')
     .forEach((node) => node.remove());
 });
-async function setup(items = providers, deviceContinuation = false) {
+async function setup(
+  items = providers,
+  deviceContinuation = false,
+  path = '/login?returnTo=%2Faccount%2Fsecurity&invitation=synthetic',
+  callbackPath = '/',
+) {
   const calls: {
     path: string;
     method: string;
@@ -102,6 +107,12 @@ async function setup(items = providers, deviceContinuation = false) {
       });
     if (path.includes('/challenges/'))
       return json({ id: path.split('/').at(-1), state: 'waiting' });
+    if (path.endsWith('/transactions/12345678-1234-4321-abcd-0123456789ab')) {
+      const id = '12345678-1234-4321-abcd-0123456789ab';
+      const tx = transaction('company', callbackPath, id, true);
+      txs.set(id, tx);
+      return json(tx);
+    }
     if (path.endsWith('/transactions')) {
       const tx = transaction(
         String(body.providerId),
@@ -109,6 +120,11 @@ async function setup(items = providers, deviceContinuation = false) {
         'tx-' + ++serial,
       );
       txs.set(tx.id, tx);
+      if (tx.provider?.primaryStep === 'redirect')
+        return json({
+          ...tx,
+          step: { type: 'redirect', method: 'GET', url: '#enterprise' },
+        });
       return json(tx);
     }
     if (path.endsWith('/advance')) {
@@ -131,6 +147,8 @@ async function setup(items = providers, deviceContinuation = false) {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
+      { path: '/', component: { template: '<div/>' } },
+      { path: '/device/:userCode', component: { template: '<div/>' } },
       { path: '/login', component: LoginView },
       {
         path: '/account/security',
@@ -138,9 +156,7 @@ async function setup(items = providers, deviceContinuation = false) {
       },
     ],
   });
-  await router.push(
-    '/login?returnTo=%2Faccount%2Fsecurity&invitation=synthetic',
-  );
+  await router.push(path);
   view = mount(LoginView, {
     props: { authApi: api, deviceContinuation },
     global: { plugins: [router, createAurigaI18n('zh-CN')] },
@@ -320,4 +336,68 @@ it('凭据错误只显示统一提示，不泄露上游账号存在性信息', a
   expect(view!.get('[role=alert]').text()).toContain('用户名或口令不正确');
   expect(view!.text()).not.toContain('ACCOUNT_EXISTS_SECRET');
   expect(view!.find('input[name=code]').exists()).toBe(false);
+});
+
+it('企业回调恢复第二步，不创建新的默认账号事务', async () => {
+  const { calls } = await setup(
+    [...providers, provider('company', 'oidc')],
+    false,
+    '/login?tx=12345678-1234-4321-abcd-0123456789ab',
+  );
+  expect(view!.find('input[name=code]').exists()).toBe(true);
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  expect(
+    view!.get('[data-provider-id=company]').attributes('aria-pressed'),
+  ).toBe('true');
+});
+
+it.each([
+  ['/account/security', '/account/security'],
+  ['/device/BCDF-GHJK?mode=manual', '/device/BCDF-GHJK?mode=manual'],
+  ['/device/BCDFGHJK', '/device/BCDFGHJK'],
+  ['//example.invalid', '/'],
+  ['/device/../account', '/'],
+  ['/device/BCDFGHJK?aurigaStepUp=bad', '/'],
+  ['/account/security%2f..', '/'],
+])('回调提交动态码后仅恢复安全的登录目标 %s', async (target, expected) => {
+  const { router } = await setup(
+    [...providers, provider('company', 'oidc')],
+    false,
+    '/login?tx=12345678-1234-4321-abcd-0123456789ab&returnTo=/account/security',
+    target,
+  );
+  await view!.get('input[name=code]').setValue('123456');
+  await view!.get('form').trigger('submit');
+  await flushPromises();
+  expect(router.currentRoute.value.fullPath).toBe(expected);
+});
+
+it.each([true, false])(
+  '离开门户只保留正在跳转的企业登录事务，跳转=%s',
+  async (redirect) => {
+    const item = redirect
+      ? { ...provider('company', 'oidc'), primaryStep: 'redirect' as const }
+      : provider('team', 'team-account');
+    const { calls } = await setup([item]);
+    expect(
+      view!
+        .find(redirect ? '[data-testid=redirect-step]' : 'input[name=password]')
+        .exists(),
+    ).toBe(true);
+    globalThis.dispatchEvent(new Event('pagehide'));
+    await flushPromises();
+    const cancelled = calls.filter(
+      (c) => c.method === 'DELETE' && c.path.endsWith('/transactions/tx-1'),
+    );
+    expect(cancelled).toHaveLength(redirect ? 0 : 1);
+  },
+);
+
+it('无效回调不会自动创建另一笔登录，仍允许重新选择', async () => {
+  const { calls } = await setup(providers, false, '/login?tx=bad');
+  expect(view!.text()).toContain('无法继续登录');
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  await view!.get('[data-provider-id=team]').trigger('click');
+  await flushPromises();
+  expect(view!.find('input[name=password]').exists()).toBe(true);
 });

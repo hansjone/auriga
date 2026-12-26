@@ -154,10 +154,22 @@ class TeamAccountFlowTest {
     team = new TeamAccounts(store, secrets, clock, events);
     passkeys = new TeamPasskeys(store, secrets, clock, events);
     qr = new QrChallenges(store, clock);
+    var oidc = mock(auriga.iam.api.IdentityConnector.class);
+    when(oidc.descriptor()).thenReturn(new OidcConnector().descriptor());
+    when(oidc.begin(any(), any()))
+        .thenReturn(
+            Json.object(
+                "step",
+                Json.object(
+                    "type",
+                    "done",
+                    "profile",
+                    Json.object("subject", "invited-oidc", "displayName", "Alice"))));
     var registry =
         new ConnectorRegistry(
             schemas,
             List.of(
+                oidc,
                 new EmergencyConnector(),
                 new TeamAccountConnector(team, passkeys, qr, tokens.issuer())));
     login =
@@ -1308,6 +1320,62 @@ class TeamAccountFlowTest {
         pending.bindingCookie(),
         Json.object("type", "form", "formId", "first_totp", "values", Json.object("otp", code)),
         false);
+  }
+
+  private LoginManager.Result invitedOidc() {
+    var provider = store.get("idp_provider", providerId, true);
+    provider.put("connectorType", "oidc").put("builtin", false);
+    ((ObjectNode) provider.path("admission")).put("mfa", "new_device");
+    store.save("idp_provider", provider);
+    return login.begin(
+        Json.object("providerId", providerId, "invitationCode", "invite-ok"),
+        "portal",
+        "192.0.2.10",
+        "test",
+        "https://portal.example.com",
+        null);
+  }
+
+  @Test
+  void invitedOidcEnrollsOnceEvenWithTwoPendingLogins() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          var first = invitedOidc();
+          var second = invitedOidc();
+          assertEquals(
+              "first_totp",
+              first.transaction().at("/step/formId").asString(),
+              first.transaction().at("/step/code").asString(""));
+          assertTrue(store.all("session").isEmpty());
+          var time = clock.instant().getEpochSecond() / 30;
+          String other = Totp.code(firstTotpSecret(second), time);
+          var done = confirmFirst(first, Totp.code(firstTotpSecret(first), time));
+          assertNotNull(done.session());
+          assertTrue(done.session().session().path("mfa").asBoolean());
+          assertNull(confirmFirst(second, other).session());
+          assertEquals(1, store.all("session").size());
+          assertEquals("platform_totp", invitedOidc().transaction().at("/step/formId").asString());
+        });
+  }
+
+  @Test
+  void changedOidcProviderRejectsPendingEnrollment() {
+    TenantContext.run(
+        tenant,
+        () -> {
+          var first = invitedOidc();
+          var provider = store.get("idp_provider", providerId, true);
+          provider.put("updatedAt", clock.instant().plusSeconds(1).toString());
+          store.save("idp_provider", provider);
+          assertNull(
+              confirmFirst(
+                      first,
+                      Totp.code(firstTotpSecret(first), clock.instant().getEpochSecond() / 30))
+                  .session());
+          assertTrue(store.all("session").isEmpty());
+          assertTrue(store.all("identity").isEmpty());
+        });
   }
 
   private LoginManager.Result registerForFirstTotp() {

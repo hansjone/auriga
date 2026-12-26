@@ -1,4 +1,4 @@
-import { createDeviceProvider } from '../../../clients/dsh-plugin/src/network/device-provider.js';
+import { createDeviceProvider } from '../../../clients/shell-auth/device-provider.mjs';
 
 /** Each transport-only provider uses coherent metadata for its own fixed
  * origin. The bridge's getDevice port supplies the original IAM credential;

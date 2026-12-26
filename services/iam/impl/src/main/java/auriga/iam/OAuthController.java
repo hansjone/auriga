@@ -80,7 +80,12 @@ public class OAuthController {
     if (request.getParameterMap().values().stream().anyMatch(values -> values.length != 1))
       return response(OAuthProvider.error("invalid_request"));
     return standard(
-        () -> requests.call(request, () -> oauth.deviceAuthorization(credentials(input, request))));
+        () ->
+            requests.call(
+                request,
+                () ->
+                    oauth.deviceAuthorization(
+                        credentials(input, request), requests.clientIp(request))));
   }
 
   @PostMapping(value = "/oauth2/revoke", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -194,6 +199,14 @@ public class OAuthController {
   public ResponseEntity<ObjectNode> userinfo(@RequestHeader("Authorization") String authorization) {
     IamError.require(authorization.startsWith("Bearer "), "invalid_token", 401);
     return response(oauth.userinfo(authorization.substring(7)));
+  }
+
+  @GetMapping("/api/iam/v1/device/{userCode}")
+  @AuthenticatedOnly
+  public ResponseEntity<ObjectNode> deviceRequest(@PathVariable String userCode) {
+    return response(
+        oauth.deviceRequest(
+            userCode, AuthorizationRules.currentPrincipal().orElseThrow().sessionId()));
   }
 
   @PostMapping("/api/iam/v1/device/{userCode}/approve")

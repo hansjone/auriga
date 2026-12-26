@@ -147,6 +147,7 @@ try {
             const trust = await openTrustStore({
               roots,
               realm: registration.realm,
+              tenant_id: registration.tenant,
               requireAnnouncement: true,
               cache: {
                 async load() {
@@ -181,6 +182,7 @@ try {
           }
         } catch (error) {
           result.errorCode = error.code ?? 'unclassified';
+          if (Number.isInteger(error.status)) result.httpStatus = error.status;
         } finally {
           await link.close();
           await Promise.race([Promise.all(socketClosures), delay(1000)]);

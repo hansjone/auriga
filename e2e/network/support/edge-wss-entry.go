@@ -45,7 +45,7 @@ func edgeWSSRun() error {
 	cfg.IAMHop = IAMHopConfig{CAFile: spec.HopCA, CertFile: spec.HopCert, KeyFile: spec.HopKey, ServerName: "localhost"}
 	cfg.CollabHop = cfg.IAMHop
 	cfg.NetworkWSS = NetworkWSSConfig{Enabled: true, UpstreamURL: spec.Upstream, CAFile: spec.CA, ServerName: spec.Name, AllowedOrigins: []string{access.PortalURL()}}
-	gw, err := NewGateway(cfg, NewMemorySessionStore(), NewMemoryRouteStore(), NewMemoryTicketStore(), nil, slog.Default())
+	gw, err := NewGateway(cfg, NewMemorySessionStore(), nil, slog.Default())
 	if err != nil {
 		return err
 	}

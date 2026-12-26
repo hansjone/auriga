@@ -6,9 +6,9 @@ import {
   prepareDevice,
   assemblyDeviceProvider,
 } from './support/assembly-device.mjs';
-import { createDeviceProvider } from '../../clients/dsh-plugin/src/network/device-provider.js';
+import { createDeviceProvider } from '../../clients/shell-auth/device-provider.mjs';
 import { testRoots } from '../../clients/dsh-plugin/test/network/trust/keyset-fixtures.js';
-import { platformConfig } from '../../clients/dsh-plugin/src/local/platform.js';
+import { platformConfig } from '../../clients/dsh-plugin/src/local/config.js';
 import {
   signatureBypass,
   assertVerdict,
