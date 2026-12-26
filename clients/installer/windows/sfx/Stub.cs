@@ -781,6 +781,21 @@ static class Setup
                 using (var zip = new ZipArchive(payload, ZipArchiveMode.Read))
                     ExtractParallel(Assembly.GetExecutingAssembly().Location, payload.StartOffset, payload.PayloadLength, zip, package, () => false, (name, done) => { });
             }
+            if (upgrading)
+            {
+                // A tray launched right before or during payload extraction (e.g. Windows
+                // login autostart) may have created its instance lock after the initial check.
+                log("stage: stop-running-post-extract root=" + installRoot);
+                if (!StopRunning(installRoot, 30))
+                {
+                    string msg = Brand + " is still running and could not be stopped automatically.";
+                    log("stage: stop-running-post-extract timeout: " + msg);
+                    Console.Error.WriteLine(msg);
+                    if (!string.IsNullOrEmpty(logPath))
+                        Console.Error.WriteLine("Setup log: " + logPath);
+                    return 1;
+                }
+            }
             Console.WriteLine("Installing " + Brand + "...");
             Func<string, string, bool> isSwitch = (arg, name) =>
                 arg.Equals(name, StringComparison.OrdinalIgnoreCase) ||
@@ -2989,6 +3004,13 @@ sealed class Wizard : Form
                     }
                 }
                 if (cancelRequested) throw new OperationCanceledException();
+                if (upgrade)
+                {
+                    Log("stage: stop-running-post-extract root=" + root);
+                    if (!Setup.StopRunning(root, 30))
+                        throw new IOException(T(Setup.Brand + " 仍在运行且无法自动退出，请先退出托盘程序后重试。",
+                            Setup.Brand + " is still running and could not be stopped automatically."));
+                }
                 string lastError = null;
                 string firstError = null;
                 string fallbackError = null;

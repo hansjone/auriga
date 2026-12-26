@@ -1038,40 +1038,48 @@ async function scenarioDefenderAvScan() {
     `logs=${setupLogs.length}, native=${usedNativeInstall}, ps1=${usedPowershellInstall}`,
   );
 
-  // 3. Scan the entire installed directory tree with Defender.
-  // Retry once if the WinDefend RPC service briefly restarts on hosted runners (0x800106ba).
+  // 3. Scan all installed Auriga binaries/launchers/scripts with Defender.
+  // Scanning the entire node_modules/python/postgres tree can trigger WinDefend RPC timeouts
+  // on hosted Windows 2025 runners; Setup.exe (containing the full payload) was already scanned above.
   if (mpCmdRun) {
-    let scanTree = runSync(mpCmdRun, [
-      '-Scan',
-      '-ScanType',
-      '3',
-      '-File',
-      root,
-      '-DisableRemediation',
-    ]);
-    if (
-      scanTree.status !== 0 &&
-      /0x800106ba|RPC server is unavailable/i.test(
-        `${scanTree.stdout}\n${scanTree.stderr}`,
-      )
-    ) {
-      note('Defender RPC transient restart detected, retrying tree scan');
-      await delay(5000);
-      scanTree = runSync(mpCmdRun, [
+    const installedState = readJson(join(root, 'install.json'));
+    const scanTargets = [
+      join(root, 'bin'),
+      join(root, 'versions', installedState.current, 'auriga'),
+    ].filter((p) => existsSync(p));
+    for (const targetPath of scanTargets) {
+      let scanRes = runSync(mpCmdRun, [
         '-Scan',
         '-ScanType',
         '3',
         '-File',
-        root,
+        targetPath,
         '-DisableRemediation',
       ]);
+      if (
+        scanRes.status !== 0 &&
+        /0x800106ba|RPC server is unavailable/i.test(
+          `${scanRes.stdout}\n${scanRes.stderr}`,
+        )
+      ) {
+        note(`Defender RPC transient restart on ${targetPath}, retrying`);
+        await delay(5000);
+        scanRes = runSync(mpCmdRun, [
+          '-Scan',
+          '-ScanType',
+          '3',
+          '-File',
+          targetPath,
+          '-DisableRemediation',
+        ]);
+      }
+      writeLog(`av-scan-${targetPath.endsWith('bin') ? 'bin' : 'auriga'}`, scanRes);
+      check(
+        scanRes.status === 0,
+        `Microsoft Defender scan of ${targetPath} reported 0 threats`,
+        `exit=${scanRes.status} ${scanRes.stdout.trim().slice(0, 240)}`,
+      );
     }
-    writeLog('av-scan-installed-tree', scanTree);
-    check(
-      scanTree.status === 0,
-      'Microsoft Defender custom scan of installed tree reported 0 threats',
-      `exit=${scanTree.status} ${scanTree.stdout.trim().slice(0, 240)}`,
-    );
   }
 
   // 4. Launch DSH and verify healthy response.
@@ -1152,6 +1160,15 @@ async function scenarioCrossVersionUpgrade() {
   });
   started.push(tray);
 
+  const isPidAlive = (pid) => {
+    if (!Number.isSafeInteger(pid) || pid < 1) return false;
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const processFile = join(dataHome, 'auriga', 'guardian', 'process.json');
   const deadline = Date.now() + 180_000;
   let runningTree = null;
@@ -1159,7 +1176,7 @@ async function scenarioCrossVersionUpgrade() {
     if (existsSync(processFile)) {
       try {
         const tree = readJson(processFile);
-        if (tree?.launcher?.pid && tree?.root?.pid) {
+        if (isPidAlive(tree?.launcher?.pid) && isPidAlive(tree?.root?.pid)) {
           runningTree = tree;
           break;
         }
