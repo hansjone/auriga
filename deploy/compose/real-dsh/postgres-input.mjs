@@ -40,17 +40,13 @@ export function stagePostgres(file, pin, target) {
   writeFileSync(target, bytes, { flag: 'wx', mode: 0o644 });
 }
 
-function install() {
-  const file = '/offline/postgres.tgz';
+export function installPostgres(file, lockFile, root) {
   if (!lstatSync(file, { throwIfNoEntry: false })) {
     console.log('Building without bundled plugin PostgreSQL');
     return;
   }
-  const pin = JSON.parse(
-    readFileSync('/opt/runtime-input/postgres-lock.json', 'utf8'),
-  );
+  const pin = JSON.parse(readFileSync(lockFile, 'utf8'));
   verifyArchive(file, pin);
-  const root = '/opt/auriga-tools/postgres';
   mkdirSync(root);
   execFileSync('tar', [
     '--extract',
@@ -90,5 +86,9 @@ if (
 ) {
   if (process.argv[2] !== 'install' || process.argv.length !== 3)
     throw new Error('Expected install');
-  install();
+  installPostgres(
+    '/offline/postgres.tgz',
+    '/opt/runtime-input/postgres-lock.json',
+    '/opt/auriga-tools/postgres',
+  );
 }

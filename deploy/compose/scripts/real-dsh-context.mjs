@@ -115,6 +115,16 @@ export async function withRealDshContext(root, inputs, build, prefix = '') {
         );
       const json = (path) =>
         JSON.parse(readFileSync(join(payload, path), 'utf8'));
+      const destination = join(payload, 'runtime-tooling/pnpm.tgz');
+      mkdirSync(dirname(destination), { recursive: true });
+      const { stagePostgres } = await import(
+        pathToFileURL(join(payload, pgCode)).href
+      );
+      stagePostgres(
+        postgres,
+        json(pgLock),
+        join(payload, 'runtime-tooling/postgres.tgz'),
+      );
       const pin = toolingInputs(
         json(`${recipePath}/tooling/package.json`),
         json(`${recipePath}/tooling/package-lock.json`),
@@ -133,19 +143,9 @@ export async function withRealDshContext(root, inputs, build, prefix = '') {
           { cause },
         );
       }
-      const destination = join(payload, 'runtime-tooling/pnpm.tgz');
-      mkdirSync(dirname(destination), { recursive: true });
       cpSync(source, destination);
       normalizeSourceModes(destination);
       verifyToolingTarball(destination, pin);
-      const { stagePostgres } = await import(
-        pathToFileURL(join(payload, pgCode)).href
-      );
-      stagePostgres(
-        postgres,
-        json(pgLock),
-        join(payload, 'runtime-tooling/postgres.tgz'),
-      );
       const { stageDependencies, verifyDependencies, hashDependencyFile } =
         await import(
           pathToFileURL(sourcePath(root, `${recipePath}/dependencies.mjs`)).href

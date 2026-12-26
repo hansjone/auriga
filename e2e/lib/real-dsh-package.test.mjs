@@ -294,10 +294,13 @@ function sourceFixture(t, { actualPlugin = false } = {}) {
     'real-dsh/incremental.mjs',
     'real-dsh/incremental-fs.mjs',
     'real-dsh/source-modes.mjs',
+    'real-dsh/postgres-input.mjs',
   ]) {
     const relative = `deploy/compose/${path}`;
     put(join(root, relative), readFileSync(join(repository, relative)));
   }
+  const pgLock = 'clients/installer/locks/postgres-linux-x64.json';
+  put(join(root, pgLock), readFileSync(join(repository, pgLock)));
   const plugin = join(root, 'clients/dsh-plugin');
   for (const path of commonInputs) {
     if (!path.startsWith('clients/dsh-plugin/'))
@@ -406,6 +409,17 @@ for (const incremental of [false, true]) {
           ? join(context, 'real-dsh-inputs')
           : context;
         const filename = incremental ? 'Dockerfile.incremental' : 'Dockerfile';
+        for (const path of [
+          'deploy/compose/real-dsh/postgres-input.mjs',
+          'clients/installer/locks/postgres-linux-x64.json',
+        ]) {
+          assert.equal(existsSync(join(payload, path)), !incremental, path);
+          if (!incremental)
+            assert.deepEqual(
+              readFileSync(join(payload, path)),
+              readFileSync(join(repository, path)),
+            );
+        }
         assert.equal(
           args[args.indexOf('-f') + 1],
           join(payload, 'deploy/compose/real-dsh', filename),

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -13,8 +14,15 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { stagePostgres, verifyArchive } from './postgres-input.mjs';
-import { withRealDshContext } from '../scripts/real-dsh-context.mjs';
+import {
+  installPostgres,
+  stagePostgres,
+  verifyArchive,
+} from './postgres-input.mjs';
+import {
+  commonInputs,
+  withRealDshContext,
+} from '../scripts/real-dsh-context.mjs';
 const recipe = dirname(fileURLToPath(import.meta.url));
 const data = Buffer.from('offline-test-input');
 const pin = {
@@ -93,6 +101,86 @@ test('plugin-only rebuilds refuse a requested runtime change before any build ca
   );
   assert.equal(calls, 0);
 });
+test('a rejected PostgreSQL archive stops a full build before Docker', async (t) => {
+  const { file } = fixture(t);
+  const name = 'AURIGA_REAL_DSH_POSTGRES_ARCHIVE';
+  const old = process.env[name];
+  process.env[name] = file;
+  t.after(() => {
+    if (old === undefined) delete process.env[name];
+    else process.env[name] = old;
+  });
+  let calls = 0;
+  await assert.rejects(
+    withRealDshContext(
+      join(recipe, '../../..'),
+      ['deploy/compose/real-dsh/Dockerfile', ...commonInputs],
+      () => {
+        calls++;
+      },
+    ),
+    /PostgreSQL archive type or size mismatch/,
+  );
+  assert.equal(calls, 0);
+});
+
+test('installer skips only absent input and checks bytes before creating tools', (t) => {
+  const { file, root } = fixture(t);
+  const pinPath = join(root, 'pin.json');
+  const out = join(root, 'postgres');
+  installPostgres(file + '.missing', pinPath, out);
+  assert.equal(existsSync(out), false);
+  writeFileSync(pinPath, JSON.stringify({ ...pin, sha256: '0'.repeat(64) }));
+  assert.throws(() => installPostgres(file, pinPath, out), /digest mismatch/);
+  assert.equal(existsSync(out), false);
+});
+
+test(
+  'Linux installer verifies all three executables before writing the marker',
+  { skip: process.platform !== 'linux' },
+  (t) => {
+    const { file, root } = fixture(t);
+    const pinPath = join(root, 'pin.json');
+    const bin = join(root, 'bin');
+    mkdirSync(bin);
+    for (const mismatch of ['postgres', 'pg_ctl', 'initdb', null]) {
+      const out = join(root, 'installed-' + (mismatch ?? 'matching'));
+      const marker = join(out, 'auriga-postgres.json');
+      for (const tool of ['postgres', 'pg_ctl', 'initdb']) {
+        const version = mismatch === tool ? '17.4' : '17.5';
+        writeFileSync(
+          join(bin, tool),
+          '#!/bin/sh\ntest "$1" = --version || exit 1\necho PostgreSQL ' +
+            version +
+            '\n',
+          { mode: 0o755 },
+        );
+      }
+      execFileSync('tar', ['-czf', file, '-C', root, 'bin']);
+      const archive = readFileSync(file);
+      const sha256 = createHash('sha256').update(archive).digest('hex');
+      writeFileSync(
+        pinPath,
+        JSON.stringify({ ...pin, bytes: archive.length, sha256 }),
+      );
+      if (mismatch) {
+        assert.throws(
+          () => installPostgres(file, pinPath, out),
+          /version differs/,
+        );
+        assert.equal(existsSync(marker), false);
+      } else {
+        installPostgres(file, pinPath, out);
+        assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), {
+          version: pin.version,
+          sha256,
+          pgvector: false,
+        });
+      }
+    }
+  },
+);
+
 test('production recipe installs inside offline tooling and records the extracted files', () => {
   const docker = readFileSync(join(recipe, 'Dockerfile'), 'utf8');
   const tooling = docker

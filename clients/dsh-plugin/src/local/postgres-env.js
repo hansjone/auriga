@@ -254,6 +254,17 @@ export async function ensureUserDatabaseViaPsql(
   return { database: dbName, created: false };
 }
 
+// The cloud supervisor provisions one database per worker. The main worker
+// serves both maintenance and exclusive use. Its OWNER is an instance id,
+// while a shared worker's OWNER is the member id. Desktop identity is dynamic.
+/** @param {Record<string, string | undefined>} env */
+function cloudDatabaseUser(env) {
+  if (env?.AURIGA_CLOUD_MEMBER === '0') return 'maintenance';
+  if (env?.AURIGA_CLOUD_MEMBER === '1')
+    return (env.AURIGA_CLOUD_OWNER ?? '').trim();
+  return null;
+}
+
 /**
  * Create a DSH `shellEnv` contributor that always points tasks/plugins to the
  * currently logged-in user's isolated PostgreSQL database (`u_<userId>`).
@@ -275,8 +286,9 @@ export function createPluginPostgresEnvironment({
   function ensureForUser(userId) {
     const endpoint = discoverPostgresEndpoint(env);
     if (!endpoint) return Promise.resolve(null);
-    const effectiveUser =
-      !userId && env?.AURIGA_CLOUD_MEMBER === '0' ? 'maintenance' : userId;
+    const worker = cloudDatabaseUser(env);
+    if (worker === '') return Promise.resolve(null);
+    const effectiveUser = worker ?? userId;
     const dbName = userDatabaseName(effectiveUser);
     const cacheKey = `${endpoint.host}:${endpoint.port}/${dbName}`;
     if (ensured.has(cacheKey))
@@ -294,8 +306,9 @@ export function createPluginPostgresEnvironment({
   function resolveForUser(userId) {
     const endpoint = discoverPostgresEndpoint(env);
     if (!endpoint) return {};
-    const effectiveUser =
-      !userId && env?.AURIGA_CLOUD_MEMBER === '0' ? 'maintenance' : userId;
+    const worker = cloudDatabaseUser(env);
+    if (worker === '') return {};
+    const effectiveUser = worker ?? userId;
     const database = userDatabaseName(effectiveUser);
     ensureForUser(effectiveUser).catch(() => {
       // Allow retry on subsequent resolution if PG was temporarily busy.
@@ -340,6 +353,8 @@ export function createPluginPostgresEnvironment({
     /** @param {any} execution */
     resolve(execution) {
       if (execution?.signal?.aborted) return {};
+      const worker = cloudDatabaseUser(env);
+      if (worker !== null) return resolveForUser(worker);
       let userId = '';
       try {
         userId = String(getCurrentUserId?.() ?? '').trim();
@@ -380,7 +395,11 @@ export function getPluginPostgresConfig(
   if (!endpoint) return null;
   const schema = pluginSchemaName(pluginId);
   let database = '';
-  if (userId !== undefined && userId !== null && String(userId).trim()) {
+  const worker = cloudDatabaseUser(env);
+  if (worker === '') return null;
+  if (worker !== null) {
+    database = userDatabaseName(worker);
+  } else if (userId !== undefined && userId !== null && String(userId).trim()) {
     database = userDatabaseName(userId);
   } else if (env?.PGDATABASE && env.PGDATABASE !== DEFAULT_POSTGRES_USER) {
     database = env.PGDATABASE;
@@ -394,10 +413,7 @@ export function getPluginPostgresConfig(
     }
   }
   if (!database) {
-    database = userDatabaseName(
-      env?.AURIGA_CLOUD_OWNER ||
-        (env?.AURIGA_CLOUD_MEMBER === '0' ? 'maintenance' : ''),
-    );
+    database = userDatabaseName(env?.AURIGA_CLOUD_OWNER || '');
   }
   const baseUrl = buildPostgresUrl({
     host: endpoint.host,
