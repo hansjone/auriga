@@ -25,7 +25,7 @@ import {
   publicationBlockers,
   riskOptions,
   textDiff,
-  effectiveReviewQuorum,
+  reviewStats,
 } from '../../admin/resourceCatalogPolicy';
 import {
   archivePreviewWithMeta,
@@ -273,31 +273,10 @@ const publicationIssues = computed(() =>
     ? publicationBlockers(review.value, member.value?.member.id ?? '')
     : [],
 );
-const reviewProgress = computed(() => {
-  if (!review.value) return undefined;
-  return reviewStats(review.value);
-});
-function reviewStats(r: CatalogReview) {
-  const v = r.version;
-  const current = r.decisions.filter(
-    (d) =>
-      d.versionRevision === v.revision &&
-      d.digest === v.digest &&
-      d.reviewerId !== r.authorId,
-  );
-  const latest = new Map(current.map((d) => [d.reviewerId, d]));
-  const approvals = [...latest.values()].filter(
-    (d) => d.decision === 'approve',
-  );
-  const quorum = effectiveReviewQuorum(v);
-  const secActual = approvals.filter((d) => d.role === 'security').length;
-  return {
-    actual: approvals.length,
-    required: quorum.required,
-    secActual,
-    secRequired: quorum.security,
-  };
-}
+const reviewProgress = computed(() =>
+  review.value ? reviewStats(review.value) : undefined,
+);
+const published = computed(() => review.value?.version.state === 'published');
 function formatPerson(name?: string, department?: string, fallbackId?: string) {
   const label = name?.trim() || t('unknownSubmitter');
   const org = department?.trim() || '';
@@ -1786,11 +1765,11 @@ onBeforeUnmount(() => {
             {{ t('riskFloor') }}:
             {{ selected.risk.minimumLevel.toUpperCase() }}
           </p>
-          <p v-if="author" class="resource-blocker" role="status">
+          <p v-if="author && !published" class="resource-blocker" role="status">
             {{ t('authorCannotAct') }}
           </p>
           <p
-            v-for="issue in uniquePublicationIssues"
+            v-for="issue in published ? [] : uniquePublicationIssues"
             :key="issue.code + JSON.stringify(issue)"
             class="resource-blocker"
             role="status"
@@ -1821,14 +1800,9 @@ onBeforeUnmount(() => {
                 {{ t('reject') }}
               </ElButton>
             </template>
-            <p
-              v-else-if="review && can('resource.versions.review') && author"
-              class="resource-blocker"
-            >
-              {{ t('authorCannotAct') }}
-            </p>
+
             <ElButton
-              v-if="review && can('resource.versions.publish')"
+              v-if="review && !published && can('resource.versions.publish')"
               type="primary"
               data-testid="catalog-publish"
               :disabled="locked || !ready || !strongEtag(versionEtag)"

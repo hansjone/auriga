@@ -35,7 +35,7 @@ const backupStatus = {
       sha256: 'a'.repeat(64),
     },
   ],
-  worker: null,
+  worker: { reportedAt: new Date().toISOString() },
 };
 function render(view: typeof BackupsView) {
   const w = mount(view, {
@@ -210,6 +210,52 @@ describe('runtime backend workflows', () => {
       expect.any(AbortSignal),
     );
   });
+  it('tracks the accepted backup by id across refreshes, not the last successful archive', async () => {
+    const task = {
+      id: 'new-request',
+      status: 'queued',
+      createdAt: '2026-12-26T00:00:00Z',
+    };
+    vi.mocked(opsRuntimeApi.trigger).mockResolvedValue(task);
+    const w = render(BackupsView);
+    await flushPromises();
+    await w.get('[data-testid=trigger-backup]').trigger('click');
+    w.getComponent(ActionConfirm).vm.$emit('confirm');
+    await flushPromises();
+    const result = () => w.get('[data-testid=current-backup]').text();
+    expect(result()).toContain('尚未查到');
+    for (const status of ['queued', 'failed']) {
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValueOnce({
+        ...backupStatus,
+        items: [{ ...task, status }, ...backupStatus.items],
+      });
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect(result()).toContain(status === 'queued' ? '排队中' : '失败');
+      expect(
+        w.get('[data-testid=trigger-backup]').attributes('disabled') !==
+          undefined,
+      ).toBe(status === 'queued');
+    }
+  });
+  it.each([
+    { worker: null },
+    { items: [{ ...backupStatus.items[0], cancelPending: true }] },
+  ])(
+    'keeps archives accessible while backup creation is unavailable',
+    async (patch) => {
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValueOnce({
+        ...backupStatus,
+        ...patch,
+      });
+      const w = render(BackupsView);
+      await flushPromises();
+      expect(
+        w.get('[data-testid=trigger-backup]').attributes('disabled'),
+      ).toBeDefined();
+      expect(w.text()).toContain('下载与保存');
+    },
+  );
   it('does not trigger after permission is revoked during confirmation', async () => {
     const w = render(BackupsView);
     await flushPromises();

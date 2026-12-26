@@ -18,7 +18,7 @@ import {
   publicationReady,
   publicationBlockers,
   riskOptions,
-  effectiveReviewQuorum,
+  reviewStats,
   textDiff,
 } from '../../admin/resourceCatalogPolicy';
 import {
@@ -157,31 +157,10 @@ const publishChecks = computed(() => {
   });
   return rows;
 });
-const reviewProgress = computed(() => {
-  if (!review.value || !selected.value) return undefined;
-  const r = review.value;
-  const v = selected.value;
-  const current = r.decisions.filter(
-    (d) =>
-      d.versionRevision === v.revision &&
-      d.digest === v.digest &&
-      d.reviewerId !== r.authorId,
-  );
-  const latest = new Map(current.map((d) => [d.reviewerId, d]));
-  const approvals = [...latest.values()].filter(
-    (d) => d.decision === 'approve',
-  );
-  const quorum = effectiveReviewQuorum(v);
-  return {
-    actual: approvals.length,
-    required: quorum.required,
-    secActual: approvals.filter((d) => d.role === 'security').length,
-    secRequired: quorum.security,
-    snapshotRequired: quorum.snapshotRequired,
-    snapshotSecurity: quorum.snapshotSecurity,
-    elevated: quorum.elevated,
-  };
-});
+const reviewProgress = computed(() =>
+  review.value ? reviewStats(review.value) : undefined,
+);
+const published = computed(() => review.value?.version.state === 'published');
 const permissionChanges = computed(() => {
   if (!selected.value || !previousVersion.value) return undefined;
   const curr = selected.value.manifest.permissions;
@@ -811,81 +790,83 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <div>
-          <p class="resource-workbench__section-title">
-            {{ t('reviewEligibility') }}
-          </p>
-          <div
-            v-if="author || !can('resource.versions.review')"
-            class="resource-lock-box"
-            role="status"
-          >
-            {{ author ? t('authorCannotAct') : t('forbidden') }}
-          </div>
-          <p v-else class="resource-attr">
-            {{ t('general')
-            }}<template v-if="can('resource.versions.security_review')">
-              / {{ t('security') }}</template
+        <template v-if="!published"
+          ><div>
+            <p class="resource-workbench__section-title">
+              {{ t('reviewEligibility') }}
+            </p>
+            <div
+              v-if="author || !can('resource.versions.review')"
+              class="resource-lock-box"
+              role="status"
             >
-          </p>
-        </div>
+              {{ author ? t('authorCannotAct') : t('forbidden') }}
+            </div>
+            <p v-else class="resource-attr">
+              {{ t('general')
+              }}<template v-if="can('resource.versions.security_review')">
+                / {{ t('security') }}</template
+              >
+            </p>
+          </div>
 
-        <div>
-          <p class="resource-workbench__section-title">
-            {{ t('publishConditions') }}
-          </p>
-          <ul class="resource-check-list" role="list">
-            <li
-              v-for="check in publishChecks"
-              :key="check.code"
-              class="resource-check-list__row"
-              :class="
-                check.ok
-                  ? 'resource-check-list__row--ok'
-                  : 'resource-check-list__row--bad'
+          <div>
+            <p class="resource-workbench__section-title">
+              {{ t('publishConditions') }}
+            </p>
+            <ul class="resource-check-list" role="list">
+              <li
+                v-for="check in publishChecks"
+                :key="check.code"
+                class="resource-check-list__row"
+                :class="
+                  check.ok
+                    ? 'resource-check-list__row--ok'
+                    : 'resource-check-list__row--bad'
+                "
+              >
+                <span>{{ check.label }}</span>
+                <strong>{{
+                  check.ok ? t('conditionOk') : t('conditionFail')
+                }}</strong>
+              </li>
+            </ul>
+          </div>
+
+          <div class="resource-workbench__actions">
+            <template
+              v-if="
+                can('resource.versions.review') &&
+                review.status === 'pending' &&
+                !author
               "
             >
-              <span>{{ check.label }}</span>
-              <strong>{{
-                check.ok ? t('conditionOk') : t('conditionFail')
-              }}</strong>
-            </li>
-          </ul>
-        </div>
-
-        <div class="resource-workbench__actions">
-          <template
-            v-if="
-              can('resource.versions.review') &&
-              review.status === 'pending' &&
-              !author
-            "
-          >
+              <ElButton
+                type="primary"
+                data-testid="catalog-approve"
+                :disabled="busy || !strongEtag(reviewEtag)"
+                @click="openDecisionDialog('approve')"
+              >
+                {{ t('approve') }}
+              </ElButton>
+              <ElButton
+                :disabled="busy || !strongEtag(reviewEtag)"
+                @click="openDecisionDialog('reject')"
+              >
+                {{ t('reject') }}
+              </ElButton>
+            </template>
             <ElButton
-              type="primary"
-              data-testid="catalog-approve"
-              :disabled="busy || !strongEtag(reviewEtag)"
-              @click="openDecisionDialog('approve')"
+              v-if="can('resource.versions.publish')"
+              :type="ready && !busy ? 'primary' : 'default'"
+              data-testid="catalog-publish"
+              :disabled="busy || !ready || !strongEtag(versionEtag)"
+              @click="openDecisionDialog('publish')"
             >
-              {{ t('approve') }}
+              {{ t('publish') }}
             </ElButton>
-            <ElButton
-              :disabled="busy || !strongEtag(reviewEtag)"
-              @click="openDecisionDialog('reject')"
-            >
-              {{ t('reject') }}
-            </ElButton>
-          </template>
-          <ElButton
-            v-if="can('resource.versions.publish')"
-            :type="ready && !busy ? 'primary' : 'default'"
-            data-testid="catalog-publish"
-            :disabled="busy || !ready || !strongEtag(versionEtag)"
-            @click="openDecisionDialog('publish')"
-          >
-            {{ t('publish') }}
-          </ElButton>
-        </div>
+          </div>
+        </template>
       </aside>
     </div>
 

@@ -24,6 +24,51 @@ export function riskOptions(review: CatalogReview) {
     (x) => rank[x] >= Math.max(rank[r.level], rank[r.minimumLevel]),
   );
 }
+function reviewVotes(review: CatalogReview, revision: number) {
+  const v = review.version;
+  const current = review.decisions.filter(
+    (d) =>
+      d.versionRevision === revision &&
+      d.digest === v.digest &&
+      d.reviewerId !== review.authorId,
+  );
+  const latest = new Map(current.map((d) => [d.reviewerId, d]));
+  const approvals = [...latest.values()].filter(
+    (d) => d.decision === 'approve',
+  );
+
+  return { latest, approvals };
+}
+
+// The review contains decisions for this review ID only. Release, withdrawal
+// and re-publication advance the version revision without new votes. For
+// history, show only the latest reviewed revision of this exact artifact.
+// The publication gate below still requires the current version revision.
+export function reviewStats(review: CatalogReview) {
+  const v = review.version;
+  let revision = v.revision;
+  if (v.state === 'published' && review.status === 'approved') {
+    revision = 0;
+    for (const vote of review.decisions) {
+      if (
+        vote.digest === v.digest &&
+        vote.reviewerId !== review.authorId &&
+        vote.versionRevision < v.revision &&
+        vote.versionRevision > revision
+      ) {
+        revision = vote.versionRevision;
+      }
+    }
+  }
+  const { approvals } = reviewVotes(review, revision);
+  const quorum = effectiveReviewQuorum(v);
+  return {
+    ...quorum,
+    actual: approvals.length,
+    secActual: approvals.filter((d) => d.role === 'security').length,
+    secRequired: quorum.security,
+  };
+}
 export function publicationReady(review: CatalogReview, memberId: string) {
   return publicationBlockers(review, memberId).length === 0;
 }
@@ -34,16 +79,7 @@ export function publicationBlockers(review: CatalogReview, memberId: string) {
     issues.push({ code: 'author' });
   if (review.status !== 'approved' || v.state !== 'approved')
     issues.push({ code: 'awaitingApproval' });
-  const current = review.decisions.filter(
-    (d) =>
-      d.versionRevision === v.revision &&
-      d.digest === v.digest &&
-      d.reviewerId !== review.authorId,
-  );
-  const latest = new Map(current.map((d) => [d.reviewerId, d]));
-  const approvals = [...latest.values()].filter(
-    (d) => d.decision === 'approve',
-  );
+  const { latest, approvals } = reviewVotes(review, v.revision);
   const { required, security } = effectiveReviewQuorum(v);
   if ([...latest.values()].some((d) => d.decision === 'reject'))
     issues.push({ code: 'hasRejection' });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
   ElButton,
   ElInput,
@@ -47,6 +47,19 @@ const retentionCount = ref('7'),
   minFreeMiB = ref('1024'),
   minimumSuccesses = ref('1');
 const downloadFeedback = ref('');
+const lastRequest = ref('');
+const latestTask = computed(() =>
+  value.value?.items.find((item) => item.id === lastRequest.value),
+);
+const blocked = computed(() =>
+  value.value?.items.some(
+    (item) =>
+      item.status === 'queued' ||
+      item.status === 'running' ||
+      item.cancelPending,
+  ),
+);
+
 watch(value, (current) => {
   if (current) {
     enabled.value = current.plan.enabled;
@@ -97,10 +110,16 @@ function askPlan() {
   );
 }
 function trigger() {
+  const reportedAt = value.value?.worker?.reportedAt;
+  if (!reportedAt || blocked.value) return;
   const key = globalThis.crypto.randomUUID();
-  ask(t('opsBackupConfirm'), 'ops.backups.write', (signal) =>
-    opsRuntimeApi.trigger(key, signal),
-  );
+  const warning = staleReport(reportedAt) ? t('opsBackupStale') + ' ' : '';
+  ask(warning + t('opsBackupConfirm'), 'ops.backups.write', async (signal) => {
+    lastRequest.value = '';
+    downloadFeedback.value = '';
+    const task = await opsRuntimeApi.trigger(key, signal);
+    if (!signal.aborted) lastRequest.value = task.id;
+  });
 }
 function download(id: string) {
   downloadFeedback.value = '';
@@ -140,6 +159,13 @@ onMounted(load);
       {{ downloadFeedback }}
     </p>
     <section v-if="value" class="details">
+      <p v-if="lastRequest" role="status" data-testid="current-backup">
+        {{ t('opsBackupCurrent') }} · {{ lastRequest }} ·
+        {{
+          latestTask ? backupStatus(latestTask.status) : t('opsBackupUnlisted')
+        }}
+      </p>
+      <p v-if="blocked" role="status">{{ t('opsBackupInProgress') }}</p>
       <h2>{{ t('opsBackupPlan') }}</h2>
       <p class="muted">
         {{ t('opsRetentionFloor', { count: Number(minimumSuccesses) || 1 }) }}
@@ -240,6 +266,8 @@ onMounted(load);
         ><ElButton
           data-testid="trigger-backup"
           :disabled="
+            !value.worker?.reportedAt ||
+            blocked ||
             busy ||
             !!pending ||
             uncertain ||

@@ -15,7 +15,7 @@ export const opsRuntimeApi = {
   plan: (value: OpsPlan, signal: AbortSignal) =>
     apiClient.put(`${base}/backups/plan`, value, { signal }),
   trigger: (key: string, signal: AbortSignal) =>
-    apiClient.post(`${base}/backups`, undefined, {
+    apiClient.post<S['OpsBackupItem']>(`${base}/backups`, undefined, {
       signal,
       headers: { 'Idempotency-Key': key },
     }),

@@ -1,4 +1,10 @@
 export const runtimeZh = {
+  opsBackupCurrent: '本次备份',
+  opsBackupUnlisted:
+    '尚未查到本次任务，请刷新核对。历史备份不代表本次操作成功。',
+  opsBackupInProgress: '已有任务排队、执行中或等待取消确认，请刷新查看结果。',
+  opsBackupStale:
+    '执行器上报时间异常，任务可能无法受理。请先刷新，并核对执行器和系统时钟。',
   opsWorkerMissing: '未收到执行器上报，请联系运维确认已启用备份执行器。',
   opsReportOld:
     '上报时间与浏览器时间相差过大。请刷新并检查上报配置和系统时钟。',
@@ -71,6 +77,13 @@ export const runtimeZh = {
     '由浏览器下载管理器流式保存，请查看浏览器下载结果并刷新审计。校验 SHA-256 后离线加密保存；恢复能力须经隔离演练验证。',
 };
 export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
+  opsBackupCurrent: 'This backup',
+  opsBackupUnlisted:
+    'This task is missing from the list. Refresh to verify its status.',
+  opsBackupInProgress:
+    'Another backup is queued, running or awaiting cancellation. Refresh to check its status.',
+  opsBackupStale:
+    'The worker report may be stale. Refresh and check the worker and system clock before proceeding.',
   opsWorkerMissing:
     'No worker report received. Ask your operator to check that the backup worker is enabled.',
   opsReportOld:
