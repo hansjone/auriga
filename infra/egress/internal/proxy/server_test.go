@@ -94,6 +94,9 @@ func TestCONNECTPinsDestinationPreservesBufferedTLSAndHalfClose(t *testing.T) {
 	if err = <-remoteDone; err != nil {
 		t.Fatal(err)
 	}
+	if sample := s.LastTunnel(); sample.Tunnels != 1 || sample.Family != "ipv4" || sample.Scope != "other" || sample.ObservedAt == "" {
+		t.Fatalf("missing TCP sample: %+v", sample)
+	}
 	if got := dial.targets(); len(got) != 1 || got[0] != "8.8.8.8:443" {
 		t.Fatal("hostname was re-resolved at dial time", got)
 	}

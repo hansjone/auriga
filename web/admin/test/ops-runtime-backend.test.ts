@@ -267,6 +267,44 @@ describe('runtime backend workflows', () => {
       expect(opsRuntimeApi.inventory).toHaveBeenCalledOnce();
     }
   });
+  it('distinguishes container health, unreported checks and historical snapshots', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const image = {
+        name: 'platform',
+        image: 'platform:1',
+        imageId: 'sha256:abc',
+        state: 'running',
+        version: '1',
+      };
+      vi.mocked(opsRuntimeApi.inventory).mockResolvedValueOnce({
+        inventory: {
+          reportedAt: new Date().toISOString(),
+          freeMiB: 12,
+          minFreeMiB: 64,
+          items: [
+            { ...image, health: 'healthy' },
+            { ...image, name: 'ops', health: 'unhealthy' },
+            { ...image, name: 'pg' },
+            { ...image, name: 'stopped', state: 'exited' },
+          ],
+        },
+      });
+      const w = render(ServiceStatusView);
+      await flushPromises();
+      expect(w.text()).toContain('空间不足');
+      expect(w.text()).toContain('未上报');
+      expect(w.text()).toContain('异常');
+      expect(w.text()).toContain('未运行');
+      vi.advanceTimersByTime(181000);
+      await flushPromises();
+      expect(w.text()).toContain('快照过期');
+      expect(w.text()).not.toContain('空间不足');
+      expect(w.text()).not.toContain('未运行');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('shows running image IDs as read-only inventory', async () => {
     const w = render(ServiceStatusView);
     await flushPromises();

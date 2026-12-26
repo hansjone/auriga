@@ -20,6 +20,28 @@ class RuntimeWorkerTest(unittest.TestCase):
         probe.start()
         self.addCleanup(probe.stop)
 
+    def test_health_is_allowlisted_and_disk_uses_the_active_plan(self):
+        values = [None, 'healthy', 'unhealthy', 'starting', 'private-message']
+        containers = [{'Name': '/svc' + str(i), 'Image': 'image', 'Config': {'Image': 'tag'},
+                       'State': {'Status': 'running', 'Health': {'Status': health, 'Log': ['private-message']}}}
+                      for i, health in enumerate(values)]
+        with patch.object(worker.subprocess, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, 'service'), subprocess.CompletedProcess([], 0, json.dumps(containers))]):
+            result = worker.inventory({'compose': ['docker', 'compose']})
+        self.assertNotIn('private-message', json.dumps(result))
+        self.assertEqual([None, 'healthy', 'unhealthy', 'starting', None], [i.get('health') for i in result['items']])
+        self.assertRegex(result['items'][1]['healthRef'], '^[0-9a-f]{24}$')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            state = {'plan': {'minFreeMiB': 456}}
+            with patch.object(worker, 'free_bytes', return_value=123 * 1048576):
+                worker.record_inventory(root, state, result)
+            self.assertEqual(123, state['inventory']['freeMiB'])
+            self.assertEqual(456, state['inventory']['minFreeMiB'])
+            (root / 'backups').symlink_to(root)
+            worker.record_inventory(root, state, result)
+            self.assertNotIn('freeMiB', state['inventory'])
+
     def test_inventory_only_inspects_the_configured_project_and_omits_secrets(self):
         outputs = ['platform\n', json.dumps([{
             'Id': 'platform', 'Name': '/platform', 'Image': 'sha256:actual',
@@ -28,7 +50,7 @@ class RuntimeWorkerTest(unittest.TestCase):
         }])]
         with patch.object(worker.subprocess, 'run', side_effect=lambda *args, **kwargs: type('Result', (), {'stdout': outputs.pop(0)})()) as run:
             result = worker.inventory({'compose': ['docker', 'compose'], 'tenantId': 'tenant'})
-        self.assertEqual([['docker', 'compose', 'ps', '-q'], ['docker', 'inspect', 'platform']],
+        self.assertEqual([['docker', 'compose', 'ps', '--all', '-q'], ['docker', 'inspect', 'platform']],
                          [call.args[0] for call in run.call_args_list])
         self.assertEqual(['platform'], [item['name'] for item in result['items']])
         self.assertNotIn('never-return', json.dumps(result))

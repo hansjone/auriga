@@ -1,8 +1,28 @@
+import { egressZh, egressEn } from './egressMessages';
 export const securityZh = {
+  ...egressZh,
   securityEntries: '访问地址',
   securityEgress: '出网策略',
   securityConfigured: '部署配置（只读）',
-  securityEntryHint: '这些地址来自安装配置，未检测证书有效性和实时可达性。',
+  securityEntryHint:
+    '平台服务每分钟请求一次登记地址的根路径，不跟随跳转。刷新可查看最近一次结果。此处不代表用户网络或登录状态。',
+  entryProbe: {
+    missing: '尚无检测结果',
+    sample: '检测时间',
+    stale: '检测结果已过期',
+    reachable: '入口有响应',
+    http_error: '入口返回异常',
+    unreachable: '无法连接',
+    timeout: '连接超时',
+    tls_error: 'TLS 握手或证书验证失败',
+    certificate_expired: '证书已到期',
+  },
+  entryCert: {
+    unknown: '未获取证书期限',
+    expired: '证书已到期',
+    soon: '证书将在 30 天内到期',
+    valid: '证书有效至',
+  },
   securityPortal: '门户',
   securityAdmin: '管理台',
   securityInstances: '实例入口',
@@ -40,13 +60,10 @@ export const securityZh = {
   securityLegacy: '旧策略已兼容：不支持项已忽略，保存可确认当前规则。',
   securityReportInvalid:
     '节点回报不一致或策略版本落后，下发记录已保留；请核对出口状态。',
-  securityExitUnobserved: '由中转站与容器运行配置决定，尚未接入出口观测',
   securityNode: '出口节点',
   securityReportedAt: '节点回报时间',
   securityEmptyAllow:
     '开放模式按拒绝项收紧；白名单模式只允许列表内目标，空列表将拒绝全部。仅受影响的连接会断开。',
-  securityExit: '中转默认上游出口',
-  securityDirect: '直连（单提供商代理以中转站配置为准；不受实例出网策略管理）',
   securityConfirm:
     '保存并下发出网策略？此操作需要近期身份验证；仅新策略拒绝的现有连接会断开。',
   securityUnsupported: '当前策略包含此编辑器不支持的字段或分类，暂不可编辑。',
@@ -54,12 +71,30 @@ export const securityZh = {
   securityInvalid:
     '仅支持小写域名，可用 *.example.com；不接受地址、URL、端口或内部域名。',
 };
-export const securityEn: Record<keyof typeof securityZh, string> = {
+export const securityEn: typeof securityZh = {
+  ...egressEn,
   securityEntries: 'Access addresses',
   securityEgress: 'Egress policy',
   securityConfigured: 'Installation configuration (read only)',
   securityEntryHint:
-    'Addresses come from installation settings. Certificate validity and reachability have not been tested.',
+    'The platform checks the root of each registered origin every minute without following redirects. Refresh to see the latest sample. This does not test user connectivity or sign-in.',
+  entryProbe: {
+    missing: 'No sample yet',
+    sample: 'Checked',
+    stale: 'Sample out of date',
+    reachable: 'Responding',
+    http_error: 'HTTP error',
+    unreachable: 'Unreachable',
+    timeout: 'Connection timed out',
+    tls_error: 'TLS handshake or verification failed',
+    certificate_expired: 'Certificate expired',
+  },
+  entryCert: {
+    unknown: 'Certificate expiry unavailable',
+    expired: 'Certificate expired',
+    soon: 'Certificate expires within 30 days',
+    valid: 'Certificate valid until',
+  },
   securityPortal: 'Portal',
   securityAdmin: 'Administration',
   securityInstances: 'Instance entry',
@@ -98,15 +133,10 @@ export const securityEn: Record<keyof typeof securityZh, string> = {
     'Legacy policy adjusted: unsupported items were omitted. Save to confirm the current rules.',
   securityReportInvalid:
     'The node report is inconsistent or the policy version is behind. The delivery record was retained; check the exit status.',
-  securityExitUnobserved:
-    'Determined by relay and container configuration; upstream exit observation is unavailable',
   securityNode: 'Exit node',
   securityReportedAt: 'Node report time',
   securityEmptyAllow:
     'Open mode applies deny rules. Allowlist mode permits only listed domains; an empty list denies all. Only affected tunnels are closed.',
-  securityExit: 'Default relay upstream exit',
-  securityDirect:
-    'Direct (per-provider proxies follow relay configuration; instance egress policy does not apply)',
   securityConfirm:
     'Save and distribute egress policy? Recent identity verification is required. Only existing tunnels denied by the new policy will close.',
   securityUnsupported:

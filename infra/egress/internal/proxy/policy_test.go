@@ -145,3 +145,23 @@ func TestPolicyCannotOverrideAddressOrDeploymentFloor(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestTunnelObservationIsBoundToDialPolicy(t *testing.T) {
+	server := New()
+	epoch, _ := server.admission("example.com")
+	address := &net.TCPAddr{IP: net.IPv4(10, 0, 0, 1)}
+	server.recordTunnel(epoch, address)
+	if sample := server.LastTunnel(); sample.Scope != "private" || sample.Family != "ipv4" || sample.Tunnels != 1 {
+		t.Fatalf("incorrect classification: %+v", sample)
+	}
+	server.ApplyPolicy(policy.Value{Mode: "open"})
+	server.recordTunnel(epoch, address)
+	if sample := server.LastTunnel(); sample.Tunnels != 0 || sample.ObservedAt != "" {
+		t.Fatal("in-flight tunnel rebound to new policy")
+	}
+	epoch, _ = server.admission("example.com")
+	server.recordTunnel(epoch, &net.TCPAddr{IP: net.ParseIP("2606:4700:4700::1111")})
+	if sample := server.LastTunnel(); sample.Scope != "global" || sample.Family != "ipv6" || sample.Tunnels != 1 {
+		t.Fatalf("incorrect classification: %+v", sample)
+	}
+}

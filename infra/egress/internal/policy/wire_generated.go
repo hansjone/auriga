@@ -24,3 +24,15 @@ type Report struct {
 	AppliedVersion int64  `json:"appliedVersion"`
 	ReportedAt     string `json:"reportedAt"`
 }
+
+type ExitSample struct {
+	TenantId   string `json:"tenantId"`
+	Version    int64  `json:"version"`
+	NodeId     string `json:"nodeId"`
+	Digest     string `json:"digest"`
+	ReportedAt string `json:"reportedAt"`
+	ObservedAt string `json:"observedAt"`
+	Family     string `json:"family"`
+	Scope      string `json:"scope"`
+	Tunnels    int64  `json:"tunnels"`
+}

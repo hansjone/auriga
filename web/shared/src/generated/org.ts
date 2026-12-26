@@ -507,6 +507,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    AdminEntryProbe: {
+      /** @enum {string} */
+      state:
+        | 'reachable'
+        | 'http_error'
+        | 'timeout'
+        | 'tls_error'
+        | 'certificate_expired'
+        | 'unreachable';
+      /** Format: date-time */
+      checkedAt: string;
+      /** Format: date-time */
+      expiresAt?: string;
+      httpStatus?: number;
+    };
     AdminSecNetEntries: {
       /** @enum {string} */
       mode: 'domain' | 'ip';
@@ -519,6 +534,8 @@ export interface components {
       ingressKind: 'direct' | 'trusted_proxy';
       /** Format: uri */
       relayPublicUrl?: string;
+      portalProbe?: components['schemas']['AdminEntryProbe'];
+      adminProbe?: components['schemas']['AdminEntryProbe'];
     };
     AdminSecNetEgress: {
       /** @enum {string} */
@@ -531,6 +548,17 @@ export interface components {
       appliedVersion?: string;
       /** Format: date-time */
       distributedAt?: string;
+      reportVersion?: string;
+      publicationFailed?: boolean;
+      lastTunnel?: {
+        /** Format: date-time */
+        observedAt: string;
+        /** @enum {string} */
+        family: 'ipv4' | 'ipv6';
+        /** @enum {string} */
+        scope: 'private' | 'global' | 'other';
+        tunnels: string;
+      };
       /** Format: date-time */
       reportedAt?: string;
       nodeId: string;

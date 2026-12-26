@@ -114,6 +114,8 @@ describe('ops pages', () => {
     expect(delivery).toHaveBeenCalledWith('a', expect.any(AbortSignal));
     expect(w.text()).toContain('primary');
     expect(w.text()).toContain('Webhook 投递失败');
+    expect(w.text()).toContain('等待重试');
+    expect(w.text()).toContain('重试已结束');
     expect(w.text()).not.toContain('2099');
     expect(w.text()).toContain('2025');
     expect(w.text()).toContain('2027');
@@ -125,6 +127,69 @@ describe('ops pages', () => {
     ).toBe(true);
     await w.findAll('select')[1]!.setValue('resolved');
     expect(w.text()).not.toContain('provider-a');
+    w.unmount();
+  });
+  it('links to authorized sources, keeps recovery timestamps and hides actions on resolved records', async () => {
+    permissions([
+      'ops.alerts.read',
+      'ops.alerts.write',
+      'org.policies.read',
+      'ops.inventory.read',
+    ]);
+    const row = {
+      id: 'entry',
+      source: 'upstream_failed',
+      subject: 'entry:portal',
+      severity: 'critical' as const,
+      first_seen: '2026-11-11T00:00:00Z',
+      last_seen: '2026-11-11T00:00:00Z',
+      resolved_at: '2026-11-12T00:00:00Z',
+      silenced_until: null,
+      acknowledged_at: null,
+    };
+    vi.spyOn(opsApi, 'alerts').mockResolvedValue({
+      limit: 500,
+      items: [
+        row,
+        { ...row, id: 'disk', source: 'disk_low', subject: 'backup:storage' },
+        {
+          ...row,
+          id: 'credential',
+          source: 'credential_expiring',
+          subject: 'credential:' + 'a'.repeat(24),
+        },
+        { ...row, id: 'unknown', subject: 'entry:portal?spoof' },
+      ],
+    });
+    const w = mount(AlertsView, {
+      global: {
+        plugins: plugins(),
+        stubs: {
+          RouterLink: {
+            props: ['to'],
+            template:
+              '<a :href="to.path" :data-entry="to.query?.entry"><slot/></a>',
+          },
+        },
+      },
+    });
+    await flushPromises();
+    expect(w.text()).toContain('恢复时间');
+    expect(w.findAll('tbody a')).toHaveLength(2);
+    expect(w.get('a[href="/security/entries"]').attributes('data-entry')).toBe(
+      'portal',
+    );
+    expect(w.find('a[href="/ops/inventory"]').exists()).toBe(true);
+    expect(w.find('tbody td:last-child button').exists()).toBe(false);
+    w.unmount();
+  });
+  it('does not confuse unavailable channels with a missing encryption key', async () => {
+    permissions(['ops.notifications.read']);
+    vi.spyOn(opsApi, 'channels').mockRejectedValue(new Error('unavailable'));
+    const w = mount(NotificationsView, { global: { plugins: plugins() } });
+    await flushPromises();
+    expect(w.text()).not.toContain('通知密钥');
+    expect(w.get('[role=alert]').text()).toContain('操作失败');
     w.unmount();
   });
   it('shows channel metadata and clears secret fields on cancel', async () => {

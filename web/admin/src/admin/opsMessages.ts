@@ -4,6 +4,8 @@ const zh = {
   deliveryResults: '投递结果',
   attempts: '尝试次数',
   pending: '等待投递',
+  retrying: '等待重试',
+  exhausted: '重试已结束',
   sending: '投递中',
   sent: '已投递',
   cancelled: '已取消',
@@ -49,7 +51,20 @@ const zh = {
   test: '发送测试',
   configured: '已配置',
   secretHint: '地址与令牌只写不回显；修改时重新填写。仅支持 HTTPS 公网地址。',
-  signalHint: '当前监测 UAC 身份源。点击告警对象可查看通知投递结果。',
+  signalHint:
+    '点击告警对象查看投递记录。访问地址、证书和凭据按部署配置采集，容器健康与备份空间依赖执行器上报。未收到告警不代表全部正常。',
+  sourceObject: '查看来源',
+  report: '运行镜像上报异常',
+  backupDisk: '备份存储',
+  container: '容器健康检查',
+  portal: '门户地址',
+  admin: '管理台地址',
+  certificate: '证书',
+  resolvedAt: '恢复时间',
+  disabled: '已停用',
+  refreshDelivery: '刷新投递',
+  channelsHint:
+    '从告警与异常选择对象可查看各渠道投递结果。仅新告警和级别升级触发通知，恢复不发通知。',
   routeHint: '新告警与级别升级自动投递，失败最多尝试 5 次。',
   historyHint: '显示最近 500 条记录',
   new: '新增渠道',
@@ -59,7 +74,7 @@ const zh = {
   confirmText: '确认执行此操作？',
   iam_uac: 'UAC 身份源',
   upstream_failed: '上游故障',
-  credential_expiring: '凭据将到期',
+  credential_expiring: '凭据有效期',
   disk_low: '磁盘不足',
 };
 const en = {
@@ -68,6 +83,8 @@ const en = {
   deliveryResults: 'Delivery results',
   attempts: 'Attempts',
   pending: 'Pending',
+  retrying: 'Retry scheduled',
+  exhausted: 'Retries exhausted',
   sending: 'Sending',
   sent: 'Delivered',
   cancelled: 'Cancelled',
@@ -116,7 +133,19 @@ const en = {
   secretHint:
     'URL and token are write-only. Re-enter both when editing. Public HTTPS destinations only.',
   signalHint:
-    'Monitoring UAC identity providers. Select an alert subject to see notification delivery results.',
+    'Select an alert subject to see deliveries. Endpoint, certificate and credential checks depend on deployment settings. Container health and backup space require reporter data. No alerts does not imply all systems are healthy.',
+  sourceObject: 'View source',
+  report: 'Inventory reporting issue',
+  backupDisk: 'Backup storage',
+  container: 'Container health',
+  portal: 'Portal endpoint',
+  admin: 'Admin endpoint',
+  certificate: 'Certificate',
+  resolvedAt: 'Resolved at',
+  disabled: 'Disabled',
+  refreshDelivery: 'Refresh deliveries',
+  channelsHint:
+    'Select an alert to review deliveries by channel. Only new alerts and severity escalations trigger notifications. Recovery does not.',
   routeHint:
     'New alerts and severity escalation follow these routes, with up to five delivery attempts.',
   historyHint: 'Latest 500 records',
@@ -127,7 +156,7 @@ const en = {
   confirmText: 'Confirm this action?',
   iam_uac: 'UAC identity provider',
   upstream_failed: 'Upstream failure',
-  credential_expiring: 'Credential expiring',
+  credential_expiring: 'Credential validity',
   disk_low: 'Low disk',
 };
 export const useOpsI18n = () =>

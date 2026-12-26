@@ -49,7 +49,7 @@ public class OpsStore implements OpsSignals, auriga.ops.api.UacOpsAlerts {
             && !subject.isBlank()
             && subject.length() <= 160
             && Set.of("warning", "critical").contains(severity));
-    registerTenant(tenant);
+    if (active) registerTenant(tenant);
     TenantContext.run(
         tenant,
         () ->
@@ -105,7 +105,7 @@ public class OpsStore implements OpsSignals, auriga.ops.api.UacOpsAlerts {
                     }
                   } else
                     jdbc.update(
-                        "UPDATE ops.alert SET resolved_at=now(),last_seen=now() WHERE tenant_id=? AND source=? AND subject=? AND resolved_at IS NULL",
+                        "UPDATE ops.alert SET resolved_at=now() WHERE tenant_id=? AND source=? AND subject=? AND resolved_at IS NULL",
                         tenant,
                         source,
                         subject);
@@ -150,7 +150,7 @@ public class OpsStore implements OpsSignals, auriga.ops.api.UacOpsAlerts {
         () -> {
           var rows =
               jdbc.query(
-                  "SELECT id,severity,first_seen,last_seen,resolved_at FROM ops.alert WHERE tenant_id=? AND source='iam_uac' AND subject=? AND first_seen<? AND last_seen>=? ORDER BY first_seen,id LIMIT ?",
+                  "SELECT id,severity,first_seen,last_seen,resolved_at FROM ops.alert WHERE tenant_id=? AND source='iam_uac' AND subject=? AND first_seen<? AND COALESCE(resolved_at,last_seen)>=? ORDER BY first_seen,id LIMIT ?",
                   (rs, i) -> {
                     var n = JSON.createObjectNode();
                     n.put("id", rs.getString("id"));
@@ -226,7 +226,7 @@ public class OpsStore implements OpsSignals, auriga.ops.api.UacOpsAlerts {
           var out = JSON.createObjectNode();
           var rows = out.putArray("items");
           jdbc.query(
-              "SELECT * FROM ops.alert WHERE tenant_id=? ORDER BY last_seen DESC,id DESC LIMIT 500",
+              "SELECT * FROM ops.alert WHERE tenant_id=? ORDER BY COALESCE(resolved_at,last_seen) DESC,id DESC LIMIT 500",
               r -> {
                 var n = JSON.createObjectNode();
                 n.put("id", r.getString("id"));
@@ -263,7 +263,9 @@ public class OpsStore implements OpsSignals, auriga.ops.api.UacOpsAlerts {
                 default -> "silenced_until=now()+interval '1 minute'*" + minutes;
               };
           if (jdbc.update(
-                  "UPDATE ops.alert SET " + assignment + " WHERE tenant_id=? AND id=?",
+                  "UPDATE ops.alert SET "
+                      + assignment
+                      + " WHERE tenant_id=? AND id=? AND resolved_at IS NULL",
                   tenant(),
                   id)
               != 1) throw OpsError.error("not_found", 404);

@@ -116,6 +116,13 @@ public class IamAdminController {
     return providers.update(id, patch);
   }
 
+  @PostMapping("/providers/{id}/test")
+  @RequiresPermission("iam.providers.write")
+  public ObjectNode testProvider(
+      @PathVariable String id, @RequestHeader(value = "If-Match", required = false) String match) {
+    return providers.testConnection(id, match);
+  }
+
   @DeleteMapping("/providers/{id}")
   @RequiresPermission("iam.providers.write")
   @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)

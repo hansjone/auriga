@@ -96,7 +96,7 @@ type Runner struct {
 }
 
 func New(source, state, report, nodeID string, apply Applier, expectedTenant ...string) (*Runner, error) {
-	if source == "" || state == "" || report == "" || !node.MatchString(nodeID) || source == state || source == report || state == report {
+	if source == "" || state == "" || report == "" || !node.MatchString(nodeID) || source == state || source == report || state == report || source == report+".exit" || state == report+".exit" {
 		return nil, errors.New("invalid policy channel configuration")
 	}
 	if len(expectedTenant) > 1 {
@@ -220,13 +220,17 @@ func (r *Runner) Sync() error {
 }
 
 func (r *Runner) writeReport(s Snapshot, digest, result string) error {
+	var sample ExitSample
+	if observer, ok := r.apply.(interface{ LastTunnel() ExitSample }); ok && result == "applied" {
+		sample = observer.LastTunnel()
+	}
 	now := r.now()
 	report := Report{TenantId: s.TenantId, Version: s.Version, NodeId: r.nodeID, Digest: digest, Result: result, AppliedVersion: r.current.Version}
 	if report == r.lastReport && now.Sub(r.lastReportAt) < 30*time.Second {
 		return nil
 	}
 	encodedReport := report
-	encodedReport.ReportedAt = now.UTC().Format(time.RFC3339Nano)
+	encodedReport.ReportedAt = now.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 	encoded, err := json.Marshal(encodedReport)
 	if err != nil {
 		return err
@@ -236,6 +240,19 @@ func (r *Runner) writeReport(s Snapshot, digest, result string) error {
 	}
 	r.lastReport = report
 	r.lastReportAt = now
+
+	// Keep report.json byte-compatible with older readers. A separate, optional
+	// sample matches only this exact applied heartbeat. Its failure must never
+	// block publication of the policy receipt.
+	if sample.Tunnels > 0 {
+		sample.TenantId, sample.NodeId, sample.Version = s.TenantId, r.nodeID, s.Version
+		sample.Digest, sample.ReportedAt = digest, encodedReport.ReportedAt
+		encoded, err = json.Marshal(sample)
+		if err != nil {
+			return err
+		}
+		return atomic(r.report+".exit", encoded)
+	}
 	return nil
 }
 

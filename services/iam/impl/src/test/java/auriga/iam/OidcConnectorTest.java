@@ -237,6 +237,19 @@ class OidcConnectorTest {
   }
 
   @Test
+  void manualTestsBypassDiscoveryCacheButDoNotEvictIt() {
+    var connector = connector();
+    connector.validateConfig(config());
+    downDiscovery = true;
+    assertEquals(
+        ProviderConnection.failure("iam.connector_unavailable"),
+        ProviderConnection.check(connector, config()));
+    connector.validateConfig(config());
+    downDiscovery = false;
+    assertEquals(Json.object("ok", true), ProviderConnection.check(connector, config()));
+  }
+
+  @Test
   void discoveryFailureRejectsValidateConfig() {
     downDiscovery = true;
     assertThrows(RuntimeException.class, () -> connector().validateConfig(config()));
