@@ -74,6 +74,11 @@ try {
         if (values.progress === true) console.log(line);
         else console.error(line);
       },
+      onSmoke(detail) {
+        const line = `@@smoke ${JSON.stringify(detail)}`;
+        if (values.progress === true) console.log(line);
+        else console.error(line);
+      },
       ...(values.progress === true
         ? {
             // Machine-readable steps for the setup wizard (no paths or secrets).
