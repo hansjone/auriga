@@ -2,7 +2,25 @@ export const securityZh = {
   securityEntries: '访问地址',
   securityEgress: '出网策略',
   securityConfigured: '部署配置（只读）',
-  securityEntryHint: '这些地址来自安装配置，未检测证书有效性和实时可达性。',
+  securityEntryHint:
+    '平台服务每分钟请求一次登记地址的根路径，不跟随跳转。刷新可查看最近一次结果。此处不代表用户网络或登录状态。',
+  entryProbe: {
+    missing: '尚无检测结果',
+    sample: '检测时间',
+    stale: '检测结果已过期',
+    reachable: '入口有响应',
+    http_error: '入口返回异常',
+    unreachable: '无法连接',
+    timeout: '连接超时',
+    tls_error: 'TLS 握手或证书验证失败',
+    certificate_expired: '证书已到期',
+  },
+  entryCert: {
+    unknown: '未获取证书期限',
+    expired: '证书已到期',
+    soon: '证书将在 30 天内到期',
+    valid: '证书有效至',
+  },
   securityPortal: '门户',
   securityAdmin: '管理台',
   securityInstances: '实例入口',
@@ -54,12 +72,29 @@ export const securityZh = {
   securityInvalid:
     '仅支持小写域名，可用 *.example.com；不接受地址、URL、端口或内部域名。',
 };
-export const securityEn: Record<keyof typeof securityZh, string> = {
+export const securityEn: typeof securityZh = {
   securityEntries: 'Access addresses',
   securityEgress: 'Egress policy',
   securityConfigured: 'Installation configuration (read only)',
   securityEntryHint:
-    'Addresses come from installation settings. Certificate validity and reachability have not been tested.',
+    'The platform checks the root of each registered origin every minute without following redirects. Refresh to see the latest sample. This does not test user connectivity or sign-in.',
+  entryProbe: {
+    missing: 'No sample yet',
+    sample: 'Checked',
+    stale: 'Sample out of date',
+    reachable: 'Responding',
+    http_error: 'HTTP error',
+    unreachable: 'Unreachable',
+    timeout: 'Connection timed out',
+    tls_error: 'TLS handshake or verification failed',
+    certificate_expired: 'Certificate expired',
+  },
+  entryCert: {
+    unknown: 'Certificate expiry unavailable',
+    expired: 'Certificate expired',
+    soon: 'Certificate expires within 30 days',
+    valid: 'Certificate valid until',
+  },
   securityPortal: 'Portal',
   securityAdmin: 'Administration',
   securityInstances: 'Instance entry',

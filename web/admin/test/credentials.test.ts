@@ -48,6 +48,7 @@ it('shows missing metadata sources and forwards filters', async () => {
   const w = setup();
   await flushPromises();
   expect(w.text()).toContain('key-1');
+  expect(w.text()).toContain('缺少期限信息');
   expect(w.text()).toContain('\u672a\u914d\u7f6e');
   await w.get('[name="credentialType"]').setValue('signing');
   await w.get('[name="expiringSoon"]').setValue(true);

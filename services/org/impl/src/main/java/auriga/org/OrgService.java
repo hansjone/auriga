@@ -33,6 +33,7 @@ public final class OrgService {
   private final OrgAudit audit;
   private final Clock clock;
   private final DeploymentAccess deploymentAccess;
+  final EntryMonitor entryMonitor;
   private final java.nio.file.Path edgeConfig;
   private final SecureRandom random = new SecureRandom();
 
@@ -63,6 +64,7 @@ public final class OrgService {
     this.audit = new OrgAudit(events);
     this.clock = clock;
     this.deploymentAccess = deploymentAccess;
+    this.entryMonitor = new EntryMonitor(clock);
     this.edgeConfig = edgeConfig;
   }
 
@@ -1210,6 +1212,7 @@ public final class OrgService {
             deploymentAccess.instanceParentDomain(),
             "ingressKind",
             deploymentAccess.ingressKind());
+    entryMonitor.project(out);
     // Read only the approved projection. Never return edge credentials or arbitrary URLs.
     if (edgeConfig != null) {
       try (var input = java.nio.file.Files.newInputStream(edgeConfig)) {

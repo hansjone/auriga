@@ -851,6 +851,16 @@ components:
   securitySchemes:
     bearerAuth: { $ref: 'common.yaml#/components/securitySchemes/bearerAuth' }
   schemas:
+    AdminEntryProbe:
+      type: object
+      additionalProperties: false
+      required: [state, checkedAt]
+      properties:
+        state: { type: string, enum: [reachable, http_error, timeout, tls_error, certificate_expired, unreachable] }
+        checkedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        httpStatus: { type: integer, minimum: 100, maximum: 599 }
+
     AdminSecNetEntries:
       type: object
       additionalProperties: false
@@ -862,6 +872,8 @@ components:
         instanceParentDomain: { type: string }
         ingressKind: { type: string, enum: [direct, trusted_proxy] }
         relayPublicUrl: { type: string, format: uri }
+        portalProbe: { $ref: '#/components/schemas/AdminEntryProbe' }
+        adminProbe: { $ref: '#/components/schemas/AdminEntryProbe' }
 
     AdminSecNetEgress:
       type: object
