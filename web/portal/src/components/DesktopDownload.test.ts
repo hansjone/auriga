@@ -3,7 +3,7 @@ import { afterEach, it, expect, vi } from 'vitest';
 import { ApiError, createAurigaI18n } from '@auriga/shared';
 import DesktopDownload from './DesktopDownload.vue';
 const api = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock('../api', () => ({ apiClient: api }));
+vi.mock('../api', () => ({ desktopDownloadApi: api }));
 afterEach(() => vi.unstubAllGlobals());
 const manifest = {
   platform: 'win-x64',
