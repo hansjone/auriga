@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync } from 'node:crypto';
 import { Blob as NodeBlob } from 'node:buffer';
 import { ApiError, createAurigaI18n } from '@auriga/shared';
 import DesktopView from './DesktopView.vue';
+import ActionConfirm from '../admin/ActionConfirm.vue';
 const api = vi.hoisted(() => ({
   membership: vi.fn(),
   get: vi.fn(),
@@ -392,7 +393,19 @@ it('空台账成功加载才显示暂无版本，且不提示二次验证', asyn
   expect(api.verify).not.toHaveBeenCalled();
   wrapper.unmount();
 });
-it('显示真实发行记录并下架', async () => {
+async function requestWithdrawal(
+  wrapper: ReturnType<typeof view>,
+  label = '下架',
+) {
+  await wrapper
+    .findAll('button')
+    .find((b) => b.text() === label)!
+    .trigger('click');
+  await flushPromises();
+  return wrapper.getComponent(ActionConfirm);
+}
+
+it('确认下架前展示平台、渠道、版本、序号和影响，确认只提交一次', async () => {
   api.get.mockImplementation(async (path) =>
     path.startsWith('/api/iam')
       ? { items: [] }
@@ -406,12 +419,103 @@ it('显示真实发行记录并下架', async () => {
   await flushPromises();
   expect(wrapper.text()).toContain('2.0.0');
   expect(wrapper.text()).toContain('25%');
+  const dialog = await requestWithdrawal(wrapper);
+  expect(api.delete).not.toHaveBeenCalled();
+  const message = dialog.props('message');
+  for (const text of ['Windows x64', '测试', '2.0.0', '#2', '下载', '回退'])
+    expect(message).toContain(text);
+  let finish!: () => void;
+  api.delete.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  dialog.vm.$emit('confirm');
+  dialog.vm.$emit('confirm');
+  await flushPromises();
+  expect(dialog.props('busy')).toBe(true);
+  expect(api.delete).toHaveBeenCalledTimes(1);
+  expect(api.delete).toHaveBeenCalledWith(`${base}/2`);
+  finish();
+  await flushPromises();
+  expect(dialog.props('message')).toBeUndefined();
+  wrapper.unmount();
+});
+it('取消下架不提交、不刷新、不丢失核验结果，晚到确认无效', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(body))
+      .mockResolvedValueOnce(new Response('zip'))
+      .mockResolvedValueOnce(Response.json(body)),
+  );
+  const wrapper = withOnlineVersion();
+  await flushPromises();
+  await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  const before = api.get.mock.calls.length;
+  const dialog = await requestWithdrawal(wrapper);
+  dialog.vm.$emit('cancel');
+  dialog.vm.$emit('confirm');
+  await flushPromises();
+  expect(api.delete).not.toHaveBeenCalled();
+  expect(api.get).toHaveBeenCalledTimes(before);
+  expect(dialog.props('message')).toBeUndefined();
+  expect(wrapper.text()).toContain('下载完整安装包');
+  wrapper.unmount();
+});
+it('刷新台账立即取消待下架选择，旧确认不能命中新台账', async () => {
+  const wrapper = withOnlineVersion();
+  await flushPromises();
+  const dialog = await requestWithdrawal(wrapper);
+  expect(dialog.props('message')).toContain('#2');
+  await wrapper.get('.page-head button').trigger('click');
+  await flushPromises();
+  expect(dialog.props('message')).toBeUndefined();
+  dialog.vm.$emit('confirm');
+  await flushPromises();
+  expect(api.delete).not.toHaveBeenCalled();
+  wrapper.unmount();
+});
+it('取消后改选另一平台正式版时只提交新目标，失败后关闭弹窗并允许重试', async () => {
+  const linux = {
+    ...body,
+    platform: 'linux-x64',
+    channel: 'stable',
+    sequence: 3,
+    version: '3.1.1',
+  };
+  api.get.mockResolvedValue({
+    ...ledger,
+    items: [
+      { manifest: body, withdrawn: false },
+      { manifest: linux, withdrawn: false },
+    ],
+  });
+  const wrapper = view('en');
+  await flushPromises();
+  const dialog = await requestWithdrawal(wrapper, 'Withdraw');
+  for (const text of ['Linux x64', 'Stable', '3.1.1', '#3', 'download'])
+    expect(dialog.props('message')).toContain(text);
+  dialog.vm.$emit('cancel');
+  await flushPromises();
   await wrapper
     .findAll('button')
-    .find((b) => b.text() === '下架')!
+    .filter((b) => b.text() === 'Withdraw')[1]!
     .trigger('click');
+  expect(dialog.props('message')).toContain('Windows x64');
+  expect(dialog.props('message')).toContain('#2');
+  api.delete.mockRejectedValueOnce(denied('common.unavailable', 503));
+  dialog.vm.$emit('confirm');
   await flushPromises();
+  expect(api.delete).toHaveBeenCalledTimes(1);
   expect(api.delete).toHaveBeenCalledWith(`${base}/2`);
+  expect(dialog.props('message')).toBeUndefined();
+  expect(wrapper.get('[role=alert]').text()).toBeTruthy();
+  expect(
+    (await requestWithdrawal(wrapper, 'Withdraw')).props('message'),
+  ).toContain('#3');
   wrapper.unmount();
 });
 it.each([
@@ -617,10 +721,8 @@ it('下架已提交但台账刷新失败时仍说明下架完成', async () => {
   const wrapper = view();
   await flushPromises();
   api.get.mockRejectedValue(denied('common.unavailable', 503));
-  await wrapper
-    .findAll('button')
-    .find((b) => b.text() === '下架')!
-    .trigger('click');
+  const dialog = await requestWithdrawal(wrapper);
+  dialog.vm.$emit('confirm');
   await flushPromises();
   expect(api.delete).toHaveBeenCalledTimes(1);
   expect(wrapper.text()).toContain('发行已下架，台账刷新失败');
@@ -811,6 +913,11 @@ it('台账区分 Linux 与 Windows 同渠道策略，忽略放错平台的最新
   expect(linuxChannels[1]!.text()).toContain('25%');
   expect(wrapper.get('.release h3').text()).toContain('Linux x64');
   await wrapper.get('.release button').trigger('click');
+  expect(api.delete).not.toHaveBeenCalled();
+  const dialog = wrapper.getComponent(ActionConfirm);
+  expect(dialog.props('message')).toContain('Linux x64 · 测试 · 4.5.6 · #8');
+  await dialog.get('[data-testid="confirm-action"]').trigger('click');
+  await flushPromises();
   expect(api.delete).toHaveBeenCalledWith(base + '/8');
   wrapper.unmount();
 });
