@@ -125,13 +125,15 @@ func edgeWSSRun() error {
 		h := &gw.networkWSS.heartbeats
 		h.mu.Lock()
 		active := 0
+		var lastBeat int64
 		for _, record := range h.byAddress {
 			if !record.closed && !record.last.IsZero() {
 				active++
+				lastBeat = record.last.UnixMilli()
 			}
 		}
 		h.mu.Unlock()
-		if err = emit(map[string]any{"stage": "reply", "id": request.ID, "dials": dials.Load(), "tlsErrors": observed, "liveHeartbeats": active}); err != nil {
+		if err = emit(map[string]any{"stage": "reply", "id": request.ID, "dials": dials.Load(), "tlsErrors": observed, "liveHeartbeats": active, "lastBeat": lastBeat}); err != nil {
 			return err
 		}
 	}

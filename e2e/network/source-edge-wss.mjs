@@ -323,8 +323,19 @@ export async function runEdgeWSS(revokeDevice = false) {
       12000,
     );
     const edgeStats = () => valid.edge.request({ op: 'stats' });
+    const beats = [];
+    await waitUntil(
+      async () => {
+        const { liveHeartbeats, lastBeat } = await edgeStats();
+        assert.equal(liveHeartbeats, 1);
+        assert.ok(Number.isSafeInteger(lastBeat) && lastBeat > 0);
+        if (!beats.length || lastBeat > beats.at(-1)) beats.push(lastBeat);
+        return beats.length === 3;
+      },
+      'edge heartbeat progression',
+      12000,
+    );
     const online = await status();
-    assert.equal((await edgeStats()).liveHeartbeats, 1);
     assert.equal(online.state, 'ready');
     assert.equal(online.closed, false);
     manifest.checks.push(phase);
@@ -352,7 +363,11 @@ export async function runEdgeWSS(revokeDevice = false) {
     const denied = await client.request({ op: 'post-revoke-ticket' });
     await writeFile(
       join(artifacts, 'revocation.json'),
-      JSON.stringify({ online, offline: await status(), denied }, null, 2),
+      JSON.stringify(
+        { online, beats, offline: await status(), denied },
+        null,
+        2,
+      ),
     );
     assert.ok(
       [401, 403].includes(denied.status),

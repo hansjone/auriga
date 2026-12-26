@@ -19,7 +19,7 @@ Run 串行执行 Control 与 BypassUpstreamTLS 两个独立归档。Java bridge 
 
 WSS 宿主在隔离数据库中调用生产 V2 发布服务，使用本次生成的安装根和运行期授权。契约向量仅提供策略结构，不复用向量中的签名或密钥。旧版桥接测试仍使用原来的独立配置。
 
-正控保持签名 READY 对应的连接，要求收到至少两次新的 NATS PONG，并从 edge 读取活跃心跳。撤销成员角色绑定后，必须观察到底层连接关闭、edge 活跃心跳归零和新票据请求被拒。也可在仓库根目录完成桥接测试后单独运行 `node e2e/network/source-edge-wss.mjs --run-device`，通过 IAM 管理服务撤销该设备，重复相同检查。该模式不代表浏览器点击验收。
+正控保持签名 READY 对应的连接，要求收到至少两次新的 NATS PONG，并从 edge 读取唯一活跃心跳，确认时间戳连续推进两次。撤销成员角色绑定后，必须观察到底层连接关闭、edge 活跃心跳归零和新票据请求被拒。也可在仓库根目录完成桥接测试后单独运行 `node e2e/network/source-edge-wss.mjs --run-device`，通过 IAM 管理服务撤销该设备，重复相同检查。该模式不代表浏览器点击验收。
 
 反证只改归档内 `infra/edge/network_wss_tls.go` 的 TLS config，加入 InsecureSkipVerify。测试保持完全相同；只有 wrong-ca 的 `upstream TLS must reject HTTP upgrade` 断言失败、各真实子进程均正常退出且无其他失败才算检出。编译、初始化、证书生成、SQL或清理错误均不算反证。归档日志和每个 probe 的阶段证据保存在输出目录。
 
