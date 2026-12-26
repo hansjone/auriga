@@ -56,6 +56,7 @@ class AdminDevicesPostgresTest {
           var devices =
               new IamAdminDevices(
                   NativeConnectPostgresTest.store, nativeLogin.clock, mock(AuditLogger.class));
+          assertEquals("native_tx", devices.get(identity.device()).path("accessMode").asString());
           devices.revoke(identity.device());
           assertNull(authority.access(access));
           assertEquals("invalid_grant", nativeLogin.rotate(token).path("error").asString());
@@ -124,6 +125,34 @@ class AdminDevicesPostgresTest {
               });
           var networkRow = devices.list("Alice", null, true).path("items").get(0);
           assertEquals("field", networkRow.path("endpointType").asString());
+          for (var mode :
+              new String[] {"unknown", StandardDevices.MODE, "manual", "native_tx", "other"}) {
+            if (!mode.equals("unknown")) {
+              store.tx(
+                  () -> {
+                    var row = store.byId("device", id, true);
+                    row.put("authorizationMode", mode);
+                    store.save("device", row);
+                    return null;
+                  });
+            }
+            String expected =
+                switch (mode) {
+                  case "native_tx" -> "native_tx";
+                  case "manual", StandardDevices.MODE -> "manual";
+                  default -> "unknown";
+                };
+            assertEquals(
+                expected,
+                devices
+                    .list("Alice", null, true)
+                    .path("items")
+                    .get(0)
+                    .path("accessMode")
+                    .asString());
+            assertEquals(expected, devices.get(id, true).path("accessMode").asString());
+            assertEquals(expected, devices.get(id).path("accessMode").asString());
+          }
           assertEquals(devices.get(id).path("systemAddress"), networkRow.path("systemAddress"));
           assertFalse(networkRow.has("refreshHash"));
           assertEquals(1, devices.list(null, "unknown").path("items").size());

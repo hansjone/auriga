@@ -30,7 +30,7 @@
   devicesActive: '已授权',
   devicesRevoked: '已撤销',
   devicesNative: '客户端登录',
-  devicesManual: '手动授权',
+  devicesManual: '设备码授权',
   devicesAddress: 'DSH 系统地址',
   devicesRetained: '地址保留',
   devicesRetainedHint: '登录凭据已失效。同一安装重新登录仍可使用原地址。',
@@ -81,7 +81,7 @@ export const devicesEn = {
   devicesActive: 'Authorized',
   devicesRevoked: 'Revoked',
   devicesNative: 'Client login',
-  devicesManual: 'Manual authorization',
+  devicesManual: 'Device code authorization',
   devicesAddress: 'DSH system address',
   devicesRetained: 'Address retained',
   devicesRetainedHint:
