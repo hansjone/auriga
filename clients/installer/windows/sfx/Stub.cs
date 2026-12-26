@@ -84,6 +84,18 @@ static class Setup
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool DestroyIcon(IntPtr hIcon);
+    [DllImport("shell32.dll")]
+    static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+    static string NativeProgramFiles()
+    {
+        if (Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess)
+        {
+            string pf64 = Environment.GetEnvironmentVariable("ProgramW6432");
+            if (!string.IsNullOrEmpty(pf64)) return pf64;
+        }
+        return SpecialDirectory(Environment.SpecialFolder.ProgramFiles);
+    }
 
     public static Icon LoadEmbeddedIcon(int width, int height)
     {
@@ -778,19 +790,39 @@ static class Setup
                 : Array.FindAll(args, a => !isSwitch(a, "-ArchiveVerified"));
             bool hasMovePayload = Array.Exists(sanitizedArgs, a => isSwitch(a, "-MovePayload"));
             bool hasArchiveVerified = Array.Exists(sanitizedArgs, a => isSwitch(a, "-ArchiveVerified"));
-            string extraFlags = (hasMovePayload ? "" : " -MovePayload") + (archiveVerified && !hasArchiveVerified ? " -ArchiveVerified" : "");
-            string forwarded = string.Join(" ", Array.ConvertAll(sanitizedArgs, Quote));
-            string psArgs = "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + extraFlags + " " + forwarded;
-            log("stage: run-install-ps1");
-            int exitCode = Run(PowerShell, psArgs, line =>
+            int exitCode;
+            if (CanRunNativeInstall(package))
             {
-                log(line);
-                if (line.StartsWith("[stderr] ", StringComparison.Ordinal))
-                    Console.Error.WriteLine(line.Substring(9));
-                else
-                    Console.WriteLine(line);
-            }, temp);
-            log("stage: install-ps1-exit code=" + exitCode);
+                var nativeArgs = new List<string>(sanitizedArgs);
+                if (!hasMovePayload) nativeArgs.Add("-MovePayload");
+                if (archiveVerified && !hasArchiveVerified) nativeArgs.Add("-ArchiveVerified");
+                log("stage: run-native-install");
+                exitCode = RunNativeInstall(package, nativeArgs.ToArray(), temp, log, line =>
+                {
+                    log(line);
+                    if (line.StartsWith("[stderr] ", StringComparison.Ordinal))
+                        Console.Error.WriteLine(line.Substring(9));
+                    else
+                        Console.WriteLine(line);
+                });
+                log("stage: native-install-exit code=" + exitCode);
+            }
+            else
+            {
+                string extraFlags = (hasMovePayload ? "" : " -MovePayload") + (archiveVerified && !hasArchiveVerified ? " -ArchiveVerified" : "");
+                string forwarded = string.Join(" ", Array.ConvertAll(sanitizedArgs, Quote));
+                string psArgs = "-NoProfile -ExecutionPolicy Bypass -File " + Quote(Path.Combine(package, "install.ps1")) + extraFlags + " " + forwarded;
+                log("stage: run-install-ps1");
+                exitCode = Run(PowerShell, psArgs, line =>
+                {
+                    log(line);
+                    if (line.StartsWith("[stderr] ", StringComparison.Ordinal))
+                        Console.Error.WriteLine(line.Substring(9));
+                    else
+                        Console.WriteLine(line);
+                }, temp);
+                log("stage: install-ps1-exit code=" + exitCode);
+            }
             if (exitCode != 0 && !string.IsNullOrEmpty(logPath))
                 Console.Error.WriteLine("Setup log: " + logPath);
             return exitCode;
@@ -1049,7 +1081,7 @@ static class Setup
             // machine-scoped parents that Administrators already own.
             selected = selected
                 ?? attempt("ProgramData", () => SpecialDirectory(Environment.SpecialFolder.CommonApplicationData))
-                ?? attempt("ProgramFiles", () => SpecialDirectory(Environment.SpecialFolder.ProgramFiles));
+                ?? attempt("ProgramFiles", NativeProgramFiles);
         }
         else selected = selected ?? attempt("LocalAppData", () => SpecialDirectory(Environment.SpecialFolder.LocalApplicationData));
         if (selected == null) throw new IOException(string.Join(Environment.NewLine, failures.ToArray()));
@@ -1122,7 +1154,7 @@ static class Setup
         var candidates = new List<KeyValuePair<bool, Func<string>>>();
         if (elevated)
         {
-            candidates.Add(new KeyValuePair<bool, Func<string>>(true, () => Path.Combine(SpecialDirectory(Environment.SpecialFolder.ProgramFiles), "AurigaDesktop Setup Logs")));
+            candidates.Add(new KeyValuePair<bool, Func<string>>(true, () => Path.Combine(NativeProgramFiles(), "AurigaDesktop Setup Logs")));
             candidates.Add(new KeyValuePair<bool, Func<string>>(true, () => Path.Combine(SpecialDirectory(Environment.SpecialFolder.Windows), "Logs", "AurigaDesktop")));
             candidates.Add(new KeyValuePair<bool, Func<string>>(true, () => Path.Combine(SpecialDirectory(Environment.SpecialFolder.CommonApplicationData), "AurigaDesktop", "logs")));
         }
@@ -1209,6 +1241,524 @@ static class Setup
             p.WaitForExit();
             return p.ExitCode;
         }
+    }
+
+    static readonly Regex SafeRegistryKeyRegex = new Regex("^[A-Za-z0-9._-]{1,64}$");
+    static readonly Regex SafeIconNameRegex = new Regex("^auriga(-icon-[0-9a-f]{64})?\\.ico$");
+
+    public static bool CanRunNativeInstall(string package)
+    {
+        if (string.Equals(Environment.GetEnvironmentVariable("AURIGA_SETUP_USE_POWERSHELL"), "1", StringComparison.Ordinal))
+            return false;
+        string payload = Path.Combine(package, "payload");
+        return File.Exists(FileSystemPath(Path.Combine(payload, "upstream", "node", "node.exe")))
+            && File.Exists(FileSystemPath(Path.Combine(payload, "auriga", "runtime", "cli.mjs")));
+    }
+
+    static string NormalizeComparePath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return "";
+        try
+        {
+            string clean = SanitizePathArgument(path);
+            if (string.IsNullOrEmpty(clean) || !Path.IsPathRooted(clean)) return "";
+            string full = Path.GetFullPath(clean);
+            string root = Path.GetPathRoot(full);
+            return string.Equals(full, root, StringComparison.OrdinalIgnoreCase) ? full : full.TrimEnd('\\');
+        }
+        catch (Exception) { return ""; }
+    }
+
+    static bool SameWindowsPath(string a, string b)
+    {
+        string na = NormalizeComparePath(a);
+        string nb = NormalizeComparePath(b);
+        return na.Length > 0 && string.Equals(na, nb, StringComparison.OrdinalIgnoreCase);
+    }
+
+    static bool IsLauncherTarget(string target, string root)
+    {
+        if (string.IsNullOrEmpty(target) || string.IsNullOrEmpty(root)) return false;
+        return SameWindowsPath(target, Path.Combine(root, "bin", "AurigaDesktop.exe"))
+            || SameWindowsPath(target, Path.Combine(root, "bin", "auriga-desktop.cmd"));
+    }
+
+    static string RootHashSuffix(string root)
+    {
+        string canonical = NormalizeComparePath(root).ToLowerInvariant();
+        using (var sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(canonical)), 0, 8).Replace("-", "");
+    }
+
+    static int RunHelperCapture(string helperExe, string[] helperArgs, out string stdout)
+    {
+        stdout = "";
+        if (string.IsNullOrEmpty(helperExe) || !File.Exists(FileSystemPath(helperExe))) return -1;
+        var info = new ProcessStartInfo(helperExe, string.Join(" ", Array.ConvertAll(helperArgs, Quote)))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        using (var p = Process.Start(info))
+        {
+            stdout = p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+            p.WaitForExit();
+            return p.ExitCode;
+        }
+    }
+
+    static Dictionary<string, object> ReadJsonObject(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(FileSystemPath(path))) return null;
+        string raw = File.ReadAllText(FileSystemPath(path), Encoding.UTF8);
+        if (raw.Length > 0 && raw[0] == '\uFEFF') raw = raw.Substring(1);
+        var serializer = new JavaScriptSerializer { MaxJsonLength = 33554432 };
+        return serializer.Deserialize<Dictionary<string, object>>(raw);
+    }
+
+    static string GetStringField(Dictionary<string, object> map, string key)
+    {
+        object value;
+        if (map == null || !map.TryGetValue(key, out value) || value == null) return null;
+        return Convert.ToString(value);
+    }
+
+    static List<string> GetStringListField(Dictionary<string, object> map, string key)
+    {
+        var result = new List<string>();
+        object value;
+        if (map == null || !map.TryGetValue(key, out value) || value == null) return result;
+        var arr = value as object[];
+        if (arr != null)
+        {
+            foreach (object item in arr)
+            {
+                string s = item != null ? Convert.ToString(item) : null;
+                if (!string.IsNullOrEmpty(s)) result.Add(s);
+            }
+            return result;
+        }
+        var list = value as System.Collections.ArrayList;
+        if (list != null)
+        {
+            foreach (object item in list)
+            {
+                string s = item != null ? Convert.ToString(item) : null;
+                if (!string.IsNullOrEmpty(s)) result.Add(s);
+            }
+        }
+        return result;
+    }
+
+    static string ReadShortcutTargetViaHelper(string helperExe, string linkPath)
+    {
+        string output;
+        if (RunHelperCapture(helperExe, new[] { "shortcut-get", linkPath }, out output) == 0)
+            return output.Trim();
+        return "";
+    }
+
+    static string FindShortcutPathViaHelper(string helperExe, string dir, string label, string root, string suffix)
+    {
+        string available = null;
+        foreach (string name in new[] { label + ".lnk", label + " (" + suffix + ").lnk" })
+        {
+            string candidate = Path.Combine(dir, name);
+            if (!File.Exists(FileSystemPath(candidate)))
+            {
+                if (available == null) available = candidate;
+                continue;
+            }
+            string existingTarget = ReadShortcutTargetViaHelper(helperExe, candidate);
+            if (IsLauncherTarget(existingTarget, root)) return candidate;
+        }
+        return available ?? Path.Combine(dir, label + " (" + suffix + ").lnk");
+    }
+
+    static string ResolveDesktopStartupCommand(string root)
+    {
+        string currentFile = Path.Combine(root, "current.txt");
+        if (File.Exists(FileSystemPath(currentFile)))
+        {
+            string[] lines = File.ReadAllLines(FileSystemPath(currentFile), Encoding.UTF8);
+            string ver = lines.Length > 0 ? lines[0].TrimStart('\uFEFF').Trim() : null;
+            if (IsSafeVersionId(ver))
+            {
+                string tray = Path.Combine(root, "versions", ver, "auriga", "tray", "AurigaDesktop.exe");
+                if (File.Exists(FileSystemPath(tray))) return "\"" + tray + "\" /autostart";
+            }
+        }
+        string entry = Path.Combine(root, "bin", "auriga-autostart.ps1");
+        return "\"" + PowerShell + "\" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + entry + "\"";
+    }
+
+    static string GetRegisteredUninstallLocation(string registryKey)
+    {
+        using (var hkcu = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
+        using (var key = hkcu.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + registryKey))
+        {
+            if (key == null) return null;
+            return Convert.ToString(key.GetValue("InstallLocation", ""));
+        }
+    }
+
+    /// Native PowerShell-free installation path: invokes bundled node.exe + cli.mjs directly
+    /// and performs post-install ACL/shortcuts/registry integration via auriga-win-helper.exe
+    /// and .NET Registry APIs. Avoids spawning powershell.exe -ExecutionPolicy Bypass.
+    public static int RunNativeInstall(string package, string[] args, string staging, Action<string> log, Action<string> onLine)
+    {
+        string payload = Path.Combine(package, "payload");
+        string nodeExe = Path.Combine(payload, "upstream", "node", "node.exe");
+        string cliMjs = Path.Combine(payload, "auriga", "runtime", "cli.mjs");
+
+        string installDir = null;
+        string dataHome = null;
+        bool explicitDataHome = false;
+        string platformOrigin = Environment.GetEnvironmentVariable("AURIGA_PLATFORM_ORIGIN");
+        string platformAccessMode = null;
+        string confirmPlatformOrigin = null;
+        string startMenuDir = SanitizePathArgument(Environment.GetEnvironmentVariable("AURIGA_START_MENU_DIR"));
+        string desktopDir = SanitizePathArgument(Environment.GetEnvironmentVariable("AURIGA_DESKTOP_DIR"));
+        string registryKey = RegistryUninstallName();
+        string locale = Environment.GetEnvironmentVariable("AURIGA_INSTALL_LOCALE");
+        string cancelFile = null;
+        bool noDesktopShortcut = false;
+        bool explicitNoDesktopShortcut = false;
+        bool noShortcuts = false;
+        bool autostart = false;
+        bool noAutostart = false;
+        bool progress = false;
+        bool movePayload = false;
+        bool archiveVerified = false;
+        bool recoverPluginProfile = false;
+
+        if (args != null)
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                string raw = args[i] ?? "";
+                string key = raw;
+                string inlineVal = null;
+                int colon = raw.IndexOf(':');
+                if (colon > 1 && raw.StartsWith("-", StringComparison.Ordinal))
+                {
+                    key = raw.Substring(0, colon);
+                    inlineVal = raw.Substring(colon + 1);
+                }
+                Func<string> nextVal = () =>
+                {
+                    if (inlineVal != null) return inlineVal;
+                    if (i + 1 < args.Length) return args[++i];
+                    return "";
+                };
+                if (key.Equals("-InstallDir", StringComparison.OrdinalIgnoreCase)) installDir = SanitizePathArgument(nextVal());
+                else if (key.Equals("-DataHome", StringComparison.OrdinalIgnoreCase)) { dataHome = SanitizePathArgument(nextVal()); explicitDataHome = true; }
+                else if (key.Equals("-PlatformOrigin", StringComparison.OrdinalIgnoreCase)) platformOrigin = nextVal();
+                else if (key.Equals("-PlatformAccessMode", StringComparison.OrdinalIgnoreCase)) platformAccessMode = nextVal();
+                else if (key.Equals("-ConfirmPlatformOrigin", StringComparison.OrdinalIgnoreCase)) confirmPlatformOrigin = nextVal();
+                else if (key.Equals("-StartMenuDir", StringComparison.OrdinalIgnoreCase)) startMenuDir = SanitizePathArgument(nextVal());
+                else if (key.Equals("-DesktopDir", StringComparison.OrdinalIgnoreCase)) desktopDir = SanitizePathArgument(nextVal());
+                else if (key.Equals("-RegistryKey", StringComparison.OrdinalIgnoreCase)) registryKey = nextVal();
+                else if (key.Equals("-Locale", StringComparison.OrdinalIgnoreCase)) locale = nextVal();
+                else if (key.Equals("-CancelFile", StringComparison.OrdinalIgnoreCase)) cancelFile = nextVal();
+                else if (key.Equals("-NoDesktopShortcut", StringComparison.OrdinalIgnoreCase)) { noDesktopShortcut = true; explicitNoDesktopShortcut = true; }
+                else if (key.Equals("-NoShortcuts", StringComparison.OrdinalIgnoreCase)) noShortcuts = true;
+                else if (key.Equals("-Autostart", StringComparison.OrdinalIgnoreCase)) autostart = true;
+                else if (key.Equals("-NoAutostart", StringComparison.OrdinalIgnoreCase)) noAutostart = true;
+                else if (key.Equals("-Progress", StringComparison.OrdinalIgnoreCase)) progress = true;
+                else if (key.Equals("-MovePayload", StringComparison.OrdinalIgnoreCase)) movePayload = true;
+                else if (key.Equals("-ArchiveVerified", StringComparison.OrdinalIgnoreCase)) archiveVerified = true;
+                else if (key.Equals("-RecoverPluginProfile", StringComparison.OrdinalIgnoreCase)) recoverPluginProfile = true;
+            }
+        }
+
+        if (string.IsNullOrEmpty(installDir))
+            installDir = ResolveSilentInstallDir(null);
+        installDir = NormalizeComparePath(installDir);
+
+        string stateFile = Path.Combine(installDir, "install.json");
+        bool upgrading = File.Exists(FileSystemPath(stateFile));
+        Dictionary<string, object> oldShell = upgrading ? ReadJsonObject(Path.Combine(installDir, "shell.json")) : null;
+
+        if (string.IsNullOrEmpty(dataHome))
+        {
+            string envDataHome = SanitizePathArgument(Environment.GetEnvironmentVariable("AURIGA_DATA_HOME"));
+            if (!string.IsNullOrEmpty(envDataHome)) dataHome = envDataHome;
+        }
+        if (upgrading && !explicitDataHome && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AURIGA_DATA_HOME")))
+        {
+            var oldState = ReadJsonObject(stateFile);
+            string prevDataHome = GetStringField(oldState, "dataHome");
+            if (!string.IsNullOrEmpty(prevDataHome)) dataHome = prevDataHome;
+        }
+        if (string.IsNullOrEmpty(dataHome)) dataHome = DefaultDataHome();
+        dataHome = NormalizeComparePath(dataHome);
+
+        if (string.IsNullOrEmpty(startMenuDir))
+            startMenuDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Microsoft", "Windows", "Start Menu", "Programs");
+        startMenuDir = NormalizeComparePath(startMenuDir);
+
+        if (string.IsNullOrEmpty(desktopDir))
+            desktopDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        if (!string.IsNullOrEmpty(desktopDir))
+            desktopDir = NormalizeComparePath(desktopDir);
+
+        string payloadHelper = Path.Combine(payload, "auriga", "runtime", "auriga-win-helper.exe");
+        if (oldShell != null && !explicitNoDesktopShortcut && !string.IsNullOrEmpty(desktopDir))
+        {
+            bool hadDesktopLink = false;
+            foreach (string existingLink in GetStringListField(oldShell, "shortcuts"))
+            {
+                if (!existingLink.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!File.Exists(FileSystemPath(existingLink))) continue;
+                if (!SameWindowsPath(Path.GetDirectoryName(existingLink), desktopDir)) continue;
+                string target = ReadShortcutTargetViaHelper(payloadHelper, existingLink);
+                if (IsLauncherTarget(target, installDir)) { hadDesktopLink = true; break; }
+            }
+            noDesktopShortcut = !hadDesktopLink;
+        }
+
+        var cliArgs = new List<string> { cliMjs, "install", "--payload", payload, "--root", installDir, "--data-home", dataHome };
+        if (progress) cliArgs.Add("--progress");
+        if (movePayload) cliArgs.Add("--move-payload");
+        if (archiveVerified) cliArgs.Add("--archive-verified");
+        if (recoverPluginProfile) cliArgs.Add("--recover-plugin-profile");
+        if (!string.IsNullOrEmpty(cancelFile)) { cliArgs.Add("--cancel-file"); cliArgs.Add(cancelFile); }
+        if (!string.IsNullOrEmpty(platformOrigin)) { cliArgs.Add("--platform-origin"); cliArgs.Add(platformOrigin); }
+        if (!string.IsNullOrEmpty(platformAccessMode)) { cliArgs.Add("--platform-access-mode"); cliArgs.Add(platformAccessMode); }
+        if (!string.IsNullOrEmpty(confirmPlatformOrigin)) { cliArgs.Add("--confirm-platform-origin"); cliArgs.Add(confirmPlatformOrigin); }
+        if (!string.IsNullOrEmpty(locale)) { cliArgs.Add("--locale"); cliArgs.Add(locale); }
+
+        string nodeArgLine = string.Join(" ", Array.ConvertAll(cliArgs.ToArray(), Quote));
+        int exitCode = Run(nodeExe, nodeArgLine, onLine, staging);
+        if (exitCode == 2 && !string.IsNullOrEmpty(cancelFile)) return 2;
+        if (exitCode != 0) return exitCode;
+
+        // Post-install ACL maintenance (best-effort)
+        string currentVersion = null;
+        string installedHelper = null;
+        try
+        {
+            var installedState = ReadJsonObject(stateFile);
+            currentVersion = GetStringField(installedState, "current");
+            if (!string.IsNullOrEmpty(currentVersion))
+            {
+                installedHelper = Path.Combine(installDir, "versions", currentVersion, "auriga", "runtime", "auriga-win-helper.exe");
+                if (File.Exists(FileSystemPath(installedHelper)))
+                {
+                    foreach (string p in new[] { installDir, dataHome })
+                    {
+                        if (string.IsNullOrEmpty(p) || !Directory.Exists(FileSystemPath(p))) continue;
+                        string ignored;
+                        int rc = RunHelperCapture(installedHelper, new[] { "grant-modify", p }, out ignored);
+                        if (rc != 0) log("warn: auriga-win-helper grant-modify returned " + rc + " for " + p);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log("warn: Failed to grant user maintenance permissions: " + DescribeFailure(ex));
+        }
+
+        // Shell integration (best-effort: core installation already succeeded)
+        try
+        {
+            string versionDir = Path.Combine(installDir, "versions", currentVersion);
+            var manifest = ReadJsonObject(Path.Combine(versionDir, "manifest.json"));
+            string ico = Path.Combine(installDir, "bin", "auriga.ico");
+            if (!string.IsNullOrEmpty(installedHelper) && File.Exists(FileSystemPath(installedHelper)))
+            {
+                string iconName;
+                if (RunHelperCapture(installedHelper, new[] { "shortcut-icon", installDir }, out iconName) == 0)
+                {
+                    iconName = iconName.Trim();
+                    if (SafeIconNameRegex.IsMatch(iconName))
+                        ico = Path.Combine(installDir, "bin", iconName);
+                }
+            }
+            string exeLauncher = Path.Combine(installDir, "bin", "AurigaDesktop.exe");
+            string launcher = File.Exists(FileSystemPath(exeLauncher))
+                ? exeLauncher
+                : Path.Combine(installDir, "bin", "auriga-desktop.cmd");
+            string removeTarget = Path.Combine(installDir, "bin", "uninstall.cmd");
+            string suffix = RootHashSuffix(installDir);
+            var links = new List<string>();
+
+            if (oldShell != null)
+            {
+                foreach (string existingLink in GetStringListField(oldShell, "shortcuts"))
+                {
+                    if (!existingLink.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!File.Exists(FileSystemPath(existingLink))) continue;
+                    string target = ReadShortcutTargetViaHelper(installedHelper, existingLink);
+                    if (IsLauncherTarget(target, installDir))
+                    {
+                        if (!links.Exists(x => SameWindowsPath(x, existingLink))) links.Add(existingLink);
+                    }
+                    else if (SameWindowsPath(target, removeTarget))
+                    {
+                        try { File.Delete(FileSystemPath(existingLink)); } catch (Exception) { }
+                        if (File.Exists(FileSystemPath(existingLink)) && !links.Exists(x => SameWindowsPath(x, existingLink)))
+                            links.Add(existingLink);
+                    }
+                }
+            }
+
+            if (!noShortcuts && !string.IsNullOrEmpty(installedHelper) && File.Exists(FileSystemPath(installedHelper)))
+            {
+                try
+                {
+                    var shortcutDirs = new List<string> { startMenuDir };
+                    if (!noDesktopShortcut && !string.IsNullOrEmpty(desktopDir)) shortcutDirs.Add(desktopDir);
+                    foreach (string dir in shortcutDirs)
+                    {
+                        Directory.CreateDirectory(FileSystemPath(dir));
+                        string linkPath = FindShortcutPathViaHelper(installedHelper, dir, Brand, installDir, suffix);
+                        string ignored;
+                        int scRc = RunHelperCapture(installedHelper, new[] { "shortcut-save", linkPath, launcher, installDir, Brand, ico }, out ignored);
+                        if (scRc != 0) throw new IOException("shortcut-save exited with " + scRc);
+                        string oldPath = Path.Combine(dir, "Auriga Desktop.lnk");
+                        if (File.Exists(FileSystemPath(oldPath)))
+                        {
+                            string oldTarget = ReadShortcutTargetViaHelper(installedHelper, oldPath);
+                            if (IsLauncherTarget(oldTarget, installDir))
+                                try { File.Delete(FileSystemPath(oldPath)); } catch (Exception) { }
+                        }
+                        if (!links.Exists(x => SameWindowsPath(x, linkPath))) links.Add(linkPath);
+                    }
+                    string removeLabel = "\u5378\u8f7d " + Brand;
+                    foreach (string legacyName in new[] { removeLabel + ".lnk", removeLabel + " (" + suffix + ").lnk" })
+                    {
+                        string legacyLink = Path.Combine(startMenuDir, legacyName);
+                        if (File.Exists(FileSystemPath(legacyLink))
+                            && SameWindowsPath(ReadShortcutTargetViaHelper(installedHelper, legacyLink), removeTarget))
+                        {
+                            try { File.Delete(FileSystemPath(legacyLink)); } catch (Exception) { }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log("warn: Shortcut creation failed (non-fatal; continuing registration): " + DescribeFailure(ex));
+                }
+            }
+
+            try
+            {
+                string oldRegKey = GetStringField(oldShell, "registryKey");
+                if (!string.IsNullOrEmpty(oldRegKey) && SafeRegistryKeyRegex.IsMatch(oldRegKey))
+                    registryKey = oldRegKey;
+                if (string.IsNullOrEmpty(registryKey) || !SafeRegistryKeyRegex.IsMatch(registryKey))
+                    throw new InvalidOperationException("Invalid Desktop registry key.");
+                string existingLoc = GetRegisteredUninstallLocation(registryKey);
+                if (!string.IsNullOrEmpty(existingLoc) && !SameWindowsPath(existingLoc, installDir))
+                {
+                    registryKey = "AurigaDesktop-" + suffix;
+                    existingLoc = GetRegisteredUninstallLocation(registryKey);
+                    if (!string.IsNullOrEmpty(existingLoc) && !SameWindowsPath(existingLoc, installDir))
+                        throw new InvalidOperationException("Desktop registry key already belongs to another install.");
+                }
+                string uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + Path.Combine(installDir, "bin", "uninstall.ps1") + "\"";
+                long totalBytes = 0;
+                object filesObj;
+                if (manifest != null && manifest.TryGetValue("files", out filesObj))
+                {
+                    var filesArr = filesObj as System.Collections.IEnumerable;
+                    if (filesArr != null)
+                    {
+                        foreach (object item in filesArr)
+                        {
+                            var entry = item as Dictionary<string, object>;
+                            object sz;
+                            if (entry != null && entry.TryGetValue("size", out sz) && sz != null)
+                                totalBytes += Convert.ToInt64(sz, CultureInfo.InvariantCulture);
+                        }
+                    }
+                }
+                object sizeObj;
+                if (manifest != null && manifest.TryGetValue("size", out sizeObj))
+                {
+                    var sizeMap = sizeObj as Dictionary<string, object>;
+                    object afterTrim;
+                    if (sizeMap != null && sizeMap.TryGetValue("afterTrim", out afterTrim) && afterTrim != null)
+                        totalBytes += Convert.ToInt64(afterTrim, CultureInfo.InvariantCulture);
+                }
+                using (var hkcu = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))
+                {
+                    using (var unKey = hkcu.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\" + registryKey))
+                    {
+                        unKey.SetValue("DisplayName", Brand, RegistryValueKind.String);
+                        unKey.SetValue("DisplayVersion", GetStringField(manifest, "bundleVersion") ?? "", RegistryValueKind.String);
+                        unKey.SetValue("Publisher", Publisher, RegistryValueKind.String);
+                        unKey.SetValue("DisplayIcon", ico, RegistryValueKind.String);
+                        unKey.SetValue("InstallDate", DateTime.Now.ToString("yyyyMMdd", CultureInfo.InvariantCulture), RegistryValueKind.String);
+                        unKey.SetValue("InstallLocation", installDir, RegistryValueKind.String);
+                        unKey.SetValue("UninstallString", uninstallCmd, RegistryValueKind.String);
+                        unKey.SetValue("QuietUninstallString", uninstallCmd + " -Quiet", RegistryValueKind.String);
+                        unKey.SetValue("EstimatedSize", (int)Math.Min(int.MaxValue, totalBytes / 1024), RegistryValueKind.DWord);
+                        unKey.SetValue("NoModify", 1, RegistryValueKind.DWord);
+                        unKey.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+                    }
+                    if (autostart)
+                    {
+                        using (var runKey = hkcu.CreateSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run"))
+                            runKey.SetValue(registryKey, ResolveDesktopStartupCommand(installDir), RegistryValueKind.String);
+                    }
+                    else if (noAutostart)
+                    {
+                        using (var runKey = hkcu.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run", true))
+                        {
+                            if (runKey != null)
+                            {
+                                string existingAuto = Convert.ToString(runKey.GetValue(registryKey, ""));
+                                if (!string.IsNullOrEmpty(existingAuto) && OwnsStartupCommand(existingAuto, installDir))
+                                    runKey.DeleteValue(registryKey, false);
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                var shellDoc = new Dictionary<string, object>
+                {
+                    { "shortcuts", links.ToArray() },
+                    { "registryKey", registryKey },
+                };
+                string shellJson = new JavaScriptSerializer().Serialize(shellDoc);
+                string shellJsonPath = FileSystemPath(Path.Combine(installDir, "shell.json"));
+                for (int attempt = 0; attempt < 6; attempt++)
+                {
+                    try
+                    {
+                        File.WriteAllText(shellJsonPath, shellJson, new UTF8Encoding(false));
+                        break;
+                    }
+                    catch (IOException)
+                    {
+                        if (attempt >= 5) throw;
+                        Thread.Sleep(150 * (attempt + 1));
+                    }
+                }
+            }
+            try { SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero); } catch (Exception) { }
+        }
+        catch (Exception ex)
+        {
+            string warn = "WARNING: Shell integration failed (non-fatal; core install succeeded): " + ex.Message;
+            log(warn);
+            if (onLine != null) onLine("[stderr] " + warn);
+        }
+
+        string doneLine = "Installed " + Brand + " to " + installDir + ". Start with: " + Path.Combine(installDir, "bin", "auriga-desktop.cmd");
+        if (onLine != null) onLine(doneLine);
+        return 0;
     }
 
     /// Same instance names as the tray: Local\AurigaDesktop-<16 hex of SHA-256(lower root)>.
@@ -2439,20 +2989,10 @@ sealed class Wizard : Form
                     }
                 }
                 if (cancelRequested) throw new OperationCanceledException();
-                string arguments = "-NoProfile -ExecutionPolicy Bypass -File " + Setup.Quote(Path.Combine(package, "install.ps1"))
-                    + " -InstallDir " + Setup.Quote(root)
-                    + " -Progress -MovePayload"
-                    + (archiveVerified ? " -ArchiveVerified" : "")
-                    + " -CancelFile " + Setup.Quote(cancelFile)
-                    + " -Locale " + (en ? "en" : "zh")
-                    + (recoverPlugins ? " -RecoverPluginProfile" : "")
-                    + (desktop || upgrade ? "" : " -NoDesktopShortcut")
-                    + (autostart ? " -Autostart" : " -NoAutostart");
-                Log("stage: run-install-ps1");
                 string lastError = null;
                 string firstError = null;
                 string fallbackError = null;
-                code = Setup.Run(Setup.PowerShell, arguments, line =>
+                Action<string> handleLine = line =>
                 {
                     Log(line);
                     if (line.StartsWith("@@progress "))
@@ -2486,8 +3026,39 @@ sealed class Wizard : Form
                             fallbackError = error;
                         }
                     }
-                }, temp);
-                Log("stage: install-ps1-exit code=" + code);
+                };
+                if (Setup.CanRunNativeInstall(package))
+                {
+                    var nativeArgs = new List<string>
+                    {
+                        "-InstallDir", root,
+                        "-Progress", "-MovePayload",
+                        "-CancelFile", cancelFile,
+                        "-Locale", en ? "en" : "zh",
+                    };
+                    if (archiveVerified) nativeArgs.Add("-ArchiveVerified");
+                    if (recoverPlugins) nativeArgs.Add("-RecoverPluginProfile");
+                    if (!desktop && !upgrade) nativeArgs.Add("-NoDesktopShortcut");
+                    nativeArgs.Add(autostart ? "-Autostart" : "-NoAutostart");
+                    Log("stage: run-native-install");
+                    code = Setup.RunNativeInstall(package, nativeArgs.ToArray(), temp, Log, handleLine);
+                    Log("stage: native-install-exit code=" + code);
+                }
+                else
+                {
+                    string arguments = "-NoProfile -ExecutionPolicy Bypass -File " + Setup.Quote(Path.Combine(package, "install.ps1"))
+                        + " -InstallDir " + Setup.Quote(root)
+                        + " -Progress -MovePayload"
+                        + (archiveVerified ? " -ArchiveVerified" : "")
+                        + " -CancelFile " + Setup.Quote(cancelFile)
+                        + " -Locale " + (en ? "en" : "zh")
+                        + (recoverPlugins ? " -RecoverPluginProfile" : "")
+                        + (desktop || upgrade ? "" : " -NoDesktopShortcut")
+                        + (autostart ? " -Autostart" : " -NoAutostart");
+                    Log("stage: run-install-ps1");
+                    code = Setup.Run(Setup.PowerShell, arguments, handleLine, temp);
+                    Log("stage: install-ps1-exit code=" + code);
+                }
                 if (code != 0)
                     failure = Setup.FormatFailureSummary(firstError ?? fallbackError, lastError, code, 800);
                 else

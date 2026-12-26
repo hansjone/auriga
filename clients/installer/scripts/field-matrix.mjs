@@ -1013,6 +1013,25 @@ async function scenarioDefenderAvScan() {
   );
   checkNoFatalShellWarning(res, 'defender-av-scan install');
 
+  // Verify the native PowerShell-free install path was used (no powershell.exe -ExecutionPolicy Bypass).
+  const setupLogDir = join(outDir, 'setup-logs');
+  const setupLogs = existsSync(setupLogDir)
+    ? readdirSync(setupLogDir)
+        .filter((f) => f.endsWith('.log'))
+        .map((f) => readFileSync(join(setupLogDir, f), 'utf8'))
+    : [];
+  const usedNativeInstall = setupLogs.some((txt) =>
+    txt.includes('stage: run-native-install'),
+  );
+  const usedPowershellInstall = setupLogs.some((txt) =>
+    txt.includes('stage: run-install-ps1'),
+  );
+  check(
+    usedNativeInstall && !usedPowershellInstall,
+    'Setup.exe completed via native PowerShell-free install path',
+    `logs=${setupLogs.length}, native=${usedNativeInstall}, ps1=${usedPowershellInstall}`,
+  );
+
   // 3. Scan the entire installed directory tree with Defender.
   if (mpCmdRun) {
     const scanTree = runSync(mpCmdRun, [
