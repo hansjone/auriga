@@ -483,7 +483,12 @@ function reason(error: unknown) {
     key = 'desktopSignatureInvalid';
   return `${t(key)} (${error.status} / ${error.problem.code})`;
 }
+let pendingRelease: Manifest | undefined;
 function resetValidation() {
+  if (pendingRelease) {
+    pendingRelease = undefined;
+    actionError.value = '';
+  }
   selection++;
   validated.value = false;
   confirmed.value = false;
@@ -592,6 +597,19 @@ async function loadLedger() {
   confirmed.value = false;
   try {
     ledger.value = await apiClient.get<Ledger>(base, { cache: 'no-store' });
+    // A timed-out upload can finish after the first read. Recheck on refresh.
+    const pending = pendingRelease;
+    if (
+      pending &&
+      ledger.value.items?.some(
+        (item) =>
+          item.withdrawn === false && sameManifest(item.manifest, pending),
+      )
+    ) {
+      pendingRelease = undefined;
+      actionError.value = '';
+      notice.value = t('desktopPublishedVerified');
+    }
   } catch (error) {
     ledger.value = undefined;
     loadError.value =
@@ -618,6 +636,7 @@ async function refresh() {
 }
 async function withdraw(sequence: number) {
   if (busy.value || checking.value) return;
+  pendingRelease = undefined;
   busy.value = true;
   actionError.value = '';
   notice.value = '';
@@ -718,17 +737,10 @@ async function publish() {
       return;
     }
     // The upload may have committed before the proxy lost its response.
+    pendingRelease = release;
     try {
       await loadLedger();
-      if (
-        ledger.value?.items?.some(
-          (item) =>
-            item.withdrawn === false && sameManifest(item.manifest, release),
-        )
-      ) {
-        notice.value = t('desktopPublishedVerified');
-        return;
-      }
+      if (!pendingRelease) return;
     } catch {
       // loadLedger already reports the read failure.
     }

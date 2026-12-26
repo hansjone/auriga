@@ -318,6 +318,24 @@ it.each(['same', 'withdrawn', 'different', 'unavailable', 'conflict'])(
     wrapper.unmount();
   },
 );
+it('首次回查早于上传完成，手动刷新台账后核实相同签名版本', async () => {
+  const wrapper = view();
+  await flushPromises();
+  await select(wrapper);
+  api.request.mockRejectedValueOnce(denied('common.unavailable', 503));
+  await confirm(wrapper);
+  expect(wrapper.text()).toContain('发布结果尚未确认');
+  api.get.mockResolvedValueOnce({
+    ...ledger,
+    items: [{ manifest: body, withdrawn: false }],
+  });
+  await wrapper.get('header button').trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('已从台账核实');
+  expect(wrapper.text()).not.toContain('发布结果尚未确认');
+  expect(api.request).toHaveBeenCalledTimes(2);
+  wrapper.unmount();
+});
 it('发布成功后续验过期只提示刷新台账，不误报失败或再次发布', async () => {
   const wrapper = view();
   await flushPromises();
