@@ -11,9 +11,10 @@
  *   - cross-volume-vhd       : Setup.exe on C:, install & data on a separate NTFS fixed VHD volume
  *   - running-upgrade-and-lock: overwrite upgrade while tray/DSH are running + simulated AV file locks
  *   - defender-av-scan       : Microsoft Defender scan of Setup.exe & installed tree + realtime AV install/launch check
+ *   - cross-version-upgrade  : v1 -> v2 cross-version Setup.exe upgrade while running + rollback.cmd to v1 + uninstall
  *
  * Usage:
- *   node scripts/field-matrix.mjs --exe <AurigaDSH-Setup.exe> --scenario <name> --out <dir>
+ *   node scripts/field-matrix.mjs --exe <AurigaDSH-Setup.exe> [--exe-new <v2.exe>] --scenario <name> --out <dir>
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -42,6 +43,7 @@ const SCENARIOS = new Set([
   'cross-volume-vhd',
   'running-upgrade-and-lock',
   'defender-av-scan',
+  'cross-version-upgrade',
 ]);
 
 function parseArgs(argv) {
@@ -73,6 +75,10 @@ if (!cliArgs.out) throw new Error('--out <diagnostics-dir> is required');
 
 const setupExe = resolve(cliArgs.exe);
 if (!existsSync(setupExe)) throw new Error(`Setup exe not found: ${setupExe}`);
+const setupExeNew = cliArgs['exe-new'] ? resolve(cliArgs['exe-new']) : null;
+if (setupExeNew && !existsSync(setupExeNew)) {
+  throw new Error(`New setup exe not found: ${setupExeNew}`);
+}
 
 const outDir = resolve(cliArgs.out);
 mkdirSync(outDir, { recursive: true });
@@ -1033,8 +1039,9 @@ async function scenarioDefenderAvScan() {
   );
 
   // 3. Scan the entire installed directory tree with Defender.
+  // Retry once if the WinDefend RPC service briefly restarts on hosted runners (0x800106ba).
   if (mpCmdRun) {
-    const scanTree = runSync(mpCmdRun, [
+    let scanTree = runSync(mpCmdRun, [
       '-Scan',
       '-ScanType',
       '3',
@@ -1042,6 +1049,23 @@ async function scenarioDefenderAvScan() {
       root,
       '-DisableRemediation',
     ]);
+    if (
+      scanTree.status !== 0 &&
+      /0x800106ba|RPC server is unavailable/i.test(
+        `${scanTree.stdout}\n${scanTree.stderr}`,
+      )
+    ) {
+      note('Defender RPC transient restart detected, retrying tree scan');
+      await delay(5000);
+      scanTree = runSync(mpCmdRun, [
+        '-Scan',
+        '-ScanType',
+        '3',
+        '-File',
+        root,
+        '-DisableRemediation',
+      ]);
+    }
     writeLog('av-scan-installed-tree', scanTree);
     check(
       scanTree.status === 0,
@@ -1072,6 +1096,142 @@ async function scenarioDefenderAvScan() {
 }
 
 // ---------------------------------------------------------------------------
+// Scenario 10: Real v1 -> v2 cross-version upgrade (while running) + rollback
+// ---------------------------------------------------------------------------
+async function scenarioCrossVersionUpgrade() {
+  if (!setupExeNew) {
+    throw new Error('--exe-new <v2-setup.exe> is required for cross-version-upgrade');
+  }
+  const { sandbox, registryKey, regPath } = createBaseSandbox('auriga-xver');
+  const root = join(sandbox, 'root');
+  const dataHome = join(sandbox, 'data');
+  const env = buildIsolatedEnv(sandbox, root, dataHome, registryKey);
+
+  // 1. Install v1 via native PowerShell-free Setup.exe
+  const v1Res = runSync(setupExe, ['/VERYSILENT'], { env, cwd: sandbox });
+  writeLog('xver-install-v1', v1Res);
+  check(v1Res.status === 0, 'install v1 package succeeded', v1Res.stderr.slice(0, 300));
+  checkNoFatalShellWarning(v1Res, 'install v1');
+
+  const stateV1 = readJson(join(root, 'install.json'));
+  const manifestV1 = readJson(
+    join(root, 'versions', stateV1.current, 'manifest.json'),
+  );
+  check(
+    Boolean(stateV1.current) && !stateV1.previous,
+    'v1 install.json initialized with no previous version',
+    `current=${stateV1.current} version=${manifestV1.bundleVersion}`,
+  );
+  const regV1 = runSync('reg.exe', ['query', regPath, '/v', 'DisplayVersion']);
+  check(
+    regV1.status === 0 && regV1.stdout.includes(manifestV1.bundleVersion),
+    'registry DisplayVersion matches v1',
+    manifestV1.bundleVersion,
+  );
+
+  // Plant user data marker and verify v1 DSH launch.
+  const marker = join(dataHome, 'cross-version-marker.txt');
+  writeFileSync(marker, 'v1-user-data\n', 'utf8');
+  await verifyDshLaunch(root, env, sandbox, 'xver-v1');
+
+  // 2. Start live v1 tray + launcher + DSH, then upgrade directly to v2 Setup.exe.
+  const trayV1 = join(
+    root,
+    'versions',
+    stateV1.current,
+    'auriga',
+    'tray',
+    'AurigaDesktop.exe',
+  );
+  check(existsSync(trayV1), 'v1 tray executable exists', trayV1);
+  const tray = spawn(trayV1, ['/autostart'], {
+    env,
+    cwd: sandbox,
+    windowsHide: true,
+    stdio: 'ignore',
+  });
+  started.push(tray);
+
+  const processFile = join(dataHome, 'auriga', 'guardian', 'process.json');
+  const deadline = Date.now() + 180_000;
+  let runningTree = null;
+  while (Date.now() < deadline && tray.exitCode === null) {
+    if (existsSync(processFile)) {
+      try {
+        const tree = readJson(processFile);
+        if (tree?.launcher?.pid && tree?.root?.pid) {
+          runningTree = tree;
+          break;
+        }
+      } catch {
+        // Ignore partial write
+      }
+    }
+    await delay(500);
+  }
+  check(Boolean(runningTree), 'v1 tray started live launcher and DSH before upgrade');
+
+  const v2Res = runSync(setupExeNew, ['/VERYSILENT'], { env, cwd: sandbox });
+  writeLog('xver-upgrade-v2', v2Res);
+  collectSetupLogs([join(sandbox, 'local', 'AurigaDesktop', 'logs')]);
+  check(
+    v2Res.status === 0,
+    'upgrade from live v1 to v2 Setup.exe succeeded',
+    v2Res.stderr.slice(0, 300),
+  );
+  checkNoFatalShellWarning(v2Res, 'upgrade v1 -> v2');
+
+  // 3. Verify v2 state, registry version, user data, and DSH launch.
+  const stateV2 = readJson(join(root, 'install.json'));
+  const manifestV2 = readJson(
+    join(root, 'versions', stateV2.current, 'manifest.json'),
+  );
+  check(
+    stateV2.current !== stateV1.current &&
+      stateV2.previous === stateV1.current &&
+      manifestV2.bundleVersion !== manifestV1.bundleVersion,
+    'install.json switched to v2 and preserved v1 as previous',
+    `${manifestV1.bundleVersion} (${stateV1.current}) -> ${manifestV2.bundleVersion} (${stateV2.current})`,
+  );
+  const regV2 = runSync('reg.exe', ['query', regPath, '/v', 'DisplayVersion']);
+  check(
+    regV2.status === 0 && regV2.stdout.includes(manifestV2.bundleVersion),
+    'registry DisplayVersion updated to v2',
+    manifestV2.bundleVersion,
+  );
+  check(
+    existsSync(marker) && readFileSync(marker, 'utf8').trim() === 'v1-user-data',
+    'user data marker preserved across v1 -> v2 upgrade',
+  );
+  await verifyDshLaunch(root, env, sandbox, 'xver-v2');
+
+  // 4. Rollback from v2 to v1 via bin\rollback.cmd and verify v1 launches cleanly.
+  const rollbackCmd = join(root, 'bin', 'rollback.cmd');
+  check(existsSync(rollbackCmd), 'rollback.cmd exists', rollbackCmd);
+  const rb = runSync('cmd.exe', ['/c', rollbackCmd], { env, cwd: sandbox });
+  writeLog('xver-rollback-v1', rb);
+  check(rb.status === 0, 'rollback.cmd from v2 to v1 succeeded', rb.stderr.slice(0, 300));
+  const stateRb = readJson(join(root, 'install.json'));
+  check(
+    stateRb.current === stateV1.current,
+    'install.json rolled back to v1',
+    stateRb.current,
+  );
+  check(
+    existsSync(marker) && readFileSync(marker, 'utf8').trim() === 'v1-user-data',
+    'user data marker preserved across rollback',
+  );
+  await verifyDshLaunch(root, env, sandbox, 'xver-rolled-back-v1');
+
+  // 5. Quiet uninstall and verify data preservation.
+  runUninstall(root, env, sandbox, 'xver-final');
+  check(
+    existsSync(marker) && readFileSync(marker, 'utf8').trim() === 'v1-user-data',
+    'user data marker preserved after uninstall',
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Entrypoint
 // ---------------------------------------------------------------------------
 const handlers = {
@@ -1084,6 +1244,7 @@ const handlers = {
   'cross-volume-vhd': scenarioCrossVolumeVhd,
   'running-upgrade-and-lock': scenarioRunningUpgradeAndLock,
   'defender-av-scan': scenarioDefenderAvScan,
+  'cross-version-upgrade': scenarioCrossVersionUpgrade,
 };
 
 const startedAt = Date.now();

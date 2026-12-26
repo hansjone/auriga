@@ -38,12 +38,14 @@ jobs:
         with:
           name: auriga-dsh
           path: dist/plugin
-      - name: Build single-file setup exe
+      - name: Build v1 and v2 single-file setup exes
         working-directory: clients/installer
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/build.mjs --broker-artifact ../../dist/broker --plugin-tgz "$(ls ../../dist/plugin/*.tgz)" --out "$RUNNER_TEMP/installer" --exe
+          plugin_tgz="$(ls ../../dist/plugin/*.tgz)"
+          node scripts/build.mjs --broker-artifact ../../dist/broker --plugin-tgz "$plugin_tgz" --desktop-version 0.1.5 --out "$RUNNER_TEMP/installer" --exe
+          node scripts/build.mjs --broker-artifact ../../dist/broker --plugin-tgz "$plugin_tgz" --desktop-version 0.1.6 --out "$RUNNER_TEMP/installer" --exe
           ls -lh "$RUNNER_TEMP"/installer/AurigaDSH-Setup-*.exe
       - uses: actions/upload-artifact@v4
         with:
@@ -78,6 +80,8 @@ jobs:
             scenario: running-upgrade-and-lock
           - os: windows-2022
             scenario: defender-av-scan
+          - os: windows-2022
+            scenario: cross-version-upgrade
           - os: windows-2025
             scenario: standard-user
           - os: windows-2025
@@ -86,6 +90,8 @@ jobs:
             scenario: clm-restricted-ps
           - os: windows-2025
             scenario: defender-av-scan
+          - os: windows-2025
+            scenario: cross-version-upgrade
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,11 +107,19 @@ jobs:
         working-directory: clients/installer
         shell: pwsh
         run: |
-          $exe = (Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP 'setup') -Filter 'AurigaDSH-Setup-*.exe' | Select-Object -First 1).FullName
-          if (-not $exe) { throw 'Setup exe artifact missing' }
+          $setupDir = Join-Path $env:RUNNER_TEMP 'setup'
+          $exeV1 = (Get-ChildItem -Path $setupDir -Filter 'AurigaDSH-Setup-0.1.5.exe' | Select-Object -First 1).FullName
+          $exeV2 = (Get-ChildItem -Path $setupDir -Filter 'AurigaDSH-Setup-0.1.6.exe' | Select-Object -First 1).FullName
+          if (-not $exeV1) { $exeV1 = (Get-ChildItem -Path $setupDir -Filter 'AurigaDSH-Setup-*.exe' | Sort-Object Name | Select-Object -First 1).FullName }
+          if (-not $exeV1) { throw 'Setup exe artifact missing' }
           $outDir = Join-Path $env:RUNNER_TEMP "matrix-diag-${{ matrix.os }}-${{ matrix.scenario }}"
           "DIAG_DIR=$outDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          node scripts/field-matrix.mjs --exe $exe --scenario "${{ matrix.scenario }}" --out $outDir
+          $extra = @()
+          if ("${{ matrix.scenario }}" -eq "cross-version-upgrade") {
+            if (-not $exeV2) { throw 'Setup v2 exe artifact missing' }
+            $extra += @('--exe-new', $exeV2)
+          }
+          node scripts/field-matrix.mjs --exe $exeV1 @extra --scenario "${{ matrix.scenario }}" --out $outDir
           exit $LASTEXITCODE
       - name: Upload scenario diagnostics
         if: always()
