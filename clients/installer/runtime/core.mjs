@@ -140,6 +140,7 @@ import {
 } from './python-user.mjs';
 import { ensureDataHomeWritable } from './data-home-access.mjs';
 import { snapshotProfileBackup } from './profile-backup.mjs';
+import { relocateWinHelperIfInside, setWinHelperPath } from './win-helper.mjs';
 
 export const PROFILE = 'auriga';
 /** Fixed loopback port for the published Auriga desktop DSH web UI. */
@@ -1472,6 +1473,7 @@ function movePayloadToStaging(payload, staging, step) {
   // `runtime/python` in place without copying thousands of files.
   try {
     renameWithRetry(payload, staging, { retries: 2 });
+    relocateWinHelperIfInside(payload, staging);
     step(1);
     return 'whole';
   } catch (error) {
@@ -1620,7 +1622,12 @@ function dataIdentity(path) {
 function claimDataHome(root, dataHome, existing, created) {
   const marker = join(dataHome, DATA_OWNER);
   if (!existsSync(dataHome)) {
-    mkdirSync(dirname(dataHome), { recursive: true });
+    const parent = dirname(dataHome);
+    // On Windows, mkdirSync('D:\\', { recursive: true }) throws EPERM on an
+    // existing volume root (e.g. when dataHome is D:\Auriga Data).
+    if (parent && parent !== dataHome && !existsSync(parent)) {
+      mkdirSync(parent, { recursive: true });
+    }
     mkdirSync(dataHome);
     created.dataHome = true;
     const owner = {
@@ -2130,8 +2137,10 @@ function installStopped({
           checkpoint,
           onRename,
         });
+        relocateWinHelperIfInside(payload, target);
       } catch (error) {
         cleanupAfterFailure(error, 'staged version cleanup', () => {
+          setWinHelperPath(null);
           if (
             moved === 'whole' &&
             existsSync(staging) &&

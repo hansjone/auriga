@@ -61,6 +61,9 @@ if (-not ($PSBoundParameters.Keys -contains 'InstallDir') -and -not $env:AURIGA_
 # and left it glued to the value). Strip quotes/whitespace and the trailing separator before
 # the path APIs see it, otherwise GetFullPath throws ArgumentException ("路径中具有非法字符").
 $InstallDir = Resolve-DesktopFullPath $InstallDir
+if ($DataHome) { $DataHome = Resolve-DesktopFullPath $DataHome }
+if ($StartMenuDir) { $StartMenuDir = Resolve-DesktopFullPath $StartMenuDir }
+if ($DesktopDir) { $DesktopDir = Resolve-DesktopFullPath $DesktopDir }
 $installArgs = @{}
 foreach ($k in $PSBoundParameters.Keys) { $installArgs[$k] = $PSBoundParameters[$k] }
 Invoke-DesktopShellChange {
@@ -275,7 +278,17 @@ try {
       }
     }
   } finally {
-    @{ shortcuts = $links; registryKey = $RegistryKey } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $InstallDir 'shell.json') -Encoding UTF8
+    $shellJsonPath = Join-Path $InstallDir 'shell.json'
+    $shellJsonContent = @{ shortcuts = $links; registryKey = $RegistryKey } | ConvertTo-Json
+    for ($attempt = 0; $attempt -lt 6; $attempt++) {
+      try {
+        Set-Content -LiteralPath $shellJsonPath -Value $shellJsonContent -Encoding UTF8
+        break
+      } catch {
+        if ($attempt -ge 5) { throw }
+        Start-Sleep -Milliseconds (150 * ($attempt + 1))
+      }
+    }
   }
 } catch {
   Write-Warning "Shell integration failed (non-fatal; core install succeeded): $_"
