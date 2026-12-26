@@ -71,8 +71,7 @@ export const orgZh = {
   manual: '手动维护',
   mapped: '身份源映射',
   mappedWarning: '此分组由身份源映射维护，本页仅查看。',
-  parentLimit:
-    '当前接口不支持清除已有父组；请保留或选择另一个有效父组。父组变化会影响继承权限。',
+  parentLimit: '更换或解除父组会影响本组及子组成员的继承权限。',
   groupConfirm:
     '确认保存分组「{name}」？父组设置可能改变继承权限，仍由服务端验证授权。',
   groupSaved: '分组已保存。',
@@ -192,7 +191,7 @@ export const orgEn = {
   mappedWarning:
     'This group is maintained by an identity provider. This page is read-only.',
   parentLimit:
-    'The current API cannot clear an existing parent. Keep it or select another valid parent. Reparenting affects inherited permissions.',
+    'Changing or removing the parent affects inherited permissions for this group and its descendants.',
   groupConfirm:
     'Save group “{name}”? Parent changes may affect inherited permissions. The server still validates authorization.',
   groupSaved: 'Group saved.',

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import OrgAuditLink from '../admin/OrgAuditLink.vue';
 import {
   computed,
   onBeforeUnmount,
@@ -748,6 +749,8 @@ async function confirm() {
         />
       </template>
       <template #actions>
+        <OrgAuditLink :permissions="permissions" kind="grant" />
+        <OrgAuditLink :permissions="permissions" kind="revoke" />
         <ElButton
           v-if="viewMode === 'roles'"
           :disabled="disabled"

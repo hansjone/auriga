@@ -123,7 +123,7 @@ class OrgPolicyIntegrityTest {
     assertEquals(value, get("workspace").path("value"));
     assertEquals(OrgJson.object(), put("workspace", OrgJson.object(), 2L).path("value"));
     assertEquals(3, get("workspace").path("version").asLong());
-    assertEquals(0, eventCount());
+    assertEquals(2, eventCount());
   }
 
   @ParameterizedTest
@@ -171,7 +171,7 @@ class OrgPolicyIntegrityTest {
     boolean secondCommitted = expected.equals("committed");
     assertEquals(secondCommitted ? 3 : 2, get(key).path("version").asLong());
     assertEquals(secondCommitted ? "second" : "first", marker(key, get(key).path("value")));
-    assertEquals(0, eventCount());
+    assertEquals(key.equals("workspace") ? (secondCommitted ? 2 : 1) : 0, eventCount());
   }
 
   @Test

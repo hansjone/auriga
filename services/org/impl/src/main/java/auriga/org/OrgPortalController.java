@@ -3,6 +3,7 @@ package auriga.org;
 import auriga.common.security.AuthenticatedOnly;
 import auriga.common.security.PublicEndpoint;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -34,8 +35,9 @@ public class OrgPortalController {
 
   @GetMapping("/tenant")
   @AuthenticatedOnly
-  public ObjectNode tenant() {
-    return org.tenantJson(org.getTenant());
+  public ResponseEntity<ObjectNode> tenant() {
+    ObjectNode tenant = org.tenantJson(org.getTenant());
+    return ResponseEntity.ok().eTag(OrgService.tenantEtag(tenant)).body(tenant);
   }
 
   @GetMapping("/invitations/preview/{code}")

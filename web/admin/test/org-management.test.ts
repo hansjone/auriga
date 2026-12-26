@@ -305,6 +305,27 @@ async function createInvitation() {
 }
 
 describe('invitation management', () => {
+  it.each([true, false])(
+    'links to redemptions only for exact audit readers (%s)',
+    async (allowed) => {
+      permissions.push(allowed ? 'audit.events.read' : 'audit.*');
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [
+          { path: '/invitations', component: InvitationsView },
+          { path: '/audit', component: { template: '<div />' } },
+        ],
+      });
+      await router.push('/invitations');
+      wrapper = mount(InvitationsView, {
+        global: { plugins: [router, createAurigaI18n('zh-CN'), ElementPlus] },
+      });
+      await flushPromises();
+      expect(
+        wrapper.find('a[href="/audit?action=org.invitation.redeem"]').exists(),
+      ).toBe(allowed);
+    },
+  );
   it('opens the active invitations filter from the dashboard', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
@@ -860,7 +881,9 @@ describe('group management', () => {
     await render(GroupsView);
     await click('详情');
     await click('修改分组');
-    const parentSelect = wrapper!.findComponent({ name: 'ElSelect' });
+    const parentSelect = wrapper!
+      .findAllComponents({ name: 'ElSelect' })
+      .find((item) => item.props('ariaLabel') === '父组')!;
     expect(
       parentSelect
         .findAllComponents({ name: 'ElOption' })
@@ -875,16 +898,24 @@ describe('group management', () => {
     );
     expect(wrapper!.text()).toContain('Engineering B');
   });
-  it('does not offer clearing an existing parent unsupported by the backend', async () => {
+  it('clears a parent with explicit null in the merge patch', async () => {
     groups[0].parentId = parentId;
     await render(GroupsView);
     await click('详情');
     await click('修改分组');
-    expect(wrapper!.text()).toContain('不支持清除已有父组');
+    expect(wrapper!.text()).toContain('解除父组');
     const options = wrapper!
-      .findComponent({ name: 'ElSelect' })
+      .findAllComponents({ name: 'ElSelect' })
+      .find((item) => item.props('ariaLabel') === '父组')!
       .findAllComponents({ name: 'ElOption' });
-    expect(options.map((item) => item.props('value'))).not.toContain('');
+    expect(options.map((item) => item.props('value'))).toContain('');
+    await choose('父组', '');
+    await wrapper!.findAll('form').at(-1)!.trigger('submit');
+    await flushPromises();
+    await confirm();
+    expect(JSON.parse(String(writes()[0].init.body))).toMatchObject({
+      parentId: null,
+    });
   });
   it('reports group-not-empty and keeps the group after deletion is rejected', async () => {
     fail = {

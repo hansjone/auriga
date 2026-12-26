@@ -16,6 +16,7 @@ import {
   validWorkspaceDraft,
 } from '../src/admin/settingsForm';
 
+const teamTag = '"' + 'a'.repeat(64) + '"';
 const teamPath = '/api/org/v1/tenant';
 const policyPath = '/api/org/v1/admin/policies/workspace';
 const timestamp = '2026-10-24T00:00:00Z';
@@ -74,7 +75,7 @@ beforeEach(() => {
       if (custom) return custom;
       if (path === '/api/org/v1/me')
         return json({ permissions, tenant, member: {} });
-      if (path === teamPath) return json(tenant);
+      if (path === teamPath) return json(tenant, 200, teamTag);
       if (path === '/api/org/v1/admin/tenant') {
         tenant = { ...tenant, ...JSON.parse(String(init.body)) };
         return json(tenant);
@@ -153,6 +154,34 @@ describe('settings profile and policy', () => {
     ).toBeUndefined();
     expect(calls.some((call) => call.path === policyPath)).toBe(false);
     expect(writes()).toEqual([]);
+  });
+  it('preserves a stale team draft and requires reload before any retry', async () => {
+    await render();
+    await input('team-name', 'My draft');
+    intercept = (path) =>
+      path === '/api/org/v1/admin/tenant'
+        ? Promise.resolve(problem(412, 'org.precondition_failed'))
+        : undefined;
+    await click('save-team');
+    await confirm();
+    expect(new Headers(writes()[0].init.headers).get('If-Match')).toBe(teamTag);
+    expect(wrapper!.get('[data-testid="team-section"]').text()).toContain(
+      '412',
+    );
+    expect(
+      (wrapper!.get('[data-testid="team-name"]').element as HTMLInputElement)
+        .value,
+    ).toBe('My draft');
+    expect(
+      wrapper!.get('[data-testid="save-team"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(
+      wrapper!.get('[data-testid="save-workspace"]').attributes('disabled'),
+    ).toBeUndefined();
+    await click('reload-team');
+    expect(
+      wrapper!.get('[data-testid="save-team"]').attributes('disabled'),
+    ).toBeUndefined();
   });
   it('sends only changed profile keys, merge patch content type and literal empty strings', async () => {
     await render();
@@ -635,7 +664,7 @@ describe('page-owned writes across IP CSRF setup', () => {
               method,
               path: businessPath,
               csrf: bootstrapToken,
-              etag: section === 'workspace' ? '"1"' : undefined,
+              etag: section === 'workspace' ? '"1"' : teamTag,
             },
           ]);
           expect(wrapper!.text()).toContain('已保存服务端配置');

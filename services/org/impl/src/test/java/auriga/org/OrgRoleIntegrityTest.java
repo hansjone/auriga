@@ -349,7 +349,15 @@ class OrgRoleIntegrityTest {
     assertEquals(
         "org.not_found",
         race(
-            () -> svc.deleteGroup(group), () -> create(OrgIds.ROLE_MEMBER, "group", group), false));
+            () ->
+                asActor(
+                    firstOwner,
+                    () -> {
+                      svc.deleteGroup(group);
+                      return null;
+                    }),
+            () -> create(OrgIds.ROLE_MEMBER, "group", group),
+            false));
     assertEquals(0, bindingsFor(group));
     assertEquals(0, businessEventCount());
   }
@@ -360,7 +368,15 @@ class OrgRoleIntegrityTest {
     assertEquals(
         "committed",
         race(
-            () -> create(OrgIds.ROLE_MEMBER, "group", group), () -> svc.deleteGroup(group), false));
+            () -> create(OrgIds.ROLE_MEMBER, "group", group),
+            () ->
+                asActor(
+                    firstOwner,
+                    () -> {
+                      svc.deleteGroup(group);
+                      return null;
+                    }),
+            false));
     assertEquals(0, bindingsFor(group));
   }
 

@@ -6,7 +6,7 @@ export const settingsZh = {
   settingsHosts: '主机映射（只读）',
   settingsCreated: '创建时间',
   settingsTeamScope:
-    '仅修改本团队显示名和语言。空字符串会原样保存；无版本校验，多个管理员可能覆盖彼此修改。',
+    '仅修改本团队显示名和语言。空字符串会原样保存。多个管理员同时修改时，保存前会校验版本。',
   settingsWorkspaceScope:
     '仅修改本团队的个人插件设置，未指定时采用平台默认值。保存策略不会自动安装资源。',
   settingsMissing: '尚无 workspace 策略；本页不创建缺失策略。',
@@ -34,7 +34,7 @@ export const settingsEn = {
   settingsHosts: 'Hosts (read only)',
   settingsCreated: 'Created at',
   settingsTeamScope:
-    'Changes only this team’s display name and locale. Empty strings are stored as supplied. There is no version check; administrators may overwrite each other’s changes.',
+    'Changes only this team’s display name and locale. Empty strings are stored as supplied. Saving checks the original version to prevent concurrent overwrites.',
   settingsWorkspaceScope:
     'Sets the personal plugin policy for this team. An omitted setting uses the platform default. Saving the policy does not install any resources.',
   settingsMissing:
