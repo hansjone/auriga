@@ -932,50 +932,191 @@ export async function postgresCommand(
   }
 }
 
+export const DEFAULT_SMOKE_TIMEOUT_MS = 120_000;
+export const DEFAULT_WINDOWS_SMOKE_TIMEOUT_MS = 300_000;
+const MIN_SMOKE_TIMEOUT_MS = 1_000;
+const MAX_SMOKE_TIMEOUT_MS = 1_800_000;
+
+/**
+ * Resolve the startup smoke timeout in milliseconds.
+ * Windows defaults to 300s because first-run AV/EDR scanning of freshly extracted
+ * Node/JS files can exceed 120s; non-Windows keeps 120s. `AURIGA_SMOKE_TIMEOUT_MS`
+ * (1000..1800000) or an explicit positive `timeoutMs` option overrides the default.
+ */
+export function resolveSmokeTimeoutMs({
+  timeoutMs,
+  env = process.env,
+  platform = process.platform,
+} = {}) {
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    return Math.round(timeoutMs);
+  }
+  const raw =
+    typeof env?.AURIGA_SMOKE_TIMEOUT_MS === 'string'
+      ? env.AURIGA_SMOKE_TIMEOUT_MS.trim()
+      : '';
+  if (/^\d+$/.test(raw)) {
+    const parsed = Number.parseInt(raw, 10);
+    if (parsed >= MIN_SMOKE_TIMEOUT_MS && parsed <= MAX_SMOKE_TIMEOUT_MS) {
+      return parsed;
+    }
+  }
+  return platform === 'win32'
+    ? DEFAULT_WINDOWS_SMOKE_TIMEOUT_MS
+    : DEFAULT_SMOKE_TIMEOUT_MS;
+}
+
+function formatSmokeSeconds(ms) {
+  return `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1)}s`;
+}
+
+function formatSmokeMeta({
+  status,
+  signal,
+  errorCode,
+  execMs,
+  cleanupMs,
+  timeoutMs,
+  cleanupErrorCode,
+}) {
+  const parts = [`exit ${status}`];
+  if (signal) parts.push(`signal ${signal}`);
+  if (errorCode) parts.push(`error ${errorCode}`);
+  parts.push(`exec ${execMs}ms/${timeoutMs}ms`);
+  if (cleanupMs > 0 || cleanupErrorCode) {
+    parts.push(
+      `cleanup ${cleanupMs}ms${cleanupErrorCode ? ` (${cleanupErrorCode})` : ''}`,
+    );
+  }
+  return parts.join(', ');
+}
+
 /** Default smoke check: the upstream CLI must load the profile with the plugin row. */
-export function defaultSmoke(dir, dataHome) {
+export function defaultSmoke(
+  dir,
+  dataHome,
+  {
+    timeoutMs: requestedTimeoutMs,
+    onSmoke,
+    env = process.env,
+    platform = process.platform,
+    spawn = spawnSync,
+    now = () => performance.now(),
+    rm = rmWithRetry,
+  } = {},
+) {
   ensureDataHomeWritable(dataHome);
   const isolated = existsSync(join(dir, 'manifest.json')) && scopedCore(dir);
+  const timeoutMs = resolveSmokeTimeoutMs({
+    timeoutMs: requestedTimeoutMs,
+    env,
+    platform,
+  });
   // Setup can be elevated. Only the release composition may execute in smoke.
   const smokeHome = isolated
     ? mkdtempSync(join(tmpdir(), 'auriga-core-smoke-'))
     : null;
   let result;
+  let execMs = 0;
+  let cleanupMs = 0;
+  let cleanupErrorCode = null;
+  const execStart = now();
   try {
-    result = spawnSync(
+    result = spawn(
       nodeBin(dir),
       isolated
         ? dshArgs(dir, [], 'check')
         : [dshBin(dir), '--profile', PROFILE, '--dump-config'],
       {
-        env: launchEnv(dir, smokeHome ?? dataHome, process.env, {
+        env: launchEnv(dir, smokeHome ?? dataHome, env, {
           prepareUserPython: !isolated,
         }),
         ...(smokeHome ? { cwd: smokeHome } : {}),
         encoding: 'utf8',
-        timeout: 120000,
+        timeout: timeoutMs,
       },
     );
   } finally {
-    if (smokeHome) rmWithRetry(smokeHome, { recursive: true, force: true });
+    execMs = Math.max(0, Math.round(now() - execStart));
+    if (smokeHome) {
+      const cleanupStart = now();
+      try {
+        rm(smokeHome, { recursive: true, force: true });
+      } catch (cleanupError) {
+        cleanupErrorCode = cleanupError?.code ?? 'CLEANUP_ERROR';
+      } finally {
+        cleanupMs = Math.max(0, Math.round(now() - cleanupStart));
+      }
+    }
   }
-  if (result.status !== 0) {
-    const tail = (result.stderr || result.stdout || '')
-      .replace(/token=[A-Za-z0-9_-]+/g, 'token=REDACTED')
-      .slice(-600);
-    const epermHint = /\b(?:EPERM|EACCES)\b/.test(tail)
-      ? '（文件写入被拒绝：请先完全退出旧版客户端，或将安装目录与用户数据目录加入杀软/安全软件白名单后重试）'
-      : '';
+  const status = result?.status ?? null;
+  const signal = result?.signal ?? null;
+  const errorCode = result?.error?.code ?? null;
+  const tail = (result?.stderr || result?.stdout || '')
+    .replace(/token=[A-Za-z0-9_-]+/g, 'token=REDACTED')
+    .slice(-600);
+  const emitDiagnostic = (outcome) => {
+    const detail = {
+      outcome,
+      isolated,
+      status,
+      ...(signal ? { signal } : {}),
+      ...(errorCode ? { errorCode } : {}),
+      execMs,
+      cleanupMs,
+      timeoutMs,
+      ...(cleanupErrorCode ? { cleanupErrorCode } : {}),
+    };
+    try {
+      onSmoke?.(detail);
+    } catch {
+      // Logging must not fail a completed smoke check or mask the original error.
+    }
+    return detail;
+  };
+  if (status !== 0 || result?.error) {
+    let outcome;
+    let hint;
+    if (errorCode === 'ETIMEDOUT') {
+      outcome = 'timeout';
+      hint = `启动自检超时（${formatSmokeSeconds(execMs)}/${formatSmokeSeconds(timeoutMs)}）：可能是磁盘较慢或杀软/终端安全软件正在扫描新文件，请将安装目录与用户数据目录加入白名单后重试，或设置 AURIGA_SMOKE_TIMEOUT_MS 调大超时`;
+    } else if (errorCode === 'EPERM' || errorCode === 'EACCES') {
+      outcome = 'spawn_denied';
+      hint = `启动自检被系统或安全软件拒绝（${errorCode}）：请先完全退出旧版客户端，检查目录权限，或将安装目录与用户数据目录加入杀软/安全软件白名单后重试`;
+    } else if (result?.error) {
+      outcome = 'spawn_error';
+      hint = `无法启动内置运行环境（${errorCode ?? result.error.message}）：请检查安装包是否完整或文件是否被安全软件隔离`;
+    } else if (status === null && signal) {
+      outcome = 'signal';
+      hint = `启动自检进程被外部信号终止（${signal}）：可能被杀软、终端安全策略或系统资源限制中止`;
+    } else if (/\b(?:EPERM|EACCES)\b/.test(tail)) {
+      outcome = 'permission_denied';
+      hint =
+        '文件写入被拒绝：请先完全退出旧版客户端，或将安装目录与用户数据目录加入杀软/安全软件白名单后重试';
+    } else {
+      outcome = 'exit_error';
+      hint = `启动自检进程异常退出（exit ${status}）`;
+    }
+    const smokeDetail = emitDiagnostic(outcome);
+    const meta = formatSmokeMeta(smokeDetail);
     throw Object.assign(
-      new Error(`smoke failed (exit ${result.status})${epermHint}: ${tail}`),
-      { code: 'desktop.smoke_failed' },
+      new Error(`smoke failed (${meta})（${hint}）${tail ? `: ${tail}` : ''}`),
+      { code: 'desktop.smoke_failed', smokeDetail },
     );
   }
-  if (!(isolated ? /^auriga-core-active$/m : /auriga-dsh/).test(result.stdout))
+  const expectedMarker = isolated ? /^auriga-core-active$/m : /auriga-dsh/;
+  if (!expectedMarker.test(result.stdout || '')) {
+    const smokeDetail = emitDiagnostic('marker_missing');
+    const meta = formatSmokeMeta(smokeDetail);
+    const hint = `核心组件加载失败（未检测到启动标记 ${isolated ? 'auriga-core-active' : 'auriga-dsh'}）`;
     throw Object.assign(
-      new Error('smoke failed: auriga-dsh startup marker missing'),
-      { code: 'desktop.smoke_failed' },
+      new Error(
+        `smoke failed (${meta})（${hint}）: auriga-dsh startup marker missing${tail ? ` | ${tail}` : ''}`,
+      ),
+      { code: 'desktop.smoke_failed', smokeDetail },
     );
+  }
+  emitDiagnostic('succeeded');
 }
 
 /** Inspect the installed release independently of the user's plugin profile. */
@@ -1785,6 +1926,7 @@ function installStopped({
   fault = noFault,
   progress = () => {},
   onRename,
+  onSmoke,
   cancelled = () => false,
   beginCommit = () => {},
   movePayload = false,
@@ -2035,7 +2177,9 @@ function installStopped({
         checkpoint();
         if (!(skipPreverifiedSmoke && smoke === defaultSmoke && isolated)) {
           progress('smoke', 0);
-          smoke(target, dataHome);
+          if (smoke === defaultSmoke)
+            defaultSmoke(target, dataHome, { onSmoke });
+          else smoke(target, dataHome);
           checkpoint();
         }
         beginCommit();
@@ -2077,7 +2221,12 @@ export function rollback(options) {
   }
 }
 
-function rollbackStopped({ root, smoke = defaultSmoke, fault = noFault }) {
+function rollbackStopped({
+  root,
+  smoke = defaultSmoke,
+  onSmoke,
+  fault = noFault,
+}) {
   root = resolve(root);
   assertOwned(root);
   recover(root);
@@ -2119,7 +2268,9 @@ function rollbackStopped({ root, smoke = defaultSmoke, fault = noFault }) {
     fault,
     apply() {
       seedProfile(state.dataHome, { target: dir, isolated });
-      smoke(dir, state.dataHome);
+      if (smoke === defaultSmoke)
+        defaultSmoke(dir, state.dataHome, { onSmoke });
+      else smoke(dir, state.dataHome);
     },
   });
   return { current: state.previous };

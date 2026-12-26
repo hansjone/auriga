@@ -330,6 +330,10 @@ function logVersionRename(root) {
   return (detail) => logUpdate(root, { phase: 'version-rename', ...detail });
 }
 
+function logSmoke(root) {
+  return (detail) => logUpdate(root, { phase: 'smoke', ...detail });
+}
+
 function readPendingInfo(root) {
   const queued = join(root, 'desktop-pending');
   if (!existsSync(queued)) return null;
@@ -1305,7 +1309,11 @@ export function createUpdater({
               join(tmpdir(), 'auriga-prestage-smoke-'),
             );
             try {
-              (smoke ?? defaultSmoke)(stagedTarget, smokeHome);
+              if (smoke) smoke(stagedTarget, smokeHome);
+              else
+                defaultSmoke(stagedTarget, smokeHome, {
+                  onSmoke: logSmoke(root),
+                });
               smokeVerified = true;
             } finally {
               rmSync(smokeHome, RM_DIR_RETRY);
@@ -1411,6 +1419,7 @@ export function createUpdater({
           smoke,
           transfer: unlock,
           onRename: logVersionRename(root),
+          onSmoke: logSmoke(root),
           progress: (stage) => {
             installStage = stage;
             if (stage === 'wait-files') progress('installing', { stage });
@@ -1874,6 +1883,7 @@ async function applyPendingLocked(
               preverifiedManifest: fastManifest,
               prestaged: true,
               onRename: logVersionRename(root),
+              onSmoke: logSmoke(root),
               skipPreverifiedSmoke:
                 prepared.smokeVerified === true && smoke === undefined,
               progress: (step) => note(step),
@@ -2000,6 +2010,7 @@ async function applyPendingLocked(
           archiveVerified: useRealExtract,
           preverifiedManifest: useRealExtract ? manifest : null,
           onRename: logVersionRename(root),
+          onSmoke: logSmoke(root),
           progress: (step) => note(step),
         });
       });
