@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AdminPageSummary from '../admin/ui/AdminPageSummary.vue';
-import { onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { routeLocationKey } from 'vue-router';
+import { inject, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from '../admin/api';
 import {
@@ -168,7 +169,30 @@ function previous() {
   const cursor = history.value.pop();
   void query(cursor, true);
 }
-onMounted(() => void query());
+const route = inject(routeLocationKey, null);
+function applyLink() {
+  clear();
+  const { action = '', q = '' } = route?.query ?? {};
+  Object.assign(filters, {
+    from: '',
+    to: '',
+    actor: '',
+    result: '',
+    action: '',
+    q: '',
+  });
+  const valid = (v: unknown): v is string =>
+    typeof v === 'string' && /^[a-zA-Z0-9_.:@-]{0,200}$/.test(v);
+  if (!valid(action) || !valid(q)) {
+    error.value = t('invalid');
+    return;
+  }
+  filters.action = action;
+  filters.q = q;
+  void query();
+}
+watch(() => route?.query, applyLink);
+onMounted(applyLink);
 </script>
 <template>
   <section class="audit-page">
