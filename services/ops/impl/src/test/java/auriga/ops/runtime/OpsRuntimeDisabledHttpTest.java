@@ -15,6 +15,8 @@ import org.springframework.context.annotation.*;
 import org.springframework.core.annotation.Order;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
+import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.annotation.DirtiesContext;
@@ -52,7 +54,10 @@ class OpsRuntimeDisabledHttpTest {
     @Bean
     @Order(100)
     SecurityFilterChain fallback(HttpSecurity http) throws Exception {
-      return http.authorizeHttpRequests(a -> a.anyRequest().denyAll()).build();
+      return http.authorizeHttpRequests(a -> a.anyRequest().denyAll())
+          .csrf(AbstractHttpConfigurer::disable)
+          .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+          .build();
     }
   }
 
@@ -61,6 +66,8 @@ class OpsRuntimeDisabledHttpTest {
         HttpRequest.newBuilder(
             URI.create("http://127.0.0.1:" + port + "/api/workspace/v1/admin/ops/" + path));
     if (token != null) builder.header("Authorization", "Bearer " + token);
+    if (path.endsWith("/download"))
+      builder.header("Content-Type", "application/x-www-form-urlencoded");
     builder.method(method, HttpRequest.BodyPublishers.noBody());
     try (var client = HttpClient.newHttpClient()) {
       return client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
@@ -73,6 +80,12 @@ class OpsRuntimeDisabledHttpTest {
     for (var path : List.of("inventory", "backups")) {
       var response = request("GET", path, "admin");
       assertEquals(503, response.statusCode());
+      assertTrue(
+          response
+              .headers()
+              .firstValue("content-type")
+              .orElseThrow()
+              .startsWith("application/problem+json"));
       var problem = mapper.readTree(response.body());
       assertEquals("common.unavailable", problem.path("code").asString());
       assertEquals("ops.runtime_disabled", problem.at("/params/reason").asString());
@@ -115,6 +128,10 @@ class OpsRuntimeDisabledHttpTest {
     assertTrue(context.getBeansOfType(auriga.ops.backup.OpsBackupService.class).isEmpty());
     assertEquals(403, request("POST", "backups", "admin").statusCode());
     assertEquals(403, request("PUT", "backups/plan", "admin").statusCode());
+    var item = "backups/01900000-0000-7000-8000-000000000001";
+    assertEquals(403, request("POST", item + "/tickets", "admin").statusCode());
+    assertEquals(403, request("POST", item + "/download", "admin").statusCode());
+    assertEquals(403, request("DELETE", item, "admin").statusCode());
     assertEquals(403, request("GET", "backups/other", "admin").statusCode());
     assertEquals(403, request("GET", "inventory/other", "admin").statusCode());
   }
