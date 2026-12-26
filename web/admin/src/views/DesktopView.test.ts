@@ -268,6 +268,7 @@ it('中断后按实际字节续传并保留已读摘要，重新检查同一份�
   const bytes = new Uint8Array(4 * 1024 * 1024 + 80).fill(4);
   const offset = bytes.length - 12;
   bytes[offset - 1] = 5;
+  let resume!: (response: Response) => void;
   const release = {
     ...body,
     sizeBytes: bytes.length,
@@ -278,7 +279,11 @@ it('中断后按实际字节续传并保留已读摘要，重新检查同一份�
     .fn()
     .mockResolvedValueOnce(Response.json(release))
     .mockResolvedValueOnce(interruptedDownload(bytes.subarray(0, offset)))
-    .mockResolvedValueOnce(Response.json(release))
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        resume = resolve;
+      }),
+    )
     .mockResolvedValueOnce(
       new Response(bytes.slice(offset), {
         status: 206,
@@ -293,6 +298,11 @@ it('中断后按实际字节续传并保留已读摘要，重新检查同一份�
   const wrapper = view();
   await flushPromises();
   await wrapper.get(checkPackage).trigger('click');
+  await flushPromises();
+  expect(wrapper.text()).toContain('已核验 99%');
+  expect(wrapper.text()).not.toContain('已核验 100%');
+  expect(wrapper.find('a[download]').exists()).toBe(false);
+  resume(Response.json(release));
   await flushPromises();
   expect(wrapper.text()).toContain('清单、大小和 SHA-256 一致');
   expect(wrapper.get('a[download]').attributes('href')).toBe(
@@ -835,6 +845,35 @@ it.each(['zh-CN', 'en'] as const)(
     await flushPromises();
     expect(api.request).toHaveBeenCalledTimes(2);
     release(body);
+    await flushPromises();
+    expect(wrapper.find(selector).exists()).toBe(false);
+    wrapper.unmount();
+  },
+);
+
+it.each(['zh-CN', 'en'] as const)(
+  '发布回执不明时显示台账回查状态，保持阻止重发 · %s',
+  async (locale) => {
+    const wrapper = view(locale);
+    await flushPromises();
+    await select(wrapper);
+    api.request.mockRejectedValueOnce(denied('common.unavailable', 503));
+    let finish!: (result: typeof ledger) => void;
+    api.get.mockReturnValueOnce(
+      new Promise<typeof ledger>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await confirm(wrapper);
+    const selector = '[data-test="publish-progress"]';
+    const progress = wrapper.get(selector).text();
+    expect(progress).toContain(
+      locale === 'en' ? 'Checking the release ledger' : '正在回查发行台账',
+    );
+    expect(progress).not.toContain(locale === 'en' ? 'Uploading' : '正在上传');
+    await wrapper.find('form').trigger('submit');
+    expect(api.request).toHaveBeenCalledTimes(2);
+    finish(ledger);
     await flushPromises();
     expect(wrapper.find(selector).exists()).toBe(false);
     wrapper.unmount();

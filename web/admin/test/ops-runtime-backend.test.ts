@@ -7,6 +7,7 @@ import { ApiError } from '@auriga/shared';
 import { opsRuntimeApi } from '../src/admin/opsRuntimeApi';
 import { staleReport } from '../src/admin/useOpsRuntime';
 import BackupsView from '../src/views/ops/BackupsView.vue';
+import AboutView from '../src/views/AboutView.vue';
 import ServiceStatusView from '../src/views/ops/ServiceStatusView.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
 vi.mock('../src/admin/api', () => ({
@@ -37,10 +38,10 @@ const backupStatus = {
   ],
   worker: { reportedAt: new Date().toISOString() },
 };
-function render(view: typeof BackupsView) {
+function render(view: typeof BackupsView, locale = 'zh-CN') {
   const w = mount(view, {
     global: {
-      plugins: [ElementPlus, createI18n({ legacy: false, locale: 'zh-CN' })],
+      plugins: [ElementPlus, createI18n({ legacy: false, locale })],
     },
   });
   wrappers.push(w);
@@ -78,9 +79,68 @@ beforeEach(() => {
 });
 afterEach(() => {
   wrappers.splice(0).forEach((w) => w.unmount());
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
 describe('runtime backend workflows', () => {
+  const disabled = new ApiError({
+    status: 503,
+    title: 'Do not expose the server message',
+    code: 'common.unavailable',
+    params: { reason: 'ops.runtime_disabled' },
+  });
+  it.each(['zh-CN', 'en'])(
+    '三页区分功能未启用与暂时故障，刷新后可恢复 · %s',
+    async (locale) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
+      vi.mocked(opsRuntimeApi.inventory)
+        .mockRejectedValueOnce(disabled)
+        .mockRejectedValueOnce(disabled);
+      vi.mocked(opsRuntimeApi.backups).mockRejectedValueOnce(disabled);
+      const service = render(ServiceStatusView, locale);
+      const backup = render(BackupsView, locale);
+      const about = render(AboutView, locale);
+      await flushPromises();
+      const text = locale === 'en' ? 'not enabled' : '尚未启用';
+      for (const wrapper of [service, backup, about]) {
+        expect(wrapper.text()).toContain(text);
+        expect(wrapper.text()).not.toContain('common.unavailable');
+        expect(wrapper.text()).not.toContain(disabled.message);
+      }
+      expect(backup.find('[data-testid="trigger-backup"]').exists()).toBe(
+        false,
+      );
+      expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
+      await service.get('button').trigger('click');
+      await flushPromises();
+      expect(service.text()).not.toContain(text);
+      expect(service.text()).toContain('platform');
+    },
+  );
+  it.each([
+    [403, 'common.forbidden', 'ops.runtime_disabled', '没有此操作所需权限'],
+    [503, 'common.unavailable', undefined, '服务暂时不可用'],
+    [503, 'other.code', 'ops.runtime_disabled', '服务暂时不可用'],
+  ] as const)(
+    '不误判其他响应 · %s %s',
+    async (status, code, reason, expected) => {
+      vi.mocked(opsRuntimeApi.backups).mockRejectedValueOnce(
+        new ApiError({ status, code, title: code, params: { reason } }),
+      );
+      const view = render(BackupsView);
+      await flushPromises();
+      expect(view.text()).toContain(expected);
+      expect(view.text()).not.toContain('尚未启用');
+    },
+  );
+  it('成员资格检查失败不会被误报为站点未启用', async () => {
+    vi.mocked(adminApi.membership).mockRejectedValueOnce(disabled);
+    const view = render(ServiceStatusView);
+    await flushPromises();
+    expect(view.text()).toContain('服务暂时不可用');
+    expect(opsRuntimeApi.inventory).not.toHaveBeenCalled();
+  });
+
   it('distinguishes a site without reporting, missing inventory and a failed refresh', async () => {
     vi.mocked(opsRuntimeApi.inventory)
       .mockRejectedValueOnce(
