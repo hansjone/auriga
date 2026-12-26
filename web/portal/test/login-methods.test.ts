@@ -39,6 +39,7 @@ async function setup(
   items = providers,
   deviceContinuation = false,
   path = '/login?returnTo=%2Faccount%2Fsecurity&invitation=synthetic',
+  callbackPath = '/',
 ) {
   const calls: {
     path: string;
@@ -106,15 +107,12 @@ async function setup(
       });
     if (path.includes('/challenges/'))
       return json({ id: path.split('/').at(-1), state: 'waiting' });
-    if (path.endsWith('/transactions/12345678-1234-4321-abcd-0123456789ab'))
-      return json(
-        transaction(
-          'company',
-          '/',
-          '12345678-1234-4321-abcd-0123456789ab',
-          true,
-        ),
-      );
+    if (path.endsWith('/transactions/12345678-1234-4321-abcd-0123456789ab')) {
+      const id = '12345678-1234-4321-abcd-0123456789ab';
+      const tx = transaction('company', callbackPath, id, true);
+      txs.set(id, tx);
+      return json(tx);
+    }
     if (path.endsWith('/transactions')) {
       const tx = transaction(
         String(body.providerId),
@@ -144,6 +142,8 @@ async function setup(
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
+      { path: '/', component: { template: '<div/>' } },
+      { path: '/device/:userCode', component: { template: '<div/>' } },
       { path: '/login', component: LoginView },
       {
         path: '/account/security',
@@ -344,4 +344,25 @@ it('企业回调恢复第二步，不创建新的默认账号事务', async () =
   expect(
     view!.get('[data-provider-id=company]').attributes('aria-pressed'),
   ).toBe('true');
+});
+
+it.each([
+  ['/account/security', '/account/security'],
+  ['/device/BCDF-GHJK?mode=manual', '/device/BCDF-GHJK?mode=manual'],
+  ['/device/BCDFGHJK', '/device/BCDFGHJK'],
+  ['//example.invalid', '/'],
+  ['/device/../account', '/'],
+  ['/device/BCDFGHJK?aurigaStepUp=bad', '/'],
+  ['/account/security%2f..', '/'],
+])('回调提交动态码后仅恢复安全的登录目标 %s', async (target, expected) => {
+  const { router } = await setup(
+    [...providers, provider('company', 'oidc')],
+    false,
+    '/login?tx=12345678-1234-4321-abcd-0123456789ab&returnTo=/account/security',
+    target,
+  );
+  await view!.get('input[name=code]').setValue('123456');
+  await view!.get('form').trigger('submit');
+  await flushPromises();
+  expect(router.currentRoute.value.fullPath).toBe(expected);
 });

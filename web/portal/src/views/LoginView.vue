@@ -252,9 +252,21 @@ function destination() {
   const path = loginReturnTo(route.query.returnTo);
   return path?.split(/[?#]/, 1)[0] === '/account/security' ? path : '/';
 }
-function finishLogin() {
+function callbackDestination(redirectTo: unknown) {
+  const path = loginReturnTo(redirectTo);
+  if (!path) return '/';
+  if (path.split(/[?#]/, 1)[0] === '/account/security') return path;
+  return /^\/device\/[BCDFGHJKLMNPQRSTVWXZ]{4}-?[BCDFGHJKLMNPQRSTVWXZ]{4}(?:\?mode=manual)?$/i.test(
+    path,
+  )
+    ? path
+    : '/';
+}
+function finishLogin(redirectTo?: string) {
   if (!alive) return;
   if (props.deviceContinuation) emit('signedIn');
+  else if (tx.value && route.query.tx === tx.value.id)
+    void router.replace(callbackDestination(redirectTo));
   else void router.replace(destination());
 }
 const step = (): ClientStep | null =>

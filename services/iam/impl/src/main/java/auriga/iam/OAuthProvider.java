@@ -601,6 +601,10 @@ public final class OAuthProvider {
   }
 
   public ObjectNode deviceAuthorization(Map<String, String> input) {
+    return deviceAuthorization(input, "");
+  }
+
+  ObjectNode deviceAuthorization(Map<String, String> input, String clientIp) {
     OAuthClient c = client(input.get("client_id"));
     IamError.require(
         authenticated(c, input.get("client_secret"))
@@ -636,6 +640,8 @@ public final class OAuthProvider {
                   c.id(),
                   "userCode",
                   user,
+                  "requestIp",
+                  clientIp,
                   "scope",
                   scope,
                   "status",
@@ -667,22 +673,41 @@ public final class OAuthProvider {
         });
   }
 
+  private ObjectNode pendingDevice(String userCode) {
+    IamError.require(
+        userCode.matches("[BCDFGHJKLMNPQRSTVWXZ]{4}-?[BCDFGHJKLMNPQRSTVWXZ]{4}"), "not_found", 404);
+    var grants = store.pendingDeviceCode(userCode.replace("-", ""), clock.instant());
+    IamError.require(grants.size() == 1, "not_found", 404);
+    return grants.getFirst();
+  }
+
+  ObjectNode deviceRequest(String userCode, String sessionId) {
+    store.limit("device-preview:" + sessionId, clock.instant(), 30);
+    return store.tx(
+        () -> {
+          var session = sessions.activeById(sessionId);
+          IamError.require(
+              session != null && "portal".equals(session.path("audience").asString()),
+              "unauthenticated",
+              401);
+          var grant = pendingDevice(userCode);
+          var client = grant.path("clientId").asString();
+          return Json.object(
+              "userCode", grant.path("userCode"),
+              "clientId", client,
+              "clientName", Json.object("en", client, "zh-CN", client),
+              "scopes", StandardDevices.scopes(grant.path("scope").asString("")),
+              "device", Json.object("ip", grant.path("requestIp").asString("—")),
+              "expiresAt", grant.path("expiresAt"));
+        });
+  }
+
   public void decideDevice(String userCode, String sessionId, boolean approved) {
     store.limit("device-user-code", clock.instant(), 30);
     store.tx(
         () -> {
-          store.lock("device:" + userCode);
-          ObjectNode grant =
-              store.all("oauth_grant").stream()
-                  .filter(
-                      g ->
-                          !g.path("authorizationMode").asString().equals("native_tx")
-                              && g.path("userCode")
-                                  .asString("")
-                                  .replace("-", "")
-                                  .equals(userCode.replace("-", "")))
-                  .findFirst()
-                  .orElseThrow(() -> IamError.error("not_found", 404));
+          store.lock("device:" + userCode.replace("-", ""));
+          ObjectNode grant = pendingDevice(userCode);
           ObjectNode session = sessions.activeById(sessionId);
           IamError.require(session != null, "unauthenticated", 401);
           grant = store.byId("oauth_grant", grant.path("id").asString(), true);

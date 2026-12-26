@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import auriga.common.audit.*;
 import auriga.common.context.TenantContext;
+import auriga.common.error.AurigaException;
 import auriga.common.events.*;
 import auriga.common.persistence.UuidV7;
 import auriga.contracts.iam.v1.*;
@@ -894,13 +895,39 @@ class IamFlowTest {
 
   @Test
   void devicePollingApprovalAndPermissionCeiling() throws Exception {
+    when(store.pendingDeviceCode(anyString(), any()))
+        .thenAnswer(
+            i ->
+                store.all("oauth_grant").stream()
+                    .filter(
+                        g ->
+                            g.path("userCode")
+                                    .asString("")
+                                    .replace("-", "")
+                                    .equals(i.getArgument(0))
+                                && "pending".equals(g.path("status").asString()))
+                    .toList());
     var session = complete("portal").session();
     ObjectNode device =
         TenantContext.call(
             tenant,
             () ->
                 oauth.deviceAuthorization(
-                    Map.of("client_id", "example-client", "scope", "auriga.connect")));
+                    Map.of("client_id", "example-client", "scope", "auriga.connect"),
+                    "192.0.2.42"));
+    var user = device.path("user_code").asString();
+    var sid = session.session().path("sessionId").asString();
+    TenantContext.run(
+        tenant,
+        () -> {
+          var preview = oauth.deviceRequest(user.replace("-", ""), sid);
+          assertEquals("192.0.2.42", preview.at("/device/ip").asString());
+          assertEquals("example-client", preview.path("clientId").asString());
+          assertEquals("auriga.connect", preview.at("/scopes/0").asString());
+          assertEquals(6, preview.size());
+          assertThrows(AurigaException.class, () -> oauth.deviceRequest(user, "unknown"));
+          assertThrows(AurigaException.class, () -> oauth.deviceRequest("invalid", sid));
+        });
     Map<String, String> poll =
         Map.of(
             "client_id",
@@ -921,6 +948,8 @@ class IamFlowTest {
                 device.path("user_code").asString(),
                 session.session().path("sessionId").asString(),
                 true));
+    TenantContext.run(
+        tenant, () -> assertThrows(AurigaException.class, () -> oauth.deviceRequest(user, sid)));
     clock.advance(11);
     ObjectNode result = TenantContext.call(tenant, () -> oauth.token(poll));
     var jwt = SignedJWT.parse(result.path("access_token").asString());
