@@ -111,6 +111,79 @@ it('服务失败时不给虚假下载按钮', async () => {
   view.unmount();
 });
 
+it.each(['beta', 'missing', 'failure', 'wrong-platform', 'wrong-channel'])(
+  'Windows 正式版与公测版选择：%s',
+  async (scenario) => {
+    const missing = new ApiError({
+      title: 'Missing',
+      status: 404,
+      code: 'common.not_found',
+    });
+    api.get.mockClear();
+    api.get.mockImplementation(async (path: string) => {
+      if (path.includes('linux-x64'))
+        return { ...manifest, platform: 'linux-x64', sequence: 8 };
+      if (scenario === 'failure') throw new Error('offline');
+      if (path.includes('stable') || scenario === 'missing') throw missing;
+      return {
+        ...manifest,
+        sequence: 9,
+        platform: scenario === 'wrong-platform' ? 'linux-x64' : 'win-x64',
+        channel: scenario === 'wrong-channel' ? 'stable' : 'beta',
+      };
+    });
+    const wrapper = mount(DesktopDownload, {
+      global: { plugins: [createAurigaI18n('zh-CN')] },
+    });
+    await flushPromises();
+    const win = wrapper.get('[data-platform="win-x64"]');
+    expect(api.get.mock.calls.some(([path]) => path.includes('beta'))).toBe(
+      scenario !== 'failure',
+    );
+    if (scenario === 'beta') {
+      expect(win.get('a').text()).toContain('Windows 公测版');
+      expect(win.get('a').attributes('href')).toBe(
+        '/api/resource/v1/desktop/packages/9',
+      );
+    } else {
+      expect(win.find('a').exists()).toBe(false);
+      expect(win.text()).toContain(
+        scenario === 'missing' ? '暂无可用版本' : '无法读取版本',
+      );
+    }
+    wrapper.unmount();
+  },
+);
+
+it('Windows 正式版返回 503 时不查询公测，重试后重新判断渠道', async () => {
+  let recovered = false;
+  api.get.mockClear();
+  api.get.mockImplementation(async (path: string) => {
+    if (path.includes('linux-x64'))
+      return { ...manifest, platform: 'linux-x64' };
+    if (path.includes('beta')) return { ...manifest, channel: 'beta' };
+    throw new ApiError({
+      title: 'Unavailable',
+      status: recovered ? 404 : 503,
+      code: recovered ? 'common.not_found' : 'common.unavailable',
+    });
+  });
+  const wrapper = mount(DesktopDownload, {
+    global: { plugins: [createAurigaI18n('zh-CN')] },
+  });
+  await flushPromises();
+  const win = wrapper.get('[data-platform="win-x64"]');
+  expect(win.text()).toContain('无法读取版本');
+  expect(api.get.mock.calls.some(([path]) => path.includes('beta'))).toBe(
+    false,
+  );
+  recovered = true;
+  await win.get('button').trigger('click');
+  await flushPromises();
+  expect(win.get('a').text()).toContain('Windows 公测版');
+  wrapper.unmount();
+});
+
 it('Linux 稳定版空缺时提供明确标注的公测版，Windows 独立下载', async () => {
   const missing = new ApiError({
     title: 'Missing',

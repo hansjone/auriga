@@ -93,6 +93,10 @@ const zh = {
   desktopEmpty: '暂无版本',
   desktopFailed: '操作失败，请检查权限、签名或服务配置',
   desktopPublished: '发行已发布',
+  desktopPublishedVerified:
+    '发布响应异常，已从台账核实该签名版本已发布，无需重复提交。',
+  desktopPublishUnknown:
+    '发布结果尚未确认，请先刷新台账核对版本和序号，避免重复提交。',
   desktopPublishedRefreshFailed:
     '发行已发布，台账刷新失败，请刷新后核对当前版本。',
   desktopWithdrawCompleted: '发行已下架',
@@ -308,6 +312,10 @@ const en = {
   desktopFailed:
     'Operation failed. Check permission, signature or service configuration',
   desktopPublished: 'Release published',
+  desktopPublishedVerified:
+    'The publish response failed, but the ledger confirms this signed release. No need to submit again.',
+  desktopPublishUnknown:
+    'Publication is unconfirmed. Refresh the ledger and check the version and sequence before retrying.',
   desktopPublishedRefreshFailed:
     'Release published. The ledger could not be refreshed. Refresh to check the current version.',
   desktopWithdrawCompleted: 'Release withdrawn',
