@@ -329,10 +329,14 @@ export async function runEdgeWSS(revokeDevice = false) {
     assert.equal(online.closed, false);
     manifest.checks.push(phase);
     phase = 'online-revocation';
-    const target = revokeDevice ? 'device' : 'member';
-    manifest.revocationTarget = target;
-    java.write('revoke-' + target);
-    await java.wait((v) => v.stage === target + '-revoked', phase, 15000);
+    const revocationTarget = revokeDevice ? 'device' : 'member';
+    manifest.revocationTarget = revocationTarget;
+    java.write('revoke-' + revocationTarget);
+    await java.wait(
+      (v) => v.stage === revocationTarget + '-revoked',
+      phase,
+      15000,
+    );
     await waitUntil(
       async () => {
         const s = await status();
