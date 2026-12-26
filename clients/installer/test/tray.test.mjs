@@ -513,6 +513,56 @@ test(
       assert.equal(item.fileVersion, '0.2.7.0');
     }
 
+    // Verify bin\AurigaDesktop.exe rejects unsafe current.txt and safely forwards
+    // special characters (spaces, quotes, shell metacharacters) directly to node.exe
+    // without invoking cmd.exe when no versioned tray exe exists.
+    const launcherRoot = join(base, 'LauncherFallbackRoot');
+    const launcherBin = join(launcherRoot, 'bin');
+    const fallbackVer = join(launcherRoot, 'versions', '0.2.7');
+    const fallbackNodeDir = join(fallbackVer, 'upstream', 'node');
+    const fallbackRuntime = join(fallbackVer, 'auriga', 'runtime');
+    mkdirSync(launcherBin, { recursive: true });
+    mkdirSync(fallbackNodeDir, { recursive: true });
+    mkdirSync(fallbackRuntime, { recursive: true });
+    const installedLauncher = join(launcherBin, 'AurigaDesktop.exe');
+    copyFileSync(launcherExe, installedLauncher);
+    copyFileSync(process.execPath, join(fallbackNodeDir, 'node.exe'));
+    const captureFile = join(base, 'launcher-args.json');
+    writeFileSync(
+      join(fallbackRuntime, 'cli.mjs'),
+      `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify(process.argv.slice(2)));
+`,
+    );
+    writeFileSync(join(launcherRoot, 'current.txt'), '..\\escaped\n');
+    const badVerRes = spawnSync(installedLauncher, [], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+    });
+    assert.notEqual(badVerRes.status, 0);
+    assert.equal(existsSync(captureFile), false);
+
+    writeFileSync(join(launcherRoot, 'current.txt'), '\uFEFF 0.2.7 \r\n');
+    const trickyArgs = [
+      '--url=https://example.test/?a=1&b=2',
+      'hello "quoted" & | ^ %TEMP% world',
+    ];
+    const fallbackRes = spawnSync(installedLauncher, trickyArgs, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15000,
+    });
+    assert.equal(fallbackRes.status, 0, fallbackRes.stderr);
+    await until(() => existsSync(captureFile), 10000);
+    assert.deepEqual(JSON.parse(readFileSync(captureFile, 'utf8')), [
+      'launch',
+      '--root',
+      launcherRoot,
+      '--',
+      ...trickyArgs,
+    ]);
+
     // Verify Desktop.StartupCommand writes direct AurigaDesktop.exe /autostart
     // (never powershell.exe -ExecutionPolicy Bypass -WindowStyle Hidden) while
     // Desktop.OwnsStartup still recognizes legacy auriga-autostart.ps1 entries.

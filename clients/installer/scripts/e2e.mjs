@@ -338,7 +338,11 @@ try {
   );
 
   // 2. shell integration: shortcuts and Apps & features entry (current user)
-  const launcher = join(root, 'bin', 'auriga-desktop.cmd');
+  const exeLauncher = join(root, 'bin', 'AurigaDesktop.exe');
+  const hasExeLauncher = existsSync(exeLauncher);
+  const launcher = hasExeLauncher
+    ? exeLauncher
+    : join(root, 'bin', 'auriga-desktop.cmd');
   checkShortcut(
     'Start menu opens the installed launcher',
     join(startMenu, 'Auriga DSH.lnk'),
@@ -349,12 +353,18 @@ try {
     join(desktop, 'Auriga DSH.lnk'),
     launcher,
   );
-  if (existsSync(trayExecutable(first.id)))
+  if (hasExeLauncher) {
+    check(
+      !existsSync(join(startMenu, '卸载 Auriga DSH.lnk')),
+      'Start menu does not create a standalone uninstall shortcut when .exe launcher is present',
+    );
+  } else if (existsSync(trayExecutable(first.id))) {
     checkShortcut(
       'Start menu opens the installed uninstaller',
       join(startMenu, '卸载 Auriga DSH.lnk'),
       join(root, 'bin', 'uninstall.cmd'),
     );
+  }
   const reg = regQuery();
   check(
     reg.status === 0 &&

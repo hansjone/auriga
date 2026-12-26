@@ -1089,7 +1089,7 @@ sealed class TrayApp : ApplicationContext
         string legacyLauncher = Path.Combine(root, "bin", "auriga-desktop.cmd");
         string desiredLauncher = File.Exists(launcherExe) ? launcherExe : legacyLauncher;
         string cmd = Path.Combine(root, "bin", "uninstall.cmd");
-        string start = null;
+        var appLinks = new List<string>();
         var kept = new List<string>();
         bool shellChanged = false;
         foreach (string link in links)
@@ -1109,7 +1109,7 @@ sealed class TrayApp : ApplicationContext
                 string target = DesktopShortcut.GetTarget(link);
                 if (Desktop.SamePath(target, launcherExe) || Desktop.SamePath(target, legacyLauncher))
                 {
-                    if (start == null) start = link;
+                    appLinks.Add(link);
                     if (!Desktop.SamePath(target, desiredLauncher))
                         DesktopShortcut.Save(link, desiredLauncher, root, Desktop.Brand, ico);
                     else if (File.Exists(ico))
@@ -1118,9 +1118,15 @@ sealed class TrayApp : ApplicationContext
                 }
                 else if (Desktop.SamePath(target, cmd))
                 {
-                    try { File.Delete(link); }
+                    bool deleted = false;
+                    try
+                    {
+                        File.Delete(link);
+                        deleted = !File.Exists(link);
+                    }
                     catch (Exception e) { Log("legacy uninstall shortcut removal failed: " + e.Message); }
-                    shellChanged = true;
+                    if (deleted) shellChanged = true;
+                    else kept.Add(link);
                 }
                 else
                 {
@@ -1133,11 +1139,13 @@ sealed class TrayApp : ApplicationContext
                 kept.Add(link);
             }
         }
-        if (start != null)
+        foreach (string appLink in appLinks)
         {
             try
             {
-                string legacyUninstall = Path.Combine(Path.GetDirectoryName(start), DesktopShortcut.UninstallLabel(Path.GetFileName(start)));
+                string dir = Path.GetDirectoryName(appLink);
+                if (string.IsNullOrEmpty(dir)) continue;
+                string legacyUninstall = Path.Combine(dir, DesktopShortcut.UninstallLabel(Path.GetFileName(appLink)));
                 if (File.Exists(legacyUninstall) && Desktop.SamePath(DesktopShortcut.GetTarget(legacyUninstall), cmd))
                     File.Delete(legacyUninstall);
             }

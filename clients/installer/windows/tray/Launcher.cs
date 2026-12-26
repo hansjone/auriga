@@ -3,6 +3,7 @@
 // icon so Windows shows standard app actions (Pin to taskbar, Run as
 // administrator, Uninstall) and refreshes icons cleanly across upgrades.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -23,8 +24,12 @@ static class Program
                 ? Directory.GetParent(exeDir).FullName
                 : exeDir;
 
-            string trayExe = ResolveTrayExe(root);
-            if (!string.IsNullOrEmpty(trayExe))
+            string ver = ReadCurrentVersion(root);
+            if (string.IsNullOrEmpty(ver)) return 1;
+
+            string versionDir = Path.Combine(root, "versions", ver);
+            string trayExe = Path.Combine(versionDir, "auriga", "tray", "AurigaDesktop.exe");
+            if (File.Exists(trayExe))
             {
                 var info = new ProcessStartInfo
                 {
@@ -33,30 +38,28 @@ static class Program
                     WorkingDirectory = root,
                     UseShellExecute = false
                 };
-                Process.Start(info);
+                using (Process p = Process.Start(info)) { }
                 return 0;
             }
 
-            string cmd = Path.Combine(exeDir, "auriga-desktop.cmd");
-            if (File.Exists(cmd))
+            // Fallback for older versions without a tray executable: invoke bundled node.exe
+            // directly with UseShellExecute=false so user arguments never pass through cmd.exe.
+            string nodeExe = Path.Combine(versionDir, "upstream", "node", "node.exe");
+            string cliScript = Path.Combine(versionDir, "auriga", "runtime", "cli.mjs");
+            if (File.Exists(nodeExe) && File.Exists(cliScript))
             {
-                string comspec = Environment.GetEnvironmentVariable("ComSpec");
-                if (string.IsNullOrEmpty(comspec))
-                    comspec = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-                string forwarded = JoinArgs(args);
-                string cmdArgs = string.IsNullOrEmpty(forwarded)
-                    ? "/c \"\"" + cmd + "\"\""
-                    : "/c \"\"" + cmd + "\" " + forwarded + "\"";
+                var nodeArgs = new List<string> { cliScript, "launch", "--root", root, "--" };
+                if (args != null) nodeArgs.AddRange(args);
                 var info = new ProcessStartInfo
                 {
-                    FileName = comspec,
-                    Arguments = cmdArgs,
+                    FileName = nodeExe,
+                    Arguments = JoinArgs(nodeArgs.ToArray()),
                     WorkingDirectory = root,
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
-                Process.Start(info);
+                using (Process p = Process.Start(info)) { }
                 return 0;
             }
 
@@ -68,17 +71,18 @@ static class Program
         }
     }
 
-    static string ResolveTrayExe(string root)
+    static string ReadCurrentVersion(string root)
     {
         string currentFile = Path.Combine(root, "current.txt");
         if (!File.Exists(currentFile)) return null;
-        string raw = File.ReadAllText(currentFile, Encoding.UTF8);
-        if (string.IsNullOrEmpty(raw)) return null;
-        int nl = raw.IndexOfAny(new[] { '\r', '\n' });
-        string ver = (nl >= 0 ? raw.Substring(0, nl) : raw).Trim().TrimStart('\uFEFF');
-        if (!SafeVersion.IsMatch(ver)) return null;
-        string candidate = Path.Combine(root, "versions", ver, "auriga", "tray", "AurigaDesktop.exe");
-        return File.Exists(candidate) ? candidate : null;
+        string firstLine;
+        using (var reader = new StreamReader(currentFile, Encoding.UTF8, true))
+        {
+            firstLine = reader.ReadLine();
+        }
+        if (string.IsNullOrEmpty(firstLine)) return null;
+        string ver = firstLine.TrimStart('\uFEFF').Trim();
+        return SafeVersion.IsMatch(ver) ? ver : null;
     }
 
     static string JoinArgs(string[] args)

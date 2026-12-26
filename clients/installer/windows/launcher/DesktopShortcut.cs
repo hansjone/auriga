@@ -132,8 +132,10 @@ namespace Auriga.Windows
                 if (hasIcon) link.SetIconLocation(icon, 0);
                 else link.SetIconLocation("", 0);
                 file.Save(path, true);
-                bool changed = !existed || !SamePath(prevTarget, target) ||
-                    (hasIcon && !string.Equals(prevIcon, icon + ",0", StringComparison.OrdinalIgnoreCase));
+                bool iconChanged = hasIcon
+                    ? !string.Equals(prevIcon, icon + ",0", StringComparison.OrdinalIgnoreCase)
+                    : !string.IsNullOrEmpty(prevIcon) && !string.Equals(prevIcon, ",0", StringComparison.OrdinalIgnoreCase);
+                bool changed = !existed || !SamePath(prevTarget, target) || iconChanged;
                 NotifyShellUpdated(path, changed);
             }
             finally { Marshal.FinalReleaseComObject(link); }

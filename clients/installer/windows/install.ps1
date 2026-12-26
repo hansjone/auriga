@@ -166,6 +166,9 @@ try {
         # Remove legacy standalone Start menu uninstall shortcut; Windows exposes Uninstall
         # directly on the .exe Start menu entry via the Uninstall registry registration.
         Remove-Item -LiteralPath $existingLink -Force -ErrorAction SilentlyContinue
+        if ((Test-Path -LiteralPath $existingLink -PathType Leaf) -and ($links -notcontains $existingLink)) {
+          $links += $existingLink
+        }
       }
     }
   }
