@@ -33,6 +33,8 @@ function stubDashboardApis() {
   vi.spyOn(aiUsageApi, 'page').mockResolvedValue({ items: [] });
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     permissions: [
+      'org.members.read',
+      'ai.providers.read',
       'audit.events.read',
       'org.invitations.read',
       'iam.network.manage',
@@ -253,6 +255,10 @@ describe('overview snapshots', () => {
     });
     await flushPromises();
     expect(resourceCatalogApi.reviews).not.toHaveBeenCalled();
+    expect(orgApi.listMembers).not.toHaveBeenCalled();
+    expect(relayApi.providers).not.toHaveBeenCalled();
+    expect(relayApi.pools).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-summary]').exists()).toBe(false);
     expect(orgAdminApi.invitations).not.toHaveBeenCalled();
     expect(wrapper.text()).toContain('待审批安装申请4');
     expect(

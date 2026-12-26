@@ -546,9 +546,6 @@ img.admin-avatar {
 .resource-tabs a:hover {
   color: var(--auriga-text);
 }
-.admin-main:has(.resource-page .resource-tabs) > .admin-subnav {
-  display: none;
-}
 /* Shared page header: title + description + actions (resource-head / page-head). */
 .resource-head,
 .page-head {

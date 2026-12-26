@@ -11,6 +11,8 @@ import {
   runtimeRows,
   type OverviewData,
 } from '../admin/overview/loadOverview';
+import { refreshAccessKey } from '../admin/adminEntry';
+import { adminApi } from '../admin/api';
 import { agentAccessKey, iconPaths } from '../admin/navigation';
 import '../admin/overview/overview.css';
 
@@ -32,6 +34,7 @@ const { t, te, locale } = useI18n({
       updated: '最近更新',
       loading: '读取中…',
       forbidden: '当前账户无此权限',
+      noMetrics: '当前账号没有可查看的概览数据。如需管理权限，请联系管理员。',
       failed: '暂时无法获取数据',
       unauthenticated: '会话已过期',
       partialFail: '部分数据未能刷新，已保留可读取模块',
@@ -95,6 +98,8 @@ const { t, te, locale } = useI18n({
       updated: 'Last updated',
       loading: 'Loading…',
       forbidden: 'No permission for this account',
+      noMetrics:
+        'No dashboard data is available to this account. Contact an administrator for access.',
       failed: 'Temporarily unavailable',
       unauthenticated: 'Session expired',
       partialFail: 'Some modules failed to refresh; readable data is kept',
@@ -186,6 +191,7 @@ function runtimeTitle(key: string) {
   return t(key);
 }
 
+const refreshAccess = inject(refreshAccessKey, () => adminApi.membership());
 const agentAccess = inject(agentAccessKey, undefined);
 const rows = computed(() => {
   const active = runtimeRows(data.value);
@@ -193,6 +199,20 @@ const rows = computed(() => {
     active.unshift({ key: 'agents', path: '/runtime/agents' });
   return active;
 });
+const noMetrics = computed(
+  () =>
+    !loading.value &&
+    !rows.value.length &&
+    [
+      data.value.members,
+      data.value.invitations,
+      data.value.models,
+      data.value.todos,
+      data.value.usage,
+      data.value.resources,
+      data.value.audit,
+    ].every((x) => x.state === 'idle'),
+);
 const showPartialNotice = computed(
   () => !loading.value && data.value.partialFailures > 0 && !!notice.value,
 );
@@ -212,7 +232,9 @@ async function reload() {
   notice.value = '';
   data.value = emptyOverview();
   try {
-    const next = await loadOverview(controller.signal);
+    const { permissions } = await refreshAccess();
+    if (current !== version) return;
+    const next = await loadOverview(controller.signal, permissions);
     if (current !== version) return;
     data.value = next;
     notice.value = next.partialFailures > 0 ? t('partialFail') : '';
@@ -280,8 +302,15 @@ onBeforeUnmount(() => {
       <span>{{ notice }}</span>
     </p>
 
-    <div class="overview-metrics" data-testid="overview-metrics">
+    <p v-if="!loading && !data.updatedAt" role="alert">{{ notice }}</p>
+    <p v-if="noMetrics" role="status">{{ t('noMetrics') }}</p>
+    <div
+      v-if="data.updatedAt"
+      class="overview-metrics"
+      data-testid="overview-metrics"
+    >
       <MetricCard
+        v-if="data.members.state !== 'idle'"
         data-summary="members"
         :title="t('members')"
         :value="data.members.data?.total"
@@ -304,6 +333,7 @@ onBeforeUnmount(() => {
         to="/invitations?status=active"
       />
       <MetricCard
+        v-if="data.models.state !== 'idle'"
         data-summary="models"
         :title="t('models')"
         :value="data.models.data?.providers"
@@ -322,8 +352,8 @@ onBeforeUnmount(() => {
       />
     </div>
 
-    <div class="overview-split">
-      <DashboardSection :title="t('runtime')">
+    <div v-if="data.updatedAt" class="overview-split">
+      <DashboardSection v-if="rows.length" :title="t('runtime')">
         <ul class="overview-rows">
           <li v-for="row in rows" :key="row.key">
             <RouterLink class="overview-row" :to="row.path">
@@ -380,7 +410,7 @@ onBeforeUnmount(() => {
         </ul>
       </DashboardSection>
 
-      <DashboardSection :title="t('todos')">
+      <DashboardSection v-if="data.todos.state !== 'idle'" :title="t('todos')">
         <div
           v-if="data.todos.state === 'loading'"
           class="overview-state"
@@ -451,16 +481,16 @@ onBeforeUnmount(() => {
       </DashboardSection>
     </div>
 
-    <div class="overview-split">
+    <div v-if="data.updatedAt" class="overview-split">
       <DashboardSection
+        v-if="data.usage.state !== 'idle'"
         :title="t('usage')"
         :action-label="t('usageDetail')"
         :action-to="data.usage.state === 'ready' ? '/models/usage' : undefined"
       >
         <p class="overview-note">{{ t('usageScope') }}</p>
-        <div v-if="data.usage.state === 'idle'">{{ t('forbidden') }}</div>
         <div
-          v-else-if="data.usage.state === 'loading'"
+          v-if="data.usage.state === 'loading'"
           class="overview-state"
           role="status"
         >
@@ -529,7 +559,10 @@ onBeforeUnmount(() => {
         </template>
       </DashboardSection>
 
-      <DashboardSection :title="t('resources')">
+      <DashboardSection
+        v-if="data.resources.state !== 'idle'"
+        :title="t('resources')"
+      >
         <div
           v-if="data.resources.state === 'loading'"
           class="overview-state"
@@ -612,6 +645,7 @@ onBeforeUnmount(() => {
     </div>
 
     <DashboardSection
+      v-if="data.updatedAt && data.audit.state !== 'idle'"
       :title="t('audit')"
       :action-label="canOpenAudit ? t('auditAll') : undefined"
       :action-to="canOpenAudit ? '/audit' : undefined"

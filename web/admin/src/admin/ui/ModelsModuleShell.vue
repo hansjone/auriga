@@ -3,13 +3,12 @@ import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import { useAdminI18n } from '../messages';
 import AdminPageHeader from './AdminPageHeader.vue';
-import { navigation } from '../navigation';
+import { useModuleTabs } from '../adminEntry';
 import '../org-module.css';
 
 const route = useRoute();
 const { t } = useAdminI18n();
-const modelsNav = navigation.find((item) => item.path === '/models/relay');
-const tabs = modelsNav?.children ?? [];
+const tabs = useModuleTabs('navModels');
 const currentPath = computed(() =>
   typeof route?.path === 'string' ? route.path : '',
 );

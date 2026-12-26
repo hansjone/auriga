@@ -1,6 +1,6 @@
 import { isApiError, type Member } from '@auriga/shared';
 import { orgApi } from '../../api';
-import { adminApi } from '../api';
+
 import { auditApi, type AuditEvent } from '../auditApi';
 import { devicesApi, type AdminDevice } from '../devicesApi';
 import { installApi, installPermission } from '../resourceInstallApi';
@@ -125,48 +125,36 @@ function uniqueModels(pools: RelayPool[]) {
   return models.size;
 }
 
-async function loadMembers(
-  signal: AbortSignal,
-): Promise<MetricSnapshot<CountMetric>> {
-  try {
-    const items = await readAllPages<Member>(
-      (cursor) => orgApi.listMembers({ cursor, limit: 100 }),
-      signal,
-    );
-    return ready({
-      total: items.length,
-      buckets: countBy(items, (m) => m.status, {
-        active: 'ok',
-        disabled: 'muted',
-        offboarded: 'muted',
-      }),
-    });
-  } catch (error) {
-    return failed(error);
-  }
+async function loadMembers(signal: AbortSignal): Promise<CountMetric> {
+  const items = await readAllPages<Member>(
+    (cursor) => orgApi.listMembers({ cursor, limit: 100 }),
+    signal,
+  );
+  return {
+    total: items.length,
+    buckets: countBy(items, (m) => m.status, {
+      active: 'ok',
+      disabled: 'muted',
+      offboarded: 'muted',
+    }),
+  };
 }
 
-async function loadModels(
-  signal: AbortSignal,
-): Promise<MetricSnapshot<ModelsMetric>> {
-  try {
-    const [providers, pools] = await Promise.all([
-      relayApi.providers(signal),
-      relayApi.pools(signal),
-    ]);
-    const providerItems = providers.items as RelayProvider[];
-    const poolItems = pools.items as RelayPool[];
-    return ready({
-      providers: providerItems.length,
-      providersEnabled: providerItems.filter((p) => p.configuration.enabled)
-        .length,
-      pools: poolItems.length,
-      poolsEnabled: poolItems.filter((p) => p.enabled).length,
-      models: uniqueModels(poolItems),
-    });
-  } catch (error) {
-    return failed(error);
-  }
+async function loadModels(signal: AbortSignal): Promise<ModelsMetric> {
+  const [providers, pools] = await Promise.all([
+    relayApi.providers(signal),
+    relayApi.pools(signal),
+  ]);
+  const providerItems = providers.items as RelayProvider[];
+  const poolItems = pools.items as RelayPool[];
+  return {
+    providers: providerItems.length,
+    providersEnabled: providerItems.filter((p) => p.configuration.enabled)
+      .length,
+    pools: poolItems.length,
+    poolsEnabled: poolItems.filter((p) => p.enabled).length,
+    models: uniqueModels(poolItems),
+  };
 }
 
 async function loadDevices(signal: AbortSignal): Promise<CountMetric> {
@@ -188,22 +176,20 @@ async function snapshot<T>(read: () => Promise<T>): Promise<MetricSnapshot<T>> {
   }
 }
 
-type Permissions = MetricSnapshot<string[]>;
+type Permissions = readonly string[];
 
 async function authorized<T>(
-  permissions: Promise<Permissions>,
+  permissions: Permissions,
   key: string,
   read: () => Promise<T>,
 ): Promise<MetricSnapshot<T>> {
-  const access = await permissions;
-  if (!access.data) return { state: 'error', error: access.error };
-  if (!access.data.includes(key)) return { state: 'idle' };
+  if (!permissions.includes(key)) return { state: 'idle' };
   return snapshot(read);
 }
 
 async function loadCatalog(
   kind: 'plugin' | 'skill',
-  permissions: Promise<Permissions>,
+  permissions: Permissions,
   signal: AbortSignal,
 ) {
   const [packages, reviews, releases] = await Promise.all([
@@ -292,15 +278,11 @@ async function loadUsage(signal: AbortSignal): Promise<UsageSnapshot> {
 
 async function loadAudit(
   signal: AbortSignal,
-  access: Promise<Permissions>,
+  access: Permissions,
 ): Promise<MetricSnapshot<AuditEvent[]>> {
   try {
     signal.throwIfAborted();
-    const permissions = await access;
-    signal.throwIfAborted();
-    if (permissions.error) return { state: 'error', error: permissions.error };
-    if (!permissions.data?.includes('audit.events.read'))
-      return { state: 'error', error: 'forbidden' };
+    if (!access.includes('audit.events.read')) return { state: 'idle' };
     const page = await auditApi.list({
       from: '',
       to: '',
@@ -331,12 +313,11 @@ export function emptyOverview(): OverviewData {
   };
 }
 
-export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
-  const permissions = snapshot(async () => {
-    const member = await adminApi.membership();
-    signal.throwIfAborted();
-    return member.permissions;
-  });
+export async function loadOverview(
+  signal: AbortSignal,
+  permissions: Permissions,
+): Promise<OverviewData> {
+  signal.throwIfAborted();
   const [
     members,
     models,
@@ -348,8 +329,8 @@ export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
     invitations,
     installs,
   ] = await Promise.all([
-    loadMembers(signal),
-    loadModels(signal),
+    authorized(permissions, 'org.members.read', () => loadMembers(signal)),
+    authorized(permissions, 'ai.providers.read', () => loadModels(signal)),
     authorized(permissions, 'iam.network.manage', () => loadDevices(signal)),
     authorized(permissions, 'ai.usage.admin', () => loadUsage(signal)),
     loadCatalog('plugin', permissions, signal),
@@ -387,13 +368,13 @@ export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
   const todos: MetricSnapshot<TodoItem[]> = sources.every(
     (s) => s.state === 'idle',
   )
-    ? { state: 'error', error: 'forbidden' }
+    ? { state: 'idle' }
     : ready(actions);
   const rows = [plugins.row, skills.row];
   const resources: MetricSnapshot<ResourceRow[]> = rows.every(
     (row) => row.total.state === 'idle' && row.published.state === 'idle',
   )
-    ? { state: 'error', error: 'forbidden' }
+    ? { state: 'idle' }
     : ready(rows);
   const snapshots = [
     members,
@@ -420,13 +401,14 @@ export async function loadOverview(signal: AbortSignal): Promise<OverviewData> {
 }
 
 export function runtimeRows(data: OverviewData): RuntimeRow[] {
+  if (data.devices.state === 'idle') return [];
   return [
     {
       key: 'devices',
       path: '/runtime/devices',
       total: data.devices.data?.total,
       buckets: data.devices.data?.buckets,
-      error: data.devices.state === 'idle' ? 'forbidden' : data.devices.error,
+      error: data.devices.error,
       loading: data.devices.state === 'loading',
     },
   ];

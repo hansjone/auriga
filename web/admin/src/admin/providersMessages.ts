@@ -15,8 +15,7 @@ export const providersZh = {
   idpNoConnector: '连接器不可用；可保留已有配置，但不能编辑未知配置。',
   idpEnable: '启用',
   idpDisable: '停用（保留配置）',
-  idpDisableHelp:
-    'DELETE 在当前服务中只停用身份源，不删除配置、账号或已绑定身份；也不承诺撤销已有会话。',
+  idpDisableHelp: '停用后将保留配置、账号和已绑定身份，已有会话可能仍然有效。',
   idpEnableConfirm:
     '确认启用身份源「{name}」？新的登录可使用该身份源，服务端仍校验实际配置。',
   idpDisableConfirm:
@@ -99,7 +98,7 @@ export const providersEn = {
   idpEnable: 'Enable',
   idpDisable: 'Disable (keep configuration)',
   idpDisableHelp:
-    'DELETE currently disables the provider. It does not delete configuration, accounts or linked identities, or promise revocation of existing sessions.',
+    'Disabling a provider keeps its configuration, accounts and linked identities. Existing sessions may remain active.',
   idpEnableConfirm:
     'Enable provider “{name}”? New sign-ins can use it; actual configuration is still checked by the server.',
   idpDisableConfirm:

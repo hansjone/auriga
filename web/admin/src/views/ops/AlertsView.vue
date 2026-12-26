@@ -2,6 +2,7 @@
 import { RouterLink } from 'vue-router';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { opsApi, type OpsAlert, type OpsDelivery } from '../../admin/opsApi';
+import { useEntry } from '../../admin/adminEntry';
 import { useOpsI18n } from '../../admin/opsMessages';
 import { useRelayUi } from '../models/relayUi';
 import AdminDialog from '../../admin/AdminDialog.vue';
@@ -10,6 +11,7 @@ import '../../admin/management.css';
 import '../../admin/ops.css';
 const { t } = useOpsI18n();
 const ui = useRelayUi(t);
+const entry = useEntry();
 const { loading, busy, error, notice } = ui;
 const items = ref<OpsAlert[]>([]),
   severity = ref(''),
@@ -56,7 +58,7 @@ function origin(row: OpsAlert) {
         /^entry:(portal|admin)$/.test(row.subject)))
   )
     return { path: '/security/entries', query: { entry: id } };
-  if (ui.can('ops.inventory.read')) {
+  if (ui.can('ops.inventory.read') && entry.value('/ops/inventory')) {
     if (
       row.source === 'upstream_failed' &&
       /^container:[a-f0-9]{24}$/.test(row.subject)
