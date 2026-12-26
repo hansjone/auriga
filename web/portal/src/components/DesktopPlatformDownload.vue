@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, shallowRef, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isApiError } from '@auriga/shared';
-import { apiClient } from '../api';
+import { desktopDownloadApi } from '../api';
 import type { components } from '../../../shared/src/generated/resource';
 type Manifest = components['schemas']['DesktopManifest'];
 const props = withDefaults(
@@ -22,6 +22,7 @@ const { t, locale } = useI18n({
       download: '下载 {platform} 版',
       downloadBeta: '下载 {platform} 公测版',
       empty: '暂无可用版本',
+      unavailable: '暂未开放下载',
       failed: '无法读取版本',
       retry: '重试',
       details: '版本与校验信息',
@@ -34,6 +35,7 @@ const { t, locale } = useI18n({
       download: 'Download for {platform}',
       downloadBeta: 'Download {platform} beta',
       empty: 'No release available',
+      unavailable: 'Downloads unavailable',
       failed: 'Could not load release',
       retry: 'Retry',
       details: 'Release details',
@@ -45,7 +47,7 @@ const { t, locale } = useI18n({
   },
 });
 const release = shallowRef<Manifest>();
-const error = ref<'' | 'empty' | 'failed'>('');
+const error = ref<'' | 'empty' | 'unavailable' | 'failed'>('');
 const copyStatus = ref<'' | 'copied' | 'copyFailed'>('');
 const loading = ref(false);
 const details = ref<globalThis.HTMLDetailsElement>();
@@ -94,7 +96,7 @@ async function load() {
   error.value = '';
   loading.value = true;
   async function request(channel: Manifest['channel']) {
-    const candidate = await apiClient.get<Manifest>(
+    const candidate = await desktopDownloadApi.get<Manifest>(
       `/api/resource/v1/desktop/latest?platform=${props.platform}&channel=${channel}`,
       { credentials: 'omit' },
     );
@@ -110,7 +112,11 @@ async function load() {
       release.value = await request('beta');
     }
   } catch (e) {
-    error.value = isApiError(e) && e.status === 404 ? 'empty' : 'failed';
+    if (isApiError(e) && (e.status === 401 || e.status === 403)) {
+      error.value = 'unavailable';
+    } else {
+      error.value = isApiError(e) && e.status === 404 ? 'empty' : 'failed';
+    }
   } finally {
     loading.value = false;
   }
@@ -220,7 +226,12 @@ onMounted(load);
     </p>
     <div v-if="error" class="download-error">
       <p role="status">{{ platformName }} · {{ t(error) }}</p>
-      <button type="button" class="retry-btn" @click="load">
+      <button
+        v-if="error !== 'unavailable'"
+        type="button"
+        class="retry-btn"
+        @click="load"
+      >
         {{ t('retry') }}
       </button>
     </div>
