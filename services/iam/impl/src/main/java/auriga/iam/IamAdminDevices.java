@@ -72,6 +72,7 @@ public class IamAdminDevices {
                (d.data->>'revoked'='true') IS TRUE AS inactive,
                COALESCE(n.revoked,false) AS retired, n.installation_key IS NOT NULL AS retained,
                d.data->>'authorizationMode' AS mode, d.data->>'platform' AS platform,
+               d.data->'desktopReport'->>'platform' AS reported_platform,
                d.data->>'clientVersion' AS version, d.data->>'createdAt' AS created,
                d.data->>'lastSeenAt' AS seen, d.data->>'revokedAt' AS revoked_at
         FROM iam.device d
@@ -122,7 +123,7 @@ public class IamAdminDevices {
                       "accessMode",
                       accessMode(mode));
               if ("field".equals(kind)) {
-                if (rs.getString("platform") != null) row.put("platform", rs.getString("platform"));
+                putPlatform(row, rs.getString("platform"), rs.getString("reported_platform"));
                 if (rs.getString("version") != null)
                   row.put("clientVersion", rs.getString("version"));
               }
@@ -244,6 +245,13 @@ public class IamAdminDevices {
     return "unknown";
   }
 
+  // Keep both device views consistent with the release inventory. Network consumers
+  // only need this installation fact, not the installation ID or update history.
+  private static void putPlatform(ObjectNode row, String registered, String reported) {
+    String value = DesktopDeviceReports.supportedPlatform(reported) ? reported : registered;
+    if (value != null) row.put("platform", value);
+  }
+
   private ObjectNode view(ObjectNode d) {
     String account = d.path("accountId").asString();
     ObjectNode owner = store.byId("account", account, false);
@@ -264,7 +272,11 @@ public class IamAdminDevices {
             "unknown",
             "accessMode",
             accessMode(mode));
-    for (String key : List.of("platform", "clientVersion", "createdAt", "lastSeenAt", "revokedAt"))
+    putPlatform(
+        v,
+        d.path("platform").asString(null),
+        d.path("desktopReport").path("platform").asString(null));
+    for (String key : List.of("clientVersion", "createdAt", "lastSeenAt", "revokedAt"))
       if (d.has(key)) v.put(key, d.path(key).asString());
     if (d.has("desktopReport")) v.set("desktopReport", d.path("desktopReport").deepCopy());
     var nodes =

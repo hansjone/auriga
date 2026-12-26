@@ -431,6 +431,26 @@ describe('field terminals page', () => {
     expect(view.text()).toContain('Alice');
     expect(view.text()).toContain('系统未上报');
   });
+  it.each([
+    ['win-x64', 'Windows x64'],
+    ['linux-x64', 'Linux x64'],
+    ['windows/amd64', 'Windows x64'],
+    ['linux/arm64', 'linux/arm64'],
+  ])('shows %s consistently in the row and drawer', async (platform, label) => {
+    const terminal = { ...device, platform };
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['iam.network.manage'],
+    } as never);
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [terminal] });
+    vi.spyOn(devicesApi, 'get').mockResolvedValue(terminal);
+    const view = page();
+    await flushPromises();
+    const row = view.get('.el-table__row');
+    expect(row.text()).toContain(label);
+    await row.trigger('click');
+    await flushPromises();
+    expect(document.querySelector('.el-drawer')?.textContent).toContain(label);
+  });
   it('keeps online presence separate from missing platform telemetry', async () => {
     const active = { ...device, online: 'online' as const, platform: '  ' };
     vi.spyOn(adminApi, 'membership').mockResolvedValue({

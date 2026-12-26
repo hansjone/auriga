@@ -56,13 +56,16 @@ final class DesktopDeviceReports {
     this.clock = clock;
   }
 
+  static boolean supportedPlatform(String value) {
+    return "win-x64".equals(value) || "linux-x64".equals(value);
+  }
+
   static void validate(ObjectNode body) {
     var fields = new java.util.HashSet<>(body.propertyNames());
     fields.remove("lastUpdate");
     if (fields.remove("platform")) {
       IamError.validate(
-          body.path("platform").isString()
-              && Set.of("win-x64", "linux-x64").contains(body.path("platform").asString()));
+          body.path("platform").isString() && supportedPlatform(body.path("platform").asString()));
     }
     IamError.validate(
         fields.equals(Set.of("installationId", "sequence", "clientVersion", "channel")));

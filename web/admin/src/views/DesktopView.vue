@@ -6,6 +6,11 @@ import { useAdminI18n } from '../admin/messages';
 import { adminApi } from '../admin/api';
 import { sha256 } from '../admin/resourceHash';
 import { devicesApi, type AdminDevice } from '../admin/devicesApi';
+import {
+  platformDisplay,
+  platforms,
+  registeredTarget,
+} from '../admin/desktopPlatform';
 import VersionCleanupBar from '../admin/VersionCleanupBar.vue';
 import VersionCleanupCell from '../admin/VersionCleanupCell.vue';
 import AdminStatus from '../admin/ui/AdminStatus.vue';
@@ -77,10 +82,6 @@ let selection = 0;
 let manifestText = '';
 const base = '/api/resource/v1/admin/desktop/releases';
 const channels = ['stable', 'beta'] as const;
-const platforms = {
-  'win-x64': 'Windows x64',
-  'linux-x64': 'Linux x64',
-} as const;
 const desktopTargets = Object.keys(platforms) as Manifest['platform'][];
 function currentRelease(
   platform: Manifest['platform'],
@@ -125,18 +126,6 @@ type Platform = Manifest['platform'];
 
 function desktopPlatform(device: AdminDevice) {
   return device.desktopReport?.platform ?? device.platform;
-}
-function registeredTarget(platform: string) {
-  switch (platform.toLowerCase()) {
-    case 'win-x64':
-    case 'win32/x64':
-    case 'windows/amd64':
-      return 'win-x64';
-    case 'linux-x64':
-    case 'linux/x64':
-    case 'linux/amd64':
-      return 'linux-x64';
-  }
 }
 const cleanup = useVersionCleanup(
   () => (allowed.value && items.value.length ? base + '/cleanup' : ''),
@@ -256,11 +245,6 @@ const deviceStateFilter = ref<
 >('');
 const devicePage = ref(1);
 const DEVICE_PAGE_SIZE = 10;
-function platformDisplay(raw?: string) {
-  if (!raw) return '—';
-  const target = registeredTarget(raw);
-  return target ? platforms[target] : raw;
-}
 interface DeviceDetailRow {
   key: string;
   member: string;
