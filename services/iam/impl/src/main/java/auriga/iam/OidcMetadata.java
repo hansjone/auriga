@@ -34,9 +34,20 @@ final class OidcMetadata {
     String key = normalizeIssuer(issuer);
     Document cached = cache.get(key);
     if (cached != null && cached.fetchedAt().plus(TTL).isAfter(clock.instant())) return cached;
-    Document fresh = fetch(key);
-    cache.put(key, fresh);
-    return fresh;
+    try {
+      Document fresh = fetch(key);
+      cache.put(key, fresh);
+      return fresh;
+    } catch (java.io.IOException e) {
+      throw IamError.error("connector_unavailable", 502);
+    }
+  }
+
+  // A manual check neither consumes nor refreshes the login discovery cache.
+  void probe(String issuer) throws java.io.IOException {
+    requireIssuerUri(issuer);
+    http.validate(URI.create(issuer));
+    fetch(normalizeIssuer(issuer));
   }
 
   void invalidate(String issuer) {
@@ -67,7 +78,7 @@ final class OidcMetadata {
         400);
   }
 
-  private Document fetch(String issuer) {
+  private Document fetch(String issuer) throws java.io.IOException {
     long started = System.nanoTime();
     String outcome = "failure";
     URI discovery = URI.create(issuer + "/.well-known/openid-configuration");
@@ -84,8 +95,6 @@ final class OidcMetadata {
       URI jwks = absolute(issuer, body.path("jwks_uri").asString(""));
       outcome = "success";
       return new Document(issuer, authorization, token, userinfo, jwks, clock.instant());
-    } catch (java.io.IOException e) {
-      throw IamError.error("connector_unavailable", 502);
     } finally {
       LoggerFactory.getLogger(OidcMetadata.class)
           .info(

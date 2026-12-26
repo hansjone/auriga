@@ -55,10 +55,9 @@ public final class RemoteConnector
 
   @Override
   public void validateConfig(JsonNode config) {
-    IamError.require(
-        call("POST", "/validate-config", Json.object("config", config)).path("ok").asBoolean(),
-        "invalid_config",
-        400);
+    JsonNode ok = call("POST", "/validate-config", Json.object("config", config)).path("ok");
+    IamError.require(ok.isBoolean(), "connector_unavailable", 502);
+    IamError.require(ok.asBoolean(), "invalid_config", 400);
   }
 
   @Override
@@ -180,6 +179,9 @@ public final class RemoteConnector
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Connector interrupted");
+    } catch (HttpTimeoutException e) {
+      throw new IllegalStateException(
+          "Connector timed out", new java.util.concurrent.TimeoutException());
     } catch (java.io.IOException e) {
       throw new IllegalStateException("Connector unavailable");
     } finally {
