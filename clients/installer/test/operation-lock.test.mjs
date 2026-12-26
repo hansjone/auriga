@@ -1,13 +1,86 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   acquireOperationLock,
   pathOperationLock,
 } from '../runtime/operation-lock.mjs';
 import { tempBase } from './helpers.mjs';
+
+test(
+  'Windows: a lock released during scandir still requires atomic acquisition',
+  {
+    skip: process.platform !== 'win32',
+  },
+  (t) => {
+    const lock = join(tempBase(t), 'releasing.lock');
+    mkdirSync(lock);
+    const marker = join(lock, 'held');
+    writeFileSync(marker, 'other worker');
+    let publishedAfterRelease = false;
+    let released = false;
+    const release = acquireOperationLock(lock, 1000, {
+      renameSync(from, to) {
+        renameSync(from, to);
+        publishedAfterRelease = released;
+      },
+      readdirSync(path) {
+        assert.equal(path, lock);
+        assert.equal(released, false);
+        unlinkSync(marker);
+        rmdirSync(lock);
+        released = true;
+        throw Object.assign(new Error('delete pending'), { code: 'EPERM' });
+      },
+    });
+    try {
+      assert.equal(publishedAfterRelease, true);
+      assert.equal(readdirSync(lock).length, 1);
+    } finally {
+      release();
+    }
+  },
+);
+
+test('scandir denial never authorizes deleting a lock or overriding a zero wait', (t) => {
+  const base = tempBase(t);
+  const lock = join(base, 'other.lock');
+  mkdirSync(lock);
+  writeFileSync(join(lock, 'held'), 'other worker');
+  const denied = Object.assign(new Error('scandir denied'), { code: 'EPERM' });
+  for (const { waitMs, bestEffort } of [
+    { waitMs: 0 },
+    { waitMs: 60 },
+    { waitMs: 60, bestEffort: true },
+  ]) {
+    let calls = 0;
+    assert.throws(
+      () =>
+        acquireOperationLock(lock, waitMs, {
+          bestEffort,
+          readdirSync() {
+            calls++;
+            throw denied;
+          },
+        }),
+      (error) => error === denied,
+    );
+    if (!waitMs || bestEffort || process.platform !== 'win32')
+      assert.equal(calls, 1);
+    assert.deepEqual(readdirSync(lock), ['held']);
+    assert.deepEqual(readdirSync(base), ['other.lock']);
+  }
+});
 
 test('acquireOperationLock timeout error includes lock path and holder PID', (t) => {
   const base = tempBase(t);

@@ -402,6 +402,21 @@ export function acquireOperationLock(path, waitMs = 0, ops = {}) {
         try {
           entries = readDir(path);
         } catch (error) {
+          // A concurrent release can leave a Windows directory delete-pending
+          // between rename and scandir. Never infer ownership from EPERM.
+          // Only a fresh atomic rename can grant the lock.
+          if (
+            !bestEffort &&
+            process.platform === 'win32' &&
+            error.code === 'EPERM'
+          ) {
+            const remaining = waitMs - (performance.now() - start);
+            if (remaining > 0) {
+              Atomics.wait(sleep, 0, 0, Math.min(15, remaining));
+              if (performance.now() - start < waitMs) continue;
+            }
+            throw error;
+          }
           if (bestEffort || error.code !== 'ENOENT') throw error;
           if (performance.now() - start < waitMs) continue;
           if (missingTargetRetries > 0) {
