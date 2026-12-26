@@ -120,6 +120,11 @@ async function setup(
         'tx-' + ++serial,
       );
       txs.set(tx.id, tx);
+      if (tx.provider?.primaryStep === 'redirect')
+        return json({
+          ...tx,
+          step: { type: 'redirect', method: 'GET', url: '#enterprise' },
+        });
       return json(tx);
     }
     if (path.endsWith('/advance')) {
@@ -365,4 +370,34 @@ it.each([
   await view!.get('form').trigger('submit');
   await flushPromises();
   expect(router.currentRoute.value.fullPath).toBe(expected);
+});
+
+it.each([true, false])(
+  '离开门户只保留正在跳转的企业登录事务，跳转=%s',
+  async (redirect) => {
+    const item = redirect
+      ? { ...provider('company', 'oidc'), primaryStep: 'redirect' as const }
+      : provider('team', 'team-account');
+    const { calls } = await setup([item]);
+    expect(
+      view!
+        .find(redirect ? '[data-testid=redirect-step]' : 'input[name=password]')
+        .exists(),
+    ).toBe(true);
+    globalThis.dispatchEvent(new Event('pagehide'));
+    await flushPromises();
+    const cancelled = calls.filter(
+      (c) => c.method === 'DELETE' && c.path.endsWith('/transactions/tx-1'),
+    );
+    expect(cancelled).toHaveLength(redirect ? 0 : 1);
+  },
+);
+
+it('无效回调不会自动创建另一笔登录，仍允许重新选择', async () => {
+  const { calls } = await setup(providers, false, '/login?tx=bad');
+  expect(view!.text()).toContain('无法继续登录');
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  await view!.get('[data-provider-id=team]').trigger('click');
+  await flushPromises();
+  expect(view!.find('input[name=password]').exists()).toBe(true);
 });
