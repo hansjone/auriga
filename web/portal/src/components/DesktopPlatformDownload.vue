@@ -106,8 +106,7 @@ async function load() {
     try {
       release.value = await request('stable');
     } catch (e) {
-      if (props.platform !== 'linux-x64' || !isApiError(e) || e.status !== 404)
-        throw e;
+      if (!isApiError(e) || e.status !== 404) throw e;
       release.value = await request('beta');
     }
   } catch (e) {
