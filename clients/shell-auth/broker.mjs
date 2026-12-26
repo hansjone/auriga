@@ -9,6 +9,7 @@ import { storedDeviceIssuer } from './platform.mjs';
 const ZERO = '00000000-0000-0000-0000-000000000000';
 const IPC_HEARTBEAT_MS = 10000;
 const KEEPALIVE_MS = 180000;
+const DENIAL_PROBE_INTERVAL_MS = 15000;
 const KEEPALIVE_TOKEN_MARGIN_MS = 120000;
 const WAKE_SETTLE_MS = 2000;
 const DEGRADED_RETRY_MS = 15000;
@@ -438,6 +439,7 @@ export class Broker extends EventEmitter {
   }
   advanceGeneration() {
     const generation = ++this.generation;
+    this.denialProbe = undefined;
     this.wakeController?.abort();
     this.wakeController = undefined;
     return generation;
@@ -1424,6 +1426,25 @@ export class Broker extends EventEmitter {
     }
     this.markLinkHealthy();
   }
+  recheckDeniedSession(context, token) {
+    // A denied business operation is neither a keepalive nor proof of
+    // revocation. Only the normal IAM check can invalidate the current grant.
+    this.assert(context, { allowRevisionAdvance: true });
+    if (token !== this.record.tokens?.access_token) return;
+    const now = this.mono();
+    if (this.denialProbe && now < this.denialProbe.retryAt) {
+      // Let the regular scheduler notice a revocation during the cooldown.
+      this.denialProbe.pending = true;
+      return;
+    }
+    if (this.linkHealth.state === 'degraded' && now < this.linkHealth.retryAt)
+      return;
+    this.denialProbe = {
+      retryAt: now + DENIAL_PROBE_INTERVAL_MS,
+      pending: false,
+    };
+    this.track(this.refreshTokens(false, context.generation));
+  }
   markLinkHealthy() {
     clearTimeout(this.linkGraceTimer);
     this.linkHealth = { state: 'healthy' };
@@ -1489,6 +1510,13 @@ export class Broker extends EventEmitter {
     )
       return;
     const margin = Math.max(KEEPALIVE_TOKEN_MARGIN_MS, this.refreshMargin());
+    if (this.denialProbe?.pending && nowMono >= this.denialProbe.retryAt) {
+      this.denialProbe = {
+        retryAt: nowMono + DENIAL_PROBE_INTERVAL_MS,
+        pending: false,
+      };
+      return this.check();
+    }
     if (
       link.state === 'healthy' &&
       this.authState === 'authenticated' &&

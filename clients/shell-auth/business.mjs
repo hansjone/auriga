@@ -67,6 +67,7 @@ export class BusinessProxy {
         response.status >= 200 &&
         response.status < 500 &&
         response.status !== 401 &&
+        response.status !== 403 &&
         !options.signal?.aborted
       )
         broker.notePlatformAlive?.(context);
@@ -524,6 +525,13 @@ export class BusinessProxy {
         remainingMs();
         response = await sendWithRetry();
       }
+      if (
+        definition.audience === 'auriga' &&
+        (response.status === 403 || response.status === 401) &&
+        !controller.signal.aborted &&
+        this.broker.canSelfHeal?.()
+      )
+        this.broker.recheckDeniedSession?.(activeContext, token);
       const resolveStreamContext = () => {
         if (typeof this.broker.canSelfHeal !== 'function') {
           this.broker.assert(activeContext);
