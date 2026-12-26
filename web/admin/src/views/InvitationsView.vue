@@ -568,7 +568,7 @@ async function changePageSize(size: number) {
           >{{ t('retry') }}</ElButton
         >
         <ElButton @click="clearResult">{{ t('closeInvitation') }}</ElButton>
-        <ElButton type="primary" @click="copyLink">{{
+        <ElButton v-if="createdLink" type="primary" @click="copyLink">{{
           t('copyInvitationLink')
         }}</ElButton>
       </template>
