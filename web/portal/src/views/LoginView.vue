@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { resumeLoginCallback } from '../../../shared/src/login-callback';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   createUacLoginView,
@@ -87,7 +88,9 @@ function leaveDocument() {
   alive = false;
   generation++;
   void uacView?.dispose();
-  void cancelTx(tx.value).catch(() => {});
+  // Navigation to the identity provider is part of the pending transaction.
+  if (tx.value?.step.type !== 'redirect')
+    void cancelTx(tx.value).catch(() => {});
 }
 function restoreDocument(event: globalThis.PageTransitionEvent) {
   if (event.persisted && !props.deviceContinuation)
@@ -106,13 +109,30 @@ onMounted(async () => {
     const res = await iamApi.listLoginProviders();
     if (!current(version)) return;
     providers.value = res.items;
+    if (!props.deviceContinuation && route.query.tx !== undefined) {
+      const resumed = await resumeLoginCallback(
+        route.query.tx,
+        res.items,
+        (id) => iamApi.getLoginTransaction(id),
+      );
+      if (!current(version)) return;
+      selectedProvider.value = resumed.provider;
+      tx.value = resumed.tx;
+      return;
+    }
     const initial =
       preferredLoginProvider(res.items, document) ??
       res.items.find((p) => p.connectorType !== 'emergency') ??
       res.items[0];
     if (initial) await selectProvider(initial);
   } catch (e) {
-    if (current(version)) error.value = describe(e);
+    if (current(version))
+      error.value =
+        providers.value.length && route.query.tx !== undefined
+          ? locale.value === 'en'
+            ? 'Could not resume sign-in. Choose a sign-in method again.'
+            : '无法继续登录，请重新选择登录方式。'
+          : describe(e);
   } finally {
     if (alive) loading.value = false;
   }

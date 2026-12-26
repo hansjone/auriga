@@ -204,7 +204,7 @@ public final class LoginManager {
           return attempts(tx, provider(tx.path("providerId").asString()), input);
         },
         () -> {
-          lockUacFirstTotpProvider(id, binding, input);
+          lockFirstTotpProvider(id, binding, input);
           return work.get();
         });
   }
@@ -315,6 +315,8 @@ public final class LoginManager {
                   clock.instant().plusSeconds(300).toString(),
                   "invitationCode",
                   request.path("invitationCode").asString(""));
+          if (provider.path("connectorType").asString().equals("oidc"))
+            tx.put("oidcRevision", UacProviderService.etag(provider));
           if (!purpose.equals("login")) {
             var principal =
                 AuthorizationRules.currentPrincipal()
@@ -450,12 +452,11 @@ public final class LoginManager {
     return tx;
   }
 
-  private void lockUacFirstTotpProvider(String id, String binding, JsonNode input) {
+  private void lockFirstTotpProvider(String id, String binding, JsonNode input) {
     if (!input.path("formId").asString().equals("first_totp")) return;
     ObjectNode tx = transaction(id, binding, false);
-    // UAC entry transactions carry this marker from creation. Follow the UAC
-    // configuration writer's order, including before the HTTP flow locks the login row.
-    if (tx.has("uacPendingAccountId"))
+    // Lock the enrollment provider before the login row, in configuration writer order.
+    if (tx.has("uacPendingAccountId") || tx.has("oidcEnrollment"))
       store.get("idp_provider", tx.path("providerId").asString(), true);
   }
 
@@ -504,7 +505,7 @@ public final class LoginManager {
         400);
     return store.tx(
         () -> {
-          lockUacFirstTotpProvider(id, binding, input);
+          lockFirstTotpProvider(id, binding, input);
           ObjectNode tx = transaction(id, binding),
               provider = provider(tx.path("providerId").asString());
           IamError.require(
@@ -549,14 +550,24 @@ public final class LoginManager {
                             passkeyConfig),
                         true);
                   }
+                  if (provider.path("connectorType").asString().equals("oidc"))
+                    IamError.require(
+                        UacProviderService.etag(provider)
+                            .equals(tx.path("oidcRevision").asString()),
+                        "provider_unavailable",
+                        404);
                   if (input.path("formId").asString("").equals("first_totp")) {
+                    boolean oidcEnrollment =
+                        provider.path("connectorType").asString().equals("oidc")
+                            && tx.path("oidcEnrollment").asBoolean();
                     boolean uacEnrollment =
                         provider.path("connectorType").asString().equals("uac")
                             && tx.path("uacEnrollTotp").asBoolean();
                     IamError.require(
                         (provider.path("connectorType").asString().equals("team-account")
                                 || tx.path("uacSessionStepUp").asBoolean()
-                                || uacEnrollment)
+                                || uacEnrollment
+                                || oidcEnrollment)
                             && tx.has("firstTotpSecret")
                             && tx.has("pendingProfile"),
                         "invalid_step_input",
@@ -608,6 +619,33 @@ public final class LoginManager {
                                       .equals(tx.path("uacPendingAccountId").asString())),
                           "invalid_credentials",
                           401);
+                    } else if (oidcEnrollment) {
+                      String pid = provider.path("providerId").asString();
+                      String subject =
+                          Json.read(secrets.decrypt(tx.path("pendingProfile").asString(), aad(tx)))
+                              .path("subject")
+                              .asString();
+                      lockIdentity(pid, subject, false);
+                      // A concurrent invitation may already have linked this subject.
+                      // Never enroll or authenticate against that other account.
+                      IamError.require(
+                          tx.path("purpose").asString().equals("login")
+                              && tx.path("audience").asString().equals("portal")
+                              && tx.path("newAccount").asBoolean()
+                              && !subject.isBlank()
+                              && store.get("identity", pid + ":" + subject, true) == null
+                              && store.get("account", account.toString(), true) == null
+                              && !teamAccounts.hasMfa(account)
+                              && provider
+                                  .path("admission")
+                                  .path("mode")
+                                  .asString()
+                                  .equals("invite_only")
+                              && !tx.path("invitationCode").asString("").isBlank()
+                              && hooks.validateInvitation(
+                                  tx.path("invitationCode").asString(), UUID.fromString(pid)),
+                          "admission_denied",
+                          403);
                     } else if (tx.path("newAccount").asBoolean()) {
                       JsonNode profile =
                           Json.read(secrets.decrypt(tx.path("pendingProfile").asString(), aad(tx)));
@@ -930,7 +968,24 @@ public final class LoginManager {
                   || (!store.hasUacCaseVariant(pid, subject)
                       && hooks.canResumeVerifiedUacMember(
                           UUID.fromString(pid), subject, UUID.fromString(accountId))));
-      if ((team || uacEnrollment) && !teamAccounts.hasMfa(UUID.fromString(accountId))) {
+      boolean oidcEnrollment =
+          provider.path("connectorType").asString().equals("oidc")
+              && purpose.equals("login")
+              && tx.path("audience").asString().equals("portal")
+              && tx.path("newAccount").asBoolean()
+              && identity == null
+              && iamAccountMissing
+              && policy.path("mode").asString().equals("invite_only")
+              && !tx.path("invitationCode").asString("").isBlank();
+      if ((team || uacEnrollment || oidcEnrollment)
+          && !teamAccounts.hasMfa(UUID.fromString(accountId))) {
+        if (oidcEnrollment) {
+          IamError.require(
+              hooks.validateInvitation(tx.path("invitationCode").asString(), UUID.fromString(pid)),
+              "admission_denied",
+              403);
+          tx.put("oidcEnrollment", true);
+        }
         if (team && tx.path("newAccount").asBoolean())
           teamAccounts.pendingRegistrationUntil(
               pid,

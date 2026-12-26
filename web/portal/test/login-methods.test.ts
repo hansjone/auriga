@@ -35,7 +35,11 @@ afterEach(async () => {
     .querySelectorAll('meta[name="auriga-login-preference"]')
     .forEach((node) => node.remove());
 });
-async function setup(items = providers, deviceContinuation = false) {
+async function setup(
+  items = providers,
+  deviceContinuation = false,
+  path = '/login?returnTo=%2Faccount%2Fsecurity&invitation=synthetic',
+) {
   const calls: {
     path: string;
     method: string;
@@ -102,6 +106,15 @@ async function setup(items = providers, deviceContinuation = false) {
       });
     if (path.includes('/challenges/'))
       return json({ id: path.split('/').at(-1), state: 'waiting' });
+    if (path.endsWith('/transactions/12345678-1234-4321-abcd-0123456789ab'))
+      return json(
+        transaction(
+          'company',
+          '/',
+          '12345678-1234-4321-abcd-0123456789ab',
+          true,
+        ),
+      );
     if (path.endsWith('/transactions')) {
       const tx = transaction(
         String(body.providerId),
@@ -138,9 +151,7 @@ async function setup(items = providers, deviceContinuation = false) {
       },
     ],
   });
-  await router.push(
-    '/login?returnTo=%2Faccount%2Fsecurity&invitation=synthetic',
-  );
+  await router.push(path);
   view = mount(LoginView, {
     props: { authApi: api, deviceContinuation },
     global: { plugins: [router, createAurigaI18n('zh-CN')] },
@@ -320,4 +331,17 @@ it('凭据错误只显示统一提示，不泄露上游账号存在性信息', a
   expect(view!.get('[role=alert]').text()).toContain('用户名或口令不正确');
   expect(view!.text()).not.toContain('ACCOUNT_EXISTS_SECRET');
   expect(view!.find('input[name=code]').exists()).toBe(false);
+});
+
+it('企业回调恢复第二步，不创建新的默认账号事务', async () => {
+  const { calls } = await setup(
+    [...providers, provider('company', 'oidc')],
+    false,
+    '/login?tx=12345678-1234-4321-abcd-0123456789ab',
+  );
+  expect(view!.find('input[name=code]').exists()).toBe(true);
+  expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0);
+  expect(
+    view!.get('[data-provider-id=company]').attributes('aria-pressed'),
+  ).toBe('true');
 });

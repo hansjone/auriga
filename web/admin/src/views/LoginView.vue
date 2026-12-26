@@ -13,6 +13,7 @@ import {
   mapProblemMessage,
 } from '@auriga/shared';
 import { iamApi } from '../api';
+import { resumeLoginCallback } from '../../../shared/src/login-callback';
 import { preferredLoginProvider } from '../../../shared/src/login-preference';
 import { createUacLoginView } from '../../../shared/src/native-login/uac';
 import LoginMethods from '../../../shared/src/LoginMethods.vue';
@@ -69,16 +70,35 @@ async function stopUac() {
 }
 
 onMounted(async () => {
+  const version = generation;
   try {
     const res = await iamApi.listLoginProviders();
+    if (version !== generation) return;
     providers.value = res.items;
+    if (route.query.tx !== undefined) {
+      const resumed = await resumeLoginCallback(
+        route.query.tx,
+        res.items,
+        (id) => iamApi.getLoginTransaction(id),
+      );
+      if (version !== generation) return;
+      selected.value = resumed.provider;
+      tx.value = resumed.tx;
+      return;
+    }
     const initial =
       preferredLoginProvider(res.items, document) ??
       res.items.find((p) => p.connectorType !== 'emergency') ??
       res.items[0];
     if (initial) await selectProvider(initial);
   } catch (e) {
-    error.value = describe(e);
+    if (version === generation)
+      error.value =
+        providers.value.length && route.query.tx !== undefined
+          ? locale.value === 'en'
+            ? 'Could not resume sign-in. Choose a sign-in method again.'
+            : '无法继续登录，请重新选择登录方式。'
+          : describe(e);
   } finally {
     loading.value = false;
   }
