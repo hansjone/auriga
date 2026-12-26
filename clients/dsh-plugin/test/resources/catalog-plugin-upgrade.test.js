@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { localInventory } from '../../src/resources/local-inventory.js';
 import { resourceHost } from '../../src/resources/host.js';
 import { higherPluginVersion } from '../../src/resources/plugin-version.js';
 import { catalogFixture } from './catalog-fixture.js';
@@ -158,6 +159,12 @@ function setup(t, opts = {}) {
   };
   return {
     ...f,
+    inventory: () =>
+      localInventory({
+        pluginHost: host,
+        host: { list: async () => [] },
+        refresh: true,
+      }),
     service: openService(),
     input,
     pack,
@@ -186,6 +193,50 @@ function setup(t, opts = {}) {
     },
   };
 }
+
+test('panel links a retained release on the first listing using only the exact local receipt and native source', async (t) => {
+  const f = setup(t);
+  await f.service.apply(f.input);
+  const fresh = f.openService();
+  const row = f.getRow();
+  const name = f.manifest.plugin.packageName;
+  const snapshot = await f.inventory();
+  const project = (item, inventory = snapshot) =>
+    fresh.panelInstallations([item], inventory.localResources)[0];
+  const count = f.requests.length;
+  const linked = project(row);
+  assert.equal(linked.nativeResourceId, 'plugin:' + name);
+  assert.ok(linked.nativeSourceId);
+  assert.equal(
+    linked.nativeSourceId,
+    snapshot.localResources[0].nativeSourceId,
+  );
+  assert.equal(linked.pluginObservation.state, 'installed');
+  assert.equal(
+    JSON.stringify([linked, snapshot]).includes('auriga-plugin-'),
+    false,
+  );
+  assert.equal(f.requests.length, count);
+  const wrong = JSON.parse(JSON.stringify(linked));
+  wrong.resource.identity.manifestDigest = 'sha256:' + '0'.repeat(64);
+  assert.equal(project(wrong).nativeResourceId, undefined);
+  for (const source of [oldSpec, 'link:' + tmpdir(), 'npm:example@1.3.0']) {
+    f.setTarget({
+      name,
+      source,
+      version: '1.3.0',
+      installed: true,
+      enabled: true,
+      availability: 'profile',
+      removable: true,
+      official: false,
+      rows: [],
+    });
+    const changed = project(linked, await f.inventory());
+    assert.equal(changed.nativeResourceId, undefined);
+    assert.equal(changed.nativeSourceId, undefined);
+  }
+});
 
 test('refuses an upgrade for another operating system before selection or native writes', async (t) => {
   const os = process.platform === 'win32' ? 'linux' : 'windows';

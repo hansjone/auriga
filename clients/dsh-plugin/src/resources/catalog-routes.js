@@ -197,7 +197,8 @@ export function catalogRoutes(options) {
   };
   const inventory = (refresh = false) => {
     checkInventoryIdentity(options.current());
-    return reader.read(refresh, { staleWhileRevalidate: !refresh });
+    // Expired observations must never attest to the current installation.
+    return reader.read(refresh);
   };
   options.ctx?.on?.('plugin-manager/changed', () => {
     invalidateInventory();
@@ -520,7 +521,9 @@ export function catalogRoutes(options) {
         api.check();
         return send(200, {
           ...result,
-          items: s.panelInstallations?.(result.items) ?? result.items,
+          items:
+            s.panelInstallations?.(result.items, snapshot.localResources) ??
+            result.items,
           ...(result.offline === true ? { cloudUnavailable: true } : {}),
           ...snapshot,
         });

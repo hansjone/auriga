@@ -1,7 +1,10 @@
 import { test } from 'node:test';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import {
   inventoryComplete,
+  inventoryPluginEvidence,
   inventoryReader,
   inventoryTtl,
   localInventory,
@@ -465,6 +468,88 @@ test('upgrade intent is a protected client action; upstream market flags cannot 
   assert.deepEqual(
     calls.map(([input, defer]) => [JSON.parse(JSON.stringify(input)), defer]),
     [[body, true]],
+  );
+});
+
+test('expired scans wait for new sources and do not replay evidence on failure', async (t) => {
+  const f = catalogFixture(t, undefined, { desktop: false });
+  const market =
+    'file:' + join(tmpdir(), 'auriga-plugin-AbCd03', 'payload.tgz');
+  let clock = Date.now(),
+    source;
+  t.mock.method(Date, 'now', () => clock);
+  const route = catalogRoutes({
+    ...f,
+    ctx: {
+      ...ctx,
+      pluginManager: {
+        listPlugins: async () => [],
+        listBundles: async () => {
+          if (!source) throw new Error('scan');
+          return [
+            {
+              name: 'example',
+              source,
+              installed: true,
+              enabled: true,
+              version: '1.0.0',
+              availability: 'profile',
+              official: false,
+              removable: true,
+              rows: [],
+            },
+          ];
+        },
+      },
+    },
+    service: () => ({
+      list: async () => ({ items: [] }),
+      panelInstallations: (_, items) => {
+        assert.equal(
+          items.some((item) => !!inventoryPluginEvidence(item)),
+          source === market,
+        );
+        return [];
+      },
+    }),
+  });
+  const read = async (next, path = 'installations') => {
+    source = next;
+    clock += inventoryTtl + 1;
+    const res = response();
+    await route(
+      { method: 'GET', url: '/auriga/resources/catalog/' + path, headers: {} },
+      res,
+    );
+    assert.equal(res.status, 200);
+    return res.value;
+  };
+  const ids = new Set();
+  let scan = 0;
+  for (const [next, path] of [
+    [market, 'installations'],
+    ['npm:example@1.0.0', 'installations'],
+    ['link:/dev/one', 'local-inventory'],
+    ['link:/dev/two', 'installations'],
+  ]) {
+    const result = await read(next, path);
+    assert.ok(result.inventoryScan > scan);
+    scan = result.inventoryScan;
+    const native = result.localResources.find(
+      (item) => item.name === 'example',
+    );
+    assert.match(native.nativeSourceId, /^[0-9a-f]{64}$/);
+    ids.add(native.nativeSourceId);
+    assert.equal(JSON.stringify(result).includes(next), false);
+  }
+  assert.equal(ids.size, 4);
+  await read(market);
+  const failed = await read(undefined);
+  assert.equal(failed.localInventory.plugins, 'unknown');
+  assert.ok(!failed.localResources.some((item) => item.kind === 'plugin'));
+  assert.equal(
+    (await read('link:/dev/one')).localInventory.plugins,
+    'available',
   );
 });
 

@@ -28,16 +28,16 @@ const hints: Record<string, [string, string]> = {
     'Signature or 24h lease expired. Refresh or ask an admin to renew.',
   ],
   revocation_expired: [
-    '本地吊销列表已过期，无法确认资源安全状态。请刷新信任根与同步状态后重试。',
-    'The revocation list has expired. Refresh trust roots and sync state, then retry.',
+    '吊销列表已过期。请刷新信任根并同步后重试。',
+    'Revocation list expired. Refresh trust and sync, then retry.',
   ],
   artifact_revoked: [
-    '该资源版本或签名密钥已被管理员吊销，无法安装或继续启用。请升级到新版本。',
-    'This resource version or signing key has been revoked by an admin. Upgrade to a newer version.',
+    '管理员已吊销该版本或签名密钥，无法安装或启用。请升级。',
+    'Version or signing key revoked. Upgrade to install or enable this resource.',
   ],
   rollback_detected: [
-    '检测到版本回滚或高水位冲突，已拒绝降级。请刷新选择最新版本，或由管理员签发降级授权。',
-    'Version rollback or high-watermark conflict detected. Refresh for the latest version or request downgrade authorization.',
+    '版本回滚或高水位冲突，已拒绝降级。请刷新选择最新版或申请管理员授权。',
+    'Rollback or high-watermark conflict. Refresh for the latest version or request downgrade approval.',
   ],
   local_apply_timeout: [
     '安装超时。请在“诊断”中检查锁和队列，必要时使用自修复。',
@@ -48,15 +48,15 @@ const hints: Record<string, [string, string]> = {
     'Cannot reach the platform. Check the connection and refresh.',
   ],
   storage_unavailable: [
-    '本机资源目录不可用。请确认可写且为真实本机路径，然后刷新。',
-    'Local resource storage is unavailable. Check write access and a real local path, then refresh.',
+    '本机资源目录不可用。请确认是本机真实可写路径后刷新。',
+    'Check that the resource directory is local and writable, then refresh.',
   ],
   host_busy: [
     '资源同步中。请等待同步完成，勿重复安装。',
     'The client is syncing shared resources. Please wait and do not resubmit installs.',
   ],
   state_conflict: [
-    '资源版本或安装状态已变化。请刷新并重新选择精确版本。',
+    '资源版本或安装状态已变化。请刷新并重选精确版本。',
     'The resource version or installation state changed. Refresh and select the exact version again.',
   ],
   runtime_unavailable: [
@@ -64,8 +64,8 @@ const hints: Record<string, [string, string]> = {
     'Platform unavailable. Sign in again and refresh.',
   ],
   installer_unavailable: [
-    '本机安装组件尚未就绪。请更新客户端并重新打开 Auriga 后刷新。',
-    'Local installer is not ready. Update the client, reopen Auriga, then refresh.',
+    '安装组件未就绪。请更新客户端，重开 Auriga 后刷新。',
+    'Installer unavailable. Update the client, reopen Auriga and refresh.',
   ],
   unauthenticated: [
     '登录已失效，请重新登录后刷新。',
@@ -88,8 +88,8 @@ const hints: Record<string, [string, string]> = {
     'Too many requests. Wait, then refresh manually.',
   ],
   apply_failed: [
-    '本机应用资源失败。请刷新确认状态，并检查客户端诊断日志。',
-    'Could not apply the resource locally. Refresh its state and check client diagnostic logs.',
+    '本机应用资源失败。请刷新确认状态并查看诊断日志。',
+    'Could not apply the resource locally. Refresh and check client logs.',
   ],
   plugin_install_network: [
     '依赖下载失败，请检查安装源和代理。',
@@ -121,32 +121,32 @@ const hints: Record<string, [string, string]> = {
     'This plugin does not support the target operating system.',
   ],
   plugin_schema_invalid: [
-    '插件自身配置 Schema 不兼容（如 additionalProperties 格式错误），包已写入但 DSH 激活失败。这不是平台故障，请联系插件作者修复后发布新版本。',
-    'The plugin JSON schema is incompatible. The package was written, but DSH failed to activate it. Contact the plugin author to fix it.',
+    '插件已写入，但配置 Schema 不兼容，DSH 激活失败。请联系作者检查 additionalProperties 等字段并修复发布。',
+    'DSH could not activate the installed plugin. Ask the author to fix the JSON schema and republish.',
   ],
   plugin_activation_failed: [
-    '插件包已写入本机，但 DSH 激活该版本失败（常见原因：插件自身配置或启动报错）。请查看「状态」页组件异常，或联系插件作者排查。',
-    'The plugin package was written, but DSH failed to activate it. Check the Status tab for component errors or contact the plugin author.',
+    '插件已写入，但 DSH 激活失败。请在「状态」页检查组件配置和启动错误，或联系作者。',
+    'DSH could not activate the installed plugin. Check component errors in Status or contact the author.',
   ],
   plugin_version_mismatch: [
-    '插件安装后的实际版本与目标版本不一致，升级未生效。请刷新确认本机版本后重试。',
-    'The installed plugin version does not match the target version. Refresh to confirm the local version and retry.',
+    '本机插件版本与目标不符，升级未生效。请刷新核对后重试。',
+    'The plugin upgrade did not apply. Refresh to check the installed version and retry.',
   ],
   guardian_lease_expired: [
-    '本机守护器旧授权租约已过期，本次共享技能未取得激活许可。请点击「刷新在线授权并同步」或重启桌面端后重试。',
-    'The local guardian lease expired so this shared skill could not activate. Refresh online trust and sync or restart Desktop.',
+    '守护器租约已过期，共享技能未激活。请刷新在线授权并同步，或重启桌面端。',
+    'Guardian lease expired. To activate shared skills, refresh trust and sync or restart Desktop.',
   ],
   fresh_trust_required: [
-    '本机守护器需要本次启动后新签发的在线授权才能恢复共享技能。请点击「刷新在线授权并同步」后重试。',
-    'The local guardian requires a freshly signed online trust envelope issued after this startup. Refresh online trust and sync, then retry.',
+    '守护器需本次启动后签发的授权才能恢复共享技能。请刷新在线授权并同步。',
+    'Shared skills require trust issued since startup. Refresh trust and sync.',
   ],
   guardian_verification_failed: [
-    '本机守护器安全校验未通过，共享技能保持隔离状态。请打开诊断与自修复面板检查或刷新在线授权。',
-    'Local guardian verification failed and shared skills remain isolated. Open Diagnostics & Self-Repair to inspect or refresh trust.',
+    '守护器校验失败，共享技能仍被隔离。请检查诊断或刷新在线授权。',
+    'Guardian verification failed. Shared skills remain isolated. Check Diagnostics or refresh trust.',
   ],
   identity_changed: [
-    '本机登录账号或主机身份与上次授权记录不一致，守护器已隔离共享技能。请重新登录并刷新同步。',
-    'Local account or host identity differs from the previous authorization. Sign in again and refresh.',
+    '账号或主机已变更，守护器已隔离共享技能。请重新登录并刷新同步。',
+    'Account or host changed. Shared skills are isolated. Sign in again and refresh.',
   ],
   plugin_install_cancelled: ['安装已取消。', 'Install cancelled.'],
   plugin_not_active: [
@@ -154,28 +154,28 @@ const hints: Record<string, [string, string]> = {
     'DSH could not confirm plugin activation.',
   ],
   archive_invalid_format: [
-    '插件包格式无效：需为标准 USTAR .tgz，且大小与压缩比不超限。',
-    'Invalid plugin archive format: must be a strict USTAR .tgz within size and ratio limits.',
+    '插件包须为标准 USTAR .tgz，且大小与压缩比不超限。',
+    'Use a USTAR .tgz within size and compression limits.',
   ],
   archive_manifest_mismatch: [
-    '插件包内 package.json 与发布版本不一致，或缺少 dsh.bundle.patch。',
-    'Plugin package.json does not match release metadata or is missing dsh.bundle.patch.',
+    'package.json 与发布版本不符或缺少 dsh.bundle.patch。',
+    'Release mismatch in package.json or missing dsh.bundle.patch.',
   ],
   archive_scripts_disallowed: [
-    '插件包或其依赖的 package.json 包含禁止的 scripts 或构建钩子。',
-    'Plugin package.json or a bundled dependency contains disallowed scripts or build hooks.',
+    '插件或依赖的 package.json 含禁用脚本或构建钩子。',
+    'Disallowed scripts or build hooks in plugin or dependency package.json.',
   ],
   archive_unbundled_dependency: [
-    '插件包存在未打包进 bundledDependencies / node_modules 的外部依赖。',
-    'Plugin declares a dependency that is not bundled inside node_modules.',
+    '有外部依赖未打包进 bundledDependencies / node_modules。',
+    'Missing bundled dependency in node_modules.',
   ],
   archive_peer_disallowed: [
-    '插件包声明了不支持的 peerDependencies（仅允许 @deepseek-ai/dsh*）。',
-    'Plugin declares an unsupported peerDependency (only @deepseek-ai/dsh* is allowed).',
+    'peerDependencies 仅支持 @deepseek-ai/dsh*。',
+    'Only @deepseek-ai/dsh* peer dependencies are supported.',
   ],
   internal_error: [
-    '操作未完成。请刷新确认状态；仍失败请将关联编号交给管理员查客户端日志。',
-    'Operation did not complete. Refresh its state; if it persists, give the trace ID to an admin for client logs.',
+    '操作未完成。请刷新确认状态，仍失败请提供关联编号给管理员查日志。',
+    'Refresh to check status. If the problem persists, give the trace ID to an admin to check logs.',
   ],
 };
 export class ResourceDiagnosticError extends Error {
