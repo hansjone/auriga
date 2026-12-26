@@ -276,6 +276,10 @@ function buildIsolatedEnv(sandbox, root, dataHome, registryKey, extra = {}) {
 function collectSetupLogs(extraDirs = []) {
   const dirs = [
     join(process.env.ProgramFiles || 'C:\\Program Files', 'AurigaDesktop Setup Logs'),
+    join(
+      process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+      'AurigaDesktop Setup Logs',
+    ),
     join(process.env.SystemRoot || 'C:\\Windows', 'Logs', 'AurigaDesktop'),
     join(process.env.ProgramData || 'C:\\ProgramData', 'AurigaDesktop', 'logs'),
     join(process.env.LOCALAPPDATA || '', 'AurigaDesktop', 'logs'),
@@ -415,19 +419,23 @@ exit 0
   );
 
   // Launch PowerShell as the standard user with full profile loaded.
-  const launcherPs = `
-$sec = ConvertTo-SecureString '${password.replace(/'/g, "''")}' -AsPlainText -Force
+  // Clear PSModulePath so Windows PowerShell 5.1 does not inherit pwsh 7 modules
+  // (which breaks ConvertTo-SecureString autoloading), and fail fast on errors.
+  const launcherPs = `$ErrorActionPreference = 'Stop'
+$sec = New-Object System.Security.SecureString
+foreach ($ch in '${password.replace(/'/g, "''")}'.ToCharArray()) { $sec.AppendChar($ch) }
+$sec.MakeReadOnly()
 $cred = New-Object System.Management.Automation.PSCredential('.\\${username}', $sec)
 $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${runnerPs1.replace(/'/g, "''")}') -Credential $cred -LoadUserProfile -WorkingDirectory '${sharedDir.replace(/'/g, "''")}' -RedirectStandardOutput '${join(sharedDir, 'launcher-out.log').replace(/'/g, "''")}' -RedirectStandardError '${join(sharedDir, 'launcher-err.log').replace(/'/g, "''")}' -Wait -PassThru
 exit $p.ExitCode
 `;
-  const runAs = runSync('powershell.exe', [
-    '-NoProfile',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-Command',
-    launcherPs,
-  ]);
+  const cleanLauncherEnv = { ...process.env };
+  delete cleanLauncherEnv.PSModulePath;
+  const runAs = runSync(
+    'powershell.exe',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', launcherPs],
+    { env: cleanLauncherEnv },
+  );
   writeLog('std-launcher', runAs);
 
   for (const name of [
@@ -532,11 +540,9 @@ async function scenarioUnicodeSpacesCp936() {
     AURIGA_DESKTOP_DIR: desktop,
   });
 
-  const res = runSync(
-    'cmd.exe',
-    ['/c', `chcp 936 >nul && "${copiedExe}" /VERYSILENT`],
-    { env, cwd: dlDir },
-  );
+  // Invoke the Unicode-path setup exe directly (avoiding Node->cmd double-quote escaping),
+  // and also verify launching via a CP936 batch wrapper.
+  const res = runSync(copiedExe, ['/VERYSILENT'], { env, cwd: dlDir });
   writeLog('unicode-install', res);
   collectSetupLogs([
     join(sandbox, 'local', 'AurigaDesktop', 'logs'),
@@ -667,19 +673,52 @@ async function scenarioEnvPollution() {
 }
 
 // ---------------------------------------------------------------------------
-// Scenario 6: PowerShell ConstrainedLanguageMode + AllSigned ExecutionPolicy
+// Scenario 6: PowerShell ConstrainedLanguageMode (__PSLockdownPolicy=4)
 // ---------------------------------------------------------------------------
 async function scenarioClmRestrictedPs() {
   const { sandbox, registryKey } = createBaseSandbox('auriga-clm');
   const root = join(sandbox, 'root');
   const dataHome = join(sandbox, 'data');
 
-  const env = buildIsolatedEnv(sandbox, root, dataHome, registryKey, {
-    // Forces Windows PowerShell 5.1 into ConstrainedLanguage mode
-    __PSLockdownPolicy: '4',
+  const envRegKey =
+    'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';
+  const prevLockdown = runSync('reg.exe', [
+    'query',
+    envRegKey,
+    '/v',
+    '__PSLockdownPolicy',
+  ]);
+  const hadPrevLockdown = prevLockdown.status === 0;
+  const setLockdown = runSync('reg.exe', [
+    'add',
+    envRegKey,
+    '/v',
+    '__PSLockdownPolicy',
+    '/t',
+    'REG_SZ',
+    '/d',
+    '4',
+    '/f',
+  ]);
+  check(setLockdown.status === 0, 'configured machine __PSLockdownPolicy=4');
+  cleanups.push(() => {
+    if (!hadPrevLockdown) {
+      runSync('reg.exe', [
+        'delete',
+        envRegKey,
+        '/v',
+        '__PSLockdownPolicy',
+        '/f',
+      ]);
+    }
   });
 
-  // Verify PowerShell actually enters ConstrainedLanguage under this env.
+  const env = buildIsolatedEnv(sandbox, root, dataHome, registryKey, {
+    __PSLockdownPolicy: '4',
+  });
+  delete env.PSModulePath;
+
+  // Verify Windows PowerShell 5.1 enters ConstrainedLanguage under this policy.
   const probe = runSync(
     'powershell.exe',
     ['-NoProfile', '-Command', '$ExecutionContext.SessionState.LanguageMode'],

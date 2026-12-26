@@ -1620,7 +1620,12 @@ function dataIdentity(path) {
 function claimDataHome(root, dataHome, existing, created) {
   const marker = join(dataHome, DATA_OWNER);
   if (!existsSync(dataHome)) {
-    mkdirSync(dirname(dataHome), { recursive: true });
+    const parent = dirname(dataHome);
+    // On Windows, mkdirSync('D:\\', { recursive: true }) throws EPERM on an
+    // existing volume root (e.g. when dataHome is D:\Auriga Data).
+    if (parent && parent !== dataHome && !existsSync(parent)) {
+      mkdirSync(parent, { recursive: true });
+    }
     mkdirSync(dataHome);
     created.dataHome = true;
     const owner = {

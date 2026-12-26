@@ -273,9 +273,28 @@ static class Setup
         return Path.Combine(SpecialDirectory(Environment.SpecialFolder.LocalApplicationData), "Programs", "AurigaDesktop");
     }
 
+    public static string SanitizePathArgument(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return path;
+        string value = path.Trim();
+        while (value.Length >= 2 &&
+            ((value[0] == '"' && value[value.Length - 1] == '"') ||
+             (value[0] == '\'' && value[value.Length - 1] == '\'')))
+        {
+            value = value.Substring(1, value.Length - 2).Trim();
+        }
+        value = value.Trim('"', '\'').Trim();
+        if (value.Length == 0) return value;
+        // Keep drive roots (C:\) and UNC share roots (\\server\share) intact.
+        if (Regex.IsMatch(value, @"^[A-Za-z]:[\\/]?$") ||
+            Regex.IsMatch(value, @"^[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?$"))
+            return value;
+        return value.TrimEnd('\\', '/');
+    }
+
     public static string DefaultDataHome()
     {
-        string fromEnv = Environment.GetEnvironmentVariable("AURIGA_DATA_HOME");
+        string fromEnv = SanitizePathArgument(Environment.GetEnvironmentVariable("AURIGA_DATA_HOME"));
         if (!string.IsNullOrEmpty(fromEnv)) return fromEnv;
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AurigaDesktop", "home");
     }
@@ -334,13 +353,13 @@ static class Setup
                 if (arg.Equals("-InstallDir", StringComparison.OrdinalIgnoreCase))
                 {
                     if (i + 1 >= args.Length) throw new ArgumentException("-InstallDir requires a path");
-                    return args[i + 1];
+                    return SanitizePathArgument(args[i + 1]);
                 }
                 if (arg.StartsWith("-InstallDir:", StringComparison.OrdinalIgnoreCase))
-                    return arg.Substring("-InstallDir:".Length);
+                    return SanitizePathArgument(arg.Substring("-InstallDir:".Length));
             }
         }
-        string fromEnv = Environment.GetEnvironmentVariable("AURIGA_INSTALL_DIR");
+        string fromEnv = SanitizePathArgument(Environment.GetEnvironmentVariable("AURIGA_INSTALL_DIR"));
         return string.IsNullOrEmpty(fromEnv) ? null : fromEnv;
     }
 
