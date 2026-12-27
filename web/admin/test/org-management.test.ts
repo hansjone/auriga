@@ -1544,6 +1544,47 @@ describe('permissions and API boundaries', () => {
     expect(calls.at(-1)?.path).toBe('/api/org/v1/admin/invitations?limit=20');
     expect(writes()).toHaveLength(0);
   });
+  it.each([true, false])(
+    'clears only the membership read failure on a later successful filter (initial=%s)',
+    async (initial) => {
+      if (!initial) await render(InvitationsView);
+      fail = {
+        path: '/api/org/v1/me',
+        method: 'GET',
+        status: 503,
+        code: 'common.unavailable',
+      };
+      if (initial) await render(InvitationsView);
+      else await choose('全部状态', 'expired');
+      expect(wrapper!.text()).toContain('common.unavailable');
+      expect(wrapper!.find('[data-reset-status]').exists()).toBe(false);
+      expect(wrapper!.text()).not.toContain('没有符合当前状态的邀请');
+      fail = undefined;
+      await choose('全部状态', 'revoked');
+      expect(wrapper!.text()).toContain('没有符合当前状态的邀请');
+      expect(wrapper!.get('[data-reset-status]').text()).toBe('查看全部邀请');
+      expect(wrapper!.find('[role=alert]').exists()).toBe(false);
+      expect(wrapper!.text()).not.toContain('common.unavailable');
+      expect(writes()).toHaveLength(0);
+    },
+  );
+  it('keeps a write error when a different invitation list is loaded', async () => {
+    await render(InvitationsView);
+    fail = {
+      path: '/api/org/v1/admin/invitations',
+      method: 'POST',
+      status: 503,
+      code: 'common.unavailable',
+    };
+    await createInvitation();
+    expect(wrapper!.text()).toContain('common.unavailable');
+    await click('取消');
+    fail = undefined;
+    await choose('全部状态', 'expired');
+    expect(wrapper!.text()).toContain('common.unavailable');
+    expect(wrapper!.text()).toContain('没有符合当前状态的邀请');
+    expect(writes()).toHaveLength(1);
+  });
   it('uses English invitation copy', async () => {
     await render(InvitationsView, 'en');
     expect(wrapper!.text()).toContain('Invitations');

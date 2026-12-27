@@ -41,14 +41,15 @@ export function useOrgActions(read: string, write: string, t: Translate) {
     ++authVersion;
     pending.value = undefined;
   });
-  async function authorize() {
+  // List reads can route permission failures to their own retryable state.
+  async function authorize(failure = error) {
     const version = ++authVersion;
     let membership;
     try {
       membership = await adminApi.membership();
     } catch (e) {
       if (alive && version === authVersion) {
-        error.value = orgError(e, t);
+        failure.value = orgError(e, t);
         permissions.value = [];
       }
       throw e;
@@ -61,7 +62,7 @@ export function useOrgActions(read: string, write: string, t: Translate) {
         code: 'common.forbidden',
         title: t('forbidden'),
       });
-      error.value = orgError(denied, t);
+      failure.value = orgError(denied, t);
       throw denied;
     }
     return true;

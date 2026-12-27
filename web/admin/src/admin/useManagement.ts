@@ -39,21 +39,42 @@ export function useManagement<T extends { id: string }>(options: {
   function message(e: unknown) {
     if (!isApiError(e)) return t('failed');
     const key =
-      e.status === 403
-        ? 'forbidden'
-        : e.status === 409 || e.status === 412
-          ? 'conflict'
-          : e.status === 429
-            ? 'limited'
-            : e.status >= 500
-              ? 'unavailable'
-              : '';
+      e.status === 401
+        ? 'desktopLoginRequired'
+        : e.status === 403
+          ? 'forbidden'
+          : e.status === 409 || e.status === 412
+            ? 'conflict'
+            : e.status === 429
+              ? 'limited'
+              : e.status >= 500
+                ? 'unavailable'
+                : '';
     const base = key
       ? t(key)
       : e.problem.detail || e.problem.title || t('failed');
     return `${base} (${e.problem.code})${e.retryAfter ? ` ${t('retryAfter', { value: e.retryAfter })}` : ''}`;
   }
 
+  // A denial invalidates the snapshot, not just the active drawer.
+  // Leave the failure on the list so retry only re-reads the first page.
+  function clearDeniedList(reason: string) {
+    permissions.value = [];
+    selected.value = undefined;
+    items.value = [];
+    total.value = undefined;
+    cursor.value = undefined;
+    nextCursor.value = undefined;
+    history.value = [];
+    detailError.value = '';
+    notice.value = '';
+    error.value = reason;
+  }
+  function showFailure(e: unknown, target: typeof error) {
+    if (isApiError(e) && (e.status === 401 || e.status === 403)) {
+      clearDeniedList(message(e));
+    } else target.value = message(e);
+  }
   async function load(target?: string, reset = false) {
     if (busy.value || pending.value) return;
     const version = ++listVersion;
@@ -79,7 +100,7 @@ export function useManagement<T extends { id: string }>(options: {
       if (!alive || version !== listVersion) return false;
       permissions.value = membership.permissions;
       if (!membership.permissions.includes(options.read)) {
-        error.value = t('forbidden');
+        clearDeniedList(t('forbidden'));
         return false;
       }
       const result = await options.list(target);
@@ -90,9 +111,9 @@ export function useManagement<T extends { id: string }>(options: {
       cursor.value = target;
       const item = result.items.find((row) => row.id === selectedId);
       if (item) await select(item);
-      return true;
+      return alive && version === listVersion && !error.value;
     } catch (e) {
-      if (alive && version === listVersion) error.value = message(e);
+      if (alive && version === listVersion) showFailure(e, error);
       return false;
     } finally {
       if (alive && version === listVersion) loading.value = false;
@@ -110,7 +131,7 @@ export function useManagement<T extends { id: string }>(options: {
       const result = await options.detail(item, canWrite.value);
       if (alive && version === detailVersion) selected.value = result;
     } catch (e) {
-      if (alive && version === detailVersion) detailError.value = message(e);
+      if (alive && version === detailVersion) showFailure(e, detailError);
     } finally {
       if (alive && version === detailVersion) detailLoading.value = false;
     }
@@ -155,10 +176,7 @@ export function useManagement<T extends { id: string }>(options: {
       if (!alive) return;
       permissions.value = membership.permissions;
       if (!canWrite.value || !membership.permissions.includes(options.read)) {
-        detailError.value = t('forbidden');
-        selected.value = undefined;
-        items.value = [];
-        total.value = undefined;
+        clearDeniedList(t('forbidden'));
         return;
       }
       const result = await action.run();
@@ -169,10 +187,7 @@ export function useManagement<T extends { id: string }>(options: {
       );
       notice.value = action.success;
     } catch (e) {
-      if (alive) {
-        detailError.value = message(e);
-        if (isApiError(e) && e.status === 403) permissions.value = [];
-      }
+      if (alive) showFailure(e, detailError);
     } finally {
       if (alive) {
         busy.value = false;

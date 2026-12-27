@@ -80,7 +80,7 @@ const statusOptions = computed(() => [
 ]);
 const list = useCursorList<Invitation>(
   async (cursor) => {
-    if (!(await access.authorize())) return { items: [] };
+    if (!(await access.authorize(listError))) return { items: [] };
     return orgAdminApi.invitations(
       status.value || undefined,
       cursor,
@@ -90,7 +90,6 @@ const list = useCursorList<Invitation>(
   (e) => {
     const message = orgError(e, t);
     if (isApiError(e) && (e.status === 401 || e.status === 403)) {
-      error.value = message;
       access.permissions.value = [];
     }
     return message;

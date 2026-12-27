@@ -236,6 +236,9 @@ async function changePageSize(size: number) {
         t('retry')
       }}</ElButton>
     </p>
+    <p v-if="detailError && !selected" role="alert" class="org-error">
+      {{ detailError }}
+    </p>
     <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
     <ElTable
       :data="items"
@@ -367,7 +370,9 @@ async function changePageSize(size: number) {
       </template>
 
       <p v-if="detailLoading" role="status">{{ t('loading') }}</p>
-      <p v-if="detailError" class="org-error" role="alert">{{ detailError }}</p>
+      <p v-if="selected && detailError" class="org-error" role="alert">
+        {{ detailError }}
+      </p>
       <template v-if="selected">
         <div class="admin-drawer-tabs" role="tablist">
           <button

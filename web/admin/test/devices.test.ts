@@ -616,6 +616,25 @@ describe('field terminals page', () => {
     expect(view.text()).toContain(other.systemAddress);
     expect(view.text()).not.toContain(retained.systemAddress);
   });
+  it('drops endpoint rows when the detail read loses authorization', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
+    const list = vi
+      .spyOn(devicesApi, 'list')
+      .mockResolvedValue({ items: [device] });
+    vi.spyOn(devicesApi, 'get').mockRejectedValue(
+      new ApiError({ status: 403, code: 'common.forbidden', title: 'Denied' }),
+    );
+    const revoke = vi.spyOn(devicesApi, 'revoke');
+    const view = page();
+    await flushPromises();
+    await view.get('.el-table__row').trigger('click');
+    await flushPromises();
+    expect(view.find('.el-table__row').exists()).toBe(false);
+    expect(view.text()).toContain('common.forbidden');
+    expect(view.text()).not.toContain('Alice');
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(revoke).not.toHaveBeenCalled();
+  });
   it('refreshes device code details and presence from inside the drawer', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue({
       permissions: ['iam.network.manage'],
