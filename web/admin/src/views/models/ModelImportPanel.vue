@@ -24,7 +24,9 @@ import {
   createCapabilityPolicy,
   validCapabilityPolicy,
 } from './poolCapabilities';
-import { formatUsd, microsFromUsd } from './relayFormat';
+import { formatUsd } from './relayFormat';
+import { poolPriceMicros } from './poolPrice';
+import PoolPriceInput from './PoolPriceInput.vue';
 const props = defineProps<{
   providers: RelayProvider[];
   pools: RelayPool[];
@@ -50,8 +52,8 @@ const loading = ref(false),
   confirmed = ref(false),
   failure = ref('');
 const expanded = ref<Record<string, boolean>>({});
-const inputPrice = ref<number | ''>(''),
-  outputPrice = ref<number | ''>('');
+const inputPrice = ref(''),
+  outputPrice = ref('');
 const recommendedContext = ref(0),
   recommendedOutput = ref(0);
 let catalogController: globalThis.AbortController | undefined,
@@ -73,8 +75,8 @@ const frozen = computed(() => rows.value.some((v) => !!v.body));
 const pendingRows = computed(() =>
   rows.value.filter((v) => v.status !== 'saved' && v.status !== 'conflict'),
 );
-const inputMicros = computed(() => microsFromUsd(inputPrice.value));
-const outputMicros = computed(() => microsFromUsd(outputPrice.value));
+const inputMicros = computed(() => poolPriceMicros(inputPrice.value));
+const outputMicros = computed(() => poolPriceMicros(outputPrice.value));
 const validPrice = computed(
   () =>
     inputMicros.value !== null &&
@@ -304,8 +306,8 @@ function effectiveText(row: ImportRow, dimension: 'context' | 'output') {
     t('capabilityOrigin_' + origin)
   );
 }
-function priceLabel(usd: number | '') {
-  const micros = microsFromUsd(usd);
+function priceLabel(usd: string) {
+  const micros = poolPriceMicros(usd);
   if (micros === null || micros <= 0) return '';
   return `${formatUsd(micros)} ${t('priceUsdPerMillion')}`;
 }
@@ -583,33 +585,18 @@ async function run() {
               max="9007199254740991"
               :disabled="running || frozen"
           /></label>
-          <label
-            >{{ t('priceInput')
-            }}<input
-              v-model.number="inputPrice"
-              name="importInputPrice"
-              type="number"
-              min="0.000001"
-              step="0.000001"
-              :disabled="running || frozen"
-            />
-            <small v-if="priceLabel(inputPrice)">{{
-              priceLabel(inputPrice)
-            }}</small></label
-          ><label
-            >{{ t('priceOutput')
-            }}<input
-              v-model.number="outputPrice"
-              name="importOutputPrice"
-              type="number"
-              min="0.000001"
-              step="0.000001"
-              :disabled="running || frozen"
-            />
-            <small v-if="priceLabel(outputPrice)">{{
-              priceLabel(outputPrice)
-            }}</small></label
-          >
+          <PoolPriceInput
+            v-model="inputPrice"
+            name="importInputPrice"
+            kind="priceInput"
+            :disabled="running || frozen"
+          />
+          <PoolPriceInput
+            v-model="outputPrice"
+            name="importOutputPrice"
+            kind="priceOutput"
+            :disabled="running || frozen"
+          />
           <p class="relay-wide muted org-filter-hint">
             {{ t('importPriceNote') }}
           </p>
@@ -730,8 +717,8 @@ async function run() {
             {{ recommendedOutput.toLocaleString() }} Token
           </p>
           <p>
-            {{ t('priceInput') }}: {{ priceLabel(inputPrice) || '—' }} ·
-            {{ t('priceOutput') }}: {{ priceLabel(outputPrice) || '—' }}
+            {{ t('poolPriceInput') }} · {{ priceLabel(inputPrice) || '—' }} ·
+            {{ t('poolPriceOutput') }} · {{ priceLabel(outputPrice) || '—' }}
           </p>
         </div>
         <div class="usage-table relay-import-table">

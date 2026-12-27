@@ -273,6 +273,68 @@ it('creates auriga through the regular pool form without publishing a fake pool'
   w.unmount();
 });
 
+it('displays the default pool price in USD, validates exact micros and rotates the version only on a rate change', async () => {
+  const oldPrice = {
+    currency: 'USD',
+    inputMicrosPerMillionTokens: 1,
+    outputMicrosPerMillionTokens: 1,
+    version: 'auriga-placeholder',
+    effectiveAt: '2026-01-01T00:00:00Z',
+  };
+  const saved = {
+    id: 'auriga',
+    enabled: true,
+    contextWindow: 32000,
+    maxOutputTokens: 2000,
+    routes: [{ providerId: p.id, model: 'valid', weight: 1 }],
+    price: { ...oldPrice },
+  };
+  vi.mocked(relayApi.pools).mockResolvedValue({ items: [saved] });
+  const w = mount(ProvidersView, { global });
+  try {
+    await flushPromises();
+    await openAuto(w);
+    const field = w.get('[name="inputPrice"]'),
+      output = w.get('[name="outputPrice"]'),
+      form = w.get('[data-testid="pool-form"]');
+    expect((field.element as HTMLInputElement).value).toBe('0.000001');
+    expect((output.element as HTMLInputElement).value).toBe('0.000001');
+    expect(form.text()).toContain('默认占位价');
+    expect(form.text()).toContain('每百万输入 Token 价格（USD）');
+    expect(form.text()).not.toContain('USD 微单位');
+    for (const v of ['0.0000015', '1e3', '0', '1,000', '9007199254.740992']) {
+      await field.setValue(v);
+      expect(field.attributes('aria-invalid')).toBe('true');
+      await form.trigger('submit');
+      expect(w.find('[data-testid="confirm-action"]').exists()).toBe(false);
+      expect(relayApi.savePool).not.toHaveBeenCalled();
+    }
+    await field.setValue('1.234567');
+    await output.setValue('2');
+    await form.trigger('submit');
+    const message = w.get('[data-testid="confirm-action"]').element
+      .parentElement!.textContent;
+    expect(message).toContain('$1.234567');
+    expect(message).toContain('$2.00');
+    expect(message).toContain('$0.000001');
+    expect(message).toContain('新计价版本');
+    expect(relayApi.savePool).not.toHaveBeenCalled();
+    await w.get('[data-testid="confirm-action"]').trigger('click');
+    await flushPromises();
+    const price = vi.mocked(relayApi.savePool).mock.calls[0]![0].price;
+    expect(price).toMatchObject({
+      currency: 'USD',
+      inputMicrosPerMillionTokens: 1234567,
+      outputMicrosPerMillionTokens: 2000000,
+    });
+    expect(price.version).not.toBe(oldPrice.version);
+    expect(price.effectiveAt).not.toBe(oldPrice.effectiveAt);
+    expect(saved.price).toEqual(oldPrice);
+  } finally {
+    w.unmount();
+  }
+});
+
 it('auriga entry edits the current auriga routes while retaining legacy pools', async () => {
   const auriga = {
     id: 'auriga',
@@ -613,14 +675,18 @@ it('fetches searchable upstream IDs, retains manual input and saves a public ali
   expect(w.get('[data-testid="model-mapping"]').text()).toBe(
     'manually-entered-real → deepseek-public',
   );
-  await w.get('[name="inputPrice"]').setValue('1000000');
-  await w.get('[name="outputPrice"]').setValue('1000000');
+  await w.get('[name="inputPrice"]').setValue('1');
+  await w.get('[name="outputPrice"]').setValue('0.000001');
   await w.get('[data-testid="pool-form"]').trigger('submit');
   await w.get('[data-testid="confirm-action"]').trigger('click');
   await flushPromises();
   expect(relayApi.savePool).toHaveBeenCalledWith(
     expect.objectContaining({
       id: 'deepseek-public',
+      price: expect.objectContaining({
+        inputMicrosPerMillionTokens: 1000000,
+        outputMicrosPerMillionTokens: 1,
+      }),
       routes: [{ providerId: p.id, model: 'manually-entered-real', weight: 1 }],
     }),
     expect.any(String),
