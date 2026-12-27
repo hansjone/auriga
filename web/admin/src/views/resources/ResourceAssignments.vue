@@ -111,6 +111,24 @@ const error = ref('');
 const verifyNeeded = ref(false);
 const confirming = ref(false);
 const createOpen = ref(false);
+const formIssue = ref('');
+// Keep a failed check in the open dialog, separate from list and write errors.
+watch([pid, vid, createOpen, scope, mode, target], () => {
+  formIssue.value = '';
+});
+async function verifyForm() {
+  if (locked.value || !createOpen.value || formIssue.value !== 'stepup') return;
+  busy.value = true;
+  try {
+    await requestStepUp();
+    formIssue.value = '';
+  } catch {
+    // Preserve the verification action after cancellation or a failed attempt.
+    if (alive && createOpen.value) formIssue.value = 'stepup';
+  } finally {
+    busy.value = false;
+  }
+}
 const drawerOpen = ref(false);
 const advancedOpen = ref(false);
 
@@ -377,17 +395,19 @@ async function create() {
     s === 'tenant' ? props.member?.tenant?.id : target.value.trim();
   const installationMode = mode.value;
   if (!p || !v || !targetId || !scopes.includes(s)) {
-    error.value = t('invalid');
+    formIssue.value = 'pickerChanged';
     return;
   }
   busy.value = true;
-  error.value = '';
+  formIssue.value = '';
   try {
     const [pack, version] = await Promise.all([api.get(p), api.version(p, v)]);
     if (
       !alive ||
       !createOpen.value ||
       !canCreate.value ||
+      pid.value.trim() !== p ||
+      vid.value.trim() !== v ||
       scope.value !== s ||
       (s !== 'tenant' && target.value.trim() !== targetId)
     )
@@ -395,13 +415,19 @@ async function create() {
     const value = version.data;
     if (
       pack.data.id !== p ||
+      pack.data.tenantId !== props.member?.tenant?.id ||
+      !pack.data.enabled ||
+      pack.data.archived ||
       pack.data.kind !== props.kind ||
       value.kind !== props.kind ||
       value.id !== v ||
       value.packageId !== p ||
-      value.state !== 'published'
-    )
-      throw new Error('Invalid assignment');
+      value.state !== 'published' ||
+      value.filesRetired
+    ) {
+      formIssue.value = 'pickerChanged';
+      return;
+    }
     const body = {
       identity: {
         tenantId: pack.data.tenantId,
@@ -422,7 +448,20 @@ async function create() {
     );
     createOpen.value = false;
   } catch (e) {
-    if (alive) error.value = fail(e);
+    if (
+      !alive ||
+      !createOpen.value ||
+      pid.value.trim() !== p ||
+      vid.value.trim() !== v
+    )
+      return;
+    if (isApiError(e) && e.problem.code === 'iam.step_up_required')
+      formIssue.value = 'stepup';
+    else if (isApiError(e) && (e.status === 401 || e.status === 403))
+      formIssue.value = 'pickerDenied';
+    else if (isApiError(e) && e.status === 404)
+      formIssue.value = 'pickerChanged';
+    else formIssue.value = 'pickerCheckFailed';
   } finally {
     if (alive) busy.value = false;
   }
@@ -789,9 +828,8 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
             v-model:package-id="pid"
             v-model:version-id="vid"
             :kind="kind"
-            published-only
-            dual
-            :show-advanced-toggle="false"
+            :tenant-id="member?.tenant?.id || ''"
+            :permissions="member?.permissions"
             :disabled="locked || loading"
           />
 
@@ -912,6 +950,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
                   v-model="pid"
                   data-testid="assignment-package"
                   :disabled="locked"
+                  @input="vid = ''"
                 />
               </label>
               <label>
@@ -946,6 +985,18 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
         </fieldset>
       </form>
       <template #footer>
+        <div v-if="formIssue" class="assignment-form-issue" role="alert">
+          {{
+            t(formIssue === 'stepup' ? 'pickerVerificationRequired' : formIssue)
+          }}
+          <ElButton
+            v-if="formIssue === 'stepup'"
+            native-type="button"
+            :disabled="locked"
+            @click="verifyForm"
+            >{{ t('stepup') }}</ElButton
+          >
+        </div>
         <ElButton :disabled="locked" @click="createOpen = false">
           {{ t('cancel') }}
         </ElButton>
@@ -1209,6 +1260,14 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
   color: var(--auriga-muted);
   font-size: 12px;
   line-height: 1.45;
+}
+.assignment-form-issue {
+  flex: 1 1 100%;
+  min-width: 0;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.5;
+  color: var(--auriga-danger);
 }
 .assignment-advanced-fold {
   margin-top: 2px;

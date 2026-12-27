@@ -183,8 +183,23 @@ export const catalogMessages = {
     revokeNote:
       '紧急撤销将停止受影响的 DSH，可能中断任务。请确认资源名称、版本与原因。',
     createAssignment: '创建分发规则',
-    pickerLoadFailed: '无法加载候选列表，已切换为高级 ID 输入。',
-    pickerUseCatalog: '使用资源目录选择',
+    pickerLoadFailed: '无法读取资源列表。请重试，或在高级配置中填写完整 ID。',
+    pickerVersionsFailed: '无法读取版本。请重试，或在高级配置中填写完整 ID。',
+    pickerDenied: '当前账号没有查看权限。请联系资源管理员核对授权。',
+    pickerEmptyPlugin: '暂无可用插件。请检查插件是否已上传并启用。',
+    pickerEmptySkill: '暂无可用技能。请检查技能是否已上传并启用。',
+    pickerEmptyVersion:
+      '该资源没有可分发的已发布版本。请完成审核和发布，或选择其他资源。',
+    pickerContact: '请联系资源管理员核对目录和发布状态。',
+    pickerGoPlugins: '打开插件目录',
+    pickerGoSkills: '打开技能目录',
+    pickerGoPublished: '查看发布列表',
+    pickerTab: '在新标签页打开',
+    pickerAfter: '处理完毕后回到这里刷新。',
+    pickerChanged: '资源或版本已不可用。请核对是否已启用并发布，再重新选择。',
+    pickerCheckFailed: '暂时无法核对资源和版本，请重试。',
+    pickerVerificationRequired: '请重新验证身份，再提交分发规则。',
+    pickerManual: '使用高级配置填写的 ID，提交前将重新核对资源和版本。',
     advancedTargetId: '高级：直接输入目标 ID',
     modeRequiredHint: '成员不可关闭或卸载',
     modeDefaultHint: '成员可关闭或卸载',
@@ -675,8 +690,31 @@ export const catalogMessages = {
       'Emergency revocation stops affected DSH instances and may interrupt work. Confirm the resource, version, and reason.',
     createAssignment: 'Create distribution rule',
     pickerLoadFailed:
-      'Could not load candidates; switched to advanced ID input.',
-    pickerUseCatalog: 'Use catalog picker',
+      'Could not load resources. Retry or enter full IDs in Advanced.',
+    pickerVersionsFailed:
+      'Could not load versions. Retry or enter full IDs in Advanced.',
+    pickerDenied:
+      'You do not have read access. Contact a resource administrator.',
+    pickerEmptyPlugin:
+      'No plugins are available. Check that a plugin has been uploaded and enabled.',
+    pickerEmptySkill:
+      'No skills are available. Check that a skill has been uploaded and enabled.',
+    pickerEmptyVersion:
+      'This resource has no published version available for distribution. Complete review and publication or choose another resource.',
+    pickerContact:
+      'Ask a resource administrator to check the catalog and release status.',
+    pickerGoPlugins: 'Open plugin catalog',
+    pickerGoSkills: 'Open skill catalog',
+    pickerGoPublished: 'View publications',
+    pickerTab: 'Opens in a new tab',
+    pickerAfter: 'Return here and refresh when ready.',
+    pickerChanged:
+      'This resource or version is unavailable. Check that it is enabled and published, then select it again.',
+    pickerCheckFailed: 'Could not verify the resource and version. Try again.',
+    pickerVerificationRequired:
+      'Verify your identity again, then resubmit the rule.',
+    pickerManual:
+      'Using the IDs entered in Advanced. The resource and version will be checked before submission.',
     advancedTargetId: 'Advanced: enter target ID',
     modeRequiredHint: 'Members cannot disable or uninstall',
     modeDefaultHint: 'Members may disable or uninstall',

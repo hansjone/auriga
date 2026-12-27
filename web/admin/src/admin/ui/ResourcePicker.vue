@@ -1,8 +1,9 @@
 <script setup lang="ts">
-/* global Event, HTMLInputElement */
-import { onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElSelect, ElOption, ElButton } from 'element-plus';
+import { isApiError } from '@auriga/shared';
+import { collectPages } from '../catalogPages';
 import {
   resourceCatalogApi as api,
   type CatalogPackage,
@@ -10,147 +11,155 @@ import {
 } from '../resourceCatalogApi';
 import type { CatalogKind } from '../resourceCatalogUpload';
 import { catalogMessages } from '../resourceCatalogMessages';
+import DistributionHint from './DistributionHint.vue';
 
-const props = withDefaults(
-  defineProps<{
-    kind: CatalogKind;
-    packageId: string;
-    versionId: string;
-    disabled?: boolean;
-    /** Prefer published versions when true. */
-    publishedOnly?: boolean;
-    /** Side-by-side resource + version on wide screens. */
-    dual?: boolean;
-    /** Hide built-in advanced toggle when parent folds IDs elsewhere. */
-    showAdvancedToggle?: boolean;
-    /** Force ID inputs (e.g. parent advanced section open). */
-    forceAdvanced?: boolean;
-  }>(),
-  {
-    dual: false,
-    showAdvancedToggle: true,
-    forceAdvanced: false,
-  },
-);
-
+const props = defineProps<{
+  kind: CatalogKind;
+  tenantId: string;
+  permissions?: readonly string[];
+  packageId: string;
+  versionId: string;
+  disabled?: boolean;
+}>();
 const emit = defineEmits<{
   'update:packageId': [value: string];
   'update:versionId': [value: string];
 }>();
-
 const { t } = useI18n({ useScope: 'local', messages: catalogMessages });
 const packages = shallowRef<CatalogPackage[]>([]);
 const versions = shallowRef<CatalogVersion[]>([]);
 const loadingPackages = ref(false);
 const loadingVersions = ref(false);
-const error = ref('');
-const advanced = ref(false);
-let alive = true;
-let packEpoch = 0;
-let versionEpoch = 0;
+const packageError = ref('');
+const versionError = ref('');
+const current = computed(() =>
+  packages.value.find((p) => p.id === props.packageId.trim()),
+);
+const version = computed(() =>
+  versions.value.find((v) => v.id === props.versionId.trim()),
+);
+let packageRequest: globalThis.AbortController | undefined;
+let versionRequest: globalThis.AbortController | undefined;
 
-const showingAdvanced = () => props.forceAdvanced || advanced.value;
-
+function stopVersions() {
+  versionRequest?.abort();
+  loadingVersions.value = false;
+  versionError.value = '';
+  versions.value = [];
+}
+function errorKey(e: unknown, fallback: string) {
+  return isApiError(e) && (e.status === 401 || e.status === 403)
+    ? 'pickerDenied'
+    : fallback;
+}
 async function loadPackages() {
-  const e = ++packEpoch;
+  packageRequest?.abort();
+  stopVersions();
+  packages.value = [];
+  packageError.value = '';
+  const { kind, tenantId } = props;
+  if (!tenantId) {
+    loadingPackages.value = false;
+    packageError.value = 'pickerDenied';
+    return;
+  }
+  packageRequest = new globalThis.AbortController();
+  const { signal } = packageRequest;
   loadingPackages.value = true;
-  error.value = '';
   try {
-    const page = await api.packages(undefined, props.kind, 50);
-    if (!alive || e !== packEpoch) return;
-    packages.value = page.items.filter((p) => p.kind === props.kind);
-  } catch {
-    if (alive && e === packEpoch) {
-      error.value = t('pickerLoadFailed');
-      advanced.value = true;
-    }
+    const items = await collectPages(
+      (cursor) => api.packages(cursor, kind, 50),
+      signal,
+    );
+    if (signal.aborted) return;
+    const available = items.filter(
+      (p) =>
+        p.kind === kind && p.tenantId === tenantId && p.enabled && !p.archived,
+    );
+    packages.value = [...new Map(available.map((p) => [p.id, p])).values()];
+  } catch (e) {
+    if (!signal.aborted) packageError.value = errorKey(e, 'pickerLoadFailed');
   } finally {
-    if (alive && e === packEpoch) loadingPackages.value = false;
+    if (!signal.aborted) loadingPackages.value = false;
   }
 }
 
-async function loadVersions(packageId: string) {
-  const e = ++versionEpoch;
-  versions.value = [];
-  if (!packageId.trim()) return;
+async function loadVersions() {
+  stopVersions();
+  const pack = current.value;
+  if (!pack) return;
+  versionRequest = new globalThis.AbortController();
+  const { signal } = versionRequest;
   loadingVersions.value = true;
   try {
-    const page = await api.versions(packageId, undefined, 50);
-    if (!alive || e !== versionEpoch) return;
-    let items = page.items.filter((v) => v.kind === props.kind);
-    if (props.publishedOnly)
-      items = items.filter((v) => v.state === 'published');
-    versions.value = items;
-  } catch {
-    if (alive && e === versionEpoch) {
-      error.value = t('pickerLoadFailed');
-      advanced.value = true;
-    }
+    const items = await collectPages(
+      (cursor) => api.versions(pack.id, cursor, 50),
+      signal,
+    );
+    if (signal.aborted || current.value?.id !== pack.id) return;
+    const available = items.filter(
+      (v) =>
+        v.packageId === pack.id &&
+        v.kind === pack.kind &&
+        v.state === 'published' &&
+        !v.filesRetired,
+    );
+    versions.value = [...new Map(available.map((v) => [v.id, v])).values()];
+  } catch (e) {
+    if (!signal.aborted)
+      versionError.value = errorKey(e, 'pickerVersionsFailed');
   } finally {
-    if (alive && e === versionEpoch) loadingVersions.value = false;
+    if (!signal.aborted) loadingVersions.value = false;
   }
 }
 
-watch(
-  () => props.packageId,
-  (id) => {
-    void loadVersions(id);
-  },
-);
-
-watch(
-  () => props.forceAdvanced,
-  (v) => {
-    if (v) advanced.value = true;
-  },
-);
-
-onMounted(() => {
-  void loadPackages();
-  if (props.packageId) void loadVersions(props.packageId);
+// Advanced ID edits must not send partial IDs to the version endpoint.
+watch(current, () => void loadVersions(), { flush: 'sync' });
+watch([() => props.kind, () => props.tenantId], () => void loadPackages(), {
+  immediate: true,
 });
-
 onBeforeUnmount(() => {
-  alive = false;
-  ++packEpoch;
-  ++versionEpoch;
+  packageRequest?.abort();
+  versionRequest?.abort();
 });
-
-function onPackageSelect(
-  value: string | number | boolean | object | undefined,
-) {
-  emit('update:packageId', value == null ? '' : String(value));
+function onPackageSelect(value: unknown) {
+  emit('update:packageId', typeof value === 'string' ? value : '');
   emit('update:versionId', '');
 }
-function onVersionSelect(
-  value: string | number | boolean | object | undefined,
-) {
-  emit('update:versionId', value == null ? '' : String(value));
-}
-function onPackageInput(event: Event) {
-  emit('update:packageId', (event.target as HTMLInputElement).value);
-}
-function onVersionInput(event: Event) {
-  emit('update:versionId', (event.target as HTMLInputElement).value);
+function onVersionSelect(value: unknown) {
+  emit('update:versionId', typeof value === 'string' ? value : '');
 }
 </script>
 
 <template>
-  <div
-    class="resource-picker"
-    :class="{ 'resource-picker--dual': dual }"
-    data-testid="resource-picker"
-  >
-    <p v-if="error" role="alert">{{ error }}</p>
-    <template v-if="!showingAdvanced()">
+  <div class="resource-picker" data-testid="resource-picker">
+    <p v-if="loadingPackages" role="status">{{ t('loading') }}</p>
+    <p v-else-if="packageError" role="alert">
+      {{ t(packageError) }}
+      <ElButton
+        native-type="button"
+        size="small"
+        :disabled="disabled"
+        @click="loadPackages"
+        >{{ t('retryAction') }}</ElButton
+      >
+    </p>
+    <DistributionHint
+      v-else-if="!packages.length && !packageId.trim()"
+      :kind="kind"
+      :permissions="permissions"
+      :disabled="disabled"
+      @refresh="loadPackages"
+    />
+    <template v-else-if="packages.length">
       <label>
         {{ t('name') }}
         <ElSelect
-          :model-value="packageId || undefined"
+          :model-value="current?.id"
           filterable
           clearable
           :placeholder="t('selectResource')"
-          :disabled="disabled || loadingPackages"
+          :disabled="disabled"
           data-testid="assignment-package-select"
           style="width: 100%"
           @update:model-value="onPackageSelect"
@@ -166,11 +175,11 @@ function onVersionInput(event: Event) {
       <label>
         {{ t('version') }}
         <ElSelect
-          :model-value="versionId || undefined"
+          :model-value="version?.id"
           filterable
           clearable
-          :placeholder="t('selectVersion')"
-          :disabled="disabled || loadingVersions || !packageId"
+          :placeholder="t(loadingVersions ? 'loading' : 'selectVersion')"
+          :disabled="disabled || loadingVersions || !versions.length"
           data-testid="assignment-version-select"
           style="width: 100%"
           @update:model-value="onVersionSelect"
@@ -178,75 +187,74 @@ function onVersionInput(event: Event) {
           <ElOption
             v-for="v in versions"
             :key="v.id"
-            :label="`v${v.version} · ${t(v.state)}`"
+            :label="'v' + v.version + ' · ' + t(v.state)"
             :value="v.id"
           />
         </ElSelect>
       </label>
-    </template>
-    <template v-else>
-      <label
-        >{{ t('packageId')
-        }}<input
-          data-testid="assignment-package"
-          :value="packageId"
+      <p v-if="versionError" role="alert">
+        {{ t(versionError) }}
+        <ElButton
+          native-type="button"
+          size="small"
           :disabled="disabled"
-          required
-          @input="onPackageInput"
-      /></label>
-      <label
-        >{{ t('versionId')
-        }}<input
-          data-testid="assignment-version"
-          :value="versionId"
-          :disabled="disabled"
-          required
-          @input="onVersionInput"
-      /></label>
+          @click="loadVersions"
+          >{{ t('retryAction') }}</ElButton
+        >
+      </p>
+      <DistributionHint
+        v-else-if="
+          current && !loadingVersions && !versions.length && !versionId.trim()
+        "
+        :kind="kind"
+        :permissions="permissions"
+        versions
+        :disabled="disabled"
+        @refresh="loadVersions"
+      />
     </template>
-    <ElButton
-      v-if="showAdvancedToggle"
-      text
-      type="primary"
-      class="resource-picker__advanced"
-      :disabled="disabled"
-      @click="advanced = !advanced"
+    <p
+      v-if="
+        !loadingPackages &&
+        !loadingVersions &&
+        ((packageId.trim() && !current) || (versionId.trim() && !version))
+      "
+      class="resource-picker__manual"
     >
-      {{ advanced ? t('pickerUseCatalog') : t('compareAdvanced') }}
-    </ElButton>
+      {{ t('pickerManual') }}
+    </p>
   </div>
 </template>
 
 <style scoped>
 .resource-picker {
   display: grid;
-  gap: 12px;
-}
-.resource-picker--dual {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
+  gap: 12px;
 }
-.resource-picker--dual .resource-picker__advanced,
-.resource-picker--dual > p[role='alert'] {
-  grid-column: 1 / -1;
+.resource-picker > p {
+  grid-column: 1/-1;
+  margin: 0;
+  font-size: var(--admin-font-sm, 14px);
+  line-height: 1.55;
+}
+.resource-picker [role='alert'] {
+  color: var(--auriga-danger);
+}
+.resource-picker__manual {
+  color: var(--auriga-muted);
 }
 .resource-picker label {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin: 0;
 }
-.resource-picker input {
-  min-height: 32px;
-  padding: 6px 10px;
-  border: 1px solid var(--auriga-border);
-  border-radius: 6px;
-  background: var(--auriga-surface);
-  color: var(--auriga-text);
-}
 @media (max-width: 640px) {
-  .resource-picker--dual {
-    grid-template-columns: 1fr;
+  .resource-picker {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

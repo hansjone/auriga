@@ -1,4 +1,5 @@
 import GroupPicker from '../src/admin/ui/GroupPicker.vue';
+import { apiClient } from '../src/api';
 import { orgAdminApi } from '../src/admin/orgApi';
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -7,6 +8,7 @@ import {
   resourceCatalogApi as api,
   type CatalogAssignment,
 } from '../src/admin/resourceCatalogApi';
+import { bindStepUp } from '../src/admin/stepUp';
 import Assignments from '../src/views/resources/ResourceAssignments.vue';
 const identity = {
   tenantId: 'tenant',
@@ -30,12 +32,16 @@ afterEach(() => {
   views.splice(0).forEach((v) => v.unmount());
   vi.restoreAllMocks();
 });
-function setup(disabled = false, permissions: string[] = []) {
+function setup(
+  disabled = false,
+  permissions: string[] = [],
+  kind: 'plugin' | 'skill' = 'plugin',
+) {
   vi.spyOn(api, 'assignments').mockResolvedValue({ items: [rule] });
   const view = mount(Assignments, {
     props: {
       disabled,
-      kind: 'plugin',
+      kind,
       member: {
         member: { id: 'publisher' },
         tenant: { id: 'tenant' },
@@ -59,7 +65,12 @@ function setup(disabled = false, permissions: string[] = []) {
 it('creates exact scoped required/default/optional rules and keeps registration separate from application', async () => {
   const view = setup();
   vi.spyOn(api, 'get').mockResolvedValue({
-    data: { id: 'p', tenantId: 'tenant', kind: 'plugin' } as never,
+    data: {
+      id: 'p',
+      tenantId: 'tenant',
+      kind: 'plugin',
+      enabled: true,
+    } as never,
     etag: '"1"',
   });
   vi.spyOn(api, 'version').mockResolvedValue({
@@ -160,7 +171,12 @@ async function pickScope(
 ) {
   vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'get').mockResolvedValue({
-    data: { id: 'p', tenantId: 'tenant', kind: 'plugin' } as never,
+    data: {
+      id: 'p',
+      tenantId: 'tenant',
+      kind: 'plugin',
+      enabled: true,
+    } as never,
     etag: '"1"',
   });
   vi.spyOn(api, 'version').mockResolvedValue({
@@ -405,3 +421,223 @@ it('clears an unconfirmed member when directory access is revoked', async () => 
   expect(view.text()).not.toContain('Alice');
   expect(assign).not.toHaveBeenCalled();
 });
+
+it('keeps a failed check next to the draft and rechecks before confirmation', async () => {
+  const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+  const view = await pickScope('tenant');
+  vi.mocked(api.version).mockRejectedValueOnce(new Error('private-fixture'));
+  const submit = async () => {
+    await view.get('[data-testid="assignment-form"]').trigger('submit');
+    await flushPromises();
+  };
+  await submit();
+  expect(view.get('.assignment-form-issue[role="alert"]').text()).toContain(
+    '暂时无法核对资源和版本，请重试。',
+  );
+  expect(view.text()).not.toContain('private-fixture');
+  expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+  expect(view.findAll('[data-testid="assignment-package"]')).toHaveLength(1);
+  expect(view.findAll('[data-testid="assignment-version"]')).toHaveLength(1);
+  expect(view.text()).not.toContain('暂无可用插件');
+  expect(view.text()).toContain('提交前将重新核对资源和版本');
+  await view.get('[data-testid="assignment-mode"]').setValue('default');
+  expect(view.find('.assignment-form-issue').exists()).toBe(false);
+  await submit();
+  expect(api.version).toHaveBeenCalledTimes(2);
+  expect(view.find('[data-testid="confirm"]').exists()).toBe(true);
+  expect(assign).not.toHaveBeenCalled();
+});
+it.each([
+  { name: 'disabled', pack: { enabled: false }, version: {} },
+  { name: 'archived', pack: { archived: true }, version: {} },
+  { name: 'cross-tenant', pack: { tenantId: 'other' }, version: {} },
+  { name: 'different package', pack: {}, version: { packageId: 'another' } },
+  { name: 'retired', pack: {}, version: { filesRetired: true } },
+  { name: 'draft', pack: {}, version: { state: 'draft' } },
+])(
+  'blocks a $name resource or version even with manually entered IDs',
+  async ({ pack, version }) => {
+    const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+    const view = await pickScope('tenant');
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        id: 'p',
+        tenantId: 'tenant',
+        kind: 'plugin',
+        enabled: true,
+        ...pack,
+      } as never,
+      etag: null,
+    });
+    vi.mocked(api.version).mockResolvedValueOnce({
+      data: {
+        id: 'v',
+        packageId: 'p',
+        kind: 'plugin',
+        state: 'published',
+        version: identity.version,
+        digest: identity.manifestDigest,
+        ...version,
+      } as never,
+      etag: null,
+    });
+    await view.get('[data-testid="assignment-submit"]').trigger('click');
+    await flushPromises();
+    expect(view.get('.assignment-form-issue').text()).toContain(
+      '资源或版本已不可用',
+    );
+    expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+  },
+);
+it.each([
+  [403, '没有查看权限'],
+  [404, '资源或版本已不可用'],
+] as const)(
+  'handles a %i read and invalidates the old version on package edit',
+  async (status, feedback) => {
+    const view = await pickScope('tenant');
+    vi.mocked(api.version).mockRejectedValueOnce(
+      new ApiError({
+        status,
+        code: 'resource.unavailable',
+        title: 'private-fixture',
+      }),
+    );
+    await view.get('[data-testid="assignment-form"]').trigger('submit');
+    await flushPromises();
+    expect(view.get('.assignment-form-issue').text()).toContain(feedback);
+    expect(view.text()).not.toContain('private-fixture');
+    await view.get('[data-testid="assignment-package"]').setValue('another');
+    expect(view.find('.assignment-form-issue').exists()).toBe(false);
+    expect(
+      (
+        view.get('[data-testid="assignment-version"]')
+          .element as HTMLInputElement
+      ).value,
+    ).toBe('');
+    expect(
+      view.get('[data-testid="assignment-submit"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(api.versions).not.toHaveBeenCalled();
+  },
+);
+it('retains a cancelled verification and waits for explicit resubmission after success', async () => {
+  const verify = vi
+    .fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error('cancel'))
+    .mockResolvedValueOnce(undefined);
+  const unbind = bindStepUp(verify);
+  try {
+    const view = await pickScope('tenant');
+    vi.mocked(api.version).mockRejectedValueOnce(
+      new ApiError({
+        status: 403,
+        code: 'iam.step_up_required',
+        title: 'Verify',
+      }),
+    );
+    const submit = async () => {
+      await view.get('[data-testid="assignment-submit"]').trigger('click');
+      await flushPromises();
+    };
+    await submit();
+    expect(view.get('.assignment-form-issue').text()).toContain(
+      '请重新验证身份',
+    );
+    for (let n = 0; n < 2; n++) {
+      await view.get('.assignment-form-issue button').trigger('click');
+      await flushPromises();
+    }
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(view.find('.assignment-form-issue').exists()).toBe(false);
+    expect(api.version).toHaveBeenCalledTimes(1);
+    expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+    await submit();
+    expect(api.version).toHaveBeenCalledTimes(2);
+    expect(view.find('[data-testid="confirm"]').exists()).toBe(true);
+  } finally {
+    unbind();
+  }
+});
+
+it.each(['skill', 'plugin'] as const)(
+  'assigns a published %s using the visible picker and waits for confirmation',
+  async (kind) => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [], total: 0 });
+    const pack = {
+      id: 'p',
+      name: 'Catalog sample',
+      kind,
+      tenantId: 'tenant',
+      enabled: true,
+    };
+    const release = {
+      id: 'v',
+      kind,
+      packageId: pack.id,
+      state: 'published',
+      version: identity.version,
+      digest: identity.manifestDigest,
+    };
+    vi.spyOn(api, 'packages').mockResolvedValue({ items: [pack as never] });
+    vi.spyOn(api, 'versions').mockResolvedValue({ items: [release as never] });
+    vi.spyOn(api, 'get').mockResolvedValue({ data: pack as never, etag: null });
+    vi.spyOn(api, 'version').mockResolvedValue({
+      data: release as never,
+      etag: null,
+    });
+    const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+    const view = setup(false, [], kind);
+    await flushPromises();
+    const create = view.get('[data-testid="assignment-create"]');
+    if (kind === 'plugin') {
+      expect(create.isVisible()).toBe(false);
+      await view.get('[data-testid="history-tab"]').trigger('click');
+      await flushPromises();
+    }
+    expect(create.isVisible()).toBe(true);
+    await create.trigger('click');
+    await flushPromises();
+    const advanced = view.get('[data-testid="assignment-advanced"]');
+    expect(advanced.attributes('open')).toBeUndefined();
+    const choose = async (field: 'package' | 'version', label: string) => {
+      const input = view.get('[data-testid="assignment-' + field + '-select"]');
+      expect(input.isVisible()).toBe(true);
+      await input.get('.el-select__wrapper').trigger('click');
+      await flushPromises();
+      const id = input.get('[role="combobox"]').attributes('aria-controls');
+      const list = document.getElementById(id!);
+      const option = Array.from(
+        list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
+      ).find((o) => o.textContent?.includes(label));
+      expect(option).toBeDefined();
+      option!.click();
+      await flushPromises();
+    };
+    const submit = view.get('[data-testid="assignment-submit"]');
+    expect(submit.attributes('disabled')).toBeDefined();
+    await choose('package', pack.name);
+    expect(api.versions).toHaveBeenCalledWith(pack.id, undefined, 50);
+    expect(submit.attributes('disabled')).toBeDefined();
+    await choose('version', release.version);
+    expect(advanced.attributes('open')).toBeUndefined();
+    expect(submit.attributes('disabled')).toBeUndefined();
+    await submit.trigger('click');
+    await flushPromises();
+    expect(api.version).toHaveBeenCalledWith(pack.id, release.id);
+    expect(assign).not.toHaveBeenCalled();
+    await view.get('[data-testid="confirm"]').trigger('click');
+    await flushPromises();
+    expect(assign).toHaveBeenCalledOnce();
+    expect(assign).toHaveBeenCalledWith(
+      {
+        identity: { ...identity, kind },
+        scope: 'tenant',
+        targetId: 'tenant',
+        installationMode: 'optional',
+      },
+      expect.any(String),
+    );
+  },
+);
