@@ -74,7 +74,9 @@ function backend(permissions = [permission, 'org.members.read']) {
   const save = vi.fn<(body: unknown) => Response | Promise<Response>>(() =>
     json({ accessVersion: 'c'.repeat(64) }),
   );
-  const rows = vi.fn(() => json({ items: [item, other] }));
+  const rows = vi.fn<() => Response | Promise<Response>>(() =>
+    json({ items: [item, other] }),
+  );
   const fetcher = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), location.href);
     const p = url.pathname;
@@ -191,6 +193,63 @@ async function confirm() {
   await flushPromises();
 }
 describe('cloud agent administration', () => {
+  it.each(['personal', 'shared', 'unpublished'])(
+    'lands on the %s management row without opening access or sharing from an expired workspace',
+    async (mode) => {
+      const { wrapper, local, calls, rows } = await render(undefined, [
+        permission,
+      ]);
+      rows.mockReturnValueOnce(
+        json({
+          items: [
+            {
+              ...item,
+              mode,
+              memberId: mode === 'personal' ? member.id : undefined,
+            },
+            other,
+          ],
+        }),
+      );
+      await wrapper.get('[data-refresh-agents]').trigger('click');
+      await flushPromises();
+      const before = calls().length;
+      await local.push({
+        path,
+        query: {
+          recoverAgent: item.instanceId,
+          instanceId: other.instanceId,
+          sharing: 'enable',
+        },
+      });
+      await flushPromises();
+      expect(wrapper.findAll('[data-manage-agent]')).toHaveLength(1);
+      expect(
+        wrapper.get('[data-manage-agent]').attributes('disabled'),
+      ).toBeUndefined();
+      expect(wrapper.get('tbody').text()).toContain(item.name);
+      expect(wrapper.get('.main-filter').text()).toContain('已定位原 Agent');
+      expect(document.querySelector('[role=dialog]')).toBeNull();
+      expect(wrapper.findComponent({ name: 'AgentAccess' }).exists()).toBe(
+        false,
+      );
+      for (const query of [
+        { recoverAgent: 'unknown' },
+        { recoverAgent: [item.instanceId, item.instanceId] },
+        { recoverAgent: item.instanceId, mainDevice: item.networkDeviceId },
+      ]) {
+        await local.push({ path, query });
+        await flushPromises();
+        expect(wrapper.find('[data-manage-agent]').exists()).toBe(false);
+        expect(document.querySelector('[role=dialog]')).toBeNull();
+      }
+      await wrapper.get('.main-filter a').trigger('click');
+      await flushPromises();
+      expect(wrapper.findAll('[data-manage-agent]')).toHaveLength(2);
+      expect(calls()).toHaveLength(before);
+      wrapper.unmount();
+    },
+  );
   it('locates just the matching agent, with a way back and no automatic open or authorization', async () => {
     const { wrapper, local, calls } = await render(undefined, [
       permission,
@@ -247,6 +306,62 @@ describe('cloud agent administration', () => {
       await wrapper.get('.main-filter a').trigger('click');
       await flushPromises();
       expect(wrapper.findAll('[data-manage-agent]')).toHaveLength(2);
+      wrapper.unmount();
+    },
+  );
+  it.each([true, false])(
+    'keeps rename notices with the affected agent when the readback is late = %s',
+    async (late) => {
+      const { wrapper, local, rows, save } = await render(undefined, [
+        permission,
+        'iam.network.manage',
+      ]);
+      const second = {
+        ...other,
+        status: 'ready',
+        nameVersion: 'b'.repeat(64),
+        networkDeviceId: other.instanceId,
+      };
+      rows.mockReturnValueOnce(json({ items: [item, second] }));
+      await wrapper.get('[data-refresh-agents]').trigger('click');
+      await flushPromises();
+      await local.push({ path, query: { mainDevice: second.networkDeviceId } });
+      await wrapper.get('.main-filter a').trigger('click');
+      await flushPromises();
+      expect(wrapper.findAll('[data-rename-agent]')).toHaveLength(2);
+      const name = 'Only for first';
+      await wrapper.findAll('[data-rename-agent]')[0]!.trigger('click');
+      await flushPromises();
+      await wrapper.get('#agent-display-name').setValue(name);
+      let finish!: () => void;
+      rows.mockImplementationOnce(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = () =>
+              resolve(json({ items: [{ ...item, name }, second] }));
+          }),
+      );
+      save.mockReturnValueOnce(new Response(null, { status: 204 }));
+      button('[data-save-agent-name]').click();
+      await flushPromises();
+      expect(save).toHaveBeenCalledTimes(1);
+      if (!late) {
+        finish();
+        await flushPromises();
+        expect(wrapper.text()).toContain('显示名称已更新');
+      }
+      local.back();
+      await flushPromises();
+      expect(local.currentRoute.value.query.mainDevice).toBe(
+        second.networkDeviceId,
+      );
+      if (late) {
+        finish();
+        await flushPromises();
+      }
+      expect(wrapper.get('tbody').text()).toContain(second.name);
+      expect(wrapper.text()).not.toContain('显示名称已更新');
+      expect(wrapper.text()).not.toContain(name);
       wrapper.unmount();
     },
   );

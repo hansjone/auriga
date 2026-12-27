@@ -87,10 +87,14 @@ func (g *Gateway) cloudRecoveryBody(b *InstBinding) string {
 	// alone cannot tell us whether this was a member or an administrator.
 	if b != nil && b.cloud != nil {
 		label, step := "返回门户", "在原助手上选择“进入工作台”。"
+		link := g.cloudReturn(b.cloud)
 		if b.cloud.audience == "admin" {
-			label, step = "返回管理台", "在原 Agent 上选择“打开管理界面”。"
+			// The usual instanceId action opens portal access settings. An
+			// expired workspace only needs to identify its row in the list.
+			link = g.cloudOrigins(b.cloud.site).admin + "/runtime/agents?recoverAgent=" + b.cloud.agent.InstanceID
+			label, step = "返回管理台", "核对原 Agent，就绪后选择“打开管理界面”。"
 		}
-		return `<p><a href="` + html.EscapeString(g.cloudReturn(b.cloud)) + `">` + label + `</a>，` + step + `</p>`
+		return `<p><a href="` + html.EscapeString(link) + `">` + label + `</a>，` + step + `</p>`
 	}
 	portal := "回到原门户"
 	// Only path deployments serve the portal at the same origin. Do not

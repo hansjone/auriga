@@ -42,7 +42,10 @@ const agentAccess = inject(agentAccessKey, undefined);
 const mainDevice = computed(() => route?.query?.mainDevice);
 watch(mainDevice, () => {
   page.value = 1;
-  close();
+  // A route change may interrupt a detail read before the drawer opens.
+  // A reset invalidates both that response and any automatic reselection.
+  if (loading.value || detailLoading.value) void load(true);
+  else close();
 });
 const typeFilter = ref('');
 const versionFilter = ref('');
@@ -87,6 +90,7 @@ const {
   items,
   selected,
   loading,
+  detailLoading,
   busy,
   locked,
   error,
@@ -186,6 +190,7 @@ const workspaceHelp = computed(() => {
   const row = selected.value;
   if (
     !row ||
+    (mainDevice.value !== undefined && !matchesMain(row)) ||
     locked.value ||
     detailError.value ||
     row.online !== 'offline' ||

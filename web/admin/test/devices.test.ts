@@ -160,7 +160,11 @@ const device = {
   online: 'unknown' as const,
   accessMode: 'native_tx' as const,
 };
-import { routeLocationKey } from 'vue-router';
+import {
+  createMemoryHistory,
+  createRouter,
+  routeLocationKey,
+} from 'vue-router';
 import { ref } from 'vue';
 import { agentAccessKey } from '../src/admin/navigation';
 function page(mainDevice?: string, agentAccess = false) {
@@ -877,6 +881,64 @@ describe('unified message network', () => {
       }
     },
   );
+
+  it('ignores a late detail after returning to a different main process', async () => {
+    const a = {
+      ...connected,
+      id: 'first',
+      name: 'First',
+      endpointType: 'client' as const,
+      cloudWorkspace: 'main' as const,
+      online: 'offline' as const,
+    };
+    const b = { ...a, id: 'second', name: 'Second' };
+    const local = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/runtime/devices', component: DevicesView },
+        { path: '/runtime/agents', component: { template: '<div />' } },
+      ],
+    });
+    await local.push('/runtime/devices?mainDevice=first');
+    vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [a, b] });
+    let finish!: () => void;
+    const get = vi
+      .spyOn(devicesApi, 'get')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(b);
+          }),
+      )
+      .mockResolvedValue(a);
+    wrapper = mount(DevicesView, {
+      attachTo: document.body,
+      global: {
+        plugins: [local, ElementPlus, createAurigaI18n()],
+        provide: { [agentAccessKey as symbol]: ref(true) },
+      },
+    });
+    await flushPromises();
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(1);
+    await wrapper.get('a[href="/runtime/devices"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(2);
+    await wrapper.findAll('.el-table__row')[1]!.trigger('click');
+    expect(get).toHaveBeenCalledWith('second', true);
+    local.back();
+    await flushPromises();
+    expect(local.currentRoute.value.query.mainDevice).toBe('first');
+    finish();
+    await flushPromises();
+    expect(document.querySelector('[data-workspace-agent]')).toBeNull();
+    expect(wrapper.findAll('.el-table__row')).toHaveLength(1);
+    await wrapper.get('.el-table__row').trigger('click');
+    await flushPromises();
+    expect(
+      document.querySelector('[data-workspace-agent]')?.getAttribute('href'),
+    ).toBe('/runtime/agents?mainDevice=first');
+  });
 
   it('omits the main process link without agent access', async () => {
     const row = {

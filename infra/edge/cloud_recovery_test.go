@@ -55,7 +55,14 @@ func TestCloudRecoveryBoundAudience(t *testing.T) {
 		a.agent.InstanceID = testCloudID
 		e.g.cloudEntryProblem(w, r, "/", &InstBinding{cloud: a}, errCloudDenied)
 		body := w.Body.String()
-		if w.Code != http.StatusForbidden || strings.Count(body, "href=") != 1 || !strings.Contains(body, `href="`+e.g.cloudReturn(a)+`"`) {
+		expected := cloudTestPublicPortal + "/"
+		if role == "admin" {
+			expected = cloudTestPublicAdmin + "/runtime/agents?recoverAgent=" + testCloudID
+			if e.g.cloudReturn(a) != cloudTestPublicAdmin+"/runtime/agents?instanceId="+testCloudID {
+				t.Fatal("ordinary return should retain its existing behavior")
+			}
+		}
+		if w.Code != http.StatusForbidden || strings.Count(body, "href=") != 1 || !strings.Contains(body, `href="`+expected+`"`) {
 			t.Fatal("expected only the original audience link")
 		}
 		if role == "portal" && (strings.Contains(body, "打开管理界面") || strings.Contains(body, cloudTestPublicAdmin)) ||
