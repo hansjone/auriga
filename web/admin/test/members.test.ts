@@ -86,6 +86,17 @@ describe('MembersView', () => {
     await flushPromises();
     expect(wrapper.text()).toContain('Bob');
     expect(wrapper.text()).not.toContain('Alice');
+    await wrapper.find('input').setValue('nonexistent-41');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('没有匹配的成员'), {
+      timeout: 3000,
+    });
+    expect(wrapper.text()).not.toContain('当前没有成员记录');
+    await wrapper.get('[data-clear-search]').trigger('click');
+    await vi.waitFor(() => expect(wrapper.text()).toContain('Alice'), {
+      timeout: 3000,
+    });
+    expect(wrapper.get<HTMLInputElement>('input').element.value).toBe('');
+    expect(wrapper.find('[data-clear-search]').exists()).toBe(false);
     wrapper.unmount();
   });
 

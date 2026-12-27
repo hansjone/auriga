@@ -167,6 +167,11 @@ function statusTone(status: Member['status']) {
   if (status === 'disabled') return 'neutral';
   return 'neutral';
 }
+function closeMemberDetail() {
+  // A failed load closes the drawer automatically. Its after-leave event
+  // must not clear the error now shown above the list.
+  if (selected.value) close();
+}
 function openRow(row: Member) {
   if (!pageLocked.value) void select(row);
 }
@@ -236,14 +241,39 @@ async function changePageSize(size: number) {
         t('retry')
       }}</ElButton>
     </p>
+    <p v-if="detailError && !selected" role="alert" class="org-error">
+      {{ detailError }}
+    </p>
     <p v-if="notice" class="org-notice" role="status">{{ notice }}</p>
     <ElTable
       :data="items"
       :aria-busy="loading"
-      :empty-text="loading || error ? ' ' : t('empty')"
       class="org-data-table"
       @row-click="(row: Member) => openRow(row)"
     >
+      <template #empty>
+        <span v-if="!loading && !error" role="status" class="org-empty-results">
+          {{
+            t(
+              pageIndex > 1
+                ? 'currentPageEmpty'
+                : q
+                  ? 'memberSearchEmpty'
+                  : 'membersEmpty',
+            )
+          }}
+          <ElButton
+            v-if="q"
+            link
+            type="primary"
+            :disabled="pageLocked"
+            data-clear-search
+            @click="q = ''"
+            >{{ t('clearMemberSearch') }}</ElButton
+          >
+        </span>
+        <span v-else aria-hidden="true"></span>
+      </template>
       <ElTableColumn :label="t('sectionMembers')" min-width="240">
         <template #default="{ row }">
           <AdminEntityCell
@@ -318,7 +348,7 @@ async function changePageSize(size: number) {
       :open="!!selected || detailLoading"
       :locked="pageLocked"
       size="min(660px, 96vw)"
-      @close="close"
+      @close="closeMemberDetail"
     >
       <template #header>
         <div
@@ -345,7 +375,9 @@ async function changePageSize(size: number) {
       </template>
 
       <p v-if="detailLoading" role="status">{{ t('loading') }}</p>
-      <p v-if="detailError" class="org-error" role="alert">{{ detailError }}</p>
+      <p v-if="selected && detailError" class="org-error" role="alert">
+        {{ detailError }}
+      </p>
       <template v-if="selected">
         <div class="admin-drawer-tabs" role="tablist">
           <button

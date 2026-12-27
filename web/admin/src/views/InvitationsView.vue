@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import OrgAuditLink from '../admin/OrgAuditLink.vue';
-import { routeLocationKey } from 'vue-router';
+import { routeLocationKey, routerKey } from 'vue-router';
+import { navigatePage } from '../admin/pageRecovery';
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ElButton,
@@ -44,13 +45,32 @@ const access = useOrgActions(
   t,
 );
 const { busy, error, notice, pending, canRead, canWrite, locked } = access;
-const status = ref<InvitationStatus | ''>(
-  inject(routeLocationKey, undefined)?.query.status === 'active'
-    ? 'active'
-    : '',
-);
 const pageSize = ref(20);
 const statuses: InvitationStatus[] = ['active', 'used', 'expired', 'revoked'];
+const route = inject(routeLocationKey, undefined);
+const router = inject(routerKey, undefined);
+const localStatus = ref<InvitationStatus | ''>('');
+// The overview links directly to active invitations. Read the filter from the
+// route so reloading after clearing it cannot silently reapply the old value.
+const status = computed<InvitationStatus | ''>({
+  get() {
+    if (!route || !router) return localStatus.value;
+    return statuses.find((value) => value === route.query.status) ?? '';
+  },
+  set(value) {
+    if (!route || !router) {
+      localStatus.value = value;
+      return;
+    }
+    if (route.matched.at(-1)?.path !== '/invitations') return;
+    const query = { ...route.query };
+    if (value) query.status = value;
+    else delete query.status;
+    void navigatePage(
+      router.replace({ path: route.path, query, hash: route.hash }),
+    );
+  },
+});
 const statusOptions = computed(() => [
   { value: '', label: t('allStatuses') },
   ...statuses.map((value) => ({
@@ -60,7 +80,7 @@ const statusOptions = computed(() => [
 ]);
 const list = useCursorList<Invitation>(
   async (cursor) => {
-    if (!(await access.authorize())) return { items: [] };
+    if (!(await access.authorize(listError))) return { items: [] };
     return orgAdminApi.invitations(
       status.value || undefined,
       cursor,
@@ -70,7 +90,6 @@ const list = useCursorList<Invitation>(
   (e) => {
     const message = orgError(e, t);
     if (isApiError(e) && (e.status === 401 || e.status === 403)) {
-      error.value = message;
       access.permissions.value = [];
     }
     return message;
@@ -162,6 +181,7 @@ watch(canRead, (allowed) => {
 });
 onMounted(() => void list.load());
 watch(status, () => {
+  if (route && route.matched.at(-1)?.path !== '/invitations') return;
   clearResult();
   creating.value = false;
   list.clear();
@@ -368,11 +388,34 @@ async function changePageSize(size: number) {
     <p v-if="error" role="alert" class="org-error">{{ error }}</p>
     <p v-if="notice" role="status" class="org-notice">{{ notice }}</p>
     <p v-if="canRead && !canWrite" class="org-muted">{{ t('readonly') }}</p>
-    <ElTable
-      :data="items"
-      class="org-data-table"
-      :empty-text="loading || listError ? ' ' : t('empty')"
-    >
+    <ElTable :data="items" class="org-data-table">
+      <template #empty>
+        <span
+          v-if="!loading && !listError && canRead"
+          role="status"
+          class="org-empty-results"
+        >
+          {{
+            t(
+              pageIndex > 1
+                ? 'currentPageEmpty'
+                : status
+                  ? 'invitationFilterEmpty'
+                  : 'invitationsEmpty',
+            )
+          }}
+          <ElButton
+            v-if="status"
+            link
+            type="primary"
+            :disabled="locked || !!createdLink"
+            data-reset-status
+            @click="status = ''"
+            >{{ t('resetInvitationStatus') }}</ElButton
+          >
+        </span>
+        <span v-else aria-hidden="true"></span>
+      </template>
       <ElTableColumn :label="t('invitee')" min-width="240">
         <template #default="{ row }">
           <div class="org-invitee-cell">

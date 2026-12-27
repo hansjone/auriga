@@ -194,14 +194,94 @@ describe('administrative resource workflows', () => {
     expect(wrapper!.text()).not.toContain('成员状态已更新');
     expect(member.status).toBe('active');
   });
-  it('rechecks revoked permission before writing', async () => {
+  function expectRevokedList() {
+    const alert = wrapper!.get('.org-module__body > [role=alert]');
+    expect(alert.text()).toContain('没有此操作所需权限');
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
+    expect(wrapper!.find('[data-clear-search]').exists()).toBe(false);
+    expect(wrapper!.text()).not.toContain('当前没有成员记录');
+    expect(wrapper!.text()).not.toContain('没有匹配的成员');
+    expect(wrapper!.find('tbody tr').exists()).toBe(false);
+    expect(wrapper!.find('.admin-drawer-head--member').exists()).toBe(false);
+    expect(wrapper!.text()).not.toContain('成员状态已更新');
+  }
+  it.each([
+    { search: '', grants: ['org.members.read'] },
+    { search: 'Alice', grants: ['org.members.read'] },
+    { search: '', grants: ['org.members.write'] },
+    { search: 'Alice', grants: [] },
+  ])(
+    'rechecks permissions before writing and only retries the list ($search / $grants)',
+    async ({ search, grants }) => {
+      await render(MembersView);
+      if (search) {
+        await wrapper!.get('input').setValue(search);
+        await vi.waitFor(
+          () => expect(wrapper!.find('tbody tr').exists()).toBe(true),
+          { timeout: 3000 },
+        );
+        expect(calls.at(-1)?.path).toContain('q=Alice');
+      }
+      await click('详情');
+      await click('停用成员');
+      permissions = grants;
+      await confirm();
+      expect(writes()).toHaveLength(0);
+      expectRevokedList();
+      permissions = ['org.members.read'];
+      await click('重试');
+      expect(wrapper!.get('tbody tr').text()).toContain('Alice');
+      expect(wrapper!.get<HTMLInputElement>('input').element.value).toBe(
+        search,
+      );
+      expect(wrapper!.find('[role=alert]').exists()).toBe(false);
+      await click('详情');
+      expect(wrapper!.text()).not.toContain('停用成员');
+      expect(writes()).toHaveLength(0);
+    },
+  );
+  it('shows a failed detail request outside the closed drawer and allows a new selection', async () => {
     await render(MembersView);
+    let rejectDetail!: (response: Response) => void;
+    intercept = (path) =>
+      path === `/api/org/v1/admin/members/${memberId}`
+        ? new Promise((done) => {
+            rejectDetail = done;
+          })
+        : undefined;
     await click('详情');
-    await click('停用成员');
-    permissions = ['org.members.read'];
-    await confirm();
+    const drawer = wrapper!.getComponent({ name: 'ElDrawer' });
+    expect(drawer.props('modelValue')).toBe(true);
+    rejectDetail(
+      json(
+        { status: 503, code: 'common.unavailable', title: 'Request rejected' },
+        503,
+      ),
+    );
+    await flushPromises();
+    expect(drawer.props('modelValue')).toBe(false);
+    expect(wrapper!.get('.org-module__body > [role=alert]').text()).toContain(
+      'common.unavailable',
+    );
+    expect(wrapper!.get('tbody tr').text()).toContain('Alice');
+    // The real drawer emits both events after the leave transition.
+    drawer.vm.$emit('closed');
+    drawer.vm.$emit('update:modelValue', false);
+    await flushPromises();
+    expect(wrapper!.get('.org-module__body > [role=alert]').text()).toContain(
+      'common.unavailable',
+    );
+    intercept = undefined;
+    await click('详情');
+    expect(wrapper!.find('.org-module__body > [role=alert]').exists()).toBe(
+      false,
+    );
+    expect(wrapper!.text()).toContain('停用成员');
+    expect(drawer.props('modelValue')).toBe(true);
+    drawer.vm.$emit('update:modelValue', false);
+    await flushPromises();
+    expect(drawer.props('modelValue')).toBe(false);
     expect(writes()).toHaveLength(0);
-    expect(wrapper!.text()).toContain('没有此操作所需权限');
   });
   it('handles a server-side 403 after the permission check and hides further writes', async () => {
     failure = {
@@ -214,6 +294,7 @@ describe('administrative resource workflows', () => {
     await click('详情');
     await click('停用成员');
     await confirm();
+    expectRevokedList();
     expect(wrapper!.text()).toContain('common.forbidden');
     expect(wrapper!.find('.actions').exists()).toBe(false);
     expect(writes()).toHaveLength(1);
@@ -223,6 +304,7 @@ describe('administrative resource workflows', () => {
     await render(MembersView);
     expect(calls.map((call) => call.path)).toEqual(['/api/org/v1/me']);
     expect(wrapper!.text()).toContain('没有此操作所需权限');
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
   });
   it.each([
     [429, 'common.rate_limited'],
@@ -251,7 +333,10 @@ describe('administrative resource workflows', () => {
     async (component) => {
       listEmpty = true;
       await render(component);
-      expect(wrapper!.text()).toContain('暂无数据');
+      expect(wrapper!.get('.org-empty-results').text()).toBe(
+        '当前没有成员记录。',
+      );
+      expect(wrapper!.find('[data-clear-search]').exists()).toBe(false);
       expect(wrapper!.find('[role="alert"]').exists()).toBe(false);
     },
   );
@@ -264,6 +349,7 @@ describe('administrative resource workflows', () => {
     };
     await render(MembersView);
     expect(wrapper!.text()).toContain('common.unavailable');
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
     expect(wrapper!.text()).not.toContain('暂无数据');
     failure = undefined;
     await click('重试');
@@ -280,6 +366,7 @@ describe('administrative resource workflows', () => {
         : undefined;
     await render(MembersView);
     expect(wrapper!.find('[aria-busy="true"]').exists()).toBe(true);
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
     expect(wrapper!.text()).not.toContain('暂无数据');
     resolve(json({ items: [member] }));
     await flushPromises();
@@ -418,6 +505,8 @@ describe('administrative resource workflows', () => {
     };
     await render(MembersView);
     expect(wrapper!.text()).toContain('common.unauthenticated');
+    expect(wrapper!.text()).toContain('会话已失效');
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
     expect(writes()).toHaveLength(0);
     expect(router.currentRoute.value.path).toBe('/login');
     expect(router.currentRoute.value.query.returnTo).toBe('/members');

@@ -338,6 +338,31 @@ describe('invitation management', () => {
     });
     await flushPromises();
     expect(read.mock.calls[0][0]).toBe('active');
+    await choose('全部状态', '');
+    expect(router.currentRoute.value.fullPath).toBe('/invitations');
+    expect(read.mock.calls.at(-1)?.[0]).toBeUndefined();
+    await choose('全部状态', 'expired');
+    expect(router.currentRoute.value.query.status).toBe('expired');
+    expect(read.mock.calls.at(-1)?.[0]).toBe('expired');
+    expect(read).toHaveBeenCalledTimes(3);
+    await router.push('/invitations?status=active&from=overview#list');
+    await flushPromises();
+    expect(read.mock.calls.at(-1)?.[0]).toBe('active');
+    await choose('全部状态', '');
+    expect(router.currentRoute.value.query).toEqual({ from: 'overview' });
+    expect(router.currentRoute.value.hash).toBe('#list');
+    await router.push('/invitations?status=active&status=revoked');
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(5);
+    await router.push('/invitations/?status=expired');
+    await flushPromises();
+    expect(read.mock.calls.at(-1)?.[0]).toBe('expired');
+    await wrapper!.get('[data-reset-status]').trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe('/invitations/');
+    expect(read.mock.calls.at(-1)?.[0]).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(7);
+    expect(writes()).toHaveLength(0);
   });
   it('submits the chosen external type and multiple initial roles', async () => {
     await render(InvitationsView);
@@ -771,7 +796,13 @@ describe('invitation management', () => {
     expect(calls.at(-1)?.path).toBe(
       '/api/org/v1/admin/invitations?limit=20&status=revoked',
     );
-    expect(wrapper!.text()).toContain('暂无数据');
+    expect(wrapper!.text()).toContain('没有符合当前状态的邀请');
+    await wrapper!.get('[data-reset-status]').trigger('click');
+    await flushPromises();
+    expect(calls.at(-1)?.path).toBe('/api/org/v1/admin/invitations?limit=20');
+    expect(wrapper!.text()).toContain('可使用');
+    expect(wrapper!.find('[data-reset-status]').exists()).toBe(false);
+    expect(writes()).toHaveLength(0);
   });
   it('confirms revocation and rereads actual status', async () => {
     await render(InvitationsView);
@@ -853,7 +884,7 @@ describe('invitation management', () => {
     await choose('全部状态', 'expired');
     resolve(json({ items: invitations }));
     await flushPromises();
-    expect(wrapper!.text()).toContain('暂无数据');
+    expect(wrapper!.text()).toContain('没有符合当前状态的邀请');
     expect(wrapper!.text()).not.toContain(invitationId);
   });
   it('discards a credential response received after navigation/unmount', async () => {
@@ -1267,6 +1298,33 @@ describe('group management', () => {
     expect(members[0].groupIds).toEqual([]);
     expect(wrapper!.text()).not.toContain('关系已保存');
   });
+  it('distinguishes an empty group, an empty later page and an empty group list', async () => {
+    let firstEmpty = false;
+    intercept = (path) => {
+      if (path.endsWith('/members?limit=20'))
+        return Promise.resolve(
+          json(
+            firstEmpty
+              ? { items: [] }
+              : { items: [members[0]], nextCursor: 'empty-roster-page' },
+          ),
+        );
+      if (path.includes('cursor=empty-roster-page'))
+        return Promise.resolve(json({ items: [] }));
+    };
+    await render(GroupsView);
+    await click('详情');
+    await click('分组成员');
+    await click('下一页');
+    expect(wrapper!.text()).toContain('当前页没有记录，请返回上一页');
+    expect(wrapper!.text()).not.toContain('该分组暂无成员');
+    firstEmpty = true;
+    await click('上一页');
+    expect(wrapper!.text()).toContain('该分组暂无成员');
+    expect(wrapper!.text()).not.toContain('当前页没有记录，请返回上一页');
+    expect(wrapper!.text()).not.toContain('还没有分组');
+    expect(writes()).toHaveLength(0);
+  });
   it('pages group members with opaque cursors', async () => {
     intercept = (path) => {
       if (path === `/api/org/v1/admin/groups/${groupId}/members?limit=20`)
@@ -1386,7 +1444,10 @@ describe('permissions and API boundaries', () => {
       invitations = [];
       groups = [];
       await render(component);
-      expect(wrapper!.text()).toContain('暂无数据');
+      expect(wrapper!.text()).toContain(
+        component === GroupsView ? '还没有分组' : '还没有成员邀请记录',
+      );
+      expect(wrapper!.find('[data-reset-status]').exists()).toBe(false);
       expect(wrapper!.find('[role="alert"]').exists()).toBe(false);
     },
   );
@@ -1410,6 +1471,9 @@ describe('permissions and API boundaries', () => {
       await render(component);
       expect(calls.map((call) => call.path)).toEqual(['/api/org/v1/me']);
       expect(wrapper!.text()).toContain('common.forbidden');
+      expect(wrapper!.text()).not.toContain('还没有成员邀请记录');
+      expect(wrapper!.text()).not.toContain('还没有分组');
+      expect(wrapper!.find('[data-reset-status]').exists()).toBe(false);
     },
   );
   it('clears group editing after write permission is revoked', async () => {
@@ -1454,6 +1518,71 @@ describe('permissions and API boundaries', () => {
     await createInvitation();
     expect(wrapper!.text()).toContain('common.unavailable');
     expect(wrapper!.text()).not.toContain('Sensitive detail');
+    expect(writes()).toHaveLength(1);
+  });
+  it('shows the English filter reset only for successful invitation reads', async () => {
+    permissions = ['org.invitations.read'];
+    await render(InvitationsView, 'en');
+    fail = {
+      method: 'GET',
+      path: '/api/org/v1/admin/invitations?limit=20&status=expired',
+      status: 503,
+      code: 'common.unavailable',
+    };
+    await choose('All statuses', 'expired');
+    expect(wrapper!.text()).toContain('common.unavailable');
+    expect(wrapper!.text()).not.toContain('No invitations');
+    expect(wrapper!.find('[data-reset-status]').exists()).toBe(false);
+    fail = undefined;
+    await choose('All statuses', 'revoked');
+    expect(wrapper!.text()).toContain('No invitations match this status.');
+    const reset = wrapper!.get('[data-reset-status]');
+    expect(reset.text()).toBe('Show all invitations');
+    await reset.trigger('click');
+    await flushPromises();
+    expect(wrapper!.find('[data-reset-status]').exists()).toBe(false);
+    expect(calls.at(-1)?.path).toBe('/api/org/v1/admin/invitations?limit=20');
+    expect(writes()).toHaveLength(0);
+  });
+  it.each([true, false])(
+    'clears only the membership read failure on a later successful filter (initial=%s)',
+    async (initial) => {
+      if (!initial) await render(InvitationsView);
+      fail = {
+        path: '/api/org/v1/me',
+        method: 'GET',
+        status: 503,
+        code: 'common.unavailable',
+      };
+      if (initial) await render(InvitationsView);
+      else await choose('全部状态', 'expired');
+      expect(wrapper!.text()).toContain('common.unavailable');
+      expect(wrapper!.find('[data-reset-status]').exists()).toBe(false);
+      expect(wrapper!.text()).not.toContain('没有符合当前状态的邀请');
+      fail = undefined;
+      await choose('全部状态', 'revoked');
+      expect(wrapper!.text()).toContain('没有符合当前状态的邀请');
+      expect(wrapper!.get('[data-reset-status]').text()).toBe('查看全部邀请');
+      expect(wrapper!.find('[role=alert]').exists()).toBe(false);
+      expect(wrapper!.text()).not.toContain('common.unavailable');
+      expect(writes()).toHaveLength(0);
+    },
+  );
+  it('keeps a write error when a different invitation list is loaded', async () => {
+    await render(InvitationsView);
+    fail = {
+      path: '/api/org/v1/admin/invitations',
+      method: 'POST',
+      status: 503,
+      code: 'common.unavailable',
+    };
+    await createInvitation();
+    expect(wrapper!.text()).toContain('common.unavailable');
+    await click('取消');
+    fail = undefined;
+    await choose('全部状态', 'expired');
+    expect(wrapper!.text()).toContain('common.unavailable');
+    expect(wrapper!.text()).toContain('没有符合当前状态的邀请');
     expect(writes()).toHaveLength(1);
   });
   it('uses English invitation copy', async () => {
