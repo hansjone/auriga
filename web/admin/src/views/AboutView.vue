@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { useAdminI18n } from '../admin/messages';
 import { useOpsRuntime, staleReport } from '../admin/useOpsRuntime';
 import { opsRuntimeApi } from '../admin/opsRuntimeApi';
+import ConsoleBuild from './ConsoleBuild.vue';
 import '../admin/management.css';
 const { t } = useAdminI18n();
 const {
@@ -13,11 +14,6 @@ const {
   error,
 } = useOpsRuntime('ops.inventory.read', opsRuntimeApi.inventory, t);
 const inventory = computed(() => report.value?.inventory);
-// Vite includes the entry chunk hash even when a local build has no provenance.
-const entry = globalThis.document
-  .querySelector('script[type="module"][src^="/assets/index-"]')
-  ?.getAttribute('src')
-  ?.match(/^\/assets\/(index-[a-zA-Z0-9_-]+\.js)$/)?.[1];
 const now = ref(Date.now());
 let timer: number;
 onMounted(() => {
@@ -32,7 +28,6 @@ const labels = computed(() =>
     ? {
         title: 'About',
         version: 'Admin console release',
-        bundle: 'Admin entry bundle',
         services: 'Service image version labels at last report',
         missing: 'No service versions reported',
         expired: 'Report expired',
@@ -52,7 +47,6 @@ const labels = computed(() =>
     : {
         title: '关于',
         version: '管理台发行版本',
-        bundle: '管理台入口文件',
         services: '服务端镜像版本标签（最近上报）',
         missing: '尚无服务端版本上报',
         expired: '上报已过期',
@@ -116,9 +110,8 @@ onMounted(async () => {
     <div class="head">
       <h1>{{ labels.title }}</h1>
     </div>
-    <p v-if="entry">
-      {{ labels.bundle }} · <code>{{ entry }}</code>
-    </p>
+    <ConsoleBuild />
+    <h2>{{ labels.version }}</h2>
     <p v-if="loading" role="status">{{ labels.loading }}</p>
     <div v-else-if="source" class="details">
       <dl>
