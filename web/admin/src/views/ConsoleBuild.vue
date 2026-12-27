@@ -158,6 +158,14 @@ async function compare() {
 .console-build {
   overflow-wrap: anywhere;
 }
+.console-build :deep(.admin-copyable-id code) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.console-build :deep(.admin-copyable-id__btn) {
+  flex-shrink: 0;
+}
 .console-build .head {
   margin-bottom: 0.65rem;
   gap: 0.5rem;

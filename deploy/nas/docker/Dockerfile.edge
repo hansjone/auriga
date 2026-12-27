@@ -3,13 +3,18 @@
 FROM node:22-bookworm AS web
 WORKDIR /src
 COPY package.json pnpm-workspace.yaml .npmrc .prettierrc.json ./
+# Cache the pinned tools and dependency downloads across source-only edits.
+# pnpm-workspace.yaml sets lockfileDir to web.
+COPY web/pnpm-lock.yaml ./web/
+RUN corepack enable \
+  && corepack prepare pnpm@11.28.6 --activate \
+  && pnpm fetch
+
 COPY web ./web
 COPY clients ./clients
 COPY contracts ./contracts
 COPY tsconfig.base.json ./
-RUN corepack enable \
-  && corepack prepare pnpm@11.28.6 --activate \
-  && pnpm install --frozen-lockfile \
+RUN pnpm install --offline --frozen-lockfile \
   && pnpm gen:api \
   && pnpm gen:steps \
   && pnpm --filter @auriga/portal build \

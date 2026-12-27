@@ -48,7 +48,8 @@ export const runtimeZh = {
   opsReportUnavailable: '此站点未提供镜像清单，请联系运维检查上报配置。',
   opsReportEmpty: '尚未收到运行镜像清单。',
   opsImageId: '实际镜像摘要',
-  opsSetup: '长任务执行中请等待回执后刷新；首次使用须由运维启用执行器。',
+  opsCheckResult:
+    '请先刷新核对操作结果，再决定是否重试。页面不会自动重复提交。',
   opsCreated: '登记时间',
   opsBackupPlan: 'PG 备份计划',
   opsPlanEnabled: '启用定时备份',
@@ -131,8 +132,8 @@ export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
     'Image inventory is unavailable on this site. Ask the operator to check reporting settings.',
   opsReportEmpty: 'No running image inventory has been reported yet.',
   opsImageId: 'Actual image digest',
-  opsSetup:
-    'Wait for running tasks before refreshing; initial use requires the host worker.',
+  opsCheckResult:
+    'Refresh and check the outcome before trying again. Actions are never retried automatically.',
   opsCreated: 'Requested at',
   opsBackupPlan: 'PG backup schedule',
   opsPlanEnabled: 'Enable scheduled backups',

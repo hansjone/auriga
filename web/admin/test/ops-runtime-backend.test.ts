@@ -106,6 +106,13 @@ describe('runtime backend workflows', () => {
         expect(wrapper.text()).toContain(text);
         expect(wrapper.text()).not.toContain('common.unavailable');
         expect(wrapper.text()).not.toContain(disabled.message);
+        expect(wrapper.get('details summary').text()).toBe(
+          locale === 'en' ? 'Operator checklist' : '运维核对清单',
+        );
+        expect(wrapper.get('details').text()).toContain('Python 3.10');
+        expect(wrapper.get('details').text()).toContain(
+          'deploy/nas/OPS-RUNTIME.md',
+        );
       }
       expect(backup.find('[data-testid="trigger-backup"]').exists()).toBe(
         false,
@@ -114,6 +121,26 @@ describe('runtime backend workflows', () => {
       await service.get('button').trigger('click');
       await flushPromises();
       expect(service.text()).not.toContain(text);
+      expect(service.find('.ops-checklist').exists()).toBe(false);
+      expect(backup.get('details').text()).toContain(
+        locale === 'en' ? 'does not schedule backups' : '不会自动创建备份计划',
+      );
+      await backup.get('button').trigger('click');
+      await flushPromises();
+      expect(backup.find('.ops-checklist').exists()).toBe(false);
+      expect(opsRuntimeApi.plan).not.toHaveBeenCalled();
+      expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
+      const refresh = about
+        .findAll('button')
+        .find(
+          (b) =>
+            b.text() ===
+            (locale === 'en' ? 'Refresh service versions' : '重新读取服务版本'),
+        );
+      await refresh!.trigger('click');
+      await flushPromises();
+      expect(about.find('.ops-checklist').exists()).toBe(false);
+      expect(about.text()).toContain('platform');
       expect(service.text()).toContain('platform');
     },
   );
@@ -131,8 +158,24 @@ describe('runtime backend workflows', () => {
       await flushPromises();
       expect(view.text()).toContain(expected);
       expect(view.text()).not.toContain('尚未启用');
+      expect(view.find('.ops-checklist').exists()).toBe(false);
+      expect(view.text()).not.toContain('首次使用');
     },
   );
+  it('clears setup help when read permissions are lost and never offers a backup retry', async () => {
+    vi.mocked(opsRuntimeApi.backups).mockRejectedValueOnce(disabled);
+    const backup = render(BackupsView);
+    await flushPromises();
+    expect(backup.find('.ops-checklist').exists()).toBe(true);
+    permissions = [];
+    await backup.get('button').trigger('click');
+    await flushPromises();
+    expect(backup.find('.ops-checklist').exists()).toBe(false);
+    expect(backup.text()).not.toContain('执行器');
+    expect(backup.text()).toContain('没有此操作所需权限');
+    expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(1);
+    expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
+  });
   it('成员资格检查失败不会被误报为站点未启用', async () => {
     vi.mocked(adminApi.membership).mockRejectedValueOnce(disabled);
     const view = render(ServiceStatusView);
@@ -337,6 +380,23 @@ describe('runtime backend workflows', () => {
     expect(opsRuntimeApi.trigger).toHaveBeenCalledTimes(1);
     expect(w.find('[data-testid="trigger-backup"]').exists()).toBe(false);
     expect(w.text()).toContain('请求失败');
+    expect(w.text()).toContain('请先刷新核对操作结果');
+    expect(w.find('.ops-checklist').exists()).toBe(false);
+    vi.mocked(opsRuntimeApi.backups).mockRejectedValueOnce(
+      new Error('still unavailable'),
+    );
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.find('[data-testid="trigger-backup"]').exists()).toBe(false);
+    expect(w.text()).toContain('请先刷新核对操作结果');
+    expect(w.text()).not.toContain('首次使用');
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(
+      w.get('[data-testid="trigger-backup"]').attributes('disabled'),
+    ).toBeUndefined();
+    expect(w.text()).not.toContain('请先刷新核对操作结果');
+    expect(opsRuntimeApi.trigger).toHaveBeenCalledTimes(1);
   });
   it('asks before issuing a session-bound archive download', async () => {
     const w = render(BackupsView);
