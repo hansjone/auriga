@@ -7660,11 +7660,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     !resourcesReady &&
                     resourceTab &&
                     cloudPage(tab),
+              // Native inventory and the offline resource page already
+              // provide the hosted recovery hint when the panel is hidden.
               authRequired &&
+                (!hosted ||
+                  (resourcesReady && !nativeMine && !desktop?.required)) &&
                 h(
                   'div',
                   { role: 'status', className: 'auriga-banner' },
-                  h('span', null, t('authRequired')),
+                  h(
+                    'span',
+                    null,
+                    t(hosted ? 'hostedCatalogUnavailable' : 'authRequired'),
+                  ),
                   h(
                     Action,
                     { onClick: () => setAuthRequired(false) },

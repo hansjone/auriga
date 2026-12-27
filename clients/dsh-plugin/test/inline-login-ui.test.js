@@ -252,12 +252,18 @@ async function fixture(http, options = {}) {
     });
     return tree;
   };
+  const catalogMount =
+    options.mountCatalog && dom.window.document.createElement('div');
   const renderSurface = async (name, component, props) => {
     let tree;
     for (let pass = 0; pass < 2; pass++) {
       const saved = { values, effects, cursor };
       values = surfaceValues.get(name) ?? [];
       tree = shallow(component, props);
+      if (name === 'main' && catalogMount) {
+        const mount = all(tree).find((n) => n.type?.name === 'PanelMount');
+        if (mount) mount.props.mountRef.current = catalogMount;
+      }
       surfaceValues.set(name, values);
       const pending = effects;
       ({ values, effects, cursor } = saved);
@@ -272,6 +278,11 @@ async function fixture(http, options = {}) {
   };
   return {
     render,
+    requestCatalogSignIn() {
+      const panel = catalogMount.querySelector('auriga-team-panel');
+      assert.ok(panel && !panel.hidden);
+      panel.dispatchEvent(new dom.window.CustomEvent('auriga-auth-required'));
+    },
     async loadFixturePanel() {
       const script = dom.window.document.querySelector(
         'script[data-auriga-panel]',
@@ -3289,6 +3300,69 @@ test('hosted navigation hides desktop mail and Team without losing messaging set
     assert.ok(!calls.some((path) => path.includes('/shell/mail/')));
   }
 });
+
+for (const entry of ['portal', 'admin', 'desktop']) {
+  test(`catalog sign-in event shows a single actionable hint on ${entry}`, async (t) => {
+    const host = 'ffffa7ab-1234-7000-8123-111111111111';
+    const hosted = entry !== 'desktop';
+    let signedIn = !hosted;
+    const url =
+      entry === 'portal'
+        ? `https://portal.example/i/${host}/`
+        : hosted
+          ? `https://${host}.example/`
+          : undefined;
+    const f = await fixture(
+      async (request) => {
+        const path = new URL(request).pathname;
+        const data = path.endsWith('/auriga/bootstrap')
+          ? {
+              mode: 'connect',
+              protocol: 1,
+              pluginVersion: '1.0.0',
+              status: 'unconfigured',
+              cloudEntry: hosted ? entry : undefined,
+              portalCatalog: hosted
+                ? { ownerId: host, generation: 'a'.repeat(64) }
+                : undefined,
+              localPanel: {
+                source: 'package',
+                entry: 'auriga/local-panel.js',
+                version: '1.0.0',
+                integrity: 'sha384-abc',
+              },
+            }
+          : path.endsWith('/auriga/shell/status')
+            ? hosted
+              ? { loggedIn: false, cloudWorker: true }
+              : { loggedIn: signedIn }
+            : {};
+        return { ok: true, json: async () => data };
+      },
+      { url, mountCatalog: true },
+    );
+    t.after(() => f.close());
+    await f.renderMain();
+    await f.loadFixturePanel();
+    const main = await f.renderMain();
+    main.props.onTabChange('market');
+    const market = await f.renderMain();
+    if (hosted) assert.doesNotMatch(text(market), /原入口|需要重新登录平台/);
+    signedIn = false;
+    f.requestCatalogSignIn();
+    const denied = text(await f.renderMain());
+    if (!hosted) {
+      assert.match(denied, /需要重新登录平台/);
+      assert.doesNotMatch(denied, /原入口/);
+      return;
+    }
+    main.props.onTabChange('mine');
+    for (const page of [denied, text(await f.renderMain())]) {
+      assert.equal(page.match(/从原入口重新进入/g)?.length, 1);
+      assert.doesNotMatch(page, /需要重新登录平台|填写平台地址/);
+    }
+  });
+}
 
 test('regular desktop navigation and feature carousel still include Team and mail', async (t) => {
   const f = await fixture(async () => ({
