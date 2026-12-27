@@ -859,3 +859,93 @@ it('separates unknown automatic install capability from explicit false in Englis
   expect(unknown!.text()).toContain('Reapproval required');
   expect(modern!.text()).toContain('Supports automatic installation');
 });
+
+it('opens an empty plugin catalog separately and clears an unmatched search without losing the draft', async () => {
+  const { view, el, click, request } = await setup();
+  vi.mocked(catalog.packages).mockResolvedValueOnce({ items: [] });
+  await click('desktop-create');
+  const hint = el('distribution-hint');
+  expect(hint.text()).toContain('暂无可用插件');
+  expect(hint.get('a').attributes('href')).toBe('/resources/plugins');
+  expect(hint.get('a').attributes('target')).toBe('_blank');
+  expect(el('desktop-preview').attributes('disabled')).toBeDefined();
+  await hint.get('button').trigger('click');
+  await flushPromises();
+  expect(view.find('[data-testid="plugin-q"]').exists()).toBe(true);
+  const search = view.get('.editor input[type="search"]');
+  await search.setValue('no-match');
+  expect(view.find('[data-testid="distribution-hint"]').exists()).toBe(false);
+  expect(view.find('[data-testid="plugin-p"]').exists()).toBe(false);
+  await view.get('.editor [role="status"] button').trigger('click');
+  expect((search.element as HTMLInputElement).value).toBe('');
+  expect(view.find('[data-testid="plugin-p"]').exists()).toBe(true);
+  expect(view.find('[data-testid="plugin-q"]').exists()).toBe(true);
+  expect(request).not.toHaveBeenCalled();
+});
+it('avoids a dead-end link when a distributor cannot enter the catalog', async () => {
+  const { el, click, request } = await setup(
+    ['resource.distributions.manage', 'org.members.read'],
+    'en',
+  );
+  vi.mocked(catalog.packages).mockResolvedValueOnce({
+    items: [
+      {
+        id: 'p',
+        kind: 'plugin',
+        enabled: true,
+        tenantId: 'another',
+        name: 'Hidden',
+      } as never,
+    ],
+  });
+  await click('desktop-create');
+  const hint = el('distribution-hint');
+  expect(hint.text()).toContain('resource administrator');
+  expect(hint.find('a').exists()).toBe(false);
+  expect(request).not.toHaveBeenCalled();
+});
+it('refreshes only the fixed versions, retaining the selected plugin until a valid version is chosen', async () => {
+  const { view, el, start, set, request } = await setup([
+    ...access,
+    'resource.versions.publish',
+  ]);
+  vi.mocked(catalog.versions)
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: 'gone',
+          packageId: 'p',
+          kind: 'plugin',
+          state: 'published',
+          filesRetired: true,
+          version: '1.0',
+        } as never,
+      ],
+    })
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: 'vv',
+          packageId: 'p',
+          kind: 'plugin',
+          state: 'published',
+          version: '1.2.3',
+        } as never,
+      ],
+    });
+  await start();
+  await set('policy-p', 'fixed');
+  const hint = el('distribution-hint');
+  expect(hint.get('a').attributes('href')).toBe('/resources/plugins/published');
+  expect(el('desktop-preview').attributes('disabled')).toBeDefined();
+  await hint.get('button').trigger('click');
+  await flushPromises();
+  expect(catalog.packages).toHaveBeenCalledTimes(2);
+  expect(catalog.versions).toHaveBeenCalledTimes(2);
+  expect(view.find('[data-testid="distribution-hint"]').exists()).toBe(false);
+  expect(el('version-p').text()).toContain('1.2.3');
+  expect(el('desktop-preview').attributes('disabled')).toBeDefined();
+  await set('version-p', 'vv');
+  expect(el('desktop-preview').attributes('disabled')).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+});

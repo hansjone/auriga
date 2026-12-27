@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { isApiError } from '@auriga/shared';
 import { ElButton } from 'element-plus';
 import AdminFormDialog from '../../admin/ui/AdminFormDialog.vue';
+import DistributionHint from '../../admin/ui/DistributionHint.vue';
 import {
   resourceCatalogApi as api,
   catalogKey,
@@ -11,12 +12,11 @@ import {
 } from '../../admin/resourceCatalogApi';
 import { resourceOperationError } from '../../admin/resourceOperationError';
 import { desktopMessages } from './desktopMessages';
+import { collectPages, IncompletePreview } from '../../admin/catalogPages';
 import {
   asDraft,
   audience,
-  collectPages,
   hasConflict,
-  IncompletePreview,
   inspectRule,
   modes,
   retryable,
@@ -34,6 +34,7 @@ import DesktopRuleTarget from './DesktopRuleTarget.vue';
 const props = defineProps<{
   tenant: { id: string; name: string };
   canGroup: boolean;
+  permissions?: readonly string[];
   existing?: { rule: Rule; name: string; target: string; version: string };
 }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
@@ -110,7 +111,10 @@ async function loadPackages() {
       packs
         .filter(
           (p) =>
-            p.kind === 'plugin' && p.tenantId === props.tenant.id && p.enabled,
+            p.kind === 'plugin' &&
+            p.tenantId === props.tenant.id &&
+            p.enabled &&
+            !p.archived,
         )
         .map((p) => [p.id, p]),
     );
@@ -128,6 +132,11 @@ async function loadPackages() {
   }
 }
 
+function refreshVersions(p: Selection) {
+  p.versions = undefined;
+  p.versionId = '';
+  void versions(p);
+}
 async function versions(p: Selection) {
   if (p.policy !== 'fixed' || p.versions || p.loading) return;
   p.loading = true;
@@ -300,6 +309,7 @@ onBeforeUnmount(() => controller.abort());
           >
           <input
             v-model="query"
+            :disabled="!choices.length"
             type="search"
             :placeholder="t('searchPlugins')"
             :aria-label="t('searchPlugins')"
@@ -310,7 +320,19 @@ onBeforeUnmount(() => controller.abort());
           {{ loadError }}
           <ElButton @click="loadPackages">{{ t('retryAction') }}</ElButton>
         </p>
-        <p v-else-if="!filtered.length">{{ t('noPlugins') }}</p>
+        <DistributionHint
+          v-else-if="!choices.length"
+          kind="plugin"
+          :permissions="permissions"
+          :disabled="busy"
+          @refresh="loadPackages"
+        />
+        <p v-else-if="!filtered.length" role="status">
+          {{ t('noPlugins') }}
+          <ElButton native-type="button" size="small" @click="query = ''">{{
+            t('clearPluginSearch')
+          }}</ElButton>
+        </p>
         <div v-else class="plugins">
           <div v-for="p in filtered" :key="p.id" class="plugin">
             <label class="check"
@@ -361,6 +383,14 @@ onBeforeUnmount(() => controller.abort());
                     {{ v.version }}
                   </option>
                 </select>
+                <DistributionHint
+                  v-if="!p.error && !p.loading && p.versions?.length === 0"
+                  kind="plugin"
+                  :permissions="permissions"
+                  versions
+                  :disabled="busy"
+                  @refresh="refreshVersions(p)"
+                />
               </template>
             </template>
           </div>

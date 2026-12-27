@@ -7,6 +7,7 @@ import {
   resourceCatalogApi as api,
   type CatalogAssignment,
 } from '../src/admin/resourceCatalogApi';
+import { bindStepUp } from '../src/admin/stepUp';
 import Assignments from '../src/views/resources/ResourceAssignments.vue';
 const identity = {
   tenantId: 'tenant',
@@ -59,7 +60,12 @@ function setup(disabled = false, permissions: string[] = []) {
 it('creates exact scoped required/default/optional rules and keeps registration separate from application', async () => {
   const view = setup();
   vi.spyOn(api, 'get').mockResolvedValue({
-    data: { id: 'p', tenantId: 'tenant', kind: 'plugin' } as never,
+    data: {
+      id: 'p',
+      tenantId: 'tenant',
+      kind: 'plugin',
+      enabled: true,
+    } as never,
     etag: '"1"',
   });
   vi.spyOn(api, 'version').mockResolvedValue({
@@ -160,7 +166,12 @@ async function pickScope(
 ) {
   vi.spyOn(api, 'packages').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'get').mockResolvedValue({
-    data: { id: 'p', tenantId: 'tenant', kind: 'plugin' } as never,
+    data: {
+      id: 'p',
+      tenantId: 'tenant',
+      kind: 'plugin',
+      enabled: true,
+    } as never,
     etag: '"1"',
   });
   vi.spyOn(api, 'version').mockResolvedValue({
@@ -404,4 +415,143 @@ it('clears an unconfirmed member when directory access is revoked', async () => 
   expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
   expect(view.text()).not.toContain('Alice');
   expect(assign).not.toHaveBeenCalled();
+});
+
+it('keeps a failed check next to the draft and rechecks before confirmation', async () => {
+  const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+  const view = await pickScope('tenant');
+  vi.mocked(api.version).mockRejectedValueOnce(new Error('private-fixture'));
+  const submit = async () => {
+    await view.get('[data-testid="assignment-form"]').trigger('submit');
+    await flushPromises();
+  };
+  await submit();
+  expect(view.get('.assignment-form-issue[role="alert"]').text()).toContain(
+    '暂时无法核对资源和版本，请重试。',
+  );
+  expect(view.text()).not.toContain('private-fixture');
+  expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+  expect(view.findAll('[data-testid="assignment-package"]')).toHaveLength(1);
+  expect(view.findAll('[data-testid="assignment-version"]')).toHaveLength(1);
+  expect(view.text()).not.toContain('暂无可用插件');
+  expect(view.text()).toContain('提交前将重新核对资源和版本');
+  await view.get('[data-testid="assignment-mode"]').setValue('default');
+  expect(view.find('.assignment-form-issue').exists()).toBe(false);
+  await submit();
+  expect(api.version).toHaveBeenCalledTimes(2);
+  expect(view.find('[data-testid="confirm"]').exists()).toBe(true);
+  expect(assign).not.toHaveBeenCalled();
+});
+it.each([
+  { name: 'disabled', pack: { enabled: false }, version: {} },
+  { name: 'archived', pack: { archived: true }, version: {} },
+  { name: 'cross-tenant', pack: { tenantId: 'other' }, version: {} },
+  { name: 'different package', pack: {}, version: { packageId: 'another' } },
+  { name: 'retired', pack: {}, version: { filesRetired: true } },
+  { name: 'draft', pack: {}, version: { state: 'draft' } },
+])(
+  'blocks a $name resource or version even with manually entered IDs',
+  async ({ pack, version }) => {
+    const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+    const view = await pickScope('tenant');
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        id: 'p',
+        tenantId: 'tenant',
+        kind: 'plugin',
+        enabled: true,
+        ...pack,
+      } as never,
+      etag: null,
+    });
+    vi.mocked(api.version).mockResolvedValueOnce({
+      data: {
+        id: 'v',
+        packageId: 'p',
+        kind: 'plugin',
+        state: 'published',
+        version: identity.version,
+        digest: identity.manifestDigest,
+        ...version,
+      } as never,
+      etag: null,
+    });
+    await view.get('[data-testid="assignment-submit"]').trigger('click');
+    await flushPromises();
+    expect(view.get('.assignment-form-issue').text()).toContain(
+      '资源或版本已不可用',
+    );
+    expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+    expect(assign).not.toHaveBeenCalled();
+  },
+);
+it.each([
+  [403, '没有查看权限'],
+  [404, '资源或版本已不可用'],
+] as const)(
+  'handles a %i read and invalidates the old version on package edit',
+  async (status, feedback) => {
+    const view = await pickScope('tenant');
+    vi.mocked(api.version).mockRejectedValueOnce(
+      new ApiError({
+        status,
+        code: 'resource.unavailable',
+        title: 'private-fixture',
+      }),
+    );
+    await view.get('[data-testid="assignment-form"]').trigger('submit');
+    await flushPromises();
+    expect(view.get('.assignment-form-issue').text()).toContain(feedback);
+    expect(view.text()).not.toContain('private-fixture');
+    await view.get('[data-testid="assignment-package"]').setValue('another');
+    expect(view.find('.assignment-form-issue').exists()).toBe(false);
+    expect(
+      (
+        view.get('[data-testid="assignment-version"]')
+          .element as HTMLInputElement
+      ).value,
+    ).toBe('');
+    expect(
+      view.get('[data-testid="assignment-submit"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(api.versions).not.toHaveBeenCalled();
+  },
+);
+it('retains a cancelled verification and waits for explicit resubmission after success', async () => {
+  const verify = vi
+    .fn<() => Promise<void>>()
+    .mockRejectedValueOnce(new Error('cancel'))
+    .mockResolvedValueOnce(undefined);
+  const unbind = bindStepUp(verify);
+  try {
+    const view = await pickScope('tenant');
+    vi.mocked(api.version).mockRejectedValueOnce(
+      new ApiError({
+        status: 403,
+        code: 'iam.step_up_required',
+        title: 'Verify',
+      }),
+    );
+    const submit = async () => {
+      await view.get('[data-testid="assignment-submit"]').trigger('click');
+      await flushPromises();
+    };
+    await submit();
+    expect(view.get('.assignment-form-issue').text()).toContain(
+      '请重新验证身份',
+    );
+    for (let n = 0; n < 2; n++) {
+      await view.get('.assignment-form-issue button').trigger('click');
+      await flushPromises();
+    }
+    expect(verify).toHaveBeenCalledTimes(2);
+    expect(view.find('.assignment-form-issue').exists()).toBe(false);
+    expect(api.version).toHaveBeenCalledTimes(1);
+    expect(view.find('[data-testid="confirm"]').exists()).toBe(false);
+    await submit();
+    expect(api.version).toHaveBeenCalledTimes(2);
+    expect(view.find('[data-testid="confirm"]').exists()).toBe(true);
+  } finally {
+    unbind();
+  }
 });

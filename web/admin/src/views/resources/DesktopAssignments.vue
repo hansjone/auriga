@@ -375,6 +375,7 @@ onBeforeUnmount(() => {
       v-if="editor"
       :tenant="tenant"
       :can-group="can('org.groups.read')"
+      :permissions="member.permissions"
       :existing="existing"
       @close="editor = false"
       @changed="load(true)"
