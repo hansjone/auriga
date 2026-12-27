@@ -24,6 +24,7 @@ function beforeClose(done: () => void) {
     :model-value="open"
     :title="title"
     :size="size"
+    style="max-width: 100%"
     class="admin-detail-drawer"
     :append-to-body="false"
     :close-on-click-modal="false"

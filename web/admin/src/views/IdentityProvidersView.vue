@@ -677,7 +677,7 @@ function cancelConfirm() {
     <ElDrawer
       :model-value="!!selectedId"
       :title="detail ? label(detail) : t('details')"
-      size="600px"
+      size="min(600px, 100%)"
       class="resource-drawer"
       :before-close="
         (done) => {
