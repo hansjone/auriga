@@ -4,6 +4,8 @@ services:
   network-projector:
     profiles: [collab-network]
     image: ${AURIGA_IMAGE_EDGE}
+    # Compose 2.29 lacks "run --pull". Keep one-shot and resident jobs offline.
+    pull_policy: never
     user: '10001:10001'
     entrypoint: ['/auriga-ai-gateway']
     command: ['--network-projector-config', '/etc/auriga/projector/config.json']

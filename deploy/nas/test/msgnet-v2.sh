@@ -2,6 +2,13 @@
 # Exercise the public controllers with no access to a daemon, PG or real keys.
 set -eu
 root=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
+# The pull policy must apply to the one-shot service itself, even when the
+# platform only accepts --pull on up. Never rely on the default missing policy.
+awk '
+  /^  [^ ]/ { projector = ($0 == "  network-projector:") }
+  projector && /^    pull_policy:/ { policies++; if ($0 == "    pull_policy: never") ok++ }
+  END { exit !(policies == 1 && ok == 1) }
+' "$root/collab-v2-compose.yml"
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 NAS_ROOT=$(cd -P -- "$fixture" && pwd)
@@ -26,6 +33,14 @@ info() { :; }
 collab_is_v2() { return 0; }
 run_compose() {
   case " $* " in
+    *' run --pull '*|*' run '*' --pull '*) return 1 ;;
+    *' --project-once '*) case " $* " in
+      *' run --rm --no-deps network-projector --network-projector-config /etc/auriga/projector/config.json --project-once '*) ;;
+      *) return 1 ;;
+    esac ;;
+    *' up '*) case " $* " in *' --no-build --pull never '*) ;; *) return 1 ;; esac ;;
+  esac
+  case " $* " in
     *' psql '*)
       echo query >> "$TRACE"
       if [ "$PG" = changed ] && grep -q '^stop$' "$TRACE"; then return 1; fi
@@ -38,7 +53,7 @@ run_compose() {
     *' stop network-projector '*) echo transfer >> "$TRACE" ;;
     *' stop '*) echo stop >> "$TRACE" ;;
     *' ps -q edge '*) echo existing-edge ;;
-    *' --project-once '*) echo refresh >> "$TRACE" ;;
+    *' --project-once '*) echo refresh >> "$TRACE"; [ "${FAIL_ONCE:-0}" = 0 ] ;;
     *' up '*' network-projector network edge '*) echo running >> "$TRACE" ;;
   esac
 }
@@ -106,3 +121,8 @@ for iteration in 1 2; do
   expect 'transfer refresh running '
   [ "$status" = 2 ] && grep -q 'announcement_verification=pending' "$NAS_ROOT/log" || exit 1
 done
+: > "$TRACE"
+status=0
+FAIL_ONCE=1 sh "$NAS_ROOT/scripts/start-collab-network.sh" > "$NAS_ROOT/log" 2>&1 || status=$?
+expect 'transfer refresh stop '
+[ "$status" = 1 ] && grep -q 'projector_bootstrap_failed' "$NAS_ROOT/log" || exit 1
