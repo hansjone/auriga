@@ -49,6 +49,12 @@ const retentionCount = ref('7'),
   minFreeMiB = ref('1024'),
   minimumSuccesses = ref('1');
 const downloadFeedback = ref('');
+const canDownload = computed(
+  () => !!value.value && permissions.value.includes('ops.backups.download'),
+);
+const guideSections = computed(() =>
+  canDownload.value ? ['Scope', 'Download', 'Restore'] : ['Scope', 'Restore'],
+);
 const lastRequest = ref('');
 const latestTask = computed(() =>
   value.value?.items.find((item) => item.id === lastRequest.value),
@@ -295,16 +301,12 @@ onMounted(load);
           prop="sha256"
           label="SHA-256"
         /><ElTableColumn prop="reason" :label="t('reasons')" /><ElTableColumn
+          v-if="canDownload"
           :label="t('backupDownload')"
           ><template #default="{ row }"
             ><ElButton
               v-if="row.status === 'succeeded' && !row.deleteRequestedAt"
-              :disabled="
-                busy ||
-                !!pending ||
-                uncertain ||
-                !permissions.includes('ops.backups.download')
-              "
+              :disabled="busy || !!pending || uncertain || !canDownload"
               @click="download(row.id)"
               >{{ t('backupDownload') }}</ElButton
             ></template
@@ -359,11 +361,7 @@ onMounted(load);
       @confirm="confirm"
       @cancel="!busy && (pending = undefined)"
     />
-    <section
-      v-for="part in ['Scope', 'Download', 'Restore']"
-      :key="part"
-      class="details"
-    >
+    <section v-for="part in guideSections" :key="part" class="details">
       <h2>{{ t(`backup${part}`) }}</h2>
       <p>{{ t(`backup${part}Text`) }}</p>
     </section>

@@ -120,6 +120,15 @@ describe('runtime backend workflows', () => {
       expect(backup.find('[data-testid="trigger-backup"]').exists()).toBe(
         false,
       );
+      const download =
+        locale === 'en' ? 'Download and retention' : '下载与保存';
+      expect(backup.text()).not.toContain(download);
+      expect(backup.text()).toContain(
+        locale === 'en' ? 'Backup scope' : '备份范围',
+      );
+      expect(backup.text()).toContain(
+        locale === 'en' ? 'Database recovery guide' : '数据库恢复指引',
+      );
       expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
       await service.get('button').trigger('click');
       await flushPromises();
@@ -131,6 +140,7 @@ describe('runtime backend workflows', () => {
       await backup.get('button').trigger('click');
       await flushPromises();
       expect(backup.find('.ops-checklist').exists()).toBe(false);
+      expect(backup.text()).toContain(download);
       expect(opsRuntimeApi.plan).not.toHaveBeenCalled();
       expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
       const refresh = about
@@ -362,6 +372,27 @@ describe('runtime backend workflows', () => {
       expect(w.text()).toContain('下载与保存');
     },
   );
+  it('keeps the recovery guide without advertising downloads to a read-only viewer', async () => {
+    permissions = ['ops.backups.read'];
+    const w = render(BackupsView);
+    await flushPromises();
+    expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(1);
+    expect(w.text()).not.toContain('下载与保存');
+    expect(w.text()).toContain('数据库恢复指引');
+    expect(w.text()).toContain('备份范围');
+    permissions = [...permissions, 'ops.backups.download'];
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.findAll('button').some((b) => b.text() === '下载与保存')).toBe(
+      true,
+    );
+    expect(w.findAll('h2').some((h) => h.text() === '下载与保存')).toBe(true);
+    permissions = ['ops.backups.read'];
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.text()).not.toContain('下载与保存');
+    expect(opsRuntimeApi.download).not.toHaveBeenCalled();
+  });
   it('does not trigger after permission is revoked during confirmation', async () => {
     const w = render(BackupsView);
     await flushPromises();
