@@ -1,7 +1,7 @@
 #!/bin/sh
 # Persist message-network status for auriga status/doctor and deploy receipts.
 # Usage: sh message-network-record-status.sh <exit-code-from-start-collab-network>|--show
-# Explicit site intent (disabled / maintenance) wins over exit code.
+# Intent invalidates old readiness, but cannot turn a failed stop into success.
 set -eu
 . "$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)/lib.sh"
 umask 077
@@ -41,7 +41,6 @@ portable_record() {
     "$_status" "$_reason" "$_now" "$_announcement" "$_evidence"
 }
 portable_summary() {
-  if [ -e "$_intent" ]; then info 'message_network_status=unknown (intent check requires python3)'; return; fi
   _row=$(awk -F'"' 'NR>=2 && NR<=6 { print $4 }' "$_status_file")
   # Only exact combinations of non-sensitive fields are printable.
   _status=$(printf '%s\n' "$_row" | sed -n '1p')
@@ -55,16 +54,22 @@ portable_summary() {
     return
   fi
   case "$_status:$_reason:$_announcement" in
+    degraded:maintenance_stop_failed:n/a|degraded:intent_unavailable:n/a)
+      info "message_network_status=degraded reason=$_reason"
+      return ;;
+  esac
+  if [ -e "$_intent" ]; then info 'message_network_status=unknown (intent check requires python3)'; return; fi
+  case "$_status:$_reason:$_announcement" in
     message_ready:announcement_verified:passed|containers_ready:announcement_verification_pending:pending)
       if [ "$_evidence" != "$_now" ]; then
         info 'message_network_status=degraded reason=stale_status_missing_evidence'
-      elif [ ! -d "$AURIGA_DATA_ROOT/config/collab-source" ] && [ ! -f "$_dir/installation/installation.json" ]; then
+      elif [ ! -d "$AURIGA_DATA_ROOT/config/collab-source" ]; then
         info 'message_network_status=degraded reason=stale_ready_without_materials'
       else
         if [ "$_status" = message_ready ]; then _reason='last_verified_evidence; confirm with start-collab-network.sh for live READY'; fi
         info "message_network_status=$_status reason=$_reason announcement=$_announcement evidenceAt=$_evidence"
       fi ;;
-    disabled:not_configured:n/a|maintenance_offline:maintenance_requested:n/a|degraded:maintenance_stop_failed:n/a|degraded:restore_failed:n/a)
+    disabled:not_configured:n/a|maintenance_offline:maintenance_requested:n/a|degraded:restore_failed:n/a)
       info "message_network_status=$_status reason=$_reason" ;;
     *) info 'message_network_status=unknown (unsupported status)' ;;
   esac
@@ -77,13 +82,20 @@ import json, os, sys
 status_path, intent_path, data = sys.argv[1:4]
 try:
     d = json.load(open(status_path, encoding="utf-8"))
-except Exception as e:
-    print(f"message_network_status=unavailable ({e})")
+    if not isinstance(d, dict):
+        raise ValueError
+except Exception:
+    print("message_network_status=unavailable (unreadable status)")
+    raise SystemExit(0)
+if d.get("status") == "degraded" and d.get("reason") in ("maintenance_stop_failed", "intent_unavailable"):
+    print("message_network_status=degraded reason=" + d["reason"])
     raise SystemExit(0)
 intent = {}
 if os.path.isfile(intent_path):
     try:
         intent = json.load(open(intent_path, encoding="utf-8"))
+        if not isinstance(intent, dict):
+            raise ValueError
     except Exception:
         print("message_network_status=unknown (unreadable intent)")
         raise SystemExit(0)
@@ -97,10 +109,9 @@ elif intent.get("enabledConfigured") and not intent.get("enabled"):
     status, reason, ann = "disabled", "explicitly_disabled", "n/a"
 elif status in ("message_ready", "containers_ready"):
     has_source = os.path.isdir(os.path.join(data, "config", "collab-source"))
-    staged = os.path.isfile(os.path.join(data, "config", "message-network", "installation", "installation.json"))
     if not evidence:
         status, reason, ann = "degraded", "stale_status_missing_evidence", "n/a"
-    elif not has_source and not staged:
+    elif not has_source:
         status, reason, ann = "degraded", "stale_ready_without_materials", "n/a"
     elif status == "message_ready":
         reason = "last_verified_evidence; confirm with start-collab-network.sh for live READY"
@@ -115,7 +126,7 @@ print(line)
 PY
   elif [ -f "$_status_file" ]; then
     portable_summary
-  elif [ -d "$AURIGA_DATA_ROOT/config/collab-source" ]; then
+  elif [ -f "$_intent" ] || [ -d "$AURIGA_DATA_ROOT/config/collab-source" ] || [ -f "$_dir/installation/installation.json" ]; then
     info "message_network_status=unknown (status.json absent; run start-collab-network.sh)"
   else
     info "message_network_status=disabled"
@@ -127,9 +138,6 @@ if [ "$_ec" = --show ]; then
 fi
 
 mkdir -p "$_dir"
-if [ -f "$_intent" ] && ! command -v python3 >/dev/null 2>&1; then
-  die 'cannot record message network intent without python3'
-fi
 _now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 _recovery="AURIGA_DATA_ROOT='$AURIGA_DATA_ROOT' sh '$NAS_ROOT/scripts/start-collab-network.sh'"
 _status=degraded
@@ -138,27 +146,35 @@ _announcement=n/a
 _evidence=
 
 _intent_decision=ok
-if [ -f "$_intent" ] && command -v python3 >/dev/null 2>&1; then
-  _intent_decision=$(python3 - "$_intent" <<'PY'
+if [ "$_ec" = 3 ]; then
+  _intent_decision=stop_failed
+elif [ -f "$_intent" ]; then
+  _intent_decision=unavailable
+  if command -v python3 >/dev/null 2>&1; then
+    _intent_decision=$(python3 - "$_intent" <<'PY'
 import json, sys
 try:
     d = json.load(open(sys.argv[1], encoding="utf-8"))
+    if not isinstance(d, dict):
+        raise ValueError
 except Exception:
     raise SystemExit("cannot read message network intent")
 if d.get("maintenanceOffline"):
     print("maint"); raise SystemExit
-if d.get("enabledConfigured") and not d.get("enabled"):
-    print("disabled"); raise SystemExit
+if d.get("enabledConfigured"):
+    print("enabled" if d.get("enabled") else "disabled"); raise SystemExit
 print("ok")
 PY
-)
-fi
-
-if [ "$_ec" = 3 ]; then
-  _intent_decision=stop_failed
+    ) || _intent_decision=unavailable
+  fi
 fi
 
 case "$_intent_decision" in
+  unavailable)
+    # Replace any old READY evidence before returning a recording error.
+    _status=degraded
+    _reason=intent_unavailable
+    ;;
   stop_failed)
     _status=degraded
     _reason=maintenance_stop_failed
@@ -174,22 +190,13 @@ case "$_intent_decision" in
     _recovery=
     ;;
   *)
-    if [ ! -e "$AURIGA_DATA_ROOT/config/collab-source" ] && [ ! -e "$AURIGA_DATA_ROOT/config/collab-source.pending" ]; then
-      _enabled=0
-      if [ -f "$_intent" ] && command -v python3 >/dev/null 2>&1; then
-        _enabled=$(python3 - "$_intent" <<'PY' || true
-import json, sys
-try:
-    d = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    print(0); raise SystemExit
-print(1 if d.get("enabledConfigured") and d.get("enabled") else 0)
-PY
-)
-      fi
-      if [ "$_enabled" = 1 ]; then
+    if [ ! -d "$AURIGA_DATA_ROOT/config/collab-source" ]; then
+      if [ "$_intent_decision" = enabled ]; then
         _status=pending_activation
         _reason=enabled_without_materials
+      elif [ -e "$AURIGA_DATA_ROOT/config/collab-source.pending" ] || [ -f "$_dir/installation/installation.json" ]; then
+        _status=degraded
+        _reason=restore_failed
       else
         _status=disabled
         _reason=not_configured
@@ -244,3 +251,6 @@ chmod 0600 "$_tmp"
 mv -f "$_tmp" "$_status_file"
 trap - EXIT INT TERM
 printf 'message_network_status=%s reason=%s\n' "$_status" "$_reason"
+if [ "$_intent_decision" = unavailable ]; then
+  die 'cannot verify message network intent'
+fi

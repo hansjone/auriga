@@ -60,11 +60,22 @@ with open(sys.argv[1], encoding="utf8") as f:
 assert msg["status"] == "containers_ready" and msg["announcementVerification"] == "pending"
 assert msg["evidenceAt"] == msg["updatedAt"] and msg["updatedAt"]
 PY
+native() { AURIGA_INSTALL_MODE=host sh "$script" "$@"; }
+mkdir -p "$dir/installation"
+for code in 2 0; do
+  record "$code"
+  mv "$work/data/config/collab-source" "$work/source"
+  show | grep -q '^message_network_status=degraded reason=stale_ready_without_materials'
+  echo '{}' >"$dir/installation/installation.json"
+  show | grep -q '^message_network_status=degraded reason=stale_ready_without_materials'
+  native --show | grep -q '^message_network_status=degraded reason=stale_ready_without_materials'
+  record "$code"
+  show | grep -q '^message_network_status=degraded reason=restore_failed'
+  rm "$dir/installation/installation.json"
+  mv "$work/source" "$work/data/config/collab-source"
+done
 record 0
 show | grep -q '^message_network_status=message_ready reason=last_verified_evidence;'
-mv "$work/data/config/collab-source" "$work/source"
-show | grep -q '^message_network_status=degraded reason=stale_ready_without_materials'
-mv "$work/source" "$work/data/config/collab-source"
 sed -i 's/"evidenceAt": ".*"/"evidenceAt": ""/' "$result"
 show | grep -q '^message_network_status=degraded reason=stale_status_missing_evidence'
 record 1
@@ -78,11 +89,37 @@ if record 2 extra 2>/dev/null; then exit 1; fi
 printf '%s\n' '{"status":"message_ready"}' >"$result"
 show | grep -q '^message_network_status=unknown'
 printf '%s\n' '{"maintenanceOffline":true}' >"$dir/intent.json"
-if record 2 2>/dev/null; then exit 1; fi
+rm "$result"
+mv "$work/data/config/collab-source" "$work/source"
 show | grep -q '^message_network_status=unknown'
+native --show | grep -q '^message_network_status=unknown'
+mv "$work/source" "$work/data/config/collab-source"
+if record 2 2>/dev/null; then exit 1; fi
+show | grep -Fxq 'message_network_status=degraded reason=intent_unavailable'
+printf '%s\n' '{"enabledConfigured":true,"enabled":true}' >"$dir/intent.json"
+native 0 >/dev/null
+native --show | grep -q '^message_network_status=message_ready'
+if record 1 2>/dev/null; then exit 1; fi
+show | grep -Fxq 'message_network_status=degraded reason=intent_unavailable'
+native --show | grep -Fxq 'message_network_status=degraded reason=intent_unavailable'
+python3 - "$result" <<'PY'
+import json, sys
+row = json.load(open(sys.argv[1], encoding="utf8"))
+assert row["status"] == "degraded" and row["reason"] == "intent_unavailable"
+assert not row.get("evidenceAt") and row["announcementVerification"] == "n/a"
+PY
+for intent in '{"maintenanceOffline":true}' '{"enabledConfigured":true,"enabled":false}'; do
+  printf '%s\n' "$intent" >"$dir/intent.json"
+  native 3 >/dev/null
+  native --show | grep -Fxq 'message_network_status=degraded reason=maintenance_stop_failed'
+  record 3
+  show | grep -Fxq 'message_network_status=degraded reason=maintenance_stop_failed'
+  native --show | grep -Fxq 'message_network_status=degraded reason=maintenance_stop_failed'
+done
 # Native mode with Python honors site intent, writes atomically and verifies
 # the same evidence when reading a portable record.
 export AURIGA_INSTALL_MODE=host
+printf '%s\n' '{"maintenanceOffline":true}' >"$dir/intent.json"
 sh "$script" 2 >/dev/null
 sh "$script" --show | grep -q '^message_network_status=maintenance_offline reason=site_maintenance_offline'
 printf '%s\n' '{"enabledConfigured":true,"enabled":false}' >"$dir/intent.json"
@@ -90,7 +127,7 @@ sh "$script" 2 >/dev/null
 sh "$script" --show | grep -q '^message_network_status=disabled reason=explicitly_disabled'
 printf '%s\n' '{' >"$dir/intent.json"
 if sh "$script" 2 >/dev/null 2>&1; then exit 1; fi
-sh "$script" --show | grep -q '^message_network_status=unknown'
+sh "$script" --show | grep -Fxq 'message_network_status=degraded reason=intent_unavailable'
 rm "$dir/intent.json"
 record 2
 sh "$script" --show | grep -q '^message_network_status=containers_ready .*announcement=pending'
