@@ -116,6 +116,122 @@ describe('ops pages', () => {
     expect(spy).not.toHaveBeenCalled();
     w.unmount();
   });
+  it('counts by severity within the server limit, prioritizes active records, and resets without writing', async () => {
+    permissions(['ops.alerts.read', 'ops.alerts.write']);
+    const seed = {
+      id: 'a',
+      source: 'iam_uac',
+      subject: 'ongoing',
+      severity: 'warning' as const,
+      first_seen: '2026-11-11T00:00:00Z',
+      last_seen: '2026-11-11T00:00:00Z',
+      silenced_until: null,
+      acknowledged_at: null,
+      resolved_at: null,
+    };
+    const list = vi.spyOn(opsApi, 'alerts').mockResolvedValue({
+      limit: 7,
+      items: [
+        {
+          ...seed,
+          id: 'b',
+          subject: 'recovered',
+          severity: 'critical',
+          resolved_at: '2026-11-12T00:00:00Z',
+        },
+        seed,
+        {
+          ...seed,
+          id: 'c',
+          subject: 'ack-only',
+          acknowledged_at: '2026-11-12T00:00:00Z',
+          silenced_until: '2099-12-31T00:00:00Z',
+        },
+      ],
+    });
+    const action = vi.spyOn(opsApi, 'action');
+    const w = mount(AlertsView, { global: { plugins: plugins() } });
+    await flushPromises();
+    const count = (value: string) =>
+      w.get('[data-state="' + value + '"] strong').text();
+    expect(w.text()).toContain('最多读取最近 7 条');
+    expect(w.text()).not.toContain('本次读取已达上限');
+    expect(['all', 'active', 'resolved'].map(count)).toEqual(['3', '2', '1']);
+    expect(w.get('tbody tr:first-child button').text()).toBe('ongoing');
+    expect(w.findAll('tbody tr')[1]!.text()).toContain('ack-only');
+    expect(w.get('tbody tr:last-child').text()).toContain('recovered');
+    expect(
+      w.get('tbody tr:first-child td:nth-child(4)').attributes('data-label'),
+    ).toBe('状态');
+    await w.get('[data-state=active]').trigger('click');
+    expect(w.findAll('tbody tr')).toHaveLength(2);
+    await w.get('select').setValue('critical');
+    expect(['all', 'active', 'resolved'].map(count)).toEqual(['1', '0', '1']);
+    expect(w.text()).not.toContain('均已恢复');
+    expect(w.text()).toContain('当前筛选条件下没有告警');
+    await w.get('[data-reset-alerts]').trigger('click');
+    expect(w.get('[data-state=all]').attributes('aria-pressed')).toBe('true');
+    expect(w.findAll('tbody tr')).toHaveLength(3);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(action).not.toHaveBeenCalled();
+    list.mockRejectedValueOnce(new Error('unavailable'));
+    await w.get('header button').trigger('click');
+    await flushPromises();
+    expect(w.get('[role=alert]').text()).toContain('操作失败');
+    expect(w.find('.alert-status').exists()).toBe(false);
+    expect(w.text()).not.toContain('均已恢复');
+    expect(w.text()).not.toContain('没有读到告警');
+    w.unmount();
+  });
+  for (const locale of ['zh-CN', 'en'] as const) {
+    it(
+      'warns about active records outside a full alert result in ' + locale,
+      async () => {
+        permissions(['ops.alerts.read']);
+        vi.spyOn(opsApi, 'alerts').mockResolvedValue({
+          limit: 1,
+          items: [
+            {
+              id: 'a',
+              source: 'iam_uac',
+              subject: 'recovered',
+              severity: 'critical',
+              first_seen: '2026-11-11T00:00:00Z',
+              last_seen: '2026-11-11T00:00:00Z',
+              silenced_until: null,
+              acknowledged_at: null,
+              resolved_at: '2026-11-12T00:00:00Z',
+            },
+          ],
+        });
+        const w = mount(AlertsView, {
+          global: { plugins: [createAurigaI18n(locale)] },
+        });
+        await flushPromises();
+        const warning =
+          locale === 'en'
+            ? 'Older active alerts may be missing'
+            : '较早的未恢复告警可能未列出';
+        expect(w.text()).toContain(warning);
+        await w.get('[data-state=active]').trigger('click');
+        expect(w.text()).toContain(warning);
+        expect(w.get('[data-reset-alerts]').text()).toBe(
+          locale === 'en' ? 'Clear filters' : '清空筛选',
+        );
+        w.unmount();
+      },
+    );
+  }
+  it('does not describe an empty window as fully recovered', async () => {
+    permissions(['ops.alerts.read']);
+    vi.spyOn(opsApi, 'alerts').mockResolvedValue({ limit: 500, items: [] });
+    const w = mount(AlertsView, { global: { plugins: plugins() } });
+    await flushPromises();
+    expect(w.text()).toContain('本次没有读到告警记录');
+    expect(w.text()).not.toContain('均已恢复');
+    expect(w.find('.alert-table').exists()).toBe(false);
+    w.unmount();
+  });
   it('loads alerts and filters resolved history', async () => {
     permissions(['ops.alerts.read']);
     vi.spyOn(opsApi, 'alerts').mockResolvedValue({
@@ -200,7 +316,11 @@ describe('ops pages', () => {
         .findAll('tbody td:last-child button')
         .every((b) => b.attributes('disabled') !== undefined),
     ).toBe(true);
-    await w.findAll('select')[1]!.setValue('resolved');
+    await w.get('[data-state=resolved]').trigger('click');
+    expect(w.get('[data-state=resolved]').attributes('aria-pressed')).toBe(
+      'true',
+    );
+    expect(w.text()).toContain('当前筛选条件下没有告警');
     expect(w.text()).not.toContain('provider-a');
     w.unmount();
   });
@@ -250,6 +370,9 @@ describe('ops pages', () => {
     });
     await flushPromises();
     expect(w.text()).toContain('恢复时间');
+    expect(w.get('[data-state=active] strong').text()).toBe('0');
+    expect(w.get('[data-state=resolved] strong').text()).toBe('4');
+    expect(w.text()).toContain('本次读取的 4 条告警均已恢复');
     expect(w.findAll('tbody a')).toHaveLength(2);
     expect(w.get('a[href="/security/entries"]').attributes('data-entry')).toBe(
       'portal',

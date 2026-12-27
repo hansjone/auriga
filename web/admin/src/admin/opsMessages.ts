@@ -73,7 +73,12 @@ const zh = {
   channelsHint:
     '从告警与异常选择对象可查看各渠道投递结果。仅新告警和级别升级触发通知，恢复不发通知。',
   routeHint: '新告警与级别升级自动投递，失败最多尝试 5 次。',
-  historyHint: '显示最近 500 条记录',
+  historyHint: '最多读取最近 {limit} 条。下方数量按所选级别统计。',
+  alertEmpty: '本次没有读到告警记录。',
+  noAlertsMatch: '当前筛选条件下没有告警。',
+  recoveredWindow: '本次读取的 {total} 条告警均已恢复。',
+  resetAlerts: '清空筛选',
+  windowFull: '本次读取已达上限，较早的未恢复告警可能未列出。',
   new: '新增渠道',
   edit: '修改',
   cancel: '取消',
@@ -164,7 +169,14 @@ const en = {
     'Select an alert to review deliveries by channel. Only new alerts and severity escalations trigger notifications. Recovery does not.',
   routeHint:
     'New alerts and severity escalation follow these routes, with up to five delivery attempts.',
-  historyHint: 'Latest 500 records',
+  historyHint:
+    'Up to {limit} recent records. Counts reflect the selected severity.',
+  alertEmpty: 'No alerts were returned.',
+  noAlertsMatch: 'No alerts match these filters.',
+  recoveredWindow: 'All {total} alerts in this result have been resolved.',
+  resetAlerts: 'Clear filters',
+  windowFull:
+    'This result reached the limit. Older active alerts may be missing.',
   new: 'New channel',
   edit: 'Edit',
   cancel: 'Cancel',
