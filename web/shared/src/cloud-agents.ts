@@ -14,7 +14,12 @@ const suffix = '_auriga/cloud-ticket';
 export class CloudAgentError extends Error {
   constructor(
     readonly reason:
-      'configuration' | 'site' | 'popup' | 'invalid' | 'exchange',
+      | 'configuration'
+      | 'site'
+      | 'popup'
+      | 'invalid'
+      | 'exchange'
+      | 'entryConnection',
   ) {
     super(reason);
   }
@@ -217,15 +222,23 @@ export async function openCloudAgent(
     );
     ensureBlank();
     const root = trustedRoot(issued, config);
-    const response = await globalThis.fetch(root + suffix, {
-      method: 'POST',
-      credentials: 'include',
-      redirect: 'error',
-      cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ticket: issued.ticket }),
-      signal,
-    });
+    let response: Response;
+    try {
+      response = await globalThis.fetch(root + suffix, {
+        method: 'POST',
+        credentials: 'include',
+        redirect: 'error',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ticket: issued.ticket }),
+        signal,
+      });
+    } catch {
+      // CORS and network failures are indistinguishable here. Never expose
+      // the browser error or retry a possibly consumed one-time ticket.
+      ensureBlank();
+      throw new CloudAgentError('entryConnection');
+    }
     ensureBlank();
     if (response.status !== 204 || response.redirected)
       throw new CloudAgentError('exchange');

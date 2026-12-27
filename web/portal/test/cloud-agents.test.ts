@@ -208,6 +208,41 @@ describe('cloud agent portal', () => {
     ]);
     wrapper.unmount();
   });
+  it('keeps a visible agent on connection failure and omits operator and transport details', async () => {
+    const tab = {
+      opener: {},
+      closed: false,
+      location: { href: 'about:blank', replace: vi.fn() },
+      close: vi.fn(),
+    };
+    vi.stubGlobal('open', vi.fn().mockReturnValue(tab));
+    const issued = {
+      exchangeUrl: location.origin + '/i/' + id + '/_auriga/cloud-ticket',
+      ticket: globalThis.crypto.randomUUID() + globalThis.crypto.randomUUID(),
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+    };
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(json(me))
+      .mockResolvedValueOnce(json({ items: [item] }))
+      .mockResolvedValueOnce(json(issued))
+      .mockRejectedValueOnce(new TypeError('private ' + issued.ticket));
+    const wrapper = await home(fetcher);
+    await wrapper.get('[data-open-agent]').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('无法连接 Agent 入口');
+    expect(wrapper.text()).toContain('管理员');
+    expect(wrapper.text()).not.toContain('Origin');
+    expect(wrapper.text()).not.toContain(issued.ticket);
+    expect(wrapper.text()).not.toContain('private');
+    expect(
+      wrapper.get('[data-open-agent]').attributes('disabled'),
+    ).toBeUndefined();
+    expect(tab.close).toHaveBeenCalledOnce();
+    expect(tab.location.replace).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(4);
+    wrapper.unmount();
+  });
   it('can open separate agents concurrently, and cancels unfinished work on page exit', async () => {
     const tab = () => ({
       opener: {},

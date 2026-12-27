@@ -29,6 +29,8 @@ export const cloudAgentMessages = {
     popup: '新标签页无法打开或已关闭，请允许弹窗后重试。',
     invalid: 'Agent 入口信息无效或已过期，请刷新后重试。',
     exchange: '未能验证 Agent 入口，请刷新后重试。',
+    entryConnection:
+      '无法连接 Agent 入口。请检查网络，若仍无法打开，请联系管理员。',
     changed: 'Agent 或访问权限已变更，请刷新后重新选择。',
     forbidden: '没有访问权限，请联系管理员。',
     expired: '登录已过期，请重新登录。',
@@ -48,6 +50,8 @@ export const cloudAgentMessages = {
     popup: 'The new tab was blocked or closed. Allow pop-ups and try again.',
     invalid: 'The agent entry is invalid or expired. Refresh and try again.',
     exchange: 'Could not verify this agent entry. Refresh and try again.',
+    entryConnection:
+      'Cannot reach the agent entry. Check your network and contact your administrator if the problem persists.',
     changed: 'The agent or its access has changed. Refresh and select again.',
     forbidden: 'Access denied. Contact your administrator.',
     expired: 'Your session expired. Sign in again.',
