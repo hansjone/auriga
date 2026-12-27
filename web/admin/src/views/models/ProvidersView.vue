@@ -7,7 +7,7 @@ import {
   shallowRef,
   watch,
 } from 'vue';
-import { isApiError } from '@auriga/shared';
+import { catalogErrorKey } from './relayCatalog';
 import {
   relayApi,
   type RelayProvider,
@@ -188,28 +188,10 @@ async function fetchModels(providerId: string) {
     };
   } catch (e) {
     if (epoch !== catalogEpoch) return;
-    const reason = isApiError(e) ? e.problem.params?.reason : undefined;
-    const key =
-      typeof reason === 'string' &&
-      [
-        'credential_missing',
-        'provider_disabled',
-        'unsupported',
-        'upstream_unauthorized',
-        'upstream_rate_limited',
-        'upstream_timeout',
-        'upstream_invalid_response',
-        'catalog_too_large',
-      ].includes(reason)
-        ? 'catalog_' + reason
-        : 'catalog_failed';
     catalogs.value[providerId] = {
       items: [],
       loading: false,
-      error:
-        isApiError(e) && [401, 403].includes(e.status)
-          ? t('forbidden')
-          : t(key),
+      error: t(catalogErrorKey(e)),
     };
   } finally {
     catalogRequests.delete(controller);

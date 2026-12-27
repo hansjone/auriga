@@ -2,6 +2,7 @@ package bifrostbackend
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -22,9 +23,35 @@ import (
 const catalogLimit = 1000
 const catalogBytes = 2 << 20
 
+// Provider directories can aggregate many upstreams before sending headers.
+// Bound the complete read, including redirects (rejected) and all pages, once.
+const catalogTimeout = 30 * time.Second
+
 type catalogFailure string
 
 func (e catalogFailure) Error() string { return string(e) }
+
+// Only expose fixed reasons. Even a wrapped network error can contain hostnames,
+// addresses or request details which must not appear in a problem response.
+func catalogRequestFailure(ctx context.Context, err error) catalogFailure {
+	var dns *net.DNSError
+	var timeout net.Error
+	var cert *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	var op *net.OpError
+	switch {
+	case errors.As(err, &dns):
+		return "upstream_dns"
+	case ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()):
+		return "upstream_timeout"
+	case errors.As(err, &cert), errors.As(err, &record):
+		return "upstream_tls"
+	case errors.As(err, &op) && op.Op == "dial":
+		return "upstream_connect"
+	default:
+		return "upstream_unavailable"
+	}
+}
 
 // ProviderModels reads only this tenant's configured provider and credential.
 // Neither a caller URL nor caller credentials can select the outbound target.
@@ -66,13 +93,16 @@ func (b *Backend) ProviderModels(ctx context.Context, tenant, id string) (api.Re
 
 func fetchProviderModels(ctx context.Context, route Route, allowPrivate bool) (api.RelayProviderModelPage, error) {
 	out := api.RelayProviderModelPage{Items: []api.RelayProviderModel{}}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
 	defer cancel()
 	dial := network.SSRFSafeDialContext(3 * time.Second)
 	if allowPrivate {
 		dial = (&net.Dialer{Timeout: 3 * time.Second}).DialContext
 	}
-	transport := &http.Transport{Proxy: nil, DialContext: dial, TLSHandshakeTimeout: 3 * time.Second, ResponseHeaderTimeout: 5 * time.Second, MaxResponseHeaderBytes: 32 << 10}
+	transport := &http.Transport{
+		Proxy: nil, DialContext: dial, TLSHandshakeTimeout: 3 * time.Second,
+		MaxResponseHeaderBytes: 32 << 10,
+	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	seen := map[string]int{}
@@ -89,18 +119,10 @@ func fetchProviderModels(ctx context.Context, route Route, allowPrivate bool) (a
 		req.Header = headers
 		resp, err := client.Do(req)
 		if err != nil {
-			if ctx.Err() != nil {
-				return out, catalogFailure("upstream_timeout")
-			}
-			var timeout net.Error
-			if errors.As(err, &timeout) && timeout.Timeout() {
-				return out, catalogFailure("upstream_timeout")
-			}
-			return out, catalogFailure("upstream_unavailable")
+			return out, catalogRequestFailure(ctx, err)
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, catalogBytes+1))
-		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
 			switch resp.StatusCode {
 			case 401, 403:
 				return out, catalogFailure("upstream_unauthorized")
@@ -111,6 +133,11 @@ func fetchProviderModels(ctx context.Context, route Route, allowPrivate bool) (a
 			default:
 				return out, catalogFailure("upstream_unavailable")
 			}
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, catalogBytes+1))
+		_ = resp.Body.Close()
+		if readErr != nil && catalogRequestFailure(ctx, readErr) == "upstream_timeout" {
+			return out, catalogFailure("upstream_timeout")
 		}
 		if readErr != nil || len(raw) > catalogBytes {
 			return out, catalogFailure("upstream_invalid_response")

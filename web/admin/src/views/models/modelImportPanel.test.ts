@@ -78,6 +78,86 @@ it('shows the upstream returned values separately from adopted recommendations a
     w.unmount();
   }
 });
+it.each([
+  ['upstream_timeout', '超时'],
+  ['upstream_dns', '解析'],
+  ['upstream_tls', 'TLS'],
+  ['upstream_connect', '连接'],
+  ['upstream_unauthorized', '供应商拒绝'],
+  ['upstream_rate_limited', '频繁'],
+  ['catalog_too_large', '超出'],
+  ['unexpected private detail', '暂时无法获取'],
+])(
+  'explains a catalog failure without showing empty success: %s',
+  async (reason, expected) => {
+    vi.mocked(relayApi.providerModels).mockRejectedValueOnce(
+      new ApiError({
+        status: 503,
+        code: 'common.unavailable',
+        title: 'unexpected private detail',
+        params: { reason },
+      }),
+    );
+    const w = make();
+    try {
+      await flushPromises();
+      expect(w.get('[role="alert"]').text()).toContain(expected);
+      expect(w.text()).not.toContain('unexpected private detail');
+      expect(w.text()).not.toContain('供应商没有返回');
+      await w
+        .findAll('button')
+        .find((b) => b.text() === '获取供应商模型')!
+        .trigger('click');
+      await flushPromises();
+      expect(w.find('[role="alert"]').exists()).toBe(false);
+      expect(w.findAll('.relay-catalog-row')).toHaveLength(2);
+    } finally {
+      w.unmount();
+    }
+  },
+);
+
+it('keeps local permission errors separate from provider authentication', async () => {
+  vi.mocked(relayApi.providerModels).mockRejectedValueOnce(
+    new ApiError({
+      status: 403,
+      code: 'common.forbidden',
+      title: 'Forbidden',
+      params: { reason: 'upstream_unauthorized' },
+    }),
+  );
+  const w = make();
+  try {
+    await flushPromises();
+    expect(w.get('[role="alert"]').text()).toContain('没有此操作所需权限');
+    expect(w.text()).not.toContain('供应商拒绝');
+    expect(w.text()).not.toContain('手动填写');
+  } finally {
+    w.unmount();
+  }
+});
+
+it('distinguishes a filter miss from an empty catalog', async () => {
+  const w = make();
+  try {
+    await flushPromises();
+    await w.get('[name="importSearch"]').setValue('not-present');
+    expect(w.text()).toContain('没有匹配');
+    expect(w.text()).not.toContain('供应商没有返回');
+    vi.mocked(relayApi.providerModels).mockResolvedValueOnce({ items: [] });
+    await w
+      .findAll('button')
+      .find((b) => b.text() === '获取供应商模型')!
+      .trigger('click');
+    await flushPromises();
+    expect(w.text()).toContain('供应商没有返回');
+    expect(w.text()).not.toContain('没有匹配');
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});
+
 it('shows retained recommendations when returning to selection and rebuilding the preview', async () => {
   const w = make();
   await flushPromises();

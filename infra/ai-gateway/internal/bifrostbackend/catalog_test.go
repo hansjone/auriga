@@ -2,9 +2,11 @@ package bifrostbackend
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -209,6 +211,60 @@ func TestCatalogFailureBoundaries(t *testing.T) {
 	_, err = fetchProviderModels(ctx, Route{Kind: "openai", URL: slow.URL, Secret: "catalog-secret"}, true)
 	if !errors.Is(err, catalogFailure("upstream_timeout")) {
 		t.Fatalf("timeout %v", err)
+	}
+}
+
+func TestCatalogNetworkErrorsStayRedacted(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want catalogFailure
+	}{
+		{&net.DNSError{Name: "private.example", Err: "lookup failed"}, "upstream_dns"},
+		{&net.OpError{Op: "dial", Err: errors.New("private.example")}, "upstream_connect"},
+		{&tls.CertificateVerificationError{Err: errors.New("private.example")}, "upstream_tls"},
+		{tls.RecordHeaderError{Msg: "private.example"}, "upstream_tls"},
+		{context.DeadlineExceeded, "upstream_timeout"},
+		{errors.New("private.example"), "upstream_unavailable"},
+	} {
+		err := catalogRequestFailure(t.Context(), fmt.Errorf("private.example: %w", tc.err))
+		w := httptest.NewRecorder()
+		rejectCatalog(w, err)
+		if err != tc.want || w.Code != 503 || strings.Contains(w.Body.String(), "private.example") || !strings.Contains(w.Body.String(), string(tc.want)) {
+			t.Fatalf("expected %s, got %s", tc.want, w.Body.String())
+		}
+	}
+}
+
+func TestCatalogAcceptsSlowHeaders(t *testing.T) {
+	t.Parallel()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(5500 * time.Millisecond):
+			_, _ = w.Write([]byte(`{"data":[{"id":"delayed"}]}`))
+		}
+	}))
+	defer s.Close()
+	page, err := fetchProviderModels(t.Context(), Route{Kind: "openai", URL: s.URL, Secret: "fixture"}, true)
+	if err != nil || len(page.Items) != 1 || page.Items[0].Id != "delayed" {
+		t.Fatalf("delayed catalog: %v %v", page.Items, err)
+	}
+}
+
+func TestCatalogDeadlineWhileReadingBody(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer s.Close()
+	_, err := fetchProviderModels(ctx, Route{Kind: "openai", URL: s.URL, Secret: "fixture"}, true)
+	if !errors.Is(err, catalogFailure("upstream_timeout")) {
+		t.Fatalf("deadline: %v", err)
 	}
 }
 
