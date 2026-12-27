@@ -176,6 +176,7 @@ jobs:
             echo "AURIGA_DATA_ROOT=$tmp/data"
             echo "AURIGA_ACCESS_FILE=/srv/container/auriga-access.json"
             echo "AURIGA_INTERNAL_SUBNET=192.0.2.128/26"
+            echo "AURIGA_INTERNAL_DYNAMIC_RANGE=192.0.2.160/27"
             echo "AURIGA_INTERNAL_EDGE_IP=192.0.2.138"
             echo "AURIGA_NAS_PORTAL_TARGET_PORT=8080"
             echo "AURIGA_NAS_ADMIN_TARGET_PORT=8084"

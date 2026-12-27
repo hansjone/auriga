@@ -1,5 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createAurigaI18n } from '@auriga/shared';
 import ProvidersView from './ProvidersView.vue';
 import { openAuto } from './autoPoolTestHelper';
@@ -985,7 +985,12 @@ it('does not access the ledger or directories without usage permission', async (
   w.unmount();
 });
 it('counts gateway attempts and filters outcomes without charging zero-token failures', async () => {
-  const now = new Date().toISOString();
+  const now = '2026-03-13T12:00:00Z';
+  const yesterday = '2026-03-12T12:00:00Z';
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(now));
+  onTestFinished(() => {
+    clock.mockRestore();
+  });
   const items = (
     [
       'failed',
@@ -1009,15 +1014,15 @@ it('counts gateway attempts and filters outcomes without charging zero-token fai
     frozenMicros: outcome === 'unknown' ? 3 : 0,
     frozenTokens: 0,
     currency: 'USD',
-    dayPeriodStart: now,
+    dayPeriodStart: i < 3 ? now : yesterday,
     monthPeriodStart: now,
     priceVersion: '1',
-    createdAt: now,
+    createdAt: i < 3 ? now : yesterday,
   }));
   vi.mocked(aiUsageApi.page).mockResolvedValueOnce({ items });
   const w = mount(UsageView, { global });
   await flushPromises();
-  expect(w.text()).toContain('失败和重试');
+  expect(w.text()).toContain('重试产生新记录时才另计');
   expect(w.text()).toContain('模型池单价');
   expect(w.get('[data-test="completed"] dd').text()).toBe('2');
   expect(w.get('[data-test="failed"] dd').text()).toBe('3');
@@ -1026,6 +1031,8 @@ it('counts gateway attempts and filters outcomes without charging zero-token fai
   await w.get('[name="usageModel"]').setValue('auriga');
   const summary = () => w.get('.usage-summary').text();
   expect(summary()).toContain('请求数5');
+  const daily = () => w.findAll('details tbody td').map((cell) => cell.text());
+  expect(daily()).toEqual(['0', '0', '0', '0', '0', '2', '3']);
   expect(summary()).toContain('0.000002');
   expect(w.get('[data-test="input-total"]').text()).toBe('25594');
   expect(w.get('[data-test="output-total"]').text()).toBe('29');
@@ -1036,7 +1043,7 @@ it('counts gateway attempts and filters outcomes without charging zero-token fai
   expect(w.get('[data-test="input-total"]').text()).toBe('0');
   expect(w.get('[data-test="output-total"]').text()).toBe('0');
   expect(summary()).not.toContain('0.000002');
-  expect(w.get('details').text()).toContain('3');
+  expect(daily()).toEqual(['0', '0', '0', '0', '0', '1', '2']);
   expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('3');
   await w.get('[name="usageOutcome"]').setValue('cancelled');
   expect(w.find('.usage-summary').exists()).toBe(false);
