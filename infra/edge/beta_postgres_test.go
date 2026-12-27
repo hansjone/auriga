@@ -39,7 +39,25 @@ func TestBetaPostgresProjectionReadsRevocationAndRejectsOtherTenants(t *testing.
 	}
 	data := filepath.Join(dir, "data")
 	run := func(name string, args ...string) error {
-		output, err := exec.Command(tool(name), args...).CombinedOutput()
+		cmd := exec.Command(tool(name), args...)
+		if runtime.GOOS == "windows" && name == "pg_ctl" {
+			// The server can inherit pg_ctl's output handles on Windows.
+			// A pipe would keep CombinedOutput waiting for the server to stop.
+			log, err := os.CreateTemp(dir, "pg_ctl-*.log")
+			if err != nil {
+				return err
+			}
+			defer func() { _ = log.Close() }()
+			cmd.Stdout, cmd.Stderr = log, log
+			if err := cmd.Run(); err != nil {
+				if output, readErr := os.ReadFile(log.Name()); readErr == nil {
+					t.Logf("native PG lifecycle failed: %s", output)
+				}
+				return err
+			}
+			return nil
+		}
+		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Logf("native PG lifecycle failed: %s", output)
 		}
