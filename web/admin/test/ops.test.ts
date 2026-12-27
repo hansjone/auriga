@@ -264,6 +264,8 @@ describe('ops pages', () => {
     await flushPromises();
     await open();
     expect(w.get('.admin-dialog [role=alert]').text()).toContain('操作失败');
+    expect(w.find('.admin-dialog table').exists()).toBe(false);
+    expect(w.get('.admin-dialog').text()).not.toContain('暂无记录');
     expect(w.findAll('[role=alert]')).toHaveLength(1);
     w.getComponent(AdminDialog).vm.$emit('close');
     await flushPromises();
@@ -307,6 +309,8 @@ describe('ops pages', () => {
     await flushPromises();
     expect(read).toHaveBeenCalledTimes(3);
     expect(w.find('[role=alert]').exists()).toBe(false);
+    expect(w.find('.admin-dialog table').exists()).toBe(false);
+    expect(w.get('.admin-dialog [role=status]').text()).toContain('暂无记录');
     expect(w.find('.admin-dialog').exists()).toBe(true);
     w.unmount();
   });
@@ -390,6 +394,20 @@ describe('ops pages', () => {
     await w.get('tbody td:nth-child(2) button').trigger('click');
     await flushPromises();
     expect(delivery).toHaveBeenCalledWith('a', expect.any(AbortSignal));
+    const table = w.get('.admin-dialog .alert-list table');
+    expect(table.classes()).toContain('alert-table');
+    expect(table.findAll('thead th').map((h) => h.text())).toEqual([
+      '名称',
+      '状态',
+      '尝试次数',
+      '投递时间 / 下次尝试',
+    ]);
+    expect(table.findAll('tbody tr')).toHaveLength(4);
+    for (const tr of table.findAll('tbody tr')) {
+      expect(tr.findAll('td').map((td) => td.attributes('data-label'))).toEqual(
+        table.findAll('thead th').map((h) => h.text()),
+      );
+    }
     expect(w.text()).toContain('primary');
     expect(w.text().match(/Webhook 投递失败/g)).toHaveLength(1);
     expect(w.text()).toContain('此前投递失败，已停止重试。');

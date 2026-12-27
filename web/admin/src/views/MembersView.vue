@@ -240,10 +240,32 @@ async function changePageSize(size: number) {
     <ElTable
       :data="items"
       :aria-busy="loading"
-      :empty-text="loading || error ? ' ' : t('empty')"
       class="org-data-table"
       @row-click="(row: Member) => openRow(row)"
     >
+      <template #empty>
+        <span v-if="!loading && !error" role="status" class="org-empty-results">
+          {{
+            t(
+              pageIndex > 1
+                ? 'currentPageEmpty'
+                : q
+                  ? 'memberSearchEmpty'
+                  : 'membersEmpty',
+            )
+          }}
+          <ElButton
+            v-if="q"
+            link
+            type="primary"
+            :disabled="pageLocked"
+            data-clear-search
+            @click="q = ''"
+            >{{ t('clearMemberSearch') }}</ElButton
+          >
+        </span>
+        <span v-else aria-hidden="true"></span>
+      </template>
       <ElTableColumn :label="t('sectionMembers')" min-width="240">
         <template #default="{ row }">
           <AdminEntityCell

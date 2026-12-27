@@ -426,6 +426,21 @@
 .org-data-table .cell {
   line-height: 1.35;
 }
+.org-module .org-data-table .el-table__empty-text {
+  width: min(44rem, calc(100% - 2rem));
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.org-data-table .org-empty-results {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  line-height: 1.6;
+  padding: 0.75rem 0;
+  overflow-wrap: anywhere;
+}
 
 .admin-copyable-id {
   display: inline-flex;

@@ -331,9 +331,10 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
     <AdminDialog
       :open="!!detail"
       :title="t('deliveryResults')"
+      width="760px"
       @close="detail = undefined"
     >
-      <div v-if="detail" class="head">
+      <div v-if="detail" class="head delivery-head">
         <strong>{{ subject(detail) }}</strong>
         <button :disabled="loading || busy" @click="show(detail)">
           {{ t('refreshDelivery') }}
@@ -341,45 +342,55 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
       </div>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
       <p v-if="deliveryError" role="alert">{{ deliveryError }}</p>
-      <table>
-        <thead>
-          <tr>
-            <th>{{ t('name') }}</th>
-            <th>{{ t('status') }}</th>
-            <th>{{ t('attempts') }}</th>
-            <th>{{ t('deliveryTime') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="delivery in deliveries" :key="delivery.id">
-            <td>{{ delivery.channelName || delivery.channelId }}</td>
-            <td>
-              {{ deliveryStatus(delivery) }}
-              <div v-if="delivery.error === 'ops.delivery_failed'">
+      <div v-if="deliveries.length" class="alert-list">
+        <table
+          class="alert-table"
+          role="table"
+          :aria-label="t('deliveryResults')"
+        >
+          <thead>
+            <tr>
+              <th>{{ t('name') }}</th>
+              <th>{{ t('status') }}</th>
+              <th>{{ t('attempts') }}</th>
+              <th>{{ t('deliveryTime') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="delivery in deliveries" :key="delivery.id">
+              <td :data-label="t('name')">
+                {{ delivery.channelName || delivery.channelId }}
+              </td>
+              <td :data-label="t('status')">
+                <div>
+                  {{ deliveryStatus(delivery) }}
+                  <div v-if="delivery.error === 'ops.delivery_failed'">
+                    {{
+                      t(
+                        delivery.status === 'cancelled'
+                          ? 'cancelledAfterFailure'
+                          : 'deliveryFailure',
+                      )
+                    }}
+                  </div>
+                </div>
+              </td>
+              <td :data-label="t('attempts')">{{ delivery.attempts }}</td>
+              <td :data-label="t('deliveryTime')">
                 {{
-                  t(
-                    delivery.status === 'cancelled'
-                      ? 'cancelledAfterFailure'
-                      : 'deliveryFailure',
+                  date(
+                    delivery.delivered_at ||
+                      (delivery.status === 'pending'
+                        ? (delivery.next_attempt_at ?? null)
+                        : null),
                   )
                 }}
-              </div>
-            </td>
-            <td>{{ delivery.attempts }}</td>
-            <td>
-              {{
-                date(
-                  delivery.delivered_at ||
-                    (delivery.status === 'pending'
-                      ? (delivery.next_attempt_at ?? null)
-                      : null),
-                )
-              }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p v-if="!loading && !deliveryError && !deliveries.length">
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!loading && !deliveryError" role="status">
         {{ t('empty') }}
       </p>
     </AdminDialog>
@@ -424,6 +435,13 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
 .alert-scope {
   font-size: var(--auriga-font-md);
   margin: 0.8rem 0 0.25rem;
+}
+.delivery-head strong,
+.delivery-head button {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .alert-list {
   container-type: inline-size;

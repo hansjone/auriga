@@ -223,6 +223,7 @@ describe('administrative resource workflows', () => {
     await render(MembersView);
     expect(calls.map((call) => call.path)).toEqual(['/api/org/v1/me']);
     expect(wrapper!.text()).toContain('没有此操作所需权限');
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
   });
   it.each([
     [429, 'common.rate_limited'],
@@ -251,7 +252,10 @@ describe('administrative resource workflows', () => {
     async (component) => {
       listEmpty = true;
       await render(component);
-      expect(wrapper!.text()).toContain('暂无数据');
+      expect(wrapper!.get('.org-empty-results').text()).toBe(
+        '当前没有成员记录。',
+      );
+      expect(wrapper!.find('[data-clear-search]').exists()).toBe(false);
       expect(wrapper!.find('[role="alert"]').exists()).toBe(false);
     },
   );
@@ -264,6 +268,7 @@ describe('administrative resource workflows', () => {
     };
     await render(MembersView);
     expect(wrapper!.text()).toContain('common.unavailable');
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
     expect(wrapper!.text()).not.toContain('暂无数据');
     failure = undefined;
     await click('重试');
@@ -280,6 +285,7 @@ describe('administrative resource workflows', () => {
         : undefined;
     await render(MembersView);
     expect(wrapper!.find('[aria-busy="true"]').exists()).toBe(true);
+    expect(wrapper!.find('.org-empty-results').exists()).toBe(false);
     expect(wrapper!.text()).not.toContain('暂无数据');
     resolve(json({ items: [member] }));
     await flushPromises();

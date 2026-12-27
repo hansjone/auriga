@@ -444,7 +444,9 @@ async function changeMemberPageSize(size: number) {
     <ElTable
       :data="items"
       class="org-data-table"
-      :empty-text="groupsLoading || groupsError ? ' ' : t('empty')"
+      :empty-text="
+        groupsLoading || groupsError || !canRead ? ' ' : t('groupsEmpty')
+      "
     >
       <ElTableColumn :label="t('name')" min-width="220">
         <template #default="{ row }">
@@ -653,7 +655,11 @@ async function changeMemberPageSize(size: number) {
             <ElTable
               :data="memberItems"
               class="org-data-table"
-              :empty-text="membersLoading || membersError ? ' ' : t('empty')"
+              :empty-text="
+                membersLoading || membersError || !memberHistory.length
+                  ? ' '
+                  : t('currentPageEmpty')
+              "
             >
               <ElTableColumn :label="t('displayName')" min-width="200">
                 <template #default="{ row }">
