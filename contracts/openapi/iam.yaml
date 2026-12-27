@@ -2581,6 +2581,11 @@ components:
         lastHeartbeatAt: { type: string, format: date-time, description: Actual client PING/PONG observed on the edge WSS connection; absent until observed }
         revokedAt: { type: string }
         endpointType: { type: string, enum: [field, system, client] }
+        cloudWorkspace:
+          type: string
+          readOnly: true
+          enum: [main, member]
+          description: Optional display hint for an identified cloud client on the network projection. Does not imply a grant, presence or management rights.
         networkNode: { type: string }
         systemAddress: { type: string }
         disconnectStatus: { type: string, enum: [pending, confirmed] }

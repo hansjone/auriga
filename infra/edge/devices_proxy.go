@@ -136,6 +136,8 @@ func (t *deviceAdminTransport) RoundTrip(original *http.Request) (*http.Response
 	if json.Unmarshal(data, &body) != nil {
 		return nil, errDevicePresence
 	}
+	projection := request.URL.Query()["network"]
+	labelWorkspaces := acquired && len(projection) == 1 && projection[0] == "true"
 	decorate := func(row map[string]any) {
 		row["online"] = "unknown"
 		delete(row, "lastHeartbeatAt")
@@ -182,6 +184,7 @@ func (t *deviceAdminTransport) RoundTrip(original *http.Request) (*http.Response
 				selected = append(selected, row)
 			}
 		}
+		t.gateway.networkWorkspaceLabels(ctx, selected, labelWorkspaces)
 		body["items"], _ = json.Marshal(selected)
 		return deviceResponse(original, 200, body), nil
 	}
@@ -193,5 +196,6 @@ func (t *deviceAdminTransport) RoundTrip(original *http.Request) (*http.Response
 		return nil, errDevicePresence
 	}
 	decorate(row)
+	t.gateway.networkWorkspaceLabels(ctx, []map[string]any{row}, labelWorkspaces)
 	return deviceResponse(original, 200, row), nil
 }

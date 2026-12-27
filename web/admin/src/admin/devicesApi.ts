@@ -8,6 +8,14 @@ import { apiClient } from '../api';
 export type AdminDevice = IAMComponents['schemas']['AdminDevicesDevice'];
 export const isField = (device: AdminDevice) =>
   device.endpointType === undefined || device.endpointType === 'field';
+// Display grouping only. Device operations must continue to use isField().
+export function deviceGroup(device: AdminDevice) {
+  if (device.endpointType === 'client') {
+    if (device.cloudWorkspace === 'main') return 'cloudMain';
+    if (device.cloudWorkspace === 'member') return 'cloudMember';
+  }
+  return device.endpointType ?? 'field';
+}
 const base = '/api/iam/v1/admin/devices';
 type NetworkRealm =
   IAMPaths['/admin/network/realm']['post']['responses']['200']['content']['application/json'];

@@ -24,6 +24,12 @@
   networkRealmDone: '完成',
   devicesType: '实例类型',
   devicesField: '现场终端',
+  devicesCloudMain: '云端主进程',
+  devicesCloudMember: '云端成员工作区',
+  devicesReconnectMain:
+    '网关更新或会话结束后，主进程可能需要重新连接。请有权限的管理员在 Agent 页面为该助手选择“打开管理界面”，再刷新本页。',
+  devicesReconnectMember:
+    '工作区空闲或网关更新后，成员可能需要重新连接。请对应成员从门户进入该助手，再刷新本页。打开管理界面只会连接主进程。',
   devicesClient: '其他客户端',
   devicesSystem: '系统 DSH',
   devicesDisconnectPending: '凭据已撤销，断开连接未确认。可重试断开。',
@@ -96,6 +102,12 @@ export const devicesEn = {
   devicesType: 'Instance type',
   devicesField: 'Field terminal',
   devicesSystem: 'System DSH',
+  devicesCloudMain: 'Cloud main process',
+  devicesCloudMember: 'Cloud member workspace',
+  devicesReconnectMain:
+    'After a gateway update or session expiry, ask an authorized administrator to open the management interface for this agent, then refresh this page.',
+  devicesReconnectMember:
+    'After inactivity or a gateway update, ask the member to open this agent from the portal. Then refresh this page. The management interface only connects the main process.',
   devicesClient: 'Other client',
   devicesDisconnectPending:
     'Credentials revoked; connection closure is unconfirmed. Retry disconnecting.',

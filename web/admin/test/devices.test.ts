@@ -760,6 +760,99 @@ describe('unified message network', () => {
     );
   }
 
+  it('filters cloud workspaces independently of the non-revocable client kind', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
+    const client = { ...connected, endpointType: 'client' as const };
+    const main = {
+      ...client,
+      id: 'a1',
+      name: 'One',
+      cloudWorkspace: 'main' as const,
+    };
+    const member = {
+      ...client,
+      id: 'a2',
+      name: 'Two',
+      cloudWorkspace: 'member' as const,
+    };
+    const other = { ...client, id: 'a3', name: 'Unclassified' };
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({
+      items: [main, member, other, { ...device, cloudWorkspace: 'main' }],
+    });
+    vi.spyOn(devicesApi, 'get').mockResolvedValue(member);
+    const view = page();
+    await flushPromises();
+    const groups = view
+      .findAllComponents({ name: 'ElSelect' })
+      .filter((c) => c.classes().includes('devices-filter-select'));
+    const filter = async (value: string) => {
+      await groups[0]!.vm.$emit('update:modelValue', value);
+      await groups[0]!.vm.$emit('change', value);
+      await flushPromises();
+      return view.findAll('.el-table__row').map((r) => r.text());
+    };
+    expect(await filter('cloudMain')).toEqual([expect.stringContaining('One')]);
+    expect(await filter('client')).toEqual([
+      expect.stringContaining('Unclassified'),
+    ]);
+    expect(await filter('field')).toEqual([expect.stringContaining('Desktop')]);
+    expect(await filter('cloudMember')).toEqual([
+      expect.stringContaining('Two'),
+    ]);
+    expect(view.find('.el-table__row').text()).toContain('云端成员工作区');
+    await view.find('.el-table__row').trigger('click');
+    await flushPromises();
+    expect(document.querySelector('.el-drawer')?.textContent).toContain(
+      '云端成员工作区',
+    );
+    expect(button('撤销接入并注销地址')).toBeUndefined();
+    expect(button('重试断开')).toBeUndefined();
+    await expect(devicesApi.revoke(member.id, member)).rejects.toThrow(
+      'Not a field terminal',
+    );
+  });
+
+  it('does not present a confirmed member workspace as a main process', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({
+      items: [
+        { ...connected, endpointType: 'client', cloudWorkspace: 'member' },
+      ],
+    });
+    const view = page(connected.id);
+    await flushPromises();
+    expect(view.findAll('.el-table__row')).toHaveLength(0);
+    expect(view.text()).toContain('未找到主进程');
+  });
+
+  it.each([
+    ['main', 'offline', 'active', '打开管理界面'],
+    ['member', 'offline', 'active', '从门户进入'],
+    ['member', 'unknown', 'active', ''],
+    ['main', 'offline', 'revoked', ''],
+  ] as const)(
+    'explains the right recovery for %s %s %s',
+    async (cloudWorkspace, online, status, action) => {
+      const row = {
+        ...connected,
+        endpointType: 'client' as const,
+        cloudWorkspace,
+        online,
+        status,
+      };
+      vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
+      vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [row] });
+      vi.spyOn(devicesApi, 'get').mockResolvedValue(row);
+      const view = page();
+      await flushPromises();
+      await view.find('.el-table__row').trigger('click');
+      await flushPromises();
+      const hint = document.querySelector('.el-drawer [data-workspace-help]');
+      if (action) expect(hint?.textContent).toContain(action);
+      else expect(hint).toBeNull();
+    },
+  );
+
   it('requests all network types only on opt-in reads', async () => {
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({});
     await devicesApi.list('Alice', 'online', true);

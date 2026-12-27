@@ -15,6 +15,7 @@ type Change = WorkspaceComponents['schemas']['CloudSharingChange'] & {
 };
 const props = defineProps<{
   agent: CloudAgent;
+  canReadNetwork: boolean;
   action: unknown;
   version: unknown;
 }>();
@@ -31,7 +32,9 @@ const { t } = useI18n({
       disable: '关闭多用户',
       resume: '恢复消息网络',
       enableInfo:
-        '初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件，仅向互相信任的团队成员开放。消息网络配置完成后，主进程和每位共享成员可分别使用独立地址（1+N）。请在“消息网络”查看在线状态。旧版镜像仍会自动暂停消息网络。',
+        '初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件，仅向互相信任的团队成员开放。消息网络配置完成后，主进程和每位共享成员可分别使用独立地址（1+N）。旧版镜像仍会自动暂停消息网络。',
+      viewNetwork: '可在“消息网络”查看在线状态。',
+      askNetwork: '如需确认在线状态，请联系有消息网络权限的管理员。',
       disableAllInfo:
         '将撤销所有用户的门户访问，清除指定名单并断开连接。个人数据保留。',
       disableEmptyInfo:
@@ -58,7 +61,10 @@ const { t } = useI18n({
       disable: 'Disable team access',
       resume: 'Resume messaging',
       enableInfo:
-        'The roster starts empty. Add only trusted teammates after enabling team access. Each member has their own workspace, conversations and personal plugins. Once messaging is configured, the main worker and each member can use separate addresses (1+N). Check online status in Message network. Legacy images still pause messaging automatically.',
+        'The roster starts empty. Add only trusted teammates after enabling team access. Each member has their own workspace, conversations and personal plugins. Once messaging is configured, the main worker and each member can use separate addresses (1+N). Legacy images still pause messaging automatically.',
+      viewNetwork: 'Check online status in Message network.',
+      askNetwork:
+        'Ask an administrator with message network access to check online status.',
       disableAllInfo:
         'Revoke portal access for all users, clear the roster and disconnect users. Personal data is retained.',
       disableEmptyInfo:
@@ -167,6 +173,9 @@ async function confirm() {
       <h2>{{ agent.name }}</h2>
       <code>{{ agent.instanceId }}</code>
       <p v-if="change">{{ description }}</p>
+      <p v-if="change?.action === 'enable'">
+        {{ t(canReadNetwork ? 'viewNetwork' : 'askNetwork') }}
+      </p>
       <p v-if="change?.action === 'disable'">{{ t('disableNetwork') }}</p>
       <p v-if="error || !change" role="alert">{{ t(error || 'changed') }}</p>
     </section>

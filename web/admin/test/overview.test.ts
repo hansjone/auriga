@@ -177,6 +177,8 @@ describe('overview snapshots', () => {
         { status: 'revoked' },
         { endpointType: 'system' },
         { endpointType: 'client' },
+        { endpointType: 'client', cloudWorkspace: 'main' },
+        { endpointType: 'client', cloudWorkspace: 'member' },
       ] as Awaited<ReturnType<typeof devicesApi.list>>['items'],
     });
     vi.mocked(installApi.list).mockResolvedValue({ items: [], total: 32 });
@@ -212,7 +214,11 @@ describe('overview snapshots', () => {
     );
     expect(
       wrapper.get('a[to="/runtime/devices"] .overview-row__value').text(),
-    ).toBe('3');
+    ).toBe('5');
+    const network = wrapper.get('a[to="/runtime/devices"]').text();
+    expect(network).toContain('云端主进程 1');
+    expect(network).toContain('云端成员工作区 1');
+    expect(network).toContain('其他客户端 1');
     expect(
       wrapper.get('a[to="/resources/install-requests?status=pending"]').text(),
     ).toContain('32');
