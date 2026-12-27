@@ -1672,9 +1672,10 @@ export function createSettingsView(
   }
 
   return function SettingsView(
-    /** @type {{locale:string,boot?:any,consent?:any,gotoOverview?:()=>void}} */ {
+    /** @type {{locale:string,boot?:any,hosted?:boolean,consent?:any,gotoOverview?:()=>void}} */ {
       locale,
       boot,
+      hosted = false,
       consent,
       gotoOverview: _gotoOverview,
     },
@@ -2190,6 +2191,7 @@ export function createSettingsView(
       loggedIn && account?.capabilities?.consent === true && consent;
     const showDesktop = !!state?.desktop;
     const showProxy = !!state?.proxy;
+    const showTeam = !hosted && !cloudInstance && !account?.cloudWorker;
     const cloudName =
       cloudProfile?.entry === 'portal'
         ? cloudProfile.displayName || cloudProfile.employeeId
@@ -2377,7 +2379,7 @@ export function createSettingsView(
         label: t.navMessaging,
         items: [
           { id: 'network', label: t.navNetwork, icon: 'Radio' },
-          { id: 'team', label: t.teamTitle, icon: 'UsersRound' },
+          showTeam && { id: 'team', label: t.teamTitle, icon: 'UsersRound' },
           showConsent && {
             id: 'consent',
             label: t.navConsent,
@@ -2799,26 +2801,31 @@ export function createSettingsView(
             },
           }),
       ),
-      h(
-        SettingsPanel,
-        {
-          id: 'team',
-          active: active === 'team',
-          'aria-label': t.teamTitle,
-        },
+      showTeam &&
         h(
-          SettingsCard,
+          SettingsPanel,
           {
-            icon: 'UsersRound',
-            title: t.teamTitle,
-            status: h(StatusIndicator, {
-              tone: 'idle',
-              label: t.teamPlaceholder,
-            }),
+            id: 'team',
+            active: active === 'team',
+            'aria-label': t.teamTitle,
           },
-          h('p', { className: 'auriga-settings-hint' }, t.teamPlaceholderHint),
+          h(
+            SettingsCard,
+            {
+              icon: 'UsersRound',
+              title: t.teamTitle,
+              status: h(StatusIndicator, {
+                tone: 'idle',
+                label: t.teamPlaceholder,
+              }),
+            },
+            h(
+              'p',
+              { className: 'auriga-settings-hint' },
+              t.teamPlaceholderHint,
+            ),
+          ),
         ),
-      ),
       showConsent &&
         h(
           SettingsPanel,
