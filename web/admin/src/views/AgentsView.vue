@@ -30,6 +30,14 @@ const { t } = useI18n({
       status: '状态',
       version: '镜像版本',
       network: '查看主进程消息网络',
+      focusedMain:
+        '已定位该主进程对应的 Agent。选择“打开管理界面”可重新进入主进程。成员请从门户进入自己的工作区。',
+      missingMain:
+        '当前列表中没有可确认的主进程。请刷新列表，或请管理员核对部署和消息网络权限。',
+      allAgents: '查看全部 Agent',
+      reconnectTitle: '工作区访问失效或一直显示“重新连接中”？',
+      reconnectHelp:
+        '如果有未发送的草稿，请先复制到安全位置。为同一个 Agent 选择“打开管理界面”。确认新标签页可以使用后，再关闭旧页。此操作只打开管理端，成员需要从门户重新进入。',
       details: '部署详情',
       deployment: '部署名称',
       instance: '实例 ID',
@@ -62,6 +70,14 @@ const { t } = useI18n({
       status: 'Status',
       version: 'Image version',
       network: 'Main process messaging',
+      focusedMain:
+        'This agent matches the main process. Choose Open admin view to reconnect. Members open their own workspaces from the portal.',
+      missingMain:
+        'No main process could be confirmed in this list. Refresh or ask an administrator to check the deployment and messaging permissions.',
+      allAgents: 'Show all agents',
+      reconnectTitle: 'Access expired or workspace stuck reconnecting?',
+      reconnectHelp:
+        'Save any unsent draft somewhere safe first. Choose Open admin view for the same agent. Close the old tab only after the new one works. Members reopen their workspaces from the portal.',
       details: 'Deployment details',
       deployment: 'Deployment name',
       instance: 'Instance ID',
@@ -120,8 +136,22 @@ const {
   failures,
   clear,
 } = useCloudAgents(apiClient, 'admin', authorize);
+const fromNetwork = computed(() => route.query.mainDevice !== undefined);
+const visibleAgents = computed(() => {
+  if (!fromNetwork.value) return items.value;
+  const id = route.query.mainDevice;
+  if (!canReadNetwork.value || typeof id !== 'string' || !id) return [];
+  const matches = items.value.filter((agent) => agent.networkDeviceId === id);
+  return matches.length === 1 ? matches : [];
+});
+watch(visibleAgents, (agents) => {
+  if (editing.value && !agents.includes(editing.value))
+    editing.value = undefined;
+});
 const selected = computed(() =>
-  items.value.find((agent) => agent.instanceId === route.query.instanceId),
+  fromNetwork.value
+    ? undefined
+    : items.value.find((agent) => agent.instanceId === route.query.instanceId),
 );
 
 watch(items, async (agents, _, onCleanup) => {
@@ -213,11 +243,22 @@ onMounted(reload);
       {{ t(error, { permission: manageAgentsPermission }) }}
     </p>
     <template v-else>
-      <p v-if="route.query.instanceId !== undefined && !selected" role="alert">
+      <p v-if="fromNetwork" class="main-filter" role="status">
+        {{ t(visibleAgents.length ? 'focusedMain' : 'missingMain') }}
+        <RouterLink to="/runtime/agents">{{ t('allAgents') }}</RouterLink>
+      </p>
+      <details v-else-if="items.length" class="reconnect-help">
+        <summary>{{ t('reconnectTitle') }}</summary>
+        <p>{{ t('reconnectHelp') }}</p>
+      </details>
+      <p
+        v-if="!fromNetwork && route.query.instanceId !== undefined && !selected"
+        role="alert"
+      >
         {{ t('missing') }}
       </p>
-      <p v-if="!items.length" role="status">{{ t('empty') }}</p>
-      <table v-else class="agents">
+      <p v-if="!fromNetwork && !items.length" role="status">{{ t('empty') }}</p>
+      <table v-if="visibleAgents.length" class="agents">
         <thead>
           <tr>
             <th scope="col">{{ t('name') }}</th>
@@ -227,7 +268,7 @@ onMounted(reload);
           </tr>
         </thead>
         <tbody>
-          <tr v-for="agent in items" :key="agent.instanceId">
+          <tr v-for="agent in visibleAgents" :key="agent.instanceId">
             <th scope="row">
               <div class="agent-heading">
                 <span>{{ agent.name }}</span>
@@ -348,6 +389,26 @@ onMounted(reload);
 </template>
 
 <style scoped>
+.reconnect-help,
+.main-filter {
+  margin: 0.5rem 0 1rem;
+  font-size: var(--auriga-font-md);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.reconnect-help summary {
+  cursor: pointer;
+  color: var(--auriga-text);
+}
+.reconnect-help p {
+  max-width: 48rem;
+  margin: 0.4rem 0 0;
+  color: var(--auriga-muted);
+}
+.main-filter a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
 .agent-toolbar,
 .agent-buttons {
   display: flex;

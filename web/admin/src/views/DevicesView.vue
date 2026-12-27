@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, inject, onMounted, ref, watch } from 'vue';
+import { agentAccessKey } from '../admin/navigation';
 import { useRoute } from 'vue-router';
 import {
   ElButton,
@@ -37,6 +38,7 @@ import '../admin/management.css';
 const { t } = useAdminI18n();
 type Endpoint = AdminDevice;
 const route = useRoute();
+const agentAccess = inject(agentAccessKey, undefined);
 const mainDevice = computed(() => route?.query?.mainDevice);
 watch(mainDevice, () => {
   page.value = 1;
@@ -184,6 +186,7 @@ const workspaceHelp = computed(() => {
   const row = selected.value;
   if (
     !row ||
+    locked.value ||
     detailError.value ||
     row.online !== 'offline' ||
     row.status !== 'active'
@@ -527,6 +530,15 @@ onMounted(() => void load());
           role="status"
         >
           {{ workspaceHelp }}
+          <RouterLink
+            v-if="agentAccess && deviceGroup(selected) === 'cloudMain'"
+            data-workspace-agent
+            :to="{
+              path: '/runtime/agents',
+              query: { mainDevice: selected.id },
+            }"
+            >{{ t('devicesFindAgent') }}</RouterLink
+          >
         </p>
         <dl class="org-detail-dl">
           <dt>{{ t('id') }}</dt>

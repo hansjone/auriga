@@ -26,6 +26,7 @@
   devicesType: '实例类型',
   devicesField: '现场终端',
   devicesCloudMain: '云端主进程',
+  devicesFindAgent: '定位对应 Agent',
   devicesCloudMember: '云端成员工作区',
   devicesReconnectMain:
     '网关更新或会话结束后，主进程可能需要重新连接。请有权限的管理员在 Agent 页面为该助手选择“打开管理界面”，再刷新本页。',
@@ -106,6 +107,7 @@ export const devicesEn = {
   devicesField: 'Field terminal',
   devicesSystem: 'System DSH',
   devicesCloudMain: 'Cloud main process',
+  devicesFindAgent: 'Find this agent',
   devicesCloudMember: 'Cloud member workspace',
   devicesReconnectMain:
     'After a gateway update or session expiry, ask an authorized administrator to open the management interface for this agent, then refresh this page.',

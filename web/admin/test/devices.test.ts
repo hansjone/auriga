@@ -161,12 +161,17 @@ const device = {
   accessMode: 'native_tx' as const,
 };
 import { routeLocationKey } from 'vue-router';
-function page(mainDevice?: string) {
+import { ref } from 'vue';
+import { agentAccessKey } from '../src/admin/navigation';
+function page(mainDevice?: string, agentAccess = false) {
   wrapper = mount(DevicesView, {
     attachTo: document.body,
     global: {
       plugins: [ElementPlus, createAurigaI18n()],
-      provide: { [routeLocationKey as symbol]: { query: { mainDevice } } },
+      provide: {
+        [agentAccessKey as symbol]: ref(agentAccess),
+        [routeLocationKey as symbol]: { query: { mainDevice } },
+      },
       stubs: {
         RouterLink: { template: '<a><slot /></a>', props: ['to'] },
       },
@@ -856,19 +861,43 @@ describe('unified message network', () => {
       vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
       vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [row] });
       vi.spyOn(devicesApi, 'get').mockResolvedValue(row);
-      const view = page();
+      const view = page(undefined, true);
       await flushPromises();
       await view.find('.el-table__row').trigger('click');
       await flushPromises();
       const hint = document.querySelector('.el-drawer [data-workspace-help]');
       if (action) expect(hint?.textContent).toContain(action);
       else expect(hint).toBeNull();
+      const jump = document.querySelector('.el-drawer [data-workspace-agent]');
+      expect(!!jump).toBe(!!action && cloudWorkspace === 'main');
+      if (jump) expect(jump.textContent).toContain('定位对应 Agent');
       if (action && cloudWorkspace === 'member') {
         expect(hint?.textContent).toContain('仍有门户访问权');
         expect(hint?.textContent).toContain('核对共享设置');
       }
     },
   );
+
+  it('omits the main process link without agent access', async () => {
+    const row = {
+      ...connected,
+      endpointType: 'client' as const,
+      cloudWorkspace: 'main' as const,
+      online: 'offline' as const,
+      status: 'active' as const,
+    };
+    vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [row] });
+    vi.spyOn(devicesApi, 'get').mockResolvedValue(row);
+    const view = page();
+    await flushPromises();
+    await view.find('.el-table__row').trigger('click');
+    await flushPromises();
+    expect(
+      document.querySelector('.el-drawer [data-workspace-help]')?.textContent,
+    ).toContain('打开管理界面');
+    expect(document.querySelector('[data-workspace-agent]')).toBeNull();
+  });
 
   it('requests all network types only on opt-in reads', async () => {
     const get = vi.spyOn(apiClient, 'get').mockResolvedValue({});

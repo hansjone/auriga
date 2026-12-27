@@ -82,6 +82,27 @@ func cloudProblem(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, problem(code, name, http.StatusText(code), "Agent access unavailable", requestID(r)))
 }
 
+func (g *Gateway) cloudRecoveryBody(b *InstBinding) string {
+	// Use an existing, verified audience only. After a restart the route
+	// alone cannot tell us whether this was a member or an administrator.
+	if b != nil && b.cloud != nil {
+		label, step := "返回门户", "在原助手上选择“进入工作台”。"
+		if b.cloud.audience == "admin" {
+			label, step = "返回管理台", "在原 Agent 上选择“打开管理界面”。"
+		}
+		return `<p><a href="` + html.EscapeString(g.cloudReturn(b.cloud)) + `">` + label + `</a>，` + step + `</p>`
+	}
+	portal := "回到原门户"
+	// Only path deployments serve the portal at the same origin. Do not
+	// infer a management URL, user or instance from a stale request.
+	if g.Cfg.Access.Valid() && g.Cfg.InstanceParentDomain == "" && g.Cfg.Access.InstanceParentDomain() == "" {
+		portal = `<a href="/">返回门户</a>`
+	}
+	return `<p>请选择之前使用的入口。此页不会自动重新连接或发送消息。</p><ul><li>成员请` + portal +
+		`，找到原来的助手，选择“进入工作台”。</li><li>管理员请从原管理台进入“运行环境”，在同一台 Agent 上选择“打开管理界面”。</li></ul>` +
+		`<p>找不到助手时，请刷新列表并联系管理员核对访问权限。</p>`
+}
+
 // Recovery returns to the original audience. A route ID alone never opens a client.
 func (g *Gateway) cloudEntryProblem(w http.ResponseWriter, r *http.Request, path string, b *InstBinding, err error) {
 	code, _ := cloudStatus(err)
@@ -90,21 +111,13 @@ func (g *Gateway) cloudEntryProblem(w http.ResponseWriter, r *http.Request, path
 			w.Header().Set(instanceEntryHeader, "cloud-expired")
 		}
 		if path == "/" && instanceNavigation(r) {
-			body := "请关闭此页，从原来的入口重新打开。"
-			if b != nil && b.cloud != nil {
-				label := "返回门户"
-				if b.cloud.audience == "admin" {
-					label = "返回管理台"
-				}
-				link := g.cloudReturn(b.cloud)
-				body = `<a href="` + html.EscapeString(link) + `">` + label + `</a>`
-			}
+			body := g.cloudRecoveryBody(b)
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.WriteHeader(code)
-			_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Auriga DSH · 访问已失效</title></head><body><main><h1>访问已失效</h1><p>你可能已在别处打开这台 Agent，或者登录已过期、访问权限已变更。</p><p>` + body + `</p></main></body></html>`))
+			_, _ = w.Write([]byte(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Auriga DSH · 访问已失效</title></head><body><main><h1>访问已失效</h1><p>网关更新、登录过期、访问权限变更，或在别处打开同一台 Agent，都可能让当前连接失效。</p>` + body + `</main></body></html>`))
 			return
 		}
 	}

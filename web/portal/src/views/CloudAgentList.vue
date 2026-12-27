@@ -14,6 +14,9 @@ const { t } = useI18n({
       personal: '个人独享',
       shared: '团队共享',
       enter: '进入工作台',
+      reconnectTitle: '工作台访问失效或一直显示“重新连接中”？',
+      reconnectHelp:
+        '如果有未发送的草稿，请先复制到安全位置。找到原来的助手，选择“进入工作台”。确认新标签页可用后，再关闭旧页。若找不到助手，请先刷新，再联系管理员核对访问权限。',
       empty: '暂时没有可用的工作台。管理员为你开通访问后，刷新即可查看。',
     },
     en: {
@@ -22,6 +25,9 @@ const { t } = useI18n({
       personal: 'Personal',
       shared: 'Team access',
       enter: 'Open workspace',
+      reconnectTitle: 'Access expired or workspace stuck reconnecting?',
+      reconnectHelp:
+        'Save any unsent draft somewhere safe first. Find the same agent here and choose Open workspace. Close the old tab only after the new one works. If the agent is missing, refresh and ask an administrator to check portal access.',
       empty:
         'No workspaces have been assigned to you yet. Refresh after your administrator grants access.',
     },
@@ -173,10 +179,29 @@ onMounted(refresh);
         </p>
       </li>
     </ul>
+    <details v-if="!loading && !error" class="workspace-recovery">
+      <summary>{{ t('reconnectTitle') }}</summary>
+      <p>{{ t('reconnectHelp') }}</p>
+    </details>
   </section>
 </template>
 
 <style scoped>
+.workspace-recovery {
+  margin-top: 1rem;
+  font-size: var(--auriga-font-md);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.workspace-recovery summary {
+  cursor: pointer;
+  color: var(--auriga-text);
+}
+.workspace-recovery p {
+  margin: 0.5rem 0 0;
+  color: var(--auriga-muted);
+  max-width: 46rem;
+}
 .agent-header {
   display: flex;
   justify-content: space-between;

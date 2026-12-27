@@ -191,6 +191,65 @@ async function confirm() {
   await flushPromises();
 }
 describe('cloud agent administration', () => {
+  it('locates just the matching agent, with a way back and no automatic open or authorization', async () => {
+    const { wrapper, local, calls } = await render(undefined, [
+      permission,
+      'iam.network.manage',
+    ]);
+    const before = calls().length;
+    await local.push({
+      path,
+      query: { mainDevice: item.networkDeviceId, instanceId: other.instanceId },
+    });
+    await flushPromises();
+    expect(wrapper.findAll('[data-manage-agent]')).toHaveLength(1);
+    expect(wrapper.get('tbody').text()).toContain(item.name);
+    expect(wrapper.find('[role=dialog]').exists()).toBe(false);
+    expect(wrapper.get('.main-filter').text()).toContain('已定位');
+    await wrapper.get('.main-filter a').trigger('click');
+    await flushPromises();
+    expect(local.currentRoute.value.fullPath).toBe(path);
+    expect(wrapper.findAll('[data-manage-agent]')).toHaveLength(2);
+    await wrapper.get('.reconnect-help summary').trigger('click');
+    expect(wrapper.get('.reconnect-help p').text()).toContain('草稿');
+    expect(calls()).toHaveLength(before);
+    wrapper.unmount();
+  });
+  it.each(['no access', 'unknown', 'repeated', 'ambiguous'])(
+    'avoids a misleading main process match when %s',
+    async (reason) => {
+      const { wrapper, local, rows } = await render(
+        undefined,
+        reason === 'no access'
+          ? [permission]
+          : [permission, 'iam.network.manage'],
+      );
+      if (reason === 'ambiguous') {
+        rows.mockReturnValueOnce(
+          json({
+            items: [item, { ...other, networkDeviceId: item.networkDeviceId }],
+          }),
+        );
+        await wrapper.get('[data-refresh-agents]').trigger('click');
+        await flushPromises();
+      }
+      const mainDevice =
+        reason === 'unknown'
+          ? 'missing'
+          : reason === 'repeated'
+            ? [item.networkDeviceId, item.networkDeviceId]
+            : item.networkDeviceId;
+      await local.push({ path, query: { mainDevice } });
+      await flushPromises();
+      expect(wrapper.get('.main-filter').text()).toContain('没有可确认');
+      expect(wrapper.find('[data-manage-agent]').exists()).toBe(false);
+      expect(wrapper.find('[data-agent-access]').exists()).toBe(false);
+      await wrapper.get('.main-filter a').trigger('click');
+      await flushPromises();
+      expect(wrapper.findAll('[data-manage-agent]')).toHaveLength(2);
+      wrapper.unmount();
+    },
+  );
   it('links the main process only with network management access', async () => {
     const { wrapper, local } = await render(undefined, [
       permission,
@@ -209,7 +268,7 @@ describe('cloud agent administration', () => {
       permission,
     ]);
     expect(wrapper.findAll('[data-rename-agent]')).toHaveLength(1);
-    const details = wrapper.get('details');
+    const details = wrapper.get('.agents details');
     expect(details.find('a').exists()).toBe(false);
     expect(details.attributes('open')).toBeUndefined();
     expect(details.text()).toContain(item.deploymentName);
