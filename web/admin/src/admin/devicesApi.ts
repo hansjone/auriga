@@ -9,7 +9,23 @@ export type AdminDevice = IAMComponents['schemas']['AdminDevicesDevice'];
 export const isField = (device: AdminDevice) =>
   device.endpointType === undefined || device.endpointType === 'field';
 const base = '/api/iam/v1/admin/devices';
+type NetworkRealm =
+  IAMPaths['/admin/network/realm']['post']['responses']['200']['content']['application/json'];
 export const devicesApi = {
+  async prepareRealm(tenantId: string) {
+    const result = await apiClient.post<NetworkRealm>(
+      '/api/iam/v1/admin/network/realm',
+    );
+    // Installation tools consume the exact unsigned decimal string, including values above 2^53.
+    if (
+      result?.tenant !== tenantId ||
+      typeof result.realm !== 'string' ||
+      !/^[1-9][0-9]{0,19}$/.test(result.realm) ||
+      (result.realm.length === 20 && result.realm > '18446744073709551615')
+    )
+      throw new Error('Network identifiers could not be verified');
+    return result;
+  },
   list(member?: string, online?: string, network = false) {
     const q = new URLSearchParams();
     if (network) q.set('network', 'true');
