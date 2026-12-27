@@ -124,8 +124,12 @@ func fetchProviderModels(ctx context.Context, route Route, allowPrivate bool) (a
 		if resp.StatusCode != http.StatusOK {
 			_ = resp.Body.Close()
 			switch resp.StatusCode {
-			case 401, 403:
-				return out, catalogFailure("upstream_unauthorized")
+			// A provider rejection must not invalidate the administrator's session.
+			// Return a fixed reason inside our service-unavailable response.
+			case http.StatusUnauthorized:
+				return out, catalogFailure("upstream_auth_rejected")
+			case http.StatusForbidden:
+				return out, catalogFailure("upstream_forbidden")
 			case 404, 405, 501:
 				return out, catalogFailure("unsupported")
 			case 429:
