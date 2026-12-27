@@ -164,8 +164,8 @@ func TestCatalogFailureBoundaries(t *testing.T) {
 		name, body, reason string
 		status             int
 	}{
-		{"auth", `{"error":"catalog-secret"}`, "upstream_unauthorized", 401},
-		{"forbidden", `catalog-secret`, "upstream_unauthorized", 403},
+		{"auth", `{"error":"catalog-secret"}`, "upstream_auth_rejected", 401},
+		{"forbidden", `catalog-secret`, "upstream_forbidden", 403},
 		{"unsupported", `catalog-secret`, "unsupported", 404},
 		{"limited", `catalog-secret`, "upstream_rate_limited", 429},
 		{"bad-json", `{`, "upstream_invalid_response", 200},
@@ -186,7 +186,7 @@ func TestCatalogFailureBoundaries(t *testing.T) {
 			}
 			rec := httptest.NewRecorder()
 			rejectCatalog(rec, err)
-			if strings.Contains(rec.Body.String(), "catalog-secret") || !strings.Contains(rec.Body.String(), tc.reason) {
+			if rec.Code != http.StatusServiceUnavailable || strings.Contains(rec.Body.String(), "catalog-secret") || !strings.Contains(rec.Body.String(), tc.reason) {
 				t.Fatalf("unsafe error %s", rec.Body.String())
 			}
 		})
@@ -235,19 +235,30 @@ func TestCatalogNetworkErrorsStayRedacted(t *testing.T) {
 	}
 }
 
-func TestCatalogAcceptsSlowHeaders(t *testing.T) {
+func TestCatalogAcceptsSlowPagesWithinOneBudget(t *testing.T) {
 	t.Parallel()
+	// Exercise both the old five-second header cutoff and the old ten-second
+	// overall cutoff, without stretching the caller's deadline on later pages.
+	var calls atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
 		select {
 		case <-r.Context().Done():
 			return
 		case <-time.After(5500 * time.Millisecond):
-			_, _ = w.Write([]byte(`{"data":[{"id":"delayed"}]}`))
 		}
+		if n == 1 {
+			_, _ = w.Write([]byte(`{"data":[{"id":"first"}],"has_more":true,"last_id":"first"}`))
+			return
+		}
+		if r.URL.Query().Get("after_id") != "first" {
+			t.Error("missing page cursor")
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"second"}]}`))
 	}))
 	defer s.Close()
-	page, err := fetchProviderModels(t.Context(), Route{Kind: "openai", URL: s.URL, Secret: "fixture"}, true)
-	if err != nil || len(page.Items) != 1 || page.Items[0].Id != "delayed" {
+	page, err := fetchProviderModels(t.Context(), Route{Kind: "anthropic", URL: s.URL, Secret: "fixture"}, true)
+	if err != nil || len(page.Items) != 2 || calls.Load() != 2 || page.Items[1].Id != "second" {
 		t.Fatalf("delayed catalog: %v %v", page.Items, err)
 	}
 }

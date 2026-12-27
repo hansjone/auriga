@@ -175,7 +175,11 @@ const zh = {
   catalog_credential_missing: '请先为此供应商配置密钥。',
   catalog_provider_disabled: '供应商已停用，请启用后再获取。',
   catalog_unsupported: '此供应商未提供兼容的模型目录，请手动填写。',
-  catalog_upstream_unauthorized: '供应商拒绝了目录请求，请检查已配置的密钥。',
+  catalog_upstream_unauthorized: '供应商拒绝了目录请求，请核对认证和访问权限。',
+  catalog_upstream_auth_rejected:
+    '供应商未接受认证（401）。请核对该接口对应的 API 密钥及有效期。',
+  catalog_upstream_forbidden:
+    '供应商拒绝访问模型目录（403）。请核对令牌的目录权限及供应商的访问限制。',
   catalog_upstream_rate_limited: '供应商请求过于频繁，请稍后再试或手动填写。',
   catalog_upstream_timeout: '读取供应商模型超时，请重试或手动填写。',
   catalog_upstream_dns:
@@ -513,7 +517,11 @@ const en: Record<keyof typeof zh, string> = {
   catalog_unsupported:
     'This provider does not expose a compatible model catalog. Enter the model ID manually.',
   catalog_upstream_unauthorized:
-    'The provider rejected the catalog request. Check its configured credential.',
+    'The provider rejected the catalog request. Check authentication and access permissions.',
+  catalog_upstream_auth_rejected:
+    'The provider rejected authentication (401). Check the API key for this endpoint and its expiry.',
+  catalog_upstream_forbidden:
+    'The provider denied access to the model catalog (403). Check the token permissions and provider access restrictions.',
   catalog_upstream_rate_limited:
     'The provider rate limited this request. Retry later or enter an ID manually.',
   catalog_upstream_timeout:

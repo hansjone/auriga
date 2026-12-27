@@ -12,7 +12,9 @@ export function catalogErrorKey(error: unknown) {
       'credential_missing',
       'provider_disabled',
       'unsupported',
-      'upstream_unauthorized',
+      'upstream_unauthorized', // Older gateways combine both denials.
+      'upstream_auth_rejected',
+      'upstream_forbidden',
       'upstream_rate_limited',
       'upstream_timeout',
       'upstream_dns',

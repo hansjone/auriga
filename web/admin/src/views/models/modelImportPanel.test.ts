@@ -84,6 +84,8 @@ it.each([
   ['upstream_tls', 'TLS'],
   ['upstream_connect', '连接'],
   ['upstream_unauthorized', '供应商拒绝'],
+  ['upstream_auth_rejected', '供应商未接受认证（401）'],
+  ['upstream_forbidden', '供应商拒绝访问模型目录（403）'],
   ['upstream_rate_limited', '频繁'],
   ['catalog_too_large', '超出'],
   ['unexpected private detail', '暂时无法获取'],
@@ -102,6 +104,10 @@ it.each([
     try {
       await flushPromises();
       expect(w.get('[role="alert"]').text()).toContain(expected);
+      if (reason === 'upstream_forbidden') {
+        expect(w.text()).toContain('访问限制');
+        expect(w.text()).not.toContain('检查已配置的密钥');
+      }
       expect(w.text()).not.toContain('unexpected private detail');
       expect(w.text()).not.toContain('供应商没有返回');
       await w
