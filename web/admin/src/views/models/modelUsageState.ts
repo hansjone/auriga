@@ -48,7 +48,10 @@ export function summarizeUsage(rows: Usage[]) {
   }
   return {
     requests: rows.length,
+    completed: rows.filter((row) => row.outcome === 'completed').length,
     failed: rows.filter((row) => row.outcome === 'failed').length,
+    cancelled: rows.filter((row) => row.outcome === 'cancelled').length,
+    unknownOutcome: rows.filter((row) => row.outcome === 'unknown').length,
     unknown: rows.filter(unknownUsage).length,
     inputTokens,
     outputTokens,

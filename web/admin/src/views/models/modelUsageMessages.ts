@@ -38,8 +38,11 @@ const zh = {
   cost: '已知金额',
   frozen: '冻结预算',
   reservation: '冻结 Token',
-  budgetNote: '未知用量继续占用冻结预算；冻结额不代表已结算费用。',
-  scope: '仅统计经过平台网关的调用；不包含个人直连流量。',
+  budgetNote:
+    '金额按请求时的模型池单价计算，实际扣费以供应商账单为准。用量未知时，冻结的预算暂不计入已知金额。',
+  scope:
+    '这里只统计平台网关请求，个人直连除外。失败和重试也会计数，一条消息可能产生多次请求。',
+  unknownOutcome: '结果未知',
   providerNote: '提供商筛选按当前模型目录关联，历史归属或已删除模型无法确认。',
   from: '起始日期（UTC）',
   to: '结束日期（UTC，含当日）',
@@ -112,9 +115,10 @@ const en: Record<keyof typeof zh, string> = {
   frozen: 'Frozen budget',
   reservation: 'Frozen tokens',
   budgetNote:
-    'Unknown usage retains frozen budget. Reservations are not settled charges.',
+    'Amounts use the pool rates in effect at request time. Check the provider bill for actual charges. Budget reserved for unknown usage is excluded from known cost.',
   scope:
-    'Only platform gateway traffic is included; personal direct connections are excluded.',
+    'Only platform gateway requests are counted. Personal direct connections are excluded. A message can trigger several requests, including failures and retries.',
+  unknownOutcome: 'Unknown outcome',
   providerNote:
     'Provider filtering uses the current model catalog. Historical ownership and deleted models cannot be confirmed.',
   from: 'Start date (UTC)',

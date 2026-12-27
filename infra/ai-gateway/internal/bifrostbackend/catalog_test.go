@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	api "github.com/hansjone/auriga/infra/gen/aiapi"
@@ -261,6 +263,36 @@ func TestCatalogAcceptsSlowPagesWithinOneBudget(t *testing.T) {
 	if err != nil || len(page.Items) != 2 || calls.Load() != 2 || page.Items[1].Id != "second" {
 		t.Fatalf("delayed catalog: %v %v", page.Items, err)
 	}
+}
+
+type catalogRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f catalogRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestCatalogSlowPagesCannotRenewDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		calls := 0
+		client := &http.Client{Transport: catalogRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			select {
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			case <-time.After(20 * time.Second):
+			}
+			body := `{"data":[{"id":"first"}],"has_more":true,"last_id":"first"}`
+			if calls > 1 {
+				body = `{"data":[{"id":"second"}]}`
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})}
+		_, err := readCatalogPages(t.Context(), Route{Kind: "anthropic", URL: "https://provider.invalid", Secret: "fixture"}, client)
+		if calls != 2 || !errors.Is(err, catalogFailure("upstream_timeout")) || time.Since(start) != 30*time.Second {
+			t.Fatalf("calls=%d elapsed=%s err=%v", calls, time.Since(start), err)
+		}
+	})
 }
 
 func TestCatalogDeadlineWhileReadingBody(t *testing.T) {
