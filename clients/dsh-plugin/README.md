@@ -239,6 +239,9 @@ polling; NAS shutdown timing, DNS, router settings and identity checks are uncha
 A later successful generation permits recovery from a future outage. If the
 check runs out of reads or reaches its deadline while reconnecting, the managed
 cloud plugin shows a dismissible notice in the public `shell.overlay` slot.
+A local read timeout on the last available attempt counts as exhaustion.
+Returning from a hidden tab keeps the original deadline, including while the
+next read is still waiting. Neither case adds a read or navigates the tab.
 Copy unsent drafts before reopening. Members use the portal workspace button
 and maintainers use the admin console. Keep the old tab until the new one
 connects. Dismissing the notice does not start a new check. Reconnection clears

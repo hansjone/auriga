@@ -14158,6 +14158,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }, delay);
         retryTimer = timer;
       };
+      const stopAtLimit = (status) => {
+        trace('cycle_stopped', 'attempt_limit', status);
+        settled = true;
+        cancel();
+        showEntryHelp(true);
+      };
       async function probe() {
         if (
           closed ||
@@ -14180,19 +14186,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         // Hiding cancels the pending timer and read, but a started read
         // has spent its allowance. On return, surface the stop once.
         if (attempts >= (availability ? 6 : 3)) {
-          trace('cycle_stopped', 'attempt_limit');
-          settled = true;
-          cancel();
-          showEntryHelp(true);
+          stopAtLimit();
           return;
         }
-        if (now() < nextProbeAt) {
-          scheduleProbe(nextProbeAt - now());
-          return;
-        }
-        const version = epoch,
-          readDeadline = Math.min(deadline, now() + 6000),
-          controller = new AbortController();
+        // Returning from a hidden tab must restore the absolute deadline
+        // even when the next permitted read would start after that deadline.
+        const version = epoch;
         if (cycleTimer === undefined) {
           const until = deadline;
           cycleTimer = setTimeout(() => {
@@ -14203,6 +14202,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             showEntryHelp(pending());
           }, deadline - now());
         }
+        if (now() < nextProbeAt) {
+          scheduleProbe(nextProbeAt - now());
+          return;
+        }
+        const readDeadline = Math.min(deadline, now() + 6000),
+          controller = new AbortController();
         request = controller;
         attempts++;
         trace('probe_started', 'read_only');
@@ -14211,8 +14216,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           abort = () => reject(new Error('entry probe cancelled'));
           controller.signal.addEventListener('abort', abort, { once: true });
         });
+        let readTimedOut = false;
         const readTimer = setTimeout(() => {
           if (request !== controller) return;
+          readTimedOut = true;
           trace('probe_timed_out', 'read_deadline');
           controller.abort();
         }, readDeadline - now());
@@ -14278,7 +14285,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           clearTimeout(readTimer);
           // Browser timers may run after a response continuation. The deadline
           // remains authoritative for HTTP, body and network-error completion.
-          if (now() >= readDeadline) {
+          if (readTimedOut || now() >= readDeadline) {
+            readTimedOut = true;
             outcome = 'stop';
             if (!controller.signal.aborted) {
               trace('probe_timed_out', 'read_deadline');
@@ -14290,7 +14298,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         }
         trace('probe_completed', outcome, status);
         if (!current(version)) return;
-        if (outcome === 'recover' && !controller.signal.aborted && !blocked()) {
+        // A timed-out read consumes its start without qualifying for
+        // another phase. Other aborts and definitive replies stay quiet.
+        if (readTimedOut && attempts >= (availability ? 6 : 3)) {
+          stopAtLimit(status);
+        } else if (
+          outcome === 'recover' &&
+          !controller.signal.aborted &&
+          !blocked()
+        ) {
           navigated = true;
           trace('navigation', 'edge_entry_required');
           cancel();
@@ -14316,11 +14332,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             nextProbeAt = now() + delay;
             scheduleProbe(delay);
           } else {
-            trace('cycle_stopped', 'attempt_limit', status);
-            settled = true;
-            clearTimeout(cycleTimer);
-            cycleTimer = undefined;
-            showEntryHelp(true);
+            stopAtLimit(status);
           }
         } else {
           trace('cycle_stopped', 'non_entry_reply', status);

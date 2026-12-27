@@ -355,6 +355,147 @@ test('cancelling the final started probe cannot hide the stop on visibility retu
   assert.equal(count, 6);
   assert.deepEqual(f.navigations, []);
 });
+test('only the last available local read timeout shows entry guidance', async (t) => {
+  for (const [attempt, stopAt] of [
+    [3, 10000],
+    [5, 30000],
+    [6, 40000],
+  ])
+    await t.test('timeout on read ' + attempt, async (t) => {
+      const f = await fixture(
+        t,
+        async () =>
+          f.calls.length === attempt ? new Promise(() => {}) : offlineReply(),
+        { url: managedBase },
+      );
+      f.lose();
+      await settle();
+      await f.advance(stopAt - 1);
+      assert.equal(f.calls.length, attempt);
+      assert.equal(f.overlay(), null);
+      await f.advance(1);
+      assert.equal(f.calls.at(-1).init.signal.aborted, true);
+      assert.equal(Boolean(f.overlay()), attempt !== 5);
+      assert.equal(
+        f.logs.at(-1).reason,
+        attempt === 5 ? 'non_entry_reply' : 'attempt_limit',
+      );
+      f.event('online');
+      await f.advance(61000);
+      assert.equal(f.calls.length, attempt);
+      assert.equal(f.timers.size, 0);
+      assert.deepEqual(f.navigations, []);
+      f.connect();
+      assert.equal(f.overlay(), null);
+    });
+});
+
+test('the last response arriving at its read deadline cannot re-enter even before the timer callback', async (t) => {
+  let finish;
+  const f = await fixture(
+    t,
+    async () =>
+      f.calls.length === 6
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : offlineReply(),
+    { url: managedBase },
+  );
+  f.lose();
+  await settle();
+  await f.advance(34000);
+  assert.equal(f.calls.length, 6);
+  f.jump(6000);
+  finish(lost());
+  await settle();
+  assert.ok(f.overlay());
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.timers.size, 0);
+});
+
+test('returning while waiting for the last read retains the original cycle deadline', async (t) => {
+  const f = await fixture(
+    t,
+    async () => {
+      await new Promise((resolve) => f.schedule(resolve, 5500));
+      return offlineReply();
+    },
+    { url: managedBase },
+  );
+  f.lose();
+  await settle();
+  await f.advance(52000);
+  assert.deepEqual(
+    f.calls.map((c) => c.at),
+    [0, 7500, 15000, 30500, 46000],
+  );
+  f.hidden(true);
+  await f.advance(1000);
+  f.hidden(false);
+  await f.advance(6999);
+  assert.equal(f.overlay(), null);
+  await f.advance(1);
+  assert.ok(f.overlay());
+  assert.equal(f.logs.at(-1).reason, 'deadline');
+  assert.equal(f.timers.size, 0);
+  await f.advance(2000);
+  assert.equal(f.calls.length, 5);
+  assert.deepEqual(f.navigations, []);
+});
+
+test('an interrupted final read stays quiet after connection or a non-timeout abort', async (t) => {
+  for (const connected of [false, true]) {
+    let rejectRead;
+    const f = await fixture(
+      t,
+      async () =>
+        f.calls.length === 6
+          ? new Promise((_, reject) => {
+              rejectRead = reject;
+            })
+          : offlineReply(),
+      { url: managedBase },
+    );
+    f.lose();
+    await settle();
+    await f.advance(34000);
+    if (connected) f.connect();
+    rejectRead(new globalThis.DOMException('abort', 'AbortError'));
+    await settle();
+    await f.advance(70000);
+    assert.equal(f.overlay(), null);
+    assert.deepEqual(f.navigations, []);
+    assert.equal(f.calls.length, 6);
+  }
+});
+
+test('an exact cloud expiration still navigates once on the last read without guidance', async (t) => {
+  for (const status of [401, 403, 404]) {
+    const f = await fixture(
+      t,
+      async () =>
+        f.calls.length === 6
+          ? new Response(null, {
+              status,
+              headers: {
+                'X-Auriga-Instance-Entry': 'cloud-expired',
+                'Content-Type': 'application/problem+json',
+              },
+            })
+          : offlineReply(),
+      { url: managedBase },
+    );
+    f.lose();
+    await settle();
+    await f.advance(70000);
+    f.event('focus');
+    assert.deepEqual(f.navigations, [managedBase]);
+    assert.equal(f.calls.length, 6);
+    assert.equal(f.overlay(), null);
+  }
+});
+
 test('entry help never overrides exact entry navigation, normal replies or an unmarked rejection', async (t) => {
   for (const status of [200, 403, 401, 'marked']) {
     const f = await fixture(
