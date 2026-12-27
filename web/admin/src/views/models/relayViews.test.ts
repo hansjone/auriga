@@ -257,6 +257,12 @@ it('saves different models from the same provider in auto and identifies an exac
   await w.get('[data-testid="pool-form"]').trigger('submit');
   expect(w.text()).toContain('第 2 条路由');
   expect(w.text()).toContain('供应商和模型重复');
+  await w
+    .findAll('button')
+    .filter((b) => b.text() === '移除路由')[1]!
+    .trigger('click');
+  expect(w.find('[name="routeModel1"]').exists()).toBe(false);
+  expect(w.text()).not.toContain('供应商和模型重复');
   expect(w.find('[data-testid="confirm-action"]').exists()).toBe(false);
   w.unmount();
 });
@@ -548,6 +554,94 @@ it('explains missing key fields inside the drawer and clears only the dismissed 
   expect(relayApi.createKey).not.toHaveBeenCalled();
   w.unmount();
 });
+it('retains failed key-list reads after re-edit and cancellation until a successful refresh', async () => {
+  vi.mocked(relayApi.keys)
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValue({ items: [] });
+  const w = mount(KeysView, { global });
+  await flushPromises();
+  const alert = () => w.get('[role="alert"]').text();
+  expect(alert()).toContain('请求失败');
+  await w.get('[data-testid="new-key"]').trigger('click');
+  const form = w.get('[data-testid="key-form"]');
+  expect(form.find('[role="alert"]').exists()).toBe(false);
+  await form.trigger('submit');
+  expect(alert()).toContain('请填写密钥名称');
+  await w.get('[name="keyName"]').setValue('draft');
+  await w
+    .get('.drawer-stub')
+    .findAll('button')
+    .find((b) => b.text() === '取消')!
+    .trigger('click');
+  expect(alert()).toContain('请求失败');
+  expect(w.text()).not.toContain('暂无数据');
+  expect(relayApi.keys).toHaveBeenCalledTimes(1);
+  await w
+    .findAll('button')
+    .find((b) => b.text() === '刷新')!
+    .trigger('click');
+  await flushPromises();
+  expect(relayApi.keys).toHaveBeenCalledTimes(2);
+  expect(w.find('[role=alert]').exists()).toBe(false);
+  expect(w.text()).toContain('暂无数据');
+  w.unmount();
+});
+it('preserves provider-list read errors when the editor closes, with no empty-pool claim', async () => {
+  vi.mocked(relayApi.providers).mockRejectedValueOnce(new Error('offline'));
+  const w = mount(ProvidersView, { global });
+  await flushPromises();
+  expect(w.get('[role=alert]').text()).toContain('请求失败');
+  expect(w.text()).not.toContain('还没有公开模型');
+  await w.get('[data-testid="add-provider"]').trigger('click');
+  await w
+    .findAll('button')
+    .find((b) => b.text() === '取消')!
+    .trigger('click');
+  expect(w.get('[role=alert]').text()).toContain('请求失败');
+  expect(relayApi.providers).toHaveBeenCalledTimes(1);
+  await w.get('[data-testid="relay-refresh"]').trigger('click');
+  await flushPromises();
+  expect(w.find('[role=alert]').exists()).toBe(false);
+  expect(w.text()).toContain('还没有公开模型');
+  w.unmount();
+});
+it('clears missing model feedback when selecting visible models without an input event', async () => {
+  vi.mocked(relayApi.pools).mockResolvedValue({
+    items: [
+      {
+        id: 'alpha',
+        enabled: true,
+        contextWindow: 0,
+        maxOutputTokens: 0,
+        routes: [],
+        price: {
+          currency: 'USD',
+          inputMicrosPerMillionTokens: 1,
+          outputMicrosPerMillionTokens: 1,
+          version: 'v1',
+          effectiveAt: '2026-01-01T00:00:00Z',
+        },
+      },
+    ],
+  });
+  const w = mount(KeysView, { global });
+  await flushPromises();
+  await w.get('[data-testid="new-key"]').trigger('click');
+  await w.get('[name="keyName"]').setValue('external-test');
+  const form = w.get('[data-testid="key-form"]');
+  await form.trigger('submit');
+  expect(form.get('[role=alert]').text()).toContain('至少选择一个模型');
+  await form
+    .findAll('button')
+    .find((b) => b.text() === '全选当前结果')!
+    .trigger('click');
+  expect(
+    (form.get('[name="keyModels"]').element as HTMLInputElement).checked,
+  ).toBe(true);
+  expect(form.find('[role=alert]').exists()).toBe(false);
+  expect(relayApi.createKey).not.toHaveBeenCalled();
+  w.unmount();
+});
 it('shows one key-list read failure even without rows', async () => {
   vi.mocked(relayApi.keys).mockRejectedValue(new Error('offline'));
   const w = mount(KeysView, { global });
@@ -776,6 +870,7 @@ it('uses create-only for a regular ID claimed concurrently, with no update fallb
   const form = w.get('[data-testid="pool-form"]');
   expect(form.get('[role="alert"]').text()).toContain('公开 ID 已存在');
   expect(w.findAll('[role="alert"]')).toHaveLength(1);
+  expect(form.get('[role=alert]').text()).toContain('刷新');
   expect(w.find('[data-testid="relay-write-uncertain"]').exists()).toBe(false);
   const field = form.get('[name="poolId"]');
   expect((field.element as HTMLInputElement).disabled).toBe(false);

@@ -69,10 +69,11 @@ const importProvider = ref(''),
 const importSession = ref(0),
   importRunning = ref(false);
 const { t } = useRelayI18n();
-const ui = useRelayUi(t);
+const ui = useRelayUi(t, { separateReadError: true });
 const writeIntent = useRelayWriteIntent(ui);
 const { unresolved } = writeIntent;
 const { loading, busy, error, notice } = ui;
+const pageError = computed(() => error.value || ui.readError.value);
 const providers = shallowRef<RelayProvider[]>([]),
   pools = shallowRef<RelayPool[]>([]);
 const editor = ref<'provider' | 'pool' | 'credential' | ''>(''),
@@ -110,6 +111,13 @@ function canPrepare() {
 function clearFormAlert() {
   if (!pending.value && !busy.value && !unresolved.value) error.value = '';
 }
+watch(
+  [draft, inputUsd, outputUsd],
+  () => {
+    if (editor.value === 'pool') clearFormAlert();
+  },
+  { deep: true, flush: 'sync' },
+);
 function dismissEditor() {
   if (dialogLocked.value) return;
   clearFormAlert();
@@ -681,7 +689,7 @@ async function confirm() {
         </ElButton>
       </template>
     </AdminTableToolbar>
-    <p v-if="error && !editor" role="alert">{{ error }}</p>
+    <p v-if="pageError && !editor" role="alert">{{ pageError }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
     <RelayWriteHint
@@ -919,7 +927,10 @@ async function confirm() {
     </AdminDialog>
     <template v-if="showPools">
       <h2 v-if="panel === 'all'">{{ t('pools') }}</h2>
-      <p v-if="!pools.length && !loading" class="admin-empty-state">
+      <p
+        v-if="!pools.length && !loading && !ui.readError.value"
+        class="admin-empty-state"
+      >
         {{ t('modelEmpty') }}
       </p>
       <div class="usage-table org-table-panel">
@@ -937,7 +948,14 @@ async function confirm() {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="pools.length && !visiblePools.length && !loading">
+            <tr
+              v-if="
+                pools.length &&
+                !visiblePools.length &&
+                !loading &&
+                !ui.readError.value
+              "
+            >
               <td colspan="8">
                 <p class="admin-empty-state" role="status">{{ t('empty') }}</p>
               </td>
@@ -1051,7 +1069,6 @@ async function confirm() {
         <form
           v-if="editor === 'pool' && draft"
           data-testid="pool-form"
-          @input="clearFormAlert"
           @submit.prevent="askPool"
         >
           <RelayWriteHint

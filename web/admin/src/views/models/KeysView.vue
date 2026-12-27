@@ -35,10 +35,11 @@ import './modelUsage.css';
 import './relayManagement.css';
 import '../../admin/org-module.css';
 const { t } = useRelayI18n();
-const ui = useRelayUi(t);
+const ui = useRelayUi(t, { separateReadError: true });
 const writeIntent = useRelayWriteIntent(ui);
 const { unresolved } = writeIntent;
 const { loading, busy, error, notice } = ui;
+const pageError = computed(() => error.value || ui.readError.value);
 const members = useMemberNames();
 const budgetUsd = ref<number | ''>(0);
 const keys = shallowRef<RelayKey[]>([]),
@@ -108,6 +109,13 @@ function canPrepare() {
 function clearFormAlert() {
   if (!pending.value && !busy.value && !unresolved.value) error.value = '';
 }
+watch(
+  [draft, allModels, budgetUsd],
+  () => {
+    if (editing.value) clearFormAlert();
+  },
+  { deep: true, flush: 'sync' },
+);
 function dismissEditor() {
   if (pending.value || busy.value) return;
   clearFormAlert();
@@ -329,8 +337,8 @@ async function confirm() {
         </template>
       </AdminTableToolbar>
 
-      <p v-if="error && !editing && filteredKeys.length" role="alert">
-        {{ error }}
+      <p v-if="pageError && !editing && filteredKeys.length" role="alert">
+        {{ pageError }}
       </p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
@@ -376,9 +384,9 @@ async function confirm() {
                 </p>
               </td>
             </tr>
-            <tr v-else-if="error && !editing && !filteredKeys.length">
+            <tr v-else-if="pageError && !editing && !filteredKeys.length">
               <td colspan="7">
-                <p class="admin-empty-state" role="alert">{{ error }}</p>
+                <p class="admin-empty-state" role="alert">{{ pageError }}</p>
               </td>
             </tr>
             <tr v-else-if="!filteredKeys.length">
@@ -488,12 +496,7 @@ async function confirm() {
         size="600px"
         @close="dismissEditor"
       >
-        <form
-          v-if="editing"
-          data-testid="key-form"
-          @input="clearFormAlert"
-          @submit.prevent="ask"
-        >
+        <form v-if="editing" data-testid="key-form" @submit.prevent="ask">
           <RelayWriteHint
             v-if="unresolved"
             :disabled="busy || !!pending || !ui.can(unresolved.permission)"
