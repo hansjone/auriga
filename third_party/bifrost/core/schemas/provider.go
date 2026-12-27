@@ -140,6 +140,10 @@ type ResponsesNamespaceToolProvider interface {
 	SupportsResponsesNamespaceTools(ctx *BifrostContext, key Key, model string) bool
 }
 type ProviderConfig struct {
+	// Only set for a provider owned and shut down by a single Auriga Run.
+	// Shared providers leave this nil and retain their original dial behavior.
+	RequestContext *BifrostContext `json:"-"`
+
 	NetworkConfig            NetworkConfig            `json:"network_config"`
 	ConcurrencyAndBufferSize ConcurrencyAndBufferSize `json:"concurrency_and_buffer_size"`
 	// PreferResponses opts OpenAI chat requests into Responses when their explicit

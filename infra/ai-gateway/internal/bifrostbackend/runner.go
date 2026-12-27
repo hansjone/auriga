@@ -36,6 +36,7 @@ type Result struct {
 type account struct {
 	routes  []Route
 	private bool
+	request *schemas.BifrostContext
 }
 
 func (a account) GetConfiguredProviders() ([]schemas.ModelProvider, error) {
@@ -53,6 +54,7 @@ func (a account) GetConfigForProvider(id schemas.ModelProvider) (*schemas.Provid
 	for _, r := range a.routes {
 		if string(id) == r.ID {
 			return &schemas.ProviderConfig{
+				RequestContext:           a.request,
 				PreferResponses:          strings.EqualFold(r.Kind, "openai"),
 				NetworkConfig:            schemas.NetworkConfig{BaseURL: r.URL, DefaultRequestTimeoutInSeconds: 120, MaxRetries: 0, StreamIdleTimeoutInSeconds: 30, MaxConnsPerHost: 2, AllowPrivateNetwork: a.private},
 				ConcurrencyAndBufferSize: schemas.ConcurrencyAndBufferSize{Concurrency: 1, BufferSize: 2},
@@ -118,7 +120,8 @@ func Run(ctx context.Context, routes []Route, raw []byte, allowPrivate bool, emi
 			ordered = append(ordered, r)
 		}
 	}
-	client, err := core.Init(requestCtx, schemas.BifrostConfig{Account: account{ordered, allowPrivate}, InitialPoolSize: 2, DropExcessRequests: true, Logger: core.NewDefaultLogger(schemas.LogLevelError)})
+	snapshot := account{routes: ordered, private: allowPrivate, request: bc}
+	client, err := core.Init(requestCtx, schemas.BifrostConfig{Account: snapshot, InitialPoolSize: 2, DropExcessRequests: true, Logger: core.NewDefaultLogger(schemas.LogLevelError)})
 	if err != nil {
 		return Result{NoCharge: true}, errors.New("provider initialization failed")
 	}

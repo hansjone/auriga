@@ -11,54 +11,33 @@ import (
 	"time"
 )
 
-// ProviderDialRetry belongs to one connection acquisition, before any request bytes.
-type ProviderDialRetry struct {
-	start   time.Time
-	attempt int
-}
-
-func NewProviderDialRetry() ProviderDialRetry {
-	return ProviderDialRetry{start: time.Now()}
-}
-
-// Wait stops on either request cancellation or a streaming attempt timeout.
-func (r *ProviderDialRetry) Wait(ctx context.Context, abort <-chan struct{}, err error) bool {
-	delays := [...]time.Duration{150 * time.Millisecond, 650 * time.Millisecond}
-	if r.attempt >= len(delays) || !temporaryDialFailure(err) {
-		return false
-	}
-	delay := delays[r.attempt]
-	if time.Since(r.start)+delay >= 2*time.Second {
-		return false
-	}
-	r.attempt++
-	select {
-	case <-ctx.Done():
-		return false
-	case <-abort:
-		return false
-	case <-time.After(delay):
-		return ctx.Err() == nil
-	}
-}
-
 // DialProvider calls the complete target validation and TCP dial on each attempt.
 // The callback must not negotiate a proxy or send any application data.
 func DialProvider(ctx context.Context, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
-	retry := NewProviderDialRetry()
-	for {
+	start := time.Now()
+	delays := [...]time.Duration{150 * time.Millisecond, 650 * time.Millisecond}
+	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		conn, err := dial(ctx)
-		if err == nil || conn != nil {
+		if ctx.Err() != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return nil, ctx.Err()
+		}
+		if err == nil || conn != nil || attempt >= len(delays) || !temporaryDialFailure(err) {
 			return conn, err
 		}
-		if !retry.Wait(ctx, nil, err) {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
+		// Slow attempts have already consumed the retry window.
+		if time.Since(start)+delays[attempt] >= 2*time.Second {
 			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delays[attempt]):
 		}
 	}
 }

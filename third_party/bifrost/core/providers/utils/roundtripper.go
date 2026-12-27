@@ -13,7 +13,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/maximhq/bifrost/core/network"
 	"github.com/valyala/fasthttp"
 )
 
@@ -37,11 +36,6 @@ type cancelWatcher struct {
 	stopOnce  sync.Once
 }
 type contextTransport struct{}
-
-// Only the built-in direct dialer marks errors that precede TLS and HTTP.
-type directDialFailure struct{ error }
-
-func (e *directDialFailure) Unwrap() error { return e.error }
 
 type eofReader struct{}
 type contentLengthBody struct {
@@ -98,32 +92,7 @@ func (t *contextTransport) RoundTrip(hc *fasthttp.HostClient, req *fasthttp.Requ
 
 	customSkipBody := resp.SkipBody
 
-	// Fasthttp's Dial hook has no request context. Retry here, where cancellation
-	// and first-token timeouts are observable, without ever retrying a write.
-	started := time.Now()
-	backoff := network.NewProviderDialRetry()
 	cc, err := hc.AcquireConn(0, req.ConnectionClose())
-	var failure *directDialFailure
-	if ctx.Done() != nil && errors.As(err, &failure) {
-		budget := ctx
-		if hc.ReadTimeout > 0 {
-			var cancel context.CancelFunc
-			budget, cancel = context.WithDeadline(ctx, started.Add(hc.ReadTimeout))
-			defer cancel()
-		}
-		for errors.As(err, &failure) && backoff.Wait(budget, abort.Done(), failure.error) {
-			if budget.Err() != nil || abort.Fired() {
-				break
-			}
-			cc, err = hc.AcquireConn(0, req.ConnectionClose())
-		}
-		if budget.Err() != nil {
-			if cc != nil {
-				hc.CloseConn(cc)
-			}
-			return false, budget.Err()
-		}
-	}
 	// A cancellation can arrive while acquiring a connection. Do not rely on
 	// the asynchronous watcher to win a race with the first write.
 	if ctx.Err() != nil || abort.Fired() {

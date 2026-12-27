@@ -2,6 +2,7 @@ package bifrostbackend
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -14,7 +15,27 @@ import (
 	"time"
 
 	"github.com/maximhq/bifrost/core/network"
+	"github.com/maximhq/bifrost/core/schemas"
 )
+
+func TestProviderDialRunScope(t *testing.T) {
+	bc := schemas.NewBifrostContext(t.Context(), schemas.NoDeadline)
+	defer bc.Cancel()
+	a := account{routes: []Route{{ID: "test", Kind: "openai-compatible"}}, request: bc}
+	cfg, err := a.GetConfigForProvider("test")
+	if err != nil || cfg.RequestContext != bc {
+		t.Fatalf("missing Run scope: %v", err)
+	}
+	withScope, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.RequestContext = nil
+	withoutScope, err := json.Marshal(cfg)
+	if err != nil || string(withScope) != string(withoutScope) {
+		t.Fatalf("Run scope affected provider serialization: %v", err)
+	}
+}
 
 func TestProviderDialBeforeRequest(t *testing.T) {
 	var requests, attempts atomic.Int32
