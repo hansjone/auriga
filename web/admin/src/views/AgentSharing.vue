@@ -31,7 +31,7 @@ const { t } = useI18n({
       disable: '关闭多用户',
       resume: '恢复消息网络',
       enableInfo:
-        '开启多用户后，消息网络保持可用：主进程保留默认地址，每位共享成员各自拥有独立消息网络地址（1+N）。初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件，仅向互相信任的团队成员开放。（旧版镜像仍会自动暂停消息网络。）',
+        '初始名单为空，请在开启后添加成员。每人使用自己的工作区、会话和个人插件，仅向互相信任的团队成员开放。消息网络配置完成后，主进程和每位共享成员可分别使用独立地址（1+N）。请在“消息网络”查看在线状态。旧版镜像仍会自动暂停消息网络。',
       disableAllInfo:
         '将撤销所有用户的门户访问，清除指定名单并断开连接。个人数据保留。',
       disableEmptyInfo:
@@ -39,7 +39,7 @@ const { t } = useI18n({
       disableInfo:
         '将撤销全部 {count} 名成员的门户访问，并断开他们的连接。个人数据保留。',
       disableNetwork:
-        '主进程消息网络保持可用。若旧版镜像已暂停消息网络，可稍后在维护界面恢复。',
+        '主进程可以继续使用已配置的消息网络。若旧版镜像已暂停消息网络，可稍后在维护界面恢复。',
       resumeInfo:
         '这台 Agent 将恢复原来的消息网络设置，已配置的消息连接可以重新建立。此操作不授予门户访问权。',
       cancel: '取消',
@@ -58,7 +58,7 @@ const { t } = useI18n({
       disable: 'Disable team access',
       resume: 'Resume messaging',
       enableInfo:
-        'Messaging stays available with 1+N addresses: the main worker keeps the default address and each shared member gets an isolated messaging address. Add members after enabling team access. Each member has their own workspace, conversations and personal plugins. Only invite trusted teammates. (Legacy images still pause messaging automatically.)',
+        'The roster starts empty. Add only trusted teammates after enabling team access. Each member has their own workspace, conversations and personal plugins. Once messaging is configured, the main worker and each member can use separate addresses (1+N). Check online status in Message network. Legacy images still pause messaging automatically.',
       disableAllInfo:
         'Revoke portal access for all users, clear the roster and disconnect users. Personal data is retained.',
       disableEmptyInfo:
@@ -66,7 +66,7 @@ const { t } = useI18n({
       disableInfo:
         'Everyone on the list ({count}) will lose portal access and be disconnected. Personal data will be retained.',
       disableNetwork:
-        'Messaging stays available for the main worker. If a legacy image paused messaging, you can resume it in the admin view.',
+        'The main worker can continue to use configured messaging. If a legacy image paused messaging, you can resume it in the admin view.',
       resumeInfo:
         'Allow the existing messaging connections to reconnect. This action does not grant portal access.',
       cancel: 'Cancel',

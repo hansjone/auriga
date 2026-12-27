@@ -25,6 +25,7 @@ import AdminAsyncState from '../admin/ui/AdminAsyncState.vue';
 import AdminCopyableId from '../admin/ui/AdminCopyableId.vue';
 import AdminEntityCell from '../admin/ui/AdminEntityCell.vue';
 import AdminDateTime from '../admin/ui/AdminDateTime.vue';
+import NetworkRealmDialog from './NetworkRealmDialog.vue';
 import '../admin/org-module.css';
 import '../admin/management.css';
 
@@ -60,6 +61,7 @@ const versionText = (row: Endpoint) => {
   return isField(row) ? t('devicesVersionUnreported') : '—';
 };
 const member = ref('');
+const showRealm = ref(false);
 const online = ref('');
 const page = ref(1);
 const pageSize = ref(20);
@@ -321,12 +323,23 @@ onMounted(() => void load());
         </ElSelect>
       </template>
       <template #actions>
+        <ElButton
+          v-if="canWrite && asyncState === 'ready'"
+          :disabled="locked || showRealm"
+          @click="showRealm = true"
+        >
+          {{ t('networkRealm') }}
+        </ElButton>
         <ElButton :disabled="locked" @click="refresh">
           <AdminRefreshIcon />
           {{ t('refresh') }}
         </ElButton>
       </template>
     </AdminTableToolbar>
+    <NetworkRealmDialog
+      v-if="showRealm && canWrite && asyncState === 'ready'"
+      @close="showRealm = false"
+    />
     <p class="muted org-filter-hint">{{ t('devicesTelemetry') }}</p>
 
     <AdminAsyncState

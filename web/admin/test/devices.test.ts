@@ -176,6 +176,223 @@ function page(mainDevice?: string) {
   });
   return wrapper;
 }
+const networkTeam = {
+  permissions: ['iam.network.manage'],
+  tenant: {
+    id: '00000000-0000-4000-8000-000000000031',
+    displayName: '松柏测试团队',
+  },
+  member: { id: '00000000-0000-4000-8000-000000000032' },
+};
+const realmReply = {
+  tenant: networkTeam.tenant.id,
+  realm: '18446744073709551615',
+};
+function realmButton(label: string) {
+  const el = Array.from(document.querySelectorAll('button')).find(
+    (b) => b.textContent?.trim() === label,
+  );
+  if (!el) throw new Error('Missing button ' + label);
+  return el;
+}
+async function startRealmPage() {
+  const membership = vi
+    .spyOn(adminApi, 'membership')
+    .mockResolvedValue(networkTeam as never);
+  const post = vi.spyOn(apiClient, 'post').mockResolvedValue(realmReply);
+  vi.spyOn(devicesApi, 'list').mockResolvedValue({ items: [] });
+  const view = page();
+  await flushPromises();
+  return { membership, post, view };
+}
+async function openNetworkId() {
+  realmButton('网络编号').click();
+  await flushPromises();
+}
+
+describe('message network installation identifiers', () => {
+  it('copies the two installation fields separately without rounding the network ID', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      await startRealmPage();
+      await openNetworkId();
+      realmButton('确认获取').click();
+      await flushPromises();
+      realmButton('复制租户 ID').click();
+      realmButton('复制网络编号').click();
+      expect(writeText.mock.calls).toEqual([
+        [realmReply.tenant],
+        [realmReply.realm],
+      ]);
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+  it('ignores a late response from an earlier dialog and keeps the new team confirmation separate', async () => {
+    const { post } = await startRealmPage();
+    let finish!: () => void;
+    post.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(realmReply);
+        }),
+    );
+    await openNetworkId();
+    realmButton('确认获取').click();
+    await flushPromises();
+    expect(realmButton('确认获取').disabled).toBe(true);
+    realmButton('关闭').click();
+    await flushPromises();
+    await openNetworkId();
+    finish();
+    await flushPromises();
+    expect(document.body.textContent).not.toContain(realmReply.realm);
+    expect(realmButton('确认获取').disabled).toBe(false);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+  it('does not allocate on empty, refresh, open or cancel. Confirms once per explicit request', async () => {
+    const { post } = await startRealmPage();
+    realmButton('刷新').click();
+    await flushPromises();
+    await openNetworkId();
+    expect(document.body.textContent).toContain(networkTeam.tenant.displayName);
+    expect(document.body.textContent).toContain('首次获取');
+    realmButton('取消').click();
+    await flushPromises();
+    expect(post).not.toHaveBeenCalled();
+    for (let i = 1; i <= 2; i++) {
+      await openNetworkId();
+      const send = realmButton('确认获取');
+      send.click();
+      send.click();
+      await flushPromises();
+      expect(post).toHaveBeenCalledTimes(i);
+      expect(post).toHaveBeenCalledWith('/api/iam/v1/admin/network/realm');
+      const shown = Array.from(
+        document.querySelectorAll('.admin-copyable-id code'),
+      ).map((x) => x.textContent);
+      expect(shown).toEqual([realmReply.tenant, realmReply.realm]);
+      expect(document.body.textContent).toContain('在线状态');
+      realmButton('完成').click();
+      await flushPromises();
+      expect(document.body.textContent).not.toContain(realmReply.realm);
+    }
+  });
+  it('hides preparation without network management permission', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      ...networkTeam,
+      permissions: [],
+    } as never);
+    const post = vi.spyOn(apiClient, 'post');
+    page();
+    await flushPromises();
+    expect(document.body.textContent).not.toContain('网络编号');
+    expect(post).not.toHaveBeenCalled();
+  });
+  it.each([
+    { permissions: [] },
+    {
+      tenant: {
+        ...networkTeam.tenant,
+        id: '00000000-0000-4000-8000-000000000033',
+      },
+    },
+    { member: { id: '00000000-0000-4000-8000-000000000034' } },
+  ])(
+    'rechecks permission and scope immediately before preparing %j',
+    async (change) => {
+      const { membership, post } = await startRealmPage();
+      await openNetworkId();
+      membership.mockResolvedValueOnce({ ...networkTeam, ...change } as never);
+      realmButton('确认获取').click();
+      await flushPromises();
+      expect(post).not.toHaveBeenCalled();
+      expect(document.querySelector('[role="alert"]')).toBeTruthy();
+      expect(document.body.textContent).not.toContain('确认获取');
+    },
+  );
+  it('does not post if the page closes during the confirmation check', async () => {
+    const { membership, post, view } = await startRealmPage();
+    await openNetworkId();
+    let resume!: () => void;
+    membership.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resume = () => resolve(networkTeam as never);
+        }),
+    );
+    realmButton('确认获取').click();
+    await flushPromises();
+    view.unmount();
+    wrapper = undefined;
+    resume();
+    await flushPromises();
+    expect(post).not.toHaveBeenCalled();
+  });
+  it.each([
+    undefined,
+    { ...realmReply, tenant: '00000000-0000-4000-8000-000000000035' },
+    ...[1, '0', '01', '18446744073709551616', '1.2', '1e3'].map((realm) => ({
+      ...realmReply,
+      realm,
+    })),
+  ])('never presents unusable identifiers %j', async (reply) => {
+    const { post } = await startRealmPage();
+    post.mockResolvedValueOnce(reply);
+    await openNetworkId();
+    realmButton('确认获取').click();
+    await flushPromises();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      '未能核对',
+    );
+    expect(document.querySelector('.admin-copyable-id')).toBeNull();
+  });
+  it('contains errors and allows confirmation of an idempotent retry after unavailability', async () => {
+    const { post } = await startRealmPage();
+    post.mockRejectedValueOnce(
+      new ApiError({
+        status: 503,
+        code: 'common.unavailable',
+        title: 'internal test detail',
+      }),
+    );
+    await openNetworkId();
+    realmButton('确认获取').click();
+    await flushPromises();
+    expect(document.body.textContent).not.toContain('internal test detail');
+    expect(document.querySelector('[role="alert"]')).toBeTruthy();
+    expect(post).toHaveBeenCalledTimes(1);
+    realmButton('确认获取').click();
+    await flushPromises();
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).toContain(realmReply.realm);
+  });
+  it('does not let a rejected operation present a result or retry in the same dialog', async () => {
+    const { post } = await startRealmPage();
+    post.mockRejectedValueOnce(
+      new ApiError({
+        status: 403,
+        code: 'common.forbidden',
+        title: 'internal test detail',
+      }),
+    );
+    await openNetworkId();
+    realmButton('确认获取').click();
+    await flushPromises();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      '权限',
+    );
+    expect(document.body.textContent).not.toContain('确认获取');
+    expect(document.querySelector('.admin-copyable-id')).toBeNull();
+  });
+});
+
 describe('field terminals page', () => {
   it.each(['cloud', 'missing'])(
     'scopes agent network list to %s',
