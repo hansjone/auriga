@@ -12743,6 +12743,8 @@ window.__ModuleLoader__.load({
       cloudFailed: '未能重新连接，请检查平台设置或稍后重试。',
       cloudVerify: '验证身份',
       cloudConfigure: '请先在设置中填写平台地址。',
+      hostedCatalogUnavailable:
+        '此工作区暂时无法访问平台资源。请从原入口重新进入，仍无法使用时请联系管理员。',
 
       completePlatformStep: '完成平台验证',
       overviewTeam: 'Team',
@@ -13163,6 +13165,8 @@ window.__ModuleLoader__.load({
       cloudFailed: 'Could not reconnect. Check platform settings or try again.',
       cloudVerify: 'Verify identity',
       cloudConfigure: 'Enter your platform address in Settings first.',
+      hostedCatalogUnavailable:
+        'Platform resources are unavailable in this workspace. Reopen it from the original entry. If the problem persists, contact your administrator.',
 
       completePlatformStep: 'Complete platform verification',
       overviewTeam: 'Team',
@@ -15879,6 +15883,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               ? h(View, {
                   locale: host.locale,
                   boot,
+                  hosted: cloudMount(),
                   consent: (receiveAtNode) =>
                     h(ConsentSection, { settings: true, receiveAtNode }),
                   gotoOverview,
@@ -17068,9 +17073,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           expanded,
           onToggle,
           badges = {},
+          showTeam = true,
           showInbox = true,
         }) {
-          const top = aurigaNavRegistry.list('top');
+          const top = aurigaNavRegistry
+            .list('top')
+            .filter((item) => showTeam || item.id !== 'team');
           const bottom = aurigaNavRegistry
             .list('bottom')
             .filter((item) => showInbox || item.id !== 'inbox');
@@ -17158,6 +17166,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           onTabChange,
           expanded,
           onToggleExpanded,
+          showTeam,
           showInbox,
           badges,
           banners,
@@ -17174,6 +17183,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               onChange: onTabChange,
               expanded,
               onToggle: onToggleExpanded,
+              showTeam,
               showInbox,
               badges,
             }),
@@ -19139,6 +19149,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const networkOff =
             (cloudEntry && View.cloudNetworkIssueLabel(shell, locale)) ||
             t('overviewNetworkOff');
+          const showTeam = !cloudMount() && !cloudEntry;
           const statusItems = [
             cloudEntry
               ? {
@@ -19231,7 +19242,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             title: t('homeTitle'),
             tagline: t('homeTagline'),
             version,
-            items: statusItems,
+            items: statusItems.filter((item) => showTeam || item.id !== 'team'),
+            showTeam,
             sharing: maintenance && h(CloudSharing, sharing),
             locale,
             active,
@@ -19521,10 +19533,19 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           const host = useHostState();
           const [phase, retry] = useBootstrap(true);
           const [authRequired, setAuthRequired] = React.useState(false);
-          const [tab, updateTab] = React.useState(() => selectedTab);
+          // Use the reserved mount for presentation even before bootstrap.
+          // Hosted workers have network settings, but no desktop mail or Team.
+          const hosted = cloudMount();
+          const visibleTab = (value) =>
+            hosted && (value === 'team' || value === 'inbox')
+              ? 'settings'
+              : value;
+          const [tab, updateTab] = React.useState(() =>
+            visibleTab(selectedTab),
+          );
           const setTab = (value) => {
-            selectedTab = value;
-            updateTab(value);
+            selectedTab = visibleTab(value);
+            updateTab(selectedTab);
           };
           const [navExpanded, setNavExpanded] = React.useState(readNavExpanded);
           const [inboxBadge, setInboxBadge] = React.useState(0);
@@ -19543,10 +19564,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             local,
           );
           const [uac] = useLocalStatus('auriga/uac/status', 15000, local);
-          const showInbox = !boot?.cloudMessagingPaused;
-          React.useEffect(() => {
-            if (boot && !showInbox && tab === 'inbox') setTab('settings');
-          }, [boot, showInbox, tab]);
+          const showInbox = !hosted && !boot?.cloudMessagingPaused;
           const nativeDesktop = !!phase.boot || !!desktop;
           const nativeMine = nativeDesktop && tab === 'mine';
           React.useEffect(() => {
@@ -19685,7 +19703,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             !!desktop?.required,
           ]);
           React.useEffect(() => {
-            if (local) return;
+            if (local || !showInbox) return;
             let cancelled = false;
             const refreshBadge = () => {
               Promise.resolve()
@@ -19714,7 +19732,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               clearInterval(timer);
               document.removeEventListener('visibilitychange', onVis);
             };
-          }, [local, tab]);
+          }, [local, showInbox, tab]);
           React.useEffect(() => {
             const onKeyDown = (event) => {
               if (
@@ -19817,6 +19835,12 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               ),
             );
           const cloudPage = (page) => {
+            if (hosted)
+              return h(
+                'div',
+                { className: 'auriga-cloud-strip', role: 'status' },
+                t('hostedCatalogUnavailable'),
+              );
             const team = page === 'team';
             const connected = cloud?.label === 'platformConnected';
             const ready = team && connected;
@@ -19941,6 +19965,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               expanded: navExpanded,
               onToggleExpanded: toggleNavExpanded,
               badges: { inbox: inboxBadge || undefined },
+              showTeam: !hosted,
               showInbox,
               banners,
             },
@@ -19973,8 +19998,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 h(
                   'div',
                   { className: 'auriga-cloud-strip' },
-                  h('span', null, t('platformManagementOffline')),
-                  cloudActions(),
+                  h(
+                    'span',
+                    null,
+                    t(
+                      hosted
+                        ? 'hostedCatalogUnavailable'
+                        : 'platformManagementOffline',
+                    ),
+                  ),
+                  !hosted && cloudActions(),
                 ),
               phase.status !== 'ready'
                 ? resourceTab &&
@@ -19996,7 +20029,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   ),
                 ),
             ),
-            panel('team', cloudPage('team')),
+            !hosted && panel('team', cloudPage('team')),
             showInbox &&
               panel(
                 'inbox',

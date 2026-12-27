@@ -134,7 +134,7 @@ export function createOverviewUI(React) {
     );
   }
 
-  function FeatureCarousel({ language, active }) {
+  function FeatureCarousel({ language, active, showTeam = true }) {
     const [selection, setSelection] = React.useState({
       index: 0,
       manual: false,
@@ -144,7 +144,10 @@ export function createOverviewUI(React) {
     const artId =
       'auriga-feature-' + React.useId().replace(/[^a-z0-9_-]/gi, '');
     const labels = LABELS[language];
-    const count = FEATURES.length;
+    const features = showTeam
+      ? FEATURES
+      : FEATURES.filter((item) => item.id !== 'team');
+    const count = features.length;
 
     React.useEffect(() => {
       if (!active || hovered || keyboardFocus || count < 2) return;
@@ -172,8 +175,9 @@ export function createOverviewUI(React) {
     }, [active, hovered, keyboardFocus, selection, count]);
 
     if (!count) return null;
-    const { index, manual } = selection;
-    const feature = FEATURES[index];
+    const { manual } = selection;
+    const index = selection.index % count;
+    const feature = features[index];
     const [name] = feature[language];
     const Artwork = Illustrations[feature.illustration];
     const select = (nextIndex) =>
@@ -231,14 +235,16 @@ export function createOverviewUI(React) {
           'div',
           { className: 'auriga-home-poster-text' },
           h(PosterCopy, { feature, language }),
-          ...FEATURES.filter((item) => item !== feature).map((item) =>
-            h(PosterCopy, {
-              key: item.id,
-              feature: item,
-              language,
-              sizing: true,
-            }),
-          ),
+          ...features
+            .filter((item) => item !== feature)
+            .map((item) =>
+              h(PosterCopy, {
+                key: item.id,
+                feature: item,
+                language,
+                sizing: true,
+              }),
+            ),
         ),
         h(Artwork, { id: artId + '-' + feature.id }),
       ),
@@ -249,7 +255,7 @@ export function createOverviewUI(React) {
           h(
             'div',
             { className: 'auriga-home-pages' },
-            ...FEATURES.map((item, page) =>
+            ...features.map((item, page) =>
               h('button', {
                 key: item.id,
                 type: 'button',
@@ -306,6 +312,7 @@ export function createOverviewUI(React) {
     title,
     tagline,
     items,
+    showTeam = true,
     sharing,
     locale,
     active,
@@ -337,7 +344,7 @@ export function createOverviewUI(React) {
           h(OverviewStatus, { items, label: LABELS[language].status }),
           sharing,
         ),
-        h(FeatureCarousel, { language, active }),
+        h(FeatureCarousel, { language, active, showTeam }),
       ),
     );
   }

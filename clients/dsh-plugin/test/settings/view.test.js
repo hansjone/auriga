@@ -186,7 +186,18 @@ async function checkReceive(t, cloud) {
   t.after(() => f.dispose());
   f.render();
   await setImmediate();
-  nodes(f.render())
+  const panels = nodes(f.render());
+  assert.equal(
+    panels.some((n) => n.type === 'button' && n.props.key === 'team'),
+    !cloud,
+  );
+  assert.equal(
+    panels.some(
+      (n) => n.type === 'section' && n.props['aria-label'] === 'Team',
+    ),
+    !cloud,
+  );
+  panels
     .find((n) => n.type === 'button' && n.props.key === 'network')
     .props.onClick();
   f.render();

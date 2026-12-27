@@ -45,6 +45,7 @@ async function fixture(http, options = {}) {
     effects = [],
     cursor = 0;
   const React = {
+    useId: () => 'test-carousel',
     createElement: (type, props, ...children) => ({
       type,
       props: props ?? {},
@@ -105,6 +106,10 @@ async function fixture(http, options = {}) {
       .replaceAll(
         "import(localURL('auriga/shell-ui/mail.js?view=mail'))",
         'Promise.resolve(mailModule)',
+      )
+      .replaceAll(
+        'import(moduleURL.href)',
+        "Promise.resolve({ AurigaTeamPanel: customElements.get('auriga-team-panel') })",
       ),
     {
       ...options.runtime,
@@ -267,11 +272,32 @@ async function fixture(http, options = {}) {
   };
   return {
     render,
+    async loadFixturePanel() {
+      const script = dom.window.document.querySelector(
+        'script[data-auriga-panel]',
+      );
+      assert.ok(script);
+      dom.window.customElements.define(
+        'auriga-team-panel',
+        class extends dom.window.HTMLElement {},
+      );
+      await script.onload();
+      await new Promise((resolve) => setImmediate(resolve));
+    },
     async renderHomepage(props) {
       const node = all(await this.renderMain()).find(
         (node) => node.type?.name === 'OverviewHome',
       );
       return renderSurface('home', node.type, { ...node.props, ...props });
+    },
+    async renderCarousel(page) {
+      const carousel = all(page.type(page.props)).find(
+        (node) => node.type?.name === 'FeatureCarousel',
+      );
+      return renderSurface('carousel', carousel.type, {
+        ...carousel.props,
+        active: false,
+      });
     },
     async renderSharing(cloudEntry) {
       clearSurface('home');
@@ -3169,6 +3195,117 @@ for (const terminal of [
       }
     },
   );
+
+function navigationItems(main) {
+  const layout = main.type(main.props);
+  const bar = all(layout).find((n) => n.type?.name === 'AurigaActivityBar');
+  return all(bar.type(bar.props)).filter((n) => n.props?.item?.route);
+}
+
+test('hosted navigation hides desktop mail and Team without losing messaging settings', async (t) => {
+  const host = 'ffffa7ab-1234-7000-8123-111111111111';
+  for (const [url, entry, paused] of [
+    [`https://portal.example/i/${host}/`, 'portal', false],
+    [`https://${host}.example/`, 'admin', false],
+    [`https://portal.example/i/${host}/`, 'portal', true],
+  ]) {
+    const calls = [];
+    const f = await fixture(
+      async (request) => {
+        const path = new URL(request).pathname;
+        calls.push(path);
+        const data = path.endsWith('/auriga/bootstrap')
+          ? {
+              mode: 'connect',
+              protocol: 1,
+              pluginVersion: '1.0.0',
+              status: 'unconfigured',
+              cloudEntry: entry,
+              cloudMessagingPaused: paused,
+              localPanel: {
+                source: 'package',
+                entry: 'auriga/local-panel.js',
+                version: '1.0.0',
+                integrity: 'sha384-abc',
+              },
+            }
+          : path.endsWith('/auriga/shell/status')
+            ? {
+                loggedIn: false,
+                cloudWorker: true,
+                network: { connected: true, messagingState: 'ready' },
+              }
+            : { entry };
+        return { ok: true, json: async () => data };
+      },
+      { url },
+    );
+    t.after(() => f.close());
+    await f.renderMain();
+    await f.loadFixturePanel();
+    const main = await f.renderMain();
+    const items = navigationItems(main);
+    assert.deepEqual(
+      items.map((n) => n.props.item.id),
+      ['overview', 'market', 'mine', 'appearance', 'settings'],
+    );
+    assert.ok(
+      !all(main).some((n) => /^auriga-panel-(inbox|team)$/.test(n.props?.id)),
+    );
+    const page = await f.renderHomepage();
+    assert.ok(page.props.items.some((item) => item.id === 'network'));
+    assert.ok(!page.props.items.some((item) => item.id === 'team'));
+    const carousel = await f.renderCarousel(page);
+    assert.ok(!all(carousel).some((node) => node.props?.key === 'team'));
+    assert.ok(all(carousel).some((node) => node.props?.key === 'market'));
+    let focus;
+    items
+      .find((n) => n.props.item.id === 'mine')
+      .props.onKeyNav({
+        key: 'ArrowDown',
+        preventDefault() {},
+        currentTarget: {
+          closest: () => ({
+            querySelector: (target) => ({
+              focus: () => {
+                focus = target;
+              },
+            }),
+          }),
+        },
+      });
+    assert.equal(focus, '#auriga-tab-appearance');
+    assert.equal((await f.renderMain()).props.tab, 'appearance');
+    for (const stale of ['team', 'inbox']) {
+      main.props.onTabChange(stale);
+      const fallback = await f.renderMain();
+      assert.equal(fallback.props.tab, 'settings');
+      assert.ok(all(fallback).some((node) => node.type?.name === 'Settings'));
+    }
+    main.props.onTabChange('market');
+    const resources = await f.renderMain();
+    assert.match(text(resources), /此工作区暂时无法访问平台资源/);
+    assert.doesNotMatch(text(resources), /填写平台地址|前往设置/);
+    assert.ok(!calls.some((path) => path.includes('/shell/mail/')));
+  }
+});
+
+test('regular desktop navigation and feature carousel still include Team and mail', async (t) => {
+  const f = await fixture(async () => ({
+    ok: true,
+    json: async () => ({ loggedIn: false }),
+  }));
+  t.after(() => f.close());
+  const items = navigationItems(await f.renderMain());
+  assert.deepEqual(
+    items.map((n) => n.props.item.id),
+    ['overview', 'market', 'mine', 'team', 'inbox', 'appearance', 'settings'],
+  );
+  const page = await f.renderHomepage();
+  assert.ok(page.props.items.some((n) => n.id === 'team'));
+  const carousel = await f.renderCarousel(page);
+  assert.ok(all(carousel).some((node) => node.props?.key === 'team'));
+});
 
 test('only the cloud maintenance home reads sharing and links to an explicit admin confirmation', async () => {
   const base = 'http://127.0.0.1:16080/i/ffffa7ab-1234-7000-8123-111111111111/';
