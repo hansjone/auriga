@@ -87,7 +87,10 @@ it('keeps every resource phase and its phase-first redirect', async () => {
   const routes = memoryRouter();
   for (const kind of ['plugins', 'skills']) {
     for (const phase of ['', '/review', '/published', '/distribution']) {
-      const to = routes.resolve(`/resources/${kind}${phase}`);
+      const path = `/resources/${kind}${phase}`;
+      await routes.push(path);
+      const to = routes.currentRoute.value;
+      expect(to.path).toBe(path);
       expect(to.matched.at(-1)?.components?.default).toBe(ResourceCenterView);
     }
     for (const phase of ['review', 'published', 'distribution']) {

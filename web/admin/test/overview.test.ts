@@ -1,10 +1,11 @@
+import { resolvePage } from './resolvePage';
+import { router } from '../src/router';
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createAurigaI18n, type Member } from '@auriga/shared';
 import OverviewView from '../src/views/OverviewView.vue';
 import { adminApi } from '../src/admin/api';
 import { orgApi } from '../src/api';
-import { router } from '../src/router';
 import { relayApi } from '../src/admin/relayApi';
 import { installApi } from '../src/admin/resourceInstallApi';
 import { devicesApi } from '../src/admin/devicesApi';
@@ -68,30 +69,18 @@ describe('overview snapshots', () => {
       wrapper.unmount();
     }
   });
-  it('makes overview the default and connects operations and audit pages', () => {
+  it('makes overview the default and connects operations and audit pages', async () => {
     expect(
       router
         .getRoutes()
         .some((route) => route.path === '/' && route.redirect === '/overview'),
     ).toBe(true);
-    expect(
-      router.resolve('/overview').matched.at(-1)?.components?.default,
-    ).toBe(OverviewView);
-    expect(
-      router.resolve('/ops/alerts').matched.at(-1)?.components?.default,
-    ).toBe(AlertsView);
-    expect(
-      router.resolve('/ops/notifications').matched.at(-1)?.components?.default,
-    ).toBe(NotificationsView);
-    expect(router.resolve('/audit').matched.at(-1)?.components?.default).toBe(
-      AuditView,
-    );
-    expect(
-      router.resolve('/ops/inventory').matched.at(-1)?.components?.default,
-    ).toBe(ServiceStatusView);
-    expect(
-      router.resolve('/ops/backups').matched.at(-1)?.components?.default,
-    ).toBe(BackupsView);
+    expect(await resolvePage('/overview')).toBe(OverviewView);
+    expect(await resolvePage('/ops/alerts')).toBe(AlertsView);
+    expect(await resolvePage('/ops/notifications')).toBe(NotificationsView);
+    expect(await resolvePage('/audit')).toBe(AuditView);
+    expect(await resolvePage('/ops/inventory')).toBe(ServiceStatusView);
+    expect(await resolvePage('/ops/backups')).toBe(BackupsView);
   });
 
   it('reads every page and leaves independent failures unknown', async () => {

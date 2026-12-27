@@ -1,39 +1,55 @@
-import DesktopView from './views/DesktopView.vue';
-import AboutView from './views/AboutView.vue';
-import EntriesView from './views/security/EntriesView.vue';
-import EgressView from './views/security/EgressView.vue';
-import CredentialsView from './views/CredentialsView.vue';
-import DevicesView from './views/DevicesView.vue';
-import ServiceStatusView from './views/ops/ServiceStatusView.vue';
-import BackupsView from './views/ops/BackupsView.vue';
 import {
   createRouter,
   createWebHistory,
   type RouteRecordRaw,
 } from 'vue-router';
-import AuditView from './views/AuditView.vue';
 import LoginView from './views/LoginView.vue';
 import AdminLayout from './layouts/AdminLayout.vue';
-import MembersView from './views/MembersView.vue';
-import GroupsView from './views/GroupsView.vue';
-import InvitationsView from './views/InvitationsView.vue';
-import RolesView from './views/RolesView.vue';
-import ResourceCenterView from './views/resources/ResourceCenterView.vue';
-import ResourceDetailView from './views/resources/ResourceDetailView.vue';
-import ResourceReviewWorkbenchView from './views/resources/ResourceReviewWorkbenchView.vue';
-
-import IdentityProvidersView from './views/IdentityProvidersView.vue';
-import SettingsView from './views/SettingsView.vue';
 import WorkflowUnavailableView from './views/WorkflowUnavailableView.vue';
 import OverviewView from './views/OverviewView.vue';
-import RelayView from './views/models/RelayView.vue';
-import ModelsManageView from './views/models/ModelsManageView.vue';
-import PoolDetailView from './views/models/PoolDetailView.vue';
-import KeysView from './views/models/KeysView.vue';
-import UsageView from './views/models/UsageView.vue';
+import { bindPageRecovery, page } from './admin/pageRecovery';
+import './admin/management.css';
+import './admin/org-module.css';
 
-import AlertsView from './views/ops/AlertsView.vue';
-import NotificationsView from './views/ops/NotificationsView.vue';
+const DesktopView = page(() => import('./views/DesktopView.vue'));
+const AboutView = page(() => import('./views/AboutView.vue'));
+const EntriesView = page(() => import('./views/security/EntriesView.vue'));
+const EgressView = page(() => import('./views/security/EgressView.vue'));
+const CredentialsView = page(() => import('./views/CredentialsView.vue'));
+const DevicesView = page(() => import('./views/DevicesView.vue'));
+const ServiceStatusView = page(
+  () => import('./views/ops/ServiceStatusView.vue'),
+);
+const BackupsView = page(() => import('./views/ops/BackupsView.vue'));
+const AuditView = page(() => import('./views/AuditView.vue'));
+const MembersView = page(() => import('./views/MembersView.vue'));
+const GroupsView = page(() => import('./views/GroupsView.vue'));
+const InvitationsView = page(() => import('./views/InvitationsView.vue'));
+const RolesView = page(() => import('./views/RolesView.vue'));
+const ResourceCenterView = page(
+  () => import('./views/resources/ResourceCenterView.vue'),
+);
+const ResourceDetailView = page(
+  () => import('./views/resources/ResourceDetailView.vue'),
+);
+const ResourceReviewWorkbenchView = page(
+  () => import('./views/resources/ResourceReviewWorkbenchView.vue'),
+);
+const IdentityProvidersView = page(
+  () => import('./views/IdentityProvidersView.vue'),
+);
+const SettingsView = page(() => import('./views/SettingsView.vue'));
+const RelayView = page(() => import('./views/models/RelayView.vue'));
+const ModelsManageView = page(
+  () => import('./views/models/ModelsManageView.vue'),
+);
+const PoolDetailView = page(() => import('./views/models/PoolDetailView.vue'));
+const KeysView = page(() => import('./views/models/KeysView.vue'));
+const UsageView = page(() => import('./views/models/UsageView.vue'));
+const AlertsView = page(() => import('./views/ops/AlertsView.vue'));
+const NotificationsView = page(
+  () => import('./views/ops/NotificationsView.vue'),
+);
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -62,11 +78,15 @@ export const router = createRouter({
         },
         {
           path: 'resources/taxonomy',
-          component: () => import('./views/resources/ResourceTaxonomyView.vue'),
+          component: page(
+            () => import('./views/resources/ResourceTaxonomyView.vue'),
+          ),
         },
         {
           path: 'resources/install-requests',
-          component: () => import('./views/resources/InstallRequestsView.vue'),
+          component: page(
+            () => import('./views/resources/InstallRequestsView.vue'),
+          ),
         },
         // Old phase-first links (`/resources/review?kind=skill`) keep working.
         ...(['review', 'published', 'distribution'] as const).map(
@@ -108,7 +128,7 @@ export const router = createRouter({
         { path: 'runtime/devices', component: DevicesView },
         {
           path: 'runtime/agents',
-          component: () => import('./views/AgentsView.vue'),
+          component: page(() => import('./views/AgentsView.vue')),
         },
         { path: 'groups', component: GroupsView },
         { path: 'invitations', component: InvitationsView },
@@ -142,3 +162,5 @@ export const router = createRouter({
     },
   ],
 });
+
+bindPageRecovery(router);
