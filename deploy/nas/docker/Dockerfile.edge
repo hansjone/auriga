@@ -14,7 +14,9 @@ COPY web ./web
 COPY clients ./clients
 COPY contracts ./contracts
 COPY tsconfig.base.json ./
-RUN pnpm install --offline --frozen-lockfile \
+# fetch creates a temporary modules layout. Relink without an interactive
+# prompt once the workspace manifests are present.
+RUN CI=true pnpm install --offline --frozen-lockfile \
   && pnpm gen:api \
   && pnpm gen:steps \
   && pnpm --filter @auriga/portal build \

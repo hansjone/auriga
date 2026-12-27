@@ -114,6 +114,9 @@ describe('runtime backend workflows', () => {
           'deploy/nas/OPS-RUNTIME.md',
         );
       }
+      expect(about.get('details').text()).toContain(
+        locale === 'en' ? 'Running images' : '运行镜像',
+      );
       expect(backup.find('[data-testid="trigger-backup"]').exists()).toBe(
         false,
       );

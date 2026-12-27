@@ -16,7 +16,7 @@ const copy = computed(() =>
         worker:
           'Check that the host worker has run successfully and reports every minute. Keep Docker access on the host.',
         inventory:
-          'Refresh and check the report time and image digests. The report is a snapshot.',
+          'In Running images, refresh and check the report time and image digests. The report is a snapshot.',
         backups:
           'Refresh and check the worker report before managing backups. Enabling the worker does not schedule backups.',
         docs: 'Deployment guide',
@@ -28,7 +28,8 @@ const copy = computed(() =>
         tenant: '核对运维开关、安装租户和执行器配置，确保租户和数据路径一致。',
         worker:
           '确认宿主机上的执行器已成功运行并每分钟上报。Docker 权限只留在宿主机。',
-        inventory: '刷新后核对上报时间和镜像摘要。清单显示最近一次上报的状态。',
+        inventory:
+          '在“运行镜像”页刷新并核对上报时间和镜像摘要。清单显示最近一次上报的状态。',
         backups:
           '刷新后先核对执行器上报时间，再管理备份。启用执行器不会自动创建备份计划。',
         docs: '部署说明',
