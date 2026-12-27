@@ -467,6 +467,20 @@ func DoHTTPRequest(client *http.Client, req *http.Request) (*http.Response, erro
 }
 
 func ConfigureDialer(client *fasthttp.Client, allowPrivateNetwork bool) *fasthttp.Client {
+	return configureProviderDialer(client, allowPrivateNetwork, nil, net.DefaultResolver, nil)
+}
+
+func ConfigureProviderDialer(client *fasthttp.Client, config *schemas.ProviderConfig) *fasthttp.Client {
+	var request context.Context
+	if config.RequestContext != nil {
+		request = config.RequestContext
+	}
+	return configureProviderDialer(client, config.NetworkConfig.AllowPrivateNetwork, request, net.DefaultResolver, nil)
+}
+
+type providerTCPDial func(context.Context, string, string) (net.Conn, error)
+
+func configureProviderDialer(client *fasthttp.Client, allowPrivateNetwork bool, request context.Context, lookup network.IPLookuper, tcp providerTCPDial) *fasthttp.Client {
 
 	if network.IsLiveFasthttpClient(client) {
 		return client
@@ -484,6 +498,9 @@ func ConfigureDialer(client *fasthttp.Client, allowPrivateNetwork bool) *fasthtt
 		Idle:     10 * time.Second,
 		Interval: 5 * time.Second,
 		Count:    3,
+	}
+	if tcp == nil {
+		tcp = (&net.Dialer{Timeout: client.ReadTimeout, KeepAliveConfig: keepAliveCfg}).DialContext
 	}
 
 	client.Dial = func(addr string) (net.Conn, error) {
@@ -515,44 +532,23 @@ func ConfigureDialer(client *fasthttp.Client, allowPrivateNetwork bool) *fasthtt
 				return nil, splitErr
 			}
 
-			resolveCtx := context.Background()
-			if client.ReadTimeout > 0 {
+			base := context.Background()
+			if request != nil {
+				base = request
+			}
+			timeout := client.ReadTimeout
+			if timeout > 0 {
 				var cancel context.CancelFunc
-				resolveCtx, cancel = context.WithTimeout(resolveCtx, client.ReadTimeout)
+				base, cancel = context.WithTimeout(base, timeout)
 				defer cancel()
 			}
-			ips, resolveErr := net.DefaultResolver.LookupIP(resolveCtx, "ip", host)
-			if resolveErr != nil {
-				return nil, resolveErr
+			dial := func(ctx context.Context) (net.Conn, error) {
+				return dialProviderAddress(ctx, request, lookup, tcp, allowPrivateNetwork, host, port)
 			}
-			dialer := &net.Dialer{
-				Timeout:         client.ReadTimeout,
-				KeepAliveConfig: keepAliveCfg,
-			}
-			var lastErr error
-			for _, ip := range ips {
-
-				if ip.IsUnspecified() {
-					return nil, fmt.Errorf("connection to unspecified IP %s is not allowed", ip)
-				}
-				if network.IsLinkLocal(ip) {
-					return nil, fmt.Errorf("connection to link-local IP %s is not allowed", ip)
-				}
-
-				if !allowPrivateNetwork && (ip.IsLoopback() || network.IsPrivateIP(ip)) {
-					return nil, fmt.Errorf("connection to private IP %s is not allowed", ip)
-				}
-				conn, err = dialer.Dial("tcp", net.JoinHostPort(ip.String(), port))
-				if err == nil {
-					break
-				}
-				lastErr = err
-			}
-			if conn == nil {
-				if lastErr != nil {
-					return nil, lastErr
-				}
-				return nil, fmt.Errorf("no usable address resolved for %s", host)
+			if request == nil || bypassed {
+				conn, err = dial(base)
+			} else {
+				conn, err = dialForRequest(base, dial)
 			}
 		}
 		if err != nil {
@@ -566,6 +562,77 @@ func ConfigureDialer(client *fasthttp.Client, allowPrivateNetwork bool) *fasthtt
 	}
 
 	return client
+}
+
+// A provider serving one Run can use the same cancellation and timeout for
+// every lookup, address check, TCP connect and backoff. No state is shared.
+func dialForRequest(ctx context.Context, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
+	abort := AttemptAbortFromContext(ctx)
+	if abort != nil {
+		if abort.Fired() {
+			return nil, ErrStreamFirstTokenTimeout
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-abort.Done():
+				cancel()
+			case <-ctx.Done():
+			case <-abort.Stopped():
+			}
+		}()
+	}
+	return network.DialProvider(ctx, dial)
+}
+
+// The Bifrost context can report parent cancellation synchronously before
+// its watcher has closed Done on a derived timeout context.
+func providerDialStopped(ctx, request context.Context) error {
+	if request != nil {
+		if err := request.Err(); err != nil {
+			return err
+		}
+		if AttemptAbortFromContext(request).Fired() {
+			return ErrStreamFirstTokenTimeout
+		}
+	}
+	return ctx.Err()
+}
+
+func dialProviderAddress(ctx, request context.Context, lookup network.IPLookuper, tcp providerTCPDial, allowPrivate bool, host, port string) (net.Conn, error) {
+	if err := providerDialStopped(ctx, request); err != nil {
+		return nil, err
+	}
+	ips, err := lookup.LookupIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, ip := range ips {
+		if err := providerDialStopped(ctx, request); err != nil {
+			return nil, err
+		}
+		if ip.IsUnspecified() {
+			return nil, fmt.Errorf("connection to unspecified IP %s is not allowed", ip)
+		}
+		if network.IsLinkLocal(ip) {
+			return nil, fmt.Errorf("connection to link-local IP %s is not allowed", ip)
+		}
+		if !allowPrivate && (ip.IsLoopback() || network.IsPrivateIP(ip)) {
+			return nil, fmt.Errorf("connection to private IP %s is not allowed", ip)
+		}
+		conn, dialErr := tcp(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, fmt.Errorf("no usable address resolved for %s", host)
 }
 
 func ConfigureProxy(client *fasthttp.Client, proxyConfig *schemas.ProxyConfig, logger schemas.Logger) *fasthttp.Client {

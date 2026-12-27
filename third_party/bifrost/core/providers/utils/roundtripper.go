@@ -36,6 +36,7 @@ type cancelWatcher struct {
 	stopOnce  sync.Once
 }
 type contextTransport struct{}
+
 type eofReader struct{}
 type contentLengthBody struct {
 	reader io.LimitedReader
@@ -92,6 +93,17 @@ func (t *contextTransport) RoundTrip(hc *fasthttp.HostClient, req *fasthttp.Requ
 	customSkipBody := resp.SkipBody
 
 	cc, err := hc.AcquireConn(0, req.ConnectionClose())
+	// A cancellation can arrive while acquiring a connection. Do not rely on
+	// the asynchronous watcher to win a race with the first write.
+	if ctx.Err() != nil || abort.Fired() {
+		if cc != nil {
+			hc.CloseConn(cc)
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, ErrStreamFirstTokenTimeout
+	}
 	if err != nil {
 		return false, err
 	}

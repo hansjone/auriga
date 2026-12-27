@@ -92,17 +92,37 @@ func (b *Backend) ProviderModels(ctx context.Context, tenant, id string) (api.Re
 }
 
 func fetchProviderModels(ctx context.Context, route Route, allowPrivate bool) (api.RelayProviderModelPage, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	dial := network.SSRFSafeDialContext(3 * time.Second)
 	if allowPrivate {
 		dial = (&net.Dialer{Timeout: 3 * time.Second}).DialContext
 	}
 	transport := &http.Transport{
-		Proxy: nil, DialContext: dial, TLSHandshakeTimeout: 3 * time.Second,
+		Proxy: nil, DialContext: catalogDial(ctx, dial), TLSHandshakeTimeout: 3 * time.Second,
 		MaxResponseHeaderBytes: 32 << 10,
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return readCatalogPages(ctx, route, client)
+}
+
+type catalogDialFunc func(context.Context, string, string) (net.Conn, error)
+
+func catalogDial(request context.Context, dial catalogDialFunc) catalogDialFunc {
+	return func(transport context.Context, protocol, address string) (net.Conn, error) {
+		// The transport can keep a dial alive after its HTTP request has ended.
+		ctx, cancel := context.WithTimeout(request, 3*time.Second)
+		defer cancel()
+		stop := context.AfterFunc(transport, cancel)
+		defer stop()
+		return network.DialProvider(ctx, func(ctx context.Context) (net.Conn, error) {
+			if err := transport.Err(); err != nil {
+				return nil, err
+			}
+			return dial(ctx, protocol, address)
+		})
+	}
 }
 
 func readCatalogPages(ctx context.Context, route Route, client *http.Client) (api.RelayProviderModelPage, error) {
