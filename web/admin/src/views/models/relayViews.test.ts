@@ -984,6 +984,75 @@ it('does not access the ledger or directories without usage permission', async (
   expect(w.find('[role="alert"]').exists()).toBe(true);
   w.unmount();
 });
+it('counts gateway attempts and filters outcomes without charging zero-token failures', async () => {
+  const now = new Date().toISOString();
+  const items = (
+    [
+      'failed',
+      'completed',
+      'failed',
+      'failed',
+      'completed',
+      'cancelled',
+      'unknown',
+    ] as const
+  ).map((outcome, i) => ({
+    requestId: String(i),
+    accountId: p.id,
+    modelId: i < 5 ? 'auriga' : 'other',
+    outcome,
+    usageQuality:
+      outcome === 'unknown' ? ('unknown' as const) : ('confirmed' as const),
+    inputTokens: i === 1 ? 12583 : i === 4 ? 13011 : 0,
+    outputTokens: i === 1 ? 20 : i === 4 ? 9 : 0,
+    costMicros: outcome === 'completed' ? 1 : 0,
+    frozenMicros: outcome === 'unknown' ? 3 : 0,
+    frozenTokens: 0,
+    currency: 'USD',
+    dayPeriodStart: now,
+    monthPeriodStart: now,
+    priceVersion: '1',
+    createdAt: now,
+  }));
+  vi.mocked(aiUsageApi.page).mockResolvedValueOnce({ items });
+  const w = mount(UsageView, { global });
+  await flushPromises();
+  expect(w.text()).toContain('失败和重试');
+  expect(w.text()).toContain('模型池单价');
+  expect(w.get('[data-test="completed"] dd').text()).toBe('2');
+  expect(w.get('[data-test="failed"] dd').text()).toBe('3');
+  expect(w.get('[data-test="cancelled"] dd').text()).toBe('1');
+  expect(w.get('[data-test="outcome-unknown"] dd').text()).toBe('1');
+  await w.get('[name="usageModel"]').setValue('auriga');
+  const summary = () => w.get('.usage-summary').text();
+  expect(summary()).toContain('请求数5');
+  expect(summary()).toContain('0.000002');
+  expect(w.get('[data-test="input-total"]').text()).toBe('25594');
+  expect(w.get('[data-test="output-total"]').text()).toBe('29');
+  expect(w.find('[data-test="cancelled"]').exists()).toBe(false);
+  await w.get('[name="usageOutcome"]').setValue('failed');
+  expect(summary()).toContain('请求数3');
+  expect(w.get('[data-test="completed"] dd').text()).toBe('0');
+  expect(w.get('[data-test="input-total"]').text()).toBe('0');
+  expect(w.get('[data-test="output-total"]').text()).toBe('0');
+  expect(summary()).not.toContain('0.000002');
+  expect(w.get('details').text()).toContain('3');
+  expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('3');
+  await w.get('[name="usageOutcome"]').setValue('cancelled');
+  expect(w.find('.usage-summary').exists()).toBe(false);
+  expect(w.find('table').exists()).toBe(false);
+  expect(w.text()).toContain('没有符合条件的记录');
+  await w.get('[name="usageModel"]').setValue('');
+  expect(summary()).toContain('请求数1');
+  expect(w.get('[data-test="cancelled"] dd').text()).toBe('1');
+  await w.get('[name="usageOutcome"]').setValue('unknown');
+  expect(summary()).toContain('0.000003');
+  expect(w.get('[data-test="input-total"]').text()).toContain('未知');
+  await w.get('[name="usageOutcome"]').setValue('');
+  expect(summary()).toContain('请求数7');
+  expect(aiUsageApi.page).toHaveBeenCalledTimes(1);
+  w.unmount();
+});
 it('separates tenant window totals from page counts and filters by public model', async () => {
   const now = new Date().toISOString();
   const items = Array.from({ length: 51 }, (_, i) => ({
@@ -1013,6 +1082,13 @@ it('separates tenant window totals from page counts and filters by public model'
   expect(w.get('.usage-summary').text()).toContain('0.000050');
   expect(w.get('[data-test="output-total"]').text()).toContain('未知');
   expect(w.get('details').text()).toContain('51');
+  const next = w.findAll('button').find((b) => b.text() === '下一页');
+  expect(next).toBeDefined();
+  await next!.trigger('click');
+  expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('1 条');
+  await w.get('[name="usageOutcome"]').setValue('completed');
+  expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('50 条');
+  expect(w.get('[data-test="completed"] dd').text()).toBe('51');
   await w.get('[name="usageModel"]').setValue('custom');
   expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('1');
   expect(w.get('.usage-summary').text()).not.toContain('0.000050');

@@ -17,9 +17,21 @@ const summary = computed(() => summarizeUsage(props.rows));
       <dt>{{ t('requests') }}</dt>
       <dd>{{ summary.requests }}</dd>
     </div>
+    <div data-test="completed">
+      <dt>{{ t('completed') }}</dt>
+      <dd>{{ summary.completed }}</dd>
+    </div>
     <div data-test="failed">
       <dt>{{ t('failed') }}</dt>
       <dd>{{ summary.failed }}</dd>
+    </div>
+    <div v-if="summary.cancelled" data-test="cancelled">
+      <dt>{{ t('cancelled') }}</dt>
+      <dd>{{ summary.cancelled }}</dd>
+    </div>
+    <div v-if="summary.unknownOutcome" data-test="outcome-unknown">
+      <dt>{{ t('unknownOutcome') }}</dt>
+      <dd>{{ summary.unknownOutcome }}</dd>
     </div>
     <div>
       <dt>{{ t('unknownCount') }}</dt>

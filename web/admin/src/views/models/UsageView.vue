@@ -33,6 +33,7 @@ const tenant = computed(() => target.value === TENANT);
 const period = ref(7),
   page = ref(0),
   model = ref(''),
+  outcome = ref<Usage['outcome'] | ''>(''),
   since = ref(0),
   complete = ref(true);
 const history = ref<(string | undefined)[]>([undefined]);
@@ -66,9 +67,11 @@ const models = computed(() =>
   [...new Set(rows.value.map((r) => r.modelId))].sort(),
 );
 const filtered = computed(() =>
-  model.value
-    ? rows.value.filter((r) => r.modelId === model.value)
-    : rows.value,
+  rows.value.filter(
+    (r) =>
+      (!model.value || r.modelId === model.value) &&
+      (!outcome.value || r.outcome === outcome.value),
+  ),
 );
 const visibleRows = computed(() =>
   period.value
@@ -84,7 +87,7 @@ const subjects = computed(
 function subject(id: string) {
   return subjects.value.get(id) ?? members.memberName(id);
 }
-watch(model, () => {
+watch([model, outcome], () => {
   page.value = 0;
 });
 let generation = 0,
@@ -93,6 +96,7 @@ let generation = 0,
 function reset() {
   generation++;
   model.value = '';
+  outcome.value = '';
   page.value = 0;
   history.value = [undefined];
   controller?.abort();
@@ -187,6 +191,7 @@ async function query(index = 0) {
   retryPage = index;
   if (!index) history.value = [undefined];
   model.value = '';
+  outcome.value = '';
   const version = ++generation;
   controller?.abort();
   controller = new globalThis.AbortController();
@@ -356,15 +361,29 @@ async function verifyAndQuery() {
             }}
           </h2>
           <p v-if="!complete" role="alert">{{ t('ledger.incomplete') }}</p>
-          <label v-if="models.length" class="org-filter"
-            >{{ t('ledger.model') }}
-            <select v-model="model" name="usageModel">
-              <option value="">{{ t('ledger.all') }}</option>
-              <option v-for="name in models" :key="name" :value="name">
-                {{ name }}
-              </option>
-            </select>
-          </label>
+          <div v-if="rows.length" class="usage-query">
+            <label class="org-filter"
+              >{{ t('ledger.model') }}
+              <select v-model="model" name="usageModel">
+                <option value="">{{ t('ledger.all') }}</option>
+                <option v-for="name in models" :key="name" :value="name">
+                  {{ name }}
+                </option>
+              </select>
+            </label>
+            <label class="org-filter"
+              >{{ t('ledger.outcome') }}
+              <select v-model="outcome" name="usageOutcome">
+                <option value="">{{ t('ledger.all') }}</option>
+                <option value="completed">{{ t('ledger.completed') }}</option>
+                <option value="failed">{{ t('ledger.failedState') }}</option>
+                <option value="cancelled">{{ t('ledger.cancelled') }}</option>
+                <option value="unknown">
+                  {{ t('ledger.unknownOutcome') }}
+                </option>
+              </select>
+            </label>
+          </div>
           <UsageSummary v-if="filtered.length" :rows="filtered" />
           <details v-if="complete && filtered.length">
             <summary>{{ t('ledger.daily') }}</summary>
@@ -396,7 +415,11 @@ async function verifyAndQuery() {
           v-if="!rows.length && (!period || complete)"
           :message="t('empty')"
         />
-        <template v-if="rows.length">
+        <AdminEmptyState
+          v-if="period && rows.length && !filtered.length"
+          :message="t('ledger.empty')"
+        />
+        <template v-if="visibleRows.length">
           <UsageSummary v-if="!period" :rows="rows" />
           <UsageRecords :rows="visibleRows" :member-name="subject" />
         </template>

@@ -220,9 +220,31 @@ type ProviderFailure struct {
 }
 
 func (e *ProviderFailure) Error() string { return e.Code }
+
+// A relay 502 can also be a connection failure before any provider response.
+// Never use error strings, request fields, or internal SDK codes as upstream status.
+func unavailableDiagnostic(f *schemas.BifrostError) []slog.Attr {
+	stage := "other"
+	var dns *net.DNSError
+	var op *net.OpError
+	switch {
+	case f == nil:
+	case f.Error != nil && errors.As(f.Error.Error, &dns):
+		stage = "dns"
+	case f.Error != nil && errors.As(f.Error.Error, &op) && op.Op == "dial":
+		stage = "dial"
+	case !f.IsBifrostError && f.StatusCode != nil && *f.StatusCode >= 500 && *f.StatusCode <= 599:
+		return []slog.Attr{slog.String("failure_stage", "provider_http"), slog.Int("upstream_status", *f.StatusCode)}
+	}
+	return []slog.Attr{slog.String("failure_stage", stage)}
+}
+
 func loggedProviderFailure(ctx context.Context, failure *schemas.BifrostError) *ProviderFailure {
 	err := providerFailure(failure)
 	attrs := []slog.Attr{slog.Int("status", err.Status), slog.String("code", err.Code), slog.String("reason", err.Reason), slog.String("parameter", err.Parameter)}
+	if err.Status == 502 {
+		attrs = append(attrs, unavailableDiagnostic(failure)...)
+	}
 	if shape, ok := ctx.Value(compatibleChatDiagnosticKey{}).(compatibleChatDiagnostic); ok && err.Status == 400 && err.Code == "provider_rejected_request" {
 		attrs = append(attrs,
 			// The standalone relay binary uses the standard slog handler.

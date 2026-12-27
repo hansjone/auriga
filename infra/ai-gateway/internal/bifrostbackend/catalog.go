@@ -92,9 +92,6 @@ func (b *Backend) ProviderModels(ctx context.Context, tenant, id string) (api.Re
 }
 
 func fetchProviderModels(ctx context.Context, route Route, allowPrivate bool) (api.RelayProviderModelPage, error) {
-	out := api.RelayProviderModelPage{Items: []api.RelayProviderModel{}}
-	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
-	defer cancel()
 	dial := network.SSRFSafeDialContext(3 * time.Second)
 	if allowPrivate {
 		dial = (&net.Dialer{Timeout: 3 * time.Second}).DialContext
@@ -105,6 +102,13 @@ func fetchProviderModels(ctx context.Context, route Route, allowPrivate bool) (a
 	}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return readCatalogPages(ctx, route, client)
+}
+
+func readCatalogPages(ctx context.Context, route Route, client *http.Client) (api.RelayProviderModelPage, error) {
+	out := api.RelayProviderModelPage{Items: []api.RelayProviderModel{}}
+	ctx, cancel := context.WithTimeout(ctx, catalogTimeout)
+	defer cancel()
 	seen := map[string]int{}
 	pageToken := ""
 	for page := 0; page < 5; page++ {
