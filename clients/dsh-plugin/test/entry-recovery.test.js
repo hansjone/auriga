@@ -121,19 +121,50 @@ async function fixture(t, http = async () => lost(), options = {}) {
       },
     },
   );
-  const plugin = module.factory((name) =>
-    name === 'react' ? { createElement() {} } : {},
-  );
+  const React = {
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children };
+    },
+    useReducer() {
+      return [
+        0,
+        () => {
+          renders++;
+        },
+      ];
+    },
+    useEffect(fn) {
+      unmount ??= fn();
+    },
+  };
+  const overlays = new Map();
+  let renders = 0,
+    unmount;
+  const plugin = module.factory((name) => (name === 'react' ? React : {}));
   const scopeCleanups = [];
   const ctx = {
     connection: options.noCapability ? {} : (options.connection ?? connection),
     locale: {
-      register() {},
-      bind: () => (s) => s,
-      getLocale: () => ({ active: 'en' }),
+      register(_ns, messages) {
+        this.dict = messages;
+      },
+      bind() {
+        return (s) =>
+          this.dict?.[options.locale === 'zh-CN' ? 'zh' : 'en']?.[s] ?? s;
+      },
+      getLocale: () => ({ active: options.locale ?? 'en' }),
     },
     theme: { getTheme: () => ({}) },
-    slots: { inject() {} },
+    slots: {
+      inject(name, install) {
+        if (name !== 'shell.overlay' || options.noOverlay) return;
+        return install();
+      },
+      register(props, component) {
+        overlays.set(props.id, component);
+        return () => overlays.delete(props.id);
+      },
+    },
     on: () => () => {},
     effect(fn) {
       scopeCleanups.push(fn());
@@ -172,6 +203,13 @@ async function fixture(t, http = async () => lost(), options = {}) {
     await settle();
   }
   return {
+    overlay: () =>
+      overlays.has('auriga-entry-help')
+        ? overlays.get('auriga-entry-help')()
+        : undefined,
+    hasLogin: () => overlays.has('auriga-platform-login'),
+    renders: () => renders,
+    unmount: () => unmount?.(),
     calls,
     logs,
     consoleEntries,
@@ -210,6 +248,285 @@ async function fixture(t, http = async () => lost(), options = {}) {
     },
   };
 }
+
+const managedBase =
+  'https://workspace.example/i/ffffa701-0000-7000-8000-000000000001/';
+const managedSubdomain =
+  'https://ffffa701-0000-7000-8000-000000000001.example/';
+const offlineReply = async () => new Response(null, { status: 502 });
+test('a managed workspace offers manual recovery at the sixth failed read and never replays or polls on dismissal', async (t) => {
+  const f = await fixture(t, offlineReply, {
+    url: managedBase,
+    locale: 'zh-CN',
+    retryTimerLags: [3000, 3000, 3000, 2000, 3000],
+  });
+  assert.ok(f.hasLogin());
+  assert.equal(f.overlay(), null);
+  f.lose();
+  await settle();
+  await f.advance(47999);
+  assert.equal(f.calls.length, 5);
+  assert.equal(f.overlay(), null);
+  await f.advance(1);
+  assert.deepEqual(
+    f.calls.map((c) => c.at),
+    [0, 5000, 10000, 23000, 35000, 48000],
+  );
+  assert.ok(
+    f.calls.every(
+      (c) =>
+        c.init.method === 'GET' && c.url === managedBase + '_auriga/health',
+    ),
+  );
+  const view = f.overlay();
+  assert.equal(view.type, 'aside');
+  assert.equal(view.children[0].props.role, 'status');
+  const copy = JSON.stringify(view);
+  for (const word of ['未发送的草稿', '进入工作台', '打开管理界面'])
+    assert.ok(copy.includes(word));
+  assert.doesNotMatch(copy, /https?:|ffffa701|\b502\b|href|邀请码/);
+  assert.ok(f.renders() > 1);
+  const dismiss = view.children[1];
+  assert.equal(dismiss.props.type, 'button');
+  dismiss.props.onClick();
+  assert.equal(f.overlay(), null);
+  f.event('online');
+  f.event('focus');
+  f.hidden(true);
+  f.hidden(false);
+  await f.advance(120000);
+  assert.equal(f.overlay(), null);
+  assert.equal(f.calls.length, 6);
+  assert.equal(f.storage.size, 0);
+  assert.deepEqual(f.navigations, []);
+  f.connect();
+  f.lose();
+  await settle();
+  await f.advance(34000);
+  assert.ok(f.overlay());
+  f.connect();
+  assert.equal(f.overlay(), null);
+  f.unmount();
+  const before = f.renders();
+  f.lose();
+  await settle();
+  await f.advance(34000);
+  assert.equal(f.renders(), before);
+  f.dispose();
+  assert.equal(f.overlay(), undefined);
+});
+test('a hidden loss uses the same deadline and shows English guidance on return without starting a new probe', async (t) => {
+  const f = await fixture(t, offlineReply, { url: managedSubdomain });
+  f.hidden(true);
+  f.lose();
+  await f.advance(75000);
+  assert.equal(f.overlay(), null);
+  f.hidden(false);
+  assert.match(JSON.stringify(f.overlay()), /copy unsent drafts/);
+  assert.equal(f.calls.length, 0);
+  assert.deepEqual(f.navigations, []);
+  f.connect();
+  assert.equal(f.overlay(), null);
+});
+test('cancelling the final started probe cannot hide the stop on visibility return', async (t) => {
+  let count = 0;
+  const f = await fixture(
+    t,
+    async (_url, init) => {
+      if (++count < 6) return offlineReply();
+      return new Promise((_, reject) =>
+        init.signal.addEventListener('abort', () =>
+          reject(new Error('cancelled')),
+        ),
+      );
+    },
+    { url: managedBase },
+  );
+  f.lose();
+  await settle();
+  await f.advance(34000);
+  assert.equal(count, 6);
+  assert.equal(f.overlay(), null);
+  f.hidden(true);
+  await settle();
+  f.hidden(false);
+  await settle();
+  assert.ok(f.overlay());
+  assert.equal(count, 6);
+  assert.deepEqual(f.navigations, []);
+});
+test('only the last available local read timeout shows entry guidance', async (t) => {
+  for (const [attempt, stopAt] of [
+    [3, 10000],
+    [5, 30000],
+    [6, 40000],
+  ])
+    await t.test('timeout on read ' + attempt, async (t) => {
+      const f = await fixture(
+        t,
+        async () =>
+          f.calls.length === attempt ? new Promise(() => {}) : offlineReply(),
+        { url: managedBase },
+      );
+      f.lose();
+      await settle();
+      await f.advance(stopAt - 1);
+      assert.equal(f.calls.length, attempt);
+      assert.equal(f.overlay(), null);
+      await f.advance(1);
+      assert.equal(f.calls.at(-1).init.signal.aborted, true);
+      assert.equal(Boolean(f.overlay()), attempt !== 5);
+      assert.equal(
+        f.logs.at(-1).reason,
+        attempt === 5 ? 'non_entry_reply' : 'attempt_limit',
+      );
+      f.event('online');
+      await f.advance(61000);
+      assert.equal(f.calls.length, attempt);
+      assert.equal(f.timers.size, 0);
+      assert.deepEqual(f.navigations, []);
+      f.connect();
+      assert.equal(f.overlay(), null);
+    });
+});
+
+test('the last response arriving at its read deadline cannot re-enter even before the timer callback', async (t) => {
+  let finish;
+  const f = await fixture(
+    t,
+    async () =>
+      f.calls.length === 6
+        ? new Promise((resolve) => {
+            finish = resolve;
+          })
+        : offlineReply(),
+    { url: managedBase },
+  );
+  f.lose();
+  await settle();
+  await f.advance(34000);
+  assert.equal(f.calls.length, 6);
+  f.jump(6000);
+  finish(lost());
+  await settle();
+  assert.ok(f.overlay());
+  assert.deepEqual(f.navigations, []);
+  assert.equal(f.timers.size, 0);
+});
+
+test('returning while waiting for the last read retains the original cycle deadline', async (t) => {
+  const f = await fixture(
+    t,
+    async () => {
+      await new Promise((resolve) => f.schedule(resolve, 5500));
+      return offlineReply();
+    },
+    { url: managedBase },
+  );
+  f.lose();
+  await settle();
+  await f.advance(52000);
+  assert.deepEqual(
+    f.calls.map((c) => c.at),
+    [0, 7500, 15000, 30500, 46000],
+  );
+  f.hidden(true);
+  await f.advance(1000);
+  f.hidden(false);
+  await f.advance(6999);
+  assert.equal(f.overlay(), null);
+  await f.advance(1);
+  assert.ok(f.overlay());
+  assert.equal(f.logs.at(-1).reason, 'deadline');
+  assert.equal(f.timers.size, 0);
+  await f.advance(2000);
+  assert.equal(f.calls.length, 5);
+  assert.deepEqual(f.navigations, []);
+});
+
+test('an interrupted final read stays quiet after connection or a non-timeout abort', async (t) => {
+  for (const connected of [false, true]) {
+    let rejectRead;
+    const f = await fixture(
+      t,
+      async () =>
+        f.calls.length === 6
+          ? new Promise((_, reject) => {
+              rejectRead = reject;
+            })
+          : offlineReply(),
+      { url: managedBase },
+    );
+    f.lose();
+    await settle();
+    await f.advance(34000);
+    if (connected) f.connect();
+    rejectRead(new globalThis.DOMException('abort', 'AbortError'));
+    await settle();
+    await f.advance(70000);
+    assert.equal(f.overlay(), null);
+    assert.deepEqual(f.navigations, []);
+    assert.equal(f.calls.length, 6);
+  }
+});
+
+test('an exact cloud expiration still navigates once on the last read without guidance', async (t) => {
+  for (const status of [401, 403, 404]) {
+    const f = await fixture(
+      t,
+      async () =>
+        f.calls.length === 6
+          ? new Response(null, {
+              status,
+              headers: {
+                'X-Auriga-Instance-Entry': 'cloud-expired',
+                'Content-Type': 'application/problem+json',
+              },
+            })
+          : offlineReply(),
+      { url: managedBase },
+    );
+    f.lose();
+    await settle();
+    await f.advance(70000);
+    f.event('focus');
+    assert.deepEqual(f.navigations, [managedBase]);
+    assert.equal(f.calls.length, 6);
+    assert.equal(f.overlay(), null);
+  }
+});
+
+test('entry help never overrides exact entry navigation, normal replies or an unmarked rejection', async (t) => {
+  for (const status of [200, 403, 401, 'marked']) {
+    const f = await fixture(
+      t,
+      async () =>
+        status === 'marked' ? lost() : new Response(null, { status }),
+      { url: managedBase },
+    );
+    f.lose();
+    await settle();
+    await f.advance(65000);
+    assert.equal(f.overlay(), null);
+    assert.deepEqual(f.navigations, status === 'marked' ? [managedBase] : []);
+    assert.equal(f.calls.length, 1);
+  }
+});
+test('ordinary roots, non-cloud instance pages and hosts without overlays keep the existing bounded behavior', async (t) => {
+  for (const options of [
+    { url: 'https://example.test/' },
+    { url: 'https://example.test/i/00000000-0000-7000-8000-000000000001/' },
+    { url: managedBase, noOverlay: true },
+  ]) {
+    const f = await fixture(t, offlineReply, options);
+    f.lose();
+    await settle();
+    await f.advance(61000);
+    assert.equal(f.calls.length, 6);
+    assert.equal(f.overlay(), undefined);
+    assert.deepEqual(f.navigations, []);
+  }
+});
 
 test('exact entry gate loss re-enters the same instance once through document navigation', async (t) => {
   const f = await fixture(t);
@@ -976,6 +1293,8 @@ test(
       readyAt = 11846,
       unavailableStatus = 503,
       until = 25000,
+      exhausts = false,
+      caseName = `loss ${lossAt}, lag ${latencies}`,
       expectedProbes,
     } of [
       { lossAt: 0 },
@@ -994,8 +1313,19 @@ test(
         until: 60000,
         expectedProbes: [0, 2158, 7203, 20249, 33279, 46309],
       },
+      {
+        // Reproduce both managed workspaces during a longer edge change.
+        lossAt: 0,
+        retryTimerLags: [3000, 3000, 3000, 2000, 3000],
+        readyAt: 120000,
+        unavailableStatus: 502,
+        until: 90000,
+        expectedProbes: [0, 5000, 10000, 23000, 35000, 48000],
+        exhausts: true,
+        caseName: 'long outage leaves manual guidance',
+      },
     ])
-      await t.test(`loss ${lossAt}, lag ${latencies}`, async (t) => {
+      await t.test(caseName, async (t) => {
         let f, nativeModule;
         const random = Object.create(Math);
         random.random = () => 0.5;
@@ -1042,7 +1372,11 @@ test(
               ? new Response('', { status: unavailableStatus })
               : lost();
           },
-          { connection, retryTimerLags },
+          {
+            connection,
+            retryTimerLags,
+            ...(exhausts && { url: managedBase }),
+          },
         );
         let drop;
         const attempts = [],
@@ -1096,7 +1430,19 @@ test(
             navigations: f.navigations.length,
           }),
         );
-        assert.deepEqual(f.navigations, [base]);
+        if (exhausts) {
+          assert.deepEqual(f.navigations, []);
+          assert.match(JSON.stringify(f.overlay()), /copy unsent drafts/);
+          assert.equal(
+            f.logs.filter(
+              (row) =>
+                row.event === 'cycle_stopped' && row.reason === 'attempt_limit',
+            ).length,
+            1,
+          );
+        } else {
+          assert.deepEqual(f.navigations, [base]);
+        }
         if (expectedProbes)
           assert.deepEqual(
             f.calls.map((call) => call.at),

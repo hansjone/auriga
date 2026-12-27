@@ -236,10 +236,17 @@ bound for the availability phase. A stable LAN MAC alone did not remove that
 delay. This does not promise recovery beyond sixty seconds or allow unlimited
 polling; NAS shutdown timing, DNS, router settings and identity checks are unchanged.
 
-A later successful generation permits recovery from a future outage. After the
-bounded check, use a normal page refresh or the portal entry if recovery did not
-finish. A tab marker prevents automatic re-entry loops; the recovery page retains
-a manual portal link. API calls, writes and WebSocket failures keep their existing
+A later successful generation permits recovery from a future outage. If the
+check runs out of reads or reaches its deadline while reconnecting, the managed
+cloud plugin shows a dismissible notice in the public `shell.overlay` slot.
+A local read timeout on the last available attempt counts as exhaustion.
+Returning from a hidden tab keeps the original deadline, including while the
+next read is still waiting. Neither case adds a read or navigates the tab.
+Copy unsent drafts before reopening. Members use the portal workspace button
+and maintainers use the admin console. Keep the old tab until the new one
+connects. Dismissing the notice does not start a new check. Reconnection clears
+it. It never reads the draft or controls the native transport. A tab marker
+prevents automatic re-entry loops. The recovery page retains a manual portal link. API calls, writes and WebSocket failures keep their existing
 error responses. Missing public Connection capabilities disable this feature with
 a diagnostic instead of patching DSH. Browser diagnostics tagged
 `auriga.entry_recovery` use one string containing the tag and JSON, readable by
