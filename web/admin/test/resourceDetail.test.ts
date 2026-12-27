@@ -1,6 +1,15 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createMemoryHistory, createRouter } from 'vue-router';
+import {
+  createMemoryHistory,
+  createRouter,
+  type RouteComponent,
+} from 'vue-router';
+import {
+  bindPageRecovery,
+  page,
+  unavailablePage,
+} from '../src/admin/pageRecovery';
 import { bindStepUp } from '../src/admin/stepUp';
 import { ApiError, createAurigaI18n } from '@auriga/shared';
 import { apiClient } from '../src/api';
@@ -97,6 +106,7 @@ async function setup(
   versions = [version],
   resource = pack,
   extra: string[] = [],
+  catalog?: () => Promise<RouteComponent>,
 ) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id: 'reviewer' },
@@ -118,7 +128,10 @@ async function setup(
         component: ResourceDetailView,
         props: true,
       },
-      { path: '/resources/skills', component: { template: '<div />' } },
+      {
+        path: '/resources/skills',
+        component: catalog ?? { template: '<div />' },
+      },
       { path: '/resources/plugins', component: { template: '<div />' } },
     ],
   });
@@ -128,7 +141,7 @@ async function setup(
     props: { kind: resource.kind, packageId: resource.id },
     global: {
       plugins: [router, createAurigaI18n('zh-CN')],
-      stubs: { RouterLink: true },
+      stubs: catalog ? {} : { RouterLink: true },
     },
   });
   views.push(view);
@@ -415,6 +428,97 @@ const entry = '[data-testid="detail-purge-package"]';
 const confirmPurge = '[data-testid="purge-confirm"]';
 const input = 'input[data-testid="purge-name"]';
 const refresh = '[data-testid="purge-refresh"]';
+it.each([false, true])(
+  'does not retry a completed deletion when the catalog cannot load (publisher %s)',
+  async (publisher) => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [] });
+    const catalog = vi
+      .fn<() => Promise<RouteComponent>>()
+      .mockRejectedValueOnce(new Error('catalog load failed'))
+      .mockResolvedValue({ template: '<div>目录</div>' });
+    const view = await setup(
+      publisher,
+      [version],
+      {
+        ...pack,
+        archived: false,
+        enabled: false,
+        defaultVersionId: null,
+        ownerId: 'reviewer',
+      },
+      ['resource.packages.upload'],
+      page(catalog),
+    );
+    const router = view.vm.$router;
+    bindPageRecovery(router);
+    const onError = vi.fn();
+    router.onError(onError);
+
+    const remove = vi.spyOn(api, 'deletePackage').mockResolvedValue(undefined);
+    const purge = vi
+      .spyOn(api, 'purge')
+      .mockResolvedValue({ packageId: pack.id, pendingFiles: 0 });
+    if (publisher) {
+      vi.spyOn(api, 'purgePreview').mockResolvedValue(snapshot);
+      await view.get(entry).trigger('click');
+      await flushPromises();
+      await view.get(input).setValue(pack.name);
+      await view.get(confirmPurge).trigger('click');
+    } else {
+      await view.get('[data-testid="detail-delete-package"]').trigger('click');
+      await flushPromises();
+      await view.get('[data-testid="delete-pkg-confirm"]').trigger('click');
+    }
+    await flushPromises();
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(router.currentRoute.value.path).toBe(
+      '/resources/skills/packages/p1',
+    );
+    expect(view.text()).toContain('资源包已永久删除');
+    expect(view.find('[role=alert]').exists()).toBe(false);
+    expect(view.find(entry).exists()).toBe(false);
+    expect(view.find('[data-testid="detail-delete-package"]').exists()).toBe(
+      false,
+    );
+    expect(view.find('[data-testid="detail-edit-package"]').exists()).toBe(
+      false,
+    );
+    expect(unavailablePage.value).toBe('/resources/skills');
+    const link = view.get('a[href="/resources/skills"]');
+    await link.trigger('click');
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe('/resources/skills');
+    expect(catalog).toHaveBeenCalledTimes(2);
+    expect(unavailablePage.value).toBe('');
+    expect(remove).toHaveBeenCalledTimes(publisher ? 0 : 1);
+    expect(purge).toHaveBeenCalledTimes(publisher ? 1 : 0);
+  },
+);
+
+it('keeps the draft available when the delete request itself fails', async () => {
+  const view = await setup(
+    false,
+    [version],
+    {
+      ...pack,
+      ownerId: 'reviewer',
+      archived: false,
+      enabled: false,
+      defaultVersionId: null,
+    },
+    ['resource.packages.upload'],
+  );
+  vi.spyOn(api, 'deletePackage').mockRejectedValue(new Error('not removed'));
+  await view.get('[data-testid="detail-delete-package"]').trigger('click');
+  await flushPromises();
+  await view.get('[data-testid="delete-pkg-confirm"]').trigger('click');
+  await flushPromises();
+  expect(view.text()).not.toContain('资源包已永久删除');
+  expect(view.find('[role=alert]').exists()).toBe(true);
+  expect(view.find('[data-testid="detail-delete-package"]').exists()).toBe(
+    true,
+  );
+});
 
 it('submits a single archived Skill purge after exact-name confirmation', async () => {
   vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [] });

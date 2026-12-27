@@ -1,7 +1,22 @@
 import { shallowRef } from 'vue';
-import type { RouteLocationNormalized, Router } from 'vue-router';
+import {
+  isNavigationFailure,
+  NavigationFailureType,
+  type RouteLocationNormalized,
+  type Router,
+} from 'vue-router';
 
 class PageUnavailable extends Error {}
+
+// Router.onError handles failed page imports. A navigation launched by an
+// action must not turn that handled failure into an unhandled rejection.
+export async function navigatePage(navigation: Promise<unknown>) {
+  try {
+    await navigation;
+  } catch (error) {
+    if (!(error instanceof PageUnavailable)) throw error;
+  }
+}
 
 // A failed import must reject the navigation. Replacing the component with an
 // error page would destroy the previous page and cache the failure in Vue Router.
@@ -34,6 +49,13 @@ export function bindPageRecovery(router: Router) {
     }, 350);
   });
   router.afterEach((to, _from, failure) => {
+    if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+      // Selecting the current route supersedes a pending import but skips beforeEach.
+      latest = undefined;
+      stopLoading();
+      unavailablePage.value = '';
+      return;
+    }
     if (latest !== to) return;
     stopLoading();
     if (!failure) unavailablePage.value = '';

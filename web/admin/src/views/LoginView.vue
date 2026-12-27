@@ -13,6 +13,7 @@ import {
   mapProblemMessage,
 } from '@auriga/shared';
 import { iamApi } from '../api';
+import { navigatePage } from '../admin/pageRecovery';
 import { resumeLoginCallback } from '../../../shared/src/login-callback';
 import { preferredLoginProvider } from '../../../shared/src/login-preference';
 import { createUacLoginView } from '../../../shared/src/native-login/uac';
@@ -131,7 +132,7 @@ async function selectProvider(provider: LoginProvider) {
           if (version !== generation) return;
           if (result.state === 'authenticated') {
             void stopUac();
-            void router.replace(returnTo());
+            void navigatePage(router.replace(returnTo()));
           } else if (result.state === 'additional_step_required') {
             void iamApi
               .getLoginTransaction(result.transactionId)
@@ -183,7 +184,7 @@ async function onRetry() {
 }
 
 function onComplete(redirectTo: string) {
-  void router.replace(redirectTo || '/overview');
+  void navigatePage(router.replace(redirectTo || '/overview'));
 }
 
 const step = (): ClientStep | null =>

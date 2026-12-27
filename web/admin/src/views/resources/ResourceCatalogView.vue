@@ -62,6 +62,7 @@ import {
   ElDropdownItem,
 } from 'element-plus';
 import { useRouter } from 'vue-router';
+import { navigatePage } from '../../admin/pageRecovery';
 import '../../admin/resources.css';
 import '../../admin/org-module.css';
 import '../../admin/resource-module.css';
@@ -294,13 +295,15 @@ function goReviewWorkbench(r: CatalogReview) {
   if (locked.value) return;
   const base =
     kind.value === 'skill' ? '/resources/skills' : '/resources/plugins';
-  void router.push({
-    path: `${base}/reviews/${encodeURIComponent(r.reviewId)}`,
-    query: {
-      cursor: cursor.value || undefined,
-      page: String(pageIndex.value),
-    },
-  });
+  void navigatePage(
+    router.push({
+      path: `${base}/reviews/${encodeURIComponent(r.reviewId)}`,
+      query: {
+        cursor: cursor.value || undefined,
+        page: String(pageIndex.value),
+      },
+    }),
+  );
 }
 function openDecisionDialog(
   kind:
@@ -372,8 +375,10 @@ function packageDetailPath(packageId: string, versionId?: string) {
 }
 function goPackageDetail(p: CatalogPackage) {
   if (locked.value) return;
-  void router.push(
-    packageDetailPath(p.id, p.latestVersion?.versionId ?? undefined),
+  void navigatePage(
+    router.push(
+      packageDetailPath(p.id, p.latestVersion?.versionId ?? undefined),
+    ),
   );
 }
 function formatTime(iso?: string) {

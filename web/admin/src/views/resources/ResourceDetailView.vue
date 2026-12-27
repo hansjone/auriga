@@ -42,6 +42,7 @@ import {
   effectiveReviewQuorum,
 } from '../../admin/resourceCatalogPolicy';
 import { catalogMessages } from '../../admin/resourceCatalogMessages';
+import { navigatePage } from '../../admin/pageRecovery';
 import { resourceOperationError } from '../../admin/resourceOperationError';
 import ResourcePermissionView from '../../admin/ui/ResourcePermissionView.vue';
 import AdminStatus from '../../admin/ui/AdminStatus.vue';
@@ -126,6 +127,7 @@ const editEnabled = ref(false);
 const editDefaultVersionId = ref<string>('');
 
 const deletePkgOpen = ref(false);
+const removed = ref(false);
 const archivePkgOpen = ref(false);
 const archiveReason = ref('');
 const archiveCascade = ref(true);
@@ -590,6 +592,20 @@ async function setAsDefaultVersion(v: CatalogVersion) {
   });
 }
 
+function packageRemoved() {
+  if (!alive || removed.value) return;
+  // The write has finished. Even a failed or cancelled route change must
+  // leave only a link to the catalog, never a retry of the write.
+  removed.value = true;
+  deletePkgOpen.value = false;
+  ++loadEpoch;
+  ++versionEpoch;
+  ++previewEpoch;
+  pack.value = undefined;
+  selected.value = undefined;
+  void navigatePage(router.replace(catalogPath.value));
+}
+
 async function confirmDeletePackage() {
   const p = pack.value;
   const etag = p ? catalogRevisionEtag(p.revision) : null;
@@ -598,9 +614,7 @@ async function confirmDeletePackage() {
   await runLifecycle(async () => {
     if (!canDeletePackage.value || pack.value?.id !== p.id) return;
     await api.deletePackage(p.id, etag, key);
-    if (!alive) return;
-    deletePkgOpen.value = false;
-    await router.push(catalogPath.value);
+    if (props.packageId === p.id && props.kind === p.kind) packageRemoved();
   });
 }
 
@@ -917,6 +931,7 @@ function dshRange(v: CatalogVersion) {
 watch(
   () => [props.packageId, props.kind] as const,
   async () => {
+    removed.value = false;
     deletePkgOpen.value = false;
     selected.value = undefined;
     versions.value = [];
@@ -945,7 +960,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="resource-detail-page org-module">
+  <section v-if="removed" class="resource-detail-page org-module">
+    <p role="status">{{ t('packageDeleted') }}</p>
+    <RouterLink class="resource-detail-page__back" :to="catalogPath">
+      ← {{ t('backToCatalog') }}
+    </RouterLink>
+  </section>
+  <section v-else class="resource-detail-page org-module">
     <div class="resource-detail-page__crumb">
       <RouterLink class="resource-detail-page__back" :to="catalogPath">
         ← {{ t('backToCatalog') }}
@@ -998,7 +1019,7 @@ onBeforeUnmount(() => {
               :key="packageId"
               :pack="pack"
               :disabled="cleanup.locked"
-              @deleted="router.replace(catalogPath)"
+              @deleted="packageRemoved"
             />
             <ElButton
               v-else-if="canDeletePackage"
@@ -1139,7 +1160,7 @@ onBeforeUnmount(() => {
               :key="packageId"
               :pack="pack"
               :disabled="cleanup.locked"
-              @deleted="router.replace(catalogPath)"
+              @deleted="packageRemoved"
             />
             <ElButton
               v-else-if="canDeletePackage"

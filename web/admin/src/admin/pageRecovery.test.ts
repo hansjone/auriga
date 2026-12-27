@@ -6,6 +6,7 @@ import { createAurigaI18n } from '@auriga/shared';
 import App from '../App.vue';
 import {
   bindPageRecovery,
+  navigatePage,
   pageLoading,
   page,
   unavailablePage,
@@ -103,6 +104,55 @@ it('ignores a stale import failure after navigating elsewhere', async () => {
   await router.push('/other');
   reject(failure);
   await expect(attempt).rejects.toThrow('Admin page unavailable');
+  expect(unavailablePage.value).toBe('');
+});
+
+it('cancels a pending hint and stale error if the user selects the current page again', async () => {
+  vi.useFakeTimers();
+  try {
+    let reject!: (error: Error) => void;
+    let started!: () => void;
+    const ready = new Promise<void>((r) => {
+      started = r;
+    });
+    const router = routes(
+      () =>
+        new Promise((_resolve, fail) => {
+          reject = fail;
+          started();
+        }),
+    );
+    await router.push('/');
+    const attempt = router.push('/lazy');
+    await ready;
+    vi.advanceTimersByTime(400);
+    expect(pageLoading.value).toBe(true);
+    await router.push('/');
+    const stopped = !pageLoading.value;
+    reject(failure);
+    await expect(attempt).rejects.toThrow('Admin page unavailable');
+    expect(stopped).toBe(true);
+    expect(unavailablePage.value).toBe('');
+    await router.push('/other');
+    expect(router.currentRoute.value.path).toBe('/other');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('handles failed page imports from programmatic navigation but propagates other errors', async () => {
+  const router = routes(async () => {
+    throw failure;
+  });
+  await router.push('/');
+  await expect(navigatePage(router.replace('/lazy'))).resolves.toBeUndefined();
+  expect(unavailablePage.value).toBe('/lazy');
+  expect(router.currentRoute.value.path).toBe('/');
+  await router.push('/other');
+  router.beforeEach(() => {
+    throw failure;
+  });
+  await expect(navigatePage(router.push('/'))).rejects.toBe(failure);
   expect(unavailablePage.value).toBe('');
 });
 
