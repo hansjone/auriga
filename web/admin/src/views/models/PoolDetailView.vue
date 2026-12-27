@@ -17,6 +17,7 @@ import { capabilityOrigin, upstreamCapabilityValue } from './poolCapabilities';
 import '../../admin/org-module.css';
 import '../../admin/resource-module.css';
 import './relayManagement.css';
+import './modelUsage.css';
 
 const props = defineProps<{ poolId: string }>();
 const { t } = useRelayI18n();

@@ -1,7 +1,7 @@
+import { resolvePage } from './resolvePage';
 import { describe, it, expect, vi } from 'vitest';
 import { devicesApi } from '../src/admin/devicesApi';
 import { apiClient } from '../src/api';
-import { router } from '../src/router';
 import AlertsView from '../src/views/ops/AlertsView.vue';
 import NotificationsView from '../src/views/ops/NotificationsView.vue';
 import DevicesView from '../src/views/DevicesView.vue';
@@ -9,7 +9,7 @@ import ServiceStatusView from '../src/views/ops/ServiceStatusView.vue';
 import BackupsView from '../src/views/ops/BackupsView.vue';
 
 describe('merged administration routes', () => {
-  it('resolves devices and both operations pages to their implemented views', () => {
+  it('resolves devices and both operations pages to their implemented views', async () => {
     for (const [path, view] of [
       ['/runtime/devices', DevicesView],
       ['/ops/alerts', AlertsView],
@@ -17,9 +17,7 @@ describe('merged administration routes', () => {
       ['/ops/inventory', ServiceStatusView],
       ['/ops/backups', BackupsView],
     ] as const) {
-      expect(router.resolve(path).matched.at(-1)?.components?.default).toBe(
-        view,
-      );
+      expect(await resolvePage(path)).toBe(view);
     }
   });
 });

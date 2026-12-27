@@ -1,3 +1,4 @@
+import { resolvePage } from './resolvePage';
 import { expect, it } from 'vitest';
 import { router } from '../src/router';
 import CredentialsView from '../src/views/CredentialsView.vue';
@@ -10,12 +11,10 @@ it.each([
   ['/ops/notifications', NotificationsView],
 ] as const)(
   'resolves %s to its implemented page exactly once',
-  (path, component) => {
+  async (path, component) => {
     expect(
       router.getRoutes().filter((route) => route.path === path),
     ).toHaveLength(1);
-    expect(router.resolve(path).matched.at(-1)?.components?.default).toBe(
-      component,
-    );
+    expect(await resolvePage(path)).toBe(component);
   },
 );
