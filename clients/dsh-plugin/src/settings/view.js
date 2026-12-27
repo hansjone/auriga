@@ -104,6 +104,7 @@ const messages = {
     cloudConnection: '云平台连接',
     platformConnection: '平台连接',
     platformConnected: '已连接',
+    checkingConnection: '正在读取连接状态…',
     platformSignedIn: '未连接',
     teamTitle: 'Team',
     teamPlaceholder: '暂未开放',
@@ -366,6 +367,7 @@ const messages = {
     cloudConnection: 'Cloud connection',
     platformConnection: 'Platform connection',
     platformConnected: 'Connected',
+    checkingConnection: 'Checking connection…',
     platformSignedIn: 'Disconnected',
     teamTitle: 'Team',
     teamPlaceholder: 'Not available yet',
@@ -1951,11 +1953,15 @@ export function createSettingsView(
       statusError || describeConnection(cloud.label, locale);
     const network = account?.network;
     const cloudInstance = state?.cloud?.managed === true;
-    const [cloudProfile, refreshProfile, , profileError] = useStatus(
+    // The mount is known before settings arrive. Only managed state may
+    // activate the profile reader or expose a cached profile in this view.
+    const hostedView = hosted || cloudInstance || account?.cloudWorker === true;
+    const [profileSnapshot, refreshProfile, , profileError] = useStatus(
       'auriga/cloud/profile',
       15000,
       cloudInstance,
     );
+    const cloudProfile = cloudInstance ? profileSnapshot : undefined;
     const cloudNetworkPaused = state?.cloud?.networkPaused === true;
     const linked = network?.connected === true;
     const ready =
@@ -2120,12 +2126,18 @@ export function createSettingsView(
       !loggedIn &&
       (['revoked', 'reauth_required'].includes(account?.platform) ||
         account?.models?.reauthenticationRequired === true);
-    const cloudTone = cloudInstance
+    const profileFailed = cloudInstance && profileError;
+    const checkingConnection =
+      (!state && !settingsReadError) ||
+      (cloudInstance && !cloudProfile?.entry && !profileFailed);
+    const cloudTone = hostedView
       ? cloudProfile?.entry
         ? 'success'
-        : profileError
+        : profileFailed || settingsReadError
           ? 'error'
-          : 'idle'
+          : checkingConnection
+            ? 'processing'
+            : 'idle'
       : statusError
         ? 'error'
         : recovering
@@ -2137,14 +2149,16 @@ export function createSettingsView(
               : needsReauth
                 ? 'error'
                 : 'idle';
-    const cloudStatusLabel = cloudInstance
+    const cloudStatusLabel = hostedView
       ? cloudProfile?.entry
         ? t.platformConnected
-        : profileError
+        : profileFailed
           ? t.loadNetwork
-          : t.localUnknown
+          : checkingConnection
+            ? t.checkingConnection
+            : t.localUnknown
       : platformConnection;
-    const cloudActionKind = cloudInstance
+    const cloudActionKind = hostedView
       ? null
       : statusError
         ? 'refresh'
@@ -2174,7 +2188,7 @@ export function createSettingsView(
           },
           cloudButton[1],
         )
-      : loggedIn && !localSignedIn
+      : !hostedView && loggedIn && !localSignedIn
         ? h(
             SettingAction,
             { danger: true, compact: true, disabled: busy, onClick: logout },
@@ -2182,7 +2196,10 @@ export function createSettingsView(
           )
         : null;
     const cloudDescription =
-      !localSignedIn && loggedIn && (!!statusError || !account?.connected)
+      !hostedView &&
+      !localSignedIn &&
+      loggedIn &&
+      (!!statusError || !account?.connected)
         ? t.local
         : undefined;
     const connectionTone = cloudTone;
@@ -2191,7 +2208,7 @@ export function createSettingsView(
       loggedIn && account?.capabilities?.consent === true && consent;
     const showDesktop = !!state?.desktop;
     const showProxy = !!state?.proxy;
-    const showTeam = !hosted && !cloudInstance && !account?.cloudWorker;
+    const showTeam = !hostedView;
     const cloudName =
       cloudProfile?.entry === 'portal'
         ? cloudProfile.displayName || cloudProfile.employeeId
@@ -2202,7 +2219,11 @@ export function createSettingsView(
       cloudName ||
       localName ||
       statusError ||
-      (loggedIn || recovering ? name : !account ? t.localUnknown : t.signedOut);
+      (loggedIn || recovering
+        ? name
+        : !account || hostedView
+          ? t.localUnknown
+          : t.signedOut);
     const displayName =
       localName || (loggedIn || recovering ? name : '') || identityValue;
     const department =
@@ -2429,7 +2450,7 @@ export function createSettingsView(
               },
             }),
           },
-          !cloudInstance &&
+          !hostedView &&
             h(SettingRow, {
               icon: 'Monitor',
               label: t.localLogin,
@@ -2748,7 +2769,7 @@ export function createSettingsView(
               }),
             h(SettingReadonly, {
               label: t.networkClientType,
-              value: cloudInstance ? t.networkCloud : t.networkLocal,
+              value: hostedView ? t.networkCloud : t.networkLocal,
             }),
             h(
               'div',

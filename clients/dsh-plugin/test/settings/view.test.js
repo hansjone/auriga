@@ -42,6 +42,126 @@ const signedIn = {
   models: { available: false },
 };
 
+const accountPanel = (tree) =>
+  nodes(tree).find((n) => n.props['data-settings-panel'] === 'account');
+
+for (const [entry, hosted, locale] of [
+  ['portal', true, 'zh'],
+  ['admin', true, 'en'],
+  ['portal', false, 'zh'],
+]) {
+  test(`hosted settings wait for managed state and profile (${entry}, mount=${hosted})`, async (t) => {
+    const pending = Promise.withResolvers();
+    const profileReads = [];
+    let account = hosted ? null : { loggedIn: false, cloudWorker: true };
+    let profile;
+    let profileError;
+    const f = harness(() => pending.promise, locale, undefined, undefined, {
+      useLocalStatus(path, _, enabled) {
+        if (path === 'auriga/shell/status') return [account];
+        if (path === 'auriga/cloud/profile') {
+          profileReads.push(enabled);
+          return [
+            enabled ? profile : { entry: 'portal', displayName: 'Cached' },
+            undefined,
+            undefined,
+            profileError,
+          ];
+        }
+        return [];
+      },
+    });
+    t.after(() => f.dispose());
+    const read = () => text(accountPanel(f.render({ hosted })));
+    const noDesktop =
+      /填写平台地址|本地登录|未配置平台|未登录|退出登录|Enter platform address|Local sign-in|not configured|Signed out|Sign out/;
+    const initial = read();
+    assert.doesNotMatch(initial, noDesktop);
+    assert.doesNotMatch(initial, /Cached/);
+    assert.match(
+      initial,
+      locale === 'zh' ? /正在读取连接状态/ : /Checking connection/,
+    );
+    assert.doesNotMatch(initial, /已连接|Connected/);
+    account = { loggedIn: false, cloudWorker: true };
+    await setImmediate();
+    assert.doesNotMatch(read(), noDesktop);
+    assert.deepEqual(profileReads, [false, false]);
+    pending.resolve(Response.json({ ...settings, cloud: { managed: true } }));
+    await setImmediate();
+    const waiting = read();
+    assert.equal(profileReads.at(-1), true);
+    assert.doesNotMatch(waiting, /已连接|Connected/);
+    assert.doesNotMatch(waiting, noDesktop);
+    profileError = 'unavailable';
+    const unavailable = read();
+    assert.match(
+      unavailable,
+      /无法连接本机状态服务|Cannot reach local status service/,
+    );
+    assert.doesNotMatch(unavailable, noDesktop);
+    profileError = undefined;
+    profile = { entry, displayName: 'Alice' };
+    const connected = read();
+    assert.match(connected, locale === 'zh' ? /已连接/ : /Connected/);
+    assert.match(connected, entry === 'admin' ? /Cloud instance/ : /Alice/);
+    assert.doesNotMatch(connected, noDesktop);
+  });
+}
+
+test('failed hosted settings read keeps retry and avoids desktop actions; desktop can still configure', async (t) => {
+  let attempts = 0;
+  const f = harness(
+    async () =>
+      ++attempts === 1
+        ? new Response(null, { status: 503 })
+        : Response.json({ ...settings, cloud: { managed: true } }),
+    'zh',
+    undefined,
+    undefined,
+    {
+      useLocalStatus: (path, _, enabled) =>
+        path === 'auriga/shell/status'
+          ? [signedIn]
+          : path === 'auriga/cloud/profile' && enabled
+            ? [{ entry: 'portal', displayName: 'Alice' }]
+            : [],
+    },
+  );
+  t.after(() => f.dispose());
+  f.render({ hosted: true });
+  await setImmediate();
+  const failed = f.render({ hosted: true });
+  assert.match(text(failed), /503/);
+  const panel = accountPanel(failed);
+  assert.match(text(panel), /状态未知/);
+  assert.doesNotMatch(
+    text(panel),
+    /正在读取连接状态|已连接|填写平台地址|退出登录|本地登录/,
+  );
+  nodes(panel)
+    .find((n) => n.type === 'button' && n.props['aria-label'] === '刷新状态')
+    .props.onClick();
+  f.render({ hosted: true });
+  await setImmediate();
+  const recovered = f.render({ hosted: true });
+  assert.equal(attempts, 2);
+  assert.match(text(accountPanel(recovered)), /已连接/);
+  assert.doesNotMatch(text(recovered), /503/);
+
+  const desktop = harness(async (url) =>
+    Response.json(
+      url.endsWith('/shell/status')
+        ? { loggedIn: false }
+        : { ...settings, platformOrigin: '' },
+    ),
+  );
+  t.after(() => desktop.dispose());
+  desktop.render();
+  await setImmediate();
+  assert.ok(button(accountPanel(desktop.render()), '填写平台地址'));
+});
+
 test('message network settings show the system address and one receive switch for all conversations', async (t) => {
   const paths = [];
   const f = harness(async (url) => {

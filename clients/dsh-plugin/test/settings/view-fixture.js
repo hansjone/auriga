@@ -65,10 +65,11 @@ export function harness(
     },
   });
   return {
-    render() {
+    render({ hosted = false } = {}) {
       cursor = 0;
       const tree = View({
         locale,
+        hosted,
         boot: { pluginVersion: '0.1.17' },
         consent: 'consent-capability-marker',
         gotoOverview,
