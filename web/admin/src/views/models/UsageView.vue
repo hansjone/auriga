@@ -18,7 +18,7 @@ import { requestStepUp } from '../../admin/stepUp';
 import { useRelayI18n } from './relayMessages';
 import UsageSummary from './UsageSummary.vue';
 import UsageRecords from './UsageRecords.vue';
-import { useMemberNames } from './relayFormat';
+import { shortId, useMemberNames } from './relayFormat';
 import ModelsModuleShell from '../../admin/ui/ModelsModuleShell.vue';
 import AdminEmptyState from '../../admin/ui/AdminEmptyState.vue';
 import { ElButton } from 'element-plus';
@@ -66,11 +66,21 @@ const kind = ref<'accountId' | 'keyId'>('accountId'),
 const models = computed(() =>
   [...new Set(rows.value.map((r) => r.modelId))].sort(),
 );
+const request = ref('');
+const normalizedRequest = computed(() => request.value.trim().toLowerCase());
+function clearFilters() {
+  model.value = '';
+  outcome.value = '';
+  request.value = '';
+}
 const filtered = computed(() =>
   rows.value.filter(
     (r) =>
       (!model.value || r.modelId === model.value) &&
-      (!outcome.value || r.outcome === outcome.value),
+      (!outcome.value || r.outcome === outcome.value) &&
+      (!normalizedRequest.value ||
+        r.requestId.toLowerCase().includes(normalizedRequest.value) ||
+        shortId(r.requestId).toLowerCase() === normalizedRequest.value),
   ),
 );
 const visibleRows = computed(() =>
@@ -87,7 +97,7 @@ const subjects = computed(
 function subject(id: string) {
   return subjects.value.get(id) ?? members.memberName(id);
 }
-watch([model, outcome], () => {
+watch([model, outcome, request], () => {
   page.value = 0;
 });
 let generation = 0,
@@ -95,8 +105,7 @@ let generation = 0,
   controller: InstanceType<typeof globalThis.AbortController> | undefined;
 function reset() {
   generation++;
-  model.value = '';
-  outcome.value = '';
+  clearFilters();
   page.value = 0;
   history.value = [undefined];
   controller?.abort();
@@ -190,8 +199,7 @@ async function query(index = 0) {
   }
   retryPage = index;
   if (!index) history.value = [undefined];
-  model.value = '';
-  outcome.value = '';
+  clearFilters();
   const version = ++generation;
   controller?.abort();
   controller = new globalThis.AbortController();
@@ -383,6 +391,24 @@ async function verifyAndQuery() {
                 </option>
               </select>
             </label>
+            <label class="org-filter usage-query__request">
+              {{ t('ledger.search') }}
+              <input
+                v-model="request"
+                type="search"
+                name="usageRequest"
+                :placeholder="t('ledger.searchHint')"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="64"
+              />
+            </label>
+            <ElButton
+              v-if="model || outcome || request"
+              data-test="clear-usage-filters"
+              @click="clearFilters"
+              >{{ t('ledger.clear') }}</ElButton
+            >
           </div>
           <UsageSummary v-if="filtered.length" :rows="filtered" />
           <details v-if="complete && filtered.length">
@@ -474,6 +500,11 @@ async function verifyAndQuery() {
   min-width: 14rem;
   max-width: 28rem;
   flex: 1 1 14rem;
+}
+.usage-query__request {
+  min-width: 0;
+  flex: 1 1 14rem;
+  max-width: 24rem;
 }
 .usage-query__id {
   min-width: 12rem;
