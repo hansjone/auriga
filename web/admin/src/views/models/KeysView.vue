@@ -15,6 +15,7 @@ import {
 } from '../../admin/relayApi';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import RelayWriteHint from './RelayWriteHint.vue';
+import RelayFormError from './RelayFormError.vue';
 import AdminDetailDrawer from '../../admin/ui/AdminDetailDrawer.vue';
 import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
 import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
@@ -34,10 +35,11 @@ import './modelUsage.css';
 import './relayManagement.css';
 import '../../admin/org-module.css';
 const { t } = useRelayI18n();
-const ui = useRelayUi(t);
+const ui = useRelayUi(t, { separateReadError: true });
 const writeIntent = useRelayWriteIntent(ui);
 const { unresolved } = writeIntent;
 const { loading, busy, error, notice } = ui;
+const pageError = computed(() => error.value || ui.readError.value);
 const members = useMemberNames();
 const budgetUsd = ref<number | ''>(0);
 const keys = shallowRef<RelayKey[]>([]),
@@ -101,7 +103,23 @@ function canPrepare() {
     error.value = t('writeUncertain');
     return false;
   }
+  error.value = '';
   return true;
+}
+function clearFormAlert() {
+  if (!pending.value && !busy.value && !unresolved.value) error.value = '';
+}
+watch(
+  [draft, allModels, budgetUsd],
+  () => {
+    if (editing.value) clearFormAlert();
+  },
+  { deep: true, flush: 'sync' },
+);
+function dismissEditor() {
+  if (pending.value || busy.value) return;
+  clearFormAlert();
+  editing.value = false;
 }
 function hide() {
   issued.value = '';
@@ -179,8 +197,19 @@ function input(): RelayKeyInput | undefined {
   const budget = draft.value.meteringOnly
     ? draft.value.monthlyBudgetMicros
     : microsFromUsd(budgetUsd.value);
+  if (
+    !draft.value.name.trim() ||
+    draft.value.name.trim() !== draft.value.name
+  ) {
+    error.value = t('invalidKeyName');
+    return;
+  }
+  if (!allModels.value && !draft.value.models.length) {
+    error.value = t('invalidKeyModels');
+    return;
+  }
   if (budget === null) {
-    error.value = t('invalid');
+    error.value = t('invalidKeyLimits');
     return;
   }
   const body = {
@@ -189,8 +218,6 @@ function input(): RelayKeyInput | undefined {
     models: allModels.value ? ['*'] : [...draft.value.models],
   };
   if (
-    !body.name.trim() ||
-    body.name.trim() !== body.name ||
     !Number.isSafeInteger(body.monthlyBudgetMicros) ||
     body.monthlyBudgetMicros < 0 ||
     body.monthlyBudgetMicros > Number.MAX_SAFE_INTEGER ||
@@ -202,10 +229,9 @@ function input(): RelayKeyInput | undefined {
     (body.maxConcurrency ?? 0) > 100 ||
     !Number.isSafeInteger(body.maxInFlightTokens) ||
     (body.maxInFlightTokens ?? 0) < 0 ||
-    (body.maxInFlightTokens ?? 0) > 1073741824 ||
-    body.models.length < 1
+    (body.maxInFlightTokens ?? 0) > 1073741824
   ) {
-    error.value = t('invalid');
+    error.value = t('invalidKeyLimits');
     return;
   }
   return body;
@@ -311,7 +337,9 @@ async function confirm() {
         </template>
       </AdminTableToolbar>
 
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="pageError && !editing && filteredKeys.length" role="alert">
+        {{ pageError }}
+      </p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
       <RelayWriteHint
@@ -356,9 +384,9 @@ async function confirm() {
                 </p>
               </td>
             </tr>
-            <tr v-else-if="error && !filteredKeys.length">
+            <tr v-else-if="pageError && !editing && !filteredKeys.length">
               <td colspan="7">
-                <p class="admin-empty-state" role="alert">{{ error }}</p>
+                <p class="admin-empty-state" role="alert">{{ pageError }}</p>
               </td>
             </tr>
             <tr v-else-if="!filteredKeys.length">
@@ -466,7 +494,7 @@ async function confirm() {
         :locked="busy || !!pending || !!unresolved"
         :title="t(selected ? 'edit' : 'createKey')"
         size="600px"
-        @close="editing = false"
+        @close="dismissEditor"
       >
         <form v-if="editing" data-testid="key-form" @submit.prevent="ask">
           <RelayWriteHint
@@ -685,9 +713,10 @@ async function confirm() {
               </template>
             </section>
           </fieldset>
+          <RelayFormError v-if="error" :message="error" />
         </form>
         <template #footer>
-          <ElButton :disabled="busy || !!pending" @click="editing = false">
+          <ElButton :disabled="busy || !!pending" @click="dismissEditor">
             {{ t('cancel') }}
           </ElButton>
           <ElButton

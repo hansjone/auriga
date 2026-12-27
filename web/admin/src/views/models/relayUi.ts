@@ -1,12 +1,17 @@
 ﻿import { onBeforeUnmount, ref } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from '../../admin/api';
-export function useRelayUi(t: (key: string) => string) {
+export function useRelayUi(
+  t: (key: string) => string,
+  options: { separateReadError?: boolean } = {},
+) {
   const loading = ref(false),
     busy = ref(false),
     error = ref(''),
     notice = ref(''),
     permissions = ref<string[]>([]);
+  // A modal draft can be corrected or dismissed without retrying the list.
+  const readError = options.separateReadError ? ref('') : error;
   const lifetime = new globalThis.AbortController();
   let alive = true,
     version = 0;
@@ -42,6 +47,7 @@ export function useRelayUi(t: (key: string) => string) {
     const current = ++version;
     loading.value = true;
     error.value = '';
+    readError.value = '';
     try {
       const p = await membership();
       if (!p.includes(permission)) {
@@ -52,7 +58,7 @@ export function useRelayUi(t: (key: string) => string) {
       if (alive && current === version) return result;
     } catch (e) {
       if (alive && current === version) {
-        error.value =
+        readError.value =
           e instanceof Error && e.message === 'permission'
             ? t('forbidden')
             : message(e);
@@ -88,7 +94,7 @@ export function useRelayUi(t: (key: string) => string) {
       saved(result);
       notice.value = feedback?.success() ?? t('saved');
       await reload();
-      if (error.value) notice.value = t('readbackFailed');
+      if (readError.value || error.value) notice.value = t('readbackFailed');
     } catch (e) {
       if (alive) {
         error.value = feedback?.failure(e) ?? message(e);
@@ -103,6 +109,7 @@ export function useRelayUi(t: (key: string) => string) {
     loading,
     busy,
     error,
+    readError,
     notice,
     permissions,
     can,
