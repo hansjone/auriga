@@ -134,6 +134,9 @@ window.__ModuleLoader__.load({
       refresh: '刷新状态',
       authRequired: '需要重新登录平台',
       dismiss: '关闭',
+      entryHelpTitle: '工作区仍未连上',
+      entryHelpText:
+        '入口检查已结束。如果仍在重连，请先复制未发送的草稿。成员从门户选择“进入工作台”，维护人员从管理台选择“打开管理界面”。新窗口连上后再关闭本页。',
       connection: '总部连接',
       tools: '工具',
       about: '关于',
@@ -531,6 +534,9 @@ window.__ModuleLoader__.load({
       refresh: 'Refresh status',
       authRequired: 'Platform sign-in required',
       dismiss: 'Dismiss',
+      entryHelpTitle: 'Workspace still disconnected',
+      entryHelpText:
+        'Entry checks have stopped. If reconnecting continues, copy unsent drafts first. Members can reopen the workspace from the portal. Maintainers can reopen it from the admin console. Close this tab once the new one connects.',
       connection: 'Headquarters connection',
       tools: 'Tools',
       about: 'About',
@@ -853,6 +859,9 @@ window.__ModuleLoader__.load({
         'This feature needs a platform identity. Sign in or check the connection in Settings.',
     };
     const css = `
+.auriga-entry-help{position:fixed;z-index:1000;top:calc(env(safe-area-inset-top,0px) + 48px);right:16px;display:flex;align-items:flex-start;gap:12px;box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 76px);overflow:auto;padding:14px 16px;border:1px solid var(--dsw-alias-border-secondary,GrayText);border-inline-start:3px solid var(--dsw-alias-state-warn-primary,#d97706);border-radius:10px;box-shadow:0 4px 20px #0002;background:var(--dsw-alias-bg-layer-2,Canvas);color:var(--dsw-alias-text-primary,CanvasText);font:inherit;font-size:14px;line-height:1.5;overflow-wrap:anywhere;user-select:text;pointer-events:auto}
+.auriga-entry-help p{margin:4px 0 0}
+.auriga-entry-help button{flex:none;padding:5px 9px;border:1px solid currentColor;border-radius:6px;cursor:pointer;font:inherit;color:inherit;background:transparent}
 :where(.auriga-shell,.auriga-login-modal,.auriga-launcher-root){--auriga-line:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 16%,var(--dsw-alias-bg-layer-1,Canvas));--auriga-line-strong:color-mix(in srgb,var(--dsw-alias-label-primary,CanvasText) 28%,var(--dsw-alias-bg-layer-1,Canvas));--auriga-radius-sm:6px;--auriga-radius-md:8px;--auriga-radius-lg:12px;--auriga-radius-xl:16px;--auriga-shadow-card:0 2px 10px rgba(0,0,0,.04);--auriga-shadow-float:0 12px 32px rgba(0,0,0,.14)}
 .auriga-login-modal{box-sizing:border-box;pointer-events:auto;position:fixed;inset:0;margin:auto;z-index:1000;width:min(368px,calc(100vw - 32px));max-height:85vh;overflow:auto;padding:22px;border:1px solid var(--auriga-line);border-radius:16px;background:var(--dsw-alias-bg-layer-1,Canvas);color:var(--dsw-alias-label-primary,CanvasText);font:inherit;box-shadow:0 20px 48px rgba(0,0,0,.22),0 0 0 100vmax rgba(0,0,0,.42)}
 
@@ -1663,7 +1672,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
     }
     // Uses only the public rc.3 Connection observables. Entry recovery never
     // replaces the native transport or replays a lifecycle/API write.
-    function installEntryRecovery(ctx) {
+    function installEntryRecovery(ctx, showEntryHelp) {
       const connection = ctx.connection;
       if (
         !['state', 'generation'].every(
@@ -1799,7 +1808,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           request ||
           retryTimer ||
           settled ||
-          attempts >= (availability ? 6 : 3) ||
           blocked() ||
           !pending() ||
           document.hidden
@@ -1809,6 +1817,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           trace('cycle_stopped', 'deadline');
           settled = true;
           cancel();
+          showEntryHelp(pending());
+          return;
+        }
+        // Hiding cancels the pending timer and read, but a started read
+        // has spent its allowance. On return, surface the stop once.
+        if (attempts >= (availability ? 6 : 3)) {
+          trace('cycle_stopped', 'attempt_limit');
+          settled = true;
+          cancel();
+          showEntryHelp(true);
           return;
         }
         if (now() < nextProbeAt) {
@@ -1825,6 +1843,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             trace('cycle_stopped', 'deadline');
             settled = true;
             cancel();
+            showEntryHelp(pending());
           }, deadline - now());
         }
         request = controller;
@@ -1944,6 +1963,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             settled = true;
             clearTimeout(cycleTimer);
             cycleTimer = undefined;
+            showEntryHelp(true);
           }
         } else {
           trace('cycle_stopped', 'non_entry_reply', status);
@@ -1956,6 +1976,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         if (closed) return;
         trace('trigger', trigger);
         const next = connection.generation.getSnapshot();
+        if (next !== generation || !pending()) showEntryHelp(false);
         if (next !== generation) {
           cancel();
           generation = next;
@@ -1999,6 +2020,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         closed = true;
         trace('disposed', 'lifecycle');
         cancel();
+        showEntryHelp(false);
         cleanups
           .splice(0)
           .reverse()
@@ -2335,20 +2357,74 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           ctx.effect?.(() => cleanup, label);
         };
         effect(
+          () => ctx.locale.register(NS, { zh, en }),
+          'auriga-shell: dictionaries',
+        );
+        const t = ctx.locale.bind(NS);
+        // Only the managed cloud shell has a known normal entry. This notice
+        // observes the bounded check. It has no URL, draft or network access.
+        let entryHelp = false;
+        const entryListeners = new Set();
+        const showEntryHelp = (next) => {
+          if (entryHelp === next) return;
+          entryHelp = next;
+          entryListeners.forEach((notify) => notify());
+        };
+        function EntryHelp() {
+          const [, notify] = React.useReducer((value) => value + 1, 0);
+          React.useEffect(() => {
+            entryListeners.add(notify);
+            // The first read can finish between render and subscription.
+            notify();
+            return () => entryListeners.delete(notify);
+          }, []);
+          if (!entryHelp) return null;
+          return h(
+            'aside',
+            {
+              className: 'auriga-entry-help',
+              'aria-label': t('entryHelpTitle'),
+            },
+            h(
+              'div',
+              { role: 'status' },
+              h('strong', null, t('entryHelpTitle')),
+              h('p', null, t('entryHelpText')),
+            ),
+            h(
+              'button',
+              { type: 'button', onClick: () => showEntryHelp(false) },
+              t('dismiss'),
+            ),
+          );
+        }
+        if (cloudMount())
+          effect(() => {
+            try {
+              return ctx.slots.inject('shell.overlay', () =>
+                ctx.slots.register(
+                  {
+                    name: 'shell.overlay',
+                    id: 'auriga-entry-help',
+                    locale: NS,
+                  },
+                  EntryHelp,
+                ),
+              );
+            } catch {
+              // Older hosts may not have this public slot.
+            }
+          }, 'auriga-shell: entry help');
+        effect(
           () =>
             ctx.inject?.(['connection'], (scope) => {
               scope.effect(
-                () => installEntryRecovery(scope),
+                () => installEntryRecovery(scope, showEntryHelp),
                 'auriga-shell: entry recovery',
               );
             }),
           'auriga-shell: entry connection',
         );
-        effect(
-          () => ctx.locale.register(NS, { zh, en }),
-          'auriga-shell: dictionaries',
-        );
-        const t = ctx.locale.bind(NS);
         const style = document.createElement('style');
         style.textContent = css;
         document.head.append(style);
