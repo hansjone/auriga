@@ -1014,10 +1014,11 @@ it('counts gateway attempts and filters outcomes without charging zero-token fai
     frozenMicros: outcome === 'unknown' ? 3 : 0,
     frozenTokens: 0,
     currency: 'USD',
-    dayPeriodStart: i < 3 ? now : yesterday,
-    monthPeriodStart: now,
+    // Request 2 was admitted before midnight and settled the following day.
+    dayPeriodStart: i < 2 ? '2026-03-13T00:00:00Z' : '2026-03-12T00:00:00Z',
+    monthPeriodStart: '2026-03-01T00:00:00Z',
     priceVersion: '1',
-    createdAt: i < 3 ? now : yesterday,
+    createdAt: i < 2 ? now : i === 2 ? '2026-03-13T00:00:01Z' : yesterday,
   }));
   vi.mocked(aiUsageApi.page).mockResolvedValueOnce({ items });
   const w = mount(UsageView, { global });
