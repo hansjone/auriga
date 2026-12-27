@@ -137,6 +137,13 @@ const versionOptions = computed(() => {
     b.localeCompare(a, undefined, { numeric: true }),
   );
 });
+const mainDeviceHint = computed(() => {
+  const match = items.value.find(matchesMain);
+  if (!match) return t('devicesMainMissing');
+  return t(
+    match.cloudWorkspace === 'main' ? 'devicesMain' : 'devicesMainUnconfirmed',
+  );
+});
 const filtered = computed(() =>
   items.value.filter((row) => {
     if (mainDevice.value !== undefined && !matchesMain(row)) return false;
@@ -278,7 +285,7 @@ onMounted(() => void load());
 <template>
   <RuntimeModuleShell>
     <p v-if="mainDevice !== undefined && asyncState === 'ready'" role="status">
-      {{ t(items.some(matchesMain) ? 'devicesMain' : 'devicesMainMissing') }}
+      {{ mainDeviceHint }}
       <RouterLink to="/runtime/devices">{{ t('devicesShowAll') }}</RouterLink>
     </p>
     <AdminTableToolbar>

@@ -1,5 +1,6 @@
 ﻿export const devicesZh = {
   devicesMain: '仅显示所选 Agent 的主进程，不含共享成员进程。',
+  devicesMainUnconfirmed: '已按设备编号筛选，暂未确认工作区类型。',
   devicesMainMissing:
     '当前列表未找到主进程节点。请清除筛选，检查 Agent 是否已启动并完成消息网络注册。',
   devicesShowAll: '全部实例',
@@ -29,7 +30,7 @@
   devicesReconnectMain:
     '网关更新或会话结束后，主进程可能需要重新连接。请有权限的管理员在 Agent 页面为该助手选择“打开管理界面”，再刷新本页。',
   devicesReconnectMember:
-    '工作区空闲或网关更新后，成员可能需要重新连接。请对应成员从门户进入该助手，再刷新本页。打开管理界面只会连接主进程。',
+    '如果该成员仍有门户访问权，请成员从门户进入该助手，再刷新本页。若门户中看不到该助手，请管理员核对共享设置。打开管理界面只会连接主进程。',
   devicesClient: '其他客户端',
   devicesSystem: '系统 DSH',
   devicesDisconnectPending: '凭据已撤销，断开连接未确认。可重试断开。',
@@ -74,6 +75,8 @@
 export const devicesEn = {
   devicesMain:
     'Showing only the main process of this agent, excluding shared member processes.',
+  devicesMainUnconfirmed:
+    'Filtered by device ID. The workspace type could not be confirmed.',
   devicesMainMissing:
     'Main process not found. Clear filters and check whether the agent has started and registered for messaging.',
   devicesShowAll: 'All instances',
@@ -107,7 +110,7 @@ export const devicesEn = {
   devicesReconnectMain:
     'After a gateway update or session expiry, ask an authorized administrator to open the management interface for this agent, then refresh this page.',
   devicesReconnectMember:
-    'After inactivity or a gateway update, ask the member to open this agent from the portal. Then refresh this page. The management interface only connects the main process.',
+    'If the member still has portal access, ask them to open this agent there, then refresh this page. If the agent is missing, ask an administrator to check sharing settings. The management interface only connects the main process.',
   devicesClient: 'Other client',
   devicesDisconnectPending:
     'Credentials revoked; connection closure is unconfirmed. Retry disconnecting.',

@@ -40,9 +40,10 @@ func TestBetaPostgresProjectionReadsRevocationAndRejectsOtherTenants(t *testing.
 	data := filepath.Join(dir, "data")
 	run := func(name string, args ...string) error {
 		cmd := exec.Command(tool(name), args...)
-		if runtime.GOOS == "windows" && name == "pg_ctl" {
+		if runtime.GOOS == "windows" && name == "pg_ctl" && len(args) > 0 && args[len(args)-1] == "start" {
 			// The server can inherit pg_ctl's output handles on Windows.
 			// A pipe would keep CombinedOutput waiting for the server to stop.
+			// Stop spawns no server and must not depend on creating another file.
 			log, err := os.CreateTemp(dir, "pg_ctl-*.log")
 			if err != nil {
 				return err

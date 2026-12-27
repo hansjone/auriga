@@ -64,7 +64,11 @@ func TestDeviceAdminCloudSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
+		defer func() {
+			if err := res.Body.Close(); err != nil {
+				t.Errorf("close device response: %v", err)
+			}
+		}()
 		raw, err := io.ReadAll(res.Body)
 		if err != nil || res.StatusCode != status {
 			t.Fatalf("status=%d, err=%v", res.StatusCode, err)

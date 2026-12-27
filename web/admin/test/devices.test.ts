@@ -415,6 +415,10 @@ describe('field terminals page', () => {
       await flushPromises();
       expect(view.text()).not.toContain('Desktop');
       expect(view.text().includes('Cloud worker')).toBe(mainDevice === 'cloud');
+      expect(view.text().includes('暂未确认工作区类型')).toBe(
+        mainDevice === 'cloud',
+      );
+      expect(view.text()).not.toContain('仅显示所选 Agent 的主进程');
       expect(view.text().includes('未找到主进程')).toBe(
         mainDevice === 'missing',
       );
@@ -812,6 +816,17 @@ describe('unified message network', () => {
     );
   });
 
+  it('confirms the main process only for a known main workspace', async () => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
+    vi.spyOn(devicesApi, 'list').mockResolvedValue({
+      items: [{ ...connected, endpointType: 'client', cloudWorkspace: 'main' }],
+    });
+    const view = page(connected.id);
+    await flushPromises();
+    expect(view.text()).toContain('仅显示所选 Agent 的主进程');
+    expect(view.text()).not.toContain('暂未确认工作区类型');
+  });
+
   it('does not present a confirmed member workspace as a main process', async () => {
     vi.spyOn(adminApi, 'membership').mockResolvedValue(networkTeam as never);
     vi.spyOn(devicesApi, 'list').mockResolvedValue({
@@ -850,6 +865,10 @@ describe('unified message network', () => {
       const hint = document.querySelector('.el-drawer [data-workspace-help]');
       if (action) expect(hint?.textContent).toContain(action);
       else expect(hint).toBeNull();
+      if (action && cloudWorkspace === 'member') {
+        expect(hint?.textContent).toContain('仍有门户访问权');
+        expect(hint?.textContent).toContain('核对共享设置');
+      }
     },
   );
 
