@@ -323,6 +323,7 @@ async function run() {
     for (const row of pendingRows.value) {
       if (signal.aborted || !alive || !writable.value) break;
       row.status = 'saving';
+      let submitting = false;
       row.message = '';
       try {
         const membership = await adminApi.membership();
@@ -401,10 +402,12 @@ async function run() {
           row.body = candidate;
         }
         signal.throwIfAborted();
+        row.requestKey ??= browserUuid();
         row.attempted = true;
         // Keep the persisted document (server may clamp effectiveAt) so a later
         // interrupted-save readback still matches this attempt.
-        row.body = await relayApi.createPool(row.body, row.key, signal);
+        submitting = true;
+        row.body = await relayApi.createPool(row.body, row.requestKey, signal);
         row.status = 'saved';
       } catch (e) {
         row.status =
@@ -428,11 +431,13 @@ async function run() {
         // Definite effectiveAt rejection: drop the frozen body so retry remints
         // a fresh slightly-past timestamp after clocks are corrected.
         if (
+          submitting &&
           isApiError(e) &&
           e.status === 400 &&
           e.problem.params?.field === '/price/effectiveAt'
         ) {
           row.body = undefined;
+          row.requestKey = undefined;
           row.attempted = false;
         }
         if (signal.aborted || (isApiError(e) && [401, 403].includes(e.status)))

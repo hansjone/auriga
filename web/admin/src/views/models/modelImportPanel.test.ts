@@ -628,6 +628,9 @@ it('shows a concrete message for rejected effectiveAt and remints on retry', asy
   await flushPromises();
   // prepare() selects two models; each run attempts both after reminting bodies.
   expect(relayApi.createPool).toHaveBeenCalledTimes(4);
+  const attempts = vi.mocked(relayApi.createPool).mock.calls;
+  expect(new Set(attempts.map(([, key]) => key)).size).toBe(4);
+  expect(attempts[2][0].price.version).not.toBe(attempts[0][0].price.version);
   const retried = vi.mocked(relayApi.createPool).mock.calls[2][0].price
     .effectiveAt;
   expect(Date.now() - Date.parse(retried)).toBeGreaterThanOrEqual(50_000);

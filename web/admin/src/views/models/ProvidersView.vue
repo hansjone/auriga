@@ -83,6 +83,10 @@ const provider = ref<RelayProviderInput>({
   enabled: true,
 });
 const draft = ref<RelayPool>();
+const poolIdTaken = computed(() => {
+  const id = draft.value?.id;
+  return !!id && !selected.value && pools.value.some((pool) => pool.id === id);
+});
 const inputUsd = ref(''),
   outputUsd = ref('');
 const poolsReady = ref(false);
@@ -391,8 +395,7 @@ function askPool() {
     capabilityNotice.value = t('capabilityRefreshPending');
     return;
   }
-  if (draft.value.id === 'auriga' && (!poolsReady.value || loading.value))
-    return;
+  if (!poolsReady.value || loading.value || poolIdTaken.value) return;
   if (bodyIdBlocked(draft.value.id)) {
     error.value = t('invalid');
     return;
@@ -481,7 +484,8 @@ function askPool() {
         output: formatUsd(before.outputMicrosPerMillionTokens) ?? t('unknown'),
       });
   }
-  const createOnly = body.id === 'auriga' && !selected.value;
+  // A concurrent addition can race the pool list even for an ordinary alias.
+  const createOnly = !selected.value;
   pending.value = writeIntent.createAction(
     'ai.providers.write',
     message,
@@ -1030,9 +1034,18 @@ async function confirm() {
               }}<input
                 v-model="draft.id"
                 name="poolId"
-                :disabled="!!selected || draft.id === 'auriga'"
+                :disabled="!!selected"
+                :aria-invalid="poolIdTaken"
+                :aria-describedby="poolIdTaken ? 'pool-id-taken' : undefined"
                 pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
-                required /></label
+                required
+              /><span
+                v-if="poolIdTaken"
+                id="pool-id-taken"
+                role="alert"
+                class="relay-error"
+                >{{ t('poolIdTaken') }}</span
+              ></label
             ><label
               ><input
                 v-model="draft.enabled"
@@ -1206,6 +1219,9 @@ async function confirm() {
                 data-testid="save-pool"
                 :disabled="
                   dialogLocked ||
+                  !poolsReady ||
+                  loading ||
+                  poolIdTaken ||
                   catalogLoading ||
                   draft.routes.some(isNewUnlistedRoute)
                 "

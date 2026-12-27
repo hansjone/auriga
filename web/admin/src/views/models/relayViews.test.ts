@@ -8,7 +8,7 @@ import { aiUsageApi } from '../../admin/aiUsageApi';
 import RelayView from './RelayView.vue';
 import { securityApi } from '../../admin/securityApi';
 import UsageView from './UsageView.vue';
-import { relayApi } from '../../admin/relayApi';
+import { relayApi, type RelayPool } from '../../admin/relayApi';
 import { adminApi } from '../../admin/api';
 import { orgApi } from '../../api';
 vi.mock('../../admin/securityApi', () => ({
@@ -640,6 +640,89 @@ it('preserves member concurrency and in-flight limits when editing a budget', as
   w.unmount();
 });
 
+it.each([
+  ['chat-x', '1', '2'],
+  ['chat-x', '3', '4'],
+  ['auriga', '3', '4'],
+])(
+  'blocks adding an existing %s at %s / %s without queuing an update',
+  async (id, input, output) => {
+    const saved: RelayPool = {
+      id,
+      enabled: true,
+      contextWindow: 0,
+      maxOutputTokens: 0,
+      routes: [{ providerId: p.id, model: 'original', weight: 1 }],
+      price: {
+        currency: 'USD',
+        inputMicrosPerMillionTokens: 1000000,
+        outputMicrosPerMillionTokens: 2000000,
+        version: 'v-old',
+        effectiveAt: '2026-01-01T00:00:00Z',
+      },
+    };
+    const snapshot = structuredClone(saved);
+    vi.mocked(relayApi.pools).mockResolvedValue({ items: [saved] });
+    const w = mount(ProvidersView, { global });
+    await flushPromises();
+    await w.get('[data-testid="add-pool"]').trigger('click');
+    await w
+      .findAll('button')
+      .find((b) => b.text() === '添加池路由')!
+      .trigger('click');
+    await w.get('[name="routeProvider0"]').setValue(p.id);
+    await w.get('[name="routeModel0"]').setValue(id);
+    await w.get('[name="routeModel0"]').trigger('change');
+    const field = w.get('[name="poolId"]');
+    expect((field.element as HTMLInputElement).value).toBe(id);
+    await w.get('[name="inputPrice"]').setValue(input);
+    await w.get('[name="outputPrice"]').setValue(output);
+    const form = w.get('[data-testid="pool-form"]');
+    await form.trigger('submit');
+    expect(w.find('[data-testid="confirm-action"]').exists()).toBe(false);
+    expect(form.text()).toContain('公开 ID 已存在');
+    expect(field.attributes('aria-invalid')).toBe('true');
+    expect((field.element as HTMLInputElement).disabled).toBe(false);
+    expect(
+      w.get('[data-testid="save-pool"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(relayApi.savePool).not.toHaveBeenCalled();
+    expect(relayApi.createPool).not.toHaveBeenCalled();
+    await field.setValue('new-id');
+    expect(form.text()).not.toContain('公开 ID 已存在');
+    await form.trigger('submit');
+    expect(w.find('[data-testid="confirm-action"]').exists()).toBe(true);
+    expect(saved).toEqual(snapshot);
+    w.unmount();
+  },
+);
+it('uses create-only for a regular ID claimed concurrently, with no update fallback', async () => {
+  vi.mocked(relayApi.createPool).mockRejectedValue({
+    status: 409,
+    problem: { code: 'common.conflict' },
+  });
+  const w = mount(ProvidersView, { global });
+  await flushPromises();
+  await w.get('[data-testid="add-pool"]').trigger('click');
+  await w.get('[name="poolId"]').setValue('race');
+  await w
+    .findAll('button')
+    .find((b) => b.text() === '添加池路由')!
+    .trigger('click');
+  await w.get('[name="routeProvider0"]').setValue(p.id);
+  await w.get('[name="routeModel0"]').setValue('source');
+  await w.get('[name="inputPrice"]').setValue('1');
+  await w.get('[name="outputPrice"]').setValue('1');
+  await w.get('[data-testid="pool-form"]').trigger('submit');
+  await w.get('[data-testid="confirm-action"]').trigger('click');
+  await flushPromises();
+  expect(relayApi.createPool).toHaveBeenCalledTimes(1);
+  expect(relayApi.savePool).not.toHaveBeenCalled();
+  expect((w.get('[name="poolId"]').element as HTMLInputElement).value).toBe(
+    'race',
+  );
+  w.unmount();
+});
 it('fetches searchable upstream IDs, retains manual input and saves a public alias', async () => {
   vi.mocked(relayApi.providerModels).mockResolvedValue({
     items: [{ id: 'gpt-real' }, { id: 'other-real' }],
@@ -680,7 +763,8 @@ it('fetches searchable upstream IDs, retains manual input and saves a public ali
   await w.get('[data-testid="pool-form"]').trigger('submit');
   await w.get('[data-testid="confirm-action"]').trigger('click');
   await flushPromises();
-  expect(relayApi.savePool).toHaveBeenCalledWith(
+  expect(relayApi.savePool).not.toHaveBeenCalled();
+  expect(relayApi.createPool).toHaveBeenCalledWith(
     expect.objectContaining({
       id: 'deepseek-public',
       price: expect.objectContaining({

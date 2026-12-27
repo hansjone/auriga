@@ -218,6 +218,7 @@ const zh = {
   addPool: '添加模型池',
   model: '上游真实模型 ID',
   poolId: '对外公开模型 ID / 别名',
+  poolIdTaken: '公开 ID 已存在。请换一个 ID，或取消后在原模型池中选择“编辑”。',
   context: '上下文能力（Token，0为未知，未知时不下放）',
   output: '最大输出（Token，选填）',
   outputPlaceholder: '留空 = 未知',
@@ -571,6 +572,8 @@ const en: Record<keyof typeof zh, string> = {
   addPool: 'Add model pool',
   model: 'Upstream model',
   poolId: 'Public model ID',
+  poolIdTaken:
+    'This public ID already exists. Choose a different ID or cancel and edit the existing pool.',
   context: 'Context capability (tokens; 0 unknown, omitted when unknown)',
   output: 'Max output (tokens, optional)',
   outputPlaceholder: 'Empty = unknown',

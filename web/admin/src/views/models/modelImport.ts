@@ -10,6 +10,8 @@ export type ImportRow = {
   contextMode?: 'inherit' | 'manual';
   outputMode?: 'inherit' | 'manual';
   key: string;
+  // The row keeps its UI identity even when a rejected price must be reminted.
+  requestKey?: string;
   status: 'pending' | 'saving' | 'saved' | 'failed' | 'conflict';
   message: string;
   body?: RelayPool;
