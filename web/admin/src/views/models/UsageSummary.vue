@@ -9,6 +9,18 @@ import {
 const props = defineProps<{ rows: Usage[] }>();
 const { t } = useModelUsageI18n();
 const summary = computed(() => summarizeUsage(props.rows));
+const knownTotal = computed(() => {
+  const s = summary.value;
+  const sum = s.inputTokens + s.outputTokens;
+  if (
+    !Number.isSafeInteger(sum) ||
+    (s.requests > 0 &&
+      s.missingInputTokens === s.requests &&
+      s.missingOutputTokens === s.requests)
+  )
+    return null;
+  return sum;
+});
 </script>
 
 <template>
@@ -62,6 +74,20 @@ const summary = computed(() => summarizeUsage(props.rows));
           }}<small v-if="summary.missingOutputTokens">
             ({{ t('partial') }})</small
           ></span
+        >
+      </dd>
+    </div>
+    <div>
+      <dt>{{ t('knownTotal') }}</dt>
+      <dd data-test="token-total">
+        {{ knownTotal ?? t('unknown')
+        }}<small
+          v-if="
+            knownTotal !== null &&
+            (summary.missingInputTokens || summary.missingOutputTokens)
+          "
+        >
+          ({{ t('partial') }})</small
         >
       </dd>
     </div>
