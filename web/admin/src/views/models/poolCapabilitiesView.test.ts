@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { RouterLinkStub, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createAurigaI18n } from '@auriga/shared';
 import ProvidersView from './ProvidersView.vue';
@@ -29,6 +29,7 @@ const provider = {
 const global = {
   plugins: [createAurigaI18n('zh-CN')],
   stubs: {
+    RouterLink: RouterLinkStub,
     ActionConfirm: {
       props: ['message', 'busy'],
       emits: ['confirm', 'cancel'],

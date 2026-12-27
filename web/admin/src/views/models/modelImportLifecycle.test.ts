@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { RouterLinkStub, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createAurigaI18n } from '@auriga/shared';
 import ProvidersView from './ProvidersView.vue';
@@ -28,7 +28,12 @@ const catalog = (id: string) => ({
   items: [{ id: `${id}-model`, contextWindow: 64000, maxOutputTokens: 8192 }],
 });
 const make = () =>
-  mount(ProvidersView, { global: { plugins: [createAurigaI18n('zh-CN')] } });
+  mount(ProvidersView, {
+    global: {
+      plugins: [createAurigaI18n('zh-CN')],
+      stubs: { RouterLink: RouterLinkStub },
+    },
+  });
 beforeEach(() => {
   vi.mocked(adminApi.membership).mockResolvedValue({ permissions } as Awaited<
     ReturnType<typeof adminApi.membership>
