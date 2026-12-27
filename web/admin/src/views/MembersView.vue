@@ -167,6 +167,11 @@ function statusTone(status: Member['status']) {
   if (status === 'disabled') return 'neutral';
   return 'neutral';
 }
+function closeMemberDetail() {
+  // A failed load closes the drawer automatically. Its after-leave event
+  // must not clear the error now shown above the list.
+  if (selected.value) close();
+}
 function openRow(row: Member) {
   if (!pageLocked.value) void select(row);
 }
@@ -343,7 +348,7 @@ async function changePageSize(size: number) {
       :open="!!selected || detailLoading"
       :locked="pageLocked"
       size="min(660px, 96vw)"
-      @close="close"
+      @close="closeMemberDetail"
     >
       <template #header>
         <div

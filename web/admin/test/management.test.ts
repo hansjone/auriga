@@ -242,23 +242,45 @@ describe('administrative resource workflows', () => {
   );
   it('shows a failed detail request outside the closed drawer and allows a new selection', async () => {
     await render(MembersView);
-    failure = {
-      path: `/api/org/v1/admin/members/${memberId}`,
-      method: 'GET',
-      status: 503,
-      code: 'common.unavailable',
-    };
+    let rejectDetail!: (response: Response) => void;
+    intercept = (path) =>
+      path === `/api/org/v1/admin/members/${memberId}`
+        ? new Promise((done) => {
+            rejectDetail = done;
+          })
+        : undefined;
     await click('详情');
+    const drawer = wrapper!.getComponent({ name: 'ElDrawer' });
+    expect(drawer.props('modelValue')).toBe(true);
+    rejectDetail(
+      json(
+        { status: 503, code: 'common.unavailable', title: 'Request rejected' },
+        503,
+      ),
+    );
+    await flushPromises();
+    expect(drawer.props('modelValue')).toBe(false);
     expect(wrapper!.get('.org-module__body > [role=alert]').text()).toContain(
       'common.unavailable',
     );
     expect(wrapper!.get('tbody tr').text()).toContain('Alice');
-    failure = undefined;
+    // The real drawer emits both events after the leave transition.
+    drawer.vm.$emit('closed');
+    drawer.vm.$emit('update:modelValue', false);
+    await flushPromises();
+    expect(wrapper!.get('.org-module__body > [role=alert]').text()).toContain(
+      'common.unavailable',
+    );
+    intercept = undefined;
     await click('详情');
     expect(wrapper!.find('.org-module__body > [role=alert]').exists()).toBe(
       false,
     );
     expect(wrapper!.text()).toContain('停用成员');
+    expect(drawer.props('modelValue')).toBe(true);
+    drawer.vm.$emit('update:modelValue', false);
+    await flushPromises();
+    expect(drawer.props('modelValue')).toBe(false);
     expect(writes()).toHaveLength(0);
   });
   it('handles a server-side 403 after the permission check and hides further writes', async () => {
