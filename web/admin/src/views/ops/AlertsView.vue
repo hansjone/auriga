@@ -72,13 +72,20 @@ function origin(row: OpsAlert) {
   }
   return undefined;
 }
+const deliveryError = ref('');
 async function show(row: OpsAlert) {
   if (loading.value || busy.value) return;
   detail.value = row;
+  deliveryError.value = '';
   deliveries.value = [];
   const data = await ui.read('ops.alerts.read', () =>
     opsApi.deliveries(row.id, ui.signal),
   );
+  // Permission failures must remain on the page after the detail is closed.
+  if (ui.can('ops.alerts.read') && error.value) {
+    if (detail.value?.id === row.id) deliveryError.value = error.value;
+    error.value = '';
+  }
   if (detail.value?.id === row.id) deliveries.value = data?.items ?? [];
 }
 const pending = ref<{
@@ -174,7 +181,7 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
       </button>
     </header>
     <p role="note" class="muted">{{ t('signalHint') }}</p>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error && !detail" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
     <template v-if="limit !== undefined">
@@ -257,10 +264,10 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
                   <div v-if="row.resolved_at">
                     {{ t('resolvedAt') }} · {{ date(row.resolved_at) }}
                   </div>
-                  <span v-if="row.acknowledged_at">{{ t('acknowledged') }}</span
-                  ><span v-if="!row.resolved_at && isSilent(row)"
-                    >{{ t('silenced') }} {{ date(row.silenced_until) }}</span
-                  >
+                  <div v-if="row.acknowledged_at">{{ t('acknowledged') }}</div>
+                  <div v-if="!row.resolved_at && isSilent(row)">
+                    {{ t('silenced') }} {{ date(row.silenced_until) }}
+                  </div>
                 </div>
               </td>
               <td :data-label="t('first')">{{ date(row.first_seen) }}</td>
@@ -333,7 +340,7 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
         </button>
       </div>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="deliveryError" role="alert">{{ deliveryError }}</p>
       <table>
         <thead>
           <tr>
@@ -372,7 +379,9 @@ const date = (v: string | null) => (v ? new Date(v).toLocaleString() : '');
           </tr>
         </tbody>
       </table>
-      <p v-if="!loading && !error && !deliveries.length">{{ t('empty') }}</p>
+      <p v-if="!loading && !deliveryError && !deliveries.length">
+        {{ t('empty') }}
+      </p>
     </AdminDialog>
     <ActionConfirm
       :message="pending ? t('confirmText') : undefined"

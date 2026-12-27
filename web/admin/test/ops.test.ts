@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createAurigaI18n } from '@auriga/shared';
 import AlertsView from '../src/views/ops/AlertsView.vue';
+import AdminDialog from '../src/admin/AdminDialog.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
 import NotificationsView from '../src/views/ops/NotificationsView.vue';
 import { adminApi } from '../src/admin/api';
@@ -159,6 +160,11 @@ describe('ops pages', () => {
     expect(['all', 'active', 'resolved'].map(count)).toEqual(['3', '2', '1']);
     expect(w.get('tbody tr:first-child button').text()).toBe('ongoing');
     expect(w.findAll('tbody tr')[1]!.text()).toContain('ack-only');
+    const flags = w.findAll('tbody tr')[1]!.get('td:nth-child(4)');
+    expect(flags.findAll('div > div').map((line) => line.text())).toEqual([
+      '已确认',
+      expect.stringContaining('静默中'),
+    ]);
     expect(w.get('tbody tr:last-child').text()).toContain('recovered');
     expect(
       w.get('tbody tr:first-child td:nth-child(4)').attributes('data-label'),
@@ -222,6 +228,88 @@ describe('ops pages', () => {
       },
     );
   }
+  function renderDelivery() {
+    permissions(['ops.alerts.read']);
+    vi.spyOn(opsApi, 'alerts').mockResolvedValue({
+      limit: 20,
+      items: [
+        {
+          id: 'a',
+          source: 'iam_uac',
+          subject: 'ongoing',
+          severity: 'warning',
+          first_seen: '2026-11-11T00:00:00Z',
+          last_seen: '2026-11-11T00:00:00Z',
+          acknowledged_at: null,
+          silenced_until: null,
+          resolved_at: null,
+        },
+      ],
+    });
+    const w = mount(AlertsView, { global: { plugins: plugins() } });
+    const open = async () => {
+      await w.get('.alert-table tbody td:nth-child(2) button').trigger('click');
+      await flushPromises();
+    };
+    return { w, open };
+  }
+  it('keeps the list usable after delivery failures but clears it on access loss', async () => {
+    const deliveries = vi
+      .spyOn(opsApi, 'deliveries')
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockRejectedValueOnce(
+        new ApiError({ status: 403, code: 'ops.forbidden', title: 'denied' }),
+      );
+    const { w, open } = renderDelivery();
+    await flushPromises();
+    await open();
+    expect(w.get('.admin-dialog [role=alert]').text()).toContain('操作失败');
+    expect(w.findAll('[role=alert]')).toHaveLength(1);
+    w.getComponent(AdminDialog).vm.$emit('close');
+    await flushPromises();
+    await w.get('[data-state=resolved]').trigger('click');
+    expect(w.find('[role=alert]').exists()).toBe(false);
+    expect(w.text()).toContain('当前筛选条件下没有告警');
+    await w.get('[data-reset-alerts]').trigger('click');
+    expect(w.findAll('.alert-table tbody tr')).toHaveLength(1);
+    await open();
+    expect(w.get('[role=alert]').text()).toContain('无权限');
+    expect(w.find('.admin-dialog').exists()).toBe(false);
+    expect(w.find('.alert-status').exists()).toBe(false);
+    expect(w.text()).not.toContain('ongoing');
+    expect(deliveries).toHaveBeenCalledTimes(2);
+    expect(opsApi.alerts).toHaveBeenCalledOnce();
+    w.unmount();
+  });
+  it('does not carry a failed delivery back to a closed dialog or a later retry', async () => {
+    let reject!: (reason: Error) => void;
+    const read = vi
+      .spyOn(opsApi, 'deliveries')
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          }),
+      )
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce({ items: [] });
+    const { w, open } = renderDelivery();
+    await flushPromises();
+    await open();
+    w.getComponent(AdminDialog).vm.$emit('close');
+    await flushPromises();
+    reject(new Error('delayed'));
+    await flushPromises();
+    expect(w.find('[role=alert]').exists()).toBe(false);
+    await open();
+    expect(w.get('.admin-dialog [role=alert]').text()).toContain('操作失败');
+    await w.get('.admin-dialog .head button').trigger('click');
+    await flushPromises();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(w.find('[role=alert]').exists()).toBe(false);
+    expect(w.find('.admin-dialog').exists()).toBe(true);
+    w.unmount();
+  });
   it('does not describe an empty window as fully recovered', async () => {
     permissions(['ops.alerts.read']);
     vi.spyOn(opsApi, 'alerts').mockResolvedValue({ limit: 500, items: [] });
