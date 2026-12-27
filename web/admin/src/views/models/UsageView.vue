@@ -383,10 +383,6 @@ async function verifyAndQuery() {
               >{{ t('ledger.outcome') }}
               <select v-model="outcome" name="usageOutcome">
                 <option value="">{{ t('ledger.all') }}</option>
-                <option value="reserved">{{ t('ledger.reserved') }}</option>
-                <option value="dispatching">
-                  {{ t('ledger.dispatching') }}
-                </option>
                 <option value="completed">{{ t('ledger.completed') }}</option>
                 <option value="failed">{{ t('ledger.failedState') }}</option>
                 <option value="cancelled">{{ t('ledger.cancelled') }}</option>

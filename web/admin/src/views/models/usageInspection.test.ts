@@ -62,6 +62,12 @@ it('finds a request in the full window, opens only that record and closes it on 
   const w = mount(UsageView, { global: ui() });
   await flushPromises();
   expect(w.get('[data-test="token-total"]').text()).toBe('450');
+  expect(
+    w.find('[name="usageOutcome"] option[value="reserved"]').exists(),
+  ).toBe(false);
+  expect(
+    w.find('[name="usageOutcome"] option[value="dispatching"]').exists(),
+  ).toBe(false);
   const find = w.get('[name="usageRequest"]');
   const next = w.findAll('button').find((b) => b.text() === '下一页');
   await next!.trigger('click');
@@ -80,6 +86,11 @@ it('finds a request in the full window, opens only that record and closes it on 
   expect(drawer()).toContain('失败');
   expect(drawer()).toContain('0.000000 USD');
   expect(drawer()).not.toContain(rows[0]!.requestId);
+  await find.setValue('7bcdef02');
+  expect(w.findAll('.usage-request')).toHaveLength(50);
+  expect(w.find('.drawer').exists()).toBe(false);
+  await find.setValue(fail.requestId);
+  await w.get('.usage-request').trigger('click');
   await w.get('[name="usageOutcome"]').setValue('completed');
   expect(w.find('.drawer').exists()).toBe(false);
   expect(w.text()).toContain('没有符合条件的记录');
