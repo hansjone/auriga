@@ -15,6 +15,7 @@ import {
 } from '../../admin/relayApi';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import RelayWriteHint from './RelayWriteHint.vue';
+import RelayFormError from './RelayFormError.vue';
 import AdminDetailDrawer from '../../admin/ui/AdminDetailDrawer.vue';
 import AdminTableToolbar from '../../admin/ui/AdminTableToolbar.vue';
 import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
@@ -101,7 +102,16 @@ function canPrepare() {
     error.value = t('writeUncertain');
     return false;
   }
+  error.value = '';
   return true;
+}
+function clearFormAlert() {
+  if (!pending.value && !busy.value && !unresolved.value) error.value = '';
+}
+function dismissEditor() {
+  if (pending.value || busy.value) return;
+  clearFormAlert();
+  editing.value = false;
 }
 function hide() {
   issued.value = '';
@@ -179,8 +189,19 @@ function input(): RelayKeyInput | undefined {
   const budget = draft.value.meteringOnly
     ? draft.value.monthlyBudgetMicros
     : microsFromUsd(budgetUsd.value);
+  if (
+    !draft.value.name.trim() ||
+    draft.value.name.trim() !== draft.value.name
+  ) {
+    error.value = t('invalidKeyName');
+    return;
+  }
+  if (!allModels.value && !draft.value.models.length) {
+    error.value = t('invalidKeyModels');
+    return;
+  }
   if (budget === null) {
-    error.value = t('invalid');
+    error.value = t('invalidKeyLimits');
     return;
   }
   const body = {
@@ -189,8 +210,6 @@ function input(): RelayKeyInput | undefined {
     models: allModels.value ? ['*'] : [...draft.value.models],
   };
   if (
-    !body.name.trim() ||
-    body.name.trim() !== body.name ||
     !Number.isSafeInteger(body.monthlyBudgetMicros) ||
     body.monthlyBudgetMicros < 0 ||
     body.monthlyBudgetMicros > Number.MAX_SAFE_INTEGER ||
@@ -202,10 +221,9 @@ function input(): RelayKeyInput | undefined {
     (body.maxConcurrency ?? 0) > 100 ||
     !Number.isSafeInteger(body.maxInFlightTokens) ||
     (body.maxInFlightTokens ?? 0) < 0 ||
-    (body.maxInFlightTokens ?? 0) > 1073741824 ||
-    body.models.length < 1
+    (body.maxInFlightTokens ?? 0) > 1073741824
   ) {
-    error.value = t('invalid');
+    error.value = t('invalidKeyLimits');
     return;
   }
   return body;
@@ -311,7 +329,9 @@ async function confirm() {
         </template>
       </AdminTableToolbar>
 
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="error && !editing && filteredKeys.length" role="alert">
+        {{ error }}
+      </p>
       <p v-if="notice" role="status">{{ notice }}</p>
       <p v-if="loading" role="status">{{ t('loading') }}</p>
       <RelayWriteHint
@@ -356,7 +376,7 @@ async function confirm() {
                 </p>
               </td>
             </tr>
-            <tr v-else-if="error && !filteredKeys.length">
+            <tr v-else-if="error && !editing && !filteredKeys.length">
               <td colspan="7">
                 <p class="admin-empty-state" role="alert">{{ error }}</p>
               </td>
@@ -466,9 +486,14 @@ async function confirm() {
         :locked="busy || !!pending || !!unresolved"
         :title="t(selected ? 'edit' : 'createKey')"
         size="600px"
-        @close="editing = false"
+        @close="dismissEditor"
       >
-        <form v-if="editing" data-testid="key-form" @submit.prevent="ask">
+        <form
+          v-if="editing"
+          data-testid="key-form"
+          @input="clearFormAlert"
+          @submit.prevent="ask"
+        >
           <RelayWriteHint
             v-if="unresolved"
             :disabled="busy || !!pending || !ui.can(unresolved.permission)"
@@ -685,9 +710,10 @@ async function confirm() {
               </template>
             </section>
           </fieldset>
+          <RelayFormError v-if="error" :message="error" />
         </form>
         <template #footer>
-          <ElButton :disabled="busy || !!pending" @click="editing = false">
+          <ElButton :disabled="busy || !!pending" @click="dismissEditor">
             {{ t('cancel') }}
           </ElButton>
           <ElButton

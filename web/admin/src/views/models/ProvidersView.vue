@@ -42,6 +42,8 @@ import './relayManagement.css';
 import '../../admin/org-module.css';
 import ModelImportPanel from './ModelImportPanel.vue';
 import RelayWriteHint from './RelayWriteHint.vue';
+import RelayFormError from './RelayFormError.vue';
+import { isApiError } from '@auriga/shared';
 import PoolCapabilitiesEditor from './PoolCapabilitiesEditor.vue';
 import {
   createCapabilityPolicy,
@@ -83,9 +85,14 @@ const provider = ref<RelayProviderInput>({
   enabled: true,
 });
 const draft = ref<RelayPool>();
+const claimedId = ref('');
 const poolIdTaken = computed(() => {
   const id = draft.value?.id;
-  return !!id && !selected.value && pools.value.some((pool) => pool.id === id);
+  return (
+    !!id &&
+    !selected.value &&
+    (claimedId.value === id || pools.value.some((pool) => pool.id === id))
+  );
 });
 const inputUsd = ref(''),
   outputUsd = ref('');
@@ -97,7 +104,16 @@ function canPrepare() {
     error.value = t('writeUncertain');
     return false;
   }
+  error.value = '';
   return true;
+}
+function clearFormAlert() {
+  if (!pending.value && !busy.value && !unresolved.value) error.value = '';
+}
+function dismissEditor() {
+  if (dialogLocked.value) return;
+  clearFormAlert();
+  close();
 }
 const catalogs = ref<Record<string, CatalogState>>({});
 // Keep confirmed availability across pool editors without carrying over the
@@ -289,6 +305,7 @@ const dialogLocked = computed(
   () => busy.value || !!pending.value || !!unresolved.value,
 );
 function close() {
+  claimedId.value = '';
   writeIntent.reset();
   importProvider.value = '';
   importRunning.value = false;
@@ -357,7 +374,7 @@ function askProvider() {
   if (!canPrepare()) return;
   const body = { ...provider.value };
   if (!body.name.trim() || body.name !== body.name.trim()) {
-    error.value = t('invalid');
+    error.value = t('invalidProviderName');
     return;
   }
   const id = selected.value;
@@ -372,7 +389,7 @@ function askProvider() {
 function askCredential() {
   if (!canPrepare()) return;
   if (!secret.value.trim()) {
-    error.value = t('invalid');
+    error.value = t('invalidCredential');
     return;
   }
   const value = secret.value,
@@ -405,7 +422,7 @@ function askPool() {
   const input = poolPriceMicros(inputUsd.value),
     output = poolPriceMicros(outputUsd.value);
   if (input === null || output === null) {
-    error.value = t('priceInvalid');
+    error.value = t(input === null ? 'invalidInputRate' : 'invalidOutputRate');
     return;
   }
   const changed =
@@ -489,10 +506,22 @@ function askPool() {
   pending.value = writeIntent.createAction(
     'ai.providers.write',
     message,
-    (key) =>
-      createOnly
-        ? relayApi.createPool(body, key, ui.signal)
-        : relayApi.savePool(body, key, ui.signal),
+    async (key) => {
+      if (!createOnly) return relayApi.savePool(body, key, ui.signal);
+      try {
+        return await relayApi.createPool(body, key, ui.signal);
+      } catch (reason) {
+        if (
+          !unresolved.value &&
+          isApiError(reason) &&
+          reason.status === 412 &&
+          reason.problem.code === 'common.precondition_failed'
+        ) {
+          claimedId.value = body.id;
+        }
+        throw reason;
+      }
+    },
     close,
     load,
   );
@@ -652,7 +681,7 @@ async function confirm() {
         </ElButton>
       </template>
     </AdminTableToolbar>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="error && !editor" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="loading" role="status">{{ t('loading') }}</p>
     <RelayWriteHint
@@ -774,11 +803,12 @@ async function confirm() {
       :open="editor === 'provider'"
       :locked="dialogLocked"
       :title="t(selected ? 'edit' : 'addProvider')"
-      @close="close"
+      @close="dismissEditor"
     >
       <form
         v-if="editor === 'provider'"
         data-testid="save-provider"
+        @input="clearFormAlert"
         @submit.prevent="askProvider"
       >
         <RelayWriteHint
@@ -829,9 +859,10 @@ async function confirm() {
             />{{ t('enabled') }}</label
           >
         </fieldset>
+        <RelayFormError v-if="error" :message="error" />
       </form>
       <template #footer>
-        <ElButton :disabled="dialogLocked" @click="close">{{
+        <ElButton :disabled="dialogLocked" @click="dismissEditor">{{
           t('cancel')
         }}</ElButton>
         <ElButton
@@ -847,9 +878,13 @@ async function confirm() {
       :locked="dialogLocked"
       :title="t('credential') + ' · ' + provider.name"
       width="520px"
-      @close="close"
+      @close="dismissEditor"
     >
-      <form v-if="editor === 'credential'" @submit.prevent="askCredential">
+      <form
+        v-if="editor === 'credential'"
+        @input="clearFormAlert"
+        @submit.prevent="askCredential"
+      >
         <RelayWriteHint
           v-if="unresolved"
           :disabled="busy || !!pending || !ui.can(unresolved.permission)"
@@ -868,9 +903,10 @@ async function confirm() {
               required
           /></label>
         </fieldset>
+        <RelayFormError v-if="error" :message="error" />
       </form>
       <template #footer>
-        <ElButton :disabled="dialogLocked" @click="close">{{
+        <ElButton :disabled="dialogLocked" @click="dismissEditor">{{
           t('cancel')
         }}</ElButton>
         <ElButton
@@ -1010,11 +1046,12 @@ async function confirm() {
           t(selected ? 'edit' : 'addPool') + (draft?.id ? ' · ' + draft.id : '')
         "
         width="min(920px, 94vw)"
-        @close="close"
+        @close="dismissEditor"
       >
         <form
           v-if="editor === 'pool' && draft"
           data-testid="pool-form"
+          @input="clearFormAlert"
           @submit.prevent="askPool"
         >
           <RelayWriteHint
@@ -1038,14 +1075,10 @@ async function confirm() {
                 :aria-invalid="poolIdTaken"
                 :aria-describedby="poolIdTaken ? 'pool-id-taken' : undefined"
                 pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
-                required
-              /><span
+                required /><RelayFormError
                 v-if="poolIdTaken"
                 id="pool-id-taken"
-                role="alert"
-                class="relay-error"
-                >{{ t('poolIdTaken') }}</span
-              ></label
+                :message="t('poolIdTaken')" /></label
             ><label
               ><input
                 v-model="draft.enabled"
@@ -1206,11 +1239,12 @@ async function confirm() {
               {{ t('placeholderPrice') }}
             </p>
             <p class="relay-wide">{{ t('priceNote') }}</p>
+            <RelayFormError v-if="error && !poolIdTaken" :message="error" />
             <div class="admin-dialog-actions">
               <ElButton
                 native-type="button"
                 :disabled="dialogLocked"
-                @click="close"
+                @click="dismissEditor"
                 >{{ t('cancel') }}</ElButton
               >
               <button

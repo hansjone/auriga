@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
-import { createAurigaI18n } from '@auriga/shared';
+import { ApiError, createAurigaI18n } from '@auriga/shared';
 import ProvidersView from './ProvidersView.vue';
 import { openAuto } from './autoPoolTestHelper';
 import KeysView from './KeysView.vue';
@@ -523,6 +523,53 @@ it('blocks writes when the current permission was revoked after opening the edit
   expect(w.text()).toContain('没有此操作所需权限');
   w.unmount();
 });
+it('explains missing key fields inside the drawer and clears only the dismissed draft warning', async () => {
+  const w = mount(KeysView, { global });
+  await flushPromises();
+  const open = w.get('[data-testid="new-key"]');
+  await open.trigger('click');
+  const form = w.get('[data-testid="key-form"]');
+  await form.trigger('submit');
+  expect(form.get('[role="alert"]').text()).toContain('请填写密钥名称');
+  expect(w.findAll('[role="alert"]')).toHaveLength(1);
+  await w.get('[name="keyName"]').setValue('offline-check');
+  expect(form.find('[role="alert"]').exists()).toBe(false);
+  await form.trigger('submit');
+  expect(form.get('[role="alert"]').text()).toContain('至少选择一个模型');
+  expect(w.find('[data-testid="confirm-action"]').exists()).toBe(false);
+  const cancel = w
+    .get('.drawer-stub')
+    .findAll('button')
+    .find((b) => b.text() === '取消')!;
+  await cancel.trigger('click');
+  expect(w.find('[role="alert"]').exists()).toBe(false);
+  await open.trigger('click');
+  expect(w.find('[role="alert"]').exists()).toBe(false);
+  expect(relayApi.createKey).not.toHaveBeenCalled();
+  w.unmount();
+});
+it('shows one key-list read failure even without rows', async () => {
+  vi.mocked(relayApi.keys).mockRejectedValue(new Error('offline'));
+  const w = mount(KeysView, { global });
+  await flushPromises();
+  expect(w.findAll('[role="alert"]')).toHaveLength(1);
+  expect(w.find('[data-testid="key-form"]').exists()).toBe(false);
+  w.unmount();
+});
+it('keeps provider validation by the active form without echoing what was typed', async () => {
+  const w = mount(ProvidersView, { global });
+  await flushPromises();
+  await w.get('[data-testid="add-provider"]').trigger('click');
+  const form = w.get('[data-testid="save-provider"]');
+  await w.get('[name="providerName"]').setValue(' untrimmed-fixture');
+  await form.trigger('submit');
+  expect(form.get('[role="alert"]').text()).toContain('请填写供应商名称');
+  expect(form.get('[role="alert"]').text()).not.toContain('untrimmed-fixture');
+  expect(w.findAll('[role="alert"]')).toHaveLength(1);
+  expect(w.find('[data-testid="confirm-action"]').exists()).toBe(false);
+  expect(relayApi.saveProvider).not.toHaveBeenCalled();
+  w.unmount();
+});
 it('shows an issued external key once and preserves it after failed readback', async () => {
   vi.mocked(relayApi.createKey).mockResolvedValue({
     secret: 'sk-bf-test-secret',
@@ -697,10 +744,15 @@ it.each([
   },
 );
 it('uses create-only for a regular ID claimed concurrently, with no update fallback', async () => {
-  vi.mocked(relayApi.createPool).mockRejectedValue({
-    status: 409,
-    problem: { code: 'common.conflict' },
-  });
+  vi.mocked(relayApi.createPool)
+    .mockRejectedValueOnce(
+      new ApiError({
+        status: 412,
+        code: 'common.precondition_failed',
+        title: 'Precondition Failed',
+      }),
+    )
+    .mockImplementation(async (body) => body);
   const w = mount(ProvidersView, { global });
   await flushPromises();
   await w.get('[data-testid="add-pool"]').trigger('click');
@@ -721,6 +773,28 @@ it('uses create-only for a regular ID claimed concurrently, with no update fallb
   expect((w.get('[name="poolId"]').element as HTMLInputElement).value).toBe(
     'race',
   );
+  const form = w.get('[data-testid="pool-form"]');
+  expect(form.get('[role="alert"]').text()).toContain('公开 ID 已存在');
+  expect(w.findAll('[role="alert"]')).toHaveLength(1);
+  expect(w.find('[data-testid="relay-write-uncertain"]').exists()).toBe(false);
+  const field = form.get('[name="poolId"]');
+  expect((field.element as HTMLInputElement).disabled).toBe(false);
+  expect(
+    (form.get('[name="routeModel0"]').element as HTMLInputElement).value,
+  ).toBe('source');
+  expect(
+    (form.get('[name="inputPrice"]').element as HTMLInputElement).value,
+  ).toBe('1');
+  await field.setValue('second-alias');
+  expect(form.find('[role="alert"]').exists()).toBe(false);
+  await form.trigger('submit');
+  await w.get('[data-testid="confirm-action"]').trigger('click');
+  await flushPromises();
+  const actions = vi.mocked(relayApi.createPool).mock.calls;
+  expect(actions.map(([pool]) => pool.id)).toEqual(['race', 'second-alias']);
+  expect(actions[0][1]).not.toBe(actions[1][1]);
+  expect(relayApi.savePool).not.toHaveBeenCalled();
+  expect(w.find('[data-testid="pool-form"]').exists()).toBe(false);
   w.unmount();
 });
 it('fetches searchable upstream IDs, retains manual input and saves a public alias', async () => {

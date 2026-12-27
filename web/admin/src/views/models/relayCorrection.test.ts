@@ -307,7 +307,8 @@ it.each(forms)(
     const w = await open(kind);
     await submit(w, kind);
     expect(commits).toHaveLength(0);
-    expect(w.text()).toContain('请检查填写内容');
+    expect(w.get('form [role=alert]').text()).toContain('请检查填写内容');
+    expect(w.findAll('[role=alert]')).toHaveLength(1);
     await correct(w, kind);
     await submit(w, kind);
     expect(commits).toHaveLength(1);
