@@ -521,39 +521,37 @@ func ConfigureDialer(client *fasthttp.Client, allowPrivateNetwork bool) *fasthtt
 				resolveCtx, cancel = context.WithTimeout(resolveCtx, client.ReadTimeout)
 				defer cancel()
 			}
-			ips, resolveErr := net.DefaultResolver.LookupIP(resolveCtx, "ip", host)
-			if resolveErr != nil {
-				return nil, resolveErr
-			}
 			dialer := &net.Dialer{
 				Timeout:         client.ReadTimeout,
 				KeepAliveConfig: keepAliveCfg,
 			}
-			var lastErr error
-			for _, ip := range ips {
-
-				if ip.IsUnspecified() {
-					return nil, fmt.Errorf("connection to unspecified IP %s is not allowed", ip)
+			conn, err = network.DialProvider(resolveCtx, func(ctx context.Context) (net.Conn, error) {
+				ips, resolveErr := net.DefaultResolver.LookupIP(ctx, "ip", host)
+				if resolveErr != nil {
+					return nil, resolveErr
 				}
-				if network.IsLinkLocal(ip) {
-					return nil, fmt.Errorf("connection to link-local IP %s is not allowed", ip)
+				var lastErr error
+				for _, ip := range ips {
+					if ip.IsUnspecified() {
+						return nil, fmt.Errorf("connection to unspecified IP %s is not allowed", ip)
+					}
+					if network.IsLinkLocal(ip) {
+						return nil, fmt.Errorf("connection to link-local IP %s is not allowed", ip)
+					}
+					if !allowPrivateNetwork && (ip.IsLoopback() || network.IsPrivateIP(ip)) {
+						return nil, fmt.Errorf("connection to private IP %s is not allowed", ip)
+					}
+					c, dialErr := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+					if dialErr == nil {
+						return c, nil
+					}
+					lastErr = dialErr
 				}
-
-				if !allowPrivateNetwork && (ip.IsLoopback() || network.IsPrivateIP(ip)) {
-					return nil, fmt.Errorf("connection to private IP %s is not allowed", ip)
-				}
-				conn, err = dialer.Dial("tcp", net.JoinHostPort(ip.String(), port))
-				if err == nil {
-					break
-				}
-				lastErr = err
-			}
-			if conn == nil {
 				if lastErr != nil {
 					return nil, lastErr
 				}
 				return nil, fmt.Errorf("no usable address resolved for %s", host)
-			}
+			})
 		}
 		if err != nil {
 			return nil, err

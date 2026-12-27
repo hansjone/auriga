@@ -10,6 +10,7 @@
 删除所有 plugins/framework：governance 经 configstore 引入 vectorstore/objectstore，logging 又关联 MCP/jobaccounting 等；无法满足最小引入目标。因此按任务备选方案复原 Auriga PR #265 删除前的 budget/store（`6938b4d^`），复用预算、预占、结算和用量记录，没有另造计费引擎。
 
 本地修改：
+- 新增本地文件 `core/network/provider_dial.go`。供应商模型目录和直连调用建连前若遇到暂时性解析或 TCP 拨号错误，最多再拨两次，每次重新解析并按原规则校验目标。只在尚未获得连接时重试，沿用原解析器和同一个超时预算，不重发 HTTP 请求。代理和自定义拨号器沿用原逻辑。
 - ProviderConfig新增默认false的PreferResponses，仅OpenAI且请求可表达时在两Chat dispatch局部选择既有Responses转换/流hook；不写跨fallback的协议偏好context。Chat独有参数及ToResponsesRequest未映射的显式类型扩展保Chat，默认配置与既有reasoning.mode行为不改。启用该选项后，保Chat时仅序列化副本使用OpenAI基类，防止custom provider alias误入通用过滤而丢prediction/web_search_options；原请求/worker/key/fallback身份保留。Auriga按原生openai启用，compatible关闭；protocol_test.go为本地新增纯测试，无对应上游文件（清单标upstream=none）。
 - Chat→Responses历史同时保留assistant正文和全部函数调用；同次Responses普通输出的多文本、reasoning与多工具合并为一个Chat choice，不将输出项伪作备选答案。流式转换保留原output_index供每次stream attempt独有的映射压紧工具索引，不假设必有一个reasoning前缀；并行参数增量、任意前缀与工具结果第二轮有纯fake覆盖。
 - Chat Completions 不再把调用方小于16的最大输出值上调到16；缺省值仍留给上游，参数名按协议适配。真实Run回归覆盖缺省、1及65536，Responses路径未改。
