@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElButton } from 'element-plus';
+import { gatewayBase } from '../../admin/relayEndpoint';
 import { securityApi } from '../../admin/securityApi';
 import { relayApi } from '../../admin/relayApi';
 import { useRelayI18n } from './relayMessages';
@@ -20,22 +21,16 @@ const counts = ref<{
   members: number;
 }>();
 const copied = ref(false);
-const baseUrl = ref('');
+const endpoint = ref<ReturnType<typeof gatewayBase>>();
+const baseUrl = computed(() => endpoint.value?.url ?? '');
 const copyFailed = ref(false);
 async function readEndpoint() {
-  if (!ui.can('org.policies.read')) return '';
+  if (!ui.can('org.policies.read')) return;
   try {
-    const url = new URL((await securityApi.entries()).portalOrigin);
-    if (
-      ['https:', 'http:'].includes(url.protocol) &&
-      !url.password &&
-      !url.username
-    )
-      return url.origin + '/ai/v1';
+    return gatewayBase(await securityApi.entries());
   } catch {
     /* The member portal origin is optional for relay operators. */
   }
-  return '';
 }
 const { loading, error } = ui;
 const asyncState = computed(() => {
@@ -49,7 +44,7 @@ async function load() {
   counts.value = undefined;
   copied.value = false;
   copyFailed.value = false;
-  baseUrl.value = '';
+  endpoint.value = undefined;
   const data = await ui.read('ai.providers.read', () =>
     Promise.all([
       relayApi.providers(ui.signal),
@@ -59,7 +54,7 @@ async function load() {
     ]),
   );
   if (data) {
-    baseUrl.value = data[3];
+    endpoint.value = data[3];
     counts.value = {
       providers: [
         data[0].items.filter((p) => p.configuration.enabled).length,
@@ -79,6 +74,7 @@ async function load() {
 }
 
 async function copyBase() {
+  if (!baseUrl.value) return;
   copyFailed.value = false;
   try {
     await globalThis.navigator.clipboard.writeText(baseUrl.value);
@@ -165,6 +161,9 @@ onMounted(load);
             copied ? t('copied') : t('copyEndpoint')
           }}</ElButton>
         </div>
+        <p v-else-if="endpoint?.requiresHttps">
+          {{ t('endpointRequiresHttps') }}
+        </p>
         <p v-else>{{ t('endpointHint') }}</p>
         <p v-if="copyFailed" role="alert">{{ t('ledger.copyFailed') }}</p>
         <dl class="relay-endpoint__facts">

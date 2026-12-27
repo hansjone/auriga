@@ -3,9 +3,9 @@ export const securityZh = {
   ...egressZh,
   securityEntries: '访问地址',
   securityEgress: '出网策略',
-  securityConfigured: '部署配置（只读）',
+  securityConfigured: '部署地址与探测（只读）',
   securityEntryHint:
-    '平台服务每分钟请求一次登记地址的根路径，不跟随跳转。刷新可查看最近一次结果。此处不代表用户网络或登录状态。',
+    '平台每分钟访问一次登记地址的根路径，不跟随跳转。使用反向代理时，这里可能显示内网地址。探测只反映平台到登记地址的连接，无法确认外网访问或登录是否正常。',
   entryProbe: {
     missing: '尚无检测结果',
     sample: '检测时间',
@@ -26,13 +26,20 @@ export const securityZh = {
   securityPortal: '门户',
   securityAdmin: '管理台',
   securityInstances: '实例入口',
-  securityRelay: '中转站对外域名',
-  securityRelayHint: '部署配置未提供公网地址',
+  securityRelay: '模型中转接入地址',
+  securityRelayScope:
+    '客户端使用成员门户下的 API 地址。平台按当前入口匹配已登记的门户，地址可能与上方的部署地址不同。',
+  securityRelayHttps:
+    '成员门户的模型地址使用 HTTP。此管理台使用 HTTPS，请联系运维人员为门户配置 HTTPS 后重试。',
+  securityRelayWaiting: '等待状态更新',
+  securityRelayReadFailed: '状态读取失败，请刷新重试。',
+  securityRelayHint:
+    '暂时无法确认当前入口的接入地址，请联系站点运维人员核对门户配置。',
   securityPath: '门户同源路径 /i/，仅限互信团队',
   securitySubdomain: '每实例独立子域',
-  securityTransport: '传输配置',
+  securityTransport: '部署传输配置',
   securityHttp: 'HTTP（无传输加密）',
-  securityHttps: 'HTTPS（证书未检测）',
+  securityHttps: 'HTTPS',
   securityAllow: '允许域名（每行一项）',
   securityDeny: '拒绝域名（每行一项）',
   securityBoundary:
@@ -75,9 +82,9 @@ export const securityEn: typeof securityZh = {
   ...egressEn,
   securityEntries: 'Access addresses',
   securityEgress: 'Egress policy',
-  securityConfigured: 'Installation configuration (read only)',
+  securityConfigured: 'Deployment addresses and checks (read only)',
   securityEntryHint:
-    'The platform checks the root of each registered origin every minute without following redirects. Refresh to see the latest sample. This does not test user connectivity or sign-in.',
+    'The platform checks each registered root every minute without following redirects. These may be internal addresses behind a reverse proxy. Checks cover the path from the platform to those addresses only. Public access and sign-in are not tested.',
   entryProbe: {
     missing: 'No sample yet',
     sample: 'Checked',
@@ -98,13 +105,20 @@ export const securityEn: typeof securityZh = {
   securityPortal: 'Portal',
   securityAdmin: 'Administration',
   securityInstances: 'Instance entry',
-  securityRelay: 'Public relay domain',
-  securityRelayHint: 'Public address unavailable in deployment settings',
+  securityRelay: 'Model relay base URL',
+  securityRelayScope:
+    'Clients use the API on the member portal paired with this entry. The registered portal may differ from the deployment addresses above.',
+  securityRelayHttps:
+    'The model URL on the member portal uses HTTP. This console uses HTTPS. Ask the site operator to enable HTTPS for the portal, then try again.',
+  securityRelayWaiting: 'Waiting for an updated status',
+  securityRelayReadFailed: 'Could not read the status. Refresh to try again.',
+  securityRelayHint:
+    'The base URL for this entry is unavailable. Ask the site operator to check the portal configuration.',
   securityPath: 'Portal-origin /i/ paths; trusted teams only',
   securitySubdomain: 'Separate subdomain per instance',
-  securityTransport: 'Configured transport',
+  securityTransport: 'Deployment transport',
   securityHttp: 'HTTP (unencrypted)',
-  securityHttps: 'HTTPS (certificate not tested)',
+  securityHttps: 'HTTPS',
   securityAllow: 'Allowed domains (one per line)',
   securityDeny: 'Denied domains (one per line)',
   securityBoundary:

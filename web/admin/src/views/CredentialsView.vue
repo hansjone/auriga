@@ -17,11 +17,14 @@ import {
   type Credential,
   type CredentialGap,
 } from '../admin/credentialsApi';
+import { useEntry } from '../admin/adminEntry';
 import { adminApi } from '../admin/api';
 import { useAdminI18n } from '../admin/messages';
 import '../admin/management.css';
 const { t, te } = useAdminI18n();
 const route = inject(routeLocationKey, null);
+const entry = useEntry();
+const canViewKeys = ref(false);
 const target = computed(() => {
   const id = route?.query.credential;
   return typeof id === 'string' && /^[0-9a-f]{24}$/.test(id) ? id : '';
@@ -69,6 +72,13 @@ const type = ref(''),
   soon = ref(false);
 const loading = ref(false),
   allowed = ref(false);
+const filtered = computed(() => !!type.value || !!status.value || soon.value);
+function clearFilters() {
+  if (loading.value) return;
+  type.value = '';
+  status.value = '';
+  soon.value = false;
+}
 const gaps = shallowRef<CredentialGap[]>([]);
 const error = ref('');
 let alive = true;
@@ -99,6 +109,7 @@ async function load() {
   rows.value = [];
   gaps.value = [];
   allowed.value = false;
+  canViewKeys.value = false;
   try {
     const membership = await adminApi.membership();
     if (!alive) return;
@@ -113,6 +124,7 @@ async function load() {
     );
     if (!alive) return;
     allowed.value = true;
+    canViewKeys.value = membership.permissions.includes('ai.providers.read');
     rows.value = result.items;
     gaps.value = result.sourceGaps ?? [];
   } catch (e) {
@@ -122,12 +134,17 @@ async function load() {
   }
 }
 onMounted(load);
+watch([type, status, soon], load);
 </script>
 <template>
   <section class="management credentials">
     <header class="head">
       <h1>{{ t('credentialTitle') }}</h1>
-      <RouterLink to="/models/keys">{{ t('credentialRelay') }}</RouterLink>
+      <RouterLink
+        v-if="canViewKeys && entry('/models/keys') === '/models/keys'"
+        to="/models/keys"
+        >{{ t('credentialRelay') }}</RouterLink
+      >
     </header>
     <p v-if="allowed" class="muted">{{ t('credentialWindow') }}</p>
     <div class="label-row">
@@ -166,6 +183,13 @@ onMounted(load);
           name="expiringSoon"
           :disabled="loading"
         />{{ t('credentialSoon') }}</label
+      >
+      <ElButton
+        v-if="filtered"
+        data-testid="credential-clear"
+        :disabled="loading"
+        @click="clearFilters"
+        >{{ t('credentialClearFilters') }}</ElButton
       >
       <ElButton data-testid="refresh" :disabled="loading" @click="load">{{
         t('refresh')
@@ -243,6 +267,9 @@ onMounted(load);
       </p>
       <aside v-if="gaps.length" class="muted" data-testid="source-gaps">
         <h2>{{ t('credentialGap') }}</h2>
+        <p v-if="gaps.some((g) => g.reason === 'not_configured')">
+          {{ t('credentialSourceNote') }}
+        </p>
         <p v-for="gap in gaps" :key="gap.source + gap.reason">
           {{ sourceName(gap.source) }}:
           {{ t('credentialReasons.' + gap.reason) }}

@@ -1,15 +1,26 @@
 <script setup lang="ts">
-import { inject, onMounted, onBeforeUnmount, ref, shallowRef } from 'vue';
+import {
+  computed,
+  inject,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  shallowRef,
+} from 'vue';
 import { routeLocationKey } from 'vue-router';
 import EntryObservation from './EntryObservation.vue';
 import { ElButton } from 'element-plus';
 import { isApiError } from '@auriga/shared';
 import { securityApi, type SecurityEntries } from '../../admin/securityApi';
+import { relayEndpoint } from '../../admin/relayEndpoint';
 import { adminApi } from '../../admin/api';
 import { useAdminI18n } from '../../admin/messages';
 import '../../admin/management.css';
 const { t } = useAdminI18n();
 const entries = shallowRef<SecurityEntries>();
+const relay = computed(() =>
+  relayEndpoint(entries.value?.relayPublicUrl, entries.value?.adminOrigin),
+);
 const loading = ref(false),
   error = ref('');
 const route = inject(routeLocationKey, null);
@@ -105,9 +116,26 @@ onMounted(() => {
           }}
           {{ entries.instanceParentDomain }}
         </dd>
-        <dt>{{ t('securityRelay') }}</dt>
-        <dd>{{ entries.relayPublicUrl ?? t('securityRelayHint') }}</dd>
       </dl>
+      <h2>{{ t('securityRelay') }}</h2>
+      <template v-if="relay?.url">
+        <p class="muted">{{ t('securityRelayScope') }}</p>
+        <code class="relay-address">{{ relay.url }}</code>
+      </template>
+      <p v-else-if="relay?.requiresHttps" class="muted">
+        {{ t('securityRelayHttps') }}
+      </p>
+      <p v-else class="muted">{{ t('securityRelayHint') }}</p>
     </div>
   </section>
 </template>
+
+<style scoped>
+.relay-address {
+  display: block;
+  padding: 10px 12px;
+  background: var(--auriga-field-bg);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+</style>

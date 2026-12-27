@@ -1229,6 +1229,13 @@ public final class OrgService {
 
   // ---- policies ----
 
+  // Invitations and external API clients use the same approved member portal.
+  // Registered origins and their probes describe the installation, not a presentation proxy.
+  private String memberPortalOrigin() {
+    return auriga.common.web.LinkOrigins.invitationPortal(
+        deploymentAccess.portalUrl(), deploymentAccess.adminUrl());
+  }
+
   public ObjectNode securityEntries() {
     if (deploymentAccess == null
         || !TenantContext.require().toString().equals(deploymentAccess.tenantId()))
@@ -1261,7 +1268,7 @@ public final class OrgService {
               && url.getRawQuery() == null
               && url.getRawFragment() == null
               && (url.getPath().isEmpty() || url.getPath().equals("/"))) {
-            out.put("relayPublicUrl", deploymentAccess.portalUrl() + "/ai/v1");
+            out.put("relayPublicUrl", memberPortalOrigin() + "/ai/v1");
           }
         }
       } catch (java.io.IOException | IllegalArgumentException ignored) {
@@ -1662,12 +1669,7 @@ public final class OrgService {
               java.sql.Timestamp.from(now));
           ObjectNode inv = invitationJson(id);
           inv.put("code", code);
-          inv.put(
-              "url",
-              auriga.common.web.LinkOrigins.invitationPortal(
-                      deploymentAccess.portalUrl(), deploymentAccess.adminUrl())
-                  + "/invite/"
-                  + code);
+          inv.put("url", memberPortalOrigin() + "/invite/" + code);
           audit.record("org.invitation.create", "invitation", id, actor);
           return inv;
         });
