@@ -1476,6 +1476,9 @@ it.each([
     await flushPromises();
     expect(w.find('.relay-endpoint__row').exists()).toBe(false);
     expect(w.text()).toContain('成员门户');
+    expect(w.text().includes('成员门户的模型地址使用 HTTP')).toBe(
+      relayPublicUrl === 'http://portal.internal:8080/ai/v1',
+    );
   },
 );
 it('retains the configured member base for direct installations on HTTP', async () => {
@@ -1494,4 +1497,22 @@ it('retains the configured member base for direct installations on HTTP', async 
   expect(w.get('.relay-endpoint__row code').text()).toBe(
     'http://team.host:8080/ai/v1',
   );
+});
+it('explains mixed transport for direct legacy consoles without offering a copy button', async () => {
+  vi.stubGlobal('location', new URL('https://admin.team.example/models/relay'));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  grant([...perms, 'org.policies.read']);
+  vi.mocked(securityApi.entries).mockResolvedValue({
+    portalOrigin: 'http://member.example',
+    adminOrigin: 'https://admin.team.example',
+  } as Awaited<ReturnType<typeof securityApi.entries>>);
+  const w = mount(RelayView, { global });
+  onTestFinished(() => w.unmount());
+  await flushPromises();
+  expect(w.find('.relay-endpoint__row').exists()).toBe(false);
+  expect(w.text()).toContain('成员门户的模型地址使用 HTTP');
+  expect(w.text()).toContain('HTTPS');
+  expect(w.text()).not.toContain('http://member.example');
 });

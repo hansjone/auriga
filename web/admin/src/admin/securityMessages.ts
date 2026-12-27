@@ -29,6 +29,10 @@ export const securityZh = {
   securityRelay: '模型中转接入地址',
   securityRelayScope:
     '客户端使用成员门户下的 API 地址。平台按当前入口匹配已登记的门户，地址可能与上方的部署地址不同。',
+  securityRelayHttps:
+    '成员门户的模型地址使用 HTTP。此管理台使用 HTTPS，请联系运维人员为门户配置 HTTPS 后重试。',
+  securityRelayWaiting: '等待状态更新',
+  securityRelayReadFailed: '状态读取失败，请刷新重试。',
   securityRelayHint:
     '暂时无法确认当前入口的接入地址，请联系站点运维人员核对门户配置。',
   securityPath: '门户同源路径 /i/，仅限互信团队',
@@ -104,6 +108,10 @@ export const securityEn: typeof securityZh = {
   securityRelay: 'Model relay base URL',
   securityRelayScope:
     'Clients use the API on the member portal paired with this entry. The registered portal may differ from the deployment addresses above.',
+  securityRelayHttps:
+    'The model URL on the member portal uses HTTP. This console uses HTTPS. Ask the site operator to enable HTTPS for the portal, then try again.',
+  securityRelayWaiting: 'Waiting for an updated status',
+  securityRelayReadFailed: 'Could not read the status. Refresh to try again.',
   securityRelayHint:
     'The base URL for this entry is unavailable. Ask the site operator to check the portal configuration.',
   securityPath: 'Portal-origin /i/ paths; trusted teams only',

@@ -332,6 +332,8 @@ const zh = {
   pageSummary: '本页 {count} 条记录，按时间从新到旧',
   copy: '复制',
   copied: '已复制',
+  endpointRequiresHttps:
+    '成员门户的模型地址使用 HTTP。此管理台使用 HTTPS，请联系运维人员为门户配置 HTTPS 后重试。',
   endpointHint:
     '位于成员门户域名下，OpenAI 兼容：GET /ai/v1/models、POST /ai/v1/chat/completions，请求头 Authorization: Bearer <对外 Key>。',
   ofTotal: '共 {total}',
@@ -701,6 +703,8 @@ const en: Record<keyof typeof zh, string> = {
   pageSummary: '{count} records on this page, newest first',
   copy: 'Copy',
   copied: 'Copied',
+  endpointRequiresHttps:
+    'The model URL on the member portal uses HTTP. This console uses HTTPS. Ask the site operator to enable HTTPS for the portal, then try again.',
   endpointHint:
     'Served on the member portal host, OpenAI compatible: GET /ai/v1/models, POST /ai/v1/chat/completions with Authorization: Bearer <external key>.',
   ofTotal: 'of {total}',

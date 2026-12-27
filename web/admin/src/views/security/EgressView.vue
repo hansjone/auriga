@@ -36,6 +36,15 @@ const loading = ref(false),
 const pending = shallowRef<EgressValue>();
 const mode = ref<'open' | 'allowlist'>('open');
 const status = shallowRef<EgressStatus>();
+const awaitingObservation = ref(false);
+const relayText = computed(() => {
+  if (loading.value || awaitingObservation.value)
+    return t('securityRelayWaiting');
+  if (!status.value) return t('securityRelayReadFailed');
+  const endpoint = relayEndpoint(status.value.relayPublicUrl);
+  if (endpoint?.requiresHttps) return t('securityRelayHttps');
+  return endpoint?.url || t('securityRelayHint');
+});
 const changed = computed(
   () =>
     status.value &&
@@ -113,6 +122,7 @@ async function load() {
   if (loading.value || busy.value) return;
   sequence++;
   reading = false;
+  awaitingObservation.value = false;
   pending.value = undefined;
   policy.value = undefined;
   status.value = undefined;
@@ -208,7 +218,10 @@ async function refreshStatus() {
       }
     }
   } finally {
-    if (id === sequence) reading = false;
+    if (id === sequence) {
+      reading = false;
+      if (alive && policy.value === current) awaitingObservation.value = false;
+    }
   }
 }
 function confirm(restore = false) {
@@ -252,6 +265,7 @@ async function save() {
     allow.value = savedValue.allowDomains?.join('\n') ?? '';
     deny.value = savedValue.denyDomains?.join('\n') ?? '';
     notice.value = t('securitySaved');
+    awaitingObservation.value = true;
     status.value = {
       savedVersion: String(saved.version),
       phase: 'saved',
@@ -339,7 +353,7 @@ onMounted(() => {
       <dl>
         <dt>{{ t('securityRelay') }}</dt>
         <dd>
-          {{ relayEndpoint(status?.relayPublicUrl) || t('securityRelayHint') }}
+          {{ relayText }}
         </dd>
         <dt>{{ t('exitProbe') }}</dt>
         <dd data-testid="exit-observation">

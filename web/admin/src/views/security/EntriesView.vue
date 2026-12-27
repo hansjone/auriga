@@ -118,10 +118,13 @@ onMounted(() => {
         </dd>
       </dl>
       <h2>{{ t('securityRelay') }}</h2>
-      <template v-if="relay">
+      <template v-if="relay?.url">
         <p class="muted">{{ t('securityRelayScope') }}</p>
-        <code class="relay-address">{{ relay }}</code>
+        <code class="relay-address">{{ relay.url }}</code>
       </template>
+      <p v-else-if="relay?.requiresHttps" class="muted">
+        {{ t('securityRelayHttps') }}
+      </p>
       <p v-else class="muted">{{ t('securityRelayHint') }}</p>
     </div>
   </section>
