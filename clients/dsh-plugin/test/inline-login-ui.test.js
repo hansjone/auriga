@@ -3371,7 +3371,7 @@ for (const entry of ['portal', 'admin', 'desktop']) {
     f.requestCatalogSignIn();
     const denied = assertCatalogHintPanel(await f.renderMain(), 'market');
     if (!hosted) {
-      assert.match(denied, /需要重新登录平台/);
+      assert.equal(denied.match(/需要重新登录平台/g)?.length, 1);
       assert.doesNotMatch(denied, /原入口/);
       return;
     }

@@ -1,19 +1,40 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const host = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
-const modulePath =
-  process.env.AURIGA_CORDIS_MODULE ||
-  (host &&
-    createRequire(join(host, 'package.json')).resolve('@deepseek-ai/cordis'));
-if (!modulePath && process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1')
-  throw new Error('Pinned public host is required');
+function resolveCordis() {
+  const host = process.env.AURIGA_DSH_PUBLIC_PACKAGE_ROOT;
+  const required = process.env.AURIGA_REQUIRE_PUBLIC_HOST === '1';
+  const explicit = process.env.AURIGA_CORDIS_MODULE;
+  if (!required && explicit) return explicit;
+  if (!host) {
+    if (required) throw new Error('Pinned public host is required');
+    return;
+  }
+  const req = createRequire(join(host, 'package.json'));
+  const entry = req.resolve('@deepseek-ai/cordis');
+  if (required) {
+    // Node resolution may also find a package in an ancestor directory.
+    const pkg = 'node_modules/@deepseek-ai/cordis';
+    const lock = createRequire(import.meta.url)(
+      './public-host/package-lock.json',
+    );
+    if (
+      !realpathSync(entry).startsWith(realpathSync(join(host, pkg)) + sep) ||
+      req('./' + pkg + '/package.json').version !== lock.packages[pkg].version
+    )
+      throw new Error('Expected Cordis from the pinned public host');
+  }
+  return entry;
+}
+
+const modulePath = resolveCordis();
 
 test(
   'public Cordis writes full error details and stack frames to the bounded file, never stderr',
@@ -27,12 +48,20 @@ test(
       import.meta.url,
     ).href;
     const cordis = pathToFileURL(modulePath).href;
+    const expected =
+      process.platform === 'darwin'
+        ? join(directory, 'Library', 'Logs', 'Auriga', 'logs')
+        : join(directory, 'Auriga', 'logs');
     // Local diagnostics keep the original message. Use a non-sensitive fixture.
     const failureText = 'Catalog update failed (example package, EIO)';
     const code = `
     import { Context } from ${JSON.stringify(cordis)};
     import { installObservability, logEvent, logDirectory } from ${JSON.stringify(source)};
     import { diagnoseResource } from ${JSON.stringify(diagnostics)};
+    import { homedir } from 'node:os';
+    // Fail before the sink can open or rotate any file outside this fixture.
+    if (homedir() !== ${JSON.stringify(directory)} || logDirectory() !== ${JSON.stringify(expected)})
+      throw new Error('Expected an isolated home and log directory');
     const ctx = new Context();
     installObservability(ctx);
     process.on('message', async () => {
@@ -47,6 +76,8 @@ test(
     const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
       env: {
         SystemRoot: process.env.SystemRoot,
+        HOME: directory,
+        USERPROFILE: directory,
         LOCALAPPDATA: directory,
         XDG_STATE_HOME: directory,
       },
@@ -66,13 +97,14 @@ test(
         stdout += chunk;
       });
       const result = await new Promise((resolve, reject) => {
-        child.once('exit', resolve);
+        child.once('close', resolve);
         child.once('error', reject);
       });
       clearTimeout(timer);
       assert.equal(result, 0, stderr);
       assert.equal(stderr, '');
       const { directory: logs, trace } = JSON.parse(stdout);
+      assert.equal(logs, expected);
       const names = await readdir(logs);
       assert.deepEqual(names, ['auriga-dsh-0.jsonl']);
       const file = await readFile(join(logs, names[0]), 'utf8');
