@@ -11,6 +11,7 @@ import { opsRuntimeApi } from '../../admin/opsRuntimeApi';
 import { useOpsRuntime, staleReport } from '../../admin/useOpsRuntime';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import { useAdminI18n } from '../../admin/messages';
+import OpsSetupHelp from './OpsSetupHelp.vue';
 import '../../admin/management.css';
 const { t } = useAdminI18n();
 function backupStatus(status: string) {
@@ -32,6 +33,7 @@ const {
   permissions,
   busy,
   error,
+  setupRequired,
   notice,
   uncertain,
   pending,
@@ -146,8 +148,10 @@ onMounted(load);
     }}</ElButton>
     <p v-if="busy" role="status">{{ t('loading') }}</p>
     <p v-if="error" role="alert" class="error">
-      {{ error }} {{ t('opsSetup') }}
+      {{ error }}
     </p>
+    <OpsSetupHelp v-if="setupRequired" kind="backups" />
+    <p v-if="uncertain && !busy" role="status">{{ t('opsCheckResult') }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="invalid" role="alert" class="error">{{ invalid }}</p>
     <p

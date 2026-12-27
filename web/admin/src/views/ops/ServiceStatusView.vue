@@ -6,6 +6,7 @@ import { ElButton, ElTable, ElTableColumn } from 'element-plus';
 import { useAdminI18n } from '../../admin/messages';
 import { opsRuntimeApi } from '../../admin/opsRuntimeApi';
 import { useOpsRuntime, staleReport } from '../../admin/useOpsRuntime';
+import OpsSetupHelp from './OpsSetupHelp.vue';
 import '../../admin/management.css';
 const { t } = useAdminI18n();
 async function readStatus() {
@@ -20,6 +21,7 @@ const {
   value: deployment,
   busy: opsBusy,
   error: opsError,
+  setupRequired,
   load: loadOps,
 } = useOpsRuntime('ops.inventory.read', readStatus, t);
 const route = inject(routeLocationKey, undefined);
@@ -84,7 +86,8 @@ onBeforeUnmount(() => globalThis.clearInterval(ticker));
       <p v-if="opsError" role="alert" class="error">
         {{ opsError }}
       </p>
-      <p class="muted">{{ t('opsSnapshot') }}</p>
+      <OpsSetupHelp v-if="setupRequired" kind="inventory" />
+      <p v-if="!opsError" class="muted">{{ t('opsSnapshot') }}</p>
       <p v-if="opsBusy" role="status">{{ t('loading') }}</p>
       <p v-else-if="deployment === null" role="status">
         {{ t('opsReportUnavailable') }}

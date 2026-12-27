@@ -4,6 +4,8 @@ import { useI18n } from 'vue-i18n';
 import { useAdminI18n } from '../admin/messages';
 import { useOpsRuntime, staleReport } from '../admin/useOpsRuntime';
 import { opsRuntimeApi } from '../admin/opsRuntimeApi';
+import { ElButton } from 'element-plus';
+import OpsSetupHelp from './ops/OpsSetupHelp.vue';
 import ConsoleBuild from './ConsoleBuild.vue';
 import '../admin/management.css';
 const { t } = useAdminI18n();
@@ -11,6 +13,7 @@ const {
   value: report,
   load,
   busy,
+  setupRequired,
   error,
 } = useOpsRuntime('ops.inventory.read', opsRuntimeApi.inventory, t);
 const inventory = computed(() => report.value?.inventory);
@@ -27,6 +30,7 @@ const labels = computed(() =>
   locale.value === 'en'
     ? {
         title: 'About',
+        reload: 'Refresh service versions',
         version: 'Admin console release',
         services: 'Service image version labels at last report',
         missing: 'No service versions reported',
@@ -46,6 +50,7 @@ const labels = computed(() =>
       }
     : {
         title: '关于',
+        reload: '重新读取服务版本',
         version: '管理台发行版本',
         services: '服务端镜像版本标签（最近上报）',
         missing: '尚无服务端版本上报',
@@ -130,9 +135,15 @@ onMounted(async () => {
       </dl>
     </div>
     <p v-else role="status" class="muted">{{ labels.absent }}</p>
-    <h2>{{ labels.services }}</h2>
+    <div class="head">
+      <h2>{{ labels.services }}</h2>
+      <ElButton :disabled="busy" @click="load">{{ labels.reload }}</ElButton>
+    </div>
     <p v-if="busy">{{ labels.loading }}</p>
-    <p v-else-if="error" role="status">{{ error }}</p>
+    <template v-else-if="error"
+      ><p role="status">{{ error }}</p>
+      <OpsSetupHelp v-if="setupRequired" kind="inventory"
+    /></template>
     <div v-else-if="inventory?.items.length" class="details">
       <p>
         {{ inventory.reportedAt }}

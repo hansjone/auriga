@@ -1,4 +1,4 @@
-import { onBeforeUnmount, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { isApiError } from '@auriga/shared';
 import { adminApi } from './api';
 import { orgError } from './useOrgActions';
@@ -13,6 +13,7 @@ export function useOpsRuntime<V>(
   const permissions = ref<string[]>([]);
   const busy = ref(false);
   const error = ref('');
+  const setupRequired = ref(false);
   const notice = ref('');
   const uncertain = ref(false);
   const pending = shallowRef<{
@@ -32,17 +33,12 @@ export function useOpsRuntime<V>(
     } catch (e) {
       if (!alive) return;
       value.value = undefined;
-      error.value =
+      setupRequired.value =
         isApiError(e) &&
         e.status === 503 &&
         e.problem.code === 'common.unavailable' &&
-        e.problem.params?.reason === 'ops.runtime_disabled'
-          ? t(
-              read === 'ops.inventory.read'
-                ? 'inventoryDisabled'
-                : 'backupsDisabled',
-            )
-          : orgError(e, t);
+        e.problem.params?.reason === 'ops.runtime_disabled';
+      if (!setupRequired.value) error.value = orgError(e, t);
     }
   }
   async function authorize() {
@@ -67,6 +63,7 @@ export function useOpsRuntime<V>(
     if (busy.value || pending.value) return;
     busy.value = true;
     error.value = '';
+    setupRequired.value = false;
     value.value = undefined;
     notice.value = '';
     try {
@@ -87,6 +84,7 @@ export function useOpsRuntime<V>(
       !alive ||
       busy.value ||
       pending.value ||
+      setupRequired.value ||
       uncertain.value ||
       !permissions.value.includes(permission)
     )
@@ -131,7 +129,16 @@ export function useOpsRuntime<V>(
     value,
     permissions,
     busy,
-    error,
+    setupRequired,
+    error: computed(() =>
+      setupRequired.value
+        ? t(
+            read === 'ops.inventory.read'
+              ? 'inventoryDisabled'
+              : 'backupsDisabled',
+          )
+        : error.value,
+    ),
     notice,
     uncertain,
     pending,
