@@ -74,7 +74,8 @@ if [ "$_is_v2" = 1 ]; then
   if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" stop network-projector; then
     degraded projector_stop_failed
   fi
-  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" run --pull never --rm --no-deps network-projector --network-projector-config /etc/auriga/projector/config.json --project-once; then
+  # The v2 service pins pull_policy: never for NAS Compose without run --pull.
+  if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" run --rm --no-deps network-projector --network-projector-config /etc/auriga/projector/config.json --project-once; then
     degraded projector_bootstrap_failed
   fi
   if ! run_compose --profile collab-network --env-file "$AURIGA_DATA_ROOT/stack.env" up -d --wait --wait-timeout 120 --no-build --pull never network-projector network edge; then
