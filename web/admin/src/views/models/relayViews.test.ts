@@ -8,7 +8,7 @@ import { aiUsageApi } from '../../admin/aiUsageApi';
 import RelayView from './RelayView.vue';
 import { securityApi } from '../../admin/securityApi';
 import UsageView from './UsageView.vue';
-import { relayApi } from '../../admin/relayApi';
+import { relayApi, type RelayPool } from '../../admin/relayApi';
 import { adminApi } from '../../admin/api';
 import { orgApi } from '../../api';
 vi.mock('../../admin/securityApi', () => ({
@@ -271,6 +271,68 @@ it('creates auriga through the regular pool form without publishing a fake pool'
   expect(id.disabled).toBe(false);
   expect(relayApi.savePool).not.toHaveBeenCalled();
   w.unmount();
+});
+
+it('displays the default pool price in USD, validates exact micros and rotates the version only on a rate change', async () => {
+  const oldPrice = {
+    currency: 'USD',
+    inputMicrosPerMillionTokens: 1,
+    outputMicrosPerMillionTokens: 1,
+    version: 'auriga-placeholder',
+    effectiveAt: '2026-01-01T00:00:00Z',
+  };
+  const saved = {
+    id: 'auriga',
+    enabled: true,
+    contextWindow: 32000,
+    maxOutputTokens: 2000,
+    routes: [{ providerId: p.id, model: 'valid', weight: 1 }],
+    price: { ...oldPrice },
+  };
+  vi.mocked(relayApi.pools).mockResolvedValue({ items: [saved] });
+  const w = mount(ProvidersView, { global });
+  try {
+    await flushPromises();
+    await openAuto(w);
+    const field = w.get('[name="inputPrice"]'),
+      output = w.get('[name="outputPrice"]'),
+      form = w.get('[data-testid="pool-form"]');
+    expect((field.element as HTMLInputElement).value).toBe('0.000001');
+    expect((output.element as HTMLInputElement).value).toBe('0.000001');
+    expect(form.text()).toContain('默认占位价');
+    expect(form.text()).toContain('每百万输入 Token 价格（USD）');
+    expect(form.text()).not.toContain('USD 微单位');
+    for (const v of ['0.0000015', '1e3', '0', '1,000', '9007199254.740992']) {
+      await field.setValue(v);
+      expect(field.attributes('aria-invalid')).toBe('true');
+      await form.trigger('submit');
+      expect(w.find('[data-testid="confirm-action"]').exists()).toBe(false);
+      expect(relayApi.savePool).not.toHaveBeenCalled();
+    }
+    await field.setValue('1.234567');
+    await output.setValue('2');
+    await form.trigger('submit');
+    const message = w.get('[data-testid="confirm-action"]').element
+      .parentElement!.textContent;
+    expect(message).toContain('$1.234567');
+    expect(message).toContain('$2.00');
+    expect(message).toContain('$0.000001');
+    expect(message).toContain('新计价版本');
+    expect(relayApi.savePool).not.toHaveBeenCalled();
+    await w.get('[data-testid="confirm-action"]').trigger('click');
+    await flushPromises();
+    const price = vi.mocked(relayApi.savePool).mock.calls[0]![0].price;
+    expect(price).toMatchObject({
+      currency: 'USD',
+      inputMicrosPerMillionTokens: 1234567,
+      outputMicrosPerMillionTokens: 2000000,
+    });
+    expect(price.version).not.toBe(oldPrice.version);
+    expect(price.effectiveAt).not.toBe(oldPrice.effectiveAt);
+    expect(saved.price).toEqual(oldPrice);
+  } finally {
+    w.unmount();
+  }
 });
 
 it('auriga entry edits the current auriga routes while retaining legacy pools', async () => {
@@ -578,6 +640,89 @@ it('preserves member concurrency and in-flight limits when editing a budget', as
   w.unmount();
 });
 
+it.each([
+  ['chat-x', '1', '2'],
+  ['chat-x', '3', '4'],
+  ['auriga', '3', '4'],
+])(
+  'blocks adding an existing %s at %s / %s without queuing an update',
+  async (id, input, output) => {
+    const saved: RelayPool = {
+      id,
+      enabled: true,
+      contextWindow: 0,
+      maxOutputTokens: 0,
+      routes: [{ providerId: p.id, model: 'original', weight: 1 }],
+      price: {
+        currency: 'USD',
+        inputMicrosPerMillionTokens: 1000000,
+        outputMicrosPerMillionTokens: 2000000,
+        version: 'v-old',
+        effectiveAt: '2026-01-01T00:00:00Z',
+      },
+    };
+    const snapshot = structuredClone(saved);
+    vi.mocked(relayApi.pools).mockResolvedValue({ items: [saved] });
+    const w = mount(ProvidersView, { global });
+    await flushPromises();
+    await w.get('[data-testid="add-pool"]').trigger('click');
+    await w
+      .findAll('button')
+      .find((b) => b.text() === '添加池路由')!
+      .trigger('click');
+    await w.get('[name="routeProvider0"]').setValue(p.id);
+    await w.get('[name="routeModel0"]').setValue(id);
+    await w.get('[name="routeModel0"]').trigger('change');
+    const field = w.get('[name="poolId"]');
+    expect((field.element as HTMLInputElement).value).toBe(id);
+    await w.get('[name="inputPrice"]').setValue(input);
+    await w.get('[name="outputPrice"]').setValue(output);
+    const form = w.get('[data-testid="pool-form"]');
+    await form.trigger('submit');
+    expect(w.find('[data-testid="confirm-action"]').exists()).toBe(false);
+    expect(form.text()).toContain('公开 ID 已存在');
+    expect(field.attributes('aria-invalid')).toBe('true');
+    expect((field.element as HTMLInputElement).disabled).toBe(false);
+    expect(
+      w.get('[data-testid="save-pool"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(relayApi.savePool).not.toHaveBeenCalled();
+    expect(relayApi.createPool).not.toHaveBeenCalled();
+    await field.setValue('new-id');
+    expect(form.text()).not.toContain('公开 ID 已存在');
+    await form.trigger('submit');
+    expect(w.find('[data-testid="confirm-action"]').exists()).toBe(true);
+    expect(saved).toEqual(snapshot);
+    w.unmount();
+  },
+);
+it('uses create-only for a regular ID claimed concurrently, with no update fallback', async () => {
+  vi.mocked(relayApi.createPool).mockRejectedValue({
+    status: 409,
+    problem: { code: 'common.conflict' },
+  });
+  const w = mount(ProvidersView, { global });
+  await flushPromises();
+  await w.get('[data-testid="add-pool"]').trigger('click');
+  await w.get('[name="poolId"]').setValue('race');
+  await w
+    .findAll('button')
+    .find((b) => b.text() === '添加池路由')!
+    .trigger('click');
+  await w.get('[name="routeProvider0"]').setValue(p.id);
+  await w.get('[name="routeModel0"]').setValue('source');
+  await w.get('[name="inputPrice"]').setValue('1');
+  await w.get('[name="outputPrice"]').setValue('1');
+  await w.get('[data-testid="pool-form"]').trigger('submit');
+  await w.get('[data-testid="confirm-action"]').trigger('click');
+  await flushPromises();
+  expect(relayApi.createPool).toHaveBeenCalledTimes(1);
+  expect(relayApi.savePool).not.toHaveBeenCalled();
+  expect((w.get('[name="poolId"]').element as HTMLInputElement).value).toBe(
+    'race',
+  );
+  w.unmount();
+});
 it('fetches searchable upstream IDs, retains manual input and saves a public alias', async () => {
   vi.mocked(relayApi.providerModels).mockResolvedValue({
     items: [{ id: 'gpt-real' }, { id: 'other-real' }],
@@ -613,14 +758,19 @@ it('fetches searchable upstream IDs, retains manual input and saves a public ali
   expect(w.get('[data-testid="model-mapping"]').text()).toBe(
     'manually-entered-real → deepseek-public',
   );
-  await w.get('[name="inputPrice"]').setValue('1000000');
-  await w.get('[name="outputPrice"]').setValue('1000000');
+  await w.get('[name="inputPrice"]').setValue('1');
+  await w.get('[name="outputPrice"]').setValue('0.000001');
   await w.get('[data-testid="pool-form"]').trigger('submit');
   await w.get('[data-testid="confirm-action"]').trigger('click');
   await flushPromises();
-  expect(relayApi.savePool).toHaveBeenCalledWith(
+  expect(relayApi.savePool).not.toHaveBeenCalled();
+  expect(relayApi.createPool).toHaveBeenCalledWith(
     expect.objectContaining({
       id: 'deepseek-public',
+      price: expect.objectContaining({
+        inputMicrosPerMillionTokens: 1000000,
+        outputMicrosPerMillionTokens: 1,
+      }),
       routes: [{ providerId: p.id, model: 'manually-entered-real', weight: 1 }],
     }),
     expect.any(String),

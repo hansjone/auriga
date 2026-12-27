@@ -13,6 +13,7 @@ import AdminRefreshIcon from '../../admin/ui/AdminRefreshIcon.vue';
 import AdminStatus from '../../admin/ui/AdminStatus.vue';
 import { useRelayI18n } from './relayMessages';
 import { formatDateTime, formatUsd } from './relayFormat';
+import { hasPlaceholderPrice } from './poolPrice';
 import { capabilityOrigin, upstreamCapabilityValue } from './poolCapabilities';
 import '../../admin/org-module.css';
 import '../../admin/resource-module.css';
@@ -475,16 +476,19 @@ onBeforeUnmount(() => {
       >
         <section class="resource-content-block">
           <h3>{{ t('poolPricing') }}</h3>
+          <p v-if="hasPlaceholderPrice(pool)" role="status">
+            {{ t('placeholderPrice') }}
+          </p>
           <dl class="resource-meta-grid resource-meta-grid--plain">
             <div>
-              <dt>{{ t('priceInput') }}</dt>
+              <dt>{{ t('poolPriceInput') }}</dt>
               <dd>
                 {{ priceUsd(pool.price.inputMicrosPerMillionTokens) }}
                 <span class="resource-attr">{{ t('priceUsdPerMillion') }}</span>
               </dd>
             </div>
             <div>
-              <dt>{{ t('priceOutput') }}</dt>
+              <dt>{{ t('poolPriceOutput') }}</dt>
               <dd>
                 {{ priceUsd(pool.price.outputMicrosPerMillionTokens) }}
                 <span class="resource-attr">{{ t('priceUsdPerMillion') }}</span>

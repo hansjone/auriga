@@ -95,7 +95,7 @@ const zh = {
   importStatus_failed: '待重试',
   importStatus_conflict: '已跳过',
   importPriceNote:
-    '本批共用对外计价，按 USD / 百万 Token 填写（最小 0.000001）；提交时精确换算为整数微美元。上游采购价未知，不能从目录推断。',
+    '本批共用对外计价。每百万 Token 计价 1 美元时填 1，最小为 0.000001。供应商采购价请单独核对。',
   importConfirm: '确认发布剩余 {count} 个模型；已核实参数与对外计价。',
   importRun: '确认并导入',
   importRetry: '重试未完成项',
@@ -145,7 +145,7 @@ const zh = {
   importModels: '导入模型',
   modelEmpty: '还没有公开模型。可从供应商批量导入，也可手动创建模型池。',
   priceNote:
-    '对外计价必须大于0；1000000微 USD = 1 USD / 百万 Token，上游采购价不会自动继承。',
+    '请直接填写美元。每百万 Token 计价 1 美元时填 1，旧版手工表单中的 1000000 微美元对应这里的 1。最多 6 位小数。',
   advanced: '高级配置',
   keySearch: '搜索已发布的公开模型',
   keySelectVisible: '全选当前结果',
@@ -218,6 +218,7 @@ const zh = {
   addPool: '添加模型池',
   model: '上游真实模型 ID',
   poolId: '对外公开模型 ID / 别名',
+  poolIdTaken: '公开 ID 已存在。请换一个 ID，或取消后在原模型池中选择“编辑”。',
   context: '上下文能力（Token，0为未知，未知时不下放）',
   output: '最大输出（Token，选填）',
   outputPlaceholder: '留空 = 未知',
@@ -227,8 +228,15 @@ const zh = {
   addRoute: '添加池路由',
   remove: '移除路由',
   price: '对外计价（入/出 · USD/百万 Token）',
-  priceInput: '每百万输入 Token 价格（USD 微单位）',
-  priceOutput: '每百万输出 Token 价格（USD 微单位）',
+  priceInput: '每百万输入 Token 价格（USD）',
+  priceOutput: '每百万输出 Token 价格（USD）',
+  priceInvalid:
+    '请输入大于 0 的美元金额，最多 6 位小数，上限 9007199254.740991。请使用小数点，不加货币符号或分隔符。',
+  placeholderPrice:
+    '该模型池当前使用默认占位价。绑定模型不会自动同步供应商价格。',
+  confirmPoolPrice:
+    '确认保存「{name}」？新请求按每百万 Token 计价，输入 {input}，输出 {output}（USD）。',
+  priorPoolPrice: '原价为输入 {input}、输出 {output}。改价将创建新计价版本。',
   priceVersion: '价格版本',
   effectiveAt: '生效时间',
   poolNote:
@@ -423,7 +431,7 @@ const en: Record<keyof typeof zh, string> = {
   importStatus_failed: 'Retry needed',
   importStatus_conflict: 'Skipped',
   importPriceNote:
-    'Shared public pricing is entered as USD / million tokens (min 0.000001) and converted exactly to integer micros on submit. Upstream cost is unknown and is not inferred from the catalog.',
+    'All rows use these public rates. For USD 1 per million tokens enter 1. The minimum is 0.000001. Check provider costs separately.',
   importConfirm:
     'Publish the remaining {count} models. Limits and public prices have been verified.',
   importRun: 'Confirm and import',
@@ -481,7 +489,7 @@ const en: Record<keyof typeof zh, string> = {
   modelEmpty:
     'No public models yet. Import from a provider or create a pool manually.',
   priceNote:
-    'Public prices must be positive. 1000000 USD micros = USD 1 per million tokens. Upstream purchase prices are not inherited.',
+    'Enter USD directly, up to six decimal places. For USD 1 per million tokens enter 1, equivalent to 1000000 micros in the old pool editor.',
   advanced: 'Advanced settings',
   keySearch: 'Search published public models',
   keySelectVisible: 'Select current results',
@@ -564,6 +572,8 @@ const en: Record<keyof typeof zh, string> = {
   addPool: 'Add model pool',
   model: 'Upstream model',
   poolId: 'Public model ID',
+  poolIdTaken:
+    'This public ID already exists. Choose a different ID or cancel and edit the existing pool.',
   context: 'Context capability (tokens; 0 unknown, omitted when unknown)',
   output: 'Max output (tokens, optional)',
   outputPlaceholder: 'Empty = unknown',
@@ -616,8 +626,16 @@ const en: Record<keyof typeof zh, string> = {
   unknownContext: 'Unknown (omitted)',
   active: 'Active',
   price: 'Public price (in/out · USD / 1M tokens)',
-  priceInput: 'Input price per million tokens (USD micros)',
-  priceOutput: 'Output price per million tokens (USD micros)',
+  priceInput: 'Input price per million tokens (USD)',
+  priceOutput: 'Output price per million tokens (USD)',
+  priceInvalid:
+    'Enter a positive USD price up to 9007199254.740991 with at most six decimal places. Use a decimal point and omit currency symbols or separators.',
+  placeholderPrice:
+    'This pool uses default placeholder rates. Linking a model does not import provider prices.',
+  confirmPoolPrice:
+    'Save “{name}”? New requests will be priced at {input} for input and {output} for output (USD per million tokens).',
+  priorPoolPrice:
+    'Previous input and output rates were {input} and {output}. Changing rates creates a new price version.',
   priceVersion: 'Price version',
   effectiveAt: 'Effective at',
   poolNote:

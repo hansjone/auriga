@@ -78,6 +78,12 @@ beforeEach(() => {
       { id: 'small', contextWindow: 32768, maxOutputTokens: 4096 },
     ],
   });
+  vi.mocked(relayApi.createPool).mockImplementation(async (body) => {
+    if (persisted.some((v) => v.id === body.id))
+      throw new Error('duplicate ID');
+    persisted.push(structuredClone(body));
+    return body;
+  });
   vi.mocked(relayApi.savePool).mockImplementation(async (body) => {
     persisted = [structuredClone(body)];
     return body;
@@ -570,7 +576,9 @@ it('binds real same-provider models from saved routes to the new pool without a 
     await w.get('[data-testid="pool-form"]').trigger('submit');
     await w.get('[data-testid="confirm-action"]').trigger('click');
     await flushPromises();
-    expect(persisted[0]).toMatchObject({
+    expect(relayApi.createPool).toHaveBeenCalledTimes(1);
+    expect(relayApi.savePool).not.toHaveBeenCalled();
+    expect(persisted.find((pool) => pool.id === 'new-pool')).toMatchObject({
       id: 'new-pool',
       routes: [
         { providerId, model: 'large', weight: 1 },

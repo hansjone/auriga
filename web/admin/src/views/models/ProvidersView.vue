@@ -25,6 +25,12 @@ import { useRelayI18n } from './relayMessages';
 import { useRelayUi } from './relayUi';
 import { useRelayWriteIntent, type RelayWriteAction } from './relayWriteIntent';
 import { formatUsd } from './relayFormat';
+import PoolPriceInput from './PoolPriceInput.vue';
+import {
+  poolPriceText,
+  poolPriceMicros,
+  hasPlaceholderPrice,
+} from './poolPrice';
 import {
   ElButton,
   ElDropdown,
@@ -77,6 +83,12 @@ const provider = ref<RelayProviderInput>({
   enabled: true,
 });
 const draft = ref<RelayPool>();
+const poolIdTaken = computed(() => {
+  const id = draft.value?.id;
+  return !!id && !selected.value && pools.value.some((pool) => pool.id === id);
+});
+const inputUsd = ref(''),
+  outputUsd = ref('');
 const poolsReady = ref(false);
 const pending = shallowRef<RelayWriteAction>();
 function canPrepare() {
@@ -285,6 +297,7 @@ function close() {
   editor.value = '';
   secret.value = '';
   draft.value = undefined;
+  inputUsd.value = outputUsd.value = '';
 }
 watch(
   () => ui.can('ai.providers.read'),
@@ -324,6 +337,10 @@ function editPool(row?: RelayPool) {
   close();
   selected.value = row?.id ?? '';
   draft.value = row ? globalThis.structuredClone(row) : freshPool();
+  inputUsd.value = poolPriceText(draft.value.price.inputMicrosPerMillionTokens);
+  outputUsd.value = poolPriceText(
+    draft.value.price.outputMicrosPerMillionTokens,
+  );
   draft.value.audience ??= row?.id === 'auriga' ? 'member' : 'both';
   draft.value.group ??= '';
   draft.value.capabilities ??= createCapabilityPolicy(draft.value, 'manual');
@@ -378,13 +395,25 @@ function askPool() {
     capabilityNotice.value = t('capabilityRefreshPending');
     return;
   }
-  if (draft.value.id === 'auriga' && (!poolsReady.value || loading.value))
-    return;
+  if (!poolsReady.value || loading.value || poolIdTaken.value) return;
   if (bodyIdBlocked(draft.value.id)) {
     error.value = t('invalid');
     return;
   }
   const body = JSON.parse(JSON.stringify(draft.value)) as RelayPool;
+  const before = draft.value.price;
+  const input = poolPriceMicros(inputUsd.value),
+    output = poolPriceMicros(outputUsd.value);
+  if (input === null || output === null) {
+    error.value = t('priceInvalid');
+    return;
+  }
+  const changed =
+    !!selected.value &&
+    (before.inputMicrosPerMillionTokens !== input ||
+      before.outputMicrosPerMillionTokens !== output);
+  body.price.inputMicrosPerMillionTokens = input;
+  body.price.outputMicrosPerMillionTokens = output;
   body.audience ??= body.id === 'auriga' ? 'member' : 'both';
   if (body.group !== undefined) {
     body.group = body.group.trim();
@@ -440,10 +469,26 @@ function askPool() {
     error.value = t('invalid');
     return;
   }
-  const createOnly = body.id === 'auriga' && !selected.value;
+  let message = t('confirmPoolPrice', {
+    name: body.id,
+    input: formatUsd(input)!,
+    output: formatUsd(output)!,
+  });
+  if (changed) {
+    body.price.version = browserUuid();
+    body.price.effectiveAt = new Date(Date.now() - 60_000).toISOString();
+    message +=
+      ' ' +
+      t('priorPoolPrice', {
+        input: formatUsd(before.inputMicrosPerMillionTokens) ?? t('unknown'),
+        output: formatUsd(before.outputMicrosPerMillionTokens) ?? t('unknown'),
+      });
+  }
+  // A concurrent addition can race the pool list even for an ordinary alias.
+  const createOnly = !selected.value;
   pending.value = writeIntent.createAction(
     'ai.providers.write',
-    t('confirmSave', { name: body.id }),
+    message,
     (key) =>
       createOnly
         ? relayApi.createPool(body, key, ui.signal)
@@ -989,9 +1034,18 @@ async function confirm() {
               }}<input
                 v-model="draft.id"
                 name="poolId"
-                :disabled="!!selected || draft.id === 'auriga'"
+                :disabled="!!selected"
+                :aria-invalid="poolIdTaken"
+                :aria-describedby="poolIdTaken ? 'pool-id-taken' : undefined"
                 pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
-                required /></label
+                required
+              /><span
+                v-if="poolIdTaken"
+                id="pool-id-taken"
+                role="alert"
+                class="relay-error"
+                >{{ t('poolIdTaken') }}</span
+              ></label
             ><label
               ><input
                 v-model="draft.enabled"
@@ -1132,26 +1186,25 @@ async function confirm() {
                 draft.routes.push({ providerId: '', model: '', weight: 1 })
               "
             >
-              {{ t('addRoute') }}</button
-            ><label
-              >{{ t('priceInput')
-              }}<input
-                v-model.number="draft.price.inputMicrosPerMillionTokens"
-                name="inputPrice"
-                type="number"
-                min="1"
-                max="9007199254740991"
-                required /></label
-            ><label
-              >{{ t('priceOutput')
-              }}<input
-                v-model.number="draft.price.outputMicrosPerMillionTokens"
-                name="outputPrice"
-                type="number"
-                min="1"
-                max="9007199254740991"
-                required
-            /></label>
+              {{ t('addRoute') }}
+            </button>
+            <PoolPriceInput
+              v-model="inputUsd"
+              name="inputPrice"
+              kind="priceInput"
+            />
+            <PoolPriceInput
+              v-model="outputUsd"
+              name="outputPrice"
+              kind="priceOutput"
+            />
+            <p
+              v-if="hasPlaceholderPrice(draft)"
+              class="relay-wide"
+              role="status"
+            >
+              {{ t('placeholderPrice') }}
+            </p>
             <p class="relay-wide">{{ t('priceNote') }}</p>
             <div class="admin-dialog-actions">
               <ElButton
@@ -1166,6 +1219,9 @@ async function confirm() {
                 data-testid="save-pool"
                 :disabled="
                   dialogLocked ||
+                  !poolsReady ||
+                  loading ||
+                  poolIdTaken ||
                   catalogLoading ||
                   draft.routes.some(isNewUnlistedRoute)
                 "

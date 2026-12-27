@@ -336,6 +336,46 @@ async function prepare(w: ReturnType<typeof make>) {
   await goConfirm(w);
   await w.get('[name="importConfirmed"]').setValue(true);
 }
+it('uses USD labels, rejects sub-micro precision and sends the exact reviewed prices in the batch', async () => {
+  const w = make();
+  try {
+    await flushPromises();
+    await w.get('input[type="checkbox"][value="a"]').setValue(true);
+    await w.get('[data-testid="import-preview"]').trigger('click');
+    await w.get('[data-testid="import-use-suggested"]').trigger('click');
+    expect(w.text()).toContain('每百万输入 Token 价格（USD）');
+    expect(w.text()).not.toContain('USD 微单位');
+    await w.get('[name="importInputPrice"]').setValue('0.0000017');
+    await w.get('[name="importOutputPrice"]').setValue('1.25');
+    expect(w.get('[name="importInputPrice"]').attributes('aria-invalid')).toBe(
+      'true',
+    );
+    await goConfirm(w);
+    await w.get('[name="importConfirmed"]').setValue(true);
+    expect(
+      w.get('[data-testid="import-run"]').attributes('disabled'),
+    ).toBeDefined();
+    expect(relayApi.createPool).not.toHaveBeenCalled();
+    await w
+      .findAll('button')
+      .find((b) => b.text() === '返回配置')!
+      .trigger('click');
+    await w.get('[name="importInputPrice"]').setValue('0.000001');
+    await goConfirm(w);
+    expect(w.text()).toContain('$0.000001');
+    expect(w.text()).toContain('$1.25');
+    await w.get('[name="importConfirmed"]').setValue(true);
+    await w.get('[data-testid="import-run"]').trigger('click');
+    await flushPromises();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.price).toMatchObject({
+      inputMicrosPerMillionTokens: 1,
+      outputMicrosPerMillionTokens: 1250000,
+    });
+  } finally {
+    w.unmount();
+  }
+});
 it('previews and imports on HTTP without crypto.randomUUID, and requires fresh confirmation', async () => {
   vi.stubGlobal('crypto', {
     getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
@@ -588,6 +628,9 @@ it('shows a concrete message for rejected effectiveAt and remints on retry', asy
   await flushPromises();
   // prepare() selects two models; each run attempts both after reminting bodies.
   expect(relayApi.createPool).toHaveBeenCalledTimes(4);
+  const attempts = vi.mocked(relayApi.createPool).mock.calls;
+  expect(new Set(attempts.map(([, key]) => key)).size).toBe(4);
+  expect(attempts[2][0].price.version).not.toBe(attempts[0][0].price.version);
   const retried = vi.mocked(relayApi.createPool).mock.calls[2][0].price
     .effectiveAt;
   expect(Date.now() - Date.parse(retried)).toBeGreaterThanOrEqual(50_000);

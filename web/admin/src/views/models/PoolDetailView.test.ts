@@ -121,9 +121,41 @@ it('renders pool detail tabs with real capability and price fields', async () =>
   expect(pricing).toContain('$2.50');
   expect(pricing).toContain('$10.00');
   expect(pricing).toContain('USD / 百万 Token');
+  expect(pricing).not.toContain('USD 微单位');
+  expect(pricing).not.toContain('默认占位价');
   w.unmount();
 });
 
+it('distinguishes the default placeholder from a configured low price', async () => {
+  for (const version of ['auriga-placeholder', 'v2']) {
+    vi.mocked(relayApi.pools).mockResolvedValue({
+      items: [
+        {
+          ...pool,
+          id: 'auriga',
+          price: {
+            ...pool.price,
+            inputMicrosPerMillionTokens: 1,
+            outputMicrosPerMillionTokens: 1,
+            version,
+          },
+        },
+      ],
+    });
+    const w = mount(PoolDetailView, { props: { poolId: 'auriga' }, global });
+    try {
+      await flushPromises();
+      await w.get('[data-testid="pool-tab-pricing"]').trigger('click');
+      const text = w.get('[data-testid="pool-panel-pricing"]').text();
+      expect(text).toContain('$0.000001');
+      expect(text.includes('默认占位价')).toBe(
+        version === 'auriga-placeholder',
+      );
+    } finally {
+      w.unmount();
+    }
+  }
+});
 it('shows an empty error when the pool id is missing', async () => {
   const w = mount(PoolDetailView, {
     props: { poolId: 'missing' },
