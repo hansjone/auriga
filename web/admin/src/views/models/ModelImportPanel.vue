@@ -10,6 +10,7 @@ import {
 } from '../../admin/relayApi';
 import AdminStepper from '../../admin/ui/AdminStepper.vue';
 import { useRelayI18n } from './relayMessages';
+import { catalogErrorKey } from './relayCatalog';
 import {
   capabilityLimits,
   rowError,
@@ -43,6 +44,7 @@ const providerId = ref(props.providerId),
   selected = ref<string[]>([]),
   rows = ref<ImportRow[]>([]);
 const loading = ref(false),
+  manualHint = ref(false),
   running = ref(false),
   step = ref(1),
   confirmed = ref(false),
@@ -158,6 +160,7 @@ async function fetchModels() {
   step.value = 1;
   confirmed.value = false;
   failure.value = '';
+  manualHint.value = false;
   query.value = '';
   inputPrice.value = '';
   outputPrice.value = '';
@@ -172,13 +175,23 @@ async function fetchModels() {
       providerId.value,
       catalogController.signal,
     );
-    if (alive && current === epoch) models.value = result.items;
+    if (alive && current === epoch) {
+      models.value = result.items;
+      manualHint.value = !result.items.length;
+    }
   } catch (e) {
-    if (alive && current === epoch && !catalogController.signal.aborted)
-      failure.value =
-        isApiError(e) && [401, 403].includes(e.status)
-          ? t('forbidden')
-          : t('catalog_failed');
+    if (alive && current === epoch && !catalogController.signal.aborted) {
+      const key = catalogErrorKey(e);
+      failure.value = t(key);
+      manualHint.value = [
+        'catalog_unsupported',
+        'catalog_upstream_rate_limited',
+        'catalog_upstream_timeout',
+        'catalog_upstream_invalid_response',
+        'catalog_catalog_too_large',
+        'catalog_failed',
+      ].includes(key);
+    }
   } finally {
     if (alive && current === epoch) loading.value = false;
   }
@@ -522,7 +535,16 @@ async function run() {
               }}</span
             ></label
           >
-          <p v-if="!loading && !visible.length">{{ t('catalogEmpty') }}</p>
+          <p
+            v-if="
+              !loading && !failure && writable && providerId && !visible.length
+            "
+          >
+            {{ t(models.length ? 'catalogNoMatches' : 'catalogEmpty') }}
+          </p>
+          <p v-if="manualHint && writable" class="muted">
+            {{ t('importManualHint') }}
+          </p>
         </div>
       </template>
 

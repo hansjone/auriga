@@ -163,6 +163,9 @@ const zh = {
   fetchModels: '获取供应商模型',
   catalogHint: '可选择已有路由模型、获取供应商目录，或手动填写上游模型 ID。',
   catalogEmpty: '供应商没有返回可用模型，可继续手动填写。',
+  catalogNoMatches: '没有匹配的模型。请修改或清空搜索词。',
+  importManualHint:
+    '如需手动填写，请关闭此窗口，在“模型池”里添加池路由，填写上游模型 ID。',
   catalogHistoricalExisting:
     '此历史模型未出现在供应商目录中。可编辑或移除已有路由。',
   catalogHistoricalNew:
@@ -175,6 +178,14 @@ const zh = {
   catalog_upstream_unauthorized: '供应商拒绝了目录请求，请检查已配置的密钥。',
   catalog_upstream_rate_limited: '供应商请求过于频繁，请稍后再试或手动填写。',
   catalog_upstream_timeout: '读取供应商模型超时，请重试或手动填写。',
+  catalog_upstream_dns:
+    '模型服务无法解析供应商域名，请检查 API 根地址和服务器的 DNS 设置。',
+  catalog_upstream_tls:
+    '与供应商建立 TLS 连接失败，请检查 API 根地址和服务证书。',
+  catalog_upstream_connect:
+    '模型服务未能连接供应商，请检查 API 根地址和服务器的出网连接。',
+  catalog_upstream_unavailable:
+    '供应商目录请求失败，请检查服务状态或稍后重试。',
   catalog_upstream_invalid_response: '供应商目录格式无法读取，请手动填写。',
   catalog_catalog_too_large: '供应商目录超出读取上限，请手动填写。',
   catalog_failed: '暂时无法获取供应商模型，可重试或手动填写。',
@@ -487,6 +498,10 @@ const en: Record<keyof typeof zh, string> = {
     'Choose a model from saved routes, fetch the catalog, or enter the upstream model ID.',
   catalogEmpty:
     'The provider returned no available models. You can enter an ID manually.',
+  catalogNoMatches:
+    'No models match your search. Change or clear the search text.',
+  importManualHint:
+    'To enter an upstream model ID manually, close this dialog and add a route in Model pools.',
   catalogHistoricalExisting:
     'This historical model is missing from the provider catalog. You can edit or remove the saved route.',
   catalogHistoricalNew:
@@ -503,6 +518,14 @@ const en: Record<keyof typeof zh, string> = {
     'The provider rate limited this request. Retry later or enter an ID manually.',
   catalog_upstream_timeout:
     'Provider catalog request timed out. Retry or enter an ID manually.',
+  catalog_upstream_dns:
+    'The model service could not resolve the provider hostname. Check the API origin and server DNS settings.',
+  catalog_upstream_tls:
+    'A TLS connection to the provider failed. Check the API origin and certificate.',
+  catalog_upstream_connect:
+    'The model service could not connect to the provider. Check the API origin and outbound connectivity.',
+  catalog_upstream_unavailable:
+    'The provider catalog request failed. Check the service status or retry later.',
   catalog_upstream_invalid_response:
     'The provider catalog could not be read. Enter an ID manually.',
   catalog_catalog_too_large:
