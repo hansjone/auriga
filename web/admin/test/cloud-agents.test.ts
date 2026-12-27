@@ -645,6 +645,53 @@ describe('cloud agent administration', () => {
     ).toBeDefined();
     wrapper.unmount();
   });
+  it('helps operators diagnose an unreachable entry and retries only on a new click', async () => {
+    const tabs = [0, 1].map(() => ({
+      opener: {},
+      closed: false,
+      close: vi.fn(),
+      location: { href: 'about:blank', replace: vi.fn() },
+    }));
+    vi.stubGlobal(
+      'open',
+      vi.fn().mockReturnValueOnce(tabs[0]).mockReturnValueOnce(tabs[1]),
+    );
+    const { wrapper, fetcher, rows, save } = await render(item.instanceId);
+    rows.mockImplementation(() =>
+      json({ items: [{ ...item, mode: 'unpublished', memberId: undefined }] }),
+    );
+    button('[data-refresh-access]').click();
+    await flushPromises();
+    const send = fetcher.getMockImplementation()!;
+    let attempts = 0;
+    fetcher.mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/_auriga/cloud-ticket') && ++attempts === 1)
+        throw new TypeError('private details');
+      return send(input, init);
+    });
+    button('[data-setup-sharing]').click();
+    await flushPromises();
+    expect(attempts).toBe(1);
+    expect(document.body.textContent).toContain('无法连接 Agent 入口');
+    expect(document.body.textContent).toContain('Origin');
+    expect(document.body.textContent).not.toContain('private details');
+    expect(tabs[0].close).toHaveBeenCalledOnce();
+    expect(tabs[0].location.replace).not.toHaveBeenCalled();
+    expect(button('[data-setup-sharing]').disabled).toBe(false);
+    button('[data-setup-sharing]').click();
+    await flushPromises();
+    expect(attempts).toBe(2);
+    const submissions = fetcher.mock.calls.filter(([url]) =>
+      String(url).endsWith('/_auriga/cloud-ticket'),
+    );
+    expect(submissions).toHaveLength(2);
+    expect(submissions[0][1]?.body).not.toEqual(submissions[1][1]?.body);
+    expect(document.body.textContent).not.toContain('无法连接 Agent 入口');
+    expect(tabs[1].location.replace).toHaveBeenCalledOnce();
+    expect(tabs[1].close).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
   it.each(['issue', 'exchange'])(
     'cancels a slow %s in the access drawer and protects a later retry',
     async (phase) => {

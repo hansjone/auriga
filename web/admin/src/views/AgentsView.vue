@@ -24,6 +24,8 @@ const { t } = useI18n({
   messages: {
     'zh-CN': {
       ...cloudAgentMessages['zh-CN'],
+      entryConnection:
+        '无法连接 Agent 入口。请检查网络和入口地址。如使用反向代理，请确认预检和提交请求保留浏览器的 Origin 请求头。',
       name: '名称',
       status: '状态',
       version: '镜像版本',
@@ -54,6 +56,8 @@ const { t } = useI18n({
     },
     en: {
       ...cloudAgentMessages.en,
+      entryConnection:
+        'Cannot reach the agent entry. Check your network and the entry address. If you use a reverse proxy, verify that it preserves the browser’s Origin header for preflight and POST requests.',
       name: 'Name',
       status: 'Status',
       version: 'Image version',

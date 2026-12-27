@@ -255,6 +255,58 @@ describe('independent cloud agents', () => {
     expect(tab.location.replace).not.toHaveBeenCalled();
   });
 
+  it('separates a failed connection from an HTTP rejection without replaying either request', async () => {
+    const { start, exchange, request, tab } = setup();
+    exchange.mockRejectedValueOnce(new TypeError('private ' + ticket));
+    await expect(start()).rejects.toMatchObject({
+      reason: 'entryConnection',
+      message: 'entryConnection',
+    });
+    expect(request).toHaveBeenCalledOnce();
+    expect(exchange).toHaveBeenCalledOnce();
+    expect(tab.close).toHaveBeenCalledOnce();
+    expect(tab.location.replace).not.toHaveBeenCalled();
+    exchange.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    await expect(start()).rejects.toMatchObject({ reason: 'exchange' });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(exchange).toHaveBeenCalledTimes(2);
+    expect(tab.close).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an issuance failure distinct when the browser never contacts the entry', async () => {
+    const { start, request, exchange, tab } = setup();
+    request.mockResolvedValueOnce(
+      Response.json({ code: 'common.forbidden' }, { status: 403 }),
+    );
+    await expect(start()).rejects.toMatchObject({ status: 403 });
+    expect(exchange).not.toHaveBeenCalled();
+    expect(tab.close).toHaveBeenCalledOnce();
+    expect(tab.location.replace).not.toHaveBeenCalled();
+  });
+
+  it('keeps a closed tab distinct from an unreachable entry', async () => {
+    const { start, exchange, tab } = setup();
+    exchange.mockImplementationOnce(async () => {
+      tab.closed = true;
+      throw new TypeError('connection interrupted');
+    });
+    await expect(start()).rejects.toMatchObject({ reason: 'popup' });
+    expect(tab.close).not.toHaveBeenCalled();
+    expect(tab.location.replace).not.toHaveBeenCalled();
+  });
+
+  it('preserves cancellation when the browser rejects an interrupted exchange', async () => {
+    const { start, exchange, controller, tab } = setup();
+    const reason = new globalThis.DOMException('cancelled', 'AbortError');
+    exchange.mockImplementationOnce(async () => {
+      controller.abort(reason);
+      throw new TypeError('network interrupted');
+    });
+    await expect(start()).rejects.toBe(reason);
+    expect(tab.close).toHaveBeenCalledOnce();
+    expect(tab.location.replace).not.toHaveBeenCalled();
+  });
+
   it('closes blank tabs on exchange failure or interruption and never resumes an old operation', async () => {
     const { request, controller, start, exchange, tab } = setup();
     exchange.mockResolvedValueOnce(new Response(null, { status: 200 }));
