@@ -42,6 +42,24 @@ function entryFile(doc: globalThis.Document) {
     ?.getAttribute('src')
     ?.match(/^\/assets\/(index-[a-zA-Z0-9_-]+\.js)$/)?.[1];
 }
+// The portal also has a Vite module named index-*.js. Check the returned
+// application before comparing filenames. Unmarked builds are inconclusive.
+function siteEntry(html: string) {
+  if (!/<\/html>\s*$/i.test(html)) return;
+  const doc = new globalThis.DOMParser().parseFromString(html, 'text/html');
+  const markers = doc.querySelectorAll('meta[name="auriga-app"]');
+  if (
+    doc.doctype?.name !== 'html' ||
+    markers.length !== 1 ||
+    markers[0]?.getAttribute('content') !== 'admin' ||
+    !doc.head.contains(markers[0]) ||
+    doc.querySelectorAll('#app').length !== 1 ||
+    !doc.body.querySelector('div#app') ||
+    doc.querySelector('base[href]')
+  )
+    return;
+  return entryFile(doc);
+}
 const entry = entryFile(globalThis.document);
 // Only "git archive <commit>" expands the marker. A local checkout has no
 // trustworthy commit for its edited sources, so never infer one from git HEAD.
@@ -79,16 +97,15 @@ async function compare() {
       signal,
     });
     if (
-      !response.ok ||
+      response.status !== 200 ||
+      response.headers.has('content-range') ||
       !/^text\/html(?:;|$)/i.test(response.headers.get('content-type') ?? '')
     )
       throw new Error('No console document');
     const html = await response.text();
     if (signal.aborted) return;
     // Only compare inert module filenames. No server-supplied URL becomes a link.
-    const latest = entryFile(
-      new globalThis.DOMParser().parseFromString(html, 'text/html'),
-    );
+    const latest = siteEntry(html);
     state.value = !latest ? 'failed' : latest === entry ? 'same' : 'different';
   } catch {
     if (!signal.aborted) state.value = 'failed';
