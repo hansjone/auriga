@@ -10,7 +10,12 @@ import {
   ElTableColumn,
 } from 'element-plus';
 import { ApiError } from '@auriga/shared';
-import { devicesApi, isField, type AdminDevice } from '../admin/devicesApi';
+import {
+  deviceGroup,
+  devicesApi,
+  isField,
+  type AdminDevice,
+} from '../admin/devicesApi';
 import { platformDisplay } from '../admin/desktopPlatform';
 import { useManagement } from '../admin/useManagement';
 import { useAdminI18n } from '../admin/messages';
@@ -39,21 +44,31 @@ watch(mainDevice, () => {
 });
 const typeFilter = ref('');
 const versionFilter = ref('');
+const matchesMain = (row: Endpoint) =>
+  row.id === mainDevice.value &&
+  row.endpointType === 'client' &&
+  row.cloudWorkspace !== 'member';
 const UNREPORTED_VERSION = '__unreported__';
-const types = ['field', 'system', 'client'] as const;
-const typeLabel = (kind?: string) =>
-  t(
-    kind === 'system'
-      ? 'devicesSystem'
-      : kind === 'client'
-        ? 'devicesClient'
-        : 'devicesField',
-  );
-const name = (row: Endpoint) => row.name || typeLabel(row.endpointType);
+const types = [
+  'field',
+  'system',
+  'cloudMain',
+  'cloudMember',
+  'client',
+] as const;
+const typeKeys = {
+  field: 'devicesField',
+  system: 'devicesSystem',
+  cloudMain: 'devicesCloudMain',
+  cloudMember: 'devicesCloudMember',
+  client: 'devicesClient',
+} as const;
+const typeLabel = (kind: (typeof types)[number]) => t(typeKeys[kind]);
+const name = (row: Endpoint) => row.name || typeLabel(deviceGroup(row));
 const subtitle = (row: Endpoint) =>
   platformDisplay(
     row.platform,
-    isField(row) ? t('devicesPlatformUnknown') : typeLabel(row.endpointType),
+    isField(row) ? t('devicesPlatformUnknown') : typeLabel(deviceGroup(row)),
   );
 const versionText = (row: Endpoint) => {
   const version = row.clientVersion?.trim();
@@ -122,15 +137,17 @@ const versionOptions = computed(() => {
     b.localeCompare(a, undefined, { numeric: true }),
   );
 });
+const mainDeviceHint = computed(() => {
+  const match = items.value.find(matchesMain);
+  if (!match) return t('devicesMainMissing');
+  return t(
+    match.cloudWorkspace === 'main' ? 'devicesMain' : 'devicesMainUnconfirmed',
+  );
+});
 const filtered = computed(() =>
   items.value.filter((row) => {
-    if (
-      mainDevice.value !== undefined &&
-      (row.id !== mainDevice.value || row.endpointType !== 'client')
-    )
-      return false;
-    if (typeFilter.value && (row.endpointType ?? 'field') !== typeFilter.value)
-      return false;
+    if (mainDevice.value !== undefined && !matchesMain(row)) return false;
+    if (typeFilter.value && deviceGroup(row) !== typeFilter.value) return false;
     if (versionFilter.value) {
       const version = row.clientVersion?.trim() || '';
       if (versionFilter.value === UNREPORTED_VERSION) {
@@ -162,6 +179,25 @@ function onPageSize(size: number) {
   pageSize.value = size;
   page.value = 1;
 }
+
+const workspaceHelp = computed(() => {
+  const row = selected.value;
+  if (
+    !row ||
+    detailError.value ||
+    row.online !== 'offline' ||
+    row.status !== 'active'
+  )
+    return '';
+  switch (deviceGroup(row)) {
+    case 'cloudMain':
+      return t('devicesReconnectMain');
+    case 'cloudMember':
+      return t('devicesReconnectMember');
+    default:
+      return '';
+  }
+});
 
 const status = (d: AdminDevice) =>
   t(
@@ -249,15 +285,7 @@ onMounted(() => void load());
 <template>
   <RuntimeModuleShell>
     <p v-if="mainDevice !== undefined && asyncState === 'ready'" role="status">
-      {{
-        t(
-          items.some(
-            (row) => row.id === mainDevice && row.endpointType === 'client',
-          )
-            ? 'devicesMain'
-            : 'devicesMainMissing',
-        )
-      }}
+      {{ mainDeviceHint }}
       <RouterLink to="/runtime/devices">{{ t('devicesShowAll') }}</RouterLink>
     </p>
     <AdminTableToolbar>
@@ -417,9 +445,9 @@ onMounted(() => void load());
             <template v-else>—</template>
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="t('devicesType')" width="138">
+        <ElTableColumn :label="t('devicesType')" min-width="148">
           <template #default="{ row }">{{
-            typeLabel(row.endpointType)
+            typeLabel(deviceGroup(row as AdminDevice))
           }}</template>
         </ElTableColumn>
         <ElTableColumn :label="t('devicesActivity')" min-width="144">
@@ -492,6 +520,14 @@ onMounted(() => void load());
         <p v-else-if="revokeNotice" class="org-notice" role="status">
           {{ revokeNotice }}
         </p>
+        <p
+          v-if="workspaceHelp"
+          data-workspace-help
+          class="org-notice"
+          role="status"
+        >
+          {{ workspaceHelp }}
+        </p>
         <dl class="org-detail-dl">
           <dt>{{ t('id') }}</dt>
           <dd><AdminCopyableId :value="selected.id" compact /></dd>
@@ -501,7 +537,7 @@ onMounted(() => void load());
             <AdminCopyableId :value="selected.accountId" compact />
           </dd>
           <dt>{{ t('devicesType') }}</dt>
-          <dd>{{ typeLabel(selected.endpointType) }}</dd>
+          <dd>{{ typeLabel(deviceGroup(selected)) }}</dd>
           <template v-if="isField(selected)">
             <dt>{{ t('devicesPlatform') }}</dt>
             <dd>

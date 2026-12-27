@@ -1961,6 +1961,11 @@ export interface components {
       revokedAt?: string;
       /** @enum {string} */
       endpointType?: 'field' | 'system' | 'client';
+      /**
+       * @description Optional display hint for an identified cloud client on the network projection. Does not imply a grant, presence or management rights.
+       * @enum {string}
+       */
+      readonly cloudWorkspace?: 'main' | 'member';
       networkNode?: string;
       systemAddress?: string;
       /** @enum {string} */

@@ -319,6 +319,7 @@ onMounted(reload);
       v-if="selected && route.query.sharing !== undefined"
       :key="route.fullPath"
       :agent="selected"
+      :can-read-network="canReadNetwork"
       :action="route.query.sharing"
       :version="route.query.accessVersion"
       @close="select()"

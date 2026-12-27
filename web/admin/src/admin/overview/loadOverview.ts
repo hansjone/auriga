@@ -2,7 +2,7 @@ import { isApiError, type Member } from '@auriga/shared';
 import { orgApi } from '../../api';
 
 import { auditApi, type AuditEvent } from '../auditApi';
-import { devicesApi, type AdminDevice } from '../devicesApi';
+import { deviceGroup, devicesApi } from '../devicesApi';
 import { installApi, installPermission } from '../resourceInstallApi';
 import { orgAdminApi } from '../orgApi';
 import { readAllPages } from '../pagination';
@@ -164,7 +164,7 @@ async function loadDevices(signal: AbortSignal): Promise<CountMetric> {
   signal.throwIfAborted();
   return {
     total: items.length,
-    buckets: countBy(items, (d: AdminDevice) => d.endpointType ?? 'field'),
+    buckets: countBy(items, deviceGroup),
   };
 }
 

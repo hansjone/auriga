@@ -357,6 +357,7 @@ describe('cloud agent administration', () => {
     await flushPromises();
     expect(document.body.textContent).toContain('1+N');
     expect(document.body.textContent).toContain('消息网络配置完成后');
+    expect(document.body.textContent).toContain('请联系有消息网络权限的管理员');
     expect(document.body.textContent).not.toContain('消息网络保持可用');
     expect(save).not.toHaveBeenCalled();
     rows.mockImplementation(() =>
