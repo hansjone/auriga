@@ -171,18 +171,21 @@ jobs:
           mkdir -p "$tmp/data/secrets" "$tmp/data/config"
           : >"$tmp/data/config/platform.env"
           : >"$tmp/data/config/edge.env"
+          : >"$tmp/data/config/audit-db.env"
+          : >"$tmp/data/config/bifrost-audit.env"
           echo placeholder >"$tmp/data/secrets/pg_bootstrap_password"
           {
             echo "AURIGA_DATA_ROOT=$tmp/data"
             echo "AURIGA_ACCESS_FILE=/srv/container/auriga-access.json"
             echo "AURIGA_INTERNAL_SUBNET=192.0.2.128/26"
+            echo "AURIGA_INTERNAL_DYNAMIC_RANGE=192.0.2.160/27"
             echo "AURIGA_INTERNAL_EDGE_IP=192.0.2.138"
             echo "AURIGA_NAS_PORTAL_TARGET_PORT=8080"
             echo "AURIGA_NAS_ADMIN_TARGET_PORT=8084"
             echo "AURIGA_NAS_PORTAL_HOST=portal.example.com"
             echo "AURIGA_NAS_ADMIN_HOST=admin.example.com"
             echo "AURIGA_LAN_NETWORK=auriga-ci-lan-check"
-            echo "AURIGA_LAN_SUBNET=192.0.2.0/24"
+            echo "AURIGA_LAN_SUBNET=192.0.2.0/26"
             echo "AURIGA_EDGE_LAN_IP=192.0.2.10"
             echo "AURIGA_IMAGE_BIFROST=sha256:0000000000000000000000000000000000000000000000000000000000000004"
             echo "AURIGA_IMAGE_OPERATOR=sha256:0000000000000000000000000000000000000000000000000000000000000005"
@@ -193,9 +196,7 @@ jobs:
             echo "AURIGA_HOST_PUBLISH_PLATFORM_HTTP=18081"
             echo "AURIGA_PLATFORM_SEED=false"
           } >"$tmp/stack.env"
-          docker network create --driver bridge --subnet 192.0.2.0/24 auriga-ci-lan-check || true
           docker compose --env-file "$tmp/stack.env" -f deploy/nas/docker-compose.yml -p auriga-nas-test config --quiet
-          docker network rm auriga-ci-lan-check || true
           rm -rf "$tmp"
 
       - name: Upload artifact (no credentials)

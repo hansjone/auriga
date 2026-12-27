@@ -41,7 +41,7 @@ const zh = {
   budgetNote:
     '金额按请求时的模型池单价计算，实际扣费以供应商账单为准。用量未知时，冻结的预算暂不计入已知金额。',
   scope:
-    '这里只统计平台网关请求，个人直连除外。失败和重试也会计数，一条消息可能产生多次请求。',
+    '仅统计平台网关请求，不含个人直连。每条记录计一次，失败也计入。重试产生新记录时才另计，请求数可能多于消息数。',
   unknownOutcome: '结果未知',
   providerNote: '提供商筛选按当前模型目录关联，历史归属或已删除模型无法确认。',
   from: '起始日期（UTC）',
@@ -117,7 +117,7 @@ const en: Record<keyof typeof zh, string> = {
   budgetNote:
     'Amounts use the pool rates in effect at request time. Check the provider bill for actual charges. Budget reserved for unknown usage is excluded from known cost.',
   scope:
-    'Only platform gateway requests are counted. Personal direct connections are excluded. A message can trigger several requests, including failures and retries.',
+    'Each platform gateway record counts once, including failures. Personal direct connections are excluded. A retry counts separately only if it creates a new record, so requests can outnumber messages.',
   unknownOutcome: 'Unknown outcome',
   providerNote:
     'Provider filtering uses the current model catalog. Historical ownership and deleted models cannot be confirmed.',

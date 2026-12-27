@@ -49,7 +49,7 @@ const { t, te, locale } = useI18n({
       usage: '模型用量',
       usageDetail: '用量明细',
       usageScope:
-        '仅统计平台中转请求。失败和重试也会计数，一条消息可能产生多次请求。',
+        '仅统计平台中转请求。每条记录计一次，失败也计入。重试产生新记录时才另计，请求数可能多于消息数。',
       usageWindow: '近 7 个 UTC 自然日（含今天）',
       usagePartial: '只显示最近读取的记录，完整趋势暂不可用',
       usageEmpty: '最近 7 天暂无中转站用量记录',
@@ -115,7 +115,7 @@ const { t, te, locale } = useI18n({
       usage: 'Model usage',
       usageDetail: 'Usage details',
       usageScope:
-        'Only platform relay requests are counted. A message can trigger several requests, including failures and retries.',
+        'Each platform relay record counts once, including failures. A retry counts separately only if it creates a new record, so requests can outnumber messages.',
       usageWindow: 'Last 7 UTC calendar days including today',
       usagePartial:
         'Only the latest records are counted. The full trend is unavailable.',
