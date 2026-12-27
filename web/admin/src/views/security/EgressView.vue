@@ -14,6 +14,7 @@ import {
   type EgressStatus,
   type Policy,
 } from '../../admin/securityApi';
+import { relayEndpoint } from '../../admin/relayEndpoint';
 import { adminApi } from '../../admin/api';
 import { isApiError } from '@auriga/shared';
 import { policyEtag } from '../../admin/settingsApi';
@@ -337,7 +338,9 @@ onMounted(() => {
       </p>
       <dl>
         <dt>{{ t('securityRelay') }}</dt>
-        <dd>{{ status?.relayPublicUrl ?? t('unknown') }}</dd>
+        <dd>
+          {{ relayEndpoint(status?.relayPublicUrl) || t('securityRelayHint') }}
+        </dd>
         <dt>{{ t('exitProbe') }}</dt>
         <dd data-testid="exit-observation">
           <template v-if="tunnel"

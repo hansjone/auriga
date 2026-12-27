@@ -51,7 +51,11 @@ it('shows missing metadata sources and forwards filters', async () => {
   expect(w.text()).toContain('缺少期限信息');
   expect(w.text()).toContain('\u672a\u914d\u7f6e');
   await w.get('[name="credentialType"]').setValue('signing');
+  await flushPromises();
+  expect(credentialsApi.list).toHaveBeenLastCalledWith('signing', '', false);
   await w.get('[name="expiringSoon"]').setValue(true);
+  await flushPromises();
+  expect(credentialsApi.list).toHaveBeenLastCalledWith('signing', '', true);
   await w.get('[data-testid="refresh"]').trigger('click');
   await flushPromises();
   expect(credentialsApi.list).toHaveBeenLastCalledWith('signing', '', true);
@@ -110,4 +114,65 @@ it('labels normal signing key retirement as retention instead of expiry risk', a
   expect(w.text()).toContain('退役保留中');
   expect(w.text()).toContain('不触发到期告警');
   w.unmount();
+});
+
+it('updates results when the status changes and clears all three filters in a single request', async () => {
+  const w = setup();
+  try {
+    await flushPromises();
+    expect(w.text()).toContain('凭据是否可用仍需单独确认');
+    expect(w.find('[data-testid="credential-clear"]').exists()).toBe(false);
+    await w.get('[name="credentialType"]').setValue('signing');
+    await flushPromises();
+    await w.get('[name="expiringSoon"]').setValue(true);
+    await flushPromises();
+    vi.mocked(credentialsApi.list).mockResolvedValueOnce({
+      items: [],
+      serviceMetadataAvailable: false,
+      sourceGaps: [],
+    });
+    await w.get('[name="credentialStatus"]').setValue('revoked');
+    await flushPromises();
+    expect(credentialsApi.list).toHaveBeenLastCalledWith(
+      'signing',
+      'revoked',
+      true,
+    );
+    expect(w.text()).not.toContain('key-1');
+    expect(w.text()).toContain('没有匹配的凭据');
+    const calls = vi.mocked(credentialsApi.list).mock.calls.length;
+    await w.get('[data-testid="credential-clear"]').trigger('click');
+    await flushPromises();
+    expect(credentialsApi.list).toHaveBeenCalledTimes(calls + 1);
+    expect(credentialsApi.list).toHaveBeenLastCalledWith('', '', false);
+    expect(w.text()).toContain('key-1');
+    expect(w.find('[data-testid="credential-clear"]').exists()).toBe(false);
+  } finally {
+    w.unmount();
+  }
+});
+it('shows the model keys link only with current access to both pages', async () => {
+  const w = setup(['iam.credentials.read', 'ai.providers.read']);
+  try {
+    await flushPromises();
+    expect(w.text()).toContain('查看模型 API 密钥');
+    vi.mocked(adminApi.membership).mockResolvedValueOnce({
+      permissions: ['iam.credentials.read'],
+    } as never);
+    await w.get('[data-testid="refresh"]').trigger('click');
+    await flushPromises();
+    expect(w.find('a').exists()).toBe(false);
+    expect(w.text()).toContain('key-1');
+    vi.mocked(adminApi.membership).mockResolvedValueOnce({
+      permissions: ['ai.providers.read'],
+    } as never);
+    await w.get('[name="credentialStatus"]').setValue('revoked');
+    await flushPromises();
+    expect(w.text()).toContain('权限');
+    expect(w.text()).not.toContain('key-1');
+    expect(w.find('a').exists()).toBe(false);
+    expect(credentialsApi.list).toHaveBeenCalledTimes(2);
+  } finally {
+    w.unmount();
+  }
 });

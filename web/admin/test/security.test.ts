@@ -250,3 +250,54 @@ describe('security pages', () => {
     wrapper.unmount();
   });
 });
+it('keeps the installation probe and transport separate from the portal API base', async () => {
+  vi.mocked(securityApi.entries).mockResolvedValue({
+    mode: 'ip',
+    portalOrigin: 'http://portal.internal:8080',
+    adminOrigin: 'http://admin.internal:8081',
+    relayPublicUrl: 'https://team.example/ai/v1',
+    instanceParentDomain: '',
+    ingressKind: 'direct',
+    portalProbe: {
+      state: 'reachable',
+      checkedAt: new Date().toISOString(),
+      httpStatus: 200,
+    },
+  });
+  const view = mount(EntriesView, options());
+  try {
+    await flushPromises();
+    expect(view.get('dl').text()).toContain('http://portal.internal:8080');
+    expect(view.get('dl').text()).toContain('入口有响应');
+    expect(view.get('dl').text()).toContain('HTTP（无传输加密）');
+    expect(view.get('dl').text()).not.toContain('https://team.example');
+    expect(view.text()).toContain('反向代理');
+    expect(view.get('code').text()).toBe('https://team.example/ai/v1');
+    expect(view.text()).toContain('成员门户');
+    expect(view.text()).not.toContain('中转站对外域名');
+  } finally {
+    view.unmount();
+  }
+});
+it('uses the platform base in the egress summary but never shows URL query data', async () => {
+  for (const relayPublicUrl of [
+    'https://team.example/ai/v1',
+    'https://team.example/ai/v1?private-fixture',
+  ]) {
+    vi.mocked(securityApi.status).mockResolvedValueOnce({
+      phase: 'distributed',
+      relayPublicUrl,
+    } as never);
+    const view = mount(EgressView, options());
+    try {
+      await flushPromises();
+      expect(view.text()).toContain('模型中转接入地址');
+      expect(view.text()).not.toContain('private-fixture');
+      expect(view.text()).toContain(
+        relayPublicUrl.includes('?') ? '暂时无法确认' : relayPublicUrl,
+      );
+    } finally {
+      view.unmount();
+    }
+  }
+});

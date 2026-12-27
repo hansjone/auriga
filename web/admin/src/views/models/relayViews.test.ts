@@ -1422,3 +1422,76 @@ it('separates tenant window totals from page counts and filters by public model'
   expect(w.get('[data-test="input-total"]').text()).toContain('未知');
   w.unmount();
 });
+it('copies the portal base chosen by the server for the current entry', async () => {
+  grant([...perms, 'org.policies.read']);
+  const endpoint = 'https://team.example:8443/ai/v1';
+  vi.mocked(securityApi.entries).mockResolvedValue({
+    portalOrigin: 'http://portal.internal:8080',
+    adminOrigin: 'http://admin.internal:8081',
+    relayPublicUrl: endpoint,
+  } as Awaited<ReturnType<typeof securityApi.entries>>);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  const w = mount(RelayView, { global });
+  onTestFinished(() => w.unmount());
+  await flushPromises();
+  const row = w.get('.relay-endpoint__row');
+  expect(row.get('code').text()).toBe(endpoint);
+  expect(w.text()).not.toMatch(/portal\.internal|admin\.internal/);
+  await row.get('button').trigger('click');
+  await flushPromises();
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(endpoint);
+});
+it.each([
+  'https://admin.internal/ai/v1',
+  'https://user@team.example/ai/v1',
+  'https://team.example/ai/v1?debug=1',
+  'https://team.example/ai/v1#extra',
+  'https://team.example/other',
+  'http://portal.internal:8080/ai/v1',
+  'not-a-url',
+  '',
+  undefined,
+])(
+  'does not offer an unusable base URL or fall back to a private origin behind a proxy (%s)',
+  async (relayPublicUrl) => {
+    vi.stubGlobal(
+      'location',
+      new URL('https://admin.team.example/models/relay'),
+    );
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    grant([...perms, 'org.policies.read']);
+    vi.mocked(securityApi.entries).mockResolvedValue({
+      portalOrigin: 'http://portal.internal:8080',
+      adminOrigin: 'https://admin.internal',
+      relayPublicUrl,
+    } as Awaited<ReturnType<typeof securityApi.entries>>);
+    const w = mount(RelayView, { global });
+    onTestFinished(() => w.unmount());
+    await flushPromises();
+    expect(w.find('.relay-endpoint__row').exists()).toBe(false);
+    expect(w.text()).toContain('成员门户');
+  },
+);
+it('retains the configured member base for direct installations on HTTP', async () => {
+  vi.stubGlobal('location', new URL('http://team.host:8081/models/relay'));
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  grant([...perms, 'org.policies.read']);
+  vi.mocked(securityApi.entries).mockResolvedValue({
+    portalOrigin: 'http://team.host:8080',
+    adminOrigin: 'http://team.host:8081',
+  } as Awaited<ReturnType<typeof securityApi.entries>>);
+  const w = mount(RelayView, { global });
+  onTestFinished(() => w.unmount());
+  await flushPromises();
+  expect(w.get('.relay-endpoint__row code').text()).toBe(
+    'http://team.host:8080/ai/v1',
+  );
+});

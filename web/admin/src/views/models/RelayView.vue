@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElButton } from 'element-plus';
+import { gatewayBase } from '../../admin/relayEndpoint';
 import { securityApi } from '../../admin/securityApi';
 import { relayApi } from '../../admin/relayApi';
 import { useRelayI18n } from './relayMessages';
@@ -25,13 +26,7 @@ const copyFailed = ref(false);
 async function readEndpoint() {
   if (!ui.can('org.policies.read')) return '';
   try {
-    const url = new URL((await securityApi.entries()).portalOrigin);
-    if (
-      ['https:', 'http:'].includes(url.protocol) &&
-      !url.password &&
-      !url.username
-    )
-      return url.origin + '/ai/v1';
+    return gatewayBase(await securityApi.entries());
   } catch {
     /* The member portal origin is optional for relay operators. */
   }

@@ -112,6 +112,55 @@ class SecurityEntriesTest {
   }
 
   @Test
+  void publicRelayFollowsTheApprovedPortalPairWithoutRetargetingProbes(
+      @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+    var access =
+        DeploymentAccess.load(
+            java.nio.file.Files.readAllBytes(
+                java.nio.file.Path.of("../../../contracts/deployment/fixtures/ip-http.json")));
+    var file = directory.resolve("edge.json");
+    java.nio.file.Files.writeString(
+        file,
+        """
+        {"relay":{"origin":"http://internal.example:8080"}}
+        """);
+    var svc = new OrgService(null, mock(EventPublisher.class), Clock.systemUTC(), access, file);
+    String admin = "https://admin.team.example:8443";
+    String portal = "https://team.example:8443";
+    var links =
+        new auriga.common.web.LinkOrigins(
+            List.of(admin, "https://relay.team.example:8443", portal), List.of("192.0.2.12"));
+    var request = new org.springframework.mock.web.MockHttpServletRequest();
+    request.setRemoteAddr("192.0.2.12");
+    request.addHeader("X-Forwarded-Host", "admin.team.example:8443");
+    request.addHeader("X-Forwarded-Proto", "https");
+    UUID tenant = UUID.fromString(access.tenantId());
+    var presented = links.call(request, () -> TenantContext.call(tenant, svc::securityEntries));
+    assertEquals(portal + "/ai/v1", presented.path("relayPublicUrl").asString());
+    assertEquals(access.adminUrl(), presented.path("adminOrigin").asString());
+    assertEquals(access.portalUrl(), presented.path("portalOrigin").asString());
+    assertFalse(presented.toString().contains("internal.example"));
+    var unpaired =
+        new auriga.common.web.LinkOrigins(
+            List.of(admin, "https://team.example", "https://relay.team.example:8443"),
+            List.of("192.0.2.12"));
+    assertEquals(
+        access.portalUrl() + "/ai/v1",
+        unpaired
+            .call(request, () -> TenantContext.call(tenant, svc::securityEntries))
+            .path("relayPublicUrl")
+            .asString());
+    assertEquals(
+        access.portalUrl() + "/ai/v1",
+        TenantContext.call(tenant, svc::securityEntries).path("relayPublicUrl").asString());
+    java.nio.file.Files.writeString(file, "{}");
+    assertFalse(
+        links
+            .call(request, () -> TenantContext.call(tenant, svc::securityEntries))
+            .has("relayPublicUrl"));
+  }
+
+  @Test
   void egressRequiresIfMatchEvenWithRecentAdminIdentity() {
     var actor = principal(TokenContext.ADMIN, Set.of("org.policies.write"), Instant.now());
     RequestContext.start("test", null)
