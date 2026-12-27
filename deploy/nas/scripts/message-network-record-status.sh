@@ -71,6 +71,8 @@ portable_summary() {
       fi ;;
     disabled:not_configured:n/a|maintenance_offline:maintenance_requested:n/a|degraded:restore_failed:n/a)
       info "message_network_status=$_status reason=$_reason" ;;
+    pending_activation:collab_source_pending:n/a|pending_activation:v2_installation_awaiting_runtime:n/a)
+      info "message_network_status=$_status reason=$_reason" ;;
     *) info 'message_network_status=unknown (unsupported status)' ;;
   esac
 }
@@ -161,8 +163,12 @@ except Exception:
     raise SystemExit("cannot read message network intent")
 if d.get("maintenanceOffline"):
     print("maint"); raise SystemExit
+if d.get("enabledConfigured") and not d.get("enabled"):
+    print("disabled"); raise SystemExit
+if d.get("materialsDir"):
+    print("materials"); raise SystemExit
 if d.get("enabledConfigured"):
-    print("enabled" if d.get("enabled") else "disabled"); raise SystemExit
+    print("enabled"); raise SystemExit
 print("ok")
 PY
     ) || _intent_decision=unavailable
@@ -190,13 +196,21 @@ case "$_intent_decision" in
     _recovery=
     ;;
   *)
-    if [ ! -d "$AURIGA_DATA_ROOT/config/collab-source" ]; then
-      if [ "$_intent_decision" = enabled ]; then
+    # An initial no-op with staged materials is still awaiting activation.
+    # This differs from reading stale READY evidence after losing the source.
+    if [ -e "$AURIGA_DATA_ROOT/config/collab-source.pending" ]; then
+      _status=pending_activation
+      _reason=collab_source_pending
+    elif [ ! -d "$AURIGA_DATA_ROOT/config/collab-source" ]; then
+      if [ -f "$_dir/installation/installation.json" ]; then
+        _status=pending_activation
+        _reason=v2_installation_awaiting_runtime
+      elif [ "$_intent_decision" = materials ]; then
+        _status=pending_activation
+        _reason=materials_ready_awaiting_activation
+      elif [ "$_intent_decision" = enabled ]; then
         _status=pending_activation
         _reason=enabled_without_materials
-      elif [ -e "$AURIGA_DATA_ROOT/config/collab-source.pending" ] || [ -f "$_dir/installation/installation.json" ]; then
-        _status=degraded
-        _reason=restore_failed
       else
         _status=disabled
         _reason=not_configured

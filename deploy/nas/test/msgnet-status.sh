@@ -70,10 +70,34 @@ for code in 2 0; do
   show | grep -q '^message_network_status=degraded reason=stale_ready_without_materials'
   native --show | grep -q '^message_network_status=degraded reason=stale_ready_without_materials'
   record "$code"
-  show | grep -q '^message_network_status=degraded reason=restore_failed'
+  show | grep -Fxq 'message_network_status=pending_activation reason=v2_installation_awaiting_runtime'
+  native --show | grep -Fxq 'message_network_status=pending_activation reason=v2_installation_awaiting_runtime'
   rm "$dir/installation/installation.json"
   mv "$work/source" "$work/data/config/collab-source"
 done
+# Public entry point skips an unactivated installation with code 0.
+cp "$root/scripts/start-collab-network.sh" "$work/scripts/"
+echo 'require_cmd() { [ "$1" = docker ]; }' >>"$work/scripts/lib.sh"
+mv "$work/data/config/collab-source" "$work/source"
+echo '{}' >"$dir/installation/installation.json"
+rm "$result"
+PATH="$work/tools" sh "$work/scripts/start-collab-network.sh" >/dev/null
+show | grep -Fxq 'message_network_status=pending_activation reason=v2_installation_awaiting_runtime'
+printf '%s\n' '{"enabledConfigured":true,"enabled":true}' >"$dir/intent.json"
+AURIGA_INSTALL_MODE=host sh "$work/scripts/start-collab-network.sh" >/dev/null
+native --show | grep -Fxq 'message_network_status=pending_activation reason=v2_installation_awaiting_runtime'
+rm "$dir/installation/installation.json"
+native 0 >/dev/null
+native --show | grep -Fxq 'message_network_status=pending_activation reason=enabled_without_materials'
+printf '%s\n' '{"materialsDir":"/example"}' >"$dir/intent.json"
+native 0 >/dev/null
+native --show | grep -Fxq 'message_network_status=pending_activation reason=materials_ready_awaiting_activation'
+rm "$dir/intent.json"
+touch "$work/data/config/collab-source.pending"
+record 1
+show | grep -Fxq 'message_network_status=pending_activation reason=collab_source_pending'
+rm "$work/data/config/collab-source.pending"
+mv "$work/source" "$work/data/config/collab-source"
 record 0
 show | grep -q '^message_network_status=message_ready reason=last_verified_evidence;'
 sed -i 's/"evidenceAt": ".*"/"evidenceAt": ""/' "$result"
