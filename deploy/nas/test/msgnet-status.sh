@@ -1,0 +1,103 @@
+#!/bin/sh
+# Status persistence on minimal hosts, without Docker or a real installation.
+set -eu
+root=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$work/tools" "$work/scripts" "$work/data/config/collab-source"
+export NAS_ROOT="$work" AURIGA_DATA_ROOT="$work/data" AURIGA_INSTALL_MODE=container
+unset AURIGA_MESSAGE_NETWORK_OFFLINE NAS_INSTALLER_ACTIVE
+script="$work/scripts/message-network-record-status.sh"
+cp "$root/scripts/message-network-record-status.sh" "$root/scripts/installer-entry.sh" "$work/scripts/"
+cat >"$work/scripts/lib.sh" <<'SH'
+load_stack_env() { :; }
+marker_path() { echo "$AURIGA_DATA_ROOT/.auriga-initialized"; }
+require_root_or_capable_chown() { :; }
+validate_storage_ancestors() { :; }
+info() { printf '%s\n' "$*"; }
+die() { printf '%s\n' "$*" >&2; exit 1; }
+SH
+# Keep real dispatch and installer-entry logic. Stub only the fresh private
+# mounts checked on entry so the fixture also runs as a non-root user.
+cat >"$work/scripts/installer.sh" <<'SH'
+set -eu
+[ "$#" = 1 ]
+printf '%s\n' "$1" >> "$NAS_ROOT/ops"
+NAS_INSTALLER_ACTIVE=1
+export NAS_INSTALLER_ACTIVE
+unset AURIGA_MESSAGE_NETWORK_OFFLINE
+exec sh "$NAS_ROOT/scripts/installer-entry.sh" "$1"
+SH
+cat >"$work/tools/stat" <<'SH'
+#!/bin/sh
+case "$*" in
+  "-c %u:%g:%a $AURIGA_DATA_ROOT") echo 0:0:755 ;;
+  "-c %u:%g:%a:%h $AURIGA_DATA_ROOT/config/platform.env") echo 10001:10001:600:1 ;;
+  "-c %u:%g:%a:%h $AURIGA_DATA_ROOT/config/edge.env") echo 65532:65532:600:1 ;;
+  *) exec /usr/bin/stat "$@" ;;
+esac
+SH
+chmod +x "$work/tools/stat"
+touch "$work/data/.auriga-initialized" "$work/data/config/edge.env" "$work/data/config/platform.env"
+for tool in awk cat chmod date grep mkdir mktemp mv rm sed sh dirname; do
+  ln -s "$(command -v "$tool")" "$work/tools/$tool"
+done
+dir="$work/data/config/message-network"
+result="$dir/status.json"
+record() { PATH="$work/tools" sh "$script" "$@" >/dev/null; }
+show() { PATH="$work/tools" sh "$script" --show; }
+show | grep -q '^message_network_status=unknown'
+[ ! -e "$dir" ]
+record 2
+grep -Fxq 'msgnet-record-2' "$work/ops"
+grep -Fxq 'msgnet-status' "$work/ops"
+[ "$(stat -c '%a:%h' "$result")" = 600:1 ]
+show | grep -q '^message_network_status=containers_ready reason=announcement_verification_pending announcement=pending evidenceAt='
+python3 - "$result" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf8") as f:
+    msg = json.load(f)
+assert msg["status"] == "containers_ready" and msg["announcementVerification"] == "pending"
+assert msg["evidenceAt"] == msg["updatedAt"] and msg["updatedAt"]
+PY
+record 0
+show | grep -q '^message_network_status=message_ready reason=last_verified_evidence;'
+mv "$work/data/config/collab-source" "$work/source"
+show | grep -q '^message_network_status=degraded reason=stale_ready_without_materials'
+mv "$work/source" "$work/data/config/collab-source"
+sed -i 's/"evidenceAt": ".*"/"evidenceAt": ""/' "$result"
+show | grep -q '^message_network_status=degraded reason=stale_status_missing_evidence'
+record 1
+show | grep -Fxq 'message_network_status=degraded reason=restore_failed'
+AURIGA_MESSAGE_NETWORK_OFFLINE=1 record 1
+show | grep -Fxq 'message_network_status=maintenance_offline reason=maintenance_requested'
+record 3
+show | grep -Fxq 'message_network_status=degraded reason=maintenance_stop_failed'
+if record 99 2>/dev/null; then exit 1; fi
+if record 2 extra 2>/dev/null; then exit 1; fi
+printf '%s\n' '{"status":"message_ready"}' >"$result"
+show | grep -q '^message_network_status=unknown'
+printf '%s\n' '{"maintenanceOffline":true}' >"$dir/intent.json"
+if record 2 2>/dev/null; then exit 1; fi
+show | grep -q '^message_network_status=unknown'
+# Native mode with Python honors site intent, writes atomically and verifies
+# the same evidence when reading a portable record.
+export AURIGA_INSTALL_MODE=host
+sh "$script" 2 >/dev/null
+sh "$script" --show | grep -q '^message_network_status=maintenance_offline reason=site_maintenance_offline'
+printf '%s\n' '{"enabledConfigured":true,"enabled":false}' >"$dir/intent.json"
+sh "$script" 2 >/dev/null
+sh "$script" --show | grep -q '^message_network_status=disabled reason=explicitly_disabled'
+printf '%s\n' '{' >"$dir/intent.json"
+if sh "$script" 2 >/dev/null 2>&1; then exit 1; fi
+sh "$script" --show | grep -q '^message_network_status=unknown'
+rm "$dir/intent.json"
+record 2
+sh "$script" --show | grep -q '^message_network_status=containers_ready .*announcement=pending'
+ln "$result" "$work/prior"
+if record 0 2>/dev/null; then exit 1; fi
+rm "$result"
+ln -s "$work/prior" "$result"
+if record 0 2>/dev/null; then exit 1; fi
+grep -q 'containers_ready' "$work/prior"
+echo 'PASS message status: installer, minimal host, private file, evidence and intent'

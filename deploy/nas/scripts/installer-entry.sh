@@ -85,6 +85,13 @@ case "${1:-}" in
       export AURIGA_COLLAB_TLS_BIND_IP
     fi
     update_collab_tls_stack_env "$NAS_COLLAB_TLS_IP" "$NAS_COLLAB_TLS_PORT" "$_tls_internal_ip" ;;
+  msgnet-status)
+    exec sh "$NAS_ROOT/scripts/message-network-record-status.sh" --show ;;
+  msgnet-record-offline)
+    export AURIGA_MESSAGE_NETWORK_OFFLINE=1
+    exec sh "$NAS_ROOT/scripts/message-network-record-status.sh" 1 ;;
+  msgnet-record-[0123])
+    exec sh "$NAS_ROOT/scripts/message-network-record-status.sh" "${1#msgnet-record-}" ;;
   collab-mode)
     if [ -f "$AURIGA_DATA_ROOT/config/collab-source/msgnet-v2.marker" ]; then
       printf 'v2\n'

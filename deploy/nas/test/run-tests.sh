@@ -25,6 +25,11 @@ if sh "$ROOT/test/msgnet-v2.sh"; then
 else
   fail_msg 'message network v2' 'migration or projector restart regression'
 fi
+if sh "$ROOT/test/msgnet-status.sh"; then
+  pass 'message network status'
+else
+  fail_msg 'message network status' 'installer or minimal host status regression'
+fi
 
 if python3 - "$ROOT" <<'PY'
 import ipaddress, pathlib, sys

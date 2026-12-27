@@ -64,6 +64,14 @@ check() {
   if [ "$result" = "$expected" ]; then printf 'PASS %s\n' "$name"
   else printf 'FAIL %s (exit %s expected %s)\n' "$name" "$result" "$expected"; cat "$TMP/out"; fail=1; fi
 }
+for op in msgnet-record-0 msgnet-record-1 msgnet-record-2 msgnet-record-3 msgnet-record-offline msgnet-status; do
+  check "$op" 0 sh "$NAS_ROOT/scripts/installer.sh" "$op"
+  grep -q "installer-entry.sh $op$" "$INSTALL_LOG" || fail=1
+  grep -q -- '--network none' "$INSTALL_LOG" || fail=1
+  if grep -q 'docker.sock' "$INSTALL_LOG"; then fail=1; fi
+done
+check invalid_status_code 1 sh "$NAS_ROOT/scripts/installer.sh" msgnet-record-4
+check unexpected_status_argument 1 sh "$NAS_ROOT/scripts/installer.sh" msgnet-status extra
 if grep -q '^AURIGA_AGENT_LEGACY_WORKSPACE_ARCHIVE=' "$ROOT/env.example"; then
   printf 'FAIL retired_archive_in_example\n'
   fail=1
