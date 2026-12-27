@@ -101,6 +101,7 @@ async function inspectBuildContext(
     AURIGA_REAL_DSH_DEPENDENCIES_SHA256: offline.sha256,
     AURIGA_REAL_DSH_NODE_ARCHIVE: undefined,
     AURIGA_REAL_DSH_NODE_ARCHIVE_SHA256: undefined,
+    AURIGA_REAL_DSH_POSTGRES_ARCHIVE: undefined,
   };
   const previous = new Map(
     Object.keys(environment).map((key) => [key, process.env[key]]),
@@ -400,11 +401,20 @@ for (const incremental of [false, true]) {
   const build = incremental ? 'incremental' : 'full';
   test(`${build} builder sends only the checked private allowlist to Docker`, async (t) => {
     const fixture = sourceFixture(t);
+    const key = 'AURIGA_REAL_DSH_POSTGRES_ARCHIVE';
+    const saved = process.env[key];
+    const outer = join(fixture.root, 'outside-build-postgres.tgz');
+    t.after(() => {
+      if (saved === undefined) delete process.env[key];
+      else process.env[key] = saved;
+    });
+    process.env[key] = outer;
     let temp;
     await inspectBuildContext(
       t,
       (context, args) => {
         temp = context;
+        assert.equal(process.env[key], undefined);
         const payload = incremental
           ? join(context, 'real-dsh-inputs')
           : context;
@@ -487,6 +497,7 @@ for (const incremental of [false, true]) {
       { root: fixture.root, offline: fixture.offline, incremental },
     );
     assert.equal(existsSync(temp), false);
+    assert.equal(process.env[key], outer);
   });
 
   for (const [name, link] of Object.entries(linkedInputs)) {

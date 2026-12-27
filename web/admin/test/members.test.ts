@@ -1,4 +1,5 @@
 import { mount, flushPromises } from '@vue/test-utils';
+import { orgRouter } from './orgRouter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ElementPlus from 'element-plus';
 import {
@@ -50,10 +51,11 @@ describe('MembersView', () => {
       const wrapper = mount(MembersView, {
         attachTo: document.body,
         global: {
-          plugins: [createAurigaI18n('zh-CN'), ElementPlus],
-          stubs: {
-            RouterLink: { template: '<a><slot /></a>', props: ['to'] },
-          },
+          plugins: [
+            await orgRouter('/members'),
+            createAurigaI18n('zh-CN'),
+            ElementPlus,
+          ],
         },
       });
       try {
@@ -75,11 +77,24 @@ describe('MembersView', () => {
   it('lists members from mock and filters', async () => {
     const wrapper = mount(MembersView, {
       global: {
-        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
-        stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+        plugins: [
+          await orgRouter('/members'),
+          createAurigaI18n('zh-CN'),
+          ElementPlus,
+        ],
       },
     });
     await flushPromises();
+    expect(
+      wrapper
+        .findAll('.org-module__tabs a')
+        .map((tab) => tab.attributes('href')),
+    ).toEqual(['/members', '/invitations', '/groups', '/roles']);
+    expect(
+      wrapper
+        .findAll('.org-module__tabs a[aria-current="page"]')
+        .map((tab) => tab.attributes('href')),
+    ).toEqual(['/members']);
     expect(wrapper.text()).toContain('Alice');
     await wrapper.find('input').setValue('bob');
     await new Promise((r) => setTimeout(r, 300));
@@ -149,8 +164,11 @@ describe('MembersView', () => {
     const wrapper = mount(MembersView, {
       attachTo: document.body,
       global: {
-        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
-        stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+        plugins: [
+          await orgRouter('/members'),
+          createAurigaI18n('zh-CN'),
+          ElementPlus,
+        ],
       },
     });
     await flushPromises();
@@ -186,8 +204,11 @@ describe('MembersView', () => {
     const wrapper = mount(MembersView, {
       attachTo: document.body,
       global: {
-        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
-        stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+        plugins: [
+          await orgRouter('/members'),
+          createAurigaI18n('zh-CN'),
+          ElementPlus,
+        ],
       },
     });
     await flushPromises();
@@ -218,8 +239,11 @@ describe('MembersView', () => {
     const wrapper = mount(MembersView, {
       attachTo: document.body,
       global: {
-        plugins: [createAurigaI18n('zh-CN'), ElementPlus],
-        stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+        plugins: [
+          await orgRouter('/members'),
+          createAurigaI18n('zh-CN'),
+          ElementPlus,
+        ],
       },
     });
     await flushPromises();

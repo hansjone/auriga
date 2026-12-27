@@ -3301,6 +3301,21 @@ test('hosted navigation hides desktop mail and Team without losing messaging set
   }
 });
 
+function assertCatalogHintPanel(tree, expected) {
+  const panels = all(tree).filter((node) => node.props?.role === 'tabpanel');
+  const visible = panels.filter((panel) => !panel.props.hidden);
+  assert.equal(visible.length, 1);
+  assert.equal(tree.props.tab, expected);
+  const panel = visible[0];
+  assert.equal(panel.props.id, 'auriga-panel-' + expected);
+  assert.equal(panel.props['aria-labelledby'], 'auriga-tab-' + expected);
+  const hints = /从原入口重新进入|需要重新登录平台/g;
+  assert.deepEqual(text(panel).match(hints), text(tree).match(hints));
+  for (const hidden of panels.filter((p) => p.props.hidden))
+    assert.doesNotMatch(text(hidden), /从原入口重新进入|需要重新登录平台/);
+  return text(tree);
+}
+
 for (const entry of ['portal', 'admin', 'desktop']) {
   test(`catalog sign-in event shows a single actionable hint on ${entry}`, async (t) => {
     const host = 'ffffa7ab-1234-7000-8123-111111111111';
@@ -3347,17 +3362,24 @@ for (const entry of ['portal', 'admin', 'desktop']) {
     const main = await f.renderMain();
     main.props.onTabChange('market');
     const market = await f.renderMain();
-    if (hosted) assert.doesNotMatch(text(market), /原入口|需要重新登录平台/);
+    if (hosted)
+      assert.doesNotMatch(
+        assertCatalogHintPanel(market, 'market'),
+        /原入口|需要重新登录平台/,
+      );
     signedIn = false;
     f.requestCatalogSignIn();
-    const denied = text(await f.renderMain());
+    const denied = assertCatalogHintPanel(await f.renderMain(), 'market');
     if (!hosted) {
-      assert.match(denied, /需要重新登录平台/);
+      assert.equal(denied.match(/需要重新登录平台/g)?.length, 1);
       assert.doesNotMatch(denied, /原入口/);
       return;
     }
     main.props.onTabChange('mine');
-    for (const page of [denied, text(await f.renderMain())]) {
+    for (const page of [
+      denied,
+      assertCatalogHintPanel(await f.renderMain(), 'mine'),
+    ]) {
       assert.equal(page.match(/从原入口重新进入/g)?.length, 1);
       assert.doesNotMatch(page, /需要重新登录平台|填写平台地址/);
     }

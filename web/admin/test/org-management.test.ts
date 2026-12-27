@@ -1,4 +1,5 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
+import { orgRouter } from './orgRouter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { defineComponent, type Component } from 'vue';
@@ -261,10 +262,11 @@ async function render(component: Component, locale: 'zh-CN' | 'en' = 'zh-CN') {
   wrapper = mount(component, {
     attachTo: document.body,
     global: {
-      plugins: [createAurigaI18n(locale), ElementPlus],
-      stubs: {
-        RouterLink: { template: '<span><slot /></span>', props: ['to'] },
-      },
+      plugins: [
+        await orgRouter(component === GroupsView ? '/groups' : '/invitations'),
+        createAurigaI18n(locale),
+        ElementPlus,
+      ],
     },
   });
   await flushPromises();
@@ -297,6 +299,15 @@ async function choose(label: string, value: string | string[]) {
   select!.vm.$emit('update:modelValue', value);
   await flushPromises();
 }
+function expectOnlyOrgTabLinks() {
+  expect(wrapper!.find('.org-module__body a').exists()).toBe(false);
+  expect(wrapper!.findAll('a').map((a) => a.attributes('href'))).toEqual([
+    '/members',
+    '/invitations',
+    '/groups',
+    '/roles',
+  ]);
+}
 async function createInvitation() {
   await click('创建成员邀请');
   await wrapper!.findAll('form').at(-1)!.trigger('submit');
@@ -309,14 +320,7 @@ describe('invitation management', () => {
     'links to redemptions only for exact audit readers (%s)',
     async (allowed) => {
       permissions.push(allowed ? 'audit.events.read' : 'audit.*');
-      const router = createRouter({
-        history: createMemoryHistory(),
-        routes: [
-          { path: '/invitations', component: InvitationsView },
-          { path: '/audit', component: { template: '<div />' } },
-        ],
-      });
-      await router.push('/invitations');
+      const router = await orgRouter('/invitations');
       wrapper = mount(InvitationsView, {
         global: { plugins: [router, createAurigaI18n('zh-CN'), ElementPlus] },
       });
@@ -327,11 +331,7 @@ describe('invitation management', () => {
     },
   );
   it('opens the active invitations filter from the dashboard', async () => {
-    const router = createRouter({
-      history: createMemoryHistory(),
-      routes: [{ path: '/invitations', component: InvitationsView }],
-    });
-    await router.push('/invitations?status=active');
+    const router = await orgRouter('/invitations?status=active');
     const read = vi.spyOn(orgAdminApi, 'invitations');
     wrapper = mount(InvitationsView, {
       global: { plugins: [router, createAurigaI18n('zh-CN'), ElementPlus] },
@@ -448,7 +448,7 @@ describe('invitation management', () => {
       expect(wrapper!.get('[data-testid="invitation-url"]').text()).toBe(value);
       await click('复制邀请链接');
       expect(clipboardWrite).toHaveBeenLastCalledWith(value);
-      expect(wrapper!.find('a').exists()).toBe(false);
+      expectOnlyOrgTabLinks();
       expect(location.href).not.toContain(credential);
       expect(clipboardWrite).toHaveBeenCalledTimes(1);
       expect(wrapper!.text()).not.toContain(credential);
@@ -614,7 +614,7 @@ describe('invitation management', () => {
       expect(wrapper!.text()).toContain('未提供有效的邀请链接');
       expect(wrapper!.text()).not.toContain(value);
       expect(wrapper!.text()).not.toContain('邀请已创建');
-      expect(wrapper!.find('a').exists()).toBe(false);
+      expectOnlyOrgTabLinks();
     },
   );
   it('keeps the link selectable when clipboard access fails and hides exception text', async () => {
@@ -734,7 +734,7 @@ describe('invitation management', () => {
     expect(wrapper!.get('[data-testid="invitation-url"]').text()).toBe(
       `https://portal.example.com/invite/${credential}`,
     );
-    expect(wrapper!.find('a').exists()).toBe(false);
+    expectOnlyOrgTabLinks();
     expect(wrapper!.text()).toContain('没有发送邮件');
     expect(location.href).not.toContain(credential);
     expect(document.cookie).not.toContain(credential);

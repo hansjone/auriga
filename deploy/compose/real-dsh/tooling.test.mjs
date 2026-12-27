@@ -301,11 +301,17 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
 test('the actual checked full-build context rejects wrong original bytes before any Docker callback', async (t) => {
   const f = fixture(t),
     key = 'AURIGA_REAL_DSH_TOOLING_TARBALL',
-    prior = process.env[key];
+    prior = process.env[key],
+    postgresKey = 'AURIGA_REAL_DSH_POSTGRES_ARCHIVE',
+    priorPostgres = process.env[postgresKey];
   process.env[key] = f.put('wrong.tgz', 'wrong original distribution');
+  // A caller-provided database archive would be checked before pnpm.
+  delete process.env[postgresKey];
   t.after(() => {
     if (prior === undefined) delete process.env[key];
     else process.env[key] = prior;
+    if (priorPostgres === undefined) delete process.env[postgresKey];
+    else process.env[postgresKey] = priorPostgres;
   });
   let builds = 0;
   await assert.rejects(

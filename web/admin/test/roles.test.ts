@@ -1,4 +1,5 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
+import { orgRouter } from './orgRouter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { createAurigaI18n, type Member } from '@auriga/shared';
@@ -235,8 +236,11 @@ async function render(locale: 'zh-CN' | 'en' = 'zh-CN') {
   wrapper = mount(RolesView, {
     attachTo: document.body,
     global: {
-      plugins: [createAurigaI18n(locale), ElementPlus],
-      stubs: { RouterLink: { template: '<a><slot /></a>', props: ['to'] } },
+      plugins: [
+        await orgRouter('/roles'),
+        createAurigaI18n(locale),
+        ElementPlus,
+      ],
     },
   });
   await flushPromises();

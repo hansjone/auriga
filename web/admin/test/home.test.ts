@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
+import { navigation } from '../src/admin/navigation';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import ElementPlus from 'element-plus';
 import {
@@ -51,8 +52,15 @@ describe('AdminLayout', () => {
             { path: '', component: { template: '<div>page</div>' } },
             { path: 'login', component: { template: '<div/>' } },
             { path: 'about', component: { template: '<div/>' } },
-            ...['members', 'runtime/devices', 'providers'].map((path) => ({
-              path,
+            ...Array.from(
+              new Set(
+                navigation.flatMap((item) => [
+                  item.path,
+                  ...item.children.map(([to]) => to),
+                ]),
+              ),
+            ).map((to) => ({
+              path: to.slice(1),
               component: { template: '<div/>' },
             })),
           ],

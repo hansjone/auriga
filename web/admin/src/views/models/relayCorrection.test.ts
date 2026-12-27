@@ -1,4 +1,9 @@
-import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import {
+  RouterLinkStub,
+  flushPromises,
+  mount,
+  type VueWrapper,
+} from '@vue/test-utils';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ElDialog } from 'element-plus';
 import { ApiError, createAurigaI18n } from '@auriga/shared';
@@ -67,6 +72,7 @@ const error = (status: number, code: string) =>
 const global = {
   plugins: [createAurigaI18n('zh-CN')],
   stubs: {
+    RouterLink: RouterLinkStub,
     ActionConfirm: {
       props: ['message', 'busy'],
       emits: ['confirm', 'cancel'],

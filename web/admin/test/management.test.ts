@@ -1,4 +1,5 @@
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils';
+import { orgRouter } from './orgRouter';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ElementPlus from 'element-plus';
 import { createAurigaI18n, type Member, type OrgPaths } from '@auriga/shared';
@@ -123,10 +124,11 @@ afterEach(() => {
 async function render(component: Component, locale: 'zh-CN' | 'en' = 'zh-CN') {
   wrapper = mount(component, {
     global: {
-      plugins: [createAurigaI18n(locale), ElementPlus],
-      stubs: {
-        RouterLink: { template: '<a><slot /></a>', props: ['to'] },
-      },
+      plugins: [
+        await orgRouter('/members'),
+        createAurigaI18n(locale),
+        ElementPlus,
+      ],
     },
   });
   await flushPromises();
