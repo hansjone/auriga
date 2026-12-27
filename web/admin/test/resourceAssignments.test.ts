@@ -1,4 +1,5 @@
 import GroupPicker from '../src/admin/ui/GroupPicker.vue';
+import { apiClient } from '../src/api';
 import { orgAdminApi } from '../src/admin/orgApi';
 import { mount, flushPromises } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -31,12 +32,16 @@ afterEach(() => {
   views.splice(0).forEach((v) => v.unmount());
   vi.restoreAllMocks();
 });
-function setup(disabled = false, permissions: string[] = []) {
+function setup(
+  disabled = false,
+  permissions: string[] = [],
+  kind: 'plugin' | 'skill' = 'plugin',
+) {
   vi.spyOn(api, 'assignments').mockResolvedValue({ items: [rule] });
   const view = mount(Assignments, {
     props: {
       disabled,
-      kind: 'plugin',
+      kind,
       member: {
         member: { id: 'publisher' },
         tenant: { id: 'tenant' },
@@ -555,3 +560,84 @@ it('retains a cancelled verification and waits for explicit resubmission after s
     unbind();
   }
 });
+
+it.each(['skill', 'plugin'] as const)(
+  'assigns a published %s using the visible picker and waits for confirmation',
+  async (kind) => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({ items: [], total: 0 });
+    const pack = {
+      id: 'p',
+      name: 'Catalog sample',
+      kind,
+      tenantId: 'tenant',
+      enabled: true,
+    };
+    const release = {
+      id: 'v',
+      kind,
+      packageId: pack.id,
+      state: 'published',
+      version: identity.version,
+      digest: identity.manifestDigest,
+    };
+    vi.spyOn(api, 'packages').mockResolvedValue({ items: [pack as never] });
+    vi.spyOn(api, 'versions').mockResolvedValue({ items: [release as never] });
+    vi.spyOn(api, 'get').mockResolvedValue({ data: pack as never, etag: null });
+    vi.spyOn(api, 'version').mockResolvedValue({
+      data: release as never,
+      etag: null,
+    });
+    const assign = vi.spyOn(api, 'assign').mockResolvedValue(rule);
+    const view = setup(false, [], kind);
+    await flushPromises();
+    const create = view.get('[data-testid="assignment-create"]');
+    if (kind === 'plugin') {
+      expect(create.isVisible()).toBe(false);
+      await view.get('[data-testid="history-tab"]').trigger('click');
+      await flushPromises();
+    }
+    expect(create.isVisible()).toBe(true);
+    await create.trigger('click');
+    await flushPromises();
+    const advanced = view.get('[data-testid="assignment-advanced"]');
+    expect(advanced.attributes('open')).toBeUndefined();
+    const choose = async (field: 'package' | 'version', label: string) => {
+      const input = view.get('[data-testid="assignment-' + field + '-select"]');
+      expect(input.isVisible()).toBe(true);
+      await input.get('.el-select__wrapper').trigger('click');
+      await flushPromises();
+      const id = input.get('[role="combobox"]').attributes('aria-controls');
+      const list = document.getElementById(id!);
+      const option = Array.from(
+        list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [],
+      ).find((o) => o.textContent?.includes(label));
+      expect(option).toBeDefined();
+      option!.click();
+      await flushPromises();
+    };
+    const submit = view.get('[data-testid="assignment-submit"]');
+    expect(submit.attributes('disabled')).toBeDefined();
+    await choose('package', pack.name);
+    expect(api.versions).toHaveBeenCalledWith(pack.id, undefined, 50);
+    expect(submit.attributes('disabled')).toBeDefined();
+    await choose('version', release.version);
+    expect(advanced.attributes('open')).toBeUndefined();
+    expect(submit.attributes('disabled')).toBeUndefined();
+    await submit.trigger('click');
+    await flushPromises();
+    expect(api.version).toHaveBeenCalledWith(pack.id, release.id);
+    expect(assign).not.toHaveBeenCalled();
+    await view.get('[data-testid="confirm"]').trigger('click');
+    await flushPromises();
+    expect(assign).toHaveBeenCalledOnce();
+    expect(assign).toHaveBeenCalledWith(
+      {
+        identity: { ...identity, kind },
+        scope: 'tenant',
+        targetId: 'tenant',
+        installationMode: 'optional',
+      },
+      expect.any(String),
+    );
+  },
+);
