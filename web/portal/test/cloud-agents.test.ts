@@ -175,6 +175,12 @@ describe('cloud agent portal', () => {
     expect(wrapper.text()).not.toMatch(/管理界面|门户访问/);
     expect(wrapper.findAll('[data-open-agent]')).toHaveLength(1);
     expect(wrapper.get('[data-open-agent]').text()).toBe('进入工作台');
+    const recovery = wrapper.get('.workspace-recovery');
+    expect(recovery.get('summary').text()).toContain('重新连接中');
+    await recovery.get('summary').trigger('click');
+    expect(recovery.get('p').text()).toContain('未发送的草稿');
+    expect(recovery.get('p').text()).toContain('进入工作台');
+    expect(fetcher).toHaveBeenCalledTimes(2);
     wrapper.findAllComponents(ElDropdownItem)[0]!.vm.$emit('click');
     await flushPromises();
     expect(wrapper.vm.$router.currentRoute.value.path).toBe(

@@ -30,6 +30,17 @@ const { t } = useI18n({
       status: '状态',
       version: '镜像版本',
       network: '查看主进程消息网络',
+      focusedMain:
+        '已定位该主进程对应的 Agent。就绪后选择“打开管理界面”可重新进入主进程。成员请从门户进入自己的工作区。',
+      missingMain:
+        '当前列表中没有可确认的主进程。请刷新列表，或请管理员核对部署和消息网络权限。',
+      focusRecovery:
+        '已定位原 Agent。核对名称，就绪后选择“打开管理界面”。此操作只打开管理端。',
+      noRecovery: '没有找到可确认的 Agent。请刷新列表，或请管理员核对部署。',
+      allAgents: '查看全部 Agent',
+      reconnectTitle: '工作区访问失效或一直显示“重新连接中”？',
+      reconnectHelp:
+        '如果有未发送的草稿，请先复制到安全位置。为同一个 Agent 选择“打开管理界面”。确认新标签页可以使用后，再关闭旧页。此操作只打开管理端，成员需要从门户重新进入。',
       details: '部署详情',
       deployment: '部署名称',
       instance: '实例 ID',
@@ -62,6 +73,18 @@ const { t } = useI18n({
       status: 'Status',
       version: 'Image version',
       network: 'Main process messaging',
+      focusedMain:
+        'This agent matches the main process. Choose Open admin view when ready to reconnect. Members open their own workspaces from the portal.',
+      missingMain:
+        'No main process could be confirmed in this list. Refresh or ask an administrator to check the deployment and messaging permissions.',
+      focusRecovery:
+        'Found the original agent. Check the name and choose Open admin view when ready. This only opens the admin workspace.',
+      noRecovery:
+        'No matching agent could be confirmed. Refresh or ask an administrator to check the deployment.',
+      allAgents: 'Show all agents',
+      reconnectTitle: 'Access expired or workspace stuck reconnecting?',
+      reconnectHelp:
+        'Save any unsent draft somewhere safe first. Choose Open admin view for the same agent. Close the old tab only after the new one works. Members reopen their workspaces from the portal.',
       details: 'Deployment details',
       deployment: 'Deployment name',
       instance: 'Instance ID',
@@ -95,7 +118,7 @@ const router = useRouter();
 const canReadNetwork = ref(false);
 const canReadMembers = ref(false);
 const names = ref<Record<string, string>>({});
-const notice = ref('');
+const notice = ref<{ instanceId: string; key: string }>();
 const editing = shallowRef<CloudAgent>();
 async function authorize() {
   const { permissions } = await adminApi.membership();
@@ -120,10 +143,49 @@ const {
   failures,
   clear,
 } = useCloudAgents(apiClient, 'admin', authorize);
+const fromNetwork = computed(() => route.query.mainDevice !== undefined);
+const fromRecovery = computed(() => route.query.recoverAgent !== undefined);
+const focused = computed(() => fromNetwork.value || fromRecovery.value);
+const visibleAgents = computed(() => {
+  if (!focused.value) return items.value;
+  if (fromNetwork.value && (fromRecovery.value || !canReadNetwork.value))
+    return [];
+  const id = fromNetwork.value
+    ? route.query.mainDevice
+    : route.query.recoverAgent;
+  if (typeof id !== 'string' || !id) return [];
+  const matches = items.value.filter((agent) =>
+    fromNetwork.value ? agent.networkDeviceId === id : agent.instanceId === id,
+  );
+  return matches.length === 1 ? matches : [];
+});
+const focusHint = computed(() => {
+  if (fromNetwork.value)
+    return visibleAgents.value.length ? 'focusedMain' : 'missingMain';
+  return visibleAgents.value.length ? 'focusRecovery' : 'noRecovery';
+});
+watch(visibleAgents, (agents) => {
+  if (editing.value && !agents.includes(editing.value))
+    editing.value = undefined;
+});
 const selected = computed(() =>
-  items.value.find((agent) => agent.instanceId === route.query.instanceId),
+  focused.value
+    ? undefined
+    : items.value.find((agent) => agent.instanceId === route.query.instanceId),
 );
 
+const visibleNotice = computed(() => {
+  const result = notice.value;
+  if (!result) return '';
+  if (selected.value && selected.value.instanceId !== result.instanceId)
+    return '';
+  if (
+    focused.value &&
+    !visibleAgents.value.some((agent) => agent.instanceId === result.instanceId)
+  )
+    return '';
+  return result.key;
+});
 watch(items, async (agents, _, onCleanup) => {
   editing.value = undefined;
   names.value = {};
@@ -158,7 +220,7 @@ function select(instanceId?: string) {
   });
 }
 function reload() {
-  notice.value = '';
+  notice.value = undefined;
   return refresh();
 }
 async function saved(
@@ -171,29 +233,36 @@ async function saved(
   clear();
   await select(keepOpen ? instanceId : undefined);
   await refresh();
-  notice.value = items.value.some(
-    (agent) =>
-      agent.instanceId === instanceId && agent.accessVersion === accessVersion,
-  )
-    ? (action ?? 'updated')
-    : 'readback';
+  notice.value = {
+    instanceId,
+    key: items.value.some(
+      (agent) =>
+        agent.instanceId === instanceId &&
+        agent.accessVersion === accessVersion,
+    )
+      ? (action ?? 'updated')
+      : 'readback',
+  };
 }
 async function renamed(instanceId: string, name: string) {
   editing.value = undefined;
   await reload();
   if (error.value || loading.value) return;
-  notice.value = items.value.some(
-    (agent) => agent.instanceId === instanceId && agent.name === name,
-  )
-    ? 'renamed'
-    : 'nameUncertain';
+  notice.value = {
+    instanceId,
+    key: items.value.some(
+      (agent) => agent.instanceId === instanceId && agent.name === name,
+    )
+      ? 'renamed'
+      : 'nameUncertain',
+  };
 }
 function invalidated(
   reason:
     'forbidden' | 'changed' | 'uncertain' | 'nameChanged' | 'nameUncertain',
 ) {
   clear();
-  notice.value = '';
+  notice.value = undefined;
   error.value = reason;
   void select();
 }
@@ -203,7 +272,7 @@ onMounted(reload);
 <template>
   <RuntimeModuleShell>
     <div class="agent-toolbar">
-      <p v-if="notice" role="status">{{ t(notice) }}</p>
+      <p v-if="visibleNotice" role="status">{{ t(visibleNotice) }}</p>
       <ElButton data-refresh-agents :disabled="loading" @click="reload"
         ><AdminRefreshIcon />{{ t(error ? 'retry' : 'refresh') }}</ElButton
       >
@@ -213,11 +282,22 @@ onMounted(reload);
       {{ t(error, { permission: manageAgentsPermission }) }}
     </p>
     <template v-else>
-      <p v-if="route.query.instanceId !== undefined && !selected" role="alert">
+      <p v-if="focused" class="main-filter" role="status">
+        {{ t(focusHint) }}
+        <RouterLink to="/runtime/agents">{{ t('allAgents') }}</RouterLink>
+      </p>
+      <details v-else-if="items.length" class="reconnect-help">
+        <summary>{{ t('reconnectTitle') }}</summary>
+        <p>{{ t('reconnectHelp') }}</p>
+      </details>
+      <p
+        v-if="!focused && route.query.instanceId !== undefined && !selected"
+        role="alert"
+      >
         {{ t('missing') }}
       </p>
-      <p v-if="!items.length" role="status">{{ t('empty') }}</p>
-      <table v-else class="agents">
+      <p v-if="!focused && !items.length" role="status">{{ t('empty') }}</p>
+      <table v-if="visibleAgents.length" class="agents">
         <thead>
           <tr>
             <th scope="col">{{ t('name') }}</th>
@@ -227,7 +307,7 @@ onMounted(reload);
           </tr>
         </thead>
         <tbody>
-          <tr v-for="agent in items" :key="agent.instanceId">
+          <tr v-for="agent in visibleAgents" :key="agent.instanceId">
             <th scope="row">
               <div class="agent-heading">
                 <span>{{ agent.name }}</span>
@@ -348,6 +428,26 @@ onMounted(reload);
 </template>
 
 <style scoped>
+.reconnect-help,
+.main-filter {
+  margin: 0.5rem 0 1rem;
+  font-size: var(--auriga-font-md);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.reconnect-help summary {
+  cursor: pointer;
+  color: var(--auriga-text);
+}
+.reconnect-help p {
+  max-width: 48rem;
+  margin: 0.4rem 0 0;
+  color: var(--auriga-muted);
+}
+.main-filter a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
 .agent-toolbar,
 .agent-buttons {
   display: flex;
