@@ -14,6 +14,14 @@ import tools.jackson.databind.node.ObjectNode;
 /** Integer-only RFC8785 domain of resource/signatures.schema.json. Never uses protobuf JSON. */
 public final class ResourceSigning {
   private static final JsonMapper JSON = JsonMapper.builder().build();
+
+  /** Clock skew backdate tolerance applied when issuing signed resource credentials. */
+  public static final long ISSUED_AT_SKEW_SECONDS = 60L;
+
+  public static java.time.Instant issuedAt(java.time.Instant now) {
+    return now.minusSeconds(ISSUED_AT_SKEW_SECONDS);
+  }
+
   private final String releaseKid, revocationKid;
   private final PrivateKey release, revocation;
   private final String downgradeKid;

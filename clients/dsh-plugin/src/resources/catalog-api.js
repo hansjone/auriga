@@ -6,7 +6,11 @@ import { memberIdentity } from './member-api.js';
 import { refuse } from './trust.js';
 import { parseStrictJson, canonicalize } from './json.js';
 import { requireSchema } from './schema.js';
-import { diagnoseResource, resourceStage } from './diagnostics.js';
+import {
+  diagnoseResource,
+  resourceFailure,
+  resourceStage,
+} from './diagnostics.js';
 /** @param {any} runtime */
 export function catalogIdentity(runtime) {
   const r = memberIdentity(runtime);
@@ -362,11 +366,40 @@ export function catalogApi({
           (ticket.resource.lease.revocationRevision <
             selected.lease.revocationRevision ||
             ticket.resource.envelope.statement.name !==
-              selected.envelope.statement.name)) ||
-        Date.parse(ticket.expiresAt) <= Date.now() ||
-        Date.parse(ticket.expiresAt) > Date.now() + 300000
+              selected.envelope.statement.name))
       )
         refuse('resource.signature_invalid');
+      const ticketExpiresMs = Date.parse(ticket.expiresAt);
+      if (!Number.isFinite(ticketExpiresMs)) {
+        refuse('resource.signature_invalid');
+      }
+      const clientNowMs = Date.now();
+      if (ticketExpiresMs > clientNowMs + 300000) {
+        throw resourceFailure(
+          'resource.signature_invalid',
+          'clock_skew',
+          'verification',
+          JSON.stringify({
+            detail: 'download_ticket_clock_skew',
+            ticketExpiresAt: ticket.expiresAt,
+            clientNow: new Date(clientNowMs).toISOString(),
+            skewBeyondMaxMs: ticketExpiresMs - (clientNowMs + 300000),
+          }),
+        );
+      }
+      if (ticketExpiresMs <= clientNowMs) {
+        throw resourceFailure(
+          'resource.signature_invalid',
+          'clock_skew',
+          'verification',
+          JSON.stringify({
+            detail: 'download_ticket_expired_or_clock_ahead',
+            ticketExpiresAt: ticket.expiresAt,
+            clientNow: new Date(clientNowMs).toISOString(),
+            expiredByMs: clientNowMs - ticketExpiresMs,
+          }),
+        );
+      }
       if (renew) row.resource = expected;
       return ticket;
     },
