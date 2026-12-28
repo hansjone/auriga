@@ -52,13 +52,14 @@ public final class ResourceMemberDelivery {
       return old;
     long revision = old == null ? 1 : old.path("revision").asLong() + 1;
     if (revision > ResourceOperations.MAX) throw new AurigaException(CommonErrors.CONFLICT);
+    var issuedAt = ResourceSigning.issuedAt(now);
     var out =
         JSON.createObjectNode()
             .put("schemaVersion", 1)
             .put("tenantId", TenantContext.require().toString())
             .put("revision", revision)
-            .put("issuedAt", ResourceSigning.time(now))
-            .put("expiresAt", ResourceSigning.time(now.plusSeconds(86400)));
+            .put("issuedAt", ResourceSigning.time(issuedAt))
+            .put("expiresAt", ResourceSigning.time(issuedAt.plusSeconds(86400)));
     out.set("revokedKids", old == null ? JSON.createArrayNode() : old.get("revokedKids"));
     out.set("revokedArtifacts", old == null ? JSON.createArrayNode() : old.get("revokedArtifacts"));
     out = signing.get().sign(out, true);

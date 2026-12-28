@@ -179,6 +179,7 @@ for (const scenario of [
   'blocked',
   'tampered',
   'expired',
+  'clock-skew',
   'rollback',
   'valid',
   'standalone-tampered',
@@ -201,6 +202,7 @@ for (const scenario of [
         packageName: '@example/second',
         releaseSequence: 2,
         ...(scenario === 'expired' && { nowMillis: Date.now() - 3700000 }),
+        ...(scenario === 'clock-skew' && { nowMillis: Date.now() + 120000 }),
         ...keys,
       });
       if (scenario === 'tampered' || standalone)
@@ -326,6 +328,13 @@ for (const scenario of [
         second.getRow().state,
         allowed ? 'pending_restart' : 'failed',
       );
+      if (scenario === 'clock-skew') {
+        assert.equal(
+          second.requests.filter((r) => r.path.endsWith('/download-tickets'))
+            .length,
+          2,
+        );
+      }
     },
   );
 

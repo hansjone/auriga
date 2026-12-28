@@ -273,10 +273,12 @@ type NativeInventory = Pick<
   'localInventory' | 'localResources' | 'unknownPlugins'
 >;
 
+function isReason(error: unknown, reason: string) {
+  return error instanceof ResourceDiagnosticError && error.reason === reason;
+}
+
 function isHostBusy(error: unknown) {
-  return (
-    error instanceof ResourceDiagnosticError && error.reason === 'host_busy'
-  );
+  return isReason(error, 'host_busy');
 }
 
 function isTransientCatalogError(error: unknown) {
@@ -287,9 +289,7 @@ function isTransientCatalogError(error: unknown) {
     status === 408 ||
     status === 429 ||
     (status !== undefined && status >= 500) ||
-    (status === undefined &&
-      error instanceof ResourceDiagnosticError &&
-      error.reason === 'platform_unreachable')
+    (status === undefined && isReason(error, 'platform_unreachable'))
   );
 }
 
@@ -2364,6 +2364,14 @@ export class DesktopCatalog {
               return next;
             })()
           : body;
+      const clearPending = () => {
+        this.#pendingPlugins.delete(body.packageId);
+        if (
+          this.#releasedPluginRequest &&
+          samePluginSelection(this.#releasedPluginRequest, request)
+        )
+          this.#releasedPluginRequest = undefined;
+      };
       try {
         const result = await catalogRequest(
           this.fetch,
@@ -2397,36 +2405,21 @@ export class DesktopCatalog {
             )
               this.#startSkillPoll();
           }
-          if (kind === 'plugin' && result.confirmationRequired) {
-            this.#pendingPlugins.delete(body.packageId);
-            if (
-              this.#releasedPluginRequest &&
-              samePluginSelection(this.#releasedPluginRequest, request)
-            )
-              this.#releasedPluginRequest = undefined;
-          }
+          if (kind === 'plugin' && result.confirmationRequired) clearPending();
         }
         return result;
       } catch (error) {
         if (kind === 'plugin' && !signal.aborted) {
           const status = catalogStatus(error);
-          const rejected =
-            error instanceof ResourceDiagnosticError &&
-            error.reason === 'host_busy';
           if (
-            !rejected &&
+            !isHostBusy(error) &&
             (status === undefined || status === 408 || status >= 500)
           ) {
             // A lost response can still commit the selection. Keep polling by exact version.
             this.#observePlugin(this.pluginOperation ? 300000 : 30000);
             return { awaitingResult: true };
           }
-          this.#pendingPlugins.delete(body.packageId);
-          if (
-            this.#releasedPluginRequest &&
-            samePluginSelection(this.#releasedPluginRequest, request)
-          )
-            this.#releasedPluginRequest = undefined;
+          clearPending();
         }
         throw error;
       }
@@ -2445,12 +2438,14 @@ export class DesktopCatalog {
     this.mutating = true;
     this.error = undefined;
     this.#emit();
+    let conflict = false;
     try {
       return await work(signal);
     } catch (error) {
       if (!signal.aborted) {
         if (isCatalogAccessError(error)) this.rejectAccess(error);
         else if (isHostBusy(error)) this.#busy();
+        else if (isReason(error, 'state_conflict')) conflict = true;
       }
       throw error;
     } finally {
@@ -2464,6 +2459,10 @@ export class DesktopCatalog {
       this.#queuedWork = undefined;
       this.#emit();
       if (next) void this.run(next.work, false, next.silent, next.view);
+      if (conflict) {
+        this.#marketPages.clear();
+        void this.refresh(undefined, this.#lastQuery, true).catch(() => {});
+      }
     }
   }
 

@@ -57,6 +57,7 @@ import {
   recordResourceAudit,
   resourceStage,
   resourceFailure,
+  rethrowVerificationWindowError,
 } from './diagnostics.js';
 import { automaticDistribution, desktopPlan } from './desktop-distribution.js';
 import { verifyTrust } from './unified-trust.js';
@@ -550,9 +551,31 @@ export function catalogService(options) {
       )
         refuse('resource.signature_invalid');
       release.now = new Date().toISOString();
-      verifyTrust('revocation', { release, list }, roots);
+      try {
+        verifyTrust('revocation', { release, list }, roots);
+      } catch (error) {
+        rethrowVerificationWindowError(error, {
+          release,
+          list,
+          packageName:
+            download.ref?.envelope?.statement?.name ??
+            download.ref?.identity?.packageId,
+        });
+      }
       const watermark = gate.previous()?.watermark;
-      if (watermark) verifyTrust('watermark', { release, watermark }, roots);
+      if (watermark) {
+        try {
+          verifyTrust('watermark', { release, watermark }, roots);
+        } catch (error) {
+          rethrowVerificationWindowError(error, {
+            release,
+            list,
+            packageName:
+              download.ref?.envelope?.statement?.name ??
+              download.ref?.identity?.packageId,
+          });
+        }
+      }
     }
     await gate.check(release);
   }
@@ -1251,7 +1274,8 @@ export function catalogService(options) {
           if (
             diag.reason === 'signature_invalid' ||
             diag.reason === 'release_expired' ||
-            diag.reason === 'revocation_expired'
+            diag.reason === 'revocation_expired' ||
+            diag.reason === 'clock_skew'
           ) {
             shouldFallback = true;
           } else {

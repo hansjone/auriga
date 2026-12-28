@@ -1730,7 +1730,7 @@ public final class CatalogWorkflow {
 
   ObjectNode envelope(ResourceAccess.Reader r, Map<String, Object> v, long sequence) {
     var m = json(v, "manifest");
-    var now = clock.instant();
+    var issuedAt = ResourceSigning.issuedAt(clock.instant());
     var n =
         JSON.createObjectNode()
             .put("schemaVersion", 2)
@@ -1738,7 +1738,7 @@ public final class CatalogWorkflow {
             .put("packageId", v.get("package_id").toString())
             .put("versionId", v.get("id").toString())
             .put("releaseSequence", sequence)
-            .put("notAfter", ResourceSigning.time(now.plusSeconds(86400)));
+            .put("notAfter", ResourceSigning.time(issuedAt.plusSeconds(86400)));
     var statement =
         JSON.createObjectNode()
             .put("purpose", "resource")
@@ -1746,7 +1746,7 @@ public final class CatalogWorkflow {
             .put("name", m.path("name").asString())
             .put("version", v.get("version").toString())
             .put("manifestDigest", v.get("digest").toString())
-            .put("issuedAt", ResourceSigning.time(now));
+            .put("issuedAt", ResourceSigning.time(issuedAt));
     var digests = statement.putArray("artifactDigests");
     CatalogManifest.artifactDigests(m).forEach(digests::add);
     n.set("statement", statement);
@@ -2430,14 +2430,14 @@ public final class CatalogWorkflow {
     var old = db.revocations();
     long revision = old == null ? 1 : old.path("revision").asLong() + 1;
     if (revision > ResourceOperations.MAX) throw conflict();
-    var now = clock.instant();
+    var issuedAt = ResourceSigning.issuedAt(clock.instant());
     var list =
         JSON.createObjectNode()
             .put("schemaVersion", 1)
             .put("tenantId", auriga.common.context.TenantContext.require().toString())
             .put("revision", revision)
-            .put("issuedAt", ResourceSigning.time(now))
-            .put("expiresAt", ResourceSigning.time(now.plusSeconds(86400)));
+            .put("issuedAt", ResourceSigning.time(issuedAt))
+            .put("expiresAt", ResourceSigning.time(issuedAt.plusSeconds(86400)));
     list.set("revokedKids", old == null ? JSON.createArrayNode() : old.path("revokedKids"));
     var all = list.putArray("revokedArtifacts");
     for (var row :

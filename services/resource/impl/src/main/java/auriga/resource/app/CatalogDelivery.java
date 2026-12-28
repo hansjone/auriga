@@ -255,7 +255,7 @@ public final class CatalogDelivery {
                 db.args("pkg", uuid(resource.path("identity"), "packageId"), "sequence", high))
             : admit(reader, previous.path("identity"), false);
     if (!catalog.revoked(old)) throw conflict();
-    var now = clock.instant();
+    var issuedAt = ResourceSigning.issuedAt(clock.instant());
     var authorization =
         JSON.createObjectNode()
             .put("schemaVersion", 2)
@@ -265,8 +265,8 @@ public final class CatalogDelivery {
             .put("instanceId", client.toString())
             .put("fromReleaseSequence", high)
             .put("toReleaseSequence", resource.path("releaseSequence").asLong())
-            .put("issuedAt", ResourceSigning.time(now))
-            .put("expiresAt", ResourceSigning.time(now.plusSeconds(600)))
+            .put("issuedAt", ResourceSigning.time(issuedAt))
+            .put("expiresAt", ResourceSigning.time(issuedAt.plusSeconds(600)))
             .put("reason", "revocation");
     authorization.set("identity", resource.path("identity"));
     resource.set("downgradeAuthorization", catalog.signDowngrade(authorization));
@@ -275,10 +275,14 @@ public final class CatalogDelivery {
   private void refreshDowngrade(ObjectNode resource) {
     if (!resource.has("downgradeAuthorization")) return;
     var authorization = (ObjectNode) resource.path("downgradeAuthorization").deepCopy();
-    if (Instant.parse(authorization.path("expiresAt").asString())
-        .isAfter(clock.instant().plusSeconds(30))) return;
-    authorization.put("issuedAt", ResourceSigning.time(clock.instant()));
-    authorization.put("expiresAt", ResourceSigning.time(clock.instant().plusSeconds(600)));
+    var now = clock.instant();
+    if (Instant.parse(authorization.path("expiresAt").asString()).isAfter(now.plusSeconds(30)))
+      return;
+    var previousIssuedAt = Instant.parse(authorization.path("issuedAt").asString());
+    var issuedAt = ResourceSigning.issuedAt(now);
+    if (issuedAt.isBefore(previousIssuedAt)) issuedAt = previousIssuedAt;
+    authorization.put("issuedAt", ResourceSigning.time(issuedAt));
+    authorization.put("expiresAt", ResourceSigning.time(issuedAt.plusSeconds(600)));
     // Renew the same one-use grant, never mint a fresh ID on a retry.
     resource.set("downgradeAuthorization", catalog.signDowngrade(authorization));
   }
