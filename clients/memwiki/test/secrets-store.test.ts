@@ -94,3 +94,24 @@ test('Windows real CurrentUser DPAPI round trip (unicode, newlines, shell metach
   assert.equal(await protector.unprotect(stored), value)
   await assert.rejects(protector.unprotect('invalid-base64'), e => !String(e).includes('invalid-base64'))
 })
+
+test('access log rotation strictly enforces the 1 MiB byte cap even with large entries', async t => {
+  const dir = await temporary(t)
+  const store = new SecretStore({ file: path.join(dir, 'private', 'secrets.json'), protector: plainProtector })
+  await store.set('big-log', 'secret-val', '测试轮转', { agent: 'test' })
+  const bigPurpose = 'p'.repeat(40_000)
+  // Seed ~1.1 MiB of valid JSONL audit entries.
+  const lines = Array.from({ length: 28 }, (_, i) => JSON.stringify({
+    at: `2026-10-14T10:00:${String(i).padStart(2, '0')}.000Z`,
+    agent: 'test',
+    action: 'get',
+    name: 'big-log',
+    purpose: `${i}-${bigPurpose}`,
+  })).join('\n') + '\n'
+  await writeFile(store.logFile, lines)
+  await store.get('big-log', { agent: 'test', purpose: 'final-rotation-check' })
+  const info = await stat(store.logFile)
+  assert.ok(info.size <= 1024 * 1024, `expected <= 1 MiB, got ${info.size}`)
+  const recent = await store.accessLog(5)
+  assert.equal(recent[0].purpose, 'final-rotation-check')
+})

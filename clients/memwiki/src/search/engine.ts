@@ -94,7 +94,23 @@ function excerpts(doc: Indexed, terms: string[]): string[] {
 export function createSearchEngine(): SearchEngine {
   const docs = new Map<string, Indexed>()
   const postings = new Map<string, Set<string>>()
+  const prefixIndex = new Map<string, Set<string>>()
   const lengths = WEIGHTS.map(() => 0)
+  const addPrefix = (term: string) => {
+    if (!LATIN_WORD.test(term)) return
+    const p = term.slice(0, 4)
+    let bucket = prefixIndex.get(p)
+    if (!bucket) { bucket = new Set(); prefixIndex.set(p, bucket) }
+    bucket.add(term)
+  }
+  const removePrefix = (term: string) => {
+    if (!LATIN_WORD.test(term)) return
+    const p = term.slice(0, 4)
+    const bucket = prefixIndex.get(p)
+    if (!bucket) return
+    bucket.delete(term)
+    if (bucket.size === 0) prefixIndex.delete(p)
+  }
   const remove = (id: string) => {
     const idKey = key(id), previous = docs.get(idKey)
     if (!previous) return
@@ -102,7 +118,10 @@ export function createSearchEngine(): SearchEngine {
     for (const term of previous.terms) {
       const ids = postings.get(term)!
       ids.delete(idKey)
-      if (ids.size === 0) postings.delete(term)
+      if (ids.size === 0) {
+        postings.delete(term)
+        removePrefix(term)
+      }
     }
     docs.delete(idKey)
   }
@@ -113,13 +132,16 @@ export function createSearchEngine(): SearchEngine {
     docs.set(idKey, doc)
     doc.fields.forEach((f, i) => { lengths[i] += f.length })
     for (const term of doc.terms) {
-      if (!postings.has(term)) postings.set(term, new Set())
+      if (!postings.has(term)) {
+        postings.set(term, new Set())
+        addPrefix(term)
+      }
       postings.get(term)!.add(idKey)
     }
   }
   return {
     load(records) {
-      docs.clear(); postings.clear(); lengths.fill(0)
+      docs.clear(); postings.clear(); prefixIndex.clear(); lengths.fill(0)
       records.forEach(upsert)
     },
     upsert, remove,
@@ -150,11 +172,14 @@ export function createSearchEngine(): SearchEngine {
         if (addTermScore(term, factor)) continue
         if (!LATIN_WORD.test(term)) continue
         const stem = latinStem(term)
+        const bucket = prefixIndex.get(term.slice(0, 4))
+        if (!bucket) continue
         const expanded: Array<{ candidate: string; df: number }> = []
-        for (const [candidate, ids] of postings) {
-          if (candidate === term || !LATIN_WORD.test(candidate)) continue
+        for (const candidate of bucket) {
+          if (candidate === term) continue
           if (candidate.startsWith(term) || (stem.length >= 4 && (candidate === stem || candidate.startsWith(stem) || term.startsWith(candidate)))) {
-            expanded.push({ candidate, df: ids.size })
+            const ids = postings.get(candidate)
+            if (ids) expanded.push({ candidate, df: ids.size })
           }
         }
         expanded.sort((a, b) => a.df - b.df || (a.candidate < b.candidate ? -1 : a.candidate > b.candidate ? 1 : 0))

@@ -60,6 +60,7 @@ export class Memwiki {
   private watcher?: ReturnType<typeof watchVault>
   private pushTimer?: ReturnType<typeof setTimeout>
   private pushPending = false
+  private pushInFlight: Promise<void> = Promise.resolve()
   private closed = false
   private usagePending: Promise<void> = Promise.resolve()
 
@@ -147,10 +148,11 @@ export class Memwiki {
 
   private async refreshFromDisk(changedRelPaths?: string[]): Promise<void> {
     if (!changedRelPaths?.length || changedRelPaths.length > 32 || changedRelPaths.includes('memwiki.json')) {
-      await this.rebuildIndex(false)
+      await this.rebuildIndex(true)
       return
     }
     let targetsChanged = false
+    let anyChanged = false
     for (const rel of changedRelPaths) {
       if (!/\.md$/i.test(rel)) continue
       let id: string
@@ -162,6 +164,7 @@ export class Memwiki {
         const sameTargets = prev !== undefined && prev.meta.title === page.meta.title
           && JSON.stringify(prev.meta.aliases) === JSON.stringify(page.meta.aliases)
         if (!sameTargets) targetsChanged = true
+        anyChanged = true
         const record = this.toRecord(page, this.resolverFromRecords())
         this.records.set(this.key(page.id), record)
         this.engine.upsert(record)
@@ -170,14 +173,16 @@ export class Memwiki {
           if (this.records.delete(this.key(id))) {
             this.engine.remove(id)
             targetsChanged = true
+            anyChanged = true
           }
         } else {
-          await this.rebuildIndex(false)
+          await this.rebuildIndex(true)
           return
         }
       }
     }
     if (targetsChanged) this.relinkAll()
+    if (anyChanged) await this.rewriteIndexMd()
   }
 
   private recordList(): PageRecord[] {
@@ -296,12 +301,18 @@ export class Memwiki {
     this.pushTimer = setTimeout(() => {
       this.pushTimer = undefined
       this.pushPending = false
-      void this.doPush()
+      void this.triggerPush()
     }, 30_000)
   }
 
   private autoCommitAllowed?: () => Promise<boolean>
   private autoPushAllowed?: () => Promise<boolean>
+
+  private triggerPush(): Promise<void> {
+    const run = this.pushInFlight.then(() => this.doPush(), () => this.doPush())
+    this.pushInFlight = run.catch(() => {})
+    return run
+  }
 
   private async doPush(): Promise<void> {
     try {
@@ -379,9 +390,9 @@ export class Memwiki {
   }
 
   private async resolveFast(ref: string): Promise<Page> {
-    const match = this.resolverFromRecords()(ref)
-    if (match && 'id' in match) {
-      try { return await this.store.get(match.id) }
+    const direct = this.records.get(this.key(ref.trim()))
+    if (direct) {
+      try { return await this.store.get(direct.id) }
       catch (e) { if (!(e instanceof MemwikiError && e.code === 'NOT_FOUND')) throw e }
     }
     return this.store.resolve(ref)
@@ -639,7 +650,7 @@ export class Memwiki {
     await this.rebuildIndex()
   }
 
-  /** Stops the watcher and cancels or flushes pending push. */
+  /** Stops the watcher and cancels or flushes pending and in-flight pushes. */
   async close(opts: { flushPush?: boolean } = {}): Promise<void> {
     if (this.closed) return
     this.closed = true
@@ -649,9 +660,13 @@ export class Memwiki {
       this.pushTimer = undefined
     }
     this.watcher?.close()
-    if (opts.flushPush && this.pushPending) {
-      this.pushPending = false
-      await this.doPush()
+    if (opts.flushPush) {
+      if (this.pushPending) {
+        this.pushPending = false
+        await this.triggerPush()
+      } else {
+        await this.pushInFlight
+      }
     }
   }
 }

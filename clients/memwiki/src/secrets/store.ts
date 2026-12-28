@@ -150,13 +150,23 @@ export class SecretStore {
     } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; throw e }
   }
   private async audit(agent: string, action: SecretAccess['action'], name: string, purpose: string) {
+    const maxBytes = 1024 * 1024
+    const maxEntries = 2000
     const entry: SecretAccess = { at: new Date().toISOString(), agent, action, name, purpose }
     const line = JSON.stringify(entry) + '\n'
     const size = await stat(this.logFile).then(s => s.size, () => 0)
-    if (size + Buffer.byteLength(line) > 1024 * 1024) {
-      const recent = (await this.logs()).slice(-1999)
-      recent.push(entry)
-      await atomicWrite(path.dirname(this.logFile), path.basename(this.logFile), recent.map(e => JSON.stringify(e)).join('\n') + '\n')
+    if (size + Buffer.byteLength(line, 'utf8') > maxBytes) {
+      const existing = await this.logs()
+      const kept: string[] = [line]
+      let total = Buffer.byteLength(line, 'utf8')
+      for (let i = existing.length - 1; i >= 0 && kept.length < maxEntries; i--) {
+        const serialized = JSON.stringify(existing[i]) + '\n'
+        const bytes = Buffer.byteLength(serialized, 'utf8')
+        if (total + bytes > maxBytes) break
+        kept.push(serialized)
+        total += bytes
+      }
+      await atomicWrite(path.dirname(this.logFile), path.basename(this.logFile), kept.reverse().join(''))
       return
     }
     await appendFile(this.logFile, line, { mode: 0o600 })

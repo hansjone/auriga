@@ -234,3 +234,36 @@ test('incremental safe-commit cache still catches newly added private files in l
   assert.equal(blocked.pushed, false)
   assert.equal(blocked.outcome, 'private-files')
 })
+
+test('linked worktree rebase conflict aborts cleanly without leaving rebase-merge state', async (t) => {
+  const remote = await temporary(t)
+  const mainRepo = await temporary(t)
+  const linked = await temporary(t)
+  const peer = await temporary(t)
+  await exec('git', ['init', '--bare', '--initial-branch=main'], { cwd: remote })
+  await gitInit(mainRepo)
+  await writeFile(path.join(mainRepo, 'note.md'), 'base\n')
+  await commit(mainRepo, ['note.md'], { agent: 'test', message: 'base' })
+  await exec('git', ['remote', 'add', 'origin', remote], { cwd: mainRepo })
+  await exec('git', ['push', '-u', 'origin', 'main'], { cwd: mainRepo })
+  await exec('git', ['worktree', 'add', '-b', 'wt-branch', linked, 'main'], { cwd: mainRepo })
+  await exec('git', ['branch', '--set-upstream-to=origin/main', 'wt-branch'], { cwd: linked })
+
+  await exec('git', ['clone', remote, peer])
+  await writeFile(path.join(peer, 'note.md'), 'remote change\n')
+  await exec('git', ['add', 'note.md'], { cwd: peer })
+  await exec('git', ['-c', 'user.name=Peer', '-c', 'user.email=p@local', 'commit', '-m', 'remote'], { cwd: peer })
+  await exec('git', ['push'], { cwd: peer })
+
+  await writeFile(path.join(linked, 'note.md'), 'local committed change\n')
+  await commit(linked, ['note.md'], { agent: 'test', message: 'local' })
+  const res = await syncRepository(linked)
+  assert.equal(res.pushed, false)
+  assert.equal(res.outcome, 'conflict')
+  assert.deepEqual(res.conflicts, ['note.md'])
+  const gitPaths = (await exec('git', ['rev-parse', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply'], { cwd: linked }))
+    .stdout.trim().split(/\r?\n/)
+  for (const p of gitPaths) {
+    await assert.rejects(readFile(path.resolve(linked, p, 'head-name')))
+  }
+})

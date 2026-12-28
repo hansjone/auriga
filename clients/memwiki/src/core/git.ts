@@ -593,11 +593,16 @@ async function unmergedPaths(dir: string): Promise<string[]> {
 }
 
 async function isRebaseInProgress(dir: string): Promise<boolean> {
-  const [mergeDir, applyDir] = await Promise.all([
-    lstat(path.join(dir, '.git', 'rebase-merge')).then(() => true, () => false),
-    lstat(path.join(dir, '.git', 'rebase-apply')).then(() => true, () => false),
-  ])
-  return mergeDir || applyDir
+  try {
+    const paths = (await git(dir, ['rev-parse', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply']))
+      .trim()
+      .split(/\r?\n/)
+      .filter(Boolean)
+    const checks = await Promise.all(paths.map(p => lstat(path.resolve(dir, p)).then(() => true, () => false)))
+    return checks.some(Boolean)
+  } catch {
+    return false
+  }
 }
 
 async function pushCheckedHead(dir: string, target: RemoteTarget, verifiedSha?: string): Promise<void> {

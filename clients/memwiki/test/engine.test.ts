@@ -134,3 +134,19 @@ test('falls back to English prefix/stem matching on zero-hit words and prefers C
   assert.equal(engine.search({ query: 'runners' })[0]?.id, 'topics/auth')
   assert.equal(engine.search({ query: '发布流程' })[0]?.id, 'topics/exact-cjk')
 })
+
+test('prefix-bucketed English fallback stays fast and deterministic across large vocabularies', () => {
+  const engine = createSearchEngine()
+  const pages = Array.from({ length: 250 }, (_, i) => {
+    const vocab = Array.from({ length: 20 }, (_, j) => `word${i}item${j} alpha${i}beta${j}`).join(' ')
+    return record(`topics/v-${i}`, { title: `Page ${i}` }, vocab + (i === 42 ? ' authentication deployment' : ''))
+  })
+  engine.load(pages)
+  const start = performance.now()
+  for (let i = 0; i < 50; i++) {
+    assert.deepEqual(engine.search({ query: 'missingone missingtwo missingthree' }), [])
+    assert.equal(engine.search({ query: 'auth deploy' })[0]?.id, 'topics/v-42')
+  }
+  const elapsed = performance.now() - start
+  assert.ok(elapsed < 1000, `expected fast prefix-bucketed fallback, took ${elapsed.toFixed(1)} ms`)
+})
