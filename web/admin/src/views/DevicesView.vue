@@ -394,6 +394,7 @@ onMounted(() => void load());
     <div v-else class="org-table-panel">
       <ElTable
         :data="paged"
+        row-key="id"
         :empty-text="t('empty')"
         class="org-data-table"
         @row-click="(row: AdminDevice) => select(row)"

@@ -40,6 +40,11 @@ const guideSections = computed(() =>
   canDownload.value ? ['Scope', 'Download', 'Restore'] : ['Scope', 'Restore'],
 );
 const lastRequest = ref('');
+const checkingTask = ref(false);
+// Only the read following a new trigger can put this task in its initial check.
+watch(busy, (active) => {
+  if (!active) checkingTask.value = false;
+});
 const lastRemoval = ref('');
 const removalStatus = computed(() => {
   const target = value.value?.items.find(
@@ -234,7 +239,10 @@ function trigger() {
     lastRequest.value = '';
     downloadFeedback.value = '';
     const task = await opsRuntimeApi.trigger(key, signal);
-    if (!signal.aborted) lastRequest.value = task.id;
+    if (!signal.aborted) {
+      lastRequest.value = task.id;
+      checkingTask.value = true;
+    }
   });
 }
 function download(id: string) {
@@ -345,7 +353,13 @@ onMounted(startFollowing);
         </p>
         <p v-if="lastRequest" role="status" data-testid="current-backup">
           {{ t('opsBackupCurrent') }} · {{ lastRequest }} ·
-          {{ latestTask ? t(backupLabel(latestTask)) : t('opsBackupUnlisted') }}
+          {{
+            latestTask
+              ? t(backupLabel(latestTask))
+              : checkingTask
+                ? t('opsBackupChecking')
+                : t('opsBackupUnlisted')
+          }}
         </p>
         <p v-if="lastRemoval" role="status" data-testid="latest-removal">
           {{ t('opsLastRemoval') }} · {{ lastRemoval }} · {{ t(removalStatus) }}

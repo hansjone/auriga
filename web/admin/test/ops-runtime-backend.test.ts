@@ -327,6 +327,82 @@ describe('runtime backend workflows', () => {
       expect.any(AbortSignal),
     );
   });
+  it.each(['zh-CN', 'en'])(
+    'does not report an accepted task missing while the initial read-back is pending (%s)',
+    async (locale) => {
+      const job = {
+        id: 'fresh-backup',
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+      };
+      let finish!: () => void;
+      vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce(job);
+      vi.mocked(opsRuntimeApi.backups)
+        .mockResolvedValueOnce(backupStatus)
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () =>
+                resolve({
+                  ...backupStatus,
+                  items: [job, ...backupStatus.items],
+                });
+            }),
+        );
+      const w = render(BackupsView, locale);
+      await flushPromises();
+      await w.get('[data-testid=trigger-backup]').trigger('click');
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      const current = () => w.get('[data-testid=current-backup]').text();
+      expect(current()).toContain(job.id);
+      expect(current()).toContain(
+        locale === 'en' ? 'Checking this task' : '正在核对本次任务',
+      );
+      expect(current()).not.toContain(
+        locale === 'en' ? 'missing from' : '尚未查到',
+      );
+      expect(current()).not.toContain(locale === 'en' ? 'Succeeded' : '成功');
+      finish();
+      await flushPromises();
+      expect(current()).toContain(locale === 'en' ? 'Queued' : '排队中');
+      expect(opsRuntimeApi.trigger).toHaveBeenCalledOnce();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(2);
+    },
+  );
+  it('keeps the missing task warning during an unrelated plan change', async () => {
+    const job = {
+      id: 'not-in-history',
+      status: 'queued',
+      createdAt: new Date().toISOString(),
+    };
+    vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce(job);
+    const w = render(BackupsView);
+    await flushPromises();
+    await w.get('[data-testid=trigger-backup]').trigger('click');
+    w.getComponent(ActionConfirm).vm.$emit('confirm');
+    await flushPromises();
+    const result = () => w.get('[data-testid=current-backup]').text();
+    expect(result()).toContain('尚未查到');
+    let release!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(opsRuntimeApi.plan).mockImplementationOnce(async () => {
+      await waiting;
+      return backupStatus.plan;
+    });
+    await w.get('[data-testid=backup-interval]').setValue('1');
+    await w.get('[data-testid=save-backup-plan]').trigger('click');
+    w.getComponent(ActionConfirm).vm.$emit('confirm');
+    await flushPromises();
+    expect(opsRuntimeApi.plan).toHaveBeenCalledOnce();
+    expect(result()).toContain('尚未查到');
+    expect(result()).not.toContain('正在核对本次任务');
+    release();
+    await flushPromises();
+    expect(result()).toContain('尚未查到');
+  });
   it('tracks the accepted backup by id across refreshes, not the last successful archive', async () => {
     const task = {
       id: 'new-request',
@@ -403,6 +479,55 @@ describe('runtime backend workflows', () => {
     await flushPromises();
     expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
   });
+  it.each(['zh-CN', 'en'])(
+    'recovers a queued task by its accepted id after the first status read fails (%s)',
+    async (locale) => {
+      const en = locale === 'en';
+      const task = {
+        id: 'accepted-before-read-failure',
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+      };
+      vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce(task);
+      const w = render(BackupsView, locale);
+      await flushPromises();
+      vi.mocked(opsRuntimeApi.backups)
+        .mockRejectedValueOnce(new Error('status unavailable'))
+        .mockResolvedValueOnce({
+          ...backupStatus,
+          items: [task, ...backupStatus.items],
+        });
+      await w.get('[data-testid=trigger-backup]').trigger('click');
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      const retry = en
+        ? 'Refresh and check the outcome'
+        : '请先刷新核对操作结果';
+      const checking = en ? 'Checking this task' : '正在核对本次任务';
+      expect(w.text()).toContain(retry);
+      expect(w.text()).not.toContain(checking);
+      expect(w.text()).not.toContain(en ? 'missing from the list' : '尚未查到');
+      expect(w.text()).not.toContain(
+        en ? 'Backup status refreshed' : '已重新读取备份状态',
+      );
+      expect(w.find('[data-testid=current-backup]').exists()).toBe(false);
+      expect(w.find('[data-testid=trigger-backup]').exists()).toBe(false);
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(2);
+      await w.get('button').trigger('click');
+      await flushPromises();
+      const current = w.get('[data-testid=current-backup]').text();
+      expect(current).toContain(task.id);
+      expect(current).toContain(en ? 'Queued' : '排队中');
+      expect(current).not.toContain(en ? 'Succeeded' : '成功');
+      expect(w.text()).not.toContain(retry);
+      expect(w.text()).not.toContain(checking);
+      expect(
+        w.get('[data-testid=trigger-backup]').attributes('disabled'),
+      ).toBeDefined();
+      expect(opsRuntimeApi.trigger).toHaveBeenCalledOnce();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(3);
+    },
+  );
   it('blocks changed writes after an unknown trigger result until readback', async () => {
     const w = render(BackupsView);
     await flushPromises();

@@ -822,6 +822,7 @@ describe('unified message network', () => {
       return view.findAll('.el-table__row').map((r) => r.text());
     };
     expect(await filter('cloudMain')).toEqual([expect.stringContaining('One')]);
+    const mainRow = view.get('.el-table__row').element;
     expect(await filter('client')).toEqual([
       expect.stringContaining('Unclassified'),
     ]);
@@ -829,6 +830,7 @@ describe('unified message network', () => {
     expect(await filter('cloudMember')).toEqual([
       expect.stringContaining('Two'),
     ]);
+    expect(view.get('.el-table__row').element).not.toBe(mainRow);
     expect(view.find('.el-table__row').text()).toContain('云端成员工作区');
     await view.find('.el-table__row').trigger('click');
     await flushPromises();

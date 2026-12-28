@@ -164,7 +164,11 @@ it.each(['zh-CN', 'en'] as const)(
     const summary = () => w.get('[data-test=placeholder-summary]').text();
     try {
       await flushPromises();
-      expect(summary()).toContain(zh ? '2 条请求' : 'summary is 2.');
+      expect(summary()).toContain(
+        zh
+          ? 'auriga 池有 2 条请求以 USD 计价'
+          : 'auriga pool with currency USD and price version auriga-placeholder is 2.',
+      );
       expect(summary()).toContain('auriga-placeholder');
       expect(summary()).toContain(zh ? '旧版改价后' : 'after a price change');
       expect(summary()).not.toContain(
@@ -181,7 +185,11 @@ it.each(['zh-CN', 'en'] as const)(
       ).toBe(true);
       expect(labels[0]!.text()).toBe(zh ? '请核对单价' : 'Check rate');
       await w.get('[name="usageRequest"]').setValue(unknown.requestId);
-      expect(summary()).toContain(zh ? '1 条请求' : 'summary is 1.');
+      expect(summary()).toContain(
+        zh
+          ? 'auriga 池有 1 条请求以 USD 计价'
+          : 'auriga pool with currency USD and price version auriga-placeholder is 1.',
+      );
       await w.get('.usage-request').trigger('click');
       const drawer = w.get('.drawer').text();
       expect(drawer).toContain('auriga-placeholder');

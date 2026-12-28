@@ -469,8 +469,8 @@ export const catalogMessages = {
     cleanupFiles: '版本文件',
     deleteVersion: '删除版本',
     deleteVersionConfirm:
-      '将永久删除草稿/驳回版本 v{version}，释放该版本号并回收未引用制品。',
-    versionDeleted: '版本已删除。',
+      '将永久删除草稿或驳回版本 v{version}，释放版本号。后台定期回收最后修改超过 24 小时且不再被引用的文件。',
+    versionDeleted: '版本已删除。未引用的文件由后台定期回收。',
     cancelSubmission: '撤回送审',
     cancelSubmissionPlaceholder: '请输入撤回原因',
     submissionCancelled: '已撤回送审，版本恢复为草稿。',
@@ -1010,8 +1010,9 @@ export const catalogMessages = {
     cleanupFiles: 'Version files',
     deleteVersion: 'Delete version',
     deleteVersionConfirm:
-      'Permanently delete draft/rejected version v{version} and release its version string.',
-    versionDeleted: 'Version deleted.',
+      'Permanently delete draft or rejected version v{version} and release the version number. A background job periodically removes unreferenced files last modified more than 24 hours ago.',
+    versionDeleted:
+      'Version deleted. Background cleanup handles unreferenced files.',
     cancelSubmission: 'Cancel submission',
     cancelSubmissionPlaceholder: 'Reason for cancelling submission',
     submissionCancelled: 'Submission cancelled; version returned to draft.',
