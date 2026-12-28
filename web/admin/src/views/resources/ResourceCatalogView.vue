@@ -136,10 +136,13 @@ const upgradeTarget = shallowRef<{
   name: string;
   latestVersion?: string;
   expectedPackageName?: string;
+  visibility: CatalogPackage['visibility'];
+  groupIds: string[];
 }>();
 const pending = shallowRef<{
   label: string;
   run: () => Promise<unknown>;
+  raisesRisk: boolean;
   at: number;
   started: boolean;
 }>();
@@ -261,14 +264,34 @@ const permission = computed(() => phasePermission(props.phase));
 const visiblePhases = computed(() =>
   phases.filter((p) => can(phasePermission(p))),
 );
-const author = computed(
-  () => !!review.value && review.value.authorId === member.value?.member.id,
-);
-const ready = computed(
+const author = computed(() => {
+  const id = review.value?.authorId ?? selected.value?.authorId;
+  return !!id && id === member.value?.member.id;
+});
+// Publish-only users receive the approved version from the admin list, but
+// cannot read review votes. Signing still checks the exact revision, digest,
+// reviewers and their current qualifications on the server.
+const approvalSnapshot = computed(
   () =>
-    !!review.value &&
-    publicationReady(review.value, member.value?.member.id ?? ''),
+    props.phase === 'published' &&
+    selected.value?.state === 'approved' &&
+    can('resource.versions.publish') &&
+    !can('resource.versions.review') &&
+    !review.value,
 );
+const ready = computed(() => {
+  const id = member.value?.member.id;
+  const v = selected.value;
+  if (!id || !v || author.value || v.filesRetired) return false;
+  if (review.value) return publicationReady(review.value, id);
+  return (
+    approvalSnapshot.value &&
+    !!v.authorId?.trim() &&
+    !!v.reviewId?.trim() &&
+    /^sha256:[0-9a-f]{64}$/.test(v.digest) &&
+    !!catalogRevisionEtag(v.revision)
+  );
+});
 const publicationIssues = computed(() =>
   review.value
     ? publicationBlockers(review.value, member.value?.member.id ?? '')
@@ -277,7 +300,14 @@ const publicationIssues = computed(() =>
 const reviewProgress = computed(() =>
   review.value ? reviewStats(review.value) : undefined,
 );
-const published = computed(() => review.value?.version.state === 'published');
+const published = computed(() => selected.value?.state === 'published');
+function progressLabel(r: CatalogReview) {
+  const stats = reviewStats(r);
+  return t(
+    stats.secRequired ? 'reviewProgressSummary' : 'reviewProgressOptional',
+    stats,
+  );
+}
 function formatPerson(name?: string, department?: string, fallbackId?: string) {
   const label = name?.trim() || t('unknownSubmitter');
   const org = department?.trim() || '';
@@ -305,6 +335,12 @@ function goReviewWorkbench(r: CatalogReview) {
     }),
   );
 }
+const raisesRisk = computed(
+  () => !!review.value && risk.value !== review.value.version.risk.level,
+);
+const riskAction = computed(() =>
+  t('raiseRisk', { level: risk.value.toUpperCase() }),
+);
 function openDecisionDialog(
   kind:
     | 'approve'
@@ -316,13 +352,12 @@ function openDecisionDialog(
     | 'revoke',
 ) {
   if (locked.value) return;
-  if (review.value) {
-    const options = riskOptions(review.value);
-    if (options.length && !options.includes(risk.value))
-      risk.value = options[0];
-  }
+  reason.value = '';
+  if (review.value)
+    risk.value =
+      riskOptions(review.value)[0] ?? review.value.version.risk.level;
   categoryIds.value = [];
-  if (!can('resource.versions.security_review')) role.value = 'general';
+  role.value = 'general';
   decisionDialog.value = kind;
 }
 function closeDecisionDialog() {
@@ -331,7 +366,12 @@ function closeDecisionDialog() {
 }
 function confirmDecisionDialog() {
   const kind = decisionDialog.value;
-  if (!kind || (kind === 'approve' && !categoryIds.value.length)) return;
+  if (!reason.value.trim() || reason.value.length > 1024) return;
+  if (
+    !kind ||
+    (kind === 'approve' && !raisesRisk.value && !categoryIds.value.length)
+  )
+    return;
   if (kind === 'approve' || kind === 'reject') decide(kind);
   else if (kind === 'publish') versionAction('publish');
   else if (kind === 'republish') versionAction('republish');
@@ -470,6 +510,8 @@ async function startUpgrade(p: CatalogPackage) {
   upgradeTarget.value = {
     packageId: p.id,
     name: p.name,
+    visibility: p.visibility,
+    groupIds: [...p.groupIds],
     latestVersion: p.latestVersion?.version ?? p.market?.version,
     ...(expectedPackageName ? { expectedPackageName } : {}),
   };
@@ -637,7 +679,11 @@ async function resumeDraft(v: CatalogVersion) {
   if (selected.value?.id === v.id)
     detailPanel.value?.scrollIntoView?.({ block: 'start' });
 }
-async function inspect(v: CatalogVersion, r?: CatalogReview) {
+async function inspect(
+  v: CatalogVersion,
+  r?: CatalogReview,
+  refreshed = false,
+) {
   if (locked.value) return;
   clearDetail();
   const e = detailEpoch;
@@ -646,7 +692,9 @@ async function inspect(v: CatalogVersion, r?: CatalogReview) {
   try {
     const reviewId =
       r?.reviewId ??
-      (props.phase === 'published' && v.state === 'approved'
+      (props.phase === 'published' &&
+      v.state === 'approved' &&
+      can('resource.versions.review')
         ? v.reviewId
         : undefined);
     const evidence = reviewId ? await api.review(reviewId) : undefined;
@@ -657,7 +705,10 @@ async function inspect(v: CatalogVersion, r?: CatalogReview) {
           data: evidence.data.version,
           etag: catalogRevisionEtag(evidence.data.version.revision),
         }
-      : props.phase === 'published' && v.state === 'approved'
+      : props.phase === 'published' &&
+          (v.state === 'approved' ||
+            refreshed ||
+            !can('resource.packages.read'))
         ? { data: v, etag: catalogRevisionEtag(v.revision) }
         : await api.version(v.packageId, v.id);
     if (!alive || e !== detailEpoch) return;
@@ -683,9 +734,13 @@ async function inspect(v: CatalogVersion, r?: CatalogReview) {
     if (alive && e === detailEpoch) error.value = failure(err);
   }
 }
-function prepare(label: string, run: () => Promise<unknown>) {
+function prepare(
+  label: string,
+  run: () => Promise<unknown>,
+  raisesRisk = false,
+) {
   if (locked.value) return;
-  pending.value = { label, run, at: Date.now(), started: false };
+  pending.value = { label, run, raisesRisk, at: Date.now(), started: false };
   confirming.value = true;
 }
 async function execute() {
@@ -701,27 +756,58 @@ async function execute() {
   busy.value = true;
   confirming.value = false;
   intent.started = true;
+  notice.value = '';
   try {
     const result = await intent.run();
     if (!alive) return;
     pending.value = undefined;
-    notice.value = t(props.phase === 'distribution' ? 'accepted' : 'saved');
+    notice.value = t(
+      intent.raisesRisk
+        ? 'riskRaised'
+        : props.phase === 'distribution'
+          ? 'accepted'
+          : 'saved',
+    );
     busy.value = false;
+    const refresh = epoch + 1;
     await load(cursor.value);
-    if (result && typeof result === 'object') {
-      if ('reviewId' in result) {
-        const r = result as CatalogReview;
-        await inspect(r.version, r);
-      } else if ('manifest' in result) await inspect(result as CatalogVersion);
-      else if ('ownerId' in result && 'kind' in result)
-        await openPackage(result as CatalogPackage);
+    if (!alive || epoch !== refresh) return;
+    if (error.value) {
+      notice.value = t('savedRefreshFailed');
+      return;
     }
+    if (!result || typeof result !== 'object') return;
+    // Signed versions also have reviewId. Never treat their version string
+    // as the embedded version object of a review.
+    if ('manifest' in result) {
+      const version = result as CatalogVersion;
+      if (props.phase === 'published') {
+        const current = versions.value.find(
+          (v) =>
+            v.id === version.id &&
+            v.packageId === version.packageId &&
+            v.revision === version.revision &&
+            v.state === version.state &&
+            v.digest === version.digest,
+        );
+        if (current) await inspect(current, undefined, true);
+      } else await inspect(version);
+    } else if ('reviewId' in result && 'version' in result) {
+      const r = result as CatalogReview;
+      if (can('resource.versions.review')) await inspect(r.version, r);
+      else if (props.phase === 'directory') await inspect(r.version);
+    } else if ('ownerId' in result && 'kind' in result)
+      await openPackage(result as CatalogPackage);
+    if (alive && epoch === refresh && error.value)
+      notice.value = t('savedRefreshFailed');
   } catch (e) {
     if (!alive) return;
     error.value = failure(e);
     if (
       isApiError(e) &&
+      e.status >= 400 &&
       e.status < 500 &&
+      e.status !== 408 &&
       e.problem.code !== 'iam.step_up_required'
     ) {
       pending.value = undefined;
@@ -743,7 +829,8 @@ function decide(decision: 'approve' | 'reject') {
     !can('resource.versions.review') ||
     (role.value === 'security' && !can('resource.versions.security_review')) ||
     r.status !== 'pending' ||
-    !riskOptions(r).includes(risk.value)
+    !riskOptions(r).includes(risk.value) ||
+    (decision === 'reject' && raisesRisk.value)
   )
     return;
   const body = {
@@ -751,7 +838,7 @@ function decide(decision: 'approve' | 'reject') {
       reason: why,
       role: role.value,
       riskLevel: risk.value,
-      ...(decision === 'approve'
+      ...(decision === 'approve' && !raisesRisk.value
         ? { categoryIds: [...categoryIds.value] }
         : {}),
       versionRevision: r.version.revision,
@@ -759,8 +846,9 @@ function decide(decision: 'approve' | 'reject') {
     },
     key = catalogKey();
   prepare(
-    `${t(decision)} · ${r.version.manifest.name} ${r.version.version} · ${why}`,
+    `${raisesRisk.value ? riskAction.value : t(decision)} · ${r.version.manifest.name} ${r.version.version} · ${why}`,
     () => api.decide(r.reviewId, body, etag, key),
+    raisesRisk.value,
   );
 }
 function versionAction(
@@ -874,6 +962,7 @@ watch(
   () => [props.phase, kind.value, router?.currentRoute.value.query.state],
   () => {
     ++upgradeEpoch;
+    notice.value = '';
     upgradeTarget.value = undefined;
     resetFilters();
     const state = router?.currentRoute.value.query.state;
@@ -950,7 +1039,7 @@ onBeforeUnmount(() => {
               :aria-selected="phase === p"
               :aria-current="phase === p ? 'page' : undefined"
             >
-              {{ t(p) }}
+              {{ t(p === 'published' ? 'publishTab' : p) }}
             </RouterLink>
           </div>
           <HintTrigger :label="locale === 'en' ? 'Workflow notes' : '流程说明'">
@@ -1089,7 +1178,11 @@ onBeforeUnmount(() => {
                 :description="
                   pickResourceText(row.latestVersion?.description, locale) ||
                   pickResourceText(row.market?.description, locale) ||
-                  t('noDescription')
+                  t(
+                    row.latestVersion || row.market
+                      ? 'noDescription'
+                      : 'noVersion',
+                  )
                 "
                 :disabled="locked"
                 @open="goPackageDetail(row as CatalogPackage)"
@@ -1132,9 +1225,11 @@ onBeforeUnmount(() => {
             <template #default="{ row }">
               <div class="resource-version-cell">
                 <span>{{
-                  personPrimary(
-                    row.latestVersion?.authorName ?? row.market?.authorName,
-                  )
+                  row.latestVersion || row.market
+                    ? personPrimary(
+                        row.latestVersion?.authorName ?? row.market?.authorName,
+                      )
+                    : '—'
                 }}</span>
                 <span
                   v-if="
@@ -1245,17 +1340,9 @@ onBeforeUnmount(() => {
                   t('noDescription')
                 "
                 :disabled="locked"
+                button-test-id="catalog-review"
                 @open="goReviewWorkbench(row as CatalogReview)"
               />
-              <button
-                type="button"
-                class="visually-hidden"
-                data-testid="catalog-review"
-                :disabled="locked"
-                @click="goReviewWorkbench(row as CatalogReview)"
-              >
-                {{ row.version.manifest.name }}
-              </button>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('version')" width="140">
@@ -1304,9 +1391,7 @@ onBeforeUnmount(() => {
                 <span class="resource-attr">{{
                   row.version.risk.level.toUpperCase()
                 }}</span>
-                <span>{{
-                  t('reviewProgressSummary', reviewStats(row as CatalogReview))
-                }}</span>
+                <span>{{ progressLabel(row as CatalogReview) }}</span>
               </div>
             </template>
           </ElTableColumn>
@@ -1365,25 +1450,22 @@ onBeforeUnmount(() => {
                   t('noDescription')
                 "
                 :disabled="locked"
+                button-test-id="catalog-version"
                 @open="inspect(row as CatalogVersion)"
               />
-              <button
-                type="button"
-                class="visually-hidden"
-                data-testid="catalog-version"
-                :disabled="locked"
-                @click="inspect(row as CatalogVersion)"
-              >
-                {{ row.manifest.name }}
-              </button>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="t('version')" width="110">
             <template #default="{ row }">v{{ row.version }}</template>
           </ElTableColumn>
-          <ElTableColumn :label="t('status')" width="130">
+          <ElTableColumn :label="t('status')" min-width="180">
             <template #default="{ row }">
-              <AdminStatus :label="t(row.state)" :tone="stateTone(row.state)" />
+              <AdminStatus
+                :label="
+                  t(row.state === 'approved' ? 'approvalForRelease' : row.state)
+                "
+                :tone="stateTone(row.state)"
+              />
             </template>
           </ElTableColumn>
         </ElTable>
@@ -1758,17 +1840,27 @@ onBeforeUnmount(() => {
             </div>
             <div class="resource-progress__row">
               <span>{{ t('securityReview') }}</span>
-              <strong
+              <strong v-if="reviewProgress.secRequired"
                 >{{ reviewProgress.secActual }}/{{
                   reviewProgress.secRequired
                 }}</strong
               >
+              <strong v-else>{{
+                t('optionalSecurity', { secActual: reviewProgress.secActual })
+              }}</strong>
             </div>
           </div>
           <p class="resource-attr">
             {{ t('risk') }}: {{ selected.risk.level.toUpperCase() }} ·
             {{ t('riskFloor') }}:
             {{ selected.risk.minimumLevel.toUpperCase() }}
+          </p>
+          <p
+            v-if="approvalSnapshot && !author"
+            :class="ready ? 'resource-attr' : 'resource-blocker'"
+            role="status"
+          >
+            {{ t(ready ? 'approvalSnapshot' : 'incompleteApproval') }}
           </p>
           <p v-if="author && !published" class="resource-blocker" role="status">
             {{ t('authorCannotAct') }}
@@ -1807,7 +1899,11 @@ onBeforeUnmount(() => {
             </template>
 
             <ElButton
-              v-if="review && !published && can('resource.versions.publish')"
+              v-if="
+                (review || approvalSnapshot) &&
+                !published &&
+                can('resource.versions.publish')
+              "
               type="primary"
               data-testid="catalog-publish"
               :disabled="locked || !ready || !strongEtag(versionEtag)"
@@ -1897,10 +1993,15 @@ onBeforeUnmount(() => {
         >
           <label>
             {{ t('reason') }}
-            <input v-model="reason" data-testid="catalog-reason" required />
+            <input
+              v-model="reason"
+              data-testid="catalog-reason"
+              maxlength="1024"
+              required
+            />
           </label>
           <ReviewCategorySelector
-            v-if="decisionDialog === 'approve' && review"
+            v-if="decisionDialog === 'approve' && review && !raisesRisk"
             :key="review.reviewId"
             v-model="categoryIds"
             :package-id="review.version.packageId"
@@ -1924,24 +2025,37 @@ onBeforeUnmount(() => {
                 </option>
               </select>
             </label>
-            <label>
-              {{ t('risk') }}
+            <label v-if="decisionDialog === 'approve'">
+              {{ t('riskLevelField') }}
               <select v-model="risk" data-testid="catalog-risk">
                 <option v-for="r in riskOptions(review)" :key="r" :value="r">
                   {{ r.toUpperCase() }}
                 </option>
               </select>
             </label>
+            <p
+              v-if="decisionDialog === 'approve' && raisesRisk"
+              class="resource-attr"
+              role="status"
+            >
+              {{ t('raiseRiskHint') }}
+            </p>
           </template>
           <div class="resource-workbench__actions">
             <ElButton @click="closeDecisionDialog">{{ t('cancel') }}</ElButton>
             <ElButton
               type="primary"
               native-type="submit"
-              :disabled="decisionDialog === 'approve' && !categoryIds.length"
+              :disabled="
+                decisionDialog === 'approve' &&
+                !raisesRisk &&
+                !categoryIds.length
+              "
               >{{
                 decisionDialog === 'approve'
-                  ? t('approve')
+                  ? raisesRisk
+                    ? riskAction
+                    : t('approve')
                   : decisionDialog === 'reject'
                     ? t('reject')
                     : decisionDialog === 'publish'

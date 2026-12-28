@@ -54,7 +54,7 @@ function setup(
         ActionConfirm: {
           props: ['message'],
           template:
-            '<button v-if="message" data-testid="confirm" @click="$emit(\'confirm\')">Confirm</button>',
+            '<button v-if="message" data-testid="confirm" @click="$emit(\'confirm\')">{{message}}</button>',
         },
       },
     },
@@ -102,7 +102,7 @@ it('creates exact scoped required/default/optional rules and keeps registration 
   await view.get('[data-testid="assignment-version"]').setValue('v');
   await view.get('[data-testid="assignment-scope"]').setValue('tenant');
   for (const mode of ['required', 'default', 'optional']) {
-    await view.get('[data-testid="assignment-mode"]').setValue(mode);
+    await view.get(`[data-testid="assignment-mode-${mode}"] input`).setValue();
     await view.get('[data-testid="assignment-form"]').trigger('submit');
     await flushPromises();
     await view.get('[data-testid="confirm"]').trigger('click');
@@ -241,6 +241,9 @@ it('assigns one member beyond the first 50 using the returned cursor', async () 
   await view.get('.member-picker input[type=radio]').setValue();
   await view.get('[data-testid="assignment-submit"]').trigger('click');
   await flushPromises();
+  expect(view.get('[data-testid="confirm"]').text()).toContain(
+    'Person 61 (61)',
+  );
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   expect(assign).toHaveBeenCalledWith(
@@ -265,45 +268,61 @@ it('does not load member or group options without the corresponding read permiss
     view.get('[data-testid="assignment-submit"]').attributes('disabled'),
   ).toBeDefined();
 });
-it('selects the exact mapped group by path and drops the target on read revocation', async () => {
-  const parent = {
-    id: 'a',
-    name: 'Parent',
-    source: 'manual' as const,
-    memberCount: 0,
-    createdAt: '2026-01-01T00:00:00Z',
-  };
-  vi.spyOn(orgAdminApi, 'groups').mockResolvedValue({
-    items: [
-      parent,
-      { ...parent, id: 'b', name: 'Child', source: 'mapped', parentId: 'a' },
-    ],
-  });
-  const view = await pickScope('group');
-  const select = view
-    .getComponent(GroupPicker)
-    .getComponent({ name: 'ElSelect' });
-  expect(
-    select.findAllComponents({ name: 'ElOption' }).map((o) => o.props('label')),
-  ).toContain('Parent / Child');
-  select.vm.$emit('update:modelValue', 'b');
-  await flushPromises();
-  expect(
-    (view.get('[data-testid="assignment-target"]').element as HTMLInputElement)
-      .value,
-  ).toBe('b');
-  expect(view.text()).toContain('直接成员');
-  await view.setProps({
-    member: {
-      ...view.props('member')!,
-      permissions: ['resource.distributions.manage'],
-    },
-  });
-  expect(view.text()).not.toContain('Parent / Child');
-  expect(
-    view.get('[data-testid="assignment-submit"]').attributes('disabled'),
-  ).toBeDefined();
-});
+it.each([true, false])(
+  'selects the exact group path and drops the target on read revocation (confirming=%s)',
+  async (confirming) => {
+    const parent = {
+      id: 'a',
+      name: 'Parent',
+      source: 'manual' as const,
+      memberCount: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+    };
+    vi.spyOn(orgAdminApi, 'groups').mockResolvedValue({
+      items: [
+        parent,
+        { ...parent, id: 'b', name: 'Child', source: 'mapped', parentId: 'a' },
+      ],
+    });
+    const view = await pickScope('group');
+    const select = view
+      .getComponent(GroupPicker)
+      .getComponent({ name: 'ElSelect' });
+    expect(
+      select
+        .findAllComponents({ name: 'ElOption' })
+        .map((o) => o.props('label')),
+    ).toContain('Parent / Child');
+    select.vm.$emit('update:modelValue', 'b');
+    await flushPromises();
+    expect(
+      (
+        view.get('[data-testid="assignment-target"]')
+          .element as HTMLInputElement
+      ).value,
+    ).toBe('b');
+    expect(view.text()).toContain('直接成员');
+    if (confirming) {
+      await view.get('[data-testid=assignment-submit]').trigger('click');
+      await flushPromises();
+      expect(view.get('[data-testid=confirm]').text()).toContain(
+        'Parent / Child (b)',
+      );
+    }
+    await view.setProps({
+      member: {
+        ...view.props('member')!,
+        permissions: ['resource.distributions.manage'],
+      },
+    });
+    expect(view.text()).not.toContain('Parent / Child');
+    expect(view.find('[data-testid=confirm]').exists()).toBe(false);
+    if (confirming) return;
+    expect(
+      view.get('[data-testid="assignment-submit"]').attributes('disabled'),
+    ).toBeDefined();
+  },
+);
 
 it('debounces names, submits email on Enter without creating a rule, and ignores late results after clearing', async () => {
   let finish!: (page: Awaited<ReturnType<typeof orgAdminApi.members>>) => void;
@@ -440,7 +459,7 @@ it('keeps a failed check next to the draft and rechecks before confirmation', as
   expect(view.findAll('[data-testid="assignment-version"]')).toHaveLength(1);
   expect(view.text()).not.toContain('暂无可用插件');
   expect(view.text()).toContain('提交前将重新核对资源和版本');
-  await view.get('[data-testid="assignment-mode"]').setValue('default');
+  await view.get('[data-testid="assignment-mode-default"] input').setValue();
   expect(view.find('.assignment-form-issue').exists()).toBe(false);
   await submit();
   expect(api.version).toHaveBeenCalledTimes(2);

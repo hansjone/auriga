@@ -4,6 +4,7 @@ defineProps<{
   name: string;
   description?: string;
   disabled?: boolean;
+  buttonTestId?: string;
 }>();
 
 const emit = defineEmits<{
@@ -47,7 +48,7 @@ const emit = defineEmits<{
       <button
         type="button"
         class="resource-name-cell__name"
-        data-testid="catalog-package"
+        :data-testid="buttonTestId ?? 'catalog-package'"
         :disabled="disabled"
         @click.stop="emit('open')"
       >

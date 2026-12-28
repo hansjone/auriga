@@ -334,6 +334,46 @@ it('reads folded and quoted skill frontmatter, extracts version, and excludes ad
   const again = await parseResourceSource([source.payload], 'skill', 'Current');
   expect(again.manifest.name).toBe('sample');
 });
+it.each(['version', 'author', 'license'])(
+  'rejects %s in the SKILL.md header of an immutable payload before creating a package',
+  async (field) => {
+    const value = field === 'version' ? '1.0.0' : 'example';
+    const header =
+      '---\nname: sample\ndescription: A shared skill\n' +
+      field +
+      ': ' +
+      value +
+      '\n---\nBody';
+    const source = pluginFile({ 'SKILL.md': header });
+    const normalized = await parseResourceSource([source], 'skill', 'Current');
+    const ready = await finalizeWithMetadata(normalized);
+    const original = {
+      ...ready.manifest.artifacts[0]!,
+      sizeBytes: source.size,
+      digest:
+        'sha256:' +
+        createHash('sha256')
+          .update(new Uint8Array(await source.arrayBuffer()))
+          .digest('hex'),
+    };
+    const manifest = new File(
+      [JSON.stringify({ ...ready.manifest, artifacts: [original] })],
+      'auriga-resource.json',
+    );
+    await expect(
+      parseResourceSource([source, manifest], 'skill', 'Current'),
+    ).rejects.toMatchObject({
+      code: 'skillManifestFields',
+      path: field,
+    });
+    expect(
+      tarText(
+        gunzipSync(new Uint8Array(await normalized.payload.arrayBuffer())),
+      )[0]!.text,
+    ).not.toContain(field + ':');
+  },
+);
+
 it('honors an embedded advanced manifest and replaces stale artifact metadata', async () => {
   const base = await parseResourceSource([plugin()], 'plugin', 'Current');
   const manifest = {

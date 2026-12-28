@@ -129,7 +129,7 @@ onBeforeUnmount(() => {
     </div>
     <select
       v-model="selectedId"
-      :aria-label="t('scope')"
+      :aria-label="t(scope === 'member' ? 'targetMember' : 'targetGroup')"
       :data-testid="'desktop-' + scope"
       :disabled="loading || !!error"
     >

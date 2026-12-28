@@ -76,6 +76,7 @@ const vid = ref('');
 const scope = ref<Scope>('tenant');
 const pickedMembers = shallowRef<Member[]>([]);
 const pickedGroups = ref<string[]>([]);
+const selectedGroup = shallowRef<{ id: string; label: string }>();
 const manualTarget = ref('');
 const targetReady = ref(false);
 const targetDenied = ref('');
@@ -89,6 +90,7 @@ const target = computed({
   set: (value: string) => {
     pickedMembers.value = [];
     pickedGroups.value = [];
+    selectedGroup.value = undefined;
     manualTarget.value = value;
   },
 });
@@ -442,8 +444,19 @@ async function create() {
       installationMode,
     };
     const key = catalogKey();
+    const name =
+      s === 'member'
+        ? pickedMembers.value
+            .find((item) => item.id === targetId)
+            ?.displayName?.trim()
+        : s === 'tenant'
+          ? tenantName.value
+          : selectedGroup.value?.id === targetId && !manualTarget.value
+            ? selectedGroup.value.label
+            : undefined;
+    const recipient = name ? `${name} (${compactId(targetId)})` : targetId;
     prepare(
-      `${t('assign')} · ${pack.data.name || p} ${value.version} · ${t(s)} ${targetId} · ${t(installationMode)}`,
+      `${t('assign')} · ${pack.data.name || p} ${value.version} · ${t(s)} ${recipient} · ${t(installationMode)}`,
       () => api.assign(body, key),
     );
     createOpen.value = false;
@@ -700,6 +713,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
               :kind="kind"
               :name="packageLabel(row as CatalogAssignment)"
               :disabled="locked"
+              button-test-id="assignment-detail"
               @open="openDetail(row as CatalogAssignment)"
             />
             <div
@@ -713,15 +727,6 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
                 :copied-label="t('copied')"
               />
             </div>
-            <button
-              type="button"
-              class="visually-hidden"
-              data-testid="assignment-detail"
-              :disabled="locked"
-              @click="openDetail(row as CatalogAssignment)"
-            >
-              {{ packageLabel(row as CatalogAssignment) }}
-            </button>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="t('version')" width="110">
@@ -862,6 +867,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
                   scope === 'group' && canReadTarget && !targetDenied && allowed
                 "
                 :model-value="pickedGroups"
+                @selected-path="selectedGroup = $event"
                 :disabled="locked || loading"
                 @update:model-value="
                   pickedGroups = $event;
@@ -896,18 +902,8 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
             <fieldset
               class="assignment-mode-cards"
               data-testid="assignment-mode-group"
+              :aria-label="t('installationMode')"
             >
-              <select
-                v-model="mode"
-                class="visually-hidden"
-                data-testid="assignment-mode"
-                tabindex="-1"
-                aria-hidden="true"
-              >
-                <option v-for="m in modes" :key="m" :value="m">
-                  {{ t(m) }}
-                </option>
-              </select>
               <label
                 v-for="m in modes"
                 :key="m"
@@ -1308,16 +1304,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
   color: var(--auriga-muted);
   font-size: 13px;
 }
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  border: 0;
-}
+
 @media (max-width: 640px) {
   .assignment-form__row {
     grid-template-columns: 1fr;

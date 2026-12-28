@@ -43,6 +43,8 @@ const props = defineProps<{
     name: string;
     latestVersion?: string;
     expectedPackageName?: string;
+    visibility: CatalogPackage['visibility'];
+    groupIds: string[];
   };
 }>();
 const emit = defineEmits<{
@@ -82,7 +84,8 @@ let epoch = 0,
 type Intent = {
   draft: PreparedUpload;
   submit: boolean;
-  visibility: 'tenant' | 'members' | 'groups';
+  upgradeId?: string;
+  visibility: CatalogPackage['visibility'];
   groupIds: string[];
   createKey: string;
   uploadKey: string;
@@ -299,6 +302,7 @@ async function start(submit: boolean) {
       m.permissions.outboundHosts = split(hosts.value);
     const groupIds = visibility.value === 'groups' ? split(groups.value) : [];
     if (
+      !props.upgradeTarget &&
       visibility.value === 'groups' &&
       (!groupIds.length ||
         groupIds.some(
@@ -337,8 +341,11 @@ async function start(submit: boolean) {
     intent.value = {
       draft,
       submit,
-      visibility: visibility.value,
-      groupIds,
+      upgradeId: props.upgradeTarget?.packageId,
+      visibility: props.upgradeTarget?.visibility ?? visibility.value,
+      groupIds: props.upgradeTarget
+        ? [...props.upgradeTarget.groupIds]
+        : groupIds,
       createKey: catalogKey(),
       uploadKey: catalogKey(),
       submitKey: catalogKey(),
@@ -365,9 +372,10 @@ async function run() {
   stepup.value = false;
   try {
     if (!i.pack) {
-      if (props.upgradeTarget) {
-        const target = await api.get(props.upgradeTarget.packageId);
+      if (i.upgradeId) {
+        const target = await api.get(i.upgradeId);
         if (!alive) return;
+        if (target.data.id !== i.upgradeId) throw new Error('Invalid package');
         i.pack = target.data;
       } else {
         i.pack = await findPackage(i.draft.manifest.name);
@@ -397,11 +405,27 @@ async function run() {
         const current = await api.get(i.pack.id);
         if (!alive) return;
         if (
+          current.data.id !== i.pack.id ||
           current.data.kind !== props.kind ||
           current.data.name !== i.draft.manifest.name ||
           !strongEtag(current.etag)
         )
           throw new Error('Invalid package');
+        // Pin the scope shown to the author to the same snapshot as If-Match.
+        // A regular upload can also resolve to a package with an existing name.
+        if (
+          current.data.visibility !== i.visibility ||
+          (i.visibility === 'groups' &&
+            (!i.groupIds.length ||
+              i.groupIds.length !== current.data.groupIds.length ||
+              [...i.groupIds].sort().join(',') !==
+                [...current.data.groupIds].sort().join(',')))
+        ) {
+          error.value = t('uploadVisibilityChanged');
+          intent.value = undefined;
+          confirmed.value = false;
+          return;
+        }
         i.etag = current.etag;
       }
       i.version = await api.upload(
@@ -516,6 +540,8 @@ onBeforeUnmount(() => {
         v-if="kind === 'skill'"
         ref="folderInput"
         data-testid="catalog-folder"
+        aria-hidden="true"
+        tabindex="-1"
         class="file-input"
         type="file"
         webkitdirectory
@@ -527,6 +553,8 @@ onBeforeUnmount(() => {
       <input
         ref="archiveInput"
         data-testid="catalog-artifacts"
+        aria-hidden="true"
+        tabindex="-1"
         class="file-input"
         type="file"
         multiple
@@ -732,7 +760,15 @@ onBeforeUnmount(() => {
               required
             />
           </label>
-          <label
+          <p
+            v-if="upgradeTarget"
+            class="full-width"
+            data-testid="upgrade-visibility"
+          >
+            {{ t('inheritedVisibility') }}
+            <strong>{{ t(upgradeTarget.visibility) }}</strong>
+          </p>
+          <label v-else
             >{{ t('visibility')
             }}<select v-model="visibility">
               <option
@@ -744,7 +780,9 @@ onBeforeUnmount(() => {
               </option></select
             ><small>{{ t('visibilityHint') }}</small></label
           >
-          <label v-if="visibility === 'groups'" class="full-width"
+          <label
+            v-if="!upgradeTarget && visibility === 'groups'"
+            class="full-width"
             >{{ t('groupIds') }}<input v-model="groups" required
           /></label>
           <label class="full-width"

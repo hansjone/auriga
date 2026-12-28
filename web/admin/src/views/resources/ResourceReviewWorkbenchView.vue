@@ -78,7 +78,11 @@ const pending = ref<{
   label: string;
   started?: boolean;
   run: () => Promise<unknown>;
+  raisesRisk: boolean;
 }>();
+const actionLocked = computed(
+  () => busy.value || !!pending.value || loading.value,
+);
 let alive = true;
 let epoch = 0;
 
@@ -272,19 +276,27 @@ function progressPct(actual: number, required: number) {
   return Math.min(100, Math.round((actual / required) * 100));
 }
 
-async function loadMembership() {
-  try {
-    member.value = await adminApi.membership();
-  } catch (e) {
-    error.value = failure(e);
-  }
-}
-
-async function loadReview() {
+async function loadReview(refreshMembership = false) {
   const e = ++epoch;
   loading.value = true;
   error.value = '';
+  // A completed write or conflict invalidates the old vote and signing controls
+  // even when the replacement snapshot cannot be fetched.
+  review.value = undefined;
+  selected.value = undefined;
+  reviewEtag.value = null;
+  versionEtag.value = null;
   try {
+    if (refreshMembership) {
+      member.value = undefined;
+      const current = await adminApi.membership();
+      if (!alive || e !== epoch) return;
+      member.value = current;
+    }
+    if (!can('resource.versions.review')) {
+      error.value = t('forbidden');
+      return;
+    }
     const result = await api.review(props.reviewId);
     if (!alive || e !== epoch) return;
     if (result.data.version.kind !== props.kind) {
@@ -354,8 +366,12 @@ async function preview(compare = false, baseId?: string) {
   }
 }
 
-function prepare(label: string, run: () => Promise<unknown>) {
-  pending.value = { label, run };
+function prepare(
+  label: string,
+  run: () => Promise<unknown>,
+  raisesRisk = false,
+) {
+  pending.value = { label, run, raisesRisk };
   confirming.value = true;
 }
 async function execute() {
@@ -364,36 +380,56 @@ async function execute() {
   busy.value = true;
   confirming.value = false;
   job.started = true;
+  notice.value = '';
   try {
     await job.run();
-    if (!alive) return;
-    notice.value = t('saved');
+    if (!alive || pending.value !== job) return;
+    notice.value = t(job.raisesRisk ? 'riskRaised' : 'saved');
     pending.value = undefined;
+    reason.value = '';
     await loadReview();
+    if (alive && error.value) notice.value = t('savedRefreshFailed');
   } catch (e) {
-    if (!alive) return;
+    if (!alive || pending.value !== job) return;
     const message = failure(e);
     error.value = message;
-    if (isApiError(e) && (e.status === 409 || e.status === 412)) {
+    // A definite refusal can be corrected. Keep the original key for
+    // step-up and unconfirmed writes (including a request timeout).
+    if (
+      isApiError(e) &&
+      e.status >= 400 &&
+      e.status < 500 &&
+      e.status !== 408 &&
+      e.problem.code !== 'iam.step_up_required'
+    ) {
       pending.value = undefined;
-      await loadReview();
-      if (alive) error.value = message;
+      if ([401, 403, 409, 412].includes(e.status)) {
+        const refreshing = epoch + 1;
+        await loadReview(e.status === 401 || e.status === 403);
+        if (alive && refreshing === epoch && !error.value)
+          error.value = message;
+      }
     }
   } finally {
     if (alive) busy.value = false;
   }
 }
+const raisesRisk = computed(
+  () => !!review.value && risk.value !== review.value.version.risk.level,
+);
+const riskAction = computed(() =>
+  t('raiseRisk', { level: risk.value.toUpperCase() }),
+);
 function openDecisionDialog(
   kind: 'approve' | 'reject' | 'publish' | 'withdraw' | 'revoke',
 ) {
-  if (busy.value) return;
-  if (review.value) {
-    const options = riskOptions(review.value);
-    if (options.length && !options.includes(risk.value))
-      risk.value = options[0];
-  }
+  if (actionLocked.value) return;
+  reason.value = '';
+  if (review.value)
+    risk.value =
+      riskOptions(review.value)[0] ?? review.value.version.risk.level;
   categoryIds.value = [];
-  if (!can('resource.versions.security_review')) role.value = 'general';
+  role.value = 'general';
   decisionDialog.value = kind;
 }
 function closeDecisionDialog() {
@@ -402,7 +438,12 @@ function closeDecisionDialog() {
 }
 function confirmDecisionDialog() {
   const kind = decisionDialog.value;
-  if (!kind || (kind === 'approve' && !categoryIds.value.length)) return;
+  if (!reason.value.trim() || reason.value.length > 1024) return;
+  if (
+    !kind ||
+    (kind === 'approve' && !raisesRisk.value && !categoryIds.value.length)
+  )
+    return;
   decisionDialog.value = null;
   if (kind === 'approve' || kind === 'reject') decide(kind);
   else if (kind === 'publish') versionAction('publish');
@@ -421,7 +462,8 @@ function decide(decision: 'approve' | 'reject') {
     !can('resource.versions.review') ||
     (role.value === 'security' && !can('resource.versions.security_review')) ||
     r.status !== 'pending' ||
-    !riskOptions(r).includes(risk.value)
+    !riskOptions(r).includes(risk.value) ||
+    (decision === 'reject' && raisesRisk.value)
   )
     return;
   const body = {
@@ -429,14 +471,17 @@ function decide(decision: 'approve' | 'reject') {
     reason: why,
     role: role.value,
     riskLevel: risk.value,
-    ...(decision === 'approve' ? { categoryIds: [...categoryIds.value] } : {}),
+    ...(decision === 'approve' && !raisesRisk.value
+      ? { categoryIds: [...categoryIds.value] }
+      : {}),
     versionRevision: r.version.revision,
     digest: r.version.digest,
   };
   const key = catalogKey();
   prepare(
-    `${t(decision)} · ${r.version.manifest.name} ${r.version.version} · ${why}`,
+    `${raisesRisk.value ? riskAction.value : t(decision)} · ${r.version.manifest.name} ${r.version.version} · ${why}`,
     () => api.decide(r.reviewId, body, etag, key),
+    raisesRisk.value,
   );
 }
 function versionAction(mode: 'publish' | 'withdrawn' | 'malicious') {
@@ -479,14 +524,15 @@ watch(
     confirming.value = false;
     pending.value = undefined;
     reason.value = '';
+    notice.value = '';
     review.value = undefined;
     selected.value = undefined;
     files.value = [];
     previous.value = [];
     previousVersion.value = undefined;
     previewError.value = '';
-    await loadMembership();
-    await loadReview();
+    verifyNeeded.value = false;
+    await loadReview(true);
     const main = document.querySelector('.admin-main');
     if (main instanceof HTMLElement) main.scrollTop = 0;
   },
@@ -517,7 +563,7 @@ onBeforeUnmount(() => {
       state="error"
       :message="error"
       :retry-label="t('retryAction')"
-      @retry="loadReview"
+      @retry="loadReview(true)"
     />
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error && selected" class="org-error" role="alert">{{ error }}</p>
@@ -567,6 +613,15 @@ onBeforeUnmount(() => {
                   <span class="resource-attr">{{
                     selected.risk.level.toUpperCase()
                   }}</span>
+                  <span class="resource-attr"
+                    >{{ t('submitter') }} ·
+                    {{
+                      formatPerson(
+                        review.authorName ?? selected.authorName,
+                        review.authorDepartment ?? selected.authorDepartment,
+                      )
+                    }}</span
+                  >
                 </div>
               </div>
             </div>
@@ -745,13 +800,20 @@ onBeforeUnmount(() => {
           </div>
           <div class="resource-progress__row">
             <span>{{ t('securityReview') }}</span>
-            <strong
+            <strong v-if="reviewProgress.secRequired"
               >{{ reviewProgress.secActual }}/{{
                 reviewProgress.secRequired
               }}</strong
             >
+            <strong v-else>{{
+              t('optionalSecurity', { secActual: reviewProgress.secActual })
+            }}</strong>
           </div>
-          <div class="resource-progress-bar" aria-hidden="true">
+          <div
+            v-if="reviewProgress.secRequired"
+            class="resource-progress-bar"
+            aria-hidden="true"
+          >
             <span
               :style="{
                 width:
@@ -844,13 +906,13 @@ onBeforeUnmount(() => {
               <ElButton
                 type="primary"
                 data-testid="catalog-approve"
-                :disabled="busy || !strongEtag(reviewEtag)"
+                :disabled="actionLocked || !strongEtag(reviewEtag)"
                 @click="openDecisionDialog('approve')"
               >
                 {{ t('approve') }}
               </ElButton>
               <ElButton
-                :disabled="busy || !strongEtag(reviewEtag)"
+                :disabled="actionLocked || !strongEtag(reviewEtag)"
                 @click="openDecisionDialog('reject')"
               >
                 {{ t('reject') }}
@@ -858,9 +920,9 @@ onBeforeUnmount(() => {
             </template>
             <ElButton
               v-if="can('resource.versions.publish')"
-              :type="ready && !busy ? 'primary' : 'default'"
+              :type="ready && !actionLocked ? 'primary' : 'default'"
               data-testid="catalog-publish"
-              :disabled="busy || !ready || !strongEtag(versionEtag)"
+              :disabled="actionLocked || !ready || !strongEtag(versionEtag)"
               @click="openDecisionDialog('publish')"
             >
               {{ t('publish') }}
@@ -893,10 +955,15 @@ onBeforeUnmount(() => {
       >
         <label>
           {{ t('reason') }}
-          <input v-model="reason" data-testid="catalog-reason" required />
+          <input
+            v-model="reason"
+            data-testid="catalog-reason"
+            maxlength="1024"
+            required
+          />
         </label>
         <ReviewCategorySelector
-          v-if="decisionDialog === 'approve' && review"
+          v-if="decisionDialog === 'approve' && review && !raisesRisk"
           :key="review.reviewId"
           v-model="categoryIds"
           :package-id="review.version.packageId"
@@ -920,22 +987,35 @@ onBeforeUnmount(() => {
               </option>
             </select>
           </label>
-          <label>
-            {{ t('risk') }}
+          <label v-if="decisionDialog === 'approve'">
+            {{ t('riskLevelField') }}
             <select v-model="risk" data-testid="catalog-risk">
               <option v-for="r in riskOptions(review)" :key="r" :value="r">
                 {{ r.toUpperCase() }}
               </option>
             </select>
           </label>
+          <p
+            v-if="decisionDialog === 'approve' && raisesRisk"
+            class="resource-attr"
+            role="status"
+          >
+            {{ t('raiseRiskHint') }}
+          </p>
         </template>
         <div class="resource-workbench__actions">
           <ElButton @click="closeDecisionDialog">{{ t('cancel') }}</ElButton>
           <ElButton
             type="primary"
             native-type="submit"
-            :disabled="decisionDialog === 'approve' && !categoryIds.length"
-            >{{ t('confirm') }}</ElButton
+            :disabled="
+              decisionDialog === 'approve' && !raisesRisk && !categoryIds.length
+            "
+            >{{
+              decisionDialog === 'approve' && raisesRisk
+                ? riskAction
+                : t('confirm')
+            }}</ElButton
           >
         </div>
       </form>
@@ -946,7 +1026,10 @@ onBeforeUnmount(() => {
       :message="pending?.label"
       :busy="busy"
       @confirm="execute"
-      @cancel="confirming = false"
+      @cancel="
+        confirming = false;
+        !pending?.started && (pending = undefined);
+      "
     />
   </section>
 </template>
