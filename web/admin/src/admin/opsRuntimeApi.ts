@@ -1,4 +1,5 @@
 import { apiClient } from '../api';
+import { browserUuid } from './browserUuid';
 import type { components } from './runtimeContract';
 type S = components['schemas'];
 export type OpsInventoryStatus = S['OpsInventoryStatus'];
@@ -29,7 +30,7 @@ export const opsRuntimeApi = {
       throw new Error('Download authorization unavailable');
     const frame = document.createElement('iframe');
     frame.hidden = true;
-    frame.name = 'ops-download-' + globalThis.crypto.randomUUID();
+    frame.name = 'ops-download-' + browserUuid();
     frame.title = 'Database archive download';
     const detach = () => {
       frame.removeEventListener('load', loaded);

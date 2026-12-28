@@ -4,6 +4,7 @@ import { opsRuntimeApi } from '../src/admin/opsRuntimeApi';
 vi.mock('../src/api', () => ({ apiClient: { post: vi.fn() } }));
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 it('streams using a native form without a ticket URL, custom header or full-buffer fetch', async () => {
@@ -27,6 +28,32 @@ it('streams using a native form without a ticket URL, custom header or full-buff
   expect(document.querySelector('form')).toBeNull();
 });
 
+it('HTTP/IP 下缺少 randomUUID 仍能将原生下载投递到本次创建的独立窗口', async () => {
+  vi.stubGlobal('crypto', {
+    getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto),
+  });
+  vi.mocked(apiClient.post).mockResolvedValue({
+    token: 'single-use',
+    csrf: 'nonce',
+  });
+  const targets: string[] = [];
+  vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (
+    this: HTMLFormElement,
+  ) {
+    targets.push(this.target);
+    expect(this.target).toMatch(
+      /^ops-download-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+    );
+    expect(
+      document.querySelector('iframe[name="' + this.target + '"]'),
+    ).not.toBeNull();
+  });
+  const controller = new AbortController();
+  await opsRuntimeApi.download('backup-a', controller.signal);
+  await opsRuntimeApi.download('backup-b', controller.signal);
+  expect(new Set(targets).size).toBe(2);
+  controller.abort();
+});
 it.each([403, 404, 503])(
   'reports a native iframe error response %s without echoing its body',
   async (status) => {

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElButton, ElInput, ElCheckbox } from 'element-plus';
 import { opsRuntimeApi, type OpsBackups } from '../../admin/opsRuntimeApi';
+import { browserUuid } from '../../admin/browserUuid';
 import { useOpsRuntime, staleReport } from '../../admin/useOpsRuntime';
 import ActionConfirm from '../../admin/ActionConfirm.vue';
 import { useAdminI18n } from '../../admin/messages';
@@ -64,13 +65,15 @@ const outdated = computed(() =>
   staleReport(value.value?.worker?.reportedAt || '', now.value),
 );
 function matches(plan: OpsBackups['plan']) {
+  const same = (raw: string, number: number) =>
+    /^\d+$/.test(raw) && Number(raw) === number;
   return (
     enabled.value === plan.enabled &&
-    interval.value === String(plan.intervalHours) &&
-    retentionCount.value === String(plan.retentionCount ?? 7) &&
-    retentionDays.value === String(plan.retentionDays ?? 30) &&
-    minFreeMiB.value === String(plan.minFreeMiB ?? 1024) &&
-    minimumSuccesses.value === String(plan.minimumSuccesses ?? 1)
+    same(interval.value, plan.intervalHours) &&
+    same(retentionCount.value, plan.retentionCount ?? 7) &&
+    same(retentionDays.value, plan.retentionDays ?? 30) &&
+    same(minFreeMiB.value, plan.minFreeMiB ?? 1024) &&
+    same(minimumSuccesses.value, plan.minimumSuccesses ?? 1)
   );
 }
 const dirty = computed(() => !!saved.value && !matches(saved.value));
@@ -196,6 +199,7 @@ function askPlan() {
     minFreeMiB,
   ])
     input.value = String(Number(input.value));
+  if (matches(value.value.plan)) return;
   const plan = {
     enabled: enabled.value,
     intervalHours: Number(interval.value),
@@ -215,7 +219,7 @@ function trigger() {
   const reportedAt = value.value?.worker?.reportedAt;
   if (!reportedAt || blocked.value) return;
   clearDownload();
-  const key = globalThis.crypto.randomUUID();
+  const key = browserUuid();
   const warning = staleReport(reportedAt) ? t('opsBackupStale') + ' ' : '';
   ask(warning + t('opsBackupConfirm'), 'ops.backups.write', async (signal) => {
     lastRequest.value = '';

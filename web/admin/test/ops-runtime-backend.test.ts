@@ -433,6 +433,33 @@ describe('runtime backend workflows', () => {
     expect(w.text()).not.toContain('请先刷新核对操作结果');
     expect(opsRuntimeApi.trigger).toHaveBeenCalledTimes(1);
   });
+  it('HTTP/IP 下缺少 randomUUID 仍可确认和提交一次备份', async () => {
+    vi.stubGlobal('crypto', {
+      getRandomValues: globalThis.crypto.getRandomValues.bind(
+        globalThis.crypto,
+      ),
+    });
+    vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce({
+      ...backupStatus.items[0],
+      status: 'queued',
+    });
+    const w = render(BackupsView);
+    await flushPromises();
+    await w.get('[data-testid=trigger-backup]').trigger('click');
+    expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
+    expect(w.getComponent(ActionConfirm).props('message')).toContain(
+      '确认触发',
+    );
+    w.getComponent(ActionConfirm).vm.$emit('confirm');
+    await flushPromises();
+    expect(opsRuntimeApi.trigger).toHaveBeenCalledOnce();
+    expect(opsRuntimeApi.trigger).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/,
+      ),
+      expect.any(AbortSignal),
+    );
+  });
   it('asks before issuing a session-bound archive download', async () => {
     const w = render(BackupsView);
     await flushPromises();
@@ -960,6 +987,165 @@ describe('runtime backend workflows', () => {
       }
     },
   );
+  it('数字前导零不触发计划变更或暂停跟进，非法和实际修改仍按原版本处理', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const status = {
+        ...backupStatus,
+        plan: { ...backupStatus.plan, enabled: true },
+        items: [{ ...backupStatus.items[0], status: 'queued' }],
+        worker: { reportedAt: new Date().toISOString() },
+      };
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValue(status);
+      const w = render(BackupsView);
+      await flushPromises();
+      for (const [field, value] of [
+        ['backup-interval', '024'],
+        ['minimum-successes', '01'],
+        ['retention-count', '07'],
+        ['retention-days', '030'],
+        ['min-free-mib', '01024'],
+      ]) {
+        await w.get('[data-testid=' + field + ']').setValue(value);
+      }
+      const save = w.get('[data-testid=save-backup-plan]');
+      expect(save.attributes('disabled')).toBeDefined();
+      await save.trigger('click');
+      expect(w.getComponent(ActionConfirm).props('message')).toBeUndefined();
+      expect(opsRuntimeApi.plan).not.toHaveBeenCalled();
+      expect(w.text()).toContain('正在自动更新任务状态');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(2);
+      await w.get('[data-testid=backup-interval]').setValue('24.0');
+      await save.trigger('click');
+      expect(w.text()).toContain('间隔 1–720');
+      expect(w.getComponent(ActionConfirm).props('message')).toBeUndefined();
+      await w.get('[data-testid=backup-interval]').setValue('003');
+      await save.trigger('click');
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      expect(opsRuntimeApi.plan).toHaveBeenCalledOnce();
+      expect(opsRuntimeApi.plan).toHaveBeenCalledWith(
+        expect.objectContaining({
+          enabled: true,
+          revision: 3,
+          intervalHours: 3,
+        }),
+        expect.any(AbortSignal),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each(['zh-CN', 'en'])(
+    '核验选文件时暂停跟进，取消后恢复，两个分页器含独立条数标签 · %s',
+    async (locale) => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      try {
+        const items = Array.from({ length: 12 }, (_, i) => ({
+          ...backupStatus.items[0],
+          id: 'a' + i,
+          status: i === 0 ? 'running' : 'succeeded',
+        }));
+        const audit = items.map((x) => ({
+          backupId: x.id,
+          action: 'download',
+          result: 'completed',
+          at: x.createdAt,
+        }));
+        vi.mocked(opsRuntimeApi.backups).mockResolvedValue({
+          ...backupStatus,
+          items,
+          audit,
+          worker: { reportedAt: new Date().toISOString() },
+        });
+        const w = render(BackupsView, locale);
+        await flushPromises();
+        const en = locale === 'en';
+        expect(
+          w.findAll('[role=combobox]').map((x) => x.attributes('aria-label')),
+        ).toEqual(en ? ['Rows', 'Rows'] : ['每页', '每页']);
+        await w
+          .findAll('button')
+          .find(
+            (x) => x.text() === (en ? 'Verify local file' : '校验本机文件'),
+          )!
+          .trigger('click');
+        vi.advanceTimersByTime(6000);
+        await flushPromises();
+        expect(opsRuntimeApi.backups).toHaveBeenCalledOnce();
+        await w.get('[data-testid=verify-file]').trigger('cancel');
+        vi.advanceTimersByTime(6000);
+        await flushPromises();
+        expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+  it('跨页删除只按确认的旧记录发送一次，遇到未知结果只允许手动读回', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const items = Array.from({ length: 11 }, (_, i) => ({
+        ...backupStatus.items[0],
+        id: 'archive-' + i,
+        status: i === 1 ? 'running' : 'succeeded',
+      }));
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValue({
+        ...backupStatus,
+        items,
+        worker: { reportedAt: new Date().toISOString() },
+      });
+      const w = render(BackupsView);
+      await flushPromises();
+      w.getComponent(AdminPagination).vm.$emit('next');
+      await flushPromises();
+      await w
+        .findAll('button')
+        .find((x) => x.text() === '删除备份')!
+        .trigger('click');
+      const d = w.getComponent(ActionConfirm);
+      expect(d.props('message')).toContain('archive-0');
+      expect(d.props('message')).not.toContain('最后一份');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledOnce();
+      let fail!: (reason: Error) => void;
+      vi.mocked(opsRuntimeApi.remove).mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            fail = reject;
+          }),
+      );
+      d.vm.$emit('confirm');
+      d.vm.$emit('confirm');
+      await flushPromises();
+      d.vm.$emit('confirm');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(opsRuntimeApi.remove).toHaveBeenCalledOnce();
+      expect(opsRuntimeApi.remove).toHaveBeenCalledWith(
+        'archive-0',
+        expect.any(AbortSignal),
+      );
+      expect(opsRuntimeApi.backups).toHaveBeenCalledOnce();
+      fail(new Error('connection lost'));
+      await flushPromises();
+      vi.advanceTimersByTime(12000);
+      await flushPromises();
+      expect(w.text()).toContain('请先刷新核对操作结果');
+      expect(w.find('[data-testid=backup-history]').exists()).toBe(false);
+      expect(opsRuntimeApi.backups).toHaveBeenCalledOnce();
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(2);
+      expect(opsRuntimeApi.remove).toHaveBeenCalledOnce();
+      expect(w.text()).not.toContain('请先刷新核对操作结果');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('shows running image IDs as read-only inventory', async () => {
     const w = render(ServiceStatusView);
     await flushPromises();

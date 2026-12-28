@@ -49,6 +49,7 @@ function pageFor<T>(source: () => T[]) {
     pageSize: size.value,
     itemCount: entries.value.length,
     previousLabel: t('previous'),
+    pageSizeLabel: t('pageSize'),
     nextLabel: t('next'),
     loading: props.disabled,
     showPageSize: total.value > 10,
@@ -99,6 +100,7 @@ function canVerify(item: Item) {
 }
 const fileInput = ref<HTMLInputElement>();
 const chosen = ref('');
+const selecting = ref(false);
 const feedback = ref<{
   id: string;
   name: string;
@@ -109,10 +111,15 @@ const reading = computed(() => feedback.value?.message === 'opsLocalReading');
 let generation = 0;
 function resetCheck() {
   generation++;
+  selecting.value = false;
   chosen.value = '';
   feedback.value = undefined;
 }
-watch(reading, (on) => emit('checking', on));
+watch(
+  () => selecting.value || reading.value,
+  (on) => emit('checking', on),
+  { flush: 'sync' },
+);
 watch(
   () => {
     const item = jobs.value.find((job) => job.id === chosen.value);
@@ -133,10 +140,12 @@ function selectFile(item: Item) {
   if (!canVerify(item) || props.disabled || !fileInput.value) return;
   resetCheck();
   chosen.value = item.id;
+  selecting.value = true;
   fileInput.value.value = '';
   fileInput.value.click();
 }
 async function verifyFile(event: Event) {
+  selecting.value = false;
   const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   input.value = '';
@@ -182,6 +191,7 @@ async function verifyFile(event: Event) {
         hidden
         data-testid="verify-file"
         @change="verifyFile"
+        @cancel="resetCheck"
       />
     </template>
     <p v-if="!jobs.length" class="muted">{{ t('empty') }}</p>
@@ -235,7 +245,7 @@ async function verifyFile(event: Event) {
             >{{ t('opsLocalCheck') }}</ElButton
           >
           <ElButton
-            v-if="reading && feedback?.id === job.id"
+            v-if="(selecting || reading) && chosen === job.id"
             @click="resetCheck"
             >{{ t('opsLocalCancel') }}</ElButton
           >
