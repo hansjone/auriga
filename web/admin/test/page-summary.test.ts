@@ -24,7 +24,9 @@ describe('pagination summary', () => {
     await view.setProps({ total: 100 });
     expect(view.text()).toContain('共 100 条 · 共 2 页');
     await view.setProps({ total: 0, itemCount: 0, hideWhenIdle: true });
-    expect(view.text()).toContain('共 0 条 · 共 0 页');
+    expect(view.text()).toBe('共 0 条');
+    expect(view.find('.admin-pagination__page').exists()).toBe(false);
+    expect(view.findAll('button')).toHaveLength(0);
     await view.setProps({
       total: undefined,
       itemCount: 1,
@@ -32,6 +34,41 @@ describe('pagination summary', () => {
     });
     expect(view.text()).toContain('本页 1 条');
     expect(view.text()).not.toContain('共 ');
+    expect(view.get('.admin-pagination__page').text()).toBe('1');
+    view.unmount();
+  });
+
+  it('keeps the page size and restores navigation when the query finds rows', async () => {
+    const view = mount(AdminPagination, {
+      global: { plugins: [createAurigaI18n('en')] },
+      props: {
+        previousLabel: 'Previous',
+        nextLabel: 'Next',
+        pageSizeLabel: 'Rows',
+        pageLabel: 'Page 1',
+        total: 0,
+      },
+    });
+    expect(view.get('.admin-pagination__summary').text()).toBe('0 items');
+    expect(view.get('.admin-pagination__size').text()).toContain('Rows');
+    expect(view.text()).not.toContain('Page 1');
+    await view.setProps({ total: 21, itemCount: 20, canNext: true });
+    expect(view.text()).toContain('21 items · 2 pages');
+    expect(view.text()).toContain('Page 1');
+    await view.get('button[aria-label="Next"]').trigger('click');
+    expect(view.emitted('next')).toHaveLength(1);
+
+    // Deleting the last row on a later page must not strand the user.
+    await view.setProps({
+      total: 0,
+      itemCount: 0,
+      page: 2,
+      pageLabel: 'Page 2',
+      canPrevious: true,
+      canNext: false,
+    });
+    await view.get('button[aria-label="Previous"]').trigger('click');
+    expect(view.emitted('previous')).toHaveLength(1);
     view.unmount();
   });
 });
