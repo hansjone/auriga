@@ -173,7 +173,15 @@ func TestResourceMetadataRoutes(t *testing.T) {
 }
 
 func TestResourceReviewRevisionRoundTrip(t *testing.T) {
-	const path = "/api/resource/v1/admin/reviews/11111111-1111-4111-8111-111111111111"
+	for _, prefix := range []string{"/api/resource/v1/admin/reviews/", "/api/resource/v1/admin/catalog/reviews/"} {
+		t.Run(prefix, func(t *testing.T) {
+			testResourceReviewRoute(t, prefix+"11111111-1111-4111-8111-111111111111")
+		})
+	}
+}
+
+func testResourceReviewRoute(t *testing.T, path string) {
+	t.Helper()
 	const revision = `"7"`
 	g, addresses, store := accessFixtureConfigured(t, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Cache-Control", "private")
@@ -191,7 +199,8 @@ func TestResourceReviewRevisionRoundTrip(t *testing.T) {
 			w.WriteHeader(http.StatusPreconditionFailed)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		w.Header().Set("ETag", `"8"`)
+		w.WriteHeader(http.StatusOK)
 	}), func(c *Config, _ map[string]any) { c.Upstreams["resource"] = c.Upstreams["iam"] })
 	closeAIAdminTransports(t, g)
 	backend, _ := browserRPCFixture(t, g, store)
@@ -206,20 +215,31 @@ func TestResourceReviewRevisionRoundTrip(t *testing.T) {
 	for _, tc := range []struct {
 		tag  string
 		want int
-	}{{got.Get("ETag"), 204}, {`"6"`, 412}, {`"7-zstd"`, 412}} {
+	}{{got.Get("ETag"), 200}, {`"6"`, 412}, {`"7-zstd"`, 412}} {
 		headers.Set("If-Match", tc.tag)
 		status, got, _ := aiAdminRequest(t, g, addresses, "admin", "POST", path+"/decisions", headers)
-		if status != tc.want || strings.Join(got.Values("Cache-Control"), ", ") != "private, no-store" {
+		cache, tag := "private, no-store", ""
+		if tc.want == 200 {
+			cache, tag = "private, no-store, no-transform", `"8"`
+		}
+		if status != tc.want || got.Get("ETag") != tag || strings.Join(got.Values("Cache-Control"), ", ") != cache {
 			t.Errorf("If-Match %s: status=%d cache=%q", tc.tag, status, got.Values("Cache-Control"))
 		}
 	}
 }
 
 func TestResourceTransformPolicy(t *testing.T) {
+	if strongResourceTag([]string{`"1"`, `"2"`}) {
+		t.Error("multiple tags")
+	}
 	for _, tc := range []struct{ tag, before, after string }{
 		{`"1"`, "", "no-transform"},
 		{`"1"`, "no-store, No-Transform", "no-store, No-Transform"},
 		{`W/"1"`, "private", "private"},
+		{`"1`, "no-store", "no-store"},
+		{`"1", "2"`, "no-store", "no-store"},
+		{`"1"`, `private="X, no-transform, Y", no-store`, `private="X, no-transform, Y", no-store, no-transform`},
+		{`"1"`, `ext="X\", no-transform, Y", no-transform`, `ext="X\", no-transform, Y", no-transform`},
 		{"", "no-store", "no-store"},
 	} {
 		h := make(http.Header)

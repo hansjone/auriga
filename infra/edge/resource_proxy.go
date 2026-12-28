@@ -18,16 +18,37 @@ func desktopPublicRead(r *http.Request) bool {
 	return r.Method == http.MethodGet && (r.URL.Path == "/api/resource/v1/desktop/latest" || desktopPackagePath.MatchString(r.URL.Path)) && r.URL.RawPath == ""
 }
 
+// RFC 9110 entity-tag: a single quoted opaque value, without a weak prefix.
+func strongResourceTag(tags []string) bool {
+	if len(tags) != 1 {
+		return false
+	}
+	tag := tags[0]
+	if len(tag) < 2 || tag[0] != '"' || tag[len(tag)-1] != '"' {
+		return false
+	}
+	for i := 1; i < len(tag)-1; i++ {
+		if tag[i] <= ' ' || tag[i] == '"' || tag[i] == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// A field name in a quoted list (e.g. private="X, no-transform, Y") is not
+// a cache directive. Mask quoted values only for the check, not for forwarding.
+var cacheQuotedValue = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
 // The resource service uses strong ETags as exact If-Match revisions. Ask
 // downstream proxies not to recode the body and mint an encoding-specific tag.
 // Never rewrite a client's precondition or the upstream ETag.
 func preserveResourceRevision(resp *http.Response) error {
-	if !strings.HasPrefix(resp.Header.Get("ETag"), `"`) {
+	if !strongResourceTag(resp.Header.Values("ETag")) {
 		return nil
 	}
 	const key = "Cache-Control"
 	control := strings.Join(resp.Header.Values(key), ", ")
-	for directive := range strings.SplitSeq(control, ",") {
+	for directive := range strings.SplitSeq(cacheQuotedValue.ReplaceAllString(control, `""`), ",") {
 		if strings.EqualFold(strings.TrimSpace(directive), "no-transform") {
 			return nil
 		}
