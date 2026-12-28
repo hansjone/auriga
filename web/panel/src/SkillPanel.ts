@@ -2234,6 +2234,7 @@ export class SkillPanel {
     }
     const summary = element('div', undefined, 'market-summary');
     this.#marketCountEl = element('p', undefined, 'market-count');
+    if (this.mine) this.#marketCountEl.setAttribute('role', 'status');
     this.#tagClear = element(
       'button',
       undefined,
@@ -4630,7 +4631,6 @@ export class SkillPanel {
     if (!pending.length) return;
     const read = (this.#mineVersionRead = new AbortController());
     const { signal } = read;
-    let changed = false;
     try {
       for (
         let offset = 0;
@@ -4681,10 +4681,7 @@ export class SkillPanel {
               } catch {
                 // An unavailable catalog must not block the local inventory.
               }
-              if (!signal.aborted) {
-                this.#mineVersions.set(versionId, info);
-                changed ||= !!info.version;
-              }
+              if (!signal.aborted) this.#mineVersions.set(versionId, info);
             }),
         );
       }
@@ -4693,9 +4690,9 @@ export class SkillPanel {
     }
     if (signal.aborted || this.#paused) return;
     this.#syncMinePackages();
-    if (this.#selected) return;
-    if (changed || force) this.render();
-    else if (rows !== this.#rows) void this.#readMineVersions();
+    // A failed read settles the search too. Empty entries above prevent
+    // render from retrying these versions until the next explicit refresh.
+    if (!this.#selected) this.render();
   }
 
   #myResourceCard(entry: MyResource) {
@@ -5734,10 +5731,17 @@ export class SkillPanel {
             return observed === undefined && row?.state === 'applied';
           })
         : displayed;
+      if (this.mine) void this.#readMineVersions();
       const total = this.mine ? myResources.length : this.#total;
+      const searching =
+        this.mine &&
+        !total &&
+        (queryLower || this.#activeTag) &&
+        this.#mineVersionRead?.signal.aborted === false;
       if (this.#marketCountEl)
-        this.#marketCountEl.textContent =
-          this.#statusFilter === 'all'
+        this.#marketCountEl.textContent = searching
+          ? this.#text('正在读取资源…', 'Loading resources…')
+          : this.#statusFilter === 'all'
             ? this.#text('共 ' + total + ' 个资源', total + ' resources')
             : this.#text(
                 '本页 ' + filteredDisplayed.length + ' 个资源',
@@ -6054,6 +6058,7 @@ export class SkillPanel {
       }
       if (
         !(this.mine ? myResources : this.#packages).length &&
+        !searching &&
         !localUnknown &&
         !listPending &&
         !message &&
@@ -6090,7 +6095,6 @@ export class SkillPanel {
       // idle installed cards keep a visible indeterminate bar forever.
       if (marketList || this.mine) this.#syncPluginProgress();
       this.#observeResourceGrid(cards);
-      if (this.mine) void this.#readMineVersions();
       cards.scrollTop = scrollTop;
       if (marketList) {
         this.#marketPager();

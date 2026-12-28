@@ -1,6 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { PROTOCOL_VERSION } from './protocol.js';
+
+/**
+ * Use gzip only on an explicit, unambiguous offer.
+ * @param {string | undefined} value
+ */
+function acceptsPanelGzip(value) {
+  const weights = new Map();
+  for (const part of (value ?? '').toLowerCase().split(',')) {
+    const [name, ...params] = part.split(';').map((v) => v.trim());
+    if (name !== 'gzip' && name !== 'identity') continue;
+    const weight = params.length
+      ? /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params.join(';'))?.[1]
+      : '1';
+    if (!weight || weights.has(name)) return false;
+    weights.set(name, Number(weight));
+  }
+  const gzip = weights.get('gzip') ?? 0;
+  return gzip > 0 && gzip >= (weights.get('identity') ?? 0);
+}
 
 /**
  * Local packaged UI only. It grants no Auriga identity, resource transport or session.
@@ -13,6 +33,8 @@ export function createLocalSurfaceHandler({
   runtime,
   memberResourcesAvailable = false,
 }) {
+  /** @type {{ integrity: string, data: Buffer } | undefined} */
+  let compressed;
   /** @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res */
   return function handle(req, res) {
     const rejection = auth.requestRejection(req);
@@ -44,12 +66,23 @@ export function createLocalSurfaceHandler({
       if (metadata.integrity !== integrity)
         throw new Error('Packaged UI integrity mismatch');
       if (path === '/auriga/local-panel.js') {
+        // Recheck the installed bytes above on every read. Only the static
+        // module is encoded, never the per-request bootstrap or errors.
+        /** @type {Buffer} */
+        let body = source;
+        if (acceptsPanelGzip(req.headers?.['accept-encoding'])) {
+          if (compressed?.integrity !== integrity)
+            compressed = { integrity, data: gzipSync(source) };
+          body = compressed.data;
+        }
         res.writeHead(200, {
           'content-type': 'text/javascript; charset=utf-8',
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
+          vary: 'Accept-Encoding',
+          ...(body !== source && { 'content-encoding': 'gzip' }),
         });
-        res.end(source);
+        res.end(body);
         return;
       }
       const pkg = JSON.parse(

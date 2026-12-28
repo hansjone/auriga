@@ -938,6 +938,74 @@ async function openPortalMine(
 }
 
 it.each(['skill', 'plugin'] as const)(
+  'keeps a portal Mine search open until the installed %s title arrives',
+  async (kind) => {
+    const f = fixture(kind, { identity: desktopOwner });
+    f.row.state = 'applied';
+    const path = 'catalog/packages/' + f.pack.id;
+    let release!: (response: Response) => void;
+    const delayed = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    const fetch = vi.fn(async (url: string, init?: RequestInit) =>
+      url === path ? delayed : f.fetch(url, init),
+    );
+    const w = await openPortalMine(kind, fetch);
+    await vi.waitFor(() =>
+      expect(fetch.mock.calls.some(([url]) => url === path)).toBe(true),
+    );
+    const search = w.get('input[type="search"]');
+    await search.setValue('核对资料');
+    expect(w.text()).not.toContain('没有符合条件的资源');
+    expect(w.get('.market-count').text()).toBe('正在读取资源…');
+    await search.setValue('');
+    expect(w.findAll('.resource-card')).toHaveLength(1);
+    expect(w.get('.market-count').text()).toBe('共 1 个资源');
+    await search.setValue('核对资料');
+    release(
+      json({
+        ...f.pack,
+        market: {
+          displayName: { en: 'Local entry', 'zh-CN': '核对资料' },
+          version: f.version.version,
+        },
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(w.get('.resource-card h3').text()).toBe('核对资料'),
+    );
+    expect(w.get('.market-count').text()).toBe('共 1 个资源');
+    expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(1);
+  },
+);
+
+it('settles a portal Mine search after an unavailable installed version', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'applied';
+  const path = 'catalog/packages/' + f.pack.id + '/versions/' + f.version.id;
+  let release!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) =>
+    url === path ? delayed : f.fetch(url, init),
+  );
+  const w = await openPortalMine('skill', fetch);
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url === path)).toBe(true),
+  );
+  await w.get('input[type="search"]').setValue('找不到的技能');
+  expect(w.get('.market-count').text()).toBe('正在读取资源…');
+  expect(w.text()).not.toContain('没有符合条件的资源');
+  release(json({}, 503));
+  await vi.waitFor(() => expect(w.text()).toContain('没有符合条件的资源'));
+  expect(w.get('.market-count').text()).toBe('共 0 个资源');
+  await w.get('input[type="search"]').setValue('');
+  expect(w.findAll('.resource-card')).toHaveLength(1);
+  expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(1);
+});
+
+it.each(['skill', 'plugin'] as const)(
   'opens portal Mine directly with the installed %s title, search and details',
   async (kind) => {
     const f = fixture(kind, { identity: desktopOwner });
