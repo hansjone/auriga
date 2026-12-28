@@ -1,8 +1,14 @@
 /* global structuredClone */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import {
+  existsSync,
+  readFileSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { canonicalize } from '../../src/resources/json.js';
 import { catalogApi, catalogService } from './broker-fixture.js';
@@ -188,6 +194,63 @@ test('a change signal cannot attest an unknown or different source', async (t) =
   const entry = await apply(start(), a);
   assert.equal(entry.installation.state, 'pending_restart');
   assert.equal(a.getRow().report.state, 'pending_restart');
+});
+
+test('a required portal skill can recover missing or damaged files without changing selection on reads', async (t) => {
+  const { a, apply, pathOf, start, state } = member(t);
+  a.resource.installationMode = 'required';
+  const service = start();
+  const file = pathOf(a);
+  await apply(service, a);
+  const original = readFileSync(file);
+  const panel = async () => {
+    const { items } = await service.list({ reconcile: false });
+    return service.panelInstallations(items)[0];
+  };
+  state.visible = false;
+  const waiting = await panel();
+  assert.equal(waiting.state, 'pending_restart');
+  assert.equal(waiting.skillUnconfirmed, undefined);
+  assert.equal(waiting.nativeResourceId, undefined);
+  for (const field of [
+    'selectionRevision',
+    'installationRevision',
+    'generation',
+  ]) {
+    const stale = { ...waiting, [field]: waiting[field] + 1 };
+    assert.equal(
+      service.panelInstallations([stale])[0].skillUnconfirmed,
+      'unknown',
+    );
+  }
+  for (const change of ['file', 'directory', 'contents']) {
+    const revision = a.getRow().installationRevision;
+    const tickets = state.ticketsA;
+    if (change === 'contents') writeFileSync(file, 'broken');
+    else {
+      unlinkSync(file);
+      if (change === 'directory') rmdirSync(dirname(file));
+    }
+    const row = await panel();
+    assert.equal(row.resource.installationMode, 'required');
+    assert.equal(row.state, 'pending_restart');
+    assert.equal(
+      row.skillUnconfirmed,
+      change === 'directory' ? 'missing' : 'unknown',
+      change,
+    );
+    assert.equal(row.nativeResourceId, undefined);
+    assert.equal(row.installationRevision, revision);
+    assert.equal(a.getRow().installationRevision, revision);
+    assert.equal(state.ticketsA, tickets);
+    state.visible = true;
+    const repaired = await apply(service, a);
+    assert.equal(repaired.installation.state, 'applied');
+    assert.equal(repaired.installation.installationRevision, revision + 1);
+    assert.deepEqual(readFileSync(file), original);
+    assert.equal((await panel()).skillUnconfirmed, undefined);
+    state.visible = false;
+  }
 });
 
 test('per-package portal revisions survive disable, enable, removal and stale replay', async (t) => {

@@ -268,6 +268,18 @@ export function catalogService(options) {
       options.invalidateInventory?.();
     }
   }
+  /** @param {any} local @param {any} row */
+  function recordedSkill(local, row) {
+    return local?.installations.find(
+      (/** @type {any} */ i) =>
+        i.resource.identity.packageId === row.resource.identity.packageId &&
+        i.installationRevision === row.installationRevision &&
+        i.selectionRevision === row.selectionRevision &&
+        i.generation === row.generation &&
+        canonicalize(i.resource.identity) ===
+          canonicalize(row.resource.identity),
+    );
+  }
   /** Reconcile desktop receipts; read-only listings can project a committed skill install.
    * @param {any[]} items @param {boolean} [reconcile] */
   async function syncReports(items, reconcile = true) {
@@ -284,15 +296,7 @@ export function catalogService(options) {
         delete row.nativeResourceId;
       if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
         continue;
-      const recorded = local?.installations.find(
-        (/** @type {any} */ i) =>
-          i.resource.identity.packageId === row.resource.identity.packageId &&
-          i.installationRevision === row.installationRevision &&
-          i.selectionRevision === row.selectionRevision &&
-          i.generation === row.generation &&
-          canonicalize(i.resource.identity) ===
-            canonicalize(row.resource.identity),
-      );
+      const recorded = recordedSkill(local, row);
       if (
         !recorded ||
         ![
@@ -1981,6 +1985,21 @@ export function catalogService(options) {
       } catch {
         local = new Map();
       }
+      /** @param {any} row */
+      const awaitingDiscovery = (row) =>
+        portal &&
+        row.resource.identity.kind === 'skill' &&
+        row.state === 'pending_restart' &&
+        desiredState(row.resource) === 'ENABLED';
+      /** @type {{ installations: any[] } | undefined} */
+      let committed;
+      if (items.some(awaitingDiscovery)) {
+        try {
+          committed = desktop.readSnapshot(who);
+        } catch {
+          // An unreadable ledger cannot rule out an interrupted installation.
+        }
+      }
       const result = items.map((row) => {
         const id = row.resource.identity;
         if (id.kind !== 'skill') return row;
@@ -2009,8 +2028,17 @@ export function catalogService(options) {
               ? { lastInstallFailed: true, skillFailure: row.skillFailure }
               : {}),
           };
-        if (!['applied', 'overridden'].includes(row.state)) return row;
-        if (!installed)
+        // Hide redundant enable only for a complete, current portal selection.
+        // A matching name or ownership marker alone cannot prove the files survived.
+        const waiting = awaitingDiscovery(row);
+        if (waiting) {
+          if (
+            sameRelease &&
+            desktop?.matchesActiveSkill?.(who, recordedSkill(committed, row))
+          )
+            return row;
+        } else if (!['applied', 'overridden'].includes(row.state)) return row;
+        if (waiting || !installed)
           return {
             ...row,
             skillUnconfirmed: desktop?.skillDirectoryMissing(row)

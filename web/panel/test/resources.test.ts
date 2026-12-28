@@ -3499,6 +3499,57 @@ it('shows one transition while a portal skill awaits native confirmation', async
   expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
 });
 
+it.each(['missing', 'unknown'] as const)(
+  'recovers a required portal skill with %s files at the selected revision',
+  async (skillUnconfirmed) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    const row = {
+      ...f.row,
+      state: 'pending_restart',
+      skillUnconfirmed,
+      resource: {
+        ...f.row.resource,
+        installationMode: 'required',
+        enabled: true,
+        desiredState: 'ENABLED',
+      },
+    };
+    const w = await render(
+      'skill',
+      async (path, init) =>
+        path === 'catalog/installations'
+          ? json({ identity: desktopOwner, items: [row] })
+          : f.fetch(path, init),
+      {
+        catalogSession: {
+          ownerId: desktopOwner.ownerId,
+          generation: 'b'.repeat(64),
+          portal: true,
+        },
+      },
+    );
+    await click(w, 'My resources');
+    await click(w, 'Skills');
+    const actions = w
+      .findAll('.resource-card-actions button')
+      .filter((b) => !(b.element as HTMLButtonElement).disabled)
+      .map((b) => b.text());
+    expect(actions).toContain('Reinstall');
+    for (const label of ['Enable', 'Disable', 'Remove'])
+      expect(actions).not.toContain(label);
+    expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
+    await click(w, 'Reinstall');
+    const writes = f.requests.filter((r) => r.path === 'catalog/actions');
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(String(writes[0]!.init?.body))).toMatchObject({
+      action: 'install',
+      packageId: row.resource.identity.packageId,
+      versionId: row.resource.identity.versionId,
+      revision: row.installationRevision,
+    });
+  },
+);
+
 it('offers an optional persistent chat reload after a portal skill install', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   const w = await render(

@@ -1408,6 +1408,19 @@ export function desktopSkills({ home, time = hostTime, perPackage = false }) {
     readSnapshot(who) {
       return ledger(who);
     },
+    /** Read-only UI hint for a portal skill awaiting discovery. Check the
+     * exact committed files without granting activation or taking host.lock.
+     * @param {any} who @param {any} row */
+    matchesActiveSkill(who, row) {
+      try {
+        if (!perPackage || row?.state !== 'applied' || !activeSkill(row))
+          return false;
+        checkSelection([row], tree(who, [row]));
+        return true;
+      } catch {
+        return false;
+      }
+    },
     /** An absent directory is safe to deselect. Never assume an unreadable or
      * unowned directory is absent. @param {any} row */
     skillDirectoryMissing(row) {
