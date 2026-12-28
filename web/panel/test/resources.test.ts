@@ -3244,6 +3244,84 @@ it.each([
   },
 );
 
+it.each([
+  ['applied', true, 'Disable', 'Enable'],
+  ['disabled', true, 'Enable', 'Disable'],
+  ['disabled', false, 'Enable', 'Disable'],
+  ['applied', false, 'Enable', 'Disable'],
+] as const)(
+  'my skills offers only %s / enabled=%s transition %s',
+  async (state, enabled, offered, hidden) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    f.row.state = state;
+    f.row.resource.enabled = enabled;
+    f.row.resource.desiredState = enabled ? 'ENABLED' : 'DISABLED';
+    const w = await render('skill', f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    await click(w, 'My resources');
+    await click(w, 'Skills');
+    const actions = w.findAll('.resource-card-actions button');
+    expect(actions.map((button) => button.text())).toContain('Remove');
+    expect(actions.map((button) => button.text())).not.toContain(hidden);
+    const transition = actions.filter((button) => button.text() === offered);
+    expect(transition).toHaveLength(1);
+    expect((transition[0]!.element as HTMLButtonElement).disabled).toBe(false);
+    await transition[0]!.trigger('click');
+    await flushPromises();
+    const requests = f.requests.filter((r) => r.path === 'catalog/actions');
+    expect(requests).toHaveLength(1);
+    expect(JSON.parse(String(requests[0].init?.body))).toMatchObject({
+      action: offered.toLowerCase(),
+      versionId: f.version.id,
+      revision: f.row.installationRevision,
+    });
+  },
+);
+
+it.each([
+  ['applying', 'pending', 'optional', false, true],
+  ['applying', 'deferred', 'optional', false, true],
+  ['applying', 'unavailable', 'required', false, false],
+  ['failed', undefined, 'optional', true, true],
+  ['applied', undefined, 'required', undefined, false],
+] as const)(
+  'my skills keeps recovery controls for %s / restart=%s / %s',
+  async (state, activationRestart, installationMode, enable, removable) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    f.row.state = state;
+    const canRestart =
+      activationRestart === 'pending' || activationRestart === 'deferred';
+    Object.assign(f.row, {
+      activationRestart,
+      activationRestartRequestId: canRestart ? id(16) : undefined,
+    });
+    Object.assign(f.row.resource, { installationMode, enabled: true });
+    const w = await render('skill', f.fetch, {
+      catalogSession: { ownerId: desktopOwner.ownerId },
+    });
+    await click(w, 'My resources');
+    await click(w, 'Skills');
+    const buttons = w.findAll('.resource-card-actions button');
+    const available = (name: string) => {
+      const controls = buttons.filter((b) => b.text() === name);
+      expect(controls.length).toBeLessThanOrEqual(1);
+      return (
+        controls[0] && !(controls[0].element as HTMLButtonElement).disabled
+      );
+    };
+    expect(available('Enable')).toBe(enable);
+    expect(available('Disable')).toBe(removable);
+    expect(available('Remove')).toBe(removable);
+    const options = w.findAll('.resource-actions button').map((b) => b.text());
+    expect(options.includes('Restart DSH now')).toBe(canRestart);
+    expect(options.includes('Restart later')).toBe(
+      activationRestart === 'pending',
+    );
+    expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
+  },
+);
+
 it('enables a disabled skill using its platform revision', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   f.row.state = 'disabled';

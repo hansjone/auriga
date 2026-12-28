@@ -258,6 +258,9 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
         step.split(' ').includes('deploy/compose/real-dsh/start.mjs'),
     ),
   );
+  assert.ok(
+    steps.includes('COPY deploy/compose/real-dsh/cloud /opt/fixture/cloud'),
+  );
   // Both the manifest and the link change directory mtimes after npm ci.
   const link = '/opt/dsh/node_modules/auriga-dsh';
   const last = steps.filter((step) => /^(RUN|COPY) /.test(step)).at(-1);
@@ -292,7 +295,9 @@ test('full builds keep the pinned client and tools out of plugin updates', () =>
       'COPY --from=build /opt/auriga-dsh /opt/auriga-dsh',
       'COPY --from=build /opt/fixture /opt/fixture',
       "RUN --network=none grep -q '^dsh:' /etc/group || echo 'dsh:x:200000:' >> /etc/group " +
-        "&& (grep -q '^dsh:' /etc/passwd || echo 'dsh:x:200000:200000:Auriga DSH:/home/dsh:/bin/sh' >> /etc/passwd)",
+        "&& (grep -q '^dsh:' /etc/passwd || echo 'dsh:x:200000:200000:Auriga DSH:/home/dsh:/bin/sh' >> /etc/passwd) " +
+        String.raw`&& printf '#!/bin/sh\nexec node /opt/fixture/cloud/pg-cli.mjs "$@"\n' > /usr/local/bin/auriga-pg ` +
+        '&& chmod 0755 /usr/local/bin/auriga-pg',
       'RUN --network=none node /opt/fixture/runtime.mjs',
     ],
   );

@@ -593,6 +593,7 @@ export function surfaceHost(
               hostname: window.location.hostname,
               origin: window.location.origin,
               assign: (url) => navigations.push(String(url)),
+              reload: () => navigations.push('reload'),
             };
           return Reflect.get(target, key);
         },
