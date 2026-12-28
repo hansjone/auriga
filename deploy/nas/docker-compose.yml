@@ -286,6 +286,7 @@ services:
       - path: ${AURIGA_DATA_ROOT}/config/platform.env
         required: true
     environment:
+      AURIGA_RESOURCE_OBJECT_DIRECTORY: /var/lib/auriga/resource-objects
       AURIGA_EGRESS_POLICY_DIRECTORY: /var/auriga-egress/policies
       AURIGA_EGRESS_REPORT_DIRECTORY: /var/auriga-egress/reports
       AURIGA_EGRESS_NODE_ID: egress-primary
@@ -354,6 +355,7 @@ services:
       - ${AURIGA_DATA_ROOT}/config/materials/uac:/etc/auriga/uac:ro
       - ${AURIGA_DATA_ROOT}/enrollment:/var/auriga
       - ${AURIGA_DATA_ROOT}/ops-runtime:/var/auriga-ops
+      - ${AURIGA_DATA_ROOT}/resource-objects:/var/lib/auriga/resource-objects
       - ${AURIGA_DATA_ROOT}/desktop:/var/lib/auriga/desktop
       - ${AURIGA_DATA_ROOT}/config/desktop:/etc/auriga/desktop:ro
     networks: [internal, publish, observability]

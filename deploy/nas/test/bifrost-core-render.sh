@@ -43,6 +43,9 @@ info() { :; }
 die() { echo "$*" >&2; exit 1; }
 stat() {
  case "$3" in
+  */resource-objects)
+    if [ "$2" = '%u:%g' ]; then printf '10001:10001\n'
+    else /usr/bin/stat "$@"; fi ;;
   */panel) printf '10001:10001:755\n' ;;
   */collab-tokens) printf '10001:65534:750\n' ;;
   *) printf '0:0:755\n' ;;
@@ -88,6 +91,9 @@ grep -q '^AURIGA_OPS_RUNTIME_ENABLED=true$' "$temp/data/config/platform.env"
 grep -q "^AURIGA_OPS_TENANT_ID=$AURIGA_OPS_TENANT_ID$" "$temp/data/config/platform.env"
 [ "$(/usr/bin/stat -c '%a' "$temp/data/ops-runtime")" = 700 ]
 grep -q "^10001:10001 $temp/data/ops-runtime$" "$temp/chown.log"
+[ "$(/usr/bin/stat -c '%a' "$temp/data/resource-objects")" = 700 ]
+grep -q "^10001:10001 $temp/data/resource-objects$" "$temp/chown.log"
+printf 'retained\n' >"$temp/data/resource-objects/fixture"
 [ "$(/usr/bin/stat -c '%a' "$temp/data/config/bifrost-audit.env")" = 600 ]
 grep -q "^10003:10003 $temp/data/config/bifrost-audit.env$" "$temp/chown.log"
 # Upgrade rendering creates isolated credentials and preserves them on rerender.
@@ -110,6 +116,8 @@ done
 printf 'PASS audit_upgrade_credentials_are_created_and_preserved\n'
 cmp "$temp/data/config/materials/edge.config.json" "$temp/data/config/bifrost/edge.config.json"
 [ ! -e "$temp/data/config/collab-runtime/edge/edge.config.json" ]
+grep -qx retained "$temp/data/resource-objects/fixture"
+[ "$(grep -c "^10001:10001 $temp/data/resource-objects$" "$temp/chown.log")" -eq 1 ]
 printf 'PASS bifrost_core_render_without_message_projection\n'
 cp "$temp/data/secrets/ops_notification_key" "$temp/ops-key.saved"
 sh "$temp/scripts/render-collab.sh"
