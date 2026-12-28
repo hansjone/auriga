@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import tarfile
@@ -82,6 +83,45 @@ class PostgresArchiveTest(unittest.TestCase):
                 worker.tick(directory, settings)
                 self.assertEqual(1, len(worker.read(directory)['backups']))
                 self.assertTrue(worker.cancel_dump(settings, result['id']))
+                # Exercise the public check tool in a second, freshly initialized cluster.
+                run(['exec', '-T', 'postgres', 'createdb', '-U', 'postgres', 'auriga'])
+                def sql(db, statement):
+                    run(['exec', '-T', 'postgres', 'psql', '-X', '-v', 'ON_ERROR_STOP=1',
+                         '-U', 'postgres', '-d', db, '-c', statement])
+                sql('auriga', 'CREATE SCHEMA org; CREATE TABLE org.tenant(id int); '
+                              'INSERT INTO org.tenant VALUES (1); '
+                              'ALTER TABLE org.tenant OWNER TO ops_fixture_role; '
+                              'CREATE TABLE org.flyway_schema_history(success boolean); '
+                              'INSERT INTO org.flyway_schema_history VALUES (true)')
+                sql('bifrost', 'CREATE SCHEMA ai; CREATE TABLE ai.schema_migration(name text); '
+                               "INSERT INTO ai.schema_migration VALUES ('fixture')")
+                source = {**settings, 'databases': ['auriga', 'bifrost']}
+                check = ROOT / 'deploy/nas/scripts/ops-restore-check.py'
+                pinned = subprocess.check_output(
+                    ['docker', 'image', 'inspect', '--format', '{{.Id}}',
+                     os.environ['AURIGA_OPS_TEST_POSTGRES_IMAGE']], text=True, timeout=30).strip()
+                def verify():
+                    key = str(uuid.uuid4())
+                    receipt = worker.backup(directory, source, key)
+                    self.assertEqual('succeeded', receipt['status'])
+                    return subprocess.run(
+                        [sys.executable, '-I', '-B', str(check), str(directory / 'backups' / (key + '.tar')),
+                         '--sha256', receipt['sha256'], '--image', pinned],
+                        capture_output=True, timeout=120)
+                verified = verify()
+                self.assertEqual(0, verified.returncode, verified.stderr)
+                summary = json.loads(verified.stdout)
+                self.assertTrue(summary['restored'])
+                self.assertEqual(2, summary['result']['auriga']['owners'])
+                self.assertEqual({'org.tenant': 1, 'org.flyway_schema_history': 1},
+                                 summary['result']['auriga']['rows'])
+                self.assertEqual(1, summary['result']['bifrost']['rows']['ai.schema_migration'])
+                sql('auriga', 'INSERT INTO org.flyway_schema_history VALUES (false)')
+                rejected = verify()
+                self.assertNotEqual(0, rejected.returncode)
+                self.assertIn(b'restore_failed_auriga', rejected.stderr)
+                self.assertEqual(b'', rejected.stdout)
+                sql('auriga', 'SELECT * FROM org.tenant')
                 # A cluster initialized before bifrost was added must still back up
                 # its primary database and roles, with explicit missing coverage.
                 run(['exec', '-T', 'postgres', 'dropdb', '-U', 'postgres', 'bifrost'])
