@@ -1991,6 +1991,13 @@ onBeforeUnmount(() => {
           class="resource-decision-form"
           @submit.prevent="confirmDecisionDialog"
         >
+          <p
+            v-if="decisionDialog === 'reject'"
+            class="resource-attr"
+            data-testid="author-rejection-notice"
+          >
+            {{ t('rejectionSharedWithAuthor') }}
+          </p>
           <label>
             {{ t('reason') }}
             <input

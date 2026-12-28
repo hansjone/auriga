@@ -3770,6 +3770,8 @@ export interface components {
     } & (unknown & unknown & unknown);
     /** @description Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable. */
     ShellAuthopenapi_resource_yaml_components_schemas_UnifiedVersion: {
+      /** @description Only on a single rejected version fetched by its original author in the admin console. Contains the current review rejection reason, never reviewer details or earlier reviews. */
+      readonly authorRejectionReason?: string;
       /** @description Set once file cleanup has been accepted. The signed release metadata remains available for audit, but downloads are disabled. */
       readonly filesRetired?: boolean;
       /**

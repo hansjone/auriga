@@ -91,6 +91,28 @@ const pack = shallowRef<CatalogPackage>();
 const versions = shallowRef<CatalogVersion[]>([]);
 const selected = shallowRef<CatalogVersion>();
 const review = shallowRef<CatalogReview>();
+const authorFeedback = shallowRef<{
+  version: CatalogVersion;
+  reason: string;
+}>();
+function ownsRejectedVersion(v?: CatalogVersion): v is CatalogVersion {
+  return (
+    !!v &&
+    v.state === 'rejected' &&
+    !!v.reviewId &&
+    !!v.authorId &&
+    v.authorId === member.value?.member.id &&
+    v.packageId === props.packageId &&
+    v.packageId === pack.value?.id &&
+    v.kind === props.kind
+  );
+}
+const rejectionText = computed(() => {
+  const v = selected.value;
+  if (!ownsRejectedVersion(v)) return '';
+  if (authorFeedback.value?.version !== v) return t('readingRejection');
+  return authorFeedback.value.reason || t('rejectionUnavailable');
+});
 const files = shallowRef<PreviewFile[]>([]);
 const previous = shallowRef<PreviewFile[]>([]);
 const previousVersion = shallowRef<CatalogVersion>();
@@ -342,21 +364,67 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
   total.value = undefined;
   versionsLoading.value = true;
   try {
-    const page = await api.versions(props.packageId, target, pageSize.value);
+    const queryVersion =
+      typeof route.query.version === 'string' ? route.query.version : '';
+    const packageId = props.packageId;
+    const size = pageSize.value;
+    let page = await api.versions(packageId, target, size);
     if (!alive || e !== versionEpoch) return;
+    let trail = history.value.slice();
+    if (direction === 'next') trail.push(cursor.value);
+    if (direction === 'previous') trail.pop();
+    if (target && !page.items.length) {
+      // The last item on a later page may have been removed elsewhere.
+      page = await api.versions(packageId, undefined, size);
+      if (!alive || e !== versionEpoch) return;
+      target = undefined;
+      trail = [];
+    }
+    if (!direction && !target && queryVersion && !selected.value) {
+      // A catalog link names the latest version, while the server pages oldest first.
+      // Use only server cursors. Commit the trail atomically once the link is resolved.
+      let candidate = page;
+      const visited = new Set<string>();
+      const path: (string | undefined)[] = [];
+      let position: string | undefined;
+      let seen = 0;
+      while (candidate.items.length) {
+        if (
+          candidate.items.some(
+            (v) => v.kind === props.kind && v.id === queryVersion,
+          )
+        ) {
+          page = candidate;
+          target = position;
+          trail = path;
+          break;
+        }
+        const after = candidate.nextCursor;
+        seen += candidate.items.length;
+        if (
+          !after ||
+          visited.has(after) ||
+          (page.total !== undefined && seen >= page.total)
+        )
+          break;
+        visited.add(after);
+        path.push(position);
+        position = after;
+        candidate = await api.versions(packageId, after, size);
+        if (!alive || e !== versionEpoch) return;
+      }
+    }
     versions.value = page.items.filter((v) => v.kind === props.kind);
     total.value = page.total;
     next.value = page.nextCursor;
-    if (direction === 'next') history.value.push(cursor.value);
-    if (direction === 'previous') history.value.pop();
+    history.value = trail;
     cursor.value = target;
-    const queryVersion =
-      typeof route.query.version === 'string' ? route.query.version : '';
     const match =
       versions.value.find((v) => v.id === queryVersion) ??
       versions.value.find((v) => v.id === selected.value?.id) ??
       versions.value[0];
     if (match) await selectVersion(match, false);
+    else clearVersionSelection();
   } catch (err) {
     if (alive && e === versionEpoch) error.value = failure(err);
   } finally {
@@ -365,21 +433,36 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
 }
 
 let selectionEpoch = 0;
-async function selectVersion(v: CatalogVersion, syncQuery = true) {
-  const choice = ++selectionEpoch;
-  if (pendingSubmit.value && pendingSubmit.value.versionId !== v.id) {
-    clearSubmitIntent();
-    submitOpen.value = false;
-  }
-  selected.value = v;
-  compareTargetId.value = v.id;
+function clearVersionSelection() {
+  ++selectionEpoch;
+  ++previewEpoch;
+  selected.value = undefined;
+  authorFeedback.value = undefined;
+  review.value = undefined;
   files.value = [];
   previous.value = [];
   previousVersion.value = undefined;
+  previewLoading.value = false;
   previewError.value = '';
   fileState.value = 'idle';
   selectedFilePath.value = '';
-  review.value = undefined;
+  compareOpen.value = false;
+  compareError.value = '';
+  compareBaseId.value = '';
+  compareTargetId.value = '';
+  versionAction.value = null;
+  actionVersion.value = undefined;
+  pendingLifecycle.value = undefined;
+  clearSubmitIntent();
+  submitOpen.value = false;
+  submitReason.value = '';
+}
+
+async function selectVersion(v: CatalogVersion, syncQuery = true) {
+  clearVersionSelection();
+  const choice = selectionEpoch;
+  selected.value = v;
+  compareTargetId.value = v.id;
   if (syncQuery) {
     await router.replace({
       path: route.path,
@@ -387,6 +470,35 @@ async function selectVersion(v: CatalogVersion, syncQuery = true) {
     });
   }
   if (!alive || choice !== selectionEpoch || selected.value !== v) return;
+  if (ownsRejectedVersion(v)) {
+    let reason = '';
+    try {
+      const { data } = await api.version(v.packageId, v.id);
+      if (
+        data.id === v.id &&
+        data.packageId === v.packageId &&
+        data.kind === v.kind &&
+        data.authorId === v.authorId &&
+        data.state === 'rejected' &&
+        data.reviewId === v.reviewId &&
+        data.revision === v.revision &&
+        data.digest === v.digest &&
+        typeof data.authorRejectionReason === 'string'
+      ) {
+        reason = data.authorRejectionReason.trim();
+      }
+    } catch {
+      // The submitted files remain available even if feedback cannot be refreshed.
+    }
+    if (
+      !alive ||
+      choice !== selectionEpoch ||
+      selected.value !== v ||
+      !ownsRejectedVersion(v)
+    )
+      return;
+    authorFeedback.value = { version: v, reason };
+  }
   if (v.reviewId && can('resource.versions.review')) {
     try {
       const result = await api.review(v.reviewId);
@@ -639,9 +751,8 @@ function packageRemoved() {
   deletePkgOpen.value = false;
   ++loadEpoch;
   ++versionEpoch;
-  ++previewEpoch;
   pack.value = undefined;
-  selected.value = undefined;
+  clearVersionSelection();
   void navigatePage(router.replace(catalogPath.value));
 }
 
@@ -1001,11 +1112,9 @@ watch(
   async () => {
     removed.value = false;
     deletePkgOpen.value = false;
-    clearSubmitIntent();
-    submitOpen.value = false;
-    submitReason.value = '';
+    ++versionEpoch;
+    clearVersionSelection();
     notice.value = '';
-    selected.value = undefined;
     versions.value = [];
     history.value = [];
     cursor.value = undefined;
@@ -1311,6 +1420,14 @@ onBeforeUnmount(() => {
       />
 
       <section v-show="tab === 'overview'" class="resource-detail-panel">
+        <section
+          v-if="rejectionText"
+          class="resource-content-block"
+          data-testid="author-rejection"
+        >
+          <h3>{{ t('currentRejection') }}</h3>
+          <p class="rejection-text">{{ rejectionText }}</p>
+        </section>
         <section class="resource-content-block">
           <h3>{{ t('basicInfo') }}</h3>
           <dl
@@ -1795,6 +1912,10 @@ onBeforeUnmount(() => {
         <strong v-if="selected"
           >{{ selected.manifest.name }} · v{{ selected.version }}</strong
         >
+        <div v-if="rejectionText" data-testid="resubmit-rejection">
+          <strong>{{ t('currentRejection') }}</strong>
+          <p class="rejection-text">{{ rejectionText }}</p>
+        </div>
         <p v-if="selected?.state === 'rejected'" class="resource-attr">
           {{ t('resubmitHint') }}
         </p>
@@ -2185,6 +2306,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.rejection-text {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .resource-detail-page :deep(pre) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

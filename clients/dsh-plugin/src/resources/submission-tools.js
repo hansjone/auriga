@@ -1203,7 +1203,8 @@ export function installSubmissionTools(
                     decision: {
                       type: 'string',
                       enum: ['approve', 'reject'],
-                      description: 'decide_review 必填：approve 或 reject。',
+                      description:
+                        'decide_review 需要 approve 或 reject。驳回理由会向该版本原作者展示，请勿填写内部信息。',
                     },
                     role: {
                       type: 'string',
@@ -1235,7 +1236,7 @@ export function installSubmissionTools(
                       ...str,
                       maxLength: maxReviewReason,
                       description:
-                        'decide_review/publish/deprecate/withdraw/archive 必填：操作理由。',
+                        'decide_review、publish、deprecate、withdraw、archive 均需填写操作理由。驳回理由会向该版本原作者展示，请勿填写内部信息。The original version author can read the rejection reason. Omit internal details.',
                     },
                     mode: {
                       type: 'string',

@@ -867,8 +867,8 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
                   scope === 'group' && canReadTarget && !targetDenied && allowed
                 "
                 :model-value="pickedGroups"
-                @selected-path="selectedGroup = $event"
                 :disabled="locked || loading"
+                @selected-path="selectedGroup = $event"
                 @update:model-value="
                   pickedGroups = $event;
                   manualTarget = '';

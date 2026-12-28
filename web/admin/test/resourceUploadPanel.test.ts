@@ -330,6 +330,32 @@ it('checks visibility when a new upload resolves to a package with the same name
   expect(api.create).not.toHaveBeenCalled();
   expect(api.upload).not.toHaveBeenCalled();
 });
+it('normalizes manually entered group IDs before comparing the server scope', async () => {
+  const w = setup();
+  const id = 'ABCDEF01-1234-4678-9ABC-DEF123456789';
+  const group = {
+    ...pack,
+    visibility: 'groups' as const,
+    groupIds: [id.toLowerCase()],
+  };
+  vi.mocked(api.create).mockResolvedValue(group);
+  vi.mocked(api.get).mockResolvedValue({ data: group, etag: '"3"' });
+  await select(w);
+  const selector = w
+    .findAll('select')
+    .find((x) => x.find('option[value=groups]').exists())!;
+  await selector.setValue('groups');
+  const label = w.findAll('label').find((x) => x.text().includes('组 ID'))!;
+  await label.get('input').setValue(id);
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="upload-draft"]').trigger('click');
+  await flushPromises();
+  expect(api.create).toHaveBeenCalledWith(
+    expect.objectContaining({ groupIds: [id.toLowerCase()] }),
+    expect.any(String),
+  );
+  expect(api.upload).toHaveBeenCalledOnce();
+});
 it('matches a package beyond the first page and saves only a draft', async () => {
   const w = setup();
   vi.mocked(api.packages)
