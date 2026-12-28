@@ -248,4 +248,24 @@ test('localVault.close(true) waits for in-flight tool calls and flushes schedule
   } finally {
     spy.mock.restore()
   }
+
+  // FM-01-R2: if wiki.close() rejects during an active tool call, localVault.close(true) settles and surfaces the error instead of hanging.
+  const failingRuntime = localVault({ dir, home, env: {}, git: false, push: false })
+  let releaseFail!: () => void
+  let origClose!: () => Promise<void>
+  const failStarted = new Promise<void>(resolve => {
+    void failingRuntime.use(async ({ wiki: activeWiki }) => {
+      origClose = activeWiki.close.bind(activeWiki)
+      activeWiki.close = async () => {
+        await origClose()
+        throw new Error('simulated close failure')
+      }
+      resolve()
+      await new Promise<void>(r => { releaseFail = r })
+    })
+  })
+  await failStarted
+  const failingClose = failingRuntime.close(true)
+  releaseFail()
+  await assert.rejects(failingClose, /simulated close failure/)
 })

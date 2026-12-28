@@ -114,4 +114,13 @@ test('access log rotation strictly enforces the 1 MiB byte cap even with large e
   assert.ok(info.size <= 1024 * 1024, `expected <= 1 MiB, got ${info.size}`)
   const recent = await store.accessLog(5)
   assert.equal(recent[0].purpose, 'final-rotation-check')
+
+  // L-01-R2: an oversized multibyte single entry is bounded and keeps the log strictly <= 1 MiB.
+  const hugeMultibyte = '密'.repeat(400_000) // ~1.2 MiB in UTF-8
+  await store.get('big-log', { agent: 'test', purpose: hugeMultibyte })
+  const afterHuge = await stat(store.logFile)
+  assert.ok(afterHuge.size <= 1024 * 1024, `expected <= 1 MiB after huge multibyte entry, got ${afterHuge.size}`)
+  const latest = (await store.accessLog(1))[0]
+  assert.ok(latest.purpose.endsWith('…'))
+  assert.ok(Buffer.byteLength(latest.purpose, 'utf8') <= 4096)
 })

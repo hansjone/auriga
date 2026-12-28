@@ -82,6 +82,21 @@ export async function openSecretStore(opts: VaultLocationOptions & SecretStoreOp
   }
   return store
 }
+function clipUtf8(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value
+  const ellipsis = '…'
+  const limit = Math.max(0, maxBytes - Buffer.byteLength(ellipsis, 'utf8'))
+  let out = ''
+  let bytes = 0
+  for (const ch of value) {
+    const size = Buffer.byteLength(ch, 'utf8')
+    if (bytes + size > limit) break
+    out += ch
+    bytes += size
+  }
+  return out + ellipsis
+}
+
 function meta(entry: Entry): SecretMeta {
   return { name: entry.name, scope: entry.scope, created: entry.created, updated: entry.updated, updated_by: entry.updated_by }
 }
@@ -152,7 +167,13 @@ export class SecretStore {
   private async audit(agent: string, action: SecretAccess['action'], name: string, purpose: string) {
     const maxBytes = 1024 * 1024
     const maxEntries = 2000
-    const entry: SecretAccess = { at: new Date().toISOString(), agent, action, name, purpose }
+    const entry: SecretAccess = {
+      at: new Date().toISOString(),
+      agent: clipUtf8(agent, 256),
+      action,
+      name,
+      purpose: clipUtf8(purpose, 4096),
+    }
     const line = JSON.stringify(entry) + '\n'
     const size = await stat(this.logFile).then(s => s.size, () => 0)
     if (size + Buffer.byteLength(line, 'utf8') > maxBytes) {

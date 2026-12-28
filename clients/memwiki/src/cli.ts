@@ -386,7 +386,7 @@ async function main() {
       const runtime = localVault(flags, values['secrets-file'] as string | undefined)
       // Startup initializes a fresh Vault. An inaccessible custom directory can be repaired in settings.
       await runtime.use(async () => {}).catch(() => {})
-      const stop = () => { void runtime.close(true).then(() => process.exit(0)) }
+      const stop = () => { void runtime.close(true).catch(() => {}).finally(() => process.exit(0)) }
       process.once('SIGINT', stop)
       process.once('SIGTERM', stop)
       process.stdin.once('end', stop)
