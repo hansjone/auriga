@@ -3471,6 +3471,34 @@ it('shows a pending skill as awaiting refresh in All after viewing Plugins', asy
   expect(w.get('.resource-card-action').element.disabled).toBe(true);
 });
 
+it('shows one transition while a portal skill awaits native confirmation', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'pending_restart';
+  f.row.resource.enabled = true;
+  f.row.resource.desiredState = 'ENABLED';
+  const w = await render('skill', f.fetch, {
+    catalogSession: {
+      ownerId: desktopOwner.ownerId,
+      generation: 'b'.repeat(64),
+      portal: true,
+    },
+  });
+  expect(w.get('.resource-card-action').text()).toBe(
+    'Awaiting host confirmation',
+  );
+  expect(w.get('.resource-card-action').element.disabled).toBe(true);
+  await click(w, 'My resources');
+  await click(w, 'Skills');
+  const actions = w
+    .findAll('.resource-card-actions button')
+    .map((b) => b.text());
+  expect(actions).toContain('Disable');
+  expect(actions).toContain('Remove');
+  expect(actions).not.toContain('Enable');
+  expect(w.text()).toContain('Awaiting host confirmation');
+  expect(f.requests.some((r) => r.path === 'catalog/actions')).toBe(false);
+});
+
 it('offers an optional persistent chat reload after a portal skill install', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   const w = await render(

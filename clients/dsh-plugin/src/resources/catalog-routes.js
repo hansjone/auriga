@@ -138,10 +138,10 @@ function requestSkillRestart(request) {
 
 /** Native admission has already bound the request to this DSH owner.
  * Local routes never forward browser cookies, tokens, client IDs or filesystem roots.
- * @param {{current:()=>any,ctx?:any,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
+ * @param {{current:()=>any,ctx?:any,portal?:boolean,fetchImpl?:typeof fetch,service?:(runtime:any)=>any}} options */
 export function catalogRoutes(options) {
   const services = new WeakMap();
-  const host = catalogHost(options.ctx);
+  const host = catalogHost(options.ctx, options.portal);
   const pluginHost = resourceHost(options.ctx);
   let inventoryRevision = 1;
   let inventoryScan = 0;

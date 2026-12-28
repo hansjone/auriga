@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { catalogHost } from '../../src/resources/catalog-host.js';
+import { createResourceHandler } from '../../src/resources/channel.js';
 
 function createStrictCordisContext() {
   /** @type {Map<string, Array<(scoped: any) => void>>} */
@@ -81,6 +82,81 @@ test('catalogHost binds Cordis skills via inject and tracks load/dispose lifecyc
     { provider: 'unknown' },
   ]);
   await assert.rejects(() => host.list(), { code: 'resource.apply_failed' });
+});
+
+test('only a portal can signal directory swaps, without creating an alternate skill source', async () => {
+  const ctx = createStrictCordisContext();
+  const host = catalogHost(ctx, true);
+  const desktop = catalogHost(ctx);
+  let provider;
+  let count = 0;
+  const attach = (step) =>
+    ctx.emitService('skills', {
+      async list() {
+        return [];
+      },
+      registerProvider(factory) {
+        provider = factory({ invalidate: () => (count += step) });
+      },
+    });
+  assert.equal(host.directoryChanged(), false);
+  const first = attach(1);
+  assert.deepEqual(await provider.list(), []);
+  assert.equal(await provider.get(), undefined);
+  assert.equal(desktop.directoryChanged(), false);
+  assert.equal(host.directoryChanged(), true);
+  assert.equal(count, 1);
+  const second = attach(10);
+  first();
+  assert.equal(host.directoryChanged(), true);
+  second();
+  assert.equal(host.directoryChanged(), false);
+  assert.equal(count, 11);
+});
+
+test('only the portal resource channel registers a change signal, without probing login', () => {
+  for (const desktopSubmission of [true, undefined, false]) {
+    const ctx = createStrictCordisContext();
+    let registrations = 0;
+    createResourceHandler({
+      auth: { requestRejection: () => 401 },
+      current() {
+        assert.fail('runtime lookup before a request');
+      },
+      ctx,
+      desktopSubmission,
+    });
+    ctx.emitService('skills', {
+      registerProvider(factory) {
+        registrations++;
+        factory({ invalidate() {} });
+      },
+    });
+    assert.equal(registrations, desktopSubmission === false ? 1 : 0);
+  }
+});
+
+test('an unavailable change signal leaves native discovery intact', async () => {
+  const ctx = createStrictCordisContext();
+  const host = catalogHost(ctx, true);
+  const unavailable = () => {
+    throw new Error('provider unavailable');
+  };
+  for (const registerProvider of [
+    undefined,
+    unavailable,
+    (create) => create({ invalidate: unavailable }),
+  ]) {
+    const dispose = ctx.emitService('skills', {
+      registerProvider,
+      async list() {
+        return [{ name: 'existing', provider: 'filesystem' }];
+      },
+    });
+    assert.equal(host.directoryChanged(), false);
+    assert.equal((await host.list()).skills[0].name, 'existing');
+    dispose();
+  }
 });
 
 test('catalogHost observes skills with the Desktop launcher outside the app module tree', async () => {

@@ -126,7 +126,7 @@ function member(t) {
       key: action + '-' + f.packageId,
     });
   const api = () => catalogApi({ ...a, fetchImpl });
-  return { a, b, state, pathOf, start, apply, api };
+  return { a, b, state, pathOf, start, apply, api, host };
 }
 test('a portal skill must be discovered under this exact member root before reporting applied', async (t) => {
   const { a, state, pathOf, start, apply } = member(t);
@@ -146,6 +146,50 @@ test('a portal skill must be discovered under this exact member root before repo
   assert.equal((await afterRestart.list()).items[0].state, 'applied');
   assert.equal(a.getRow().report.state, 'applied');
 });
+test('portal swaps invalidate discovery before reporting install, removal and reinstall, not on reads', async (t) => {
+  const { a, apply, start, host, pathOf } = member(t);
+  const original = host.list;
+  let cache = await original();
+  let invalidations = 0;
+  host.list = async () => (cache ??= await original());
+  host.directoryChanged = () => {
+    invalidations++;
+    cache = undefined;
+    return true;
+  };
+  const service = start();
+  for (const action of ['install', 'remove', 'install', 'disable', 'enable']) {
+    const before = invalidations;
+    const result = await apply(service, a, action);
+    const expected =
+      action === 'remove'
+        ? 'removed'
+        : action === 'disable'
+          ? 'disabled'
+          : 'applied';
+    assert.equal(result.installation.state, expected, action);
+    assert.equal(a.getRow().report.state, expected);
+    assert.equal(existsSync(pathOf(a)), expected === 'applied');
+    assert.equal(
+      (await host.list()).skills.length,
+      expected === 'applied' ? 1 : 0,
+    );
+    assert.equal(invalidations, before + 1);
+    await service.list({ reconcile: false });
+    await service.list();
+    assert.equal(invalidations, before + 1);
+  }
+});
+
+test('a change signal cannot attest an unknown or different source', async (t) => {
+  const { a, apply, host, start, state } = member(t);
+  state.wrongRoot = true;
+  host.directoryChanged = () => true;
+  const entry = await apply(start(), a);
+  assert.equal(entry.installation.state, 'pending_restart');
+  assert.equal(a.getRow().report.state, 'pending_restart');
+});
+
 test('per-package portal revisions survive disable, enable, removal and stale replay', async (t) => {
   const { a, b, pathOf, start, apply } = member(t);
   const s = start();

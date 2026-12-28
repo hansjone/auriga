@@ -236,6 +236,8 @@ export function catalogService(options) {
     if (!options.roots) cachedTrust = { value, expires: now() + 60000 };
     return value;
   }
+  /** @type {number | undefined} */
+  let notifiedRevision;
   async function finish() {
     if (!desktop) return;
     api.check();
@@ -248,10 +250,22 @@ export function catalogService(options) {
       }
     };
     // One synchronous coordination scope; never retain the host lock across I/O awaits.
-    if (desktop.coordinate) desktop.coordinate(who, currentIdentity);
+    let ledger;
+    if (desktop.coordinate) ledger = desktop.coordinate(who, currentIdentity);
     else {
       desktop.switchIdentity(who);
-      desktop.finish(who, currentIdentity);
+      ledger = desktop.finish(who, currentIdentity);
+    }
+    // Notify after releasing the host lock, before syncReports reads the public
+    // catalog. A revision change is a reason to re-scan, never proof of discovery.
+    if (
+      portal &&
+      ledger?.revision !== undefined &&
+      ledger.revision !== notifiedRevision &&
+      options.host.directoryChanged?.()
+    ) {
+      notifiedRevision = ledger.revision;
+      options.invalidateInventory?.();
     }
   }
   /** Reconcile desktop receipts; read-only listings can project a committed skill install.

@@ -21,20 +21,53 @@ function resolveScopeModule() {
   return createRequire(import.meta.url).resolve('@deepseek-ai/dsh-scope');
 }
 
+// A directory rename can leave a filesystem watcher watching the retired
+// directory. Use the public provider lifecycle to invalidate the host views.
+// Only the existing filesystem provider can supply the selected skill.
+function directorySignal(/** @type {any} */ skills) {
+  if (typeof skills?.registerProvider !== 'function') return;
+  /** @type {(() => void) | undefined} */
+  let invalidate;
+  try {
+    skills.registerProvider((/** @type {any} */ control) => {
+      invalidate = () => control.invalidate();
+      return {
+        name: 'auriga-catalog-changes',
+        async list() {
+          return [];
+        },
+        async get() {
+          return undefined;
+        },
+      };
+    });
+    return invalidate;
+  } catch {
+    // Discovery is still available on older hosts or if the name is taken.
+    return undefined;
+  }
+}
+
 /** Explicit new-session observation uses public DSH services and scopeOf export.
  * A missing capability cannot be turned into a successful installation report.
- * @param {any} ctx */
-export function catalogHost(ctx) {
+ * @param {any} ctx
+ * @param {boolean} [portal] */
+export function catalogHost(ctx, portal = false) {
   /** @type {any} */
   let skillsCtx = null;
+  /** @type {(() => void) | undefined} */
+  let invalidate;
   /** @type {any} */
   let sessionCtx = null;
   const usesCordisInject = typeof ctx?.inject === 'function';
   if (usesCordisInject) {
     ctx.inject(['skills'], (/** @type {any} */ scoped) => {
       skillsCtx = scoped;
+      if (portal) invalidate = directorySignal(scoped.skills);
       scoped.effect?.(() => () => {
-        if (skillsCtx === scoped) skillsCtx = null;
+        if (skillsCtx !== scoped) return;
+        skillsCtx = null;
+        invalidate = undefined;
       });
     });
     ctx.inject(['sessionController'], (/** @type {any} */ scoped) => {
@@ -48,6 +81,16 @@ export function catalogHost(ctx) {
   const getSessionController = () =>
     usesCordisInject ? sessionCtx?.sessionController : ctx?.sessionController;
   return {
+    directoryChanged() {
+      if (!invalidate) return false;
+      try {
+        invalidate();
+        return true;
+      } catch {
+        // A failed notification must not turn a committed install into a failed write.
+        return false;
+      }
+    },
     /** Read all globally visible native skills without loading content or creating sessions. */
     async list() {
       const skills = getSkills();
