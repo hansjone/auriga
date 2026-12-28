@@ -479,6 +479,55 @@ describe('runtime backend workflows', () => {
     await flushPromises();
     expect(opsRuntimeApi.trigger).not.toHaveBeenCalled();
   });
+  it.each(['zh-CN', 'en'])(
+    'recovers a queued task by its accepted id after the first status read fails (%s)',
+    async (locale) => {
+      const en = locale === 'en';
+      const task = {
+        id: 'accepted-before-read-failure',
+        status: 'queued',
+        createdAt: new Date().toISOString(),
+      };
+      vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce(task);
+      const w = render(BackupsView, locale);
+      await flushPromises();
+      vi.mocked(opsRuntimeApi.backups)
+        .mockRejectedValueOnce(new Error('status unavailable'))
+        .mockResolvedValueOnce({
+          ...backupStatus,
+          items: [task, ...backupStatus.items],
+        });
+      await w.get('[data-testid=trigger-backup]').trigger('click');
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      const retry = en
+        ? 'Refresh and check the outcome'
+        : '请先刷新核对操作结果';
+      const checking = en ? 'Checking this task' : '正在核对本次任务';
+      expect(w.text()).toContain(retry);
+      expect(w.text()).not.toContain(checking);
+      expect(w.text()).not.toContain(en ? 'missing from the list' : '尚未查到');
+      expect(w.text()).not.toContain(
+        en ? 'Backup status refreshed' : '已重新读取备份状态',
+      );
+      expect(w.find('[data-testid=current-backup]').exists()).toBe(false);
+      expect(w.find('[data-testid=trigger-backup]').exists()).toBe(false);
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(2);
+      await w.get('button').trigger('click');
+      await flushPromises();
+      const current = w.get('[data-testid=current-backup]').text();
+      expect(current).toContain(task.id);
+      expect(current).toContain(en ? 'Queued' : '排队中');
+      expect(current).not.toContain(en ? 'Succeeded' : '成功');
+      expect(w.text()).not.toContain(retry);
+      expect(w.text()).not.toContain(checking);
+      expect(
+        w.get('[data-testid=trigger-backup]').attributes('disabled'),
+      ).toBeDefined();
+      expect(opsRuntimeApi.trigger).toHaveBeenCalledOnce();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(3);
+    },
+  );
   it('blocks changed writes after an unknown trigger result until readback', async () => {
     const w = render(BackupsView);
     await flushPromises();
