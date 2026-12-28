@@ -2172,7 +2172,12 @@ export class DesktopCatalog {
     return pack ? canReadPackage(pack) : !this.#hasAccessDecisions;
   }
 
-  async versionsFor(pack: SkillPackage, signal: AbortSignal, cursor?: string) {
+  async versionsFor(
+    pack: SkillPackage,
+    signal: AbortSignal,
+    cursor?: string,
+    portalMine = false,
+  ) {
     if (this.#lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     if (
@@ -2180,7 +2185,9 @@ export class DesktopCatalog {
       !canReadPackage(this.#currentPackage(pack.id) ?? pack)
     )
       throw new Error('unavailable');
-    const existing = this.versions.get(pack.id);
+    // A fresh installed-package read is independent of the last market page.
+    // Do not accept or repopulate that page’s cache on this path.
+    const existing = portalMine ? undefined : this.versions.get(pack.id);
     const cachedAt = this.#versionCachedAt.get(pack.id);
     const fresh =
       cachedAt === undefined || Date.now() - cachedAt < versionCacheMaxAge;
@@ -2205,7 +2212,7 @@ export class DesktopCatalog {
           'Catalog changed during pagination',
           'AbortError',
         );
-    } else if (current === this.snapshot?.market) {
+    } else if (!portalMine && current === this.snapshot?.market) {
       this.#rememberVersion(pack.id, result);
       if (this.versionFailure?.packageId === pack.id)
         this.versionFailure = undefined;
