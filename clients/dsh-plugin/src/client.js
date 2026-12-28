@@ -169,6 +169,9 @@ window.__ModuleLoader__.load({
       missing: '当前宿主无法提供 Auriga 客户端状态。',
       unsupported: '协议不受支持，请升级插件。',
       verification: '界面清单验证未通过，请检查受信发行配置。',
+      panelReload:
+        '无法确认本页已加载的资源面板与当前发行清单一致。请保存工作后刷新页面。',
+      reloadPage: '刷新页面',
       unavailable: '暂时无法加载，请稍后重试。',
       inbox: '邮件',
       consent: '首联授权',
@@ -572,6 +575,9 @@ window.__ModuleLoader__.load({
       unsupported: 'Unsupported protocol. Upgrade the plugin.',
       verification:
         'UI manifest verification failed. Check the trusted release configuration.',
+      panelReload:
+        'The loaded resources panel could not be matched to the current release. Save your work and reload the page.',
+      reloadPage: 'Reload page',
       unavailable: 'Temporarily unavailable. Try again later.',
       inbox: 'Mail',
       consent: 'First-contact authorization',
@@ -1525,6 +1531,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           'missing',
           'unsupported',
           'verification',
+          'panelReload',
           'unavailable',
         ].includes(reason)
       )
@@ -2636,10 +2643,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           let script;
           if (!pending) {
             const existing = customElements.get(ELEMENT);
+            // An interrupted module can register after its loader was cancelled.
+            // A registered element cannot be replaced in the current document.
+            // Never reuse it without proof of the exact identity.
             if (existing)
               return loadedPanels.get(existing) === identity
                 ? Promise.resolve()
-                : Promise.reject(failure('verification'));
+                : Promise.reject(failure('panelReload'));
             // A fresh URL fragment isolates this attempt in the browser module map.
             // The network resource and its manifest SRI remain unchanged.
             const moduleURL = new URL(boot.entry);
@@ -2789,12 +2799,20 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     : phase.reason,
               ),
             ),
-            phase.status !== 'loading' &&
-              h(
-                'button',
-                { type: 'button', onClick: retry },
-                t(refresh && phase.status === 'ready' ? 'refresh' : 'retry'),
-              ),
+            phase.reason === 'panelReload'
+              ? h(
+                  'button',
+                  { type: 'button', onClick: () => window.location.reload() },
+                  t('reloadPage'),
+                )
+              : phase.status !== 'loading' &&
+                  h(
+                    'button',
+                    { type: 'button', onClick: retry },
+                    t(
+                      refresh && phase.status === 'ready' ? 'refresh' : 'retry',
+                    ),
+                  ),
           );
         // A worker's admitted messaging scope never becomes a desktop account.
         function cloudMessagingSession(state) {

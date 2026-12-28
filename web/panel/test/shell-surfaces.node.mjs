@@ -752,6 +752,52 @@ test('SRI module failure can retry; late element definition and unload clean scr
   }
 });
 
+for (const locale of ['zh-CN', 'en'])
+  test(`a late registration needs an explicit reload and never receives context (${locale})`, async () => {
+    const host = surfaceHost(async () => response(), {
+      defined: false,
+      locale,
+    });
+    try {
+      const main = host.mount('main');
+      const market = await openMarket(main);
+      const script = host.document.querySelector('script');
+      assert.ok(script);
+      host.expire(10_000);
+      await flush();
+      assert.equal(script.isConnected, false);
+      let constructed = 0;
+      host.completeScript(
+        script,
+        class Late extends host.window.HTMLElement {
+          constructor() {
+            super();
+            constructed++;
+          }
+        },
+      );
+      const retry = locale === 'zh-CN' ? '重试' : 'Retry';
+      button(market, retry).click();
+      await flush();
+      assert.equal(constructed, 0);
+      assert.equal(main.root.querySelector('auriga-team-panel'), null);
+      assert.equal(host.document.querySelector('script'), null);
+      assert.equal(host.moduleImports.length, 0);
+      assert.match(
+        market.querySelector('[role="alert"]').textContent,
+        locale === 'zh-CN' ? /保存工作后刷新页面/ : /Save your work and reload/,
+      );
+      assert.deepEqual(host.navigations, []);
+      button(market, locale === 'zh-CN' ? '刷新页面' : 'Reload page').click();
+      assert.deepEqual(host.navigations, ['reload']);
+      main.close();
+      host.dispose();
+      assert.equal(host.counts.timers.size, 0);
+    } finally {
+      host.close();
+    }
+  });
+
 test('unmount cancels an in-flight panel script and does not mount from a late load', async () => {
   const host = surfaceHost(async () => response(), { defined: false });
   try {
@@ -988,7 +1034,9 @@ test('a different package digest cannot reuse an already defined panel construct
     host.reapply();
     const next = host.mount('main');
     const nextMarket = await openMarket(next);
-    assert.match(nextMarket.textContent, /界面清单验证未通过/);
+    assert.match(nextMarket.textContent, /无法确认本页已加载的资源面板/);
+    assert.ok(button(nextMarket, '刷新页面'));
+    assert.deepEqual(host.navigations, []);
     assert.equal(next.root.querySelector('auriga-team-panel'), null);
     next.close();
     host.dispose();

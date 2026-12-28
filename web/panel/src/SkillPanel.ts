@@ -68,10 +68,18 @@ import type {
   SkillInstallation as Installation,
 } from './resources';
 
+type Artwork = Pick<ResourceIconOptions, 'category' | 'icon'>;
 type MyResource = { name: string } & (
   | { source: 'local'; item: LocalResource; row?: Installation }
   | { source: 'platform'; row: Installation }
 );
+function wantsEnabled({ resource }: Installation) {
+  return (
+    (resource.desiredState ?? (resource.enabled ? 'ENABLED' : 'DISABLED')) ===
+    'ENABLED'
+  );
+}
+
 type MarketStatus = 'all' | 'installed' | 'upgradable' | 'failed';
 function validNativeSource(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
@@ -1033,10 +1041,6 @@ export class SkillPanel {
       if (track) track.hidden = isPendingRestart;
       const label = slot.querySelector('span')!;
       if (label.textContent !== text) label.textContent = text;
-      // Plugin pending_restart needs a full DSH relaunch; the desktop updater
-      // restart endpoint only accepts a pending Desktop package, so do not offer
-      // a button that calls the wrong capability.
-      slot.querySelector('.resource-plugin-restart-btn')?.remove();
     }
   }
 
@@ -1199,8 +1203,7 @@ export class SkillPanel {
       Boolean(row.pluginFailure) &&
       row.pluginObservation?.state !== 'installed' &&
       row.resource.identity.versionId === versionId &&
-      (row.resource.desiredState ??
-        (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED'
+      wantsEnabled(row)
     );
   }
   #authenticationRequired() {
@@ -2594,10 +2597,7 @@ export class SkillPanel {
   ): { label: string; help?: true; current?: true } | undefined {
     const observed = this.#pluginObservation(pack, row, version);
     if (row?.state === 'pending_restart') {
-      const enabled =
-        observed?.state === 'installed' ||
-        (row.resource.desiredState ??
-          (row.resource.enabled ? 'ENABLED' : 'DISABLED')) === 'ENABLED';
+      const enabled = observed?.state === 'installed' || wantsEnabled(row);
       return {
         label:
           enabled && !this.mine
@@ -2844,7 +2844,6 @@ export class SkillPanel {
     version: Version | undefined,
     tags: string[],
   ): ResourceIconOptions {
-    type Artwork = Pick<ResourceIconOptions, 'category' | 'icon'>;
     const market = pack.market as Artwork | undefined;
     const manifest = version?.manifest as Artwork | undefined;
     return {
@@ -4470,10 +4469,7 @@ export class SkillPanel {
       if (observation?.state === 'installed')
         return observation.enabled !== false;
     }
-    const desired =
-      entry.row.resource.desiredState ??
-      (entry.row.resource.enabled ? 'ENABLED' : 'DISABLED');
-    return desired === 'ENABLED';
+    return wantsEnabled(entry.row);
   }
 
   #myResourceBadge(entry: MyResource) {
@@ -4498,10 +4494,7 @@ export class SkillPanel {
       if (byId && this.#resourceKind(byId) === this.kind) return byId;
       if (this.kind === 'skill') return;
     }
-    const npmName =
-      entry.source === 'local'
-        ? entry.item.name
-        : this.#resolveMyPluginPackageName(entry);
+    const npmName = this.#myResourcePackageName(entry);
     if (!npmName) return undefined;
     return this.#packages.find((pack) => {
       if (this.#resourceKind(pack) !== this.kind) return false;
@@ -4634,6 +4627,7 @@ export class SkillPanel {
           pack?.market?.version ??
           '—');
     const badge = this.#myResourceBadge(entry);
+    const market = pack?.market as Artwork | undefined;
     const feedback = this.#appendResourceCardContent(
       card,
       title,
@@ -4644,12 +4638,8 @@ export class SkillPanel {
       {
         id: row?.resource.identity.packageId ?? local?.id ?? entry.name,
         tags,
-        category: pack?.market
-          ? (pack.market as { category?: string }).category
-          : undefined,
-        icon: pack?.market
-          ? (pack.market as { icon?: string }).icon
-          : undefined,
+        category: market?.category,
+        icon: market?.icon,
       },
       description,
       tags,
@@ -4668,7 +4658,6 @@ export class SkillPanel {
     entry: MyResource,
     pack?: Package,
   ) {
-    const footer = element('div', undefined, 'resource-card-footer');
     const actions = element('div', undefined, 'resource-card-actions');
     const local = entry.source === 'local' ? entry.item : undefined;
     const row = entry.row;
@@ -4682,28 +4671,25 @@ export class SkillPanel {
       this.desktop
     ) {
       this.#appendPrivateSkillActions(actions, local);
-    } else if (
-      entry.source === 'local' &&
-      this.kind === 'plugin' &&
-      this.context.nativePluginManager
-    ) {
+    } else if (entry.source === 'local' && this.kind === 'plugin') {
       this.#appendMyPluginNativeActions(actions, entry);
     } else if (this.kind === 'skill' && row) {
-      this.#appendMyPlatformSkillActions(actions, row);
+      this.#appendMyPlatformSkillActions(
+        actions,
+        row,
+        this.#myResourceIsEnabled(entry),
+      );
     }
 
     const targetId = pack && installVersionId(pack);
     if (pack && this.kind === 'plugin' && targetId) {
-      const upgrade = this.#pluginUpgrade(
-        pack,
-        row ?? this.#installation(pack.id),
-        targetId,
-      );
+      const installed = row ?? this.#installation(pack.id);
+      const upgrade = this.#pluginUpgrade(pack, installed, targetId);
       if (upgrade) {
         actions.append(
           this.#pluginUpdateButton(
             pack,
-            row ?? this.#installation(pack.id),
+            installed,
             targetId,
             upgrade,
             'primary resource-card-action',
@@ -4712,8 +4698,10 @@ export class SkillPanel {
       }
     }
 
-    if (actions.childNodes.length) footer.append(actions);
-    if (footer.childNodes.length) card.append(footer);
+    if (!actions.childNodes.length) return;
+    const footer = element('div', undefined, 'resource-card-footer');
+    footer.append(actions);
+    card.append(footer);
   }
 
   async #settingsSkillsRequest(body?: Record<string, unknown>) {
@@ -5200,10 +5188,9 @@ export class SkillPanel {
     return box;
   }
 
-  #resolveMyPluginPackageName(entry: MyResource): string | undefined {
+  #myResourcePackageName(entry: MyResource): string | undefined {
     if (entry.source === 'local') return entry.item.name;
     const row = entry.row;
-    if (!row) return undefined;
     if (row.nativeResourceId?.startsWith('plugin:')) {
       return row.nativeResourceId.slice('plugin:'.length);
     }
@@ -5324,46 +5311,42 @@ export class SkillPanel {
     actions.append(uninstallBundle);
   }
 
-  #appendMyPlatformSkillActions(actions: HTMLElement, row: Installation) {
-    const id = row.resource.identity;
-    if (row.localOnly || row.skillUnconfirmed) {
-      const button = this.#button(
-        this.#text('重新安装', 'Reinstall'),
-        () => this.#action(id.packageId, id.versionId, 'install'),
-        this.#actionsBlocked || !this.#sharedAvailable,
-      );
-      button.className = 'secondary resource-card-action';
-      actions.append(button);
-      if (row.localOnly || row.skillUnconfirmed !== 'missing') return;
-    }
-    for (const [action, zh, en] of [
-      ['enable', '启用', 'Enable'],
-      ['disable', '停用', 'Disable'],
-      ['remove', '卸载', 'Remove'],
-    ] as const) {
-      if (row.skillUnconfirmed && action === 'enable') continue;
+  #appendMyPlatformSkillActions(
+    actions: HTMLElement,
+    row: Installation,
+    enabled: boolean,
+  ) {
+    const { packageId, versionId } = row.resource.identity;
+    const add = (
+      action: 'install' | 'enable' | 'disable' | 'remove',
+      zh: string,
+      en: string,
+      disabled = false,
+    ) => {
       const button = this.#button(
         this.#text(zh, en),
-        () => this.#action(id.packageId, id.versionId, action),
-        this.#actionsBlocked ||
-          !this.#sharedAvailable ||
-          (action === 'enable' && !!row.activationRestart) ||
-          this.#pluginInProgress(
-            id.packageId,
-            row,
-            action === 'enable' ? id.versionId : undefined,
-          ) ||
-          (row.resource.installationMode === 'required' &&
-            ['disable', 'remove'].includes(action)),
+        () => this.#action(packageId, versionId, action),
+        disabled || this.#actionsBlocked || !this.#sharedAvailable,
       );
       button.className = 'secondary resource-card-action';
-      if (
-        action === 'enable' &&
-        (row.state === 'disabled' || !row.resource.enabled)
-      )
+      if (action === 'enable' && !enabled)
         button.classList.add('resource-accent');
       actions.append(button);
+    };
+    if (row.localOnly || row.skillUnconfirmed) {
+      add('install', '重新安装', 'Reinstall');
+      if (row.localOnly || row.skillUnconfirmed !== 'missing') return;
     }
+    // Interrupted installs retain their recovery actions until the state is confirmed.
+    const settled =
+      !row.skillUnconfirmed &&
+      !row.activationRestart &&
+      (row.state === 'applied' || row.state === 'disabled');
+    const required = row.resource.installationMode === 'required';
+    if (!row.skillUnconfirmed && (!settled || !enabled))
+      add('enable', '启用', 'Enable', !!row.activationRestart);
+    if (!settled || enabled) add('disable', '停用', 'Disable', required);
+    add('remove', '卸载', 'Remove', required);
   }
 
   render(focusPackageId?: string) {
