@@ -9,7 +9,7 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import signal
 import stat
@@ -33,6 +33,10 @@ DUMPS = {
     'roles': ['pg_dumpall', '--roles-only', '--no-role-passwords', '--no-password',
               '--username', PGUSER],
 }
+
+
+class TickFailure(Exception):
+    """Only fixed stage identifiers may cross the diagnostics boundary."""
 
 
 def check(value):
@@ -84,32 +88,35 @@ class Channel:
 
     def dump(self, identifier, arguments, output, space_ok):
         name, = [k for k, v in DUMPS.items() if arguments == v]
-        self.ask('dump ' + str(uuid.UUID(identifier)) + ' ' + name)
         error = None
-        while True:
-            size, = HEADER.unpack(frame(self.source, HEADER.size))
-            if size < 0:
-                if size == -2:
-                    raise OSError('pg_cancel_failed')
-                if error is not None:
-                    raise error
-                if size == -3:
-                    raise TimeoutError('pg_dump_timeout')
-                raise OSError('pg_dump_failed')
-            if size == 0:
-                if error is not None:
-                    raise error
-                return
-            check(size <= BLOCK and error is None)
-            data = frame(self.source, size)
-            try:
-                if not space_ok():
-                    raise OSError('backup_storage_low')
-                if output.write(data) != len(data):
-                    raise OSError('short_write')
-            except OSError as exc:
-                error = exc
-            send(self.dest, b'stop\n' if error else b'next\n')
+        try:
+            self.ask('dump ' + str(uuid.UUID(identifier)) + ' ' + name)
+            while True:
+                size, = HEADER.unpack(frame(self.source, HEADER.size))
+                if size <= 0:
+                    break
+                check(size <= BLOCK and error is None)
+                data = frame(self.source, size)
+                try:
+                    if not space_ok():
+                        raise OSError('backup_storage_low')
+                    if output.write(data) != len(data):
+                        raise OSError('short_write')
+                except OSError as exc:
+                    error = exc
+                send(self.dest, b'stop\n' if error else b'next\n')
+        except (OSError, ValueError):
+            # No terminal acknowledgement. The next tick must verify cancellation
+            # on the pinned server before another job can run.
+            raise OSError('pg_cancel_failed') from None
+        if size not in (0, -1, -3):
+            raise OSError('pg_cancel_failed')
+        if error is not None:
+            raise error
+        if size == -3:
+            raise TimeoutError('pg_dump_timeout')
+        if size:
+            raise OSError('pg_dump_failed')
 
 
 def archive():
@@ -152,7 +159,7 @@ FORMAT = ('[' + ','.join('{{json (' + x + ')}}' for x in FIELDS)
             '{{json .Destination}},{{json .RW}}],{{end}}{{end}}null]]')
 
 
-def snapshot(project, root, data, env):
+def snapshot(project, data, env):
     ids = query(['ps', '--no-trunc', '-aq', '--filter',
                  'label=com.docker.compose.project=' + project], env).split()
     check(0 < len(ids) <= 256 and all(re.fullmatch('[a-f0-9]{64}', x) for x in ids))
@@ -165,7 +172,10 @@ def snapshot(project, root, data, env):
         check(cid == expected and group == project)
         if (oneoff or '').lower() == 'true':
             continue
-        check(working_dir == str(root))
+        # A partial release switch can leave the database in a previous
+        # release directory. Installation identity is the pair of exact live
+        # mounts in this project, not equality of release working directories.
+        check(isinstance(working_dir, str) and PurePosixPath(working_dir).is_absolute())
         if service in ('postgres', 'platform'):
             source, target = (('data/postgres', '/var/lib/postgresql/data') if service == 'postgres'
                               else ('ops-runtime', '/var/auriga-ops'))
@@ -285,6 +295,13 @@ def deadline(*_):
     raise TimeoutError('tick_timeout')
 
 
+def tool_command(project, tool):
+    # Compose 2.29 NAS builds reject "run --pull". The recipe uses pull_policy:
+    # never, has no build section and only receives a pre-inspected local image ID.
+    return ENGINE + ['compose', '--env-file', '/dev/null', '-p', project + '-archive',
+                     '-f', str(tool), 'run', '--no-deps', '--rm', '-T', 'archive']
+
+
 def once(project, root, data, tenant, image):
     env = engine_env()
     check(data.is_absolute() and data.resolve(strict=True) == data and root.resolve(strict=True) == root)
@@ -303,21 +320,36 @@ def once(project, root, data, tenant, image):
     # Use a separate project with exactly one service. No main stack env or .env.
     params = dict(env, OPS_SCRIPTS=str(scripts), OPS_DIRECTORY=str(directory),
                   OPS_IMAGE_ID=meta.split()[0])
-    cmd = ENGINE + ['compose', '--env-file', '/dev/null', '-p', project + '-archive',
-                    '-f', str(tool), 'run', '--no-deps', '--rm', '--pull', 'never', '-T', 'archive']
-    with subprocess.Popen(cmd, env=params, cwd='/', stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, start_new_session=True) as proc:
+    def observe():
         try:
-            serve(proc.stdout, proc.stdin, tenant, lambda: snapshot(project, root, data, env), env)
+            return snapshot(project, data, env)
+        except Exception:
+            raise TickFailure('inventory') from None
+
+    with subprocess.Popen(tool_command(project, tool), env=params, cwd='/', stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True) as proc:
+        try:
+            serve(proc.stdout, proc.stdin, tenant, observe, env)
             proc.stdin.close()
-            check(proc.wait(timeout=60) == 0)
+            if proc.wait(timeout=60):
+                raise TickFailure('archive_exit')
+        except TickFailure:
+            raise
+        except Exception:
+            raise TickFailure('archive_exchange') from None
         finally:
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
 
 
-def lease():
-    fd = os.open(SCRIPTS.parent / '.ops-minute.lock',
+def lease(data):
+    # Keep release checksums untouched. Share one lease across release switches.
+    parent = data.parent
+    check(data.is_absolute() and data.resolve(strict=True) == data and data.is_dir())
+    directory = parent.stat()
+    check(directory.st_uid in (0, os.getuid()) and not directory.st_mode & 0o022)
+    name = '.auriga-ops-' + hashlib.sha256(os.fsencode(data)).hexdigest()[:24] + '.lock'
+    fd = os.open(parent / name,
                  os.O_RDWR | os.O_NOFOLLOW | os.O_CREAT | os.O_NONBLOCK, 0o600)
     info = os.fstat(fd)
     check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
@@ -344,7 +376,8 @@ def loop(fd, data):
 
 def scheduler(command):
     import fcntl
-    fd = lease()
+    data = os.environ['AURIGA_DATA_ROOT']
+    fd = lease(Path(data))
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -359,7 +392,6 @@ def scheduler(command):
             print('stopped')
             return
         os.pwrite(fd, b'1-', 0)
-        data = os.environ['AURIGA_DATA_ROOT']
         subprocess.Popen([sys.executable, '-I', '-S', '-B', str(SCRIPTS / 'ops-isolated.py'),
                           'loop', str(fd)], pass_fds=(fd,), start_new_session=True, cwd='/',
                          env=dict(engine_env(), AURIGA_DATA_ROOT=data), stdin=subprocess.DEVNULL,
@@ -392,6 +424,9 @@ def main():
 if __name__ == '__main__':
     try:
         main()
+    except TickFailure as exc:
+        print('ops_isolated_failed_' + str(exc), file=sys.stderr)
+        raise SystemExit(1)
     except Exception:
         print('ops_isolated_failed', file=sys.stderr)
         raise SystemExit(1)

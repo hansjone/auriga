@@ -30,11 +30,35 @@ class IsolatedChannelTest(unittest.TestCase):
         data = b'PGDMPdata'
         raw = ops.HEADER.pack(len(data)) + data
         for payload in (b'', raw[:-1], raw, raw + ops.HEADER.pack(-1), raw + ops.HEADER.pack(-2)):
-            with self.assertRaises(OSError):
+            reason = 'pg_dump_failed' if payload == raw + ops.HEADER.pack(-1) else 'pg_cancel_failed'
+            with self.assertRaisesRegex(OSError, reason):
                 self.channel(payload).dump(ID, ops.DUMPS['auriga'], io.BytesIO(), lambda: True)
         dst = io.BytesIO()
         self.channel(raw + ops.HEADER.pack(0)).dump(ID, ops.DUMPS['auriga'], dst, lambda: True)
         self.assertEqual(data, dst.getvalue())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Requires worker file locks')
+    def test_disconnected_job_waits_for_confirmed_cancellation(self):
+        spec = importlib.util.spec_from_file_location('worker', ROOT / 'scripts/ops-runtime-worker.py')
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings = {'tenantId': TENANT, 'databaseUser': ops.PGUSER}
+            worker.write(root, {'backups': [{'id': ID, 'status': 'queued', 'createdAt': worker.stamp()}]},
+                         settings)
+            receipt = b'{"items":[]}\n'
+            for reply, pending in ((b'yes\n' + ops.HEADER.pack(50) + b'PGDMP', True),
+                                   (b'no\n', True), (b'yes\n', False)):
+                chan = self.channel(receipt + reply)
+                worker.tick(root, dict(settings, channel=chan))
+                result, = worker.read(root)['backups']
+                self.assertEqual('failed', result['status'])
+                self.assertEqual(pending, bool(result.get('cancelPending')))
+                expected = 'pg_cancel_failed' if pending else 'worker_interrupted'
+                self.assertEqual(expected, result['reason'])
+                self.assertEqual([], list((root / 'backups').iterdir()))
+            self.assertIn(b'cancel ' + ID.encode(), chan.dest.getvalue())
 
     def test_low_space_stops_the_host_and_keeps_the_reason(self):
         c = self.channel(ops.HEADER.pack(1) + b'x' + ops.HEADER.pack(-1))
@@ -77,13 +101,15 @@ class IsolatedChannelTest(unittest.TestCase):
 
         def observe():
             run.side_effect = ['\n'.join(ids), '\n'.join(json.dumps(row) for row in rows)]
-            return ops.snapshot('test', PurePosixPath('/app'), PurePosixPath('/data'), {})
+            return ops.snapshot('test', PurePosixPath('/data'), {})
         data, pg = observe()
         self.assertEqual(ids[0], pg)
         self.assertEqual(['app', 'pg'], [item['name'] for item in data['items']])
         self.assertNotIn('/data', json.dumps(data))
         self.assertNotIn('Env', ops.FORMAT)
-        for field, value in ((0, ids[1]), (5, 'other'), (7, '/other'), (-1, [None]), (9, 'True')):
+        rows[0][7] = '/prior/deploy-nas'
+        self.assertEqual(ids[0], observe()[1])
+        for field, value in ((0, ids[1]), (5, 'other'), (7, 'relative'), (-1, [None]), (9, 'True')):
             old = rows[0][field]
             rows[0][field] = value
             with self.assertRaises(ValueError):
@@ -93,9 +119,11 @@ class IsolatedChannelTest(unittest.TestCase):
     @unittest.skipUnless(sys.platform == 'linux', 'POSIX locks required')
     def test_scheduler_is_singleton_and_drains_the_current_tick(self):
         with tempfile.TemporaryDirectory() as temp:
-            scripts = Path(temp) / 'scripts'
-            scripts.mkdir()
-            called = Path(temp) / 'calls'
+            scripts = Path(temp) / 'release/scripts'
+            scripts.mkdir(parents=True)
+            data = Path(temp) / 'data'
+            data.mkdir()
+            called = data / 'calls'
             script = scripts / 'ops-isolated.sh'
             script.write_text('set -e\ntest "$1" = once\necho run >> "$AURIGA_DATA_ROOT/calls"\n'
                               'sleep 1\necho drained >> "$AURIGA_DATA_ROOT/calls"\n')
@@ -103,7 +131,7 @@ class IsolatedChannelTest(unittest.TestCase):
 
             def command(name):
                 return subprocess.run([sys.executable, '-I', '-S', '-B', str(scripts / 'ops-isolated.py'),
-                                       name], env=dict(ops.engine_env(), AURIGA_DATA_ROOT=temp),
+                                       name], env=dict(ops.engine_env(), AURIGA_DATA_ROOT=str(data)),
                                       check=True, timeout=10, capture_output=True).stdout.strip()
             self.assertEqual(b'stopped', command('status'))
             try:
@@ -122,6 +150,16 @@ class IsolatedChannelTest(unittest.TestCase):
                     time.sleep(0.05)
                 self.assertEqual(b'stopped', command('status'))
             self.assertEqual(['run', 'drained'], called.read_text().splitlines())
+            self.assertEqual([scripts], list(scripts.parent.iterdir()))
+            self.assertEqual(1, len(list(Path(temp).glob('.auriga-ops-*.lock'))))
+
+    def test_compose_run_with_legacy_flags_keeps_offline_policy(self):
+        cmd = ops.tool_command('test', '/app/ops-isolated-compose.yml')
+        self.assertEqual(['run', '--no-deps', '--rm', '-T', 'archive'], cmd[cmd.index('run'):])
+        recipe = (ROOT / 'ops-isolated-compose.yml').read_text()
+        self.assertNotIn('build:', recipe)
+        self.assertIn('pull_policy: never', recipe)
+        self.assertIn('image: ${OPS_IMAGE_ID:', recipe)
 
     def test_only_selected_paths_no_docker_socket_or_credentials(self):
         recipe = (ROOT / 'ops-isolated-compose.yml').read_text()
