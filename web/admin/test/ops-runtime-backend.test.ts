@@ -938,6 +938,38 @@ describe('runtime backend workflows', () => {
       vi.useRealTimers();
     }
   });
+  it.each(['zh-CN', 'en'])(
+    '删除受理后旧清单未变化时不误报完成，刷新只读且不重发删除 · %s',
+    async (locale) => {
+      const en = locale === 'en';
+      const accepted = en ? 'Deletion requested' : '删除申请已受理';
+      const removed = en ? 'Removed from the backup list' : '已从备份清单移除';
+      vi.mocked(opsRuntimeApi.backups)
+        .mockResolvedValueOnce(backupStatus)
+        .mockResolvedValueOnce(backupStatus)
+        .mockResolvedValue({ ...backupStatus, items: [] });
+      const w = render(BackupsView, locale);
+      await flushPromises();
+      await w
+        .findAll('button')
+        .find(
+          (button) => button.text() === (en ? 'Delete backup' : '删除备份'),
+        )!
+        .trigger('click');
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      const notice = () => w.get('[data-testid=latest-removal]').text();
+      expect(notice()).toContain(backupStatus.items[0].id);
+      expect(notice()).toContain(accepted);
+      expect(notice()).not.toContain(removed);
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect(notice()).toContain(removed);
+      expect(notice()).not.toContain(accepted);
+      expect(opsRuntimeApi.remove).toHaveBeenCalledOnce();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(3);
+    },
+  );
   it('删除另一份归档时不覆盖本次备份，刷新失败不宣称清理完成', async () => {
     const old = backupStatus.items[0];
     const job = { ...old, id: 'new-request' };
