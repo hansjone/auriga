@@ -107,7 +107,7 @@ const tokens = (row: Usage, value: number | null) =>
           <td>
             {{ cost(row) }} {{ row.currency }}
             <small v-if="hasPlaceholderVersion(row)" class="relay-badge">{{
-              t('placeholderRate')
+              t('checkRate')
             }}</small>
           </td>
           <td>

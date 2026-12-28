@@ -143,7 +143,13 @@ it.each(['zh-CN', 'en'] as const)(
     });
     vi.mocked(aiUsageApi.page).mockResolvedValueOnce({
       items: [
-        makeRow(1, initial),
+        // A previous client retained the version label after a price change.
+        makeRow(1, {
+          ...initial,
+          costMicros: 390000,
+          inputTokens: 1000000,
+          outputTokens: 0,
+        }),
         unknown,
         makeRow(3, { modelId: 'auriga', priceVersion: 'v2' }),
         makeRow(4, {
@@ -158,18 +164,34 @@ it.each(['zh-CN', 'en'] as const)(
     const summary = () => w.get('[data-test=placeholder-summary]').text();
     try {
       await flushPromises();
-      expect(summary()).toContain(zh ? '2 条请求' : '2 used the default');
-      expect(w.get('.usage-summary').text()).toContain('0.000003');
+      expect(summary()).toContain(zh ? '2 条请求' : 'summary is 2.');
+      expect(summary()).toContain('auriga-placeholder');
+      expect(summary()).toContain(zh ? '旧版改价后' : 'after a price change');
+      expect(summary()).not.toContain(
+        zh ? '默认占位价' : 'default auriga placeholder rate',
+      );
+      expect(w.get('.usage-summary').text()).toContain('0.390002');
       expect(w.get('.usage-summary').text()).toContain('0.000011');
       const labels = w.findAll('.usage-table small.relay-badge');
       expect(labels).toHaveLength(2);
-      expect(labels[0]!.text()).toBe(zh ? '占位价' : 'Placeholder');
+      expect(
+        labels.some((badge) =>
+          badge.element.closest('td')?.textContent?.includes('0.390000 USD'),
+        ),
+      ).toBe(true);
+      expect(labels[0]!.text()).toBe(zh ? '请核对单价' : 'Check rate');
       await w.get('[name="usageRequest"]').setValue(unknown.requestId);
-      expect(summary()).toContain(zh ? '1 条请求' : '1 used the default');
+      expect(summary()).toContain(zh ? '1 条请求' : 'summary is 1.');
       await w.get('.usage-request').trigger('click');
       const drawer = w.get('.drawer').text();
       expect(drawer).toContain('auriga-placeholder');
       expect(drawer).toContain(zh ? '供应商账单' : 'provider bill');
+      expect(drawer).toContain(
+        zh ? '仅凭版本名无法确定' : 'version name alone',
+      );
+      expect(drawer).not.toContain(
+        zh ? '默认占位价' : 'default auriga placeholder rate',
+      );
       expect(drawer).toContain(zh ? '未知 USD' : 'Unknown USD');
       expect(drawer).toContain('0.000011 USD');
       await w.get('[name="usageRequest"]').setValue(makeRow(3).requestId);

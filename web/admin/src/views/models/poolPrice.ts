@@ -29,8 +29,8 @@ function isDefaultVersion(
   );
 }
 
-// Historical requests carry the version at admission. Never infer it from
-// today's pool, a rounded cost or the number of tokens.
+// Older clients could change prices without changing this version name.
+// A historical version match says nothing about the rates used for that request.
 export function hasPlaceholderVersion(row: Usage) {
   return isDefaultVersion(row.modelId, row.currency, row.priceVersion);
 }

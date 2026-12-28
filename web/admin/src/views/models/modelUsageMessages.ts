@@ -36,11 +36,10 @@ const zh = {
   tokens: '已知输入 / 输出 Token',
   partial: '不含未知部分',
   cost: '已知金额',
-  placeholderRate: '占位价',
+  checkRate: '请核对单价',
   placeholderSummary:
-    '当前汇总中有 {n} 条请求使用 auriga 默认占位计价版本。请勿用汇总金额估算实际支出。',
-  placeholderRecord:
-    '该请求记录的是 auriga 默认占位计价版本。实际扣费请查供应商账单。',
+    '当前汇总中有 {n} 条请求记录的计价版本为 auriga-placeholder。旧版改价后可能沿用这个名称，实际扣费请核对供应商账单。',
+  placeholderRecord: '仅凭版本名无法确定当时的单价。实际扣费请核对供应商账单。',
   frozen: '冻结预算',
   reservation: '冻结 Token',
   budgetNote:
@@ -131,11 +130,11 @@ const en: Record<keyof typeof zh, string> = {
   tokens: 'Known input / output tokens',
   partial: 'Excludes unknown amounts',
   cost: 'Known cost',
-  placeholderRate: 'Placeholder',
+  checkRate: 'Check rate',
   placeholderSummary:
-    'Of the requests in this summary, {n} used the default auriga placeholder rate. Do not use these totals to estimate actual spending.',
+    'The request count for price version auriga-placeholder in this summary is {n}. Earlier releases could keep this name after a price change. Check the provider bill for actual charges.',
   placeholderRecord:
-    'This request used the default auriga placeholder rate. Check the provider bill for actual charges.',
+    'The version name alone does not identify the rate at the time. Check the provider bill for actual charges.',
   frozen: 'Frozen budget',
   reservation: 'Frozen tokens',
   budgetNote:
