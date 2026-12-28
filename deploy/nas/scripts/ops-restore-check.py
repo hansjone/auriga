@@ -76,10 +76,34 @@ psql_check -c "SELECT 'roles|' || count(*) FROM pg_roles WHERE rolname !~ '^pg_'
 for db in "$3" "$4"; do
     test -n "$db" || continue
     echo "stage:$db"
-    createdb --template=template0 "$db"
-    tar -xOf /tmp/input.tar -- "$db.dump" | pg_restore --exit-on-error --dbname="$db" >/dev/null
+    # Let the custom archive recreate the original database, including its owner and ACL.
+    tar -xOf /tmp/input.tar -- "$db.dump" | pg_restore --exit-on-error --create --dbname=postgres >/dev/null
     psql_check -d "$db" <<'SQL'
 SET search_path = pg_catalog;
+DO $database$
+DECLARE db pg_database%ROWTYPE;
+BEGIN
+  SELECT * INTO STRICT db FROM pg_database WHERE datname=current_database();
+  IF db.datname='auriga' THEN
+    IF pg_get_userbyid(db.datdba)<>'auriga_bootstrap' THEN
+      RAISE EXCEPTION 'wrong_primary_owner';
+    END IF;
+  ELSIF db.datname='bifrost' THEN
+    IF pg_get_userbyid(db.datdba)<>'auriga_bifrost_owner'
+       OR (SELECT count(*) FROM pg_roles WHERE rolname IN ('auriga_bifrost','auriga_bifrost_owner')
+           AND rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole))<>2
+       OR EXISTS (SELECT FROM aclexplode(coalesce(db.datacl,acldefault('d',db.datdba))) WHERE grantee=0)
+       OR NOT has_database_privilege('auriga_bifrost',db.oid,'CONNECT')
+       OR has_database_privilege('auriga_bifrost',db.oid,'CREATE,TEMPORARY')
+       OR NOT has_database_privilege('auriga_bifrost_owner',db.oid,'CONNECT')
+       OR (SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname='ai')
+          IS DISTINCT FROM 'auriga_bifrost_owner' THEN
+      RAISE EXCEPTION 'invalid_relay_ownership_or_grants';
+    END IF;
+  ELSE
+    RAISE EXCEPTION 'unexpected_database';
+  END IF;
+END $database$;
 SELECT 'tables|' || count(*) || '|' || count(DISTINCT tableowner) ||
        '|' || count(*) FILTER (WHERE tableowner = current_user)
 FROM pg_tables WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema';
@@ -96,7 +120,8 @@ BEGIN
     END IF;
   END LOOP;
   FOR obj IN SELECT format('%I.%I', schemaname, tablename) FROM pg_tables
-             WHERE tablename='flyway_schema_history' AND schemaname IN
+             WHERE tablename IN ('flyway_schema_history','auriga_common_schema_history')
+               AND schemaname IN
              ('org','iam','workspace','collab','resource','ops','audit') LOOP
     EXECUTE format('SELECT count(*) FROM %s WHERE success IS NOT TRUE',obj) INTO n;
     IF n <> 0 THEN RAISE EXCEPTION 'failed_migration'; END IF;
