@@ -172,6 +172,68 @@ func TestResourceMetadataRoutes(t *testing.T) {
 	}
 }
 
+func TestResourceReviewRevisionRoundTrip(t *testing.T) {
+	const path = "/api/resource/v1/admin/reviews/11111111-1111-4111-8111-111111111111"
+	const revision = `"7"`
+	g, addresses, store := accessFixtureConfigured(t, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Add("Cache-Control", "private")
+		w.Header().Add("Cache-Control", "no-store")
+		if r.Method == http.MethodGet && r.URL.Path == path {
+			w.Header().Set("ETag", revision)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"revision":7,"description":"`+strings.Repeat("a", 2048)+`"}`)
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != path+"/decisions" {
+			t.Error("unexpected review endpoint")
+		}
+		if r.Header.Get("If-Match") != revision {
+			w.WriteHeader(http.StatusPreconditionFailed)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}), func(c *Config, _ map[string]any) { c.Upstreams["resource"] = c.Upstreams["iam"] })
+	closeAIAdminTransports(t, g)
+	backend, _ := browserRPCFixture(t, g, store)
+	putBrowserSession(g, backend, "admin", "admin").AccessToken = "admin-token"
+	store.Put("admin", backend.rows["admin"])
+	g.AdminCSRF = aiAdminCSRF{}
+	headers := http.Header{"Cookie": {"auriga_admin_session=admin; auriga_csrf=csrf"}, "Origin": {g.Cfg.Access.AdminURL()}, "X-Auriga-CSRF": {"csrf"}, "Accept-Encoding": {"zstd, gzip"}}
+	status, got, body := aiAdminRequest(t, g, addresses, "admin", "GET", path, headers)
+	if status != 200 || len(body) < 2048 || got.Get("ETag") != revision || got.Get("Cache-Control") != "private, no-store, no-transform" {
+		t.Fatalf("review read: status=%d etag=%q cache=%q size=%d", status, got.Get("ETag"), got.Values("Cache-Control"), len(body))
+	}
+	for _, tc := range []struct {
+		tag  string
+		want int
+	}{{got.Get("ETag"), 204}, {`"6"`, 412}, {`"7-zstd"`, 412}} {
+		headers.Set("If-Match", tc.tag)
+		status, got, _ := aiAdminRequest(t, g, addresses, "admin", "POST", path+"/decisions", headers)
+		if status != tc.want || strings.Join(got.Values("Cache-Control"), ", ") != "private, no-store" {
+			t.Errorf("If-Match %s: status=%d cache=%q", tc.tag, status, got.Values("Cache-Control"))
+		}
+	}
+}
+
+func TestResourceTransformPolicy(t *testing.T) {
+	for _, tc := range []struct{ tag, before, after string }{
+		{`"1"`, "", "no-transform"},
+		{`"1"`, "no-store, No-Transform", "no-store, No-Transform"},
+		{`W/"1"`, "private", "private"},
+		{"", "no-store", "no-store"},
+	} {
+		h := make(http.Header)
+		h.Set("ETag", tc.tag)
+		if tc.before != "" {
+			h.Set("Cache-Control", tc.before)
+		}
+		err := preserveResourceRevision(&http.Response{Header: h})
+		if err != nil || h.Get("ETag") != tc.tag || h.Get("Cache-Control") != tc.after {
+			t.Errorf("policy for %q, %q: %q, %v", tc.tag, tc.before, h, err)
+		}
+	}
+}
+
 func TestResourceUnconfigured(t *testing.T) {
 	g, addresses, _ := accessFixture(t, false, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("unexpected platform request") }))
 	requireEntryProblem(t, addresses["admin"], "GET", "/api/resource/v1/packages", g.Cfg.AdminHost, nil, 503, "common.unavailable")

@@ -18,6 +18,28 @@ func desktopPublicRead(r *http.Request) bool {
 	return r.Method == http.MethodGet && (r.URL.Path == "/api/resource/v1/desktop/latest" || desktopPackagePath.MatchString(r.URL.Path)) && r.URL.RawPath == ""
 }
 
+// The resource service uses strong ETags as exact If-Match revisions. Ask
+// downstream proxies not to recode the body and mint an encoding-specific tag.
+// Never rewrite a client's precondition or the upstream ETag.
+func preserveResourceRevision(resp *http.Response) error {
+	if !strings.HasPrefix(resp.Header.Get("ETag"), `"`) {
+		return nil
+	}
+	const key = "Cache-Control"
+	control := strings.Join(resp.Header.Values(key), ", ")
+	for directive := range strings.SplitSeq(control, ",") {
+		if strings.EqualFold(strings.TrimSpace(directive), "no-transform") {
+			return nil
+		}
+	}
+	if control == "" {
+		resp.Header.Set(key, "no-transform")
+	} else {
+		resp.Header.Set(key, control+", no-transform")
+	}
+	return nil
+}
+
 // Resource is a platform service and uses the same protected hop as IAM.
 func (c Config) parseResourceUpstream() (*url.URL, error) {
 	raw := c.Upstreams["resource"]
