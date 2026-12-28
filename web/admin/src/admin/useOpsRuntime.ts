@@ -59,18 +59,21 @@ export function useOpsRuntime<V>(
     }
     return true;
   }
-  async function load() {
-    if (busy.value || pending.value) return;
+  async function readStatus(keepVisible: boolean) {
+    if (busy.value || pending.value || (keepVisible && uncertain.value)) return;
     busy.value = true;
     error.value = '';
     setupRequired.value = false;
-    value.value = undefined;
+    if (!keepVisible) value.value = undefined;
     notice.value = '';
     try {
       if (!(await authorize())) return;
       await refresh();
     } catch (e) {
-      if (alive) error.value = orgError(e, t);
+      if (alive) {
+        value.value = undefined;
+        error.value = orgError(e, t);
+      }
     } finally {
       if (alive) busy.value = false;
     }
@@ -142,7 +145,8 @@ export function useOpsRuntime<V>(
     notice,
     uncertain,
     pending,
-    load,
+    load: () => readStatus(false),
+    follow: () => readStatus(true),
     ask,
     confirm,
   };

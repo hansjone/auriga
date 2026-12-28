@@ -15,6 +15,8 @@ const copy = computed(() =>
           'Check the runtime setting, installation tenant and worker configuration. The tenant and data paths must match.',
         worker:
           'Check that the host worker has run successfully and reports every minute. Keep Docker access on the host.',
+        isolated:
+          'On container installations with an isolated worker, restart its host scheduler after a NAS reboot. Verify the next report.',
         inventory:
           'In Running images, refresh and check the report time and image digests. The report is a snapshot.',
         backups:
@@ -28,6 +30,8 @@ const copy = computed(() =>
         tenant: '核对运维开关、安装租户和执行器配置，确保租户和数据路径一致。',
         worker:
           '确认宿主机上的执行器已成功运行并每分钟上报。Docker 权限只留在宿主机。',
+        isolated:
+          '容器安装采用隔离执行器时，NAS 重启后需重新启动宿主机调度，并确认下一次上报。',
         inventory:
           '在“运行镜像”页刷新并核对上报时间和镜像摘要。清单显示最近一次上报的状态。',
         backups:
@@ -44,6 +48,7 @@ const copy = computed(() =>
       <li>{{ copy.env }}</li>
       <li>{{ copy.tenant }}</li>
       <li>{{ copy.worker }}</li>
+      <li>{{ copy.isolated }}</li>
       <li>{{ copy[props.kind] }}</li>
     </ol>
     <p>{{ copy.docs }} · <code>deploy/nas/OPS-RUNTIME.md</code></p>

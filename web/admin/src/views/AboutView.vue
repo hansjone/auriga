@@ -6,6 +6,8 @@ import { useOpsRuntime, staleReport } from '../admin/useOpsRuntime';
 import { opsRuntimeApi } from '../admin/opsRuntimeApi';
 import { ElButton } from 'element-plus';
 import OpsSetupHelp from './ops/OpsSetupHelp.vue';
+import AdminCopyableId from '../admin/ui/AdminCopyableId.vue';
+import { localTime } from './ops/backupLabels';
 import ConsoleBuild from './ConsoleBuild.vue';
 import '../admin/management.css';
 const { t } = useAdminI18n();
@@ -32,7 +34,7 @@ const labels = computed(() =>
         title: 'About',
         reload: 'Refresh service versions',
         version: 'Admin console release',
-        services: 'Service image version labels at last report',
+        services: 'Service versions and image IDs at last report',
         missing: 'No service versions reported',
         expired: 'Report expired',
         unknown: 'Unknown',
@@ -52,7 +54,7 @@ const labels = computed(() =>
         title: '关于',
         reload: '重新读取服务版本',
         version: '管理台发行版本',
-        services: '服务端镜像版本标签（最近上报）',
+        services: '服务端版本和镜像摘要（最近上报）',
         missing: '尚无服务端版本上报',
         expired: '上报已过期',
         unknown: '未知',
@@ -146,7 +148,9 @@ onMounted(async () => {
     /></template>
     <div v-else-if="inventory?.items.length" class="details">
       <p>
-        {{ inventory.reportedAt }}
+        <time :title="inventory.reportedAt">{{
+          localTime(inventory.reportedAt, locale)
+        }}</time>
         <strong v-if="staleReport(inventory.reportedAt, now)">{{
           labels.expired
         }}</strong>
@@ -154,10 +158,35 @@ onMounted(async () => {
       <dl>
         <template v-for="item in inventory.items" :key="item.name"
           ><dt>{{ item.name }}</dt>
-          <dd>{{ item.version || labels.unknown }}</dd></template
-        >
+          <dd class="image-version">
+            <span>{{ item.version || t('opsVersionAbsent') }}</span>
+            <AdminCopyableId
+              v-if="
+                !item.version && /^sha256:[a-f0-9]{64}$/i.test(item.imageId)
+              "
+              :value="item.imageId"
+            /></dd
+        ></template>
       </dl>
     </div>
     <p v-else>{{ labels.missing }}</p>
   </section>
 </template>
+<style scoped>
+.image-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.image-version :deep(.admin-copyable-id) {
+  max-width: 100%;
+  min-width: 0;
+}
+.image-version :deep(code) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+</style>
