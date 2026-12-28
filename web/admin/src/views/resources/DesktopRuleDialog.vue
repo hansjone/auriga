@@ -93,6 +93,13 @@ const submitted = ref(false);
 const conflict = computed(() =>
   review.value.some((p) => p.rows.some(hasConflict)),
 );
+const needsDesktopReport = computed(
+  () =>
+    props.existing?.rule.active &&
+    review.value.some((item) =>
+      item.rows.some((m) => m.status === 'allowed' && !m.devices.length),
+    ),
+);
 const retry = computed(() =>
   review.value.some((p) => p.state === 'uncertain' || p.state === 'notSent'),
 );
@@ -405,6 +412,7 @@ onBeforeUnmount(() => controller.abort());
         >
         <p v-if="existing && !existing.rule.active">{{ t('inactiveHint') }}</p>
         <p>{{ t(existing ? 'statusHint' : 'explain') }}</p>
+        <p v-if="needsDesktopReport">{{ t('desktopReportHint') }}</p>
         <p v-if="conflict && !existing" role="alert">{{ t('hasConflict') }}</p>
         <section v-for="item in review" :key="item.rule.packageId">
           <strong>{{ item.name }}</strong> · {{ t(item.rule.versionPolicy) }}
@@ -424,9 +432,13 @@ onBeforeUnmount(() => controller.abort());
         @click="emit('close')"
         >{{ t(existing || submitted ? 'finish' : 'cancel') }}</ElButton
       >
-      <ElButton v-if="existing" :disabled="busy" @click="preview">{{
-        t('refresh')
-      }}</ElButton>
+      <ElButton
+        v-if="existing"
+        data-testid="desktop-status-refresh"
+        :disabled="busy"
+        @click="preview"
+        >{{ t('refresh') }}</ElButton
+      >
       <ElButton
         v-else-if="!review.length"
         type="primary"

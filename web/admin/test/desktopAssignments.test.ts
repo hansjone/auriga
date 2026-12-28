@@ -208,7 +208,7 @@ it('previews every direct group member in chunks for mixed policies and retries 
     rule: q,
     memberIds: ['50'],
   });
-  expect(view.text()).toContain('未知 50');
+  expect(view.text()).toContain('无设备明细 50 人');
   expect(view.text()).toContain('缺少授权 1');
   expect(view.text()).toContain('无兼容版 1');
   request
@@ -272,6 +272,92 @@ it('searches names and email, clears and pages beyond 50, previews only the sele
   await set('desktop-scope', 'tenant');
   expect(view.find('[data-testid="desktop-save"]').exists()).toBe(false);
 });
+it.each(['zh-CN', 'en'] as const)(
+  'separates missing member reports from reported devices and refreshes the guidance in %s',
+  async (locale) => {
+    const { view, click, request, list } = await setup(access, locale);
+    const zh = locale === 'zh-CN';
+    const activeMembers = { items: members.slice(0, 3) as never };
+    list
+      .mockResolvedValueOnce(activeMembers)
+      .mockResolvedValueOnce(activeMembers);
+    const devices = [
+      { clientId: 'desk-a', status: 'ready' },
+      { clientId: 'desk-b', status: 'ready', supportsAutoInstall: true },
+    ];
+    const rows = [
+      { memberId: '0', status: 'outside', devices: [] },
+      { memberId: '1', status: 'allowed', devices },
+    ];
+    request.mockResolvedValueOnce({
+      items: [...rows, { memberId: '2', status: 'allowed', devices: [] }],
+    });
+    await click('desktop-status');
+    const count = zh ? '无设备明细' : 'Members without device details';
+    const empty = zh ? '尚无桌面设备上报' : 'No desktop device report yet';
+    const tip = zh ? '登录桌面客户端' : 'sign in to the desktop client';
+    expect(view.text()).toContain(zh ? '覆盖成员 2 人' : 'Members covered 2');
+    expect(view.text()).toContain(zh ? '已知设备 2 台' : 'Known devices 2');
+    expect(view.text()).toContain(count + ' 1');
+    expect(view.text()).toContain(zh ? '范围外 1 人' : 'Outside scope 1');
+    expect(view.text()).toContain(
+      zh ? '自动安装能力未知 1 台' : 'Automatic installation support unknown 1',
+    );
+    expect(view.text()).toContain(tip);
+    expect(view.text()).toContain(zh ? '云端 Agent' : 'cloud Agent');
+    const articles = view.findAll('article');
+    expect(articles[0]!.text()).not.toContain(empty);
+    expect(articles[2]!.text()).toContain(empty);
+    request.mockResolvedValueOnce({
+      items: [
+        ...rows,
+        {
+          memberId: '2',
+          status: 'allowed',
+          devices: [{ clientId: 'desk-c', status: 'ready' }],
+        },
+      ],
+    });
+    await click('desktop-status-refresh');
+    expect(view.text()).toContain(count + ' 0');
+    expect(view.text()).toContain(zh ? '已知设备 3 台' : 'Known devices 3');
+    expect(view.text()).not.toContain(tip);
+    expect(view.text()).not.toContain(empty);
+    expect(request.mock.calls.map(([url]) => url)).toEqual([preview, preview]);
+  },
+);
+
+it('does not ask blocked or conflicting members to sign in to fix missing details', async () => {
+  const { view, click, request, list } = await setup();
+  list.mockResolvedValueOnce({ items: members.slice(0, 2) as never });
+  request.mockResolvedValueOnce({
+    items: [
+      { memberId: '0', status: 'blocked', devices: [] },
+      { memberId: '1', status: 'conflict', devices: [] },
+    ],
+  });
+  await click('desktop-status');
+  expect(view.text()).toContain('无设备明细 2 人');
+  expect(view.text()).toContain('冲突成员 1');
+  expect(view.text()).toContain('缺少授权 1');
+  expect(view.text()).not.toContain('尚无桌面设备上报');
+  expect(view.text()).not.toContain('登录桌面客户端');
+});
+
+it('keeps inactive desktop rules informational even without a device report', async () => {
+  const { view, get, set, click, list, request } = await setup();
+  get.mockResolvedValueOnce({ items: [{ ...row, active: false }], total: 1 });
+  await set('desktop-filter-scope', 'tenant');
+  list.mockResolvedValueOnce({ items: members.slice(0, 1) as never });
+  request.mockResolvedValueOnce({
+    items: [{ memberId: '0', status: 'allowed', devices: [] }],
+  });
+  await click('desktop-status');
+  expect(view.text()).toContain('此规则已停用');
+  expect(view.text()).toContain('无设备明细 1 人');
+  expect(view.text()).not.toContain('登录桌面客户端');
+});
+
 it('queries device status separately from registration, steps up and deactivates with the exact revision', async () => {
   const { view, click, request } = await setup();
   const verify = vi.fn().mockResolvedValue(undefined);
@@ -661,7 +747,7 @@ it('counts reapproval per device across preview batches and keeps prior results 
   await click('desktop-preview');
   expect(view.text()).toContain('需重新审批 2 台');
   expect(view.text()).toContain('已知设备 6');
-  expect(view.text()).toContain('设备未知 49');
+  expect(view.text()).toContain('无设备明细 49 人');
   expect(view.text()).toContain('缺少授权 0');
   expect(view.text()).toContain('无兼容版 1');
   expect(view.text()).toContain('受限设备 1');
@@ -796,7 +882,8 @@ it('counts automatic install capability per device without double counting or re
   expect(view.text()).toContain('暂不支持自动安装 3 台');
   expect(view.text()).toContain('自动安装能力未知 1 台');
   expect(view.text()).toContain('已知设备 5');
-  expect(view.text()).toContain('设备未知 1');
+  expect(view.text()).toContain('无设备明细 1 人');
+  expect(view.text()).not.toContain('登录桌面客户端');
   expect(view.text()).toContain('无兼容版 1');
   expect(view.text()).toContain('受限设备 0');
   expect(view.text()).toContain('冲突成员 0');
@@ -851,7 +938,7 @@ it('separates unknown automatic install capability from explicit false in Englis
   await click('desktop-status');
   expect(view.text()).toContain('Automatic installation unsupported 1');
   expect(view.text()).toContain('Automatic installation support unknown 1');
-  expect(view.text()).toContain('Members without device reports 0');
+  expect(view.text()).toContain('Members without device details 0');
   const [legacy, unknown, modern] = view.findAll('article dl');
   expect(legacy!.text()).toContain(
     'This client does not support automatic installation',
