@@ -91,7 +91,9 @@ WORKDIR /home/dsh
 # Register UID/GID 200000 in /etc/passwd and /etc/group so embedded PostgreSQL
 # (initdb/postgres) and other tools calling getpwuid() resolve cleanly.
 RUN --network=none grep -q '^dsh:' /etc/group || echo 'dsh:x:200000:' >> /etc/group \
-    && (grep -q '^dsh:' /etc/passwd || echo 'dsh:x:200000:200000:Auriga DSH:/home/dsh:/bin/sh' >> /etc/passwd)
+    && (grep -q '^dsh:' /etc/passwd || echo 'dsh:x:200000:200000:Auriga DSH:/home/dsh:/bin/sh' >> /etc/passwd) \
+    && printf '#!/bin/sh\nexec node /opt/fixture/cloud/pg-cli.mjs "$@"\n' > /usr/local/bin/auriga-pg \
+    && chmod 0755 /usr/local/bin/auriga-pg
 USER 200000:200000
 RUN --network=none node /opt/fixture/runtime.mjs
 ENTRYPOINT ["node", "/opt/fixture/start.mjs"]

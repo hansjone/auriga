@@ -9,12 +9,12 @@ description: Use Auriga's embedded lightweight PostgreSQL 17 database when devel
 
 ## 核心规则
 
-1. **使用宿主分配的数据库**。从 `AURIGA_PG_URL` 或标准变量 `PGHOST`、`PGPORT`、`PGUSER`、`PGDATABASE` 读取连接。桌面端未登录时使用 `u_local`，登录后随账号切换。云端维护和个人独享使用 `u_maintenance`，团队共享按成员分库。任务和插件沿用所在进程的库。**禁止向默认 `postgres` 系统库建表或写数据**。
+1. **使用宿主分配的数据库**。从 `AURIGA_PG_URL` 或标准变量 `PGHOST`、`PGPORT`、`PGUSER`、`PGPASSWORD`、`PGDATABASE` 读取连接（默认优先端口 `65432`，冲突时自动回退）。桌面端未登录时使用 `u_local`，登录后随账号切换。云端维护和个人独享使用 `u_maintenance`，团队共享按成员分库。任务和插件沿用所在进程的库。**禁止向默认 `postgres` 系统库建表或写数据**。
 2. **每个插件自建独立 Schema**：连接后先执行幂等建 Schema：
    `CREATE SCHEMA IF NOT EXISTS "<plugin_schema>";`
    所有业务表必须放在插件自己的 Schema 下（不要全部堆进 `public`），命名统一小写下划线（如 `dsh_memwiki`、`ops_cron`）。
 3. **控制连接池大小**：内置实例默认 `max_connections = 30`，单插件连接池建议 `max: 2~5`。
-4. **认证方式**：仅监听 `127.0.0.1`，超级用户 `postgres` 本地 `trust` 直连（无需密码）。
+4. **认证方式**：仅监听 `127.0.0.1`，超级用户 `postgres` 强制使用 `scram-sha-256` 强密码认证，由 Auriga 宿主自动生成并通过环境变量注入（切勿打印或持久化 `PGPASSWORD`）。
 
 ## 快速接入代码
 

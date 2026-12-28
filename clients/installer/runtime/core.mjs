@@ -1,16 +1,18 @@
 import { BRAND_NAME } from './brand.mjs';
 import { GIT_RUNTIME_DIR, gitRuntimeEntry } from './git-runtime.mjs';
 import {
+  buildRedactedPostgresUrl,
   ensureUserDatabase,
   isProcessAlive,
   listPluginSchemas,
-  pgSimpleQuery,
+  pgQueryWithMeta,
   postgresDataDir,
   postgresEnvForUser,
   readPostgresState,
   resolvePostgresRuntime,
   runtimeExecEnv,
   startPostgresRuntime,
+  stopPostgresRuntime,
   stopPostgresRuntimeSync,
   userDatabaseName,
 } from './postgres-runtime.mjs';
@@ -834,7 +836,7 @@ export function pythonCommand(root, action, { index } = {}) {
 
 /**
  * Companion CLI operations for the embedded plugin PostgreSQL instance:
- *   status | url | ensure | schemas | psql | dump
+ *   status | start | stop | url | ensure | schemas | sql | psql | dump | restore
  */
 export async function postgresCommand(
   root,
@@ -847,7 +849,14 @@ export async function postgresCommand(
   const runtime = resolvePostgresRuntime(dir, { env });
   const pgState = readPostgresState(state.dataHome);
   const running = Boolean(pgState && isProcessAlive(pgState.pid));
-  const dbName = userDatabaseName(user);
+  const effectiveUser =
+    user !== undefined && user !== null && String(user).trim()
+      ? user
+      : env?.PGDATABASE && env.PGDATABASE !== 'postgres'
+        ? env.PGDATABASE
+        : undefined;
+  const dbName = userDatabaseName(effectiveUser);
+  const dataDir = postgresDataDir(state.dataHome);
 
   if (action === 'status') {
     return {
@@ -857,14 +866,55 @@ export async function postgresCommand(
       host: pgState?.host ?? null,
       port: pgState?.port ?? null,
       user: pgState?.user ?? 'postgres',
+      authenticated: Boolean(pgState?.password),
       pid: running ? pgState.pid : null,
       database: dbName,
-      dataDir: postgresDataDir(state.dataHome),
-      url: running ? postgresEnvForUser(pgState, user).AURIGA_PG_URL : null,
+      dataDir,
+      url: running ? buildRedactedPostgresUrl(pgState, effectiveUser) : null,
     };
   }
   if (!runtime) {
     throw new Error('此版本未内置 PostgreSQL 运行时');
+  }
+  if (action === 'stop') {
+    const stopped = await stopPostgresRuntime(runtime, dataDir, {
+      dataHome: state.dataHome,
+      env,
+    });
+    return { stopped, running: false, dataDir };
+  }
+  if (action === 'start') {
+    const started = await startPostgresRuntime({
+      installDir: dir,
+      dataHome: state.dataHome,
+      env,
+      initialUserId: effectiveUser,
+    });
+    if (!started) {
+      throw new Error('内置 PostgreSQL 无法启动，请检查运行权限与日志');
+    }
+    return {
+      started: started.owned,
+      running: true,
+      host: started.info.host,
+      port: started.info.port,
+      pid: started.info.pid,
+      database: dbName,
+      url: buildRedactedPostgresUrl(started.info, effectiveUser),
+    };
+  }
+  if (action === 'url') {
+    if (!running || !pgState) {
+      throw new Error(
+        '内置 PostgreSQL 未运行，请先启动 Auriga 桌面端或执行 `auriga-pg start`',
+      );
+    }
+    await ensureUserDatabase(runtime, pgState, effectiveUser, { env });
+    return {
+      database: dbName,
+      running: true,
+      url: postgresEnvForUser(pgState, effectiveUser).AURIGA_PG_URL,
+    };
   }
   let handle = null;
   let info = running ? pgState : null;
@@ -873,7 +923,7 @@ export async function postgresCommand(
       installDir: dir,
       dataHome: state.dataHome,
       env,
-      initialUserId: user,
+      initialUserId: effectiveUser,
     });
     if (!handle) {
       throw new Error('内置 PostgreSQL 无法启动，请检查运行权限与日志');
@@ -882,44 +932,47 @@ export async function postgresCommand(
   }
   try {
     if (action === 'ensure') {
-      const ensured = await ensureUserDatabase(runtime, info, user, { env });
+      const ensured = await ensureUserDatabase(runtime, info, effectiveUser, {
+        env,
+      });
       return {
         ...ensured,
-        url: postgresEnvForUser(info, user).AURIGA_PG_URL,
-      };
-    }
-    if (action === 'url') {
-      await ensureUserDatabase(runtime, info, user, { env });
-      return {
-        database: dbName,
-        url: postgresEnvForUser(info, user).AURIGA_PG_URL,
+        url: buildRedactedPostgresUrl(info, effectiveUser),
       };
     }
     if (action === 'schemas') {
-      await ensureUserDatabase(runtime, info, user, { env });
-      const schemas = await listPluginSchemas(runtime, info, user, { env });
+      await ensureUserDatabase(runtime, info, effectiveUser, { env });
+      const schemas = await listPluginSchemas(runtime, info, effectiveUser, {
+        env,
+      });
       return { database: dbName, schemas };
     }
     if (action === 'sql') {
       const query = extraArgs.join(' ').trim();
       if (!query) throw new Error('pg sql requires a SQL query argument');
-      await ensureUserDatabase(runtime, info, user, { env });
-      const rows = await pgSimpleQuery({
+      await ensureUserDatabase(runtime, info, effectiveUser, { env });
+      const { columns, rows } = await pgQueryWithMeta({
         host: info.host,
         port: info.port,
         user: info.user,
+        password: info.password || '',
         database: dbName,
         sql: query,
       });
-      return { database: dbName, rows };
+      return { database: dbName, columns, rows };
     }
-    if (action === 'psql' || action === 'dump') {
-      await ensureUserDatabase(runtime, info, user, { env });
-      const tool = action === 'psql' ? runtime.psql : runtime.pgDump;
+    if (action === 'psql' || action === 'dump' || action === 'restore') {
+      await ensureUserDatabase(runtime, info, effectiveUser, { env });
+      const tool =
+        action === 'psql'
+          ? runtime.psql
+          : action === 'dump'
+            ? runtime.pgDump
+            : runtime.pgRestore;
       if (!tool) throw new Error(`内置 PostgreSQL 缺少 ${action} 工具`);
       const toolEnv = {
         ...runtimeExecEnv(runtime, env),
-        ...postgresEnvForUser(info, user),
+        ...postgresEnvForUser(info, effectiveUser),
       };
       const result = spawnSync(tool, extraArgs, {
         env: toolEnv,
@@ -2777,6 +2830,7 @@ async function launchLocked({
   let session,
     shellOwner,
     statusTimer,
+    pgWatchdogTimer,
     desktopReporter,
     localProxy,
     guard,
@@ -3027,6 +3081,7 @@ async function launchLocked({
         ''
       );
     };
+    pgWatchdogTimer = null;
     try {
       const initialUser = currentSnapshotUser();
       postgres = await startPostgresRuntime({
@@ -3035,6 +3090,19 @@ async function launchLocked({
         env,
         initialUserId: initialUser,
       });
+      if (postgres?.owned) {
+        pgWatchdogTimer = setInterval(() => {
+          if (control?.requested || !postgres) return;
+          if (!isProcessAlive(postgres.info?.pid)) {
+            void postgres.ensureRunning().catch((err) => {
+              console.warn(
+                `[auriga-pg] 内置 PostgreSQL 自动恢复失败：${err.message}`,
+              );
+            });
+          }
+        }, 15_000);
+        pgWatchdogTimer.unref();
+      }
     } catch (error) {
       console.warn(
         `[auriga-pg] 内置插件 PostgreSQL 启动失败，将继续启动 DSH：${error.message}`,
@@ -3192,6 +3260,7 @@ async function launchLocked({
   } finally {
     supervisor.clearRestartNotice?.();
     clearInterval(statusTimer);
+    clearInterval(pgWatchdogTimer);
     desktopReporter?.close();
     try {
       try {

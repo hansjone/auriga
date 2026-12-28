@@ -262,7 +262,7 @@ try {
       user: pgUser,
       extraArgs: pgArgs.slice(1),
     });
-    if (action === 'psql' || action === 'dump') {
+    if (action === 'psql' || action === 'dump' || action === 'restore') {
       process.exitCode = result.exitCode ?? 0;
     } else {
       console.log(JSON.stringify(result));
@@ -288,7 +288,7 @@ try {
     });
   } else {
     console.error(
-      'usage: cli.mjs install|rollback|uninstall|launch|status|update check|download|approve|configure|python reset|configure --index <url|none>|pg status|url|ensure|schemas|psql|dump|proxy reset --confirm-reset|diagnostics export --root <dir> ...',
+      'usage: cli.mjs install|rollback|uninstall|launch|status|update check|download|approve|configure|python reset|configure --index <url|none>|pg status|start|stop|url|ensure|schemas|sql|psql|dump|restore|proxy reset --confirm-reset|diagnostics export --root <dir> ...',
     );
     process.exitCode = 2;
   }
