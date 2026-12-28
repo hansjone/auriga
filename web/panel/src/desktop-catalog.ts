@@ -2135,31 +2135,6 @@ export class DesktopCatalog {
     if (marketError !== undefined) this.#recordFailure(marketError);
   }
 
-  async more(kind: Kind) {
-    const before = this.snapshot;
-    const listing = before?.market[kind];
-    if (!before || !listing?.cursor) return;
-    await this.run(async (signal) => {
-      const next = await this.#packages(kind, signal, listing.cursor);
-      const packages = [...listing.packages, ...next.packages];
-      if (new Set(packages.map((pack) => pack.id)).size !== packages.length)
-        throw new Error('invalid');
-      const summaries = await this.#summaries(next.packages, signal);
-      if (signal.aborted || !this.snapshot) return;
-      this.snapshot = {
-        ...this.snapshot,
-        market: {
-          ...this.snapshot.market,
-          [kind]: {
-            packages,
-            cursor: next.cursor,
-            summaries: new Map([...listing.summaries, ...summaries]),
-          },
-        },
-      };
-    });
-  }
-
   async #readVersions(
     pack: SkillPackage,
     signal: AbortSignal,
@@ -2238,7 +2213,11 @@ export class DesktopCatalog {
     return result;
   }
 
-  async star(pack: SkillPackage, selected?: SkillPackage) {
+  async star(
+    pack: SkillPackage,
+    selected?: SkillPackage,
+    updateMine?: (patch: (item: SkillPackage) => SkillPackage) => void,
+  ) {
     const market = pack.market;
     if (
       !market ||
@@ -2261,7 +2240,12 @@ export class DesktopCatalog {
         item.id === pack.id && item.market
           ? { ...item, market: { ...item.market, ...result } }
           : item;
-      this.#patchPackages(this.snapshot, 'plugin', patch);
+      this.#patchPackages(
+        this.snapshot,
+        pack.kind === 'skill' ? 'skill' : 'plugin',
+        patch,
+      );
+      updateMine?.(patch);
       return true;
     });
     if (changed && this.#lastQuery) await this.refresh(selected);

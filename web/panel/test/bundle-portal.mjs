@@ -108,6 +108,7 @@ const host = surfaceHost(
       );
     if (path === `${base}/packages`)
       return Response.json({ items: [item], total: 1 });
+    if (path === `${base}/packages/${packageId}`) return Response.json(item);
     if (path === `${base}/packages/${packageId}/versions/${versionId}`)
       return Response.json(version);
     if (path === `${base}/packages/${packageId}/versions`)
@@ -264,9 +265,17 @@ try {
     [
       `${base}/installations`,
       `${base}/packages/${packageId}/versions/${versionId}`,
+      `${base}/packages/${packageId}`,
     ],
   );
   assert.equal(root.querySelectorAll('.card').length, 1);
+  assert.equal(button('Details').disabled, false);
+  assert.equal(
+    new globalThis.Headers(calls.at(-1).init.headers).get(
+      'x-auriga-catalog-owner',
+    ),
+    expected.ownerId,
+  );
   assert.ok(root.textContent.includes(item.name));
   assert.equal(root.querySelector('.resource-card-status'), null);
   assert.ok(
