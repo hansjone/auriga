@@ -241,6 +241,12 @@ function targetFallbackId(rule: CatalogAssignment) {
   return compactId(rule.targetId);
 }
 
+function targetSummary(rule: CatalogAssignment) {
+  const name = targetLabel(rule).trim();
+  const id = targetFallbackId(rule);
+  return name && name !== rule.targetId ? `${name} (${id})` : id;
+}
+
 async function enrich(rows: CatalogAssignment[]) {
   const e = ++enrichEpoch;
   const packIds = [
@@ -498,7 +504,7 @@ function remove(rule: CatalogAssignment) {
   const key = catalogKey();
   const etag = `"${rule.revision}"`;
   prepare(
-    `${t('removeAssignment')} · ${packageLabel(rule)} · ${t(rule.scope)} ${targetLabel(rule)} · ${t(rule.installationMode)}`,
+    `${t('removeAssignment')} · ${packageLabel(rule)} v${rule.identity.version} · ${t(rule.scope)} ${targetSummary(rule)} · ${t(rule.installationMode)}`,
     () => api.removeAssignment(rule.id, etag, key),
   );
 }
@@ -1024,7 +1030,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
           <dt>{{ t('version') }}</dt>
           <dd>v{{ detail.identity.version }}</dd>
           <dt>{{ t('scope') }}</dt>
-          <dd>{{ t(detail.scope) }} · {{ targetLabel(detail) }}</dd>
+          <dd>{{ t(detail.scope) }} · {{ targetSummary(detail) }}</dd>
           <dt>{{ t('installationMode') }}</dt>
           <dd>{{ t(detail.installationMode) }}</dd>
           <dt>{{ t('status') }}</dt>

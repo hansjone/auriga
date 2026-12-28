@@ -187,7 +187,7 @@ const zh = {
   catalog_upstream_tls:
     '与供应商建立 TLS 连接失败，请检查 API 根地址和服务证书。',
   catalog_upstream_connect:
-    '模型服务未能连接供应商，请检查 API 根地址和服务器的出网连接。',
+    '模型服务未能连接供应商。请稍后重试。若仍无法连接，请检查 API 根地址和服务器的出网连接。',
   catalog_upstream_unavailable:
     '供应商目录请求失败，请检查服务状态或稍后重试。',
   catalog_upstream_invalid_response: '供应商目录格式无法读取，请手动填写。',
@@ -551,7 +551,7 @@ const en: Record<keyof typeof zh, string> = {
   catalog_upstream_tls:
     'A TLS connection to the provider failed. Check the API origin and certificate.',
   catalog_upstream_connect:
-    'The model service could not connect to the provider. Check the API origin and outbound connectivity.',
+    'The model service could not connect to the provider. Retry in a moment. If the problem persists, check the API origin and outbound connectivity.',
   catalog_upstream_unavailable:
     'The provider catalog request failed. Check the service status or retry later.',
   catalog_upstream_invalid_response:

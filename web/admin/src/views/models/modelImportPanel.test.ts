@@ -104,6 +104,12 @@ it.each([
     try {
       await flushPromises();
       expect(w.get('[role="alert"]').text()).toContain(expected);
+      if (reason === 'upstream_connect') {
+        expect(w.get('[role="alert"]').text()).toContain('请稍后重试');
+        expect(w.get('[role="alert"]').text()).toContain('服务器的出网连接');
+        expect(w.get('[role="alert"]').text()).not.toContain('密钥');
+        expect(relayApi.providerModels).toHaveBeenCalledTimes(1);
+      }
       if (reason === 'upstream_forbidden') {
         expect(w.text()).toContain('访问限制');
         expect(w.text()).not.toContain('检查已配置的密钥');
@@ -117,6 +123,8 @@ it.each([
       await flushPromises();
       expect(w.find('[role="alert"]').exists()).toBe(false);
       expect(w.findAll('.relay-catalog-row')).toHaveLength(2);
+      expect(relayApi.providerModels).toHaveBeenCalledTimes(2);
+      expect(relayApi.createPool).not.toHaveBeenCalled();
     } finally {
       w.unmount();
     }

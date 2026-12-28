@@ -36,8 +36,9 @@ function setup(
   disabled = false,
   permissions: string[] = [],
   kind: 'plugin' | 'skill' = 'plugin',
+  items: CatalogAssignment[] = [rule],
 ) {
-  vi.spyOn(api, 'assignments').mockResolvedValue({ items: [rule] });
+  vi.spyOn(api, 'assignments').mockResolvedValue({ items });
   const view = mount(Assignments, {
     props: {
       disabled,
@@ -138,6 +139,65 @@ it('loads rules after the parent finishes loading the main distribution page', a
   );
   expect(view.get('[data-testid="assignment-detail"]').text()).toBe('p');
 });
+it.each(['skill', 'plugin'] as const)(
+  'distinguishes %s releases for the same recipient before removal',
+  async (kind) => {
+    const items = ['1.0.0', '1.1.0'].map((version, index) => ({
+      ...rule,
+      id: 'rule-' + index,
+      identity: { ...identity, kind, versionId: 'v' + index, version },
+    }));
+    vi.spyOn(orgAdminApi, 'group').mockRejectedValue(
+      new Error('no group access'),
+    );
+    const view = setup(false, [], kind, items);
+    const remove = vi
+      .spyOn(api, 'removeAssignment')
+      .mockRejectedValue(new Error('unexpected removal'));
+    await flushPromises();
+    const selected = view
+      .findAll('tr')
+      .find((row) => row.text().includes('v1.0.0'))!;
+    await selected.get('[data-testid="assignment-detail"]').trigger('click');
+    await flushPromises();
+    await view.get('[data-testid="assignment-remove"]').trigger('click');
+    const message = view.get('[data-testid="confirm"]').text();
+    expect(message).toContain('v1.0.0');
+    expect(message).not.toContain('v1.1.0');
+    expect(message).toContain('group');
+    expect(view.get('.assignment-detail-dl').text()).toContain('group');
+    expect(remove).not.toHaveBeenCalled();
+  },
+);
+
+it('shows the resolved group with its compact identifier and the selected version in both steps', async () => {
+  const id = 'aaba1234-6133-4444-8777-e484af8015ff';
+  const resolved = { ...rule, targetId: id };
+  vi.spyOn(orgAdminApi, 'group').mockResolvedValue({
+    id,
+    name: 'Lab',
+    source: 'manual',
+    memberCount: 1,
+    createdAt: '2026-01-01T00:00:00Z',
+  });
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { name: 'Demo' } as never,
+    etag: null,
+  });
+  const view = setup(false, [], 'plugin', [resolved]);
+  await flushPromises();
+  await view.get('[data-testid="assignment-detail"]').trigger('click');
+  await flushPromises();
+  const detail = view.get('.assignment-detail-dl').text();
+  expect(detail).toContain('v1.0.0');
+  expect(detail).toContain('Lab (aaba1234…15ff)');
+  await view.get('[data-testid="assignment-remove"]').trigger('click');
+  const message = view.get('[data-testid="confirm"]').text();
+  expect(message).toContain('Demo v1.0.0');
+  expect(message).toContain('Lab (aaba1234…15ff)');
+  expect(message).not.toContain(id);
+});
+
 it('uses the exact rule revision to remove, preserves retry fingerprint, then requires refresh on conflict', async () => {
   const view = setup();
   const remove = vi
@@ -158,6 +218,7 @@ it('uses the exact rule revision to remove, preserves retry fingerprint, then re
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   await view.get('[data-testid="assignment-retry"]').trigger('click');
+  expect(view.get('[data-testid="confirm"]').text()).toContain('v1.0.0');
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   expect(remove.mock.calls[0]!.slice(0, 2)).toEqual(['rule', '"4"']);
