@@ -43,6 +43,7 @@ const props = defineProps<{
     name: string;
     latestVersion?: string;
     expectedPackageName?: string;
+    visibility?: 'members' | 'tenant' | 'groups';
   };
 }>();
 const emit = defineEmits<{
@@ -299,6 +300,7 @@ async function start(submit: boolean) {
       m.permissions.outboundHosts = split(hosts.value);
     const groupIds = visibility.value === 'groups' ? split(groups.value) : [];
     if (
+      !props.upgradeTarget &&
       visibility.value === 'groups' &&
       (!groupIds.length ||
         groupIds.some(
@@ -736,7 +738,17 @@ onBeforeUnmount(() => {
               required
             />
           </label>
-          <label
+          <p
+            v-if="upgradeTarget"
+            class="full-width"
+            data-testid="upgrade-visibility"
+          >
+            {{ t('inheritedVisibility') }}
+            <strong v-if="upgradeTarget.visibility">{{
+              t(upgradeTarget.visibility)
+            }}</strong>
+          </p>
+          <label v-else
             >{{ t('visibility')
             }}<select v-model="visibility">
               <option
@@ -748,7 +760,9 @@ onBeforeUnmount(() => {
               </option></select
             ><small>{{ t('visibilityHint') }}</small></label
           >
-          <label v-if="visibility === 'groups'" class="full-width"
+          <label
+            v-if="!upgradeTarget && visibility === 'groups'"
+            class="full-width"
             >{{ t('groupIds') }}<input v-model="groups" required
           /></label>
           <label class="full-width"

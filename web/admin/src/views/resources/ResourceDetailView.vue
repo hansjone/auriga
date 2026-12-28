@@ -364,7 +364,9 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
   }
 }
 
+let selectionEpoch = 0;
 async function selectVersion(v: CatalogVersion, syncQuery = true) {
+  const choice = ++selectionEpoch;
   if (pendingSubmit.value && pendingSubmit.value.versionId !== v.id) {
     clearSubmitIntent();
     submitOpen.value = false;
@@ -384,11 +386,13 @@ async function selectVersion(v: CatalogVersion, syncQuery = true) {
       query: { ...route.query, version: v.id },
     });
   }
+  if (!alive || choice !== selectionEpoch || selected.value !== v) return;
   if (v.reviewId && can('resource.versions.review')) {
     try {
       const result = await api.review(v.reviewId);
       if (
         alive &&
+        choice === selectionEpoch &&
         selected.value === v &&
         result.data.reviewId === v.reviewId &&
         result.data.version.id === v.id &&
@@ -401,6 +405,19 @@ async function selectVersion(v: CatalogVersion, syncQuery = true) {
       // Keep the version readable. The review panel offers a refresh.
     }
   }
+  return choice;
+}
+
+async function submitVersionRow(v: CatalogVersion) {
+  const choice = await selectVersion(v);
+  if (
+    alive &&
+    choice === selectionEpoch &&
+    selected.value === v &&
+    !submitOpen.value &&
+    !lifecycleBusy.value
+  )
+    openSubmit();
 }
 
 function onVersionSelect(id: string | number | boolean | object | undefined) {
@@ -1534,11 +1551,7 @@ onBeforeUnmount(() => {
                   text
                   type="primary"
                   :disabled="submitBusy || lifecycleBusy"
-                  @click="
-                    selectVersion(row as CatalogVersion).then(() =>
-                      openSubmit(),
-                    )
-                  "
+                  @click="submitVersionRow(row as CatalogVersion)"
                 >
                   {{ t(row.state === 'rejected' ? 'resubmit' : 'submit') }}
                 </ElButton>

@@ -201,9 +201,16 @@ it('uploads an edited imported manifest as a new version of the existing resourc
       packageId: pack.id,
       name: pack.name,
       latestVersion: '0.9.0',
+      visibility: 'members',
     },
   });
   await select(w);
+  expect(w.get('[data-testid=upgrade-visibility]').text()).toContain(
+    '内部成员',
+  );
+  expect(
+    w.findAll('option').some((o) => o.attributes('value') === 'tenant'),
+  ).toBe(false);
   expect(
     w.get('[data-testid="upload-name"]').attributes('readonly'),
   ).toBeDefined();

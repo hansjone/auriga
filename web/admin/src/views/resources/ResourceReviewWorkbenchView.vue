@@ -276,15 +276,7 @@ function progressPct(actual: number, required: number) {
   return Math.min(100, Math.round((actual / required) * 100));
 }
 
-async function loadMembership() {
-  try {
-    member.value = await adminApi.membership();
-  } catch (e) {
-    error.value = failure(e);
-  }
-}
-
-async function loadReview() {
+async function loadReview(refreshMembership = false) {
   const e = ++epoch;
   loading.value = true;
   error.value = '';
@@ -295,6 +287,16 @@ async function loadReview() {
   reviewEtag.value = null;
   versionEtag.value = null;
   try {
+    if (refreshMembership) {
+      member.value = undefined;
+      const current = await adminApi.membership();
+      if (!alive || e !== epoch) return;
+      member.value = current;
+    }
+    if (!can('resource.versions.review')) {
+      error.value = t('forbidden');
+      return;
+    }
     const result = await api.review(props.reviewId);
     if (!alive || e !== epoch) return;
     if (result.data.version.kind !== props.kind) {
@@ -391,10 +393,22 @@ async function execute() {
     if (!alive || pending.value !== job) return;
     const message = failure(e);
     error.value = message;
-    if (isApiError(e) && (e.status === 409 || e.status === 412)) {
+    // A definite refusal can be corrected. Keep the original key for
+    // step-up and unconfirmed writes (including a request timeout).
+    if (
+      isApiError(e) &&
+      e.status >= 400 &&
+      e.status < 500 &&
+      e.status !== 408 &&
+      e.problem.code !== 'iam.step_up_required'
+    ) {
       pending.value = undefined;
-      await loadReview();
-      if (alive) error.value = message;
+      if ([401, 403, 409, 412].includes(e.status)) {
+        const refreshing = epoch + 1;
+        await loadReview(e.status === 401 || e.status === 403);
+        if (alive && refreshing === epoch && !error.value)
+          error.value = message;
+      }
     }
   } finally {
     if (alive) busy.value = false;
@@ -424,6 +438,7 @@ function closeDecisionDialog() {
 }
 function confirmDecisionDialog() {
   const kind = decisionDialog.value;
+  if (!reason.value.trim() || reason.value.length > 1024) return;
   if (
     !kind ||
     (kind === 'approve' && !raisesRisk.value && !categoryIds.value.length)
@@ -516,8 +531,8 @@ watch(
     previous.value = [];
     previousVersion.value = undefined;
     previewError.value = '';
-    await loadMembership();
-    await loadReview();
+    verifyNeeded.value = false;
+    await loadReview(true);
     const main = document.querySelector('.admin-main');
     if (main instanceof HTMLElement) main.scrollTop = 0;
   },
@@ -548,7 +563,7 @@ onBeforeUnmount(() => {
       state="error"
       :message="error"
       :retry-label="t('retryAction')"
-      @retry="loadReview"
+      @retry="loadReview(true)"
     />
     <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error && selected" class="org-error" role="alert">{{ error }}</p>
@@ -940,7 +955,12 @@ onBeforeUnmount(() => {
       >
         <label>
           {{ t('reason') }}
-          <input v-model="reason" data-testid="catalog-reason" required />
+          <input
+            v-model="reason"
+            data-testid="catalog-reason"
+            maxlength="1024"
+            required
+          />
         </label>
         <ReviewCategorySelector
           v-if="decisionDialog === 'approve' && review && !raisesRisk"

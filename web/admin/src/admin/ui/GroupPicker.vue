@@ -11,6 +11,7 @@ const selected = defineModel<string[]>({ required: true });
 const emit = defineEmits<{
   denied: [message: string];
   ready: [value: boolean];
+  selectedPath: [value: { id: string; label: string } | undefined];
 }>();
 const { t } = useAdminI18n();
 const groups = shallowRef<Group[]>([]);
@@ -55,7 +56,13 @@ async function load() {
   }
 }
 function update(value: string | string[] | undefined) {
-  selected.value = Array.isArray(value) ? value : value ? [value] : [];
+  const ids = Array.isArray(value) ? value : value ? [value] : [];
+  selected.value = ids;
+  if (!props.multiple)
+    emit(
+      'selectedPath',
+      options.value.find((item) => item.id === ids[0]),
+    );
 }
 onMounted(load);
 onBeforeUnmount(() => {

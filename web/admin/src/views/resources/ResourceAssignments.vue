@@ -76,6 +76,7 @@ const vid = ref('');
 const scope = ref<Scope>('tenant');
 const pickedMembers = shallowRef<Member[]>([]);
 const pickedGroups = ref<string[]>([]);
+const selectedGroup = shallowRef<{ id: string; label: string }>();
 const manualTarget = ref('');
 const targetReady = ref(false);
 const targetDenied = ref('');
@@ -89,6 +90,7 @@ const target = computed({
   set: (value: string) => {
     pickedMembers.value = [];
     pickedGroups.value = [];
+    selectedGroup.value = undefined;
     manualTarget.value = value;
   },
 });
@@ -449,7 +451,9 @@ async function create() {
             ?.displayName?.trim()
         : s === 'tenant'
           ? tenantName.value
-          : targetNames.value['group:' + targetId];
+          : selectedGroup.value?.id === targetId && !manualTarget.value
+            ? selectedGroup.value.label
+            : undefined;
     const recipient = name ? `${name} (${compactId(targetId)})` : targetId;
     prepare(
       `${t('assign')} · ${pack.data.name || p} ${value.version} · ${t(s)} ${recipient} · ${t(installationMode)}`,
@@ -863,6 +867,7 @@ function onActionCommand(cmd: string, row: CatalogAssignment) {
                   scope === 'group' && canReadTarget && !targetDenied && allowed
                 "
                 :model-value="pickedGroups"
+                @selected-path="selectedGroup = $event"
                 :disabled="locked || loading"
                 @update:model-value="
                   pickedGroups = $event;

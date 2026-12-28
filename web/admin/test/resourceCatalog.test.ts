@@ -235,8 +235,9 @@ function setupWorkbench(
   memberId = 'reviewer',
   reviewData: CatalogReview = r,
   security = false,
+  onlyPublish = false,
 ) {
-  member(memberId, security);
+  member(memberId, security, onlyPublish);
   vi.spyOn(api, 'review').mockResolvedValue({
     data: reviewData,
     etag: '"review-tag"',
@@ -427,6 +428,89 @@ it('blocks the publish control until the full quorum is available', async () => 
     expect.any(String),
   );
 });
+it('allows a corrected vote after a definitive validation rejection and bounds its reason', async () => {
+  const view = setupWorkbench();
+  const decide = vi
+    .spyOn(api, 'decide')
+    .mockRejectedValueOnce(
+      new ApiError({
+        status: 400,
+        code: 'common.invalid_argument',
+        title: 'Invalid',
+      }),
+    )
+    .mockResolvedValue(r);
+  await flushPromises();
+  await openDecision(view, 'approve');
+  expect(view.get('[data-testid=catalog-reason]').attributes('maxlength')).toBe(
+    '1024',
+  );
+  await confirmDecision(view, 'Rejected reason');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(view.text()).not.toContain('继续原请求');
+  await openDecision(view, 'approve');
+  await confirmDecision(view, 'Corrected reason');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(decide.mock.calls[1]?.[1].reason).toBe('Corrected reason');
+  expect(decide.mock.calls[1]?.[3]).not.toBe(decide.mock.calls[0]?.[3]);
+});
+
+it('refreshes membership after a denied security vote and does not retry it as general review', async () => {
+  const view = setupWorkbench('zh-CN', 'reviewer', r, true);
+  const decide = vi
+    .spyOn(api, 'decide')
+    .mockRejectedValueOnce(
+      new ApiError({ status: 403, code: 'common.forbidden', title: 'Denied' }),
+    );
+  await flushPromises();
+  await openDecision(view, 'approve');
+  await confirmDecision(view, 'Checked', { role: 'security' });
+  member();
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(view.text()).not.toContain('继续原请求');
+  expect(decide).toHaveBeenCalledOnce();
+  await openDecision(view, 'approve');
+  expect(
+    view.find('[data-testid=catalog-role] option[value=security]').exists(),
+  ).toBe(false);
+  expect(view.get('[data-testid=catalog-role]').element).toHaveProperty(
+    'value',
+    'general',
+  );
+});
+
+it.each(['published', 'withdrawn', 'deprecated'] as const)(
+  'opens a %s management row directly with publish-only access, without member reads',
+  async (state) => {
+    const view = await openPublisher({ ...signedRow, state }, true);
+    expect(api.version).not.toHaveBeenCalled();
+    expect(api.review).not.toHaveBeenCalled();
+    expect(view.find('[role=alert]').exists()).toBe(false);
+    expect(view.text()).toContain('紧急撤销');
+    expect(view.find('[data-testid=catalog-publish]').exists()).toBe(false);
+    if (state === 'published') {
+      const withdraw = vi
+        .spyOn(api, 'withdraw')
+        .mockResolvedValue({ ...signedRow, state: 'withdrawn', revision: 4 });
+      await openDecision(view, 'withdraw');
+      await confirmDecision(view, 'Retire');
+      await view.get('[data-testid=confirm]').trigger('click');
+      await flushPromises();
+      expect(withdraw).toHaveBeenCalledWith(
+        'p1',
+        'v1',
+        'withdrawn',
+        'Retire',
+        '"3"',
+        expect.any(String),
+      );
+    }
+  },
+);
+
 it('requires refresh after ETag conflict and retains identical retry after uncertain failure', async () => {
   const view = setupWorkbench();
   const decide = vi
@@ -845,6 +929,58 @@ it('discards workbench signing controls when publication succeeded but evidence 
   expect(view.find('[data-testid=catalog-publish]').exists()).toBe(false);
   expect(view.text()).not.toContain('继续原请求');
   expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('requires review access before requesting workbench evidence, including retry', async () => {
+  const view = setupWorkbench('zh-CN', 'reviewer', r, false, true);
+  await flushPromises();
+  expect(api.review).not.toHaveBeenCalled();
+  expect(view.find('[data-testid=catalog-approve]').exists()).toBe(false);
+  member();
+  await view
+    .findAll('button')
+    .find((b) => b.text() === '重试')!
+    .trigger('click');
+  await flushPromises();
+  expect(api.review).toHaveBeenCalledWith(r.reviewId);
+});
+
+it('invalidates earlier votes after raising risk and rejects at the current level without categories', async () => {
+  const before = { ...r, decisions: [record('a')] };
+  const view = setupWorkbench('zh-CN', 'reviewer', before);
+  const after: CatalogReview = {
+    ...before,
+    revision: 5,
+    version: { ...v, revision: 3, risk: { ...v.risk, level: 'r3' } },
+  };
+  const decide = vi.spyOn(api, 'decide').mockResolvedValue(after);
+  await flushPromises();
+  expect(view.get('.resource-progress').text()).toContain('1/2');
+  await openDecision(view, 'approve');
+  await view.get('[data-testid=catalog-risk]').setValue('r3');
+  vi.mocked(api.review).mockResolvedValue({ data: after, etag: '"5"' });
+  await confirmDecision(view, 'Raise');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(view.get('.resource-progress').text()).toContain('0/2');
+  await view
+    .findAll('button')
+    .find((b) => b.text() === '驳回')!
+    .trigger('click');
+  await flushPromises();
+  expect(view.find('[data-testid=catalog-risk]').exists()).toBe(false);
+  await confirmDecision(view, 'More detail');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(decide.mock.calls[1]?.[1]).toEqual({
+    decision: 'reject',
+    reason: 'More detail',
+    role: 'general',
+    riskLevel: 'r3',
+    versionRevision: 3,
+    digest: v.digest,
+  });
+  expect(decide.mock.calls[1]?.[2]).toBe('"5"');
 });
 
 it('reports a risk increase separately and clears the prior reason before the next vote', async () => {

@@ -136,6 +136,7 @@ const upgradeTarget = shallowRef<{
   name: string;
   latestVersion?: string;
   expectedPackageName?: string;
+  visibility: CatalogPackage['visibility'];
 }>();
 const pending = shallowRef<{
   label: string;
@@ -364,6 +365,7 @@ function closeDecisionDialog() {
 }
 function confirmDecisionDialog() {
   const kind = decisionDialog.value;
+  if (!reason.value.trim() || reason.value.length > 1024) return;
   if (
     !kind ||
     (kind === 'approve' && !raisesRisk.value && !categoryIds.value.length)
@@ -507,6 +509,7 @@ async function startUpgrade(p: CatalogPackage) {
   upgradeTarget.value = {
     packageId: p.id,
     name: p.name,
+    visibility: p.visibility,
     latestVersion: p.latestVersion?.version ?? p.market?.version,
     ...(expectedPackageName ? { expectedPackageName } : {}),
   };
@@ -700,7 +703,10 @@ async function inspect(
           data: evidence.data.version,
           etag: catalogRevisionEtag(evidence.data.version.revision),
         }
-      : props.phase === 'published' && (v.state === 'approved' || refreshed)
+      : props.phase === 'published' &&
+          (v.state === 'approved' ||
+            refreshed ||
+            !can('resource.packages.read'))
         ? { data: v, etag: catalogRevisionEtag(v.revision) }
         : await api.version(v.packageId, v.id);
     if (!alive || e !== detailEpoch) return;
@@ -797,7 +803,9 @@ async function execute() {
     error.value = failure(e);
     if (
       isApiError(e) &&
+      e.status >= 400 &&
       e.status < 500 &&
+      e.status !== 408 &&
       e.problem.code !== 'iam.step_up_required'
     ) {
       pending.value = undefined;
@@ -1983,7 +1991,12 @@ onBeforeUnmount(() => {
         >
           <label>
             {{ t('reason') }}
-            <input v-model="reason" data-testid="catalog-reason" required />
+            <input
+              v-model="reason"
+              data-testid="catalog-reason"
+              maxlength="1024"
+              required
+            />
           </label>
           <ReviewCategorySelector
             v-if="decisionDialog === 'approve' && review && !raisesRisk"
