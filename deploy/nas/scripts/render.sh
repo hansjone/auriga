@@ -208,6 +208,19 @@ printf 'AURIGA_AUDIT_NATS_URL=nats://bifrost_audit:%s@nats:4222\n' "$NATS_AUDIT"
 chmod 0600 "$CONFIG/bifrost-audit.env"
 chown_required 10003:10003 "$CONFIG/bifrost-audit.env"
 
+# The platform needs object storage for catalog drafts even without release signing.
+# Never repair an unknown tree or follow a link into another volume.
+_objects="$AURIGA_DATA_ROOT/resource-objects"
+[ ! -L "$_objects" ] || die 'resource-objects symlink refused'
+if [ ! -e "$_objects" ]; then
+  mkdir -m 0700 "$_objects" || die 'cannot create resource-objects'
+  chown_required 10001:10001 "$_objects"
+fi
+[ -d "$_objects" ] && [ "$(stat -c '%a' "$_objects")" = 700 ] || die 'resource-objects requires a private directory (0700)'
+if [ "${NAS_ALLOW_NONROOT:-}" != 1 ]; then
+  [ "$(stat -c '%u:%g' "$_objects")" = 10001:10001 ] || die 'resource-objects requires owner 10001:10001'
+fi
+
 # Desktop trust is operator-provisioned; never generate or rotate a release key here.
 mkdir -p "$CONFIG/desktop" "$AURIGA_DATA_ROOT/desktop"
 [ ! -L "$CONFIG/desktop" ] && [ ! -L "$AURIGA_DATA_ROOT/desktop" ] || die 'Desktop directory symlink refused'

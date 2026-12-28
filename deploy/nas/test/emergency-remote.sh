@@ -18,7 +18,20 @@ bootstrap_nas_materials() { :; }
 install_bifrost_materials() { :; }
 install_edge_material() { :; }
 install_network_presence_materials() { :; }
-chown_required() { :; }
+# Simulate the ownership result only for the private catalog directory.
+# The real filesystem still supplies its type and mode.
+chown_required() {
+  if [ "$2" = "$AURIGA_DATA_ROOT/resource-objects" ]; then
+    printf '%s\n' "$1" >"$AURIGA_DATA_ROOT/catalog-owner"
+  fi
+}
+stat() {
+  if [ "$1" = -c ] && [ "$2" = '%u:%g' ] && [ "$3" = "$AURIGA_DATA_ROOT/resource-objects" ]; then
+    cat "$AURIGA_DATA_ROOT/catalog-owner"
+  else
+    command stat "$@"
+  fi
+}
 load_nas_access_env() {
   AURIGA_NAS_ISSUER=http://portal.example.com:8080
   AURIGA_NAS_PORTAL_URL=$AURIGA_NAS_ISSUER

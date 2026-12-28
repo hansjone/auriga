@@ -42,6 +42,7 @@ import { apply as installAppearanceHost } from './appearance/host.js';
 import {
   createPluginPostgresEnvironment,
   discoverPostgresEndpoint,
+  setActivePostgresUserProvider,
 } from './local/postgres-env.js';
 
 export const name = 'auriga-dsh';
@@ -349,11 +350,16 @@ export async function apply(ctx, config) {
         const pluginPg = createPluginPostgresEnvironment({
           getCurrentUserId: currentPgUserId,
         });
+        const detachUserProvider =
+          setActivePostgresUserProvider(currentPgUserId);
         // Warm up the current user's isolated DB immediately so first task avoids creation race.
         void pluginPg.ensureForUser(currentPgUserId()).catch(() => {});
         const detachPgEnv = envCtx.shellEnv.register(pluginPg.contributor);
         envCtx.effect(
-          () => () => detachPgEnv?.(),
+          () => () => {
+            detachUserProvider?.();
+            detachPgEnv?.();
+          },
           'auriga-dsh: embedded plugin postgres env',
         );
       }

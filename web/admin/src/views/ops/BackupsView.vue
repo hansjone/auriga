@@ -40,6 +40,15 @@ const guideSections = computed(() =>
   canDownload.value ? ['Scope', 'Download', 'Restore'] : ['Scope', 'Restore'],
 );
 const lastRequest = ref('');
+const lastRemoval = ref('');
+const removalStatus = computed(() => {
+  const target = value.value?.items.find(
+    (item) => item.id === lastRemoval.value,
+  );
+  // The list is authoritative for visibility, not for physical file disposal.
+  if (!target) return 'opsRemovalUnlisted';
+  return target.deleteRequestedAt ? 'opsDeletePending' : 'opsRemovalAccepted';
+});
 const latestTask = computed(() =>
   value.value?.items.find((item) => item.id === lastRequest.value),
 );
@@ -261,7 +270,12 @@ function remove(id: string) {
   ask(
     warning + t('opsDeleteConfirm') + ' ' + id,
     'ops.backups.write',
-    (signal) => opsRuntimeApi.remove(id, signal),
+    async (signal) => {
+      await opsRuntimeApi.remove(id, signal);
+      if (signal.aborted) return;
+      lastRemoval.value = id;
+      if (lastRequest.value === id) lastRequest.value = '';
+    },
   );
 }
 onMounted(startFollowing);
@@ -292,7 +306,9 @@ onMounted(startFollowing);
     </p>
     <OpsSetupHelp v-if="setupRequired" kind="backups" />
     <p v-if="uncertain && !busy" role="status">{{ t('opsCheckResult') }}</p>
-    <p v-if="notice && !downloadFeedback" role="status">{{ notice }}</p>
+    <p v-if="notice && !downloadFeedback" role="status">
+      {{ value && !uncertain ? t('opsReadBack') : notice }}
+    </p>
     <p v-if="invalid" role="alert" class="error">{{ invalid }}</p>
     <p
       v-if="downloadFeedback"
@@ -330,6 +346,9 @@ onMounted(startFollowing);
         <p v-if="lastRequest" role="status" data-testid="current-backup">
           {{ t('opsBackupCurrent') }} · {{ lastRequest }} ·
           {{ latestTask ? t(backupLabel(latestTask)) : t('opsBackupUnlisted') }}
+        </p>
+        <p v-if="lastRemoval" role="status" data-testid="latest-removal">
+          {{ t('opsLastRemoval') }} · {{ lastRemoval }} · {{ t(removalStatus) }}
         </p>
         <p v-if="waiting" role="status" data-testid="backup-progress">
           {{ t(polling ? 'opsPoll' : 'opsPollPaused') }}

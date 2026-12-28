@@ -8,6 +8,7 @@ import {
   discoverPostgresEndpoint,
   getPluginPostgresConfig,
   pluginSchemaName,
+  setActivePostgresUserProvider,
   userDatabaseName,
 } from '../src/local/postgres-env.js';
 import { installBundledSkill } from '../src/resources/bundled-skill.js';
@@ -18,8 +19,9 @@ test('plugin postgres env dynamically switches DB when desktop user changes', as
   const pgEnv = createPluginPostgresEnvironment({
     env: {
       PGHOST: '127.0.0.1',
-      PGPORT: '15435',
+      PGPORT: '65432',
       PGUSER: 'postgres',
+      PGPASSWORD: 'pw-secret',
       AURIGA_PG_BIN: '/opt/pg/bin',
     },
     getCurrentUserId: () => currentUser,
@@ -32,9 +34,10 @@ test('plugin postgres env dynamically switches DB when desktop user changes', as
   // 1. Unauthenticated fallback -> u_local
   const guest = pgEnv.contributor.resolve({});
   assert.equal(guest.PGDATABASE, 'u_local');
+  assert.equal(guest.PGPASSWORD, 'pw-secret');
   assert.equal(
     guest.AURIGA_PG_URL,
-    'postgresql://postgres@127.0.0.1:15435/u_local',
+    'postgresql://postgres:pw-secret@127.0.0.1:65432/u_local',
   );
   assert.equal(guest.AURIGA_PG_BIN, '/opt/pg/bin');
 
@@ -45,7 +48,7 @@ test('plugin postgres env dynamically switches DB when desktop user changes', as
   assert.equal(a1.PGDATABASE, 'u_usera');
   assert.equal(
     a2.AURIGA_PG_URL,
-    'postgresql://postgres@127.0.0.1:15435/u_usera',
+    'postgresql://postgres:pw-secret@127.0.0.1:65432/u_usera',
   );
 
   // 3. Switch to user B -> u_userb
@@ -54,7 +57,7 @@ test('plugin postgres env dynamically switches DB when desktop user changes', as
   assert.equal(b1.PGDATABASE, 'u_009527');
   assert.equal(
     b1.AURIGA_PG_URL,
-    'postgresql://postgres@127.0.0.1:15435/u_009527',
+    'postgresql://postgres:pw-secret@127.0.0.1:65432/u_009527',
   );
 
   // Wait microtasks for background ensure calls
@@ -70,16 +73,57 @@ test('discoverPostgresEndpoint falls back to <DSH_HOME>/auriga/pg.json', () => {
       path.join(home, 'auriga', 'pg.json'),
       JSON.stringify({
         host: '127.0.0.1',
-        port: 15499,
+        port: 65499,
         user: 'postgres',
+        password: 'state-password',
         binDir: '/runtime/postgres/bin',
         hasPgvector: true,
       }),
     );
     const ep = discoverPostgresEndpoint({ DSH_HOME: home });
-    assert.equal(ep.port, 15499);
+    assert.equal(ep.port, 65499);
+    assert.equal(ep.password, 'state-password');
     assert.equal(ep.hasPgvector, true);
     assert.equal(ep.binDir, '/runtime/postgres/bin');
+
+    // Live pg.json overrides stale loopback env port (e.g. after PG self-heal)
+    const refreshed = discoverPostgresEndpoint({
+      DSH_HOME: home,
+      PGHOST: '127.0.0.1',
+      PGPORT: '65432',
+      PGPASSWORD: 'old-password',
+    });
+    assert.equal(refreshed.port, 65499);
+    assert.equal(refreshed.password, 'state-password');
+
+    // External non-loopback host override is never clobbered by local pg.json
+    const external = discoverPostgresEndpoint({
+      DSH_HOME: home,
+      PGHOST: 'db.internal',
+      PGPORT: '5432',
+      PGPASSWORD: 'ext-password',
+    });
+    assert.equal(external.host, 'db.internal');
+    assert.equal(external.port, 5432);
+    assert.equal(external.password, 'ext-password');
+    // Cloud worker discovers live port/password via AURIGA_PG_STATE
+    const cloudStateFile = path.join(home, 'cloud-pg.json');
+    writeFileSync(
+      cloudStateFile,
+      JSON.stringify({
+        host: '127.0.0.1',
+        port: 65501,
+        user: 'postgres',
+        password: 'cloud-healed-password',
+      }),
+    );
+    const cloudRefreshed = discoverPostgresEndpoint({
+      AURIGA_PG_STATE: cloudStateFile,
+      PGHOST: '127.0.0.1',
+      PGPORT: '65432',
+    });
+    assert.equal(cloudRefreshed.port, 65501);
+    assert.equal(cloudRefreshed.password, 'cloud-healed-password');
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
@@ -95,7 +139,7 @@ test('cloud maintenance worker keeps u_maintenance instead of falling back to u_
   const pgEnv = createPluginPostgresEnvironment({
     env: {
       PGHOST: '127.0.0.1',
-      PGPORT: '15435',
+      PGPORT: '65432',
       PGUSER: 'postgres',
       AURIGA_CLOUD_MEMBER: '0',
     },
@@ -106,7 +150,7 @@ test('cloud maintenance worker keeps u_maintenance instead of falling back to u_
   assert.equal(resolved.PGDATABASE, 'u_maintenance');
   assert.equal(
     resolved.AURIGA_PG_URL,
-    'postgresql://postgres@127.0.0.1:15435/u_maintenance',
+    'postgresql://postgres@127.0.0.1:65432/u_maintenance',
   );
 });
 
@@ -114,9 +158,9 @@ test('cloud maintenance and exclusive tasks keep the main worker database', asyn
   const instance = '8be53d47-a670-4082-95a8-9395a980ee79';
   const env = {
     PGHOST: '127.0.0.1',
-    PGPORT: '15435',
+    PGPORT: '65432',
     PGDATABASE: 'u_maintenance',
-    AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:15435/u_maintenance',
+    AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:65432/u_maintenance',
     AURIGA_CLOUD_MEMBER: '0',
     AURIGA_CLOUD_OWNER: instance,
   };
@@ -150,9 +194,9 @@ test('cloud shared tasks follow their worker even when a local identity is prese
   const database = 'u_f5466e3a810945f9a0278756455cf8aa';
   const env = {
     PGHOST: '127.0.0.1',
-    PGPORT: '15435',
+    PGPORT: '65432',
     PGDATABASE: database,
-    AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:15435/' + database,
+    AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:65432/' + database,
     AURIGA_CLOUD_MEMBER: '1',
     AURIGA_CLOUD_OWNER: owner,
   };
@@ -178,7 +222,7 @@ test('cloud shared tasks follow their worker even when a local identity is prese
 test('cloud member without an owner never selects a different database', async () => {
   const env = {
     PGHOST: '127.0.0.1',
-    PGPORT: '15435',
+    PGPORT: '65432',
     AURIGA_CLOUD_MEMBER: '1',
     AURIGA_CLOUD_OWNER: ' ',
   };
@@ -200,16 +244,20 @@ test('getPluginPostgresConfig returns search_path URL and schema SQL for plugins
   assert.equal(getPluginPostgresConfig('my-plugin', { env: {} }), null);
   const cfg = getPluginPostgresConfig('@team/my-plugin', {
     env: {
-      AURIGA_PG_URL: 'postgresql://postgres@127.0.0.1:15435/u_009527',
+      AURIGA_PG_URL: 'postgresql://postgres:pw123@127.0.0.1:65432/u_009527',
     },
   });
   assert.ok(cfg);
   assert.equal(cfg.database, 'u_009527');
+  assert.equal(cfg.password, 'pw123');
   assert.equal(cfg.schema, 'team_my_plugin');
-  assert.equal(cfg.baseUrl, 'postgresql://postgres@127.0.0.1:15435/u_009527');
+  assert.equal(
+    cfg.baseUrl,
+    'postgresql://postgres:pw123@127.0.0.1:65432/u_009527',
+  );
   assert.equal(
     cfg.url,
-    'postgresql://postgres@127.0.0.1:15435/u_009527?options=-c%20search_path%3Dteam_my_plugin%2Cpublic',
+    'postgresql://postgres:pw123@127.0.0.1:65432/u_009527?options=-c%20search_path%3Dteam_my_plugin%2Cpublic',
   );
   assert.equal(
     cfg.createSchemaSql,
@@ -219,6 +267,30 @@ test('getPluginPostgresConfig returns search_path URL and schema SQL for plugins
     cfg.setSearchPathSql,
     'SET search_path TO "team_my_plugin", public;',
   );
+});
+
+test('setActivePostgresUserProvider updates in-process getPluginPostgresConfig on account switch and logout', () => {
+  const prevUrl = process.env.AURIGA_PG_URL;
+  const prevDb = process.env.PGDATABASE;
+  process.env.AURIGA_PG_URL =
+    'postgresql://postgres:pw@127.0.0.1:65432/u_emp001';
+  process.env.PGDATABASE = 'u_emp001';
+  let liveUser = 'emp-001';
+  const detach = setActivePostgresUserProvider(() => liveUser);
+  try {
+    assert.equal(getPluginPostgresConfig('demo')?.database, 'u_emp001');
+    liveUser = 'emp-002';
+    assert.equal(getPluginPostgresConfig('demo')?.database, 'u_emp002');
+    // Logout must switch back to u_local instead of leaking stale process.env.PGDATABASE
+    liveUser = '';
+    assert.equal(getPluginPostgresConfig('demo')?.database, 'u_local');
+  } finally {
+    detach();
+    if (prevUrl === undefined) delete process.env.AURIGA_PG_URL;
+    else process.env.AURIGA_PG_URL = prevUrl;
+    if (prevDb === undefined) delete process.env.PGDATABASE;
+    else process.env.PGDATABASE = prevDb;
+  }
 });
 
 test('bundled auriga-plugin-postgres skill registers cleanly', () => {
