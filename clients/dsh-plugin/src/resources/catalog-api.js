@@ -370,6 +370,9 @@ export function catalogApi({
       )
         refuse('resource.signature_invalid');
       const ticketExpiresMs = Date.parse(ticket.expiresAt);
+      if (!Number.isFinite(ticketExpiresMs)) {
+        refuse('resource.signature_invalid');
+      }
       const clientNowMs = Date.now();
       if (ticketExpiresMs > clientNowMs + 300000) {
         throw resourceFailure(

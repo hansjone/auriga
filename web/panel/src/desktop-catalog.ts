@@ -273,10 +273,12 @@ type NativeInventory = Pick<
   'localInventory' | 'localResources' | 'unknownPlugins'
 >;
 
+function isReason(error: unknown, reason: string) {
+  return error instanceof ResourceDiagnosticError && error.reason === reason;
+}
+
 function isHostBusy(error: unknown) {
-  return (
-    error instanceof ResourceDiagnosticError && error.reason === 'host_busy'
-  );
+  return isReason(error, 'host_busy');
 }
 
 function isTransientCatalogError(error: unknown) {
@@ -287,9 +289,7 @@ function isTransientCatalogError(error: unknown) {
     status === 408 ||
     status === 429 ||
     (status !== undefined && status >= 500) ||
-    (status === undefined &&
-      error instanceof ResourceDiagnosticError &&
-      error.reason === 'platform_unreachable')
+    (status === undefined && isReason(error, 'platform_unreachable'))
   );
 }
 
@@ -2343,116 +2343,87 @@ export class DesktopCatalog {
       throw new Error('unavailable');
     if (kind === 'plugin' && this.#pendingPlugins.has(body.packageId))
       throw new Error('unavailable');
-    let refreshAfterConflict = false;
-    try {
-      return await this.mutate(async (signal) => {
-        const request =
-          kind === 'plugin'
-            ? (() => {
-                const released = this.#releasedPluginRequest;
-                const sameSelection =
-                  !!released?.key && samePluginSelection(released, body);
-                const next = sameSelection
-                  ? { ...body, key: released.key }
-                  : body;
-                // Consuming the same selection clears the retained identity.
-                // A different plugin action must not drop it: a later retry of
-                // the uncertain install still needs the original idempotency key.
-                if (sameSelection) this.#releasedPluginRequest = undefined;
-                this.#pendingPlugins.set(body.packageId, next);
-                this.#observePlugin();
-                this.#schedulePluginPoll();
-                this.#emit();
-                return next;
-              })()
-            : body;
-        try {
-          const result = await catalogRequest(
-            this.fetch,
-            'actions',
-            signal,
-            request,
-            this.scope,
-          );
-          if (!signal.aborted) {
-            this.#marketPages.clear();
-            if (result.installation) {
-              validateInstallations({ items: [result.installation] });
-              if (
-                result.installation.resource.identity.packageId !==
-                  body.packageId ||
-                result.installation.resource.identity.versionId !==
-                  body.versionId ||
-                result.installation.resource.identity.kind !== kind
-              )
-                throw new Error('invalid');
-              this.updateInstallation(result.installation);
-              this.#readPluginSelection({ items: [result.installation] });
-              // Card labels prefer native inventory over the action receipt.
-              void this.#readNativeInventory(true);
-              if (
-                kind === 'skill' &&
-                (result.installation.state === 'pending_restart' ||
-                  (result.installation.state === 'applying' &&
-                    ['install', 'enable'].includes(body.action ?? ''))) &&
-                !result.installation.activationRestart
-              )
-                this.#startSkillPoll();
-            }
-            if (kind === 'plugin' && result.confirmationRequired) {
-              this.#pendingPlugins.delete(body.packageId);
-              if (
-                this.#releasedPluginRequest &&
-                samePluginSelection(this.#releasedPluginRequest, request)
-              )
-                this.#releasedPluginRequest = undefined;
-            }
-          }
-          return result;
-        } catch (error) {
-          const status = catalogStatus(error);
-          const hostBusy =
-            error instanceof ResourceDiagnosticError &&
-            error.reason === 'host_busy';
-          if (kind === 'plugin' && !signal.aborted) {
+    return this.mutate(async (signal) => {
+      const request =
+        kind === 'plugin'
+          ? (() => {
+              const released = this.#releasedPluginRequest;
+              const sameSelection =
+                !!released?.key && samePluginSelection(released, body);
+              const next = sameSelection
+                ? { ...body, key: released.key }
+                : body;
+              // Consuming the same selection clears the retained identity.
+              // A different plugin action must not drop it: a later retry of
+              // the uncertain install still needs the original idempotency key.
+              if (sameSelection) this.#releasedPluginRequest = undefined;
+              this.#pendingPlugins.set(body.packageId, next);
+              this.#observePlugin();
+              this.#schedulePluginPoll();
+              this.#emit();
+              return next;
+            })()
+          : body;
+      const clearPending = () => {
+        this.#pendingPlugins.delete(body.packageId);
+        if (
+          this.#releasedPluginRequest &&
+          samePluginSelection(this.#releasedPluginRequest, request)
+        )
+          this.#releasedPluginRequest = undefined;
+      };
+      try {
+        const result = await catalogRequest(
+          this.fetch,
+          'actions',
+          signal,
+          request,
+          this.scope,
+        );
+        if (!signal.aborted) {
+          this.#marketPages.clear();
+          if (result.installation) {
+            validateInstallations({ items: [result.installation] });
             if (
-              !hostBusy &&
-              (status === undefined || status === 408 || status >= 500)
-            ) {
-              // A lost response can still commit the selection. Keep polling by exact version.
-              this.#observePlugin(this.pluginOperation ? 300000 : 30000);
-              return { awaitingResult: true };
-            }
-            this.#pendingPlugins.delete(body.packageId);
-            if (
-              this.#releasedPluginRequest &&
-              samePluginSelection(this.#releasedPluginRequest, request)
+              result.installation.resource.identity.packageId !==
+                body.packageId ||
+              result.installation.resource.identity.versionId !==
+                body.versionId ||
+              result.installation.resource.identity.kind !== kind
             )
-              this.#releasedPluginRequest = undefined;
+              throw new Error('invalid');
+            this.updateInstallation(result.installation);
+            this.#readPluginSelection({ items: [result.installation] });
+            // Card labels prefer native inventory over the action receipt.
+            void this.#readNativeInventory(true);
+            if (
+              kind === 'skill' &&
+              (result.installation.state === 'pending_restart' ||
+                (result.installation.state === 'applying' &&
+                  ['install', 'enable'].includes(body.action ?? ''))) &&
+              !result.installation.activationRestart
+            )
+              this.#startSkillPoll();
           }
-          if (
-            !signal.aborted &&
-            !hostBusy &&
-            ((error instanceof ResourceDiagnosticError &&
-              error.reason === 'state_conflict') ||
-              status === 409 ||
-              status === 412)
-          ) {
-            this.#marketPages.clear();
-            refreshAfterConflict = true;
-          }
-          throw error;
+          if (kind === 'plugin' && result.confirmationRequired) clearPending();
         }
-      });
-    } finally {
-      if (
-        refreshAfterConflict &&
-        !this.#lifetime.signal.aborted &&
-        !this.#suspended
-      ) {
-        void this.refresh(undefined, this.#lastQuery, true).catch(() => {});
+        return result;
+      } catch (error) {
+        if (kind === 'plugin' && !signal.aborted) {
+          const status = catalogStatus(error);
+          if (
+            !isHostBusy(error) &&
+            (status === undefined || status === 408 || status >= 500)
+          ) {
+            // A lost response can still commit the selection. Keep polling by exact version.
+            this.#observePlugin(this.pluginOperation ? 300000 : 30000);
+            return { awaitingResult: true };
+          }
+          clearPending();
+        }
+        throw error;
       }
-    }
+    });
   }
 
   private async mutate<T>(work: (signal: AbortSignal) => Promise<T>) {
@@ -2467,12 +2438,14 @@ export class DesktopCatalog {
     this.mutating = true;
     this.error = undefined;
     this.#emit();
+    let conflict = false;
     try {
       return await work(signal);
     } catch (error) {
       if (!signal.aborted) {
         if (isCatalogAccessError(error)) this.rejectAccess(error);
         else if (isHostBusy(error)) this.#busy();
+        else if (isReason(error, 'state_conflict')) conflict = true;
       }
       throw error;
     } finally {
@@ -2486,6 +2459,10 @@ export class DesktopCatalog {
       this.#queuedWork = undefined;
       this.#emit();
       if (next) void this.run(next.work, false, next.silent, next.view);
+      if (conflict) {
+        this.#marketPages.clear();
+        void this.refresh(undefined, this.#lastQuery, true).catch(() => {});
+      }
     }
   }
 

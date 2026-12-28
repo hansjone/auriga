@@ -261,6 +261,10 @@ function tryInstant(value) {
   }
 }
 
+const MAX_RELEASE_WINDOW_NS = 86400000n * 1000000n;
+const MAX_REVOCATION_WINDOW_NS = 86400000n * 1000000n;
+const MAX_DOWNGRADE_WINDOW_NS = 600000n * 1000000n;
+
 /** Reclassify not-yet-valid verification window errors as clock_skew and attach
  * sanitized timing fields for direct troubleshooting without server log correlation.
  * @param {any} error
@@ -268,33 +272,41 @@ function tryInstant(value) {
  * @returns {never} */
 export function rethrowVerificationWindowError(error, context) {
   const rule = typeof error?.message === 'string' ? error.message : '';
-  const clientNow = context?.release?.now ?? context?.downgrade?.now;
   let kind;
+  let clientNow;
   let issuedAt;
   let endAt;
   let endKey;
+  let maxWindowNs;
   let revision;
   if (rule === 'release_expired' && context?.release?.envelope) {
     kind = 'release';
+    clientNow = context.release.now;
     issuedAt = context.release.envelope.statement?.issuedAt;
     endAt = context.release.envelope.notAfter;
     endKey = 'notAfter';
+    maxWindowNs = MAX_RELEASE_WINDOW_NS;
   } else if (rule === 'revocation_expired' && context?.list) {
     kind = 'revocation';
+    clientNow = context?.release?.now;
     issuedAt = context.list.issuedAt;
     endAt = context.list.expiresAt;
     endKey = 'expiresAt';
+    maxWindowNs = MAX_REVOCATION_WINDOW_NS;
     revision = context.list.revision;
   } else if (
     rule === 'downgrade_expired' &&
     context?.downgrade?.authorization
   ) {
     kind = 'downgrade';
+    clientNow = context.downgrade.now;
     issuedAt = context.downgrade.authorization.issuedAt;
     endAt = context.downgrade.authorization.expiresAt;
     endKey = 'expiresAt';
+    maxWindowNs = MAX_DOWNGRADE_WINDOW_NS;
   }
-  if (!kind || typeof clientNow !== 'string') throw error;
+  if (!kind || typeof clientNow !== 'string' || maxWindowNs === undefined)
+    throw error;
   const nowNs = tryInstant(clientNow);
   const startNs = tryInstant(issuedAt);
   const endNs = tryInstant(endAt);
@@ -305,13 +317,13 @@ export function rethrowVerificationWindowError(error, context) {
     ...(typeof endAt === 'string' && endKey ? { [endKey]: endAt } : {}),
     clientNow,
   };
-  if (
+  const validBounds =
     nowNs !== undefined &&
     startNs !== undefined &&
     endNs !== undefined &&
     endNs > startNs &&
-    nowNs < startNs
-  ) {
+    endNs - startNs <= maxWindowNs;
+  if (validBounds && nowNs < startNs) {
     const remainingUntilValidMs = Math.max(
       1,
       Math.ceil(Number(startNs - nowNs) / 1000000),
@@ -328,13 +340,7 @@ export function rethrowVerificationWindowError(error, context) {
     );
   }
   const mappedReason = verificationRuleReasons.get(rule) ?? 'signature_invalid';
-  if (
-    nowNs !== undefined &&
-    startNs !== undefined &&
-    endNs !== undefined &&
-    endNs > startNs &&
-    nowNs >= endNs
-  ) {
+  if (validBounds && nowNs >= endNs) {
     const expiredByMs = Math.max(
       0,
       Math.floor(Number(nowNs - endNs) / 1000000),

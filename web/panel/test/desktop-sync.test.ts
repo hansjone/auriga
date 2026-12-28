@@ -1081,4 +1081,134 @@ describe('desktop bounded synchronization', () => {
       catalog.dispose();
     }
   });
+  it.each([
+    ['plugin', 412],
+    ['skill', 409],
+  ] as const)(
+    'refreshes after HTTP %s state_conflict for %s without replaying writes',
+    async (kind, status) => {
+      const conflictRow = (installationRevision: number) => ({
+        installationRevision,
+        selectionRevision: installationRevision,
+        generation: 1,
+        state: 'applied',
+        resource: {
+          identity: { kind, packageId: 'tool', versionId: 'v1' },
+          desiredState: 'ENABLED',
+        },
+      });
+      let revision = 1;
+      let actionCalls = 0;
+      const catalog = new DesktopCatalog(
+        async (path) => {
+          if (path.startsWith('catalog/packages'))
+            return Response.json({ items: [], total: 0 });
+          if (path === 'catalog/plugin-progress')
+            return Response.json({ operation: null });
+          if (path === 'catalog/installations')
+            return Response.json({
+              identity: { ownerId: 'member', tenantId: 'tenant' },
+              items: [conflictRow(revision)],
+            });
+          if (path === 'catalog/actions') {
+            actionCalls++;
+            revision = 4;
+            return Response.json(
+              {
+                code: 'common.precondition_failed',
+                reason: 'state_conflict',
+                stage: 'platform',
+              },
+              { status },
+            );
+          }
+          throw new Error(path);
+        },
+        { ownerId: 'member' },
+      );
+      try {
+        await catalog.refresh();
+        await expect(
+          catalog.act({ ...action, revision: 1 }, kind),
+        ).rejects.toThrow('state_conflict');
+        for (let i = 0; i < 20; i++) {
+          if (
+            catalog.snapshot?.installations.items[0]?.installationRevision === 4
+          )
+            break;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        expect(
+          catalog.snapshot?.installations.items[0]?.installationRevision,
+        ).toBe(4);
+        expect(actionCalls).toBe(1);
+      } finally {
+        catalog.dispose();
+      }
+    },
+  );
+  it('does not trigger conflict refresh after host_busy 409 or after suspend/dispose', async () => {
+    const makeHarness = () => {
+      let installGets = 0;
+      let finishAction!: (res: Response) => void;
+      const catalog = new DesktopCatalog(
+        async (path) => {
+          if (path.startsWith('catalog/packages'))
+            return Response.json({ items: [], total: 0 });
+          if (path === 'catalog/plugin-progress')
+            return Response.json({ operation: null });
+          if (path === 'catalog/installations') {
+            installGets++;
+            return Response.json({
+              identity: { ownerId: 'member', tenantId: 'tenant' },
+              items: [],
+            });
+          }
+          if (path === 'catalog/actions') {
+            return new Promise<Response>((resolve) => {
+              finishAction = resolve;
+            });
+          }
+          throw new Error(path);
+        },
+        { ownerId: 'member' },
+      );
+      return {
+        catalog,
+        getInstallGets: () => installGets,
+        finish: (res: Response) => finishAction(res),
+      };
+    };
+
+    const busyCase = makeHarness();
+    try {
+      await busyCase.catalog.refresh();
+      const before = busyCase.getInstallGets();
+      const busyAct = busyCase.catalog.act(action, 'plugin');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      busyCase.finish(Response.json({ reason: 'host_busy' }, { status: 409 }));
+      await expect(busyAct).rejects.toThrow('host_busy');
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(busyCase.getInstallGets()).toBe(before);
+    } finally {
+      busyCase.catalog.dispose();
+    }
+
+    const suspendCase = makeHarness();
+    try {
+      await suspendCase.catalog.refresh();
+      const before = suspendCase.getInstallGets();
+      const suspendedAct = suspendCase.catalog.act(action, 'plugin');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      suspendCase.catalog.suspend();
+      suspendCase.finish(
+        Response.json({ reason: 'state_conflict' }, { status: 412 }),
+      );
+      await expect(suspendedAct).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(suspendCase.getInstallGets()).toBe(before);
+    } finally {
+      suspendCase.catalog.dispose();
+    }
+  });
 });

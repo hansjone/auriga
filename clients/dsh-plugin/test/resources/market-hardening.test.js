@@ -339,23 +339,99 @@ test('rethrowVerificationWindowError reclassifies not-yet-valid windows as clock
     },
   );
 
+  const downgradeExpiresAt = '2026-12-28T11:51:54.179Z';
   assert.throws(
     () =>
       rethrowVerificationWindowError(new Error('downgrade_expired'), {
         packageName: 'auriga-dsh-hub',
+        release: { now: clientExpired },
         downgrade: {
           now: clientBehind,
-          authorization: { issuedAt, expiresAt: notAfter },
+          authorization: { issuedAt, expiresAt: downgradeExpiresAt },
         },
       }),
     (err) => {
       assert.equal(err.reason, 'clock_skew');
       const detail = JSON.parse(err.detail);
       assert.equal(detail.detail, 'downgrade_not_yet_valid');
+      assert.equal(detail.clientNow, clientBehind);
       assert.equal(detail.remainingUntilValidMs, 1622);
       return true;
     },
   );
+
+  // Over-long windows (>24h for release, >10m for downgrade) must report invalid_window, never clock_skew.
+  const overlongReleaseEnd = '2026-12-30T11:41:54.179Z';
+  for (const now of [clientBehind, '2026-12-31T00:00:00Z']) {
+    assert.throws(
+      () =>
+        rethrowVerificationWindowError(new Error('release_expired'), {
+          packageName: 'auriga-dsh-hub',
+          release: {
+            now,
+            envelope: { statement: { issuedAt }, notAfter: overlongReleaseEnd },
+          },
+        }),
+      (err) => {
+        assert.equal(err.reason, 'release_expired');
+        const detail = JSON.parse(err.detail);
+        assert.equal(detail.detail, 'release_invalid_window');
+        return true;
+      },
+    );
+  }
+  for (const now of [clientBehind, clientExpired]) {
+    assert.throws(
+      () =>
+        rethrowVerificationWindowError(new Error('downgrade_expired'), {
+          packageName: 'auriga-dsh-hub',
+          downgrade: {
+            now,
+            authorization: { issuedAt, expiresAt: notAfter },
+          },
+        }),
+      (err) => {
+        assert.equal(err.reason, 'release_expired');
+        const detail = JSON.parse(err.detail);
+        assert.equal(detail.detail, 'downgrade_invalid_window');
+        return true;
+      },
+    );
+  }
+
+  // Invalid timestamp strings fall back to invalid_window without classifying as clock_skew.
+  assert.throws(
+    () =>
+      rethrowVerificationWindowError(new Error('release_expired'), {
+        packageName: 'auriga-dsh-hub',
+        release: {
+          now: clientBehind,
+          envelope: { statement: { issuedAt: 'not-a-time' }, notAfter },
+        },
+      }),
+    (err) => {
+      assert.equal(err.reason, 'release_expired');
+      const detail = JSON.parse(err.detail);
+      assert.equal(detail.detail, 'release_invalid_window');
+      return true;
+    },
+  );
+
+  // Non-window verification rules pass through unchanged.
+  for (const rule of ['rollback', 'watermark_alias', 'signature', 'revoked']) {
+    const original = new Error(rule);
+    assert.throws(
+      () =>
+        rethrowVerificationWindowError(original, {
+          packageName: 'auriga-dsh-hub',
+          release: {
+            now: clientBehind,
+            envelope: { statement: { issuedAt }, notAfter },
+          },
+        }),
+      (err) => err === original,
+    );
+  }
 });
 
 test('catalogService records clock_skew with sanitized timing detail when plugin release issuedAt is in the future', async (t) => {
@@ -429,10 +505,37 @@ test('catalogApi downloadTicket rejects extreme clock skew with clock_skew reaso
     assert.equal(err.code, 'resource.signature_invalid');
     assert.equal(err.reason, 'clock_skew');
     assert.equal(err.stage, 'verification');
+    assert.ok(!err.detail.includes('test-ticket'));
     const detail = JSON.parse(err.detail);
     assert.equal(detail.detail, 'download_ticket_clock_skew');
     assert.equal(detail.ticketExpiresAt, futureExpiry);
     assert.ok(detail.skewBeyondMaxMs > 0);
+    return true;
+  });
+
+  // Also cover expired / client-clock-ahead ticket boundary without leaking ticket secret.
+  const pastExpiry = new Date(Date.now() - 5000).toISOString();
+  resourceBroker(f.runtime, async (url, init) => {
+    if (url.pathname.endsWith('/member/download-tickets')) {
+      return Response.json({
+        clientId: f.who.hostId,
+        ticket: 'secret-ticket-value',
+        expiresAt: pastExpiry,
+        resource: f.resource,
+        revocations: f.revoked,
+      });
+    }
+    return f.fetchImpl(url, init);
+  });
+  await assert.rejects(api.downloadTicket(selected), (err) => {
+    assert.equal(err.code, 'resource.signature_invalid');
+    assert.equal(err.reason, 'clock_skew');
+    assert.equal(err.stage, 'verification');
+    assert.ok(!err.detail.includes('secret-ticket-value'));
+    const detail = JSON.parse(err.detail);
+    assert.equal(detail.detail, 'download_ticket_expired_or_clock_ahead');
+    assert.equal(detail.ticketExpiresAt, pastExpiry);
+    assert.ok(detail.expiredByMs >= 0);
     return true;
   });
 });
