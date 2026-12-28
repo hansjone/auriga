@@ -164,6 +164,9 @@ const withdrawFallbackId = ref<string>('');
 let alive = true;
 let loadEpoch = 0;
 let versionEpoch = 0;
+// Resolve a catalog deep link until the first successful list read for this
+// package. A later refresh must not chase a version that has since been deleted.
+let initialVersionPage = true;
 let previewEpoch = 0;
 
 const catalogPath = computed(() =>
@@ -386,7 +389,13 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
       target = undefined;
       trail = [];
     }
-    if (!direction && !target && queryVersion && !selected.value) {
+    if (
+      initialVersionPage &&
+      !direction &&
+      !target &&
+      queryVersion &&
+      !selected.value
+    ) {
       // A catalog link names the latest version, while the server pages oldest first.
       // Use only server cursors. Commit the trail atomically once the link is resolved.
       let candidate = page;
@@ -420,6 +429,7 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
         if (!alive || e !== versionEpoch) return;
       }
     }
+    initialVersionPage = false;
     versions.value = page.items.filter((v) => v.kind === props.kind);
     total.value = page.total;
     next.value = page.nextCursor;
@@ -1117,6 +1127,7 @@ watch(
   () => [props.packageId, props.kind] as const,
   async () => {
     removed.value = false;
+    initialVersionPage = true;
     deletePkgOpen.value = false;
     ++versionEpoch;
     clearVersionSelection();
@@ -1164,7 +1175,11 @@ onBeforeUnmount(() => {
       <span v-if="pack">{{ pack.name }}</span>
     </div>
 
-    <AdminAsyncState v-if="loading && !pack" state="loading" :rows="5" />
+    <AdminAsyncState
+      v-if="(loading && !pack) || (versionsLoading && !selected)"
+      state="loading"
+      :rows="5"
+    />
     <AdminAsyncState
       v-else-if="error && !pack"
       state="error"

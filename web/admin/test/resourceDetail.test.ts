@@ -375,6 +375,65 @@ it.each([false, true])(
   },
 );
 
+it('keeps the recovered first page instead of searching for a deleted deep link', async () => {
+  const removed: CatalogVersion = {
+    ...version,
+    authorId: 'reviewer',
+    state: 'rejected',
+    reviewId: 'r41',
+  };
+  const older = Array.from({ length: 40 }, (_, i) => ({
+    ...version,
+    id: 'older-' + i,
+    version: '0.2.' + i,
+  }));
+  const read = vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...removed, authorRejectionReason: 'Removed release' },
+    etag: '"1"',
+  });
+  let deleted = false;
+  const view = await setup(
+    false,
+    [],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+    async (_id, cursor) => {
+      if (cursor === 'after40')
+        return deleted
+          ? { items: [], total: 40 }
+          : { items: [removed], total: 41 };
+      if (cursor === 'after20') {
+        if (deleted) throw new Error('do not fetch unrelated pages');
+        return { items: older.slice(20), total: 41, nextCursor: 'after40' };
+      }
+      return {
+        items: older.slice(0, 20),
+        total: deleted ? 40 : 41,
+        nextCursor: 'after20',
+      };
+    },
+  );
+  expect(view.text()).toContain('Removed release');
+  expect(api.versions).toHaveBeenCalledTimes(3);
+  deleted = true;
+  await view
+    .findAll('button')
+    .find((b) => b.text() === '刷新')!
+    .trigger('click');
+  await flushPromises();
+  expect(vi.mocked(api.versions).mock.calls.slice(3)).toEqual([
+    ['p1', 'after40', 20],
+    ['p1', undefined, 20],
+  ]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(view.text()).toContain('0.2.0');
+  expect(view.text()).not.toContain('Removed release');
+  expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+  expect(view.find('[role=alert]').exists()).toBe(false);
+});
+
 it('drops the old rejection before a failed fallback from an empty later page', async () => {
   const removed: CatalogVersion = {
     ...version,
@@ -426,8 +485,10 @@ it('drops the old rejection before a failed fallback from an empty later page', 
   expect(api.versions).toHaveBeenLastCalledWith('p1', undefined, 20);
   expect(view.find('[data-testid=author-rejection]').exists()).toBe(false);
   expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+  expect(view.find('[role=status][aria-busy=true]').exists()).toBe(true);
   fail(new Error('network'));
   await flushPromises();
+  expect(view.find('[role=status][aria-busy=true]').exists()).toBe(false);
   expect(view.text()).not.toContain('Obsolete reason');
   expect(view.text()).not.toContain('重新送审');
   vi.mocked(api.versions).mockResolvedValue({
