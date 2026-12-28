@@ -286,11 +286,15 @@ onMounted(applyLink);
     <p v-if="!loading && !error && !rows.length">{{ t('empty') }}</p>
     <footer>
       <AdminPageSummary :total="total" :page-size="50" />
-      <button :disabled="loading || !history.length" @click="previous">
-        {{ t('previous') }}</button
-      ><button data-next :disabled="loading || !next" @click="query(next!)">
-        {{ t('next') }}</button
-      ><span class="muted">{{ t('limit') }}</span>
+      <template v-if="history.length || next">
+        <button :disabled="loading || !history.length" @click="previous">
+          {{ t('previous') }}
+        </button>
+        <button data-next :disabled="loading || !next" @click="query(next!)">
+          {{ t('next') }}
+        </button>
+      </template>
+      <span class="muted">{{ t('limit') }}</span>
     </footer>
     <aside
       v-if="selected"

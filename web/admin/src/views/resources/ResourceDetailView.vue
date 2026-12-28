@@ -162,8 +162,20 @@ const actionReason = ref('');
 const withdrawMode = ref<'withdrawn' | 'malicious'>('withdrawn');
 const withdrawFallbackId = ref<string>('');
 let alive = true;
+let packageEpoch = 0;
+// The same view can be reused across packages, including A → B → A.
+// A completed write still applies on the server, but only its own view may
+// update the UI or start a follow-up read.
+function trackPackage() {
+  const entry = packageEpoch;
+  return () => alive && entry === packageEpoch;
+}
+
 let loadEpoch = 0;
 let versionEpoch = 0;
+// Resolve a catalog deep link until the first successful list read for this
+// package. A later refresh must not chase a version that has since been deleted.
+let initialVersionPage = true;
 let previewEpoch = 0;
 
 const catalogPath = computed(() =>
@@ -304,18 +316,20 @@ const downloadingVersionId = ref('');
 
 async function downloadArchive(version?: CatalogVersion) {
   if (!version || downloadingVersionId.value) return;
+  const active = trackPackage();
   downloadingVersionId.value = version.id;
   error.value = '';
   try {
     await downloadCatalogArchive(version);
-    notice.value = t('downloadArchiveDone');
+    if (active()) notice.value = t('downloadArchiveDone');
   } catch (e) {
+    if (!active()) return;
     error.value =
       e instanceof Error && e.message === 'no_downloadable_artifact'
         ? t('downloadArchiveUnavailable')
         : failure(e);
   } finally {
-    downloadingVersionId.value = '';
+    if (active()) downloadingVersionId.value = '';
   }
 }
 
@@ -328,22 +342,19 @@ function setTab(nextTab: Tab) {
   tab.value = nextTab;
 }
 
-async function loadMembership() {
-  try {
-    member.value = await adminApi.membership();
-  } catch (e) {
-    error.value = failure(e);
-  }
-}
-
 async function loadPackage() {
   const e = ++loadEpoch;
   loading.value = true;
   error.value = '';
   try {
+    if (!member.value) {
+      const current = await adminApi.membership();
+      if (!alive || e !== loadEpoch) return;
+      member.value = current;
+    }
     const result = await api.get(props.packageId);
     if (!alive || e !== loadEpoch) return;
-    if (result.data.kind !== props.kind) {
+    if (result.data.kind !== props.kind || result.data.id !== props.packageId) {
       error.value = t('forbidden');
       pack.value = undefined;
       return;
@@ -354,9 +365,11 @@ async function loadPackage() {
       error.value = failure(err);
       pack.value = undefined;
     }
+    return;
   } finally {
     if (alive && e === loadEpoch) loading.value = false;
   }
+  await loadVersions(cursor.value);
 }
 
 async function loadVersions(target?: string, direction?: 'next' | 'previous') {
@@ -374,13 +387,25 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
     if (direction === 'next') trail.push(cursor.value);
     if (direction === 'previous') trail.pop();
     if (target && !page.items.length) {
-      // The last item on a later page may have been removed elsewhere.
+      // An empty cursor page invalidates the previous details immediately,
+      // including while the first page is loading or if that request fails.
+      versions.value = [];
+      clearVersionSelection();
+      cursor.value = undefined;
+      next.value = undefined;
+      history.value = [];
       page = await api.versions(packageId, undefined, size);
       if (!alive || e !== versionEpoch) return;
       target = undefined;
       trail = [];
     }
-    if (!direction && !target && queryVersion && !selected.value) {
+    if (
+      initialVersionPage &&
+      !direction &&
+      !target &&
+      queryVersion &&
+      !selected.value
+    ) {
       // A catalog link names the latest version, while the server pages oldest first.
       // Use only server cursors. Commit the trail atomically once the link is resolved.
       let candidate = page;
@@ -414,6 +439,7 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
         if (!alive || e !== versionEpoch) return;
       }
     }
+    initialVersionPage = false;
     versions.value = page.items.filter((v) => v.kind === props.kind);
     total.value = page.total;
     next.value = page.nextCursor;
@@ -539,9 +565,7 @@ function onVersionSelect(id: string | number | boolean | object | undefined) {
 }
 
 function refreshDetail() {
-  void loadPackage().then(() => {
-    if (pack.value) void loadVersions(cursor.value);
-  });
+  void loadPackage();
 }
 
 function canSubmitVersion(v?: CatalogVersion) {
@@ -658,30 +682,33 @@ function canCancelSubmission(v: CatalogVersion) {
 
 async function loadImpact(versionId?: string) {
   if (!pack.value) return;
+  const active = trackPackage();
   impactData.value = undefined;
   impactLoading.value = true;
   impactError.value = '';
   try {
-    impactData.value = await api.impact(pack.value.id, versionId);
+    const impact = await api.impact(pack.value.id, versionId);
+    if (active()) impactData.value = impact;
   } catch (e) {
-    if (alive)
+    if (active())
       impactError.value = resourceOperationError(e, t, t('impactUnavailable'));
   } finally {
-    if (alive) impactLoading.value = false;
+    if (active()) impactLoading.value = false;
   }
 }
 
 async function runLifecycle(fn: () => Promise<void>) {
+  const active = trackPackage();
   lifecycleBusy.value = true;
   notice.value = '';
   error.value = '';
   try {
     await fn();
-    if (!alive) return;
+    if (!active()) return;
     pendingLifecycle.value = undefined;
     verifyNeeded.value = false;
   } catch (e) {
-    if (!alive) return;
+    if (!active()) return;
     error.value = failure(e);
     if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
       pendingLifecycle.value = fn;
@@ -689,7 +716,7 @@ async function runLifecycle(fn: () => Promise<void>) {
       pendingLifecycle.value = undefined;
     }
   } finally {
-    if (alive) lifecycleBusy.value = false;
+    if (active()) lifecycleBusy.value = false;
   }
 }
 
@@ -716,9 +743,10 @@ async function confirmEditPackage() {
     return;
   }
   const key = catalogKey();
+  const active = trackPackage();
   await runLifecycle(async () => {
     const updated = await api.updatePackage(p.id, patch, etag, key);
-    if (!alive) return;
+    if (!active()) return;
     pack.value = updated;
     editPkgOpen.value = false;
     notice.value = t('packageUpdated');
@@ -730,6 +758,7 @@ async function setAsDefaultVersion(v: CatalogVersion) {
   const etag = p ? catalogRevisionEtag(p.revision) : null;
   if (!p || !etag || !isPublisher.value || lifecycleBusy.value) return;
   const key = catalogKey();
+  const active = trackPackage();
   await runLifecycle(async () => {
     const updated = await api.updatePackage(
       p.id,
@@ -737,7 +766,7 @@ async function setAsDefaultVersion(v: CatalogVersion) {
       etag,
       key,
     );
-    if (!alive) return;
+    if (!active()) return;
     pack.value = updated;
     notice.value = t('defaultVersionUpdated');
   });
@@ -761,10 +790,11 @@ async function confirmDeletePackage() {
   const etag = p ? catalogRevisionEtag(p.revision) : null;
   if (!p || !etag || lifecycleBusy.value) return;
   const key = catalogKey();
+  const active = trackPackage();
   await runLifecycle(async () => {
     if (!canDeletePackage.value || pack.value?.id !== p.id) return;
     await api.deletePackage(p.id, etag, key);
-    if (props.packageId === p.id && props.kind === p.kind) packageRemoved();
+    if (active()) packageRemoved();
   });
 }
 
@@ -783,6 +813,7 @@ async function confirmArchivePackage() {
   const reason = archiveReason.value.trim();
   if (!p || !etag || !reason || lifecycleBusy.value) return;
   const key = catalogKey();
+  const active = trackPackage();
   await runLifecycle(async () => {
     const updated = await api.archivePackage(
       p.id,
@@ -790,7 +821,7 @@ async function confirmArchivePackage() {
       etag,
       key,
     );
-    if (!alive) return;
+    if (!active()) return;
     pack.value = updated;
     archivePkgOpen.value = false;
     notice.value = t('packageArchived');
@@ -826,24 +857,24 @@ async function confirmVersionAction() {
   const reason = actionReason.value.trim();
   if (act !== 'delete' && !reason) return;
   const key = catalogKey();
+  const active = trackPackage();
   await runLifecycle(async () => {
     if (act === 'delete') {
       await api.deleteVersion(p.id, v.id, etag, key);
-      if (!alive) return;
+      if (!active()) return;
       versionAction.value = null;
       notice.value = t('versionDeleted');
       if (selected.value?.id === v.id) selected.value = undefined;
       await loadPackage();
-      await loadVersions(cursor.value);
     } else if (act === 'cancel') {
       await api.cancelSubmission(p.id, v.id, reason, etag, key);
-      if (!alive) return;
+      if (!active()) return;
       versionAction.value = null;
       notice.value = t('submissionCancelled');
       await loadVersions(cursor.value);
     } else if (act === 'deprecate') {
       await api.deprecate(p.id, v.id, reason, etag, key);
-      if (!alive) return;
+      if (!active()) return;
       versionAction.value = null;
       notice.value = t('versionDeprecated');
       await loadVersions(cursor.value);
@@ -855,11 +886,10 @@ async function confirmVersionAction() {
           ? withdrawFallbackId.value
           : undefined;
       await api.withdraw(p.id, v.id, withdrawMode.value, reason, etag, key, fb);
-      if (!alive) return;
+      if (!active()) return;
       versionAction.value = null;
       notice.value = t('saved');
       await loadPackage();
-      await loadVersions(cursor.value);
     }
   });
 }
@@ -902,6 +932,7 @@ async function runSubmit(intent: {
     catalogRevisionEtag(current.revision) !== intent.etag
   )
     return;
+  const active = trackPackage();
   submitBusy.value = true;
   notice.value = '';
   error.value = '';
@@ -913,7 +944,7 @@ async function runSubmit(intent: {
       intent.etag,
       intent.key,
     );
-    if (!alive || props.packageId !== intent.packageId) return;
+    if (!active() || props.packageId !== intent.packageId) return;
     clearSubmitIntent();
     submitOpen.value = false;
     notice.value = t('reviewSubmitted');
@@ -935,10 +966,10 @@ async function runSubmit(intent: {
       }
     }
     await loadVersions(cursor.value);
-    if (alive && props.packageId === intent.packageId && error.value)
+    if (active() && props.packageId === intent.packageId && error.value)
       notice.value = t('savedRefreshFailed');
   } catch (e) {
-    if (!alive || props.packageId !== intent.packageId) return;
+    if (!active() || props.packageId !== intent.packageId) return;
     error.value = failure(e);
     if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
       pendingSubmit.value = intent;
@@ -950,7 +981,7 @@ async function runSubmit(intent: {
       pendingSubmit.value = undefined;
     }
   } finally {
-    if (alive) submitBusy.value = false;
+    if (active()) submitBusy.value = false;
   }
 }
 
@@ -970,8 +1001,10 @@ async function confirmSubmit() {
 }
 
 async function verify() {
+  const active = trackPackage();
   try {
     await requestStepUp();
+    if (!active()) return;
     verifyNeeded.value = false;
     const intent = pendingSubmit.value;
     if (intent) {
@@ -981,7 +1014,7 @@ async function verify() {
     const nextAction = pendingLifecycle.value;
     if (nextAction) await runLifecycle(nextAction);
   } catch (e) {
-    if (alive) error.value = failure(e);
+    if (active()) error.value = failure(e);
   }
 }
 
@@ -1111,19 +1144,35 @@ watch(
   () => [props.packageId, props.kind] as const,
   async () => {
     removed.value = false;
+    initialVersionPage = true;
     deletePkgOpen.value = false;
+    editPkgOpen.value = false;
+    archivePkgOpen.value = false;
+    // A late response cannot reset a loader after its epoch has expired.
+    ++packageEpoch;
+    const active = trackPackage();
     ++versionEpoch;
+    lifecycleBusy.value = false;
+    submitBusy.value = false;
+    downloadingVersionId.value = '';
+    impactLoading.value = false;
+    impactError.value = '';
+    impactData.value = undefined;
+    versionsLoading.value = false;
+    pack.value = undefined;
+    member.value = undefined;
+    error.value = '';
+    next.value = undefined;
+    total.value = undefined;
     clearVersionSelection();
     notice.value = '';
     versions.value = [];
     history.value = [];
     cursor.value = undefined;
     tab.value = 'overview';
-    await loadMembership();
     await loadPackage();
-    if (pack.value) await loadVersions();
     await nextTick();
-    scrollMainTop();
+    if (active()) scrollMainTop();
   },
   { immediate: true },
 );
@@ -1158,7 +1207,11 @@ onBeforeUnmount(() => {
       <span v-if="pack">{{ pack.name }}</span>
     </div>
 
-    <AdminAsyncState v-if="loading && !pack" state="loading" :rows="5" />
+    <AdminAsyncState
+      v-if="(loading && !pack) || (pack && versionsLoading && !selected)"
+      state="loading"
+      :rows="5"
+    />
     <AdminAsyncState
       v-else-if="error && !pack"
       state="error"
@@ -1211,6 +1264,14 @@ onBeforeUnmount(() => {
               @click="deletePkgOpen = true"
             >
               {{ t('deletePackage') }}
+            </ElButton>
+            <ElButton
+              :disabled="loading || lifecycleBusy"
+              :loading="loading"
+              @click="refreshDetail"
+            >
+              <AdminRefreshIcon v-if="!loading" />
+              {{ t('refresh') }}
             </ElButton>
           </div>
         </div>

@@ -375,6 +375,330 @@ it.each([false, true])(
   },
 );
 
+it('retries membership before loading the new package and restores its author actions', async () => {
+  const view = await setup(
+    false,
+    [],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+  );
+  const second = { ...pack, id: 'p2', name: 'another-skill' };
+  const item: CatalogVersion = {
+    ...version,
+    packageId: second.id,
+    state: 'rejected',
+    authorId: 'reviewer',
+    reviewId: 'second-review',
+  };
+  const member = vi
+    .mocked(adminApi.membership)
+    .mockRejectedValueOnce(new Error('member lookup failed'));
+  vi.mocked(api.get).mockResolvedValue({ data: second, etag: '"1"' });
+  vi.mocked(api.versions).mockResolvedValue({ items: [item] });
+  const read = vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...item, authorRejectionReason: 'Please explain scope' },
+    etag: '"1"',
+  });
+  await view.setProps({ packageId: second.id });
+  await flushPromises();
+  expect(member).toHaveBeenCalledTimes(2);
+  expect(api.get).toHaveBeenCalledTimes(1);
+  expect(api.versions).toHaveBeenCalledTimes(1);
+  expect(read).not.toHaveBeenCalled();
+  expect(view.find('.admin-async-state--loading').exists()).toBe(false);
+  expect(view.find('[role="alert"]').exists()).toBe(true);
+  await view.get('.admin-async-state__retry').trigger('click');
+  await flushPromises();
+  expect(member).toHaveBeenCalledTimes(3);
+  expect(api.get).toHaveBeenLastCalledWith(second.id);
+  expect(read).toHaveBeenCalledWith(second.id, item.id);
+  expect(view.get('[data-testid="author-rejection"]').text()).toContain(
+    'Please explain scope',
+  );
+  expect(view.get('[data-testid="detail-submit"]').text()).toBe('重新送审');
+});
+
+it.each(['success', 'error', 'step-up'])(
+  'discards the old deletion %s while reading the next package membership',
+  async (outcome) => {
+    let finishDelete!: () => void;
+    const drop = vi.spyOn(api, 'deleteVersion').mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          finishDelete = () => {
+            if (outcome === 'success') resolve();
+            else if (outcome === 'step-up')
+              reject(
+                new ApiError({
+                  status: 403,
+                  code: 'iam.step_up_required',
+                  title: 'Step up',
+                }),
+              );
+            else reject(new Error('late write'));
+          };
+        }),
+    );
+    const view = await setup(true, [version], {
+      ...pack,
+      defaultVersionId: null,
+    });
+    await view
+      .findAll('[role="tab"]')
+      .find((b) => b.text() === '版本管理')!
+      .trigger('click');
+    await flushPromises();
+    await view.get('[data-testid="detail-delete-version"]').trigger('click');
+    await view.get('[data-testid="version-action-confirm"]').trigger('click');
+    await flushPromises();
+    expect(drop).toHaveBeenCalledOnce();
+
+    const second = {
+      ...pack,
+      id: 'p2',
+      name: 'second-skill',
+      defaultVersionId: null,
+    };
+    let finishRead!: () => void;
+    vi.mocked(adminApi.membership).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRead = () =>
+            resolve({
+              member: { id: 'second-author' },
+              tenant: { id: 'tenant' },
+              permissions: [
+                'resource.packages.read',
+                'resource.versions.submit',
+              ],
+            } as Awaited<ReturnType<typeof adminApi.membership>>);
+        }),
+    );
+    vi.mocked(api.get).mockResolvedValue({ data: second, etag: '"2"' });
+    vi.mocked(api.versions).mockResolvedValue({
+      items: [{ ...version, packageId: second.id, authorId: 'second-author' }],
+    });
+    await view.setProps({ packageId: second.id });
+    await flushPromises();
+    finishDelete();
+    await flushPromises();
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(api.versions).toHaveBeenCalledTimes(1);
+    expect(view.find('[role="dialog"]').exists()).toBe(false);
+    expect(view.find('.admin-async-state--loading').exists()).toBe(true);
+    finishRead();
+    await flushPromises();
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.get).toHaveBeenLastCalledWith(second.id);
+    expect(api.versions).toHaveBeenCalledTimes(2);
+    expect(view.text()).not.toContain('版本已删除');
+    expect(view.find('[role="alert"]').exists()).toBe(false);
+    expect(view.find('[data-testid="detail-submit"]').exists()).toBe(true);
+    expect(drop).toHaveBeenCalledOnce();
+  },
+);
+
+it('ignores a late membership read after a second navigation', async () => {
+  const view = await setup();
+  let finish!: () => void;
+  vi.mocked(adminApi.membership).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        finish = () => reject(new Error('late'));
+      }),
+  );
+  const current = { ...pack, id: 'p3', name: 'third-skill' };
+  vi.mocked(api.get).mockResolvedValue({ data: current, etag: '"3"' });
+  vi.mocked(api.versions).mockResolvedValue({ items: [] });
+  await view.setProps({ packageId: 'p2' });
+  await flushPromises();
+  expect(view.text()).not.toContain(pack.name);
+  await view.setProps({ packageId: current.id });
+  await flushPromises();
+  expect(view.text()).toContain(current.name);
+  finish();
+  await flushPromises();
+  expect(view.find('[role="alert"]').exists()).toBe(false);
+  expect(vi.mocked(api.get).mock.calls.map(([id]) => id)).toEqual([
+    pack.id,
+    current.id,
+  ]);
+  expect(vi.mocked(api.versions).mock.calls.map(([id]) => id)).toEqual([
+    pack.id,
+    current.id,
+  ]);
+});
+
+it.each(['unavailable', 'different kind', 'different package'])(
+  'keeps retry visible when the second package is %s and the first list is still pending',
+  async (failure) => {
+    let finishFirst!: () => void;
+    const view = await setup(false, [], pack, [], undefined, false, (id) =>
+      id === pack.id
+        ? new Promise<Awaited<ReturnType<typeof api.versions>>>((resolve) => {
+            finishFirst = () => resolve({ items: [version] });
+          })
+        : Promise.resolve({ items: [] }),
+    );
+    expect(view.find('.admin-async-state--loading').exists()).toBe(true);
+    const second = { ...pack, id: 'p2', name: 'another-skill' };
+    const get = vi.mocked(api.get);
+    if (failure === 'unavailable')
+      get.mockRejectedValueOnce(new Error('unavailable'));
+    else if (failure === 'different package')
+      get.mockResolvedValueOnce({ data: pack, etag: '"1"' });
+    else
+      get.mockResolvedValueOnce({
+        data: { ...second, kind: 'plugin' },
+        etag: '"2"',
+      });
+    get.mockResolvedValue({ data: second, etag: '"3"' });
+    await view.setProps({ packageId: second.id });
+    await flushPromises();
+    expect(view.find('.admin-async-state--loading').exists()).toBe(false);
+    expect(view.get('.admin-async-state__retry').text()).toBe('重试');
+    expect(view.text()).not.toContain(pack.name);
+    finishFirst();
+    await flushPromises();
+    expect(api.versions).toHaveBeenCalledTimes(1);
+    expect(view.text()).not.toContain(pack.name);
+    await view.get('.admin-async-state__retry').trigger('click');
+    await flushPromises();
+    expect(get).toHaveBeenLastCalledWith(second.id);
+    expect(api.versions).toHaveBeenLastCalledWith(second.id, undefined, 20);
+    expect(view.find('.admin-async-state__retry').exists()).toBe(false);
+    expect(view.text()).toContain(second.name);
+  },
+);
+
+it('keeps the recovered first page instead of searching for a deleted deep link', async () => {
+  const removed: CatalogVersion = {
+    ...version,
+    authorId: 'reviewer',
+    state: 'rejected',
+    reviewId: 'r41',
+  };
+  const older = Array.from({ length: 40 }, (_, i) => ({
+    ...version,
+    id: 'older-' + i,
+    version: '0.2.' + i,
+  }));
+  const read = vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...removed, authorRejectionReason: 'Removed release' },
+    etag: '"1"',
+  });
+  let deleted = false;
+  const view = await setup(
+    false,
+    [],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+    async (_id, cursor) => {
+      if (cursor === 'after40')
+        return deleted
+          ? { items: [], total: 40 }
+          : { items: [removed], total: 41 };
+      if (cursor === 'after20') {
+        if (deleted) throw new Error('do not fetch unrelated pages');
+        return { items: older.slice(20), total: 41, nextCursor: 'after40' };
+      }
+      return {
+        items: older.slice(0, 20),
+        total: deleted ? 40 : 41,
+        nextCursor: 'after20',
+      };
+    },
+  );
+  expect(view.text()).toContain('Removed release');
+  expect(api.versions).toHaveBeenCalledTimes(3);
+  deleted = true;
+  await view
+    .findAll('button')
+    .find((b) => b.text() === '刷新')!
+    .trigger('click');
+  await flushPromises();
+  expect(vi.mocked(api.versions).mock.calls.slice(3)).toEqual([
+    ['p1', 'after40', 20],
+    ['p1', undefined, 20],
+  ]);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(view.text()).toContain('0.2.0');
+  expect(view.text()).not.toContain('Removed release');
+  expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+  expect(view.find('[role=alert]').exists()).toBe(false);
+});
+
+it('drops the old rejection before a failed fallback from an empty later page', async () => {
+  const removed: CatalogVersion = {
+    ...version,
+    authorId: 'reviewer',
+    state: 'rejected',
+    reviewId: 'r21',
+  };
+  vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...removed, authorRejectionReason: 'Obsolete reason' },
+    etag: '"1"',
+  });
+  const firstPage = {
+    items: [{ ...version, id: 'older', version: '0.1.0' }],
+    nextCursor: 'after',
+    total: 2,
+  };
+  const view = await setup(
+    false,
+    [],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+    async (_id, cursor) =>
+      cursor ? { items: [removed], total: 2 } : firstPage,
+  );
+  expect(view.get('[data-testid=author-rejection]').text()).toContain(
+    'Obsolete reason',
+  );
+  let fail: (error: Error) => void = () => {
+    throw new Error('No first page request');
+  };
+  vi.mocked(api.versions)
+    .mockResolvedValueOnce({ items: [], total: 1 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+  const refresh = async () => {
+    await view
+      .findAll('button')
+      .find((b) => b.text() === '刷新')!
+      .trigger('click');
+    await flushPromises();
+  };
+  await refresh();
+  expect(api.versions).toHaveBeenLastCalledWith('p1', undefined, 20);
+  expect(view.find('[data-testid=author-rejection]').exists()).toBe(false);
+  expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+  expect(view.find('[role=status][aria-busy=true]').exists()).toBe(true);
+  fail(new Error('network'));
+  await flushPromises();
+  expect(view.find('[role=status][aria-busy=true]').exists()).toBe(false);
+  expect(view.text()).not.toContain('Obsolete reason');
+  expect(view.text()).not.toContain('重新送审');
+  vi.mocked(api.versions).mockResolvedValue({
+    ...firstPage,
+    total: 1,
+    nextCursor: undefined,
+  });
+  await refresh();
+  expect(api.versions).toHaveBeenLastCalledWith('p1', undefined, 20);
+  expect(view.text()).toContain('0.1.0');
+});
+
 it('resubmits a rejected version with a fresh reason and revision as the original author', async () => {
   const rejected: CatalogVersion = {
     ...version,

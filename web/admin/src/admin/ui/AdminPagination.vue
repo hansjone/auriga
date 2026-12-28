@@ -58,7 +58,11 @@ const sizes = computed(() =>
 
 // A cursor can still lead back from an emptied page. Keep that route usable.
 const showNavigation = computed(
-  () => props.total !== 0 || props.canPrevious || props.canNext,
+  () =>
+    props.canPrevious ||
+    props.canNext ||
+    props.total === undefined ||
+    props.total > props.pageSize,
 );
 
 const visible = computed(() => {
