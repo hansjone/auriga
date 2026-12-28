@@ -1237,6 +1237,54 @@ describe('group management', () => {
     await confirm();
     expect(writes()[1].method).toBe('DELETE');
     expect(members[0].groupIds).toEqual([]);
+    expect(wrapper!.text()).toContain('已将成员移出分组。');
+    expect(wrapper!.text()).not.toContain('正在重新读取');
+    expect(wrapper!.text()).not.toContain('Alice');
+    await click('基本信息');
+    expect(wrapper!.text()).not.toContain('正在重新读取');
+  });
+  it('移出成员已提交但读回失败时只建议重读，不再次提交', async () => {
+    members[0].groupIds = [groupId];
+    groups[0].memberCount = 1;
+    await render(GroupsView);
+    await click('详情');
+    await click('分组成员');
+    await click('移出成员');
+    fail = {
+      path: '/api/org/v1/admin/groups',
+      method: 'GET',
+      status: 503,
+      code: 'common.unavailable',
+    };
+    await confirm();
+    expect(wrapper!.text()).toContain('已将成员移出分组。');
+    expect(wrapper!.text()).toContain('刷新失败');
+    expect(wrapper!.text()).not.toContain('正在重新读取');
+    fail = undefined;
+    await click('刷新');
+    expect(wrapper!.text()).not.toContain('刷新失败');
+    expect(writes().map((item) => item.method)).toEqual(['DELETE']);
+  });
+  it('移出后失去读取权限，保留拒绝原因，恢复读取后清除过期提示', async () => {
+    members[0].groupIds = [groupId];
+    groups[0].memberCount = 1;
+    const before = [...permissions];
+    await render(GroupsView);
+    await click('详情');
+    await click('分组成员');
+    intercept = (_, init) => {
+      if (init.method === 'DELETE') permissions = [];
+      return undefined;
+    };
+    await click('移出成员');
+    await confirm();
+    expect(wrapper!.text()).toContain('common.forbidden');
+    expect(wrapper!.text()).not.toContain('Alice');
+    expect(wrapper!.text()).not.toContain('刷新失败');
+    permissions = before;
+    await click('刷新');
+    expect(wrapper!.text()).not.toContain('common.forbidden');
+    expect(writes().map((item) => item.method)).toEqual(['DELETE']);
   });
   it('keeps candidate selection empty on option failure and supports retry', async () => {
     fail = {

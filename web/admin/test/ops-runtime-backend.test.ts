@@ -886,6 +886,90 @@ describe('runtime backend workflows', () => {
       vi.useRealTimers();
     }
   });
+  it('仅在已确认的删除请求读回后显示清单变化，结束当前备份追踪', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const now = new Date().toISOString();
+      const base = { ...backupStatus, worker: { reportedAt: now } };
+      const job = { ...base.items[0], id: 'new-archive', createdAt: now };
+      vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce(job);
+      vi.mocked(opsRuntimeApi.backups)
+        .mockResolvedValueOnce(base)
+        .mockResolvedValueOnce({ ...base, items: [job, ...base.items] })
+        .mockResolvedValueOnce({
+          ...base,
+          items: [{ ...job, deleteRequestedAt: now }, ...base.items],
+        })
+        .mockResolvedValue(base);
+      const w = render(BackupsView);
+      await flushPromises();
+      await w.get('[data-testid=trigger-backup]').trigger('click');
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      expect(w.get('[data-testid=current-backup]').text()).toContain('成功');
+      await w
+        .findAll('li.backup-row')
+        .find((row) => row.text().includes(job.id))!
+        .findAll('button')
+        .find((button) => button.text() === '删除备份')!
+        .trigger('click');
+      expect(w.find('[data-testid=latest-removal]').exists()).toBe(false);
+      expect(w.get('[data-testid=current-backup]').text()).toContain(job.id);
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      const deletion = () => w.get('[data-testid=latest-removal]').text();
+      expect(deletion()).toContain('等待删除');
+      expect(deletion()).toContain(job.id);
+      expect(w.text()).toContain('已重新读取备份状态');
+      expect(w.text()).not.toContain('已从备份清单移除');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(w.find('[data-testid=current-backup]').exists()).toBe(false);
+      expect(w.text()).not.toContain('尚未查到');
+      expect(deletion()).toContain('已从备份清单移除');
+      expect(w.text()).toContain(base.items[0].id);
+      expect(w.find('[data-testid=backup-progress]').exists()).toBe(false);
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect(deletion()).toContain('已从备份清单移除');
+      expect(opsRuntimeApi.remove).toHaveBeenCalledOnce();
+      expect(opsRuntimeApi.trigger).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('删除另一份归档时不覆盖本次备份，刷新失败不宣称清理完成', async () => {
+    const old = backupStatus.items[0];
+    const job = { ...old, id: 'new-request' };
+    vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce(job);
+    vi.mocked(opsRuntimeApi.backups)
+      .mockResolvedValueOnce(backupStatus)
+      .mockResolvedValueOnce({ ...backupStatus, items: [job, old] })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue({ ...backupStatus, items: [job] });
+    const w = render(BackupsView);
+    await flushPromises();
+    await w.get('[data-testid=trigger-backup]').trigger('click');
+    w.getComponent(ActionConfirm).vm.$emit('confirm');
+    await flushPromises();
+    await w
+      .findAll('li.backup-row')
+      .find((row) => row.text().includes(old.id))!
+      .findAll('button')
+      .find((button) => button.text() === '删除备份')!
+      .trigger('click');
+    w.getComponent(ActionConfirm).vm.$emit('confirm');
+    await flushPromises();
+    expect(w.text()).not.toContain('已从备份清单移除');
+    expect(w.text()).not.toContain('已重新读取备份状态');
+    expect(w.text()).toContain('请先刷新核对操作结果');
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-testid=current-backup]').text()).toContain(job.id);
+    expect(w.get('[data-testid=latest-removal]').text()).toContain(old.id);
+    expect(w.text()).toContain('已从备份清单移除');
+    expect(opsRuntimeApi.remove).toHaveBeenCalledOnce();
+  });
   it('只读轮询因权限撤回而终止并清空旧记录', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     try {
@@ -1142,6 +1226,7 @@ describe('runtime backend workflows', () => {
       expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(2);
       expect(opsRuntimeApi.remove).toHaveBeenCalledOnce();
       expect(w.text()).not.toContain('请先刷新核对操作结果');
+      expect(w.find('[data-testid=latest-removal]').exists()).toBe(false);
     } finally {
       vi.useRealTimers();
     }

@@ -114,7 +114,7 @@ export const orgZh = {
     '确认将「{name}」加入「{group}」？成员将获得直接绑定到该组的角色。服务端还会检查您是否拥有上级分组的权限。',
   removeMemberConfirm:
     '确认将「{name}」移出「{group}」？成员将失去此组提供的角色，其他途径授予的权限保持不变。',
-  membershipSaved: '分组成员关系已保存，正在重新读取实际数据。',
+  membershipSaved: '已将成员移出分组。',
   optionsFailed: '选项加载失败，请重试后再提交。',
   reloadOptions: '重新加载选项',
   refreshFailedAfterWrite: '操作已提交，但刷新失败。请重试读取，勿重复提交。',
@@ -246,7 +246,7 @@ export const orgEn = {
     'Add “{name}” to “{group}”? The member receives roles bound directly to this group. The server also checks that you hold the permissions of its ancestors.',
   removeMemberConfirm:
     'Remove “{name}” from “{group}”? The member loses roles granted through this group. Permissions from other sources remain in place.',
-  membershipSaved: 'Membership saved. Reloading actual data.',
+  membershipSaved: 'Member removed from the group.',
   optionsFailed: 'Options failed to load. Retry before submitting.',
   reloadOptions: 'Reload options',
   refreshFailedAfterWrite:

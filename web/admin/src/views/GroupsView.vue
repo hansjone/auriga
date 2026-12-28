@@ -194,6 +194,7 @@ async function refresh() {
   const groupId = selected.value?.id;
   clearDetail();
   if (await loadGroups()) {
+    error.value = '';
     const group = allGroups.value.find((item) => item.id === groupId);
     if (group) await select(group);
   }
@@ -231,7 +232,7 @@ function parentLabel(group: Group) {
 async function afterWrite(id?: string) {
   clearDetail();
   if (!(await loadGroups())) {
-    if (access.isAlive()) error.value = t('refreshFailedAfterWrite');
+    if (access.isAlive()) error.value ||= t('refreshFailedAfterWrite');
     return;
   }
   if (!access.isAlive()) return;
