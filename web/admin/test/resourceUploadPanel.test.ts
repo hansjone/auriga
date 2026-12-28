@@ -196,12 +196,17 @@ it('uploads an edited imported manifest as a new version of the existing resourc
     payload: file,
     embedded: false,
   });
+  vi.mocked(api.get).mockResolvedValue({
+    data: { ...pack, visibility: 'members' },
+    etag: '"3"',
+  });
   await w.setProps({
     upgradeTarget: {
       packageId: pack.id,
       name: pack.name,
       latestVersion: '0.9.0',
       visibility: 'members',
+      groupIds: [],
     },
   });
   await select(w);
@@ -236,6 +241,94 @@ it('uploads an edited imported manifest as a new version of the existing resourc
     '"3"',
     expect.any(String),
   );
+});
+it.each([
+  ['members', [], 'tenant', []],
+  ['tenant', [], 'members', []],
+  ['groups', ['a', 'b'], 'groups', ['a', 'c']],
+  ['groups', ['a'], 'groups', ['a', 'b']],
+] as const)(
+  'blocks an upgrade if the scope changes before upload (%s/%j to %s/%j)',
+  async (visibility, before, afterVisibility, after) => {
+    const w = setup();
+    await w.setProps({
+      upgradeTarget: {
+        packageId: pack.id,
+        name: pack.name,
+        visibility,
+        groupIds: [...before],
+      },
+    });
+    vi.mocked(api.get)
+      .mockResolvedValueOnce({
+        data: { ...pack, visibility, groupIds: [...before] },
+        etag: '"2"',
+      })
+      .mockResolvedValueOnce({
+        data: { ...pack, visibility: afterVisibility, groupIds: [...after] },
+        etag: '"3"',
+      });
+    await select(w);
+    await w.get('[data-testid="permissions-confirm"]').setValue(true);
+    await w.get('[data-testid="catalog-upload"]').trigger('submit');
+    await flushPromises();
+    expect(api.get).toHaveBeenCalledTimes(2);
+    expect(api.upload).not.toHaveBeenCalled();
+    expect(api.submit).not.toHaveBeenCalled();
+    expect(w.get('[role="alert"]').text()).toContain('文件未上传');
+    expect(w.find('[data-testid="upload-retry"]').exists()).toBe(false);
+    expect(w.get('[data-testid="permissions-confirm"]').element).toHaveProperty(
+      'checked',
+      false,
+    );
+    expect(
+      w.get('[data-testid="upload-submit"]').attributes('disabled'),
+    ).toBeDefined();
+  },
+);
+it('keeps the same group set if the server reorders it', async () => {
+  const w = setup();
+  await w.setProps({
+    upgradeTarget: {
+      packageId: pack.id,
+      name: pack.name,
+      visibility: 'groups',
+      groupIds: ['a', 'b'],
+    },
+  });
+  vi.mocked(api.get).mockResolvedValue({
+    data: { ...pack, visibility: 'groups', groupIds: ['b', 'a'] },
+    etag: '"4"',
+  });
+  await select(w);
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="upload-draft"]').trigger('click');
+  await flushPromises();
+  expect(api.upload).toHaveBeenCalledWith(
+    pack.id,
+    expect.anything(),
+    file,
+    [file],
+    '"4"',
+    expect.any(String),
+  );
+});
+it('checks visibility when a new upload resolves to a package with the same name', async () => {
+  const w = setup();
+  vi.mocked(api.packages).mockResolvedValue({
+    items: [{ ...pack, visibility: 'members' }],
+  });
+  vi.mocked(api.get).mockResolvedValue({
+    data: { ...pack, visibility: 'members' },
+    etag: '"4"',
+  });
+  await select(w);
+  await w.get('[data-testid="permissions-confirm"]').setValue(true);
+  await w.get('[data-testid="upload-draft"]').trigger('click');
+  await flushPromises();
+  expect(w.get('[role="alert"]').text()).toContain('刷新目录');
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.upload).not.toHaveBeenCalled();
 });
 it('matches a package beyond the first page and saves only a draft', async () => {
   const w = setup();

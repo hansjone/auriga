@@ -137,6 +137,7 @@ const upgradeTarget = shallowRef<{
   latestVersion?: string;
   expectedPackageName?: string;
   visibility: CatalogPackage['visibility'];
+  groupIds: string[];
 }>();
 const pending = shallowRef<{
   label: string;
@@ -510,6 +511,7 @@ async function startUpgrade(p: CatalogPackage) {
     packageId: p.id,
     name: p.name,
     visibility: p.visibility,
+    groupIds: [...p.groupIds],
     latestVersion: p.latestVersion?.version ?? p.market?.version,
     ...(expectedPackageName ? { expectedPackageName } : {}),
   };

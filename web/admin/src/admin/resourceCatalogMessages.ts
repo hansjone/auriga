@@ -393,6 +393,8 @@ export const catalogMessages = {
     tenant: '租户',
     members: '内部成员',
     inheritedVisibility: '沿用现有可见范围',
+    uploadVisibilityChanged:
+      '可见范围或指定分组与现有资源不一致，文件未上传。请关闭弹窗并刷新目录，确认范围后从“上传新版本”重新操作。',
     groups: '指定分组',
     groupIds: '组 ID（逗号分隔）',
     create: '创建资源包',
@@ -951,6 +953,8 @@ export const catalogMessages = {
     tenant: 'Tenant',
     members: 'Internal members',
     inheritedVisibility: 'Keeping existing visibility',
+    uploadVisibilityChanged:
+      'The visibility or groups differ from the existing resource. No file was uploaded. Close this dialog, refresh the catalog, check the scope and select Upload new version again.',
     groups: 'Groups',
     groupIds: 'Group IDs (comma separated)',
     create: 'Create resource package',
