@@ -91,6 +91,28 @@ const pack = shallowRef<CatalogPackage>();
 const versions = shallowRef<CatalogVersion[]>([]);
 const selected = shallowRef<CatalogVersion>();
 const review = shallowRef<CatalogReview>();
+const authorFeedback = shallowRef<{
+  version: CatalogVersion;
+  reason: string;
+}>();
+function ownsRejectedVersion(v?: CatalogVersion): v is CatalogVersion {
+  return (
+    !!v &&
+    v.state === 'rejected' &&
+    !!v.reviewId &&
+    !!v.authorId &&
+    v.authorId === member.value?.member.id &&
+    v.packageId === props.packageId &&
+    v.packageId === pack.value?.id &&
+    v.kind === props.kind
+  );
+}
+const rejectionText = computed(() => {
+  const v = selected.value;
+  if (!ownsRejectedVersion(v)) return '';
+  if (authorFeedback.value?.version !== v) return t('readingRejection');
+  return authorFeedback.value.reason || t('rejectionUnavailable');
+});
 const files = shallowRef<PreviewFile[]>([]);
 const previous = shallowRef<PreviewFile[]>([]);
 const previousVersion = shallowRef<CatalogVersion>();
@@ -367,6 +389,7 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
 let selectionEpoch = 0;
 async function selectVersion(v: CatalogVersion, syncQuery = true) {
   const choice = ++selectionEpoch;
+  authorFeedback.value = undefined;
   if (pendingSubmit.value && pendingSubmit.value.versionId !== v.id) {
     clearSubmitIntent();
     submitOpen.value = false;
@@ -387,6 +410,35 @@ async function selectVersion(v: CatalogVersion, syncQuery = true) {
     });
   }
   if (!alive || choice !== selectionEpoch || selected.value !== v) return;
+  if (ownsRejectedVersion(v)) {
+    let reason = '';
+    try {
+      const { data } = await api.version(v.packageId, v.id);
+      if (
+        data.id === v.id &&
+        data.packageId === v.packageId &&
+        data.kind === v.kind &&
+        data.authorId === v.authorId &&
+        data.state === 'rejected' &&
+        data.reviewId === v.reviewId &&
+        data.revision === v.revision &&
+        data.digest === v.digest &&
+        typeof data.authorRejectionReason === 'string'
+      ) {
+        reason = data.authorRejectionReason.trim();
+      }
+    } catch {
+      // The submitted files remain available even if feedback cannot be refreshed.
+    }
+    if (
+      !alive ||
+      choice !== selectionEpoch ||
+      selected.value !== v ||
+      !ownsRejectedVersion(v)
+    )
+      return;
+    authorFeedback.value = { version: v, reason };
+  }
   if (v.reviewId && can('resource.versions.review')) {
     try {
       const result = await api.review(v.reviewId);
@@ -1311,6 +1363,14 @@ onBeforeUnmount(() => {
       />
 
       <section v-show="tab === 'overview'" class="resource-detail-panel">
+        <section
+          v-if="rejectionText"
+          class="resource-content-block"
+          data-testid="author-rejection"
+        >
+          <h3>{{ t('currentRejection') }}</h3>
+          <p class="rejection-text">{{ rejectionText }}</p>
+        </section>
         <section class="resource-content-block">
           <h3>{{ t('basicInfo') }}</h3>
           <dl
@@ -1795,6 +1855,10 @@ onBeforeUnmount(() => {
         <strong v-if="selected"
           >{{ selected.manifest.name }} · v{{ selected.version }}</strong
         >
+        <div v-if="rejectionText" data-testid="resubmit-rejection">
+          <strong>{{ t('currentRejection') }}</strong>
+          <p class="rejection-text">{{ rejectionText }}</p>
+        </div>
         <p v-if="selected?.state === 'rejected'" class="resource-attr">
           {{ t('resubmitHint') }}
         </p>
@@ -2185,6 +2249,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.rejection-text {
+  margin: 6px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .resource-detail-page :deep(pre) {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

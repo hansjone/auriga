@@ -300,7 +300,10 @@ async function start(submit: boolean) {
       m.permissions.tools = split(tools.value);
     if (hosts.value !== m.permissions.outboundHosts.join(', '))
       m.permissions.outboundHosts = split(hosts.value);
-    const groupIds = visibility.value === 'groups' ? split(groups.value) : [];
+    const groupIds =
+      visibility.value === 'groups'
+        ? split(groups.value).map((id) => id.toLowerCase())
+        : [];
     if (
       !props.upgradeTarget &&
       visibility.value === 'groups' &&

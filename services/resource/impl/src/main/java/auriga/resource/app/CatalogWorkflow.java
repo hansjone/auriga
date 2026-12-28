@@ -656,7 +656,41 @@ public final class CatalogWorkflow {
           var row = ver(r, p, v, admin);
           if (!admin && versionGate(actor, r) && !r.account().equals(row.get("author_id")))
             installAccess().checkVersion(r, p, v);
-          return versionJson(r, row, true);
+          var result = versionJson(r, row, true);
+          if (!admin
+              && actor.type() == PrincipalType.USER
+              && actor.isAdminContext()
+              && !access.trustedCloud(actor, null)
+              && r.account().equals(row.get("author_id"))
+              && "rejected".equals(row.get("state"))
+              && row.get("review_id") != null) {
+            // ver() locks the tenant-scoped version. Only project the current rejection,
+            // never the review object, other votes, or reviewer identities.
+            var decisions =
+                db.rows(
+                    """
+                    SELECT d.reason
+                    FROM resource.catalog_review cr
+                    JOIN resource.catalog_decision d
+                      ON d.tenant_id=cr.tenant_id AND d.review_id=cr.id
+                     AND d.version_revision=cr.version_revision AND d.digest=cr.digest
+                    WHERE cr.tenant_id=:tenant AND cr.id=:review
+                      AND cr.package_id=:p AND cr.version_id=:v
+                      AND cr.version_revision=:rev AND cr.digest=:digest
+                      AND cr.status='rejected' AND d.decision='reject'
+                    LIMIT 2
+                    """,
+                    db.args(
+                        "review", row.get("review_id"),
+                        "p", p,
+                        "v", v,
+                        "rev", number(row, "revision"),
+                        "digest", row.get("digest")));
+            if (decisions.size() == 1
+                && decisions.getFirst().get("reason") instanceof String reason
+                && !reason.isBlank()) result.put("authorRejectionReason", reason);
+          }
+          return result;
         });
   }
 

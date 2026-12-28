@@ -969,6 +969,9 @@ it('invalidates earlier votes after raising risk and rejects at the current leve
     .trigger('click');
   await flushPromises();
   expect(view.find('[data-testid=catalog-risk]').exists()).toBe(false);
+  expect(view.get('[data-testid=author-rejection-notice]').text()).toContain(
+    '原作者可以',
+  );
   await confirmDecision(view, 'More detail');
   await view.get('[data-testid=confirm]').trigger('click');
   await flushPromises();

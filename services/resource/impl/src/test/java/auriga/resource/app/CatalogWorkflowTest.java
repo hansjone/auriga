@@ -2398,6 +2398,71 @@ class CatalogWorkflowTest {
         actor, assignment(packages, categories), key(), etag(catalog.taxonomy(actor)));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"plugin", "skill"})
+  void onlyOriginalAuthorSeesCurrentRejectionInSingleAdminVersion(String kind) throws Exception {
+    TenantContext.call(
+        TENANT,
+        () -> {
+          var u = upload(false, kind);
+          var author = actor(AUTHOR);
+          var pending = submit(u);
+          var afterApproval = decide(pending, GENERAL, "general");
+          var field = "authorRejectionReason";
+          var reasonText = "Please describe who will receive this version.";
+          var rejection = rejectForAuthor(afterApproval, reasonText);
+          assertEquals("rejected", rejection.path("status").asString());
+          assertFalse(rejection.path("version").has(field));
+          var current = catalog.detail(author, u.pkg, u.version, false);
+          assertEquals(reasonText, current.path(field).asString());
+          assertFalse(current.has("decisions"));
+          assertFalse(current.has("reviewerId"));
+          assertFalse(current.has("reviewerName"));
+          assertFalse(current.has("reviewerDepartment"));
+          assertFalse(current.toString().contains(GENERAL.toString()));
+          assertFalse(current.toString().contains(SECURITY.toString()));
+          assertFalse(
+              catalog.list(author, u.pkg, kind, 50, null, null).toString().contains(reasonText));
+          assertFalse(catalog.detail(actor(GENERAL), u.pkg, u.version, true).has(field));
+          assertError(
+              CommonErrors.NOT_FOUND,
+              () -> catalog.detail(actor(GENERAL), u.pkg, u.version, false));
+          var portal =
+              catalogPrincipal(AUTHOR, TokenContext.PORTAL, null, Set.of(ResourceAccess.READ));
+          assertFalse(catalog.detail(portal, u.pkg, u.version, false).has(field));
+          assertFalse(catalog.detail(activeDesktop(AUTHOR), u.pkg, u.version, false).has(field));
+
+          var next = catalog.submit(author, u.pkg, u.version, reason(), key(), etag(current));
+          assertNotEquals(rejection.path("reviewId"), next.path("reviewId"));
+          assertFalse(catalog.detail(author, u.pkg, u.version, false).has(field));
+          rejectForAuthor(next, "Clarify the permissions.");
+          var second = catalog.detail(author, u.pkg, u.version, false);
+          assertEquals("Clarify the permissions.", second.path(field).asString());
+          assertFalse(second.toString().contains(reasonText));
+          assertTrue(
+              catalog
+                  .reviewDetail(actor(GENERAL), uuid(rejection, "reviewId"))
+                  .toString()
+                  .contains(reasonText));
+          return null;
+        });
+  }
+
+  private JsonNode rejectForAuthor(JsonNode review, String reasonText) {
+    var version = review.path("version");
+    return catalog.decide(
+        actor(SECURITY),
+        uuid(review, "reviewId"),
+        JSON.createObjectNode()
+            .put("decision", "reject")
+            .put("role", "security")
+            .put("reason", reasonText)
+            .put("versionRevision", version.path("revision").asLong())
+            .put("digest", version.path("digest").asString()),
+        key(),
+        etag(review));
+  }
+
   @Test
   void taxonomyApprovesAtQuorumAndBulkEditsDoNotRewriteSignedVersions() throws Exception {
     TenantContext.call(

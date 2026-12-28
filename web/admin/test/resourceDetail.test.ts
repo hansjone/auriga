@@ -216,6 +216,10 @@ it('does not open a stale row submission when its review arrives after a second 
     state: 'draft',
   };
   let skip!: () => void;
+  vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...first, authorRejectionReason: 'Respond to the review' },
+    etag: '"2"',
+  });
   vi.spyOn(api, 'review').mockImplementation(
     () =>
       new Promise((_, reject) => {
@@ -267,6 +271,10 @@ it('resubmits a rejected version with a fresh reason and revision as the origina
     reviewId: 'new',
   };
   const review = vi.spyOn(api, 'review');
+  const detail = vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...rejected, authorRejectionReason: '请明确本次分发范围。' },
+    etag: '"7"',
+  });
   const submit = vi.spyOn(api, 'submit').mockResolvedValue({
     reviewId: 'new',
     authorId: 'reviewer',
@@ -286,6 +294,10 @@ it('resubmits a rejected version with a fresh reason and revision as the origina
   expect(view.findAll('[role=tab]').map((b) => b.text())).not.toContain(
     '审核记录',
   );
+  expect(detail).toHaveBeenCalledWith('p1', 'v1');
+  expect(view.get('[data-testid=author-rejection]').text()).toContain(
+    '请明确本次分发范围。',
+  );
   expect(view.get('[data-testid=detail-submit]').text()).toBe('重新送审');
   await view
     .findAll('[role=tab]')
@@ -299,6 +311,9 @@ it('resubmits a rejected version with a fresh reason and revision as the origina
   await button!.trigger('click');
   await flushPromises();
   expect(view.get('[role=dialog]').text()).toContain('同一份文件');
+  expect(view.get('[data-testid=resubmit-rejection]').text()).toContain(
+    '请明确本次分发范围。',
+  );
   const field = view.get('[data-testid=detail-submit-reason]');
   expect(field.element).toHaveProperty('value', '');
   await field.setValue('补充分发说明');
@@ -317,6 +332,78 @@ it('resubmits a rejected version with a fresh reason and revision as the origina
   expect(view.text()).toContain('已送审');
   expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
   expect(view.text()).not.toContain('重新送审');
+  expect(view.text()).not.toContain('请明确本次分发范围。');
+});
+
+it.each([
+  'authorId',
+  'reviewId',
+  'packageId',
+  'digest',
+  'revision',
+  'state',
+  'kind',
+  'id',
+  'failure',
+])(
+  'discards unrelated author feedback on %s mismatch or read failure',
+  async (key) => {
+    const rejected: CatalogVersion = {
+      ...version,
+      authorId: 'reviewer',
+      state: 'rejected',
+      revision: 4,
+      reviewId: 'now',
+    };
+    const read = vi.spyOn(api, 'version');
+    if (key === 'failure')
+      read.mockRejectedValue(new Error('hidden-internal-error'));
+    else
+      read.mockResolvedValue({
+        data: {
+          ...rejected,
+          [key]: key === 'revision' ? 3 : 'other',
+          authorRejectionReason: 'hidden-internal-feedback',
+        },
+        etag: '"4"',
+      });
+    const review = vi.spyOn(api, 'review');
+    const view = await setup(
+      false,
+      [rejected],
+      pack,
+      ['resource.versions.submit'],
+      undefined,
+      false,
+    );
+    expect(view.get('[data-testid=author-rejection]').text()).toContain(
+      '暂时无法读取本轮驳回理由',
+    );
+    expect(view.text()).not.toContain('hidden-internal');
+    expect(review).not.toHaveBeenCalled();
+  },
+);
+
+it('does not request author feedback for another author, even if a list item contains it', async () => {
+  const item: CatalogVersion = {
+    ...version,
+    state: 'rejected',
+    reviewId: 'x',
+    authorId: 'another',
+    authorRejectionReason: 'private feedback',
+  };
+  const read = vi.spyOn(api, 'version');
+  const view = await setup(
+    false,
+    [item],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+  );
+  expect(read).not.toHaveBeenCalled();
+  expect(view.find('[data-testid=author-rejection]').exists()).toBe(false);
+  expect(view.text()).not.toContain('private feedback');
 });
 
 it.each(['other', 'archived', 'noGrant', 'retired', 'badRevision'])(

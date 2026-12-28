@@ -263,13 +263,19 @@ export const catalogMessages = {
     uploadSubmitted: '已上传并送审，可在目录查看版本状态。',
     reviewSubmitted: '已送审，等待审核。',
     resubmit: '重新送审',
+    currentRejection: '本轮驳回理由',
+    readingRejection: '正在读取驳回理由…',
+    rejectionUnavailable: '暂时无法读取本轮驳回理由，请刷新详情或联系审核员。',
+    rejectionSharedWithAuthor:
+      '原作者可以在版本详情看到本次驳回理由。请写清需要修改的内容，不要填写内部信息。',
     resubmitHint:
       '将用同一份文件发起新审核。请说明如何处理驳回意见。如果文件有变动，请上传新版本。',
     reviewUnavailable: '暂时无法获取当前版本的审核记录，请刷新后重试。',
     uploadSaved: '草稿已保存，可在目录详情中继续送审。',
     draftSavedRetry: '草稿已保存，送审尚未确认。',
     uploadConflict: '同名资源、版本或状态发生冲突。请先核对目录中的最新状态。',
-    versionExists: '版本 {version} 已存在，请修改版本号后重试。',
+    versionExists:
+      '版本 {version} 已存在。原文件被驳回时，可在版本详情重新送审。文件有改动请用新版本号重新打包。',
     parse_missingPackage:
       '缺少 package/package.json，请上传完整的 npm 插件包。',
     parse_missingSkill: '缺少根目录 SKILL.md，请选择正确的技能文件夹或压缩包。',
@@ -811,6 +817,12 @@ export const catalogMessages = {
       'Uploaded and submitted. Check the version status in the catalog.',
     reviewSubmitted: 'Submitted for review.',
     resubmit: 'Resubmit for review',
+    currentRejection: 'Reason for the current rejection',
+    readingRejection: 'Loading the rejection reason…',
+    rejectionUnavailable:
+      'Could not load the current rejection reason. Refresh the details or contact the reviewer.',
+    rejectionSharedWithAuthor:
+      'The original author will see this reason in the version details. Describe the changes needed and omit internal information.',
     resubmitHint:
       'Start a new review of the same files. Explain how you addressed the rejection. Upload a new version if the files changed.',
     reviewUnavailable:
@@ -819,7 +831,8 @@ export const catalogMessages = {
     draftSavedRetry: 'Draft saved; submission is not yet confirmed.',
     uploadConflict:
       'A package, version or state conflict occurred. Check the latest catalog state.',
-    versionExists: 'Version {version} already exists. Choose a new version.',
+    versionExists:
+      'Version {version} already exists. Resubmit rejected files from version details, or package modified files with a new version number.',
     parse_missingPackage:
       'Missing package/package.json. Upload a complete npm package.',
     parse_missingSkill:
