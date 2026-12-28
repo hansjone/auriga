@@ -331,11 +331,12 @@ function setTab(nextTab: Tab) {
   tab.value = nextTab;
 }
 
-async function loadMembership() {
+async function loadMembership(entry: number) {
   try {
-    member.value = await adminApi.membership();
+    const current = await adminApi.membership();
+    if (alive && entry === loadEpoch) member.value = current;
   } catch (e) {
-    error.value = failure(e);
+    if (alive && entry === loadEpoch) error.value = failure(e);
   }
 }
 
@@ -345,18 +346,20 @@ async function loadPackage() {
   error.value = '';
   try {
     const result = await api.get(props.packageId);
-    if (!alive || e !== loadEpoch) return;
-    if (result.data.kind !== props.kind) {
+    if (!alive || e !== loadEpoch) return false;
+    if (result.data.kind !== props.kind || result.data.id !== props.packageId) {
       error.value = t('forbidden');
       pack.value = undefined;
-      return;
+      return false;
     }
     pack.value = result.data;
+    return true;
   } catch (err) {
     if (alive && e === loadEpoch) {
       error.value = failure(err);
       pack.value = undefined;
     }
+    return false;
   } finally {
     if (alive && e === loadEpoch) loading.value = false;
   }
@@ -555,8 +558,8 @@ function onVersionSelect(id: string | number | boolean | object | undefined) {
 }
 
 function refreshDetail() {
-  void loadPackage().then(() => {
-    if (pack.value) void loadVersions(cursor.value);
+  void loadPackage().then((loaded) => {
+    if (loaded) void loadVersions(cursor.value);
   });
 }
 
@@ -849,8 +852,7 @@ async function confirmVersionAction() {
       versionAction.value = null;
       notice.value = t('versionDeleted');
       if (selected.value?.id === v.id) selected.value = undefined;
-      await loadPackage();
-      await loadVersions(cursor.value);
+      if (await loadPackage()) await loadVersions(cursor.value);
     } else if (act === 'cancel') {
       await api.cancelSubmission(p.id, v.id, reason, etag, key);
       if (!alive) return;
@@ -874,8 +876,7 @@ async function confirmVersionAction() {
       if (!alive) return;
       versionAction.value = null;
       notice.value = t('saved');
-      await loadPackage();
-      await loadVersions(cursor.value);
+      if (await loadPackage()) await loadVersions(cursor.value);
     }
   });
 }
@@ -1129,16 +1130,27 @@ watch(
     removed.value = false;
     initialVersionPage = true;
     deletePkgOpen.value = false;
+    editPkgOpen.value = false;
+    archivePkgOpen.value = false;
+    // A late response cannot reset a loader after its epoch has expired.
+    const entry = ++loadEpoch;
     ++versionEpoch;
+    loading.value = true;
+    versionsLoading.value = false;
+    pack.value = undefined;
+    member.value = undefined;
+    error.value = '';
+    next.value = undefined;
+    total.value = undefined;
     clearVersionSelection();
     notice.value = '';
     versions.value = [];
     history.value = [];
     cursor.value = undefined;
     tab.value = 'overview';
-    await loadMembership();
-    await loadPackage();
-    if (pack.value) await loadVersions();
+    await loadMembership(entry);
+    if (!alive || entry !== loadEpoch) return;
+    if (await loadPackage()) await loadVersions();
     await nextTick();
     scrollMainTop();
   },
@@ -1176,7 +1188,7 @@ onBeforeUnmount(() => {
     </div>
 
     <AdminAsyncState
-      v-if="(loading && !pack) || (versionsLoading && !selected)"
+      v-if="(loading && !pack) || (pack && versionsLoading && !selected)"
       state="loading"
       :rows="5"
     />

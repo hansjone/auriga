@@ -375,6 +375,79 @@ it.each([false, true])(
   },
 );
 
+it('ignores a late membership read after a second navigation', async () => {
+  const view = await setup();
+  let finish!: () => void;
+  vi.mocked(adminApi.membership).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        finish = () => reject(new Error('late'));
+      }),
+  );
+  const current = { ...pack, id: 'p3', name: 'third-skill' };
+  vi.mocked(api.get).mockResolvedValue({ data: current, etag: '"3"' });
+  vi.mocked(api.versions).mockResolvedValue({ items: [] });
+  await view.setProps({ packageId: 'p2' });
+  await flushPromises();
+  expect(view.text()).not.toContain(pack.name);
+  await view.setProps({ packageId: current.id });
+  await flushPromises();
+  expect(view.text()).toContain(current.name);
+  finish();
+  await flushPromises();
+  expect(view.find('[role="alert"]').exists()).toBe(false);
+  expect(vi.mocked(api.get).mock.calls.map(([id]) => id)).toEqual([
+    pack.id,
+    current.id,
+  ]);
+  expect(vi.mocked(api.versions).mock.calls.map(([id]) => id)).toEqual([
+    pack.id,
+    current.id,
+  ]);
+});
+
+it.each(['unavailable', 'different kind', 'different package'])(
+  'keeps retry visible when the second package is %s and the first list is still pending',
+  async (failure) => {
+    let finishFirst!: () => void;
+    const view = await setup(false, [], pack, [], undefined, false, (id) =>
+      id === pack.id
+        ? new Promise<Awaited<ReturnType<typeof api.versions>>>((resolve) => {
+            finishFirst = () => resolve({ items: [version] });
+          })
+        : Promise.resolve({ items: [] }),
+    );
+    expect(view.find('.admin-async-state--loading').exists()).toBe(true);
+    const second = { ...pack, id: 'p2', name: 'another-skill' };
+    const get = vi.mocked(api.get);
+    if (failure === 'unavailable')
+      get.mockRejectedValueOnce(new Error('unavailable'));
+    else if (failure === 'different package')
+      get.mockResolvedValueOnce({ data: pack, etag: '"1"' });
+    else
+      get.mockResolvedValueOnce({
+        data: { ...second, kind: 'plugin' },
+        etag: '"2"',
+      });
+    get.mockResolvedValue({ data: second, etag: '"3"' });
+    await view.setProps({ packageId: second.id });
+    await flushPromises();
+    expect(view.find('.admin-async-state--loading').exists()).toBe(false);
+    expect(view.get('.admin-async-state__retry').text()).toBe('重试');
+    expect(view.text()).not.toContain(pack.name);
+    finishFirst();
+    await flushPromises();
+    expect(api.versions).toHaveBeenCalledTimes(1);
+    expect(view.text()).not.toContain(pack.name);
+    await view.get('.admin-async-state__retry').trigger('click');
+    await flushPromises();
+    expect(get).toHaveBeenLastCalledWith(second.id);
+    expect(api.versions).toHaveBeenLastCalledWith(second.id, undefined, 20);
+    expect(view.find('.admin-async-state__retry').exists()).toBe(false);
+    expect(view.text()).toContain(second.name);
+  },
+);
+
 it('keeps the recovered first page instead of searching for a deleted deep link', async () => {
   const removed: CatalogVersion = {
     ...version,
