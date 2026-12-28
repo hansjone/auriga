@@ -11,7 +11,7 @@ const zh = {
   duplicateRoute:
     '第 {number} 条路由的供应商和模型重复，请选择其他模型或移除该路由。',
   routeNumber: '路由 {number}',
-  importExistingAlias: '同名模型已发布；可选中后在预览修改公开别名',
+  importExistingAlias: '已有同名模型，可单独勾选并在预览中修改别名',
   importTitle: '批量导入模型',
   importIntro:
     '选择上游模型，分别发布为独立公开模型。多供应商故障切换仍在单个模型池中配置。',
@@ -27,8 +27,10 @@ const zh = {
   importConfirmSummary: '待导入 {count} 个模型；请核对别名、能力与对外计价。',
   importConfirmHasErrors: '存在校验问题，请返回配置修改',
   importSearch: '搜索上游模型',
-  importSelectVisible: '全选搜索结果',
-  importClearVisible: '取消搜索结果',
+  importSelectVisible: '勾选未重名项',
+  importClearVisible: '清除结果中的勾选',
+  importBulkConflicts:
+    '当前结果中有 {count} 个模型与已发布的公开 ID 重名。批量勾选会跳过它们。',
   importSelected: '已选 {count} 个',
   importPreview: '预览 {count} 个模型',
   importBack: '返回选择',
@@ -187,7 +189,7 @@ const zh = {
   catalog_upstream_tls:
     '与供应商建立 TLS 连接失败，请检查 API 根地址和服务证书。',
   catalog_upstream_connect:
-    '模型服务未能连接供应商，请检查 API 根地址和服务器的出网连接。',
+    '模型服务未能连接供应商。请稍后重试。若仍无法连接，请检查 API 根地址和服务器的出网连接。',
   catalog_upstream_unavailable:
     '供应商目录请求失败，请检查服务状态或稍后重试。',
   catalog_upstream_invalid_response: '供应商目录格式无法读取，请手动填写。',
@@ -361,8 +363,10 @@ const en: Record<keyof typeof zh, string> = {
   importCatalogOnly:
     'A catalog entry is not a successful chat test. This relay supports text and tool messages; test models after import.',
   importSearch: 'Search upstream models',
-  importSelectVisible: 'Select search results',
-  importClearVisible: 'Clear search results',
+  importSelectVisible: 'Select non-conflicting results',
+  importClearVisible: 'Deselect search results',
+  importBulkConflicts:
+    'Bulk selection skips {count} results whose public IDs are already published.',
   importSelected: '{count} selected',
   importPreview: 'Preview {count} models',
   importBack: 'Back to selection',
@@ -551,7 +555,7 @@ const en: Record<keyof typeof zh, string> = {
   catalog_upstream_tls:
     'A TLS connection to the provider failed. Check the API origin and certificate.',
   catalog_upstream_connect:
-    'The model service could not connect to the provider. Check the API origin and outbound connectivity.',
+    'The model service could not connect to the provider. Retry in a moment. If the problem persists, check the API origin and outbound connectivity.',
   catalog_upstream_unavailable:
     'The provider catalog request failed. Check the service status or retry later.',
   catalog_upstream_invalid_response:

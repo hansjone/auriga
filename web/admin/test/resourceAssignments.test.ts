@@ -1,3 +1,4 @@
+import AdminDetailDrawer from '../src/admin/ui/AdminDetailDrawer.vue';
 import GroupPicker from '../src/admin/ui/GroupPicker.vue';
 import { apiClient } from '../src/api';
 import { orgAdminApi } from '../src/admin/orgApi';
@@ -36,8 +37,9 @@ function setup(
   disabled = false,
   permissions: string[] = [],
   kind: 'plugin' | 'skill' = 'plugin',
+  items: CatalogAssignment[] = [rule],
 ) {
-  vi.spyOn(api, 'assignments').mockResolvedValue({ items: [rule] });
+  vi.spyOn(api, 'assignments').mockResolvedValue({ items });
   const view = mount(Assignments, {
     props: {
       disabled,
@@ -138,6 +140,83 @@ it('loads rules after the parent finishes loading the main distribution page', a
   );
   expect(view.get('[data-testid="assignment-detail"]').text()).toBe('p');
 });
+async function showRules(view: ReturnType<typeof setup>) {
+  await flushPromises();
+  const history = view.find('[data-testid="history-tab"]');
+  if (history.exists()) {
+    expect(view.get('.assignment-panel').isVisible()).toBe(false);
+    await history.trigger('click');
+    await flushPromises();
+    expect(history.attributes('aria-pressed')).toBe('true');
+  }
+  expect(view.get('.assignment-panel').isVisible()).toBe(true);
+}
+
+function expectRecovery(view: ReturnType<typeof setup>) {
+  expect(view.getComponent(AdminDetailDrawer).props('open')).toBe(false);
+  expect(view.find('.assignment-detail-dl').exists()).toBe(false);
+  expect(view.get('[data-testid="assignment-retry"]').isVisible()).toBe(true);
+}
+
+it.each(['skill', 'plugin'] as const)(
+  'distinguishes %s releases for the same recipient before removal',
+  async (kind) => {
+    const items = ['1.0.0', '1.1.0'].map((version, index) => ({
+      ...rule,
+      id: 'rule-' + index,
+      identity: { ...identity, kind, versionId: 'v' + index, version },
+    }));
+    vi.spyOn(orgAdminApi, 'group').mockRejectedValue(
+      new Error('no group access'),
+    );
+    const view = setup(false, [], kind, items);
+    const remove = vi
+      .spyOn(api, 'removeAssignment')
+      .mockRejectedValue(new Error('unexpected removal'));
+    await showRules(view);
+    const selected = view
+      .findAll('tr')
+      .find((row) => row.text().includes('v1.0.0'))!;
+    await selected.get('[data-testid="assignment-detail"]').trigger('click');
+    await flushPromises();
+    await view.get('[data-testid="assignment-remove"]').trigger('click');
+    const message = view.get('[data-testid="confirm"]').text();
+    expect(message).toContain('v1.0.0');
+    expect(message).not.toContain('v1.1.0');
+    expect(message).toContain('group');
+    expect(view.get('.assignment-detail-dl').text()).toContain('group');
+    expect(remove).not.toHaveBeenCalled();
+  },
+);
+
+it('shows the resolved group with its compact identifier and the selected version in both steps', async () => {
+  const id = 'aaba1234-6133-4444-8777-e484af8015ff';
+  const resolved = { ...rule, targetId: id };
+  vi.spyOn(orgAdminApi, 'group').mockResolvedValue({
+    id,
+    name: 'Lab',
+    source: 'manual',
+    memberCount: 1,
+    createdAt: '2026-01-01T00:00:00Z',
+  });
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { name: 'Demo' } as never,
+    etag: null,
+  });
+  const view = setup(false, [], 'plugin', [resolved]);
+  await showRules(view);
+  await view.get('[data-testid="assignment-detail"]').trigger('click');
+  await flushPromises();
+  const detail = view.get('.assignment-detail-dl').text();
+  expect(detail).toContain('v1.0.0');
+  expect(detail).toContain('Lab (aaba1234…15ff)');
+  await view.get('[data-testid="assignment-remove"]').trigger('click');
+  const message = view.get('[data-testid="confirm"]').text();
+  expect(message).toContain('Demo v1.0.0');
+  expect(message).toContain('Lab (aaba1234…15ff)');
+  expect(message).not.toContain(id);
+});
+
 it('uses the exact rule revision to remove, preserves retry fingerprint, then requires refresh on conflict', async () => {
   const view = setup();
   const remove = vi
@@ -150,20 +229,88 @@ it('uses the exact rule revision to remove, preserves retry fingerprint, then re
         code: 'common.precondition_failed',
       }),
     );
-  await flushPromises();
+  await showRules(view);
   await view.get('[data-testid="assignment-detail"]').trigger('click');
   await flushPromises();
   expect(view.text()).toContain('group');
   await view.get('[data-testid="assignment-remove"]').trigger('click');
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
+  expectRecovery(view);
   await view.get('[data-testid="assignment-retry"]').trigger('click');
+  expect(view.get('[data-testid="confirm"]').text()).toContain('v1.0.0');
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   expect(remove.mock.calls[0]!.slice(0, 2)).toEqual(['rule', '"4"']);
   expect(remove.mock.calls[0]).toEqual(remove.mock.calls[1]);
   expect(view.text()).toContain('数据已变化');
 });
+
+it.each(['skill', 'plugin'] as const)(
+  'makes verification and retry reachable after a %s detail removal needs step-up, even after a 503',
+  async (kind) => {
+    const verify = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const unbind = bindStepUp(verify);
+    try {
+      const item = { ...rule, identity: { ...identity, kind } };
+      const view = setup(false, [], kind, [item]);
+      const remove = vi
+        .spyOn(api, 'removeAssignment')
+        .mockRejectedValueOnce(
+          new ApiError({
+            status: 403,
+            code: 'iam.step_up_required',
+            title: 'Verify',
+          }),
+        )
+        .mockRejectedValueOnce(
+          new ApiError({
+            status: 503,
+            code: 'common.unavailable',
+            title: 'Unavailable',
+          }),
+        )
+        .mockResolvedValueOnce({ ...item, active: false });
+      await showRules(view);
+      await view.get('[data-testid="assignment-detail"]').trigger('click');
+      await flushPromises();
+      expect(view.getComponent(AdminDetailDrawer).props('open')).toBe(true);
+      await view.get('[data-testid="assignment-remove"]').trigger('click');
+      const label = view.get('[data-testid="confirm"]').text();
+      await view.get('[data-testid="confirm"]').trigger('click');
+      await flushPromises();
+      expectRecovery(view);
+      const stepUp = view.get('[data-testid="assignment-verify"]');
+      expect(stepUp.isVisible()).toBe(true);
+      await stepUp.trigger('click');
+      await flushPromises();
+      expect(verify).toHaveBeenCalledTimes(1);
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(view.find('[data-testid="assignment-verify"]').exists()).toBe(
+        false,
+      );
+      for (let pass = 1; pass <= 2; pass++) {
+        expectRecovery(view);
+        await view.get('[data-testid="assignment-retry"]').trigger('click');
+        const confirm = view.get('[data-testid="confirm"]');
+        expect(confirm.text()).toBe(label);
+        expect(remove).toHaveBeenCalledTimes(pass);
+        await confirm.trigger('click');
+        await flushPromises();
+        expect(remove.mock.calls[pass]).toEqual(remove.mock.calls[0]);
+      }
+      expect(remove).toHaveBeenCalledTimes(3);
+      expect(view.find('[data-testid="assignment-retry"]').exists()).toBe(
+        false,
+      );
+      expect(
+        view.get('[data-testid="assignment-create"]').attributes('disabled'),
+      ).toBeUndefined();
+    } finally {
+      unbind();
+    }
+  },
+);
 
 async function pickScope(
   scope: string,
