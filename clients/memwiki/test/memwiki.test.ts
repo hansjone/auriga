@@ -268,4 +268,47 @@ test('localVault.close(true) waits for in-flight tool calls and flushes schedule
   const failingClose = failingRuntime.close(true)
   releaseFail()
   await assert.rejects(failingClose, /simulated close failure/)
+
+  // FM-01-R3: when vault B fails to close while vault A still has an active call, close(true) waits for A to finish closing before rejecting.
+  const { writeDshConfig, dshConfigFile } = await import('../src/dsh/config-store.ts')
+  const multiHome = await temporary(t)
+  const dirA = path.join(multiHome, 'vault-a')
+  const dirB = path.join(multiHome, 'vault-b')
+  await initVault(dirA, { git: false })
+  await initVault(dirB, { git: false })
+  await writeDshConfig({ dir: dirA }, dshConfigFile(multiHome))
+  const multiRuntime = localVault({ home: multiHome, env: {}, git: false, push: false })
+  let releaseA!: () => void
+  let aClosed = false
+  const aStarted = new Promise<void>(resolve => {
+    void multiRuntime.use(async ({ wiki: wikiA }) => {
+      const origA = wikiA.close.bind(wikiA)
+      wikiA.close = async (opts) => {
+        await origA(opts)
+        aClosed = true
+      }
+      resolve()
+      await new Promise<void>(r => { releaseA = r })
+    })
+  })
+  await aStarted
+  await writeDshConfig({ dir: dirB }, dshConfigFile(multiHome))
+  await multiRuntime.use(async ({ wiki: wikiB }) => {
+    const origB = wikiB.close.bind(wikiB)
+    wikiB.close = async (opts) => {
+      await origB(opts)
+      throw new Error('vault B close failed')
+    }
+  })
+  let multiSettled = false
+  const multiClose = multiRuntime.close(true).then(
+    () => { multiSettled = true },
+    (err) => { multiSettled = true; throw err },
+  )
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(aClosed, false)
+  assert.equal(multiSettled, false)
+  releaseA()
+  await assert.rejects(multiClose, /vault B close failed/)
+  assert.equal(aClosed, true)
 })

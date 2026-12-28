@@ -17,7 +17,7 @@ interface ActiveVault {
 export function localVault(options: ResolveConfigOpts, file?: string) {
   let current: ActiveVault | undefined
   let pending = Promise.resolve()
-  const retiring = new Set<Promise<void>>()
+  const retiring = new Map<ActiveVault, Promise<void>>()
   const closeOnce = (vault: ActiveVault) => {
     vault.closing ??= vault.wiki.close({ flushPush: vault.flushPush })
     return vault.closing
@@ -25,14 +25,16 @@ export function localVault(options: ResolveConfigOpts, file?: string) {
   const retire = (vault: ActiveVault, flushPush = false): Promise<void> => {
     vault.retired = true
     vault.flushPush ||= flushPush
+    const existing = retiring.get(vault)
+    if (existing) return existing
     const task = (async () => {
       if (vault.users > 0) {
         await new Promise<void>(resolve => { vault.idleResolvers.push(resolve) })
       }
       await closeOnce(vault)
     })()
-    retiring.add(task)
-    task.then(() => { retiring.delete(task) }, () => { retiring.delete(task) })
+    retiring.set(vault, task)
+    task.then(() => { retiring.delete(vault) }, () => { retiring.delete(vault) })
     return task
   }
   const use: UseVault = async <T>(run: (runtime: VaultRuntime) => Promise<T>): Promise<T> => {
@@ -74,9 +76,13 @@ export function localVault(options: ResolveConfigOpts, file?: string) {
     use,
     close: async (flushPush = false) => {
       await pending
-      const tasks: Promise<void>[] = [...retiring]
-      if (current) tasks.push(retire(current, flushPush))
-      if (tasks.length) await Promise.all(tasks)
+      for (const vault of retiring.keys()) vault.flushPush ||= flushPush
+      const tasks: Promise<void>[] = [...retiring.values()]
+      if (current && !retiring.has(current)) tasks.push(retire(current, flushPush))
+      if (!tasks.length) return
+      const results = await Promise.allSettled(tasks)
+      const rejected = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (rejected) throw rejected.reason
     },
   }
 }
