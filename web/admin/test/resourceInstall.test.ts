@@ -17,9 +17,11 @@ const policy = {
   requestable: false,
   revision: 7,
 };
+const packageA = '126374ab-4511-4d7e-9123-b30b4088326b';
+const packageB = '2a5331c8-b4f5-4a27-a3b5-eab4af6f9f7b';
 const request = {
   id: 'r/1',
-  packageId: 'p1',
+  packageId: packageA,
   packageName: 'Sample',
   version: '1.8.2',
   kind: 'plugin',
@@ -48,7 +50,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function open(policyPage = false, locale: 'zh-CN' | 'en' = 'zh-CN') {
+async function open(
+  policyPage = false,
+  locale: 'zh-CN' | 'en' = 'zh-CN',
+  query = '',
+) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue(actor);
   const router = createRouter({
     history: createMemoryHistory(),
@@ -57,12 +63,13 @@ async function open(policyPage = false, locale: 'zh-CN' | 'en' = 'zh-CN') {
       { path: '/resources/:rest(.*)*', component: { template: '<div />' } },
     ],
   });
-  await router.push('/resources/install-requests');
+  await router.push('/resources/install-requests' + query);
   const global = { plugins: [router, createAurigaI18n(locale)] };
   view = policyPage
     ? mount(InstallPolicy, { global, props: { packageId: 'p1', actor } })
     : mount(InstallRequestsView, { global });
   await flushPromises();
+  return router;
 }
 function button(text: string) {
   return view.findAll('button').find((b) => b.text() === text)!;
@@ -317,6 +324,240 @@ it('does not silently accept a zero revision or an unrelated package', async () 
   expect(view.find('[name="requestable"]').exists()).toBe(false);
   expect(view.text()).toContain('无法核对');
 });
+it('applies typed and cleared package IDs to status changes, refresh and all-status URLs', async () => {
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockResolvedValue({ items: [request], total: 1 });
+  const router = await open();
+  const input = view.get('.resource-phase-toolbar input');
+  expect(button('批准')).toBeDefined();
+  await input.setValue('  ' + packageA + '  ');
+  expect(view.text()).toContain('筛选条件已更改');
+  expect(view.text()).not.toContain('Alice');
+  expect(button('批准')).toBeUndefined();
+  expect(get).toHaveBeenCalledOnce();
+  get.mockResolvedValue({ items: [], total: 0 });
+  await view.get('select').setValue('approved');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base +
+      '/install-requests?status=approved&packageId=' +
+      packageA +
+      '&limit=20',
+  );
+  expect(router.currentRoute.value.query).toEqual({
+    status: 'approved',
+    packageId: packageA,
+  });
+  await input.setValue('');
+  await button('刷新').trigger('click');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base + '/install-requests?status=approved&limit=20',
+  );
+  expect(router.currentRoute.value.query).toEqual({ status: 'approved' });
+  await input.setValue(packageB);
+  await button('刷新').trigger('click');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base +
+      '/install-requests?status=approved&packageId=' +
+      packageB +
+      '&limit=20',
+  );
+  await input.setValue('');
+  await view.get('select').setValue('');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toBe(base + '/install-requests?limit=20');
+  expect(router.currentRoute.value.query).toEqual({ status: 'all' });
+  await router.push('/resources/install-requests?status=pending');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base + '/install-requests?status=pending&limit=20',
+  );
+  expect(get).toHaveBeenCalledTimes(6);
+});
+
+it('blocks malformed or repeated package IDs without sending a request or showing stale actions', async () => {
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockResolvedValue({ items: [request], total: 1, nextCursor: 'old' });
+  const router = await open(false, 'zh-CN', '?packageId=' + packageA);
+  expect(view.text()).toContain('Alice');
+  const input = view.get('.resource-phase-toolbar input');
+  await input.setValue('not-a-package');
+  await view.get('select').setValue('rejected');
+  await view.get('.resource-phase-toolbar').trigger('submit');
+  await flushPromises();
+  expect(view.get('[role="alert"]').text()).toContain('完整的资源包 ID');
+  expect(button('筛选').attributes('disabled')).toBeDefined();
+  expect(button('刷新').attributes('disabled')).toBeDefined();
+  expect(view.find('[aria-label="下一页"]').exists()).toBe(false);
+  expect(view.text()).not.toContain('Alice');
+  expect(button('批准')).toBeUndefined();
+  expect(get).toHaveBeenCalledOnce();
+  await input.setValue(packageA);
+  expect(view.text()).not.toContain('Alice');
+  expect(view.text()).toContain('筛选条件已更改');
+  get.mockResolvedValue({ items: [], total: 0 });
+  await view.get('.resource-phase-toolbar').trigger('submit');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base +
+      '/install-requests?status=rejected&packageId=' +
+      packageA +
+      '&limit=20',
+  );
+  await router.push(
+    '/resources/install-requests?packageId=' +
+      packageA +
+      '&packageId=' +
+      packageB,
+  );
+  await flushPromises();
+  expect(view.get('[role="alert"]').text()).toContain('完整的资源包 ID');
+  expect(get).toHaveBeenCalledTimes(2);
+  await input.setValue('');
+  await view.get('.resource-phase-toolbar').trigger('submit');
+  await flushPromises();
+  expect(router.currentRoute.value.query).toEqual({});
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base + '/install-requests?status=pending&limit=20',
+  );
+});
+
+it('discards late responses after a package switch and resets pagination', async () => {
+  let finish!: (page: { items: (typeof request)[]; total: number }) => void;
+  const slow = new Promise<{ items: (typeof request)[]; total: number }>(
+    (resolve) => {
+      finish = resolve;
+    },
+  );
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockResolvedValueOnce({ items: [request], nextCursor: 'older', total: 21 })
+    .mockImplementationOnce(() => slow)
+    .mockResolvedValue({
+      items: [{ ...request, packageId: packageB, displayName: 'Bob' }],
+      total: 1,
+    });
+  await open(false, 'zh-CN', '?packageId=' + packageA);
+  await view.get('[aria-label="下一页"]').trigger('click');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toContain('cursor=older');
+  await view.get('.resource-phase-toolbar input').setValue(packageB);
+  await button('刷新').trigger('click');
+  await flushPromises();
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base +
+      '/install-requests?status=pending&packageId=' +
+      packageB +
+      '&limit=20',
+  );
+  expect(view.text()).toContain('Bob');
+  finish({ items: [request], total: 21 });
+  await flushPromises();
+  expect(view.text()).toContain('Bob');
+  expect(view.text()).not.toContain('Alice');
+});
+
+it('shows invalid deep links in English and limits the disclosure reminder to rejections', async () => {
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockResolvedValue({ items: [request], total: 1 });
+  await open(false, 'en', '?packageId=bad');
+  expect(view.get('[role="alert"]').text()).toContain('complete package ID');
+  expect(get).not.toHaveBeenCalled();
+  await view.get('.resource-phase-toolbar input').setValue(packageA);
+  await view.get('.resource-phase-toolbar').trigger('submit');
+  await flushPromises();
+  await button('Approve').trigger('click');
+  await flushPromises();
+  expect(view.text()).not.toContain('The applicant can see');
+  await button('Cancel').trigger('click');
+  await flushPromises();
+  await button('Reject').trigger('click');
+  await flushPromises();
+  expect(view.get('[role="dialog"]').text()).toContain('The applicant can see');
+});
+
+it('keeps another package or status out of the decision list and retries the applied filters', async () => {
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockResolvedValueOnce({
+      items: [{ ...request, packageId: packageB }],
+      total: 1,
+    })
+    .mockResolvedValueOnce({
+      items: [{ ...request, status: 'approved' }],
+      total: 1,
+    })
+    .mockResolvedValue({ items: [request], total: 1 });
+  await open(false, 'zh-CN', '?packageId=' + packageA);
+  for (let n = 0; n < 2; n++) {
+    expect(view.text()).toContain('无法核对返回的数据');
+    expect(view.text()).not.toContain('Alice');
+    expect(button('批准')).toBeUndefined();
+    expect(button('撤销授权')).toBeUndefined();
+    await button('重试').trigger('click');
+    await flushPromises();
+  }
+  expect(get).toHaveBeenCalledTimes(3);
+  expect(get.mock.calls.map((c) => c[0])).toEqual(
+    Array(3).fill(
+      base +
+        '/install-requests?status=pending&packageId=' +
+        packageA +
+        '&limit=20',
+    ),
+  );
+  expect(button('批准')).toBeDefined();
+});
+
+it('does not replay the prior package decision when verification finishes on a different filter', async () => {
+  let complete!: () => void;
+  const stepUp = new Promise<void>((resolve) => {
+    complete = resolve;
+  });
+  const verify = vi.fn(() => stepUp);
+  unbind = bindStepUp(verify);
+  vi.spyOn(apiClient, 'get')
+    .mockResolvedValueOnce({ items: [request], total: 1 })
+    .mockResolvedValue({
+      items: [
+        { ...request, packageId: packageB, id: 'r2', displayName: 'Bob' },
+      ],
+      total: 1,
+    });
+  const submit = vi
+    .spyOn(apiClient, 'request')
+    .mockRejectedValueOnce(
+      new ApiError({
+        status: 403,
+        code: 'iam.step_up_required',
+        title: 'Verify',
+      }),
+    )
+    .mockResolvedValue({ ...request, status: 'approved' });
+  const router = await open(false, 'zh-CN', '?packageId=' + packageA);
+  await button('批准').trigger('click');
+  await flushPromises();
+  await view.get('textarea').setValue('checked');
+  await view.get('[role="dialog"] form').trigger('submit');
+  await flushPromises();
+  expect(verify).toHaveBeenCalledOnce();
+  await router.push('/resources/install-requests?packageId=' + packageB);
+  await flushPromises();
+  complete();
+  await flushPromises();
+  expect(submit).toHaveBeenCalledOnce();
+  expect(view.text()).toContain('Bob');
+  expect(view.text()).not.toContain('Alice');
+  await button('驳回').trigger('click');
+  await flushPromises();
+  expect(view.get('[role="dialog"]').text()).toContain('Bob');
+});
+
 it('filters requests by package, rejects with a reason and drops stale actions on a conflict', async () => {
   const get = vi
     .spyOn(apiClient, 'get')
@@ -327,15 +568,23 @@ it('filters requests by package, rejects with a reason and drops stale actions o
       new ApiError({ status: 409, code: 'common.conflict', title: 'Conflict' }),
     );
   await open();
-  await view.get('.resource-phase-toolbar input').setValue(' p1 ');
+  await view
+    .get('.resource-phase-toolbar input')
+    .setValue(' ' + packageA + ' ');
   await view.get('.resource-phase-toolbar').trigger('submit');
   await flushPromises();
   expect(get.mock.calls.at(-1)?.[0]).toBe(
-    base + '/install-requests?status=pending&packageId=p1&limit=20',
+    base +
+      '/install-requests?status=pending&packageId=' +
+      packageA +
+      '&limit=20',
   );
   await button('驳回').trigger('click');
   await flushPromises();
   expect(view.find('[type="datetime-local"]').exists()).toBe(false);
+  expect(view.get('[role="dialog"]').text()).toContain(
+    '申请人可在资源市场看到驳回理由',
+  );
   expect(view.get('textarea').attributes('maxlength')).toBe('1024');
   await view.get('textarea').setValue('  ');
   await view.get('[role="dialog"] form').trigger('submit');

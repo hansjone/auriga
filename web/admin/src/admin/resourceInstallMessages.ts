@@ -36,6 +36,9 @@ export const installMessages = {
     installPackage: '资源包',
     installPackageId: '按资源包 ID 筛选',
     installFilter: '筛选',
+    installInvalidId: '请粘贴完整的资源包 ID（含连字符），或清空筛选框。',
+    installChanged: '筛选条件已更改，按回车或点击“筛选”查看申请。',
+    installRejectHint: '申请人可在资源市场看到驳回理由，请勿填写内部信息。',
     installAll: '全部状态',
     installNone: '没有符合条件的安装申请。',
     installReason: '申请理由',
@@ -92,6 +95,12 @@ export const installMessages = {
     installPackage: 'Package',
     installPackageId: 'Filter by package ID',
     installFilter: 'Filter',
+    installInvalidId:
+      'Paste the complete package ID, including hyphens, or clear the field.',
+    installChanged:
+      'Filters changed. Press Enter or click Filter to view requests.',
+    installRejectHint:
+      'The applicant can see the rejection reason in the marketplace. Leave out internal information.',
     installAll: 'All statuses',
     installNone: 'No installation requests match these filters.',
     installReason: 'Request reason',
