@@ -99,6 +99,8 @@ def write(root, state, settings):
 
 
 def inventory(settings):
+    if 'channel' in settings:
+        return settings['channel'].inventory()
     compose = settings['compose']
     identifiers = subprocess.run(compose + ['ps', '--all', '-q'], capture_output=True, text=True, check=True, timeout=30).stdout.split()
     items = []
@@ -146,6 +148,8 @@ def stop(process):
 
 
 def cancel_dump(settings, identifier):
+    if 'channel' in settings:
+        return settings['channel'].cancel(identifier)
     application = 'auriga_ops_' + uuid.UUID(identifier).hex
     sql = "SELECT COALESCE(bool_and(pg_terminate_backend(pid,5000)),true) FROM pg_stat_activity WHERE application_name='" + application + "' AND pid<>pg_backend_pid()"
     try:
@@ -159,6 +163,8 @@ def database_exists(settings, name):
     # Only bifrost is optional for installations initialized before it was added.
     if name != 'bifrost':
         return True
+    if 'channel' in settings:
+        return settings['channel'].exists()
     result = subprocess.run(settings['compose'] + ['exec', '-T', 'postgres', 'psql', '--no-password', '-U', settings['databaseUser'], '-d', 'postgres', '-Atc', "SELECT 1 FROM pg_database WHERE datname='bifrost'"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
         raise OSError('pg_database_probe_failed')
@@ -170,6 +176,10 @@ def free_bytes(folder):
 
 
 def dump_component(settings, identifier, arguments, output, folder):
+    if 'channel' in settings:
+        return settings['channel'].dump(
+            identifier, arguments, output,
+            lambda: free_bytes(folder) >= settings.get('minFreeMiB', 1024) * 1048576)
     command = settings['compose'] + ['exec', '-T', '-e', 'PGAPPNAME=auriga_ops_' + uuid.UUID(identifier).hex, 'postgres'] + arguments
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     deadline = time.monotonic() + 3300
@@ -347,12 +357,15 @@ def tick_anchored(root, settings):
         # An interrupted prior tick must remain an explicit failure, never a replay.
         observed = inventory(settings)
         with locked(root, 'state.lock', settings):
-            interrupted = [item['id'] for item in read(root).get('backups', []) if item['status'] == 'running' or item.get('cancelPending')]
+            before = read(root)
+            tenant = str(uuid.UUID(settings['tenantId']))
+            if before.get('tenantId', tenant) != tenant:
+                raise ValueError('Operations installation tenant mismatch')
+            interrupted = [item['id'] for item in before.get('backups', []) if item['status'] == 'running' or item.get('cancelPending')]
         # Docker/PG can be stalled: do not hold the API's state lock during cancellation.
         cancelled = {identifier: cancel_dump(settings, identifier) for identifier in interrupted}
         with locked(root, 'state.lock', settings):
             state = read(root)
-            tenant = str(uuid.UUID(settings['tenantId']))
             if state.get('tenantId', tenant) != tenant:
                 raise ValueError('Operations installation tenant mismatch')
             state['tenantId'] = tenant
