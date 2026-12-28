@@ -41,15 +41,20 @@ export function resourcePath(path) {
 
 /** Native admission gates package reads and member-scoped catalogue operations.
  * Browser credentials never cross this boundary.
- * @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any, memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>, fetchImpl?: typeof fetch,ctx?:any}} options */
+ * @param {{auth: {requestRejection(req: any): number | undefined}, current: () => any, memberHandler?:(runtime:any,req:any,res:any)=>Promise<any>, fetchImpl?: typeof fetch,ctx?:any,desktopSubmission?:boolean}} options */
 export function createResourceHandler({
   auth,
   current,
   memberHandler,
   fetchImpl: _fetchImpl,
   ctx,
+  desktopSubmission,
 }) {
-  const catalog = catalogRoutes({ current, ctx });
+  const catalog = catalogRoutes({
+    current,
+    ctx,
+    portal: desktopSubmission === false,
+  });
   /** @param {any} req @param {any} res */
   const handle = async (req, res) => {
     /** @param {number} status @param {unknown} [body] */

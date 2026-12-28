@@ -553,6 +553,9 @@ export class SkillPanel {
     this.#pendingRestart = !!value.pendingRestart;
     this.#hostBusy = value.hostBusy === true;
   }
+  get #portal() {
+    return this.context.catalogSession?.portal;
+  }
   get #zh() {
     return !this.context.locale?.startsWith('en');
   }
@@ -908,7 +911,7 @@ export class SkillPanel {
             this.#text('运行环境', 'Environment'),
             `${d.environment?.platform ?? '-'} · ${d.environment?.localPathOk ? this.#text('路径正常', 'Path OK') : this.#text('路径受限', 'Path restricted')}`,
           ],
-          ...(this.context.catalogSession?.portal
+          ...(this.#portal
             ? []
             : ([
                 [
@@ -939,11 +942,7 @@ export class SkillPanel {
         'clean_orphans',
         'clear_stale_failures',
       ] as ResourceRepairAction[]) {
-        if (
-          this.context.catalogSession?.portal &&
-          act === 'refresh_trust_and_sync'
-        )
-          continue;
+        if (this.#portal && act === 'refresh_trust_and_sync') continue;
         const b = this.#button(this.#repairActionLabel(act), () => {
           void this.#triggerRepair(act);
         });
@@ -1049,7 +1048,9 @@ export class SkillPanel {
       if (row.skillUnconfirmed)
         return this.#text('安装状态待核实', 'Check installation');
       if (row.state === 'pending_restart')
-        return this.#text('等待刷新', 'Awaiting refresh');
+        return this.#portal
+          ? this.#text('等待工作台确认', 'Awaiting host confirmation')
+          : this.#text('等待刷新', 'Awaiting refresh');
       if (row.state === 'applied') return this.#text('已安装', 'Installed');
     }
     if (row.activationRestart === 'pending')
@@ -1396,7 +1397,7 @@ export class SkillPanel {
   }
   get #actionsBlocked() {
     return (
-      (!!this.desktop && !this.desktop.snapshot) ||
+      this.#detailBlocked ||
       this.desktop?.stale === true ||
       this.desktop?.mutating === true ||
       this.#hostBusy ||
@@ -1679,7 +1680,7 @@ export class SkillPanel {
       // intact until the user chooses to reload the page.
       if (
         kind === 'skill' &&
-        this.context.catalogSession?.portal &&
+        this.#portal &&
         ['applied', 'pending_restart', 'disabled', 'removed'].includes(
           result.installation?.state,
         )
@@ -3068,8 +3069,7 @@ export class SkillPanel {
       footer.append(label);
     }
     const desktop = this.desktop;
-    if (!desktop || !canRequest(pack) || this.context.catalogSession?.portal)
-      return;
+    if (!desktop || !canRequest(pack) || this.#portal) return;
     const draft = this.#application;
     if (draft?.pack !== pack) {
       const start = this.#button(
@@ -3215,23 +3215,20 @@ export class SkillPanel {
   }
 
   #syncReadNotice() {
-    const busyError =
-      this.desktop?.syncReason === 'host_busy' ||
-      (this.#desktopError instanceof ResourceDiagnosticError &&
-        this.#desktopError.reason === 'host_busy');
+    const reason =
+      this.#desktopError instanceof ResourceDiagnosticError
+        ? this.#desktopError.reason
+        : undefined;
+    const syncing = this.desktop?.syncReason === 'host_busy';
+    const busyError = syncing || reason === 'host_busy';
     const nativeWhileBusy =
-      this.desktop?.syncReason === 'host_busy' &&
-      !!this.desktop.nativeInventory?.localInventory;
+      syncing && !!this.desktop?.nativeInventory?.localInventory;
     const showingStale =
       this.desktop?.stale === true &&
       (this.mine || !!this.desktop?.pageFor(this.#marketQuery()));
     const cloudOffline =
       this.desktop?.snapshot?.installations.cloudUnavailable ||
       this.#sharedPlatformOffline;
-    const reason =
-      this.#desktopError instanceof ResourceDiagnosticError
-        ? this.#desktopError.reason
-        : undefined;
     const cloudSessionUnavailable = this.#cloudSessionUnavailable(
       this.#desktopError,
     );
@@ -4707,8 +4704,7 @@ export class SkillPanel {
   async #settingsSkillsRequest(body?: Record<string, unknown>) {
     // A cloud client may be mounted below /i/<id>/. Use its scoped fetch and
     // the very same account/generation fence as an install.
-    if (this.context.catalogSession?.portal)
-      return this.#request('private-skills', body);
+    if (this.#portal) return this.#request('private-skills', body);
     const pageFetch = globalThis.fetch?.bind(globalThis);
     if (!pageFetch) throw new Error('settings_unavailable');
     const response = await pageFetch('/auriga/settings/skills', {
@@ -4942,7 +4938,7 @@ export class SkillPanel {
     removeBtn.className = 'secondary resource-card-action';
 
     actions.append(editBtn);
-    if (!this.context.catalogSession?.portal) actions.append(publishBtn);
+    if (!this.#portal) actions.append(publishBtn);
     actions.append(toggleBtn, removeBtn);
   }
 
@@ -5337,11 +5333,14 @@ export class SkillPanel {
       add('install', '重新安装', 'Reinstall');
       if (row.localOnly || row.skillUnconfirmed !== 'missing') return;
     }
-    // Interrupted installs retain their recovery actions until the state is confirmed.
+    // A portal install awaiting discovery is already selected. A second
+    // enable cannot refresh the catalog. Keep recovery actions for failures.
     const settled =
       !row.skillUnconfirmed &&
       !row.activationRestart &&
-      (row.state === 'applied' || row.state === 'disabled');
+      (row.state === 'applied' ||
+        row.state === 'disabled' ||
+        (row.state === 'pending_restart' && this.#portal && enabled));
     const required = row.resource.installationMode === 'required';
     if (!row.skillUnconfirmed && (!settled || !enabled))
       add('enable', '启用', 'Enable', !!row.activationRestart);
@@ -5463,9 +5462,8 @@ export class SkillPanel {
                   '共享路径不可用：请使用本机文件系统的真实绝对路径；不支持短文件名、目录联接或符号链接。',
                   'Shared storage requires a real absolute local filesystem path; short names, junctions and symbolic links are not supported.',
                 )
-              : resourceErrorMessage(
+              : this.#errorMessage(
                   new ResourceDiagnosticError('guardian_missing'),
-                  !this.#zh,
                 ),
           'notice',
         ),
@@ -5474,10 +5472,7 @@ export class SkillPanel {
       this.root.append(
         element(
           'p',
-          resourceErrorMessage(
-            new ResourceDiagnosticError('host_busy'),
-            !this.#zh,
-          ),
+          this.#errorMessage(new ResourceDiagnosticError('host_busy')),
           'notice',
         ),
       );

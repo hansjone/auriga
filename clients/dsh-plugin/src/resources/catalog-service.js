@@ -236,6 +236,8 @@ export function catalogService(options) {
     if (!options.roots) cachedTrust = { value, expires: now() + 60000 };
     return value;
   }
+  /** @type {number | undefined} */
+  let notifiedRevision;
   async function finish() {
     if (!desktop) return;
     api.check();
@@ -248,11 +250,35 @@ export function catalogService(options) {
       }
     };
     // One synchronous coordination scope; never retain the host lock across I/O awaits.
-    if (desktop.coordinate) desktop.coordinate(who, currentIdentity);
+    let ledger;
+    if (desktop.coordinate) ledger = desktop.coordinate(who, currentIdentity);
     else {
       desktop.switchIdentity(who);
-      desktop.finish(who, currentIdentity);
+      ledger = desktop.finish(who, currentIdentity);
     }
+    // Notify after releasing the host lock, before syncReports reads the public
+    // catalog. A revision change is a reason to re-scan, never proof of discovery.
+    if (
+      portal &&
+      ledger?.revision !== undefined &&
+      ledger.revision !== notifiedRevision &&
+      options.host.directoryChanged?.()
+    ) {
+      notifiedRevision = ledger.revision;
+      options.invalidateInventory?.();
+    }
+  }
+  /** @param {any} local @param {any} row */
+  function recordedSkill(local, row) {
+    return local?.installations.find(
+      (/** @type {any} */ i) =>
+        i.resource.identity.packageId === row.resource.identity.packageId &&
+        i.installationRevision === row.installationRevision &&
+        i.selectionRevision === row.selectionRevision &&
+        i.generation === row.generation &&
+        canonicalize(i.resource.identity) ===
+          canonicalize(row.resource.identity),
+    );
   }
   /** Reconcile desktop receipts; read-only listings can project a committed skill install.
    * @param {any[]} items @param {boolean} [reconcile] */
@@ -270,15 +296,7 @@ export function catalogService(options) {
         delete row.nativeResourceId;
       if (row.resource.identity.kind === 'plugin' || row.pluginFailure)
         continue;
-      const recorded = local?.installations.find(
-        (/** @type {any} */ i) =>
-          i.resource.identity.packageId === row.resource.identity.packageId &&
-          i.installationRevision === row.installationRevision &&
-          i.selectionRevision === row.selectionRevision &&
-          i.generation === row.generation &&
-          canonicalize(i.resource.identity) ===
-            canonicalize(row.resource.identity),
-      );
+      const recorded = recordedSkill(local, row);
       if (
         !recorded ||
         ![
@@ -1967,6 +1985,21 @@ export function catalogService(options) {
       } catch {
         local = new Map();
       }
+      /** @param {any} row */
+      const awaitingDiscovery = (row) =>
+        portal &&
+        row.resource.identity.kind === 'skill' &&
+        row.state === 'pending_restart' &&
+        desiredState(row.resource) === 'ENABLED';
+      /** @type {{ installations: any[] } | undefined} */
+      let committed;
+      if (items.some(awaitingDiscovery)) {
+        try {
+          committed = desktop.readSnapshot(who);
+        } catch {
+          // An unreadable ledger cannot rule out an interrupted installation.
+        }
+      }
       const result = items.map((row) => {
         const id = row.resource.identity;
         if (id.kind !== 'skill') return row;
@@ -1995,8 +2028,17 @@ export function catalogService(options) {
               ? { lastInstallFailed: true, skillFailure: row.skillFailure }
               : {}),
           };
-        if (!['applied', 'overridden'].includes(row.state)) return row;
-        if (!installed)
+        // Hide redundant enable only for a complete, current portal selection.
+        // A matching name or ownership marker alone cannot prove the files survived.
+        const waiting = awaitingDiscovery(row);
+        if (waiting) {
+          if (
+            sameRelease &&
+            desktop?.matchesActiveSkill?.(who, recordedSkill(committed, row))
+          )
+            return row;
+        } else if (!['applied', 'overridden'].includes(row.state)) return row;
+        if (waiting || !installed)
           return {
             ...row,
             skillUnconfirmed: desktop?.skillDirectoryMissing(row)
