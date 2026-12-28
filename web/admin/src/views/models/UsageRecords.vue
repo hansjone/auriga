@@ -9,6 +9,7 @@ import {
   useModelUsageI18n,
 } from './modelUsageState';
 import { shortId } from './relayFormat';
+import { hasPlaceholderVersion } from './poolPrice';
 const props = defineProps<{
   rows: Usage[];
   memberName?: (accountId: string) => string;
@@ -103,7 +104,12 @@ const tokens = (row: Usage, value: number | null) =>
           <td>{{ t(row.usageQuality) }}</td>
           <td>{{ tokens(row, row.inputTokens) }}</td>
           <td>{{ tokens(row, row.outputTokens) }}</td>
-          <td>{{ cost(row) }} {{ row.currency }}</td>
+          <td>
+            {{ cost(row) }} {{ row.currency }}
+            <small v-if="hasPlaceholderVersion(row)" class="relay-badge">{{
+              t('checkRate')
+            }}</small>
+          </td>
           <td>
             {{ formatMicros(row.frozenMicros) ?? t('unknown') }}
             {{ row.currency }}
@@ -158,7 +164,12 @@ const tokens = (row: Usage, value: number | null) =>
         <dt>{{ t('reservation') }}</dt>
         <dd>{{ reserved(selected) }}</dd>
         <dt>{{ t('rate') }}</dt>
-        <dd>{{ selected.priceVersion || t('unknown') }}</dd>
+        <dd>
+          {{ selected.priceVersion || t('unknown') }}
+          <p v-if="hasPlaceholderVersion(selected)">
+            {{ t('placeholderRecord') }}
+          </p>
+        </dd>
         <dt>{{ t('dailyStart') }}</dt>
         <dd>{{ utcTime(selected.dayPeriodStart) }}</dd>
         <dt>{{ t('monthlyStart') }}</dt>

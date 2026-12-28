@@ -233,6 +233,7 @@ const zh = {
   priceOutput: '每百万输出 Token 价格（USD）',
   priceInvalid:
     '请输入大于 0 的美元金额，最多 6 位小数，上限 9007199254.740991。请使用小数点，不加货币符号或分隔符。',
+  placeholderRate: '默认占位价',
   placeholderPrice:
     '该模型池当前使用默认占位价。绑定模型不会自动同步供应商价格。',
   confirmPoolPrice:
@@ -650,6 +651,7 @@ const en: Record<keyof typeof zh, string> = {
   priceOutput: 'Output price per million tokens (USD)',
   priceInvalid:
     'Enter a positive USD price up to 9007199254.740991 with at most six decimal places. Use a decimal point and omit currency symbols or separators.',
+  placeholderRate: 'Default placeholder rate',
   placeholderPrice:
     'This pool uses default placeholder rates. Linking a model does not import provider prices.',
   confirmPoolPrice:

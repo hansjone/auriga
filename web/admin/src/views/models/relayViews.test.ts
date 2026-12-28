@@ -299,6 +299,7 @@ it('displays the default pool price in USD, validates exact micros and rotates t
   const w = mount(ProvidersView, { global });
   try {
     await flushPromises();
+    expect(w.text()).toContain('默认占位价');
     await openAuto(w);
     const field = w.get('[name="inputPrice"]'),
       output = w.get('[name="outputPrice"]'),

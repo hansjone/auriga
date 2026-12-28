@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Usage } from '../../admin/relayApi';
+import { hasPlaceholderVersion } from './poolPrice';
 import { computed } from 'vue';
 import {
   formatMicros,
@@ -9,6 +10,9 @@ import {
 const props = defineProps<{ rows: Usage[] }>();
 const { t } = useModelUsageI18n();
 const summary = computed(() => summarizeUsage(props.rows));
+const placeholderCount = computed(
+  () => props.rows.filter(hasPlaceholderVersion).length,
+);
 const knownTotal = computed(() => {
   const s = summary.value;
   const sum = s.inputTokens + s.outputTokens;
@@ -110,5 +114,8 @@ const knownTotal = computed(() => {
       </div>
     </template>
   </dl>
+  <p v-if="placeholderCount" role="status" data-test="placeholder-summary">
+    <strong>{{ t('placeholderSummary', { n: placeholderCount }) }}</strong>
+  </p>
   <p>{{ t('budgetNote') }}</p>
 </template>

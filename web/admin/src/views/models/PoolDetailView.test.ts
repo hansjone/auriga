@@ -127,7 +127,12 @@ it('renders pool detail tabs with real capability and price fields', async () =>
 });
 
 it('distinguishes the default placeholder from a configured low price', async () => {
-  for (const version of ['auriga-placeholder', 'v2']) {
+  for (const [version, input, output, isPlaceholder] of [
+    ['auriga-placeholder', 1, 1, true],
+    ['v2', 1, 1, false],
+    ['auriga-placeholder', 1, 450000, false],
+    ['auriga-placeholder', 250000, 1, false],
+  ] as const) {
     vi.mocked(relayApi.pools).mockResolvedValue({
       items: [
         {
@@ -135,8 +140,8 @@ it('distinguishes the default placeholder from a configured low price', async ()
           id: 'auriga',
           price: {
             ...pool.price,
-            inputMicrosPerMillionTokens: 1,
-            outputMicrosPerMillionTokens: 1,
+            inputMicrosPerMillionTokens: input,
+            outputMicrosPerMillionTokens: output,
             version,
           },
         },
@@ -145,12 +150,16 @@ it('distinguishes the default placeholder from a configured low price', async ()
     const w = mount(PoolDetailView, { props: { poolId: 'auriga' }, global });
     try {
       await flushPromises();
+      expect(
+        w
+          .get('[data-testid="pool-panel-overview"]')
+          .text()
+          .includes('默认占位价'),
+      ).toBe(isPlaceholder);
       await w.get('[data-testid="pool-tab-pricing"]').trigger('click');
       const text = w.get('[data-testid="pool-panel-pricing"]').text();
       expect(text).toContain('$0.000001');
-      expect(text.includes('默认占位价')).toBe(
-        version === 'auriga-placeholder',
-      );
+      expect(text.includes('默认占位价')).toBe(isPlaceholder);
     } finally {
       w.unmount();
     }
