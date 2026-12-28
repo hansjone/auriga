@@ -1030,6 +1030,12 @@ async function confirm() {
                   formatUsd(pool.price.outputMicrosPerMillionTokens) ??
                   t('unknown')
                 }}
+                <span
+                  v-if="hasPlaceholderPrice(pool)"
+                  class="relay-badge"
+                  :title="t('placeholderPrice')"
+                  >{{ t('placeholderRate') }}</span
+                >
               </td>
               <td class="relay-row-actions">
                 <RouterLink

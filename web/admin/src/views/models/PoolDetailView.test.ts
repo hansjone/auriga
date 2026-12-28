@@ -145,6 +145,12 @@ it('distinguishes the default placeholder from a configured low price', async ()
     const w = mount(PoolDetailView, { props: { poolId: 'auriga' }, global });
     try {
       await flushPromises();
+      expect(
+        w
+          .get('[data-testid="pool-panel-overview"]')
+          .text()
+          .includes('默认占位价'),
+      ).toBe(version === 'auriga-placeholder');
       await w.get('[data-testid="pool-tab-pricing"]').trigger('click');
       const text = w.get('[data-testid="pool-panel-pricing"]').text();
       expect(text).toContain('$0.000001');

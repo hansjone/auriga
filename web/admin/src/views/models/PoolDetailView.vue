@@ -341,6 +341,9 @@ onBeforeUnmount(() => {
           </section>
           <section class="resource-content-block">
             <h3>{{ t('poolPricing') }}</h3>
+            <p v-if="hasPlaceholderPrice(pool)" role="status">
+              {{ t('placeholderPrice') }}
+            </p>
             <dl class="resource-meta-grid resource-meta-grid--plain">
               <div>
                 <dt>{{ t('poolPriceInput') }}</dt>
