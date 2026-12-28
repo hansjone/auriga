@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readFile, stat } from 'node:fs/promises'
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -82,6 +82,21 @@ export async function openSecretStore(opts: VaultLocationOptions & SecretStoreOp
   }
   return store
 }
+function clipUtf8(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value
+  const ellipsis = '…'
+  const limit = Math.max(0, maxBytes - Buffer.byteLength(ellipsis, 'utf8'))
+  let out = ''
+  let bytes = 0
+  for (const ch of value) {
+    const size = Buffer.byteLength(ch, 'utf8')
+    if (bytes + size > limit) break
+    out += ch
+    bytes += size
+  }
+  return out + ellipsis
+}
+
 function meta(entry: Entry): SecretMeta {
   return { name: entry.name, scope: entry.scope, created: entry.created, updated: entry.updated, updated_by: entry.updated_by }
 }
@@ -150,9 +165,33 @@ export class SecretStore {
     } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; throw e }
   }
   private async audit(agent: string, action: SecretAccess['action'], name: string, purpose: string) {
-    const logs = await this.logs()
-    logs.push({ at: new Date().toISOString(), agent, action, name, purpose })
-    await atomicWrite(path.dirname(this.logFile), path.basename(this.logFile), logs.map(e => JSON.stringify(e)).join('\n') + '\n')
+    const maxBytes = 1024 * 1024
+    const maxEntries = 2000
+    const entry: SecretAccess = {
+      at: new Date().toISOString(),
+      agent: clipUtf8(agent, 256),
+      action,
+      name,
+      purpose: clipUtf8(purpose, 4096),
+    }
+    const line = JSON.stringify(entry) + '\n'
+    const size = await stat(this.logFile).then(s => s.size, () => 0)
+    if (size + Buffer.byteLength(line, 'utf8') > maxBytes) {
+      const existing = await this.logs()
+      const kept: string[] = [line]
+      let total = Buffer.byteLength(line, 'utf8')
+      for (let i = existing.length - 1; i >= 0 && kept.length < maxEntries; i--) {
+        const serialized = JSON.stringify(existing[i]) + '\n'
+        const bytes = Buffer.byteLength(serialized, 'utf8')
+        if (total + bytes > maxBytes) break
+        kept.push(serialized)
+        total += bytes
+      }
+      await atomicWrite(path.dirname(this.logFile), path.basename(this.logFile), kept.reverse().join(''))
+      return
+    }
+    await appendFile(this.logFile, line, { mode: 0o600 })
+    if (process.platform !== 'win32') await chmod(this.logFile, 0o600)
   }
   async list(): Promise<SecretMeta[]> { return this.locked(async () => (await this.read()).entries.map(meta)) }
   async get(name: string, ctx: { agent: string; purpose: string }): Promise<string> {

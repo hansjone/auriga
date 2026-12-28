@@ -13,8 +13,15 @@ const credentialHelpers = [
   'manager-core',
   'wincred',
   'libsecret',
+  'osxkeychain',
   'cache',
+  'store',
 ];
+const REPO_CACHE_TTL_MS = 2_000;
+const LOCAL_UNSAFE_CONFIG_RE =
+  /^(?:filter\..+\.(?:clean|smudge|process)|diff\.(?:external|.+\.(?:command|textconv))|merge\..+\.driver|core\.(?:sshcommand|askpass|gitproxy)|gpg\..*program)$/;
+const NETWORK_UNSAFE_CONFIG_RE =
+  /^(?:url\..+\.(?:insteadof|pushinsteadof)|remote\..+\.(?:receivepack|uploadpack|proxy)|http(?:\..+)?\.(?:sslverify|sslbackend|proxy|extraheader|cookiefile|sslcert|sslkey))$/;
 export const GIT_RUNTIME_DIR = 'runtime/git';
 export const gitRuntimeEntry = (root, platform = process.platform) =>
   path.join(root, platform === 'win32' ? 'cmd/git.exe' : 'bin/git');
@@ -96,64 +103,221 @@ function childEnvironment(env, runtime, network) {
 function invoke(
   runtime,
   args,
-  { cwd, env, network = false, timeout, signal, readNativeConfig = false },
+  {
+    cwd,
+    env,
+    network = false,
+    timeout,
+    maxBuffer,
+    signal,
+    readNativeConfig = false,
+  },
 ) {
   const child = childEnvironment(env, runtime, network);
   if (readNativeConfig) {
     delete child.GIT_CONFIG_NOSYSTEM;
     delete child.GIT_CONFIG_GLOBAL;
   }
+  const bufferLimit =
+    Number.isSafeInteger(maxBuffer) && maxBuffer > 0
+      ? Math.min(maxBuffer, 32 * 1024 * 1024)
+      : 8 * 1024 * 1024;
   return exec(runtime.path, args, {
     cwd,
     env: child,
     windowsHide: true,
     encoding: 'utf8',
     timeout: timeout ?? (network ? 60_000 : 10_000),
-    maxBuffer: 8 * 1024 * 1024,
+    maxBuffer: bufferLimit,
     signal,
   });
 }
 
-async function repositoryDirectory(runtime, options) {
-  const read = async (args) =>
-    (await invoke(runtime, ['rev-parse', ...args], options)).stdout.trim();
+async function statSignature(file) {
+  try {
+    const info = await lstat(file);
+    const kind = info.isDirectory() ? 'd' : info.isFile() ? 'f' : 'o';
+    return `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}:${kind}`;
+  } catch (error) {
+    if (error.code === 'ENOENT') return 'missing';
+    throw error;
+  }
+}
+
+async function detectWindowsBundledHelpers(runtime, env) {
+  if (!windows || runtime.source !== 'bundled') return [];
+  const dirs = [
+    ...(runtime.root
+      ? [
+          path.join(runtime.root, 'ucrt64/bin'),
+          path.join(runtime.root, 'mingw64/bin'),
+        ]
+      : []),
+    ...(variable(env, 'PATH') ?? '')
+      .split(path.delimiter)
+      .filter(path.isAbsolute),
+  ];
+  for (const [helper, bin] of [
+    ['manager', 'git-credential-manager.exe'],
+    ['wincred', 'git-credential-wincred.exe'],
+  ]) {
+    for (const dir of dirs) {
+      if (await absoluteExecutable(path.join(dir, bin))) return [helper];
+    }
+  }
+  return [];
+}
+
+function parseNullConfig(stdout) {
+  const entries = [];
+  for (const record of stdout.split('\0')) {
+    if (!record) continue;
+    const newline = record.indexOf('\n');
+    const key = (newline < 0 ? record : record.slice(0, newline)).toLowerCase();
+    const value = newline < 0 ? '' : record.slice(newline + 1);
+    entries.push([key, value]);
+  }
+  return entries;
+}
+
+async function inspectRepository(runtime, options) {
   const root = options.cwd;
   const marker = path.join(root, '.git');
-  const markerType = await lstat(marker);
-  const [directory, shared] = (
-    await read([
-      '--path-format=absolute',
-      '--absolute-git-dir',
-      '--git-common-dir',
-    ])
-  ).split(/\r?\n/);
-  const [gitDir, common] = await Promise.all([
+  let markerType;
+  try {
+    markerType = await lstat(marker);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw Object.assign(
+        new Error('Git working directory is not the repository root'),
+        { code: 'GIT_REPOSITORY' },
+      );
+    }
+    throw error;
+  }
+  let revStdout;
+  try {
+    revStdout = (
+      await invoke(
+        runtime,
+        [
+          'rev-parse',
+          '--path-format=absolute',
+          '--show-toplevel',
+          '--absolute-git-dir',
+          '--git-common-dir',
+        ],
+        options,
+      )
+    ).stdout.trim();
+  } catch (error) {
+    if (/dubious ownership/i.test(error.stderr ?? '')) {
+      const ownership = Object.assign(
+        new Error('Git repository ownership is not trusted by Git'),
+        { code: 'GIT_OWNERSHIP' },
+      );
+      Object.defineProperty(ownership, 'stderr', { value: error.stderr });
+      throw ownership;
+    }
+    throw error;
+  }
+  const [topLevel, directory, shared] = revStdout.split(/\r?\n/);
+  if (!topLevel || !directory || !shared) {
+    throw Object.assign(new Error('Git repository metadata is incomplete'), {
+      code: 'GIT_REPOSITORY',
+    });
+  }
+  const [resolvedTop, gitDir, common] = await Promise.all([
+    realpath(topLevel),
     realpath(directory),
     realpath(shared),
   ]);
+  if (path.relative(root, resolvedTop)) {
+    throw Object.assign(
+      new Error('Git working directory is not the repository root'),
+      { code: 'GIT_REPOSITORY' },
+    );
+  }
+  let owned = false;
   if (
     markerType.isDirectory() &&
     !path.relative(marker, gitDir) &&
     !path.relative(gitDir, common)
-  )
-    return gitDir;
-  if (markerType.isFile()) {
+  ) {
+    owned = true;
+  } else if (markerType.isFile()) {
     if (!path.relative(path.join(common, 'worktrees'), path.dirname(gitDir))) {
       const backlink = (
         await readFile(path.join(gitDir, 'gitdir'), 'utf8')
       ).trim();
       const owner = await realpath(path.resolve(gitDir, backlink));
-      if (!path.relative(await realpath(marker), owner)) return gitDir;
+      if (!path.relative(await realpath(marker), owner)) owned = true;
     }
   }
-  throw Object.assign(
-    new Error('Git metadata does not belong to this worktree'),
-    { code: 'GIT_REPOSITORY' },
+  if (!owned) {
+    throw Object.assign(
+      new Error('Git metadata does not belong to this worktree'),
+      { code: 'GIT_REPOSITORY' },
+    );
+  }
+  // Listing configuration only parses it. Block repository-controlled executable
+  // configuration before running any command that could invoke it.
+  const { stdout } = await invoke(
+    runtime,
+    ['config', '--null', '--list', '--includes'],
+    options,
   );
+  const entries = parseNullConfig(stdout);
+  let hasInclude = false;
+  let hasAutocrlf = false;
+  let unsafeLocalKey;
+  let unsafeNetworkKey;
+  for (const [key] of entries) {
+    if (key === 'include.path' || key.startsWith('includeif.'))
+      hasInclude = true;
+    if (key === 'core.autocrlf') hasAutocrlf = true;
+    if (!unsafeLocalKey && LOCAL_UNSAFE_CONFIG_RE.test(key))
+      unsafeLocalKey = key;
+    if (!unsafeNetworkKey && NETWORK_UNSAFE_CONFIG_RE.test(key))
+      unsafeNetworkKey = key;
+  }
+  const [markerSig, configSig] = await Promise.all([
+    statSignature(marker),
+    statSignature(path.join(gitDir, 'config')),
+  ]);
+  return {
+    gitDir,
+    hasInclude,
+    hasAutocrlf,
+    unsafeLocalKey,
+    unsafeNetworkKey,
+    markerSig,
+    configSig,
+    expiresAt: Date.now() + REPO_CACHE_TTL_MS,
+  };
+}
+
+function mutatesConfig(args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (
+      arg === '-c' ||
+      arg === '-C' ||
+      arg === '--git-dir' ||
+      arg === '--work-tree'
+    ) {
+      i++;
+      continue;
+    }
+    if (arg.startsWith('-')) continue;
+    return arg === 'config' || arg === 'remote' || arg === 'branch';
+  }
+  return false;
 }
 
 export function createGitService({ env = process.env } = {}) {
   let selected;
+  const repoCache = new Map();
   async function detect() {
     const root = variable(env, 'AURIGA_GIT_RUNTIME');
     const candidates = [
@@ -190,40 +354,45 @@ export function createGitService({ env = process.env } = {}) {
             timeout: 3000,
             readNativeConfig: true,
           };
-          const helpers = await invoke(
-            runtime,
-            ['config', '--global', '--get-all', 'credential.helper'],
-            native,
-          ).then(
-            (result) =>
-              result.stdout
-                .trim()
-                .split(/\r?\n/)
-                .filter((value) => credentialHelpers.includes(value)),
-            () => [],
-          );
-          for (const scope of ['--global', '--system']) {
-            const setting = await invoke(
+          const [globalConfig, bundledHelpers] = await Promise.all([
+            invoke(
               runtime,
-              ['config', scope, '--get', 'core.autocrlf'],
-              {
-                cwd: path.dirname(file),
-                env,
-                timeout: 3000,
-                readNativeConfig: true,
-              },
+              ['config', '--global', '--null', '--list'],
+              native,
+            ).then(
+              (result) => parseNullConfig(result.stdout),
+              () => [],
+            ),
+            detectWindowsBundledHelpers(runtime, env),
+          ]);
+          const helpers = globalConfig
+            .filter(([key]) => key === 'credential.helper')
+            .map(([, value]) => value.trim())
+            .filter((value) => credentialHelpers.includes(value));
+          let autocrlf = globalConfig
+            .findLast(([key]) => key === 'core.autocrlf')?.[1]
+            ?.trim()
+            .toLowerCase();
+          if (!['true', 'false', 'input'].includes(autocrlf ?? '')) {
+            autocrlf = await invoke(
+              runtime,
+              ['config', '--system', '--get', 'core.autocrlf'],
+              native,
             ).then(
               (result) => result.stdout.trim().toLowerCase(),
               () => '',
             );
-            if (['true', 'false', 'input'].includes(setting))
-              return { ...runtime, version, autocrlf: setting, helpers };
           }
           return {
             ...runtime,
             version,
-            autocrlf: windows ? 'true' : undefined,
+            autocrlf: ['true', 'false', 'input'].includes(autocrlf ?? '')
+              ? autocrlf
+              : windows
+                ? 'true'
+                : undefined,
             helpers,
+            bundledHelpers,
           };
         }
       } catch {
@@ -240,6 +409,24 @@ export function createGitService({ env = process.env } = {}) {
     return runtime;
   }
 
+  async function validatedRepository(runtime, directory, options) {
+    const cached = repoCache.get(directory);
+    if (cached && !cached.hasInclude && Date.now() < cached.expiresAt) {
+      const [markerSig, configSig] = await Promise.all([
+        statSignature(path.join(directory, '.git')),
+        statSignature(path.join(cached.gitDir, 'config')),
+      ]);
+      if (markerSig === cached.markerSig && configSig === cached.configSig) {
+        return cached;
+      }
+    }
+    const fresh = await inspectRepository(runtime, options);
+    if (repoCache.size >= 64) repoCache.clear();
+    if (!fresh.hasInclude) repoCache.set(directory, fresh);
+    else repoCache.delete(directory);
+    return fresh;
+  }
+
   return {
     status,
     async run(
@@ -249,6 +436,7 @@ export function createGitService({ env = process.env } = {}) {
         network = false,
         repository = false,
         timeout,
+        maxBuffer,
         signal,
         snapshot,
       } = {},
@@ -267,7 +455,14 @@ export function createGitService({ env = process.env } = {}) {
       const runtime = await status();
       if (!runtime.path)
         throw Object.assign(new Error('Git unavailable'), { code: 'ENOENT' });
-      const options = { cwd: directory, env, network, timeout, signal };
+      const options = {
+        cwd: directory,
+        env,
+        network,
+        timeout,
+        maxBuffer,
+        signal,
+      };
       const safe = [
         '--no-pager',
         '-c',
@@ -304,9 +499,7 @@ export function createGitService({ env = process.env } = {}) {
             ? [explicit]
             : runtime.helpers.length
               ? runtime.helpers
-              : runtime.source === 'bundled' && windows
-                ? ['manager']
-                : [];
+              : (runtime.bundledHelpers ?? []);
         for (const helper of helpers)
           if (credentialHelpers.includes(helper))
             safe.push('-c', `credential.helper=${helper}`);
@@ -315,49 +508,28 @@ export function createGitService({ env = process.env } = {}) {
         throw new TypeError(
           'A Git snapshot requires a local repository operation',
         );
+      const invalidates = mutatesConfig(args);
+      if (invalidates) repoCache.delete(directory);
       if (repository) {
-        const probe = await invoke(
-          runtime,
-          ['rev-parse', '--show-toplevel'],
-          options,
-        );
-        if (path.relative(directory, await realpath(probe.stdout.trim())))
+        const repo = await validatedRepository(runtime, directory, options);
+        const blockedKey =
+          repo.unsafeLocalKey ?? (network ? repo.unsafeNetworkKey : undefined);
+        if (blockedKey)
           throw Object.assign(
-            new Error('Git working directory is not the repository root'),
-            { code: 'GIT_REPOSITORY' },
+            new Error(`Unsafe Git repository configuration (${blockedKey})`),
+            { code: 'GIT_CONFIG', configKey: blockedKey },
           );
-        const gitDir = await repositoryDirectory(runtime, options);
-        // Listing configuration only parses it. Block repository-controlled executable
-        // configuration before running any command that could invoke it.
-        const { stdout } = await invoke(
-          runtime,
-          ['config', '--null', '--list', '--includes'],
-          options,
-        );
-        const keys = stdout
-          .split('\0')
-          .map((value) => value.split('\n', 1)[0].toLowerCase());
-        const unsafe = keys.some((key) => {
-          if (/^url\..+\.(?:insteadof|pushinsteadof)$/.test(key)) return true;
-          return /^(?:filter\..+\.(?:clean|smudge|process)|diff\.(?:external|.+\.(?:command|textconv))|merge\..+\.driver|core\.(?:sshcommand|askpass|gitproxy)|gpg\..*program|remote\..+\.(?:receivepack|uploadpack|proxy)|http(?:\..+)?\.(?:sslverify|sslbackend|proxy|extraheader|cookiefile|sslcert|sslkey))$/.test(
-            key,
-          );
-        });
-        if (unsafe)
-          throw Object.assign(
-            new Error('Unsafe Git repository configuration'),
-            { code: 'GIT_CONFIG' },
-          );
-        if (runtime.autocrlf && !keys.includes('core.autocrlf'))
+        if (runtime.autocrlf && !repo.hasAutocrlf)
           safe.push('-c', `core.autocrlf=${runtime.autocrlf}`);
         if (snapshot) {
           options.cwd = await realpath(snapshot);
-          safe.push(`--git-dir=${gitDir}`, `--work-tree=${options.cwd}`);
+          safe.push(`--git-dir=${repo.gitDir}`, `--work-tree=${options.cwd}`);
         }
       }
       try {
         return (await invoke(runtime, [...safe, ...args], options)).stdout;
       } catch (error) {
+        repoCache.delete(directory);
         if (error.code === 'ENOENT' || error.code === 'EACCES')
           selected = undefined;
         const failure = Object.assign(new Error('Git operation failed'), {
@@ -372,6 +544,8 @@ export function createGitService({ env = process.env } = {}) {
           stdout: { value: error.stdout },
         });
         throw failure;
+      } finally {
+        if (invalidates) repoCache.delete(directory);
       }
     },
   };

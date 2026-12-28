@@ -5,7 +5,7 @@ import { promisify } from 'node:util'
 import { mkdir, readFile, rename, symlink, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { commit, gitInit, isGitRepo, listUncommitted, push } from '../src/core/git.ts'
+import { commit, gitInit, isGitRepo, listUncommitted, push, syncRepository, versionControl } from '../src/core/git.ts'
 import { code, temporary } from './helpers.ts'
 import { resolveConfig } from '../src/config.ts'
 import { MemwikiSettingsService } from '../src/dsh/service.ts'
@@ -178,5 +178,92 @@ test('a failed remote edit preserves its fetch URL and automatic push preference
     assert.equal(actual, original + (key.endsWith('.pushurl') ? '\0' : '\0\0'))
     assert.equal((await service.config()).autoPush, true)
     await git(dir, 'config', '--unset-all', 'remote.origin.pushurl').catch(() => {})
+  }
+})
+
+test('unborn local repo can fast-forward sync from an existing remote and versionControl exposes branch and remoteUrl', async (t) => {
+  const remote = await temporary(t)
+  const seed = await temporary(t)
+  const fresh = await temporary(t)
+  await exec('git', ['init', '--bare', '--initial-branch=main'], { cwd: remote })
+  await gitInit(seed)
+  await writeFile(path.join(seed, 'topics.md'), '# Seeded note\n')
+  const sha = await commit(seed, ['topics.md'], { agent: 'seed', message: 'seed' })
+  assert.ok(sha)
+  await exec('git', ['remote', 'add', 'origin', remote], { cwd: seed })
+  await push(seed)
+
+  await gitInit(fresh)
+  await exec('git', ['remote', 'add', 'origin', remote], { cwd: fresh })
+  const vc = await versionControl(fresh)
+  assert.equal(vc.state, 'remote')
+  assert.equal(vc.branch, 'main')
+  assert.equal(vc.remoteUrl, remote)
+
+  const synced = await syncRepository(fresh)
+  assert.equal(synced.pulled, true)
+  assert.equal(synced.pushed, true)
+  assert.equal((await readFile(path.join(fresh, 'topics.md'), 'utf8')).replace(/\r\n/g, '\n'), '# Seeded note\n')
+
+  // Sync failure surfaces structured outcome and Chinese detail instead of staying silent.
+  await exec('git', ['remote', 'set-url', 'origin', path.join(remote, 'missing.git')], { cwd: fresh })
+  const failed = await syncRepository(fresh)
+  assert.equal(failed.pushed, false)
+  assert.ok(failed.outcome && failed.outcome !== 'ok')
+  assert.ok(failed.error && failed.error.length > 0)
+})
+
+test('incremental safe-commit cache still catches newly added private files in later commits', async (t) => {
+  const remote = await temporary(t)
+  const dir = await temporary(t)
+  await exec('git', ['init', '--bare', '--initial-branch=main'], { cwd: remote })
+  await gitInit(dir)
+  await writeFile(path.join(dir, 'ok.md'), '# Clean\n')
+  await commit(dir, ['ok.md'], { agent: 'test', message: 'clean' })
+  await exec('git', ['remote', 'add', 'origin', remote], { cwd: dir })
+  assert.equal((await syncRepository(dir)).pushed, true)
+
+  // Now sneak a private file into history after the first commit was cached as safe.
+  await writeFile(path.join(dir, '.env'), 'SECRET=1\n')
+  await exec('git', ['add', '-f', '.env'], { cwd: dir })
+  await exec('git', ['-c', 'user.name=Test', '-c', 'user.email=t@local', 'commit', '-m', 'leak'], { cwd: dir })
+  await unlink(path.join(dir, '.env'))
+  await exec('git', ['add', '-A'], { cwd: dir })
+  await exec('git', ['-c', 'user.name=Test', '-c', 'user.email=t@local', 'commit', '-m', 'remove'], { cwd: dir })
+  const blocked = await syncRepository(dir)
+  assert.equal(blocked.pushed, false)
+  assert.equal(blocked.outcome, 'private-files')
+})
+
+test('linked worktree rebase conflict aborts cleanly without leaving rebase-merge state', async (t) => {
+  const remote = await temporary(t)
+  const mainRepo = await temporary(t)
+  const linked = await temporary(t)
+  const peer = await temporary(t)
+  await exec('git', ['init', '--bare', '--initial-branch=main'], { cwd: remote })
+  await gitInit(mainRepo)
+  await writeFile(path.join(mainRepo, 'note.md'), 'base\n')
+  await commit(mainRepo, ['note.md'], { agent: 'test', message: 'base' })
+  await exec('git', ['remote', 'add', 'origin', remote], { cwd: mainRepo })
+  await exec('git', ['push', '-u', 'origin', 'main'], { cwd: mainRepo })
+  await exec('git', ['worktree', 'add', '-b', 'wt-branch', linked, 'main'], { cwd: mainRepo })
+  await exec('git', ['branch', '--set-upstream-to=origin/main', 'wt-branch'], { cwd: linked })
+
+  await exec('git', ['clone', remote, peer])
+  await writeFile(path.join(peer, 'note.md'), 'remote change\n')
+  await exec('git', ['add', 'note.md'], { cwd: peer })
+  await exec('git', ['-c', 'user.name=Peer', '-c', 'user.email=p@local', 'commit', '-m', 'remote'], { cwd: peer })
+  await exec('git', ['push'], { cwd: peer })
+
+  await writeFile(path.join(linked, 'note.md'), 'local committed change\n')
+  await commit(linked, ['note.md'], { agent: 'test', message: 'local' })
+  const res = await syncRepository(linked)
+  assert.equal(res.pushed, false)
+  assert.equal(res.outcome, 'conflict')
+  assert.deepEqual(res.conflicts, ['note.md'])
+  const gitPaths = (await exec('git', ['rev-parse', '--git-path', 'rebase-merge', '--git-path', 'rebase-apply'], { cwd: linked }))
+    .stdout.trim().split(/\r?\n/)
+  for (const p of gitPaths) {
+    await assert.rejects(readFile(path.resolve(linked, p, 'head-name')))
   }
 })

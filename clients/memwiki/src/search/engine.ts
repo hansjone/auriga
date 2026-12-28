@@ -6,6 +6,18 @@ const WEIGHTS = [4, 3, 2.5, 2, 1.5, 1]
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '')
 const key = (id: string) => id.toLowerCase()
 const visible = (id: string) => !isSpecialId(id)
+const CJK_CHAR = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}々ー]$/u
+const CJK_BIGRAM = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}々ー]{2}$/u
+const LATIN_WORD = /^[a-z][a-z0-9]{3,}$/u
+
+function latinStem(word: string): string {
+  for (const suffix of ['ation', 'ment', 'ness', 'ing', 'ies', 'ed', 'es', 's']) {
+    if (word.endsWith(suffix) && word.length - suffix.length >= 4) {
+      return word.slice(0, -suffix.length)
+    }
+  }
+  return word
+}
 interface Field { counts: Map<string, number>; length: number }
 interface Indexed {
   record: PageRecord
@@ -82,7 +94,23 @@ function excerpts(doc: Indexed, terms: string[]): string[] {
 export function createSearchEngine(): SearchEngine {
   const docs = new Map<string, Indexed>()
   const postings = new Map<string, Set<string>>()
+  const prefixIndex = new Map<string, Set<string>>()
   const lengths = WEIGHTS.map(() => 0)
+  const addPrefix = (term: string) => {
+    if (!LATIN_WORD.test(term)) return
+    const p = term.slice(0, 4)
+    let bucket = prefixIndex.get(p)
+    if (!bucket) { bucket = new Set(); prefixIndex.set(p, bucket) }
+    bucket.add(term)
+  }
+  const removePrefix = (term: string) => {
+    if (!LATIN_WORD.test(term)) return
+    const p = term.slice(0, 4)
+    const bucket = prefixIndex.get(p)
+    if (!bucket) return
+    bucket.delete(term)
+    if (bucket.size === 0) prefixIndex.delete(p)
+  }
   const remove = (id: string) => {
     const idKey = key(id), previous = docs.get(idKey)
     if (!previous) return
@@ -90,7 +118,10 @@ export function createSearchEngine(): SearchEngine {
     for (const term of previous.terms) {
       const ids = postings.get(term)!
       ids.delete(idKey)
-      if (ids.size === 0) postings.delete(term)
+      if (ids.size === 0) {
+        postings.delete(term)
+        removePrefix(term)
+      }
     }
     docs.delete(idKey)
   }
@@ -101,13 +132,16 @@ export function createSearchEngine(): SearchEngine {
     docs.set(idKey, doc)
     doc.fields.forEach((f, i) => { lengths[i] += f.length })
     for (const term of doc.terms) {
-      if (!postings.has(term)) postings.set(term, new Set())
+      if (!postings.has(term)) {
+        postings.set(term, new Set())
+        addPrefix(term)
+      }
       postings.get(term)!.add(idKey)
     }
   }
   return {
     load(records) {
-      docs.clear(); postings.clear(); lengths.fill(0)
+      docs.clear(); postings.clear(); prefixIndex.clear(); lengths.fill(0)
       records.forEach(upsert)
     },
     upsert, remove,
@@ -116,9 +150,10 @@ export function createSearchEngine(): SearchEngine {
       const limit = q.limit === undefined ? 8 : Math.max(0, Math.floor(q.limit))
       if (!terms.length || !limit || !docs.size) return []
       const scores = new Map<string, number>()
-      for (const term of terms) {
+      const hasCjkBigram = terms.some(t => CJK_BIGRAM.test(t))
+      const addTermScore = (term: string, factor: number) => {
         const ids = postings.get(term)
-        if (!ids) continue
+        if (!ids) return false
         const idf = Math.log(1 + (docs.size - ids.size + 0.5) / (ids.size + 0.5))
         for (const id of ids) {
           const doc = docs.get(id)!
@@ -127,7 +162,30 @@ export function createSearchEngine(): SearchEngine {
             const count = f.counts.get(term) ?? 0
             if (count) tf += WEIGHTS[i] * count / (0.25 + 0.75 * f.length / (lengths[i] / docs.size || 1))
           })
-          scores.set(id, (scores.get(id) ?? 0) + idf * (2.2 * tf) / (1.2 + tf))
+          scores.set(id, (scores.get(id) ?? 0) + factor * idf * (2.2 * tf) / (1.2 + tf))
+        }
+        return true
+      }
+      const snippetTerms = [...terms]
+      for (const term of terms) {
+        const factor = hasCjkBigram && CJK_CHAR.test(term) ? 0.35 : 1
+        if (addTermScore(term, factor)) continue
+        if (!LATIN_WORD.test(term)) continue
+        const stem = latinStem(term)
+        const bucket = prefixIndex.get(term.slice(0, 4))
+        if (!bucket) continue
+        const expanded: Array<{ candidate: string; df: number }> = []
+        for (const candidate of bucket) {
+          if (candidate === term) continue
+          if (candidate.startsWith(term) || (stem.length >= 4 && (candidate === stem || candidate.startsWith(stem) || term.startsWith(candidate)))) {
+            const ids = postings.get(candidate)
+            if (ids) expanded.push({ candidate, df: ids.size })
+          }
+        }
+        expanded.sort((a, b) => a.df - b.df || (a.candidate < b.candidate ? -1 : a.candidate > b.candidate ? 1 : 0))
+        for (const { candidate } of expanded.slice(0, 8)) {
+          addTermScore(candidate, 0.6)
+          snippetTerms.push(candidate)
         }
       }
       const phrase = compact(q.query)
@@ -150,7 +208,7 @@ export function createSearchEngine(): SearchEngine {
       return ranked.slice(0, limit).map(({ doc, score }) => {
         const { id, meta } = doc.record
         return { id, title: meta.title, summary: meta.summary, type: meta.type, status: meta.status,
-          updated: meta.updated, score, snippets: excerpts(doc, terms) }
+          updated: meta.updated, score, snippets: excerpts(doc, snippetTerms) }
       })
     },
   }

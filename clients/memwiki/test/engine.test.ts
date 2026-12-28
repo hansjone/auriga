@@ -121,3 +121,32 @@ test('loads 1000 bilingual ~2 KB pages and returns matches for 20 queries', () =
   // Keep the upstream benchmark available on a dedicated machine.
   if (process.env.MEMWIKI_BENCHMARK === '1') assert.ok(elapsed < 1500, `elapsed ${elapsed.toFixed(1)} ms`)
 })
+
+test('falls back to English prefix/stem matching on zero-hit words and prefers CJK bigrams over scattered unigrams', () => {
+  const engine = createSearchEngine()
+  engine.load([
+    record('topics/auth', { title: 'Authentication Flow', summary: 'OAuth configuration and deployment guide' }, 'Runner service authentication details'),
+    record('topics/scattered', { title: '不发布也不流', summary: '杂项' }, '这里出现发和布，另外出现流和程，但没有连在一起'),
+    record('topics/exact-cjk', { title: '发布流程说明', summary: '标准步骤' }, '完整发布流程说明'),
+  ])
+  assert.equal(engine.search({ query: 'auth' })[0]?.id, 'topics/auth')
+  assert.equal(engine.search({ query: 'deploy' })[0]?.id, 'topics/auth')
+  assert.equal(engine.search({ query: 'runners' })[0]?.id, 'topics/auth')
+  assert.equal(engine.search({ query: '发布流程' })[0]?.id, 'topics/exact-cjk')
+})
+
+test('prefix-bucketed English fallback stays fast and deterministic across large vocabularies', () => {
+  const engine = createSearchEngine()
+  const pages = Array.from({ length: 250 }, (_, i) => {
+    const vocab = Array.from({ length: 20 }, (_, j) => `word${i}item${j} alpha${i}beta${j}`).join(' ')
+    return record(`topics/v-${i}`, { title: `Page ${i}` }, vocab + (i === 42 ? ' authentication deployment' : ''))
+  })
+  engine.load(pages)
+  const start = performance.now()
+  for (let i = 0; i < 50; i++) {
+    assert.deepEqual(engine.search({ query: 'missingone missingtwo missingthree' }), [])
+    assert.equal(engine.search({ query: 'auth deploy' })[0]?.id, 'topics/v-42')
+  }
+  const elapsed = performance.now() - start
+  assert.ok(elapsed < 1000, `expected fast prefix-bucketed fallback, took ${elapsed.toFixed(1)} ms`)
+})
