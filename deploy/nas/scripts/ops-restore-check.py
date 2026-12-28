@@ -184,7 +184,9 @@ def main():
     try:
         if args.archive.is_symlink() or not args.archive.is_file():
             raise CheckError('not_regular_file')
-        with args.archive.open('rb') as stream:
+        # Docker inherits the descriptor, not Python's buffered view of its position.
+        # After inspecting a small tar a buffered seek(0) can leave the fd at EOF.
+        with args.archive.open('rb', buffering=0) as stream:
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
                 raise CheckError('not_regular_file')
             dbs = check_bundle(stream, args.sha256, args.allow_missing_bifrost)

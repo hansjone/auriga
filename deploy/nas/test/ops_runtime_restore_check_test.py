@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tarfile
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -45,6 +46,22 @@ class ArchiveCheckTest(unittest.TestCase):
         self.assertEqual(['auriga'], restore.check_bundle(*bundle(legacy), True))
         with self.assertRaisesRegex(restore.CheckError, 'incomplete_archive'):
             restore.check_bundle(*bundle(FILES[1:]), True)
+
+    def test_small_archive_descriptor_rewound_for_docker(self):
+        data, digest = bundle()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'backup.tar'
+            path.write_bytes(data.getvalue())
+            def inspect_input(stream, *args):
+                self.assertEqual(0, os.lseek(stream.fileno(), 0, os.SEEK_CUR))
+                self.assertEqual(data.getvalue(), os.read(stream.fileno(), path.stat().st_size))
+                return {}
+            with patch.object(restore.sys, 'argv', ['check', str(path), '--sha256', digest,
+                                                    '--image', IMAGE]), \
+                    patch.object(restore, 'restore', side_effect=inspect_input) as check, \
+                    patch('sys.stdout', io.StringIO()):
+                self.assertEqual(0, restore.main())
+                check.assert_called_once()
 
     def test_wrong_digest_and_replaced_bytes(self):
         for digest in ['0' * 64, '', 'x' * 64, '../foo']:
