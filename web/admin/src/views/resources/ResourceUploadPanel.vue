@@ -516,6 +516,8 @@ onBeforeUnmount(() => {
         v-if="kind === 'skill'"
         ref="folderInput"
         data-testid="catalog-folder"
+        aria-hidden="true"
+        tabindex="-1"
         class="file-input"
         type="file"
         webkitdirectory
@@ -527,6 +529,8 @@ onBeforeUnmount(() => {
       <input
         ref="archiveInput"
         data-testid="catalog-artifacts"
+        aria-hidden="true"
+        tabindex="-1"
         class="file-input"
         type="file"
         multiple

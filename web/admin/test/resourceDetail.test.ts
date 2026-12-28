@@ -107,6 +107,7 @@ async function setup(
   resource = pack,
   extra: string[] = [],
   catalog?: () => Promise<RouteComponent>,
+  canReview = true,
 ) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id: 'reviewer' },
@@ -114,7 +115,7 @@ async function setup(
     permissions: [
       ...extra,
       'resource.packages.read',
-      'resource.versions.review',
+      ...(canReview ? ['resource.versions.review'] : []),
       ...(publisher ? ['resource.versions.publish'] : []),
     ],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
@@ -148,6 +149,99 @@ async function setup(
   await flushPromises();
   return view;
 }
+
+it('resubmits a rejected version with a fresh reason and revision as the original author', async () => {
+  const rejected: CatalogVersion = {
+    ...version,
+    state: 'rejected',
+    revision: 7,
+    authorId: 'reviewer',
+    reviewId: 'previous',
+  };
+  const accepted: CatalogVersion = {
+    ...rejected,
+    state: 'pending_review',
+    revision: 8,
+    reviewId: 'new',
+  };
+  const review = vi.spyOn(api, 'review');
+  const submit = vi.spyOn(api, 'submit').mockResolvedValue({
+    reviewId: 'new',
+    authorId: 'reviewer',
+    status: 'pending',
+    revision: 1,
+    version: accepted,
+    decisions: [],
+  });
+  const view = await setup(
+    false,
+    [rejected],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+  );
+  expect(view.findAll('[role=tab]').map((b) => b.text())).not.toContain(
+    '审核记录',
+  );
+  expect(view.get('[data-testid=detail-submit]').text()).toBe('重新送审');
+  await view
+    .findAll('[role=tab]')
+    .find((b) => b.text() === '版本管理')!
+    .trigger('click');
+  await flushPromises();
+  const button = view
+    .findAll('button')
+    .find((b) => b.text() === '重新送审' && !b.attributes('data-testid'));
+  expect(button).toBeDefined();
+  await button!.trigger('click');
+  await flushPromises();
+  expect(view.get('[role=dialog]').text()).toContain('同一份文件');
+  const field = view.get('[data-testid=detail-submit-reason]');
+  expect(field.element).toHaveProperty('value', '');
+  await field.setValue('补充分发说明');
+  vi.mocked(api.versions).mockResolvedValue({ items: [accepted] });
+  await view.get('.resource-decision-form').trigger('submit');
+  await flushPromises();
+  expect(submit).toHaveBeenCalledWith(
+    'p1',
+    'v1',
+    '补充分发说明',
+    '"7"',
+    expect.any(String),
+  );
+  expect(submit).toHaveBeenCalledOnce();
+  expect(review).not.toHaveBeenCalled();
+  expect(view.text()).toContain('已送审');
+  expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+  expect(view.text()).not.toContain('重新送审');
+});
+
+it.each(['other', 'archived', 'noGrant', 'retired', 'badRevision'])(
+  'withholds rejected version actions when %s',
+  async (option) => {
+    const rejected: CatalogVersion = {
+      ...version,
+      state: 'rejected',
+      authorId: option === 'other' ? 'other' : 'reviewer',
+      revision: option === 'badRevision' ? 0 : 3,
+      filesRetired: option === 'retired',
+    };
+    const view = await setup(
+      true,
+      [rejected],
+      { ...pack, archived: option === 'archived' },
+      option === 'noGrant' ? [] : ['resource.versions.submit'],
+    );
+    await view
+      .findAll('[role=tab]')
+      .find((b) => b.text() === '版本管理')!
+      .trigger('click');
+    await flushPromises();
+    expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+    expect(view.text()).not.toContain('重新送审');
+  },
+);
 
 it('loads independent resource detail with structured permissions and version select', async () => {
   const read = vi.spyOn(apiClient, 'get');

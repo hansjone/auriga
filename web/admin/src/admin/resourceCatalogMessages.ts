@@ -34,7 +34,22 @@ export const catalogMessages = {
     emptyPlugin: '还没有插件，上传一个 .tgz 开始。',
     emptySkill: '还没有技能，选择含 SKILL.md 的文件夹开始。',
     emptyReview: '暂无待审核内容。作者上传并送审后会出现在这里。',
-    emptyPublished: '暂无已发布内容。审核通过后，在这里完成发布。',
+    publishTab: '发布管理',
+    emptyPublished: '暂无待发布或已发布的版本。审核通过后可在这里签发。',
+    approvalForRelease: '审核通过，待发布',
+    approvalSnapshot: '此版本已通过审核，签发时平台会重新核验审核人数与资格。',
+    incompleteApproval: '审核信息不完整，请刷新列表后重试。',
+    noVersion: '暂无可见版本',
+    optionalSecurity: '{secActual} 人（无最低要求）',
+    reviewProgressOptional:
+      '独立审核 {actual}/{required} · 安全审核 {secActual} 人（无最低要求）',
+    raiseRisk: '调高至 {level}',
+    raiseRiskHint:
+      '本次只调高风险，不计入通过票。此前的审核票会失效，所有审核人需按新等级重新审核。',
+    riskRaised: '已调高风险，请按新的风险等级重新审核。',
+    savedRefreshFailed: '操作已保存，暂时无法获取最新状态。请刷新页面核对。',
+    parse_skillManifestFields:
+      '带清单上传时，SKILL.md 顶部不能包含 {path}。请把这些字段移到清单并重新打包、更新摘要，或选择技能文件夹上传。',
     emptyAssignmentRules:
       '暂无分发规则。发布资源后，可为全体成员、分组或个人创建规则。',
     emptyAssignmentFilterPage: '本页没有符合筛选条件的分发规则。',
@@ -227,7 +242,8 @@ export const catalogMessages = {
     parse_tagsInvalid:
       '清单中的中文和英文标签各须有 1 至 5 个，同一种语言内不得重复，每个标签最多 32 字。',
     parse_usageInvalid: '清单须含有效的中英文使用说明，每种语言最多 4096 字。',
-    visibilityHint: '已有同名资源沿用原可见范围；此项仅在首次创建时生效。',
+    visibilityHint:
+      '租户包含外部成员。内部成员对所有非外部成员可见。指定分组可限制可见范围。已有资源沿用原设置。分发对象另行选择。',
     pluginVersionHint: '版本来自包内 package.json；更新版本请重新打包。',
     permissionsHint:
       '默认无权限。需要工具、网络或文件访问时，请按实际用途声明。',
@@ -244,7 +260,12 @@ export const catalogMessages = {
     uploadAndSubmit: '上传并送审',
     saveDraft: '保存草稿',
     uploadReviewReason: '作者确认内容与权限后提交审核',
-    uploadSubmitted: '已上传并送审，请到审核页查看。',
+    uploadSubmitted: '已上传并送审，可在目录查看版本状态。',
+    reviewSubmitted: '已送审，等待审核。',
+    resubmit: '重新送审',
+    resubmitHint:
+      '将用同一份文件发起新审核。请说明如何处理驳回意见。如果文件有变动，请上传新版本。',
+    reviewUnavailable: '暂时无法获取当前版本的审核记录，请刷新后重试。',
     uploadSaved: '草稿已保存，可在目录详情中继续送审。',
     draftSavedRetry: '草稿已保存，送审尚未确认。',
     uploadConflict: '同名资源、版本或状态发生冲突。请先核对目录中的最新状态。',
@@ -370,8 +391,8 @@ export const catalogMessages = {
     name: '名称',
     visibility: '可见范围',
     tenant: '租户',
-    members: '成员',
-    groups: '组',
+    members: '内部成员',
+    groups: '指定分组',
     groupIds: '组 ID（逗号分隔）',
     create: '创建资源包',
     packageId: '资源 ID',
@@ -517,7 +538,7 @@ export const catalogMessages = {
     toolsRedirect:
       'The Tools page has been removed. You are in the plugin catalog. Manage skills in the skill catalog.',
     workflowIntro:
-      'Upload ? Review ? Publish ? Distribute (required / default / optional).',
+      'Upload → Review → Publish → Distribute (required / default / optional).',
     directoryIntro:
       'Upload a new resource or update an existing one, check its content and permissions, then submit for review.',
     reviewIntro:
@@ -530,8 +551,25 @@ export const catalogMessages = {
     emptySkill:
       'No skills yet. Choose a folder containing SKILL.md to get started.',
     emptyReview: 'Nothing awaiting review. Submitted uploads will appear here.',
+    publishTab: 'Publications',
     emptyPublished:
-      'No published resources yet. Publish approved versions here.',
+      'There are no approved or published versions yet. Sign approved versions here.',
+    approvalForRelease: 'Approved, awaiting publication',
+    approvalSnapshot:
+      'Approved. The platform will recheck reviewer counts and qualifications when signing.',
+    incompleteApproval:
+      'Incomplete review details. Refresh the list and try again.',
+    noVersion: 'No visible versions',
+    optionalSecurity: '{secActual} (no minimum)',
+    reviewProgressOptional:
+      'Independent {actual}/{required} · Security {secActual} (no minimum)',
+    raiseRisk: 'Raise risk to {level}',
+    raiseRiskHint:
+      'This only raises the risk. It does not count as approval. Previous votes expire and all reviewers must review again.',
+    riskRaised: 'Risk raised. Review again at the new level.',
+    savedRefreshFailed: 'Changes saved. Refresh to check the latest status.',
+    parse_skillManifestFields:
+      'When using a separate manifest, remove {path} from the SKILL.md header. Move these fields to the manifest, repack and update its digest, or upload a skill folder.',
     emptyAssignmentRules:
       'No rules yet. Publish a resource to make it available to everyone, groups or individual members.',
     emptyAssignmentFilterPage:
@@ -747,7 +785,7 @@ export const catalogMessages = {
     parse_usageInvalid:
       'The manifest must contain usage instructions in both languages, with up to 4096 characters each.',
     visibilityHint:
-      'Existing packages keep their visibility. This choice applies only to new packages.',
+      'Tenant includes external members. Internal members excludes them. Groups limits visibility to selected groups. Existing packages keep their visibility. Distribution is configured separately.',
     pluginVersionHint:
       'Version comes from package.json. Repack the plugin to change it.',
     permissionsHint:
@@ -766,7 +804,14 @@ export const catalogMessages = {
     uploadAndSubmit: 'Upload and submit',
     saveDraft: 'Save draft',
     uploadReviewReason: 'Author confirmed content and permissions for review',
-    uploadSubmitted: 'Uploaded and submitted. Check the review page.',
+    uploadSubmitted:
+      'Uploaded and submitted. Check the version status in the catalog.',
+    reviewSubmitted: 'Submitted for review.',
+    resubmit: 'Resubmit for review',
+    resubmitHint:
+      'Start a new review of the same files. Explain how you addressed the rejection. Upload a new version if the files changed.',
+    reviewUnavailable:
+      'Review history is unavailable for this version. Refresh and try again.',
     uploadSaved: 'Draft saved. Continue submission from catalog details.',
     draftSavedRetry: 'Draft saved; submission is not yet confirmed.',
     uploadConflict:
@@ -903,7 +948,7 @@ export const catalogMessages = {
     name: 'Name',
     visibility: 'Visibility',
     tenant: 'Tenant',
-    members: 'Members',
+    members: 'Internal members',
     groups: 'Groups',
     groupIds: 'Group IDs (comma separated)',
     create: 'Create resource package',

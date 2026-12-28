@@ -141,7 +141,7 @@ async function confirmDecision(
   await view.get('.resource-decision-form').trigger('submit');
   await flushPromises();
 }
-function member(id = 'reviewer', security = false) {
+function member(id = 'reviewer', security = false, onlyPublish = false) {
   vi.spyOn(taxonomyApi, 'read').mockResolvedValue({
     revision: 1,
     categories: [
@@ -176,15 +176,17 @@ function member(id = 'reviewer', security = false) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id },
     tenant: { id: 'tenant' },
-    permissions: [
-      'resource.packages.read',
-      'resource.packages.upload',
-      'resource.versions.submit',
-      'resource.versions.review',
-      ...(security ? ['resource.versions.security_review'] : []),
-      'resource.versions.publish',
-      'resource.distributions.manage',
-    ],
+    permissions: onlyPublish
+      ? ['resource.versions.publish']
+      : [
+          'resource.packages.read',
+          'resource.packages.upload',
+          'resource.versions.submit',
+          'resource.versions.review',
+          ...(security ? ['resource.versions.security_review'] : []),
+          'resource.versions.publish',
+          'resource.distributions.manage',
+        ],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
 }
 function setup(
@@ -192,8 +194,9 @@ function setup(
   locale: 'en' | 'zh-CN' = 'zh-CN',
   memberId = 'reviewer',
   security = false,
+  onlyPublish = false,
 ) {
-  member(memberId, security);
+  member(memberId, security, onlyPublish);
   vi.spyOn(api, 'assignments').mockResolvedValue({ items: [] });
   vi.spyOn(api, 'reviews').mockResolvedValue({ items: [r] });
   vi.spyOn(api, 'review').mockResolvedValue({ data: r, etag: '"review-tag"' });
@@ -730,6 +733,179 @@ it.each(['plugin', 'skill'] as const)(
     );
   },
 );
+const approvedRow: CatalogVersion = {
+  ...v,
+  state: 'approved',
+  reviewId: r.reviewId,
+  authorId: r.authorId,
+};
+const signedRow: CatalogVersion = {
+  ...approvedRow,
+  state: 'published',
+  revision: 3,
+};
+const approvedReview: CatalogReview = {
+  ...r,
+  version: approvedRow,
+  status: 'approved',
+  decisions: [record('a'), record('b', 'security')],
+};
+
+async function openPublisher(row: CatalogVersion, onlyPublish = false) {
+  const view = setup('published', 'zh-CN', 'publisher', false, onlyPublish);
+  vi.spyOn(api, 'published').mockResolvedValue({ items: [row] });
+  vi.mocked(api.review).mockResolvedValue({
+    data: approvedReview,
+    etag: '"4"',
+  });
+  await flushPromises();
+  const names = view
+    .findAll('button')
+    .filter((b) => b.text() === row.manifest.name);
+  expect(names).toHaveLength(1);
+  expect(names[0]!.classes()).toContain('resource-name-cell__name');
+  await names[0]!.trigger('click');
+  await flushPromises();
+  return view;
+}
+
+it.each([true, false])(
+  'opens a published version with reviewId as a version (publish-only=%s)',
+  async (onlyPublish) => {
+    const view = await openPublisher(approvedRow, onlyPublish);
+    if (onlyPublish) expect(view.text()).toContain('重新核验审核人数与资格');
+    else expect(view.get('.resource-progress').text()).toContain('2/2');
+    const publish = vi.spyOn(api, 'publish').mockResolvedValue(signedRow);
+    vi.mocked(api.published).mockResolvedValue({ items: [signedRow] });
+    await openDecision(view, 'publish');
+    await confirmDecision(view, 'Sign');
+    await view.get('[data-testid=confirm]').trigger('click');
+    await flushPromises();
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith(
+      'p1',
+      'v1',
+      'Sign',
+      '"2"',
+      expect.any(String),
+    );
+    expect(api.review).toHaveBeenCalledTimes(onlyPublish ? 0 : 1);
+    expect(api.version).not.toHaveBeenCalled();
+    expect(view.find('[role=alert]').exists()).toBe(false);
+    expect(view.find('[data-testid=catalog-publish]').exists()).toBe(false);
+    expect(view.text()).toContain('已发布');
+    expect(view.text()).toContain('下架');
+    expect(view.text()).not.toContain('继续原请求');
+  },
+);
+
+it.each([
+  { authorId: 'publisher' },
+  { authorId: undefined },
+  { reviewId: undefined },
+  { digest: 'invalid' },
+  { revision: 0 },
+  { filesRetired: true },
+])(
+  'never enables publish-only signing for incomplete or ineligible snapshot %o',
+  async (patch) => {
+    const view = await openPublisher({ ...approvedRow, ...patch }, true);
+    expect(
+      view.get('[data-testid=catalog-publish]').attributes('disabled'),
+    ).toBeDefined();
+    expect(api.review).not.toHaveBeenCalled();
+    expect(view.find('[data-testid=catalog-approve]').exists()).toBe(false);
+  },
+);
+
+it('distinguishes a failed list refresh from a failed publication and does not replay the write', async () => {
+  const view = await openPublisher(approvedRow);
+  const publish = vi.spyOn(api, 'publish').mockResolvedValue(signedRow);
+  vi.mocked(api.published).mockRejectedValueOnce(new Error('network'));
+  await openDecision(view, 'publish');
+  await confirmDecision(view, 'Release');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(view.text()).toContain('操作已保存，暂时无法获取最新状态');
+  expect(view.text()).not.toContain('继续原请求');
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(api.review).toHaveBeenCalledTimes(1);
+});
+
+it('discards workbench signing controls when publication succeeded but evidence refresh failed', async () => {
+  const view = setupWorkbench('zh-CN', 'publisher', approvedReview);
+  await flushPromises();
+  const publish = vi.spyOn(api, 'publish').mockResolvedValue(signedRow);
+  vi.mocked(api.review).mockRejectedValueOnce(new Error('network'));
+  await openDecision(view, 'publish');
+  await confirmDecision(view, 'Release');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(view.text()).toContain('操作已保存，暂时无法获取最新状态');
+  expect(view.find('[data-testid=catalog-publish]').exists()).toBe(false);
+  expect(view.text()).not.toContain('继续原请求');
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('reports a risk increase separately and clears the prior reason before the next vote', async () => {
+  const view = setupWorkbench('zh-CN', 'reviewer', {
+    ...r,
+    authorName: 'Sample submitter',
+  });
+  await flushPromises();
+  expect(view.text()).toContain('Sample submitter');
+  await openDecision(view, 'approve');
+  await view.get('[data-testid=catalog-risk]').setValue('r3');
+  expect(view.text()).toContain('本次只调高风险');
+  expect(view.text()).toContain('调高至 R3');
+  const raised: CatalogReview = {
+    ...r,
+    revision: 5,
+    version: { ...v, revision: 3, risk: { ...v.risk, level: 'r3' } },
+  };
+  const decide = vi.spyOn(api, 'decide').mockResolvedValue(raised);
+  vi.mocked(api.review).mockResolvedValue({ data: raised, etag: '"5"' });
+  await confirmDecision(view, 'Escalate');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  expect(decide.mock.calls[0]?.[1]).toMatchObject({
+    riskLevel: 'r3',
+    versionRevision: 2,
+  });
+  expect(decide.mock.calls[0]?.[1]).not.toHaveProperty('categoryIds');
+  expect(view.text()).toContain('已调高风险');
+  expect(view.get('.resource-progress').text()).toContain('0/2');
+  await openDecision(view, 'approve');
+  expect(view.get('[data-testid=catalog-reason]').element).toHaveProperty(
+    'value',
+    '',
+  );
+  expect(view.text()).not.toContain('本次只调高风险');
+  vi.mocked(api.review).mockResolvedValue({
+    data: {
+      ...approvedReview,
+      version: {
+        ...approvedRow,
+        revision: raised.version.revision,
+        risk: raised.version.risk,
+      },
+      decisions: approvedReview.decisions.map((d) => ({
+        ...d,
+        versionRevision: raised.version.revision,
+      })),
+    },
+    etag: '"6"',
+  });
+  await confirmDecision(view, 'Vote');
+  await view.get('[data-testid=confirm]').trigger('click');
+  await flushPromises();
+  await openDecision(view, 'publish');
+  expect(view.get('[data-testid=catalog-reason]').element).toHaveProperty(
+    'value',
+    '',
+  );
+});
+
 it('automatically loads approved review evidence and blocks mismatched versions', async () => {
   const view = setup('published');
   vi.spyOn(api, 'published').mockResolvedValue({
@@ -908,7 +1084,7 @@ it.each(['plugin', 'skill'] as const)(
     expect(view.text()).not.toContain('安全审核（服务端核资格）');
     expect(
       view.findAll('.resource-progress__row strong').map((n) => n.text()),
-    ).toEqual(['0/1', '0/0']);
+    ).toEqual(['0/1', '0 人（无最低要求）']);
     await expectGeneralDecision(view, next);
   },
 );

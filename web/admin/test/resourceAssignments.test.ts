@@ -54,7 +54,7 @@ function setup(
         ActionConfirm: {
           props: ['message'],
           template:
-            '<button v-if="message" data-testid="confirm" @click="$emit(\'confirm\')">Confirm</button>',
+            '<button v-if="message" data-testid="confirm" @click="$emit(\'confirm\')">{{message}}</button>',
         },
       },
     },
@@ -102,7 +102,7 @@ it('creates exact scoped required/default/optional rules and keeps registration 
   await view.get('[data-testid="assignment-version"]').setValue('v');
   await view.get('[data-testid="assignment-scope"]').setValue('tenant');
   for (const mode of ['required', 'default', 'optional']) {
-    await view.get('[data-testid="assignment-mode"]').setValue(mode);
+    await view.get(`[data-testid="assignment-mode-${mode}"] input`).setValue();
     await view.get('[data-testid="assignment-form"]').trigger('submit');
     await flushPromises();
     await view.get('[data-testid="confirm"]').trigger('click');
@@ -241,6 +241,9 @@ it('assigns one member beyond the first 50 using the returned cursor', async () 
   await view.get('.member-picker input[type=radio]').setValue();
   await view.get('[data-testid="assignment-submit"]').trigger('click');
   await flushPromises();
+  expect(view.get('[data-testid="confirm"]').text()).toContain(
+    'Person 61 (61)',
+  );
   await view.get('[data-testid="confirm"]').trigger('click');
   await flushPromises();
   expect(assign).toHaveBeenCalledWith(
@@ -440,7 +443,7 @@ it('keeps a failed check next to the draft and rechecks before confirmation', as
   expect(view.findAll('[data-testid="assignment-version"]')).toHaveLength(1);
   expect(view.text()).not.toContain('暂无可用插件');
   expect(view.text()).toContain('提交前将重新核对资源和版本');
-  await view.get('[data-testid="assignment-mode"]').setValue('default');
+  await view.get('[data-testid="assignment-mode-default"] input').setValue();
   expect(view.find('.assignment-form-issue').exists()).toBe(false);
   await submit();
   expect(api.version).toHaveBeenCalledTimes(2);

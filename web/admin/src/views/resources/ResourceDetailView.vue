@@ -387,9 +387,18 @@ async function selectVersion(v: CatalogVersion, syncQuery = true) {
   if (v.reviewId && can('resource.versions.review')) {
     try {
       const result = await api.review(v.reviewId);
-      if (selected.value?.id === v.id) review.value = result.data;
+      if (
+        alive &&
+        selected.value === v &&
+        result.data.reviewId === v.reviewId &&
+        result.data.version.id === v.id &&
+        result.data.version.packageId === v.packageId &&
+        result.data.version.digest === v.digest &&
+        result.data.version.revision === v.revision
+      )
+        review.value = result.data;
     } catch {
-      /* review may be unavailable for this role/state */
+      // Keep the version readable. The review panel offers a refresh.
     }
   }
 }
@@ -406,11 +415,24 @@ function refreshDetail() {
   });
 }
 
-const canSubmitSelected = computed(
-  () =>
-    !pack.value?.archived &&
-    selected.value?.state === 'draft' &&
-    can('resource.versions.submit'),
+function canSubmitVersion(v?: CatalogVersion) {
+  const author = member.value?.member.id;
+  return (
+    !!author &&
+    !!v &&
+    v.authorId === author &&
+    v.packageId === props.packageId &&
+    v.packageId === pack.value?.id &&
+    !pack.value.archived &&
+    !v.filesRetired &&
+    (v.state === 'draft' || v.state === 'rejected') &&
+    !!catalogRevisionEtag(v.revision) &&
+    can('resource.versions.submit')
+  );
+}
+const canSubmitSelected = computed(() => canSubmitVersion(selected.value));
+const submitLabel = computed(() =>
+  t(selected.value?.state === 'rejected' ? 'resubmit' : 'submit'),
 );
 
 const isPublisher = computed(() => can('resource.versions.publish'));
@@ -741,25 +763,54 @@ async function runSubmit(intent: {
   etag: string;
   key: string;
 }) {
+  const current = selected.value;
+  if (
+    !submitOpen.value ||
+    submitBusy.value ||
+    !current ||
+    !canSubmitVersion(current) ||
+    current.packageId !== intent.packageId ||
+    current.id !== intent.versionId ||
+    catalogRevisionEtag(current.revision) !== intent.etag
+  )
+    return;
   submitBusy.value = true;
   notice.value = '';
   error.value = '';
   try {
-    await api.submit(
+    const accepted = await api.submit(
       intent.packageId,
       intent.versionId,
       intent.reason,
       intent.etag,
       intent.key,
     );
-    if (!alive) return;
-    pendingSubmit.value = undefined;
-    verifyNeeded.value = false;
+    if (!alive || props.packageId !== intent.packageId) return;
+    clearSubmitIntent();
     submitOpen.value = false;
-    notice.value = t('uploadSubmitted');
+    notice.value = t('reviewSubmitted');
+    const nextVersion = accepted.version;
+    if (
+      nextVersion.packageId === current.packageId &&
+      nextVersion.id === current.id &&
+      nextVersion.kind === current.kind &&
+      nextVersion.digest === current.digest &&
+      nextVersion.state === 'pending_review' &&
+      nextVersion.revision > current.revision
+    ) {
+      versions.value = versions.value.map((v) =>
+        v.id === current.id ? nextVersion : v,
+      );
+      if (selected.value?.id === current.id) {
+        selected.value = nextVersion;
+        review.value = undefined;
+      }
+    }
     await loadVersions(cursor.value);
+    if (alive && props.packageId === intent.packageId && error.value)
+      notice.value = t('savedRefreshFailed');
   } catch (e) {
-    if (!alive) return;
+    if (!alive || props.packageId !== intent.packageId) return;
     error.value = failure(e);
     if (isApiError(e) && e.problem.code === 'iam.step_up_required') {
       pendingSubmit.value = intent;
@@ -780,7 +831,7 @@ async function confirmSubmit() {
   const why = submitReason.value.trim();
   const etag = v ? catalogRevisionEtag(v.revision) : null;
   if (!v || !why || !etag || !strongEtag(etag) || submitBusy.value) return;
-  if (v.state !== 'draft' || !can('resource.versions.submit')) return;
+  if (!canSubmitVersion(v)) return;
   await runSubmit({
     packageId: v.packageId,
     versionId: v.id,
@@ -933,6 +984,10 @@ watch(
   async () => {
     removed.value = false;
     deletePkgOpen.value = false;
+    clearSubmitIntent();
+    submitOpen.value = false;
+    submitReason.value = '';
+    notice.value = '';
     selected.value = undefined;
     versions.value = [];
     history.value = [];
@@ -1145,7 +1200,7 @@ onBeforeUnmount(() => {
               :disabled="submitBusy || !catalogRevisionEtag(selected.revision)"
               @click="openSubmit"
             >
-              {{ t('submit') }}
+              {{ submitLabel }}
             </ElButton>
             <ElButton
               v-if="canEditPackage"
@@ -1210,7 +1265,9 @@ onBeforeUnmount(() => {
 
       <nav class="resource-detail-tabs" role="tablist">
         <button
-          v-for="item in tabs"
+          v-for="item in tabs.filter(
+            (item) => item.id !== 'review' || can('resource.versions.review'),
+          )"
           :key="item.id"
           type="button"
           role="tab"
@@ -1472,11 +1529,7 @@ onBeforeUnmount(() => {
                   }}
                 </ElButton>
                 <ElButton
-                  v-if="
-                    !pack.archived &&
-                    row.state === 'draft' &&
-                    can('resource.versions.submit')
-                  "
+                  v-if="canSubmitVersion(row as CatalogVersion)"
                   size="small"
                   text
                   type="primary"
@@ -1487,7 +1540,7 @@ onBeforeUnmount(() => {
                     )
                   "
                 >
-                  {{ t('submit') }}
+                  {{ t(row.state === 'rejected' ? 'resubmit' : 'submit') }}
                 </ElButton>
                 <ElButton
                   v-if="canCancelSubmission(row as CatalogVersion)"
@@ -1688,10 +1741,21 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <section v-show="tab === 'review'" class="resource-detail-panel">
+      <section
+        v-if="can('resource.versions.review')"
+        v-show="tab === 'review'"
+        class="resource-detail-panel"
+      >
         <div class="resource-content-block">
+          <AdminAsyncState
+            v-if="selected.reviewId && !review"
+            :state="versionsLoading ? 'loading' : 'error'"
+            :message="t('reviewUnavailable')"
+            :retry-label="t('retryAction')"
+            @retry="refreshDetail"
+          />
           <AdminEmptyState
-            v-if="!review || !review.decisions.length"
+            v-else-if="!review || !review.decisions.length"
             :message="t('noDecisionsYet')"
           />
           <ul v-else class="resource-decision-list">
@@ -1709,12 +1773,18 @@ onBeforeUnmount(() => {
 
     <AdminDialog
       :open="submitOpen"
-      :title="t('submit')"
+      :title="submitLabel"
       :locked="submitBusy"
       width="min(480px, 94vw)"
       @close="closeSubmit"
     >
       <form class="resource-decision-form" @submit.prevent="confirmSubmit">
+        <strong v-if="selected"
+          >{{ selected.manifest.name }} · v{{ selected.version }}</strong
+        >
+        <p v-if="selected?.state === 'rejected'" class="resource-attr">
+          {{ t('resubmitHint') }}
+        </p>
         <label>
           {{ t('submitReason') }}
           <textarea
@@ -1752,7 +1822,7 @@ onBeforeUnmount(() => {
             :loading="submitBusy"
             :disabled="!submitReason.trim()"
           >
-            {{ t('submit') }}
+            {{ submitLabel }}
           </ElButton>
         </div>
       </form>

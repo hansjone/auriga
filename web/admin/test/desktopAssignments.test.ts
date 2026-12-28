@@ -243,6 +243,7 @@ it('searches names and email, clears and pages beyond 50, previews only the sele
   );
   await set('member-query', '');
   await click('member-next');
+  expect(el('desktop-member').attributes('aria-label')).toBe('目标成员');
   expect(el('desktop-member').text()).toContain('Alice 50');
   await set('desktop-member', '50');
   await set('desktop-mode', 'default');

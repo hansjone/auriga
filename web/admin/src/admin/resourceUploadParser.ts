@@ -661,6 +661,14 @@ export async function parseResourceSource(
     const skill = entries.find((e) => e.path === 'SKILL.md');
     if (!skill) fail('missingSkill');
     const fm = frontmatter(text(entryBytes(skill), skill.path));
+    // Manifest-bound archives must retain their exact bytes. Only loose input
+    // can move these fields out of SKILL.md when rebuilding the payload.
+    if (supplied && inputManifest && !folder) {
+      const fields = ['version', 'author', 'license'].filter((key) =>
+        Object.hasOwn(fm.values, key),
+      );
+      if (fields.length) fail('skillManifestFields', fields.join(', '));
+    }
     const seen = new Set<string>();
     skillFiles = [];
     for (const e of entries) {
