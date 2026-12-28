@@ -31,9 +31,16 @@ it('lists, filters, pages and opens structured details', async () => {
   await flushPromises();
   expect(w.text()).toContain('alice');
   expect(w.text()).toContain('共 51 条 · 共 2 页');
+  list.mockResolvedValueOnce({ items: [row], total: 51 });
   await w.get('[data-next]').trigger('click');
   await flushPromises();
   expect(list.mock.calls.at(-1)?.[1]).toBe('next');
+  expect(w.get('[data-next]').attributes('disabled')).toBeDefined();
+  const back = w.get('footer button:not([data-next])');
+  expect(back.attributes('disabled')).toBeUndefined();
+  await back.trigger('click');
+  await flushPromises();
+  expect(list.mock.calls.at(-1)?.[1]).toBeUndefined();
   await w.get('[data-detail]').trigger('click');
   await flushPromises();
   expect(w.get('[role="dialog"]').text()).toContain('trace');
@@ -44,6 +51,25 @@ it('lists, filters, pages and opens structured details', async () => {
   expect(list.mock.calls.at(-1)?.[0].actor).toBe('bob');
   w.unmount();
 });
+it.each([0, 1])(
+  'keeps totals but omits paging when there are %i events',
+  async (total) => {
+    vi.spyOn(adminApi, 'membership').mockResolvedValue({
+      permissions: ['audit.events.read'],
+    } as Awaited<ReturnType<typeof adminApi.membership>>);
+    vi.spyOn(auditApi, 'list').mockResolvedValue({
+      items: total ? [row] : [],
+      total,
+    });
+    const view = mountView();
+    await flushPromises();
+    expect(view.get('footer').text()).toContain(`共 ${total} 条`);
+    expect(view.find('footer button').exists()).toBe(false);
+    expect(view.get('footer .muted').text()).toBeTruthy();
+    view.unmount();
+  },
+);
+
 it('denies without permission and never queries events', async () => {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     permissions: [],

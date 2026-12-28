@@ -375,6 +375,71 @@ it.each([false, true])(
   },
 );
 
+it('drops the old rejection before a failed fallback from an empty later page', async () => {
+  const removed: CatalogVersion = {
+    ...version,
+    authorId: 'reviewer',
+    state: 'rejected',
+    reviewId: 'r21',
+  };
+  vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...removed, authorRejectionReason: 'Obsolete reason' },
+    etag: '"1"',
+  });
+  const firstPage = {
+    items: [{ ...version, id: 'older', version: '0.1.0' }],
+    nextCursor: 'after',
+    total: 2,
+  };
+  const view = await setup(
+    false,
+    [],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+    async (_id, cursor) =>
+      cursor ? { items: [removed], total: 2 } : firstPage,
+  );
+  expect(view.get('[data-testid=author-rejection]').text()).toContain(
+    'Obsolete reason',
+  );
+  let fail: (error: Error) => void = () => {
+    throw new Error('No first page request');
+  };
+  vi.mocked(api.versions)
+    .mockResolvedValueOnce({ items: [], total: 1 })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+  const refresh = async () => {
+    await view
+      .findAll('button')
+      .find((b) => b.text() === '刷新')!
+      .trigger('click');
+    await flushPromises();
+  };
+  await refresh();
+  expect(api.versions).toHaveBeenLastCalledWith('p1', undefined, 20);
+  expect(view.find('[data-testid=author-rejection]').exists()).toBe(false);
+  expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+  fail(new Error('network'));
+  await flushPromises();
+  expect(view.text()).not.toContain('Obsolete reason');
+  expect(view.text()).not.toContain('重新送审');
+  vi.mocked(api.versions).mockResolvedValue({
+    ...firstPage,
+    total: 1,
+    nextCursor: undefined,
+  });
+  await refresh();
+  expect(api.versions).toHaveBeenLastCalledWith('p1', undefined, 20);
+  expect(view.text()).toContain('0.1.0');
+});
+
 it('resubmits a rejected version with a fresh reason and revision as the original author', async () => {
   const rejected: CatalogVersion = {
     ...version,

@@ -273,6 +273,21 @@ describe('independent cloud agents', () => {
     expect(tab.close).toHaveBeenCalledTimes(2);
   });
 
+  it('reports an unavailable workspace on 503 without resending the ticket or navigating', async () => {
+    const { start, request, exchange, tab } = setup();
+    exchange.mockResolvedValueOnce(
+      new Response('private ' + ticket, { status: 503 }),
+    );
+    await expect(start()).rejects.toMatchObject({
+      reason: 'entryUnavailable',
+      message: 'entryUnavailable',
+    });
+    expect(request).toHaveBeenCalledOnce();
+    expect(exchange).toHaveBeenCalledOnce();
+    expect(tab.close).toHaveBeenCalledOnce();
+    expect(tab.location.replace).not.toHaveBeenCalled();
+  });
+
   it('keeps an issuance failure distinct when the browser never contacts the entry', async () => {
     const { start, request, exchange, tab } = setup();
     request.mockResolvedValueOnce(

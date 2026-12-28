@@ -19,6 +19,7 @@ export class CloudAgentError extends Error {
       | 'popup'
       | 'invalid'
       | 'exchange'
+      | 'entryUnavailable'
       | 'entryConnection',
   ) {
     super(reason);
@@ -240,6 +241,8 @@ export async function openCloudAgent(
       throw new CloudAgentError('entryConnection');
     }
     ensureBlank();
+    if (!response.redirected && response.status === 503)
+      throw new CloudAgentError('entryUnavailable');
     if (response.status !== 204 || response.redirected)
       throw new CloudAgentError('exchange');
     tab.location.replace(root);

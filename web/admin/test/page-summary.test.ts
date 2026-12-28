@@ -52,11 +52,23 @@ describe('pagination summary', () => {
     expect(view.get('.admin-pagination__summary').text()).toBe('0 items');
     expect(view.get('.admin-pagination__size').text()).toContain('Rows');
     expect(view.text()).not.toContain('Page 1');
+    await view.setProps({ total: 20, itemCount: 20 });
+    expect(view.text()).toContain('20 items');
+    expect(view.find('.admin-pagination__size').exists()).toBe(true);
+    expect(view.find('button[aria-label="Next"]').exists()).toBe(false);
+    expect(view.find('button[aria-label="Previous"]').exists()).toBe(false);
+    expect(view.find('.admin-pagination__page').exists()).toBe(false);
     await view.setProps({ total: 21, itemCount: 20, canNext: true });
     expect(view.text()).toContain('21 items · 2 pages');
     expect(view.text()).toContain('Page 1');
     await view.get('button[aria-label="Next"]').trigger('click');
     expect(view.emitted('next')).toHaveLength(1);
+
+    // A usable cursor takes precedence over a stale total.
+    await view.setProps({ total: 1, itemCount: 1, canNext: true });
+    expect(
+      view.get('button[aria-label="Next"]').attributes('disabled'),
+    ).toBeUndefined();
 
     // Deleting the last row on a later page must not strand the user.
     await view.setProps({

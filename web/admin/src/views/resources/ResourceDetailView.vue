@@ -374,7 +374,13 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
     if (direction === 'next') trail.push(cursor.value);
     if (direction === 'previous') trail.pop();
     if (target && !page.items.length) {
-      // The last item on a later page may have been removed elsewhere.
+      // An empty cursor page invalidates the previous details immediately,
+      // including while the first page is loading or if that request fails.
+      versions.value = [];
+      clearVersionSelection();
+      cursor.value = undefined;
+      next.value = undefined;
+      history.value = [];
       page = await api.versions(packageId, undefined, size);
       if (!alive || e !== versionEpoch) return;
       target = undefined;
@@ -1211,6 +1217,14 @@ onBeforeUnmount(() => {
               @click="deletePkgOpen = true"
             >
               {{ t('deletePackage') }}
+            </ElButton>
+            <ElButton
+              :disabled="loading || lifecycleBusy"
+              :loading="loading"
+              @click="refreshDetail"
+            >
+              <AdminRefreshIcon v-if="!loading" />
+              {{ t('refresh') }}
             </ElButton>
           </div>
         </div>
