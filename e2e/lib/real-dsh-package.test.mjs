@@ -561,6 +561,9 @@ test('client input lock covers UI, skills, cloud launch, trust and workspace inp
     for (const path of [
       'clients/dsh-plugin/scripts/package-ui.mjs',
       'contracts/network/auto-renewal-v2.schema.json',
+      'tsconfig.base.json',
+      'web/panel/tsconfig.json',
+      'web/shared/tsconfig.json',
       'web/panel/src',
       'clients/dsh-plugin/skills',
       'deploy/compose/real-dsh/cloud',

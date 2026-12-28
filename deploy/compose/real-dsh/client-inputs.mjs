@@ -23,8 +23,11 @@ const clientFiles = [
   'clients/dsh-plugin/tsconfig.json',
   'contracts/network/auto-renewal-v2.schema.json',
   'web/panel/package.json',
+  // Vite reads the nearest tsconfig for each module, including shared sources.
+  'web/panel/tsconfig.json',
   'web/panel/vite.config.ts',
   'web/panel/DSH-MARKET-LICENSE.txt',
+  'web/shared/tsconfig.json',
   'web/shared/src/category-strip.css',
   ...['category-strip', 'plugin-market', 'resource-metadata', 'locale'].map(
     (name) => 'web/shared/src/' + name + '.ts',
