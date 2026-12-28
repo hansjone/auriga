@@ -913,6 +913,770 @@ it('combines a card tag with market search without opening the detail', async ()
   expect(listQuery().get('search')).toBe('example');
 });
 
+async function openPortalMine(
+  kind: 'plugin' | 'skill',
+  fetch: NonNullable<PanelContext['fetch']>,
+) {
+  const w = mountPanel();
+  wrappers.push(w);
+  w.element.setAttribute('tabs', 'host');
+  w.element.context = {
+    mode: 'connect',
+    protocol: 1,
+    locale: 'zh-CN',
+    catalogSession: {
+      ownerId: desktopOwner.ownerId,
+      generation: 'c'.repeat(64),
+      portal: true,
+    },
+    fetch,
+  };
+  w.element.showTab('mine');
+  await flushPromises();
+  if (kind === 'skill') await click(w, '技能');
+  return w;
+}
+
+it.each(['skill', 'plugin'] as const)(
+  'opens portal Mine directly with the installed %s title, search and details',
+  async (kind) => {
+    const f = fixture(kind, { identity: desktopOwner });
+    f.row.state = 'applied';
+    const title = '已安装的中文标题';
+    const path = 'catalog/packages/' + f.pack.id;
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === path + '/star') {
+        const { starred } = JSON.parse(String(init?.body));
+        return json({ starred, starCount: starred ? 1 : 0 });
+      }
+      if (url === path)
+        return json({
+          ...f.pack,
+          market: {
+            displayName: { en: 'Local title', 'zh-CN': title },
+            version: f.version.version,
+            description: 'Market summary',
+            tags: [],
+            starCount: 0,
+            installationCount: 1,
+          },
+        });
+      return f.fetch(url, init);
+    });
+    const w = await openPortalMine(kind, fetch);
+    await vi.waitFor(() =>
+      expect(w.get('.resource-card h3').text()).toBe(title),
+    );
+    expect(w.text()).toContain('Signed capability');
+    const search = w.get('input[type="search"]');
+    search.element.value = '中文标题';
+    await search.trigger('input');
+    expect(w.findAll('.resource-card')).toHaveLength(1);
+    const reads = fetch.mock.calls.filter(([url]) => url === path);
+    expect(reads).toHaveLength(1);
+    const headers = new Headers(reads[0]![1]?.headers);
+    expect(headers.get('x-auriga-catalog-owner')).toBe(desktopOwner.ownerId);
+    expect(headers.get('x-auriga-catalog-generation')).toBe('c'.repeat(64));
+    await click(w, '详情');
+    await vi.waitFor(() => expect(w.get('h2').text()).toBe(title));
+    expect(
+      fetch.mock.calls.some(([url]) => url.startsWith('catalog/packages?')),
+    ).toBe(false);
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
+      false,
+    );
+    await click(w, '点赞');
+    await vi.waitFor(() =>
+      expect(w.get('.resource-star').element.getAttribute('aria-pressed')).toBe(
+        'true',
+      ),
+    );
+    await click(w, '取消点赞');
+    await vi.waitFor(() =>
+      expect(w.get('.resource-star').element.getAttribute('aria-pressed')).toBe(
+        'false',
+      ),
+    );
+    expect(
+      fetch.mock.calls.filter(([url]) => url === path + '/star'),
+    ).toHaveLength(2);
+  },
+);
+
+it.each([
+  'id',
+  'tenant',
+  'kind',
+  'denied',
+  'not found',
+  'requestable',
+  'wrong version',
+  'plan',
+] as const)(
+  'drops old portal Mine details on %s while keeping the local controls',
+  async (scenario) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    f.row.state = 'applied';
+    const path = 'catalog/packages/' + f.pack.id;
+    let changed = false;
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === path) {
+        if (changed && scenario === 'denied') return json({}, 403);
+        if (changed && scenario === 'not found') return json({}, 404);
+        return json({
+          ...f.pack,
+          ...(changed && scenario === 'id' && { id: id(34) }),
+          ...(changed && scenario === 'tenant' && { tenantId: id(53) }),
+          ...(changed && scenario === 'kind' && { kind: 'plugin' }),
+          ...(changed &&
+            scenario === 'requestable' && {
+              installAccess: { state: 'requestable' },
+            }),
+          ...(changed &&
+            scenario === 'plan' && { desktopPlan: { status: 'ready' } }),
+          market: {
+            displayName: { 'zh-CN': '版面名称', en: 'Title' },
+            version: '1.0.0',
+          },
+        });
+      }
+      if (
+        changed &&
+        scenario === 'wrong version' &&
+        url.endsWith('/versions/' + f.version.id)
+      )
+        return json({ ...f.version, packageId: id(92) });
+      return f.fetch(url, init);
+    });
+    const w = await openPortalMine('skill', fetch);
+    await vi.waitFor(() =>
+      expect(w.get('.resource-card h3').text()).toBe('版面名称'),
+    );
+    changed = true;
+    await click(w, '刷新');
+    await flushPromises();
+    expect(w.get('.resource-card h3').text()).toBe(f.pack.name);
+    expect(w.find('.resource-card-detail-btn').exists()).toBe(false);
+    expect(w.get('.resource-card-actions').text()).toContain('停用');
+    expect(w.get('.resource-card-actions').text()).toContain('卸载');
+    expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(
+      scenario === 'wrong version' ? 1 : 2,
+    );
+    expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
+      false,
+    );
+  },
+);
+
+it('ignores a late portal Mine read after refresh and never matches private names', async () => {
+  const f = fixture('skill');
+  const path = 'catalog/packages/' + f.pack.id;
+  let replaced = false;
+  let release!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: replaced ? [] : [{ ...f.row, state: 'applied' }],
+        localInventory: availableInventory,
+        localResources: [
+          {
+            id: 'skill:private',
+            name: f.pack.name,
+            kind: 'skill',
+            state: 'installed',
+            provider: 'private',
+          },
+        ],
+      });
+    if (url === path) return delayed;
+    return f.fetch(url, init);
+  });
+  const w = await openPortalMine('skill', fetch);
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url === path)).toBe(true),
+  );
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+  expect(w.text()).toContain('卸载');
+  replaced = true;
+  await click(w, '刷新');
+  release(
+    json({
+      ...f.pack,
+      market: { displayName: { 'zh-CN': '旧标题', en: 'Old title' } },
+    }),
+  );
+  await flushPromises();
+  expect(w.findAll('.resource-card')).toHaveLength(1);
+  expect(w.get('.resource-card-actions').text()).toContain('编辑');
+  expect(w.get('.resource-card-actions').text()).not.toContain('详情');
+  expect(w.text()).not.toContain('旧标题');
+  expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(1);
+});
+
+it('shows portal Mine updates only for a matching native plugin offer', async () => {
+  const { pack, previous, row } = pluginUpgradeFixture();
+  let offered = true;
+  const fetch = vi.fn(async (url: string) => {
+    if (url === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [row],
+        localInventory: availableInventory,
+      });
+    if (url.endsWith('/versions/' + previous.id)) return json(previous);
+    if (url === 'catalog/packages/' + pack.id)
+      return json({ ...pack, upgradeAvailable: offered });
+    return json({}, 404);
+  });
+  const w = await openPortalMine('plugin', fetch);
+  await vi.waitFor(() =>
+    expect(w.get('.resource-card-actions').text()).toContain('更新'),
+  );
+  expect(w.get('.resource-card').text()).toContain('1.0.0');
+  offered = false;
+  await click(w, '刷新');
+  await vi.waitFor(() =>
+    expect(w.get('.resource-card-actions').text()).toContain('详情'),
+  );
+  expect(w.get('.resource-card-actions').text()).not.toContain('更新');
+  expect(
+    fetch.mock.calls.some(([url]) => url.startsWith('catalog/packages?')),
+  ).toBe(false);
+});
+
+it('does not lend portal Mine display or actions to a private skill of the same name', async () => {
+  const f = fixture('skill');
+  const w = await openPortalMine('skill', async (url, init) => {
+    if (url === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [{ ...f.row, state: 'applied' }],
+        localInventory: availableInventory,
+        localResources: [
+          {
+            id: 'skill:mine',
+            name: f.pack.name,
+            kind: 'skill',
+            state: 'installed',
+            provider: 'private',
+          },
+        ],
+      });
+    if (url === 'catalog/packages/' + f.pack.id)
+      return json({
+        ...f.pack,
+        market: { displayName: { 'zh-CN': '平台技能', en: 'Shared' } },
+      });
+    return f.fetch(url, init);
+  });
+  await vi.waitFor(() => expect(w.text()).toContain('平台技能'));
+  expect(
+    w
+      .findAll('.resource-card h3')
+      .map((n) => n.text())
+      .sort(),
+  ).toEqual([f.pack.name, '平台技能'].sort());
+  const privateCard = w
+    .findAll('.resource-card')
+    .find((c) => c.text().includes('编辑'))!;
+  expect(privateCard.text()).not.toContain('详情');
+  expect(
+    w
+      .findAll('.resource-card-actions')
+      .filter((c) => c.text().includes('详情')),
+  ).toHaveLength(1);
+});
+
+it.each(['detail', 'list', 'absent'] as const)(
+  'refreshes portal Mine %s with the new default and never submits the old release',
+  async (where) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    f.row.state = 'applied';
+    let release = 2;
+    const path = 'catalog/packages/' + f.pack.id;
+    const writes: string[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === path)
+        return json({
+          ...f.pack,
+          defaultVersionId: id(70 + release),
+          market: {
+            displayName: {
+              'zh-CN': '发布版本' + release,
+              en: 'Release ' + release,
+            },
+            version: release + '.0.0',
+            description: 'Current',
+            starCount: 0,
+            starred: false,
+          },
+        });
+      if (url.startsWith(path + '/versions?')) {
+        const entry = (value: number) => ({
+          ...f.version,
+          id: id(70 + value),
+          version: value + '.0.0',
+          manifest: { ...f.version.manifest, version: value + '.0.0' },
+        });
+        const includeNew = release === 3 && where !== 'absent';
+        return json({
+          items: [...(includeNew ? [entry(3)] : []), entry(2), f.version],
+        });
+      }
+      if (url === 'catalog/actions')
+        writes.push(JSON.parse(String(init?.body)).versionId);
+      return f.fetch(url, init);
+    });
+    const w = await openPortalMine('skill', fetch);
+    await click(w, '详情');
+    await vi.waitFor(() => expect(w.get('h2').text()).toBe('发布版本2'));
+    if (where !== 'detail')
+      await w.get('.resource-detail-back').trigger('click');
+    release = 3;
+    await click(w, '刷新');
+    if (where !== 'detail') {
+      await vi.waitFor(() =>
+        expect(w.get('.resource-card h3').text()).toBe('发布版本3'),
+      );
+      await click(w, '详情');
+    }
+    await vi.waitFor(() => expect(w.get('h2').text()).toBe('发布版本3'));
+    if (where === 'absent') {
+      expect(w.find('.resource-detail-action').exists()).toBe(false);
+      expect(writes).toHaveLength(0);
+    } else {
+      expect(w.get('.resource-detail-action').text()).toBe('更新');
+      await w.get('.resource-detail-action').trigger('click');
+      await vi.waitFor(() => expect(writes).toEqual([id(73)]));
+    }
+    expect(
+      fetch.mock.calls.filter(([p]) => p.startsWith(path + '/versions?')),
+    ).toHaveLength(2);
+  },
+);
+
+it.each([
+  ['inventory', 'denied'],
+  ['inventory', 'updated'],
+  ['package', 'denied'],
+  ['package', 'updated'],
+  ['versions', 'updated'],
+  ['reconnect', 'denied'],
+] as const)(
+  'prevents portal Mine reentry while refreshing %s with access %s',
+  async (stage, result) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    f.row.state = 'applied';
+    const path = 'catalog/packages/' + f.pack.id;
+    const writes: string[] = [];
+    let refreshing = false;
+    let waiting = false;
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const release = (n: number) => ({
+      ...f.version,
+      id: id(70 + n),
+      version: n + '.0.0',
+      manifest: { ...f.version.manifest, version: n + '.0.0' },
+    });
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const versions = url.startsWith(path + '/versions?');
+      if (
+        refreshing &&
+        ((stage === 'inventory' && url === 'catalog/installations') ||
+          ((stage === 'package' || stage === 'reconnect') && url === path) ||
+          (stage === 'versions' && versions))
+      ) {
+        waiting = true;
+        await gate;
+      }
+      if (url === path) {
+        if (refreshing && result === 'denied') return json({}, 403);
+        const n = refreshing ? 3 : 2;
+        return json({
+          ...f.pack,
+          defaultVersionId: id(70 + n),
+          market: {
+            displayName: { 'zh-CN': '默认版本' + n },
+            version: n + '.0.0',
+            starCount: 0,
+            starred: false,
+          },
+        });
+      }
+      if (versions) return json({ items: [release(3), release(2), f.version] });
+      if (url === 'catalog/actions')
+        writes.push(JSON.parse(String(init?.body)).versionId);
+      return f.fetch(url, init);
+    });
+    const w = await openPortalMine('skill', fetch);
+    await click(w, '详情');
+    await vi.waitFor(() => expect(w.get('h2').text()).toBe('默认版本2'));
+    expect(w.get('.resource-detail-action').text()).toBe('更新');
+    refreshing = true;
+    await click(w, '刷新');
+    await vi.waitFor(() => expect(waiting).toBe(true));
+    if (stage === 'reconnect') {
+      w.element.remove();
+      document.body.append(w.element);
+    } else {
+      await w.get('.resource-detail-back').trigger('click');
+      const detail = w.find('.resource-card-detail-btn');
+      if (detail.exists()) (detail.element as HTMLButtonElement).click();
+    }
+    await flushPromises();
+    const reopened = w.find('.resource-detail-back').exists();
+    resume();
+    await flushPromises();
+    expect(reopened).toBe(false);
+    await vi.waitFor(() =>
+      expect(w.get('.resource-refresh').element.disabled).toBe(false),
+    );
+    expect(w.text()).not.toContain('默认版本2');
+    expect(w.find('.resource-star').exists()).toBe(false);
+    expect(w.find('.resource-detail-action').exists()).toBe(false);
+    expect(writes).toHaveLength(0);
+    if (result === 'denied') {
+      expect(w.find('.resource-card-detail-btn').exists()).toBe(false);
+      expect(w.get('.resource-card-actions').text()).toContain('卸载');
+    } else {
+      await vi.waitFor(() =>
+        expect(w.get('.resource-card h3').text()).toBe('默认版本3'),
+      );
+      await click(w, '详情');
+      await vi.waitFor(() => expect(w.get('h2').text()).toBe('默认版本3'));
+      await w.get('.resource-detail-action').trigger('click');
+      await vi.waitFor(() => expect(writes).toEqual([id(73)]));
+    }
+  },
+);
+
+it('does not read a disposed portal Mine detail after inventory settles', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'applied';
+  const path = 'catalog/packages/' + f.pack.id;
+  let waiting = false;
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (waiting && url === 'catalog/installations') await gate;
+    if (url === path) return json(f.pack);
+    // Opening an empty market must not request the installed version.
+    if (url.startsWith('catalog/packages?'))
+      return json({ items: [], total: 0 });
+    return f.fetch(url, init);
+  });
+  const w = await openPortalMine('skill', fetch);
+  await click(w, '详情');
+  await vi.waitFor(() =>
+    expect(w.find('.resource-detail-back').exists()).toBe(true),
+  );
+  const reads = () =>
+    fetch.mock.calls.filter(
+      ([u]) =>
+        u === path || u.split('?')[0] === path + '/versions/' + f.version.id,
+    ).length;
+  expect(reads()).toBe(2);
+  waiting = true;
+  const start = fetch.mock.calls.length;
+  await click(w, '刷新');
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls
+        .slice(start)
+        .some(([u]) => u === 'catalog/installations'),
+    ).toBe(true),
+  );
+  w.element.showTab('market');
+  resume();
+  await flushPromises();
+  expect(reads()).toBe(2);
+});
+
+it('retires the old portal Mine detail after a denied refresh, even after liking', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'applied';
+  const path = 'catalog/packages/' + f.pack.id;
+  let deny = false;
+  let release!: (response: Response) => void;
+  const denied = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === path + '/star') return json({ starred: true, starCount: 1 });
+    if (url === path)
+      return deny
+        ? denied
+        : json({
+            ...f.pack,
+            market: {
+              displayName: { 'zh-CN': '可以访问' },
+              version: f.version.version,
+              starred: false,
+              starCount: 0,
+            },
+          });
+    return f.fetch(url, init);
+  });
+  const w = await openPortalMine('skill', fetch);
+  await click(w, '详情');
+  await click(w, '点赞');
+  expect(w.get('.resource-star').element.getAttribute('aria-pressed')).toBe(
+    'true',
+  );
+  deny = true;
+  await click(w, '刷新');
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.filter(([p]) => p === path)).toHaveLength(2),
+  );
+  expect(w.get('.resource-star').element.disabled).toBe(true);
+  release(json({}, 403));
+  await vi.waitFor(() => expect(w.find('.resource-star').exists()).toBe(false));
+  expect(w.find('.resource-card-detail-btn').exists()).toBe(false);
+  expect(w.text()).not.toContain('可以访问');
+  expect(w.get('.resource-card-actions').text()).toContain('卸载');
+});
+
+it.each([false, true])(
+  'fences portal Mine likes through view replacement, new scope=%s',
+  async (changeScope) => {
+    const f = fixture('plugin', { identity: desktopOwner });
+    f.row.state = 'applied';
+    const path = 'catalog/packages/' + f.pack.id;
+    let finish!: () => void;
+    const result = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let starred = false;
+    const toggles: boolean[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const newMember =
+        new Headers(init?.headers).get('x-auriga-catalog-generation') ===
+        'e'.repeat(64);
+      if (url === path + '/star') {
+        const body = JSON.parse(String(init?.body));
+        toggles.push(body.starred);
+        await result;
+        starred = body.starred;
+        return json({ starred, starCount: starred ? 1 : 0 });
+      }
+      if (url === path) {
+        const liked = !newMember && starred;
+        return json({
+          ...f.pack,
+          market: {
+            displayName: { 'zh-CN': '点赞示例' },
+            version: f.version.version,
+            starred: liked,
+            starCount: liked ? 1 : 0,
+          },
+        });
+      }
+      return f.fetch(url, init);
+    });
+    const w = await openPortalMine('plugin', fetch);
+    await click(w, '详情');
+    await click(w, '点赞');
+    await vi.waitFor(() => expect(toggles).toEqual([true]));
+    if (changeScope) {
+      const ctx = w.element.context!;
+      w.element.context = {
+        ...ctx,
+        catalogSession: { ...ctx.catalogSession!, generation: 'e'.repeat(64) },
+      };
+      w.element.showTab('mine');
+    } else {
+      await click(w, '技能');
+      await click(w, '插件');
+      expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(1);
+    }
+    finish();
+    await vi.waitFor(() =>
+      expect(w.find('.resource-card-detail-btn').exists()).toBe(true),
+    );
+    await click(w, '详情');
+    const button = w.get('.resource-star');
+    expect(button.element.getAttribute('aria-pressed')).toBe(
+      String(!changeScope),
+    );
+    expect(button.text()).toBe(changeScope ? '0' : '1');
+    if (!changeScope) {
+      await click(w, '取消点赞');
+      expect(toggles).toEqual([true, false]);
+    }
+  },
+);
+
+it('applies portal Mine metadata arriving behind another open detail', async () => {
+  const f = fixture('plugin');
+  const g = pluginUpgradeFixture();
+  f.row.state = 'applied';
+  const second = {
+    ...g.pack,
+    id: id(41),
+    name: 'another',
+    market: { ...g.pack.market, displayName: { 'zh-CN': '另一项' } },
+  };
+  const row = {
+    ...g.row,
+    resource: {
+      ...g.row.resource,
+      identity: { ...g.row.resource.identity, packageId: second.id },
+      envelope: { statement: { name: second.name } },
+    },
+  };
+  const path = 'catalog/packages/' + second.id;
+  let include = false;
+  let release!: (response: Response) => void;
+  const later = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: include ? [f.row, row] : [f.row],
+        localInventory: availableInventory,
+      });
+    if (url === 'catalog/packages/' + f.pack.id) return json(f.pack);
+    if (url === path + '/versions/' + g.previous.id)
+      return json({ ...g.previous, packageId: second.id });
+    if (url === path) return later;
+    return f.fetch(url, init);
+  });
+  const w = await openPortalMine('plugin', fetch);
+  include = true;
+  AurigaTeamPanel.resumeCatalog(w.element.context!.catalogSession!);
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url === path)).toBe(true),
+  );
+  await click(w, '详情');
+  release(json(second));
+  await flushPromises();
+  expect(w.get('h2').text()).toBe(f.pack.name);
+  await w.get('.resource-detail-back').trigger('click');
+  const card = w
+    .findAll('.resource-card')
+    .find((c) => c.text().includes('另一项'))!;
+  expect(card.text()).toContain('详情');
+  expect(card.text()).toContain('更新');
+  expect(fetch.mock.calls.filter(([url]) => url === path)).toHaveLength(1);
+});
+
+it('submits only the refreshed portal Mine plugin update, including the installation revision', async () => {
+  const { pack, previous, row, version } = pluginUpgradeFixture();
+  let offered = true;
+  const writes: unknown[] = [];
+  const path = 'catalog/packages/' + pack.id;
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [row],
+        localInventory: availableInventory,
+      });
+    if (url === path + '/versions/' + previous.id) return json(previous);
+    const target = { ...version, upgradeAvailable: offered };
+    if (url.startsWith(path + '/versions?'))
+      return json({ items: [target, previous] });
+    if (url === path)
+      return json({
+        ...pack,
+        upgradeAvailable: offered,
+        market: {
+          ...pack.market,
+          displayName: { en: 'Updated plugin', 'zh-CN': '更新插件' },
+        },
+      });
+    if (url === 'catalog/actions') {
+      writes.push(JSON.parse(String(init?.body)));
+      return json({ accepted: true, installation: row }, 202);
+    }
+    return json({}, 404);
+  });
+  const w = await openPortalMine('plugin', fetch);
+  await click(w, '详情');
+  await vi.waitFor(() =>
+    expect(w.get('.resource-detail-action').text()).toBe('更新'),
+  );
+  offered = false;
+  await click(w, '刷新');
+  await vi.waitFor(() => expect(w.get('h2').text()).toBe('更新插件'));
+  expect(w.find('.resource-detail-action').exists()).toBe(false);
+  expect(writes).toHaveLength(0);
+  offered = true;
+  await click(w, '刷新');
+  w.element.context = { ...w.element.context!, locale: 'en' };
+  await vi.waitFor(() => expect(w.get('h2').text()).toBe('Updated plugin'));
+  expect(w.get('.resource-detail-action').text()).toBe('Update');
+  await w.get('.resource-detail-action').trigger('click');
+  await vi.waitFor(() =>
+    expect(writes).toEqual([
+      expect.objectContaining({
+        packageId: pack.id,
+        versionId: pack.defaultVersionId,
+        revision: row.installationRevision,
+        action: 'install',
+        upgrade: true,
+      }),
+    ]),
+  );
+});
+
+it('discards a late portal Mine versions page after a newer refresh and reopen', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'applied';
+  let release!: (response: Response) => void;
+  const late = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  let old = true;
+  const path = 'catalog/packages/' + f.pack.id;
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === path)
+      return json({
+        ...f.pack,
+        name: 'same',
+        market: {
+          displayName: { 'zh-CN': old ? '旧页面' : '新页面' },
+          version: '1.0.0',
+        },
+      });
+    if (old && url.startsWith(path + '/versions?')) return late;
+    return f.fetch(url, init);
+  });
+  const w = await openPortalMine('skill', fetch);
+  await click(w, '详情');
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls.some(([u]) => u.startsWith(path + '/versions?')),
+    ).toBe(true),
+  );
+  old = false;
+  await click(w, '刷新');
+  await vi.waitFor(() =>
+    expect(w.get('.resource-card h3').text()).toBe('新页面'),
+  );
+  await click(w, '详情');
+  release(json({ items: [{ ...f.version, id: id(80), version: '8.0.0' }] }));
+  await flushPromises();
+  expect(w.get('h2').text()).toBe('新页面');
+  await w.get('.resource-detail-back').trigger('click');
+  await click(w, '详情');
+  expect(w.text()).not.toContain('8.0.0');
+  expect(
+    fetch.mock.calls.filter(([u]) => u.startsWith(path + '/versions?')),
+  ).toHaveLength(3);
+});
+
 it('refreshes access to the installed version tags without reading the market', async () => {
   const f = desktopFixture();
   let denied = false;

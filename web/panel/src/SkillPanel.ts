@@ -149,7 +149,7 @@ export class SkillPanel {
   #busy = false;
   #sharedAvailable?: boolean;
   #summaries = new Map<string, Version>();
-  #mineVersions = new Map<string, Version | null>();
+  #mineVersions = new Map<string, { version?: Version; pack?: Package }>();
   #mineVersionRead?: AbortController;
   #pendingRestart = false;
   #hostBusy = false;
@@ -180,8 +180,8 @@ export class SkillPanel {
   #noticeTimer?: ReturnType<typeof setTimeout>;
   get #refreshNotice() {
     return this.#text(
-      '刷新页面以更新会话技能。',
-      'Reload to update skills in chat.',
+      '如需更新斜杠指令，请保存草稿后刷新页面。',
+      'Save drafts and reload to refresh slash commands.',
     );
   }
   get #notice() {
@@ -302,6 +302,12 @@ export class SkillPanel {
   }
   pause() {
     this.#paused = true;
+    if (this.#portalMine && this.#busy) {
+      // A detached panel aborts the read. Resume from a clean list.
+      this.#selected = undefined;
+      this.#mineVersions.clear();
+      this.#syncMinePackages();
+    }
     this.#categories?.close();
     this.#mineVersionRead?.abort();
     if (!this.#confirmation) this.#dismissNotice();
@@ -459,11 +465,10 @@ export class SkillPanel {
     this.#tagOptions = page?.tagOptions;
     if (page || !snapshot || desktop.stale)
       this.#categoryOptions = page?.categoryOptions;
+    this.#installationSnapshot(snapshot?.installations ?? { items: [] });
     if (this.mine) {
-      const listing = snapshot?.market[this.kind];
-      this.#packages = listing?.packages ?? [];
-      this.#summaries = listing?.summaries ?? new Map();
-      this.#total = this.#packages.length;
+      if (this.#portal && desktop.mutating) this.#mineVersionRead?.abort();
+      this.#syncMinePackages();
     } else if (page) {
       this.#packages = page.packages;
       this.#summaries = page.summaries;
@@ -482,14 +487,16 @@ export class SkillPanel {
       this.#summaries = new Map();
       this.#total = 0;
     }
-    this.#installationSnapshot(snapshot?.installations ?? { items: [] });
     if (this.#selected) {
       this.#selected = this.#packages.find(
         (pack) => pack.id === this.#selected?.id && canReadPackage(pack),
       );
-      const details = this.#selected && desktop.versions.get(this.#selected.id);
-      this.#versions = details?.items ?? [];
-      this.#versionCursor = details?.nextCursor;
+      if (!this.#portalMine || !this.#selected) {
+        const details =
+          this.#selected && desktop.versions.get(this.#selected.id);
+        this.#versions = details?.items ?? [];
+        this.#versionCursor = details?.nextCursor;
+      }
     }
     if ((desktop.stale || !snapshot) && this.#confirmation) {
       this.#confirmation = undefined;
@@ -555,6 +562,9 @@ export class SkillPanel {
   }
   get #portal() {
     return this.context.catalogSession?.portal;
+  }
+  get #portalMine() {
+    return !!(this.mine && this.#portal);
   }
   get #zh() {
     return !this.context.locale?.startsWith('en');
@@ -808,10 +818,7 @@ export class SkillPanel {
             '修复完成，正在刷新状态。',
             'Repair completed; refreshing state.',
           )
-        : this.#text(
-            '检查完成，无需清理或当前锁仍活跃。',
-            'Check complete; nothing stale to clean.',
-          );
+        : this.#text('检查完成，暂无可清理项。', 'Nothing stale to clean.');
       if (this.#doctorOpen && !signal?.aborted && !this.#paused)
         void this.#loadDoctor();
     } catch (error) {
@@ -1268,12 +1275,32 @@ export class SkillPanel {
   }
   async #load(options?: { force?: boolean }) {
     this.#dismissNotice();
-    this.#detailRequest++;
+    const request = ++this.#detailRequest;
     this.#detailVersionError = undefined;
     this.#failedVersionCursor = undefined;
     if (this.mine && options?.force) {
       this.#mineVersionRead?.abort();
+      const selected = this.#selected;
+      if (this.#portal && selected && this.desktop) {
+        this.#confirmation = undefined;
+        // Keep the old detail read-only until the inventory and both scoped
+        // reads have completed. A back navigation cancels the reopen.
+        const current = () =>
+          request === this.#detailRequest &&
+          this.#selected === selected &&
+          !this.desktop?.stale;
+        return this.#run(async () => {
+          await this.desktop!.refreshMine(selected);
+          // Back cancels reopening, not the revalidation of the list entry.
+          await this.#readMineVersions(selected.id);
+          if (!current()) return;
+          const fresh = this.#packages.find((p) => p.id === selected.id);
+          if (fresh) await this.#open(fresh, true);
+          else this.#backToMarket();
+        });
+      }
       this.#mineVersions.clear();
+      this.#syncMinePackages();
     }
     if (this.desktop) {
       if (this.#confirmation) {
@@ -1405,12 +1432,15 @@ export class SkillPanel {
     );
   }
   get #detailBlocked() {
-    return !!this.desktop && !this.desktop.snapshot;
+    return (
+      (!!this.desktop && !this.desktop.snapshot) ||
+      (this.#portalMine && this.#busy && !this.#selected)
+    );
   }
   #detailRequest = 0;
   #detailVersionError?: string;
   #failedVersionCursor?: string;
-  async #open(pack: Package) {
+  async #open(pack: Package, refresh = false) {
     const available = () =>
       !this.#detailBlocked &&
       this.#packages.some(
@@ -1420,7 +1450,9 @@ export class SkillPanel {
     this.#dismissNotice();
     const request = ++this.#detailRequest;
     const marketKey = marketQueryKey(this.#marketQuery());
-    const cached = this.desktop?.versions.get(pack.id);
+    const cached = this.#portalMine
+      ? undefined
+      : this.desktop?.versions.get(pack.id);
     const current = () =>
       request === this.#detailRequest &&
       !this.#controller?.signal.aborted &&
@@ -1438,9 +1470,11 @@ export class SkillPanel {
       const pkgName = this.#nativeStatusName(pack, installed);
       this.#detailTab = this.#detailVersionError
         ? 'versions'
-        : pkgName
-          ? 'status'
-          : 'overview';
+        : refresh
+          ? this.#detailTab
+          : pkgName
+            ? 'status'
+            : 'overview';
     };
     this.#detailVersionError = undefined;
     this.#failedVersionCursor = undefined;
@@ -1479,7 +1513,12 @@ export class SkillPanel {
     const path =
       'packages/' + encodeURIComponent(pack.id) + '/versions?limit=200';
     const value = this.desktop
-      ? await this.desktop.versionsFor(pack, this.#controller!.signal, cursor)
+      ? await this.desktop.versionsFor(
+          pack,
+          this.#controller!.signal,
+          cursor,
+          this.#portalMine,
+        )
       : await this.#request(
           cursor ? path + '&cursor=' + encodeURIComponent(cursor) : path,
         );
@@ -1527,10 +1566,11 @@ export class SkillPanel {
         )
           throw new Error('invalid');
         this.#versions = merged;
-        this.desktop?.versions.set(pack.id, {
-          items: merged,
-          nextCursor: page.nextCursor || undefined,
-        });
+        if (!this.#portalMine)
+          this.desktop?.versions.set(pack.id, {
+            items: merged,
+            nextCursor: page.nextCursor || undefined,
+          });
       } else this.#versions = page.items;
       this.#versionCursor = page.nextCursor || undefined;
       this.#detailVersionError = undefined;
@@ -1691,8 +1731,8 @@ export class SkillPanel {
         !(kind === 'skill' && ['install', 'enable'].includes(action))
       )
         this.#notice = this.#text(
-          '等待安装结果。停用或卸载后请新建会话。',
-          'Waiting for results. Start a new chat after disabling or removing.',
+          '等待结果。停用或卸载后请新建会话。',
+          'Waiting. Start a new chat after disabling or removing.',
         );
       if (!this.desktop && result.installation) {
         this.#replaceRows([
@@ -1765,7 +1805,7 @@ export class SkillPanel {
   #errorMessage(error: unknown) {
     if (this.#cloudSessionUnavailable(error))
       return this.#text(
-        '云端会话暂不可用，可在首页查看连接状态。',
+        '云端会话不可用，请在首页检查连接。',
         'The cloud session is unavailable. See Home.',
       );
     return resourceErrorMessage(error, !this.#zh);
@@ -2361,19 +2401,24 @@ export class SkillPanel {
         this.#dismissNotice();
         const request = this.#detailRequest;
         const detailTab = this.#detailTab;
-        void desktop.star(pack, this.#selected).catch((error: unknown) => {
-          if (
-            this.#paused ||
-            this.#controller?.signal.aborted ||
-            request !== this.#detailRequest ||
-            detailTab !== this.#detailTab ||
-            isCatalogAccessError(error)
-          )
-            return;
-          this.#failed = true;
-          this.#notice = this.#errorMessage(error);
-          this.#renderOperationNotice();
-        });
+        void desktop
+          .star(pack, this.#selected, (patch) => {
+            for (const info of this.#mineVersions.values())
+              if (info.pack === pack) info.pack = patch(pack);
+          })
+          .catch((error: unknown) => {
+            if (
+              this.#paused ||
+              this.#controller?.signal.aborted ||
+              request !== this.#detailRequest ||
+              detailTab !== this.#detailTab ||
+              isCatalogAccessError(error)
+            )
+              return;
+            this.#failed = true;
+            this.#notice = this.#errorMessage(error);
+            this.#renderOperationNotice();
+          });
         return;
       }
       void this.#run(async () => {
@@ -3237,15 +3282,15 @@ export class SkillPanel {
     const quietBusy = !compact && busyError && this.desktop?.stale === true;
     const message = nativeWhileBusy
       ? this.#text(
-          '本机清单可查看。共享资源同步尚未完成，暂不能更改资源。',
-          'Local inventory is read-only until shared resources sync.',
+          '共享资源同步中，本机清单只读。',
+          'Local inventory is read-only until sync finishes.',
         )
       : this.#desktopError && !quietBusy
         ? this.#errorMessage(this.#desktopError)
         : compact && cloudOffline
           ? this.#text(
-              '平台暂不可用，联网后请刷新。',
-              'Platform unavailable. Refresh when the connection returns.',
+              '平台不可用，请联网后刷新。',
+              'Platform unavailable. Reconnect and refresh.',
             )
           : compact && (busyError || this.#hostBusy)
             ? this.#errorMessage(new ResourceDiagnosticError('host_busy'))
@@ -3253,8 +3298,8 @@ export class SkillPanel {
     const details =
       message && showingStale && !nativeWhileBusy
         ? this.#text(
-            '正在显示上次成功加载的结果，当前仅可查看。',
-            'Showing the last successfully loaded results in read-only mode.',
+            '仅可查看上次加载的结果。',
+            'Showing the last successfully loaded results (read-only).',
           ) +
           ' ' +
           message
@@ -3386,7 +3431,7 @@ export class SkillPanel {
   #defaultDetailVersion(pack: Package) {
     const summary = this.#summaries.get(pack.id);
     if (summary) return summary;
-    if (pack.desktopPlan)
+    if (pack.desktopPlan || this.#portalMine)
       return this.#versions.find(
         (version) => version.id === installVersionId(pack),
       );
@@ -3494,7 +3539,8 @@ export class SkillPanel {
     )
       meta.append(this.#badge(this.#installationStatus(installed)));
     this.#appendPlanNotice(meta, pack);
-    if (this.#detailTab === 'versions') return hero;
+    if (this.#detailTab === 'versions' || (this.#portalMine && !defaultVersion))
+      return hero;
     const primary = this.#marketPrimaryButton(
       pack,
       installed,
@@ -3640,8 +3686,8 @@ export class SkillPanel {
         return;
       if (result?.restartRequired) {
         this.#nativeBundleNotice = this.#text(
-          '更改已保存，重启 DSH 后生效。',
-          'Changes saved. Restart DSH to take effect.',
+          '已保存，重启 DSH 后生效。',
+          'Saved. Restart DSH to apply.',
         );
       }
       if (options?.removed) {
@@ -3660,8 +3706,8 @@ export class SkillPanel {
         this.#detailTab = 'overview';
         this.#notice = result?.restartRequired
           ? this.#text(
-              '插件已卸载，重启 DSH 后彻底生效。',
-              'Plugin uninstalled. Restart DSH to complete removal.',
+              '插件已卸载，请重启 DSH 完成。',
+              'Plugin uninstalled. Restart DSH to finish.',
             )
           : this.#text('插件已卸载。', 'Plugin uninstalled.');
       } else {
@@ -4333,8 +4379,8 @@ export class SkillPanel {
         element(
           'p',
           this.#text(
-            '当前没有可见版本，请刷新或联系管理员。',
-            'No visible versions. Refresh or contact an administrator.',
+            '暂无可见版本，请刷新或联系管理员。',
+            'No visible versions. Refresh or ask an admin.',
           ),
           'notice',
         ),
@@ -4484,17 +4530,43 @@ export class SkillPanel {
       : this.#text('已停用', 'Disabled');
   }
 
+  #syncMinePackages() {
+    const listing = this.desktop?.snapshot?.market[this.kind];
+    this.#summaries = listing?.summaries ?? new Map();
+    this.#packages = listing?.packages ?? [];
+    // Market pages are filtered and can predate a refresh. Never infer an
+    // installed portal package from a visible sibling or a local name.
+    if (this.#portal) {
+      this.#summaries = new Map(this.#summaries);
+      this.#packages = this.#packages.filter((p) => !this.#installation(p.id));
+      for (const row of this.#rows) {
+        if (row.state === 'removed' || row.state === 'superseded') continue;
+        const { packageId, versionId, tenantId } = row.resource.identity;
+        this.#summaries.delete(packageId);
+        const pack = this.#mineVersions.get(versionId)?.pack;
+        if (pack && pack.id === packageId && pack.tenantId === tenantId)
+          this.#packages.push(pack);
+      }
+    }
+    this.#total = this.#packages.length;
+  }
+
   #marketPackForMine(entry: MyResource) {
     const packageId = entry.row?.resource.identity.packageId;
     if (packageId) {
       const byId = this.#packages.find((pack) => pack.id === packageId);
-      if (byId && this.#resourceKind(byId) === this.kind) return byId;
-      if (this.kind === 'skill') return;
+      if (byId?.kind === this.kind) return byId;
+      if (this.#portal || this.kind === 'skill') return;
     }
+    if (this.#portal && this.#myResourceIsPrivate(entry)) return;
     const npmName = this.#myResourcePackageName(entry);
     if (!npmName) return undefined;
     return this.#packages.find((pack) => {
-      if (this.#resourceKind(pack) !== this.kind) return false;
+      if (
+        pack.kind !== this.kind ||
+        (this.#portal && this.#installation(pack.id))
+      )
+        return false;
       if (this.kind === 'plugin') {
         const packageName =
           pack.packageName ?? pack.market?.packageName ?? pack.name;
@@ -4507,9 +4579,9 @@ export class SkillPanel {
   #myResourceDisplay(entry: MyResource, pack?: Package) {
     const locale = this.#locale;
     const local = entry.source === 'local' ? entry.item : undefined;
-    const version =
-      this.#mineVersions.get(entry.row?.resource.identity.versionId ?? '') ??
-      undefined;
+    const version = this.#mineVersions.get(
+      entry.row?.resource.identity.versionId ?? '',
+    )?.version;
     // Prefer market displayName; otherwise keep the local/envelope title instead
     // of falling back to a raw package id or catalog code name.
     const display = {
@@ -4526,11 +4598,13 @@ export class SkillPanel {
     };
   }
 
-  async #readMineVersions() {
+  async #readMineVersions(force?: string) {
     const { fetch, catalogSession } = this.context;
     if (
       !fetch ||
       this.#paused ||
+      this.#controller?.signal.aborted ||
+      (this.#portal && (this.desktop?.mutating || (this.#busy && !force))) ||
       this.#mineVersionRead?.signal.aborted === false
     )
       return;
@@ -4550,7 +4624,8 @@ export class SkillPanel {
     for (const id of this.#mineVersions.keys())
       if (!installed.has(id)) this.#mineVersions.delete(id);
     const pending = [...installed.values()].filter(
-      ({ versionId }) => !this.#mineVersions.has(versionId),
+      ({ versionId, packageId }) =>
+        force ? packageId === force : !this.#mineVersions.has(versionId),
     );
     if (!pending.length) return;
     const read = (this.#mineVersionRead = new AbortController());
@@ -4565,15 +4640,13 @@ export class SkillPanel {
         await Promise.all(
           pending
             .slice(offset, offset + 6)
-            .map(async ({ packageId, versionId, kind }) => {
-              let version: Version | null = null;
+            .map(async ({ packageId, versionId, kind, tenantId }) => {
+              const path = 'packages/' + encodeURIComponent(packageId);
+              const info: { version?: Version; pack?: Package } = {};
               try {
                 const candidate = await catalogRequest(
                   fetch,
-                  'packages/' +
-                    encodeURIComponent(packageId) +
-                    '/versions/' +
-                    encodeURIComponent(versionId),
+                  path + '/versions/' + encodeURIComponent(versionId),
                   signal,
                   undefined,
                   catalogSession,
@@ -4583,14 +4656,34 @@ export class SkillPanel {
                   candidate?.id === versionId &&
                   candidate.packageId === packageId &&
                   candidate.kind === kind
-                )
-                  version = candidate;
+                ) {
+                  info.version = candidate;
+                  // Only the portal may use the scoped package read. Desktop
+                  // approvals and target versions come from its directory plan.
+                  if (this.#portal && !signal.aborted) {
+                    const pack = await catalogRequest(
+                      fetch,
+                      path,
+                      signal,
+                      undefined,
+                      catalogSession,
+                    );
+                    if (
+                      pack?.id === packageId &&
+                      pack.kind === kind &&
+                      pack.tenantId === tenantId &&
+                      !pack.desktopPlan &&
+                      canReadPackage(pack)
+                    )
+                      info.pack = pack;
+                  }
+                }
               } catch {
                 // An unavailable catalog must not block the local inventory.
               }
               if (!signal.aborted) {
-                this.#mineVersions.set(versionId, version);
-                changed ||= version !== null;
+                this.#mineVersions.set(versionId, info);
+                changed ||= !!info.version;
               }
             }),
         );
@@ -4598,15 +4691,11 @@ export class SkillPanel {
     } finally {
       if (this.#mineVersionRead === read) this.#mineVersionRead = undefined;
     }
-    if (changed && !signal.aborted && !this.#paused && !this.#selected)
-      this.render();
-    else if (
-      rows !== this.#rows &&
-      !signal.aborted &&
-      !this.#paused &&
-      !this.#selected
-    )
-      void this.#readMineVersions();
+    if (signal.aborted || this.#paused) return;
+    this.#syncMinePackages();
+    if (this.#selected) return;
+    if (changed || force) this.render();
+    else if (rows !== this.#rows) void this.#readMineVersions();
   }
 
   #myResourceCard(entry: MyResource) {
@@ -4775,8 +4864,8 @@ export class SkillPanel {
       sub.snapshotId = frozen.snapshotId;
     } catch {
       sub.error = this.#text(
-        '无法准备送审。请选择该技能的 auriga-resource.json，核对双语标签和使用说明。技能文件如有改动，请关闭表单后重新打开。',
-        'Could not prepare the submission. Choose this skill’s auriga-resource.json and check its bilingual tags and usage. If the skill files changed, reopen the form.',
+        '无法送审。请选本技能的 auriga-resource.json，检查双语标签和用法。若文件有变，请重开表单。',
+        'Could not prepare the submission. Check bilingual tags and usage in this skill’s auriga-resource.json. Reopen if files changed.',
       );
     } finally {
       sub.busy = false;
@@ -4842,8 +4931,8 @@ export class SkillPanel {
               await this.#freezePrivateSubmission(sub);
           } catch {
             this.#notice = this.#text(
-              '无法读取私有技能，请检查 SKILL.md 后重试。',
-              'Could not read the private skill. Check SKILL.md and try again.',
+              '无法读取私有技能，请检查 SKILL.md。',
+              'Cannot read skill. Check SKILL.md.',
             );
             this.render();
           }
@@ -4878,8 +4967,8 @@ export class SkillPanel {
             });
           } catch {
             this.#notice = this.#text(
-              '切换私有技能状态失败，可能存在并发修改或锁冲突。',
-              'Failed to toggle private skill state.',
+              '切换失败，请检查并发修改或锁冲突。',
+              'Skill toggle failed. Check for edits or locks.',
             );
           } finally {
             this.render();
@@ -4990,8 +5079,8 @@ export class SkillPanel {
             });
           } catch {
             ed.error = this.#text(
-              '保存失败：请检查 YAML frontmatter（需包含合法 name 与 description）且无重名冲突。',
-              'Save failed: check YAML frontmatter (valid name & description) and name conflicts.',
+              '保存失败。请检查 YAML 头的 name、description 和重名冲突。',
+              'Save failed. Check YAML name, description and duplicate names.',
             );
           } finally {
             ed.busy = false;
@@ -5047,8 +5136,8 @@ export class SkillPanel {
         sub.snapshotId
           ? this.#text('已读取发布清单。', 'Release manifest loaded.')
           : this.#text(
-              '请选择发布清单。可让 Agent 用 Auriga 内置工具准备。',
-              'Choose a release manifest or ask Auriga to prepare it.',
+              '请选择发布清单，也可让 Agent 准备。',
+              'Select a release manifest or ask your Agent.',
             ),
         'muted',
       ),
@@ -5136,8 +5225,8 @@ export class SkillPanel {
           if (!sub.snapshotId || sub.busy) return;
           if (!sub.version.trim() || !sub.author.trim() || !sub.reason.trim()) {
             sub.error = this.#text(
-              '请填写版本号、作者和提交说明。',
-              'Version, author, and reason are required.',
+              '请填版本、作者和说明。',
+              'Enter a version, author and reason.',
             );
             this.render();
             return;
@@ -5160,10 +5249,7 @@ export class SkillPanel {
               this.#controller?.signal,
             );
             this.privateSubmit = undefined;
-            this.#notice = this.#text(
-              '已提交至资源市场审核。',
-              'Submitted to resource market for review.',
-            );
+            this.#notice = this.#text('已提交审核。', 'Submitted for review.');
           } catch (error) {
             sub.error = resourceErrorMessage(error, !this.#zh);
           } finally {
@@ -5436,8 +5522,8 @@ export class SkillPanel {
         element(
           'p',
           this.#text(
-            '平台暂不可用：本机盘点仍可查看，平台记录为最后已知结果，联网确认前不可执行云端操作。',
-            'Offline. Local inventory shown, platform records are last known results. Cloud actions disabled.',
+            '平台离线，云端操作暂停。仅显示本机盘点和最近的平台记录。',
+            'Cloud actions paused. Local inventory is visible, platform records are last known results.',
           ),
           'notice',
         ),
@@ -5459,8 +5545,8 @@ export class SkillPanel {
               )
             : this.#sharedReason === 'local_storage_path'
               ? this.#text(
-                  '共享路径不可用：请使用本机文件系统的真实绝对路径；不支持短文件名、目录联接或符号链接。',
-                  'Shared storage requires a real absolute local filesystem path; short names, junctions and symbolic links are not supported.',
+                  '共享目录须使用本机绝对路径，不支持短文件名、目录联接或符号链接。',
+                  'Use an absolute local path without short names, junctions or symlinks.',
                 )
               : this.#errorMessage(
                   new ResourceDiagnosticError('guardian_missing'),
@@ -5481,8 +5567,8 @@ export class SkillPanel {
         element(
           'p',
           this.#text(
-            '共享目录正在被占用，请关闭占用后刷新；仍无法完成时请重启 DSH。',
-            'Shared directory is occupied. Release it and refresh, or restart DSH.',
+            '共享目录正在被占用，请释放后刷新。仍失败请重启 DSH。',
+            'Release the shared directory and refresh. If needed, restart DSH.',
           ),
           'notice',
         ),
@@ -5511,8 +5597,8 @@ export class SkillPanel {
           'p',
           this.#notice ||
             this.#text(
-              '检测到同名或冲突版本，确认要继续安装此精确版本吗？',
-              'A conflicting name or version was detected. Install this exact version anyway?',
+              '名称或版本冲突，仍要安装此版本吗？',
+              'Name or version conflict. Install this version anyway?',
             ),
           'notice',
         ),
@@ -5779,7 +5865,7 @@ export class SkillPanel {
             'p',
             this.#text(
               '本机盘点暂不可用，不能据此判断未安装。',
-              'Local inventory is unavailable; absence is not proof of not being installed.',
+              'Local inventory is unavailable. Installation unknown.',
             ),
             'notice',
           ),
@@ -5991,12 +6077,10 @@ export class SkillPanel {
                     'No installed ' + kindLabel.toLowerCase() + 's.',
                   )
                 : this.#text(
-                    '市场暂无共享' +
-                      kindLabel +
-                      '，请联系管理员前往管理台发布后刷新。',
+                    '暂无共享' + kindLabel + '。请联系管理员发布后刷新。',
                     'No shared ' +
                       kindLabel.toLowerCase() +
-                      's in the market. Ask an administrator to publish from the admin console, then refresh.',
+                      's. Ask an administrator to publish, then refresh.',
                   ),
             'notice',
           ),

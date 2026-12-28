@@ -2135,31 +2135,6 @@ export class DesktopCatalog {
     if (marketError !== undefined) this.#recordFailure(marketError);
   }
 
-  async more(kind: Kind) {
-    const before = this.snapshot;
-    const listing = before?.market[kind];
-    if (!before || !listing?.cursor) return;
-    await this.run(async (signal) => {
-      const next = await this.#packages(kind, signal, listing.cursor);
-      const packages = [...listing.packages, ...next.packages];
-      if (new Set(packages.map((pack) => pack.id)).size !== packages.length)
-        throw new Error('invalid');
-      const summaries = await this.#summaries(next.packages, signal);
-      if (signal.aborted || !this.snapshot) return;
-      this.snapshot = {
-        ...this.snapshot,
-        market: {
-          ...this.snapshot.market,
-          [kind]: {
-            packages,
-            cursor: next.cursor,
-            summaries: new Map([...listing.summaries, ...summaries]),
-          },
-        },
-      };
-    });
-  }
-
   async #readVersions(
     pack: SkillPackage,
     signal: AbortSignal,
@@ -2197,7 +2172,12 @@ export class DesktopCatalog {
     return pack ? canReadPackage(pack) : !this.#hasAccessDecisions;
   }
 
-  async versionsFor(pack: SkillPackage, signal: AbortSignal, cursor?: string) {
+  async versionsFor(
+    pack: SkillPackage,
+    signal: AbortSignal,
+    cursor?: string,
+    portalMine = false,
+  ) {
     if (this.#lifetime.signal.aborted || !this.snapshot)
       throw new Error('unavailable');
     if (
@@ -2205,7 +2185,9 @@ export class DesktopCatalog {
       !canReadPackage(this.#currentPackage(pack.id) ?? pack)
     )
       throw new Error('unavailable');
-    const existing = this.versions.get(pack.id);
+    // A fresh installed-package read is independent of the last market page.
+    // Do not accept or repopulate that page’s cache on this path.
+    const existing = portalMine ? undefined : this.versions.get(pack.id);
     const cachedAt = this.#versionCachedAt.get(pack.id);
     const fresh =
       cachedAt === undefined || Date.now() - cachedAt < versionCacheMaxAge;
@@ -2230,7 +2212,7 @@ export class DesktopCatalog {
           'Catalog changed during pagination',
           'AbortError',
         );
-    } else if (current === this.snapshot?.market) {
+    } else if (!portalMine && current === this.snapshot?.market) {
       this.#rememberVersion(pack.id, result);
       if (this.versionFailure?.packageId === pack.id)
         this.versionFailure = undefined;
@@ -2238,7 +2220,11 @@ export class DesktopCatalog {
     return result;
   }
 
-  async star(pack: SkillPackage, selected?: SkillPackage) {
+  async star(
+    pack: SkillPackage,
+    selected?: SkillPackage,
+    updateMine?: (patch: (item: SkillPackage) => SkillPackage) => void,
+  ) {
     const market = pack.market;
     if (
       !market ||
@@ -2261,7 +2247,12 @@ export class DesktopCatalog {
         item.id === pack.id && item.market
           ? { ...item, market: { ...item.market, ...result } }
           : item;
-      this.#patchPackages(this.snapshot, 'plugin', patch);
+      this.#patchPackages(
+        this.snapshot,
+        pack.kind === 'skill' ? 'skill' : 'plugin',
+        patch,
+      );
+      updateMine?.(patch);
       return true;
     });
     if (changed && this.#lastQuery) await this.refresh(selected);
