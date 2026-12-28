@@ -91,11 +91,13 @@ test('local packaged routes expose only unconfigured package metadata and fixed 
   }));
 test('only compresses verified static panel bytes for clients accepting gzip', async () =>
   fixture(async ({ root, createLocalSurfaceHandler }) => {
-    const handler = createLocalSurfaceHandler({
-      mode: 'connect',
-      auth: { requestRejection() {} },
-    });
+    let denied = false;
     const read = (encoding, url = '/auriga/local-panel.js') => {
+      // plugin.js builds a handler per request to keep the live identity fresh.
+      const handler = createLocalSurfaceHandler({
+        mode: 'connect',
+        auth: { requestRejection: () => (denied ? 403 : undefined) },
+      });
       const res = result();
       res.end = (body) => {
         res.body = body;
@@ -121,10 +123,14 @@ test('only compresses verified static panel bytes for clients accepting gzip', a
       const boot = read('gzip', '/auriga/bootstrap');
       assert.equal(boot.headers['content-encoding'], undefined);
       assert.equal(JSON.parse(boot.body).localPanel.integrity, integrity);
+      let compressed;
       for (const encoding of [
         'gzip, deflate, br',
         'GZip ; q=0.75',
         'br, gzip;q=1.0',
+        'gzip, identity;q=0',
+        'identity;q=0, *;q=0.5',
+        '*;q=0, gzip',
       ]) {
         const response = read(encoding);
         assert.equal(response.status, 200);
@@ -134,7 +140,16 @@ test('only compresses verified static panel bytes for clients accepting gzip', a
         assert.equal(response.headers['x-content-type-options'], 'nosniff');
         assert.ok(response.body.length < source.length);
         assert.deepEqual(gunzipSync(response.body), source);
+        compressed ??= response.body;
+        assert.equal(
+          response.body,
+          compressed,
+          'same verified bytes are reused',
+        );
       }
+      denied = true;
+      assert.equal(read('gzip').status, 403);
+      denied = false;
       for (const encoding of [
         undefined,
         'br',
@@ -145,6 +160,8 @@ test('only compresses verified static panel bytes for clients accepting gzip', a
         'gzip;q=oops',
         'gzip;q=0, gzip',
         'gzip;q=0.3, identity;q=1',
+        '*;q=0, identity',
+        'gzip;q=0, *;q=0.5',
       ]) {
         const response = read(encoding);
         assert.equal(response.headers['content-encoding'], undefined);
@@ -156,6 +173,32 @@ test('only compresses verified static panel bytes for clients accepting gzip', a
       assert.equal(bad.status, 503);
       assert.equal(bad.headers['content-encoding'], undefined);
       assert.equal(JSON.parse(bad.body).code, 'common.unavailable');
+    }
+  }));
+test('a browser ruling out all supported panel codings gets no script', async () =>
+  fixture(async ({ createLocalSurfaceHandler }) => {
+    const handler = createLocalSurfaceHandler({
+      mode: 'connect',
+      auth: { requestRejection() {} },
+    });
+    for (const accept of [
+      'gzip;q=0, identity;q=0',
+      'br, identity;q=0',
+      '*;q=0',
+    ]) {
+      const res = result();
+      handler(
+        {
+          method: 'GET',
+          url: '/auriga/local-panel.js',
+          headers: { 'accept-encoding': accept },
+        },
+        res,
+      );
+      assert.equal(res.status, 406);
+      assert.equal(res.body, '');
+      assert.equal(res.headers.vary, 'Accept-Encoding');
+      assert.equal(res.headers['cache-control'], 'no-store');
     }
   }));
 test('bootstrap reads one fresh connection snapshot per request', async () =>

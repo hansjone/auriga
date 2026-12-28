@@ -4,23 +4,31 @@ import { gzipSync } from 'node:zlib';
 import { PROTOCOL_VERSION } from './protocol.js';
 
 /**
- * Use gzip only on an explicit, unambiguous offer.
+ * Prefer an explicit gzip offer. A wildcard alone need not force compression.
  * @param {string | undefined} value
  */
-function acceptsPanelGzip(value) {
+function panelEncoding(value) {
   const weights = new Map();
   for (const part of (value ?? '').toLowerCase().split(',')) {
     const [name, ...params] = part.split(';').map((v) => v.trim());
-    if (name !== 'gzip' && name !== 'identity') continue;
+    if (name !== 'gzip' && name !== 'identity' && name !== '*') continue;
     const weight = params.length
       ? /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params.join(';'))?.[1]
       : '1';
-    if (!weight || weights.has(name)) return false;
-    weights.set(name, Number(weight));
+    weights.set(name, !weight || weights.has(name) ? 0 : Number(weight));
   }
-  const gzip = weights.get('gzip') ?? 0;
-  return gzip > 0 && gzip >= (weights.get('identity') ?? 0);
+  const wildcard = weights.get('*');
+  const identity = weights.get('identity');
+  const raw = identity === undefined ? wildcard !== 0 : identity > 0;
+  const gzip = weights.get('gzip') ?? (raw ? 0 : (wildcard ?? 0));
+  if (gzip > 0 && gzip >= (identity ?? 0)) return 'gzip';
+  return raw ? 'identity' : undefined;
 }
+
+// The plugin creates a handler per request. Retain at most one verified
+// static asset across handlers, never their identity or connection state.
+/** @type {{ integrity: string, data: Buffer } | undefined} */
+let compressed;
 
 /**
  * Local packaged UI only. It grants no Auriga identity, resource transport or session.
@@ -33,8 +41,6 @@ export function createLocalSurfaceHandler({
   runtime,
   memberResourcesAvailable = false,
 }) {
-  /** @type {{ integrity: string, data: Buffer } | undefined} */
-  let compressed;
   /** @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res */
   return function handle(req, res) {
     const rejection = auth.requestRejection(req);
@@ -68,19 +74,28 @@ export function createLocalSurfaceHandler({
       if (path === '/auriga/local-panel.js') {
         // Recheck the installed bytes above on every read. Only the static
         // module is encoded, never the per-request bootstrap or errors.
+        const encoding = panelEncoding(req.headers?.['accept-encoding']);
+        const headers = {
+          'cache-control': 'no-store',
+          vary: 'Accept-Encoding',
+        };
+        if (!encoding) {
+          res.writeHead(406, headers);
+          res.end();
+          return;
+        }
         /** @type {Buffer} */
         let body = source;
-        if (acceptsPanelGzip(req.headers?.['accept-encoding'])) {
+        if (encoding === 'gzip') {
           if (compressed?.integrity !== integrity)
             compressed = { integrity, data: gzipSync(source) };
           body = compressed.data;
         }
         res.writeHead(200, {
+          ...headers,
           'content-type': 'text/javascript; charset=utf-8',
-          'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
-          vary: 'Accept-Encoding',
-          ...(body !== source && { 'content-encoding': 'gzip' }),
+          ...(encoding === 'gzip' && { 'content-encoding': encoding }),
         });
         res.end(body);
         return;

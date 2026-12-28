@@ -979,6 +979,85 @@ it.each(['skill', 'plugin'] as const)(
   },
 );
 
+async function delayedPrivateMine() {
+  const f = fixture('skill', { identity: desktopOwner });
+  const path = 'catalog/packages/' + f.pack.id + '/versions/' + f.version.id;
+  let release!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const inventory = {
+    localInventory: availableInventory,
+    localResources: [
+      {
+        id: 'skill:note',
+        name: 'note',
+        kind: 'skill',
+        state: 'installed',
+        provider: 'private',
+      },
+    ],
+  };
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === path) return delayed;
+    if (url === 'catalog/private-skills')
+      return json({ revision: 'one', source: '本机草稿' });
+    if (url === 'catalog/local-inventory') return json(inventory);
+    if (url === 'catalog/installations')
+      return json({
+        identity: desktopOwner,
+        items: [{ ...f.row, state: 'applied' }],
+        sharedAvailable: true,
+        ...inventory,
+      });
+    return f.fetch(url, init);
+  });
+  const w = await openPortalMine('skill', fetch);
+  await vi.waitFor(() =>
+    expect(fetch.mock.calls.some(([url]) => url === path)).toBe(true),
+  );
+  expect(w.findAll('.resource-card')).toHaveLength(2);
+  return { w, release, version: f.version };
+}
+
+it('settles local-only portal Mine search without waiting for unrelated shared titles', async () => {
+  const { w, release } = await delayedPrivateMine();
+  await w.get('[data-menu="status"] > button').trigger('click');
+  await w
+    .findAll('[role="option"]')
+    .find((x) => x.text() === '本地自建')!
+    .trigger('click');
+  expect(w.findAll('.resource-card')).toHaveLength(1);
+  await w.get('input[type="search"]').setValue('未找到的名字');
+  expect(w.get('.market-count').text()).toBe('共 0 个资源');
+  expect(w.text()).toContain('没有符合条件的资源');
+  release(json({}, 503));
+  await flushPromises();
+});
+
+it.each(['success', 'unavailable'] as const)(
+  'preserves a private editor while a portal Mine search settles with %s',
+  async (outcome) => {
+    const { w, release, version } = await delayedPrivateMine();
+    await click(w, '编辑');
+    const selector = '.resource-private-editor textarea';
+    const draft = w.get(selector);
+    draft.element.focus();
+    await draft.setValue('临时编辑草稿');
+    draft.element.setSelectionRange(2, 4);
+    release(outcome === 'success' ? json(version) : json({}, 503));
+    await flushPromises();
+    expect(w.get(selector).element).toBe(draft.element);
+    expect(w.element.shadowRoot!.activeElement).toBe(draft.element);
+    expect(draft.element.value).toBe('临时编辑草稿');
+    expect([draft.element.selectionStart, draft.element.selectionEnd]).toEqual([
+      2, 4,
+    ]);
+    await click(w, '取消');
+    expect(w.find(selector).exists()).toBe(false);
+  },
+);
+
 it('settles a portal Mine search after an unavailable installed version', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   f.row.state = 'applied';
