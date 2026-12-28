@@ -1357,6 +1357,50 @@ it.each([
   },
 );
 
+it('does not read a disposed portal Mine detail after inventory settles', async () => {
+  const f = fixture('skill', { identity: desktopOwner });
+  f.row.state = 'applied';
+  const path = 'catalog/packages/' + f.pack.id;
+  let waiting = false;
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (waiting && url === 'catalog/installations') await gate;
+    if (url === path) return json(f.pack);
+    // Opening an empty market must not request the installed version.
+    if (url.startsWith('catalog/packages?'))
+      return json({ items: [], total: 0 });
+    return f.fetch(url, init);
+  });
+  const w = await openPortalMine('skill', fetch);
+  await click(w, '详情');
+  await vi.waitFor(() =>
+    expect(w.find('.resource-detail-back').exists()).toBe(true),
+  );
+  const reads = () =>
+    fetch.mock.calls.filter(
+      ([u]) =>
+        u === path || u.split('?')[0] === path + '/versions/' + f.version.id,
+    ).length;
+  expect(reads()).toBe(2);
+  waiting = true;
+  const start = fetch.mock.calls.length;
+  await click(w, '刷新');
+  await vi.waitFor(() =>
+    expect(
+      fetch.mock.calls
+        .slice(start)
+        .some(([u]) => u === 'catalog/installations'),
+    ).toBe(true),
+  );
+  w.element.showTab('market');
+  resume();
+  await flushPromises();
+  expect(reads()).toBe(2);
+});
+
 it('retires the old portal Mine detail after a denied refresh, even after liking', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   f.row.state = 'applied';

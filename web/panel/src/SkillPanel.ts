@@ -4603,6 +4603,7 @@ export class SkillPanel {
     if (
       !fetch ||
       this.#paused ||
+      this.#controller?.signal.aborted ||
       (this.#portal && (this.desktop?.mutating || (this.#busy && !force))) ||
       this.#mineVersionRead?.signal.aborted === false
     )
