@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -12,23 +14,32 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
   DEFAULT_POSTGRES_HOST,
+  DEFAULT_POSTGRES_PORT,
   DEFAULT_POSTGRES_USER,
   LOCAL_FALLBACK_DB,
   MAINTENANCE_DB,
   buildLightweightPostgresConfig,
+  buildRedactedPostgresUrl,
   clearStalePostmasterPid,
+  ensureUserDatabase,
   ensureWindowsElevatedDataDirAccess,
   findAvailablePort,
+  hasLegacyTrustAuth,
+  pgQueryWithMeta,
   pgSimpleQuery,
   pluginSchemaName,
   postgresEnvForUser,
+  postgresPasswordPath,
   readPostgresState,
   resolvePostgresRuntime,
+  restrictWindowsFileToCurrentUser,
+  rotatePostgresLogIfNeeded,
   startPostgresRuntime,
   userDatabaseName,
+  writePostgresState,
 } from '../runtime/postgres-runtime.mjs';
 import { trimPostgresDirectory } from '../scripts/postgres-runtime.mjs';
-import { launchEnv } from '../runtime/core.mjs';
+import { launchEnv, postgresCommand } from '../runtime/core.mjs';
 
 function makeFakePgRoot(baseDir, { withPgvector = true } = {}) {
   const root = path.join(baseDir, 'runtime', 'postgres');
@@ -72,10 +83,12 @@ test('pluginSchemaName normalizes scoped and reserved plugin identifiers', () =>
   assert.ok(pluginSchemaName('123-tool').startsWith('p_'));
 });
 
-test('buildLightweightPostgresConfig keeps footprint compact', () => {
-  const conf = buildLightweightPostgresConfig({ port: 15435 });
+test('buildLightweightPostgresConfig keeps footprint compact and uses port 65432', () => {
+  assert.equal(DEFAULT_POSTGRES_PORT, 65432);
+  const conf = buildLightweightPostgresConfig({ port: 65432 });
   assert.match(conf, /listen_addresses = '127\.0\.0\.1'/);
-  assert.match(conf, /port = 15435/);
+  assert.match(conf, /port = 65432/);
+  assert.match(conf, /password_encryption = 'scram-sha-256'/);
   assert.match(conf, /shared_buffers = 32MB/);
   assert.match(conf, /max_connections = 30/);
 });
@@ -217,14 +230,24 @@ test('startPostgresRuntime manages initdb, user DB, pgvector, plugin schema, and
     const envVars = handle.envFor('emp-0042');
     assert.equal(envVars.PGUSER, DEFAULT_POSTGRES_USER);
     assert.equal(envVars.PGDATABASE, 'u_emp0042');
+    assert.ok(handle.info.password && handle.info.password.length >= 32);
+    assert.equal(envVars.PGPASSWORD, handle.info.password);
     assert.equal(
       envVars.AURIGA_PG_URL,
-      `postgresql://postgres@127.0.0.1:${handle.info.port}/u_emp0042`,
+      `postgresql://postgres:${handle.info.password}@127.0.0.1:${handle.info.port}/u_emp0042`,
     );
+    assert.equal(existsSync(postgresPasswordPath(dataHome)), true);
+    const initCall = calls.find((c) => c.cmd.startsWith('initdb'));
+    assert.ok(initCall);
+    assert.ok(initCall.args.includes('--auth=scram-sha-256'));
+    const pwFlag = initCall.args.find((a) => a.startsWith('--pwfile='));
+    assert.ok(pwFlag);
+    assert.equal(existsSync(pwFlag.slice('--pwfile='.length)), false);
 
-    // Ensure state file is written
+    // Ensure state file is written with password
     const saved = readPostgresState(dataHome);
     assert.equal(saved.port, handle.info.port);
+    assert.equal(saved.password, handle.info.password);
 
     // Ensure plugin schema creation & listing work
     await handle.ensurePluginSchema('emp-0042', 'dsh-memwiki');
@@ -328,6 +351,7 @@ test('real bundled PostgreSQL starts cleanly even under elevated Windows runner'
       host: handle.info.host,
       port: handle.info.port,
       user: handle.info.user,
+      password: handle.info.password,
       database: 'u_cielevated',
       sql: 'SELECT current_database();',
     });
@@ -438,5 +462,608 @@ test('pgSimpleQuery handles startup FATAL disconnect, malformed frames, and clea
     assert.deepEqual(rows, [['ok-val']]);
   } finally {
     await new Promise((r) => authServer.close(r));
+  }
+});
+
+test('pgQueryWithMeta completes SCRAM-SHA-256 handshake and parses RowDescription column names', async () => {
+  const testPass = randomBytes(16).toString('hex');
+  const salt = randomBytes(16);
+  const iterations = 4096;
+  const salted = pbkdf2Sync(
+    Buffer.from(testPass),
+    salt,
+    iterations,
+    32,
+    'sha256',
+  );
+  const clientKey = createHmac('sha256', salted).update('Client Key').digest();
+  const storedKey = createHash('sha256').update(clientKey).digest();
+  const serverKey = createHmac('sha256', salted).update('Server Key').digest();
+
+  const scramServer = createServer((socket) => {
+    let stage = 0;
+    let clientFirstBare = '';
+    let serverFirst = '';
+    socket.on('data', (chunk) => {
+      if (stage === 0) {
+        stage = 1;
+        const payload = Buffer.concat([
+          Buffer.from([0, 0, 0, 10]),
+          Buffer.from('SCRAM-SHA-256\0\0'),
+        ]);
+        socket.write(pgFrame('R', payload));
+      } else if (stage === 1 && chunk[0] === 0x70) {
+        stage = 2;
+        const body = chunk.subarray(5);
+        const nul = body.indexOf(0);
+        const msgLen = body.readInt32BE(nul + 1);
+        const clientFirst = body
+          .subarray(nul + 5, nul + 5 + msgLen)
+          .toString('utf8');
+        clientFirstBare = clientFirst.replace(/^n,,/, '');
+        const cNonce = clientFirstBare.split('r=')[1];
+        serverFirst = `r=${cNonce}srv999,s=${salt.toString('base64')},i=${iterations}`;
+        const payload = Buffer.concat([
+          Buffer.from([0, 0, 0, 11]),
+          Buffer.from(serverFirst, 'utf8'),
+        ]);
+        socket.write(pgFrame('R', payload));
+      } else if (stage === 2 && chunk[0] === 0x70) {
+        stage = 3;
+        const clientFinal = chunk.subarray(5).toString('utf8');
+        const withoutProof = clientFinal.split(',p=')[0];
+        const proofB64 = clientFinal.split(',p=')[1];
+        const authMessage = `${clientFirstBare},${serverFirst},${withoutProof}`;
+        const expectedClientSig = createHmac('sha256', storedKey)
+          .update(authMessage)
+          .digest();
+        const proof = Buffer.from(proofB64, 'base64');
+        const recoveredClientKey = Buffer.alloc(proof.length);
+        for (let i = 0; i < proof.length; i += 1) {
+          recoveredClientKey[i] = proof[i] ^ expectedClientSig[i];
+        }
+        assert.deepEqual(
+          createHash('sha256').update(recoveredClientKey).digest(),
+          storedKey,
+        );
+        const serverSig = createHmac('sha256', serverKey)
+          .update(authMessage)
+          .digest()
+          .toString('base64');
+        const saslFinal = Buffer.concat([
+          Buffer.from([0, 0, 0, 12]),
+          Buffer.from(`v=${serverSig}`, 'utf8'),
+        ]);
+        const authOk = Buffer.from([0, 0, 0, 0]);
+        socket.write(
+          Buffer.concat([
+            pgFrame('R', saslFinal),
+            pgFrame('R', authOk),
+            pgFrame('Z', Buffer.from('I')),
+          ]),
+        );
+      } else if (stage === 3 && chunk[0] === 0x51) {
+        const colName = Buffer.from('db_name\0');
+        const meta = Buffer.alloc(18);
+        const rowDesc = Buffer.concat([Buffer.from([0, 1]), colName, meta]);
+        const val = Buffer.from('u_local');
+        const rowData = Buffer.alloc(2 + 4 + val.length);
+        rowData.writeInt16BE(1, 0);
+        rowData.writeInt32BE(val.length, 2);
+        val.copy(rowData, 6);
+        socket.write(
+          Buffer.concat([
+            pgFrame('T', rowDesc),
+            pgFrame('D', rowData),
+            pgFrame('Z', Buffer.from('I')),
+          ]),
+        );
+      }
+    });
+  });
+
+  await new Promise((r) => scramServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    const res = await pgQueryWithMeta({
+      port: scramServer.address().port,
+      password: testPass,
+      database: 'u_local',
+      sql: 'SELECT current_database() AS db_name;',
+      timeoutMs: 3000,
+    });
+    assert.deepEqual(res, {
+      columns: ['db_name'],
+      rows: [['u_local']],
+    });
+  } finally {
+    await new Promise((r) => scramServer.close(r));
+  }
+});
+
+test('startPostgresRuntime migrates legacy trust pg_hba.conf to scram-sha-256 in place', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-migrate-'));
+  const dataHome = path.join(dir, 'home');
+  const dataDir = path.join(dataHome, 'auriga', 'pgdata');
+  makeFakePgRoot(dir, { withPgvector: false });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+  writeFileSync(
+    path.join(dataDir, 'pg_hba.conf'),
+    '# legacy config\nhost all all 127.0.0.1/32 trust # inline comment\n',
+  );
+  const sqlCalls = [];
+  const fakeExec = async (cmd, args) => {
+    const base = path.basename(cmd).replace(/\.exe$/i, '');
+    if (base === 'pg_ctl' && args.includes('start')) {
+      writeFileSync(path.join(dataDir, 'postmaster.pid'), `${process.pid}\n`);
+    } else if (base === 'psql') {
+      const sql = args[args.indexOf('-c') + 1];
+      sqlCalls.push(sql);
+      if (sql.includes('pg_database')) return { stdout: '1\n', stderr: '' };
+    }
+    return { stdout: '', stderr: '' };
+  };
+  try {
+    assert.equal(hasLegacyTrustAuth(dataDir), true);
+    const handle = await startPostgresRuntime({
+      installDir: dir,
+      dataHome,
+      env: {},
+      exec: fakeExec,
+      checkElevated: () => false,
+    });
+    assert.ok(handle);
+    assert.equal(hasLegacyTrustAuth(dataDir), false);
+    const updatedHba = readFileSync(path.join(dataDir, 'pg_hba.conf'), 'utf8');
+    assert.match(updatedHba, /127\.0\.0\.1\/32 scram-sha-256 # inline comment/);
+    assert.ok(
+      sqlCalls.some((s) => s.startsWith('ALTER USER "postgres" WITH PASSWORD')),
+    );
+    assert.ok(sqlCalls.includes('SELECT pg_reload_conf();'));
+    assert.ok(sqlCalls.includes('SELECT 1;'));
+    await handle.stop();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ensureUserDatabase ignores concurrent duplicate database (42P04) error', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-dup-'));
+  makeFakePgRoot(dir, { withPgvector: false });
+  const runtime = resolvePostgresRuntime(dir, { env: {} });
+  try {
+    const res = await ensureUserDatabase(
+      runtime,
+      { host: '127.0.0.1', port: 65432, user: 'postgres', password: 'pw' },
+      'race-user',
+      {
+        exec: async (_cmd, args) => {
+          const sql = args[args.indexOf('-c') + 1];
+          if (sql.includes('pg_database')) return { stdout: '\n', stderr: '' };
+          const err = new Error('database "u_raceuser" already exists');
+          err.pgCode = '42P04';
+          throw err;
+        },
+      },
+    );
+    assert.deepEqual(res, { database: 'u_raceuser', created: false });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('buildRedactedPostgresUrl masks credentials while keeping host, port, and database', () => {
+  assert.equal(
+    buildRedactedPostgresUrl(
+      { host: '127.0.0.1', port: 65432, user: 'postgres', password: 'secret' },
+      '009527',
+    ),
+    'postgresql://postgres:***@127.0.0.1:65432/u_009527',
+  );
+  assert.equal(
+    buildRedactedPostgresUrl(
+      { host: '127.0.0.1', port: 65432, user: 'postgres', password: '' },
+      '009527',
+    ),
+    'postgresql://postgres@127.0.0.1:65432/u_009527',
+  );
+});
+
+test('restrictWindowsFileToCurrentUser tightens NTFS ACL to current user SID and SYSTEM', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-sec-'));
+  const secretFile = path.join(dir, 'pg.secret');
+  writeFileSync(secretFile, 'abc\n');
+  const calls = [];
+  try {
+    const ok = restrictWindowsFileToCurrentUser(secretFile, {
+      platform: 'win32',
+      execSync: (cmd, args) => {
+        calls.push({ cmd, args });
+        if (cmd === 'whoami') {
+          return '"HOST\\Dev","S-1-5-21-1-2-3-1001"\r\n';
+        }
+        return '';
+      },
+    });
+    assert.equal(ok, true);
+    assert.equal(calls[1].cmd, 'icacls');
+    assert.deepEqual(calls[1].args, [
+      secretFile,
+      '/inheritance:r',
+      '/grant:r',
+      '*S-1-5-21-1-2-3-1001:F',
+      '*S-1-5-18:F',
+      '/Q',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('rotatePostgresLogIfNeeded rotates oversized log to .1 backup', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-rot-'));
+  const logFile = path.join(dir, 'auriga-pg.log');
+  try {
+    writeFileSync(logFile, 'x'.repeat(200));
+    assert.equal(rotatePostgresLogIfNeeded(logFile, 1024), false);
+    assert.equal(rotatePostgresLogIfNeeded(logFile, 100), true);
+    assert.equal(existsSync(logFile), false);
+    assert.equal(existsSync(`${logFile}.1`), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('pgQueryWithMeta preserves first server error and enforces maxResponseBytes', async () => {
+  const oversizedServer = createServer((socket) => {
+    socket.once('data', () => {
+      const authOk = Buffer.from([0, 0, 0, 0]);
+      socket.write(
+        Buffer.concat([pgFrame('R', authOk), pgFrame('Z', Buffer.from('I'))]),
+      );
+      socket.once('data', () => {
+        const big = Buffer.alloc(4096, 0x41);
+        const rowData = Buffer.alloc(2 + 4 + big.length);
+        rowData.writeInt16BE(1, 0);
+        rowData.writeInt32BE(big.length, 2);
+        big.copy(rowData, 6);
+        socket.write(
+          Buffer.concat([
+            pgFrame('D', rowData),
+            pgFrame('Z', Buffer.from('I')),
+          ]),
+        );
+      });
+    });
+  });
+  await new Promise((r) => oversizedServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    await assert.rejects(
+      pgQueryWithMeta({
+        port: oversizedServer.address().port,
+        database: 'u_local',
+        sql: 'SELECT 1;',
+        maxResponseBytes: 512,
+        timeoutMs: 3000,
+      }),
+      /exceeded limit/,
+    );
+  } finally {
+    await new Promise((r) => oversizedServer.close(r));
+  }
+});
+
+test('pgQueryWithMeta rejects skipped SCRAM final verification, bad nonce/iterations, and trust under requireScram', async () => {
+  // 1. Server starts SASL (10) then skips SASLFinal (12) and sends AuthOk (0) + ReadyForQuery ('Z')
+  const skipFinalServer = createServer((socket) => {
+    let stage = 0;
+    socket.on('data', () => {
+      if (stage === 0) {
+        stage = 1;
+        socket.write(
+          pgFrame(
+            'R',
+            Buffer.concat([
+              Buffer.from([0, 0, 0, 10]),
+              Buffer.from('SCRAM-SHA-256\0\0'),
+            ]),
+          ),
+        );
+      } else if (stage === 1) {
+        stage = 2;
+        socket.write(
+          Buffer.concat([
+            pgFrame('R', Buffer.from([0, 0, 0, 0])),
+            pgFrame('Z', Buffer.from('I')),
+          ]),
+        );
+      }
+    });
+  });
+  await new Promise((r) => skipFinalServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    await assert.rejects(
+      pgQueryWithMeta({
+        port: skipFinalServer.address().port,
+        password: 'pw',
+        database: 'u_local',
+        sql: 'SELECT 1;',
+        timeoutMs: 3000,
+      }),
+      /skipped SCRAM-SHA-256 final verification/,
+    );
+  } finally {
+    await new Promise((r) => skipFinalServer.close(r));
+  }
+
+  // 2. Server returns trust AuthOk (0) when requireScram=true
+  const trustServer = createServer((socket) => {
+    socket.once('data', () => {
+      socket.write(
+        Buffer.concat([
+          pgFrame('R', Buffer.from([0, 0, 0, 0])),
+          pgFrame('Z', Buffer.from('I')),
+        ]),
+      );
+    });
+  });
+  await new Promise((r) => trustServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    await assert.rejects(
+      pgQueryWithMeta({
+        port: trustServer.address().port,
+        password: 'pw',
+        requireScram: true,
+        database: 'u_local',
+        sql: 'SELECT 1;',
+        timeoutMs: 3000,
+      }),
+      /did not enforce SCRAM-SHA-256/,
+    );
+  } finally {
+    await new Promise((r) => trustServer.close(r));
+  }
+
+  // 3. Server sends excessive iterations (DoS guard) in SASLContinue (11)
+  const highIterServer = createServer((socket) => {
+    let stage = 0;
+    socket.on('data', (chunk) => {
+      if (stage === 0) {
+        stage = 1;
+        socket.write(
+          pgFrame(
+            'R',
+            Buffer.concat([
+              Buffer.from([0, 0, 0, 10]),
+              Buffer.from('SCRAM-SHA-256\0\0'),
+            ]),
+          ),
+        );
+      } else if (stage === 1 && chunk[0] === 0x70) {
+        stage = 2;
+        const body = chunk.subarray(5);
+        const nul = body.indexOf(0);
+        const msgLen = body.readInt32BE(nul + 1);
+        const clientFirst = body
+          .subarray(nul + 5, nul + 5 + msgLen)
+          .toString('utf8');
+        const cNonce = clientFirst.split('r=')[1];
+        const serverFirst = `r=${cNonce}extra,s=MTIzNA==,i=9999999`;
+        socket.write(
+          pgFrame(
+            'R',
+            Buffer.concat([
+              Buffer.from([0, 0, 0, 11]),
+              Buffer.from(serverFirst, 'utf8'),
+            ]),
+          ),
+        );
+      }
+    });
+  });
+  await new Promise((r) => highIterServer.listen(0, DEFAULT_POSTGRES_HOST, r));
+  try {
+    await assert.rejects(
+      pgQueryWithMeta({
+        port: highIterServer.address().port,
+        password: 'pw',
+        database: 'u_local',
+        sql: 'SELECT 1;',
+        timeoutMs: 3000,
+      }),
+      /Invalid PostgreSQL SCRAM-SHA-256 server challenge/,
+    );
+  } finally {
+    await new Promise((r) => highIterServer.close(r));
+  }
+});
+
+test('startPostgresRuntime hardens reused legacy trust instance and fails closed when hardening fails', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-reuse-harden-'));
+  const dataHome = path.join(dir, 'home');
+  const dataDir = path.join(dataHome, 'auriga', 'pgdata');
+  makeFakePgRoot(dir, { withPgvector: false });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+  writeFileSync(
+    path.join(dataDir, 'pg_hba.conf'),
+    'host all all 127.0.0.1/32 trust\n',
+  );
+  writeFileSync(path.join(dataDir, 'postmaster.pid'), `${process.pid}\n`);
+  writePostgresState(
+    dataHome,
+    {
+      schemaVersion: 1,
+      host: '127.0.0.1',
+      port: 65432,
+      user: 'postgres',
+      pid: process.pid,
+      binDir: path.join(dir, 'runtime', 'postgres', 'bin'),
+      dataDir,
+    },
+    { secureFile: () => false },
+  );
+
+  let stopCalled = false;
+  const failingExec = async (cmd, args) => {
+    const base = path.basename(cmd).replace(/\.exe$/i, '');
+    if (base === 'pg_ctl' && args.includes('stop')) {
+      stopCalled = true;
+      return { stdout: '', stderr: '' };
+    }
+    if (base === 'psql') {
+      const sql = args[args.indexOf('-c') + 1];
+      if (sql.startsWith('ALTER USER')) throw new Error('alter failed');
+    }
+    return { stdout: '', stderr: '' };
+  };
+
+  try {
+    await assert.rejects(
+      startPostgresRuntime({
+        installDir: dir,
+        dataHome,
+        env: {},
+        exec: failingExec,
+        checkElevated: () => false,
+      }),
+      /升级运行中旧版免密实例为 scram-sha-256 失败/,
+    );
+    assert.equal(stopCalled, true);
+
+    // Now succeed on reuse and verify pg.json gets updated with password
+    writePostgresState(
+      dataHome,
+      {
+        schemaVersion: 1,
+        host: '127.0.0.1',
+        port: 65432,
+        user: 'postgres',
+        pid: process.pid,
+        binDir: path.join(dir, 'runtime', 'postgres', 'bin'),
+        dataDir,
+      },
+      { secureFile: () => false },
+    );
+    const okExec = async (cmd, args) => {
+      const base = path.basename(cmd).replace(/\.exe$/i, '');
+      if (base === 'psql') {
+        const sql = args[args.indexOf('-c') + 1];
+        if (sql.includes('pg_database')) return { stdout: '1\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const handle = await startPostgresRuntime({
+      installDir: dir,
+      dataHome,
+      env: {},
+      exec: okExec,
+      checkElevated: () => false,
+    });
+    assert.ok(handle);
+    assert.equal(hasLegacyTrustAuth(dataDir), false);
+    const saved = readPostgresState(dataHome);
+    assert.ok(saved?.password && saved.password.length >= 32);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stop waits for in-flight healing and prevents orphan postgres instances', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-heal-race-'));
+  const dataHome = path.join(dir, 'home');
+  const dataDir = path.join(dataHome, 'auriga', 'pgdata');
+  makeFakePgRoot(dir, { withPgvector: false });
+
+  let startCount = 0;
+  let stopCount = 0;
+  let releaseSecondStart;
+  const secondStartEntered = new Promise((r) => {
+    releaseSecondStart = r;
+  });
+  let unblockSecondStart;
+  const secondStartGate = new Promise((r) => {
+    unblockSecondStart = r;
+  });
+
+  const fakeExec = async (cmd, args) => {
+    const base = path.basename(cmd).replace(/\.exe$/i, '');
+    if (base === 'initdb') {
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+      return { stdout: '', stderr: '' };
+    }
+    if (base === 'pg_ctl' && args.includes('start')) {
+      startCount += 1;
+      if (startCount === 2) {
+        releaseSecondStart();
+        await secondStartGate;
+      }
+      writeFileSync(path.join(dataDir, 'postmaster.pid'), `${process.pid}\n`);
+      return { stdout: '', stderr: '' };
+    }
+    if (base === 'pg_ctl' && args.includes('stop')) {
+      stopCount += 1;
+      const pidFile = path.join(dataDir, 'postmaster.pid');
+      if (existsSync(pidFile)) rmSync(pidFile);
+      return { stdout: '', stderr: '' };
+    }
+    if (base === 'psql') {
+      const sql = args[args.indexOf('-c') + 1];
+      if (sql.includes('pg_database')) return { stdout: '1\n', stderr: '' };
+    }
+    return { stdout: '', stderr: '' };
+  };
+
+  try {
+    const handle = await startPostgresRuntime({
+      installDir: dir,
+      dataHome,
+      env: {},
+      exec: fakeExec,
+      checkElevated: () => false,
+    });
+    // Simulate unexpected PG crash (both in-memory handle and on-disk pg.json have dead PID)
+    handle.info.pid = 99999999;
+    writePostgresState(
+      dataHome,
+      { ...handle.info, pid: 99999999 },
+      { secureFile: () => false },
+    );
+    const healPromise = handle.ensureRunning();
+    await secondStartEntered;
+
+    // Concurrent stop while healing is still starting pg_ctl
+    const stopPromise = handle.stop();
+    unblockSecondStart();
+    await Promise.all([healPromise, stopPromise]);
+
+    assert.ok(stopCount >= 1);
+    assert.equal(existsSync(path.join(dataDir, 'postmaster.pid')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('postgresCommand status respects env.PGDATABASE when --user is omitted and ignores postgres', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'auriga-pg-cmd-'));
+  const dataHome = path.join(root, 'data');
+  const verDir = path.join(root, 'versions', 'v1');
+  makeFakePgRoot(verDir, { withPgvector: false });
+  writeFileSync(
+    path.join(root, 'install.json'),
+    JSON.stringify({ current: 'v1', dataHome }),
+  );
+  try {
+    const fromEnv = await postgresCommand(root, 'status', {
+      env: { PGDATABASE: 'u_009527' },
+    });
+    assert.equal(fromEnv.database, 'u_009527');
+    const ignoredDefault = await postgresCommand(root, 'status', {
+      env: { PGDATABASE: 'postgres' },
+    });
+    assert.equal(ignoredDefault.database, LOCAL_FALLBACK_DB);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

@@ -8,7 +8,13 @@
  *   - Superuser (`postgres`) direct access over 127.0.0.1 for simplicity
  */
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import {
+  createHash,
+  createHmac,
+  pbkdf2Sync,
+  randomBytes,
+  timingSafeEqual,
+} from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -27,7 +33,7 @@ const execFileAsync = promisify(execFile);
 
 export const POSTGRES_RUNTIME_DIR = 'runtime/postgres';
 export const DEFAULT_POSTGRES_HOST = '127.0.0.1';
-export const DEFAULT_POSTGRES_PORT = 15435;
+export const DEFAULT_POSTGRES_PORT = 65432;
 export const DEFAULT_POSTGRES_USER = 'postgres';
 export const LOCAL_FALLBACK_DB = 'u_local';
 export const MAINTENANCE_DB = 'u_maintenance';
@@ -101,6 +107,21 @@ export function buildPostgresUrl({
 } = {}) {
   const auth = password
     ? `${encodeURIComponent(user)}:${encodeURIComponent(password)}`
+    : encodeURIComponent(user);
+  return `postgresql://${auth}@${host}:${port}/${encodeURIComponent(database)}`;
+}
+
+/**
+ * Return a redacted PostgreSQL URL safe for status output, logs, and AI context.
+ */
+export function buildRedactedPostgresUrl(info, userId) {
+  if (!info || !info.port) return null;
+  const host = info.host || DEFAULT_POSTGRES_HOST;
+  const port = Number(info.port);
+  const user = info.user || DEFAULT_POSTGRES_USER;
+  const database = userDatabaseName(userId);
+  const auth = info.password
+    ? `${encodeURIComponent(user)}:***`
     : encodeURIComponent(user);
   return `postgresql://${auth}@${host}:${port}/${encodeURIComponent(database)}`;
 }
@@ -180,8 +201,55 @@ export function postgresStatePath(dataHome) {
   return path.join(dataHome, 'auriga', 'pg.json');
 }
 
+export function postgresPasswordPath(dataHome) {
+  return path.join(dataHome, 'auriga', 'pg.secret');
+}
+
 export function postgresDataDir(dataHome) {
   return path.join(dataHome, 'auriga', 'pgdata');
+}
+
+function writePrivateFileAtomic(
+  targetPath,
+  content,
+  { secureFile = restrictWindowsFileToCurrentUser } = {},
+) {
+  mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 });
+  const temp = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  // Create empty temp file and tighten Windows ACL before writing secrets to avoid TOCTOU exposure.
+  writeFileSync(temp, '', { mode: 0o600 });
+  const secured = secureFile?.(temp);
+  writeFileSync(temp, content, { mode: 0o600 });
+  renameSync(temp, targetPath);
+  return secured;
+}
+
+/**
+ * Read or generate a high-entropy password persisted with owner-only permissions
+ * so local untrusted processes cannot connect to the embedded PG without credentials.
+ */
+export function ensurePostgresPassword(
+  dataHome,
+  dataDir,
+  { secureFile = restrictWindowsFileToCurrentUser } = {},
+) {
+  const secretFile = dataHome
+    ? postgresPasswordPath(dataHome)
+    : path.join(path.dirname(dataDir), 'pg.secret');
+  if (existsSync(secretFile)) {
+    try {
+      const existing = readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 16) {
+        secureFile?.(secretFile);
+        return existing;
+      }
+    } catch {
+      // Fall through to regenerate.
+    }
+  }
+  const password = randomBytes(32).toString('hex');
+  writePrivateFileAtomic(secretFile, password + '\n', { secureFile });
+  return password;
 }
 
 export function readPostgresState(dataHome) {
@@ -202,12 +270,15 @@ export function readPostgresState(dataHome) {
   return null;
 }
 
-export function writePostgresState(dataHome, state) {
+export function writePostgresState(
+  dataHome,
+  state,
+  { secureFile = restrictWindowsFileToCurrentUser } = {},
+) {
   const file = postgresStatePath(dataHome);
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 });
-  renameSync(temp, file);
+  writePrivateFileAtomic(file, JSON.stringify(state, null, 2) + '\n', {
+    secureFile,
+  });
 }
 
 export function removePostgresState(dataHome) {
@@ -258,7 +329,71 @@ export function clearStalePostmasterPid(
 export function isWindowsElevated(platform = process.platform) {
   if (platform !== 'win32') return false;
   try {
-    execFileSync('fltmc', [], { stdio: 'ignore', windowsHide: true });
+    execFileSync('fltmc', [], {
+      stdio: 'ignore',
+      windowsHide: true,
+      timeout: 5_000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let cachedWindowsUserSid = undefined;
+
+function resolveWindowsUserSid(execSync = execFileSync) {
+  if (execSync === execFileSync && cachedWindowsUserSid !== undefined) {
+    return cachedWindowsUserSid;
+  }
+  try {
+    const out = String(
+      execSync('whoami', ['/user', '/fo', 'csv', '/nh'], {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 5_000,
+      }) ?? '',
+    ).trim();
+    const sidMatch = out.match(/S-1-[0-9-]+/);
+    const sid = sidMatch ? sidMatch[0] : null;
+    if (execSync === execFileSync) cachedWindowsUserSid = sid;
+    return sid;
+  } catch {
+    if (execSync === execFileSync) cachedWindowsUserSid = null;
+    return null;
+  }
+}
+
+/**
+ * On Windows, POSIX 0600 file modes do not restrict NTFS ACLs. Tighten secret
+ * files (`pg.secret`, `pg.json`, temporary `pwfile`) to only the current user
+ * SID + SYSTEM so other local accounts cannot read credentials and restricted
+ * `initdb.exe` processes under elevated sessions retain explicit read access.
+ */
+export function restrictWindowsFileToCurrentUser(
+  filePath,
+  { platform = process.platform, execSync = execFileSync } = {},
+) {
+  if (platform !== 'win32' || !existsSync(filePath)) return false;
+  const sid = resolveWindowsUserSid(execSync);
+  if (!sid) return false;
+  try {
+    execSync(
+      'icacls',
+      [
+        filePath,
+        '/inheritance:r',
+        '/grant:r',
+        `*${sid}:F`,
+        '*S-1-5-18:F',
+        '/Q',
+      ],
+      {
+        stdio: 'ignore',
+        windowsHide: true,
+        timeout: 10_000,
+      },
+    );
     return true;
   } catch {
     return false;
@@ -280,21 +415,35 @@ export function ensureWindowsElevatedDataDirAccess(
   if (platform !== 'win32') return false;
   try {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-    const out = String(
-      execSync('whoami', ['/user', '/fo', 'csv', '/nh'], {
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 5_000,
-      }) ?? '',
-    ).trim();
-    const sidMatch = out.match(/S-1-[0-9-]+/);
-    if (!sidMatch) return false;
-    const sid = sidMatch[0];
+    const sid = resolveWindowsUserSid(execSync);
+    if (!sid) return false;
     execSync('icacls', [dataDir, '/grant', `*${sid}:(OI)(CI)F`, '/T', '/Q'], {
       stdio: 'ignore',
       windowsHide: true,
       timeout: 15_000,
     });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const DEFAULT_LOG_ROTATE_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Rotate `auriga-pg.log` before startup when it exceeds `maxBytes`, keeping at
+ * most one `.1` backup so long-running hosts do not accumulate unbounded logs.
+ */
+export function rotatePostgresLogIfNeeded(
+  logFile,
+  maxBytes = DEFAULT_LOG_ROTATE_BYTES,
+) {
+  try {
+    if (!existsSync(logFile)) return false;
+    if (statSync(logFile).size <= maxBytes) return false;
+    const backup = `${logFile}.1`;
+    if (existsSync(backup)) unlinkSync(backup);
+    renameSync(logFile, backup);
     return true;
   } catch {
     return false;
@@ -337,13 +486,20 @@ export async function findAvailablePort(
 export function buildLightweightPostgresConfig({
   host = DEFAULT_POSTGRES_HOST,
   port = DEFAULT_POSTGRES_PORT,
+  maxConnections = 30,
   socketDir = '',
 } = {}) {
+  const safeMaxConn =
+    Number.isInteger(maxConnections) &&
+    maxConnections >= 10 &&
+    maxConnections <= 500
+      ? maxConnections
+      : 30;
   const lines = [
     '# Managed by Auriga embedded plugin PostgreSQL runtime',
     `listen_addresses = '${host}'`,
     `port = ${port}`,
-    'max_connections = 30',
+    `max_connections = ${safeMaxConn}`,
     'shared_buffers = 32MB',
     'work_mem = 4MB',
     'maintenance_work_mem = 16MB',
@@ -353,6 +509,7 @@ export function buildLightweightPostgresConfig({
     'max_worker_processes = 4',
     'max_parallel_workers = 2',
     'max_parallel_workers_per_gather = 1',
+    "password_encryption = 'scram-sha-256'",
     'logging_collector = off',
     'log_min_messages = warning',
   ];
@@ -384,42 +541,195 @@ export function runtimeExecEnv(runtime, baseEnv = process.env) {
 }
 
 /**
- * Initialize `dataDir` idempotently with UTF-8 / C locale and local trust auth.
+ * Initialize `dataDir` idempotently with UTF-8 / C locale and SCRAM-SHA-256 auth.
  */
 export async function ensurePostgresInitialized(
   runtime,
   dataDir,
-  { env = process.env, exec = execFileAsync } = {},
+  {
+    env = process.env,
+    exec = execFileAsync,
+    password = '',
+    secureFile = restrictWindowsFileToCurrentUser,
+  } = {},
 ) {
   const versionFile = path.join(dataDir, 'PG_VERSION');
   if (existsSync(versionFile)) return false;
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  await exec(
-    runtime.initdb,
-    [
-      '-D',
-      dataDir,
-      '-U',
-      DEFAULT_POSTGRES_USER,
-      '--encoding=UTF8',
-      '--locale=C',
-      '--auth=trust',
-    ],
-    {
+  mkdirSync(path.dirname(dataDir), { recursive: true, mode: 0o700 });
+  const args = [
+    '-D',
+    dataDir,
+    '-U',
+    DEFAULT_POSTGRES_USER,
+    '--encoding=UTF8',
+    '--locale=C',
+  ];
+  let pwFile = null;
+  if (password) {
+    pwFile = path.join(
+      path.dirname(dataDir),
+      `.auriga-pg-initpw-${process.pid}-${Date.now()}`,
+    );
+    writeFileSync(pwFile, '', { mode: 0o600 });
+    secureFile?.(pwFile);
+    writeFileSync(pwFile, `${password}\n`, { mode: 0o600 });
+    args.push('--auth=scram-sha-256', `--pwfile=${pwFile}`);
+  } else {
+    args.push('--auth=trust');
+  }
+  try {
+    await exec(runtime.initdb, args, {
       env: runtimeExecEnv(runtime, env),
       windowsHide: true,
       timeout: 60_000,
-    },
-  );
+    });
+  } finally {
+    if (pwFile) {
+      try {
+        if (existsSync(pwFile)) unlinkSync(pwFile);
+      } catch {
+        // Best-effort cleanup of temporary password file.
+      }
+    }
+  }
   return true;
+}
+
+function splitHbaComment(line) {
+  const idx = line.indexOf('#');
+  if (idx < 0) return { code: line, comment: '' };
+  return { code: line.slice(0, idx), comment: line.slice(idx) };
+}
+
+/**
+ * Detect whether an existing pgdata directory still uses legacy `trust` auth in pg_hba.conf,
+ * including rules that carry trailing inline `#` comments.
+ */
+export function hasLegacyTrustAuth(dataDir) {
+  const hbaPath = path.join(dataDir, 'pg_hba.conf');
+  if (!existsSync(hbaPath)) return false;
+  try {
+    const content = readFileSync(hbaPath, 'utf8');
+    return content.split(/\r?\n/).some((line) => {
+      const { code } = splitHbaComment(line);
+      const trimmed = code.trim();
+      return Boolean(trimmed && /\btrust$/.test(trimmed));
+    });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Migrate a legacy `--auth=trust` pgdata directory in place to `scram-sha-256`
+ * without losing user data: set the superuser password, rewrite pg_hba.conf,
+ * reload PostgreSQL configuration, and verify password-authenticated login.
+ */
+export async function hardenLegacyTrustAuth(
+  runtime,
+  info,
+  dataDir,
+  password,
+  {
+    env = process.env,
+    exec = execFileAsync,
+    reloadRetries = 20,
+    reloadIntervalMs = 100,
+  } = {},
+) {
+  if (!password || !hasLegacyTrustAuth(dataDir)) return false;
+  const escaped = password.replace(/'/g, "''");
+  await runPsql(runtime, {
+    host: info.host,
+    port: info.port,
+    user: info.user,
+    password: '',
+    database: DEFAULT_POSTGRES_USER,
+    sql: `ALTER USER "${DEFAULT_POSTGRES_USER}" WITH PASSWORD '${escaped}';`,
+    env,
+    exec,
+  });
+  const hbaPath = path.join(dataDir, 'pg_hba.conf');
+  const original = readFileSync(hbaPath, 'utf8');
+  const hardened = original
+    .split(/\r?\n/)
+    .map((line) => {
+      const { code, comment } = splitHbaComment(line);
+      if (!code.trim()) return line;
+      return code.replace(/\btrust(\s*)$/, 'scram-sha-256$1') + comment;
+    })
+    .join('\n');
+  const temp = `${hbaPath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temp, hardened, { mode: 0o600 });
+  renameSync(temp, hbaPath);
+  await runPsql(runtime, {
+    host: info.host,
+    port: info.port,
+    user: info.user,
+    password: '',
+    database: DEFAULT_POSTGRES_USER,
+    sql: 'SELECT pg_reload_conf();',
+    env,
+    exec,
+  });
+  // `pg_reload_conf()` signals postmaster asynchronously; poll until the reloaded
+  // server actually enforces SCRAM-SHA-256 and accepts the new password.
+  const maxAttempts = Math.max(1, reloadRetries);
+  let lastError = null;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      await runPsql(runtime, {
+        host: info.host,
+        port: info.port,
+        user: info.user,
+        password,
+        requireScram: true,
+        database: DEFAULT_POSTGRES_USER,
+        sql: 'SELECT 1;',
+        env,
+        exec,
+      });
+      return true;
+    } catch (error) {
+      lastError = error;
+      if (attempt + 1 < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, reloadIntervalMs));
+      }
+    }
+  }
+  throw (
+    lastError ?? new Error('SCRAM-SHA-256 verification failed after reload')
+  );
+}
+
+function xorBuffers(a, b) {
+  const out = Buffer.alloc(a.length);
+  for (let i = 0; i < a.length; i += 1) {
+    out[i] = a[i] ^ b[i];
+  }
+  return out;
+}
+
+function parseScramAttributes(text) {
+  const attrs = Object.create(null);
+  for (const part of text.split(',')) {
+    const eq = part.indexOf('=');
+    if (eq > 0) {
+      attrs[part.slice(0, eq)] = part.slice(eq + 1);
+    }
+  }
+  return attrs;
 }
 
 /**
  * Minimal zero-dependency PostgreSQL Wire Protocol v3 Simple Query client
- * over local loopback (trust auth). Avoids requiring external `psql` binaries
- * in ultra-lightweight (~22-29 MB) trimmed PostgreSQL runtimes.
+ * over local loopback. Supports trust, cleartext, and SCRAM-SHA-256 auth,
+ * returning `{ columns, rows }` without requiring external `psql` binaries.
  */
-export function pgSimpleQuery({
+export const DEFAULT_MAX_RESPONSE_BYTES = 32 * 1024 * 1024;
+const MAX_SCRAM_ITERATIONS = 1_000_000;
+
+export function pgQueryWithMeta({
   host = DEFAULT_POSTGRES_HOST,
   port,
   user = DEFAULT_POSTGRES_USER,
@@ -427,20 +737,31 @@ export function pgSimpleQuery({
   database = DEFAULT_POSTGRES_USER,
   sql,
   timeoutMs = 10_000,
+  maxResponseBytes = DEFAULT_MAX_RESPONSE_BYTES,
+  requireScram = false,
 }) {
   return new Promise((resolve, reject) => {
     const socket = createConnection({ host, port: Number(port) });
     let buf = Buffer.alloc(0);
+    let bufOffset = 0;
+    let totalBytes = 0;
     let sentQuery = false;
     let settled = false;
+    let columns = [];
     const rows = [];
     let queryError = null;
+    let scramState = null;
 
-    const done = (err, result) => {
+    const done = (err, result, { graceful = false } = {}) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      socket.destroy();
+      if (graceful) {
+        socket.end(Buffer.from([0x58, 0, 0, 0, 4])); // 'X' Terminate
+        socket.unref();
+      } else {
+        socket.destroy();
+      }
       if (err) reject(err);
       else resolve(result);
     };
@@ -449,6 +770,13 @@ export function pgSimpleQuery({
       () => done(new Error(`PostgreSQL query timeout after ${timeoutMs}ms`)),
       timeoutMs,
     );
+
+    const writeMessage = (typeByte, body) => {
+      const header = Buffer.alloc(5);
+      header[0] = typeByte;
+      header.writeInt32BE(4 + body.length, 1);
+      socket.write(Buffer.concat([header, body]));
+    };
 
     const sendStartup = () => {
       const pairs = Buffer.concat([
@@ -463,19 +791,111 @@ export function pgSimpleQuery({
     };
 
     const sendPassword = () => {
-      const body = Buffer.from(`${password}\0`, 'utf8');
-      const header = Buffer.alloc(5);
-      header[0] = 0x70; // 'p'
-      header.writeInt32BE(4 + body.length, 1);
-      socket.write(Buffer.concat([header, body]));
+      writeMessage(0x70, Buffer.from(`${password}\0`, 'utf8'));
+    };
+
+    const sendSaslInitial = (payload) => {
+      const mechanisms = payload.toString('utf8').split('\0').filter(Boolean);
+      if (!mechanisms.includes('SCRAM-SHA-256')) {
+        done(
+          new Error(
+            `Unsupported PostgreSQL SASL mechanisms: ${mechanisms.join(', ')}`,
+          ),
+        );
+        return;
+      }
+      const clientNonce = randomBytes(18).toString('base64');
+      const clientFirstBare = `n=,r=${clientNonce}`;
+      const clientFirstMessage = `n,,${clientFirstBare}`;
+      scramState = {
+        clientNonce,
+        clientFirstBare,
+        expectedServerSig: null,
+        verified: false,
+      };
+
+      const mechBuf = Buffer.from('SCRAM-SHA-256\0', 'utf8');
+      const msgBuf = Buffer.from(clientFirstMessage, 'utf8');
+      const lenBuf = Buffer.alloc(4);
+      lenBuf.writeInt32BE(msgBuf.length, 0);
+      writeMessage(0x70, Buffer.concat([mechBuf, lenBuf, msgBuf]));
+    };
+
+    const sendSaslContinue = (payload) => {
+      if (!scramState) {
+        done(new Error('Unexpected PostgreSQL SASL continue frame'));
+        return;
+      }
+      const serverFirst = payload.toString('utf8');
+      const attrs = parseScramAttributes(serverFirst);
+      const serverNonce = attrs.r ?? '';
+      const saltB64 = attrs.s ?? '';
+      const iterRaw = attrs.i ?? '';
+      const iterations = /^[1-9]\d*$/.test(iterRaw)
+        ? Number.parseInt(iterRaw, 10)
+        : 0;
+      if (
+        !serverNonce.startsWith(scramState.clientNonce) ||
+        serverNonce.length <= scramState.clientNonce.length ||
+        !saltB64 ||
+        !Number.isSafeInteger(iterations) ||
+        iterations < 1 ||
+        iterations > MAX_SCRAM_ITERATIONS
+      ) {
+        done(new Error('Invalid PostgreSQL SCRAM-SHA-256 server challenge'));
+        return;
+      }
+      const salt = Buffer.from(saltB64, 'base64');
+      const saltedPassword = pbkdf2Sync(
+        Buffer.from(password, 'utf8'),
+        salt,
+        iterations,
+        32,
+        'sha256',
+      );
+      const clientKey = createHmac('sha256', saltedPassword)
+        .update('Client Key')
+        .digest();
+      const storedKey = createHash('sha256').update(clientKey).digest();
+      const clientFinalWithoutProof = `c=biws,r=${serverNonce}`;
+      const authMessage = `${scramState.clientFirstBare},${serverFirst},${clientFinalWithoutProof}`;
+      const clientSignature = createHmac('sha256', storedKey)
+        .update(authMessage)
+        .digest();
+      const clientProof = xorBuffers(clientKey, clientSignature).toString(
+        'base64',
+      );
+      const serverKey = createHmac('sha256', saltedPassword)
+        .update('Server Key')
+        .digest();
+      scramState.expectedServerSig = createHmac('sha256', serverKey)
+        .update(authMessage)
+        .digest();
+
+      const clientFinal = `${clientFinalWithoutProof},p=${clientProof}`;
+      writeMessage(0x70, Buffer.from(clientFinal, 'utf8'));
+    };
+
+    const verifySaslFinal = (payload) => {
+      if (!scramState?.expectedServerSig) {
+        done(new Error('Unexpected PostgreSQL SASL final frame'));
+        return false;
+      }
+      const attrs = parseScramAttributes(payload.toString('utf8'));
+      const serverSig = Buffer.from(attrs.v ?? '', 'base64');
+      if (
+        serverSig.length !== scramState.expectedServerSig.length ||
+        !timingSafeEqual(serverSig, scramState.expectedServerSig)
+      ) {
+        done(new Error('PostgreSQL SCRAM-SHA-256 server verification failed'));
+        return false;
+      }
+      scramState.verified = true;
+      return true;
     };
 
     const sendQuery = () => {
-      const body = Buffer.from(`${sql}\0`, 'utf8');
-      const header = Buffer.alloc(5);
-      header[0] = 0x51; // 'Q'
-      header.writeInt32BE(4 + body.length, 1);
-      socket.write(Buffer.concat([header, body]));
+      writeMessage(0x51, Buffer.from(`${sql}\0`, 'utf8'));
     };
 
     socket.once('connect', sendStartup);
@@ -495,31 +915,48 @@ export function pgSimpleQuery({
       }
     });
     socket.on('data', (chunk) => {
-      buf = Buffer.concat([buf, chunk]);
-      while (buf.length >= 5) {
-        const type = String.fromCharCode(buf[0]);
-        const len = buf.readInt32BE(1);
+      totalBytes += chunk.length;
+      if (maxResponseBytes > 0 && totalBytes > maxResponseBytes) {
+        done(
+          new Error(
+            `PostgreSQL response exceeded limit of ${maxResponseBytes} bytes`,
+          ),
+        );
+        return;
+      }
+      if (bufOffset > 0) {
+        buf = buf.subarray(bufOffset);
+        bufOffset = 0;
+      }
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+      while (!settled && buf.length - bufOffset >= 5) {
+        const type = String.fromCharCode(buf[bufOffset]);
+        const len = buf.readInt32BE(bufOffset + 1);
         if (len < 4) {
           done(new Error(`Invalid PostgreSQL frame length: ${len}`));
           return;
         }
-        if (buf.length < 1 + len) break;
-        const payload = buf.subarray(5, 1 + len);
-        buf = buf.subarray(1 + len);
+        if (buf.length - bufOffset < 1 + len) break;
+        const payload = buf.subarray(bufOffset + 5, bufOffset + 1 + len);
+        bufOffset += 1 + len;
 
         if (type === 'E') {
           let msg = 'PostgreSQL error';
+          let pgCode = '';
           let offset = 0;
           while (offset < payload.length && payload[offset] !== 0) {
             const code = String.fromCharCode(payload[offset]);
             const end = payload.indexOf(0, offset + 1);
             if (end < 0) break;
-            if (code === 'M') {
-              msg = payload.subarray(offset + 1, end).toString('utf8');
-            }
+            const val = payload.subarray(offset + 1, end).toString('utf8');
+            if (code === 'M') msg = val;
+            else if (code === 'C') pgCode = val;
             offset = end + 1;
           }
-          queryError = new Error(msg);
+          if (!queryError) {
+            queryError = new Error(msg);
+            if (pgCode) queryError.pgCode = pgCode;
+          }
         } else if (type === 'R') {
           if (payload.length < 4) {
             done(new Error('Truncated PostgreSQL authentication frame'));
@@ -527,13 +964,60 @@ export function pgSimpleQuery({
           }
           const authCode = payload.readInt32BE(0);
           if (authCode === 0) {
-            // AuthenticationOk
+            if (scramState && !scramState.verified) {
+              done(
+                new Error(
+                  'PostgreSQL server skipped SCRAM-SHA-256 final verification',
+                ),
+              );
+              return;
+            }
+            if (requireScram && !scramState?.verified) {
+              done(
+                new Error(
+                  'PostgreSQL server did not enforce SCRAM-SHA-256 authentication',
+                ),
+              );
+              return;
+            }
           } else if (authCode === 3) {
+            if (requireScram) {
+              done(
+                new Error(
+                  'PostgreSQL server requested cleartext auth instead of SCRAM-SHA-256',
+                ),
+              );
+              return;
+            }
             sendPassword();
+          } else if (authCode === 10) {
+            sendSaslInitial(payload.subarray(4));
+          } else if (authCode === 11) {
+            sendSaslContinue(payload.subarray(4));
+          } else if (authCode === 12) {
+            if (!verifySaslFinal(payload.subarray(4))) return;
           } else {
             done(new Error(`Unsupported PostgreSQL auth method: ${authCode}`));
             return;
           }
+        } else if (type === 'T') {
+          if (payload.length < 2) {
+            done(new Error('Truncated PostgreSQL RowDescription header'));
+            return;
+          }
+          const cols = payload.readInt16BE(0);
+          const names = [];
+          let offset = 2;
+          for (let i = 0; i < cols; i += 1) {
+            const end = payload.indexOf(0, offset);
+            if (end < 0 || end + 19 > payload.length) {
+              done(new Error('Truncated PostgreSQL RowDescription field'));
+              return;
+            }
+            names.push(payload.subarray(offset, end).toString('utf8'));
+            offset = end + 1 + 18;
+          }
+          columns = names;
         } else if (type === 'D') {
           if (payload.length < 2) {
             done(new Error('Truncated PostgreSQL DataRow header'));
@@ -569,19 +1053,38 @@ export function pgSimpleQuery({
               done(queryError);
               return;
             }
+            if (scramState && !scramState.verified) {
+              done(
+                new Error(
+                  'PostgreSQL server skipped SCRAM-SHA-256 final verification',
+                ),
+              );
+              return;
+            }
+            if (requireScram && !scramState?.verified) {
+              done(
+                new Error(
+                  'PostgreSQL server did not enforce SCRAM-SHA-256 authentication',
+                ),
+              );
+              return;
+            }
             sentQuery = true;
             sendQuery();
           } else {
-            const term = Buffer.from([0x58, 0, 0, 0, 4]); // 'X'
-            socket.end(term);
-            if (queryError) done(queryError);
-            else done(null, rows);
+            if (queryError) done(queryError, null, { graceful: true });
+            else done(null, { columns, rows }, { graceful: true });
             return;
           }
         }
       }
     });
   });
+}
+
+export async function pgSimpleQuery(options) {
+  const { rows } = await pgQueryWithMeta(options);
+  return rows;
 }
 
 async function runPsql(
@@ -591,13 +1094,14 @@ async function runPsql(
     port,
     user,
     password = '',
+    requireScram = false,
     database,
     sql,
     env = process.env,
     exec = execFileAsync,
   },
 ) {
-  if (runtime?.psql && (exec !== execFileAsync || password)) {
+  if (runtime?.psql && exec !== execFileAsync) {
     const { stdout } = await exec(
       runtime.psql,
       [
@@ -634,6 +1138,7 @@ async function runPsql(
     port,
     user: user || DEFAULT_POSTGRES_USER,
     password,
+    requireScram,
     database,
     sql,
   });
@@ -643,9 +1148,17 @@ async function runPsql(
     .trim();
 }
 
+function isDuplicateDatabaseError(error) {
+  if (!error) return false;
+  if (error.pgCode === '42P04') return true;
+  return /database\s+"[^"]+"\s+already exists|already exists/i.test(
+    String(error.message ?? ''),
+  );
+}
+
 /**
  * Ensure the user's isolated database (`u_<userId>`) exists and enable
- * `pgvector` when bundled.
+ * `pgvector` when bundled. Safe under concurrent callers (ignores 42P04).
  */
 export async function ensureUserDatabase(
   runtime,
@@ -658,6 +1171,7 @@ export async function ensureUserDatabase(
     host: info.host,
     port: info.port,
     user: info.user,
+    password: info.password || '',
     database: DEFAULT_POSTGRES_USER,
     sql: `SELECT 1 FROM pg_database WHERE datname = '${dbName}';`,
     env,
@@ -665,16 +1179,21 @@ export async function ensureUserDatabase(
   });
   let created = false;
   if (existing !== '1') {
-    await runPsql(runtime, {
-      host: info.host,
-      port: info.port,
-      user: info.user,
-      database: DEFAULT_POSTGRES_USER,
-      sql: `CREATE DATABASE "${dbName}" ENCODING 'UTF8';`,
-      env,
-      exec,
-    });
-    created = true;
+    try {
+      await runPsql(runtime, {
+        host: info.host,
+        port: info.port,
+        user: info.user,
+        password: info.password || '',
+        database: DEFAULT_POSTGRES_USER,
+        sql: `CREATE DATABASE "${dbName}" ENCODING 'UTF8';`,
+        env,
+        exec,
+      });
+      created = true;
+    } catch (error) {
+      if (!isDuplicateDatabaseError(error)) throw error;
+    }
   }
   if (runtime.hasPgvector) {
     try {
@@ -682,6 +1201,7 @@ export async function ensureUserDatabase(
         host: info.host,
         port: info.port,
         user: info.user,
+        password: info.password || '',
         database: dbName,
         sql: 'CREATE EXTENSION IF NOT EXISTS vector;',
         env,
@@ -710,6 +1230,7 @@ export async function ensurePluginSchema(
     host: info.host,
     port: info.port,
     user: info.user,
+    password: info.password || '',
     database: dbName,
     sql: `CREATE SCHEMA IF NOT EXISTS "${schema}";`,
     env,
@@ -732,6 +1253,7 @@ export async function listPluginSchemas(
     host: info.host,
     port: info.port,
     user: info.user,
+    password: info.password || '',
     database: dbName,
     sql: "SELECT nspname FROM pg_namespace WHERE nspname NOT LIKE 'pg_%' AND nspname <> 'information_schema' ORDER BY nspname;",
     env,
@@ -831,29 +1353,69 @@ export async function startPostgresRuntime({
     prepareElevatedDir(dataDir);
   }
 
+  const secureFile =
+    exec === execFileAsync ? restrictWindowsFileToCurrentUser : () => false;
+  const password = ensurePostgresPassword(dataHome, dataDir, { secureFile });
+
   // Reuse an already running instance in the same dataHome if healthy.
   const existingState = dataHome ? readPostgresState(dataHome) : null;
   if (existingState && isProcessAlive(existingState.pid)) {
+    const reusedInfo = {
+      ...existingState,
+      schemaVersion: 2,
+      password: existingState.password || password,
+    };
+    const needsHardening =
+      hasLegacyTrustAuth(dataDir) || !existingState.password;
+    if (needsHardening) {
+      try {
+        if (hasLegacyTrustAuth(dataDir)) {
+          await hardenLegacyTrustAuth(runtime, reusedInfo, dataDir, password, {
+            env,
+            exec,
+          });
+        }
+        if (dataHome) writePostgresState(dataHome, reusedInfo, { secureFile });
+      } catch (error) {
+        await stopPostgresRuntime(runtime, dataDir, { dataHome, env, exec });
+        throw new Error(
+          `升级运行中旧版免密实例为 scram-sha-256 失败，已停止实例: ${error.message}`,
+        );
+      }
+    }
     try {
-      await ensureUserDatabase(runtime, existingState, initialUserId, {
+      await ensureUserDatabase(runtime, reusedInfo, initialUserId, {
         env,
         exec,
       });
       return createHandle(
         runtime,
-        existingState,
+        reusedInfo,
         dataDir,
         dataHome,
         env,
         exec,
         false,
+        {
+          installDir,
+          preferredPort,
+          host,
+          checkElevated,
+          prepareElevatedDir,
+          logger,
+        },
       );
     } catch {
       // Stale state; proceed to clean start.
     }
   }
 
-  await ensurePostgresInitialized(runtime, dataDir, { env, exec });
+  await ensurePostgresInitialized(runtime, dataDir, {
+    env,
+    exec,
+    password,
+    secureFile,
+  });
   clearStalePostmasterPid(dataDir);
 
   const envPort = Number.parseInt(env?.AURIGA_PG_PORT ?? '', 10);
@@ -864,13 +1426,21 @@ export async function startPostgresRuntime({
         ? envPort
         : DEFAULT_POSTGRES_PORT;
   const port = await findAvailablePort(requestedPort, host);
+  const envMaxConn = Number.parseInt(env?.AURIGA_PG_MAX_CONNECTIONS ?? '', 10);
 
   const confPath = path.join(dataDir, 'postgresql.auto.conf');
-  writeFileSync(confPath, buildLightweightPostgresConfig({ host, port }), {
-    mode: 0o600,
-  });
+  writeFileSync(
+    confPath,
+    buildLightweightPostgresConfig({
+      host,
+      port,
+      maxConnections: Number.isInteger(envMaxConn) ? envMaxConn : 30,
+    }),
+    { mode: 0o600 },
+  );
 
   const logFile = path.join(dataDir, 'auriga-pg.log');
+  rotatePostgresLogIfNeeded(logFile);
   const startArgs = ['-D', dataDir, '-l', logFile, '-w', '-t', '20', 'start'];
   if (exec !== execFileAsync) {
     await exec(runtime.pgCtl, startArgs, {
@@ -919,10 +1489,11 @@ export async function startPostgresRuntime({
   }
 
   const info = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     host,
     port,
     user: DEFAULT_POSTGRES_USER,
+    password,
     pid,
     binDir: runtime.binDir,
     dataDir,
@@ -930,7 +1501,21 @@ export async function startPostgresRuntime({
     startedAt: new Date().toISOString(),
   };
 
-  if (dataHome) writePostgresState(dataHome, info);
+  if (hasLegacyTrustAuth(dataDir)) {
+    try {
+      await hardenLegacyTrustAuth(runtime, info, dataDir, password, {
+        env,
+        exec,
+      });
+    } catch (error) {
+      await stopPostgresRuntime(runtime, dataDir, { dataHome, env, exec });
+      throw new Error(
+        `升级旧版免密认证为 scram-sha-256 失败，已停止暴露无密码实例: ${error.message}`,
+      );
+    }
+  }
+
+  if (dataHome) writePostgresState(dataHome, info, { secureFile });
 
   try {
     await ensureUserDatabase(runtime, info, initialUserId, { env, exec });
@@ -940,30 +1525,96 @@ export async function startPostgresRuntime({
     );
   }
 
-  return createHandle(runtime, info, dataDir, dataHome, env, exec, true);
+  return createHandle(runtime, info, dataDir, dataHome, env, exec, true, {
+    installDir,
+    preferredPort: port,
+    host,
+    checkElevated,
+    prepareElevatedDir,
+    logger,
+  });
 }
 
-function createHandle(runtime, info, dataDir, dataHome, env, exec, owned) {
+function createHandle(
+  runtime,
+  info,
+  dataDir,
+  dataHome,
+  env,
+  exec,
+  owned,
+  restartOpts = {},
+) {
   let stopped = false;
+  let currentInfo = info;
+  let healing = null;
+
+  async function ensureRunning() {
+    if (stopped) return currentInfo;
+    if (currentInfo.pid && isProcessAlive(currentInfo.pid)) return currentInfo;
+    if (!healing) {
+      healing = startPostgresRuntime({
+        ...restartOpts,
+        dataHome,
+        dataDir,
+        preferredPort: currentInfo.port,
+        env,
+        runtime,
+        exec,
+      })
+        .then(async (restarted) => {
+          if (stopped) {
+            await restarted?.stop?.();
+            return currentInfo;
+          }
+          if (restarted?.info) {
+            currentInfo = restarted.info;
+            Object.assign(info, restarted.info);
+          }
+          return currentInfo;
+        })
+        .finally(() => {
+          healing = null;
+        });
+    }
+    return healing;
+  }
+
   return {
     owned,
     runtime,
-    info,
+    get info() {
+      return currentInfo;
+    },
+    ensureRunning,
     envFor(userId) {
-      return postgresEnvForUser(info, userId);
+      return postgresEnvForUser(currentInfo, userId);
     },
-    ensureUserDatabase(userId) {
-      return ensureUserDatabase(runtime, info, userId, { env, exec });
+    async ensureUserDatabase(userId) {
+      await ensureRunning();
+      return ensureUserDatabase(runtime, currentInfo, userId, { env, exec });
     },
-    ensurePluginSchema(userId, pluginId) {
-      return ensurePluginSchema(runtime, info, userId, pluginId, { env, exec });
+    async ensurePluginSchema(userId, pluginId) {
+      await ensureRunning();
+      return ensurePluginSchema(runtime, currentInfo, userId, pluginId, {
+        env,
+        exec,
+      });
     },
-    listPluginSchemas(userId) {
-      return listPluginSchemas(runtime, info, userId, { env, exec });
+    async listPluginSchemas(userId) {
+      await ensureRunning();
+      return listPluginSchemas(runtime, currentInfo, userId, { env, exec });
     },
     async stop() {
       if (stopped || !owned) return false;
       stopped = true;
+      if (healing) {
+        try {
+          await healing;
+        } catch {
+          // Proceed to ensure no orphan postgres process remains.
+        }
+      }
       return stopPostgresRuntime(runtime, dataDir, { dataHome, env, exec });
     },
   };

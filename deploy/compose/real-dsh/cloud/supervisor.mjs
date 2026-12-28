@@ -321,9 +321,22 @@ export async function supervise(start, { postgres = null } = {}) {
     }
   });
   server.maxConnections = 2048;
+  let pgWatchdogTimer = null;
+  if (postgres?.owned && typeof postgres.ensureRunning === 'function') {
+    pgWatchdogTimer = setInterval(() => {
+      if (closing) return;
+      void postgres.ensureRunning().catch((error) => {
+        console.warn(
+          `[auriga-cloud-pg] embedded PostgreSQL recovery failed: ${error?.message ?? error}`,
+        );
+      });
+    }, 15_000);
+    pgWatchdogTimer.unref();
+  }
   async function shutdown(code) {
     if (closing) return;
     closing = true;
+    clearInterval(pgWatchdogTimer);
     process.exitCode = code;
     server.close();
     for (const socket of sockets) socket.destroy();

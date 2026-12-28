@@ -103,9 +103,19 @@ export function buildPostgresUrl({
   return `postgresql://${auth}@${host}:${port}/${encodeURIComponent(database)}`;
 }
 
+/** @param {string} host */
+function isLoopbackHost(host) {
+  return (
+    !host || host === '127.0.0.1' || host === 'localhost' || host === '::1'
+  );
+}
+
 /**
  * Discover the active embedded PostgreSQL endpoint from process env or
  * `<DSH_HOME>/auriga/pg.json`.
+ * When `DSH_HOME` contains a live `pg.json` and the caller has not overridden
+ * to an external (non-loopback) host, prefer the live `pg.json` port/password
+ * so self-healed restarts on a fallback port are picked up automatically.
  * @param {Record<string, string | undefined>} [env]
  * @returns {PostgresEndpoint | null}
  */
@@ -117,32 +127,67 @@ export function discoverPostgresEndpoint(env = process.env) {
   let binDir = env?.AURIGA_PG_BIN || '';
   let hasPgvector = false;
 
-  if ((!host || !Number.isInteger(port) || port <= 0) && env?.AURIGA_PG_URL) {
+  if (env?.AURIGA_PG_URL) {
     try {
       const parsed = new URL(env.AURIGA_PG_URL);
-      host = parsed.hostname || DEFAULT_POSTGRES_HOST;
-      port = Number.parseInt(parsed.port || '5432', 10);
-      if (parsed.username) user = decodeURIComponent(parsed.username);
-      if (parsed.password) password = decodeURIComponent(parsed.password);
+      if (!host) host = parsed.hostname || DEFAULT_POSTGRES_HOST;
+      if (!Number.isInteger(port) || port <= 0) {
+        port = Number.parseInt(parsed.port || '65432', 10);
+      }
+      if (!env?.PGUSER && parsed.username) {
+        user = decodeURIComponent(parsed.username);
+      }
+      if (!password && parsed.password) {
+        password = decodeURIComponent(parsed.password);
+      }
     } catch {
       // Fall through to state file lookup.
     }
   }
 
-  if ((!host || !Number.isInteger(port) || port <= 0) && env?.DSH_HOME) {
-    const stateFile = path.join(env.DSH_HOME, 'auriga', 'pg.json');
-    if (existsSync(stateFile)) {
-      try {
-        const state = JSON.parse(readFileSync(stateFile, 'utf8'));
-        if (Number.isInteger(state?.port) && state.port > 0) {
-          host = state.host || DEFAULT_POSTGRES_HOST;
-          port = state.port;
-          user = state.user || DEFAULT_POSTGRES_USER;
-          if (!binDir && state.binDir) binDir = state.binDir;
-          hasPgvector = Boolean(state.hasPgvector);
+  if (isLoopbackHost(host)) {
+    const stateCandidates = [
+      env?.AURIGA_PG_STATE || '',
+      env?.DSH_HOME ? path.join(env.DSH_HOME, 'auriga', 'pg.json') : '',
+      env?.AURIGA_CLOUD_MEMBER !== undefined ? '/home/dsh/pg.json' : '',
+    ].filter(Boolean);
+
+    for (const stateFile of stateCandidates) {
+      if (existsSync(stateFile)) {
+        try {
+          const state = JSON.parse(readFileSync(stateFile, 'utf8'));
+          if (Number.isInteger(state?.port) && state.port > 0) {
+            host = state.host || DEFAULT_POSTGRES_HOST;
+            port = state.port;
+            if (!env?.PGUSER && state.user) user = state.user;
+            if (typeof state.password === 'string' && state.password) {
+              password = state.password;
+            }
+            if (!binDir && state.binDir) binDir = state.binDir;
+            hasPgvector = Boolean(state.hasPgvector);
+            break;
+          }
+        } catch {
+          // Ignore malformed state file.
         }
-      } catch {
-        // Ignore malformed state file.
+      }
+    }
+    if (!password) {
+      const secretCandidates = stateCandidates.map((stateFile) =>
+        path.join(path.dirname(stateFile), 'pg.secret'),
+      );
+      for (const secretFile of secretCandidates) {
+        if (existsSync(secretFile)) {
+          try {
+            const secret = readFileSync(secretFile, 'utf8').trim();
+            if (secret) {
+              password = secret;
+              break;
+            }
+          } catch {
+            // Ignore unreadable secret file.
+          }
+        }
       }
     }
   }
@@ -201,18 +246,26 @@ export async function ensureUserDatabaseViaPsql(
       );
       let created = false;
       if (String(stdout ?? '').trim() !== '1') {
-        await exec(
-          psql,
-          [
-            ...baseArgs,
-            '-d',
-            DEFAULT_POSTGRES_USER,
-            '-c',
-            `CREATE DATABASE "${dbName}" ENCODING 'UTF8';`,
-          ],
-          { env: childEnv, windowsHide: true, timeout: 10_000 },
-        );
-        created = true;
+        try {
+          await exec(
+            psql,
+            [
+              ...baseArgs,
+              '-d',
+              DEFAULT_POSTGRES_USER,
+              '-c',
+              `CREATE DATABASE "${dbName}" ENCODING 'UTF8';`,
+            ],
+            { env: childEnv, windowsHide: true, timeout: 10_000 },
+          );
+          created = true;
+        } catch (error) {
+          const msg =
+            error instanceof Error ? error.message : String(error ?? '');
+          if (!/already exists/i.test(msg)) {
+            throw error;
+          }
+        }
       }
       if (endpoint.hasPgvector) {
         try {
@@ -246,7 +299,14 @@ export async function ensureUserDatabaseViaPsql(
       await exec(
         process.execPath,
         [cli, 'pg', 'ensure', '--root', desktopRoot, '--user', dbName],
-        { env, windowsHide: true, timeout: 15_000 },
+        {
+          env: {
+            ...env,
+            ...(endpoint?.password ? { PGPASSWORD: endpoint.password } : {}),
+          },
+          windowsHide: true,
+          timeout: 15_000,
+        },
       );
       return { database: dbName, created: true };
     }
@@ -265,6 +325,21 @@ function cloudDatabaseUser(env) {
   return null;
 }
 
+/** @type {(() => string) | null} */
+let activeUserProvider = null;
+
+/**
+ * Register a live desktop user ID provider so in-process callers of
+ * `getPluginPostgresConfig()` follow desktop account switches automatically.
+ * @param {() => string} provider
+ */
+export function setActivePostgresUserProvider(provider) {
+  activeUserProvider = provider;
+  return () => {
+    if (activeUserProvider === provider) activeUserProvider = null;
+  };
+}
+
 /**
  * Create a DSH `shellEnv` contributor that always points tasks/plugins to the
  * currently logged-in user's isolated PostgreSQL database (`u_<userId>`).
@@ -281,6 +356,8 @@ export function createPluginPostgresEnvironment({
 } = {}) {
   /** @type {Set<string>} */
   const ensured = new Set();
+  /** @type {Map<string, Promise<{ database: string, created: boolean }>>} */
+  const inFlight = new Map();
 
   /** @param {string} userId */
   function ensureForUser(userId) {
@@ -293,13 +370,19 @@ export function createPluginPostgresEnvironment({
     const cacheKey = `${endpoint.host}:${endpoint.port}/${dbName}`;
     if (ensured.has(cacheKey))
       return Promise.resolve({ database: dbName, created: false });
-    ensured.add(cacheKey);
-    return Promise.resolve()
+    const pending = inFlight.get(cacheKey);
+    if (pending) return pending;
+    const promise = Promise.resolve()
       .then(() => ensureDatabase(endpoint, effectiveUser))
-      .catch((error) => {
-        ensured.delete(cacheKey);
-        throw error;
+      .then((res) => {
+        ensured.add(cacheKey);
+        return res;
+      })
+      .finally(() => {
+        inFlight.delete(cacheKey);
       });
+    inFlight.set(cacheKey, promise);
+    return promise;
   }
 
   /** @param {string} userId */
@@ -346,6 +429,10 @@ export function createPluginPostgresEnvironment({
       PGHOST: { description: 'Embedded plugin PostgreSQL host.' },
       PGPORT: { description: 'Embedded plugin PostgreSQL port.' },
       PGUSER: { description: 'Embedded plugin PostgreSQL user.' },
+      PGPASSWORD: {
+        description:
+          'Embedded plugin PostgreSQL password; never print or persist.',
+      },
       PGDATABASE: {
         description: 'Current user isolated PostgreSQL database name.',
       },
@@ -401,9 +488,23 @@ export function getPluginPostgresConfig(
     database = userDatabaseName(worker);
   } else if (userId !== undefined && userId !== null && String(userId).trim()) {
     database = userDatabaseName(userId);
-  } else if (env?.PGDATABASE && env.PGDATABASE !== DEFAULT_POSTGRES_USER) {
+  } else if (env === process.env && activeUserProvider) {
+    try {
+      const liveUser = String(activeUserProvider() ?? '').trim();
+      // Always honor live desktop auth state (empty string after logout => u_local)
+      // so in-process plugins never fall back to a logged-out user's PGDATABASE.
+      database = userDatabaseName(liveUser);
+    } catch {
+      // Ignore provider failure and fall back to env.
+    }
+  }
+  if (
+    !database &&
+    env?.PGDATABASE &&
+    env.PGDATABASE !== DEFAULT_POSTGRES_USER
+  ) {
     database = env.PGDATABASE;
-  } else if (env?.AURIGA_PG_URL) {
+  } else if (!database && env?.AURIGA_PG_URL) {
     try {
       const parsed = new URL(env.AURIGA_PG_URL);
       const fromUrl = decodeURIComponent(parsed.pathname.replace(/^\/+/, ''));
