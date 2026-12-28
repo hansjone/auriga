@@ -27,8 +27,29 @@ const { t, locale } = useI18n({ useScope: 'local', messages: catalogMessages });
 const route = useRoute();
 const router = useRouter();
 const actor = shallowRef<InstallActor>();
-const status = ref<InstallRequest['status'] | ''>('pending');
+type RequestStatus = InstallRequest['status'] | '';
+const activeStatus = computed<RequestStatus>(() => {
+  const requested = route.query.status;
+  if (requested === 'all') return '';
+  return statuses.find((value) => value === requested) ?? 'pending';
+});
+const activeId = computed(() => {
+  const id = route.query.packageId;
+  return (Array.isArray(id) ? id.join(', ') : (id ?? '')).trim();
+});
+const status = ref<RequestStatus>('pending');
 const packageId = ref('');
+const packagePattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const invalidId = computed(() => {
+  const id = packageId.value.trim();
+  return id !== '' && !packagePattern.test(id);
+});
+const changed = computed(
+  () =>
+    status.value !== activeStatus.value ||
+    packageId.value.trim() !== activeId.value,
+);
+const blocked = computed(() => invalidId.value || changed.value);
 const page = shallowRef<Awaited<ReturnType<typeof installApi.list>>>();
 const history = ref<string[]>([]);
 const loading = ref(false);
@@ -64,18 +85,22 @@ const statusLabels = {
   revoked: 'revoked',
   expired: 'installExpired',
 };
-const controller = new globalThis.AbortController();
+let controller = new globalThis.AbortController();
 let epoch = 0;
 function date(iso: string) {
   return new Date(iso).toLocaleString(locale.value);
 }
 async function load(cursors: string[] = [], message = '') {
   const token = ++epoch;
+  const selected = activeStatus.value;
+  const id = activeId.value;
   history.value = cursors;
   page.value = undefined;
+  actor.value = undefined;
   error.value = '';
-  loading.value = true;
   notice.value = message;
+  loading.value = !blocked.value;
+  if (blocked.value) return;
   try {
     const current = await adminApi.membership();
     if (token !== epoch) return;
@@ -84,12 +109,19 @@ async function load(cursors: string[] = [], message = '') {
       return;
     }
     actor.value = current;
-    const result = await installApi.list(
-      status.value,
-      typeof route.query.packageId === 'string' ? route.query.packageId : '',
-      cursors.at(-1),
-    );
-    if (token === epoch) page.value = result;
+    const result = await installApi.list(selected, id, cursors.at(-1));
+    if (token !== epoch) return;
+    if (
+      result.items.some(
+        (row) =>
+          (selected && row.status !== selected) ||
+          (id && row.packageId?.toLowerCase() !== id.toLowerCase()),
+      )
+    ) {
+      error.value = t('installFailed');
+      return;
+    }
+    page.value = result;
   } catch (e) {
     if (token === epoch) error.value = resourceOperationError(e, t);
   } finally {
@@ -97,13 +129,25 @@ async function load(cursors: string[] = [], message = '') {
   }
 }
 function filter() {
+  if (busy.value || invalidId.value) return;
   const id = packageId.value.trim();
-  if (id === (route.query.packageId ?? '')) void load();
-  else void router.replace({ query: id ? { packageId: id } : {} });
+  packageId.value = id;
+  if (!changed.value) {
+    void load();
+    return;
+  }
+  const query = { ...route.query };
+  if (id) query.packageId = id;
+  else delete query.packageId;
+  if (status.value === 'pending') delete query.status;
+  else query.status = status.value || 'all';
+  void router.replace({ query });
 }
 function begin(row: InstallRequest, action: InstallDecision['decision']) {
   if (
     busy.value ||
+    blocked.value ||
+    !page.value?.items.includes(row) ||
     !actor.value?.member?.id ||
     row.accountId === actor.value.member.id
   )
@@ -115,10 +159,14 @@ function begin(row: InstallRequest, action: InstallDecision['decision']) {
   expiry.value = '';
 }
 async function submit() {
+  const token = epoch;
+  const { signal } = controller;
   const row = target.value;
   const current = actor.value;
   if (
     !row ||
+    blocked.value ||
+    !page.value?.items.includes(row) ||
     !current ||
     !current.member?.id ||
     current.member.id === row.accountId ||
@@ -141,13 +189,8 @@ async function submit() {
   busy.value = true;
   dialogError.value = '';
   try {
-    const result = await installApi.decide(
-      current,
-      row,
-      body,
-      controller.signal,
-    );
-    if (controller.signal.aborted) return;
+    const result = await installApi.decide(current, row, body, signal);
+    if (signal.aborted || token !== epoch) return;
     target.value = undefined;
     if (
       result.id !== row.id ||
@@ -168,7 +211,7 @@ async function submit() {
       }),
     );
   } catch (e) {
-    if (controller.signal.aborted) return;
+    if (signal.aborted || token !== epoch) return;
     if (
       e instanceof InstallAccessLost ||
       (isApiError(e) &&
@@ -187,15 +230,20 @@ async function submit() {
             );
     } else dialogError.value = resourceOperationError(e, t);
   } finally {
-    busy.value = false;
+    if (!signal.aborted) busy.value = false;
   }
 }
 watch(
   [() => route.query.packageId, () => route.query.status],
-  ([id, requested], previous) => {
-    if (requested === 'pending' && requested !== previous[1])
-      status.value = 'pending';
-    packageId.value = typeof id === 'string' ? id : '';
+  () => {
+    if (busy.value) {
+      // A router change can reuse this view while step-up is still pending.
+      controller.abort();
+      controller = new globalThis.AbortController();
+      busy.value = false;
+    }
+    status.value = activeStatus.value;
+    packageId.value = activeId.value;
     target.value = undefined;
     void load();
   },
@@ -215,7 +263,7 @@ onBeforeUnmount(() => {
             v-model="status"
             :aria-label="t('status')"
             :disabled="busy"
-            @change="load()"
+            @change="filter"
           >
             <option value="">{{ t('installAll') }}</option>
             <option v-for="s in statuses" :key="s" :value="s">
@@ -227,25 +275,47 @@ onBeforeUnmount(() => {
             clearable
             :placeholder="t('installPackageId')"
             :aria-label="t('installPackageId')"
+            :aria-invalid="invalidId"
+            :aria-describedby="blocked ? 'install-filter-hint' : undefined"
             :disabled="busy"
             @clear="filter"
           />
-          <ElButton native-type="submit" :disabled="busy">{{
+          <ElButton native-type="submit" :disabled="busy || invalidId">{{
             t('installFilter')
           }}</ElButton>
         </div>
-        <ElButton :disabled="busy || loading" @click="load()">{{
-          t('refresh')
-        }}</ElButton>
+        <ElButton
+          :disabled="busy || invalidId || (loading && !changed)"
+          @click="filter"
+          >{{ t('refresh') }}</ElButton
+        >
       </form>
-      <p v-if="notice" role="status" class="org-notice">{{ notice }}</p>
-      <AdminAsyncState v-if="loading" state="loading" />
+      <p v-if="notice && !blocked" role="status" class="org-notice">
+        {{ notice }}
+      </p>
+      <p
+        v-if="invalidId"
+        id="install-filter-hint"
+        role="alert"
+        class="org-error"
+      >
+        {{ t('installInvalidId') }}
+      </p>
+      <p
+        v-else-if="changed"
+        id="install-filter-hint"
+        role="status"
+        class="org-notice"
+      >
+        {{ t('installChanged') }}
+      </p>
+      <AdminAsyncState v-else-if="loading" state="loading" />
       <AdminAsyncState
         v-else-if="error"
         state="error"
         :message="error"
         :retry-label="t('retryAction')"
-        @retry="load()"
+        @retry="filter"
       />
       <div v-else-if="page" class="resource-table-shell">
         <table v-if="page.items.length" :aria-label="t('installRequests')">
@@ -392,6 +462,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="reason">{{ target.reason }}</div>
           <p v-if="decision === 'revoke'">{{ t('installRevokeHint') }}</p>
+          <p v-if="decision === 'reject'">{{ t('installRejectHint') }}</p>
           <label
             >{{ t('installDecideReason')
             }}<ElInput
