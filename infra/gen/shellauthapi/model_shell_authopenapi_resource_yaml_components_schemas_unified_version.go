@@ -22,6 +22,8 @@ var _ MappedNullable = &ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVers
 
 // ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion Draft version. Reviews bind manifest digest and version revision. Published manifests and artifacts are immutable.
 type ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion struct {
+	// Only on a single rejected version fetched by its original author in the admin console. Contains the current review rejection reason, never reviewer details or earlier reviews.
+	AuthorRejectionReason *string `json:"authorRejectionReason,omitempty"`
 	// Set once file cleanup has been accepted. The signed release metadata remains available for audit, but downloads are disabled.
 	FilesRetired *bool `json:"filesRetired,omitempty"`
 	// Latest review record for this version. Load authorized review evidence and verify exact version identity, revision and digest before publication.
@@ -74,6 +76,38 @@ func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion(id string, p
 func NewShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersionWithDefaults() *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion {
 	this := ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion{}
 	return &this
+}
+
+// GetAuthorRejectionReason returns the AuthorRejectionReason field value if set, zero value otherwise.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetAuthorRejectionReason() string {
+	if o == nil || IsNil(o.AuthorRejectionReason) {
+		var ret string
+		return ret
+	}
+	return *o.AuthorRejectionReason
+}
+
+// GetAuthorRejectionReasonOk returns a tuple with the AuthorRejectionReason field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) GetAuthorRejectionReasonOk() (*string, bool) {
+	if o == nil || IsNil(o.AuthorRejectionReason) {
+		return nil, false
+	}
+	return o.AuthorRejectionReason, true
+}
+
+// HasAuthorRejectionReason returns a boolean if a field has been set.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) HasAuthorRejectionReason() bool {
+	if o != nil && !IsNil(o.AuthorRejectionReason) {
+		return true
+	}
+
+	return false
+}
+
+// SetAuthorRejectionReason gets a reference to the given string and assigns it to the AuthorRejectionReason field.
+func (o *ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) SetAuthorRejectionReason(v string) {
+	o.AuthorRejectionReason = &v
 }
 
 // GetFilesRetired returns the FilesRetired field value if set, zero value otherwise.
@@ -606,6 +640,9 @@ func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) MarshalJSON
 
 func (o ShellAuthopenapiResourceYamlComponentsSchemasUnifiedVersion) ToMap() (map[string]interface{}, error) {
 	toSerialize := map[string]interface{}{}
+	if !IsNil(o.AuthorRejectionReason) {
+		toSerialize["authorRejectionReason"] = o.AuthorRejectionReason
+	}
 	if !IsNil(o.FilesRetired) {
 		toSerialize["filesRetired"] = o.FilesRetired
 	}

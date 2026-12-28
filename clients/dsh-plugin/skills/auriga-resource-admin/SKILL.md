@@ -31,6 +31,7 @@ description: 管理员说“看看待审核的插件/技能”“帮我审批通
    - 确认管理员决定与理由后，调用 `auriga_resource_admin_action`：
      - `action: "decide_review"`
      - `reviewId`、`decision`（`approve` 或 `reject`）、`reason`（清晰的审批/驳回理由）
+     - 驳回前请提醒审核员，驳回理由会向该版本原作者展示。只说明需要修改的内容，请勿填写审核人身份、其他审核意见或内部信息。
      - `role`（默认 `general`；若需安全复核则传 `security`）
      - 可选 `riskLevel`（`r1`/`r2`/`r3`）与 `categoryIds`（仅 `approve` 时可传 1–2 个分类）
    - **注意提级行为**：若传入高于当前版本的 `riskLevel`，服务端会先升级风险等级并刷新修订号后直接返回，**不会落库本次 `approve`/`reject` 决定**；须重新调用 `review_detail` 确认最新状态后，再不带更高 `riskLevel` 提交最终决定。

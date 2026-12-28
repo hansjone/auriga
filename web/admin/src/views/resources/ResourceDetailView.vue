@@ -364,21 +364,67 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
   total.value = undefined;
   versionsLoading.value = true;
   try {
-    const page = await api.versions(props.packageId, target, pageSize.value);
+    const queryVersion =
+      typeof route.query.version === 'string' ? route.query.version : '';
+    const packageId = props.packageId;
+    const size = pageSize.value;
+    let page = await api.versions(packageId, target, size);
     if (!alive || e !== versionEpoch) return;
+    let trail = history.value.slice();
+    if (direction === 'next') trail.push(cursor.value);
+    if (direction === 'previous') trail.pop();
+    if (target && !page.items.length) {
+      // The last item on a later page may have been removed elsewhere.
+      page = await api.versions(packageId, undefined, size);
+      if (!alive || e !== versionEpoch) return;
+      target = undefined;
+      trail = [];
+    }
+    if (!direction && !target && queryVersion && !selected.value) {
+      // A catalog link names the latest version, while the server pages oldest first.
+      // Use only server cursors. Commit the trail atomically once the link is resolved.
+      let candidate = page;
+      const visited = new Set<string>();
+      const path: (string | undefined)[] = [];
+      let position: string | undefined;
+      let seen = 0;
+      while (candidate.items.length) {
+        if (
+          candidate.items.some(
+            (v) => v.kind === props.kind && v.id === queryVersion,
+          )
+        ) {
+          page = candidate;
+          target = position;
+          trail = path;
+          break;
+        }
+        const after = candidate.nextCursor;
+        seen += candidate.items.length;
+        if (
+          !after ||
+          visited.has(after) ||
+          (page.total !== undefined && seen >= page.total)
+        )
+          break;
+        visited.add(after);
+        path.push(position);
+        position = after;
+        candidate = await api.versions(packageId, after, size);
+        if (!alive || e !== versionEpoch) return;
+      }
+    }
     versions.value = page.items.filter((v) => v.kind === props.kind);
     total.value = page.total;
     next.value = page.nextCursor;
-    if (direction === 'next') history.value.push(cursor.value);
-    if (direction === 'previous') history.value.pop();
+    history.value = trail;
     cursor.value = target;
-    const queryVersion =
-      typeof route.query.version === 'string' ? route.query.version : '';
     const match =
       versions.value.find((v) => v.id === queryVersion) ??
       versions.value.find((v) => v.id === selected.value?.id) ??
       versions.value[0];
     if (match) await selectVersion(match, false);
+    else clearVersionSelection();
   } catch (err) {
     if (alive && e === versionEpoch) error.value = failure(err);
   } finally {
@@ -387,22 +433,36 @@ async function loadVersions(target?: string, direction?: 'next' | 'previous') {
 }
 
 let selectionEpoch = 0;
-async function selectVersion(v: CatalogVersion, syncQuery = true) {
-  const choice = ++selectionEpoch;
+function clearVersionSelection() {
+  ++selectionEpoch;
+  ++previewEpoch;
+  selected.value = undefined;
   authorFeedback.value = undefined;
-  if (pendingSubmit.value && pendingSubmit.value.versionId !== v.id) {
-    clearSubmitIntent();
-    submitOpen.value = false;
-  }
-  selected.value = v;
-  compareTargetId.value = v.id;
+  review.value = undefined;
   files.value = [];
   previous.value = [];
   previousVersion.value = undefined;
+  previewLoading.value = false;
   previewError.value = '';
   fileState.value = 'idle';
   selectedFilePath.value = '';
-  review.value = undefined;
+  compareOpen.value = false;
+  compareError.value = '';
+  compareBaseId.value = '';
+  compareTargetId.value = '';
+  versionAction.value = null;
+  actionVersion.value = undefined;
+  pendingLifecycle.value = undefined;
+  clearSubmitIntent();
+  submitOpen.value = false;
+  submitReason.value = '';
+}
+
+async function selectVersion(v: CatalogVersion, syncQuery = true) {
+  clearVersionSelection();
+  const choice = selectionEpoch;
+  selected.value = v;
+  compareTargetId.value = v.id;
   if (syncQuery) {
     await router.replace({
       path: route.path,
@@ -691,9 +751,8 @@ function packageRemoved() {
   deletePkgOpen.value = false;
   ++loadEpoch;
   ++versionEpoch;
-  ++previewEpoch;
   pack.value = undefined;
-  selected.value = undefined;
+  clearVersionSelection();
   void navigatePage(router.replace(catalogPath.value));
 }
 
@@ -1053,11 +1112,9 @@ watch(
   async () => {
     removed.value = false;
     deletePkgOpen.value = false;
-    clearSubmitIntent();
-    submitOpen.value = false;
-    submitReason.value = '';
+    ++versionEpoch;
+    clearVersionSelection();
     notice.value = '';
-    selected.value = undefined;
     versions.value = [];
     history.value = [];
     cursor.value = undefined;

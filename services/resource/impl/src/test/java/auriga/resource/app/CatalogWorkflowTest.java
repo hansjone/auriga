@@ -2405,7 +2405,12 @@ class CatalogWorkflowTest {
         TENANT,
         () -> {
           var u = upload(false, kind);
-          var author = actor(AUTHOR);
+          var author =
+              catalogPrincipal(
+                  AUTHOR,
+                  TokenContext.ADMIN,
+                  null,
+                  Set.of(ResourceAccess.READ, "resource.versions.submit"));
           var pending = submit(u);
           var afterApproval = decide(pending, GENERAL, "general");
           var field = "authorRejectionReason";
@@ -2431,6 +2436,14 @@ class CatalogWorkflowTest {
               catalogPrincipal(AUTHOR, TokenContext.PORTAL, null, Set.of(ResourceAccess.READ));
           assertFalse(catalog.detail(portal, u.pkg, u.version, false).has(field));
           assertFalse(catalog.detail(activeDesktop(AUTHOR), u.pkg, u.version, false).has(field));
+
+          var normalBinding = cloudBinding;
+          try {
+            cloudBinding = ignored -> true;
+            assertFalse(catalog.detail(author, u.pkg, u.version, false).has(field));
+          } finally {
+            cloudBinding = normalBinding;
+          }
 
           var next = catalog.submit(author, u.pkg, u.version, reason(), key(), etag(current));
           assertNotEquals(rejection.path("reviewId"), next.path("reviewId"));

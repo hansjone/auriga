@@ -108,6 +108,7 @@ async function setup(
   extra: string[] = [],
   catalog?: () => Promise<RouteComponent>,
   canReview = true,
+  versionPages?: typeof api.versions,
 ) {
   vi.spyOn(adminApi, 'membership').mockResolvedValue({
     member: { id: 'reviewer' },
@@ -120,7 +121,9 @@ async function setup(
     ],
   } as Awaited<ReturnType<typeof adminApi.membership>>);
   vi.spyOn(api, 'get').mockResolvedValue({ data: resource, etag: '"1"' });
-  vi.spyOn(api, 'versions').mockResolvedValue({ items: versions });
+  vi.spyOn(api, 'versions').mockImplementation(
+    versionPages ?? (async () => ({ items: versions })),
+  );
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -255,6 +258,122 @@ it('does not open a stale row submission when its review arrives after a second 
   );
   expect(view.get('[role=dialog]').text()).toContain('v1.0.0');
 });
+
+it('opens the linked rejection on its actual page and preserves previous-page navigation', async () => {
+  const linked: CatalogVersion = {
+    ...version,
+    authorId: 'reviewer',
+    state: 'rejected',
+    reviewId: 'r21',
+  };
+  const older = Array.from({ length: 20 }, (_, i) => ({
+    ...version,
+    id: 'old-' + i,
+    version: '0.1.' + i,
+  }));
+  const read = vi.spyOn(api, 'version').mockResolvedValue({
+    data: { ...linked, authorRejectionReason: 'Clarify this release' },
+    etag: '"1"',
+  });
+  const view = await setup(
+    false,
+    [],
+    pack,
+    ['resource.versions.submit'],
+    undefined,
+    false,
+    async (_id, cursor) =>
+      cursor === 'after20'
+        ? { items: [linked], total: 21 }
+        : { items: older, total: 21, nextCursor: 'after20' },
+  );
+  expect(api.versions).toHaveBeenLastCalledWith('p1', 'after20', 20);
+  expect(view.get('[data-testid=author-rejection]').text()).toContain(
+    'Clarify this release',
+  );
+  expect(read).toHaveBeenCalledExactlyOnceWith('p1', 'v1');
+  await view
+    .findAll('[role=tab]')
+    .find((b) => b.text() === '版本管理')!
+    .trigger('click');
+  await flushPromises();
+  await view
+    .findAll('button')
+    .find(
+      (b) => b.text() === '上一页' || b.attributes('aria-label') === '上一页',
+    )!
+    .trigger('click');
+  await flushPromises();
+  expect(api.versions).toHaveBeenLastCalledWith('p1', undefined, 20);
+  expect(view.text()).toContain('0.1.0');
+  expect(view.text()).not.toContain('Clarify this release');
+  expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+});
+
+it.each([false, true])(
+  'clears removed versions on empty refresh, with a late reason: %s',
+  async (late) => {
+    const rejected: CatalogVersion = {
+      ...version,
+      authorId: 'reviewer',
+      state: 'rejected',
+      reviewId: 'r1',
+    };
+    const reply = {
+      data: { ...rejected, authorRejectionReason: 'Only for this version' },
+      etag: '"1"',
+    };
+    const read = vi.spyOn(api, 'version').mockResolvedValue(reply);
+    const view = await setup(
+      false,
+      [rejected],
+      pack,
+      ['resource.versions.submit'],
+      undefined,
+      false,
+    );
+    expect(view.get('[data-testid=author-rejection]').text()).toContain(
+      'Only for this version',
+    );
+    let finish: (() => void) | undefined;
+    if (late) {
+      read.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(reply);
+          }),
+      );
+      await view
+        .findAll('[role=tab]')
+        .find((b) => b.text() === '版本管理')!
+        .trigger('click');
+      await flushPromises();
+      await view
+        .findAll('button')
+        .find((b) => b.text() === '重新送审' && !b.attributes('data-testid'))!
+        .trigger('click');
+      await flushPromises();
+      expect(finish).toBeDefined();
+    }
+    vi.mocked(api.versions).mockResolvedValueOnce({ items: [], total: 0 });
+    await view
+      .findAll('button')
+      .find((b) => b.text() === '刷新')!
+      .trigger('click');
+    await flushPromises();
+    finish?.();
+    await flushPromises();
+    expect(api.versions).toHaveBeenCalledTimes(2);
+    expect(view.find('[data-testid=resource-version-select]').exists()).toBe(
+      false,
+    );
+    expect(view.find('[data-testid=author-rejection]').exists()).toBe(false);
+    expect(view.find('[data-testid=detail-submit]').exists()).toBe(false);
+    expect(view.find('[role=dialog]').exists()).toBe(false);
+    expect(view.text()).not.toContain('Only for this version');
+    expect(view.text()).not.toContain('重新送审');
+  },
+);
 
 it('resubmits a rejected version with a fresh reason and revision as the original author', async () => {
   const rejected: CatalogVersion = {

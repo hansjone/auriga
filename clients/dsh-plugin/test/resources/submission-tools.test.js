@@ -155,6 +155,16 @@ function setup(
   };
 }
 
+test('warns reviewers who can read the rejection before they enter a reason', (t) => {
+  const f = setup(t);
+  const fields = f.registered.get('auriga_resource_admin_action').parameters
+    .properties;
+  for (const field of [fields.decision, fields.reason]) {
+    assert.match(field.description, /驳回理由会向该版本原作者展示/);
+    assert.match(field.description, /请勿填写内部信息/);
+  }
+});
+
 test('uses the exact native session cwd, advertises seven tools, rejects author and exposes only safe fields', async (t) => {
   const f = setup(t);
   assert.deepEqual(
