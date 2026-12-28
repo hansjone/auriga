@@ -281,7 +281,10 @@ func (g *Gateway) proxyAccessAPI(w http.ResponseWriter, r *http.Request, target 
 		transport = g.desktopPublishTransport
 	}
 	proxy := newReverseProxy(target, transport, true)
-	if target == g.collabURL {
+	switch target {
+	case g.resourceURL:
+		proxy.ModifyResponse = preserveResourceRevision
+	case g.collabURL:
 		proxy.ModifyResponse = func(resp *http.Response) error {
 			if g.Log != nil {
 				endpoint := "keys"
