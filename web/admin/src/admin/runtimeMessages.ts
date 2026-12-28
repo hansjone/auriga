@@ -1,5 +1,9 @@
 export const runtimeZh = {
   opsBackupCurrent: '本次备份',
+  opsReadBack: '操作已受理，已重新读取备份状态。',
+  opsLastRemoval: '最近一次删除',
+  opsRemovalAccepted: '删除申请已受理，请刷新核对清单。',
+  opsRemovalUnlisted: '已从备份清单移除。',
   opsArchiveList: '备份记录',
   opsJobId: '任务编号',
   opsRoles: '无口令角色',
@@ -133,6 +137,10 @@ export const runtimeZh = {
 };
 export const runtimeEn: Record<keyof typeof runtimeZh, string> = {
   opsBackupCurrent: 'This backup',
+  opsReadBack: 'Request accepted. Backup status refreshed.',
+  opsLastRemoval: 'Latest deletion',
+  opsRemovalAccepted: 'Deletion requested. Refresh to check the list.',
+  opsRemovalUnlisted: 'Removed from the backup list.',
   opsArchiveList: 'Backup history',
   opsJobId: 'Backup ID',
   opsRoles: 'Roles without passwords',
