@@ -71,6 +71,18 @@ const visible = computed(() =>
   ),
 );
 const existing = computed(() => new Set(props.pools.map((v) => v.id)));
+const bulk = computed(() => {
+  const checked = new Set(selected.value);
+  const add: string[] = [];
+  const clear = new Set<string>();
+  let conflicts = 0;
+  for (const { id } of visible.value) {
+    if (checked.has(id)) clear.add(id);
+    if (existing.value.has(suggestPublicId(id))) conflicts++;
+    else if (!checked.has(id)) add.push(id);
+  }
+  return { add, clear, conflicts };
+});
 const frozen = computed(() => rows.value.some((v) => !!v.body));
 const pendingRows = computed(() =>
   rows.value.filter((v) => v.status !== 'saved' && v.status !== 'conflict'),
@@ -200,12 +212,11 @@ async function fetchModels() {
 }
 onMounted(fetchModels);
 function selectVisible(value: boolean) {
-  const ids = visible.value
-    .filter((v) => !value || !existing.value.has(suggestPublicId(v.id)))
-    .map((v) => v.id);
+  if (!writable.value) return;
+  const { add, clear } = bulk.value;
   selected.value = value
-    ? [...new Set([...selected.value, ...ids])]
-    : selected.value.filter((v) => !ids.includes(v));
+    ? [...new Set([...selected.value, ...add])]
+    : selected.value.filter((id) => !clear.has(id));
 }
 function aliasChanged(row: ImportRow) {
   if (row.status === 'conflict' && !row.body) {
@@ -510,14 +521,25 @@ async function run() {
               :placeholder="t('importSearch')"
               :aria-label="t('importSearch')"
           /></label>
-          <button type="button" @click="selectVisible(true)">
+          <button
+            type="button"
+            :disabled="!writable || !bulk.add.length"
+            @click="selectVisible(true)"
+          >
             {{ t('importSelectVisible') }}
           </button>
-          <button type="button" @click="selectVisible(false)">
+          <button
+            type="button"
+            :disabled="!writable || !bulk.clear.size"
+            @click="selectVisible(false)"
+          >
             {{ t('importClearVisible') }}
           </button>
           <span>{{ t('importSelected', { count: selected.length }) }}</span>
         </div>
+        <p v-if="bulk.conflicts" class="muted" role="status">
+          {{ t('importBulkConflicts', { count: bulk.conflicts }) }}
+        </p>
         <div class="relay-catalog" :aria-label="t('models')">
           <label
             v-for="model in visible"

@@ -11,7 +11,7 @@ const zh = {
   duplicateRoute:
     '第 {number} 条路由的供应商和模型重复，请选择其他模型或移除该路由。',
   routeNumber: '路由 {number}',
-  importExistingAlias: '同名模型已发布；可选中后在预览修改公开别名',
+  importExistingAlias: '已有同名模型，可单独勾选并在预览中修改别名',
   importTitle: '批量导入模型',
   importIntro:
     '选择上游模型，分别发布为独立公开模型。多供应商故障切换仍在单个模型池中配置。',
@@ -27,8 +27,10 @@ const zh = {
   importConfirmSummary: '待导入 {count} 个模型；请核对别名、能力与对外计价。',
   importConfirmHasErrors: '存在校验问题，请返回配置修改',
   importSearch: '搜索上游模型',
-  importSelectVisible: '全选搜索结果',
-  importClearVisible: '取消搜索结果',
+  importSelectVisible: '勾选未重名项',
+  importClearVisible: '清除结果中的勾选',
+  importBulkConflicts:
+    '当前结果中有 {count} 个模型与已发布的公开 ID 重名。批量勾选会跳过它们。',
   importSelected: '已选 {count} 个',
   importPreview: '预览 {count} 个模型',
   importBack: '返回选择',
@@ -361,8 +363,10 @@ const en: Record<keyof typeof zh, string> = {
   importCatalogOnly:
     'A catalog entry is not a successful chat test. This relay supports text and tool messages; test models after import.',
   importSearch: 'Search upstream models',
-  importSelectVisible: 'Select search results',
-  importClearVisible: 'Clear search results',
+  importSelectVisible: 'Select non-conflicting results',
+  importClearVisible: 'Deselect search results',
+  importBulkConflicts:
+    'Bulk selection skips {count} results whose public IDs are already published.',
   importSelected: '{count} selected',
   importPreview: 'Preview {count} models',
   importBack: 'Back to selection',

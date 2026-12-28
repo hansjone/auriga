@@ -295,6 +295,70 @@ it('persists inherited metadata and configured recommendations while treating a 
   });
   w.unmount();
 });
+it('disables bulk selection when all public IDs are taken and keeps individual alias previews available', async () => {
+  const w = make();
+  try {
+    await w.setProps({ pools: [{ id: 'a' }, { id: 'b' }] as RelayPool[] });
+    await flushPromises();
+    const pick = w.findAll('button').find((b) => b.text() === '勾选未重名项')!;
+    expect(pick.attributes('disabled')).toBeDefined();
+    expect(w.text()).toContain('有 2 个模型与已发布的公开 ID 重名');
+    expect(w.text()).toContain('批量勾选会跳过它们');
+    await w.get('input[value="b"]').setValue(true);
+    expect(w.text()).toContain('已选 1 个');
+    await w.get('[data-testid="import-preview"]').trigger('click');
+    expect(w.text()).toContain('公开 ID 已存在');
+    expect(
+      (w.get('[name="importAlias0"]').element as HTMLInputElement).value,
+    ).toBe('b');
+    expect(relayApi.createPool).not.toHaveBeenCalled();
+  } finally {
+    w.unmount();
+  }
+});
+
+it('only adds new search matches and preserves selections outside the current search', async () => {
+  const w = make();
+  try {
+    await w.setProps({ pools: [{ id: 'a' } as RelayPool] });
+    await flushPromises();
+    const button = (name: string) =>
+      w.findAll('button').find((b) => b.text() === name)!;
+    const add = button('勾选未重名项');
+    const clear = button('清除结果中的勾选');
+    const query = w.get('[name="importSearch"]');
+    expect(clear.attributes('disabled')).toBeDefined();
+    expect(add.attributes('disabled')).toBeUndefined();
+    await add.trigger('click');
+    expect(
+      (w.get('input[value="a"]').element as HTMLInputElement).checked,
+    ).toBe(false);
+    expect(
+      (w.get('input[value="b"]').element as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(add.attributes('disabled')).toBeDefined();
+    await query.setValue('a');
+    expect(clear.attributes('disabled')).toBeDefined();
+    expect(add.attributes('disabled')).toBeDefined();
+    await w.get('input[value="a"]').setValue(true);
+    expect(w.text()).toContain('已选 2 个');
+    await clear.trigger('click');
+    expect(w.text()).toContain('已选 1 个');
+    await query.setValue('no-match');
+    expect(add.attributes('disabled')).toBeDefined();
+    expect(clear.attributes('disabled')).toBeDefined();
+    expect(w.text()).not.toContain('批量勾选会跳过');
+    await query.setValue('b');
+    expect(
+      (w.get('input[value="b"]').element as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(clear.attributes('disabled')).toBeUndefined();
+    expect(relayApi.createPool).not.toHaveBeenCalled();
+  } finally {
+    w.unmount();
+  }
+});
+
 it('clears every selected search result including a manually selected existing model', async () => {
   const w = make();
   await w.setProps({ pools: [{ id: 'a' } as RelayPool] });
@@ -302,7 +366,7 @@ it('clears every selected search result including a manually selected existing m
   await w.get('input[value="a"]').setValue(true);
   await w
     .findAll('button')
-    .find((button) => button.text() === '取消搜索结果')!
+    .find((button) => button.text() === '清除结果中的勾选')!
     .trigger('click');
   expect((w.get('input[value="a"]').element as HTMLInputElement).checked).toBe(
     false,
