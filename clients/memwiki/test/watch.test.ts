@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { stat, unlink, writeFile } from 'node:fs/promises'
+import { readFile, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -79,4 +79,29 @@ test('an external save using the old spelling after a case-only move reaches Git
   }
   assert.equal(saved, external)
   assert.match(await desktopGit.run(['log', '-1', '--format=%s'], { cwd: dir, repository: true }), /\[external\]/)
+})
+
+test('incremental external add and delete refresh both search index and index.md', async t => {
+  const dir = await temporary(t)
+  await initVault(dir, { git: false })
+  const wiki = await Memwiki.open({ ...config(dir), git: { autoCommit: false, autoPush: false } })
+  t.after(() => wiki.close())
+  const extFile = path.join(dir, 'topics', 'external-note.md')
+  await writeFile(extFile,
+    '---\ntitle: 外部新增页\nsummary: 外部编辑器创建的页面\ntype: topic\nstatus: active\ntags: []\naliases: []\ncreated: 2026-10-14\nupdated: 2026-10-14T10:00:00+08:00\nupdated_by: human\n---\n外部内容\n')
+  let indexMd = ''
+  for (let i = 0; i < 30; i++) {
+    await delay(100)
+    indexMd = await readFile(path.join(dir, 'index.md'), 'utf8')
+    if (indexMd.includes('topics/external-note')) break
+  }
+  assert.match(indexMd, /topics\/external-note/)
+  assert.ok(wiki.search({ query: '外部新增页' }).some(h => h.id === 'topics/external-note'))
+  await unlink(extFile)
+  for (let i = 0; i < 30; i++) {
+    await delay(100)
+    indexMd = await readFile(path.join(dir, 'index.md'), 'utf8')
+    if (!indexMd.includes('topics/external-note')) break
+  }
+  assert.doesNotMatch(indexMd, /topics\/external-note/)
 })

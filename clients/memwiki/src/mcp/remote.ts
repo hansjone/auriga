@@ -43,25 +43,50 @@ export function auditPath(vault: string, file?: string): string {
   return target
 }
 
-/** A per-request view. Resolve and rank only readable pages, before formatting any output. */
-function readableWiki(wiki: Memwiki, identity: TeamIdentity) {
-  let records: PageRecord[] = []
-  let versions = new Map<string, string>()
-  let hidden: string[] = []
-  let hiddenRefs = new Set<string>()
-  let resolve = createResolver([])
-  const engine = createSearchEngine()
-  const allowed = (meta: { visibility?: string }) => identity.kind !== 'external' || meta.visibility === 'all'
+interface CachedScope {
+  records: PageRecord[]
+  hidden: string[]
+  hiddenRefs: Set<string>
+  resolve: ReturnType<typeof createResolver>
+  engine: ReturnType<typeof createSearchEngine>
+  redact: (text: string) => string
+}
+
+interface RemoteSnapshotState {
+  store: Store
+  fingerprint?: string
+  versions: Map<string, string>
+  scopes: Partial<Record<'internal' | 'external', CachedScope>>
+}
+
+function buildScope(pages: Awaited<ReturnType<Store['list']>>, external: boolean): CachedScope {
+  const allowed = (meta: { visibility?: string }) => !external || meta.visibility === 'all'
+  const readable = pages.filter(p => allowed(p.meta))
+  const resolve = createResolver(readable.map(p => ({ id: p.id, title: p.meta.title, aliases: p.meta.aliases })))
+  const hidden = external ? [...new Set(pages.filter(p => !allowed(p.meta))
+    .flatMap(p => [p.id, p.meta.title, p.meta.summary, ...p.meta.aliases]).filter(Boolean))].sort((a, b) => b.length - a.length) : []
+  const hiddenRefs = new Set(pages.filter(p => !allowed(p.meta)).flatMap(p => [p.id, p.meta.title, ...p.meta.aliases]).map(s => s.toLowerCase()))
   const redact = (text: string) => hidden.reduce((s, term) => s.split(term).join('[无权读取]'),
     text.replace(/\[\[([^\]]+)\]\]/g, (link, inner: string) => hiddenRefs.has(inner.split(/[|#]/)[0].trim().toLowerCase()) ? '[无权读取]' : link))
+  const records: PageRecord[] = readable.map(p => ({ ...p, links: [], brokenLinks: [] }))
+  const engine = createSearchEngine()
+  engine.load(records.map(r => external ? { ...r, body: redact(r.body), meta: { ...r.meta, summary: redact(r.meta.summary) } } : r))
+  return { records, hidden, hiddenRefs, resolve, engine, redact }
+}
+
+/** A per-request view backed by a shared fingerprint-validated snapshot cache. */
+function readableWiki(wiki: Memwiki, identity: TeamIdentity, snapshot: RemoteSnapshotState) {
+  const scopeKey: 'internal' | 'external' = identity.kind === 'external' ? 'external' : 'internal'
+  let scope: CachedScope = { records: [], hidden: [], hiddenRefs: new Set(), resolve: createResolver([]), engine: createSearchEngine(), redact: text => text }
+  const allowed = (meta: { visibility?: string }) => identity.kind !== 'external' || meta.visibility === 'all'
   const view = new Proxy(wiki, {
     get(target, key) {
       if (key === 'config') return { ...target.config, agent: identity.sub }
-      if (key === 'search') return engine.search.bind(engine)
+      if (key === 'search') return scope.engine.search.bind(scope.engine)
       if (key === 'context') return (project?: string) => {
-        const context = buildContext(records, {
+        const context = buildContext(scope.records, {
           project, budgetBytes: wiki.config.contextBudget, vaultDir: '团队知识库',
-          inboxCount: records.filter(r => r.meta.type === 'inbox').reduce((n, r) => n + (r.id.startsWith('inbox/proposals/') ? 1 : r.body.match(/^- \d{4}-\d{2}-\d{2}/gm)?.length ?? 0), 0),
+          inboxCount: scope.records.filter(r => r.meta.type === 'inbox').reduce((n, r) => n + (r.id.startsWith('inbox/proposals/') ? 1 : r.body.match(/^- \d{4}-\d{2}-\d{2}/gm)?.length ?? 0), 0),
         })
         return identity.kind === 'external' ? context.replace('，规范见 [[_guide]]', '') : context
       }
@@ -69,11 +94,11 @@ function readableWiki(wiki: Memwiki, identity: TeamIdentity) {
         if (identity.kind !== 'external') return wiki.read(ref)
         const id = ref.toLowerCase().replace(/\.md$/i, '')
         if (id === 'index' || /^log(?:\/|$)/.test(id)) throw new MemwikiError('NOT_FOUND', '页面不存在或无权读取')
-        const match = resolve(ref)
+        const match = scope.resolve(ref)
         if (match && 'ambiguous' in match) throw new MemwikiError('AMBIGUOUS', '可读页面引用不唯一')
         const result = await wiki.read(match && 'id' in match ? match.id : ref)
         if (!allowed(result.page.meta)) throw new MemwikiError('NOT_FOUND', '页面不存在或无权读取')
-        const ids = new Set(records.map(r => r.id.toLowerCase()))
+        const ids = new Set(scope.records.map(r => r.id.toLowerCase()))
         return { ...result, backlinks: result.backlinks.filter(id => ids.has(id.toLowerCase())), brokenLinks: [] }
       }
       const value = Reflect.get(target, key)
@@ -82,18 +107,18 @@ function readableWiki(wiki: Memwiki, identity: TeamIdentity) {
   })
   return {
     wiki: view,
-    redact,
-    versions: () => versions,
+    redact: (text: string) => scope.redact(text),
+    versions: () => snapshot.versions,
     async refresh() {
-      const pages = await new Store(wiki.config).list()
-      versions = new Map(pages.map(p => [p.id, p.rev]))
-      const readable = pages.filter(p => allowed(p.meta))
-      resolve = createResolver(readable.map(p => ({ id: p.id, title: p.meta.title, aliases: p.meta.aliases })))
-      hidden = identity.kind === 'external' ? [...new Set(pages.filter(p => !allowed(p.meta))
-        .flatMap(p => [p.id, p.meta.title, p.meta.summary, ...p.meta.aliases]).filter(Boolean))].sort((a, b) => b.length - a.length) : []
-      hiddenRefs = new Set(pages.filter(p => !allowed(p.meta)).flatMap(p => [p.id, p.meta.title, ...p.meta.aliases]).map(s => s.toLowerCase()))
-      records = readable.map(p => ({ ...p, links: [], brokenLinks: [] }))
-      engine.load(records.map(r => ({ ...r, body: redact(r.body), meta: { ...r.meta, summary: redact(r.meta.summary) } })))
+      const pages = await snapshot.store.list()
+      const fingerprint = pages.map(p => `${p.id}\0${p.rev}`).join('\n')
+      if (fingerprint !== snapshot.fingerprint) {
+        snapshot.fingerprint = fingerprint
+        snapshot.versions = new Map(pages.map(p => [p.id, p.rev]))
+        snapshot.scopes = {}
+        await wiki.reindex()
+      }
+      scope = snapshot.scopes[scopeKey] ??= buildScope(pages, identity.kind === 'external')
     },
   }
 }
@@ -112,6 +137,7 @@ export interface RemoteOptions {
 export function createRemoteHandler(wiki: Memwiki, options: RemoteOptions) {
   if (options.publicKey.type !== 'public' || options.publicKey.asymmetricKeyType !== 'ed25519') throw new Error('Hub 公钥必须是 Ed25519')
   const logFile = auditPath(wiki.config.dir, options.auditFile)
+  const snapshot: RemoteSnapshotState = { store: new Store(wiki.config), fingerprint: undefined, versions: new Map(), scopes: {} }
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     let identity: TeamIdentity
     try { identity = requestIdentity(req, options.publicKey) }
@@ -119,7 +145,7 @@ export function createRemoteHandler(wiki: Memwiki, options: RemoteOptions) {
     if (req.url !== '/mcp') { res.writeHead(404); res.end(); return }
     // Stateless transport has no resumable GET stream or session DELETE endpoint.
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return }
-    const scoped = readableWiki(wiki, identity)
+    const scoped = readableWiki(wiki, identity, snapshot)
     const maintainer = identity.roles.some(r => ['kb-maintainer', 'admin', 'super_admin'].includes(r))
     const server = createMemwikiServer(scoped.wiki, undefined, {
       remote: true,
@@ -131,8 +157,7 @@ export function createRemoteHandler(wiki: Memwiki, options: RemoteOptions) {
           }
           const perform = async () => {
             await scoped.refresh()
-            const before = scoped.versions()
-            await wiki.reindex()
+            const before = new Map(scoped.versions())
             const target = typeof args.page === 'string' ? args.page : typeof args.into === 'string' ? args.into : name
             const audit = async (outcome: string, proposal?: string, targets?: string[]) => {
               await mkdir(path.dirname(logFile), { recursive: true })

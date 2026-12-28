@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { logPath } from '../src/core/log.ts'
 import { nowIso, localDate } from '../src/core/page.ts'
 import { initVault } from '../src/core/vault.ts'
 import { Memwiki } from '../src/memwiki.ts'
-import { temporary, config } from './helpers.ts'
+import { temporary, config, code } from './helpers.ts'
 
 const exec = promisify(execFile)
 
@@ -167,4 +167,148 @@ test('two vaults sync via bare remote', async t => {
   const sync = await wikiB.sync()
   assert.equal(sync.pulled, true)
   assert.ok(wikiB.search({ query: '同步内容 beta' }).some(h => h.id === 'topics/shared'))
+})
+
+test('read reflects external title changes and duplicate-title ambiguity immediately without waiting for watcher', async t => {
+  const dir = await temporary(t)
+  await initVault(dir, { git: false })
+  const wiki = await Memwiki.open(config(dir), { watch: false })
+  t.after(() => wiki.close())
+  await wiki.write({
+    kind: 'create', id: 'topics/alpha', meta: { title: 'TitleA', summary: 'First page' }, body: 'alpha body\n',
+  }, { agent: 'test', reason: 'init' })
+  await writeFile(path.join(dir, 'topics', 'alpha.md'),
+    '---\ntitle: TitleB\nsummary: First page\ntype: topic\nstatus: active\ntags: []\naliases: []\ncreated: 2026-10-14\nupdated: 2026-10-14T10:00:00+08:00\nupdated_by: external\n---\nalpha body\n')
+  await assert.rejects(wiki.read('TitleA'), code('NOT_FOUND'))
+  assert.equal((await wiki.read('TitleB')).page.id, 'topics/alpha')
+  await writeFile(path.join(dir, 'topics', 'beta.md'),
+    '---\ntitle: TitleB\nsummary: Duplicate title\ntype: topic\nstatus: active\ntags: []\naliases: []\ncreated: 2026-10-14\nupdated: 2026-10-14T10:00:00+08:00\nupdated_by: external\n---\nbeta body\n')
+  await assert.rejects(wiki.read('TitleB'), code('AMBIGUOUS'))
+})
+
+test('localVault.close(true) waits for in-flight tool calls and flushes scheduled push, and Memwiki.close waits for in-flight push', async t => {
+  const { localVault } = await import('../src/mcp/local-vault.ts')
+  const { desktopGit } = await import('../../installer/runtime/git-runtime.mjs')
+  const home = await temporary(t)
+  const bare = await temporary(t)
+  await exec('git', ['init', '--bare', '--initial-branch=main'], { cwd: bare })
+  const dir = path.join(home, 'vault')
+  await initVault(dir, { git: true })
+  await exec('git', ['remote', 'add', 'origin', bare], { cwd: dir })
+
+  // FM-01: close(true) called while a tool call is still active waits and flushes push.
+  const runtime = localVault({ dir, home, env: {}, git: true, push: true })
+  let releaseTool!: () => void
+  const toolStarted = new Promise<void>(resolve => {
+    void runtime.use(async ({ wiki }) => {
+      await wiki.write({
+        kind: 'create', id: 'topics/fm01', meta: { title: 'FM01', summary: 'Flush on active exit' }, body: 'fm01 body\n',
+      }, { agent: 'test', reason: 'fm01' })
+      resolve()
+      await new Promise<void>(r => { releaseTool = r })
+    })
+  })
+  await toolStarted
+  const closing = runtime.close(true)
+  releaseTool()
+  await closing
+  const head1 = (await exec('git', ['rev-parse', 'HEAD'], { cwd: dir })).stdout.trim()
+  assert.equal((await exec('git', ['rev-parse', 'refs/heads/main'], { cwd: bare })).stdout.trim(), head1)
+
+  // FM-02: close({ flushPush: true }) waits for an already in-flight push triggered by the timer.
+  const wiki = await Memwiki.open({ ...config(dir), git: { autoCommit: true, autoPush: true } }, { watch: false })
+  const origRun = desktopGit.run.bind(desktopGit)
+  let pushStarted!: () => void
+  const pushObserved = new Promise<void>(resolve => { pushStarted = resolve })
+  let finishPush!: () => void
+  const pushGate = new Promise<void>(resolve => { finishPush = resolve })
+  const spy = t.mock.method(desktopGit, 'run', async (args: string[], opts: Record<string, unknown>) => {
+    if (args.includes('push')) {
+      pushStarted()
+      await pushGate
+    }
+    return origRun(args, opts)
+  })
+  try {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const written = await wiki.write({
+      kind: 'create', id: 'topics/fm02', meta: { title: 'FM02', summary: 'Await in-flight push' }, body: 'fm02 body\n',
+    }, { agent: 'test', reason: 'fm02' })
+    t.mock.timers.tick(30_000)
+    t.mock.timers.reset()
+    await pushObserved
+    let closedDone = false
+    const closePromise = wiki.close({ flushPush: true }).then(() => { closedDone = true })
+    await Promise.resolve()
+    assert.equal(closedDone, false)
+    finishPush()
+    await closePromise
+    assert.equal(closedDone, true)
+    assert.equal((await exec('git', ['rev-parse', 'refs/heads/main'], { cwd: bare })).stdout.trim(), written.commitSha)
+  } finally {
+    spy.mock.restore()
+  }
+
+  // FM-01-R2: if wiki.close() rejects during an active tool call, localVault.close(true) settles and surfaces the error instead of hanging.
+  const failingRuntime = localVault({ dir, home, env: {}, git: false, push: false })
+  let releaseFail!: () => void
+  let origClose!: () => Promise<void>
+  const failStarted = new Promise<void>(resolve => {
+    void failingRuntime.use(async ({ wiki: activeWiki }) => {
+      origClose = activeWiki.close.bind(activeWiki)
+      activeWiki.close = async () => {
+        await origClose()
+        throw new Error('simulated close failure')
+      }
+      resolve()
+      await new Promise<void>(r => { releaseFail = r })
+    })
+  })
+  await failStarted
+  const failingClose = failingRuntime.close(true)
+  releaseFail()
+  await assert.rejects(failingClose, /simulated close failure/)
+
+  // FM-01-R3: when vault B fails to close while vault A still has an active call, close(true) waits for A to finish closing before rejecting.
+  const { writeDshConfig, dshConfigFile } = await import('../src/dsh/config-store.ts')
+  const multiHome = await temporary(t)
+  const dirA = path.join(multiHome, 'vault-a')
+  const dirB = path.join(multiHome, 'vault-b')
+  await initVault(dirA, { git: false })
+  await initVault(dirB, { git: false })
+  await writeDshConfig({ dir: dirA }, dshConfigFile(multiHome))
+  const multiRuntime = localVault({ home: multiHome, env: {}, git: false, push: false })
+  let releaseA!: () => void
+  let aClosed = false
+  const aStarted = new Promise<void>(resolve => {
+    void multiRuntime.use(async ({ wiki: wikiA }) => {
+      const origA = wikiA.close.bind(wikiA)
+      wikiA.close = async (opts) => {
+        await origA(opts)
+        aClosed = true
+      }
+      resolve()
+      await new Promise<void>(r => { releaseA = r })
+    })
+  })
+  await aStarted
+  await writeDshConfig({ dir: dirB }, dshConfigFile(multiHome))
+  await multiRuntime.use(async ({ wiki: wikiB }) => {
+    const origB = wikiB.close.bind(wikiB)
+    wikiB.close = async (opts) => {
+      await origB(opts)
+      throw new Error('vault B close failed')
+    }
+  })
+  let multiSettled = false
+  const multiClose = multiRuntime.close(true).then(
+    () => { multiSettled = true },
+    (err) => { multiSettled = true; throw err },
+  )
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(aClosed, false)
+  assert.equal(multiSettled, false)
+  releaseA()
+  await assert.rejects(multiClose, /vault B close failed/)
+  assert.equal(aClosed, true)
 })

@@ -767,6 +767,9 @@ export function launchEnv(
     join(dir, 'tools', 'bin'),
     dirname(nodeBin(dir)),
   ].filter(Boolean);
+  const trailing = [
+    process.platform === 'win32' && existsSync(git) ? dirname(git) : null,
+  ].filter(Boolean);
   const clean = Object.fromEntries(
     Object.entries(stripSystemProxyEnv(cleanPythonEnv(base))).filter(
       ([key]) =>
@@ -808,7 +811,9 @@ export function launchEnv(
     AURIGA_GIT_RUNTIME: gitRoot,
     // Keep the pnpm package store (plugin manager) with the user data, not the system.
     npm_config_store_dir: join(dataHome, 'pnpm-store'),
-    [pathKey]: [...extra, base[pathKey]].filter(Boolean).join(delimiter),
+    [pathKey]: [...extra, base[pathKey], ...trailing]
+      .filter(Boolean)
+      .join(delimiter),
   };
 }
 
