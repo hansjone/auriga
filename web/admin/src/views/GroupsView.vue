@@ -139,11 +139,11 @@ watch([canPickMembers, writableGroup], ([read, write]) => {
   if (!read || !write) closePicker();
 });
 
-async function loadGroups() {
+async function loadGroups(source: 'read' | 'afterWrite' = 'read') {
   groupsLoading.value = true;
   groupsError.value = '';
   try {
-    if (!(await access.authorize())) {
+    if (!(await access.authorize(groupsError))) {
       allGroups.value = [];
       return false;
     }
@@ -156,7 +156,12 @@ async function loadGroups() {
     return true;
   } catch (e) {
     if (access.isAlive()) {
+      // Both membership and the list can fail. Report the reason only once.
       groupsError.value = orgError(e, t);
+      const denied = isApiError(e) && (e.status === 401 || e.status === 403);
+      if (denied) error.value = '';
+      else if (source === 'afterWrite')
+        error.value = t('refreshFailedAfterWrite');
       allGroups.value = [];
     }
     return false;
@@ -231,10 +236,7 @@ function parentLabel(group: Group) {
 }
 async function afterWrite(id?: string) {
   clearDetail();
-  if (!(await loadGroups())) {
-    if (access.isAlive()) error.value ||= t('refreshFailedAfterWrite');
-    return;
-  }
+  if (!(await loadGroups('afterWrite'))) return;
   if (!access.isAlive()) return;
   const group = allGroups.value.find((item) => item.id === id);
   if (group) await select(group);
@@ -369,11 +371,10 @@ function addMembers() {
     candidates.value = people.filter((m) => !addedIds.value.includes(m.id));
     // Keep failed selections available while reconciling the actual group and member count.
     const result = summary.value;
-    if (!(await loadGroups())) {
+    if (!(await loadGroups('afterWrite'))) {
       if (access.isAlive()) {
         clearDetail();
         notice.value = result;
-        error.value ||= t('refreshFailedAfterWrite');
       }
       return;
     }

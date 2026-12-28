@@ -1265,6 +1265,37 @@ describe('group management', () => {
     expect(wrapper!.text()).not.toContain('刷新失败');
     expect(writes().map((item) => item.method)).toEqual(['DELETE']);
   });
+  it.each([503, 429, 0])(
+    '移出后成员资格回读临时失败（%s），仅重读且仅展示一次原因',
+    async (status) => {
+      members[0].groupIds = [groupId];
+      groups[0].memberCount = 1;
+      await render(GroupsView);
+      await click('详情');
+      await click('分组成员');
+      let saved = false;
+      const code =
+        status === 429 ? 'common.rate_limited' : 'common.unavailable';
+      intercept = (path, init) => {
+        if (init.method === 'DELETE') saved = true;
+        if (!saved || path !== '/api/org/v1/me') return;
+        if (!status) return Promise.reject(new TypeError('offline'));
+        return Promise.resolve(json({ status, code, title: 'Failed' }, status));
+      };
+      await click('移出成员');
+      await confirm();
+      expect(wrapper!.text()).toContain('已将成员移出分组。');
+      expect(wrapper!.text()).toContain('请重试读取，勿重复提交');
+      if (status) expect(wrapper!.text().split(code)).toHaveLength(2);
+      expect(wrapper!.text()).not.toContain('Alice');
+      intercept = undefined;
+      await click('刷新');
+      expect(wrapper!.text()).not.toContain('刷新失败');
+      expect(wrapper!.text()).not.toContain(code);
+      expect(wrapper!.text()).toContain('Engineering');
+      expect(writes().map((item) => item.method)).toEqual(['DELETE']);
+    },
+  );
   it('移出后失去读取权限，保留拒绝原因，恢复读取后清除过期提示', async () => {
     members[0].groupIds = [groupId];
     groups[0].memberCount = 1;
@@ -1344,7 +1375,7 @@ describe('group management', () => {
     await confirm();
     expect(wrapper!.text()).toContain('org.grant_exceeds_own');
     expect(members[0].groupIds).toEqual([]);
-    expect(wrapper!.text()).not.toContain('关系已保存');
+    expect(wrapper!.text()).not.toContain('已加入 1 人。');
   });
   it('distinguishes an empty group, an empty later page and an empty group list', async () => {
     let firstEmpty = false;
