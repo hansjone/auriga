@@ -1259,6 +1259,104 @@ it.each(['detail', 'list', 'absent'] as const)(
   },
 );
 
+it.each([
+  ['inventory', 'denied'],
+  ['inventory', 'updated'],
+  ['package', 'denied'],
+  ['package', 'updated'],
+  ['versions', 'updated'],
+  ['reconnect', 'denied'],
+] as const)(
+  'prevents portal Mine reentry while refreshing %s with access %s',
+  async (stage, result) => {
+    const f = fixture('skill', { identity: desktopOwner });
+    f.row.state = 'applied';
+    const path = 'catalog/packages/' + f.pack.id;
+    const writes: string[] = [];
+    let refreshing = false;
+    let waiting = false;
+    let resume!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    const release = (n: number) => ({
+      ...f.version,
+      id: id(70 + n),
+      version: n + '.0.0',
+      manifest: { ...f.version.manifest, version: n + '.0.0' },
+    });
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const versions = url.startsWith(path + '/versions?');
+      if (
+        refreshing &&
+        ((stage === 'inventory' && url === 'catalog/installations') ||
+          ((stage === 'package' || stage === 'reconnect') && url === path) ||
+          (stage === 'versions' && versions))
+      ) {
+        waiting = true;
+        await gate;
+      }
+      if (url === path) {
+        if (refreshing && result === 'denied') return json({}, 403);
+        const n = refreshing ? 3 : 2;
+        return json({
+          ...f.pack,
+          defaultVersionId: id(70 + n),
+          market: {
+            displayName: { 'zh-CN': '默认版本' + n },
+            version: n + '.0.0',
+            starCount: 0,
+            starred: false,
+          },
+        });
+      }
+      if (versions) return json({ items: [release(3), release(2), f.version] });
+      if (url === 'catalog/actions')
+        writes.push(JSON.parse(String(init?.body)).versionId);
+      return f.fetch(url, init);
+    });
+    const w = await openPortalMine('skill', fetch);
+    await click(w, '详情');
+    await vi.waitFor(() => expect(w.get('h2').text()).toBe('默认版本2'));
+    expect(w.get('.resource-detail-action').text()).toBe('更新');
+    refreshing = true;
+    await click(w, '刷新');
+    await vi.waitFor(() => expect(waiting).toBe(true));
+    if (stage === 'reconnect') {
+      w.element.remove();
+      document.body.append(w.element);
+    } else {
+      await w.get('.resource-detail-back').trigger('click');
+      const detail = w.find('.resource-card-detail-btn');
+      if (detail.exists()) (detail.element as HTMLButtonElement).click();
+    }
+    await flushPromises();
+    const reopened = w.find('.resource-detail-back').exists();
+    resume();
+    await flushPromises();
+    expect(reopened).toBe(false);
+    await vi.waitFor(() =>
+      expect(w.get('.resource-refresh').element.disabled).toBe(false),
+    );
+    expect(w.text()).not.toContain('默认版本2');
+    expect(w.find('.resource-star').exists()).toBe(false);
+    expect(w.find('.resource-detail-action').exists()).toBe(false);
+    expect(writes).toHaveLength(0);
+    if (result === 'denied') {
+      expect(w.find('.resource-card-detail-btn').exists()).toBe(false);
+      expect(w.get('.resource-card-actions').text()).toContain('卸载');
+    } else {
+      await vi.waitFor(() =>
+        expect(w.get('.resource-card h3').text()).toBe('默认版本3'),
+      );
+      await click(w, '详情');
+      await vi.waitFor(() => expect(w.get('h2').text()).toBe('默认版本3'));
+      await w.get('.resource-detail-action').trigger('click');
+      await vi.waitFor(() => expect(writes).toEqual([id(73)]));
+    }
+  },
+);
+
 it('retires the old portal Mine detail after a denied refresh, even after liking', async () => {
   const f = fixture('skill', { identity: desktopOwner });
   f.row.state = 'applied';

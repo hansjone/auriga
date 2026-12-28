@@ -302,6 +302,12 @@ export class SkillPanel {
   }
   pause() {
     this.#paused = true;
+    if (this.#portalMine && this.#busy) {
+      // A detached panel aborts the read. Resume from a clean list.
+      this.#selected = undefined;
+      this.#mineVersions.clear();
+      this.#syncMinePackages();
+    }
     this.#categories?.close();
     this.#mineVersionRead?.abort();
     if (!this.#confirmation) this.#dismissNotice();
@@ -1285,8 +1291,8 @@ export class SkillPanel {
           !this.desktop?.stale;
         return this.#run(async () => {
           await this.desktop!.refreshMine(selected);
-          if (!current()) return;
-          await this.#readMineVersions(true);
+          // Back cancels reopening, not the revalidation of the list entry.
+          await this.#readMineVersions(selected.id);
           if (!current()) return;
           const fresh = this.#packages.find((p) => p.id === selected.id);
           if (fresh) await this.#open(fresh, true);
@@ -1426,7 +1432,10 @@ export class SkillPanel {
     );
   }
   get #detailBlocked() {
-    return !!this.desktop && !this.desktop.snapshot;
+    return (
+      (!!this.desktop && !this.desktop.snapshot) ||
+      (this.#portalMine && this.#busy && !this.#selected)
+    );
   }
   #detailRequest = 0;
   #detailVersionError?: string;
@@ -4589,12 +4598,12 @@ export class SkillPanel {
     };
   }
 
-  async #readMineVersions(force = false) {
+  async #readMineVersions(force?: string) {
     const { fetch, catalogSession } = this.context;
     if (
       !fetch ||
       this.#paused ||
-      (this.#portal && this.desktop?.mutating) ||
+      (this.#portal && (this.desktop?.mutating || (this.#busy && !force))) ||
       this.#mineVersionRead?.signal.aborted === false
     )
       return;
@@ -4615,9 +4624,7 @@ export class SkillPanel {
       if (!installed.has(id)) this.#mineVersions.delete(id);
     const pending = [...installed.values()].filter(
       ({ versionId, packageId }) =>
-        force
-          ? packageId === this.#selected?.id
-          : !this.#mineVersions.has(versionId),
+        force ? packageId === force : !this.#mineVersions.has(versionId),
     );
     if (!pending.length) return;
     const read = (this.#mineVersionRead = new AbortController());
