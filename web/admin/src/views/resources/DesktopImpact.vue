@@ -50,7 +50,10 @@ const counts = computed(() => {
   return {
     covered: members.filter((m) => m.status !== 'outside').length,
     known: devices.length,
-    unknownCount: members.filter((m) => !m.devices.length).length,
+    // Outside members are skipped before the server looks up their devices.
+    missingDetails: members.filter(
+      (m) => m.status !== 'outside' && !m.devices.length,
+    ).length,
     unsupportedDevices: capabilities.filter((c) => c === 'match_unsupported')
       .length,
     unknownCapability: capabilities.filter((c) => c === 'autoUnknown').length,
@@ -118,8 +121,8 @@ function time(value?: string) {
         <span v-else-if="m.status !== 'conflict'">{{
           t('match_' + m.status)
         }}</span>
-        <span v-if="!m.devices.length">
-          · {{ t('device') }} {{ t('unknown') }}</span
+        <span v-if="m.status === 'allowed' && !m.devices.length">
+          · {{ t('noDeviceReport') }}</span
         >
         <dl v-for="d in m.devices" :key="d.clientId">
           <div>
