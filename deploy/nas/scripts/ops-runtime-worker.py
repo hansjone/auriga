@@ -16,6 +16,7 @@ import secrets
 import selectors
 import signal
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -99,6 +100,8 @@ def write(root, state, settings):
 
 
 def inventory(settings):
+    if 'channel' in settings:
+        return settings['channel'].inventory()
     compose = settings['compose']
     identifiers = subprocess.run(compose + ['ps', '--all', '-q'], capture_output=True, text=True, check=True, timeout=30).stdout.split()
     items = []
@@ -146,6 +149,8 @@ def stop(process):
 
 
 def cancel_dump(settings, identifier):
+    if 'channel' in settings:
+        return settings['channel'].cancel(identifier)
     application = 'auriga_ops_' + uuid.UUID(identifier).hex
     sql = "SELECT COALESCE(bool_and(pg_terminate_backend(pid,5000)),true) FROM pg_stat_activity WHERE application_name='" + application + "' AND pid<>pg_backend_pid()"
     try:
@@ -159,6 +164,8 @@ def database_exists(settings, name):
     # Only bifrost is optional for installations initialized before it was added.
     if name != 'bifrost':
         return True
+    if 'channel' in settings:
+        return settings['channel'].exists()
     result = subprocess.run(settings['compose'] + ['exec', '-T', 'postgres', 'psql', '--no-password', '-U', settings['databaseUser'], '-d', 'postgres', '-Atc', "SELECT 1 FROM pg_database WHERE datname='bifrost'"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
         raise OSError('pg_database_probe_failed')
@@ -170,6 +177,10 @@ def free_bytes(folder):
 
 
 def dump_component(settings, identifier, arguments, output, folder):
+    if 'channel' in settings:
+        return settings['channel'].dump(
+            identifier, arguments, output,
+            lambda: free_bytes(folder) >= settings.get('minFreeMiB', 1024) * 1048576)
     command = settings['compose'] + ['exec', '-T', '-e', 'PGAPPNAME=auriga_ops_' + uuid.UUID(identifier).hex, 'postgres'] + arguments
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     deadline = time.monotonic() + 3300
@@ -347,12 +358,15 @@ def tick_anchored(root, settings):
         # An interrupted prior tick must remain an explicit failure, never a replay.
         observed = inventory(settings)
         with locked(root, 'state.lock', settings):
-            interrupted = [item['id'] for item in read(root).get('backups', []) if item['status'] == 'running' or item.get('cancelPending')]
+            before = read(root)
+            tenant = str(uuid.UUID(settings['tenantId']))
+            if before.get('tenantId', tenant) != tenant:
+                raise ValueError('Operations installation tenant mismatch')
+            interrupted = [item['id'] for item in before.get('backups', []) if item['status'] == 'running' or item.get('cancelPending')]
         # Docker/PG can be stalled: do not hold the API's state lock during cancellation.
         cancelled = {identifier: cancel_dump(settings, identifier) for identifier in interrupted}
         with locked(root, 'state.lock', settings):
             state = read(root)
-            tenant = str(uuid.UUID(settings['tenantId']))
             if state.get('tenantId', tenant) != tenant:
                 raise ValueError('Operations installation tenant mismatch')
             state['tenantId'] = tenant
@@ -396,10 +410,46 @@ def tick_anchored(root, settings):
                 write(root, state, settings)
 
 
+def handoff_lock(path, settings):
+    """Explicit migration by the former host operator. Never unlink a live lock."""
+    import fcntl
+    if (os.geteuid() != 0 or settings.get('ownerUid') != 10001 or settings.get('ownerGid') != 10001
+            or not path.is_dir() or safe_directory(path) != path.absolute()):
+        raise ValueError('invalid_handoff')
+    with directory(path, {}) as root:
+        if (root.stat().st_uid, root.stat().st_gid) != (10001, 10001):
+            raise ValueError('unexpected_directory_owner')
+        for item in ('state.lock', 'state.json'):
+            info = (root / item).lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != 10001:
+                raise ValueError('invalid_state_ownership')
+        flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        with os.fdopen(os.open(root / 'worker.lock', flags), 'r+b') as lock:
+            try:
+                fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError('old_worker_active') from None
+            with locked(root, 'state.lock'):
+                state = read(root)
+                if state.get('tenantId') != settings['tenantId'] or any(
+                        job['status'] in ('running', 'queued') or job.get('cancelPending')
+                        for job in state.get('backups', [])):
+                    raise ValueError('handoff_not_idle')
+                info = os.fstat(lock.fileno())
+                if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600
+                        or info.st_uid not in (0, 10001) or info.st_size or info.st_nlink != 1
+                        or not os.path.samestat(info, (root / 'worker.lock').lstat())):
+                    raise ValueError('invalid_worker_lock')
+                os.fchown(lock.fileno(), 10001, 10001)
+                os.fsync(lock.fileno())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', required=True)
     parser.add_argument('--directory', required=True)
+    parser.add_argument('--handoff-lock', action='store_true',
+                        help='Old host operator only: transfer the idle worker lock to UID 10001')
     args = parser.parse_args()
     config = Path(args.config)
     if config.is_symlink() or config.stat().st_mode & 0o022:
@@ -408,7 +458,10 @@ def main():
     settings['tenantId'] = str(uuid.UUID(settings['tenantId']))
     if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]{0,62}', settings['databaseUser']):
         raise ValueError('Invalid database identifiers')
-    tick(Path(args.directory), settings)
+    if args.handoff_lock:
+        handoff_lock(Path(args.directory), settings)
+    else:
+        tick(Path(args.directory), settings)
 
 
 if __name__ == '__main__':

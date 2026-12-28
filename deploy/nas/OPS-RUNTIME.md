@@ -2,9 +2,38 @@
 
 安装租户中具备 `ops.inventory.read` 的有效组织所有者可以在 `/ops/inventory` 查看服务状态。拥有备份权限的管理员可在 `/ops/backups` 管理备份。这两项功能默认关闭，只向安装时指定的管理租户开放。服务接口复用 `/api/workspace/v1/admin/ops/**`。
 
-1. 在 `stack.env` 设置 `AURIGA_OPS_RUNTIME_ENABLED=true`、安装租户 UUID `AURIGA_OPS_TENANT_ID`，按既有流程 render/start。平台容器只挂载 `$AURIGA_DATA_ROOT/ops-runtime` 状态和归档目录，没有 Docker socket 或 worker 配置。
-2. 运维把 `ops-runtime-worker.example.json` 复制到数据目录的 `config/ops-runtime-worker.json`，填写同一租户的 UUID、实际路径和 Compose 命令参数。文件权限设为 0600，平台容器不能写入该文件及其父目录。
-3. 由主机具备 Docker 权限的运维账户每分钟运行一次 `sh /absolute/deploy-nas/scripts/ops-runtime.sh`。采用主机已有任务计划器；本仓库不自动改写系统 crontab。等价 cron 项为 `* * * * * sh /absolute/deploy-nas/scripts/ops-runtime.sh`。先手动运行一次，再确认页面显示最新上报时间及实际 image ID。
+先在 `stack.env` 设置 `AURIGA_OPS_RUNTIME_ENABLED=true`、安装租户 UUID `AURIGA_OPS_TENANT_ID`，按既有流程 render/start。平台容器只挂载 `$AURIGA_DATA_ROOT/ops-runtime` 状态和归档目录，没有 Docker socket 或 worker 配置。
+### 容器安装的普通部署账号
+
+Linux 容器安装可改用 `scripts/ops-isolated.sh`，与下方主机执行器二选一。使用本站安装目录与部署账号，要求本地 Docker Engine、Compose v2、Python 3.10+、已验证的工具镜像和同一安装租户。若系统的 python3 不适用，运行时可用 `AURIGA_OPS_PYTHON` 指定可信解释器绝对路径。从 `deploy-nas` 目录执行以下命令。将示例目录换成真实数据根，至少三层，目录名以 `auriga-` 开头。
+
+```sh
+export AURIGA_DATA_ROOT=/srv/container/auriga-test
+sh scripts/ops-isolated.sh once
+sh scripts/ops-isolated.sh start
+sh scripts/ops-isolated.sh status
+```
+
+先在管理台的服务状态核对上报时间和镜像，再在备份页验证。启动后使用部署账号每分钟执行一次，长任务结束前不会并发。执行 `status` 查看最近一次结果，`starting` 表示尚无结果，`running_ok` 和 `running_failed` 分别表示上一次调度成功或失败，备份成败另看页面记录。执行 `sh scripts/ops-isolated.sh stop` 请求停止，等待在途操作结束并确认 `stopped`。调度锁写在数据根的受管父目录，按数据根区分，不写入发行目录。使用相同的 `AURIGA_DATA_ROOT` 管理调度。变更安装目录或更新脚本前先停止。没有写入系统计划，**NAS 重启后需要再次启动**。清单过期或未上报时应检查进程与部署配置。
+
+宿主只在本机 Docker 上核对固定的 Compose 项目、安装路径及平台和 PostgreSQL 的实际挂载，使用容器 ID 执行限定的导出和取消操作。工具按本机镜像 ID 启动，固定使用 10001:10001，只读挂载两个脚本，仅运维目录可写。没有网络、Docker 接口、站点环境文件和数据库口令。每次备份沿用原有锁、存储保留策略和归档格式。固定覆盖 `auriga`、存在时的 `bifrost` 和去口令角色定义。需要自定义数据库或 Compose 配置的站点使用下方主机执行器。
+
+### 从旧主机执行器切换
+
+新安装跳过本节。若过去由 root 按示例运行过主机执行器，原来的 `worker.lock` 可能归 root 所有。先停原有计划，等备份、取消、排队都完成。原主机管理员确认旧配置的 ownerUid 和 ownerGid 均为 10001 后，从新版 `deploy-nas` 目录使用原有权限执行一次以下交接命令。使用前请先设置本安装的 `AURIGA_DATA_ROOT`。
+
+```sh
+python3 -I -S -B scripts/ops-runtime-worker.py --handoff-lock \
+  --config "$AURIGA_DATA_ROOT/config/ops-runtime-worker.json" \
+  --directory "$AURIGA_DATA_ROOT/ops-runtime"
+```
+
+工具在原文件上取得互斥锁，核对安装租户和任务状态后将同一个空锁文件交给 10001:10001。失败时先核对配置、在途操作和文件属主。不要删除正在使用的锁，不要同时运行两种调度。交接后由部署账号执行上方的单次检查，通过后再启动分钟调度。容器安装的工具没有提升权限的入口。
+
+### 主机执行器
+
+1. 运维把 `ops-runtime-worker.example.json` 复制到数据目录的 `config/ops-runtime-worker.json`，填写同一租户的 UUID、实际路径和 Compose 命令参数。文件权限设为 0600，平台容器不能写入该文件及其父目录。
+2. 由主机具备 Docker 权限的运维账户每分钟运行一次 `sh /absolute/deploy-nas/scripts/ops-runtime.sh`。采用主机已有任务计划器；本仓库不自动改写系统 crontab。等价 cron 项为 `* * * * * sh /absolute/deploy-nas/scripts/ops-runtime.sh`。先手动运行一次，再确认页面显示最新上报时间及实际 image ID。
 
 主机任务和 API 共用 POSIX 文件锁，通过原子替换保存状态。主机只查询配置指定的 Compose 项目，从 `docker inspect` 读取实际镜像、容器名和运行状态。环境变量、挂载信息和命令输出不会写入清单。
 
@@ -37,10 +66,10 @@ python3 -I -B scripts/ops-restore-check.py /secure/backup.tar --sha256 "$EXPECTE
 python3 -I -B scripts/ops-restore-check.py /secure/backup.tar --sha256 "$EXPECTED_SHA256" --image "$POSTGRES_IMAGE_ID"
 ```
 
-第一条只查摘要、组件和格式，成功输出 `archiveVerified=true`、`restored=false`。第二条在无外部网络、无宿主目录挂载、无端口发布的临时容器内重验摘要，新建集群并导入角色，再以 `pg_restore --create --exit-on-error --dbname=postgres` 按归档建库，恢复库级授权与对象所有权。要求主库由 `auriga_bootstrap` 持有，模型库和 `ai` 模式由 `auriga_bifrost_owner` 持有，模型库对 PUBLIC 关闭，运行角色具备连接权限且不能建对象或临时表。临时管理员使用随机角色名。完成后检查表数、所有者、关键业务表行数和各业务模式的 `flyway_schema_history` 和 `auriga_common_schema_history` 迁移结果，再关闭并销毁演练库。只有退出码 0 且 `restored=true` 表示通过。将输出中的聚合数与备份时的来源核对，仍需在正式切换前验证应用和密钥。
+第一条只查摘要、组件和格式，成功输出 `archiveVerified=true`、`restored=false`。第二条在无外部网络、无宿主目录挂载、无端口发布的临时容器内重验摘要，新建集群并导入角色，再以 `pg_restore --create --exit-on-error --dbname=postgres` 按归档建库，恢复库级授权与对象所有权。要求主库由 `auriga_bootstrap` 持有，模型库和 `ai` 模式由 `auriga_bifrost_owner` 持有，模型库对 PUBLIC 关闭，运行角色具备连接权限且没有库级 `CREATE` 和 `TEMPORARY` 权限。临时管理员使用随机角色名。完成后检查表数、所有者、关键业务表行数和各业务模式的 `flyway_schema_history` 和 `auriga_common_schema_history` 迁移结果，再关闭并销毁演练库。只有退出码 0 且 `restored=true` 表示通过。将输出中的聚合数与备份时的来源核对，仍需在正式切换前验证应用和密钥。
 
 默认要求 `auriga.dump`、`bifrost.dump` 和不含口令的 `roles.sql`。仅确认未安装模型库的旧站可加 `--allow-missing-bifrost`。缺少组件、校验值不符、恢复中断或存在失败的迁移记录均不能视作演练通过。临时空间使用内存文件系统，默认整个容器限制 2048 MiB，可用 `--memory-mib` 调整。需容纳归档、还原数据、索引和数据库运行开销。演练不接受现有数据库地址，不能直接覆盖业务库。
 
-从仓库根目录执行 `python3 -m unittest discover -s deploy/nas/test -p 'ops_runtime*_test.py' -v`，涵盖执行器与恢复检查单测。Linux 真实恢复演练需预先缓存镜像，并在命令前设置 `AURIGA_OPS_TEST_POSTGRES_IMAGE=postgres:17`。源库容器与逐个启动的恢复容器同时最多两个，均无外部网络和开放端口。测试完成后自动清理临时资源，不操作共享部署栈。
+从仓库根目录执行 `python3 -m unittest discover -s deploy/nas/test -p 'ops_runtime*_test.py' -v`，涵盖执行器与恢复检查单测。Linux 真实恢复演练需预先缓存镜像，并在命令前设置 `AURIGA_OPS_TEST_POSTGRES_IMAGE=postgres:17`。源库容器与逐个启动的恢复容器同时最多两个，均无外部网络和开放端口。测试完成后自动清理临时资源，不操作共享部署栈。容器安装链路测试还需指定 `AURIGA_OPS_TEST_OPERATOR_IMAGE` 为已缓存工具镜像，使用独立 Linux rootful Docker 测试机的 root 账号准备临时挂载属主。此用例另启隔离的模拟平台、样例库和单次工具容器，最多同时三个。
 
 统一审计接线（2026-11-12 核实）：[PR306](https://github.com/hansjone/auriga/pull/306) 仍 open、未合并；本工位 services/audit/api 仅包说明，本轮保留已有状态审计，不宣称进入中央查询。接线位置是 `OpsBackupService.appendAudit`（ticket_issued/download/delete_requested）与 `recordAudit`（流关闭结果/字节数）。合入后应通过 ops 自己的持久 outbox 发布统一 `audit.recorded` / NATS `auriga.audit.ops`，使用已有 `auriga.common.audit.AuditLogger`、`AuditEntry` 和 `OutboxAuditLogger`。动作可映射为 ops.backup.ticket.issue / ops.backup.download / ops.backup.delete，target.type=backup、id=归档UUID，结果映射 success/failure；保留 actor/tenant 快照、字节数和稳定事件ID，不发送票据、CSRF或归档内容。当前是文件事务，没有 ops 数据库 outbox；不能在文件锁内直接调用要求业务数据库事务的 AuditLogger 来冒充可靠投递。主控接线时补持久队列、去重/确认重试与平台 EventPublisher 装配，再验证本地记录→中央查询；状态记录作为故障兜底保留。
