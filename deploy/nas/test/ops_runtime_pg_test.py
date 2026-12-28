@@ -1,6 +1,6 @@
 """Optional isolated Linux Docker smoke: AURIGA_OPS_TEST_POSTGRES_IMAGE=postgres:17.
 
-Uses one temporary PostgreSQL container, no published ports and no shared stack.
+Uses a source and at most one concurrent restore container, no published ports or shared stack.
 """
 import hashlib
 import importlib.util
@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import tarfile
@@ -82,6 +83,71 @@ class PostgresArchiveTest(unittest.TestCase):
                 worker.tick(directory, settings)
                 self.assertEqual(1, len(worker.read(directory)['backups']))
                 self.assertTrue(worker.cancel_dump(settings, result['id']))
+                # Exercise the public check tool in a second, freshly initialized cluster.
+                run(['exec', '-T', 'postgres', 'createdb', '-U', 'postgres', 'auriga'])
+                def sql(db, statement):
+                    run(['exec', '-T', 'postgres', 'psql', '-X', '-v', 'ON_ERROR_STOP=1',
+                         '-U', 'postgres', '-d', db, '-c', statement])
+                sql('postgres', 'CREATE ROLE auriga_bootstrap LOGIN; '
+                                'ALTER DATABASE auriga OWNER TO auriga_bootstrap; '
+                                'CREATE ROLE auriga_bifrost_owner LOGIN; CREATE ROLE auriga_bifrost LOGIN; '
+                                'ALTER DATABASE bifrost OWNER TO auriga_bifrost_owner; '
+                                'REVOKE ALL ON DATABASE bifrost FROM PUBLIC; '
+                                'GRANT CONNECT ON DATABASE bifrost TO auriga_bifrost')
+                sql('auriga', 'CREATE SCHEMA org; CREATE TABLE org.tenant(id int); '
+                              'INSERT INTO org.tenant VALUES (1); '
+                              'ALTER TABLE org.tenant OWNER TO ops_fixture_role; '
+                              'CREATE TABLE org.flyway_schema_history(success boolean); '
+                              'INSERT INTO org.flyway_schema_history VALUES (true); '
+                              'CREATE TABLE org.auriga_common_schema_history(success boolean); '
+                              'INSERT INTO org.auriga_common_schema_history VALUES (true)')
+                sql('bifrost', 'CREATE SCHEMA ai AUTHORIZATION auriga_bifrost_owner; '
+                               'CREATE TABLE ai.schema_migration(name text); '
+                               "INSERT INTO ai.schema_migration VALUES ('fixture')")
+                source = {**settings, 'databases': ['auriga', 'bifrost']}
+                check = ROOT / 'deploy/nas/scripts/ops-restore-check.py'
+                pinned = subprocess.check_output(
+                    ['docker', 'image', 'inspect', '--format', '{{.Id}}',
+                     os.environ['AURIGA_OPS_TEST_POSTGRES_IMAGE']], text=True, timeout=30).strip()
+                def verify(*extra):
+                    key = str(uuid.uuid4())
+                    receipt = worker.backup(directory, source, key)
+                    self.assertEqual('succeeded', receipt['status'])
+                    return subprocess.run(
+                        [sys.executable, '-I', '-B', str(check), str(directory / 'backups' / (key + '.tar')),
+                         '--sha256', receipt['sha256'], '--image', pinned, *extra],
+                        capture_output=True, timeout=120)
+                verified = verify()
+                self.assertEqual(0, verified.returncode, verified.stderr)
+                summary = json.loads(verified.stdout)
+                self.assertTrue(summary['restored'])
+                self.assertEqual(2, summary['result']['auriga']['owners'])
+                self.assertEqual({'org.tenant': 1, 'org.flyway_schema_history': 1,
+                                  'org.auriga_common_schema_history': 1},
+                                 summary['result']['auriga']['rows'])
+                self.assertEqual(1, summary['result']['bifrost']['rows']['ai.schema_migration'])
+                def refuses(stage):
+                    rejected = verify()
+                    self.assertNotEqual(0, rejected.returncode)
+                    self.assertIn(b'restore_failed_' + stage.encode(), rejected.stderr)
+                    self.assertEqual(b'', rejected.stdout)
+
+                for history in ('flyway_schema_history', 'auriga_common_schema_history'):
+                    sql('auriga', f'INSERT INTO org.{history} VALUES (false)')
+                    refuses('auriga')
+                    sql('auriga', f'DELETE FROM org.{history} WHERE NOT success')
+                sql('postgres', 'ALTER DATABASE auriga OWNER TO postgres')
+                refuses('auriga')
+                sql('postgres', 'ALTER DATABASE auriga OWNER TO auriga_bootstrap; '
+                                'ALTER DATABASE bifrost OWNER TO postgres')
+                refuses('bifrost')
+                sql('postgres', 'ALTER DATABASE bifrost OWNER TO auriga_bifrost_owner; '
+                                'REVOKE CONNECT ON DATABASE bifrost FROM auriga_bifrost')
+                refuses('bifrost')
+                sql('postgres', 'GRANT CONNECT ON DATABASE bifrost TO auriga_bifrost; '
+                                'GRANT CONNECT ON DATABASE bifrost TO PUBLIC')
+                refuses('bifrost')
+                sql('auriga', 'SELECT * FROM org.tenant')
                 # A cluster initialized before bifrost was added must still back up
                 # its primary database and roles, with explicit missing coverage.
                 run(['exec', '-T', 'postgres', 'dropdb', '-U', 'postgres', 'bifrost'])
@@ -90,6 +156,9 @@ class PostgresArchiveTest(unittest.TestCase):
                 self.assertEqual(['postgres'], legacy['databases'])
                 self.assertEqual(['bifrost'], legacy['skippedDatabases'])
                 self.assertTrue(legacy['includesRoles'])
+                old_site = verify('--allow-missing-bifrost')
+                self.assertEqual(0, old_site.returncode, old_site.stderr)
+                self.assertEqual(['auriga'], json.loads(old_site.stdout)['databases'])
             finally:
                 run(['down', '--volumes', '--remove-orphans'])
 

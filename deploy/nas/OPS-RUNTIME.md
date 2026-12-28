@@ -24,6 +24,23 @@ worker 的 `databases` 默认 `auriga`、`bifrost`，另执行 `pg_dumpall --rol
 
 备份终态历史随保留策略清理，幂等键的去重范围为仍保留的记录，不自动重试未知执行结果。配置与归档目录须一起纳入卷备份。部署后从正常管理页核对服务上报时间和实际镜像 ID，确认服务页只有刷新操作。另行验证设置计划、备份、原生下载、审计和删除后的清理，不能仅以容器 healthy 或本地测试宣称验收。
 
-本地 Linux 验证：`python3 -m unittest discover -s deploy/nas/test -p ops_runtime_test.py -v`。真实归档恢复测试使用单个临时 PostgreSQL 容器、无外部网络/开放端口，使用已缓存镜像执行 `AURIGA_OPS_TEST_POSTGRES_IMAGE=postgres:17 python3 -m unittest discover -s deploy/nas/test -p ops_runtime_pg_test.py -v`；测试完成后自动清理容器和临时目录，不操作共享部署栈。
+### 在另一台电脑校验与试恢复
+
+在管理台的数据库备份页选择已成功的记录，先记下完整 SHA-256 和覆盖库，再下载到受控的本地目录。下载审计显示完成只说明服务器已读完归档。下载后在目标设备重新校验，文件不要放进代码仓库、共享盘或日志。跨设备传输使用受信通道，长期离线保留时使用加密介质。
+
+仅处理自己从可信站点取得的归档。校验值要从已登录的备份页单独取得。归档包含可执行的数据库对象和角色定义，不能用自行计算的摘要替代来源核实。
+
+以下命令从 `deploy/nas` 运行。第一条适用于有 Python 3.10+ 的电脑，包括 Windows。第二条在装有本地 Docker 的 Linux 或 WSL 中执行，要求已缓存可信的 PostgreSQL 17 Debian 镜像，传入其不可变摘要或本地镜像 ID。将示意路径和变量替换为实际值。
+
+```sh
+python3 -I -B scripts/ops-restore-check.py /secure/backup.tar --sha256 "$EXPECTED_SHA256" --archive-only
+python3 -I -B scripts/ops-restore-check.py /secure/backup.tar --sha256 "$EXPECTED_SHA256" --image "$POSTGRES_IMAGE_ID"
+```
+
+第一条只查摘要、组件和格式，成功输出 `archiveVerified=true`、`restored=false`。第二条在无外部网络、无宿主目录挂载、无端口发布的临时容器内重验摘要，新建集群并导入角色，再以 `pg_restore --create --exit-on-error --dbname=postgres` 按归档建库，恢复库级授权与对象所有权。要求主库由 `auriga_bootstrap` 持有，模型库和 `ai` 模式由 `auriga_bifrost_owner` 持有，模型库对 PUBLIC 关闭，运行角色具备连接权限且不能建对象或临时表。临时管理员使用随机角色名。完成后检查表数、所有者、关键业务表行数和各业务模式的 `flyway_schema_history` 和 `auriga_common_schema_history` 迁移结果，再关闭并销毁演练库。只有退出码 0 且 `restored=true` 表示通过。将输出中的聚合数与备份时的来源核对，仍需在正式切换前验证应用和密钥。
+
+默认要求 `auriga.dump`、`bifrost.dump` 和不含口令的 `roles.sql`。仅确认未安装模型库的旧站可加 `--allow-missing-bifrost`。缺少组件、校验值不符、恢复中断或存在失败的迁移记录均不能视作演练通过。临时空间使用内存文件系统，默认整个容器限制 2048 MiB，可用 `--memory-mib` 调整。需容纳归档、还原数据、索引和数据库运行开销。演练不接受现有数据库地址，不能直接覆盖业务库。
+
+从仓库根目录执行 `python3 -m unittest discover -s deploy/nas/test -p 'ops_runtime*_test.py' -v`，涵盖执行器与恢复检查单测。Linux 真实恢复演练需预先缓存镜像，并在命令前设置 `AURIGA_OPS_TEST_POSTGRES_IMAGE=postgres:17`。源库容器与逐个启动的恢复容器同时最多两个，均无外部网络和开放端口。测试完成后自动清理临时资源，不操作共享部署栈。
 
 统一审计接线（2026-11-12 核实）：[PR306](https://github.com/hansjone/auriga/pull/306) 仍 open、未合并；本工位 services/audit/api 仅包说明，本轮保留已有状态审计，不宣称进入中央查询。接线位置是 `OpsBackupService.appendAudit`（ticket_issued/download/delete_requested）与 `recordAudit`（流关闭结果/字节数）。合入后应通过 ops 自己的持久 outbox 发布统一 `audit.recorded` / NATS `auriga.audit.ops`，使用已有 `auriga.common.audit.AuditLogger`、`AuditEntry` 和 `OutboxAuditLogger`。动作可映射为 ops.backup.ticket.issue / ops.backup.download / ops.backup.delete，target.type=backup、id=归档UUID，结果映射 success/failure；保留 actor/tenant 快照、字节数和稳定事件ID，不发送票据、CSRF或归档内容。当前是文件事务，没有 ops 数据库 outbox；不能在文件锁内直接调用要求业务数据库事务的 AuditLogger 来冒充可靠投递。主控接线时补持久队列、去重/确认重试与平台 EventPublisher 装配，再验证本地记录→中央查询；状态记录作为故障兜底保留。
