@@ -9,6 +9,7 @@ import { staleReport } from '../src/admin/useOpsRuntime';
 import BackupsView from '../src/views/ops/BackupsView.vue';
 import AboutView from '../src/views/AboutView.vue';
 import ServiceStatusView from '../src/views/ops/ServiceStatusView.vue';
+import AdminPagination from '../src/admin/ui/AdminPagination.vue';
 import ActionConfirm from '../src/admin/ActionConfirm.vue';
 vi.mock('../src/admin/api', () => ({
   adminApi: { membership: vi.fn() },
@@ -505,6 +506,460 @@ describe('runtime backend workflows', () => {
       vi.useRealTimers();
     }
   });
+  it.each(['zh-CN', 'en'])(
+    '关于页仅在无版本时给所有者提供可核对的摘要 · %s',
+    async (locale) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
+      const image = {
+        image: 'private.example/service',
+        imageId: 'sha256:' + 'a'.repeat(64),
+        name: 'platform',
+        version: '',
+        state: 'running',
+      };
+      vi.mocked(opsRuntimeApi.inventory).mockResolvedValueOnce({
+        inventory: {
+          reportedAt: new Date().toISOString(),
+          items: [
+            image,
+            { ...image, name: 'relay', imageId: 'invalid-id' },
+            {
+              ...image,
+              name: 'web',
+              version: '2.3',
+              imageId: 'sha256:' + 'b'.repeat(64),
+            },
+          ],
+        },
+      });
+      const w = render(AboutView, locale);
+      await flushPromises();
+      expect(w.text()).toContain(
+        locale === 'en' ? 'No version label' : '未标注版本',
+      );
+      expect(w.text()).toContain(image.imageId);
+      expect(w.text()).not.toContain('invalid-id');
+      expect(w.text()).not.toContain(image.image);
+      expect(w.text()).not.toContain('b'.repeat(64));
+      expect(w.text()).toContain('2.3');
+      permissions = [];
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect(w.text()).not.toContain(image.imageId);
+      expect(opsRuntimeApi.inventory).toHaveBeenCalledTimes(1);
+    },
+  );
+  it('两个列表独立翻页，旧任务可操作，审计只展示动作和结果，不回显会话', async () => {
+    const items = Array.from({ length: 65 }, (_, i) => ({
+      ...backupStatus.items[0],
+      id: 'job-' + String(i).padStart(3, '0'),
+    }));
+    const audit = items.map((row, i) => ({
+      backupId: row.id,
+      actor: 'tester',
+      session: 'must-never-appear',
+      action: i === 64 ? 'delete_requested' : 'download',
+      result: i === 64 ? 'queued' : 'completed',
+      bytes: 18,
+      at: row.createdAt,
+    }));
+    vi.mocked(opsRuntimeApi.backups).mockResolvedValueOnce({
+      ...backupStatus,
+      items,
+      audit,
+    });
+    const w = render(BackupsView);
+    await flushPromises();
+    const jobs = w.get('[data-testid=backup-history]');
+    const log = w.get('[data-testid=backup-audit]');
+    expect(jobs.findAll('li.backup-row')).toHaveLength(10);
+    expect(log.text()).toContain('申请删除 · 已受理');
+    expect(log.text()).not.toContain('must-never-appear');
+    expect(log.text()).toContain('传输完成');
+    expect(log.text()).toContain('tester');
+    const [history, auditPages] = w.findAllComponents(AdminPagination);
+    expect(history.props('total')).toBe(65);
+    history.vm.$emit('update:pageSize', 50);
+    await flushPromises();
+    expect(jobs.findAll('li.backup-row')).toHaveLength(50);
+    history.vm.$emit('next');
+    await flushPromises();
+    expect(jobs.text()).toContain('job-000');
+    expect(jobs.text()).not.toContain('job-064');
+    expect(log.text()).toContain('job-064');
+    auditPages.vm.$emit('next');
+    await flushPromises();
+    expect(log.text()).not.toContain('job-064');
+    expect(log.text()).toContain('job-054');
+    expect(history.props('page')).toBe(2);
+    const first = jobs
+      .findAll('li.backup-row')
+      .find((x) => x.text().includes('job-000'))!;
+    await first
+      .findAll('button')
+      .find((x) => x.text() === '下载与保存')!
+      .trigger('click');
+    expect(w.getComponent(ActionConfirm).props('message')).toContain('job-000');
+    w.getComponent(ActionConfirm).vm.$emit('confirm');
+    await flushPromises();
+    expect(opsRuntimeApi.download).toHaveBeenCalledWith(
+      'job-000',
+      expect.any(AbortSignal),
+      expect.any(Function),
+    );
+    expect(w.get('[data-testid=backup-history]').text()).toContain(
+      backupStatus.items[0].id,
+    );
+    expect(w.findComponent(AdminPagination).exists()).toBe(false);
+  });
+  it('正在导出、等待删除、取消待确认和失败任务不会误标为旧单库或提供归档操作', async () => {
+    const task = backupStatus.items[0];
+    vi.mocked(opsRuntimeApi.backups).mockResolvedValueOnce({
+      ...backupStatus,
+      plan: { ...backupStatus.plan, nextAt: '2030-05-05T00:00:00Z' },
+      items: [
+        { ...task, id: 'one', status: 'running' },
+        { ...task, id: 'two', status: 'failed', reason: 'pg_dump_timeout' },
+        { ...task, id: 'three', status: 'queued', cancelPending: true },
+        {
+          ...task,
+          id: 'four',
+          format: 'tar',
+          deleteRequestedAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+    });
+    const w = render(BackupsView);
+    await flushPromises();
+    const rows = w.get('[data-testid=backup-history]');
+    expect(w.text()).toContain('定时备份已关闭');
+    expect(w.text()).not.toContain('2030');
+    for (const msg of [
+      '等待删除',
+      '等待确认已停止导出',
+      '数据库导出超时',
+      '完成后显示',
+      '未记录覆盖范围',
+    ])
+      expect(rows.text()).toContain(msg);
+    for (const msg of ['旧版单库', '删除备份', '下载与保存', '校验本机文件'])
+      expect(rows.text()).not.toContain(msg);
+    expect(rows.find('input[type=file]').exists()).toBe(false);
+  });
+  it('最后一份备份删除前有额外提示，取消确认不会发出删除请求', async () => {
+    const w = render(BackupsView);
+    await flushPromises();
+    await w
+      .findAll('button')
+      .find((x) => x.text() === '删除备份')!
+      .trigger('click');
+    const dialog = w.getComponent(ActionConfirm);
+    expect(dialog.props('message')).toContain('最后一份');
+    dialog.vm.$emit('cancel');
+    await flushPromises();
+    expect(opsRuntimeApi.remove).not.toHaveBeenCalled();
+    expect(dialog.props('message')).toBeUndefined();
+  });
+  it.each(['zh-CN', 'en'])(
+    '在浏览器分段比对本地归档，不传输文件，区分长度、内容、读取失败 · %s',
+    async (locale) => {
+      const digest =
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
+      const file = {
+        ...backupStatus.items[0],
+        sizeBytes: 3,
+        sha256: digest.toUpperCase(),
+        format: 'tar',
+        databases: ['auriga', 'bifrost'],
+        includesRoles: true,
+      };
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValueOnce({
+        ...backupStatus,
+        items: [file],
+      });
+      const w = render(BackupsView, locale);
+      await flushPromises();
+      const network = vi.fn();
+      vi.stubGlobal('fetch', network);
+      const en = locale === 'en';
+      const select = w
+        .findAll('button')
+        .find((b) => b.text() === (en ? 'Verify local file' : '校验本机文件'))!;
+      const input = w.get('[data-testid=verify-file]');
+      const verify = async (
+        name: string,
+        size: number,
+        read: () => Promise<ArrayBuffer>,
+      ) => {
+        await select.trigger('click');
+        const slice = vi.fn(() => ({ arrayBuffer: read }));
+        Object.defineProperty(input.element, 'files', {
+          configurable: true,
+          value: [{ name, size, slice }],
+        });
+        await input.trigger('change');
+        await flushPromises();
+        return slice;
+      };
+      const note = () => w.get('[data-testid=verify-feedback]');
+      const abc = async () => new Uint8Array([97, 98, 99]).buffer;
+      const ok = await verify('complete.tar', 3, abc);
+      expect(ok).toHaveBeenCalledWith(0, 3);
+      expect(note().attributes('role')).toBe('status');
+      expect(note().text()).toContain(
+        en ? 'matches this archive' : '与这份归档一致',
+      );
+      const small = await verify('short.tar', 1, abc);
+      expect(small).not.toHaveBeenCalled();
+      expect(note().attributes('role')).toBe('alert');
+      expect(note().text()).toContain(en ? 'differs' : '大小与归档不符');
+      await verify(
+        'wrong.tar',
+        3,
+        async () => new Uint8Array([1, 2, 3]).buffer,
+      );
+      expect(note().text()).toContain(
+        en ? 'SHA-256 mismatch' : 'SHA-256 与归档不符',
+      );
+      await verify('offline.tar', 3, async () => {
+        throw new Error('internal-message');
+      });
+      expect(note().text()).toContain(en ? 'Could not read' : '无法读取');
+      expect(note().text()).not.toContain('internal-message');
+      let finish!: (a: ArrayBuffer) => void;
+      const long = () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          finish = resolve;
+        });
+      await verify('old.tar', 3, long);
+      expect(w.find('progress').exists()).toBe(true);
+      const stop = w
+        .findAll('button')
+        .find((b) => b.text() === (en ? 'Stop verification' : '停止校验'))!;
+      await stop.trigger('click');
+      finish(await abc());
+      await flushPromises();
+      expect(w.find('[data-testid=verify-feedback]').exists()).toBe(false);
+      await verify('delayed.tar', 3, long);
+      await verify('recent.tar', 3, abc);
+      finish(new Uint8Array([1, 2, 3]).buffer);
+      await flushPromises();
+      expect(note().text()).toContain('recent.tar');
+      expect(note().attributes('role')).toBe('status');
+      await verify('revoked.tar', 3, long);
+      permissions = ['ops.backups.read'];
+      await w.get('button').trigger('click');
+      await flushPromises();
+      finish(await abc());
+      await flushPromises();
+      expect(w.find('[data-testid=verify-file]').exists()).toBe(false);
+      expect(w.text()).not.toContain('revoked.tar');
+      expect(network).not.toHaveBeenCalled();
+      expect(opsRuntimeApi.download).not.toHaveBeenCalled();
+    },
+  );
+  it('编辑时保留本地草稿，计划版本冲突后须读取已保存的配置才能再次提交', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const current = {
+        ...backupStatus,
+        items: [{ ...backupStatus.items[0], status: 'running' }],
+        worker: { reportedAt: new Date().toISOString() },
+      };
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValue(current);
+      const w = render(BackupsView);
+      await flushPromises();
+      const interval = () => w.get('[data-testid=backup-interval]');
+      const save = () => w.get('[data-testid=save-backup-plan]');
+      expect(save().attributes('disabled')).toBeDefined();
+      await interval().setValue('8');
+      expect(w.text()).toContain('有未保存的计划修改');
+      vi.advanceTimersByTime(12000);
+      await flushPromises();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledOnce();
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect((interval().element as HTMLInputElement).value).toBe('8');
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValue({
+        ...current,
+        plan: { ...current.plan, enabled: true, intervalHours: 6, revision: 4 },
+      });
+      await w.get('button').trigger('click');
+      await flushPromises();
+      expect((interval().element as HTMLInputElement).value).toBe('8');
+      expect(w.text()).toContain('其他操作已更新计划');
+      expect(save().attributes('disabled')).toBeDefined();
+      expect(opsRuntimeApi.plan).not.toHaveBeenCalled();
+      await w
+        .findAll('button')
+        .find((b) => b.text() === '还原已保存配置')!
+        .trigger('click');
+      expect((interval().element as HTMLInputElement).value).toBe('6');
+      expect(w.text()).not.toContain('其他操作已更新计划');
+      expect(w.text()).not.toContain('有未保存的计划修改');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(4);
+      await interval().setValue('12');
+      await save().trigger('click');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(4);
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      expect(opsRuntimeApi.plan).toHaveBeenCalledWith(
+        expect.objectContaining({
+          revision: 4,
+          enabled: true,
+          intervalHours: 12,
+        }),
+        expect.any(AbortSignal),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('自动读取任务由排队到成功，终态后停止，不重发写操作', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const now = new Date().toISOString();
+      const task = { id: 'new-job', status: 'queued', createdAt: now };
+      const response = (status: string) => ({
+        ...backupStatus,
+        worker: { reportedAt: now },
+        items: [{ ...task, status }],
+      });
+      vi.mocked(opsRuntimeApi.trigger).mockResolvedValueOnce(task);
+      vi.mocked(opsRuntimeApi.backups)
+        .mockResolvedValueOnce({ ...backupStatus, worker: { reportedAt: now } })
+        .mockResolvedValueOnce(response('queued'))
+        .mockResolvedValueOnce(response('running'))
+        .mockResolvedValueOnce(response('succeeded'));
+      const w = render(BackupsView);
+      await flushPromises();
+      await w.get('[data-testid=trigger-backup]').trigger('click');
+      w.getComponent(ActionConfirm).vm.$emit('confirm');
+      await flushPromises();
+      const result = () => w.get('[data-testid=current-backup]').text();
+      expect(result()).toContain('排队中');
+      expect(w.text()).toContain('正在自动更新任务状态');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(result()).toContain('执行中');
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(result()).toContain('成功');
+      expect(w.find('[data-testid=backup-progress]').exists()).toBe(false);
+      vi.advanceTimersByTime(60000);
+      await flushPromises();
+      expect(adminApi.membership).toHaveBeenCalledTimes(4);
+      expect(opsRuntimeApi.backups).toHaveBeenCalledTimes(4);
+      expect(opsRuntimeApi.trigger).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('只读轮询因权限撤回而终止并清空旧记录', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    try {
+      const current = {
+        ...backupStatus,
+        items: [{ ...backupStatus.items[0], status: 'running' }],
+        worker: { reportedAt: new Date().toISOString() },
+      };
+      vi.mocked(opsRuntimeApi.backups).mockResolvedValue(current);
+      const w = render(BackupsView);
+      await flushPromises();
+      expect(w.text()).toContain(current.items[0].id);
+      permissions = [];
+      vi.advanceTimersByTime(6000);
+      await flushPromises();
+      expect(w.text()).not.toContain(current.items[0].id);
+      expect(w.find('[data-testid=backup-history]').exists()).toBe(false);
+      vi.advanceTimersByTime(24000);
+      await flushPromises();
+      expect(opsRuntimeApi.backups).toHaveBeenCalledOnce();
+      expect(adminApi.membership).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it.each(['zh-CN', 'en'])(
+    '镜像按运行和健康检查分类，支持按名称、版本、摘要交叉筛选并清除过期统计 · %s',
+    async (locale) => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      try {
+        const now = new Date().toISOString();
+        const image = {
+          name: 'gateway',
+          image: 'dev:latest',
+          imageId: 'sha256:abc',
+          version: '26.04',
+          state: 'running',
+        };
+        vi.mocked(opsRuntimeApi.inventory).mockResolvedValueOnce({
+          inventory: {
+            reportedAt: now,
+            items: [
+              { ...image, health: 'healthy' },
+              { ...image, name: 'offline', health: 'healthy', state: 'exited' },
+              { ...image, name: 'unwell', health: 'unhealthy', version: '' },
+              { ...image, name: 'init', health: 'starting' },
+              {
+                ...image,
+                name: 'local',
+                imageId: 'sha256:bbb',
+                image: 'sha256:bbb',
+              },
+            ],
+          },
+        });
+        const w = render(ServiceStatusView, locale);
+        await flushPromises();
+        const rows = () =>
+          w
+            .findAll('[data-testid=inventory-item]')
+            .map((x) => x.get('strong').text());
+        const en = locale === 'en';
+        const group = async (label: string) =>
+          w
+            .get('[role=group]')
+            .findAll('button')
+            .find((b) => b.text() === label)!
+            .trigger('click');
+        expect(rows()).toHaveLength(5);
+        await group(en ? 'Healthy 1/3' : '健康检查通过 1/3');
+        expect(rows()).toEqual(['gateway']);
+        await group(en ? 'Unhealthy 1' : '异常 1');
+        expect(rows()).toEqual(['unwell']);
+        await group(en ? 'Starting 1' : '启动中 1');
+        expect(rows()).toEqual(['init']);
+        await group(en ? 'Not running 1' : '未运行 1');
+        expect(rows()).toEqual(['offline']);
+        await group(en ? 'No check 1' : '未配置检查 1');
+        expect(rows()).toEqual(['local']);
+        expect(w.text().match(/sha256:bbb/g)).toHaveLength(1);
+        await w.get('input').setValue('  ABC ');
+        expect(rows()).toEqual([]);
+        expect(w.text()).toContain(
+          en ? 'No matching containers' : '没有符合条件的容器',
+        );
+        await group(en ? 'Running 4' : '运行中 4');
+        expect(rows()).toEqual(['gateway', 'unwell', 'init']);
+        await w.get('input').setValue('INIt');
+        expect(rows()).toEqual(['init']);
+        await w.get('input').setValue('26.04');
+        expect(rows()).toEqual(['gateway', 'init', 'local']);
+        vi.advanceTimersByTime(181000);
+        await flushPromises();
+        expect(rows()).toHaveLength(5);
+        expect(w.find('[role=group]').exists()).toBe(false);
+        expect(w.text()).not.toContain(en ? 'Healthy 1/3' : '健康检查通过 1/3');
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
   it('shows running image IDs as read-only inventory', async () => {
     const w = render(ServiceStatusView);
     await flushPromises();
