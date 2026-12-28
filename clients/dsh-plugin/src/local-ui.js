@@ -1,6 +1,34 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { PROTOCOL_VERSION } from './protocol.js';
+
+/**
+ * Prefer an explicit gzip offer. A wildcard alone need not force compression.
+ * @param {string | undefined} value
+ */
+function panelEncoding(value) {
+  const weights = new Map();
+  for (const part of (value ?? '').toLowerCase().split(',')) {
+    const [name, ...params] = part.split(';').map((v) => v.trim());
+    if (name !== 'gzip' && name !== 'identity' && name !== '*') continue;
+    const weight = params.length
+      ? /^q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(params.join(';'))?.[1]
+      : '1';
+    weights.set(name, !weight || weights.has(name) ? 0 : Number(weight));
+  }
+  const wildcard = weights.get('*');
+  const identity = weights.get('identity');
+  const raw = identity === undefined ? wildcard !== 0 : identity > 0;
+  const gzip = weights.get('gzip') ?? (raw ? 0 : (wildcard ?? 0));
+  if (gzip > 0 && gzip >= (identity ?? 0)) return 'gzip';
+  return raw ? 'identity' : undefined;
+}
+
+// The plugin creates a handler per request. Retain at most one verified
+// static asset across handlers, never their identity or connection state.
+/** @type {{ integrity: string, data: Buffer } | undefined} */
+let compressed;
 
 /**
  * Local packaged UI only. It grants no Auriga identity, resource transport or session.
@@ -44,12 +72,32 @@ export function createLocalSurfaceHandler({
       if (metadata.integrity !== integrity)
         throw new Error('Packaged UI integrity mismatch');
       if (path === '/auriga/local-panel.js') {
-        res.writeHead(200, {
-          'content-type': 'text/javascript; charset=utf-8',
+        // Recheck the installed bytes above on every read. Only the static
+        // module is encoded, never the per-request bootstrap or errors.
+        const encoding = panelEncoding(req.headers?.['accept-encoding']);
+        const headers = {
           'cache-control': 'no-store',
+          vary: 'Accept-Encoding',
+        };
+        if (!encoding) {
+          res.writeHead(406, headers);
+          res.end();
+          return;
+        }
+        /** @type {Buffer} */
+        let body = source;
+        if (encoding === 'gzip') {
+          if (compressed?.integrity !== integrity)
+            compressed = { integrity, data: gzipSync(source) };
+          body = compressed.data;
+        }
+        res.writeHead(200, {
+          ...headers,
+          'content-type': 'text/javascript; charset=utf-8',
           'x-content-type-options': 'nosniff',
+          ...(encoding === 'gzip' && { 'content-encoding': encoding }),
         });
-        res.end(source);
+        res.end(body);
         return;
       }
       const pkg = JSON.parse(

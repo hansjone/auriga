@@ -2234,6 +2234,7 @@ export class SkillPanel {
     }
     const summary = element('div', undefined, 'market-summary');
     this.#marketCountEl = element('p', undefined, 'market-count');
+    if (this.mine) this.#marketCountEl.setAttribute('role', 'status');
     this.#tagClear = element(
       'button',
       undefined,
@@ -4465,13 +4466,18 @@ export class SkillPanel {
     return body;
   }
 
+  get #mineRows() {
+    return this.#rows.filter(
+      ({ state }) => state !== 'removed' && state !== 'superseded',
+    );
+  }
+
   #myResources(): MyResource[] {
     const resources: MyResource[] = [];
     for (const item of this.desktop?.nativeInventory?.localResources ?? [])
       if (item.kind === this.kind)
         resources.push({ name: item.name, source: 'local', item });
-    for (const row of this.#rows) {
-      if (['removed', 'superseded'].includes(row.state)) continue;
+    for (const row of this.#mineRows) {
       const local = resources.find(
         (entry) =>
           entry.source === 'local' &&
@@ -4539,8 +4545,7 @@ export class SkillPanel {
     if (this.#portal) {
       this.#summaries = new Map(this.#summaries);
       this.#packages = this.#packages.filter((p) => !this.#installation(p.id));
-      for (const row of this.#rows) {
-        if (row.state === 'removed' || row.state === 'superseded') continue;
+      for (const row of this.#mineRows) {
         const { packageId, versionId, tenantId } = row.resource.identity;
         this.#summaries.delete(packageId);
         const pack = this.#mineVersions.get(versionId)?.pack;
@@ -4608,18 +4613,13 @@ export class SkillPanel {
       this.#mineVersionRead?.signal.aborted === false
     )
       return;
-    const rows = this.#rows;
     const installed = new Map(
-      rows
-        .filter((row) => {
-          if (row.state === 'removed' || row.state === 'superseded')
-            return false;
-          return (
-            this.desktop?.canReadInstalled(row.resource.identity.packageId) ??
-            true
-          );
-        })
-        .map((row) => [row.resource.identity.versionId, row.resource.identity]),
+      this.#mineRows
+        .map((row) => row.resource.identity)
+        .filter(
+          ({ packageId }) => this.desktop?.canReadInstalled(packageId) ?? true,
+        )
+        .map((identity) => [identity.versionId, identity]),
     );
     for (const id of this.#mineVersions.keys())
       if (!installed.has(id)) this.#mineVersions.delete(id);
@@ -4630,7 +4630,6 @@ export class SkillPanel {
     if (!pending.length) return;
     const read = (this.#mineVersionRead = new AbortController());
     const { signal } = read;
-    let changed = false;
     try {
       for (
         let offset = 0;
@@ -4681,10 +4680,7 @@ export class SkillPanel {
               } catch {
                 // An unavailable catalog must not block the local inventory.
               }
-              if (!signal.aborted) {
-                this.#mineVersions.set(versionId, info);
-                changed ||= !!info.version;
-              }
+              if (!signal.aborted) this.#mineVersions.set(versionId, info);
             }),
         );
       }
@@ -4693,9 +4689,9 @@ export class SkillPanel {
     }
     if (signal.aborted || this.#paused) return;
     this.#syncMinePackages();
-    if (this.#selected) return;
-    if (changed || force) this.render();
-    else if (rows !== this.#rows) void this.#readMineVersions();
+    // A failed read settles the search too. Empty entries above prevent
+    // render from retrying these versions until the next explicit refresh.
+    if (!this.#selected) this.render(undefined, true);
   }
 
   #myResourceCard(entry: MyResource) {
@@ -4790,26 +4786,23 @@ export class SkillPanel {
     card.append(footer);
   }
 
-  async #settingsSkillsRequest(body?: Record<string, unknown>) {
+  async #settingsSkillsRequest(body: Record<string, unknown>) {
     // A cloud client may be mounted below /i/<id>/. Use its scoped fetch and
     // the very same account/generation fence as an install.
     if (this.#portal) return this.#request('private-skills', body);
     const pageFetch = globalThis.fetch?.bind(globalThis);
     if (!pageFetch) throw new Error('settings_unavailable');
     const response = await pageFetch('/auriga/settings/skills', {
-      method: body ? 'POST' : 'GET',
-      headers: body
-        ? {
-            'content-type': 'application/json',
-            'x-auriga-settings': '1',
-          }
-        : undefined,
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-auriga-settings': '1',
+      },
+      body: JSON.stringify(body),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const err = new Error(data?.reason || `HTTP ${response.status}`);
-      throw err;
+      throw new Error(data?.reason || `HTTP ${response.status}`);
     }
     return data;
   }
@@ -4864,8 +4857,8 @@ export class SkillPanel {
       sub.snapshotId = frozen.snapshotId;
     } catch {
       sub.error = this.#text(
-        '无法送审。请选本技能的 auriga-resource.json，检查双语标签和用法。若文件有变，请重开表单。',
-        'Could not prepare the submission. Check bilingual tags and usage in this skill’s auriga-resource.json. Reopen if files changed.',
+        '无法送审。请核对本技能 auriga-resource.json 的双语标签和用法。文件有变请重开表单。',
+        'Could not prepare the submission. Check bilingual tags and usage in auriga-resource.json. Reopen after edits.',
       );
     } finally {
       sub.busy = false;
@@ -4873,85 +4866,72 @@ export class SkillPanel {
     }
   }
 
+  #refreshInstallations() {
+    return this.desktop?.refresh(undefined, undefined, true, {
+      installationsOnly: true,
+      view: this.#controller?.signal,
+    });
+  }
+
   #appendPrivateSkillActions(actions: HTMLElement, item: LocalResource) {
     const enabled = item.enabled !== false;
-    const editBtn = this.#button(this.#text('编辑', 'Edit'), () => {
-      void (async () => {
-        try {
-          const data = await this.#settingsSkillsRequest({
-            action: 'read',
-            name: item.name,
-            enabled,
-          });
+    const read = () =>
+      this.#settingsSkillsRequest({ action: 'read', name: item.name, enabled });
+    const openForm = async (publish: boolean) => {
+      try {
+        const data = await read();
+        const skill = { name: item.name, enabled, revision: data.revision };
+        if (!publish) {
           const source = data.files?.['SKILL.md'] ?? data.source;
           if (typeof source !== 'string' || !source) throw new Error('invalid');
           this.privateSubmit = undefined;
-          this.#privateEditor = {
-            name: item.name,
-            enabled,
-            revision: data.revision,
-            source,
-          };
+          this.#privateEditor = { ...skill, source };
           this.render();
-        } catch {
-          this.#notice = this.#text(
-            '读取私有技能失败，请检查文件权限或刷新。',
-            'Failed to read private skill.',
-          );
-          this.render();
+          return;
         }
-      })();
-    });
-    editBtn.className = 'resource-card-detail-btn';
-
-    const publishBtn = this.#button(
-      this.#text('发布', 'Publish'),
-      () => {
-        void (async () => {
-          try {
-            const data = await this.#settingsSkillsRequest({
-              action: 'read',
-              name: item.name,
-              enabled,
-            });
-            this.#privateEditor = undefined;
-            const sub = (this.privateSubmit = {
-              name: item.name,
-              enabled,
-              revision: data.revision,
-              targets: [],
-              packageId: '',
-              version: '1.0.0',
-              license: 'MIT',
-              author: '',
-              reason: '',
-            });
-            this.render();
-            if (typeof data.files?.['auriga-resource.json'] === 'string')
-              await this.#freezePrivateSubmission(sub);
-          } catch {
-            this.#notice = this.#text(
-              '无法读取私有技能，请检查 SKILL.md。',
-              'Cannot read skill. Check SKILL.md.',
-            );
-            this.render();
-          }
-        })();
-      },
-      this.#actionsBlocked,
+        this.#privateEditor = undefined;
+        const sub = (this.privateSubmit = {
+          ...skill,
+          targets: [],
+          packageId: '',
+          version: '1.0.0',
+          license: 'MIT',
+          author: '',
+          reason: '',
+        });
+        this.render();
+        if (typeof data.files?.['auriga-resource.json'] === 'string')
+          await this.#freezePrivateSubmission(sub);
+      } catch {
+        this.#notice = this.#text(
+          '无法读取技能，请检查 SKILL.md 和文件权限后刷新。',
+          'Check SKILL.md and permissions, then refresh.',
+        );
+        this.render();
+      }
+    };
+    const editBtn = this.#button(
+      this.#text('编辑', 'Edit'),
+      () => void openForm(false),
     );
-    publishBtn.className = 'secondary resource-card-action';
+    editBtn.className = 'resource-card-detail-btn';
+    actions.append(editBtn);
+    if (!this.#portal) {
+      const publishBtn = this.#button(
+        this.#text('发布', 'Publish'),
+        () => void openForm(true),
+        this.#actionsBlocked,
+      );
+      publishBtn.className = 'secondary resource-card-action';
+      actions.append(publishBtn);
+    }
 
     const toggleBtn = this.#button(
       enabled ? this.#text('禁用', 'Disable') : this.#text('启用', 'Enable'),
       () => {
         void (async () => {
           try {
-            const data = await this.#settingsSkillsRequest({
-              action: 'read',
-              name: item.name,
-              enabled,
-            });
+            const data = await read();
             await this.#settingsSkillsRequest({
               action: enabled ? 'disable' : 'enable',
               name: item.name,
@@ -4961,14 +4941,11 @@ export class SkillPanel {
             this.#notice = enabled
               ? this.#text('已禁用私有技能。', 'Private skill disabled.')
               : this.#text('已启用私有技能。', 'Private skill enabled.');
-            await this.desktop?.refresh(undefined, undefined, true, {
-              installationsOnly: true,
-              view: this.#controller?.signal,
-            });
+            await this.#refreshInstallations();
           } catch {
             this.#notice = this.#text(
-              '切换失败，请检查并发修改或锁冲突。',
-              'Skill toggle failed. Check for edits or locks.',
+              '切换失败，请检查文件是否被占用或修改。',
+              'Toggle failed. Check for edits or locks.',
             );
           } finally {
             this.render();
@@ -4994,11 +4971,7 @@ export class SkillPanel {
         this.#confirmDeletePrivateSkill = undefined;
         void (async () => {
           try {
-            const data = await this.#settingsSkillsRequest({
-              action: 'read',
-              name: item.name,
-              enabled,
-            });
+            const data = await read();
             await this.#settingsSkillsRequest({
               action: 'remove',
               name: item.name,
@@ -5009,10 +4982,7 @@ export class SkillPanel {
               '已删除私有技能。',
               'Private skill deleted.',
             );
-            await this.desktop?.refresh(undefined, undefined, true, {
-              installationsOnly: true,
-              view: this.#controller?.signal,
-            });
+            await this.#refreshInstallations();
           } catch {
             this.#notice = this.#text(
               '删除私有技能失败。',
@@ -5026,8 +4996,6 @@ export class SkillPanel {
     );
     removeBtn.className = 'secondary resource-card-action';
 
-    actions.append(editBtn);
-    if (!this.#portal) actions.append(publishBtn);
     actions.append(toggleBtn, removeBtn);
   }
 
@@ -5073,14 +5041,11 @@ export class SkillPanel {
               'Private skill updated.',
             );
             this.#privateEditor = undefined;
-            await this.desktop?.refresh(undefined, undefined, true, {
-              installationsOnly: true,
-              view: this.#controller?.signal,
-            });
+            await this.#refreshInstallations();
           } catch {
             ed.error = this.#text(
-              '保存失败。请检查 YAML 头的 name、description 和重名冲突。',
-              'Save failed. Check YAML name, description and duplicate names.',
+              '保存失败。请检查 YAML 的 name、description 及重名问题。',
+              'Check YAML name, description and duplicate names.',
             );
           } finally {
             ed.busy = false;
@@ -5136,8 +5101,8 @@ export class SkillPanel {
         sub.snapshotId
           ? this.#text('已读取发布清单。', 'Release manifest loaded.')
           : this.#text(
-              '请选择发布清单，也可让 Agent 准备。',
-              'Select a release manifest or ask your Agent.',
+              '请选择发布清单，可让 Agent 准备。',
+              'Select a manifest or ask your Agent.',
             ),
         'muted',
       ),
@@ -5309,12 +5274,7 @@ export class SkillPanel {
         this.render();
         void manager
           .setBundleEnabled(pkgName, !enabled)
-          .then(() =>
-            this.desktop?.refresh(undefined, undefined, true, {
-              installationsOnly: true,
-              view: this.#controller?.signal,
-            }),
-          )
+          .then(() => this.#refreshInstallations())
           .catch(() => {
             this.#notice = this.#text(
               '切换本机插件状态失败。',
@@ -5434,7 +5394,7 @@ export class SkillPanel {
     add('remove', '卸载', 'Remove', required);
   }
 
-  render(focusPackageId?: string) {
+  render(focusPackageId?: string, keepDraft = false) {
     if (this.#controller?.signal.aborted) return;
     this.#gridResize?.disconnect();
     const marketList = !this.mine && !this.#selected;
@@ -5477,6 +5437,14 @@ export class SkillPanel {
       !this.#selected &&
       !!this.#chromeEl &&
       this.#chromeEl.parentElement === this.root;
+    // Private edit and publish forms are mutually exclusive. Keep the actual
+    // node (and its focus/selection) during a passive catalog refresh.
+    const draft =
+      keepChrome &&
+      keepDraft &&
+      this.root.querySelector(
+        '.resource-private-editor,.resource-private-submit',
+      );
     let preservedCards: Map<string, HTMLElement> | undefined;
     let marketCards: HTMLElement | null = null;
     if (keepChrome) {
@@ -5489,7 +5457,10 @@ export class SkillPanel {
             preservedCards.set(child.dataset.packageId, child);
         }
       }
-      while (this.#chromeEl!.nextSibling) this.#chromeEl!.nextSibling.remove();
+      for (const child of Array.from(this.root.children).reverse()) {
+        if (child === this.#chromeEl) break;
+        if (child !== draft) child.remove();
+      }
       this.#syncResourceChrome();
     } else {
       this.#categories?.dispose();
@@ -5573,12 +5544,9 @@ export class SkillPanel {
           'notice',
         ),
       );
+    const loadingLabel = this.#text('正在读取资源…', 'Loading resources…');
     if (this.#pending && !marketList && !this.desktop?.snapshot) {
-      const loading = element(
-        'p',
-        this.#text('正在读取资源…', 'Loading resources…'),
-        'muted',
-      );
+      const loading = element('p', loadingLabel, 'muted');
       loading.setAttribute('role', 'status');
       this.root.append(loading);
     }
@@ -5638,106 +5606,106 @@ export class SkillPanel {
       const cards = marketCards ?? element('div', undefined, 'cards');
       cards.replaceChildren();
       const queryLower = this.#search.trim().toLowerCase();
-      const rawMyResources = this.mine ? this.#myResources() : [];
-      const statusFilteredMine =
-        this.mine && this.#mineStatusFilter !== 'all'
-          ? rawMyResources.filter((entry) => {
-              if (this.#mineStatusFilter === 'private')
-                return this.#myResourceIsPrivate(entry);
-              const enabled = this.#myResourceIsEnabled(entry);
-              return this.#mineStatusFilter === 'enabled' ? enabled : !enabled;
-            })
-          : rawMyResources;
-      const myResources =
-        this.mine && (queryLower || this.#activeTag)
-          ? statusFilteredMine.filter((entry) => {
-              const pack = this.#marketPackForMine(entry);
-              const { title, description, tags } = this.#myResourceDisplay(
-                entry,
-                pack,
-              );
-              if (this.#activeTag && !tags.includes(this.#activeTag))
-                return false;
-              if (!queryLower) return true;
-              const haystack = [
-                title,
-                description,
-                entry.name,
-                entry.source === 'local' ? (entry.item.description ?? '') : '',
-                entry.row?.resource.identity.packageId ?? '',
-                ...tags,
-              ]
-                .join(' ')
-                .toLowerCase();
-              return haystack.includes(queryLower);
-            })
-          : statusFilteredMine;
-      if (this.mine) {
+      const filtering = queryLower || this.#activeTag;
+      const status = this.#mineStatusFilter;
+      let hasSharedCandidate = false;
+      const myResources = this.mine
+        ? this.#myResources().filter((entry) => {
+            if (status === 'private') {
+              if (!this.#myResourceIsPrivate(entry)) return false;
+            } else if (
+              status !== 'all' &&
+              this.#myResourceIsEnabled(entry) !== (status === 'enabled')
+            )
+              return false;
+            if (!filtering) return true;
+            if (entry.row) hasSharedCandidate = true;
+            const pack = this.#marketPackForMine(entry);
+            const { title, description, tags } = this.#myResourceDisplay(
+              entry,
+              pack,
+            );
+            if (this.#activeTag && !tags.includes(this.#activeTag))
+              return false;
+            if (!queryLower) return true;
+            const haystack = [
+              title,
+              description,
+              entry.name,
+              entry.source === 'local' ? (entry.item.description ?? '') : '',
+              entry.row?.resource.identity.packageId ?? '',
+              ...tags,
+            ]
+              .join(' ')
+              .toLowerCase();
+            return haystack.includes(queryLower);
+          })
+        : [];
+      if (this.mine && !draft) {
         if (this.#privateEditor)
           this.root.append(this.#renderPrivateSkillEditor());
         if (this.privateSubmit)
           this.root.append(this.#renderPrivateSkillSubmit());
       }
-      const upgradablePlugins = !this.mine
-        ? displayed.filter((pack) => {
-            const targetId = installVersionId(pack);
-            if (pack.kind !== 'plugin' || !targetId) return false;
-            const row = this.#installation(pack.id);
-            const upgrade = this.#pluginUpgrade(
+      const upgradablePlugins = displayed.filter((pack) => {
+        const targetId = installVersionId(pack);
+        if (pack.kind !== 'plugin' || !targetId) return false;
+        const row = this.#installation(pack.id);
+        const upgrade = this.#pluginUpgrade(
+          pack,
+          row,
+          targetId,
+          this.#summaries.get(pack.id),
+        );
+        // Overwrite needs the per-card confirm; keep it out of Update all.
+        return !!upgrade && upgrade.overwrite !== true;
+      });
+      const filteredDisplayed = displayed.filter((pack) => {
+        if (this.#statusFilter === 'all') return true;
+        const targetId = installVersionId(pack);
+        if (!targetId && !canReadPackage(pack)) return false;
+        const row = this.#installation(pack.id);
+        if (this.#statusFilter === 'failed')
+          return (
+            row?.state === 'failed' ||
+            row?.lastInstallFailed ||
+            this.#pluginActionErrors.has(pack.id)
+          );
+        if (pack.kind === 'skill') {
+          const status = this.#skillStatus(pack, row);
+          return this.#statusFilter === 'upgradable'
+            ? status.upgrade
+            : status.installed;
+        }
+        if (this.#statusFilter === 'upgradable')
+          return (
+            !!targetId &&
+            !!this.#pluginUpgrade(
               pack,
               row,
               targetId,
               this.#summaries.get(pack.id),
-            );
-            // Overwrite needs the per-card confirm; keep it out of Update all.
-            return !!upgrade && upgrade.overwrite !== true;
-          })
-        : [];
-      const filteredDisplayed = !this.mine
-        ? displayed.filter((pack) => {
-            if (this.#statusFilter === 'all') return true;
-            const targetId = installVersionId(pack);
-            if (!targetId && !canReadPackage(pack)) return false;
-            const row = this.#installation(pack.id);
-            if (this.#statusFilter === 'failed')
-              return (
-                row?.state === 'failed' ||
-                row?.lastInstallFailed ||
-                this.#pluginActionErrors.has(pack.id)
-              );
-            if (pack.kind === 'skill') {
-              const status = this.#skillStatus(pack, row);
-              return this.#statusFilter === 'upgradable'
-                ? status.upgrade
-                : status.installed;
-            }
-            if (this.#statusFilter === 'upgradable')
-              return (
-                !!targetId &&
-                !!this.#pluginUpgrade(
-                  pack,
-                  row,
-                  targetId,
-                  this.#summaries.get(pack.id),
-                )
-              );
-            const observed = this.#pluginObservation(
-              pack,
-              row,
-              this.#summaries.get(pack.id),
-            );
-            if (
-              observed?.state === 'installed' ||
-              row?.state === 'pending_restart'
             )
-              return true;
-            return observed === undefined && row?.state === 'applied';
-          })
-        : displayed;
+          );
+        const observed = this.#pluginObservation(
+          pack,
+          row,
+          this.#summaries.get(pack.id),
+        );
+        if (observed?.state === 'installed' || row?.state === 'pending_restart')
+          return true;
+        return observed === undefined && row?.state === 'applied';
+      });
+      if (this.mine) void this.#readMineVersions();
       const total = this.mine ? myResources.length : this.#total;
+      const searching =
+        !total &&
+        hasSharedCandidate &&
+        this.#mineVersionRead?.signal.aborted === false;
       if (this.#marketCountEl)
-        this.#marketCountEl.textContent =
-          this.#statusFilter === 'all'
+        this.#marketCountEl.textContent = searching
+          ? loadingLabel
+          : this.#statusFilter === 'all'
             ? this.#text('共 ' + total + ' 个资源', total + ' resources')
             : this.#text(
                 '本页 ' + filteredDisplayed.length + ' 个资源',
@@ -5877,11 +5845,7 @@ export class SkillPanel {
           cards.append(this.#myResourceCard(entry));
       } else {
         if (listPending && !displayed.length && !message) {
-          const status = element(
-            'span',
-            this.#text('正在读取资源…', 'Loading resources…'),
-            'sr-only',
-          );
+          const status = element('span', loadingLabel, 'sr-only');
           status.setAttribute('role', 'status');
           cards.append(status);
           for (let i = 0; i < 3; i++) {
@@ -6053,7 +6017,9 @@ export class SkillPanel {
         }
       }
       if (
-        !(this.mine ? myResources : this.#packages).length &&
+        !myResources.length &&
+        !displayed.length &&
+        !searching &&
         !localUnknown &&
         !listPending &&
         !message &&
@@ -6067,8 +6033,7 @@ export class SkillPanel {
           element(
             'p',
             this.#activeCategory ||
-              this.#activeTag ||
-              queryLower ||
+              filtering ||
               (this.mine && this.#mineStatusFilter !== 'all')
               ? this.#text('没有符合条件的资源。', 'No matching resources.')
               : this.mine
@@ -6090,7 +6055,6 @@ export class SkillPanel {
       // idle installed cards keep a visible indeterminate bar forever.
       if (marketList || this.mine) this.#syncPluginProgress();
       this.#observeResourceGrid(cards);
-      if (this.mine) void this.#readMineVersions();
       cards.scrollTop = scrollTop;
       if (marketList) {
         this.#marketPager();
