@@ -56,6 +56,11 @@ const sizes = computed(() =>
     .sort((a, b) => a - b),
 );
 
+// A cursor can still lead back from an emptied page. Keep that route usable.
+const showNavigation = computed(
+  () => props.total !== 0 || props.canPrevious || props.canNext,
+);
+
 const visible = computed(() => {
   if (props.total !== undefined || !props.hideWhenIdle) return true;
   // Keep the bar when navigation exists; otherwise hide idle single pages.
@@ -96,45 +101,47 @@ function onPageSize(value: number | string) {
           />
         </ElSelect>
       </label>
-      <button
-        type="button"
-        class="admin-pagination__btn"
-        :disabled="loading || !canPrevious"
-        :aria-label="previousLabel"
-        :title="previousLabel"
-        @click="emit('previous')"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none">
-          <path
-            d="M10 3.5 5.5 8 10 12.5"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
-      <span v-if="pageLabel || page" class="admin-pagination__page">
-        {{ pageLabel || page }}
-      </span>
-      <button
-        type="button"
-        class="admin-pagination__btn"
-        :disabled="loading || !canNext"
-        :aria-label="nextLabel"
-        :title="nextLabel"
-        @click="emit('next')"
-      >
-        <svg viewBox="0 0 16 16" aria-hidden="true" fill="none">
-          <path
-            d="M6 3.5 10.5 8 6 12.5"
-            stroke="currentColor"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          />
-        </svg>
-      </button>
+      <template v-if="showNavigation">
+        <button
+          type="button"
+          class="admin-pagination__btn"
+          :disabled="loading || !canPrevious"
+          :aria-label="previousLabel"
+          :title="previousLabel"
+          @click="emit('previous')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none">
+            <path
+              d="M10 3.5 5.5 8 10 12.5"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <span v-if="pageLabel || page" class="admin-pagination__page">
+          {{ pageLabel || page }}
+        </span>
+        <button
+          type="button"
+          class="admin-pagination__btn"
+          :disabled="loading || !canNext"
+          :aria-label="nextLabel"
+          :title="nextLabel"
+          @click="emit('next')"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" fill="none">
+            <path
+              d="M6 3.5 10.5 8 6 12.5"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+      </template>
     </div>
   </div>
 </template>

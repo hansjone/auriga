@@ -14,6 +14,7 @@ const summary = computed(() => {
     pageSize < 1
   )
     return '';
+  if (total === 0) return t('emptyPageTotal');
   return t('pageTotals', {
     total: String(total),
     pages: String(Math.ceil(total / pageSize)),

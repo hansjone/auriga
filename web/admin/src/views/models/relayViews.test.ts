@@ -1170,7 +1170,7 @@ it('offers relay keys by member name and queries the selected key', async () => 
     expect.any(AbortSignal),
   );
   expect(w.get('[data-testid="usage-snapshot"]').text()).toContain('0');
-  expect(w.text()).toContain('共 0 条 · 共 0 页');
+  expect(w.get('.admin-pagination__summary').text()).toBe('共 0 条');
   w.unmount();
 });
 it('queries usage immediately for a key linked from the key list', async () => {
