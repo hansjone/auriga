@@ -250,3 +250,189 @@ test('desktopSkills.readGuardianDiagnostic ignores legacy last-rejection.json no
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('rethrowVerificationWindowError reclassifies not-yet-valid windows as clock_skew with timing details', async () => {
+  const { rethrowVerificationWindowError } =
+    await import('../../src/resources/diagnostics.js');
+  const issuedAt = '2026-12-28T11:41:54.179Z';
+  const notAfter = '2026-12-29T11:41:54.179Z';
+  const clientBehind = '2026-12-28T11:41:52.557Z';
+  const clientExpired = '2026-12-29T11:42:04.179Z';
+
+  assert.throws(
+    () =>
+      rethrowVerificationWindowError(new Error('release_expired'), {
+        packageName: 'auriga-dsh-hub',
+        release: {
+          now: clientBehind,
+          envelope: { statement: { issuedAt }, notAfter },
+        },
+      }),
+    (err) => {
+      assert.equal(err.code, 'resource.signature_invalid');
+      assert.equal(err.reason, 'clock_skew');
+      assert.equal(err.stage, 'verification');
+      const detail = JSON.parse(err.detail);
+      assert.equal(detail.detail, 'release_not_yet_valid');
+      assert.equal(detail.packageName, 'auriga-dsh-hub');
+      assert.equal(detail.issuedAt, issuedAt);
+      assert.equal(detail.notAfter, notAfter);
+      assert.equal(detail.clientNow, clientBehind);
+      assert.equal(detail.remainingUntilValidMs, 1622);
+      return true;
+    },
+  );
+
+  assert.throws(
+    () =>
+      rethrowVerificationWindowError(new Error('release_expired'), {
+        packageName: 'auriga-dsh-hub',
+        release: {
+          now: clientExpired,
+          envelope: { statement: { issuedAt }, notAfter },
+        },
+      }),
+    (err) => {
+      assert.equal(err.code, 'resource.signature_invalid');
+      assert.equal(err.reason, 'release_expired');
+      const detail = JSON.parse(err.detail);
+      assert.equal(detail.detail, 'release_expired');
+      assert.equal(detail.expiredByMs, 10000);
+      return true;
+    },
+  );
+
+  assert.throws(
+    () =>
+      rethrowVerificationWindowError(new Error('release_expired'), {
+        packageName: 'auriga-dsh-hub',
+        release: {
+          now: clientBehind,
+          envelope: {
+            statement: { issuedAt: notAfter },
+            notAfter: issuedAt,
+          },
+        },
+      }),
+    (err) => {
+      assert.equal(err.reason, 'release_expired');
+      const detail = JSON.parse(err.detail);
+      assert.equal(detail.detail, 'release_invalid_window');
+      return true;
+    },
+  );
+
+  assert.throws(
+    () =>
+      rethrowVerificationWindowError(new Error('revocation_expired'), {
+        packageName: 'auriga-dsh-hub',
+        release: { now: clientBehind },
+        list: { revision: 7, issuedAt, expiresAt: notAfter },
+      }),
+    (err) => {
+      assert.equal(err.reason, 'clock_skew');
+      const detail = JSON.parse(err.detail);
+      assert.equal(detail.detail, 'revocation_not_yet_valid');
+      assert.equal(detail.revision, 7);
+      assert.equal(detail.remainingUntilValidMs, 1622);
+      return true;
+    },
+  );
+
+  assert.throws(
+    () =>
+      rethrowVerificationWindowError(new Error('downgrade_expired'), {
+        packageName: 'auriga-dsh-hub',
+        downgrade: {
+          now: clientBehind,
+          authorization: { issuedAt, expiresAt: notAfter },
+        },
+      }),
+    (err) => {
+      assert.equal(err.reason, 'clock_skew');
+      const detail = JSON.parse(err.detail);
+      assert.equal(detail.detail, 'downgrade_not_yet_valid');
+      assert.equal(detail.remainingUntilValidMs, 1622);
+      return true;
+    },
+  );
+});
+
+test('catalogService records clock_skew with sanitized timing detail when plugin release issuedAt is in the future', async (t) => {
+  const { catalogFixture } = await import('./catalog-fixture.js');
+  const { catalogService } = await import('./broker-fixture.js');
+  const f = catalogFixture(t, undefined, {
+    kind: 'plugin',
+    nowMillis: Date.now() + 120000,
+  });
+  const s = catalogService({
+    ...f,
+    privateSkills: {},
+    host: {},
+    pluginHost: {
+      observe: async () => ({ state: 'not_installed', installed: false }),
+      install: async () => assert.fail('must not install on future issuedAt'),
+      enable: async () => assert.fail('must not enable'),
+      remove: async () => assert.fail('must not remove'),
+      enforcePersonalPolicy: async () => assert.fail('must not enforce policy'),
+    },
+  });
+  const res = await s.apply({
+    packageId: f.packageId,
+    versionId: f.versionId,
+    action: 'install',
+    revision: 0,
+    key: 'clock-skew-test-key',
+  });
+  assert.equal(res.accepted, true);
+  const row = res.installation;
+  assert.equal(row.state, 'failed');
+  assert.equal(row.pluginFailure?.reason, 'clock_skew');
+  assert.equal(row.pluginFailure?.stage, 'verification');
+  const detail = JSON.parse(row.pluginFailure?.detail ?? '{}');
+  assert.equal(detail.detail, 'release_not_yet_valid');
+  assert.equal(detail.packageName, f.manifest.name);
+  assert.ok(detail.remainingUntilValidMs > 0);
+  assert.ok(typeof detail.issuedAt === 'string');
+  assert.ok(typeof detail.notAfter === 'string');
+  assert.ok(typeof detail.clientNow === 'string');
+});
+
+test('catalogApi downloadTicket rejects extreme clock skew with clock_skew reason and sanitized detail', async (t) => {
+  const { catalogFixture } = await import('./catalog-fixture.js');
+  const { resourceBroker } = await import('./broker-fixture.js');
+  const { catalogApi } = await import('../../src/resources/catalog-api.js');
+  const f = catalogFixture(t, undefined, { kind: 'plugin' });
+  const futureExpiry = new Date(Date.now() + 600000).toISOString();
+  resourceBroker(f.runtime, async (url, init) => {
+    if (url.pathname.endsWith('/member/download-tickets')) {
+      return Response.json({
+        clientId: f.who.hostId,
+        ticket: 'test-ticket',
+        expiresAt: futureExpiry,
+        resource: f.resource,
+        revocations: f.revoked,
+      });
+    }
+    return f.fetchImpl(url, init);
+  });
+  const api = catalogApi({
+    runtime: f.runtime,
+    current: () => f.runtime,
+  });
+  const selected = await api.select(
+    { identity: f.resource.identity, action: 'install' },
+    0,
+    'clock-skew-ticket-key',
+  );
+  await assert.rejects(api.downloadTicket(selected), (err) => {
+    assert.equal(err.code, 'resource.signature_invalid');
+    assert.equal(err.reason, 'clock_skew');
+    assert.equal(err.stage, 'verification');
+    const detail = JSON.parse(err.detail);
+    assert.equal(detail.detail, 'download_ticket_clock_skew');
+    assert.equal(detail.ticketExpiresAt, futureExpiry);
+    assert.ok(detail.skewBeyondMaxMs > 0);
+    return true;
+  });
+});

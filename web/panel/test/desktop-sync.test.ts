@@ -1002,4 +1002,83 @@ describe('desktop bounded synchronization', () => {
     ).toHaveLength(1);
     f.catalog.dispose();
   });
+  it('refreshes installations and desktop plan automatically after a 412/409 state_conflict', async () => {
+    const conflictRow = (installationRevision: number) => ({
+      installationRevision,
+      selectionRevision: installationRevision,
+      generation: 1,
+      state: 'applied',
+      resource: {
+        identity: {
+          kind: 'plugin',
+          packageId: 'tool',
+          versionId: 'v1',
+        },
+        desiredState: 'ENABLED',
+      },
+    });
+    let revision = 1;
+    let firstWrite = true;
+    const submittedRevisions: number[] = [];
+    const catalog = new DesktopCatalog(
+      async (path, init) => {
+        if (path.startsWith('catalog/packages'))
+          return Response.json({ items: [], total: 0 });
+        if (path === 'catalog/plugin-progress')
+          return Response.json({ operation: null });
+        if (path === 'catalog/installations')
+          return Response.json({
+            identity: { ownerId: 'member', tenantId: 'tenant' },
+            items: [conflictRow(revision)],
+          });
+        if (path === 'catalog/actions') {
+          const body = JSON.parse(String(init?.body ?? '{}'));
+          submittedRevisions.push(body.revision);
+          if (firstWrite) {
+            firstWrite = false;
+            revision = 3;
+            return Response.json(
+              {
+                code: 'common.precondition_failed',
+                reason: 'state_conflict',
+                stage: 'platform',
+              },
+              { status: 409 },
+            );
+          }
+          return Response.json({
+            accepted: true,
+            installation: conflictRow(revision + 1),
+          });
+        }
+        throw new Error(path);
+      },
+      { ownerId: 'member' },
+    );
+    try {
+      await catalog.refresh();
+      expect(
+        catalog.snapshot?.installations.items[0]?.installationRevision,
+      ).toBe(1);
+      await expect(
+        catalog.act({ ...action, revision: 1 }, 'plugin'),
+      ).rejects.toThrow('state_conflict');
+      // Wait for the background conflict-recovery refresh to update the snapshot.
+      for (let i = 0; i < 20; i++) {
+        if (
+          catalog.snapshot?.installations.items[0]?.installationRevision === 3
+        )
+          break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(
+        catalog.snapshot?.installations.items[0]?.installationRevision,
+      ).toBe(3);
+      const next = await catalog.act({ ...action, revision: 3 }, 'plugin');
+      expect(next.installation?.installationRevision).toBe(4);
+      expect(submittedRevisions).toEqual([1, 3]);
+    } finally {
+      catalog.dispose();
+    }
+  });
 });

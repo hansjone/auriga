@@ -181,4 +181,19 @@ class ResourceSigningTest {
         IllegalArgumentException.class,
         () -> new ResourceSigning("same", release.getPrivate(), "same", release.getPrivate()));
   }
+
+  @Test
+  void issuedAtBackdatesByConfiguredClockSkewWithoutExceedingWindow() {
+    var now = java.time.Instant.parse("2026-12-28T11:41:54.179Z");
+    var issued = ResourceSigning.issuedAt(now);
+    assertEquals(now.minusSeconds(ResourceSigning.ISSUED_AT_SKEW_SECONDS), issued);
+    assertEquals(60L, ResourceSigning.ISSUED_AT_SKEW_SECONDS);
+    var notAfter = issued.plusSeconds(86400);
+    assertEquals(86400L, java.time.Duration.between(issued, notAfter).getSeconds());
+    assertTrue(notAfter.isAfter(now));
+    // A client clock lagging behind the server by up to 60s falls inside [issued, notAfter).
+    var laggingClient = now.minusSeconds(59);
+    assertFalse(laggingClient.isBefore(issued));
+    assertTrue(laggingClient.isBefore(notAfter));
+  }
 }

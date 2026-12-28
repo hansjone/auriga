@@ -408,7 +408,7 @@ public final class ResourceWorkflow {
   }
 
   public ObjectNode envelope(UUID tenant, UUID p, UUID v, Map<String, Object> row, long sequence) {
-    var now = clock.instant();
+    var issuedAt = ResourceSigning.issuedAt(clock.instant());
     var manifest = json(row, "manifest").path("manifest");
     var statement =
         JSON.createObjectNode()
@@ -418,7 +418,7 @@ public final class ResourceWorkflow {
             .put("os", manifest.path("os").asString())
             .put("arch", manifest.path("arch").asString())
             .put("digest", row.get("digest").toString())
-            .put("issuedAt", ResourceSigning.time(now));
+            .put("issuedAt", ResourceSigning.time(issuedAt));
     var body =
         JSON.createObjectNode()
             .put("schemaVersion", 1)
@@ -426,7 +426,7 @@ public final class ResourceWorkflow {
             .put("packageId", p.toString())
             .put("versionId", v.toString())
             .put("releaseSequence", sequence)
-            .put("notAfter", ResourceSigning.time(now.plusSeconds(86400)));
+            .put("notAfter", ResourceSigning.time(issuedAt.plusSeconds(86400)));
     body.set("statement", statement);
     return signing.get().sign(body, false);
   }
@@ -488,14 +488,14 @@ public final class ResourceWorkflow {
                     .put("digest", row.get("digest").toString()));
             long revision = old == null ? 1 : old.path("revision").asLong() + 1;
             if (revision > MAX) throw new AurigaException(CommonErrors.CONFLICT);
-            var now = clock.instant();
+            var issuedAt = ResourceSigning.issuedAt(clock.instant());
             var list =
                 JSON.createObjectNode()
                     .put("schemaVersion", 1)
                     .put("tenantId", r.tenant().toString())
                     .put("revision", revision)
-                    .put("issuedAt", ResourceSigning.time(now))
-                    .put("expiresAt", ResourceSigning.time(now.plusSeconds(86400)));
+                    .put("issuedAt", ResourceSigning.time(issuedAt))
+                    .put("expiresAt", ResourceSigning.time(issuedAt.plusSeconds(86400)));
             list.set("revokedKids", old == null ? JSON.createArrayNode() : old.get("revokedKids"));
             list.set("revokedArtifacts", revoked);
             db.saveRevocations(signing.get().sign(list, true));

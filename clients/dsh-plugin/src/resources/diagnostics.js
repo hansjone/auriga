@@ -1,5 +1,6 @@
 import { logEvent, newTraceparent } from '../observability/index.js';
 import { nativeVersionDetail } from './native-plugin-manager.js';
+import { instant } from './trust.js';
 
 const statuses = {
   'common.unauthenticated': 401,
@@ -249,6 +250,116 @@ const verificationRuleReasons = new Map([
   ['renewal_cutoff', 'release_expired'],
   ['downgrade_expired', 'release_expired'],
 ]);
+
+/** @param {unknown} value */
+function tryInstant(value) {
+  if (typeof value !== 'string') return undefined;
+  try {
+    return instant(value);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reclassify not-yet-valid verification window errors as clock_skew and attach
+ * sanitized timing fields for direct troubleshooting without server log correlation.
+ * @param {any} error
+ * @param {{release?:any,list?:any,downgrade?:any,packageName?:string}} context
+ * @returns {never} */
+export function rethrowVerificationWindowError(error, context) {
+  const rule = typeof error?.message === 'string' ? error.message : '';
+  const clientNow = context?.release?.now ?? context?.downgrade?.now;
+  let kind;
+  let issuedAt;
+  let endAt;
+  let endKey;
+  let revision;
+  if (rule === 'release_expired' && context?.release?.envelope) {
+    kind = 'release';
+    issuedAt = context.release.envelope.statement?.issuedAt;
+    endAt = context.release.envelope.notAfter;
+    endKey = 'notAfter';
+  } else if (rule === 'revocation_expired' && context?.list) {
+    kind = 'revocation';
+    issuedAt = context.list.issuedAt;
+    endAt = context.list.expiresAt;
+    endKey = 'expiresAt';
+    revision = context.list.revision;
+  } else if (
+    rule === 'downgrade_expired' &&
+    context?.downgrade?.authorization
+  ) {
+    kind = 'downgrade';
+    issuedAt = context.downgrade.authorization.issuedAt;
+    endAt = context.downgrade.authorization.expiresAt;
+    endKey = 'expiresAt';
+  }
+  if (!kind || typeof clientNow !== 'string') throw error;
+  const nowNs = tryInstant(clientNow);
+  const startNs = tryInstant(issuedAt);
+  const endNs = tryInstant(endAt);
+  const base = {
+    ...(context.packageName ? { packageName: context.packageName } : {}),
+    ...(Number.isSafeInteger(revision) ? { revision } : {}),
+    ...(typeof issuedAt === 'string' ? { issuedAt } : {}),
+    ...(typeof endAt === 'string' && endKey ? { [endKey]: endAt } : {}),
+    clientNow,
+  };
+  if (
+    nowNs !== undefined &&
+    startNs !== undefined &&
+    endNs !== undefined &&
+    endNs > startNs &&
+    nowNs < startNs
+  ) {
+    const remainingUntilValidMs = Math.max(
+      1,
+      Math.ceil(Number(startNs - nowNs) / 1000000),
+    );
+    throw resourceFailure(
+      'resource.signature_invalid',
+      'clock_skew',
+      'verification',
+      JSON.stringify({
+        detail: `${kind}_not_yet_valid`,
+        ...base,
+        remainingUntilValidMs,
+      }),
+    );
+  }
+  const mappedReason = verificationRuleReasons.get(rule) ?? 'signature_invalid';
+  if (
+    nowNs !== undefined &&
+    startNs !== undefined &&
+    endNs !== undefined &&
+    endNs > startNs &&
+    nowNs >= endNs
+  ) {
+    const expiredByMs = Math.max(
+      0,
+      Math.floor(Number(nowNs - endNs) / 1000000),
+    );
+    throw resourceFailure(
+      'resource.signature_invalid',
+      mappedReason,
+      'verification',
+      JSON.stringify({
+        detail: `${kind}_expired`,
+        ...base,
+        expiredByMs,
+      }),
+    );
+  }
+  throw resourceFailure(
+    'resource.signature_invalid',
+    mappedReason,
+    'verification',
+    JSON.stringify({
+      detail: `${kind}_invalid_window`,
+      ...base,
+    }),
+  );
+}
 
 const MAX_RESOURCE_AUDITS = 100;
 /** @type {Array<{at:string,operation:string,kind?:string,packageId?:string,versionId?:string,stage:string,status:'ok'|'error',reason?:string,detail?:string,traceId?:string,durationMs?:number}>} */
