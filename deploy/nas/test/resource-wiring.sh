@@ -6,6 +6,19 @@ temp=$(mktemp -d)
 trap 'rm -rf -- "$temp"' EXIT INT TERM
 export NAS_ROOT="$temp/package" AURIGA_DATA_ROOT="$temp/install/auriga-fixture"
 export FIXTURE_LOG="$temp/actions"
+# Both install paths share storage. Only the one-click overlay adds release keys.
+awk '
+  /^  [^ ]/ { service=$1 }
+  /AURIGA_RESOURCE_OBJECT_DIRECTORY:|resource-objects:\/var\/lib\/auriga\/resource-objects/ {
+    if (service != "platform:") exit 1
+  }
+' "$root/docker-compose.yml"
+grep -Fqx '      AURIGA_RESOURCE_OBJECT_DIRECTORY: /var/lib/auriga/resource-objects' "$root/docker-compose.yml"
+grep -Fqx '      - ${AURIGA_DATA_ROOT}/resource-objects:/var/lib/auriga/resource-objects' "$root/docker-compose.yml"
+if grep -q 'resource-objects' "$root/oneclick-compose.yml" ||
+   grep -q 'AURIGA_RESOURCE_RELEASE_KEY_FILE' "$root/docker-compose.yml"; then exit 1; fi
+grep -q 'AURIGA_RESOURCE_RELEASE_KEY_FILE' "$root/oneclick-compose.yml"
+
 mkdir -p "$NAS_ROOT/scripts" "$NAS_ROOT/bin" "$temp/bin" "$AURIGA_DATA_ROOT/config/materials" \
   "$AURIGA_DATA_ROOT/secrets"
 cp "$root/"*compose.yml "$NAS_ROOT/"
