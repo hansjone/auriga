@@ -5,10 +5,10 @@
 先在 `stack.env` 设置 `AURIGA_OPS_RUNTIME_ENABLED=true`、安装租户 UUID `AURIGA_OPS_TENANT_ID`，按既有流程 render/start。平台容器只挂载 `$AURIGA_DATA_ROOT/ops-runtime` 状态和归档目录，没有 Docker socket 或 worker 配置。
 ### 容器安装的普通部署账号
 
-Linux 容器安装可改用 `scripts/ops-isolated.sh`，与下方主机执行器二选一。使用本站安装目录与部署账号，要求本地 Docker Engine、Compose v2、Python 3.10+、已验证的工具镜像和同一安装租户。若系统的 python3 不适用，运行时可用 `AURIGA_OPS_PYTHON` 指定可信解释器绝对路径。从 `deploy-nas` 目录执行以下命令。
+Linux 容器安装可改用 `scripts/ops-isolated.sh`，与下方主机执行器二选一。使用本站安装目录与部署账号，要求本地 Docker Engine、Compose v2、Python 3.10+、已验证的工具镜像和同一安装租户。若系统的 python3 不适用，运行时可用 `AURIGA_OPS_PYTHON` 指定可信解释器绝对路径。从 `deploy-nas` 目录执行以下命令。将示例目录换成真实数据根，至少三层，目录名以 `auriga-` 开头。
 
 ```sh
-export AURIGA_DATA_ROOT=/absolute/auriga-data
+export AURIGA_DATA_ROOT=/srv/container/auriga-test
 sh scripts/ops-isolated.sh once
 sh scripts/ops-isolated.sh start
 sh scripts/ops-isolated.sh status
@@ -17,6 +17,18 @@ sh scripts/ops-isolated.sh status
 先在管理台的服务状态核对上报时间和镜像，再在备份页验证。启动后使用部署账号每分钟执行一次，长任务结束前不会并发。执行 `status` 查看最近一次结果，`starting` 表示尚无结果，`running_ok` 和 `running_failed` 分别表示上一次调度成功或失败，备份成败另看页面记录。执行 `sh scripts/ops-isolated.sh stop` 请求停止，等待在途操作结束并确认 `stopped`。调度锁写在数据根的受管父目录，按数据根区分，不写入发行目录。使用相同的 `AURIGA_DATA_ROOT` 管理调度。变更安装目录或更新脚本前先停止。没有写入系统计划，**NAS 重启后需要再次启动**。清单过期或未上报时应检查进程与部署配置。
 
 宿主只在本机 Docker 上核对固定的 Compose 项目、安装路径及平台和 PostgreSQL 的实际挂载，使用容器 ID 执行限定的导出和取消操作。工具按本机镜像 ID 启动，固定使用 10001:10001，只读挂载两个脚本，仅运维目录可写。没有网络、Docker 接口、站点环境文件和数据库口令。每次备份沿用原有锁、存储保留策略和归档格式。固定覆盖 `auriga`、存在时的 `bifrost` 和去口令角色定义。需要自定义数据库或 Compose 配置的站点使用下方主机执行器。
+
+### 从旧主机执行器切换
+
+新安装跳过本节。若过去由 root 按示例运行过主机执行器，原来的 `worker.lock` 可能归 root 所有。先停原有计划，等备份、取消、排队都完成。原主机管理员确认旧配置的 ownerUid 和 ownerGid 均为 10001 后，从新版 `deploy-nas` 目录使用原有权限执行一次以下交接命令。使用前请先设置本安装的 `AURIGA_DATA_ROOT`。
+
+```sh
+python3 -I -S -B scripts/ops-runtime-worker.py --handoff-lock \
+  --config "$AURIGA_DATA_ROOT/config/ops-runtime-worker.json" \
+  --directory "$AURIGA_DATA_ROOT/ops-runtime"
+```
+
+工具在原文件上取得互斥锁，核对安装租户和任务状态后将同一个空锁文件交给 10001:10001。失败时先核对配置、在途操作和文件属主。不要删除正在使用的锁，不要同时运行两种调度。交接后由部署账号执行上方的单次检查，通过后再启动分钟调度。容器安装的工具没有提升权限的入口。
 
 ### 主机执行器
 

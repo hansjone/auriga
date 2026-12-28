@@ -60,6 +60,54 @@ class IsolatedChannelTest(unittest.TestCase):
                 self.assertEqual([], list((root / 'backups').iterdir()))
             self.assertIn(b'cancel ' + ID.encode(), chan.dest.getvalue())
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Requires worker file locks')
+    def test_foreign_tenant_never_cancels_in_either_mode(self):
+        spec = importlib.util.spec_from_file_location('worker', ROOT / 'scripts/ops-runtime-worker.py')
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original = {'tenantId': str(uuid.uuid4()), 'backups': [
+                {'id': ID, 'status': 'running'},
+                {'id': str(uuid.uuid4()), 'status': 'failed', 'cancelPending': True}]}
+            worker.write(root, original, {})
+            with patch.object(worker, 'inventory', return_value={'items': []}), \
+                    patch.object(worker, 'cancel_dump') as cancel, patch.object(worker, 'backup') as backup:
+                for settings in ({'compose': []}, {'channel': self.channel(b'')}):
+                    with self.assertRaises(ValueError):
+                        worker.tick(root, dict(settings, tenantId=TENANT))
+                    self.assertEqual(original, worker.read(root))
+                cancel.assert_not_called()
+                backup.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0, 'Host ownership fixture')
+    def test_explicit_host_lock_handoff_preserves_inode_and_obeys_prior_worker(self):
+        spec = importlib.util.spec_from_file_location('worker', ROOT / 'scripts/ops-runtime-worker.py')
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        settings = {'ownerUid': 10001, 'ownerGid': 10001, 'tenantId': TENANT}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            os.chown(root, 10001, 10001)
+            with worker.locked(root, 'state.lock', settings):
+                worker.write(root, {'tenantId': TENANT, 'backups': []}, settings)
+            with worker.locked(root, 'worker.lock'):
+                lock = root / 'worker.lock'
+                inode = lock.stat().st_ino
+                conf = root / 'test.json'
+                conf.write_text(json.dumps(dict(settings, databaseUser=ops.PGUSER)))
+                conf.chmod(0o600)
+                command = [sys.executable, '-I', '-B', str(ROOT / 'scripts/ops-runtime-worker.py'),
+                           '--directory', str(root), '--config', str(conf), '--handoff-lock']
+                self.assertNotEqual(0, subprocess.run(command, capture_output=True, timeout=10).returncode)
+                self.assertEqual(0, lock.stat().st_uid)
+            worker.write(root, {'tenantId': TENANT, 'backups': [{'status': 'running'}]}, settings)
+            self.assertNotEqual(0, subprocess.run(command, capture_output=True, timeout=10).returncode)
+            self.assertEqual(0, lock.stat().st_uid)
+            worker.write(root, {'tenantId': TENANT, 'backups': []}, settings)
+            self.assertEqual(0, subprocess.run(command, capture_output=True, timeout=10).returncode)
+            self.assertEqual((inode, 10001, 10001), (lock.stat().st_ino, lock.stat().st_uid, lock.stat().st_gid))
+
     def test_low_space_stops_the_host_and_keeps_the_reason(self):
         c = self.channel(ops.HEADER.pack(1) + b'x' + ops.HEADER.pack(-1))
         with self.assertRaisesRegex(OSError, 'backup_storage_low'):
@@ -95,21 +143,24 @@ class IsolatedChannelTest(unittest.TestCase):
     def test_scope_and_mount_identity_and_non_secret_projection(self, run):
         ids = ['a' * 64, 'b' * 64]
         rows = [[ids[0], '/pg', 'id', 'pg', 'running', 'test', 'postgres', '/app', '', 'False',
-                 'healthy', [['bind', '/data/data/postgres', '/var/lib/postgresql/data', True], None]],
+                 'healthy', [['bind', '/srv/ops/auriga-data/data/postgres', '/var/lib/postgresql/data', True], None]],
                 [ids[1], '/app', 'id', 'app', 'running', 'test', 'platform', '/app', '', 'False',
-                 '', [['bind', '/data/ops-runtime', '/var/auriga-ops', True], None]]]
+                 '', [['bind', '/srv/ops/auriga-data/ops-runtime', '/var/auriga-ops', True], None]]]
 
         def observe():
             run.side_effect = ['\n'.join(ids), '\n'.join(json.dumps(row) for row in rows)]
-            return ops.snapshot('test', PurePosixPath('/data'), {})
+            return ops.snapshot('test', PurePosixPath('/app'), PurePosixPath('/srv/ops/auriga-data'), {})
         data, pg = observe()
         self.assertEqual(ids[0], pg)
         self.assertEqual(['app', 'pg'], [item['name'] for item in data['items']])
         self.assertNotIn('/data', json.dumps(data))
         self.assertNotIn('Env', ops.FORMAT)
-        rows[0][7] = '/prior/deploy-nas'
-        self.assertEqual(ids[0], observe()[1])
-        for field, value in ((0, ids[1]), (5, 'other'), (7, 'relative'), (-1, [None]), (9, 'True')):
+        for old in ('/srv/ops/auriga-releases/1/deploy-nas', '/srv/ops/deploy-nas',
+                    '/srv/ops/auriga-data.oneclick/release/deploy-nas'):
+            rows[0][7] = old
+            self.assertEqual(ids[0], observe()[1])
+        for field, value in ((0, ids[1]), (5, 'other'), (7, 'relative'), (7, '/other'),
+                             (7, '/other/auriga-releases/1/deploy-nas'), (-1, [None]), (9, 'True')):
             old = rows[0][field]
             rows[0][field] = value
             with self.assertRaises(ValueError):
@@ -141,7 +192,14 @@ class IsolatedChannelTest(unittest.TestCase):
                         break
                     time.sleep(0.05)
                 self.assertTrue(called.is_file())
+                other = Path(temp) / 'next/scripts'
+                other.mkdir(parents=True)
+                (other / 'ops-isolated.py').write_bytes((scripts / 'ops-isolated.py').read_bytes())
+                (other / 'ops-isolated.sh').write_bytes(script.read_bytes())
+                old = scripts
+                scripts = other
                 self.assertIn(command('start'), (b'starting', b'running_ok'))
+                scripts = old
             finally:
                 command('stop')
                 for _ in range(100):

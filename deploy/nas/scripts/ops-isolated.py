@@ -159,7 +159,19 @@ FORMAT = ('[' + ','.join('{{json (' + x + ')}}' for x in FIELDS)
             '{{json .Destination}},{{json .RW}}],{{end}}{{end}}null]]')
 
 
-def snapshot(project, data, env):
+def site_release(working_dir, root, data):
+    if not isinstance(working_dir, str):
+        return False
+    path = PurePosixPath(working_dir)
+    if not path.is_absolute() or str(path) != working_dir or '..' in path.parts:
+        return False
+    if path in (root, data.parent / 'deploy-nas', data.parent / (data.name + '.oneclick/release/deploy-nas')):
+        return True
+    return (path.parent.parent == data.parent / 'auriga-releases'
+            and bool(re.fullmatch(r'[1-9][0-9]*', path.parent.name)) and path.name == 'deploy-nas')
+
+
+def snapshot(project, root, data, env):
     ids = query(['ps', '--no-trunc', '-aq', '--filter',
                  'label=com.docker.compose.project=' + project], env).split()
     check(0 < len(ids) <= 256 and all(re.fullmatch('[a-f0-9]{64}', x) for x in ids))
@@ -175,7 +187,7 @@ def snapshot(project, data, env):
         # A partial release switch can leave the database in a previous
         # release directory. Installation identity is the pair of exact live
         # mounts in this project, not equality of release working directories.
-        check(isinstance(working_dir, str) and PurePosixPath(working_dir).is_absolute())
+        check(site_release(working_dir, root, data))
         if service in ('postgres', 'platform'):
             source, target = (('data/postgres', '/var/lib/postgresql/data') if service == 'postgres'
                               else ('ops-runtime', '/var/auriga-ops'))
@@ -322,7 +334,7 @@ def once(project, root, data, tenant, image):
                   OPS_IMAGE_ID=meta.split()[0])
     def observe():
         try:
-            return snapshot(project, data, env)
+            return snapshot(project, root, data, env)
         except Exception:
             raise TickFailure('inventory') from None
 
