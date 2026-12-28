@@ -4,12 +4,18 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { MemwikiError } from '../types.ts'
 import { safeResolve } from './ids.ts'
 
-/** Executes under a renewable case-insensitive page lock; stale after 10s, waits up to 2s (LOCKED). */
-export async function withLock<T>(vaultDir: string, key: string, fn: () => Promise<T>): Promise<T> {
+/** Executes under a renewable case-insensitive page lock; stale after 10s, waits up to waitMs (default 2s, LOCKED). */
+export async function withLock<T>(
+  vaultDir: string,
+  key: string,
+  fn: () => Promise<T>,
+  opts: { waitMs?: number } = {},
+): Promise<T> {
   const rel = '.memwiki/locks/' + createHash('sha256').update(key.toLowerCase()).digest('hex') + '.lock'
   await mkdir(safeResolve(vaultDir, '.memwiki/locks'), { recursive: true })
   const token = randomUUID()
   const started = Date.now()
+  const waitMs = opts.waitMs ?? 2_000
   const lockPath = safeResolve(vaultDir, rel)
   let lease: FileHandle
   while (true) {
@@ -29,7 +35,7 @@ export async function withLock<T>(vaultDir: string, key: string, fn: () => Promi
           continue
         }
       } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; continue }
-      if (Date.now() - started >= 2_000) throw new MemwikiError('LOCKED', '页面被锁定，请稍后重试')
+      if (Date.now() - started >= waitMs) throw new MemwikiError('LOCKED', '页面被锁定，请稍后重试')
       await delay(25)
     }
   }

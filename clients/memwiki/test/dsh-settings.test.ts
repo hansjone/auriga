@@ -205,3 +205,15 @@ test('Auriga memory passes only explicit location and runtime overrides to its M
     AURIGA_GIT_RUNTIME: runtime, MEMWIKI_AGENT: 'dsh',
   })
 })
+
+test('health skips uncommitted warning when autoCommit is explicitly disabled', async t => {
+  const home = await temporary(t)
+  const dir = path.join(home, 'vault')
+  await initVault(dir, { git: true })
+  const service = new MemwikiSettingsService({ home, env: {} })
+  await service.saveConfig({ dir })
+  await writeFile(path.join(dir, 'topics', 'dirty.md'), '---\ntitle: Dirty\nsummary: Uncommitted\ntype: topic\nstatus: active\ntags: []\naliases: []\ncreated: 2026-10-14\nupdated: 2026-10-14T10:00:00+08:00\nupdated_by: test\n---\nbody\n')
+  assert.ok((await service.health()).issues.some(i => i.code === 'uncommitted'))
+  await service.saveConfig({ autoCommit: false })
+  assert.equal((await service.health()).issues.some(i => i.code === 'uncommitted'), false)
+})

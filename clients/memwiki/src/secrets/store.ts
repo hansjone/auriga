@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readFile, stat } from 'node:fs/promises'
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -150,9 +150,17 @@ export class SecretStore {
     } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; throw e }
   }
   private async audit(agent: string, action: SecretAccess['action'], name: string, purpose: string) {
-    const logs = await this.logs()
-    logs.push({ at: new Date().toISOString(), agent, action, name, purpose })
-    await atomicWrite(path.dirname(this.logFile), path.basename(this.logFile), logs.map(e => JSON.stringify(e)).join('\n') + '\n')
+    const entry: SecretAccess = { at: new Date().toISOString(), agent, action, name, purpose }
+    const line = JSON.stringify(entry) + '\n'
+    const size = await stat(this.logFile).then(s => s.size, () => 0)
+    if (size + Buffer.byteLength(line) > 1024 * 1024) {
+      const recent = (await this.logs()).slice(-1999)
+      recent.push(entry)
+      await atomicWrite(path.dirname(this.logFile), path.basename(this.logFile), recent.map(e => JSON.stringify(e)).join('\n') + '\n')
+      return
+    }
+    await appendFile(this.logFile, line, { mode: 0o600 })
+    if (process.platform !== 'win32') await chmod(this.logFile, 0o600)
   }
   async list(): Promise<SecretMeta[]> { return this.locked(async () => (await this.read()).entries.map(meta)) }
   async get(name: string, ctx: { agent: string; purpose: string }): Promise<string> {

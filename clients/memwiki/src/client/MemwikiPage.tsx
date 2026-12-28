@@ -215,7 +215,8 @@ export function MemwikiPage({ api, title }: { api: MemwikiApi; title: string }) 
       if (action === 'removeRemote') setRemoveRemote(false)
       if (result.sync?.pushed) setMessage('同步完成')
       else if (result.sync?.conflicts?.length) setError(`请处理冲突文件 ${result.sync.conflicts.join('、')}`)
-      else if (result.sync?.pulled) setMessage('已拉取远程更新，推送未完成')
+      else if (result.sync?.pulled) setError(result.sync.error || '已拉取远程更新，推送未完成')
+      else if (action === 'sync') setError(result.sync?.error || '同步失败，请检查 Git 配置和远程地址')
     } finally {
       const [currentConfig, currentStatus] = await Promise.all([api.config(), api.status()])
       setConfig(currentConfig)
@@ -421,12 +422,17 @@ export function MemwikiPage({ api, title }: { api: MemwikiApi; title: string }) 
             title="本地版本追踪"
             detail={
               <>
-                <div>{versionLabels[version.state]}</div>
+                <div>
+                  {versionLabels[version.state]}
+                  {version.branch ? `（分支：${version.branch}）` : ''}
+                </div>
+                {version.errorDetail && <div role="alert">{version.errorDetail}</div>}
                 {version.initializing && <div>初始 Git 提交待完成，记忆仍可使用。</div>}
                 {version.activity && (
                   <div role="status">
                     最近一次{operationLabels[version.activity.action]}
                     {outcomeLabels[version.activity.outcome]}
+                    {version.activity.detail && version.activity.outcome !== 'ok' ? `（${version.activity.detail}）` : ''}
                   </div>
                 )}
               </>
@@ -479,7 +485,19 @@ export function MemwikiPage({ api, title }: { api: MemwikiApi; title: string }) 
               title="远程同步"
               detail={
                 <>
-                  {status.remote ? '已配置远程仓库' : '未配置远程仓库'}
+                  {status.remote ? (
+                    <>
+                      已配置远程仓库
+                      {version?.remoteUrl && (
+                        <>
+                          {' · '}
+                          <code className="auriga-memory-path">{version.remoteUrl}</code>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    '未配置远程仓库'
+                  )}
                   {version?.lastSync && status.remote && (
                     <div>
                       最近{operationLabels[version.lastSync.action]}
@@ -495,7 +513,7 @@ export function MemwikiPage({ api, title }: { api: MemwikiApi; title: string }) 
                       disabled={busy}
                       onClick={() => {
                         setRemoveRemote(false)
-                        setRemoteInput('')
+                        setRemoteInput(version?.remoteUrl ?? '')
                       }}
                     >
                       {status.remote ? '修改远程地址' : '配置远程仓库'}

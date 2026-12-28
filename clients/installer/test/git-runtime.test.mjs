@@ -196,3 +196,20 @@ test('trusted global credential helpers are available only for remote requests',
     'manager',
   );
 });
+
+test('network-only unsafe config allows local commands and blocks network commands with configKey', async (t) => {
+  const dir = await sandbox(t);
+  const service = createGitService();
+  await service.run(['init', '--initial-branch=main'], { cwd: dir });
+  const options = { cwd: dir, repository: true };
+  await service.run(['config', 'http.proxy', 'http://127.0.0.1:8080'], options);
+  // Local read-only and commit operations remain usable.
+  assert.equal(
+    (await service.run(['branch', '--show-current'], options)).trim(),
+    'main',
+  );
+  await assert.rejects(
+    service.run(['ls-remote', '--heads', '.'], { ...options, network: true }),
+    (err) => err?.code === 'GIT_CONFIG' && err?.configKey === 'http.proxy',
+  );
+});

@@ -11,7 +11,7 @@ import { createResolver, extractLinks, convertMarkdownLinks } from './core/links
 import { appendLog, readLog, logPath } from './core/log.ts'
 import { commit, gitFailure, hasRemote, listUncommitted, push, recordGitActivity, syncRepository } from './core/git.ts'
 import { scanSecrets } from './core/secrets.ts'
-import { idToRelPath, safeResolve } from './core/ids.ts'
+import { idToRelPath, isSpecialId, relPathToId, safeResolve } from './core/ids.ts'
 import { atomicWrite } from './core/fs.ts'
 import { nowIso } from './core/page.ts'
 import { createSearchEngine } from './search/engine.ts'
@@ -47,6 +47,8 @@ export interface SyncResult {
   pulled: boolean
   pushed: boolean
   conflicts?: string[]
+  outcome?: string
+  error?: string
 }
 
 /** Facade assembling store, search, catalog, lint, git and external watch (§4 §6). */
@@ -57,6 +59,7 @@ export class Memwiki {
   private records = new Map<string, PageRecord>()
   private watcher?: ReturnType<typeof watchVault>
   private pushTimer?: ReturnType<typeof setTimeout>
+  private pushPending = false
   private closed = false
   private usagePending: Promise<void> = Promise.resolve()
 
@@ -90,7 +93,7 @@ export class Memwiki {
     await wiki.rebuildIndex()
     if (options.watch === false) return wiki
     wiki.watcher = watchVault(wiki.config.dir, {
-      onExternalChange: async () => { await wiki.refreshFromDisk() },
+      onExternalChange: async (changed) => { await wiki.refreshFromDisk(changed) },
       onExternalCommit: async (changed) => {
         const pages = changed.filter(p => /\.md$/i.test(p) && !p.startsWith('.trash/') && !p.startsWith('.memwiki/'))
         if (!pages.length) return
@@ -128,7 +131,7 @@ export class Memwiki {
     return this.store.list()
   }
 
-  private async rebuildIndex(): Promise<void> {
+  private async rebuildIndex(writeIndex = true): Promise<void> {
     const pages = await this.allPages()
     const resolver = createResolver(pages.map(p => ({ id: p.id, title: p.meta.title, aliases: p.meta.aliases })))
     this.records.clear()
@@ -139,11 +142,42 @@ export class Memwiki {
       list.push(record)
     }
     this.engine.load(list)
-    await this.rewriteIndexMd(list)
+    if (writeIndex) await this.rewriteIndexMd(list)
   }
 
-  private async refreshFromDisk(): Promise<void> {
-    await this.rebuildIndex()
+  private async refreshFromDisk(changedRelPaths?: string[]): Promise<void> {
+    if (!changedRelPaths?.length || changedRelPaths.length > 32 || changedRelPaths.includes('memwiki.json')) {
+      await this.rebuildIndex(false)
+      return
+    }
+    let targetsChanged = false
+    for (const rel of changedRelPaths) {
+      if (!/\.md$/i.test(rel)) continue
+      let id: string
+      try { id = relPathToId(rel) } catch { continue }
+      if (isSpecialId(id)) continue
+      try {
+        const page = await this.store.get(id)
+        const prev = this.records.get(this.key(page.id))
+        const sameTargets = prev !== undefined && prev.meta.title === page.meta.title
+          && JSON.stringify(prev.meta.aliases) === JSON.stringify(page.meta.aliases)
+        if (!sameTargets) targetsChanged = true
+        const record = this.toRecord(page, this.resolverFromRecords())
+        this.records.set(this.key(page.id), record)
+        this.engine.upsert(record)
+      } catch (e) {
+        if (e instanceof MemwikiError && e.code === 'NOT_FOUND') {
+          if (this.records.delete(this.key(id))) {
+            this.engine.remove(id)
+            targetsChanged = true
+          }
+        } else {
+          await this.rebuildIndex(false)
+          return
+        }
+      }
+    }
+    if (targetsChanged) this.relinkAll()
   }
 
   private recordList(): PageRecord[] {
@@ -216,16 +250,9 @@ export class Memwiki {
   }): Promise<string | undefined> {
     for (const id of opts.removedIds ?? []) this.removeRecord(id)
     for (const page of opts.pages ?? []) this.upsertRecord(page)
-    // Re-resolve links across all pages when IDs/titles may have changed (move).
+    // Re-resolve links across all pages when IDs/titles may have changed (move/merge).
     if (opts.removedIds?.length || (opts.pages?.length ?? 0) > 1) {
-      const pages = await this.allPages()
-      const resolver = createResolver(pages.map(p => ({ id: p.id, title: p.meta.title, aliases: p.meta.aliases })))
-      this.records.clear()
-      for (const page of pages) {
-        const record = this.toRecord(page, resolver)
-        this.records.set(this.key(page.id), record)
-        this.engine.upsert(record)
-      }
+      this.relinkAll()
     }
     await this.rewriteIndexMd()
     const entry: LogEntry = {
@@ -264,8 +291,13 @@ export class Memwiki {
 
   private schedulePush(): void {
     if (!this.config.git.autoPush) return
+    this.pushPending = true
     if (this.pushTimer) clearTimeout(this.pushTimer)
-    this.pushTimer = setTimeout(() => { void this.doPush() }, 30_000)
+    this.pushTimer = setTimeout(() => {
+      this.pushTimer = undefined
+      this.pushPending = false
+      void this.doPush()
+    }, 30_000)
   }
 
   private autoCommitAllowed?: () => Promise<boolean>
@@ -275,7 +307,16 @@ export class Memwiki {
     try {
       if (!(await hasRemote(this.config.dir))) return
       await push(this.config.dir, this.autoPushAllowed)
-    } catch {
+    } catch (e) {
+      const stderr = (e as { stderr?: string })?.stderr ?? ''
+      if (/non-fast-forward|fetch first/i.test(stderr)) {
+        const allowed = this.autoPushAllowed ? await this.autoPushAllowed().catch(() => false) : this.config.git.autoPush
+        if (allowed) {
+          const synced = await syncRepository(this.config.dir)
+          if (synced.pulled) await this.refreshFromDisk()
+          if (synced.pushed) return
+        }
+      }
       console.warn('[memwiki] Git 推送失败，请查看版本管理状态')
     }
   }
@@ -321,18 +362,29 @@ export class Memwiki {
     brokenLinks: string[]
     recordedDaysAgo: number
   }> {
-    const page = ref.startsWith('_') || ref.toLowerCase() === 'index' || /^log\//i.test(ref)
-      ? await this.store.readSpecial(ref).catch(async () => this.store.resolve(ref))
-      : await this.store.resolve(ref)
-    const record = this.records.get(this.key(page.id)) ?? this.toRecord(page, createResolver(
-      this.recordList().map(r => ({ id: r.id, title: r.meta.title, aliases: r.meta.aliases })),
-    ))
+    const special = ref.startsWith('_') || ref.toLowerCase() === 'index' || /^log\//i.test(ref)
+    let page: Page
+    if (special) {
+      page = await this.store.readSpecial(ref).catch(async () => this.resolveFast(ref))
+    } else {
+      page = await this.resolveFast(ref)
+    }
+    const record = this.records.get(this.key(page.id)) ?? this.toRecord(page, this.resolverFromRecords())
     const backlinks = this.recordList()
       .filter(r => r.links.some(l => l.toLowerCase() === page.id.toLowerCase()))
       .map(r => r.id)
     const updated = Date.parse(page.meta.updated)
     const recordedDaysAgo = Number.isFinite(updated) ? Math.max(0, Math.floor((Date.now() - updated) / 86_400_000)) : 0
     return { page, backlinks, brokenLinks: record.brokenLinks, recordedDaysAgo }
+  }
+
+  private async resolveFast(ref: string): Promise<Page> {
+    const match = this.resolverFromRecords()(ref)
+    if (match && 'id' in match) {
+      try { return await this.store.get(match.id) }
+      catch (e) { if (!(e instanceof MemwikiError && e.code === 'NOT_FOUND')) throw e }
+    }
+    return this.store.resolve(ref)
   }
 
   /** Applies a write op, then refreshes search / index / log / git. */
@@ -501,7 +553,8 @@ export class Memwiki {
       inboxEntries: this.inboxEntries(),
       scanSecrets: this.config.secretScan ? scanSecrets : undefined,
     })
-    if (this.config.git.autoCommit) {
+    const autoCommit = this.autoCommitAllowed ? await this.autoCommitAllowed() : this.config.git.autoCommit
+    if (autoCommit) {
       try {
         const dirty = await listUncommitted(this.config.dir)
         if (dirty.length) {
@@ -586,12 +639,19 @@ export class Memwiki {
     await this.rebuildIndex()
   }
 
-  /** Stops the watcher and cancels pending push. */
-  async close(): Promise<void> {
+  /** Stops the watcher and cancels or flushes pending push. */
+  async close(opts: { flushPush?: boolean } = {}): Promise<void> {
     if (this.closed) return
     this.closed = true
     await this.usagePending
-    if (this.pushTimer) clearTimeout(this.pushTimer)
+    if (this.pushTimer) {
+      clearTimeout(this.pushTimer)
+      this.pushTimer = undefined
+    }
     this.watcher?.close()
+    if (opts.flushPush && this.pushPending) {
+      this.pushPending = false
+      await this.doPush()
+    }
   }
 }

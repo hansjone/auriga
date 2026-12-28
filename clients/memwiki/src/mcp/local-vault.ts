@@ -10,9 +10,9 @@ interface ActiveVault { wiki: Memwiki; users: number; retired: boolean }
 export function localVault(options: ResolveConfigOpts, file?: string) {
   let current: ActiveVault | undefined
   let pending = Promise.resolve()
-  const retire = async (vault: ActiveVault) => {
+  const retire = async (vault: ActiveVault, flushPush = false) => {
     vault.retired = true
-    if (!vault.users) await vault.wiki.close()
+    if (!vault.users) await vault.wiki.close({ flushPush })
   }
   const use: UseVault = async <T>(run: (runtime: VaultRuntime) => Promise<T>): Promise<T> => {
     const ready = pending.then(async () => {
@@ -43,5 +43,5 @@ export function localVault(options: ResolveConfigOpts, file?: string) {
       if (vault.retired && !vault.users) await vault.wiki.close()
     }
   }
-  return { use, close: async () => { await pending; if (current) await retire(current) } }
+  return { use, close: async (flushPush = false) => { await pending; if (current) await retire(current, flushPush) } }
 }

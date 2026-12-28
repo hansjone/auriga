@@ -75,10 +75,21 @@ async function openWiki(flags: { dir?: string; agent?: string; git?: boolean; pu
 function mcpCommandBlock(agent: string, vaultDir?: string) {
   const env: Record<string, string> = { MEMWIKI_AGENT: agent }
   if (vaultDir) env.MEMWIKI_DIR = vaultDir
-  for (const key of ['AURIGA_MEMWIKI_HOME', 'AURIGA_DESKTOP_ROOT', 'AURIGA_GIT_RUNTIME', 'AURIGA_GIT_PATH', 'DSH_HOME', 'MEMWIKI_SECRETS_FILE']) {
+  for (const key of [
+    'AURIGA_MEMWIKI_HOME',
+    'AURIGA_DESKTOP_ROOT',
+    'AURIGA_GIT_RUNTIME',
+    'AURIGA_GIT_PATH',
+    'AURIGA_GIT_SSH',
+    'AURIGA_GIT_ASKPASS',
+    'GIT_SSL_CAINFO',
+    'GIT_SSL_CAPATH',
+    'DSH_HOME',
+    'MEMWIKI_SECRETS_FILE',
+  ]) {
     if (process.env[key]) env[key] = expandDir(process.env[key])
   }
-  for (const key of ['MEMWIKI_GIT', 'MEMWIKI_GIT_PUSH']) {
+  for (const key of ['AURIGA_GIT_CREDENTIAL_HELPER', 'MEMWIKI_GIT', 'MEMWIKI_GIT_PUSH']) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
   }
   return {
@@ -375,7 +386,7 @@ async function main() {
       const runtime = localVault(flags, values['secrets-file'] as string | undefined)
       // Startup initializes a fresh Vault. An inaccessible custom directory can be repaired in settings.
       await runtime.use(async () => {}).catch(() => {})
-      const stop = () => { void runtime.close().then(() => process.exit(0)) }
+      const stop = () => { void runtime.close(true).then(() => process.exit(0)) }
       process.once('SIGINT', stop)
       process.once('SIGTERM', stop)
       process.stdin.once('end', stop)
