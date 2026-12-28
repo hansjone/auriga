@@ -170,6 +170,33 @@ it('loads independent resource detail with structured permissions and version se
   expect(view.text()).toContain('不等于平台已授予权限');
 });
 
+it('distinguishes draft version removal from later file collection', async () => {
+  const drop = vi.spyOn(api, 'deleteVersion').mockResolvedValue(undefined);
+  const view = await setup(true, [version], {
+    ...pack,
+    defaultVersionId: null,
+  });
+  await view
+    .findAll('[role="tab"]')
+    .find((b) => b.text() === '版本管理')!
+    .trigger('click');
+  await flushPromises();
+  await view.get('[data-testid="detail-delete-version"]').trigger('click');
+  const dialog = view.get('[role="dialog"]');
+  expect(dialog.text()).toContain('v1.0.0');
+  expect(dialog.text()).toContain('最后修改超过 24 小时');
+  expect(dialog.text()).toContain('不再被引用');
+  expect(drop).not.toHaveBeenCalled();
+  vi.mocked(api.versions).mockResolvedValueOnce({ items: [] });
+  await view.get('[data-testid="version-action-confirm"]').trigger('click');
+  await flushPromises();
+  expect(drop).toHaveBeenCalledOnce();
+  expect(view.text()).toContain('版本已删除。未引用的文件由后台定期回收。');
+  expect(view.find('[data-testid="detail-delete-version"]').exists()).toBe(
+    false,
+  );
+});
+
 it('shows artifact request failures inside the version comparison dialog', async () => {
   const artifact = vi.spyOn(api, 'artifact').mockRejectedValue(
     new ApiError({
