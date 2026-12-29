@@ -46,6 +46,8 @@ const reasons = new Set([
   'plugin_install_network',
   'plugin_install_timeout',
   'plugin_install_dependency',
+  'plugin_install_offline_metadata',
+  'plugin_install_offline_archive',
   'plugin_install_disk_full',
   'plugin_install_permission',
   'plugin_install_build_blocked',
@@ -148,6 +150,28 @@ function extractNativeErrorDetail(outcome, thrown) {
   return joined ? joined.slice(0, 4000) : undefined;
 }
 
+/** A failed Desktop market install may have no DSH classification. Never
+ * forward the package manager transcript (paths, URLs and registry output).
+ * @param {any} outcome */
+function offlineInstallCode(outcome) {
+  const pkg = outcome?.packageResult;
+  if (
+    outcome?.application !== 'failed' ||
+    pkg?.kind !== 'unknown' ||
+    pkg.ok === true ||
+    !Number.isInteger(pkg.exitCode) ||
+    pkg.exitCode <= 0 ||
+    typeof pkg.output !== 'string' ||
+    !/^Auriga Desktop pnpm diagnostic: mode=market-offline(?: |$)/m.test(
+      pkg.output,
+    )
+  )
+    return;
+  return /^[ \t]*\[(ERR_PNPM_NO_OFFLINE_(?:META|TARBALL))\](?=\s|$)/m.exec(
+    pkg.output,
+  )?.[1];
+}
+
 /** Classify the public DSH result and retain native error details for diagnostics.
  * @param {any} outcome @param {string} phase @param {string} [requestId] @param {any} [thrown] */
 export function nativePluginFailure(outcome, phase, requestId, thrown) {
@@ -181,13 +205,27 @@ export function nativePluginFailure(outcome, phase, requestId, thrown) {
                 : permissionError
                   ? 'plugin_install_permission'
                   : 'apply_failed'));
-  const detail = extractNativeErrorDetail(outcome, thrown);
+  const offline =
+    phase === 'install' &&
+    reason === 'apply_failed' &&
+    (!errCode || errCode === 'operation-error')
+      ? offlineInstallCode(outcome)
+      : undefined;
+  const detail = offline ?? extractNativeErrorDetail(outcome, thrown);
   const rawStack =
-    typeof err?.stack === 'string' && err.stack.trim()
+    !offline && typeof err?.stack === 'string' && err.stack.trim()
       ? err.stack.trim().slice(0, 4000)
       : undefined;
   return Object.assign(
-    resourceFailure('resource.apply_failed', reason, 'plugin'),
+    resourceFailure(
+      'resource.apply_failed',
+      offline === 'ERR_PNPM_NO_OFFLINE_META'
+        ? 'plugin_install_offline_metadata'
+        : offline === 'ERR_PNPM_NO_OFFLINE_TARBALL'
+          ? 'plugin_install_offline_archive'
+          : reason,
+      'plugin',
+    ),
     {
       nativePluginOperation: true,
       phase,

@@ -562,7 +562,23 @@ for (const business of [false, true])
         put(lock, mixedText);
         const refused = await install('Mixed1', bundle('market-fixture'));
         assert.equal(refused.application, 'failed');
-        assert.match(refused.packageResult.output, /ERR_PNPM_NO_OFFLINE_/);
+        // The broker uses the public manager outcome and these standalone
+        // lines to distinguish missing offline data from other failures.
+        assert.equal(refused.error?.code, 'operation-error');
+        assert.equal(refused.packageResult.kind, 'unknown');
+        assert.notEqual(refused.packageResult.ok, true);
+        assert.ok(
+          Number.isInteger(refused.packageResult.exitCode) &&
+            refused.packageResult.exitCode > 0,
+        );
+        assert.match(
+          refused.packageResult.output,
+          /^Auriga Desktop pnpm diagnostic: mode=market-offline(?: |$)/m,
+        );
+        assert.match(
+          refused.packageResult.output,
+          /^[ \t]*\[ERR_PNPM_NO_OFFLINE_META\](?=\s|$)/m,
+        );
         assert.equal(readFileSync(lock, 'utf8'), mixedText);
         assert.equal(readFileSync(manifest, 'utf8'), user);
         put(manifest, original);

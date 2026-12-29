@@ -498,6 +498,7 @@ async function openLocalPlugin(
   inventory: Record<string, unknown> = {},
   manifestName = '@example/a',
   read?: NativePluginManager['inspect'],
+  locale: 'en' | 'zh-CN' = 'en',
 ) {
   const inspect = vi.fn(
     read ??
@@ -519,7 +520,7 @@ async function openLocalPlugin(
   const wrapper = mountPanel({
     mode: 'connect',
     protocol: 1,
-    locale: 'en',
+    locale,
     catalogSession: { ownerId: id(3), generation: 'generation-1' },
     nativePluginManager: {
       inspect,
@@ -547,9 +548,52 @@ async function openLocalPlugin(
   });
   wrappers.push(wrapper);
   await flushPromises();
-  await openPack(wrapper, 'Plugin A');
+  await openPack(wrapper, locale === 'en' ? 'Plugin A' : '插件甲');
   return { inspect, wrapper };
 }
+
+it.each([
+  [
+    'plugin_install_offline_metadata',
+    'ERR_PNPM_NO_OFFLINE_META',
+    '离线缓存缺少依赖信息',
+    'dependency metadata',
+  ],
+  [
+    'plugin_install_offline_archive',
+    'ERR_PNPM_NO_OFFLINE_TARBALL',
+    '离线缓存缺少依赖安装包',
+    'dependency archive',
+  ],
+])(
+  'shows %s and its code in the plugin status view without a native bundle',
+  async (reason, detail, zh, en) => {
+    const trace_id = 'a'.repeat(32);
+    const failed = {
+      ...installation(packA.id, id(4), '@example/a'),
+      pluginObservation: undefined,
+      state: 'failed',
+      pluginFailure: { reason, stage: 'plugin', trace_id, detail },
+    };
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const { wrapper } = await openLocalPlugin(
+        [failed],
+        '@example/a',
+        { localResources: [] },
+        '@example/a',
+        async () => null,
+        locale,
+      );
+      const status = wrapper.get('.native-plugin-status');
+      expect(status.text()).toContain(locale === 'en' ? en : zh);
+      expect(status.text()).toContain(trace_id);
+      expect(
+        wrapper.get('.native-plugin-status pre.native-plugin-error').text(),
+      ).toBe(detail);
+      expect(status.text().split(detail)).toHaveLength(2);
+    }
+  },
+);
 
 it.each(['missing', 'error'])(
   'keeps incompatible version details when native inspect is %s',
