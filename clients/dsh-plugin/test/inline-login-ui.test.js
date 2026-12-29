@@ -1888,6 +1888,113 @@ for (const status of [
       }
     },
   );
+test('manual launcher waits through broker readiness and sends one login when still offline', async (t) => {
+  const offline = { ...signedOut, platform: 'unreachable', reason: 'offline' };
+  const shellRead = Promise.withResolvers();
+  const uacRead = Promise.withResolvers();
+  const calls = [];
+  let ready = false;
+  let pause = false;
+  let reads = 0;
+  const f = await fixture(async (url, init = {}) => {
+    const uac = String(url).includes('/auriga/uac/status');
+    if (init.body) calls.push(JSON.parse(init.body).action);
+    if (pause && !init.body) await (uac ? uacRead : shellRead).promise;
+    if (uac) return { ok: true, json: async () => ({ available: false }) };
+    if (ready && !init.body) reads++;
+    const status = ready ? offline : { ...signedOut, brokerAvailable: false };
+    return { ok: true, json: async () => status };
+  });
+  t.after(f.close);
+  assert.equal(await f.renderLogin(), null);
+  const launcher = await f.renderLauncher();
+  const account = all(launcher).find((n) => n.type === 'button');
+  pause = true;
+  account.props.onClick();
+  assert.equal((await f.renderLogin())?.type.name, 'Modal');
+  uacRead.resolve();
+  await f.renderLogin();
+  assert.deepEqual(calls, []);
+  ready = true;
+  pause = false;
+  shellRead.resolve();
+  const manual = await f.renderLogin();
+  assert.equal(
+    manual?.type.name,
+    'Modal',
+    'manual opening must survive an offline response',
+  );
+  assert.ok(reads >= 2);
+  assert.deepEqual(calls, ['inline_login']);
+  manual.props.onClose();
+  assert.equal(await f.renderLogin(), null);
+});
+
+test('an offline interactive login failure can retry on remount and still honors skip', async (t) => {
+  let status = { ...signedOut, platform: 'authenticating' };
+  const calls = [];
+  const f = await fixture(async (url, init = {}) => {
+    if (String(url).includes('/auriga/uac/status'))
+      return { ok: true, json: async () => ({ available: false }) };
+    if (init.body) calls.push(JSON.parse(init.body).action);
+    return { ok: true, json: async () => status };
+  });
+  t.after(f.close);
+  await f.renderLogin();
+  assert.deepEqual(calls, []);
+  status = {
+    ...signedOut,
+    platform: 'unreachable',
+    reason: 'offline',
+    loginError: {
+      code: 'common.unavailable',
+      correlationId: '10000000-0000-4000-8000-000000000001',
+    },
+  };
+  f.remount();
+  const retried = await f.renderLogin();
+  assert.equal(retried?.type.name, 'Modal');
+  assert.deepEqual(calls, ['inline_login']);
+  retried.props.onClose();
+  await f.renderLogin();
+  f.remount();
+  assert.equal(await f.renderLogin(), null);
+  assert.equal(calls.filter((c) => c === 'inline_login').length, 1);
+});
+
+test('queued offline window releases the login lock to the next window without starting login', async (t) => {
+  const locks = lockManager();
+  const states = [signedOut, signedOut, signedOut];
+  const calls = [[], [], []];
+  const windows = await Promise.all(
+    calls.map((list, i) =>
+      fixture(
+        async (url, init = {}) => {
+          if (String(url).includes('/auriga/uac/status'))
+            return { ok: true, json: async () => ({ available: false }) };
+          if (init.body) list.push(JSON.parse(init.body).action);
+          const status = states[i];
+          return { ok: true, json: async () => status };
+        },
+        { locks },
+      ),
+    ),
+  );
+  t.after(() => windows.forEach((f) => f.close()));
+  const first = await windows[0].renderLogin();
+  for (const index of [1, 2]) {
+    assert.match(text(await windows[index].renderLogin()), /其他窗口/);
+  }
+  assert.deepEqual(calls, [['inline_login'], [], []]);
+  states[1] = { ...signedOut, platform: 'unreachable', reason: 'offline' };
+  first.props.onClose();
+  await windows[0].renderLogin();
+  assert.equal(await windows[1].renderLogin(), null);
+  assert.equal((await windows[2].renderLogin())?.type.name, 'Modal');
+  assert.deepEqual(calls[1], []);
+  assert.deepEqual(calls[2], ['inline_login']);
+});
+
 test('only one tab owns login while the other waits without sending commands', async () => {
   const locks = lockManager(),
     calls = [[], []];

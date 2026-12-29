@@ -5538,15 +5538,23 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           else if (uacSignedIn) uacAuthenticated.current = true;
           const platformAvailable =
             !!shell?.configured && !!shell?.brokerAvailable;
+          // A completed interactive failure also reports offline. It carries
+          // loginError and may have no saved session to revalidate.
           const offlineStartup =
             !hasLocalUac &&
             platformAvailable &&
             !shell.loggedIn &&
             shell.platform === 'unreachable' &&
-            shell.reason === 'offline';
+            shell.reason === 'offline' &&
+            !shell.loginError;
+          const closeDialog = () => {
+            openedManually.current = false;
+            setOpen(false);
+          };
           const show = (action) => {
             loginAction.current = 'inline_login';
             manual.current = true;
+            openedManually.current = true;
             manualPlatform.current = action === 'platform';
             setLoginTab(
               action !== 'platform' && hasLocalUacRef.current
@@ -5601,13 +5609,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             }
             cancelPlatformIfActive();
             cancelLocalLogin();
-            setOpen(false);
+            closeDialog();
             setSettled(true);
           };
           const switchMode = (next) => {
             if (next === 'platform') {
               cancelLocalLogin();
               attempted.current = false;
+              openedManually.current = true;
               manualPlatform.current = true;
               setLoginTab('platform');
               return;
@@ -5644,18 +5653,16 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             // shell must be loaded before readiness: !shell?.configured is true
             // when shell is still undefined and would freeze status polling.
             if (shell === undefined) return;
-            // Retry startup readiness slowly until the IPC broker appears (when no local UAC).
             // An offline desktop may still be revalidating its saved login.
             // Poll until the broker has a decision, including a status change
             // while this window was waiting to own the login dialog.
             if (
               offlineStartup &&
               !attempted.current &&
-              !manual.current &&
-              (!open || !openedManually.current)
+              !openedManually.current
             ) {
               setSettled(false);
-              setOpen(false);
+              closeDialog();
               return;
             }
             setSettled(
@@ -5679,28 +5686,35 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     'user_logout',
                   ].includes(uac.lastOutcome)))
             ) {
-              setOpen(false);
+              closeDialog();
               return;
             }
             if (hasLocalUac) {
               if (uacSignedIn && !needsPlatform) {
                 manualPlatform.current = false;
-                setOpen(false);
+                closeDialog();
                 return;
               }
               if (manualPlatform.current && !needsPlatform) {
                 manualPlatform.current = false;
-                setOpen(false);
+                closeDialog();
                 return;
               }
             } else if (!needsPlatform) {
-              if (manual.current && !shell?.loggedIn) {
+              if (
+                !shell?.loggedIn &&
+                (manual.current ||
+                  (openedManually.current &&
+                    shell?.configured &&
+                    !shell.brokerAvailable))
+              ) {
+                if (manual.current) attempted.current = false;
                 manual.current = false;
                 setOpen(true);
                 return;
               }
               manualPlatform.current = false;
-              setOpen(false);
+              closeDialog();
               return;
             }
             let skipped = false;
@@ -5711,8 +5725,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               /* Storage is optional; attempted still guards this mount. */
             }
             if (manual.current || (!attempted.current && !skipped)) {
-              if (!open || manual.current)
-                openedManually.current = manual.current;
               const wasManualPlatform = manualPlatform.current;
               manual.current = false;
               attempted.current = false;
