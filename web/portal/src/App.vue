@@ -10,6 +10,7 @@
   padding: 0;
   place-items: unset;
 }
+.stage:has(.portal-login),
 .stage:has(.landing) {
   display: block;
   padding: 0;

@@ -164,6 +164,39 @@ async function setup(
   await flushPromises();
   return { calls, transport, router };
 }
+it('门户在表单前显示可切换的登录方式，语言切换保留当前选择', async () => {
+  await setup(providers.slice(0, 2));
+  const panel = view!.get('.portal-login');
+  const methods = panel.get('[data-testid=login-methods]');
+  expect(panel.get('h1').text()).toBe('登录工作台');
+  expect(methods.findAll('button').map((el) => el.text())).toEqual([
+    '团队账号',
+    '应急账号',
+  ]);
+  expect(
+    panel.get('form').element.compareDocumentPosition(methods.element) &
+      Node.DOCUMENT_POSITION_PRECEDING,
+  ).toBeTruthy();
+  const emergency = methods.get('[data-provider-id=emergency]');
+  await emergency.trigger('click');
+  await flushPromises();
+  expect(emergency.attributes('aria-pressed')).toBe('true');
+  await panel.get('.language').trigger('click');
+  expect(panel.get('h1').text()).toBe('Sign in');
+  expect(emergency.text()).toBe('Emergency');
+  expect(emergency.attributes('aria-pressed')).toBe('true');
+});
+
+it('设备续登保留原有图标选择，不重复门户顶栏和登录背景', async () => {
+  await setup(providers.slice(0, 2), true);
+  expect(view!.find('.portal-login').exists()).toBe(false);
+  expect(view!.find('.auriga-login-topbar').exists()).toBe(false);
+  const team = view!.get('[data-provider-id=team]');
+  expect(team.text()).toBe('');
+  expect(team.attributes('aria-label')).toBe('团队账号');
+  expect(team.attributes('aria-pressed')).toBe('true');
+});
+
 it('默认 UAC，无列表；当前图标重复点击不重复创建挑战', async () => {
   const { calls } = await setup();
   expect(view!.get('[data-uac-state]').attributes('data-uac-state')).toBe(
