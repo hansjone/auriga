@@ -60,6 +60,7 @@ it('公共产品首页显示公开版本与下载入口', async () => {
   expect(view.text()).not.toContain('0.1.0');
   expect(view.get('.download-button').text()).toBe('下载 Windows 版');
   expect(view.get('h1').text()).toBe('探索未至之境');
+  expect(view.get('.hero-sub').text()).toBe('仰望星空时，我们也在回望时间');
   expect(
     view
       .find('figure, article, footer, .capabilities, .product-preview')
@@ -105,6 +106,9 @@ it.each([401, 403])(
     await view.get('button.language').trigger('click');
     expect(view.text()).toContain('Downloads unavailable');
     expect(view.get('header nav .sign-in').text()).toBe('Sign in');
+    expect(view.get('.hero-sub').text()).toBe(
+      'To look at the stars is to look back in time',
+    );
     get.mockImplementation(async () => failed(401));
     await expect(apiClient.get('/api/iam/v1/me')).rejects.toMatchObject({
       status: 401,

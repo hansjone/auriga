@@ -10,13 +10,13 @@ const messages = {
     login: '登录',
     home: 'Auriga DSH 首页',
     title: '探索未至之境',
-    sub: '打开云端工作台，与 AI 助手协作。',
+    sub: '仰望星空时，我们也在回望时间',
   },
   en: {
     login: 'Sign in',
     home: 'Auriga DSH home',
     title: 'Explore the uncharted',
-    sub: 'Work with AI agents in your cloud workspace.',
+    sub: 'To look at the stars is to look back in time',
   },
 };
 const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
@@ -163,7 +163,7 @@ h1:lang(en) {
 }
 .hero-sub {
   margin: 22px 0 0;
-  color: #c9dff4;
+  color: rgb(255 255 255 / 68%);
   font-size: clamp(16px, 1.5vw, 21px);
   line-height: 1.65;
   text-wrap: balance;
