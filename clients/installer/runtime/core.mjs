@@ -89,6 +89,8 @@ import { guardedCommand, prepareStrictGuard } from './strict-guard.mjs';
  */
 import {
   chmodSync,
+  constants as fsConstants,
+  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -124,6 +126,8 @@ import { homedir, tmpdir } from 'node:os';
 import {
   PRODUCT,
   computeId,
+  sha256File,
+  treeDigest,
   verifyPackage,
   verifyPackageAsync,
   verifyPackageManifest,
@@ -385,9 +389,15 @@ function assertVersionPath(root, file) {
 // Recheck metadata even on a retry where the log has already been archived.
 function verifyVersionDirectory(dir, id, expectedTarget) {
   const m = verifyPackage(dir);
+  // target is not covered by computeId, but the bundled Node path is.
+  const node =
+    m.target === 'win-x64'
+      ? 'upstream/node/node.exe'
+      : 'upstream/node/bin/node';
   if (
     m.id !== id ||
     desktopPlatform(m.target).target !== m.target ||
+    !m.files.some((entry) => entry.path === node) ||
     (expectedTarget !== undefined && m.target !== expectedTarget)
   )
     throw new Error('Installed version metadata mismatch');
@@ -1422,7 +1432,7 @@ function repairBackup(root, txn) {
     throw new Error('Invalid registered version repair');
   const target = versionDir(root, txn.to);
   const backup = versionDir(root, '.repair-' + txn.repairId);
-  for (const file of [target, backup, target + '.partial']) {
+  for (const file of [target, backup, backup + '.partial']) {
     assertVersionPath(root, file);
     if (existsSync(file) && !lstatSync(file).isDirectory())
       throw new Error('Invalid repair directory');
@@ -1430,20 +1440,113 @@ function repairBackup(root, txn) {
   return backup;
 }
 
+function repairEntry(path) {
+  const info = lstatSync(path);
+  if (!info.isDirectory() && !info.isFile())
+    throw new Error('Unexpected link or special file in registered version');
+  return info;
+}
+
+function copyRepairTree(from, to, checkpoint) {
+  cpSync(from, to, {
+    recursive: true,
+    filter(path) {
+      checkpoint();
+      repairEntry(path);
+      return true;
+    },
+  });
+}
+
+// current.txt and install.json can both name this directory. Never move it
+// out of their reach, even briefly. Copy only differences, using the same
+// procedure to restore a complete backup after interruption. Neither source
+// is consumed, so automatic retries and interrupted recovery are replayable.
+function reconcileVersion(
+  source,
+  target,
+  scratch,
+  changed = noFault,
+  checkpoint = noFault,
+) {
+  mkdirSync(scratch);
+  const temp = join(scratch, 'file');
+  const python = 'runtime/python';
+  const walk = (from, to) => {
+    const old = new Map(
+      readdirSync(to).map((name) => [norm(join(to, name)), name]),
+    );
+    for (const name of readdirSync(from)) {
+      checkpoint();
+      const input = join(from, name);
+      const output = join(to, name);
+      const src = repairEntry(input);
+      const dst = old.delete(norm(output)) ? repairEntry(output) : null;
+      if (dst && src.isDirectory() !== dst.isDirectory())
+        throw new Error('Conflicting entry types in registered version');
+      if (src.isDirectory()) {
+        // A sealed Windows Python tree denies child writes. If damaged,
+        // prepare and seal a complete replacement before touching that tree.
+        if (process.platform === 'win32' && input === join(source, python)) {
+          if (
+            dst &&
+            treeDigest(source, python).sha256 ===
+              treeDigest(target, python).sha256
+          )
+            continue;
+          createPythonDirectory(scratch);
+          const next = join(scratch, python);
+          copyRepairTree(input, next, checkpoint);
+          protectPythonDirectory(scratch);
+          checkpoint();
+          if (dst) renameWithRetry(output, join(scratch, 'old-python'));
+          renameWithRetry(next, output);
+          changed('after-repair-file');
+          continue;
+        }
+        if (!dst) mkdirSync(output);
+        walk(input, output);
+        continue;
+      }
+      if (
+        dst &&
+        dst.size === src.size &&
+        sha256File(input) === sha256File(output)
+      )
+        continue;
+      copyFileSync(input, temp, fsConstants.COPYFILE_EXCL);
+      renameWithRetry(temp, output);
+      changed('after-repair-file');
+    }
+    for (const name of old.values()) {
+      const extra = join(to, name);
+      repairEntry(extra);
+      rmWithRetry(extra, { recursive: true, force: true });
+      changed('after-repair-file');
+    }
+  };
+  walk(source, target);
+  rmWithRetry(scratch, { recursive: true, force: true });
+  protectPythonDirectory(target);
+}
+
 /** Put everything back as it was before the transaction started. */
 function abort(root, dataHome, txn) {
   const backup = repairBackup(root, txn);
   if (backup) {
     const target = versionDir(root, txn.to);
-    const staging = target + '.partial';
-    // This is replayable if recovery itself stops between either rename.
-    if (existsSync(backup)) {
-      if (existsSync(target)) renameWithRetry(target, staging);
-      renameWithRetry(backup, target);
-    }
+    const scratch = backup + '.partial';
     if (!existsSync(target))
       throw new Error('Missing original version during repair');
-    rmWithRetry(staging, { recursive: true, force: true });
+    rmWithRetry(scratch, { recursive: true, force: true });
+    if (existsSync(backup)) {
+      if (txn.from.current !== txn.to)
+        writeState(root, { dataHome, ...txn.from });
+      reconcileVersion(backup, target, scratch);
+      // Retire the complete snapshot atomically before removing any files.
+      renameWithRetry(backup, scratch);
+      rmWithRetry(scratch, { recursive: true, force: true });
+    }
   }
   restoreLaunchers(root);
   // Never replay legacy profile backups: they may overwrite user-managed plugins.
@@ -1582,7 +1685,7 @@ function transition({
     ...(repair ? { repairId: randomUUID() } : {}),
   };
   const backup = repairBackup(root, txn);
-  if (backup && existsSync(backup))
+  if (backup && (existsSync(backup) || existsSync(backup + '.partial')))
     throw new Error('Repair backup already exists');
   writeJsonAtomic(txnFile(root), txn);
   try {
@@ -2302,7 +2405,7 @@ function installStopped({
         fresh = true;
       }
     }
-    const stage = (backup) => {
+    const stage = () => {
       const staging = `${target}.partial`;
       rmWithRetry(staging, { recursive: true, force: true });
       let moved = false;
@@ -2321,10 +2424,7 @@ function installStopped({
             checkpoint();
           });
         }
-        if (backup) {
-          progress('verify-copy', 0);
-          verifyVersionDirectory(staging, id, manifest.target);
-        } else if (archiveVerified) {
+        if (archiveVerified) {
           progress('verify-copy', 0);
           verifyPackageManifest(staging);
         } else if (!preverifiedManifest || !moved) {
@@ -2338,10 +2438,6 @@ function installStopped({
         }
         protectPythonDirectory(staging);
         checkpoint();
-        if (backup) {
-          renameWithRetry(target, backup);
-          fault('after-repair-backup');
-        }
         renameVersionDirectory(staging, target, {
           progress,
           checkpoint,
@@ -2368,7 +2464,7 @@ function installStopped({
         throw error;
       }
     };
-    if (fresh) stage(null);
+    if (fresh) stage();
     else if (!repair) {
       assertGuardianCompatible(target, dataHome);
       if (!prepared) protectPythonDirectory(target);
@@ -2384,7 +2480,24 @@ function installStopped({
       fault,
       dataOwner,
       apply(backup) {
-        if (backup) stage(backup);
+        if (backup) {
+          const scratch = backup + '.partial';
+          progress('copy', 0);
+          checkpoint();
+          verifyVersionDirectory(payload, id, manifest.target);
+          copyRepairTree(target, scratch, checkpoint);
+          protectPythonDirectory(scratch);
+          renameVersionDirectory(scratch, backup, {
+            progress,
+            checkpoint,
+            onRename,
+          });
+          fault('after-repair-backup');
+          reconcileVersion(payload, target, scratch, fault, checkpoint);
+          progress('verify-copy', 0);
+          verifyVersionDirectory(target, id, manifest.target);
+          checkpoint();
+        }
         progress('profile', 0);
         created.profile = !existsSync(profileDir(dataHome));
         const isolated = scopedCore(target);

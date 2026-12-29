@@ -425,15 +425,22 @@ test('后台预备 versions/<id>、多次发版单槽位覆盖清理、重启瞬
       assert.equal(existsSync(join(root, 'desktop-pending')), true);
 
       const steps = [];
+      let attempts = 0;
       assert.equal(
         await applyPending(root, {
           publicKey: keys.publicKey,
           request,
-          smoke: () => {},
+          smoke() {
+            if (++attempts === 1)
+              throw Object.assign(new Error('temporary lock'), {
+                code: 'EBUSY',
+              });
+          },
           onState: (e) => steps.push(e.stage),
         }),
         true,
       );
+      assert.equal(attempts, 2);
       assert.ok(steps.includes('verify-archive'));
       assert.equal(readState(root).current, v3.id);
       assert.equal(readState(root).previous, v1.id);
