@@ -202,9 +202,9 @@ node payload/auriga/runtime/cli.mjs install --payload payload --root <独立安�
 
 诊断时分别记录点击重启、托盘退出、工作台恢复可用三个时间点。数据目录下的 `auriga/logs/desktop-update.log` 用 `operation=prepare` 和 `operation=apply` 区分准备和应用更新时的校验。各阶段的 `elapsedMs` 包括下载、校验、配置备份（`profile-backup`）、版本切换（`commit-pointers`）、历史改名（`history-retire`）与后台回收（`history-prune`）。总耗时包含子阶段，不能重复相加。`runtime-ready` 表示工作台运行时已启动，浏览器可用时间需另测。遇到 `EPERM` 时对照队列重命名的 `retrying` 和 `rename-complete`，确认实际等待和是否恢复。
 
-托盘会区分停止超时、启动器异常退出和版本已切换但退出异常。若提示无法确认版本，先从开始菜单重新打开客户端核对版本，再决定是否重试。启动日志中的 `dsh_cleanup` 记录旧工作台进程清理结果和耗时。Windows 仅在终止后仍观察到同一进程时短暂复核，进程仍在或无法可靠检查时中止更新。
+托盘会区分停止超时、启动器异常退出和版本已切换但退出异常。若提示无法确认版本，先从开始菜单重新打开客户端核对版本，再决定是否重试。在托盘选择「打开日志目录」，查看 `desktop-launch.jsonl` 中的 `dsh_cleanup`，可核对旧工作台进程清理结果和耗时。Windows 仅在终止后仍观察到同一进程时短暂复核，进程仍在或无法可靠检查时中止更新。
 
-旧版内置 PostgreSQL 首次从 `trust` 迁移到 `scram-sha-256` 时，Windows 写入认证规则后直接用新口令验证一次新连接。可在启动器诊断中查看 `auth-migration` 的阶段、验证结果和耗时。验证失败时保留数据和口令，不要删除数据目录或改回 `trust`。
+旧版内置 PostgreSQL 首次从 `trust` 迁移到 `scram-sha-256` 时，Windows 写入认证规则后直接用新口令验证新连接，失败时可能重试。通过托盘「打开日志目录」，在 `desktop-tray.log` 中搜索 `auth-migration`，可查看阶段、验证结果和耗时。验证失败时保留数据和口令，不要删除数据目录或改回 `trust`。
 
 ### Windows 旧版升级兼容性
 

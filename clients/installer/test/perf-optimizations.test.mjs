@@ -189,6 +189,78 @@ test('tray stop signal wakes superviseDsh immediately instead of waiting full po
 });
 
 test(
+  'native inventory rejects an interrupted snapshot and keeps unreadable PIDs',
+  { skip: !windows, timeout: 60000 },
+  (t) => {
+    const base = tempBase(t);
+    const helper = readFileSync(
+      new URL('../windows/helper/WinHelper.cs', import.meta.url),
+      'utf8',
+    ).replaceAll('\r\n', '\n');
+    const query = helper.slice(
+      helper.indexOf(
+        '    static List<Dictionary<string, object>> QueryProcList(',
+      ),
+      helper.indexOf('    static int ProcList('),
+    );
+    const endCode = helper.match(/const int ERROR_NO_MORE_FILES = \d+;/)?.[0];
+    assert.match(query, /Process32NextW/);
+    assert.ok(endCode);
+    const source = join(base, 'ProcessInventory.cs'),
+      exe = join(base, 'ProcessInventory.exe');
+    // Compile the shipping enumeration loop with deterministic Win32 results.
+    writeFileSync(
+      source,
+      `
+using System;
+using System.Collections.Generic;
+static class Inventory {
+    ${endCode}
+    const int TH32CS_SNAPPROCESS = 2;
+    static int mode;
+    struct PROCESSENTRY32W { public uint dwSize, th32ProcessID, th32ParentProcessID; }
+    static class Marshal {
+        public static int SizeOf(Type type) { return 1; }
+        public static int GetLastWin32Error() { return mode == 1 ? 5 : 18; }
+    }
+    static IntPtr CreateToolhelp32Snapshot(int flag, int pid) { return new IntPtr(1); }
+    static bool Process32FirstW(IntPtr snap, ref PROCESSENTRY32W entry) {
+        entry.th32ProcessID=300;
+        entry.th32ParentProcessID=200;
+        return mode != 0;
+    }
+    static bool Process32NextW(IntPtr snap, ref PROCESSENTRY32W entry) { return false; }
+    static bool QueryProcessDetails(uint pid, out string created, out string exe) {
+        created = null; exe = null; return false;
+    }
+    static void CloseHandle(IntPtr snap) {}
+    ${query}
+    public static int Main() {
+        for(mode=0;mode<2;mode++) {
+            try { QueryProcList(); return 1; }
+            catch(InvalidOperationException) {}
+        }
+        var list=QueryProcList();
+        return list.Count==1 && (int)list[0]["pid"]==300 && (int)list[0]["parent"]==200 && list[0]["createdAt"]==null ? 0:2;
+    }
+}`,
+    );
+    const csc = join(
+      process.env.WINDIR || 'C:\\Windows',
+      'Microsoft.NET',
+      'Framework64',
+      'v4.0.30319',
+      'csc.exe',
+    );
+    execFileSync(csc, ['/nologo', '/out:' + exe, source], {
+      windowsHide: true,
+      timeout: 30000,
+    });
+    execFileSync(exe, [], { windowsHide: true, timeout: 10000 });
+  },
+);
+
+test(
   'native WinHelper compiles and executes ntfs-check, boot-id, proc-info and startup-probe',
   { skip: !windows, timeout: 60000 },
   (t) => {

@@ -295,6 +295,90 @@ for (const status of [0, 1]) {
     assert.deepEqual(tree.record.root, root);
   });
 }
+for (const status of [0, 1]) {
+  test(`Windows stop tracks descendants first seen during confirmation after taskkill status ${status}`, async (t) => {
+    let n = 0;
+    const child = {
+      pid: 5555,
+      parent: 4321,
+      createdAt: '2026-12-01T00:00:01.000Z',
+    };
+    const grandchild = {
+      pid: 6666,
+      parent: 5555,
+      createdAt: '2026-12-01T00:00:02.000Z',
+    };
+    const { tree, options, signals } = stoppingTree(t, (root) => {
+      n++;
+      if (n <= 2) return [root];
+      if (n === 3) return [root, child];
+      if (n === 4) return [child, grandchild];
+      return [grandchild];
+    });
+    const kill = options.run;
+    options.run = (...args) => ({ ...kill(...args), status });
+    await assert.rejects(
+      tree.stopTree(options),
+      /owned processes remain alive/,
+    );
+    assert.deepEqual(signals, ['4321']);
+    assert.ok(tree.stoppedWriters.some((p) => p.pid === child.pid));
+    assert.ok(tree.record.children.some((p) => p.pid === grandchild.pid));
+    const record = JSON.parse(readFileSync(tree.file, 'utf8'));
+    assert.ok(record.children.some((p) => p.pid === grandchild.pid));
+    assert.equal(await tree.isStopped(), false);
+  });
+}
+test('Windows stop retains a child appearing just before taskkill and accepts its eventual exit', async (t) => {
+  let n = 0;
+  const child = {
+    pid: 5555,
+    parent: 4321,
+    createdAt: '2026-12-01T00:00:01.000Z',
+  };
+  const { tree, options, signals, waits } = stoppingTree(t, (root) => {
+    if (++n === 1) return [root];
+    if (n === 2) return [root, child];
+    if (n === 3) return [child];
+    return [];
+  });
+  await tree.stopTree(options);
+  assert.deepEqual(signals, ['4321']);
+  assert.deepEqual(waits, [50]);
+  assert.ok(tree.stoppedWriters.some((p) => p.pid === child.pid));
+});
+for (const kind of ['tracked', 'child']) {
+  test(`Windows stop cannot prove that an unreadable ${kind} process exited`, async (t) => {
+    let n = 0;
+    const { tree, root, options, signals } = stoppingTree(t, (root) => {
+      if (++n <= 2) return [root];
+      const missing = {
+        pid: kind === 'tracked' ? root.pid : 5555,
+        parent: kind === 'tracked' ? 1 : root.pid,
+        createdAt: null,
+      };
+      return kind === 'tracked' ? [missing] : [root, missing];
+    });
+    await assert.rejects(
+      tree.stopTree(options),
+      /managed process identity unavailable/,
+    );
+    assert.deepEqual(signals, ['4321']);
+    assert.deepEqual(tree.record.root, root);
+  });
+}
+test('Windows stop ignores unrelated restricted processes and older children of a recycled PID', async (t) => {
+  let n = 0;
+  const { tree, options, signals } = stoppingTree(t, (root) => [
+    { pid: 4, parent: 0, createdAt: null },
+    { pid: 123, parent: root.pid, createdAt: '2025-01-01T00:00:00.000Z' },
+    ...(++n <= 2 ? [root] : []),
+  ]);
+  await tree.stopTree(options);
+  assert.deepEqual(signals, ['4321']);
+  assert.equal(tree.record.root, null);
+});
+
 test('Windows stop does not signal a reused PID, or add a wait to the clean path', async (t) => {
   let reads = 0;
   const { tree, options, signals, waits } = stoppingTree(t, (root) => [

@@ -126,6 +126,8 @@ const knownMessages = new Map([
   ['DSH tree still running', 'guardian_writers_alive'],
   ['owned processes remain alive', 'guardian_writers_alive'],
   ['owned process tree stop failed', 'guardian_writers_alive'],
+  ['managed process identity unavailable', 'guardian_process_probe_failed'],
+  ['incomplete Windows process inventory', 'guardian_process_probe_failed'],
   [
     'unknown stale lock owner; refusing recovery',
     'guardian_lock_owner_unknown',

@@ -19,6 +19,7 @@ static class WinHelper
 {
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 33554432 };
 
+    const int ERROR_NO_MORE_FILES = 18;
     const uint DRIVE_FIXED = 3;
     const uint DRIVE_REMOTE = 4;
     const uint INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF;
@@ -395,24 +396,26 @@ static class WinHelper
         {
             var entry = new PROCESSENTRY32W();
             entry.dwSize = (uint)Marshal.SizeOf(typeof(PROCESSENTRY32W));
-            if (Process32FirstW(snap, ref entry))
+            if (!Process32FirstW(snap, ref entry))
+                throw new InvalidOperationException("Process32FirstW failed");
+            do
             {
-                do
+                if (entry.th32ProcessID == 0) continue;
+                string createdAt, executable;
+                // Keep the PID and parent even when details cannot be read.
+                // The supervisor must distinguish "unknown" from "exited".
+                QueryProcessDetails(entry.th32ProcessID, out createdAt, out executable);
+                list.Add(new Dictionary<string, object>
                 {
-                    if (entry.th32ProcessID == 0) continue;
-                    string createdAt, executable;
-                    if (!QueryProcessDetails(entry.th32ProcessID, out createdAt, out executable))
-                        continue;
-                    list.Add(new Dictionary<string, object>
-                    {
-                        { "pid", (int)entry.th32ProcessID },
-                        { "parent", (int)entry.th32ParentProcessID },
-                        { "createdAt", createdAt },
-                        { "executable", executable },
-                    });
-                }
-                while (Process32NextW(snap, ref entry));
+                    { "pid", (int)entry.th32ProcessID },
+                    { "parent", (int)entry.th32ParentProcessID },
+                    { "createdAt", createdAt },
+                    { "executable", executable },
+                });
             }
+            while (Process32NextW(snap, ref entry));
+            if (Marshal.GetLastWin32Error() != ERROR_NO_MORE_FILES)
+                throw new InvalidOperationException("Process32NextW failed");
         }
         finally
         {

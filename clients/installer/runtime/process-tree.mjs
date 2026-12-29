@@ -145,8 +145,10 @@ export function primeStartupProbe(home) {
   if (data.bootId) seedBootId(data.bootId);
   if (Array.isArray(data.processes)) {
     const me = data.processes.find((p) => p.pid === process.pid);
-    if (me) ownIdentity = me;
-    cachedStartupProcesses = { list: data.processes, at: performance.now() };
+    if (me && Number.isFinite(Date.parse(me.createdAt))) {
+      ownIdentity = me;
+      cachedStartupProcesses = { list: data.processes, at: performance.now() };
+    }
   }
   return true;
 }
@@ -349,6 +351,18 @@ function linuxProcessList() {
   return list;
 }
 
+function observedIdentity(processes, pid) {
+  const entry = processes.find((p) => p.pid === pid);
+  if (entry && !Number.isFinite(Date.parse(entry.createdAt)))
+    throw new Error('managed process identity unavailable');
+  return entry;
+}
+function windowsSnapshot(value) {
+  const list = Array.isArray(value) ? value : [value];
+  if (!observedIdentity(list, process.pid))
+    throw new Error('incomplete Windows process inventory');
+  return list;
+}
 export function processList() {
   if (
     cachedStartupProcesses &&
@@ -361,14 +375,12 @@ export function processList() {
   if (process.platform === 'linux') return linuxProcessList();
   const helperOut = execWinHelper(['proc-list'], { timeout: 15000 });
   if (helperOut !== null) {
-    const list = JSON.parse(helperOut);
-    return Array.isArray(list) ? list : [list];
+    return windowsSnapshot(JSON.parse(helperOut));
   }
   const output = ps(
     "@(Get-CimInstance Win32_Process | ForEach-Object { @{pid=[int]$_.ProcessId; parent=[int]$_.ParentProcessId; createdAt=$_.CreationDate.ToUniversalTime().ToString('o'); executable=$_.ExecutablePath} }) | ConvertTo-Json -Compress",
   );
-  const list = JSON.parse(output);
-  return Array.isArray(list) ? list : [list];
+  return windowsSnapshot(JSON.parse(output));
 }
 let ownIdentity;
 export function processIdentity(pid) {
@@ -464,7 +476,7 @@ export class ProcessTree {
     assertLocalPath(directory);
     const owner = join(directory, 'owner.json');
     const processes = this.list();
-    const me = processes.find((p) => p.pid === process.pid);
+    const me = observedIdentity(processes, process.pid);
     if (!me) throw new Error('cannot establish launcher identity');
     try {
       mkdirSync(directory);
@@ -481,10 +493,7 @@ export class ProcessTree {
       )
         throw new Error('unknown supervisor lock');
       if (
-        same(
-          processes.find((p) => p.pid === old.process.pid),
-          old.process,
-        ) ||
+        same(observedIdentity(processes, old.process.pid), old.process) ||
         (this.list === processList &&
           same(processIdentity(old.process.pid), old.process))
       )
@@ -521,15 +530,23 @@ export class ProcessTree {
     this.record.children = [];
     this.save();
   }
-  refresh() {
+  refresh({ stopping = false } = {}) {
     const processes = this.list();
     const known = [this.record.root, ...this.record.children].filter(Boolean);
-    const live = known.filter((p) =>
-      same(
-        processes.find((x) => x.pid === p.pid),
-        p,
-      ),
-    );
+    // A restricted system process is normal. An unreadable managed PID or
+    // potential descendant cannot be used as evidence of a successful stop.
+    const unresolved = new Set();
+    const readable = (entry) => {
+      if (!entry) return false;
+      if (Number.isFinite(Date.parse(entry.createdAt))) return true;
+      if (stopping) throw new Error('managed process identity unavailable');
+      unresolved.add(entry.pid);
+      return false;
+    };
+    const live = known.filter((p) => {
+      const current = processes.find((x) => x.pid === p.pid);
+      return readable(current) && same(current, p);
+    });
     const ids = new Set(live.map((p) => p.pid));
     for (let changed = true; changed;) {
       changed = false;
@@ -537,6 +554,7 @@ export class ProcessTree {
         if (
           ids.has(p.parent) &&
           !ids.has(p.pid) &&
+          readable(p) &&
           Date.parse(p.createdAt) >=
             Date.parse(live.find((parent) => parent.pid === p.parent).createdAt)
         ) {
@@ -546,6 +564,10 @@ export class ProcessTree {
         }
     }
     const children = live.filter((p) => !same(p, this.record.root));
+    // Background sampling may be incomplete. Keep every previously confirmed
+    // child whose PID is still present but unreadable until a fresh stop check.
+    for (const child of this.record.children)
+      if (unresolved.has(child.pid)) children.push(child);
     if (JSON.stringify(children) !== JSON.stringify(this.record.children)) {
       this.record.children = children;
       this.save();
@@ -575,12 +597,25 @@ export class ProcessTree {
       }
       return false;
     };
-    const live = this.refresh();
+    const live = this.refresh({ stopping: true });
     this.stoppedWriters = [this.record.root, ...this.record.children].filter(
       Boolean,
     );
+    // A parent can create another writer between taskkill and its final
+    // exit. Expand the journal from *each* snapshot while ancestry is known.
+    // Only signal the original targets. Wait for late children or fail closed.
+    const observedTree = () => {
+      const observed = this.refresh({ stopping: true });
+      for (const writer of observed) {
+        if (!this.stoppedWriters.some((p) => same(p, writer)))
+          this.stoppedWriters.push(writer);
+      }
+      return observed;
+    };
     for (const owned of live) {
-      const current = this.list().find((p) => p.pid === owned.pid);
+      const current = (
+        platform === 'win32' ? observedTree() : this.list()
+      ).find((p) => p.pid === owned.pid);
       if (!same(current, owned)) continue;
       if (platform === 'linux') {
         try {
@@ -602,13 +637,7 @@ export class ProcessTree {
       );
       if (
         result.status !== 0 &&
-        !(await confirmed(
-          () =>
-            !same(
-              this.list().find((p) => p.pid === owned.pid),
-              owned,
-            ),
-        ))
+        !(await confirmed(() => !observedTree().some((p) => same(p, owned))))
       )
         throw new Error('owned process tree stop failed');
     }
@@ -633,7 +662,12 @@ export class ProcessTree {
         }
       }
     }
-    if (live.length > 0 && !(await confirmed(() => this.isStopped())))
+    if (
+      live.length > 0 &&
+      !(await confirmed(() =>
+        platform === 'win32' ? observedTree().length === 0 : this.isStopped(),
+      ))
+    )
       throw new Error('owned processes remain alive');
     this.record.root = null;
     this.record.children = [];
@@ -766,11 +800,6 @@ export class ProcessTree {
     const known = [this.record.root, ...this.record.children].filter(Boolean);
     if (known.length === 0) return true;
     const processes = this.list();
-    return !known.some((p) =>
-      same(
-        processes.find((x) => x.pid === p.pid),
-        p,
-      ),
-    );
+    return !known.some((p) => same(observedIdentity(processes, p.pid), p));
   }
 }

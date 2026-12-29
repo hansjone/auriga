@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -35,6 +36,7 @@ import {
   pluginSchemaName,
   postgresEnvForUser,
   postgresPasswordPath,
+  postgresStatePath,
   readPostgresState,
   resolvePostgresRuntime,
   restrictWindowsFileToCurrentUser,
@@ -156,6 +158,10 @@ test('startPostgresRuntime manages initdb, user DB, pgvector, plugin schema, and
         const dataDir = args[dIdx + 1];
         mkdirSync(dataDir, { recursive: true });
         writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+        writeFileSync(
+          path.join(dataDir, 'pg_hba.conf'),
+          'host all all 127.0.0.1/32 scram-sha-256\n',
+        );
         return { stdout: '', stderr: '' };
       }
       if (base === 'pg_ctl') {
@@ -745,6 +751,90 @@ for (const platform of ['win32', 'linux']) {
   });
 }
 
+for (const fault of ['write-state', 'hba-unreadable', 'hba-changed']) {
+  test(`cold legacy migration stops safely on ${fault} and keeps the original data`, async (t) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-handoff-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dataHome = path.join(dir, 'home'),
+      dataDir = postgresDataDir(dataHome);
+    const state = postgresStatePath(dataHome),
+      hba = path.join(dataDir, 'pg_hba.conf');
+    makeFakePgRoot(dir, { withPgvector: false });
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+    writeFileSync(path.join(dataDir, 'data.sample'), 'preserve');
+    if (fault === 'hba-unreadable') mkdirSync(hba);
+    else writeFileSync(hba, 'host all all 127.0.0.1/32 trust\n');
+    let stops = 0,
+      checks = 0;
+    const exec = async (cmd, args) => {
+      const base = path.basename(cmd).replace(/\.exe$/i, '');
+      if (base === 'pg_ctl' && args.includes('start'))
+        writeFileSync(path.join(dataDir, 'postmaster.pid'), process.pid + '\n');
+      if (base === 'pg_ctl' && args.includes('stop')) {
+        stops++;
+        rmSync(path.join(dataDir, 'postmaster.pid'));
+      }
+      if (base === 'psql') {
+        const sql = args[args.indexOf('-c') + 1];
+        if (fault === 'hba-changed' && sql.startsWith('ALTER USER'))
+          writeFileSync(hba, '# other config\n');
+        if (sql === 'SELECT 1;') {
+          checks++;
+          if (fault === 'write-state') mkdirSync(state);
+        }
+        if (sql.includes('pg_database')) return { stdout: '1\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const start = () =>
+      startPostgresRuntime({
+        installDir: dir,
+        dataHome,
+        env: {},
+        exec,
+        checkElevated: () => false,
+      });
+    await assert.rejects(start(), (error) => {
+      assert.equal(
+        error.migrationStage,
+        fault === 'write-state' ? 'write-state' : 'read-hba',
+      );
+      assert.match(error.message, /已停止实例/);
+      assert.doesNotMatch(
+        error.message,
+        /pg\.json|pg_hba|PASSWORD|[0-9a-f]{64}/,
+      );
+      return true;
+    });
+    assert.equal(stops, 1);
+    assert.equal(checks, fault === 'write-state' ? 1 : 0);
+    assert.equal(
+      readFileSync(path.join(dataDir, 'data.sample'), 'utf8'),
+      'preserve',
+    );
+    assert.equal(readPostgresState(dataHome), null);
+    if (fault === 'write-state') {
+      assert.equal(hasLegacyTrustAuth(dataDir), false);
+      assert.ok(
+        !readdirSync(path.dirname(state)).some(
+          (file) => file.startsWith('pg.json.') && file.endsWith('.tmp'),
+        ),
+      );
+      const secret = readFileSync(
+        postgresPasswordPath(dataHome),
+        'utf8',
+      ).trim();
+      rmSync(state, { recursive: true });
+      const handle = await start();
+      assert.ok(handle);
+      assert.equal(readPostgresState(dataHome).password, secret);
+      await handle.stop();
+      assert.equal(stops, 2);
+    }
+  });
+}
+
 test('startPostgresRuntime migrates legacy trust pg_hba.conf to scram-sha-256 in place', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-migrate-'));
   const dataHome = path.join(dir, 'home');
@@ -1160,6 +1250,10 @@ test('stop waits for in-flight healing and prevents orphan postgres instances', 
     if (base === 'initdb') {
       mkdirSync(dataDir, { recursive: true });
       writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+      writeFileSync(
+        path.join(dataDir, 'pg_hba.conf'),
+        'host all all 127.0.0.1/32 scram-sha-256\n',
+      );
       return { stdout: '', stderr: '' };
     }
     if (base === 'pg_ctl' && args.includes('start')) {
