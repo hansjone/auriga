@@ -36,8 +36,9 @@ const props = defineProps<{
   canGroup: boolean;
   permissions?: readonly string[];
   existing?: { rule: Rule; name: string; target: string; version: string };
+  isCurrent: (rule: Rule, signal: globalThis.AbortSignal) => Promise<boolean>;
 }>();
-const emit = defineEmits<{ close: []; changed: [] }>();
+const emit = defineEmits<{ close: []; changed: []; stale: [] }>();
 const { t } = useI18n({ useScope: 'local', messages: desktopMessages });
 const controller = new globalThis.AbortController();
 const signal = controller.signal;
@@ -46,6 +47,7 @@ const scope = ref<Scope>('tenant');
 const target = ref(props.tenant);
 const mode = ref<Mode>('optional');
 const busy = ref(false);
+const stale = ref(false);
 const error = ref('');
 const loading = ref(false);
 const loadError = ref('');
@@ -209,6 +211,17 @@ async function preview() {
         key: catalogKey(),
         state: 'notSent',
       });
+    }
+    // Preview accepts a draft, so its response cannot confirm the saved rule is still active.
+    if (props.existing) {
+      const current = await props.isCurrent(props.existing.rule, signal);
+      if (signal.aborted) return;
+      if (!current) {
+        stale.value = true;
+        error.value = t('staleStatus');
+        emit('stale');
+        return;
+      }
     }
     if (!signal.aborted) review.value = results;
   } catch (e) {
@@ -432,13 +445,15 @@ onBeforeUnmount(() => controller.abort());
         @click="emit('close')"
         >{{ t(existing || submitted ? 'finish' : 'cancel') }}</ElButton
       >
-      <ElButton
-        v-if="existing"
-        data-testid="desktop-status-refresh"
-        :disabled="busy"
-        @click="preview"
-        >{{ t('refresh') }}</ElButton
-      >
+      <template v-if="existing">
+        <ElButton
+          v-if="!stale"
+          data-testid="desktop-status-refresh"
+          :disabled="busy"
+          @click="preview"
+          >{{ t('refresh') }}</ElButton
+        >
+      </template>
       <ElButton
         v-else-if="!review.length"
         type="primary"

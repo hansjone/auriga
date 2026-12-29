@@ -39,6 +39,7 @@ const zh = {
   finish: '关闭',
   explain: '仅向已获授权且符合条件的设备分发。实际版本以客户端连接时为准。',
   incomplete: '预览不完整，请重新查询。',
+  staleStatus: '规则已变更或移出当前页。请关闭窗口，从最新列表重新选择规则。',
   hasConflict: '存在版本策略冲突。请核对置顶的冲突成员，调整规则后重新预览。',
   noAudience: '当前范围没有有效成员。',
   covered: '覆盖成员 {n} 人',
@@ -63,7 +64,7 @@ const zh = {
   statusTitle: '桌面执行状态',
   statusAction: '查看状态',
   statusHint:
-    '匹配结果按最近上报的环境计算。上次自动执行和最近已知状态分别显示各自的上报时间。成员之后可自行停用或卸载。',
+    '匹配结果按最近上报的环境计算。上次自动执行与市场安装状态各有上报时间。成员可自行停用或卸载。设备上报“未安装”时，也可能是安装未成功。',
   seen: '最近连接',
   resolution: '匹配结果',
   targetVersion: '目标版本',
@@ -104,7 +105,7 @@ const zh = {
   state_expired: '已过期',
   state_revoked: '已撤销',
   state_disabled: '已停用',
-  state_removed: '已卸载',
+  state_removed: '未安装',
   registered: '已登记，等待桌面端处理',
   deactivated: '规则已停用，保留已有安装。',
   removeHint: '停用后不再按此规则分发，已有安装会保留。',
@@ -159,6 +160,8 @@ const en: Record<keyof typeof zh, string> = {
   explain:
     'Only authorized and eligible devices receive plugins. Versions are resolved at connection time.',
   incomplete: 'Incomplete preview. Run the query again.',
+  staleStatus:
+    'The rule changed or left this page. Close this window and select the rule again from the updated list.',
   hasConflict:
     'Version policies conflict. Review the members listed first, adjust the rules and preview again.',
   noAudience: 'No active members in this scope.',
@@ -185,7 +188,7 @@ const en: Record<keyof typeof zh, string> = {
   statusTitle: 'Desktop execution status',
   statusAction: 'View status',
   statusHint:
-    'Matches use the last reported environment. The last automatic run and last known state show separate report times. Members can disable or uninstall the plugin after a run.',
+    'Matches use the last reported environment. Automatic runs and installation states have separate report times. Members can disable or uninstall the plugin. “Not installed” can also mean an installation did not succeed.',
   seen: 'Last seen',
   resolution: 'Match',
   targetVersion: 'Target version',
@@ -226,7 +229,7 @@ const en: Record<keyof typeof zh, string> = {
   state_expired: 'Expired',
   state_revoked: 'Revoked',
   state_disabled: 'Disabled',
-  state_removed: 'Uninstalled',
+  state_removed: 'Not installed',
   registered: 'Registered, awaiting desktop processing',
   deactivated: 'Rule deactivated. Existing installations are retained.',
   removeHint:

@@ -128,6 +128,22 @@ async function enrich(items: Rule[], id: number) {
   }
   await Promise.all(Array.from({ length: 4 }, resolve));
 }
+function currentPage(signal: globalThis.AbortSignal) {
+  return listRules(
+    size.value,
+    history.value.at(-1),
+    scope.value,
+    mode.value,
+    signal,
+  );
+}
+async function isCurrent(rule: Rule, signal: globalThis.AbortSignal) {
+  const page = await currentPage(signal);
+  const match = page.items.find((r) => r.id === rule.id);
+  return (
+    !!match && match.revision === rule.revision && match.active === rule.active
+  );
+}
 async function load(reset = false) {
   if (props.disabled) return;
   if (reset) history.value = [undefined];
@@ -140,12 +156,7 @@ async function load(reset = false) {
   total.value = undefined;
   names.value = {};
   try {
-    const page = await listRules(
-      size.value,
-      history.value.at(-1),
-      scope.value,
-      mode.value,
-    );
+    const page = await currentPage(controller.signal);
     if (id !== epoch) return;
     rows.value = page.items;
     next.value = page.nextCursor;
@@ -377,6 +388,8 @@ onBeforeUnmount(() => {
       :can-group="can('org.groups.read')"
       :permissions="member.permissions"
       :existing="existing"
+      :is-current="isCurrent"
+      @stale="load()"
       @close="editor = false"
       @changed="load(true)"
     />
