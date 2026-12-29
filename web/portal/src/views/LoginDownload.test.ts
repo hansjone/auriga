@@ -59,6 +59,7 @@ it('公共产品首页显示公开版本与下载入口', async () => {
   const { view } = await landing();
   expect(view.text()).not.toContain('0.1.0');
   expect(view.get('.download-button').text()).toBe('下载 Windows 版');
+  expect(view.get('.landing-brand').text()).toBe('Auriga DSH');
   expect(view.get('h1').text()).toBe('探索未至之境');
   expect(view.get('.hero-sub').text()).toBe('仰望星空时，我们也在回望时间');
   expect(

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { BrandMark } from '@auriga/shared';
+import { BRAND_NAME, BrandMark } from '@auriga/shared';
 import { useI18n } from 'vue-i18n';
 import DesktopDownload from '../components/DesktopDownload.vue';
 
@@ -27,9 +27,7 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
     <header class="landing-nav">
       <a class="landing-brand" href="/" :aria-label="copy.home">
         <BrandMark :size="32" />
-        <span class="brand-wordmark"
-          >Auriga <span class="brand-sub">DSH</span></span
-        >
+        <span>{{ BRAND_NAME }}</span>
       </a>
       <nav>
         <button
@@ -98,10 +96,6 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
   font-size: 19px;
   font-weight: 650;
   letter-spacing: -0.02em;
-}
-.brand-sub {
-  font-weight: 450;
-  color: #bad2e7;
 }
 nav {
   display: flex;
