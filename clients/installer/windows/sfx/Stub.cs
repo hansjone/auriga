@@ -120,8 +120,14 @@ static class Setup
         return Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
     }
 
-    public static Bitmap LoadEmbeddedBitmap(int size)
+    public static Bitmap LoadEmbeddedBitmap(int size, bool darkBackground = false)
     {
+        if (darkBackground)
+        {
+            using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("Auriga.White.ico"))
+                if (source != null)
+                    using (var white = new Icon(source, size, size)) return white.ToBitmap();
+        }
         using (Icon ic = LoadEmbeddedIcon(size, size))
             return ic != null ? ic.ToBitmap() : null;
     }
@@ -2505,9 +2511,8 @@ sealed class Wizard : Form
         try
         {
             Icon = Setup.LoadEmbeddedIcon(32, 32);
-            var bmp = Setup.LoadEmbeddedBitmap(128);
-            logo.Image = bmp;
-            sideLogo.Image = bmp;
+            logo.Image = Setup.LoadEmbeddedBitmap(128);
+            sideLogo.Image = Setup.LoadEmbeddedBitmap(128, true);
         }
         catch (Exception) { }
 

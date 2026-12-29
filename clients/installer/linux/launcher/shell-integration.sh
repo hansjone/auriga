@@ -36,6 +36,31 @@ StartupNotify=false
 EOF
 }
 
+# Desktop files can record only one icon path. Resolve the current preference
+# when registering entries and keep the transparent black icon as a fallback.
+desktop_icon() {
+  local bin=$1 theme=${GTK_THEME:-}
+  if [[ -f "$bin/auriga-white.png" ]]; then
+    if [[ -z "$theme" && -n "${KDE_FULL_SESSION:-}" ]]; then
+      local reader
+      for reader in kreadconfig6 kreadconfig5; do
+        if command -v "$reader" >/dev/null 2>&1; then
+          theme=$("$reader" --group General --key ColorScheme 2>/dev/null || true)
+          break
+        fi
+      done
+    fi
+    if [[ -z "$theme" ]] && command -v gsettings >/dev/null 2>&1; then
+      theme=$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null || true)
+    fi
+    if [[ "${theme,,}" == *dark* ]]; then
+      printf '%s\n' "$bin/auriga-white.png"
+      return
+    fi
+  fi
+  printf '%s\n' "$bin/auriga.png"
+}
+
 install_desktop_entries() {
   local root=$1
   local brand=$2
@@ -43,7 +68,8 @@ install_desktop_entries() {
   local autostart=${4:-0}
   local no_autostart=${5:-0}
   local launcher="$root/bin/auriga-desktop"
-  local icon="$root/bin/auriga.png"
+  local icon
+  icon=$(desktop_icon "$root/bin")
   local id
   id=$(desktop_file_id "$root")
   local apps

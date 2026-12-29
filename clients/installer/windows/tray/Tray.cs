@@ -766,9 +766,15 @@ static class Desktop
         return (Icon)SystemIcons.Application.Clone();
     }
 
-    public static Icon TrayIcon()
+    public static Icon TrayIcon(bool darkBackground)
     {
         Size size = GetTrayIconSize();
+        if (darkBackground)
+        {
+            using (var source = Assembly.GetExecutingAssembly().GetManifestResourceStream("Auriga.White.ico"))
+                if (source != null)
+                    using (var white = new Icon(source, size)) return (Icon)white.Clone();
+        }
         return LoadEmbeddedIcon(size.Width, size.Height);
     }
 
@@ -791,6 +797,7 @@ sealed class TrayApp : ApplicationContext
     readonly bool autostart;
     readonly NotifyIcon icon = new NotifyIcon();
     Icon trayIcon;
+    bool darkShell;
     EventHandler displaySettingsChanged;
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly Control ui = new Control();
@@ -827,6 +834,7 @@ sealed class TrayApp : ApplicationContext
         ApplyTrayIcon();
         displaySettingsChanged = delegate { Post(ApplyTrayIcon); };
         SystemEvents.DisplaySettingsChanged += displaySettingsChanged;
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         icon.Text = Desktop.Brand;
         openItem = new ToolStripMenuItem(Desktop.T("打开 Auriga", "Open Auriga"), null, delegate { OpenAuriga(); }) { Font = new Font(menu.Font, FontStyle.Bold) };
         fallbackLoginItem = new ToolStripMenuItem(Desktop.T("浏览器登录（备用）", "Browser sign-in (fallback)"), null, delegate { Send("login-fallback"); });
@@ -897,9 +905,9 @@ sealed class TrayApp : ApplicationContext
         checkTimer.Start();
     }
 
-    void StartShellRefreshThread(Dictionary<string, object> snapshot)
+    void StartShellRefreshThread(Dictionary<string, object> snapshot, bool iconsOnly = false)
     {
-        var thread = new Thread(() => RefreshShellIntegration(snapshot)) { IsBackground = true };
+        var thread = new Thread(() => RefreshShellIntegration(snapshot, iconsOnly)) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
     }
@@ -1042,7 +1050,7 @@ sealed class TrayApp : ApplicationContext
     /// After an in-app update the Apps & features entry and autostart must follow the new version.
     void RefreshShellIntegration() { RefreshShellIntegration(info); }
 
-    void RefreshShellIntegration(Dictionary<string, object> snapshot)
+    void RefreshShellIntegration(Dictionary<string, object> snapshot, bool iconsOnly = false)
     {
         try
         {
@@ -1053,15 +1061,18 @@ sealed class TrayApp : ApplicationContext
                 {
                     if (key == null || snapshot == null ||
                         !Desktop.SamePath(key.GetValue("InstallLocation") as string, root)) return;
-                    if (Desktop.OwnsStartup(root, Registry.GetValue(RunKey, name, null) as string))
-                        Registry.SetValue(RunKey, name, Desktop.StartupCommand(root));
-                    key.SetValue("DisplayVersion", Desktop.Str(snapshot, "version") ?? "");
-                    key.SetValue("Publisher", "Auriga");
+                    if (!iconsOnly)
+                    {
+                        if (Desktop.OwnsStartup(root, Registry.GetValue(RunKey, name, null) as string))
+                            Registry.SetValue(RunKey, name, Desktop.StartupCommand(root));
+                        key.SetValue("DisplayVersion", Desktop.Str(snapshot, "version") ?? "");
+                        key.SetValue("Publisher", "Auriga");
+                    }
                     string ico = DesktopShortcut.CacheIcon(root);
                     if (Path.GetFileName(ico) == "auriga.ico" && File.Exists(ico))
                         Log("could not cache shortcut icon; using existing icon path");
                     if (File.Exists(ico)) key.SetValue("DisplayIcon", ico);
-                    EnsureShortcuts(ico);
+                    EnsureShortcuts(ico, iconsOnly);
                 }
             });
         }
@@ -1071,7 +1082,7 @@ sealed class TrayApp : ApplicationContext
     /// Refreshes shortcut icons/targets on startup or after in-app updates: migrates legacy
     /// .cmd shortcuts to bin\AurigaDesktop.exe (so Windows exposes Uninstall / Pin to taskbar
     /// directly on the Start menu entry) and removes legacy standalone uninstall shortcuts.
-    void EnsureShortcuts(string ico)
+    void EnsureShortcuts(string ico, bool iconsOnly)
     {
         string file = Path.Combine(root, "shell.json");
         var shell = Desktop.ReadJson(file);
@@ -1106,6 +1117,12 @@ sealed class TrayApp : ApplicationContext
             }
             try
             {
+                // A colour change never migrates, creates or removes links.
+                if (iconsOnly)
+                {
+                    if (File.Exists(ico)) DesktopShortcut.SetIcon(link, desiredLauncher, ico);
+                    continue;
+                }
                 string target = DesktopShortcut.GetTarget(link);
                 if (Desktop.SamePath(target, launcherExe) || Desktop.SamePath(target, legacyLauncher))
                 {
@@ -2337,18 +2354,31 @@ sealed class TrayApp : ApplicationContext
 
     public void ShowRequested() { OpenAuriga(); }
 
+    void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs args)
+    {
+        Post(delegate
+        {
+            if (exiting || ui.IsDisposed || DesktopShortcut.DarkShell() == darkShell) return;
+            ApplyTrayIcon();
+        });
+    }
+
     void ApplyTrayIcon()
     {
         if (exiting || ui.IsDisposed) return;
-        Icon next = Desktop.TrayIcon();
+        bool dark = DesktopShortcut.DarkShell();
+        Icon next = Desktop.TrayIcon(dark);
         Icon prev = trayIcon;
         trayIcon = next;
         icon.Icon = next;
+        if (prev != null && dark != darkShell) StartShellRefreshThread(info, true);
+        darkShell = dark;
         if (prev != null) { try { prev.Dispose(); } catch (Exception) { } }
     }
 
     void Quit()
     {
+        SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         if (displaySettingsChanged != null)
         {
             SystemEvents.DisplaySettingsChanged -= displaySettingsChanged;
