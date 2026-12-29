@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { assertLocalPath } from './host-lock.mjs';
@@ -92,6 +92,72 @@ export function resolveDesktopPnpmArgs(args, options = {}) {
   )
     effective.push('--config.ignore-scripts=true');
   return { marketOffline: true, args: effective };
+}
+
+const legacySpec = 'file:./.auriga/auriga-dsh.tgz';
+
+/** Only the exact old Desktop seed is superseded by an installation core. */
+export function hasLegacyDesktopCore(profile, manifest) {
+  const name = 'auriga-dsh';
+  if (
+    manifest.name !== 'auriga-desktop-profile' ||
+    manifest.private !== true ||
+    manifest.dependencies?.[name] !== legacySpec ||
+    [
+      manifest.devDependencies,
+      manifest.optionalDependencies,
+      manifest.peerDependencies,
+    ].some((group) => group && Object.hasOwn(group, name))
+  )
+    return false;
+  const marker = join(profile, '.auriga-desktop');
+  const stat = lstatSync(marker, { throwIfNoEntry: false });
+  const expected = 'Auriga Desktop profile\n';
+  return (
+    stat?.isFile() === true &&
+    stat.size === expected.length &&
+    readFileSync(marker, 'utf8') === expected
+  );
+}
+
+const sole = (value, key) =>
+  value != null && Object.keys(value).length === 1 && Object.hasOwn(value, key);
+
+/** A plain, single-importer v9 lock with no remaining dependency to pin. */
+export function onlyLegacyCoreLocked(manifest, lock) {
+  const core = 'auriga-dsh';
+  const file = 'file:.auriga/auriga-dsh.tgz';
+  const key = core + '@' + file;
+  const importer = lock?.importers?.['.'];
+  const dep = importer?.dependencies?.[core];
+  return (
+    sole(manifest.dependencies, core) &&
+    manifest.dependencies[core] === legacySpec &&
+    ![
+      manifest.devDependencies,
+      manifest.optionalDependencies,
+      manifest.peerDependencies,
+      manifest.workspaces,
+      manifest.pnpm,
+    ].some((group) => group && Object.keys(group).length) &&
+    lock?.lockfileVersion === '9.0' &&
+    Object.keys(lock).every((key) =>
+      [
+        'lockfileVersion',
+        'settings',
+        'importers',
+        'packages',
+        'snapshots',
+      ].includes(key),
+    ) &&
+    sole(lock.importers, '.') &&
+    sole(importer, 'dependencies') &&
+    sole(importer.dependencies, core) &&
+    dep?.specifier === legacySpec &&
+    dep.version === file &&
+    lock.packages?.[key]?.resolution?.tarball === file &&
+    !!lock.snapshots?.[key]
+  );
 }
 
 /** Use absolute roots. pnpm records the virtual store relative to modulesDir. */
