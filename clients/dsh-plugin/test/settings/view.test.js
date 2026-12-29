@@ -919,6 +919,254 @@ test('native settings imports a selected public file while signed out and offers
   );
 });
 
+for (const locale of ['zh', 'en']) {
+  test(
+    'Desktop restart shares pending state until the running version returns: ' +
+      locale,
+    async (t) => {
+      let posts = 0,
+        reads = 0,
+        current,
+        offline = false;
+      const desktop = {
+        enabled: true,
+        canRestart: true,
+        currentVersion: '1.0',
+        pendingVersion: '2.0',
+        restartRequired: true,
+      };
+      const f = harness(
+        async (url, init) => {
+          assert.equal(init.method, 'GET');
+          if (url.endsWith('/status')) return Response.json(signedIn);
+          reads++;
+          if (offline) throw new TypeError('offline');
+          return Response.json({ ...settings, desktop });
+        },
+        locale,
+        undefined,
+        undefined,
+        {
+          useDesktopUpdate: (enabled) => (enabled ? current : null),
+          requestDesktopRestart: async (snapshot) => {
+            assert.equal(snapshot.pendingVersion, '2.0');
+            posts++;
+            current = {
+              ...snapshot,
+              runningVersion: '1.0',
+              action: 'restart',
+              restartStatus: 'accepted',
+            };
+            return true;
+          },
+        },
+      );
+      t.after(() => f.dispose());
+      f.render();
+      await setImmediate();
+      const label = locale === 'zh' ? '立即重启并更新' : 'Restart to update';
+      const before = f.render();
+      const action = button(before, label);
+      assert.ok(action);
+      assert.match(text(before), /v1\.0 → v2\.0/);
+      const count = reads;
+      await action.props.onClick();
+      offline = true;
+      const waiting = f.render();
+      assert.equal(button(waiting, label), undefined);
+      assert.match(
+        text(waiting),
+        locale === 'zh' ? /正在重启并安装更新/ : /Restarting to install/,
+      );
+      assert.equal(reads, count);
+      current.restartStatus = 'uncertain';
+      assert.match(
+        text(f.render()),
+        locale === 'zh' ? /正在确认更新状态/ : /Checking the update status/,
+      );
+      current.restartStatus = 'delayed';
+      assert.match(
+        text(f.render()),
+        locale === 'zh' ? /请查看系统托盘/ : /Check the system tray/,
+      );
+      assert.equal(button(f.render(), label), undefined);
+      offline = false;
+      current = {
+        runningVersion: '2.0',
+        currentVersion: '2.0',
+        enabled: true,
+        restartRequired: false,
+      };
+      Object.assign(desktop, {
+        currentVersion: '2.0',
+        pendingVersion: null,
+        restartRequired: false,
+      });
+      const after = f.render();
+      assert.match(
+        text(after),
+        locale === 'zh' ? /当前版本 v2\.0/ : /Current version v2\.0/,
+      );
+      assert.equal(button(after, label), undefined);
+      await setImmediate();
+      assert.ok(reads > count);
+      assert.doesNotMatch(
+        text(f.render()),
+        /v1\.0|正在重启|Restarting to install|请查看系统托盘|Check the system tray/,
+      );
+      assert.equal(posts, 1);
+    },
+  );
+}
+test('Desktop restart rejection retains the pending version and does not claim an installation or rollback', async (t) => {
+  const f = harness(
+    async (url) =>
+      Response.json(
+        url.endsWith('/status')
+          ? signedIn
+          : {
+              ...settings,
+              desktop: {
+                canRestart: true,
+                currentVersion: '1.0',
+                pendingVersion: '2.0',
+                restartRequired: true,
+              },
+            },
+      ),
+    'zh',
+    undefined,
+    undefined,
+    { requestDesktopRestart: async () => false },
+  );
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  await button(f.render(), '立即重启并更新').props.onClick();
+  const result = f.render();
+  assert.match(text(result), /未能发起重启/);
+  assert.doesNotMatch(text(result), /正在重启并安装更新|旧版和用户数据已保留/);
+  assert.ok(button(result, '立即重启并更新'));
+});
+for (const outcome of ['accepted', 'interrupted']) {
+  test(
+    'Desktop restart in a standalone settings host follows the existing status poll: ' +
+      outcome,
+    async (t) => {
+      t.mock.timers.enable({ apis: ['setInterval'] });
+      let posts = 0,
+        complete = false;
+      const f = harness(async (url, init) => {
+        if (init.method === 'POST') {
+          posts++;
+          assert.equal(init.redirect, 'error');
+          assert.equal(JSON.parse(init.body).action, 'restart');
+          if (outcome === 'interrupted') throw new TypeError('lost');
+          return {
+            ok: true,
+            status: 202,
+            json: async () => {
+              throw new Error('must not parse a torn response body');
+            },
+          };
+        }
+        return Response.json(
+          url.endsWith('/status')
+            ? signedIn
+            : {
+                ...settings,
+                desktop: {
+                  canRestart: true,
+                  enabled: true,
+                  currentVersion: complete ? '2.0' : '1.0',
+                  pendingVersion: complete ? null : '2.0',
+                  restartRequired: !complete,
+                },
+              },
+        );
+      });
+      t.after(() => f.dispose());
+      f.render();
+      await setImmediate();
+      const action = button(f.render(), '立即重启并更新');
+      await Promise.all([action.props.onClick(), action.props.onClick()]);
+      const pending = f.render();
+      assert.match(
+        text(pending),
+        outcome === 'accepted' ? /正在重启并安装更新/ : /正在确认更新状态/,
+      );
+      assert.equal(button(pending, '立即重启并更新'), undefined);
+      complete = true;
+      t.mock.timers.tick(5000);
+      await setImmediate();
+      const after = f.render();
+      assert.match(text(after), /当前版本 v2\.0/);
+      assert.doesNotMatch(text(after), /正在重启并安装更新|正在确认更新状态/);
+      assert.equal(posts, 1);
+    },
+  );
+}
+
+test('Desktop restart suppresses transient status disconnects but keeps admission errors visible', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let mode = 'ready';
+  const stable = {
+    enabled: true,
+    currentVersion: '1.0',
+    canRestart: true,
+    pendingVersion: '2.0',
+    restartRequired: true,
+  };
+  const f = harness(
+    async (url) => {
+      if (url.endsWith('/status')) return Response.json(signedIn);
+      if (mode === 'offline') throw new TypeError('local service stopped');
+      if (mode === 'denied') return new Response(null, { status: 403 });
+      const desktop =
+        mode === 'midway'
+          ? {
+              ...stable,
+              busy: true,
+              restartRequired: false,
+              pendingVersion: null,
+            }
+          : stable;
+      return Response.json({ ...settings, desktop });
+    },
+    'zh',
+    undefined,
+    undefined,
+    {
+      useDesktopUpdate: (enabled) =>
+        enabled && mode !== 'ready'
+          ? { ...stable, restartStatus: 'accepted' }
+          : null,
+    },
+  );
+  t.after(() => f.dispose());
+  f.render();
+  await setImmediate();
+  f.render();
+  const read = async (next) => {
+    mode = next;
+    f.render();
+    t.mock.timers.tick(5000);
+    await setImmediate();
+    return text(f.render());
+  };
+  const midway = await read('midway');
+  assert.match(midway, /v1\.0 → v2\.0/);
+  assert.doesNotMatch(midway, /正在检查更新|重启后生效/);
+  const interrupted = await read('offline');
+  assert.match(interrupted, /正在重启并安装更新/);
+  assert.doesNotMatch(
+    interrupted,
+    /无法连接本机状态服务|未能发起重启|旧版和用户数据已保留/,
+  );
+  assert.match(await read('denied'), /DSH 拒绝访问/);
+  assert.match(await read('ready'), /立即重启并更新/);
+});
+
 test('Desktop download survives the status deadline and displays the queued result', async (t) => {
   mockTimeouts(t);
   let finishDownload,

@@ -2274,6 +2274,148 @@ test('Auriga settings are accessible from its own panel without a native setting
   }
 });
 
+for (const outcome of [
+  'accepted',
+  'interrupted',
+  'rejected',
+  'delayed',
+  'hung',
+  'denied',
+  'failed',
+]) {
+  test(`desktop restart ${outcome} reconnects with status reads only and never queues twice`, async (t) => {
+    let offline = false,
+      restarted = false,
+      posts = 0;
+    const f = await fixture(
+      async (url, init = {}) => {
+        if (!String(url).endsWith('/auriga/settings/desktop'))
+          return { ok: false, status: 404 };
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.credentials, 'same-origin');
+        if (init.method === 'POST') {
+          posts++;
+          assert.equal(JSON.parse(init.body).action, 'restart');
+          if (outcome === 'interrupted') throw new TypeError('response lost');
+          if (outcome === 'rejected') return { ok: false, status: 409 };
+          return {
+            ok: true,
+            status: 202,
+            json: async () => {
+              throw new TypeError('workspace closed after headers');
+            },
+          };
+        }
+        if (offline && outcome === 'hung')
+          return new Promise((_, reject) =>
+            init.signal.addEventListener(
+              'abort',
+              () => reject(init.signal.reason),
+              { once: true },
+            ),
+          );
+        if (offline && outcome === 'denied') return { ok: false, status: 403 };
+        if (offline && outcome === 'failed')
+          return {
+            ok: true,
+            json: async () => ({
+              desktopVersion: '1.0',
+              desktop: {
+                restartRequired: true,
+                canRestart: true,
+                pendingVersion: '2.0',
+                error: 'apply',
+                applyFailures: 1,
+              },
+            }),
+          };
+        if (offline) throw new TypeError('offline');
+        if (posts && !restarted)
+          return {
+            ok: true,
+            json: async () => ({
+              desktopVersion: '1.0',
+              desktop: {
+                phase: 'installing',
+                busy: true,
+                restartRequired: false,
+              },
+            }),
+          };
+        return {
+          ok: true,
+          json: async () => ({
+            desktopVersion: restarted ? '2.0' : '1.0',
+            desktop: restarted
+              ? { restartRequired: false, canRestart: true }
+              : {
+                  restartRequired: true,
+                  canRestart: true,
+                  pendingVersion: '2.0',
+                },
+          }),
+        };
+      },
+      { url: 'https://instance.example.com:8443/', controlTimeouts: true },
+    );
+    t.after(() => f.close());
+    const status = async () =>
+      all(await f.renderLauncher({ wide: true })).find(
+        (n) => n.props.className === 'auriga-sidebar-update',
+      );
+    const tick = async (ms) => {
+      const timer = [...f.timeouts].find(([, x]) => x.ms === ms);
+      assert.ok(timer, 'expected desktop timer ' + ms);
+      f.timeouts.delete(timer[0]);
+      await timer[1].fn();
+    };
+    await status();
+    const first = await status();
+    assert.equal(first.props['aria-label'], '安装并重启');
+    await first.props.onClick();
+    if (outcome === 'rejected') {
+      assert.equal((await status()).props['aria-label'], '重试更新');
+      assert.equal(posts, 1);
+      return;
+    }
+    await first.props.onClick();
+    const label = outcome === 'interrupted' ? '正在确认' : '正在重启';
+    const waiting = await status();
+    assert.equal(waiting.props['aria-label'], label);
+    assert.equal(waiting.props.role, 'status');
+    assert.equal(waiting.props.onClick, undefined);
+    await tick(1000);
+    assert.equal((await status()).props['aria-label'], label);
+    offline = true;
+    if (outcome === 'hung') {
+      const pending = tick(1000);
+      await tick(10000);
+      await pending;
+    } else await tick(1000);
+    if (outcome === 'denied' || outcome === 'failed') {
+      const read = await status();
+      if (outcome === 'denied') assert.equal(read, undefined);
+      else assert.equal(read.props['aria-label'], '重试更新');
+      assert.equal(posts, 1);
+      assert.ok(![...f.timeouts.values()].some((x) => x.ms === 300000));
+      return;
+    }
+    assert.equal((await status()).props['aria-label'], label);
+    if (outcome === 'delayed') {
+      await tick(300000);
+      assert.equal((await status()).props['aria-label'], '请查看托盘');
+    }
+    offline = false;
+    restarted = true;
+    await tick(1000);
+    assert.equal(await status(), undefined);
+    assert.equal(posts, 1);
+    assert.ok(
+      ![...f.timeouts.values()].some((x) => x.ms === 300000 || x.ms === 30000),
+    );
+  });
+}
+
 test('desktop updates stay in the sidebar as availability, byte progress, restart and retry', async () => {
   let desktop = null;
   let reads = 0;
@@ -2292,23 +2434,23 @@ test('desktop updates stay in the sidebar as availability, byte progress, restar
             downloadedBytes: 8,
             totalBytes: 100,
           };
-        return { ok: true, json: async () => desktop };
+        return { ok: true, status: 202, json: async () => desktop };
       }
       reads++;
       return { ok: true, json: async () => ({ desktop }) };
     },
-    { url: 'https://instance.example.com:8443/' },
+    { url: 'https://instance.example.com:8443/', controlTimeouts: true },
   );
   const update = async (wide = true) =>
     all(await f.renderLauncher({ wide })).find(
       (node) => node.props.className === 'auriga-sidebar-update',
     );
-  const refresh = async (value) => {
+  const refresh = async (value, ms = 15000) => {
     desktop = value;
     const entry = [...f.timeouts.entries()].find(
-      ([, timer]) => timer.ms === 15000,
+      ([, timer]) => timer.ms === ms,
     );
-    assert.ok(entry, 'desktop poller schedules the idle 15s cadence');
+    assert.ok(entry, 'desktop poller delay ' + ms);
     const [id, timer] = entry;
     f.timeouts.delete(id);
     await timer.fn();
@@ -2335,7 +2477,10 @@ test('desktop updates stay in the sidebar as availability, byte progress, restar
     await ready.props.onClick();
     assert.deepEqual(actions, ['update', 'restart']);
     assert.deepEqual(Array.from((await f.renderMain()).props.banners), []);
-    await refresh({ error: 'updateFailed', available: { version: '2.0' } });
+    await refresh(
+      { error: 'updateFailed', available: { version: '2.0' } },
+      1000,
+    );
     assert.equal((await update()).props['aria-label'], '重试更新');
     await refresh({ confirmationRequired: true });
     assert.equal(await update(), undefined);
