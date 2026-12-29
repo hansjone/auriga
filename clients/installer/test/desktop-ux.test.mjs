@@ -408,9 +408,10 @@ for (const lateHandler of [false, true]) {
       const request = () => requestControlDescriptor({ attempts: 1, timeoutMs: 30000 });
       let pending;
       const dispose = async () => {
-        assert.equal(process.connected, false);
         assert.ok(pending);
+        process.send({ aurigaDesktop: 'stopping' });
         assert.equal(await pending, undefined);
+        assert.equal(process.connected, false);
         assert.equal(await request(), undefined);
         clearTimeout(deadline);
       };
@@ -440,7 +441,11 @@ for (const lateHandler of [false, true]) {
         child.send({ aurigaDesktop: 'stop' });
     });
     const [code] = await once(child, 'close');
-    assert.deepEqual(messages, ['ready', 'shell-descriptor-request']);
+    assert.deepEqual(messages, [
+      'ready',
+      'shell-descriptor-request',
+      'stopping',
+    ]);
     assert.equal(code, 0);
   });
 }

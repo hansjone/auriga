@@ -22,6 +22,11 @@ function startFixture(t) {
       this.emit('exit', 0);
     },
   });
+  const registrations = [];
+  helper.stdin.on('data', (line) => {
+    const { register } = JSON.parse(line);
+    if (register) registrations.push(register);
+  });
   let pipe;
   const spawn = t.mock.method(childProcess, 'spawn', (_, args) => {
     pipe = args[1];
@@ -34,6 +39,7 @@ function startFixture(t) {
       helper.stdout.write(JSON.stringify(message) + '\n');
     return {
       start,
+      registrations,
       listen: () => reply({ listening: pipe }),
       register: (pid) => reply({ registered: pid }),
     };
@@ -59,6 +65,7 @@ test(
     const child = { pid: 42 };
     const first = ipc.issueDescriptor(child);
     const second = ipc.issueDescriptor(child);
+    assert.deepEqual(server.registrations, [child.pid]);
     server.register(child.pid);
     await Promise.all([first, second]);
     assert.equal(timerCount(), before, 'both waiters have been resolved');
@@ -90,6 +97,7 @@ test(
     t.mock.timers.tick(5000);
     await timeout;
     const retry = ipc.issueDescriptor(child);
+    assert.deepEqual(server.registrations, [child.pid, child.pid]);
     t.mock.timers.tick(4999);
     server.register(child.pid);
     await retry;
