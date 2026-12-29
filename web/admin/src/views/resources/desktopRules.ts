@@ -22,6 +22,7 @@ export type Draft = Pick<
 };
 export type Rule = Draft &
   Pick<CatalogAssignment, 'id' | 'active' | 'revision'>;
+export type RuleIssue = 'pageExpired' | 'staleStatus';
 
 export type Result = components['schemas']['UnifiedDesktopMember'];
 export type Impact = Result & { name: string };

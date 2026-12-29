@@ -26,6 +26,7 @@ import {
   type Impact,
   type Mode,
   type Rule,
+  type RuleIssue,
   type Scope,
 } from './desktopRules';
 import DesktopImpact from './DesktopImpact.vue';
@@ -36,9 +37,16 @@ const props = defineProps<{
   canGroup: boolean;
   permissions?: readonly string[];
   existing?: { rule: Rule; name: string; target: string; version: string };
-  isCurrent: (rule: Rule, signal: globalThis.AbortSignal) => Promise<boolean>;
+  checkRule: (
+    rule: Rule,
+    signal: globalThis.AbortSignal,
+  ) => Promise<RuleIssue | undefined>;
 }>();
-const emit = defineEmits<{ close: []; changed: []; stale: [] }>();
+const emit = defineEmits<{
+  close: [];
+  changed: [];
+  stale: [resetPage: boolean];
+}>();
 const { t } = useI18n({ useScope: 'local', messages: desktopMessages });
 const controller = new globalThis.AbortController();
 const signal = controller.signal;
@@ -191,6 +199,18 @@ function drafts() {
   }));
 }
 
+// A preview describes a draft. It cannot establish that the saved rule is still active.
+async function staleRule() {
+  if (!props.existing) return false;
+  signal.throwIfAborted();
+  const issue = await props.checkRule(props.existing.rule, signal);
+  signal.throwIfAborted();
+  if (!issue) return false;
+  stale.value = true;
+  error.value = t(issue);
+  emit('stale', issue === 'pageExpired');
+  return true;
+}
 async function preview() {
   if (busy.value || submitted.value || (!props.existing && !valid.value))
     return;
@@ -202,7 +222,22 @@ async function preview() {
     const names = await audience(rules[0]!.rule, subject.value, signal);
     const results: Review[] = [];
     for (const { name, version, rule } of rules) {
-      const rows = await inspectRule(rule, names, signal);
+      let rows: Impact[];
+      try {
+        rows = await inspectRule(rule, names, signal);
+      } catch (e) {
+        // Archiving a package can make the preview disappear before the list check.
+        // Keep the original preview error unless the list confirms a change.
+        if (
+          props.existing &&
+          isApiError(e) &&
+          e.status === 404 &&
+          e.problem.code === 'common.not_found' &&
+          (await staleRule().catch(() => false))
+        )
+          return;
+        throw e;
+      }
       results.push({
         name,
         version,
@@ -212,18 +247,7 @@ async function preview() {
         state: 'notSent',
       });
     }
-    // Preview accepts a draft, so its response cannot confirm the saved rule is still active.
-    if (props.existing) {
-      const current = await props.isCurrent(props.existing.rule, signal);
-      if (signal.aborted) return;
-      if (!current) {
-        stale.value = true;
-        error.value = t('staleStatus');
-        emit('stale');
-        return;
-      }
-    }
-    if (!signal.aborted) review.value = results;
+    if (!(await staleRule()) && !signal.aborted) review.value = results;
   } catch (e) {
     if (!signal.aborted)
       error.value =

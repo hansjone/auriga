@@ -27,6 +27,7 @@ import {
   scopes,
   type Mode,
   type Rule,
+  type RuleIssue,
   type Scope,
 } from './desktopRules';
 
@@ -137,12 +138,31 @@ function currentPage(signal: globalThis.AbortSignal) {
     signal,
   );
 }
-async function isCurrent(rule: Rule, signal: globalThis.AbortSignal) {
-  const page = await currentPage(signal);
-  const match = page.items.find((r) => r.id === rule.id);
-  return (
-    !!match && match.revision === rule.revision && match.active === rule.active
-  );
+async function checkRule(
+  rule: Rule,
+  signal: globalThis.AbortSignal,
+): Promise<RuleIssue | undefined> {
+  const cursor = history.value.at(-1);
+  try {
+    const page = await currentPage(signal);
+    const match = page.items.find((r) => r.id === rule.id);
+    if (
+      !match ||
+      match.revision !== rule.revision ||
+      match.active !== rule.active
+    )
+      return 'staleStatus';
+  } catch (error) {
+    // Only a rejected cursor on this list request warrants resetting pagination.
+    if (
+      cursor &&
+      isApiError(error) &&
+      error.status === 400 &&
+      error.problem.code === 'common.validation_failed'
+    )
+      return 'pageExpired';
+    throw error;
+  }
 }
 async function load(reset = false) {
   if (props.disabled) return;
@@ -388,8 +408,8 @@ onBeforeUnmount(() => {
       :can-group="can('org.groups.read')"
       :permissions="member.permissions"
       :existing="existing"
-      :is-current="isCurrent"
-      @stale="load()"
+      :check-rule="checkRule"
+      @stale="load"
       @close="editor = false"
       @changed="load(true)"
     />

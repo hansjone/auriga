@@ -39,6 +39,8 @@ const zh = {
   finish: '关闭',
   explain: '仅向已获授权且符合条件的设备分发。实际版本以客户端连接时为准。',
   incomplete: '预览不完整，请重新查询。',
+  pageExpired:
+    '当前分页已失效。已保留筛选条件，请关闭窗口，从第一页重新选择规则。',
   staleStatus: '规则已变更或移出当前页。请关闭窗口，从最新列表重新选择规则。',
   hasConflict: '存在版本策略冲突。请核对置顶的冲突成员，调整规则后重新预览。',
   noAudience: '当前范围没有有效成员。',
@@ -160,6 +162,8 @@ const en: Record<keyof typeof zh, string> = {
   explain:
     'Only authorized and eligible devices receive plugins. Versions are resolved at connection time.',
   incomplete: 'Incomplete preview. Run the query again.',
+  pageExpired:
+    'The page expired. Your filters are unchanged. Close this window and select a rule again starting from the first page.',
   staleStatus:
     'The rule changed or left this page. Close this window and select the rule again from the updated list.',
   hasConflict:

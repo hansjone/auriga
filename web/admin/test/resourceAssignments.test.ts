@@ -29,8 +29,10 @@ const rule: CatalogAssignment = {
   active: true,
 };
 const views: ReturnType<typeof mount>[] = [];
+const hosts: HTMLElement[] = [];
 afterEach(() => {
   views.splice(0).forEach((v) => v.unmount());
+  hosts.splice(0).forEach((host) => host.remove());
   vi.restoreAllMocks();
 });
 function setup(
@@ -40,7 +42,12 @@ function setup(
   items: CatalogAssignment[] = [rule],
 ) {
   vi.spyOn(api, 'assignments').mockResolvedValue({ items });
+  // jsdom can cache display:none on detached elements across a v-show toggle.
+  const host = document.createElement('div');
+  hosts.push(host);
+  document.body.appendChild(host);
   const view = mount(Assignments, {
+    attachTo: host,
     props: {
       disabled,
       kind,
