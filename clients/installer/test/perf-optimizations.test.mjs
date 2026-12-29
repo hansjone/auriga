@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -31,6 +32,50 @@ import { superviseDsh } from '../runtime/desktop-supervision.mjs';
 import { buildPayload, tempBase } from './helpers.mjs';
 
 const windows = process.platform === 'win32';
+
+test('startup verification still checks every listed byte, including scoped modules and missing runtimes', async (t) => {
+  const base = tempBase(t);
+  const { dir, manifest } = buildPayload(base, {
+    isolated: true,
+    pythonContent: 'x'.repeat(512 * 1024),
+  });
+  const fast = () => verifyPackageAsync(dir, { trees: false });
+  const file = join(dir, 'runtime/python/python.exe');
+  assert.deepEqual(await fast(), manifest);
+  for (const content of [
+    'x'.repeat(512 * 1024 - 1),
+    'x'.repeat(512 * 1024) + 'x',
+    'x'.repeat(512 * 1024 - 1) + 'y',
+  ]) {
+    writeFileSync(file, content);
+    await assert.rejects(fast, { code: 'desktop.python_runtime_modified' });
+  }
+  rmSync(file);
+  await assert.rejects(fast, {
+    code: 'desktop.python_runtime_modified',
+    message: /listed file missing/,
+  });
+  writeFileSync(file, 'x'.repeat(512 * 1024));
+  for (const extra of [
+    'auriga/runtime',
+    'upstream/app/node_modules/auriga-dsh',
+    'upstream/app/node_modules/dsh-memwiki',
+  ]) {
+    const directory = join(dir, extra);
+    mkdirSync(directory, { recursive: true });
+    const unexpected = join(directory, 'not-listed.js');
+    writeFileSync(unexpected, 'x');
+    await assert.rejects(fast, /unlisted file in package/);
+    rmSync(unexpected);
+  }
+  const pinned = join(dir, 'tools/pnpm/node_modules/pnpm/extra.js');
+  writeFileSync(pinned, 'x');
+  assert.equal((await fast()).id, manifest.id);
+  await assert.rejects(
+    () => verifyPackageAsync(dir),
+    /distributed files differ/,
+  );
+});
 
 test('verifyPackageAsync matches verifyPackage for valid and tampered payloads', async (t) => {
   const base = tempBase(t);

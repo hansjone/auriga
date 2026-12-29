@@ -14,8 +14,8 @@ import {
   readdirSync,
   statSync,
 } from 'node:fs';
-import { open as openAsync, stat as statAsync } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { open as openAsync } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
 import { satisfiesMin } from './semver-lite.mjs';
 
 export const PRODUCT = 'Auriga Desktop';
@@ -54,19 +54,32 @@ export function sha256File(file) {
   return hash.digest('hex');
 }
 
-async function sha256FileAsync(file, buffer) {
+// Count the bytes from the same handle we hash. A separate exists()/stat()
+// per file serializes the event loop on Windows and can observe another file.
+async function sha256FileAsync(file, buffer, listed) {
   const hash = createHash('sha256');
-  const handle = await openAsync(file, 'r');
+  let handle,
+    size = 0;
   try {
+    handle = await openAsync(file, 'r');
     for (;;) {
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
       if (bytesRead === 0) break;
+      size += bytesRead;
+      if (listed && size > listed.size)
+        throw packageFileError(listed.path, 'size mismatch');
       hash.update(buffer.subarray(0, bytesRead));
     }
+  } catch (error) {
+    if (listed && !handle && ['ENOENT', 'ENOTDIR'].includes(error.code))
+      throw packageFileError(listed.path, 'listed file missing');
+    throw error;
   } finally {
-    await handle.close();
+    await handle?.close();
   }
-  return hash.digest('hex');
+  if (listed && size !== listed.size)
+    throw packageFileError(listed.path, 'size mismatch');
+  return { size, digest: hash.digest('hex') };
 }
 
 async function mapConcurrent(items, concurrency, fn) {
@@ -103,9 +116,8 @@ async function treeDigestAsync(payload, root, concurrency = 12) {
   const files = listFiles(base);
   const entries = await mapConcurrent(files, concurrency, async (f, _, buf) => {
     const full = join(base, f);
-    const info = await statAsync(full);
-    const digest = await sha256FileAsync(full, buf);
-    return `${f}\t${info.size}\t${digest}\n`;
+    const { size, digest } = await sha256FileAsync(full, buf);
+    return `${f}\t${size}\t${digest}\n`;
   });
   const hash = createHash('sha256');
   for (const line of entries) hash.update(line);
@@ -130,16 +142,29 @@ export function treeDigest(payload, root) {
 }
 
 /** All files below dir as sorted posix-style relative paths. */
-export function listFiles(dir) {
+export function listFiles(dir, { skipPinned = false } = {}) {
   const out = [];
-  const walk = (current) => {
+  const walk = (current, prefix) => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const full = join(current, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else out.push(relative(dir, full).split(sep).join('/'));
+      const path = prefix + entry.name;
+      if (!entry.isDirectory()) {
+        out.push(path);
+        continue;
+      }
+      const child = path + '/';
+      // Pinned dependencies are checked separately by treeDigest. Still
+      // descend to both per-file plugin roots inside upstream node_modules.
+      if (
+        skipPinned &&
+        isPinnedPath(child) &&
+        !DESKTOP_CORE_DIR.startsWith(child) &&
+        !LEGACY_MEMWIKI_DIR.startsWith(child)
+      )
+        continue;
+      walk(join(current, entry.name), child);
     }
   };
-  walk(dir);
+  walk(dir, '');
   return out.sort();
 }
 
@@ -260,7 +285,7 @@ export function verifyPackage(payload, { trees = true } = {}) {
     if (sha256File(full) !== f.sha256)
       throw packageFileError(f.path, 'checksum mismatch');
   }
-  for (const path of listFiles(payload)) {
+  for (const path of listFiles(payload, { skipPinned: true })) {
     if (path === 'manifest.json' || isPinnedPath(path)) continue;
     if (!listed.has(path))
       throw packageFileError(path, 'unlisted file in package');
@@ -358,15 +383,14 @@ export async function verifyPackageAsync(
     listed.add(f.path);
   }
   await mapConcurrent(manifest.files, concurrency, async (f, _, buf) => {
-    const full = join(payload, ...f.path.split('/'));
-    if (!existsSync(full))
-      throw packageFileError(f.path, 'listed file missing');
-    const info = await statAsync(full);
-    if (info.size !== f.size) throw packageFileError(f.path, 'size mismatch');
-    if ((await sha256FileAsync(full, buf)) !== f.sha256)
+    const full = join(payload, f.path);
+    if (!Number.isSafeInteger(f.size) || f.size < 0)
+      throw packageFileError(f.path, 'size mismatch');
+    const { digest } = await sha256FileAsync(full, buf, f);
+    if (digest !== f.sha256)
       throw packageFileError(f.path, 'checksum mismatch');
   });
-  for (const path of listFiles(payload)) {
+  for (const path of listFiles(payload, { skipPinned: true })) {
     if (path === 'manifest.json' || isPinnedPath(path)) continue;
     if (!listed.has(path))
       throw packageFileError(path, 'unlisted file in package');

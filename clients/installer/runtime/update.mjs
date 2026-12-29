@@ -21,7 +21,10 @@ import {
   statSync,
   appendFileSync,
 } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { performance } from 'node:perf_hooks';
+import { recordTiming } from './install-history.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -83,6 +86,45 @@ const RM_DIR_RETRY = {
   maxRetries: 10,
   retryDelay: 200,
 };
+// A recursive fs.rm maxRetries budget applies to every nested path and
+// again to its ancestors. Keep a single asynchronous budget for scratch.
+async function removeScratch(path, root) {
+  const start = performance.now();
+  const { maxRetries, retryDelay, ...options } = RM_DIR_RETRY;
+  let retries = 0;
+  let lastCode;
+  try {
+    for (;;) {
+      try {
+        await rm(path, options);
+        return;
+      } catch (error) {
+        if (
+          ![
+            'EBUSY',
+            'EACCES',
+            'EPERM',
+            'ENOTEMPTY',
+            'EMFILE',
+            'ENFILE',
+          ].includes(error.code)
+        )
+          throw error;
+        lastCode = error.code;
+        if (retries === maxRetries) throw error;
+        await delay(++retries * retryDelay);
+      }
+    }
+  } finally {
+    recordTiming(
+      (detail) => logUpdateTiming(root, detail),
+      'scratch-cleanup',
+      start,
+      { retries, lastCode },
+    );
+  }
+}
+
 const UPDATE_ERROR_CODE_RE = /^(?:E[A-Z0-9_]{1,30}|desktop\.[a-z_]{1,40})$/;
 
 export function supportsSystemCa(nodeVersion = process.versions.node) {
@@ -324,6 +366,10 @@ function logUpdate(root, entry) {
   } catch {
     /* diagnostics must not replace the operation's result */
   }
+}
+
+export function logUpdateTiming(root, detail) {
+  logUpdate(root, { phase: 'timing', ...detail });
 }
 
 function logVersionRename(root) {
@@ -725,36 +771,47 @@ async function publishPendingQueue(
     rename = renameSync,
     delays = [100, 250, 500, 1000, 2000, 3000, 5000, 8000],
     onRetry = () => {},
+    onRenamed = () => {},
   } = {},
 ) {
-  const renameRetry = async (from, to) => {
+  const renameRetry = async (from, to, operation) => {
+    const start = performance.now();
+    let lastCode;
     for (let attempt = 0; ; attempt++) {
       try {
         rename(from, to);
-        return;
       } catch (error) {
         if (
           !['EPERM', 'EBUSY', 'EACCES'].includes(error.code) ||
           attempt >= delays.length
         )
           throw error;
-        onRetry(error, attempt + 1);
+        lastCode = error.code;
+        onRetry(error, attempt + 1, operation, delays[attempt]);
         await delay(delays[attempt]);
+        continue;
       }
+      onRenamed({
+        operation,
+        retries: attempt,
+        lastCode,
+        elapsedMs: Math.round(performance.now() - start),
+      });
+      return;
     }
   };
   if (!existsSync(queued)) {
-    await renameRetry(temporary, queued);
+    await renameRetry(temporary, queued, 'publish');
     return;
   }
   const backup = `${queued}.replaced.${randomUUID().slice(0, 8)}`;
-  await renameRetry(queued, backup);
+  await renameRetry(queued, backup, 'replace');
   try {
-    await renameRetry(temporary, queued);
+    await renameRetry(temporary, queued, 'publish');
   } catch (error) {
     try {
       if (!existsSync(queued) && existsSync(backup))
-        await renameRetry(backup, queued);
+        await renameRetry(backup, queued, 'restore');
     } catch {
       /* best-effort restore of previous queued update */
     }
@@ -1184,6 +1241,7 @@ export function createUpdater({
         });
         let lastProgress = 0,
           lastBytes = 0;
+        const downloadStart = performance.now();
         const downloadResult = await downloadPackage(
           request,
           platformUrl(origin, `packages/${body.sequence}`, binding),
@@ -1205,6 +1263,16 @@ export function createUpdater({
                 });
               }
             },
+          },
+        );
+        recordTiming(
+          (detail) => logUpdateTiming(root, detail),
+          'download',
+          downloadStart,
+          {
+            sizeBytes: body.sizeBytes,
+            savedBytes,
+            background,
           },
         );
         // UI shows these verifying stages separately; Ed25519 on the release
@@ -1279,7 +1347,7 @@ export function createUpdater({
           } catch (error) {
             if (!reuse) throw error;
             // Old reusable subtree may have been damaged on disk; retry full extract.
-            rmSync(unpackedDir, RM_DIR_RETRY);
+            await removeScratch(unpackedDir, root);
             payload = await extract(archive, unpackedDir, { reuse: null });
             manifest = verifyPackageManifest(payload);
           }
@@ -1348,7 +1416,7 @@ export function createUpdater({
           // Applying a deferred, non-prestaged update re-verifies and extracts
           // the signed archive. Do not queue a second, unused full copy.
           if (defer && extract === extractArchive)
-            rmSync(join(temporary, 'unpacked'), RM_DIR_RETRY);
+            await removeScratch(join(temporary, 'unpacked'), root);
         }
         progress('verifying', { stage: 'check-release' });
         installStage = 'check-release';
@@ -1397,12 +1465,20 @@ export function createUpdater({
           await publishPendingQueue(temporary, queued, {
             rename,
             ...(queueRenameDelays ? { delays: queueRenameDelays } : {}),
-            onRetry: (error, attempt) =>
+            onRetry: (error, attempt, operation, delayMs) =>
               logUpdate(root, {
                 stage: 'queue',
                 phase: 'retrying',
                 code: error.code,
                 attempt,
+                operation,
+                delayMs,
+              }),
+            onRenamed: (detail) =>
+              logUpdate(root, {
+                stage: 'queue',
+                phase: 'rename-complete',
+                ...detail,
               }),
           });
           temporary = undefined;
@@ -1428,6 +1504,7 @@ export function createUpdater({
           transfer: unlock,
           onRename: logVersionRename(root),
           onSmoke: logSmoke(root),
+          onTiming: (detail) => logUpdateTiming(root, detail),
           progress: (stage) => {
             installStage = stage;
             if (stage === 'wait-files') progress('installing', { stage });
@@ -1683,9 +1760,18 @@ async function applyPendingLocked(
   let previousId;
   let preparedPackageId = null;
   let supersedingRelease = null;
+  const started = performance.now();
+  let stageStart = started;
+  const timed = (name, since) => {
+    // The installer records the snapshot itself, also for offline setup.
+    if (name !== 'profile-backup')
+      recordTiming((detail) => logUpdateTiming(root, detail), name, since);
+  };
   const note = (next) => {
     if (stage === next) return;
+    timed(stage, stageStart);
     stage = next;
+    stageStart = performance.now();
     changeUpdateState(root, (state) => ({
       ...state,
       stage,
@@ -1696,6 +1782,17 @@ async function applyPendingLocked(
     logUpdate(root, { stage, phase: 'installing' });
     onState({ phase: 'installing', stage });
   };
+  // An unsuccessful scratch removal has already spent its own retry
+  // budget. Do not repeat extraction or rehash the archive four times.
+  let scratchFailure;
+  const resetScratch = async (path) => {
+    try {
+      await removeScratch(path, root);
+    } catch (error) {
+      scratchFailure = error;
+      throw error;
+    }
+  };
   const retry = async (operation) => {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -1705,6 +1802,7 @@ async function applyPendingLocked(
           // Version publication already waited its full budget. Do not
           // re-extract and repeat that wait for each outer install retry.
           stage === 'wait-files' ||
+          error === scratchFailure ||
           !['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'].includes(error.code) ||
           attempt === 3
         )
@@ -1892,6 +1990,7 @@ async function applyPendingLocked(
               prestaged: true,
               onRename: logVersionRename(root),
               onSmoke: logSmoke(root),
+              onTiming: (detail) => logUpdateTiming(root, detail),
               skipPreverifiedSmoke:
                 prepared.smokeVerified === true && smoke === undefined,
               progress: (step) => note(step),
@@ -1929,7 +2028,7 @@ async function applyPendingLocked(
         note('extract');
         // The signed archive is the durable input. Rebuild scratch output after
         // interruption or failed extraction, while holding the transfer lock.
-        rmSync(unpacked, RM_DIR_RETRY);
+        await resetScratch(unpacked);
         usedReuse = false;
         if (useRealExtract) {
           let reuse = null;
@@ -1958,10 +2057,9 @@ async function applyPendingLocked(
           // Fall back to a clean full extraction from the verified archive before
           // declaring the pending update package invalid.
           note('extract');
-          rmSync(unpacked, RM_DIR_RETRY);
           payload = await retry(async () => {
             checkArchive();
-            rmSync(unpacked, RM_DIR_RETRY);
+            await resetScratch(unpacked);
             return await extract(archive, unpacked, { reuse: null });
           });
           note('verify-package');
@@ -2003,7 +2101,7 @@ async function applyPendingLocked(
           (retrying || !existsSync(join(payload, 'manifest.json')))
         ) {
           checkArchive();
-          rmSync(unpacked, RM_DIR_RETRY);
+          await resetScratch(unpacked);
           payload = await extract(archive, unpacked, { reuse: null });
           verifyPackageManifest(payload);
         }
@@ -2019,6 +2117,7 @@ async function applyPendingLocked(
           preverifiedManifest: useRealExtract ? manifest : null,
           onRename: logVersionRename(root),
           onSmoke: logSmoke(root),
+          onTiming: (detail) => logUpdateTiming(root, detail),
           progress: (step) => note(step),
         });
       });
@@ -2069,7 +2168,7 @@ async function applyPendingLocked(
     finishUpdateAttempt(
       root,
       rolledBack ? 'rolled_back' : 'failed',
-      stage,
+      stage === 'profile-backup' ? 'profile' : stage,
       error.code,
     );
     const failure = {
@@ -2079,7 +2178,7 @@ async function applyPendingLocked(
         ? 'release'
         : ['verify-archive', 'extract', 'verify-package'].includes(stage)
           ? 'pending'
-          : ['profile', 'smoke'].includes(stage)
+          : ['profile-backup', 'profile', 'smoke'].includes(stage)
             ? 'data'
             : 'installation',
     };
@@ -2094,6 +2193,7 @@ async function applyPendingLocked(
       let applyRetry = retain ? state.applyRetry : null;
       const deterministic =
         stage === 'smoke' ||
+        stage === 'profile-backup' ||
         stage === 'profile' ||
         (stage === 'extract' && !/^E[A-Z]+$/.test(error.code ?? '')) ||
         ['EPERM', 'EACCES'].includes(error.code ?? '');
@@ -2118,7 +2218,9 @@ async function applyPendingLocked(
     onState({ phase: updated.phase, ...failure });
     throw error;
   } finally {
+    timed(stage, stageStart);
     if (!retain) {
+      const cleanupStart = performance.now();
       const discardedId =
         preparedPackageId ?? readPendingInfo(root)?.prepared?.packageId;
       try {
@@ -2139,7 +2241,9 @@ async function applyPendingLocked(
         onState(cleanup);
       }
       cleanupPreparedVersion(root, discardedId);
+      timed('pending-cleanup', cleanupStart);
     }
+    timed('apply-total', started);
   }
 }
 

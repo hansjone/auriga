@@ -146,6 +146,11 @@ import {
 } from './python-user.mjs';
 import { ensureDataHomeWritable } from './data-home-access.mjs';
 import { snapshotProfileBackup } from './profile-backup.mjs';
+import {
+  pruneRetiredHistory,
+  recordTiming,
+  retireInstallHistory,
+} from './install-history.mjs';
 import { relocateWinHelperIfInside, setWinHelperPath } from './win-helper.mjs';
 import { desktopPlatform } from './desktop-platform.mjs';
 
@@ -1564,58 +1569,16 @@ function abort(root, dataHome, txn) {
   rmWithRetry(txnFile(root), { force: true });
 }
 
-function finish(root) {
+function finish(root, onTiming) {
+  const start = performance.now();
   rmWithRetry(join(root, 'bin.prev'), { recursive: true, force: true });
   rmWithRetry(join(root, 'bin.prev.partial'), { recursive: true, force: true });
   rmWithRetry(txnFile(root), { force: true });
+  recordTiming(onTiming, 'commit-finalize', start);
   try {
-    const state = readState(root);
-    const keep = new Set([state.current, state.previous].filter(Boolean));
-    for (const id of [state.current, state.previous]) {
-      if (id) keep.add(id + '.runtime-logs');
-    }
-    const preparedFile = join(root, 'desktop-pending', 'prepared.json');
-    if (existsSync(preparedFile)) {
-      try {
-        const prepared = readJson(preparedFile);
-        if (typeof prepared?.packageId === 'string')
-          keep.add(prepared.packageId);
-      } catch {
-        /* ignore malformed prepared marker */
-      }
-    }
-    for (const entry of readdirSync(join(root, 'versions')))
-      if (!keep.has(entry) && !entry.endsWith('.staging'))
-        rmWithRetry(join(root, 'versions', entry), {
-          recursive: true,
-          force: true,
-        });
-    // Prune older profile backups, keeping the newest 3 snapshots so repeated
-    // upgrades do not grow disk usage indefinitely.
-    if (state?.dataHome) {
-      const backupRoot = join(state.dataHome, 'profile-backups', 'auriga');
-      if (existsSync(backupRoot)) {
-        const backups = readdirSync(backupRoot)
-          .map((name) => {
-            const full = join(backupRoot, name);
-            try {
-              const st = lstatSync(full);
-              return !st.isSymbolicLink() && st.isDirectory()
-                ? { full, mtimeMs: st.mtimeMs }
-                : null;
-            } catch {
-              return null;
-            }
-          })
-          .filter(Boolean)
-          .sort((a, b) => b.mtimeMs - a.mtimeMs);
-        for (const old of backups.slice(3)) {
-          rmWithRetry(old.full, { recursive: true, force: true });
-        }
-      }
-    }
+    retireInstallHistory(root, readState(root), onTiming);
   } catch {
-    // Pruning is best effort and happens after the change is final.
+    // History maintenance is best effort and happens after the change is final.
   }
 }
 
@@ -1663,11 +1626,21 @@ function transition({
   fault,
   dataOwner = from?.dataOwner,
   backupLabel = from?.current ?? 'initial',
+  onTiming,
+  progress,
 }) {
   const profile = profileDir(dataHome);
   const profileExisted = existsSync(profile);
   const label = backupLabel;
-  if (profileExisted) snapshotProfile(dataHome, label);
+  if (profileExisted) {
+    progress?.('profile-backup', 0);
+    const start = performance.now();
+    try {
+      snapshotProfile(dataHome, label);
+    } finally {
+      recordTiming(onTiming, 'profile-backup', start);
+    }
+  }
   const txn = {
     phase: 'prepare',
     dataHome,
@@ -1692,6 +1665,7 @@ function transition({
     fault('after-backup');
     apply(backup);
     fault('after-apply');
+    const commitStart = performance.now();
     // Same-version pointers can already match before a repair has started.
     // Its commit marker must follow the launcher and pointer writes.
     if (!repair) writeJsonAtomic(txnFile(root), { ...txn, phase: 'commit' });
@@ -1709,6 +1683,7 @@ function transition({
     writeAtomic(join(root, 'current.txt'), toId + '\n');
     if (repair) writeJsonAtomic(txnFile(root), { ...txn, phase: 'commit' });
     fault('after-current-txt');
+    recordTiming(onTiming, 'commit-pointers', commitStart);
   } catch (error) {
     if (!(error instanceof CrashError))
       cleanupAfterFailure(error, 'installation rollback', () =>
@@ -1716,7 +1691,7 @@ function transition({
       );
     throw error;
   }
-  finish(root);
+  finish(root, onTiming);
 }
 
 const noFault = () => {};
@@ -2241,6 +2216,7 @@ function installStopped({
   progress = () => {},
   onRename,
   onSmoke,
+  onTiming,
   cancelled = () => false,
   beginCommit = () => {},
   movePayload = false,
@@ -2385,10 +2361,12 @@ function installStopped({
       throw Object.assign(new Error('旧版使用混合插件目录，无法覆盖隔离版。'), {
         code: 'desktop.plugin_layout_rollback',
       });
+    const dataStart = performance.now();
     const dataOwner = claimDataHome(root, dataHome, state, created);
     // Kept data from a prior uninstall must be writable before profile seed/smoke;
     // upstream dump-config always rewrites cordis.yml.
     ensureDataHomeWritable(dataHome);
+    recordTiming(onTiming, 'data-home', dataStart);
     previous = state?.current ?? null;
     const target = versionDir(root, id);
     let fresh = !existsSync(target);
@@ -2479,6 +2457,8 @@ function installStopped({
       target,
       fault,
       dataOwner,
+      onTiming,
+      progress,
       apply(backup) {
         if (backup) {
           const scratch = backup + '.partial';
@@ -3056,6 +3036,7 @@ async function launchLocked({
   track,
 }) {
   root = resolve(root);
+  const launchStart = performance.now();
   const report = (event) => {
     try {
       control?.report(event);
@@ -3131,7 +3112,7 @@ async function launchLocked({
         : initialManifest;
     revokeForeignDataClaim(root, current.dataHome, current.dataOwner);
     cleanupDownloads(root);
-    const { applyPending } = await import('./update.mjs');
+    const { applyPending, logUpdateTiming } = await import('./update.mjs');
     // Initialize proxy config before applyPending so enterprise proxy settings
     // apply to check-release during restart-time update application.
     const currentDir = versionDir(root, current.current);
@@ -3184,6 +3165,7 @@ async function launchLocked({
           'extract',
           'verify-package',
           'install',
+          'profile-backup',
           'profile',
           'smoke',
         ].includes(stage)
@@ -3381,6 +3363,29 @@ async function launchLocked({
     )
       log.start('guardian_prepare')('ok', { reason: 'guardian_isolated' });
     const claimDistribution = createDistributionClaim();
+    // Start maintenance only when the new profile is running. The IPC message
+    // carries no path or version. Stop before applying another update or
+    // releasing either ownership lock, even when supervision fails.
+    const maintenance = new AbortController();
+    let pruning;
+    const onReady = () => {
+      if (maintenance.signal.aborted || control?.requested || pruning) return;
+      recordTiming(
+        (detail) => logUpdateTiming?.(root, detail),
+        'runtime-ready',
+        launchStart,
+      );
+      pruning = pruneRetiredHistory(root, state.dataHome, {
+        current: state.current,
+        previous: state.previous,
+        signal: control?.signal
+          ? AbortSignal.any([control.signal, maintenance.signal])
+          : maintenance.signal,
+        onTiming: (detail) => logUpdateTiming?.(root, detail),
+      }).catch(() => {
+        /* Best effort, retry on the next launch. */
+      });
+    };
     const supervision = {
       stopRequested: () => Boolean(control?.requested),
       updatePending: () =>
@@ -3396,7 +3401,9 @@ async function launchLocked({
       attach: async (child) => {
         child.on('message', (message) => {
           if (!child.connected || control?.requested) return;
-          if (message?.aurigaDesktop === 'distribution-claim') {
+          if (message?.aurigaDesktop === 'runtime-ready') {
+            onReady();
+          } else if (message?.aurigaDesktop === 'distribution-claim') {
             if (
               typeof message.operationId !== 'string' ||
               message.operationId.length !== 36
@@ -3501,10 +3508,9 @@ async function launchLocked({
         ),
     };
     await tree.reapOrphanDsh?.(root);
-    const status = await track(
-      'dsh_supervise',
-      () => superviseDsh(supervision),
-      {
+    let status;
+    try {
+      status = await track('dsh_supervise', () => superviseDsh(supervision), {
         exit: (code) => ({
           exit_code: code,
           reason:
@@ -3514,8 +3520,11 @@ async function launchLocked({
                 ? 'stop_requested'
                 : 'dsh_exited',
         }),
-      },
-    );
+      });
+    } finally {
+      maintenance.abort();
+      await pruning;
+    }
     session.child(process.pid);
     if (status === 0) {
       report({ event: 'dsh', state: 'stopped' });
