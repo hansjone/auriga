@@ -66,6 +66,11 @@ it('公共产品首页显示公开版本与下载入口', async () => {
       .exists(),
   ).toBe(false);
   expect(view.get('.sign-in').attributes('href')).toBe('/login');
+  expect(view.get('.sign-in').text()).toBe('登录云端工作台');
+  expect(view.get('.nav-login').attributes('href')).toBe('/login');
+  expect(view.get('[data-platform="win-x64"] summary').text()).toContain(
+    '0.1.0',
+  );
   expect(view.get('.download-button').attributes('href')).toBe(
     '/api/resource/v1/desktop/packages/4',
   );
@@ -89,10 +94,17 @@ it.each([401, 403])(
     expect(view.get('.sign-in').attributes('href')).toBe('/login');
     expect(view.find('.download-button').exists()).toBe(false);
     expect(view.find('.retry-btn').exists()).toBe(false);
-    expect(view.text()).toContain('Windows · 暂未开放下载');
-    expect(view.text()).toContain('Linux x64 · 暂未开放下载');
+    for (const [platform, name] of [
+      ['win-x64', 'Windows'],
+      ['linux-x64', 'Linux x64'],
+    ]) {
+      const message = view.get(`[data-platform="${platform}"] [role=status]`);
+      expect(message.get('strong').text()).toBe(name);
+      expect(message.get('span').text()).toBe('暂未开放下载');
+    }
     await view.get('button.language').trigger('click');
     expect(view.text()).toContain('Downloads unavailable');
+    expect(view.get('.sign-in').text()).toBe('Sign in to your workspace');
     get.mockImplementation(async () => failed(401));
     await expect(apiClient.get('/api/iam/v1/me')).rejects.toMatchObject({
       status: 401,
@@ -115,7 +127,9 @@ it('一个平台的公测版未开放时另一个平台仍可下载', async () =
   expect(
     view.get('[data-platform="win-x64"] .download-button').attributes('href'),
   ).toBe('/api/resource/v1/desktop/packages/4');
-  expect(view.text()).toContain('Linux x64 · 暂未开放下载');
+  expect(
+    view.get('[data-platform="linux-x64"] [role=status]').text(),
+  ).toContain('暂未开放下载');
   expect(view.findAll('.download-button')).toHaveLength(1);
   view.unmount();
 });
@@ -132,7 +146,9 @@ it('稳定版缺失时按平台回退到公测版，未发布的系统保留空�
   expect(navigate).not.toHaveBeenCalled();
   expect(get).toHaveBeenCalledTimes(4);
   expect(view.text()).toContain('下载 Windows 公测版');
-  expect(view.text()).toContain('Linux x64 · 暂无可用版本');
+  const linux = view.get('[data-platform="linux-x64"]');
+  expect(linux.get('[role=status]').text()).toContain('暂无可用版本');
+  expect(linux.get('button').text()).toBe('检查版本');
   expect(view.findAll('.download-button')).toHaveLength(1);
   view.unmount();
 });

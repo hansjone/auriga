@@ -10,18 +10,16 @@ const messages = {
   'zh-CN': {
     login: '登录',
     home: 'Auriga DSH 首页',
-    eyebrow: '次世代智能体空间',
+    open: '登录云端工作台',
     title: '探索未至之境',
-    sub: '汇聚智能，连接一切，让每一种可能自由发生',
-    signals: ['自主演进', '全域互联', '瞬息抵达'],
+    sub: '在浏览器中使用云端助手，或下载桌面客户端。',
   },
   en: {
     login: 'Sign in',
     home: 'Auriga DSH home',
-    eyebrow: 'NEXT-GEN AGENT HORIZON',
+    open: 'Sign in to your workspace',
     title: 'Explore the uncharted',
-    sub: 'Gather intelligence, connect everything, and let every possibility unfold freely',
-    signals: ['Autonomous Evolution', 'Borderless Mesh', 'Instant Presence'],
+    sub: 'Use a cloud agent in your browser or download the desktop app.',
   },
 };
 const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
@@ -32,7 +30,7 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
     <AurigaBackdrop variant="hero" />
     <header class="landing-nav">
       <a class="landing-brand" href="/" :aria-label="copy.home">
-        <BrandMark :size="24" />
+        <BrandMark :size="32" />
         <span class="brand-wordmark"
           >Auriga <span class="brand-sub">DSH</span></span
         >
@@ -44,27 +42,16 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
         >
           {{ locale === 'en' ? '中文' : 'EN' }}
         </button>
-        <a class="sign-in" href="/login">{{ copy.login }}</a>
+        <a class="nav-login" href="/login">{{ copy.login }}</a>
       </nav>
     </header>
 
     <section class="hero" :lang="locale === 'en' ? 'en' : 'zh-CN'">
       <div class="hero-content">
-        <div class="hero-badge">
-          <span class="badge-dot" aria-hidden="true" />
-          <span>{{ copy.eyebrow }}</span>
-        </div>
         <h1>{{ copy.title }}</h1>
         <p class="hero-sub">{{ copy.sub }}</p>
-        <div class="hero-actions">
-          <DesktopDownload />
-        </div>
-        <div class="hero-signals">
-          <template v-for="(item, idx) in copy.signals" :key="item">
-            <span v-if="idx > 0" class="signal-sep" aria-hidden="true" />
-            <span class="signal-item">{{ item }}</span>
-          </template>
-        </div>
+        <a class="sign-in" href="/login">{{ copy.open }}</a>
+        <DesktopDownload class="hero-downloads" />
       </div>
     </section>
   </div>
@@ -115,7 +102,7 @@ const copy = computed(() => messages[locale.value === 'en' ? 'en' : 'zh-CN']);
   display: inline-flex;
   gap: 8px;
   align-items: center;
-  font-size: 14.5px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: #f3f7fc;
@@ -155,32 +142,14 @@ nav {
   background: rgba(148, 184, 224, 0.08);
   border-color: rgba(148, 184, 224, 0.14);
 }
-.sign-in {
-  display: inline-flex;
-  align-items: center;
+.nav-login {
   color: #eef4fb;
+  font-size: 14px;
   text-decoration: none;
-  border: 1px solid rgba(164, 198, 236, 0.24);
-  background: rgba(14, 23, 38, 0.62);
-  backdrop-filter: blur(14px);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  padding: 6px 14px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  font-weight: 550;
-  transition:
-    border-color 0.18s ease,
-    background-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease;
+  padding: 7px 12px;
 }
-.sign-in:hover {
-  border-color: rgba(164, 206, 252, 0.45);
-  background: rgba(24, 39, 64, 0.78);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 8px 24px -10px rgba(56, 139, 253, 0.45);
-  transform: translateY(-1px);
+.nav-login:hover {
+  text-decoration: underline;
 }
 .hero {
   position: relative;
@@ -189,121 +158,49 @@ nav {
   display: grid;
   align-items: center;
   text-align: center;
-  padding: 0 32px 4vh;
+  padding: 36px 5% 8vh;
 }
 .hero-content {
   width: 100%;
-  max-width: 880px;
+  max-width: 660px;
   margin: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  animation: heroReveal 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-@keyframes heroReveal {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 18px;
-  padding: 4px 11px 4px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 188, 236, 0.2);
-  background: rgba(12, 22, 38, 0.62);
-  backdrop-filter: blur(12px);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 8px 24px -12px rgba(37, 99, 235, 0.35);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  color: #b8d3ee;
-}
-.badge-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #7dd3fc;
-  box-shadow:
-    0 0 0 2.5px rgba(125, 211, 252, 0.18),
-    0 0 8px rgba(125, 211, 252, 0.65);
+  min-width: 0;
 }
 h1 {
-  font-size: clamp(30px, 3.8vw, 48px);
+  font-size: clamp(34px, 4.5vw, 60px);
   font-weight: 660;
-  line-height: 1.15;
-  letter-spacing: -0.035em;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
   text-wrap: balance;
-  margin: 0 0 14px;
-  background: linear-gradient(180deg, #ffffff 12%, #dbeafe 68%, #9cc4ec 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 10px 28px rgba(4, 10, 22, 0.6));
+  margin: 0 0 18px;
+  color: #f3f8ff;
+  text-shadow: 0 2px 14px #06132c;
 }
 .hero-sub {
-  color: #97adc5;
-  font-size: clamp(13px, 1.05vw, 14.5px);
-  font-weight: 420;
+  color: #bdcfe4;
+  font-size: clamp(15px, 1.4vw, 17px);
   line-height: 1.7;
   margin: 0 auto 28px;
-  max-width: 460px;
+  text-wrap: balance;
 }
-.hero-actions {
-  position: relative;
-  z-index: 10;
-  display: flex;
-  justify-content: center;
-  width: 100%;
-}
-.hero-signals {
-  margin-top: 32px;
-  padding-top: 16px;
-  position: relative;
-  z-index: 1;
+.sign-in {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px 13px;
-  color: #8da4be;
-  font-size: 11.5px;
-  letter-spacing: 0.02em;
+  min-height: 46px;
+  padding: 0 26px;
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  text-decoration: none;
+  color: #07342e;
+  background: #68ebdb;
 }
-.hero-signals::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(260px, 60vw);
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(148, 184, 224, 0.2) 50%,
-    transparent 100%
-  );
+.sign-in:hover {
+  background: #92f6e7;
 }
-.signal-sep {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: rgba(148, 184, 224, 0.35);
-}
-@media (prefers-reduced-motion: reduce) {
-  .hero-content {
-    animation: none;
-  }
+.hero-downloads {
+  margin-top: clamp(36px, 7vh, 76px);
 }
 a:focus-visible,
 button:focus-visible {
@@ -312,69 +209,15 @@ button:focus-visible {
 }
 @media (max-width: 600px) {
   .landing-nav {
-    padding: 14px 16px;
-  }
-  .landing-nav::after {
-    left: 16px;
-    right: 16px;
+    padding: 14px 5%;
+    gap: 6px;
+    flex-wrap: wrap;
   }
   .landing-brand {
-    gap: 7px;
-    font-size: 14px;
-  }
-  nav {
-    gap: 8px;
-  }
-  .sign-in {
-    padding: 5px 12px;
-    font-size: 12px;
+    font-size: 15px;
   }
   .hero {
-    padding: 2vh 18px 7vh;
-  }
-  .hero-badge {
-    margin-bottom: 14px;
-    font-size: 10.5px;
-  }
-  .hero-sub {
-    font-size: 13px;
-    margin-bottom: 22px;
-  }
-  .hero-signals {
-    margin-top: 24px;
-    font-size: 11px;
-  }
-}
-@media (max-height: 580px) {
-  .landing-nav {
-    padding-block: 12px;
-  }
-  .hero {
-    padding-bottom: 16px;
-  }
-  .hero-badge {
-    margin-bottom: 12px;
-  }
-  h1 {
-    font-size: clamp(26px, 3.6vw, 34px);
-    margin-bottom: 10px;
-  }
-  .hero-sub {
-    margin-bottom: 18px;
-    font-size: 13px;
-  }
-  .hero-signals {
-    margin-top: 20px;
-    padding-top: 12px;
-  }
-}
-@media (max-height: 700px) {
-  .hero :deep(.release-panel) {
-    position: fixed;
-    top: auto;
-    bottom: 12px;
-    max-height: calc(100dvh - 100px);
-    overflow-y: auto;
+    padding-block: 24px 36px;
   }
 }
 </style>

@@ -138,6 +138,12 @@ describe('cloud agent portal', () => {
     expect(wrapper.text()).toContain('个人独享');
     expect(wrapper.text()).toContain('团队共享');
     expect(wrapper.findAll('[data-open-agent]')).toHaveLength(2);
+    expect(wrapper.get('.agent-list').classes()).not.toContain('solo');
+    expect(
+      wrapper
+        .findAll('.agent-item')
+        .map((row) => row.get('.agent-name').text()),
+    ).toEqual([item.name, second.name]);
     expect(wrapper.text()).not.toMatch(
       /管理界面|门户访问|开启多用户|关闭多用户/,
     );
@@ -174,6 +180,10 @@ describe('cloud agent portal', () => {
     expect(wrapper.text()).toContain('Lab');
     expect(wrapper.text()).not.toMatch(/管理界面|门户访问/);
     expect(wrapper.findAll('[data-open-agent]')).toHaveLength(1);
+    expect(wrapper.get('.agent-list').classes()).toContain('solo');
+    expect(wrapper.get('[data-open-agent]').attributes('aria-label')).toBe(
+      '进入工作台 Lab',
+    );
     expect(wrapper.get('[data-open-agent]').text()).toBe('进入工作台');
     const recovery = wrapper.get('.workspace-recovery');
     expect(recovery.get('summary').text()).toContain('重新连接中');
@@ -287,6 +297,8 @@ describe('cloud agent portal', () => {
     expect(wrapper.text()).toContain(name);
     const [first, other] = wrapper.findAll('[data-open-agent]');
     await first.trigger('click');
+    expect(first.attributes('aria-busy')).toBe('true');
+    expect(other.attributes('aria-busy')).toBe('false');
     await other.trigger('click');
     await flushPromises();
     expect(fetcher.mock.calls[2][0]).toBe(

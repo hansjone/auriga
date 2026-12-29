@@ -20,25 +20,26 @@ withDefaults(defineProps<{ variant?: 'hero' | 'compact' }>(), {
 
 <style scoped>
 .desktop-download {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
+  min-width: 0;
+  text-align: left;
+  border: 1px solid var(--portal-row-border);
+  border-radius: 14px;
+  background: var(--portal-row-bg);
+  color: var(--auriga-text);
 }
-.desktop-download.is-compact {
-  justify-content: flex-end;
+.desktop-download.is-hero {
+  --portal-row-border: #ffffff26;
+  --portal-row-bg: #0a192bd9;
+  --auriga-text: #f2f8ff;
+  --auriga-muted: #adc2d9;
+  --portal-link: #8ce4e0;
+  --auriga-field-hover: #91c4ff16;
+  --auriga-field-bg: #040e1d80;
+  --auriga-border: #ffffff26;
+  --auriga-border-strong: #ffffff40;
+  --auriga-focus: #8ce4e0;
 }
-@media (max-width: 760px) {
-  .desktop-download.is-compact {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-}
-@media (max-width: 640px) {
-  .desktop-download {
-    flex-direction: column;
-  }
+.platform-download + .platform-download {
+  border-top: 1px solid var(--portal-row-border);
 }
 </style>

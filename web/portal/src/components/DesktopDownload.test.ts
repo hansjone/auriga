@@ -380,3 +380,42 @@ it('Linux 两个渠道均未发布时支持单独重试，不改变 Windows 链�
   ).toHaveLength(1);
   wrapper.unmount();
 });
+
+it.each(['zh-CN', 'en'] as const)(
+  '工作台直接展示版本与大小，下载与校验操作独立 (%s)',
+  async (locale) => {
+    api.get.mockImplementation(async (url: string) => {
+      if (url.includes('linux-x64')) throw new Error('offline');
+      if (url.includes('stable'))
+        throw new ApiError({
+          status: 404,
+          title: 'Not found',
+          code: 'common.not_found',
+        });
+      return { ...manifest, channel: 'beta' };
+    });
+    const view = mount(DesktopDownload, {
+      props: { variant: 'compact' },
+      global: { plugins: [createAurigaI18n(locale)] },
+    });
+    await flushPromises();
+    const win = view.get('[data-platform="win-x64"]');
+    const summary = win.get('summary');
+    expect(win.get('details').attributes('open')).toBeUndefined();
+    expect(summary.text()).toContain('2.1.0');
+    expect(summary.text()).toContain('1.0 MiB');
+    expect(summary.text()).toContain(locale === 'en' ? 'Beta' : '公测版');
+    expect(win.get('a').attributes('aria-label')).toBe(
+      locale === 'en' ? 'Download Windows beta' : '下载 Windows 公测版',
+    );
+    expect(win.get('a').attributes('href')).toBe(
+      '/api/resource/v1/desktop/packages/4',
+    );
+    expect(win.find('details a').exists()).toBe(false);
+    expect(win.get('details code').text()).toBe(manifest.sha256);
+    const linux = view.get('[data-platform="linux-x64"]');
+    expect(linux.get('button').text()).toBe(locale === 'en' ? 'Retry' : '重试');
+    expect(linux.find('a').exists()).toBe(false);
+    view.unmount();
+  },
+);
