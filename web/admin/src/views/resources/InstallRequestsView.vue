@@ -51,6 +51,13 @@ const changed = computed(
 );
 const blocked = computed(() => invalidId.value || changed.value);
 const page = shallowRef<Awaited<ReturnType<typeof installApi.list>>>();
+const hasEndedPluginGrant = computed(() =>
+  page.value?.items.some(
+    (row) =>
+      row.kind === 'plugin' &&
+      (row.status === 'revoked' || row.status === 'expired'),
+  ),
+);
 const history = ref<string[]>([]);
 const loading = ref(false);
 const busy = ref(false);
@@ -142,6 +149,11 @@ function filter() {
   if (status.value === 'pending') delete query.status;
   else query.status = status.value || 'all';
   void router.replace({ query });
+}
+function showAllStatuses() {
+  if (busy.value || blocked.value) return;
+  status.value = '';
+  filter();
 }
 function begin(row: InstallRequest, action: InstallDecision['decision']) {
   if (
@@ -318,6 +330,9 @@ onBeforeUnmount(() => {
         @retry="filter"
       />
       <div v-else-if="page" class="resource-table-shell">
+        <p v-if="hasEndedPluginGrant" class="grant-hint">
+          {{ t('installPluginLocal') }}
+        </p>
         <table v-if="page.items.length" :aria-label="t('installRequests')">
           <thead>
             <tr>
@@ -427,7 +442,15 @@ onBeforeUnmount(() => {
             </tr>
           </tbody>
         </table>
-        <AdminAsyncState v-else state="empty" :message="t('installNone')" />
+        <div v-else class="empty-requests">
+          <AdminAsyncState state="empty" :message="t('installNone')" />
+          <ElButton
+            v-if="status && !history.length && !page.nextCursor"
+            :disabled="busy"
+            @click="showAllStatuses"
+            >{{ t('installShowAll') }}</ElButton
+          >
+        </div>
         <AdminPagination
           :show-page-size="false"
           :page="history.length + 1"
@@ -461,7 +484,13 @@ onBeforeUnmount(() => {
             {{ target.packageId }}
           </div>
           <div class="reason">{{ target.reason }}</div>
-          <p v-if="decision === 'revoke'">{{ t('installRevokeHint') }}</p>
+          <p v-if="decision === 'revoke'">
+            {{ t('installRevokeHint') }}
+            <span v-if="target.kind === 'plugin'">{{
+              t('installPluginLocal')
+            }}</span>
+          </p>
+          <p v-if="decision === 'approve'">{{ t('installGrantScope') }}</p>
           <p v-if="decision === 'reject'">{{ t('installRejectHint') }}</p>
           <label
             >{{ t('installDecideReason')
@@ -473,10 +502,20 @@ onBeforeUnmount(() => {
               :rows="3"
               :disabled="busy"
           /></label>
-          <label v-if="decision === 'approve'"
-            >{{ t('installExpiry')
-            }}<input v-model="expiry" type="datetime-local" :disabled="busy"
-          /></label>
+          <div v-if="decision === 'approve'">
+            <label>
+              {{ t('installExpiry') }}
+              <input
+                v-model="expiry"
+                type="datetime-local"
+                :disabled="busy"
+                :aria-describedby="expiry ? undefined : 'install-no-expiry'"
+              />
+            </label>
+            <small v-if="!expiry" id="install-no-expiry">{{
+              t('installNoExpiry')
+            }}</small>
+          </div>
           <p v-if="expiryInvalid || dialogError" class="org-error" role="alert">
             {{ expiryInvalid ? t('installFuture') : dialogError }}
           </p>
@@ -513,6 +552,25 @@ onBeforeUnmount(() => {
 .requests {
   font-size: var(--auriga-font-md);
   overflow-wrap: anywhere;
+}
+.empty-requests {
+  padding: 24px 16px;
+  text-align: center;
+}
+.empty-requests :deep(.admin-async-state--empty) {
+  margin: 0;
+  padding: 0;
+}
+.empty-requests .el-button {
+  margin-top: 12px;
+}
+.grant-hint {
+  margin: 0;
+  padding: 12px;
+  border-bottom: 1px solid var(--auriga-border);
+  color: var(--auriga-muted);
+  font-size: var(--auriga-font-sm);
+  line-height: 1.6;
 }
 .resource-phase-toolbar .el-input {
   width: min(24rem, 100%);

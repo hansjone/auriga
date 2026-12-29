@@ -222,6 +222,9 @@ it('filters and paginates requests, suppresses self review and only revokes appr
   expect(view.text()).toContain('OK');
   await button('撤销授权').trigger('click');
   await flushPromises();
+  expect(view.get('[role="dialog"]').text()).toContain(
+    '已安装的桌面插件不会自动停用或卸载',
+  );
   await view.get('textarea').setValue('  left  ');
   await view.get('[role="dialog"] form').trigger('submit');
   await flushPromises();
@@ -232,6 +235,111 @@ it('filters and paginates requests, suppresses self review and only revokes appr
     body: { decision: 'revoke', reason: 'left' },
   });
 });
+it('opens all statuses from an empty queue without losing the selected package or sending a decision', async () => {
+  const get = vi
+    .spyOn(apiClient, 'get')
+    .mockResolvedValueOnce({ items: [], total: 0 })
+    .mockResolvedValueOnce({
+      items: [{ ...request, status: 'revoked' }],
+      total: 1,
+    })
+    .mockResolvedValue({ items: [], total: 0 });
+  const write = vi.spyOn(apiClient, 'request');
+  const router = await open(false, 'zh-CN', '?packageId=' + packageA);
+  await button('查看全部状态').trigger('click');
+  await flushPromises();
+  expect(router.currentRoute.value.query).toEqual({
+    packageId: packageA,
+    status: 'all',
+  });
+  expect(get.mock.calls.at(-1)?.[0]).toBe(
+    base + '/install-requests?packageId=' + packageA + '&limit=20',
+  );
+  expect(view.text()).toContain('Sample · 1.8.2');
+  expect(view.text()).toContain('不会自动停用或卸载');
+  expect(button('撤销授权')).toBeUndefined();
+  await view.get('.resource-phase-toolbar input').setValue(packageB);
+  expect(view.text()).not.toContain('不会自动停用或卸载');
+  expect(button('查看全部状态')).toBeUndefined();
+  await view.get('.resource-phase-toolbar').trigger('submit');
+  await flushPromises();
+  expect(view.text()).toContain('没有符合条件的安装申请');
+  expect(button('查看全部状态')).toBeUndefined();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('keeps an empty next page distinct from an empty queue', async () => {
+  vi.spyOn(apiClient, 'get')
+    .mockResolvedValueOnce({ items: [request], nextCursor: 'more', total: 21 })
+    .mockResolvedValue({ items: [], total: 0 });
+  await open();
+  await view.get('[aria-label="下一页"]').trigger('click');
+  await flushPromises();
+  expect(button('查看全部状态')).toBeUndefined();
+  expect(
+    view.get('[aria-label="上一页"]').attributes('disabled'),
+  ).toBeUndefined();
+});
+
+it.each([
+  ['zh-CN', '批准', '权限未超出本次申请', '不会自动到期'],
+  ['en', 'Approve', 'no additional permissions', 'does not expire'],
+] as const)(
+  'clarifies approval scope and optional expiry in %s',
+  async (locale, action, scope, noExpiry) => {
+    vi.spyOn(apiClient, 'get').mockResolvedValue({
+      items: [request],
+      total: 1,
+    });
+    await open(false, locale);
+    await button(action).trigger('click');
+    await flushPromises();
+    const dialog = view.get('[role="dialog"]');
+    expect(dialog.text()).toContain(scope);
+    expect(dialog.text()).toContain(noExpiry);
+    const field = dialog.get('[type="datetime-local"]');
+    expect(field.attributes('aria-describedby')).toBe('install-no-expiry');
+    expect(field.element.closest('label')?.textContent).not.toContain(noExpiry);
+    await field.setValue('2099-01-01T10:00');
+    expect(field.attributes('aria-describedby')).toBeUndefined();
+    expect(dialog.text()).not.toContain(noExpiry);
+    expect(dialog.text()).toContain(scope);
+    await field.setValue('');
+    expect(dialog.text()).toContain(noExpiry);
+  },
+);
+
+it.each(['plugin', 'skill'])(
+  'distinguishes %s revocation from uninstalling a desktop plugin',
+  async (kind) => {
+    vi.spyOn(apiClient, 'get')
+      .mockResolvedValueOnce({ items: [], total: 0 })
+      .mockResolvedValueOnce({
+        items: [{ ...request, kind, status: 'approved' }],
+        total: 1,
+      })
+      .mockResolvedValueOnce({
+        items: [{ ...request, kind, status: 'expired' }],
+        total: 1,
+      });
+    await open(false, 'en');
+    await button('View all statuses').trigger('click');
+    await flushPromises();
+    const hint = 'does not automatically disable or uninstall';
+    expect(view.text()).not.toContain(hint);
+    await button('Revoke access').trigger('click');
+    await flushPromises();
+    const dialog = view.get('[role="dialog"]');
+    expect(dialog.text()).toContain('Other grants remain valid');
+    expect(dialog.text().includes(hint)).toBe(kind === 'plugin');
+    expect(dialog.text()).not.toContain('no additional permissions');
+    await button('Cancel').trigger('click');
+    await view.get('select').setValue('expired');
+    await flushPromises();
+    expect(view.text().includes(hint)).toBe(kind === 'plugin');
+  },
+);
+
 it('keeps the exact decision through step-up and rejects expired input or duplicate clicks', async () => {
   const verify = vi.fn().mockResolvedValue(undefined);
   unbind = bindStepUp(verify);
