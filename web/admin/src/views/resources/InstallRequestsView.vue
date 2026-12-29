@@ -59,6 +59,9 @@ const hasEndedPluginGrant = computed(() =>
   ),
 );
 const history = ref<string[]>([]);
+const hasOtherPages = computed(
+  () => history.value.length > 0 || !!page.value?.nextCursor,
+);
 const loading = ref(false);
 const busy = ref(false);
 const error = ref('');
@@ -443,9 +446,12 @@ onBeforeUnmount(() => {
           </tbody>
         </table>
         <div v-else class="empty-requests">
-          <AdminAsyncState state="empty" :message="t('installNone')" />
+          <AdminAsyncState
+            state="empty"
+            :message="t(hasOtherPages ? 'installPageEmpty' : 'installNone')"
+          />
           <ElButton
-            v-if="status && !history.length && !page.nextCursor"
+            v-if="status && !hasOtherPages"
             :disabled="busy"
             @click="showAllStatuses"
             >{{ t('installShowAll') }}</ElButton

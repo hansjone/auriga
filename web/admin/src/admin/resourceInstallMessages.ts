@@ -42,6 +42,7 @@ export const installMessages = {
     installAll: '全部状态',
     installShowAll: '查看全部状态',
     installNone: '没有符合条件的安装申请。',
+    installPageEmpty: '本页暂无安装申请，请翻页查看其他记录。',
     installReason: '申请理由',
     installDecision: '处理结果',
     installDecideReason: '处理理由',
@@ -110,6 +111,8 @@ export const installMessages = {
     installAll: 'All statuses',
     installShowAll: 'View all statuses',
     installNone: 'No installation requests match these filters.',
+    installPageEmpty:
+      'No installation requests on this page. Try another page.',
     installReason: 'Request reason',
     installDecision: 'Decision',
     installDecideReason: 'Reason for decision',
