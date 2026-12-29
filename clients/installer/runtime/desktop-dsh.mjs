@@ -285,6 +285,14 @@ if (mode === 'plugin') {
         console.warn('Auriga native model provider setup unavailable');
         // Keep new-key publication deferred and preserve the existing key.
       }
+      // Advisory only. The launcher selects retired directories under its
+      // own locks. A closed IPC pipe must never fail a successful startup.
+      try {
+        if (process.connected)
+          process.send?.({ aurigaDesktop: 'runtime-ready' }, () => {});
+      } catch {
+        // Shutting down.
+      }
     }
   } catch (error) {
     process.off('exit', cleanupOverlay);

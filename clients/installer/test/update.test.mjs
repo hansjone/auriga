@@ -1405,6 +1405,23 @@ for (const lockTarget of ['scratch', 'launcher']) {
           if (persistent) await exited;
           await applyPending(f.root, options);
           assert.equal(readState(f.root).current, f.next.id);
+          if (lockTarget === 'scratch') {
+            const cleanup = readFileSync(updateLogPath(f.root), 'utf8')
+              .trim()
+              .split('\n')
+              .map(JSON.parse)
+              .filter(
+                (entry) =>
+                  entry.stage === 'scratch-cleanup' && entry.phase === 'timing',
+              );
+            // A permanent lock spends just one retry budget. Retrying manually
+            // after release still applies the original verified download.
+            assert.equal(cleanup.length, persistent ? 2 : 1);
+            if (persistent) {
+              assert.equal(cleanup[0].retries, 10);
+              assert.equal(cleanup[1].retries, 0);
+            }
+          }
         } finally {
           releaseLock();
           await exited;
@@ -1645,6 +1662,45 @@ test('defer queue rename retries transient EPERM and keeps resume if publish sti
   );
   assert.equal(existsSync(join(f.root, '.desktop-resume')), false);
   assert.equal(updater.status().restartRequired, true);
+  const log = readFileSync(updateLogPath(f.root), 'utf8')
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  const published = log.find(
+    (row) => row.stage === 'queue' && row.phase === 'rename-complete',
+  );
+  assert.equal(published.operation, 'publish');
+  assert.equal(published.retries, 2);
+  assert.equal(published.lastCode, 'EPERM');
+  for (const stage of [
+    'download',
+    'verify-archive',
+    'extract',
+    'verify-package',
+    'check-release',
+    'queue',
+  ]) {
+    assert.ok(
+      log.some(
+        (x) =>
+          x.phase === 'timing' &&
+          x.operation === 'prepare' &&
+          x.stage === stage &&
+          x.elapsedMs >= 0,
+      ),
+      stage,
+    );
+  }
+  assert.ok(published.elapsedMs >= 0);
+  assert.ok(!JSON.stringify(published).includes(f.root));
+  assert.ok(
+    log.some(
+      (row) =>
+        row.stage === 'download' &&
+        row.phase === 'timing' &&
+        row.elapsedMs >= 0,
+    ),
+  );
 
   rmSync(join(f.root, 'desktop-pending'), { recursive: true, force: true });
   changeUpdateState(f.root, (state) => ({

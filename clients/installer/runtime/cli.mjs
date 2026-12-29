@@ -94,6 +94,8 @@ try {
       },
       ...(values.progress === true
         ? {
+            onTiming: (detail) =>
+              console.log(`@@timing ${JSON.stringify(detail)}`),
             // Machine-readable steps for the setup wizard (no paths or secrets).
             progress: (stage, fraction) =>
               console.log(`@@progress ${JSON.stringify({ stage, fraction })}`),
