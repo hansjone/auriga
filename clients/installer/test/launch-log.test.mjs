@@ -1341,6 +1341,14 @@ test('a clean DSH exit followed by failed cleanup does not approve an update and
     ),
     { reason: 'guardian_writers_alive' },
   );
+  for (const message of [
+    'managed process identity unavailable',
+    'incomplete Windows process inventory',
+  ]) {
+    assert.deepEqual(classifyLaunchError(new Error(message), 'dsh_cleanup'), {
+      reason: 'guardian_process_probe_failed',
+    });
+  }
   assert.deepEqual(
     classifyLaunchError(new Error('private-path-and-token'), 'dsh_cleanup'),
     { reason: 'dsh_supervision_failed' },
