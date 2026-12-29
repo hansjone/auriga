@@ -1285,6 +1285,76 @@ test('launch error classification only returns known constants and never reads c
   assert.equal(read, false);
 });
 
+test('a clean DSH exit followed by failed cleanup does not approve an update and records the failure separately', async (t) => {
+  const { log, file } = fixture(t);
+  let stopping = false;
+  const child = Object.assign(new EventEmitter(), {
+    pid: 1234,
+    connected: true,
+    send() {
+      child.emit('exit', 0, null);
+    },
+  });
+  await assert.rejects(
+    superviseDsh({
+      start: () => child,
+      tree: {
+        attach() {},
+        refresh() {},
+        async stopTree() {
+          throw new Error('owned processes remain alive');
+        },
+      },
+      session: { child() {} },
+      stopRequested: () => stopping,
+      updatePending: () => true,
+      poll: async () => {
+        stopping = true;
+      },
+      log,
+    }),
+    /owned processes remain alive/,
+  );
+  const { stages } = readRecentLaunch(file);
+  assert.ok(
+    stages.some(
+      (r) =>
+        r.stage === 'dsh_exit' &&
+        r.phase === 'exit' &&
+        r.exit_code === 0 &&
+        r.reason === 'stop_requested',
+    ),
+  );
+  assert.ok(
+    stages.some(
+      (r) =>
+        r.stage === 'dsh_cleanup' &&
+        r.phase === 'fail' &&
+        r.reason === 'guardian_writers_alive' &&
+        r.duration_ms >= 0,
+    ),
+  );
+  assert.deepEqual(
+    classifyLaunchError(
+      new Error('owned process tree stop failed'),
+      'dsh_supervise',
+    ),
+    { reason: 'guardian_writers_alive' },
+  );
+  for (const message of [
+    'managed process identity unavailable',
+    'incomplete Windows process inventory',
+  ]) {
+    assert.deepEqual(classifyLaunchError(new Error(message), 'dsh_cleanup'), {
+      reason: 'guardian_process_probe_failed',
+    });
+  }
+  assert.deepEqual(
+    classifyLaunchError(new Error('private-path-and-token'), 'dsh_cleanup'),
+    { reason: 'dsh_supervision_failed' },
+  );
+});
+
 test('supervision records a planned isolation restart and an unexpected signal distinctly', async (t) => {
   const { log, file } = fixture(t);
   let child;

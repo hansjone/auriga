@@ -26,6 +26,7 @@ import {
 } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { clearTimeout, setTimeout } from 'node:timers';
 import { promisify } from 'node:util';
 
@@ -217,11 +218,20 @@ function writePrivateFileAtomic(
   mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 });
   const temp = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
   // Create empty temp file and tighten Windows ACL before writing secrets to avoid TOCTOU exposure.
-  writeFileSync(temp, '', { mode: 0o600 });
-  const secured = secureFile?.(temp);
-  writeFileSync(temp, content, { mode: 0o600 });
-  renameSync(temp, targetPath);
-  return secured;
+  writeFileSync(temp, '', { mode: 0o600, flag: 'wx' });
+  try {
+    const secured = secureFile?.(temp);
+    writeFileSync(temp, content, { mode: 0o600 });
+    renameSync(temp, targetPath);
+    return secured;
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {
+      /* Preserve the original failure. */
+    }
+    throw error;
+  }
 }
 
 /**
@@ -605,19 +615,69 @@ function splitHbaComment(line) {
  * Detect whether an existing pgdata directory still uses legacy `trust` auth in pg_hba.conf,
  * including rules that carry trailing inline `#` comments.
  */
-export function hasLegacyTrustAuth(dataDir) {
-  const hbaPath = path.join(dataDir, 'pg_hba.conf');
-  if (!existsSync(hbaPath)) return false;
+function usesTrust(content) {
+  return content.split(/\r?\n/).some((line) => {
+    const { code } = splitHbaComment(line);
+    return /\btrust$/.test(code.trim());
+  });
+}
+
+function readAuthRules(dataDir, optional = false) {
   try {
-    const content = readFileSync(hbaPath, 'utf8');
-    return content.split(/\r?\n/).some((line) => {
-      const { code } = splitHbaComment(line);
-      const trimmed = code.trim();
-      return Boolean(trimmed && /\btrust$/.test(trimmed));
-    });
-  } catch {
-    return false;
+    return readFileSync(path.join(dataDir, 'pg_hba.conf'), 'utf8');
+  } catch (error) {
+    if (optional && error.code === 'ENOENT') return '';
+    throw migrationDiagnostic(error, 'read-hba');
   }
+}
+
+export function hasLegacyTrustAuth(dataDir) {
+  return usesTrust(readAuthRules(dataDir, true));
+}
+
+// Keep the migration diagnostic useful without echoing SQL, local paths,
+// server text or the generated password. Only known codes are loggable.
+function migrationDiagnostic(error, stage) {
+  const code = [
+    'ECONNRESET',
+    'ECONNREFUSED',
+    'EPIPE',
+    'ETIMEDOUT',
+    'EACCES',
+    'EPERM',
+    'ENOENT',
+    'EBUSY',
+    'ENOSPC',
+  ].includes(error?.code)
+    ? error.code
+    : ['28P01', '28000', '42501', '57P03'].includes(error?.pgCode)
+      ? error.pgCode
+      : 'failed';
+  return Object.assign(new Error(`stage=${stage} code=${code}`), {
+    migrationStage: stage,
+    migrationCode: code,
+  });
+}
+
+async function stopAfterMigrationFailure(
+  runtime,
+  dataDir,
+  options,
+  prefix,
+  error,
+) {
+  const stopped = await stopPostgresRuntime(runtime, dataDir, options);
+  const result = stopped ? '已停止实例' : '未能确认实例停止';
+  const diagnostic = error?.migrationStage
+    ? error
+    : migrationDiagnostic(error, 'write-state');
+  return Object.assign(
+    new Error(`${prefix}，${result}（${diagnostic.message}）`),
+    {
+      migrationStage: diagnostic.migrationStage,
+      migrationCode: diagnostic.migrationCode,
+    },
+  );
 }
 
 /**
@@ -635,71 +695,105 @@ export async function hardenLegacyTrustAuth(
     exec = execFileAsync,
     reloadRetries = 20,
     reloadIntervalMs = 100,
+    platform = process.platform,
+    logger,
   } = {},
 ) {
-  if (!password || !hasLegacyTrustAuth(dataDir)) return false;
-  const escaped = password.replace(/'/g, "''");
-  await runPsql(runtime, {
-    host: info.host,
-    port: info.port,
-    user: info.user,
-    password: '',
-    database: DEFAULT_POSTGRES_USER,
-    sql: `ALTER USER "${DEFAULT_POSTGRES_USER}" WITH PASSWORD '${escaped}';`,
-    env,
-    exec,
-  });
-  const hbaPath = path.join(dataDir, 'pg_hba.conf');
-  const original = readFileSync(hbaPath, 'utf8');
-  const hardened = original
-    .split(/\r?\n/)
-    .map((line) => {
-      const { code, comment } = splitHbaComment(line);
-      if (!code.trim()) return line;
-      return code.replace(/\btrust(\s*)$/, 'scram-sha-256$1') + comment;
-    })
-    .join('\n');
-  const temp = `${hbaPath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temp, hardened, { mode: 0o600 });
-  renameSync(temp, hbaPath);
-  await runPsql(runtime, {
-    host: info.host,
-    port: info.port,
-    user: info.user,
-    password: '',
-    database: DEFAULT_POSTGRES_USER,
-    sql: 'SELECT pg_reload_conf();',
-    env,
-    exec,
-  });
-  // `pg_reload_conf()` signals postmaster asynchronously; poll until the reloaded
-  // server actually enforces SCRAM-SHA-256 and accepts the new password.
-  const maxAttempts = Math.max(1, reloadRetries);
-  let lastError = null;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
+  if (!password) return false;
+  // A running embedded instance must have readable rules. Distinguish a
+  // verified non-legacy configuration from an unavailable one.
+  const original = readAuthRules(dataDir);
+  if (!usesTrust(original)) return false;
+  let stage = 'set-password';
+  const started = performance.now();
+  let verified = false;
+  try {
+    const escaped = password.replace(/'/g, "''");
+    await runPsql(runtime, {
+      host: info.host,
+      port: info.port,
+      user: info.user,
+      password: '',
+      database: DEFAULT_POSTGRES_USER,
+      sql: `ALTER USER "${DEFAULT_POSTGRES_USER}" WITH PASSWORD '${escaped}';`,
+      env,
+      exec,
+    });
+    stage = 'read-hba';
+    if (readAuthRules(dataDir) !== original)
+      throw new Error('authentication configuration changed during migration');
+    stage = 'write-hba';
+    const hbaPath = path.join(dataDir, 'pg_hba.conf');
+    const hardened = original
+      .split(/\r?\n/)
+      .map((line) => {
+        const { code, comment } = splitHbaComment(line);
+        if (!code.trim()) return line;
+        return code.replace(/\btrust(\s*)$/, 'scram-sha-256$1') + comment;
+      })
+      .join('\n');
+    const temp = `${hbaPath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(temp, hardened, { mode: 0o600 });
+    renameSync(temp, hbaPath);
+    // PostgreSQL on Windows applies pg_hba.conf to the very next connection.
+    // An extra unauthenticated reload connection would now fail before the
+    // first SCRAM check. Unix needs the reload under the previous policy.
+    // https://www.postgresql.org/docs/17/auth-pg-hba-conf.html
+    if (platform !== 'win32') {
+      stage = 'reload';
       await runPsql(runtime, {
         host: info.host,
         port: info.port,
         user: info.user,
-        password,
-        requireScram: true,
+        password: '',
         database: DEFAULT_POSTGRES_USER,
-        sql: 'SELECT 1;',
+        sql: 'SELECT pg_reload_conf();',
         env,
         exec,
       });
-      return true;
-    } catch (error) {
-      lastError = error;
-      if (attempt + 1 < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, reloadIntervalMs));
+    }
+    stage = 'verify-scram';
+    // `pg_reload_conf()` signals postmaster asynchronously; poll until the reloaded
+    // server actually enforces SCRAM-SHA-256 and accepts the new password.
+    const maxAttempts = Math.max(1, reloadRetries);
+    let lastError = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        await runPsql(runtime, {
+          host: info.host,
+          port: info.port,
+          user: info.user,
+          password,
+          requireScram: true,
+          database: DEFAULT_POSTGRES_USER,
+          sql: 'SELECT 1;',
+          env,
+          exec,
+        });
+        verified = true;
+        return true;
+      } catch (error) {
+        lastError = error;
+        if (attempt + 1 < maxAttempts) {
+          await new Promise((resolve) => setTimeout(resolve, reloadIntervalMs));
+        }
       }
     }
+    throw (
+      lastError ?? new Error('SCRAM-SHA-256 verification failed after reload')
+    );
+  } catch (error) {
+    throw migrationDiagnostic(error, stage);
+  } finally {
+    try {
+      // stdout carries launcher events and CLI JSON.
+      const line = `[auriga-pg] auth-migration stage=${stage} verified=${verified} elapsed_ms=${Math.round(performance.now() - started)}`;
+      if (logger === console) console.error(line);
+      else logger?.info?.(line);
+    } catch {
+      // Observability must not change startup or cleanup.
+    }
   }
-  throw (
-    lastError ?? new Error('SCRAM-SHA-256 verification failed after reload')
-  );
 }
 
 function xorBuffers(a, b) {
@@ -899,7 +993,9 @@ export function pgQueryWithMeta({
     };
 
     socket.once('connect', sendStartup);
-    socket.once('error', (err) => done(err));
+    // On Windows the server can send ErrorResponse just before a TCP reset.
+    // Prefer its original SQLSTATE when it has already been received.
+    socket.once('error', (err) => done(queryError ?? err));
     socket.once('end', () => {
       if (!settled) {
         done(
@@ -1365,23 +1461,25 @@ export async function startPostgresRuntime({
       schemaVersion: 2,
       password: existingState.password || password,
     };
-    const needsHardening =
-      hasLegacyTrustAuth(dataDir) || !existingState.password;
-    if (needsHardening) {
-      try {
-        if (hasLegacyTrustAuth(dataDir)) {
-          await hardenLegacyTrustAuth(runtime, reusedInfo, dataDir, password, {
-            env,
-            exec,
-          });
-        }
-        if (dataHome) writePostgresState(dataHome, reusedInfo, { secureFile });
-      } catch (error) {
-        await stopPostgresRuntime(runtime, dataDir, { dataHome, env, exec });
-        throw new Error(
-          `升级运行中旧版免密实例为 scram-sha-256 失败，已停止实例: ${error.message}`,
-        );
-      }
+    try {
+      const migrated = await hardenLegacyTrustAuth(
+        runtime,
+        reusedInfo,
+        dataDir,
+        password,
+        { env, exec, logger },
+      );
+      if (migrated) reusedInfo.password = password;
+      if (dataHome && (migrated || !existingState.password))
+        writePostgresState(dataHome, reusedInfo, { secureFile });
+    } catch (error) {
+      throw await stopAfterMigrationFailure(
+        runtime,
+        dataDir,
+        { dataHome, env, exec },
+        '升级运行中旧版免密实例为 scram-sha-256 失败',
+        error,
+      );
     }
     try {
       await ensureUserDatabase(runtime, reusedInfo, initialUserId, {
@@ -1501,21 +1599,26 @@ export async function startPostgresRuntime({
     startedAt: new Date().toISOString(),
   };
 
-  if (hasLegacyTrustAuth(dataDir)) {
-    try {
-      await hardenLegacyTrustAuth(runtime, info, dataDir, password, {
-        env,
-        exec,
-      });
-    } catch (error) {
-      await stopPostgresRuntime(runtime, dataDir, { dataHome, env, exec });
-      throw new Error(
-        `升级旧版免密认证为 scram-sha-256 失败，已停止暴露无密码实例: ${error.message}`,
-      );
-    }
+  try {
+    await hardenLegacyTrustAuth(runtime, info, dataDir, password, {
+      env,
+      exec,
+      logger,
+    });
+    // Return ownership only after durable state exists. A blocked rename
+    // must not leave a running database with no state file or owner handle.
+    if (dataHome) writePostgresState(dataHome, info, { secureFile });
+  } catch (error) {
+    throw await stopAfterMigrationFailure(
+      runtime,
+      dataDir,
+      { dataHome, env, exec },
+      error?.migrationStage
+        ? '升级旧版免密认证为 scram-sha-256 失败'
+        : '写入内置数据库运行状态失败',
+      error,
+    );
   }
-
-  if (dataHome) writePostgresState(dataHome, info, { secureFile });
 
   try {
     await ensureUserDatabase(runtime, info, initialUserId, { env, exec });

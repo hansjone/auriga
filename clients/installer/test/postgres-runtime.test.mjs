@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -21,15 +22,21 @@ import {
   buildLightweightPostgresConfig,
   buildRedactedPostgresUrl,
   clearStalePostmasterPid,
+  ensurePostgresInitialized,
   ensureUserDatabase,
+  isWindowsElevated,
+  postgresDataDir,
+  stopPostgresRuntime,
   ensureWindowsElevatedDataDirAccess,
   findAvailablePort,
   hasLegacyTrustAuth,
+  hardenLegacyTrustAuth,
   pgQueryWithMeta,
   pgSimpleQuery,
   pluginSchemaName,
   postgresEnvForUser,
   postgresPasswordPath,
+  postgresStatePath,
   readPostgresState,
   resolvePostgresRuntime,
   restrictWindowsFileToCurrentUser,
@@ -151,6 +158,10 @@ test('startPostgresRuntime manages initdb, user DB, pgvector, plugin schema, and
         const dataDir = args[dIdx + 1];
         mkdirSync(dataDir, { recursive: true });
         writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+        writeFileSync(
+          path.join(dataDir, 'pg_hba.conf'),
+          'host all all 127.0.0.1/32 scram-sha-256\n',
+        );
         return { stdout: '', stderr: '' };
       }
       if (base === 'pg_ctl') {
@@ -359,6 +370,116 @@ test('real bundled PostgreSQL starts cleanly even under elevated Windows runner'
   } finally {
     if (handle) await handle.stop();
     rmSync(dataHome, { recursive: true, force: true });
+  }
+});
+
+test('real Windows bundled PostgreSQL accepts the first SCRAM connection after an in-place upgrade and a restart', async (t) => {
+  const pgRuntime = process.env.AURIGA_TEST_PG_RUNTIME;
+  if (process.platform !== 'win32' || !pgRuntime) {
+    t.skip('Windows with AURIGA_TEST_PG_RUNTIME required');
+    return;
+  }
+  const dataHome = mkdtempSync(path.join(tmpdir(), 'auriga-pg-legacy-ci-'));
+  const dataDir = postgresDataDir(dataHome);
+  const env = { ...process.env, AURIGA_PG_RUNTIME: pgRuntime };
+  const runtime = resolvePostgresRuntime(null, { env });
+  assert.ok(runtime);
+  let handle;
+  const options = {
+    dataHome,
+    env,
+    runtime,
+    initialUserId: 'ci-migrate',
+    preferredPort: 32000 + Math.floor(Math.random() * 10000),
+  };
+  const query = (sql) =>
+    pgSimpleQuery({
+      host: handle.info.host,
+      port: handle.info.port,
+      user: handle.info.user,
+      database: 'u_cimigrate',
+      password: handle.info.password,
+      requireScram: true,
+      sql,
+    });
+  try {
+    if (isWindowsElevated()) ensureWindowsElevatedDataDirAccess(dataDir);
+    // Construct only a fresh legacy fixture. Production always sets a password.
+    await ensurePostgresInitialized(runtime, dataDir, { env });
+    assert.ok(hasLegacyTrustAuth(dataDir));
+    const control = path.join(dataDir, 'global', 'pg_control');
+    const systemId = () => readFileSync(control).subarray(0, 8).toString('hex');
+    const previousId = systemId();
+    handle = await startPostgresRuntime(options);
+    assert.ok(handle?.owned);
+    assert.equal(hasLegacyTrustAuth(dataDir), false);
+    assert.equal(systemId(), previousId);
+    await query('CREATE TABLE preserved (id INTEGER);');
+    await query('INSERT INTO preserved VALUES (29);');
+    assert.equal(await handle.stop(), true);
+    handle = await startPostgresRuntime(options);
+    assert.equal(systemId(), previousId);
+    assert.deepEqual(await query('SELECT id FROM preserved;'), [['29']]);
+  } finally {
+    if (handle) await handle.stop();
+    const pidFile = path.join(dataDir, 'postmaster.pid');
+    if (existsSync(pidFile))
+      await stopPostgresRuntime(runtime, dataDir, { dataHome, env });
+    assert.equal(existsSync(pidFile), false);
+    rmSync(dataHome, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('legacy auth migration reports an unconfirmed stop without echoing SQL or credentials', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-stop-unconfirmed-'));
+  const dataHome = path.join(dir, 'home'),
+    dataDir = postgresDataDir(dataHome);
+  makeFakePgRoot(dir, { withPgvector: false });
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+  writeFileSync(
+    path.join(dataDir, 'pg_hba.conf'),
+    'host all all 127.0.0.1/32 trust\n',
+  );
+  let stops = 0;
+  const exec = async (cmd, args) => {
+    const base = path.basename(cmd).replace(/\.exe$/i, '');
+    if (base === 'pg_ctl' && args.includes('start'))
+      writeFileSync(path.join(dataDir, 'postmaster.pid'), process.pid + '\n');
+    if (base === 'pg_ctl' && args.includes('stop')) {
+      stops++;
+      throw new Error('failure to stop');
+    }
+    if (base === 'psql')
+      throw Object.assign(new Error('private detail ' + args.at(-1)), {
+        code: 'ECONNRESET',
+      });
+    return { stdout: '', stderr: '' };
+  };
+  try {
+    await assert.rejects(
+      startPostgresRuntime({
+        installDir: dir,
+        dataHome,
+        env: {},
+        exec,
+        checkElevated: () => false,
+      }),
+      (error) => {
+        assert.match(error.message, /未能确认.*停止/);
+        assert.doesNotMatch(
+          error.message,
+          /已停止实例|private detail|ALTER USER|PASSWORD/,
+        );
+        assert.equal(error.migrationStage, 'set-password');
+        assert.equal(error.migrationCode, 'ECONNRESET');
+        return true;
+      },
+    );
+    assert.equal(stops, 1);
+    assert.equal(readPostgresState(dataHome), null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -580,6 +701,140 @@ test('pgQueryWithMeta completes SCRAM-SHA-256 handshake and parses RowDescriptio
   }
 });
 
+for (const platform of ['win32', 'linux']) {
+  test(`legacy auth on ${platform} demands a separate password verification and never restores trust after failure`, async (t) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-check-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const hba = path.join(dir, 'pg_hba.conf');
+    writeFileSync(hba, 'host all all 127.0.0.1/32 trust\n');
+    const sqlCalls = [],
+      logs = [];
+    const exec = async (_cmd, args, options) => {
+      const sql = args[args.indexOf('-c') + 1];
+      if (sql.startsWith('ALTER USER')) sqlCalls.push('set');
+      else if (sql.includes('pg_reload_conf')) sqlCalls.push('reload');
+      else if (sql === 'SELECT 1;') {
+        assert.equal(options.env.PGPASSWORD, 'fixture');
+        sqlCalls.push('verify');
+        throw Object.assign(new Error('never print fixture'), {
+          pgCode: '28P01',
+        });
+      }
+      return { stdout: '', stderr: '' };
+    };
+    await assert.rejects(
+      hardenLegacyTrustAuth(
+        { root: dir, psql: 'psql', binDir: dir },
+        { host: '127.0.0.1', port: 65432, user: 'postgres' },
+        dir,
+        'fixture',
+        {
+          platform,
+          env: {},
+          exec,
+          reloadRetries: 1,
+          logger: { info: (line) => logs.push(line) },
+        },
+      ),
+      { migrationStage: 'verify-scram', migrationCode: '28P01' },
+    );
+    assert.deepEqual(
+      sqlCalls,
+      platform === 'win32' ? ['set', 'verify'] : ['set', 'reload', 'verify'],
+    );
+    assert.equal(hasLegacyTrustAuth(dir), false);
+    assert.match(
+      logs.join(''),
+      /stage=verify-scram verified=false elapsed_ms=\d+/,
+    );
+    assert.doesNotMatch(logs.join(''), /fixture|ALTER USER/);
+  });
+}
+
+for (const fault of ['write-state', 'hba-unreadable', 'hba-changed']) {
+  test(`cold legacy migration stops safely on ${fault} and keeps the original data`, async (t) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-handoff-'));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const dataHome = path.join(dir, 'home'),
+      dataDir = postgresDataDir(dataHome);
+    const state = postgresStatePath(dataHome),
+      hba = path.join(dataDir, 'pg_hba.conf');
+    makeFakePgRoot(dir, { withPgvector: false });
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+    writeFileSync(path.join(dataDir, 'data.sample'), 'preserve');
+    if (fault === 'hba-unreadable') mkdirSync(hba);
+    else writeFileSync(hba, 'host all all 127.0.0.1/32 trust\n');
+    let stops = 0,
+      checks = 0;
+    const exec = async (cmd, args) => {
+      const base = path.basename(cmd).replace(/\.exe$/i, '');
+      if (base === 'pg_ctl' && args.includes('start'))
+        writeFileSync(path.join(dataDir, 'postmaster.pid'), process.pid + '\n');
+      if (base === 'pg_ctl' && args.includes('stop')) {
+        stops++;
+        rmSync(path.join(dataDir, 'postmaster.pid'));
+      }
+      if (base === 'psql') {
+        const sql = args[args.indexOf('-c') + 1];
+        if (fault === 'hba-changed' && sql.startsWith('ALTER USER'))
+          writeFileSync(hba, '# other config\n');
+        if (sql === 'SELECT 1;') {
+          checks++;
+          if (fault === 'write-state') mkdirSync(state);
+        }
+        if (sql.includes('pg_database')) return { stdout: '1\n', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+    const start = () =>
+      startPostgresRuntime({
+        installDir: dir,
+        dataHome,
+        env: {},
+        exec,
+        checkElevated: () => false,
+      });
+    await assert.rejects(start(), (error) => {
+      assert.equal(
+        error.migrationStage,
+        fault === 'write-state' ? 'write-state' : 'read-hba',
+      );
+      assert.match(error.message, /已停止实例/);
+      assert.doesNotMatch(
+        error.message,
+        /pg\.json|pg_hba|PASSWORD|[0-9a-f]{64}/,
+      );
+      return true;
+    });
+    assert.equal(stops, 1);
+    assert.equal(checks, fault === 'write-state' ? 1 : 0);
+    assert.equal(
+      readFileSync(path.join(dataDir, 'data.sample'), 'utf8'),
+      'preserve',
+    );
+    assert.equal(readPostgresState(dataHome), null);
+    if (fault === 'write-state') {
+      assert.equal(hasLegacyTrustAuth(dataDir), false);
+      assert.ok(
+        !readdirSync(path.dirname(state)).some(
+          (file) => file.startsWith('pg.json.') && file.endsWith('.tmp'),
+        ),
+      );
+      const secret = readFileSync(
+        postgresPasswordPath(dataHome),
+        'utf8',
+      ).trim();
+      rmSync(state, { recursive: true });
+      const handle = await start();
+      assert.ok(handle);
+      assert.equal(readPostgresState(dataHome).password, secret);
+      await handle.stop();
+      assert.equal(stops, 2);
+    }
+  });
+}
+
 test('startPostgresRuntime migrates legacy trust pg_hba.conf to scram-sha-256 in place', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'auriga-pg-migrate-'));
   const dataHome = path.join(dir, 'home');
@@ -619,7 +874,11 @@ test('startPostgresRuntime migrates legacy trust pg_hba.conf to scram-sha-256 in
     assert.ok(
       sqlCalls.some((s) => s.startsWith('ALTER USER "postgres" WITH PASSWORD')),
     );
-    assert.ok(sqlCalls.includes('SELECT pg_reload_conf();'));
+    assert.equal(
+      sqlCalls.includes('SELECT pg_reload_conf();'),
+      process.platform !== 'win32',
+    );
+    assert.equal(sqlCalls.filter((s) => s === 'SELECT 1;').length, 1);
     assert.ok(sqlCalls.includes('SELECT 1;'));
     await handle.stop();
   } finally {
@@ -991,6 +1250,10 @@ test('stop waits for in-flight healing and prevents orphan postgres instances', 
     if (base === 'initdb') {
       mkdirSync(dataDir, { recursive: true });
       writeFileSync(path.join(dataDir, 'PG_VERSION'), '17\n');
+      writeFileSync(
+        path.join(dataDir, 'pg_hba.conf'),
+        'host all all 127.0.0.1/32 scram-sha-256\n',
+      );
       return { stdout: '', stderr: '' };
     }
     if (base === 'pg_ctl' && args.includes('start')) {

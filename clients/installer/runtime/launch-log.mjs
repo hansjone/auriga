@@ -46,6 +46,7 @@ const stages = new Set([
   'guardian_prepare',
   'shell_auth_start',
   'dsh_supervise',
+  'dsh_cleanup',
   'dsh_spawn',
   'dsh_exit',
   'launch_complete',
@@ -123,6 +124,10 @@ const knownMessages = new Map([
   ['unowned shared view; startup blocked', 'guardian_isolation_failed'],
   ['writers remain alive', 'guardian_writers_alive'],
   ['DSH tree still running', 'guardian_writers_alive'],
+  ['owned processes remain alive', 'guardian_writers_alive'],
+  ['owned process tree stop failed', 'guardian_writers_alive'],
+  ['managed process identity unavailable', 'guardian_process_probe_failed'],
+  ['incomplete Windows process inventory', 'guardian_process_probe_failed'],
   [
     'unknown stale lock owner; refusing recovery',
     'guardian_lock_owner_unknown',
@@ -140,6 +145,7 @@ const stageFailures = new Map([
   ['shell_auth_start', 'broker_start_failed'],
   ['dsh_spawn', 'dsh_spawn_failed'],
   ['dsh_supervise', 'dsh_supervision_failed'],
+  ['dsh_cleanup', 'dsh_supervision_failed'],
 ]);
 const failureReasons = new Set([
   ...codeReasons.values(),
