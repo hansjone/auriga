@@ -3606,8 +3606,15 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                       identityChanged,
                       useLocalStatus,
                       useDesktopUpdate,
-                      requestDesktopRestart: (current) =>
-                        desktopAction('restart', current),
+                      requestDesktopRestart: async (current) => {
+                        const accepted = await desktopAction(
+                          'restart',
+                          current,
+                        );
+                        if (desktopSnapshot?.accessDenied)
+                          throw new Error(desktopSnapshot.accessDenied);
+                        return accepted;
+                      },
                       beginShellSignOut,
                       navigate: (url) => window.location.assign(url),
                     }),
@@ -3679,7 +3686,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         const setDesktopSnapshot = (value) => {
           // The launcher observes this local-only updater even when Main has
           // never mounted. Warm native reads once, never the cloud catalogue.
-          const firstDesktop = !desktopSnapshot && value;
+          const firstDesktop =
+            (!desktopSnapshot || desktopSnapshot.accessDenied) &&
+            value &&
+            !value.accessDenied;
           desktopSnapshot = value;
           if (firstDesktop && !value.required) void readNativeInventory();
           for (const listener of desktopListeners) listener(value);
@@ -3701,10 +3711,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                 }
               : {}),
           });
+          // Both controls must drop stale actions after a definite denial.
+          // Only an authenticated status read may enable them again.
+          if ([401, 403].includes(response.status))
+            return {
+              accessDenied: response.status === 401 ? 'auth' : 'forbidden',
+            };
           if (action === 'restart') return response.status === 202;
-          // A denied session cannot confirm progress. Drop stale local
-          // controls and let the normal account surface show the denial.
-          if (!action && [401, 403].includes(response.status)) return null;
           if (!response.ok) throw failure();
           const result = await response.json();
           if (action) return result;
@@ -3737,6 +3750,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
         const desktopAction = async (action, current) => {
           if (
             desktopActionPending ||
+            desktopSnapshot?.accessDenied ||
             desktopSnapshot?.restartStatus ||
             disposed
           )
@@ -3760,6 +3774,10 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           try {
             const value = await readDesktopUpdate(action, controller.signal);
             if (disposed) return false;
+            if (value?.accessDenied) {
+              setDesktopSnapshot(value);
+              return false;
+            }
             if (restart) {
               if (value) watchRestart(true);
               else
@@ -3802,18 +3820,17 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
             desktopListeners.add(setDesktop);
             setDesktop(desktopSnapshot);
             if (!desktopPolling) {
-              const controller = new AbortController();
-              let updating = false;
+              let lastRequest;
+              let stopped = false,
+                updating = false;
               const refresh = async () => {
-                if (updating || desktopActionPending || disposed) return;
+                if (stopped || updating || desktopActionPending || disposed)
+                  return;
                 const previous = desktopSnapshot;
                 updating = true;
                 const request = new AbortController();
-                const abort = () => request.abort();
-                const timeout = later(abort, 10000);
-                controller.signal.addEventListener('abort', abort, {
-                  once: true,
-                });
+                lastRequest = request;
+                const timeout = later(() => request.abort(), 10000);
                 try {
                   const value = await readDesktopUpdate(
                     undefined,
@@ -3830,9 +3847,14 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                         (previous.runningVersion
                           ? value.runningVersion !== previous.runningVersion
                           : value.runningVersion === previous.pendingVersion);
+                      const relaunched =
+                        previous.desktopRunId &&
+                        value?.desktopRunId &&
+                        previous.desktopRunId !== value.desktopRunId;
                       const failed =
                         value?.error &&
-                        (!previous.error ||
+                        (relaunched ||
+                          !previous.error ||
                           value.error !== previous.error ||
                           value.applyFailures > previous.applyFailures);
                       const idle =
@@ -3842,11 +3864,13 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                         !['installing', 'verifying'].includes(value?.phase);
                       const settled =
                         idle &&
-                        (previous.restartStatus === 'delayed' ||
+                        (relaunched ||
+                          previous.restartStatus === 'delayed' ||
                           (!previous.pendingVersion &&
                             value?.restartRequired === false));
                       if (
                         value !== null &&
+                        !value?.accessDenied &&
                         !failed &&
                         !value?.confirmationRequired &&
                         !changed &&
@@ -3861,7 +3885,6 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                   // Keep the last display on transient failures.
                 } finally {
                   clearTimer(timeout);
-                  controller.signal.removeEventListener('abort', abort);
                   updating = false;
                 }
               };
@@ -3876,7 +3899,7 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
                     ? 1000
                     : 15000;
               const schedule = () => {
-                if (controller.signal.aborted || disposed) return;
+                if (stopped || disposed) return;
                 clearTimeout(timer);
                 timer = setTimeout(async () => {
                   await refresh();
@@ -3887,7 +3910,8 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
               void refresh().finally(schedule);
               desktopPolling = () => {
                 rescheduleDesktop = undefined;
-                controller.abort();
+                stopped = true;
+                lastRequest?.abort();
                 clearTimeout(timer);
               };
             }
@@ -10455,7 +10479,11 @@ button.auriga-sidebar-update:focus-visible{outline:2px solid currentColor;outlin
           );
         }
         function desktopUpdateControl(desktop, wide) {
-          if (desktop && !desktop.confirmationRequired) {
+          if (
+            desktop &&
+            !desktop.accessDenied &&
+            !desktop.confirmationRequired
+          ) {
             const downloading =
               desktop.downloading ||
               (desktop.transferActive && desktop.phase === 'downloading');

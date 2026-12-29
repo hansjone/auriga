@@ -116,6 +116,176 @@ test('the native sidebar and panel share desktop update polling until both unmou
   }
 });
 
+for (const outcome of ['retry', 'post-denied', 'poll-denied', 'no-headers']) {
+  test(
+    'desktop restart keeps settings and sidebar consistent: ' + outcome,
+    async () => {
+      let posts = 0,
+        stage = 'ready',
+        deniedRead = false;
+      const pending = {
+        enabled: true,
+        canRestart: true,
+        currentVersion: '1.0',
+        pendingVersion: '2.0',
+        restartRequired: true,
+        desktopRunId: 'old-workspace',
+        ...(outcome === 'retry'
+          ? { phase: 'failed', error: 'updateFailed', applyFailures: 1 }
+          : {}),
+      };
+      const host = surfaceHost(async () => response(), {
+        url: 'http://127.0.0.1:12345/',
+        accountLauncher: true,
+        settingsFetch: async (url, init = {}) => {
+          const path = new URL(url).pathname;
+          if (path.endsWith('/view.js'))
+            return new Response(
+              readFileSync(
+                new URL(
+                  '../../../clients/dsh-plugin/src/settings/view.js',
+                  import.meta.url,
+                ),
+                'utf8',
+              ),
+            );
+          if (init.method === 'POST') {
+            posts++;
+            assert.deepEqual(JSON.parse(init.body), { action: 'restart' });
+            if (outcome === 'post-denied') return response(401);
+            if (outcome === 'no-headers')
+              return new Promise((_, reject) =>
+                init.signal.addEventListener(
+                  'abort',
+                  () => reject(init.signal.reason),
+                  { once: true },
+                ),
+              );
+            return response(202, pending);
+          }
+          if (stage === 'offline') throw new TypeError('restart');
+          if (stage === 'denied') {
+            if (path.endsWith('/state')) deniedRead = true;
+            return response(403);
+          }
+          const desktop =
+            stage === 'retried'
+              ? { ...pending, desktopRunId: 'new-workspace' }
+              : stage === 'done'
+                ? {
+                    desktopRunId: 'new-workspace',
+                    currentVersion: '2.0',
+                    restartRequired: false,
+                    enabled: true,
+                    canRestart: true,
+                  }
+                : pending;
+          return response(
+            200,
+            path.endsWith('/desktop')
+              ? { desktopVersion: desktop.currentVersion, desktop }
+              : {
+                  mode: 'connect',
+                  platformOrigin: 'https://example.com',
+                  activeOrigin: 'https://example.com',
+                  desktop,
+                },
+          );
+        },
+      });
+      Object.defineProperty(host.document, 'hidden', {
+        configurable: true,
+        value: false,
+      });
+      let main, sidebar;
+      try {
+        main = host.mount('main');
+        sidebar = host.mount('settings.launcher');
+        const settings = await openSettings(main);
+        const tick = async (ms) => {
+          host.expire(ms);
+          await flush();
+          await flush();
+        };
+        await flush();
+        await flush();
+        const restart = () => button(settings.root, '立即重启并更新');
+        const side = () => sidebar.root.querySelector('.auriga-sidebar-update');
+        const stale = restart();
+        assert.ok(stale, settings.root.textContent.slice(0, 200));
+        assert.ok(side());
+        stale.click();
+        await flush();
+        if (outcome === 'no-headers') await tick(15000);
+        if (outcome !== 'post-denied') {
+          const status = outcome === 'no-headers' ? '正在确认' : '正在重启';
+          assert.equal(side()?.getAttribute('aria-label'), status);
+          assert.equal(restart(), undefined);
+          await tick(1000);
+          assert.equal(side()?.getAttribute('aria-label'), status);
+          stage = 'offline';
+          await tick(1000);
+          assert.equal(side()?.getAttribute('aria-label'), status);
+          if (outcome === 'poll-denied') {
+            stage = 'denied';
+            await tick(1000);
+            host.document.dispatchEvent(
+              new host.window.Event('visibilitychange'),
+            );
+            await flush();
+            assert.ok(deniedRead);
+          }
+        }
+        if (outcome.endsWith('denied')) {
+          assert.equal(side(), null);
+          assert.equal(restart(), undefined);
+          assert.match(
+            settings.root.textContent,
+            outcome === 'post-denied' ? /DSH 主人认证已失效/ : /DSH 拒绝访问/,
+          );
+          assert.doesNotMatch(
+            settings.root.textContent,
+            /未能发起重启|正在重启并安装更新/,
+          );
+          stale.click();
+          await flush();
+          assert.equal(posts, 1);
+        }
+        stage = outcome === 'retry' ? 'retried' : 'done';
+        await tick(1000);
+        await tick(15000);
+        if (outcome === 'retry') {
+          assert.equal(side()?.getAttribute('aria-label'), '重试更新');
+          assert.ok(restart());
+          assert.match(settings.root.textContent, /更新未完成/);
+        } else {
+          assert.equal(side(), null);
+          assert.match(settings.root.textContent, /当前版本 v2\.0/);
+          assert.doesNotMatch(
+            settings.root.textContent,
+            /DSH 拒绝访问|DSH 主人认证已失效|未能发起重启/,
+          );
+        }
+        assert.doesNotMatch(
+          settings.root.textContent,
+          /正在重启并安装更新|正在确认更新状态/,
+        );
+        assert.equal(posts, 1);
+        assert.ok(
+          ![...host.counts.timers.values()].some((t) =>
+            [300000, 30000].includes(t.delay),
+          ),
+        );
+      } finally {
+        if (main?.alive) main.close();
+        if (sidebar?.alive) sidebar.close();
+        host.dispose();
+        host.close();
+      }
+    },
+  );
+}
+
 for (const locale of ['zh-CN', 'en'])
   test(`settings verification reopens the pending platform form without restarting login: ${locale}`, async () => {
     const commands = [];

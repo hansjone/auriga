@@ -1107,6 +1107,91 @@ for (const outcome of ['accepted', 'interrupted']) {
   );
 }
 
+for (const outcome of ['running', 'failure', 'denied', 'post-denied']) {
+  test(
+    'standalone desktop restart ignores intermediate state and invalid controls: ' +
+      outcome,
+    async (t) => {
+      t.mock.timers.enable({ apis: ['setInterval'] });
+      let stage = 'pending',
+        posts = 0;
+      const old = {
+        enabled: true,
+        currentVersion: '1.0',
+        desktopRunId: 'before',
+        pendingVersion: '2.0',
+        restartRequired: true,
+        canRestart: true,
+        ...(outcome === 'failure'
+          ? { phase: 'failed', error: 'updateFailed', applyFailures: 3 }
+          : {}),
+      };
+      const f = harness(async (url, init) => {
+        if (url.endsWith('/status')) return Response.json(signedIn);
+        if (init.method === 'POST') {
+          posts++;
+          return new Response(null, {
+            status: outcome === 'post-denied' ? 401 : 202,
+          });
+        }
+        if (stage === 'denied') return new Response(null, { status: 403 });
+        const desktop =
+          stage === 'busy'
+            ? {
+                ...old,
+                pendingVersion: null,
+                restartRequired: false,
+                phase: 'installing',
+                busy: true,
+              }
+            : stage === 'failure'
+              ? { ...old, desktopRunId: 'after', applyFailures: 1 }
+              : stage === 'running'
+                ? {
+                    desktopRunId: 'after',
+                    currentVersion: '2.0',
+                    restartRequired: false,
+                    enabled: true,
+                  }
+                : old;
+        return Response.json({ ...settings, desktop });
+      });
+      t.after(() => f.dispose());
+      const tick = async (next) => {
+        stage = next;
+        t.mock.timers.tick(5000);
+        await setImmediate();
+        return f.render();
+      };
+      f.render();
+      await setImmediate();
+      const stale = button(f.render(), '立即重启并更新');
+      await stale.props.onClick();
+      let view = f.render();
+      if (outcome === 'post-denied') {
+        assert.match(text(view), /DSH 主人认证已失效/);
+      } else {
+        assert.match(text(await tick('pending')), /正在重启并安装更新/);
+        assert.match(text(await tick('busy')), /正在重启并安装更新/);
+        view = await tick(outcome);
+      }
+      if (outcome.endsWith('denied')) {
+        assert.match(text(view), /DSH 主人认证已失效|DSH 拒绝访问/);
+        assert.equal(button(view, '立即重启并更新'), undefined);
+        await stale.props.onClick();
+        view = await tick('running');
+      }
+      assert.doesNotMatch(
+        text(view),
+        /正在重启并安装更新|正在确认更新状态|DSH 主人认证已失效|DSH 拒绝访问/,
+      );
+      if (outcome === 'failure') assert.match(text(view), /更新未完成/);
+      else assert.match(text(view), /当前版本 v2\.0/);
+      assert.equal(posts, 1);
+    },
+  );
+}
+
 test('Desktop restart suppresses transient status disconnects but keeps admission errors visible', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   let mode = 'ready';
@@ -1121,6 +1206,16 @@ test('Desktop restart suppresses transient status disconnects but keeps admissio
     async (url) => {
       if (url.endsWith('/status')) return Response.json(signedIn);
       if (mode === 'offline') throw new TypeError('local service stopped');
+      if (mode === 'torn' || mode === 'invalid')
+        return {
+          ok: true,
+          status: 200,
+          json: async () => {
+            if (mode === 'torn')
+              throw new TypeError('connection reset during body');
+            throw new SyntaxError('invalid JSON');
+          },
+        };
       if (mode === 'denied') return new Response(null, { status: 403 });
       const desktop =
         mode === 'midway'
@@ -1163,6 +1258,11 @@ test('Desktop restart suppresses transient status disconnects but keeps admissio
     interrupted,
     /无法连接本机状态服务|未能发起重启|旧版和用户数据已保留/,
   );
+  assert.doesNotMatch(
+    await read('torn'),
+    /状态响应格式无效|无法连接本机状态服务/,
+  );
+  assert.match(await read('invalid'), /状态响应格式无效/);
   assert.match(await read('denied'), /DSH 拒绝访问/);
   assert.match(await read('ready'), /立即重启并更新/);
 });

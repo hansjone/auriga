@@ -94,6 +94,8 @@ test('Desktop 仅绑定首次 HTTPS 平台，普通 DSH 不挂更新器', async 
     const updater = await desktopUpdater({
       origin: 'https://example.com',
     });
+    assert.ok(updater.status().desktopRunId);
+    assert.equal(updater.status().desktopRunId, updater.status().desktopRunId);
     assert.equal(updater.status().enabled, true);
     assert.equal(updater.status().currentVersion, '0.1.26');
     updater.close();
@@ -264,7 +266,9 @@ test('HTTP adapter accepts confirmed IP, reports missing policy and refuses HTTP
     );
     const updater = await desktopUpdater({ origin });
     try {
-      assert.deepEqual(updater.status(), {
+      const { desktopRunId, ...status } = updater.status();
+      assert.match(desktopRunId, /^[0-9a-f-]{36}$/);
+      assert.deepEqual(status, {
         enabled: true,
         origin,
         currentVersion: '0.1.26',

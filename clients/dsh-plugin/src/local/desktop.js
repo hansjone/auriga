@@ -1,8 +1,14 @@
 /* global AbortSignal */
+import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { normalizeOrigin } from '../settings/store.js';
+
+// Local UI discriminator only. It is stable for this process, never persisted,
+// and carries no machine, user or session data. A manual approval resets the
+// failure counter even when the next launch fails at exactly the same step.
+const desktopRunId = randomUUID();
 
 /** @param {string | null} [currentVersion] */
 function confirmationError(currentVersion = null) {
@@ -228,6 +234,7 @@ export async function desktopUpdater({ origin, proxyController }) {
     status: () => ({
       ...updater.status(),
       currentVersion,
+      desktopRunId,
       ...(canRestart ? { canRestart: true } : {}),
     }),
     ...(canRestart

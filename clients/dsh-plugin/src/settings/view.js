@@ -921,9 +921,20 @@ export function createSettingsView(
               : undefined,
         );
       return value;
-    } catch {
+    } catch (error) {
+      // A body can be interrupted after a successful status line. Preserve
+      // transport failures while still reporting malformed JSON as invalid.
+      if (path === 'auriga/settings/state' && interruptedRead(error))
+        throw error;
       throw new Error('invalidState');
     }
+  }
+  function interruptedRead(/** @type {any} */ error) {
+    return (
+      error instanceof TypeError ||
+      error?.name === 'TimeoutError' ||
+      error?.name === 'AbortError'
+    );
   }
   function NetworkProxyView(
     /** @type {{t:typeof messages.zh,proxy:any,busy:boolean,onSave:(payload:any)=>Promise<boolean>,onReset:()=>Promise<boolean>,onTest:(url:string)=>Promise<any>}} */ {
@@ -1734,12 +1745,20 @@ export function createSettingsView(
       [fallbackStatusError, setStatusError] = React.useState('');
     const [settingsReadError, setSettingsReadError] = React.useState('');
     const desktopUpdate = useDesktopStatus(!!state?.desktop);
-    const [localRestart, setLocalRestart] = React.useState('');
+    const [localRestart, setLocalRestart] = React.useState(null);
+    const [settingsDenied, setSettingsDenied] = React.useState('');
+    const desktopDenied = desktopUpdate?.accessDenied || settingsDenied;
+    const deniedRef = useRef('');
+    deniedRef.current = desktopDenied;
     const restartPosting = useRef(false);
-    const restartStatus = desktopUpdate?.restartStatus || localRestart;
+    const restartStatus =
+      desktopUpdate?.restartStatus || localRestart?.restartStatus;
     const restartRef = useRef(null);
-    restartRef.current = restartStatus;
-    const previousRestart = useRef(null);
+    restartRef.current = desktopUpdate?.restartStatus
+      ? desktopUpdate
+      : localRestart;
+    const waitingForDesktop = !!(restartStatus || desktopUpdate?.accessDenied);
+    const previousWait = useRef(false);
     const [controlText, setControlText] = React.useState('');
     const [controlFile, setControlFile] = React.useState(
       /** @type {File|null} */ (null),
@@ -1786,20 +1805,20 @@ export function createSettingsView(
       ['auth', 'forbidden'].includes(error?.message);
     React.useEffect(() => {
       let live = true;
-      if (previousRestart.current && !restartStatus) {
+      if (previousWait.current && !waitingForDesktop) {
         // Refresh just the status. Do not overwrite draft form fields.
         void readState(false, () => live).catch(() => {});
       }
-      previousRestart.current = restartStatus;
+      previousWait.current = waitingForDesktop;
       return () => {
         live = false;
       };
-    }, [restartStatus]);
+    }, [waitingForDesktop]);
     React.useEffect(() => {
-      if (!localRestart || localRestart === 'delayed') return;
+      if (!localRestart || localRestart.restartStatus === 'delayed') return;
       const timer = setTimeout(
-        () => setLocalRestart('delayed'),
-        localRestart === 'accepted' ? 300000 : 30000,
+        () => setLocalRestart({ ...localRestart, restartStatus: 'delayed' }),
+        localRestart.restartStatus === 'accepted' ? 300000 : 30000,
       );
       return () => clearTimeout(timer);
     }, [localRestart]);
@@ -1829,27 +1848,60 @@ export function createSettingsView(
       })
         .then((next) => {
           if (!current() || writeInFlightRef.current !== 0) return false;
+          const previous = restartRef.current;
+          if (!requestDesktopRestart && previous) {
+            // Standalone settings have no sidebar observer. A queue can
+            // disappear transiently while the old runtime is still applying it.
+            const desktop = next.desktop;
+            const changed =
+              desktop?.currentVersion &&
+              (previous.currentVersion
+                ? desktop.currentVersion !== previous.currentVersion
+                : desktop.currentVersion === previous.pendingVersion);
+            const relaunched =
+              previous.desktopRunId &&
+              desktop?.desktopRunId &&
+              previous.desktopRunId !== desktop.desktopRunId;
+            const failed =
+              desktop?.error &&
+              (relaunched ||
+                !previous.error ||
+                desktop.error !== previous.error ||
+                desktop.applyFailures > previous.applyFailures);
+            const idle =
+              !desktop?.busy &&
+              !desktop?.transferActive &&
+              !desktop?.downloading &&
+              !['installing', 'verifying'].includes(desktop?.phase);
+            if (
+              changed ||
+              failed ||
+              desktop?.confirmationRequired ||
+              (idle &&
+                (relaunched ||
+                  previous.restartStatus === 'delayed' ||
+                  (!previous.pendingVersion &&
+                    desktop?.restartRequired === false)))
+            )
+              setLocalRestart(null);
+            else next = { ...next, desktop: previous };
+          }
           setState(next);
-          if (
-            !requestDesktopRestart &&
-            restartRef.current &&
-            (!next.desktop?.restartRequired ||
-              next.desktop?.error ||
-              restartRef.current === 'delayed')
-          )
-            setLocalRestart('');
+          setSettingsDenied('');
           setSettingsReadError('');
           if (setInitialAddress) setAddress(next.platformOrigin ?? '');
           return true;
         })
         .catch((error) => {
           if (current()) {
-            const interrupted =
-              error instanceof TypeError ||
-              error?.name === 'TimeoutError' ||
-              error?.name === 'AbortError';
+            if (isAdmissionDenial(error)) {
+              setSettingsDenied(error.message);
+              setLocalRestart(null);
+            }
             setSettingsReadError(
-              restartRef.current && interrupted ? '' : explain(error),
+              restartRef.current && interruptedRead(error)
+                ? ''
+                : explain(error),
             );
           }
           throw error;
@@ -2291,7 +2343,7 @@ export function createSettingsView(
     const platformConnectionLabel = cloudStatusLabel;
     const showConsent =
       loggedIn && account?.capabilities?.consent === true && consent;
-    const showDesktop = !!state?.desktop;
+    const showDesktop = !!state?.desktop && !desktopDenied;
     const showProxy = !!state?.proxy;
     const showTeam = !hostedView;
     const cloudName =
@@ -2507,7 +2559,11 @@ export function createSettingsView(
     return h(
       SettingsLayout,
       {
-        notice: notice || copyNotice || settingsReadError || undefined,
+        notice: desktopDenied
+          ? desktopDenied === 'auth'
+            ? t.auth
+            : t.forbidden
+          : notice || copyNotice || settingsReadError || undefined,
         nav: h(SettingsNavigation, {
           label: t.navLabel,
           groups: navGroups,
@@ -2740,7 +2796,12 @@ export function createSettingsView(
           h(DesktopUpdateView, {
             t,
             desktop: restartStatus
-              ? { ...state.desktop, ...desktopUpdate, restartStatus }
+              ? {
+                  ...state.desktop,
+                  ...localRestart,
+                  ...desktopUpdate,
+                  restartStatus,
+                }
               : state.desktop.pendingVersion &&
                   desktopUpdate?.runningVersion === state.desktop.pendingVersion
                 ? {
@@ -2766,7 +2827,12 @@ export function createSettingsView(
               }),
             onRestart: () =>
               run(async () => {
-                if (restartPosting.current || restartRef.current) return;
+                if (
+                  deniedRef.current ||
+                  restartPosting.current ||
+                  restartRef.current
+                )
+                  return;
                 restartPosting.current = true;
                 try {
                   if (requestDesktopRestart) {
@@ -2781,16 +2847,22 @@ export function createSettingsView(
                     { action: 'restart' },
                     { rawResponse: true },
                   );
-                  if (response.status === 202) setLocalRestart('accepted');
+                  if (response.status === 202)
+                    setLocalRestart({
+                      ...state.desktop,
+                      restartStatus: 'accepted',
+                    });
                   else setNotice(t.desktopRejected);
                 } catch (error) {
-                  if (
-                    !requestDesktopRestart &&
-                    (error instanceof TypeError ||
-                      (error instanceof Error &&
-                        ['AbortError', 'TimeoutError'].includes(error.name)))
-                  )
-                    setLocalRestart('uncertain');
+                  if (error instanceof Error && isAdmissionDenial(error)) {
+                    ++stateSeqRef.current;
+                    setSettingsDenied(error.message);
+                    setLocalRestart(null);
+                  } else if (!requestDesktopRestart && interruptedRead(error))
+                    setLocalRestart({
+                      ...state.desktop,
+                      restartStatus: 'uncertain',
+                    });
                   else throw error;
                 } finally {
                   restartPosting.current = false;

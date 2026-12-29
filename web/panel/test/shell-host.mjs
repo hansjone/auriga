@@ -280,13 +280,8 @@ export function surfaceHost(
         const props = { ...value.props };
         if (value.children.length === 1) props.children = value.children[0];
         else if (value.children.length > 1) props.children = value.children;
-        // Self-queue re-enters with children: [] — keep prior props.children.
-        if (
-          value.children.length === 0 &&
-          props.children == null &&
-          child.lastProps?.children != null
-        )
-          props.children = child.lastProps.children;
+        // A self-queued render passes child.lastProps as value.props above.
+        // A fresh parent render with no children must drop the old status.
         child.lastProps = props;
         rendered = value.type(props);
       } finally {
