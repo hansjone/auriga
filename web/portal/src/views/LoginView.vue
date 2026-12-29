@@ -24,7 +24,6 @@ import {
 } from '../../../shared/src/api/correlation';
 import LoginMethods from '../../../shared/src/LoginMethods.vue';
 import LoginTopBar from '../../../shared/src/LoginTopBar.vue';
-import AurigaBackdrop from '../components/AurigaBackdrop.vue';
 import { pickLocalized } from '@auriga/shared';
 import {
   loginPreference,
@@ -44,6 +43,8 @@ const heading = computed(() => {
   const kind = selectedProvider.value?.connectorType;
   if (kind === 'uac')
     return locale.value === 'en' ? 'Scan to sign in' : '扫码登录';
+  if (!props.deviceContinuation && providers.value.length > 1)
+    return locale.value === 'en' ? 'Sign in' : '登录工作台';
   if (kind === 'team-account')
     return locale.value === 'en' ? 'Team account' : '团队账号';
   if (kind === 'emergency')
@@ -274,56 +275,70 @@ const step = (): ClientStep | null =>
 </script>
 
 <template>
-  <AurigaBackdrop v-if="!deviceContinuation" variant="workspace" />
-  <LoginTopBar v-if="!deviceContinuation" />
-  <section
-    class="auriga-login login-panel"
-    :class="{ 'auriga-qr-login': uacActive }"
-  >
-    <header class="qr-heading">
-      <h1>{{ heading }}</h1>
-    </header>
-    <div class="login-content">
-      <p v-if="error" class="auriga-login-error" role="alert">{{ error }}</p>
-      <p v-if="loading && !uacActive" class="auriga-login-status" role="status">
-        {{ t('login.loading') }}
-      </p>
-      <div v-show="uacActive" ref="uacRoot" />
-      <fieldset v-if="step()" class="auriga-login-step" :disabled="busy">
-        <StepContainer
-          :key="tx!.id"
-          :step="step()!"
-          @submit="onSubmit"
-          @retry="onRetry"
-          @complete="finishLogin"
-        />
-      </fieldset>
-      <div v-if="!loading && !tx && !uacActive" class="login-idle">
-        <button
-          v-if="selectedProvider"
-          class="restart"
-          type="button"
-          :disabled="busy"
-          @click="selectProvider(selectedProvider)"
+  <div :class="deviceContinuation ? 'login-embedded' : 'portal-login'">
+    <LoginTopBar v-if="!deviceContinuation" />
+    <section
+      class="auriga-login login-panel"
+      :class="{ 'auriga-qr-login': uacActive }"
+    >
+      <header class="qr-heading">
+        <h1>{{ heading }}</h1>
+      </header>
+      <LoginMethods
+        v-if="!deviceContinuation"
+        show-labels
+        :providers="providers"
+        :selected-id="selectedProvider?.id"
+        :disabled="busy || loading"
+        @select="selectProvider"
+      />
+      <div class="login-content">
+        <p v-if="error" class="auriga-login-error" role="alert">{{ error }}</p>
+        <p
+          v-if="loading && !uacActive"
+          class="auriga-login-status"
+          role="status"
         >
-          {{ locale === 'en' ? 'Continue sign-in' : '继续登录' }}
-        </button>
-        <p v-else role="status">
-          {{
-            locale === 'en'
-              ? 'No sign-in methods available. Contact your administrator.'
-              : '暂无可用登录方式，请联系管理员。'
-          }}
+          {{ t('login.loading') }}
         </p>
+        <div v-show="uacActive" ref="uacRoot" />
+        <fieldset v-if="step()" class="auriga-login-step" :disabled="busy">
+          <StepContainer
+            :key="tx!.id"
+            :step="step()!"
+            @submit="onSubmit"
+            @retry="onRetry"
+            @complete="finishLogin"
+          />
+        </fieldset>
+        <div v-if="!loading && !tx && !uacActive" class="login-idle">
+          <button
+            v-if="selectedProvider"
+            class="restart"
+            type="button"
+            :disabled="busy"
+            @click="selectProvider(selectedProvider)"
+          >
+            {{ locale === 'en' ? 'Continue sign-in' : '继续登录' }}
+          </button>
+          <p v-else role="status">
+            {{
+              locale === 'en'
+                ? 'No sign-in methods available. Contact your administrator.'
+                : '暂无可用登录方式，请联系管理员。'
+            }}
+          </p>
+        </div>
       </div>
-    </div>
-    <LoginMethods
-      :providers="providers"
-      :selected-id="selectedProvider?.id"
-      :disabled="busy || loading"
-      @select="selectProvider"
-    />
-  </section>
+      <LoginMethods
+        v-if="deviceContinuation"
+        :providers="providers"
+        :selected-id="selectedProvider?.id"
+        :disabled="busy || loading"
+        @select="selectProvider"
+      />
+    </section>
+  </div>
 </template>
 <style scoped>
 .login-panel {
@@ -409,6 +424,250 @@ a:focus-visible {
 @media (max-width: 390px) {
   .login-panel {
     padding-inline: 24px;
+  }
+}
+.login-embedded {
+  display: contents;
+}
+.portal-login {
+  --auriga-text: #f4f9ff;
+  --auriga-muted: #c0d2e4;
+  --auriga-accent: #72eddb;
+  --auriga-on-accent: #07342e;
+  --auriga-accent-line: #72eddb;
+  --auriga-field-bg: rgb(15 39 64 / 88%);
+  --auriga-border: rgb(180 212 241 / 25%);
+  --auriga-border-strong: #8eb5d4;
+  --auriga-danger: #ffd1c7;
+  --auriga-danger-soft: #562d38;
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: min(86%, 1360px);
+  grid-template-rows: auto 1fr;
+  justify-content: center;
+  color: var(--auriga-text);
+  background: #02142a;
+}
+.portal-login::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(180deg, #010f23b3, transparent 22%),
+    linear-gradient(90deg, #021329bd, #0213299c 32%, transparent 66%),
+    url('./auriga-night.webp') 62% 54% / cover no-repeat;
+}
+.portal-login .auriga-login-topbar {
+  position: static;
+  max-width: none;
+  padding: clamp(20px, 3.8vh, 42px) 0;
+  color: inherit;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.portal-login :deep(.brand) {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+  gap: 10px;
+}
+.portal-login :deep(.auriga-mark) {
+  width: 32px;
+  height: 32px;
+}
+.portal-login :deep(nav) {
+  gap: 16px;
+}
+.portal-login :deep(nav button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0 10px;
+  color: #d2e5f7;
+}
+.portal-login :deep(.back) {
+  padding-inline: 16px;
+  background: #0b20389c;
+  border-color: #ffffff42;
+  gap: 9px;
+  color: #f4f9ff;
+}
+.portal-login :deep(.back::before) {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(45deg);
+}
+.portal-login :deep(nav button:hover) {
+  background: #ffffff1a;
+}
+.portal-login .login-panel {
+  align-self: center;
+  width: min(376px, 65%);
+  margin: 28px 0 max(11vh, 56px) 4%;
+  min-width: 0;
+  color-scheme: dark;
+  padding: 0;
+  border: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.portal-login .qr-heading {
+  justify-content: flex-start;
+  margin-bottom: 18px;
+  text-align: left;
+}
+.portal-login h1 {
+  font-size: clamp(30px, 2.7vw, 40px);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.portal-login .login-panel :deep(.login-methods) {
+  margin-top: 0;
+}
+.portal-login :deep(.form-step) {
+  gap: 20px;
+}
+.portal-login :deep(.field) {
+  font-size: 14px;
+  gap: 8px;
+}
+.portal-login :deep(.field:not(.field-otp) input),
+.portal-login :deep(.field select),
+.portal-login :deep(.primary) {
+  height: 46px;
+  border-radius: 10px;
+  font-size: 16px;
+}
+.portal-login :deep(.field input:focus),
+.portal-login :deep(.field select:focus) {
+  border-color: var(--auriga-accent-line);
+  box-shadow: 0 0 0 3px rgb(114 237 219 / 13%);
+}
+.portal-login :deep(.field input:autofill) {
+  -webkit-text-fill-color: var(--auriga-text);
+  box-shadow: inset 0 0 0 40px #142f4b;
+  caret-color: var(--auriga-text);
+}
+.portal-login :deep(.primary) {
+  margin-top: 6px;
+  color: var(--auriga-on-accent);
+  background: var(--auriga-accent);
+}
+.portal-login :deep(.primary:focus-visible) {
+  outline-color: white;
+  outline-offset: 4px;
+}
+.portal-login .login-idle,
+.portal-login .auriga-login-status {
+  text-align: left;
+  align-self: flex-start;
+}
+@media (max-aspect-ratio: 1/1), (max-width: 630px) and (min-height: 521px) {
+  .portal-login {
+    grid-template-columns: 88%;
+  }
+  .portal-login::before {
+    inset: auto 0 0;
+    height: min(50vh, 56%);
+    mask-image: linear-gradient(transparent, black 45%);
+    background: url('./auriga-night.webp') 79% 54% / cover no-repeat;
+  }
+  .portal-login .login-panel {
+    align-self: start;
+    justify-self: center;
+    margin: clamp(16px, 4vh, 54px) 0 34vh;
+    width: min(100%, 400px);
+  }
+}
+@media (max-width: 600px) {
+  .portal-login :deep(.brand) {
+    gap: 7px;
+    font-size: 16px;
+  }
+  .portal-login :deep(nav) {
+    gap: 4px;
+  }
+  .portal-login :deep(.back) {
+    padding-inline: 12px;
+  }
+  .portal-login .qr-heading {
+    margin-bottom: 12px;
+  }
+  .portal-login :deep(.form-step) {
+    gap: 16px;
+  }
+}
+@media (max-width: 355px) {
+  .portal-login :deep(.brand) {
+    font-size: 15px;
+    gap: 5px;
+  }
+  .portal-login :deep(.auriga-mark) {
+    width: 28px;
+    height: 28px;
+  }
+  .portal-login :deep(nav button) {
+    padding-inline: 7px;
+  }
+  .portal-login :deep(.back::before) {
+    display: none;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .portal-login .auriga-login-topbar {
+    padding-block: 8px;
+  }
+  .portal-login .login-panel {
+    margin-block: 4px 10px;
+  }
+  .portal-login .qr-heading {
+    margin-bottom: 4px;
+  }
+  .portal-login h1 {
+    font-size: 24px;
+  }
+  .portal-login .login-panel :deep(.login-methods) {
+    margin-bottom: 12px;
+  }
+  .portal-login :deep(.login-methods button) {
+    min-height: 38px;
+  }
+  .portal-login :deep(.form-step) {
+    gap: 12px;
+  }
+  .portal-login :deep(.field) {
+    gap: 4px;
+  }
+  .portal-login :deep(.field:not(.field-otp) input),
+  .portal-login :deep(.field select),
+  .portal-login :deep(.primary) {
+    height: 40px;
+  }
+  .portal-login :deep(.primary) {
+    margin-top: 2px;
+  }
+}
+@media (max-height: 350px) and (orientation: landscape) {
+  .portal-login .qr-heading:has(+ .login-methods) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 </style>

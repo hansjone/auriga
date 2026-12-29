@@ -6,14 +6,18 @@ import DesktopPlatformDownload from './DesktopPlatformDownload.vue';
 withDefaults(defineProps<{ variant?: 'hero' | 'compact' }>(), {
   variant: 'hero',
 });
-const platforms = ref<Array<'win-x64' | 'linux-x64'>>(['win-x64', 'linux-x64']);
-const hasResult = ref(false);
+const platforms = ref<Array<{ id: 'win-x64' | 'linux-x64'; visible: boolean }>>(
+  [
+    { id: 'win-x64', visible: false },
+    { id: 'linux-x64', visible: false },
+  ],
+);
 </script>
 
 <template>
   <section
     v-if="platforms.length"
-    v-show="hasResult"
+    v-show="platforms.some((item) => item.visible)"
     class="desktop-download"
     :class="`is-${variant}`"
     :aria-label="BRAND_NAME"
@@ -22,9 +26,9 @@ const hasResult = ref(false);
     <div class="platforms">
       <DesktopPlatformDownload
         v-for="platform in platforms"
-        :key="platform"
-        :platform="platform"
-        @visible="hasResult = true"
+        :key="platform.id"
+        :platform="platform.id"
+        @visible="platform.visible = true"
         @empty="platforms = platforms.filter((item) => item !== platform)"
       />
     </div>
@@ -57,7 +61,11 @@ const hasResult = ref(false);
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px 24px;
-  padding-top: 20px;
-  border-top: 1px solid var(--portal-row-border);
+  --download-bg: #0b243dd9;
+  --auriga-text: #f2f8ff;
+  --auriga-muted: #c9dff2;
+  --portal-link: #91efe3;
+  --auriga-border-strong: #c4e7ff45;
+  --auriga-focus: #9af8ea;
 }
 </style>
