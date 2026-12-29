@@ -391,6 +391,65 @@ test('supervisor: an owner stop request ends DSH and returns a clean exit', asyn
   );
 });
 
+for (const lateHandler of [false, true]) {
+  test(`tray stop releases descriptor requests with a ${lateHandler ? 'late' : 'ready'} SIGTERM handler`, async (t) => {
+    const preload = new URL('../runtime/dsh-shutdown.mjs', import.meta.url)
+      .href;
+    const plugin = new URL(
+      '../../dsh-plugin/src/local/broker-package.js',
+      import.meta.url,
+    ).href;
+    // Use the real IPC consumer. The launcher stops answering descriptors
+    // before it asks DSH to exit. A timeout must never count as cancellation.
+    const script = `
+      import assert from 'node:assert/strict';
+      import { requestControlDescriptor } from ${JSON.stringify(plugin)};
+      const deadline = setTimeout(() => process.exit(2), 10000);
+      const request = () => requestControlDescriptor({ attempts: 1, timeoutMs: 30000 });
+      let pending;
+      const dispose = async () => {
+        assert.ok(pending);
+        process.send({ aurigaDesktop: 'stopping' });
+        assert.equal(await pending, undefined);
+        assert.equal(process.connected, false);
+        assert.equal(await request(), undefined);
+        clearTimeout(deadline);
+      };
+      if (!${lateHandler}) process.once('SIGTERM', dispose);
+      process.on('message', (message) => {
+        if (message.aurigaDesktop === 'probe') {
+          assert.equal(process.connected, true);
+          pending = request();
+        } else if (message.aurigaDesktop === 'stop' && ${lateHandler}) {
+          // The preload's listener has already received the stop.
+          process.once('SIGTERM', dispose);
+        }
+      });
+      process.send({ aurigaDesktop: 'ready' });
+    `;
+    const child = spawn(
+      process.execPath,
+      ['--import', preload, '--input-type=module', '-e', script],
+      { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+    );
+    t.after(() => child.kill());
+    const messages = [];
+    child.on('message', ({ aurigaDesktop }) => {
+      messages.push(aurigaDesktop);
+      if (aurigaDesktop === 'ready') child.send({ aurigaDesktop: 'probe' });
+      if (aurigaDesktop === 'shell-descriptor-request')
+        child.send({ aurigaDesktop: 'stop' });
+    });
+    const [code] = await once(child, 'close');
+    assert.deepEqual(messages, [
+      'ready',
+      'shell-descriptor-request',
+      'stopping',
+    ]);
+    assert.equal(code, 0);
+  });
+}
+
 test('an unresponsive DSH is force-cleaned only after the grace window and reports failure', async (t) => {
   let child,
     requested = false,
