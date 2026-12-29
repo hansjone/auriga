@@ -26,6 +26,7 @@ import {
   type Impact,
   type Mode,
   type Rule,
+  type RuleIssue,
   type Scope,
 } from './desktopRules';
 import DesktopImpact from './DesktopImpact.vue';
@@ -36,8 +37,16 @@ const props = defineProps<{
   canGroup: boolean;
   permissions?: readonly string[];
   existing?: { rule: Rule; name: string; target: string; version: string };
+  checkRule: (
+    rule: Rule,
+    signal: globalThis.AbortSignal,
+  ) => Promise<RuleIssue | undefined>;
 }>();
-const emit = defineEmits<{ close: []; changed: [] }>();
+const emit = defineEmits<{
+  close: [];
+  changed: [];
+  stale: [resetPage: boolean];
+}>();
 const { t } = useI18n({ useScope: 'local', messages: desktopMessages });
 const controller = new globalThis.AbortController();
 const signal = controller.signal;
@@ -46,6 +55,7 @@ const scope = ref<Scope>('tenant');
 const target = ref(props.tenant);
 const mode = ref<Mode>('optional');
 const busy = ref(false);
+const stale = ref(false);
 const error = ref('');
 const loading = ref(false);
 const loadError = ref('');
@@ -189,6 +199,18 @@ function drafts() {
   }));
 }
 
+// A preview describes a draft. It cannot establish that the saved rule is still active.
+async function staleRule() {
+  if (!props.existing) return false;
+  signal.throwIfAborted();
+  const issue = await props.checkRule(props.existing.rule, signal);
+  signal.throwIfAborted();
+  if (!issue) return false;
+  stale.value = true;
+  error.value = t(issue);
+  emit('stale', issue === 'pageExpired');
+  return true;
+}
 async function preview() {
   if (busy.value || submitted.value || (!props.existing && !valid.value))
     return;
@@ -200,7 +222,22 @@ async function preview() {
     const names = await audience(rules[0]!.rule, subject.value, signal);
     const results: Review[] = [];
     for (const { name, version, rule } of rules) {
-      const rows = await inspectRule(rule, names, signal);
+      let rows: Impact[];
+      try {
+        rows = await inspectRule(rule, names, signal);
+      } catch (e) {
+        // Archiving a package can make the preview disappear before the list check.
+        // Keep the original preview error unless the list confirms a change.
+        if (
+          props.existing &&
+          isApiError(e) &&
+          e.status === 404 &&
+          e.problem.code === 'common.not_found' &&
+          (await staleRule().catch(() => false))
+        )
+          return;
+        throw e;
+      }
       results.push({
         name,
         version,
@@ -210,7 +247,7 @@ async function preview() {
         state: 'notSent',
       });
     }
-    if (!signal.aborted) review.value = results;
+    if (!(await staleRule()) && !signal.aborted) review.value = results;
   } catch (e) {
     if (!signal.aborted)
       error.value =
@@ -432,13 +469,15 @@ onBeforeUnmount(() => controller.abort());
         @click="emit('close')"
         >{{ t(existing || submitted ? 'finish' : 'cancel') }}</ElButton
       >
-      <ElButton
-        v-if="existing"
-        data-testid="desktop-status-refresh"
-        :disabled="busy"
-        @click="preview"
-        >{{ t('refresh') }}</ElButton
-      >
+      <template v-if="existing">
+        <ElButton
+          v-if="!stale"
+          data-testid="desktop-status-refresh"
+          :disabled="busy"
+          @click="preview"
+          >{{ t('refresh') }}</ElButton
+        >
+      </template>
       <ElButton
         v-else-if="!review.length"
         type="primary"

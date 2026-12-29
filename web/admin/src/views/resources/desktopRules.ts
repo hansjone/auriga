@@ -22,6 +22,7 @@ export type Draft = Pick<
 };
 export type Rule = Draft &
   Pick<CatalogAssignment, 'id' | 'active' | 'revision'>;
+export type RuleIssue = 'pageExpired' | 'staleStatus';
 
 export type Result = components['schemas']['UnifiedDesktopMember'];
 export type Impact = Result & { name: string };
@@ -34,6 +35,7 @@ export function listRules(
   cursor?: string,
   scope?: Scope | '',
   mode?: Mode | '',
+  signal?: AbortSignal,
 ) {
   const query = new URLSearchParams({ limit: String(limit) });
   if (cursor) query.set('cursor', cursor);
@@ -41,7 +43,7 @@ export function listRules(
   if (mode) query.set('installationMode', mode);
   return apiClient.get<{ items: Rule[]; nextCursor?: string; total: number }>(
     path + '?' + query,
-    { cache: 'no-store' },
+    { cache: 'no-store', signal },
   );
 }
 

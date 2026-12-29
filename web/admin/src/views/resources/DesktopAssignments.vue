@@ -27,6 +27,7 @@ import {
   scopes,
   type Mode,
   type Rule,
+  type RuleIssue,
   type Scope,
 } from './desktopRules';
 
@@ -128,6 +129,41 @@ async function enrich(items: Rule[], id: number) {
   }
   await Promise.all(Array.from({ length: 4 }, resolve));
 }
+function currentPage(signal: globalThis.AbortSignal) {
+  return listRules(
+    size.value,
+    history.value.at(-1),
+    scope.value,
+    mode.value,
+    signal,
+  );
+}
+async function checkRule(
+  rule: Rule,
+  signal: globalThis.AbortSignal,
+): Promise<RuleIssue | undefined> {
+  const cursor = history.value.at(-1);
+  try {
+    const page = await currentPage(signal);
+    const match = page.items.find((r) => r.id === rule.id);
+    if (
+      !match ||
+      match.revision !== rule.revision ||
+      match.active !== rule.active
+    )
+      return 'staleStatus';
+  } catch (error) {
+    // Only a rejected cursor on this list request warrants resetting pagination.
+    if (
+      cursor &&
+      isApiError(error) &&
+      error.status === 400 &&
+      error.problem.code === 'common.validation_failed'
+    )
+      return 'pageExpired';
+    throw error;
+  }
+}
 async function load(reset = false) {
   if (props.disabled) return;
   if (reset) history.value = [undefined];
@@ -140,12 +176,7 @@ async function load(reset = false) {
   total.value = undefined;
   names.value = {};
   try {
-    const page = await listRules(
-      size.value,
-      history.value.at(-1),
-      scope.value,
-      mode.value,
-    );
+    const page = await currentPage(controller.signal);
     if (id !== epoch) return;
     rows.value = page.items;
     next.value = page.nextCursor;
@@ -377,6 +408,8 @@ onBeforeUnmount(() => {
       :can-group="can('org.groups.read')"
       :permissions="member.permissions"
       :existing="existing"
+      :check-rule="checkRule"
+      @stale="load"
       @close="editor = false"
       @changed="load(true)"
     />

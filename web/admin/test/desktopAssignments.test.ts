@@ -275,15 +275,35 @@ it('searches names and email, clears and pages beyond 50, previews only the sele
 it.each(['zh-CN', 'en'] as const)(
   'separates missing member reports from reported devices and refreshes the guidance in %s',
   async (locale) => {
-    const { view, click, request, list } = await setup(access, locale);
+    const { view, click, request, list, get, set } = await setup(
+      access,
+      locale,
+    );
     const zh = locale === 'zh-CN';
+    get.mockResolvedValue({
+      items: [{ ...row, scope: 'group', targetId: 'g' }],
+      total: 1,
+    });
+    await set('desktop-filter-scope', 'group');
     const activeMembers = { items: members.slice(0, 3) as never };
     list
       .mockResolvedValueOnce(activeMembers)
       .mockResolvedValueOnce(activeMembers);
     const devices = [
-      { clientId: 'desk-a', status: 'ready' },
-      { clientId: 'desk-b', status: 'ready', supportsAutoInstall: true },
+      {
+        clientId: 'desk-a',
+        status: 'ready',
+        lastSeenAt: '2026-01-02T12:00:00Z',
+        state: 'removed',
+        version: '1.1.0',
+        updatedAt: '2026-01-02T11:59:00Z',
+      },
+      {
+        clientId: 'desk-b',
+        status: 'ready',
+        lastSeenAt: '2026-01-02T12:00:01Z',
+        supportsAutoInstall: true,
+      },
     ];
     const rows = [
       { memberId: '0', status: 'outside', devices: [] },
@@ -308,13 +328,25 @@ it.each(['zh-CN', 'en'] as const)(
     const articles = view.findAll('article');
     expect(articles[0]!.text()).not.toContain(empty);
     expect(articles[2]!.text()).toContain(empty);
+    const observation = articles[1]!
+      .findAll('[data-testid="last-known"]')[0]!
+      .text();
+    expect(observation).toContain(zh ? '未安装' : 'Not installed');
+    expect(observation).not.toContain(zh ? '已卸载' : 'Uninstalled');
+    expect(observation).toContain('1.1.0');
     request.mockResolvedValueOnce({
       items: [
         ...rows,
         {
           memberId: '2',
           status: 'allowed',
-          devices: [{ clientId: 'desk-c', status: 'ready' }],
+          devices: [
+            {
+              clientId: 'desk-c',
+              status: 'ready',
+              lastSeenAt: '2026-01-02T12:00:02Z',
+            },
+          ],
         },
       ],
     });
@@ -324,8 +356,210 @@ it.each(['zh-CN', 'en'] as const)(
     expect(view.text()).not.toContain(tip);
     expect(view.text()).not.toContain(empty);
     expect(request.mock.calls.map(([url]) => url)).toEqual([preview, preview]);
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ groupId: 'g' }),
+    );
+    expect(
+      JSON.parse(String(request.mock.calls[1]![1]?.body)).rule,
+    ).toMatchObject({ scope: 'group', targetId: 'g' });
   },
 );
+
+it.each(['zh-CN', 'en'] as const)(
+  'drops member guidance when a second administrator deactivates the rule in %s',
+  async (locale) => {
+    const { view, get, list, click } = await setup(access, locale);
+    const zh = locale === 'zh-CN';
+    const tip = zh ? '登录桌面客户端' : 'sign in to the desktop client';
+    list.mockResolvedValue({ items: [members[2]] as never });
+    await click('desktop-status');
+    expect(view.text()).toContain(tip);
+    get.mockResolvedValue({
+      items: [{ ...row, revision: 8, active: false }],
+      total: 1,
+    });
+    await click('desktop-status-refresh');
+    expect(view.text()).not.toContain(tip);
+    expect(view.find('article').exists()).toBe(false);
+    expect(view.text()).toContain(
+      zh ? '规则已变更或移出当前页' : 'The rule changed or left this page',
+    );
+    for (const action of ['status-refresh', 'preview', 'save']) {
+      expect(view.find('[data-testid="desktop-' + action + '"]').exists()).toBe(
+        false,
+      );
+    }
+    await click('desktop-close');
+    await click('desktop-status');
+    expect(view.text()).toContain(
+      zh ? '此规则已停用' : 'This rule is inactive',
+    );
+    expect(view.text()).not.toContain(tip);
+  },
+);
+
+const filteredPage = base + '?limit=20&scope=group&installationMode=required';
+const secondPage =
+  base + '?limit=20&cursor=n%2B&scope=group&installationMode=required';
+const groupRule = {
+  ...row,
+  scope: 'group',
+  targetId: 'g',
+  installationMode: 'required',
+};
+async function openSecondPage() {
+  const ui = await setup(access, 'en');
+  const { view, get, list, set } = ui;
+  vi.spyOn(orgAdminApi, 'group').mockResolvedValue({
+    id: 'g',
+    name: 'UX',
+  } as never);
+  get.mockResolvedValue({
+    items: [groupRule],
+    total: 21,
+    nextCursor: 'n+',
+  });
+  await set('desktop-filter-scope', 'group');
+  await set('desktop-filter-mode', 'required');
+  await view
+    .get('[data-testid="desktop-rules"] button[aria-label="Next page"]')
+    .trigger('click');
+  await flushPromises();
+  list.mockResolvedValue({ items: [members[2]] as never });
+  get.mockClear();
+  return ui;
+}
+const invalidPage = () =>
+  new ApiError({
+    title: 'Invalid',
+    status: 400,
+    code: 'common.validation_failed',
+  });
+
+it('checks the filtered cursor page before showing status and rejects a different rule', async () => {
+  const { view, get, click } = await openSecondPage();
+  get.mockResolvedValue({
+    items: [{ ...groupRule, id: 'other' }],
+    total: 21,
+  });
+  await click('desktop-status');
+  expect(get).toHaveBeenNthCalledWith(
+    1,
+    secondPage,
+    expect.objectContaining({
+      cache: 'no-store',
+      signal: expect.any(globalThis.AbortSignal),
+    }),
+  );
+  expect(get).toHaveBeenNthCalledWith(2, secondPage, expect.anything());
+  expect(view.text()).toContain('The rule changed or left this page');
+  expect(view.find('article').exists()).toBe(false);
+  expect(view.text()).not.toContain('sign in to the desktop client');
+});
+
+it.each(['open', 'refresh'])(
+  'recovers from a cursor rejected during status %s without losing the filters',
+  async (action) => {
+    const { view, get, click } = await openSecondPage();
+    if (action === 'refresh') {
+      await click('desktop-status');
+      expect(view.text()).toContain('sign in to the desktop client');
+      get.mockClear();
+    }
+    get.mockRejectedValueOnce(invalidPage());
+    await click(
+      action === 'open' ? 'desktop-status' : 'desktop-status-refresh',
+    );
+    expect(get.mock.calls.map(([url]) => url)).toEqual([
+      secondPage,
+      filteredPage,
+    ]);
+    expect(view.text()).toContain('The page expired');
+    expect(view.find('article').exists()).toBe(false);
+    expect(view.text()).not.toContain('sign in to the desktop client');
+    expect(view.find('[data-testid="desktop-status-refresh"]').exists()).toBe(
+      false,
+    );
+    await click('desktop-close');
+    await click('desktop-status');
+    expect(get).toHaveBeenLastCalledWith(filteredPage, expect.anything());
+    expect(view.text()).toContain('sign in to the desktop client');
+  },
+);
+
+it('retains the cursor on preview validation errors and on network errors', async () => {
+  const { view, get, click, request } = await openSecondPage();
+  request.mockRejectedValueOnce(invalidPage());
+  await click('desktop-status');
+  expect(get).not.toHaveBeenCalled();
+  expect(view.text()).toContain('common.validation_failed');
+  get.mockRejectedValueOnce(new Error('offline'));
+  await click('desktop-status-refresh');
+  expect(view.text()).not.toContain('The page expired');
+  await click('desktop-status-refresh');
+  expect(get.mock.calls.map(([url]) => url)).toEqual([secondPage, secondPage]);
+  expect(view.text()).toContain('sign in to the desktop client');
+});
+
+it.each([true, false])(
+  'rechecks a missing preview without obscuring the original error when unchanged (changed=%s)',
+  async (changed) => {
+    const { view, get, click, request } = await openSecondPage();
+    request.mockRejectedValueOnce(
+      new ApiError({ title: 'Missing', status: 404, code: 'common.not_found' }),
+    );
+    if (changed)
+      get.mockResolvedValue({
+        items: [{ ...groupRule, active: false, revision: 8 }],
+        total: 21,
+      });
+    await click('desktop-status');
+    expect(get).toHaveBeenNthCalledWith(1, secondPage, expect.anything());
+    expect(view.text()).toContain(
+      changed ? 'The rule changed or left this page' : 'common.not_found',
+    );
+    expect(view.find('article').exists()).toBe(false);
+    expect(view.find('[data-testid="desktop-status-refresh"]').exists()).toBe(
+      !changed,
+    );
+  },
+);
+
+it('ignores a stale check that finishes after closing and reopening the dialog', async () => {
+  const { view, get, click } = await openSecondPage();
+  let fail!: (reason: unknown) => void;
+  get.mockImplementationOnce(
+    () =>
+      new Promise<never>((_, reject) => {
+        fail = reject;
+      }),
+  );
+  await click('desktop-status');
+  const signal = get.mock.calls[0]![1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  await click('desktop-close');
+  expect(signal?.aborted).toBe(true);
+  await click('desktop-status');
+  fail(invalidPage());
+  await flushPromises();
+  expect(get.mock.calls.map(([url]) => url)).toEqual([secondPage, secondPage]);
+  expect(view.text()).toContain('sign in to the desktop client');
+  expect(view.text()).not.toContain('The page expired');
+});
+
+it('clears stale device data on a failed rule check and allows a fresh retry', async () => {
+  const { view, get, list, click } = await setup();
+  list.mockResolvedValue({ items: [members[2]] as never });
+  await click('desktop-status');
+  expect(view.text()).toContain('登录桌面客户端');
+  get.mockRejectedValueOnce(new Error('network'));
+  await click('desktop-status-refresh');
+  expect(view.find('article').exists()).toBe(false);
+  expect(view.text()).not.toContain('登录桌面客户端');
+  expect(view.find('[role="alert"]').exists()).toBe(true);
+  await click('desktop-status-refresh');
+  expect(view.text()).toContain('登录桌面客户端');
+});
 
 it('does not ask blocked or conflicting members to sign in to fix missing details', async () => {
   const { view, click, request, list } = await setup();
@@ -346,7 +580,7 @@ it('does not ask blocked or conflicting members to sign in to fix missing detail
 
 it('keeps inactive desktop rules informational even without a device report', async () => {
   const { view, get, set, click, list, request } = await setup();
-  get.mockResolvedValueOnce({ items: [{ ...row, active: false }], total: 1 });
+  get.mockResolvedValue({ items: [{ ...row, active: false }], total: 1 });
   await set('desktop-filter-scope', 'tenant');
   list.mockResolvedValueOnce({ items: members.slice(0, 1) as never });
   request.mockResolvedValueOnce({
